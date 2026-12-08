@@ -55,11 +55,32 @@ module vulnerabilities_model {
   pure val RUNNERS = Set(OPUS, SONNET, DEFAULTED, CODEX, SCANNER)
   pure val RECORDS = Set(1, 2)
   pure val SEVERITIES = Set(1, 2)
+  /** Checkout/Round visibility and a Count Loop's reading (ADR 0129). */
+  type ScopedRecord = { id: int, checkout: int, review: int, side: int, round: int,
+                        open: bool, severity: int, preExisting: bool }
+
+  pure def visibleIn(r: ScopedRecord, checkout: int, review: int, side: int, round: int, phase: str): bool = {
+    val paired = review > 0 and r.review == review
+    val related = paired and (phase != "betweenRounds" or r.round < round)
+    val hidden = phase != "settled" and paired and r.side != side and r.round >= round
+    and { r.checkout == checkout or related, not(hidden) }
+  }
+
+  /** Known prior history shares Fixed status but not unshared confirming Sweep details. */
+  pure def showsFixed(confirmationVisible: bool, publishedRecord: bool): bool =
+    confirmationVisible or publishedRecord
+
+  pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
+    r.open and r.severity >= threshold and not(r.preExisting)
+
+  pure def reportedAtExit(r: ScopedRecord): bool =
+    r.open and (r.severity == 1 or r.preExisting)
+
   pure val MAX_SWEEPS = 6
   pure val MAX_FIXES = 2
 
-  /** `found`: the records it found. */
-  type Sweep = { id: int, runner: Runner, ended: bool, found: Set[int] }
+  /** Independent observations are stored even when another Sweep already confirmed the fix. */
+  type Sweep = { id: int, runner: Runner, ended: bool, found: Set[int], noLongerFound: Set[int] }
   /** `afterSweep` is the number of the newest Sweep when the fix was recorded. */
   type Fix = { runner: Runner, afterSweep: int }
   type Record = {
@@ -185,7 +206,7 @@ module vulnerabilities_model {
     if (running(v, runner).length() > 0 or v.sweeps.length() >= MAX_SWEEPS) refused(v)
     else {
       ...v,
-      sweeps: v.sweeps.append({ id: v.sweeps.length() + 1, runner: runner, ended: false, found: Set() }),
+      sweeps: v.sweeps.append({ id: v.sweeps.length() + 1, runner: runner, ended: false, found: Set(), noLongerFound: Set() }),
       last: Done,
     }
 
@@ -218,16 +239,18 @@ module vulnerabilities_model {
     else withRecord({ ...v, last: Done }, id, { ...r, fixes: r.fixes.union(Set({ runner: runner, afterSweep: v.sweeps.length() })) })
   }
 
-  /** A Sweep can't both find it and no longer find it; one not Open is left as it is. */
+  /** A Sweep can't both find it and no longer find it; only an Open record can become Fixed. */
   pure def finish(v: View, runner: Runner, gone: int): View =
     if (running(v, runner).length() == 0) refused(v)
     else {
       val s = running(v, runner)[0]
-      val ended = withSweep({ ...v, last: Done }, { ...s, ended: true })
       val id = if (gone == 0) 0 else named(v, gone)
+      val status = if (id == 0) "none" else v.records.get(id).status
+      val observed = if (status == "open" or status == "fixed") Set(id) else Set()
+      val ended = withSweep({ ...v, last: Done }, { ...s, ended: true, noLongerFound: observed })
       if (id == 0) ended
       else if (s.found.contains(id)) refused(v)
-      else if (v.records.get(id).status != "open") ended
+      else if (status != "open") ended
       else if (verified(v.records.get(id), s))
         moved(
           { ...ended, confirmed: v.confirmed.union(Set({ sweep: s.id, runner: s.runner, fixes: standing(v.records.get(id)) })) },
@@ -395,6 +418,55 @@ module vulnerabilities {
     .then(publish(fixedBy(OPUS)))
     .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
     .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 2 and status(2) == "open")
+
+  pure val previous = { id: 1, checkout: 1, review: 1, side: 1, round: 1,
+                        open: true, severity: 2, preExisting: true }
+
+  run laterRoundsCanReadSiblingHistoryNotCurrentWorkTest = init.expect(and {
+    visibleIn(previous, 2, 1, 2, 2, "dispatched"),
+    visibleIn(previous, 2, 1, 2, 3, "dispatched"),
+    not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2, "dispatched")),
+    not(visibleIn({ ...previous, round: 3 }, 2, 1, 2, 3, "dispatched")),
+    not(visibleIn(previous, 2, 2, 2, 2, "dispatched")),
+  })
+
+  run settledPairsCanReadSharedHistoryTest = init.expect(and {
+    not(visibleIn(previous, 2, 1, 2, 1, "dispatched")),
+    visibleIn(previous, 2, 1, 2, 1, "settled"),
+    not(visibleIn(previous, 2, 0, 2, 1, "settled")),
+  })
+
+  run publishedHistoryStaysVisibleBetweenRoundsTest = init.expect(and {
+    visibleIn(previous, 2, 1, 2, 1, "settled"),
+    visibleIn(previous, 2, 1, 2, 2, "betweenRounds"),
+    visibleIn(previous, 2, 1, 2, 2, "dispatched"),
+    not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2, "betweenRounds")),
+    not(visibleIn(previous, 2, 0, 2, 2, "betweenRounds")),
+  })
+
+  run aHiddenConfirmationUpdatesOnlyPublishedHistoryTest = init.expect(and {
+    showsFixed(false, true),
+    not(showsFixed(false, false)),
+  })
+
+  run bothSweepsKeepTheirObservationsButOnlyOneConfirmsTest = recorded
+    .then(publish(fixedBy(OPUS)))
+    .then(publish(Start(CODEX))).then(publish(Start(SONNET)))
+    .then(publish(swept(SONNET, 1))).then(publish(swept(CODEX, 1)))
+    .expect(and {
+      status(1) == "fixed" and view.records.get(1).fixedBy == 3,
+      view.sweeps[1].noLongerFound == Set(1),
+      view.sweeps[2].noLongerFound == Set(1),
+      view.confirmed.size() == 1 and safety,
+    })
+
+  run openedBeforeTheChangeReportedButNotCountedTest = init.expect(and {
+    not(blocksLoop(previous, 2)),
+    reportedAtExit(previous),
+    blocksLoop({ ...previous, preExisting: false }, 2),
+    reportedAtExit({ ...previous, preExisting: false, severity: 1 }),
+    not(reportedAtExit({ ...previous, open: false })),
+  })
 
   run fixedNeedsAnotherModelOrHarnessTest = recorded
     .then(publish(fixedBy(OPUS))).expect(status(1) == "open")

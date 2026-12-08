@@ -187,6 +187,7 @@ export const ToolCallFields = Schema.Struct({
   locations: Schema.optional(Schema.NullOr(Schema.Array(Location))),
   rawInput: Schema.optional(Schema.Unknown),
   rawOutput: Schema.optional(Schema.Unknown),
+  command_result: Schema.optional(Schema.Unknown),
   _meta: Schema.optional(Schema.Unknown),
 });
 

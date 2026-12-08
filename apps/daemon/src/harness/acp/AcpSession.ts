@@ -4,6 +4,7 @@
  * its replay dropped) the session, runs each Turn as a `session/prompt`, and
  * translates the agent's updates, permission requests and questions into `HarnessEvent`s.
  */
+import { homedir } from "node:os";
 import {
   type ApprovalDecision,
   ApprovalDecision as Decision,
@@ -34,10 +35,13 @@ import {
   type TurnInput,
 } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
+import { sessionAttachments } from "../../constellation/skills/preamble.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
+import { fxCommandReplay } from "./fxCommandReplay.ts";
+import type { FxCommandOutput } from "./fxCommandResult.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
@@ -142,35 +146,29 @@ const harnessError = (harness: AcpHarness, message: string, cause?: unknown) =>
 export const newSession = (
   conn: AgentConnection,
   harness: AcpHarness,
-  cwd: string,
-  mcpServers: ReadonlyArray<P.McpServer> = []
+  params: P.ClientParams["session/new"]
 ) => {
   const entry = harnessEntry(harness.kind);
   const name = entry?.name ?? harness.kind;
 
-  return conn
-    .call("session/new", {
-      cwd,
-      mcpServers: [...mcpServers],
-    } satisfies P.ClientParams["session/new"])
-    .pipe(
-      Effect.catchTag("AgentRpcError", (e) =>
-        Effect.fail(
-          e.code === P.ErrorCode.authRequired
-            ? harnessError(
-                harness,
-                `${name} isn't signed in on this host. ${entry?.setup.signIn ?? ""}`.trim(),
-                e
-              )
-            : harnessError(harness, `session/new: ${e.message}`, e)
-        )
-      ),
-      Effect.flatMap((result) =>
-        Effect.mapError(decodeNew(result), (e) =>
-          harnessError(harness, `Unexpected session/new response from ${name}`, e)
-        )
+  return conn.call("session/new", params).pipe(
+    Effect.catchTag("AgentRpcError", (e) =>
+      Effect.fail(
+        e.code === P.ErrorCode.authRequired
+          ? harnessError(
+              harness,
+              `${name} isn't signed in on this host. ${entry?.setup.signIn ?? ""}`.trim(),
+              e
+            )
+          : harnessError(harness, `session/new: ${e.message}`, e)
       )
-    );
+    ),
+    Effect.flatMap((result) =>
+      Effect.mapError(decodeNew(result), (e) =>
+        harnessError(harness, `Unexpected session/new response from ${name}`, e)
+      )
+    )
+  );
 };
 
 export const openSession = (
@@ -205,8 +203,11 @@ export const openSession = (
     const pending = new Map<RequestId, PendingApproval>();
     /** The MCP server names this session was handed; set once they are built, before any Turn. */
     let injected: ReadonlySet<string> = new Set();
+    let readFxOutput: FxCommandOutput | undefined;
 
     const translator = newTranslator(options.cwd, {
+      harness: harness.kind,
+      fxOutput: (result) => readFxOutput?.(result) ?? null,
       emit,
       onModeChanged: (modeId) => {
         if (modes !== null) modes = { ...modes, currentModeId: modeId };
@@ -321,8 +322,11 @@ export const openSession = (
       Effect.runFork(Effect.ignore(Option.getOrElse(handled, () => refuse(conn, rpcId, method))));
     };
 
-    const route = (conn: AgentConnection, sessionId: string, isReplaying: () => boolean) =>
-      conn.route(sessionId, {
+    const route = (conn: AgentConnection, sessionId: string, isReplaying: () => boolean) => {
+      if (harness.kind === "fx")
+        readFxOutput = fxCommandReplay(harness.configDir(process.env, homedir()), sessionId);
+
+      return conn.route(sessionId, {
         onUpdate: (raw) => {
           const update = decodeUpdate(raw);
 
@@ -334,11 +338,20 @@ export const openSession = (
         },
         onRequest: (id, method, params) => onRequest(conn, id, method, params),
       });
+    };
 
     // --- Start or resume -------------------------------------------------
     // Rebuilt on every open: a resumed session gets its MCP servers and context again.
     const polaris = yield* acpMcpServers(config.bridge, config.toolServers ?? {}, harness, options);
     const mcpServers = [...polaris.mcpServers];
+
+    const sessionParams: P.ClientParams["session/new"] = { cwd: options.cwd, mcpServers };
+
+    if (
+      harness.kind === "fx" &&
+      sessionAttachments(options).some((attachment) => attachment.role === "Worker")
+    )
+      sessionParams._meta = { fx: { profileMcpServers: true } };
 
     injected = new Set(mcpServers.map((server) => server.name));
 
@@ -350,13 +363,13 @@ export const openSession = (
 
         if (cursor === null || (!canResume && !canLoad)) {
           if (requireResume) return yield* fail(`${name} cannot resume this session after restart`);
-          const session = yield* newSession(conn, harness, options.cwd, mcpServers);
+          const session = yield* newSession(conn, harness, sessionParams);
           yield* route(conn, session.sessionId, () => false);
 
           return session;
         }
 
-        const params = { sessionId: cursor, cwd: options.cwd, mcpServers };
+        const params = { sessionId: cursor, ...sessionParams };
         let replaying = !canResume;
         yield* route(conn, cursor, () => replaying);
 

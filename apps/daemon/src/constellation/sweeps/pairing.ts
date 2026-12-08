@@ -13,6 +13,8 @@ import { activeAttempt } from "../projections.ts";
 import { pairedOf, pairOf, partitioned, selectionOf } from "./declare.ts";
 import { pairWorkers } from "./dispatch.ts";
 
+const stampRound = (round: number | null | undefined) => (round == null ? {} : { round });
+
 /**
  * The pairing of a Sweep `sessionId` starts now: set while the session works an Attempt on a
  * pair's worker Task. It comes from the graph alone, so no agent can claim or shed it.
@@ -33,6 +35,7 @@ export const sweepPairingOf = (
       constellationId: graph.id,
       taskId: pair.of,
       worker: task.id,
+      ...stampRound(attempt?.round),
       harness: pair.harness,
       model: pair.model,
       pairs: pairWorkers(graph.tasks, pair.of).length,

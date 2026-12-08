@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   AgentSession,
+  CheckReceipt,
   CommandId,
   type ConstellationRejected,
   DomainEvent,
@@ -11,35 +14,42 @@ import {
   TurnItem,
   Workspace,
 } from "@polaris/protocol";
-import { Effect } from "effect";
-import { AT, HOST, WS } from "../engine/constellation.testing.ts";
+import { Effect, Result, Schema } from "effect";
+import { AT, HOST, WS, claimed } from "../engine/constellation.testing.ts";
 import { gitText } from "../git/git.ts";
+import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import { SessionUpdate } from "../harness/acp/protocol.ts";
+import { fxCommandReplay } from "../harness/acp/fxCommandReplay.ts";
+import { newTranslator } from "../harness/acp/translate.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { weighReceipts } from "./attempts.ts";
 import { claimCommits, receiptItem } from "./claimDraft.ts";
+import { recordedChecks } from "./recordedChecks.ts";
 
 const WORKER = SessionId.make("worker");
 
-const session = new AgentSession({
-  id: WORKER,
-  workspaceId: WS,
-  harness: "codex",
-  title: "worker",
-  cwd: "/tmp",
-  worktreeId: null,
-  state: "idle",
-  permissionMode: "supervised",
-  model: null,
-  effort: null,
-  parentSessionId: null,
-  forkedFromTurnId: null,
-  harnessCursor: null,
-  turnCount: 0,
-  contextUsage: null,
-  lastError: null,
-  createdAt: AT,
-  updatedAt: AT,
-});
+const session = (harness: AgentSession["harness"]) =>
+  new AgentSession({
+    id: WORKER,
+    workspaceId: WS,
+    harness,
+    title: "worker",
+    cwd: "/tmp",
+    worktreeId: null,
+    state: "idle",
+    permissionMode: "supervised",
+    model: null,
+    effort: null,
+    parentSessionId: null,
+    forkedFromTurnId: null,
+    harnessCursor: null,
+    turnCount: 0,
+    contextUsage: null,
+    lastError: null,
+    createdAt: AT,
+    updatedAt: AT,
+  });
 
 const turn = (id: string, index: number) =>
   DomainEvent.cases.TurnStarted.make({
@@ -74,8 +84,10 @@ const ran = (turnId: string, id: string, command: string, exitCode: number) =>
     }),
   });
 
-/** A worker that ran `bun test` twice (failing, then passing) and `bun run lint` failing last. */
-const seeded = Effect.gen(function* () {
+const seeded = Effect.fnUntraced(function* (
+  entries: ReadonlyArray<DomainEvent>,
+  harness: AgentSession["harness"]
+) {
   const store = yield* EventStore;
   yield* store.commit({
     commandId: CommandId.make("seed"),
@@ -92,21 +104,32 @@ const seeded = Effect.gen(function* () {
             registeredAt: AT,
           }),
         }),
-        DomainEvent.cases.SessionCreated.make({ session }),
-        turn("t1", 0),
-        ran("t1", "first", "bun test", 1),
-        turn("t2", 1),
-        ran("t2", "second", "bun test", 0),
-        ran("t2", "lint", "bun run lint", 2),
+        DomainEvent.cases.SessionCreated.make({ session: session(harness) }),
+        ...entries,
       ]),
   });
 
   return store;
 });
 
-const inStore = <A, E>(f: (store: EventStore["Service"]) => Effect.Effect<A, E>) =>
+/** Two runs of `bun test` (last passed) and one failed `bun run lint`. */
+const defaultEntries = [
+  turn("t1", 0),
+  ran("t1", "first", "bun test", 1),
+  turn("t2", 1),
+  ran("t2", "second", "bun test", 0),
+  ran("t2", "lint", "bun run lint", 2),
+];
+
+const inStore = <A, E>(
+  f: (store: EventStore["Service"]) => Effect.Effect<A, E>,
+  entries: ReadonlyArray<DomainEvent> = defaultEntries,
+  harness: AgentSession["harness"] = "codex"
+) =>
   Effect.runPromise(
-    Effect.flatMap(seeded, f).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+    Effect.flatMap(seeded(entries, harness), f).pipe(
+      Effect.provide(EventStore.layerSqlite(":memory:"))
+    )
   );
 
 const codes = (error: ConstellationRejected) => error.findings.map((f) => f.code);
@@ -140,6 +163,278 @@ test("a receipt by item id finds that item; an unknown or failing command is ref
 
   expect(codes(failing)).toEqual(["E-RECEIPT-FAILED"]);
   expect(failing.findings[0]?.message).toContain("exited 2");
+});
+
+const FxRun = Schema.Struct({
+  command: Schema.String,
+  itemId: Schema.String,
+  output: Schema.String,
+});
+
+const FxBlobs = Schema.Record(Schema.String, Schema.String);
+
+const decodeFxCase = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.String,
+      ...FxRun.fields,
+      blobs: Schema.optional(FxBlobs),
+      exitCode: Schema.Int,
+      updates: Schema.Array(Schema.Unknown),
+    })
+  )
+);
+
+const fxCases = readFileSync(
+  new URL("../harness/acp/testing/fixtures/fx-command-receipts.jsonl", import.meta.url),
+  "utf8"
+)
+  .trim()
+  .split("\n")
+  .map((line) => decodeFxCase(line));
+
+const readInterleaved = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      updates: Schema.Array(Schema.Unknown),
+      blobs: FxBlobs,
+      runs: Schema.Array(
+        Schema.Struct({ ...FxRun.fields, backgroundTaskId: Schema.String, digest: Schema.String })
+      ),
+    })
+  )
+);
+
+const interleaved = readInterleaved(
+  readFileSync(
+    new URL("../harness/acp/testing/fixtures/fx-interleaved-receipts.json", import.meta.url),
+    "utf8"
+  )
+);
+
+const FX_SESSION = "FixtureFxRun";
+
+const replay = (
+  updates: ReadonlyArray<unknown>,
+  harness: "fx" | "cursor" = "fx",
+  fxHome?: string
+) => {
+  const turnId = TurnId.make("fx-turn");
+  const entries: Array<DomainEvent> = [turn(turnId, 0)];
+
+  const translator = newTranslator("/session-cwd", {
+    harness,
+    fxOutput: fxHome === undefined ? undefined : fxCommandReplay(fxHome, FX_SESSION),
+    emit: (event) => {
+      if (HarnessEvent.$is("ItemCompleted")(event))
+        entries.push(
+          DomainEvent.cases.TurnItemCompleted.make({
+            sessionId: WORKER,
+            turnId: event.turnId,
+            subagentId: null,
+            item: event.item,
+          })
+        );
+    },
+    onModeChanged: () => {},
+    onConfigOptions: () => {},
+  });
+
+  const decodeUpdate = Schema.decodeUnknownSync(SessionUpdate);
+
+  for (const update of updates) translator.update(turnId, decodeUpdate(update));
+  translator.endTurn(turnId);
+
+  return entries;
+};
+
+const replayBlobs = (updates: ReadonlyArray<unknown>, blobs: typeof FxBlobs.Type = {}) => {
+  const home = newTempDir("fx-claim-replay-");
+  const dir = join(home, "sessions", "v2", FX_SESSION, "blobs");
+
+  try {
+    mkdirSync(dir, { recursive: true });
+
+    for (const [digest, bytes] of Object.entries(blobs))
+      writeFileSync(join(dir, digest), Buffer.from(bytes, "hex"));
+
+    return replay(updates, "fx", home);
+  } finally {
+    removeTempDir(home);
+  }
+};
+
+const readReceipt = Effect.fnUntraced(function* (store: EventStore["Service"], command: string) {
+  const ref = yield* receiptItem(store, HOST, WORKER, { command });
+  const byId = yield* receiptItem(store, HOST, WORKER, { itemId: ref.itemId });
+  expect(byId).toEqual(ref);
+  const model = yield* store.model;
+  const checks = yield* recordedChecks(store, HOST, model, [ref]);
+  const graph = claimed().graph;
+  const attempt = graph.attempts[0]!;
+  const receipt = CheckReceipt.cases.Verified.make({ label: "checks", item: ref });
+  expect(weighReceipts(graph, attempt, checks, [receipt])).toMatchObject({
+    tier: "verified",
+    refusals: [],
+  });
+
+  return checks[0]?.item;
+});
+
+test("interleaved fx background receipts preserve each run's launch, wait and final output", async () => {
+  const items = await inStore(
+    (store) => Effect.forEach(interleaved.runs, ({ command }) => readReceipt(store, command)),
+    replayBlobs(interleaved.updates, interleaved.blobs),
+    "fx"
+  );
+
+  expect(items).toMatchObject(
+    interleaved.runs.map(({ command, itemId, output, backgroundTaskId }) => ({
+      id: itemId,
+      command,
+      output,
+      backgroundTaskId,
+      exitCode: 0,
+    }))
+  );
+});
+
+test.each(["missing", "corrupt"])(
+  "a %s fx replay cannot verify the final slice alone",
+  async (kind) => {
+    const [first, second] = interleaved.runs;
+
+    if (!first || !second) throw new Error("expected two fx runs");
+    const secondBlob = interleaved.blobs[second.digest];
+
+    if (secondBlob === undefined) throw new Error("expected a replay for the second fx run");
+    const blobs = { [second.digest]: secondBlob };
+
+    if (kind === "corrupt") blobs[first.digest] = secondBlob;
+
+    const refusal = await inStore(
+      Effect.fnUntraced(function* (store) {
+        yield* readReceipt(store, second.command);
+
+        return yield* Effect.flip(receiptItem(store, HOST, WORKER, { command: first.command }));
+      }),
+      replayBlobs(interleaved.updates, blobs),
+      "fx"
+    );
+
+    expect(codes(refusal)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  }
+);
+
+test.each(fxCases.filter(({ exitCode }) => exitCode === 0))(
+  "$name resolves to the recorded output and stays Verified",
+  async ({ command, itemId, output, updates, blobs }) => {
+    const item = await inStore(
+      (store) => readReceipt(store, command),
+      replayBlobs(updates, blobs),
+      "fx"
+    );
+
+    expect(item).toMatchObject({ id: itemId, command, cwd: "/fixture/repo", exitCode: 0 });
+    expect(TurnItem.guards.CommandExecution(item) ? item.output : null).toContain(output);
+  }
+);
+
+test.each(fxCases.filter(({ exitCode }) => exitCode !== 0))(
+  "$name is refused as failed rather than unknown",
+  async ({ command, exitCode, updates, blobs }) => {
+    const refusal = await inStore(
+      (store) => Effect.flip(receiptItem(store, HOST, WORKER, { command })),
+      replayBlobs(updates, blobs),
+      "fx"
+    );
+
+    expect(codes(refusal)).toEqual(["E-RECEIPT-FAILED"]);
+    expect(refusal.findings[0]?.message).toContain(`exited ${exitCode}`);
+  }
+);
+
+const redirected = fxCases[0]!;
+
+const nextFxRun = (run: ReturnType<typeof decodeFxCase>) => {
+  const decodeUpdate = Schema.decodeUnknownSync(SessionUpdate);
+  const decodeResult = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown));
+
+  return run.updates.map((raw) => {
+    const update = decodeUpdate(raw);
+
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")
+      return raw;
+    const toolCallId = `${update.toolCallId}-retry`;
+
+    if (update.toolCallId !== run.itemId) return { ...update, toolCallId };
+
+    if (update.sessionUpdate === "tool_call")
+      return { ...update, toolCallId, rawInput: { action: "interact", session_id: "shell-retry" } };
+
+    return {
+      ...update,
+      toolCallId,
+      command_result: {
+        ...decodeResult(update.command_result),
+        output_file: `fx-command-replay-000000000000-${"0".repeat(64)}.bin`,
+      },
+    };
+  });
+};
+
+test("an unavailable newest fx replay does not verify an earlier run of the same command", async () => {
+  const entries = replayBlobs([...redirected.updates, ...nextFxRun(redirected)], redirected.blobs);
+
+  const result = await inStore(
+    Effect.fnUntraced(function* (store) {
+      const older = yield* receiptItem(store, HOST, WORKER, { itemId: redirected.itemId });
+      const newestId = `${redirected.itemId}-retry`;
+
+      const byCommand = yield* Effect.result(
+        receiptItem(store, HOST, WORKER, { command: redirected.command })
+      );
+
+      const newest = yield* Effect.flip(receiptItem(store, HOST, WORKER, { itemId: newestId }));
+
+      return { older, byCommand, newest };
+    }),
+    entries,
+    "fx"
+  );
+
+  expect(result.older.itemId).toBe(redirected.itemId);
+  expect(codes(result.newest)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  expect(
+    Result.match(result.byCommand, {
+      onFailure: codes,
+      onSuccess: (ref) => [ref.itemId],
+    })
+  ).toEqual(["E-RECEIPT-UNKNOWN"]);
+});
+
+test("a newer unfinished fx run leaves the previous completed receipt available", async () => {
+  const entries = replayBlobs(
+    [...redirected.updates, ...nextFxRun(redirected).slice(0, -1)],
+    redirected.blobs
+  );
+
+  const item = await inStore((store) => readReceipt(store, redirected.command), entries, "fx");
+
+  expect(item?.id).toBe(redirected.itemId);
+});
+
+test.each([
+  ["a background launch without the finished result", "fx", redirected.updates.slice(0, -1)],
+  ["the fx extension on another ACP Harness", "cursor", redirected.updates],
+] as const)("a receipt still refuses %s", async (_name, harness, updates) => {
+  const refusal = await inStore(
+    (store) => Effect.flip(receiptItem(store, HOST, WORKER, { command: redirected.command })),
+    replay(updates, harness),
+    harness
+  );
+
+  expect(codes(refusal)).toEqual(["E-RECEIPT-UNKNOWN"]);
 });
 
 test("a claim's commits are the ones on head its base lacks, oldest first", async () => {

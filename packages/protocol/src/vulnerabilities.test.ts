@@ -19,6 +19,8 @@ import {
   VulnerabilityFix,
 } from "./vulnerabilities.ts";
 
+import { VulnerabilityRowView } from "./vulnerabilityToolView.ts";
+
 const AT = "2026-12-04T10:00:00.000Z";
 
 const workspaceId = WorkspaceId.make("w1");
@@ -88,6 +90,27 @@ const vulnerability = (
     updatedAt: AT,
     ...change,
   });
+
+test("pre-existing is preserved on the wire without requiring it in older payloads", () => {
+  const existing = vulnerability(1, { preExisting: true });
+  const encode = Schema.encodeSync(Vulnerability);
+  const decode = Schema.decodeUnknownSync(Vulnerability);
+  const readRow = Schema.decodeUnknownSync(VulnerabilityRowView);
+
+  const row = {
+    id: existing.id,
+    title: existing.title,
+    severity: existing.severity,
+    evidence: "reasoned",
+    status: existing.status,
+    where: null,
+  };
+
+  expect(decode(encode(existing)).preExisting).toBe(true);
+  expect(decode(encode(vulnerability(2))).preExisting).toBeUndefined();
+  expect(readRow({ ...row, preExisting: true }).preExisting).toBe(true);
+  expect(readRow(row).preExisting).toBeUndefined();
+});
 
 interface FixCase {
   readonly name: string;

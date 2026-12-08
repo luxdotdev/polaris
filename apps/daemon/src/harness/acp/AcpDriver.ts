@@ -141,7 +141,7 @@ export const makeAcpDriver = (
         const { conn } = yield* harness.processPerSession ? startAgent() : RcRef.get(agent);
         const cwd = options.listCwd ?? join(polarisHome(), "acp", harness.kind);
         mkdirSync(cwd, { recursive: true });
-        const session = yield* newSession(conn, harness, cwd);
+        const session = yield* newSession(conn, harness, { cwd, mcpServers: [] });
 
         yield* conn.closeSession(session.sessionId);
 

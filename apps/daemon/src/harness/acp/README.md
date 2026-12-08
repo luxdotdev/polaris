@@ -19,10 +19,26 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `prompt.ts` | A Turn's prompt as content blocks: text, images inline when the agent takes them, other attachments as links. |
 | `elicitation.ts` | A form the agent asks the user to fill in (`elicitation/create`) as a question, and the decision as its content. |
 | `translate.ts` | `session/update` → `HarnessEvent`s. |
+| `fxCommandResult.ts` | fx's native shell completion metadata, including a background command's result on `shell interact`. |
 | `permissions.ts` | Which requests Polaris answers itself by permission mode, how a request reads as an approval, which option a decision picks. |
 | `models.ts` | Models and effort from session config options. |
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against `@agentclientprotocol/sdk`'s types (a type-only dev dependency: nothing from it loads at runtime). |
 | `testing/` | `fakeAgent.ts`, a scriptable ACP agent run as a real process, and test helpers. |
+
+fx sends a background command's original command and exit code on the final `shell interact`
+update. The launch does not identify the shell process on ACP, and each update exposes only a
+slice of the output. The final update's `command_result.output_file` identifies the run's full
+replay in the active fx session's blob directory. The Daemon reads that bounded, content-addressed
+file, checks its frame lengths and byte counts, and records the combined output on the completion
+item. A missing, truncated, malformed, or larger-than-1-MiB replay makes the run unverifiable;
+lookup by command will not fall back to an older run. Launch and unfinished waits do not count
+as completions. See ADR 0011 for the replay's path and content checks. fx's ACP history replay
+omits `command_result`, so the Daemon cannot backfill earlier items.
+
+`fx-interleaved-receipts.json` contains redacted live frames and the original replay blobs for two
+interleaved processes, each with launch, wait and completion output. `fx-command-receipts.jsonl`
+includes another live capture; the C, S1R-1 and A46 cases reconstruct the ACP envelope and
+portable excerpts from their original output recorded in `~/.fx/sessions`.
 
 ## Process model
 
@@ -58,7 +74,9 @@ Every session gets the Daemon's MCP servers in the `mcpServers` of `session/new`
 | `polaris_simulator` | bridge to the session's Simulator URL | the Host can run Simulators |
 | `polaris_desktop` | bridge to the session's computer use URL | the Host has a desktop: every tool when Ready, `request_computer_use` when Off or NeedsSetup |
 
-That is Cursor CLI and Copilot; Antigravity CLI gets them all behind one gateway entry (below). A read-only session gets none (the driver refuses to open one anyway). A missing Browser, Simulator or desktop server leaves its entry out; a Constellation attachment whose entry can't be written fails the open, since a worker without its tools can't claim.
+That is Cursor CLI, Copilot and fx; Antigravity CLI gets them all behind one gateway entry (below). A read-only session gets none (the driver refuses to open one anyway). A missing Browser, Simulator or desktop server leaves its entry out; a Constellation attachment whose entry can't be written fails the open, since a worker without its tools can't claim.
+
+**fx workers.** The driver sends `_meta.fx.profileMcpServers: true` on new, resume and load for an fx session with a Worker attachment. [fx ACP](https://fx.sh/docs/using-fx/acp#mcp-servers) otherwise omits the user's profile servers even when `fx mcp list` shows them signed in. fx reads its own profile and saved sign-ins; Polaris reads neither, adds no credentials or environment variables, and still passes its own stdio entries in `mcpServers`.
 
 **The bridge.** The Daemon's servers are loopback HTTP whose URL path is the session's token. `polaris mcp-bridge <file>` (`cli/mcpBridge.ts`) is a stdio MCP server that posts each JSON-RPC line to the URL in `<file>` and writes the answer back; requests run side by side, `notifications/cancelled` is forwarded and then aborts the request in flight, and a Daemon that is gone or a revoked token answers the request with a JSON-RPC error. It refuses a URL that isn't `http://127.0.0.1`.
 

@@ -15,6 +15,7 @@ import {
   type RiskSummaryId,
   type VulnerabilityId,
   type WorkspaceId,
+  type WorktreeId,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, type Stream } from "effect";
 import type { ServiceError } from "../services.ts";
@@ -23,6 +24,7 @@ import type { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 
 export interface VulnerabilityRequest {
   readonly workspaceId: WorkspaceId;
+  readonly worktreeId?: WorktreeId | undefined;
   readonly caller: VulnerabilityCaller;
   /** Makes a retry apply once; null for the Daemon's own changes. */
   readonly commandId: CommandId | null;
@@ -44,6 +46,7 @@ type Failure = VulnerabilityRefused | NotFound | ServiceError;
 /** An import as an entry point asks for it (ENG-1087). */
 export interface ImportRequest {
   readonly workspaceId: WorkspaceId;
+  readonly worktreeId?: WorktreeId | undefined;
   readonly caller: VulnerabilityCaller;
   readonly commandId: CommandId | null;
   readonly path: string;
@@ -69,7 +72,11 @@ export class Vulnerabilities extends Context.Service<
     readonly importReport: (request: ImportRequest) => Effect.Effect<VulnerabilityImport, Failure>;
     /** `sessionId` as the caller of an agent tool; NotFound when this Host doesn't hold it. */
     readonly agent: (sessionId: SessionId) => Effect.Effect<AgentCaller, NotFound>;
-    readonly book: (workspaceId: WorkspaceId) => Effect.Effect<VulnerabilityBook, NotFound>;
+    readonly book: (
+      workspaceId: WorkspaceId,
+      worktreeId?: WorktreeId,
+      sessionId?: SessionId
+    ) => Effect.Effect<VulnerabilityBook, NotFound>;
     /**
      * `book` as `sessionId` may see it: a pair's worker of a running paired Sweeps review Task
      * gets nothing only its sibling pairs produced (`pairingVisibility`).
@@ -79,7 +86,10 @@ export class Vulnerabilities extends Context.Service<
       book: VulnerabilityBook
     ) => Effect.Effect<VulnerabilityBook>;
     /** The list, then the records each later change touched. */
-    readonly watch: (workspaceId: WorkspaceId) => Stream.Stream<VulnerabilityFeedItem, NotFound>;
+    readonly watch: (
+      workspaceId: WorkspaceId,
+      worktreeId?: WorktreeId
+    ) => Stream.Stream<VulnerabilityFeedItem, NotFound>;
     /**
      * Link a Risk Finding on a fixing change to its Vulnerability: the Finding takes its
      * Severity in the same commit. For the Daemon and the user, never an agent. NotFound

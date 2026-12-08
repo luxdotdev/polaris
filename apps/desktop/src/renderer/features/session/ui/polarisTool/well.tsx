@@ -54,12 +54,18 @@ export const Segments = ({
   segments.length === 0 ? null : (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
       {segments.map((segment, i) => (
-        <span key={i} className="flex min-w-0 items-center gap-1.5">
+        <span
+          key={i}
+          className={cn(
+            "flex items-center gap-1.5",
+            segment.severity === undefined ? "min-w-0" : "shrink-0"
+          )}
+        >
           {segment.hue === undefined ? null : <HueDot kind={segment.hue} />}
           {segment.severity === undefined ? (
             <SegmentText segment={segment} />
           ) : (
-            <SeverityBadge severity={segment.severity} className="pr-2" />
+            <SeverityBadge severity={segment.severity} />
           )}
         </span>
       ))}
