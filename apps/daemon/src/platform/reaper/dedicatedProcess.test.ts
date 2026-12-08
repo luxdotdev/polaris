@@ -39,7 +39,7 @@ test("teardown escalates against captured descendants after the agent exits", as
     signalGroup: (pgid, signal) => {
       if (![...rows.values()].some(({ group }) => group === pgid)) return "absent";
 
-      if (signal === "SIGTERM") {
+      if (pgid === 10 && signal === "SIGTERM") {
         exitCode = 0;
         rows.delete(10);
         rows.set(20, row(1, 20, "b"));
@@ -47,7 +47,9 @@ test("teardown escalates against captured descendants after the agent exits", as
         rows.set(50, row(1, 50, "unrelated"));
       }
 
-      if (signal === "SIGKILL") rows.delete(40);
+      if (signal === "SIGKILL") {
+        for (const [pid, status] of rows) if (status.group === pgid) rows.delete(pid);
+      }
 
       return "sent";
     },
@@ -56,6 +58,37 @@ test("teardown escalates against captured descendants after the agent exits", as
   await stopPosixTree(root, tree);
 
   expect([...rows.keys()]).toEqual([50]);
+});
+
+test("retirement clears a captured tool group even after its leader exits", async () => {
+  const root = { pid: 10, exitCode: 0, signalCode: null };
+
+  const rows = new Map<number, ProcessStatus>([
+    [10, { parentPid: 2, group: 10, started: "root", dead: false }],
+    [20, { parentPid: 10, group: 20, started: "tool", dead: false }],
+  ]);
+
+  const tree = new OwnedProcessTree(root.pid, {
+    status: (pid) => rows.get(pid),
+    children: (pid) => [...rows.keys()].filter((child) => rows.get(child)?.parentPid === pid),
+    signal: (pid) => void rows.delete(pid),
+    signalGroup: (pgid, signal) => {
+      const members = [...rows].filter(([, row]) => row.group === pgid);
+
+      if (signal === "SIGKILL") for (const [pid] of members) rows.delete(pid);
+
+      return members.length ? "sent" : "absent";
+    },
+  });
+
+  tree.capture();
+  rows.delete(10);
+  rows.delete(20);
+  rows.set(21, { parentPid: 1, group: 20, started: "helper", dead: false });
+  rows.set(30, { parentPid: 1, group: 30, started: "unrelated", dead: false });
+
+  expect(await stopPosixTree(root, tree)).toBe(true);
+  expect([...rows.keys()]).toEqual([30]);
 });
 
 test.each(["new leader", "observed empty"])(
@@ -74,7 +107,15 @@ test.each(["new leader", "observed empty"])(
       status: (pid) => rows.get(pid),
       children: () => [],
       signal: (pid) => void rows.delete(pid),
-      signalGroup: (_, signal) => {
+      signalGroup: (pgid, signal) => {
+        if (pgid !== root.pid) {
+          const members = [...rows].filter(([, status]) => status.group === pgid);
+
+          if (signal !== 0) for (const [pid] of members) rows.delete(pid);
+
+          return members.length ? "sent" : "absent";
+        }
+
         if (!groupReused) {
           rows.set(30, { parentPid: 1, group: 10, started: "unrelated", dead: false });
           groupReused = true;

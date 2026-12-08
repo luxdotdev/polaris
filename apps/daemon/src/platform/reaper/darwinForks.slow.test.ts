@@ -22,13 +22,13 @@ test.skipIf(process.platform !== "darwin")(
     );
 
     try {
-      watcher?.watch(child.pid);
-      expect(watcher?.changed()).toBe(false);
+      expect(watcher?.watch(child.pid)).toBe(true);
+      expect(watcher?.poll()).toBeUndefined();
       void child.stdin.end();
       const stdout = readLines(child.stdout);
       expect((await stdout.next()).value).toBe("forked");
       expect(child.exitCode).toBeNull();
-      expect(watcher?.changed()).toBe(true);
+      expect(watcher?.poll()).toEqual({ forks: new Set([child.pid]), complete: true });
       await stdout.return(undefined);
     } finally {
       watcher?.close();

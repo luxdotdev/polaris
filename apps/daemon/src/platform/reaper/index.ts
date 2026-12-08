@@ -18,6 +18,8 @@ interface OwnedOptions<In extends Stdio, Err extends Stdio> {
   readonly stdin: In;
   readonly stdout: "pipe";
   readonly stderr: Err;
+  /** Dedicated Harnesses must not claim tool cleanup if macOS lost fork evidence. */
+  readonly confirmToolForks?: boolean;
 }
 
 interface OwnedProcess<In extends Stdio, Err extends Stdio> {
@@ -109,7 +111,7 @@ export const spawnOwnedProcess = <In extends Stdio, Err extends Stdio>(
     env: { ...childEnv(options.env), [OWNER_ENV]: owner },
   });
 
-  const tracking = trackDarwinProcess(child, owner);
+  const tracking = trackDarwinProcess(child, owner, options.confirmToolForks);
   void child.exited.then(tracking.retire);
 
   return { child, ...tracking };
