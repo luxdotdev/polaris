@@ -11,6 +11,7 @@ import { InstrumentSheet, SheetHeader, Well } from "../sheet";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { displayPath, type SheetHost, type Target } from "./model.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 /** "4 ms" while connected; otherwise the state, as Hosts words it. */
 export const hostReadout = (host: SheetHost): string =>
@@ -39,14 +40,9 @@ const HostGroup = ({
   return (
     <View style={styles.group}>
       <View style={styles.kicker}>
-        <Text
-          style={styles.hostName}
-          numberOfLines={1}
-          ellipsizeMode="middle"
-          maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-        >
-          {host.hostName.toUpperCase()}
-        </Text>
+        <SectionHeader style={styles.hostName} numberOfLines={1}>
+          {host.hostName}
+        </SectionHeader>
         {off ? <StateDot state={host.state} /> : null}
         <Text
           maxFontSizeMultiplier={CHROME_TEXT_SCALE}
@@ -172,16 +168,7 @@ const useStyles = themedStyles((colours) => ({
     paddingHorizontal: 8,
     paddingTop: 6,
   },
-  hostName: {
-    flexShrink: 1,
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    color: colours.textSubtle,
-    flex: 1,
-  },
+  hostName: { flex: 1, flexShrink: 1 },
   readout: { fontFamily: mobileFont.mono, fontSize: 11, lineHeight: 14, color: colours.textFaint },
   well: { paddingVertical: 0, paddingHorizontal: 0, gap: 0 },
   dim: { opacity: 0.55 },

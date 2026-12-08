@@ -8,7 +8,7 @@ export type SectionKind = "working" | "recent";
 
 export interface HomeSection {
   readonly kind: SectionKind;
-  /** The section's mono kicker: "Working · 3", or "Recent", which is capped. */
+  /** The section header: "Working · 3", or "Recent". */
   readonly label: string;
   readonly data: ReadonlyArray<HomeRow>;
 }

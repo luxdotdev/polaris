@@ -6,8 +6,9 @@ import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Linking, Pressable, Text, View } from "react-native";
 import { Celestial, sessionCelestial } from "../celestial";
 import { themedStyles } from "../theme/index.ts";
-import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import type { NotReadyHarness } from "./harness.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 const HarnessWell = ({ harness }: { readonly harness: NotReadyHarness }) => {
   const styles = useStyles();
@@ -51,9 +52,7 @@ export const NotReadyPanel = ({
 
   return (
     <View style={styles.panel}>
-      <Text style={styles.kicker} numberOfLines={2} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-        {`No harness ready on ${hostName}`.toUpperCase()}
-      </Text>
+      <SectionHeader numberOfLines={2}>No harness ready on {hostName}</SectionHeader>
       <Text style={styles.lead} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         Install or sign in to a harness on {hostName}, then check again.
       </Text>
@@ -79,14 +78,6 @@ const useStyles = themedStyles((colours) => ({
     borderWidth: 1,
     borderColor: colours.hairline,
     backgroundColor: colours.panel,
-  },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    color: colours.textSubtle,
   },
   lead: { ...mobileType.callout, color: colours.textDefault },
   well: {
