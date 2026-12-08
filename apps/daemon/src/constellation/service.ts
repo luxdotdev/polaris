@@ -76,6 +76,8 @@ import {
   withNavigatorRelease,
 } from "./navigator/index.ts";
 
+import { Availability } from "../harness/availability/Availability.ts";
+import { HarnessRegistry } from "../services.ts";
 import { selectLeadSeat } from "./navigator/selection.ts";
 
 export const canRead = (binding: ConstellationBinding, record: ConstellationRecord) =>
@@ -204,6 +206,13 @@ const make = Effect.gen(function* () {
   const runtime = yield* ConstellationRuntime;
   const liveness = yield* ConstellationLiveness;
   const branches = yield* ConstellationBranchStatus;
+
+  // MCP commands run outside this Layer. Keep the services, not a snapshot of their data.
+  const seatServices = {
+    availability: Option.getOrUndefined(yield* Effect.serviceOption(Availability)),
+    registry: Option.getOrUndefined(yield* Effect.serviceOption(HarnessRegistry)),
+  };
+
   // Absent only where no Harness runs Turns; the Lead's first Turn is then committed, not run.
   const sessionEffects = yield* Effect.serviceOption(ConstellationSessionEffects);
   // Absent where no worktrees are placed: no worktree cleanup runs, so none is reported.
@@ -475,7 +484,12 @@ const make = Effect.gen(function* () {
       source.state !== "archived" &&
       !before.constellations.has(input.constellationId) &&
       (binding.kind === "user" || binding.sessionId === source.id)
-        ? yield* selectLeadSeat(source, start.settings?.navigatorLead, defaults.navigatorLead)
+        ? yield* selectLeadSeat(
+            seatServices,
+            source,
+            start.settings?.navigatorLead,
+            defaults.navigatorLead
+          )
         : null;
 
     const decide = (

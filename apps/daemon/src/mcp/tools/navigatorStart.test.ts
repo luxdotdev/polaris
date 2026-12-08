@@ -3,12 +3,19 @@ import { join } from "node:path";
 import {
   ConstellationId,
   ConstellationSettings,
+  HarnessAvailability,
   HarnessSelection,
+  HostHarnesses,
+  Model,
   ModelId,
   PlanOperation,
 } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
-import { CID, WS, task } from "../../engine/constellation.testing.ts";
+import { Effect, Layer, Schema, Stream } from "effect";
+import { AT, CID, WS, task } from "../../engine/constellation.testing.ts";
+import { Availability } from "../../harness/availability/Availability.ts";
+import { HarnessError } from "../../harness/HarnessDriver.ts";
+import { HarnessRegistry } from "../../services.ts";
+import { makeFakeDriver } from "../../engine/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import {
   ConstellationDefaultsPath,
@@ -53,7 +60,8 @@ const withPlan = <A>(
     plan: Plan,
     schema: BoundTool["inputSchema"]
   ) => Effect.Effect<A, unknown, EventStore | Constellations>,
-  defaults: ConstellationSettings = hostDefaults
+  defaults: ConstellationSettings = hostDefaults,
+  harnesses?: Layer.Layer<Availability | HarnessRegistry>
 ) =>
   withStore((run, _ran, dir) => {
     const path = join(dir, "settings.json");
@@ -88,7 +96,7 @@ const withPlan = <A>(
         );
       }).pipe(Effect.provideService(ConstellationDefaultsPath, path))
     );
-  });
+  }, harnesses);
 
 const graphOf = (id: ConstellationId) =>
   Effect.gen(function* () {
@@ -141,6 +149,126 @@ describe("plan start under the Host's Navigator setting", () => {
       unknown: [],
       bothWays: true,
     });
+  });
+
+  test.each([
+    {
+      name: "uses the newly ready Harness",
+      ready: true,
+      override: false,
+      harness: "codex",
+      model: null,
+    },
+    {
+      name: "uses a compatible model on the same Harness",
+      ready: false,
+      override: false,
+      harness: "claude",
+      model: "sonnet",
+    },
+    {
+      name: "keeps the Host's override despite a ready Harness",
+      ready: true,
+      override: true,
+      harness: "claude",
+      model: "opus",
+    },
+  ])("bound plan $name for the committed Lead", async (c) => {
+    let codexReady = false;
+
+    const driver = {
+      ...makeFakeDriver("claude").driver,
+      validatePermissionMode: ({ model }: { model: string | null }) =>
+        model === "haiku"
+          ? Effect.fail(
+              new HarnessError({
+                harness: "claude",
+                message: "Haiku does not support auto mode",
+              })
+            )
+          : Effect.void,
+      listModels: Effect.succeed(
+        ["haiku", "sonnet"].map((id) =>
+          Model.make({
+            id,
+            name: id,
+            description: null,
+            efforts: [],
+            defaultEffort: null,
+            isDefault: false,
+          })
+        )
+      ),
+    };
+
+    const report = () =>
+      HostHarnesses.make({
+        checkedAt: AT,
+        harnesses: [
+          HarnessAvailability.make({
+            harness: "codex",
+            status: codexReady ? "ready" : "needs-sign-in",
+            version: null,
+            minVersion: "0.0.0",
+            olderThanTested: null,
+            signInKind: null,
+            detail: null,
+            signInArgv: null,
+            permissionModes: ["auto"],
+          }),
+        ],
+      });
+
+    const harnesses = Layer.merge(
+      Layer.succeed(Availability)({ get: () => Effect.sync(report), changes: Stream.empty }),
+      Layer.succeed(HarnessRegistry)({
+        get: () => Effect.succeed(driver),
+        all: Effect.succeed([driver]),
+      })
+    );
+
+    const defaults = ConstellationSettings.make({
+      navigator: true,
+      navigatorLead: c.override ? UI : null,
+    });
+
+    await withPlan(
+      (plan) =>
+        Effect.gen(function* () {
+          // Change readiness after the service is constructed: a start needs the current Host report.
+          codexReady = c.ready;
+
+          const result = yield* Effect.promise(() =>
+            plan({
+              start: {
+                name: "Importer",
+                settings: c.override
+                  ? { navigator: true }
+                  : { navigator: true, navigatorLead: null },
+              },
+              operations: [],
+            })
+          );
+
+          expect(result.isError ?? false).toBe(false);
+          const model = yield* (yield* EventStore).model;
+          expect(model.constellations.get(CID)?.graph).toMatchObject({
+            navigatorSessionId: NAV,
+            leadSessionId: LEAD,
+          });
+          expect(model.sessions.get(NAV)?.session).toMatchObject({
+            harness: "claude",
+            model: "opus",
+          });
+          expect(model.sessions.get(LEAD)?.session).toMatchObject({
+            harness: c.harness,
+            model: c.model,
+            permissionMode: "auto",
+          });
+        }),
+      defaults,
+      harnesses
+    );
   });
 
   test("a start with brief and no workspaceId hands the brief to the new Lead", async () => {

@@ -15,6 +15,8 @@ import {
 } from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { AT, C, CID, HOST, WS } from "../../engine/constellation.testing.ts";
+import type { Availability } from "../../harness/availability/Availability.ts";
+import type { HarnessRegistry } from "../../services.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
@@ -131,14 +133,20 @@ export const withStore = async <A>(
     run: <B, E>(effect: Effect.Effect<B, E, EventStore | Constellations>) => Promise<B>,
     ran: Array<Turn>,
     dir: string
-  ) => Promise<A>
+  ) => Promise<A>,
+  harnesses: Layer.Layer<Availability | HarnessRegistry> = Layer.empty
 ) => {
   const dir = newTempDir("navigator-start-");
   const ran: Array<Turn> = [];
 
   try {
     return await body(
-      (effect) => Effect.runPromise(effect.pipe(Effect.provide(layer(join(dir, "s.sqlite"), ran)))),
+      (effect) =>
+        Effect.runPromise(
+          effect.pipe(
+            Effect.provide(layer(join(dir, "s.sqlite"), ran).pipe(Layer.provide(harnesses)))
+          )
+        ),
       ran,
       dir
     );

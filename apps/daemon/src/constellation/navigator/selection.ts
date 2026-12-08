@@ -4,11 +4,11 @@ import {
   type HarnessKind,
   scopeCovers,
 } from "@polaris/protocol";
-import { Duration, Effect, Option } from "effect";
-import { Availability } from "../../harness/availability/Availability.ts";
+import { Duration, Effect } from "effect";
+import type { Availability } from "../../harness/availability/Availability.ts";
 import type { HarnessDriver } from "../../harness/HarnessDriver.ts";
 import { driverCapabilities } from "../../harness/capabilities.ts";
-import { HarnessRegistry } from "../../services.ts";
+import type { HarnessRegistry } from "../../services.ts";
 import { constellationRoleFinding } from "../decision.ts";
 
 const compatible = (harness: HarnessKind, navigator: AgentSession) =>
@@ -50,10 +50,17 @@ const differentModel = Effect.fnUntraced(function* (
   return null;
 });
 
+interface SeatServices {
+  readonly availability: Availability["Service"] | undefined;
+  readonly registry: HarnessRegistry["Service"] | undefined;
+}
+
 /** The existing session becomes Navigator; only the fresh Lead's selection may change. */
-const selectNavigatorLead = Effect.fnUntraced(function* (navigator: AgentSession) {
-  const availability = yield* Effect.serviceOption(Availability);
-  const report = Option.isSome(availability) ? yield* availability.value.get("cache-only") : null;
+const selectNavigatorLead = Effect.fnUntraced(function* (
+  navigator: AgentSession,
+  { availability, registry }: SeatServices
+) {
+  const report = availability === undefined ? null : yield* availability.get("cache-only");
 
   const alternative = report?.harnesses.find(
     (row) =>
@@ -65,12 +72,9 @@ const selectNavigatorLead = Effect.fnUntraced(function* (navigator: AgentSession
 
   if (alternative !== undefined) return HarnessSelection.make({ harness: alternative.harness });
 
-  if (!compatible(navigator.harness, navigator)) return null;
-  const registry = yield* Effect.serviceOption(HarnessRegistry);
+  if (registry === undefined || !compatible(navigator.harness, navigator)) return null;
 
-  if (Option.isNone(registry)) return null;
-
-  return yield* registry.value.get(navigator.harness).pipe(
+  return yield* registry.get(navigator.harness).pipe(
     Effect.flatMap((driver) => differentModel(driver, navigator)),
     Effect.timeoutOrElse({ duration: Duration.seconds(3), orElse: () => Effect.succeed(null) }),
     Effect.orElseSucceed(() => null)
@@ -78,11 +82,12 @@ const selectNavigatorLead = Effect.fnUntraced(function* (navigator: AgentSession
 });
 
 export const selectLeadSeat = (
+  services: SeatServices,
   navigator: AgentSession,
   override: HarnessSelection | null | undefined,
   host: HarnessSelection | null | undefined
 ) => {
   const selection = override === undefined ? host : override;
 
-  return selection == null ? selectNavigatorLead(navigator) : Effect.succeed(selection);
+  return selection == null ? selectNavigatorLead(navigator, services) : Effect.succeed(selection);
 };
