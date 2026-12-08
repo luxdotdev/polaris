@@ -9,6 +9,7 @@ import { userTurn } from "./session.turns.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 import type { EngineRuntime, SignalResult } from "./runtime.ts";
 import type { TurnToRun } from "./supervisor.ts";
+import { attemptRetryGuard } from "./supervisor.retry.ts";
 
 export const turnDelivery = (
   { store, launchingArgvMode }: EngineRuntime["Service"],
@@ -35,6 +36,13 @@ export const turnDelivery = (
   });
 
   return {
+    retryGuard: Effect.flatMap(current, (record) => {
+      const turn = turnFor(record);
+
+      return turn === undefined
+        ? Effect.succeed(null)
+        : attemptRetryGuard(store, sessionId, turn.startedAt);
+    }),
     canDeliver: Effect.map(permissionMode, (mode) => mode !== null),
     permissionMode,
     selectArgvMode: (mode) => void launchingArgvMode.set(sessionId, { turnId, mode }),

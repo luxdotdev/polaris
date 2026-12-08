@@ -11,6 +11,7 @@ import { commandShortcut } from "../../../../../shared/keymap.ts";
 import { locationLabel } from "../../model/copy.ts";
 import type { VulnerabilitiesAt } from "../../model/feed.ts";
 import { Kicker } from "../bits.tsx";
+import { PreExistingLabel } from "../PreExistingLabel.tsx";
 import { Credits } from "./Credits.tsx";
 import { DismissedNote, DismissMenu, ProposalCard, useProposer } from "./Dismiss.tsx";
 import { Evidence } from "./Evidence.tsx";
@@ -120,6 +121,7 @@ export const Detail = (props: DetailProps) => {
           <SeverityBadge severity={v.severity} />
           <Badge>{v.evidence._tag}</Badge>
           <Badge>{STATUS[v.status]}</Badge>
+          {v.preExisting === true ? <PreExistingLabel /> : null}
           <span className="text-micro text-text-subtle ml-auto font-mono">
             {v.cwe === null ? v.id : `${v.cwe} · ${v.id}`}
           </span>

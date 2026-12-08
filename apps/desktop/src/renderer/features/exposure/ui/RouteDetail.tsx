@@ -5,6 +5,7 @@
 import type { ExposureRoute, Vulnerability } from "@polaris/protocol";
 import { Button, Kbd, SEVERITY_LABELS, SeverityBadge } from "@polaris/ui";
 import { commandShortcut } from "../../../../shared/keymap.ts";
+import { PreExistingLabel } from "../../vulnerabilities/ui/PreExistingLabel.tsx";
 import { probeStatus } from "../model/copy.ts";
 import { isRead } from "../model/routes.ts";
 import { ageOf, Kicker, LINK, useNow } from "./bits.tsx";
@@ -130,6 +131,7 @@ const VulnerabilityCard = ({ props }: { readonly props: DetailProps }) => {
             <span className="text-body text-text-strong min-w-0 truncate" title={v.title}>
               {v.title}
             </span>
+            {v.preExisting === true ? <PreExistingLabel /> : null}
           </div>
           <p className="text-caption text-text-subtle">
             {STATUS[v.status]} · {v.evidence._tag} · {v.id}

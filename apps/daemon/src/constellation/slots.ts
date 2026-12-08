@@ -32,6 +32,8 @@ export interface SlotSource {
 export interface HostSlots extends SlotSource {
   readonly constellations: ReadonlyMap<ConstellationId, ConstellationRecord>;
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
+  /** Counted from durable Turn items on a status read, not stored as Attempt state. */
+  readonly providerRetries?: ReadonlyMap<AttemptId, number>;
   /** What the Workspace's paired Sweeps agree on (`sweeps/status.ts`); absent when not read. */
   readonly agreements?: ReadonlyArray<SweepAgreement>;
   /** The Daemon's worker cap now (`HostResources.get`); `effective` while load holds it back. */

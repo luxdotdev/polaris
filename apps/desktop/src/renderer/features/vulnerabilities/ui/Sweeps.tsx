@@ -16,6 +16,7 @@ import {
   foundBy,
 } from "../model/coverage.ts";
 import { Age, Kicker, Runner } from "./bits.tsx";
+import { PreExistingLabel } from "./PreExistingLabel.tsx";
 import { VirtualRows } from "./VirtualRows.tsx";
 
 /** How many clean entries show before "n more". */
@@ -199,12 +200,14 @@ const Found = ({
             <button
               type="button"
               onClick={() => onOpenVulnerability(v)}
-              className="text-body text-text-default hover:text-text-strong min-w-0 flex-1 cursor-default truncate text-left"
+              className="text-body text-text-default hover:text-text-strong flex min-w-0 flex-1 cursor-default items-center gap-2 text-left"
             >
-              {v.title}
+              <span className="min-w-0 truncate" title={v.title}>
+                {v.title}
+              </span>
+              {v.preExisting === true ? <PreExistingLabel /> : null}
               {v.severity === severity ? null : (
-                <span className="text-caption text-text-subtle">
-                  {" "}
+                <span className="text-caption text-text-subtle min-w-0 truncate">
                   · {higherBy(v)} rated it {SEVERITY_LABELS[v.severity]}
                 </span>
               )}
