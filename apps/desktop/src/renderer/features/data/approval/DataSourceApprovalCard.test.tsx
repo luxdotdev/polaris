@@ -64,6 +64,18 @@ test("it names the target, who asks in glossary words, and the Host that remembe
   expect(screen.getByTestId("data-approval").textContent).toContain("Remembered on Mac Studio");
 });
 
+// ENG-1283: the footer line is a sentence-case caption; the well inside the bordered card is flat.
+test("its footer reads as a caption and its target well has no hairline inside the card", () => {
+  render(card(fresh()));
+
+  const remembered = screen.getByTestId("data-approval-remembered");
+
+  expect(remembered.textContent).toBe("Remembered on Mac Studio");
+  expect(remembered.className).not.toMatch(/uppercase|font-mono/);
+  expect(screen.getByTestId("data-approval").className).toMatch(/(^|\s)border(\s|$)/);
+  expect(screen.getByTestId("data-approval-target").className).not.toMatch(/(^|\s)border(\s|$)/);
+});
+
 test("Approve sends the scope chosen, remembered", async () => {
   render(card(fresh()));
 

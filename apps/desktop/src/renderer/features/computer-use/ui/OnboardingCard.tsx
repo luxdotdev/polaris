@@ -59,13 +59,20 @@ const Heading = ({ title, line }: { readonly title: string; readonly line: strin
   </div>
 );
 
-const Ready = ({ host, onDone }: { readonly host: HostFacts; readonly onDone: () => void }) => (
+/** The ready view, once setup here is done; its well sits on an unbordered card, so it is outlined. */
+export const Ready = ({
+  host,
+  onDone,
+}: {
+  readonly host: HostFacts;
+  readonly onDone: () => void;
+}) => (
   <Frame>
     <Heading
       title={`Computer use is ready on ${where(host)}`}
       line="The first time an agent wants an app, you'll get an approval card for it."
     />
-    <SettingsWell>
+    <SettingsWell outlined>
       {servicesOf({ accessibility: true, screenRecording: true }).map((service) => (
         <div key={service.name} className="flex items-center gap-3 px-4 py-2.5">
           <ServiceMark on />
@@ -120,7 +127,7 @@ const Live = ({
         title="Let agents use apps on this Mac"
         line={`With computer use, an agent can open an app on ${where(host)}, see it and click through it. It asks before each new app, and you watch it live in the transcript.`}
       />
-      <SettingsWell>
+      <SettingsWell outlined>
         <AllowStepView
           step={step}
           busy={actions.busy}

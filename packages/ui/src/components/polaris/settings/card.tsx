@@ -5,16 +5,24 @@ import { cn } from "../../../lib/cn";
 export interface SettingsWellProps extends HTMLAttributes<HTMLDivElement> {
   /** Rows with hairline dividers (the default), or free content such as instruments. */
   readonly rows?: boolean;
+  /** A hairline around the well, for one outside a bordered card (ENG-1283, Q3-A). */
+  readonly outlined?: boolean;
 }
 
-/** An inset well of rows inside a card. */
-export function SettingsWell({ rows = true, className, ...props }: SettingsWellProps) {
+/** An inset well of rows; flat inside a bordered card, outlined on its own. */
+export function SettingsWell({
+  rows = true,
+  outlined = false,
+  className,
+  ...props
+}: SettingsWellProps) {
   return (
     <div
       data-slot="settings-well"
       className={cn(
         "bg-well flex flex-col overflow-hidden rounded-[12px]",
         rows && "divide-hairline divide-y",
+        outlined && "border-hairline border",
         className
       )}
       {...props}
@@ -66,7 +74,7 @@ export function SettingsCard({
       {children}
       {footer ? (
         <footer className="pl-gap mt-auto flex min-h-10 items-center justify-between gap-3">
-          <span className="text-caption text-text-subtle min-w-0 truncate">{status}</span>
+          <span className="text-caption text-text-subtle tabular min-w-0 truncate">{status}</span>
           {action}
         </footer>
       ) : null}

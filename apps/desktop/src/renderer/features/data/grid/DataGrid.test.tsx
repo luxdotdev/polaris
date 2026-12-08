@@ -170,6 +170,12 @@ test("↵ on a clipped cell shows it whole, indented as stored, and esc closes i
   expect(inspector.textContent).toContain(`"items": [\n    "${"a".repeat(500)}"`);
   expect(inspector.textContent).toContain('"amount": 12345678901234567890,\n  "p": 1.10');
   expect(inspector.textContent).toContain("553 characters");
+  // ENG-1283 Q1-A: the footer status is a sentence-case caption with tabular figures.
+  const status = screen.getByTestId("cell-inspector-status");
+
+  expect(status.textContent).toMatch(/^553 characters/);
+  expect(status.className).not.toMatch(/uppercase|font-mono/);
+  expect(status.className).toMatch(/(^|\s)tabular(\s|$)/);
   fireEvent.keyDown(inspector, { key: "Escape" });
   expect(screen.queryByTestId("data-cell-inspector")).toBeNull();
 });

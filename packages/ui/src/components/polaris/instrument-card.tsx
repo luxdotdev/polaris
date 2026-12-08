@@ -87,7 +87,9 @@ function Footer({ status, action }: InstrumentFooterSlot) {
       data-slot="instrument-footer"
       className="border-hairline flex min-h-9 shrink-0 items-center gap-2 border-t px-4 py-1.5"
     >
-      <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{status}</span>
+      <span className="text-caption text-text-subtle tabular min-w-0 flex-1 truncate">
+        {status}
+      </span>
       {action}
     </footer>
   );
