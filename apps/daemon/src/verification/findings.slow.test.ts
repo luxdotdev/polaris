@@ -342,3 +342,7 @@ test("an accepted Interrupted Turn is not continued", async () => {
     })
   );
 });
+
+// Finding 7 (open, ENG-1266): trace replay rejects late HItem after a confirmed Stop (QNT513).
+// See packages/spec/README.md ("Findings", item 7).
+test.todo("trace replay handles late Harness items after a confirmed Stop (ENG-1266)");
