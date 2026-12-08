@@ -6,7 +6,7 @@
  */
 import { type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
 import { HarnessEvent } from "../HarnessDriver.ts";
-import { fxCommandResult } from "./fxCommandResult.ts";
+import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
 import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 
@@ -25,8 +25,12 @@ interface ToolCallState {
   declined: boolean;
 }
 
-export interface TranslatorHooks {
+interface CommandSource {
   readonly harness?: AcpKind;
+  readonly fxOutput?: FxCommandOutput | undefined;
+}
+
+export interface TranslatorHooks extends CommandSource {
   readonly emit: (event: HarnessEvent) => void;
   readonly onModeChanged: (modeId: string) => void;
   readonly onConfigOptions: (options: ReadonlyArray<P.ConfigOption>) => void;
@@ -79,37 +83,59 @@ const TOOL_KINDS = new Map<P.ToolKind, ToolKind>([
   ["fetch", "fetch"],
 ]);
 
+const fxExitCode = (
+  result: NonNullable<ReturnType<typeof fxCommandResult>>,
+  replay: string | null
+) => {
+  const { exit_code, signal, timed_out } = result.result;
+
+  if (timed_out || signal !== null) return null;
+
+  if (exit_code === 0 && result.backgroundTaskId !== null && replay === null) return null;
+
+  return exit_code;
+};
+
 const commandItem = (
   fields: P.ToolCallFields,
   status: ToolItemStatus,
   cwd: string,
-  harness?: AcpKind
+  source: CommandSource
 ) => {
-  const fx = harness === "fx";
+  const fx = source.harness === "fx";
 
-  const result =
+  const native =
     fx && (status === "completed" || status === "failed") ? fxCommandResult(fields) : null;
 
-  const fxExit =
-    result !== null && !result.timed_out && result.signal === null ? result.exit_code : null;
+  const result = native?.result;
+
+  const replay =
+    native !== null && native.backgroundTaskId !== null
+      ? (source.fxOutput?.(native.result) ?? null)
+      : null;
 
   return TurnItem.cases.CommandExecution.make({
     id: fields.toolCallId,
     command:
       result?.command ?? P.shellCommand(fields) ?? (fields.title || fields.name || "command"),
     cwd: result?.cwd ?? cwd,
-    output: contentText(fields.content),
-    exitCode: fx ? fxExit : P.exitCode(fields),
+    output: replay ?? contentText(fields.content),
+    backgroundTaskId: native?.backgroundTaskId ?? null,
+    exitCode: fx ? (native === null ? null : fxExitCode(native, replay)) : P.exitCode(fields),
     status,
   });
 };
 
 /** A tool call as the `TurnItem` it reads best as. */
-export const toolCallItem = (state: ToolCallState, cwd: string, harness?: AcpKind): TurnItem => {
+export const toolCallItem = (
+  state: ToolCallState,
+  cwd: string,
+  source: CommandSource = {}
+): TurnItem => {
   const { fields } = state;
   const status = toolStatus(state);
 
-  if (fields.kind === "execute") return commandItem(fields, status, cwd, harness);
+  if (fields.kind === "execute") return commandItem(fields, status, cwd, source);
   const changes = fields.kind === "edit" || fields.kind === "delete" || fields.kind === "move";
 
   if (changes && fileChanges(fields).length > 0)
@@ -232,7 +258,7 @@ export const newTranslator = (
   };
 
   const emitToolCall = (turnId: TurnId, state: ToolCallState) => {
-    const item = toolCallItem(state, cwd, hooks.harness);
+    const item = toolCallItem(state, cwd, hooks);
 
     hooks.emit(
       toolStatus(state) === "running"

@@ -25,15 +25,19 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against `@agentclientprotocol/sdk`'s types (a type-only dev dependency: nothing from it loads at runtime). |
 | `testing/` | `fakeAgent.ts`, a scriptable ACP agent run as a real process, and test helpers. |
 
-fx sends the original shell command and its exit code in the live ACP `command_result`. For a
-background run, this arrives on the `shell interact` call that collects the result, not the
-launch. A claim by command resolves to that completion item; launch or unfinished wait items do
-not verify. fx's ACP history replay omits `command_result`, so Polaris cannot backfill items that
-were recorded before this fix.
+fx sends a background command's original command and exit code on the final `shell interact`
+update. The launch does not identify the shell process on ACP, and each update exposes only a
+slice of the output. The final update's `command_result.output_file` identifies the run's full
+replay in the active fx session's blob directory. The Daemon reads that bounded, content-addressed
+file, checks its frame lengths and byte counts, and records the combined output on the completion
+item. Missing, truncated, malformed or larger-than-1-MiB replays cannot verify a successful
+background run. The launch and unfinished waits cannot verify either. fx's ACP history replay
+omits `command_result`, so the Daemon cannot backfill earlier items.
 
-The `fx-command-receipts.jsonl` fixture has a redacted live ACP capture. The C, S1R-1 and A46
-cases reconstruct that live envelope from the original commands, waits, exit codes and output
-excerpts in their `~/.fx/sessions` logs.
+`fx-interleaved-receipts.json` contains redacted live frames and the original replay blobs for two
+interleaved processes, each with launch, wait and completion output. `fx-command-receipts.jsonl`
+includes another live capture; the C, S1R-1 and A46 cases reconstruct the ACP envelope and
+portable excerpts from their original output recorded in `~/.fx/sessions`.
 
 ## Process model
 

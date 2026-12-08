@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   AgentSession,
   CheckReceipt,
@@ -18,6 +19,7 @@ import { AT, HOST, WS, claimed } from "../engine/constellation.testing.ts";
 import { gitText } from "../git/git.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { SessionUpdate } from "../harness/acp/protocol.ts";
+import { fxCommandReplay } from "../harness/acp/fxCommandReplay.ts";
 import { newTranslator } from "../harness/acp/translate.ts";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -163,13 +165,20 @@ test("a receipt by item id finds that item; an unknown or failing command is ref
   expect(failing.findings[0]?.message).toContain("exited 2");
 });
 
+const FxRun = Schema.Struct({
+  command: Schema.String,
+  itemId: Schema.String,
+  output: Schema.String,
+});
+
+const FxBlobs = Schema.Record(Schema.String, Schema.String);
+
 const decodeFxCase = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       name: Schema.String,
-      command: Schema.String,
-      itemId: Schema.String,
-      output: Schema.String,
+      ...FxRun.fields,
+      blobs: Schema.optional(FxBlobs),
       exitCode: Schema.Int,
       updates: Schema.Array(Schema.Unknown),
     })
@@ -184,12 +193,38 @@ const fxCases = readFileSync(
   .split("\n")
   .map((line) => decodeFxCase(line));
 
-const replay = (updates: ReadonlyArray<unknown>, harness: "fx" | "cursor" = "fx") => {
+const readInterleaved = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      updates: Schema.Array(Schema.Unknown),
+      blobs: FxBlobs,
+      runs: Schema.Array(
+        Schema.Struct({ ...FxRun.fields, backgroundTaskId: Schema.String, digest: Schema.String })
+      ),
+    })
+  )
+);
+
+const interleaved = readInterleaved(
+  readFileSync(
+    new URL("../harness/acp/testing/fixtures/fx-interleaved-receipts.json", import.meta.url),
+    "utf8"
+  )
+);
+
+const FX_SESSION = "FixtureFxRun";
+
+const replay = (
+  updates: ReadonlyArray<unknown>,
+  harness: "fx" | "cursor" = "fx",
+  fxHome?: string
+) => {
   const turnId = TurnId.make("fx-turn");
   const entries: Array<DomainEvent> = [turn(turnId, 0)];
 
   const translator = newTranslator("/session-cwd", {
     harness,
+    fxOutput: fxHome === undefined ? undefined : fxCommandReplay(fxHome, FX_SESSION),
     emit: (event) => {
       if (HarnessEvent.$is("ItemCompleted")(event))
         entries.push(
@@ -213,43 +248,104 @@ const replay = (updates: ReadonlyArray<unknown>, harness: "fx" | "cursor" = "fx"
   return entries;
 };
 
-test.each(fxCases.filter(({ exitCode }) => exitCode === 0))(
-  "$name resolves to the recorded output and stays Verified",
-  async ({ command, itemId, output, updates }) => {
-    const { ref, checks } = await inStore(
-      Effect.fnUntraced(function* (store) {
-        const ref = yield* receiptItem(store, HOST, WORKER, { command });
-        const byId = yield* receiptItem(store, HOST, WORKER, { itemId });
-        expect(byId).toEqual(ref);
-        const model = yield* store.model;
-        const checks = yield* recordedChecks(store, HOST, model, [ref]);
+const replayBlobs = (updates: ReadonlyArray<unknown>, blobs: typeof FxBlobs.Type = {}) => {
+  const home = newTempDir("fx-claim-replay-");
+  const dir = join(home, "sessions", "v2", FX_SESSION, "blobs");
 
-        return { ref, checks };
+  try {
+    mkdirSync(dir, { recursive: true });
+
+    for (const [digest, bytes] of Object.entries(blobs))
+      writeFileSync(join(dir, digest), Buffer.from(bytes, "hex"));
+
+    return replay(updates, "fx", home);
+  } finally {
+    removeTempDir(home);
+  }
+};
+
+const readReceipt = Effect.fnUntraced(function* (store: EventStore["Service"], command: string) {
+  const ref = yield* receiptItem(store, HOST, WORKER, { command });
+  const byId = yield* receiptItem(store, HOST, WORKER, { itemId: ref.itemId });
+  expect(byId).toEqual(ref);
+  const model = yield* store.model;
+  const checks = yield* recordedChecks(store, HOST, model, [ref]);
+  const graph = claimed().graph;
+  const attempt = graph.attempts[0]!;
+  const receipt = CheckReceipt.cases.Verified.make({ label: "checks", item: ref });
+  expect(weighReceipts(graph, attempt, checks, [receipt])).toMatchObject({
+    tier: "verified",
+    refusals: [],
+  });
+
+  return checks[0]?.item;
+});
+
+test("interleaved fx background receipts preserve each run's launch, wait and final output", async () => {
+  const items = await inStore(
+    (store) => Effect.forEach(interleaved.runs, ({ command }) => readReceipt(store, command)),
+    replayBlobs(interleaved.updates, interleaved.blobs),
+    "fx"
+  );
+
+  expect(items).toMatchObject(
+    interleaved.runs.map(({ command, itemId, output, backgroundTaskId }) => ({
+      id: itemId,
+      command,
+      output,
+      backgroundTaskId,
+      exitCode: 0,
+    }))
+  );
+});
+
+test.each(["missing", "corrupt"])(
+  "a %s fx replay cannot verify the final slice alone",
+  async (kind) => {
+    const [first, second] = interleaved.runs;
+
+    if (!first || !second) throw new Error("expected two fx runs");
+    const secondBlob = interleaved.blobs[second.digest];
+
+    if (secondBlob === undefined) throw new Error("expected a replay for the second fx run");
+    const blobs = { [second.digest]: secondBlob };
+
+    if (kind === "corrupt") blobs[first.digest] = secondBlob;
+
+    const refusal = await inStore(
+      Effect.fnUntraced(function* (store) {
+        yield* readReceipt(store, second.command);
+
+        return yield* Effect.flip(receiptItem(store, HOST, WORKER, { command: first.command }));
       }),
-      replay(updates),
+      replayBlobs(interleaved.updates, blobs),
       "fx"
     );
 
-    expect(ref.itemId).toBe(itemId);
-    expect(checks[0]?.item).toMatchObject({ command, cwd: "/fixture/repo", exitCode: 0 });
-    const item = checks[0]?.item;
+    expect(codes(refusal)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  }
+);
+
+test.each(fxCases.filter(({ exitCode }) => exitCode === 0))(
+  "$name resolves to the recorded output and stays Verified",
+  async ({ command, itemId, output, updates, blobs }) => {
+    const item = await inStore(
+      (store) => readReceipt(store, command),
+      replayBlobs(updates, blobs),
+      "fx"
+    );
+
+    expect(item).toMatchObject({ id: itemId, command, cwd: "/fixture/repo", exitCode: 0 });
     expect(TurnItem.guards.CommandExecution(item) ? item.output : null).toContain(output);
-    const graph = claimed().graph;
-    const attempt = graph.attempts[0]!;
-    const receipt = CheckReceipt.cases.Verified.make({ label: "checks", item: ref });
-    expect(weighReceipts(graph, attempt, checks, [receipt])).toMatchObject({
-      tier: "verified",
-      refusals: [],
-    });
   }
 );
 
 test.each(fxCases.filter(({ exitCode }) => exitCode !== 0))(
   "$name is refused as failed rather than unknown",
-  async ({ command, exitCode, updates }) => {
+  async ({ command, exitCode, updates, blobs }) => {
     const refusal = await inStore(
       (store) => Effect.flip(receiptItem(store, HOST, WORKER, { command })),
-      replay(updates),
+      replayBlobs(updates, blobs),
       "fx"
     );
 

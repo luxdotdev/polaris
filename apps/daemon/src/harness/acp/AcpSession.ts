@@ -4,6 +4,7 @@
  * its replay dropped) the session, runs each Turn as a `session/prompt`, and
  * translates the agent's updates, permission requests and questions into `HarnessEvent`s.
  */
+import { homedir } from "node:os";
 import {
   type ApprovalDecision,
   ApprovalDecision as Decision,
@@ -38,6 +39,8 @@ import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
+import { fxCommandReplay } from "./fxCommandReplay.ts";
+import type { FxCommandOutput } from "./fxCommandResult.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
@@ -205,9 +208,11 @@ export const openSession = (
     const pending = new Map<RequestId, PendingApproval>();
     /** The MCP server names this session was handed; set once they are built, before any Turn. */
     let injected: ReadonlySet<string> = new Set();
+    let readFxOutput: FxCommandOutput | undefined;
 
     const translator = newTranslator(options.cwd, {
       harness: harness.kind,
+      fxOutput: (result) => readFxOutput?.(result) ?? null,
       emit,
       onModeChanged: (modeId) => {
         if (modes !== null) modes = { ...modes, currentModeId: modeId };
@@ -322,8 +327,11 @@ export const openSession = (
       Effect.runFork(Effect.ignore(Option.getOrElse(handled, () => refuse(conn, rpcId, method))));
     };
 
-    const route = (conn: AgentConnection, sessionId: string, isReplaying: () => boolean) =>
-      conn.route(sessionId, {
+    const route = (conn: AgentConnection, sessionId: string, isReplaying: () => boolean) => {
+      if (harness.kind === "fx")
+        readFxOutput = fxCommandReplay(harness.configDir(process.env, homedir()), sessionId);
+
+      return conn.route(sessionId, {
         onUpdate: (raw) => {
           const update = decodeUpdate(raw);
 
@@ -335,6 +343,7 @@ export const openSession = (
         },
         onRequest: (id, method, params) => onRequest(conn, id, method, params),
       });
+    };
 
     // --- Start or resume -------------------------------------------------
     // Rebuilt on every open: a resumed session gets its MCP servers and context again.

@@ -1,0 +1,372 @@
+{
+  "updates": [
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-1",
+      "name": "shell",
+      "title": "Running",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": {
+        "action": "run",
+        "yield_time_ms": 1000,
+        "command": "printf \"a-first\\n\"; sleep 10; printf \"a-mid\\n\"; sleep 8; printf \"a-last\\n\""
+      },
+      "_meta": {
+        "fx": {
+          "toolCall": {
+            "internal": false
+          }
+        }
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-1",
+      "status": "in_progress"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-1",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "a-first\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-1",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "a-first\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-2",
+      "name": "shell",
+      "title": "Running",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": {
+        "action": "run",
+        "yield_time_ms": 1000,
+        "command": "printf \"b-first\\n\"; sleep 12; printf \"b-mid\\n\"; sleep 8; printf \"b-last\\n\""
+      },
+      "_meta": {
+        "fx": {
+          "toolCall": {
+            "internal": false
+          }
+        }
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-2",
+      "status": "in_progress"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-2",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "b-first\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-2",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "b-first\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-3",
+      "name": "shell",
+      "title": "Waiting for",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": {
+        "action": "interact",
+        "session_id": "shell-1",
+        "yield_time_ms": 7000
+      },
+      "_meta": {
+        "fx": {
+          "toolCall": {
+            "internal": false
+          }
+        }
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-3",
+      "status": "in_progress"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-1",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "a-mid\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-3",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "a-mid\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-4",
+      "name": "shell",
+      "title": "Waiting for",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": {
+        "action": "interact",
+        "session_id": "shell-2",
+        "yield_time_ms": 3500
+      },
+      "_meta": {
+        "fx": {
+          "toolCall": {
+            "internal": false
+          }
+        }
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-4",
+      "status": "in_progress"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-2",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "b-mid\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-1",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "a-last\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-4",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "b-mid\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-5",
+      "name": "shell",
+      "title": "Waiting for",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": {
+        "action": "interact",
+        "session_id": "shell-1",
+        "yield_time_ms": 9000
+      },
+      "_meta": {
+        "fx": {
+          "toolCall": {
+            "internal": false
+          }
+        }
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-5",
+      "status": "in_progress"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-5",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "a-last\n"
+          }
+        }
+      ],
+      "command_result": {
+        "kind": "command",
+        "command": "printf \"a-first\\n\"; sleep 10; printf \"a-mid\\n\"; sleep 8; printf \"a-last\\n\"",
+        "cwd": "/fixture/repo",
+        "exit_code": 0,
+        "signal": null,
+        "timed_out": false,
+        "duration_ms": 18083,
+        "stdout_bytes": 21,
+        "stderr_bytes": 0,
+        "truncated": false,
+        "output_file": "fx-command-replay-000000000000-bf787d81128ffdebd82522b8c90069aee80f1bf485fe2cfd12cdb154d02999cb.bin",
+        "stdout_file": null,
+        "stderr_file": null
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-2",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "b-last\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-6",
+      "name": "shell",
+      "title": "Waiting for",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": {
+        "action": "interact",
+        "session_id": "shell-2",
+        "yield_time_ms": 9000
+      },
+      "_meta": {
+        "fx": {
+          "toolCall": {
+            "internal": false
+          }
+        }
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-6",
+      "status": "in_progress"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-6",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "b-last\n"
+          }
+        }
+      ],
+      "command_result": {
+        "kind": "command",
+        "command": "printf \"b-first\\n\"; sleep 12; printf \"b-mid\\n\"; sleep 8; printf \"b-last\\n\"",
+        "cwd": "/fixture/repo",
+        "exit_code": 0,
+        "signal": null,
+        "timed_out": false,
+        "duration_ms": 20076,
+        "stdout_bytes": 21,
+        "stderr_bytes": 0,
+        "truncated": false,
+        "output_file": "fx-command-replay-000000000000-d26b5c38d63696395f27183094ee950cc078b110fec9120cb9424a294a651e0d.bin",
+        "stdout_file": null,
+        "stderr_file": null
+      }
+    }
+  ],
+  "blobs": {
+    "bf787d81128ffdebd82522b8c90069aee80f1bf485fe2cfd12cdb154d02999cb": "465852504c593031000800000000000000612d66697273740a000600000000000000612d6d69640a000700000000000000612d6c6173740a",
+    "d26b5c38d63696395f27183094ee950cc078b110fec9120cb9424a294a651e0d": "465852504c593031000800000000000000622d66697273740a000600000000000000622d6d69640a000700000000000000622d6c6173740a"
+  },
+  "runs": [
+    {
+      "command": "printf \"a-first\\n\"; sleep 10; printf \"a-mid\\n\"; sleep 8; printf \"a-last\\n\"",
+      "itemId": "call-5",
+      "output": "a-first\na-mid\na-last\n",
+      "backgroundTaskId": "shell-1",
+      "digest": "bf787d81128ffdebd82522b8c90069aee80f1bf485fe2cfd12cdb154d02999cb"
+    },
+    {
+      "command": "printf \"b-first\\n\"; sleep 12; printf \"b-mid\\n\"; sleep 8; printf \"b-last\\n\"",
+      "itemId": "call-6",
+      "output": "b-first\nb-mid\nb-last\n",
+      "backgroundTaskId": "shell-2",
+      "digest": "d26b5c38d63696395f27183094ee950cc078b110fec9120cb9424a294a651e0d"
+    }
+  ]
+}
