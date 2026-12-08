@@ -29,11 +29,11 @@ export class UsageIndex extends Context.Service<
   {
     /** Brings the index up to date with the logs (only what was appended since the last pass). */
     readonly refresh: (harnesses?: ReadonlyArray<UsageHarness>) => Effect.Effect<void>;
-    /** Answers from the index, once a pass it starts has finished or ~250 ms have passed. */
-    readonly query: (query: UsageQuery) => Effect.Effect<UsageReport>;
+    /** Answers after a pass or ~250 ms; if user access is refused, only reads the cache. */
+    readonly query: (query: UsageQuery, userAccess?: () => boolean) => Effect.Effect<UsageReport>;
     readonly responses: (query: UsageResponseQuery) => Effect.Effect<UsageResponses>;
-    /** Every known Plan Limit, then Usage and Plan Limit changes; watches the logs while subscribed. */
-    readonly changes: (refreshSources?: () => boolean) => Stream.Stream<UsageStreamItem>;
+    /** Known Plan Limits, then live changes. A subscription without user access only listens. */
+    readonly changes: (userAccess?: () => boolean) => Stream.Stream<UsageStreamItem>;
     /** The latest value of every Plan Limit window known (the Reviewer's near-limit note). */
     readonly planLimits: Effect.Effect<ReadonlyArray<PlanLimit>>;
   }

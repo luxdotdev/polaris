@@ -52,7 +52,8 @@ export const UsageRpcsLive = UsageRpcs.toLayer(
     const index = yield* UsageIndex;
 
     return {
-      "usage.query": (query) => index.query(query),
+      "usage.query": (query, { client }) =>
+        index.query(query, () => holdsUserAccess(client.annotations)),
       "usage.watch": (_query, { client }) => {
         const capabilities = Context.getOrUndefined(client.annotations, ClientCapabilities) ?? [];
         const sources = capabilities.includes("usage.plan-limit-sources");

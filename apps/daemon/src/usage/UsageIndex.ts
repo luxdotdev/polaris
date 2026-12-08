@@ -1,9 +1,10 @@
 /**
- * The Usage index service: incremental passes over the Harness logs, run on
- * in the background, in bounded steps, when a Client asks (`usage.query`,
+ * The Usage index service: incremental passes over the Harness logs, run
+ * in the background, in bounded steps, when a Client with user access asks (`usage.query`,
  * `usage.watch`), after each Turn, and on log changes while a Client watches.
  * Token indexing never runs on a timer.
  */
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { PlanLimit, planLimitKey, UsageReport, UsageStreamItem } from "@polaris/protocol";
 import {
@@ -123,6 +124,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
   // Opened on first use: an idle Daemon never touches the index.
   let openDb: ReturnType<typeof openUsageDb> | null = null;
+  const hasDb = () => openDb !== null || existsSync(dbPath);
 
   const opened = yield* Effect.cached(
     Effect.sync(() => {
@@ -168,13 +170,23 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   const refresh = (harnesses: ReadonlyArray<UsageHarness> = HARNESSES) =>
     Effect.flatMap(request(harnesses), Deferred.await);
 
-  const query = Effect.fn("usage.query")(function* (q: UsageQuery) {
-    const done = yield* request(
-      q.harness === null ? HARNESSES : HARNESSES.filter((h) => h === q.harness)
-    );
+  const query = Effect.fn("usage.query")(function* (q: UsageQuery, userAccess?: () => boolean) {
+    if (userAccess?.() !== false) {
+      const done = yield* request(
+        q.harness === null ? HARNESSES : HARNESSES.filter((h) => h === q.harness)
+      );
 
-    // A quick pass finishes first; a long one (the first over big logs) goes on in the background.
-    yield* Deferred.await(done).pipe(Effect.timeoutOption(answerWithinMs));
+      // A quick pass finishes first; a long one goes on in the background.
+      yield* Deferred.await(done).pipe(Effect.timeoutOption(answerWithinMs));
+    } else if (!hasDb()) {
+      return new UsageReport({
+        buckets: [],
+        indexedAt: null,
+        indexing: false,
+        codexbarFound: yield* options.codexbarFound ?? Effect.succeed(false),
+      });
+    }
+
     const { db, writer } = yield* opened;
 
     return new UsageReport({
@@ -328,10 +340,10 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
       }
     });
 
-  // Watching the log roots while a Client is subscribed and the index is in use; a watch for
-  // Plan Limits alone costs nothing. `watchRoot`: FSEvents on macOS, bounded watches elsewhere.
+  // Watch log roots only while the index is in use and a subscriber can read the logs.
   let watchers: Array<Promise<() => void>> = [];
-  let subscribers = 0;
+  const subscribers = new Set<() => boolean>();
+  const hasActiveSubscriber = () => [...subscribers].some((hasAccess) => hasAccess());
 
   const roots = (): Array<[UsageHarness, string]> => [
     ...claudeRoots(env, env.HOME ?? "").map((root): [UsageHarness, string] => ["claude", root]),
@@ -341,14 +353,18 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
 
   /** Resolves once every wanted root is armed (a missing root is skipped). */
   const syncWatchers = (): Promise<void> => {
-    const wanted = subscribers > 0 && used;
+    const wanted = used && hasActiveSubscriber();
 
     if (wanted && watchers.length === 0) {
       watchers = roots().map(([harness, root]) =>
-        watchRoot(root, () => Queue.offerUnsafe(wakeups, harness), {
-          ...options.watch,
-          includeNonGit: true,
-        }).catch(() => () => undefined)
+        watchRoot(
+          root,
+          () => {
+            if (hasActiveSubscriber()) Queue.offerUnsafe(wakeups, harness);
+            else void syncWatchers();
+          },
+          { ...options.watch, includeNonGit: true }
+        ).catch(() => () => undefined)
       );
     }
 
@@ -361,22 +377,32 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   };
 
   // Arms in the background; the catch-up `request` below waits for it.
-  const startWatching = Effect.sync(() => {
-    subscribers++;
-    void syncWatchers();
-  });
+  const watchLogs = (hasAccess: () => boolean) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        subscribers.add(hasAccess);
+        void syncWatchers();
+      }),
+      () =>
+        Effect.sync(() => {
+          subscribers.delete(hasAccess);
+          void syncWatchers();
+        })
+    );
 
-  const stopWatching = Effect.sync(() => {
-    subscribers--;
-    void syncWatchers();
-  });
-
-  const changes: UsageIndex["Service"]["changes"] = (refreshSources) =>
+  const changes: UsageIndex["Service"]["changes"] = (userAccess) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        yield* Effect.acquireRelease(startWatching, () => stopWatching);
-        // Seeded before subscribing, so seeded values come once, with the known ones.
-        yield* seedLimits(false);
+        const hasAccess = () => userAccess?.() ?? true;
+        const active = hasAccess();
+
+        if (active) {
+          yield* watchLogs(hasAccess);
+
+          // Seeded before subscribing, so seeded values come once, with the known ones.
+          if (hasAccess()) yield* seedLimits(false);
+        } else if (hasDb()) yield* loadedLimits;
+
         const subscription = yield* PubSub.subscribe(pubsub);
 
         const known = [
@@ -386,10 +412,10 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
           ),
         ];
 
-        if (refreshSources?.() === true) yield* options.refreshLimitSources ?? Effect.void;
+        if (active && userAccess?.() === true) yield* options.refreshLimitSources ?? Effect.void;
 
-        // Catch up in the background, once the index is in use (a Client queried it).
-        if (used) yield* request(HARNESSES);
+        // Catch up in the background, once the index is in use.
+        if (active && used && hasAccess()) yield* request(HARNESSES);
 
         return Stream.concat(Stream.fromIterable(known), Stream.fromSubscription(subscription));
       })

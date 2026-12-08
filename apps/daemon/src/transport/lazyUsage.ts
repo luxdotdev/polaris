@@ -81,10 +81,11 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
         UsageIndex,
         UsageIndex.of({
           refresh: (harnesses) => Effect.flatMap(load, ({ index }) => index.refresh(harnesses)),
-          query: (query) => Effect.flatMap(load, ({ index }) => index.query(query)),
+          query: (query, userAccess) =>
+            Effect.flatMap(load, ({ index }) => index.query(query, userAccess)),
           responses: (query) => Effect.flatMap(load, ({ index }) => index.responses(query)),
-          changes: (refreshSources) =>
-            Stream.unwrap(Effect.map(load, ({ index }) => index.changes(refreshSources))),
+          changes: (userAccess) =>
+            Stream.unwrap(Effect.map(load, ({ index }) => index.changes(userAccess))),
           planLimits: Effect.suspend(() =>
             loaded === null ? Effect.succeed([]) : loaded.planLimits
           ),

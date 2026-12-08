@@ -2,6 +2,33 @@
 import { tempDir } from "../platform/tempDir.testing.ts";
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { Effect } from "effect";
+import { type Rpc, RpcTest } from "effect/rpc";
+import { ConnectionUserAccess } from "../userAccess/connection.ts";
+import { UsageRpcs } from "./UsageRpcs.ts";
+
+const withUser = <A extends { readonly client: Rpc.ServerClient }>(options: A) => {
+  options.client.annotate(ConnectionUserAccess, { holds: () => true, refused: () => false });
+
+  return options;
+};
+
+/** `RpcTest` has no connection annotations; install the one an enrolled Desktop App gets. */
+export const usageUserClient = RpcTest.makeClient(UsageRpcs).pipe(
+  Effect.provide(
+    UsageRpcs.toLayer(
+      Effect.gen(function* () {
+        const query = yield* UsageRpcs.accessHandler("usage.query");
+        const watch = yield* UsageRpcs.accessHandler("usage.watch");
+
+        return {
+          "usage.query": (payload, options) => query(payload, withUser(options)),
+          "usage.watch": (payload, options) => watch(payload, withUser(options)),
+        };
+      })
+    )
+  )
+);
 
 export interface FixtureHost {
   readonly root: string;

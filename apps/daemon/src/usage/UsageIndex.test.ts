@@ -4,12 +4,11 @@ import { existsSync, watch } from "node:fs";
 import { join } from "node:path";
 import { PlanLimit, SessionId, UsageStreamItem } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Layer, Queue, Schema, type Scope, Stream } from "effect";
-import { RpcTest } from "effect/rpc";
 import { PlanLimitSink } from "../services.ts";
 import { SessionActivity, type SessionLink, UsageSessions } from "./sessions.ts";
-import { claudeLine, type FixtureHost, fixtureHost } from "./testing.ts";
+import { claudeLine, type FixtureHost, fixtureHost, usageUserClient } from "./testing.ts";
 import { UsageIndex, UsageIndexLive, type UsageIndexOptions } from "./UsageIndex.ts";
-import { UsageRpcs, UsageRpcsLive } from "./UsageRpcs.ts";
+import { UsageRpcsLive } from "./UsageRpcs.ts";
 
 const hosts: Array<FixtureHost> = [];
 
@@ -153,7 +152,7 @@ describe("UsageIndex", () => {
           })
         );
 
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const known = yield* client["usage.watch"]({}).pipe(Stream.take(2), Stream.runCollect);
 
         return known.flatMap((i) => (isPlanLimitChanged(i) ? [i.limit] : []));
@@ -169,7 +168,7 @@ describe("UsageIndex", () => {
 
     const reply = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
 
         return yield* client["usage.query"](day);
       })
@@ -197,7 +196,7 @@ describe("UsageIndex", () => {
       Effect.gen(function* () {
         const sink = yield* PlanLimitSink;
         yield* sink.report(limit(5));
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const first = yield* client["usage.watch"]({}).pipe(Stream.take(1), Stream.runCollect);
         yield* Effect.sleep("300 millis");
 
@@ -225,7 +224,7 @@ describe("UsageIndex", () => {
 
     const report = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
 
         return yield* client["usage.query"](day);
       })
@@ -256,7 +255,7 @@ describe("UsageIndex", () => {
 
     const [ranged, codex, mine] = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const q = client["usage.query"];
 
         return [
@@ -287,7 +286,7 @@ describe("UsageIndex", () => {
       Effect.gen(function* () {
         const sink = yield* PlanLimitSink;
         yield* sink.report(limit(10));
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const first = yield* Deferred.make<void>();
 
         const watching = yield* client["usage.watch"]({}).pipe(
@@ -339,7 +338,7 @@ describe("UsageIndex", () => {
 
     const items = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const updates = yield* Queue.unbounded<UsageStreamItem>();
         yield* client["usage.watch"]({}).pipe(
           Stream.runForEach((i) => Queue.offer(updates, i)),
@@ -372,7 +371,7 @@ describe("UsageIndex", () => {
 
     const [moved, afterTurn] = await run((activity) =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         yield* client["usage.query"](day);
         const updates = yield* Queue.unbounded<UsageStreamItem>();
         yield* client["usage.watch"]({}).pipe(
@@ -412,7 +411,7 @@ describe("UsageIndex", () => {
 
     const first = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
 
         return yield* client["usage.watch"]({}).pipe(Stream.take(1), Stream.runCollect);
       })
@@ -528,7 +527,7 @@ describe("UsageIndex", () => {
         yield* sink.report(limitWith(15, { source: "codexbar", account: "hash-a" }));
         yield* sink.report(limitWith(25, { source: "codexbar", provider: "other", harness: null }));
         yield* sink.report(limit(40));
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
 
         return yield* client["usage.watch"]({}).pipe(Stream.runHead);
       })
@@ -551,7 +550,7 @@ describe("UsageIndex", () => {
           source: weekly.source,
           observedAt: weekly.observedAt,
         });
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
 
         return yield* Stream.runHead(client["usage.watch"]({}));
       })
@@ -608,7 +607,7 @@ describe("UsageIndex", () => {
     const items = await run(() =>
       Effect.gen(function* () {
         yield* Effect.flatMap(PlanLimitSink, (sink) => sink.report(limit(40)));
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const watch = client["usage.watch"]({}).pipe(Stream.take(2), Stream.runCollect);
         const first = yield* watch;
         yield* watch;
@@ -649,7 +648,7 @@ describe("UsageIndex", () => {
 
     const [first, second] = await run(() =>
       Effect.gen(function* () {
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         const watch = client["usage.watch"]({}).pipe(Stream.take(1), Stream.runCollect);
 
         return [yield* watch, yield* watch];

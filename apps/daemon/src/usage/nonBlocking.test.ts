@@ -16,7 +16,6 @@ import {
   UsageStreamItem,
 } from "@polaris/protocol";
 import { Duration, Effect, Fiber, Layer, Predicate, Schema, Stream } from "effect";
-import { RpcTest } from "effect/rpc";
 import { Engine } from "../engine/Engine.ts";
 import {
   cid,
@@ -37,9 +36,10 @@ import {
   codexTurnContext,
   type FixtureHost,
   fixtureHost,
+  usageUserClient,
 } from "./testing.ts";
 import { UsageIndexLive } from "./UsageIndex.ts";
-import { UsageRpcs, UsageRpcsLive } from "./UsageRpcs.ts";
+import { UsageRpcsLive } from "./UsageRpcs.ts";
 
 const hosts: Array<FixtureHost> = [];
 
@@ -236,7 +236,7 @@ test("a session keeps streaming while the first index pass runs over large logs"
         yield* waitUntil(() => arrivals.length > 10, 5000);
 
         // The Usage view opens: the first watch and query start the first pass.
-        const client = yield* RpcTest.makeClient(UsageRpcs);
+        const client = yield* usageUserClient;
         let passEnded = false;
 
         yield* client["usage.watch"]({}).pipe(

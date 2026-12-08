@@ -77,12 +77,12 @@ Token indexing never runs on a timer. Plan Limit refreshes are separate; the ind
 
 **Passes never block the Daemon** (ADR 0009). A pass runs in the background, on the Daemon's thread, in bounded steps: a 256 KiB chunk of one log, or ~4 ms of writes in one transaction, then a yield to the event loop. The WAL checkpoints every 64 pages, so no commit stalls on a big checkpoint. Session streams and RPCs keep flowing while it reads gigabytes. Passes run one at a time; a request made during a pass joins the next one.
 
-- **`usage.query`** starts a pass (only the bytes appended since the last one, per file). It waits up to ~250 ms for the pass, then answers from what is indexed, with `indexing` true while the pass still runs.
-- **`usage.watch`** doesn't index by itself. A Client that only wants Plan Limits (the Desktop's Harness menu) costs no log reading.
-- **Once a Client has queried the index in this Daemon:**
+- **Without user access**, `usage.query` answers from the existing index, or returns an empty report if there is no index yet. `usage.watch` sends cached Plan Limits and listens for live updates without seeding, watching logs or starting a pass.
+- **`usage.query` with user access** starts a pass (only the bytes appended since the last one, per file). It waits up to ~250 ms for the pass, then answers from what is indexed, with `indexing` true while the pass still runs.
+- **Once the Daemon has run a pass:**
   - **After each Turn** (`TurnEnded` from the event store), a pass runs over that Harness's logs.
-  - **While at least one Client watches,** the Daemon watches the log roots with `files/search/watch.ts`'s policy: one recursive FSEvents watch on macOS, at most 256 shallow directory watches elsewhere (never Bun's recursive Linux watch, which takes an inotify watch per directory). Beyond that bound a Turn's end or a query still catches the index up. Changes settle for a second, then a pass runs; the watchers close with the last subscriber.
-  - **A new watcher** starts a catch-up pass.
+  - **While a Client with user access watches,** the Daemon watches the log roots with `files/search/watch.ts`'s policy: one recursive FSEvents watch on macOS, at most 256 shallow directory watches elsewhere (never Bun's recursive Linux watch, which takes an inotify watch per directory). Beyond that bound a Turn's end or an authorized query still catches the index up. Changes settle for a second, then a pass runs. Passive subscriptions do not keep the log watchers open.
+  - **A new watcher with user access** starts a catch-up pass.
 - **What watchers hear:**
   - **A short pass** (under 300 ms) publishes a `UsageChanged` with every bucket in the hours it touched (a Client replaces buckets by key). It also sends zero buckets for keys it emptied: that happens when a replaced Claude response moves to another Model, or a relink moves Usage to an Agent Session.
   - **A longer pass** (the first over large logs) is announced: `UsageChanged` with `indexing` true and no buckets. It ends with `indexing` false and no buckets, because it may have changed thousands, and building and encoding them would stall the Daemon. A Client showing Usage queries again on that end marker.
@@ -100,7 +100,7 @@ yield* sink.report(PlanLimit.make(reading));
 - A new subscriber first gets every known limit, persisted ones included, so Clients can show the last value with its age after a restart. Then it gets live `UsageChanged` and `PlanLimitChanged` items.
 - `serve.ts` provides `PlanLimitSink` beside the other Daemon services. The drivers report through `PlanLimitReporter` (`../harness/limits/`), which sits in front of it and drops stale and repeated readings.
 - Each reading with a percentage and a reset also goes into `plan_limit_history` (`limitHistory.ts`): pruned on the same write to a week and 5,000 rows per window, so there's no timer and no idle cost. From it, a whole-plan weekly limit carries `weeklyPerSession`, the median weekly share a full 5-hour window used over the last seven finished ones (null below three), for the Client's "full 5-hour windows left" forecast. The pace and the run-out projection need no history: the Client derives them from one reading and the window's length.
-- `UsageIndexOptions.planLimitSeed` gives last known values from the Harnesses' own logs (Codex's rollouts). It runs on a new `usage.watch` (at most once a minute) before the known values are sent, and after a pass over that Harness's logs; it never replaces a newer value.
+- `UsageIndexOptions.planLimitSeed` gives last known values from the Harnesses' own logs (Codex's rollouts). It runs on a new `usage.watch` with user access (at most once a minute) before the known values are sent, and after a pass over that Harness's logs; it never replaces a newer value.
 
 ### Installed CLI sources (ENG-1273)
 
