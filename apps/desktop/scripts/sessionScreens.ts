@@ -73,6 +73,7 @@ const SHOT_SCENES = new Map([
   ["polaris-raw", "polaris"],
   ["polaris-notify", "polaris"],
   ["polaris-ids", "polaris"],
+  ["polaris-vulnerabilities", "polaris"],
   ["windows-hover", "windows"],
   ["jump", "long"],
   ["recall", "steer"],
@@ -193,6 +194,7 @@ const POLARIS_OPEN = new Map([
   ["polaris-notify", ["w6", "w9", "w10"]],
   ["polaris-raw", ["p2"]],
   ["polaris-ids", ["f1", "f3", "f6"]],
+  ["polaris-vulnerabilities", ["v1", "v3"]],
 ]);
 
 const openPolaris = async (page: Page, scene: string) => {

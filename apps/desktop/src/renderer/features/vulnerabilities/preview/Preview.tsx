@@ -2,7 +2,8 @@
  * Vulnerabilities on fixtures, for screenshots: `#vulnerabilities/<scene>` renders the whole app
  * on the view with parcelbox selected and the fixture api, no Daemon involved. `v1` opens the
  * disputed Critical, `v2` the proposed dismissal, `v3` the Sweeps tab on S2, `v4` the Fixed
- * list on V-2, `v5` a Workspace with no sweeps yet (Paper V1–V5).
+ * list on V-2, `v5` a Workspace with no sweeps yet (Paper V1–V5), `found` the Sweeps tab on S1,
+ * whose Found list holds a pre-existing record.
  */
 import { HARNESS_CATALOGUE, SweepId, VulnerabilityId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
@@ -34,6 +35,7 @@ const SCENES = {
       open: VulnerabilityId.make("V-2"),
     }),
   v5: () => undefined,
+  found: () => updateView(at, { tab: "sweeps", openSweep: SweepId.make("S-1") }),
   scale: () => undefined,
   missing: () => focusVulnerability(at, VulnerabilityId.make("V-404")),
   stale: () =>

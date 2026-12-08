@@ -181,6 +181,8 @@ test("a sent-back worker's URL answers for its next Attempt in the same session,
       Effect.gen(function* () {
         const tokens = yield* McpTokens;
         const worker = yield* tokens.issue(workerBinding);
+        const originalTurn = yield* tokens.workerRetryGuard(worker);
+        expect(yield* originalTurn.canRetry).toBe(true);
 
         const other = yield* tokens.issue(
           McpBinding.cases.Worker.make({ ...workerBinding, sessionId: SessionId.make("other") })
@@ -205,6 +207,8 @@ test("a sent-back worker's URL answers for its next Attempt in the same session,
         expect(yield* tokens.revocation(worker)).toBeNull();
         // A session's tools never move to another session's Attempt.
         expect(yield* tokens.authenticate(other)).toBeNull();
+        expect(yield* originalTurn.canRetry).toBe(false);
+        expect(yield* (yield* tokens.workerRetryGuard(worker)).canRetry).toBe(true);
 
         // An archived session is not revived by a later Attempt.
         yield* revokeMcpBindings(
