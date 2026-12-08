@@ -42,15 +42,16 @@
     ]
   },
   "tab-completion": {
-    "hash": "e86edb05344c872f",
+    "hash": "f5e240e9d4e9d0e5",
     "questions": [
-      "enable ai autocomplete",
-      "next edit suggestions",
-      "accept only one word of suggestion",
-      "which completion model to use memory",
-      "completions appear too often",
+      "turn on autocomplete in the editor",
+      "ai suggestions while typing code",
+      "what does Ln 8 down arrow hint mean",
+      "accept only one word of the suggestion",
+      "suggestions show up too often how to slow down",
+      "which model for code completion and how much memory",
       "use my own model server for completions",
-      "tab jumps to another line"
+      "pressing tab jumps the cursor instead of inserting"
     ]
   },
   "inline-blame": {

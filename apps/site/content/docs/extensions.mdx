@@ -1,8 +1,6 @@
 import { ExtensionReach } from "../../components/docs/diagrams/extension-reach";
 
-An agent on your Mac Studio wants to run the tests while you are in another app. You press a Raycast shortcut, read the command and approve it, without switching to Polaris. Later, on a walk, the same kind of request shows in your glasses, and you answer it out loud.
-
-Raycast and the glasses app are extensions. An extension is a program outside Polaris that reads and acts on your agent sessions. It talks to the daemon on each host: the Polaris process that runs your agents on that machine. An extension can do only what you allow it.
+An extension is a program outside Polaris that reads and acts on your agent sessions, such as the [Raycast extension](/docs/raycast), which approves a command from a shortcut, or the [glasses app](/docs/even-g2), which lets you answer an agent out loud. It talks to the daemon on each host: the Polaris process that runs your agents on that machine. An extension can do only what you allow it.
 
 ## Extensions that ship with Polaris
 
@@ -15,7 +13,7 @@ You can also [build your own extension](/docs/sdk). Both extensions above use th
 
 ## How an extension reaches your hosts
 
-An extension connects to the daemon on a host, never to the Desktop App. As a result, an extension keeps working when the Desktop App is closed.
+An extension connects to the daemon on a host directly, so it keeps working when the Desktop App is closed.
 
 An extension connects in one of two ways:
 

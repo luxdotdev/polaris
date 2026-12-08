@@ -158,7 +158,7 @@ function Terminal({ out }: { readonly out: readonly Out[] }) {
           className={cn(
             line.tone === undefined && "text-text-strong",
             line.tone === "dim" && "text-text-subtle",
-            line.tone === "live" && "text-text-subtle animate-pulse",
+            line.tone === "live" && "text-text-faint",
             line.tone === "fail" && "text-failed-text"
           )}
         >

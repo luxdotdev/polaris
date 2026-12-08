@@ -1,12 +1,13 @@
 {
   "": {
-    "hash": "75bb33612da0fec4",
+    "hash": "558d1d92147b8a88",
     "questions": [
-      "use polaris from raycast",
-      "control agents from the launcher",
-      "approve without opening polaris",
-      "keyboard launcher integration",
-      "raycast plugin for polaris"
+      "control my agents from raycast",
+      "approve agent commands with a keyboard shortcut",
+      "search my agent sessions from the launcher",
+      "start new agent work without opening the app",
+      "raycast extension setup",
+      "send a message to an agent from raycast"
     ]
   },
   "search-agent-sessions": {

@@ -1,12 +1,13 @@
 {
   "": {
-    "hash": "b460b230e81a6ad3",
+    "hash": "0521c058761aebb9",
     "questions": [
-      "use polaris with smart glasses",
-      "approve agents hands free",
-      "heads up display for coding agents",
-      "even realities glasses app",
-      "check agents without taking out my phone"
+      "use polaris on smart glasses",
+      "approve agent requests hands free",
+      "reply to my agent by voice",
+      "even realities g2 setup",
+      "see agent status heads up display",
+      "do the glasses need tailscale"
     ]
   },
   "try-it": {

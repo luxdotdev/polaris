@@ -34,14 +34,15 @@
     ]
   },
   "answer-a-request-from-home": {
-    "hash": "7e3fb283f976308d",
+    "hash": "623b01d680859b1f",
     "questions": [
-      "approve a command from the phone home screen",
+      "approve requests from the phone home screen",
       "what does always here do",
-      "why can't i approve a long command from the card",
-      "enter an api key from my phone",
-      "reply to an agent's question with my own answer on mobile",
-      "deny a file change on iphone"
+      "why no approve button just review it in the session",
+      "answer an agent question with my own text on mobile",
+      "enter a secret or password from the phone",
+      "stop the agent asking for the same approval again",
+      "deny a command from the mobile app"
     ]
   },
   "the-long-press-menu": {

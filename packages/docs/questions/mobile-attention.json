@@ -1,22 +1,24 @@
 {
   "": {
-    "hash": "cb7269e09841ed35",
+    "hash": "7f4c3213081432e6",
     "questions": [
-      "approve agent from my iphone lock screen",
-      "get alerts on my phone when claude needs me",
-      "answer the agent without opening the app",
-      "phone push notifications for agents",
-      "can I approve commands while away from my desk"
+      "approve an agent from my iphone lock screen",
+      "answer agents without opening the app",
+      "phone notifications for agent approvals",
+      "face id to approve a command",
+      "polaris widgets on iphone",
+      "what does needs you mean on mobile"
     ]
   },
   "how-a-notification-reaches-your-phone": {
-    "hash": "c03fe3dc0e9058b3",
+    "hash": "a9a05bfe425378f7",
     "questions": [
-      "are push notifications end to end encrypted",
-      "can apple or polaris read my notifications",
-      "how does my phone get alerts from my mac",
-      "does my approval go through a cloud server",
-      "privacy of mobile notifications"
+      "are push notifications encrypted",
+      "can apple read my agent notifications",
+      "how does my phone answer go back to the server",
+      "privacy of polaris mobile notifications",
+      "does the relay see my approval",
+      "why did i get a notification from my server"
     ]
   },
   "what-sends-a-notification": {
@@ -82,14 +84,15 @@
     ]
   },
   "the-live-activity": {
-    "hash": "76cb51402ebf1ccc",
+    "hash": "9b14d072d527d345",
     "questions": [
-      "dynamic island shows agent progress",
-      "live activity won't go away",
+      "dynamic island shows my agents",
+      "lock screen progress of running agents",
+      "live activity says open polaris to see every host",
+      "why does live activity show answer in polaris instead of approve",
+      "when does the live activity go away",
       "approve from the dynamic island",
-      "open polaris to see every host message",
-      "how many hosts does the live activity show",
-      "answer in polaris instead of approve"
+      "only some of my servers show in the live activity"
     ]
   },
   "widgets": {

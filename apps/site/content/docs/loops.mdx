@@ -13,7 +13,7 @@ A loop is a parent task with two extra settings: an exit condition and a cap, th
 4. If the condition holds, the loop exits. Otherwise, if the cap allows, the next round starts: the tasks under the loop are ready again, and the lead dispatches them again. Fix tasks from earlier rounds stay accepted.
 5. If the condition does not hold after the last round the cap allows, the loop stops and waits on the lead.
 
-A round gives the same tasks new attempts. It never adds an edge to the graph, and nothing points backwards, so the constellation stays a graph without cycles. The arrow that the rail draws from a loop's last task back to its first is only a picture.
+A round gives the same tasks new attempts. The arrow that the rail draws from a loop's last task back to its first stands for the next round; the tasks themselves stay in the same order.
 
 <LoopRun />
 
@@ -92,15 +92,15 @@ In the [Constellation tab](/docs/constellations#read-the-constellation-tab), a l
 
 To read an earlier round, select the loop or any task in it and press <Kbd>[</Kbd>, or use the stepper's arrows. The row then shows that round's time span and how many attempts it had, for example "Round 1 · 15:02 to 15:38 · 5 attempts". Press <Kbd>]</Kbd> to step forward, or choose <Ui>Back to round 3</Ui>.
 
-## How a reading is fenced to its round
+## When the round changes during a check
 
-A reading is always of one state of the round: the round's accepted attempts, and for a command, the commit that the command ran at. The daemon records both with the reading.
+Each reading belongs to one state of the round: its accepted attempts, and for a command, the commit that the command ran at.
 
-- If a task in the round is accepted while the command runs, the round changed. The reading counts for nothing, and the daemon runs the check again on the new state.
-- If the checkout's commit changes while the command runs, the exit code belongs to no single commit. The daemon runs the command again, up to two more times, and then records the check as not run.
-- A run that a restart of the daemon interrupted is not read. After the restart, the daemon reads the round again.
+- If a task in the round is accepted while the command runs, the daemon drops the reading and checks the round again.
+- If the checkout's commit changes while the command runs, the daemon runs the command again, up to two more times. After that, the check reads as not run.
+- If the daemon restarts during a check, it checks the round again after the restart.
 
-So a loop never exits on a reading of code that is not in the round.
+A loop exits only on a reading of the code in the round.
 
 ## Related pages
 

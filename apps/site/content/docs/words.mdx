@@ -16,7 +16,7 @@ Needs You is the state of an agent session that waits for you: an approval, an a
 
 ## Limited vs Failed
 
-Limited means that the harness stopped a turn at a usage limit of your plan. Limited is a wait, not an error. To continue, press <Ui>Continue</Ui> after the limit resets. If you turned on <Ui>Resume at reset</Ui>, Polaris continues for you.
+Limited means that the harness stopped a turn at a usage limit of your plan. Limited is a wait. To continue, press <Ui>Continue</Ui> after the limit resets. If you turned on <Ui>Resume at reset</Ui>, Polaris continues for you.
 
 Failed means that the harness crashed or a turn ended in an error. Read the error, then retry. See [session states](/docs/session-states).
 
@@ -123,7 +123,7 @@ See [exposure](/docs/exposure).
 ## Loop vs round vs attempt
 
 <Terms>
-  <Term name="Loop">A parent task whose children run again, round after round, until its exit condition holds or it reaches its round cap. The exit condition is a check that the daemon runs itself, never a judgement: a command that exits 0, a count that reaches a bound (no open vulnerability at high or above), or the checks on the round's claims.</Term>
+  <Term name="Loop">A parent task whose children run again, round after round, until its exit condition holds or it reaches its round cap. The exit condition is a check that the daemon runs itself: a command that exits 0, a count that reaches a bound (no open vulnerability at high or above), or the checks on the round's claims.</Term>
   <Term name="Round">One pass through a loop's children. The loop keeps every round's attempts.</Term>
   <Term name="Attempt">One try at one task. Each round gives a loop's children new attempts, so the constellation never loops back on itself.</Term>
 </Terms>

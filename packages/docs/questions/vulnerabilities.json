@@ -126,22 +126,26 @@
     ]
   },
   "paired-sweeps-in-a-constellation": {
-    "hash": "a815e95205bc7a7d",
+    "hash": "58e429f23a679619",
     "questions": [
-      "can two different models audit the same code independently?",
-      "how do I compare what different security agents found?",
-      "can security review workers see each other’s findings?",
-      "will two agents reporting the same flaw create duplicate records?",
-      "when are independent audit results revealed to the other workers?"
+      "run security scans with two different models",
+      "compare findings across agents",
+      "why can't the workers see each other's results",
+      "same bug found by two scans counted twice",
+      "multiple models review the same code for security",
+      "flaw found by only one reviewer",
+      "when do i see all the results"
     ]
   },
   "limits": {
-    "hash": "05c16853aa520b36",
+    "hash": "34b35fe9615b29b3",
     "questions": [
-      "can I add a security bug manually?",
-      "where is the button to import a scanner report?",
-      "does changing a running audit’s model change its recorded model?",
-      "can independent audit workers read each other’s files on disk?"
+      "add a security issue manually",
+      "no import button in the app",
+      "how to import a scanner report",
+      "changed model mid scan still uses old one",
+      "can a worker peek at another worker's folder",
+      "what can't the security feature do"
     ]
   },
   "related-pages": {

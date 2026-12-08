@@ -178,7 +178,7 @@ https://polaris.lux.dev/docs/mcp
 ```
 
 The server is public and read-only. It needs no account, authentication header or Polaris pairing.
-It reads only the docs, never a host. Your coding agent needs an internet connection to reach it.
+It reads only the docs. Your coding agent needs an internet connection to reach it.
 
 The server provides one tool, `docs`, with the same `question`, `page` and reply limits.
 It shares the `E-DOCS-INPUT`, `E-DOCS-PAGE` and `E-DOCS-NO-MATCH` errors.
@@ -198,7 +198,7 @@ The Docs MCP Server adds one optional tool input, `version`:
 { "question": "How do approvals work?", "version": "0.11" }
 ```
 
-Use a minor line, not a full patch version or release tag.
+Give a minor line such as `0.11`. A full patch version or a release tag gets `E-DOCS-VERSION`.
 An older line is available only when a release includes its docs bundle.
 `E-DOCS-VERSION` lists the available minor lines when the requested version is unknown.
 `E-DOCS-UNAVAILABLE` means the server cannot load the bundle. Retry, or omit `version` for the site's docs.
@@ -654,7 +654,7 @@ The result gives the sweep's id and the workspace's open vulnerabilities, at mos
 An import:
 
 - The path must be in the workspace, the caller's working directory or the Codex Security scans.
-- Results that are already recorded are credited, not duplicated. Importing the same report again changes nothing.
+- Results that are already recorded are credited to the existing record. Importing the same report again changes nothing.
 - Suppressions in the report become dismissal proposals for the user.
 - An imported sweep never makes a vulnerability Fixed.
 

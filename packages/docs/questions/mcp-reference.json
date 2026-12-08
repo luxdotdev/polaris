@@ -78,23 +78,25 @@
     ]
   },
   "docs-mcp-server": {
-    "hash": "c8f2e1e18812ed98",
+    "hash": "d56ebe470fd1d4dc",
     "questions": [
-      "how can an external coding agent read Polaris docs?",
-      "what is the public Polaris documentation MCP URL?",
-      "does the docs MCP need an account or pairing?",
-      "can the public docs server access my machine?",
-      "does Polaris docs MCP support SSE?"
+      "use polaris docs from claude code or cursor",
+      "public mcp url for polaris documentation",
+      "does the docs mcp need an api key",
+      "docs mcp server sse not working",
+      "let my coding agent search the polaris docs",
+      "E-DOCS-NO-MATCH error"
     ]
   },
   "choose-a-docs-version": {
-    "hash": "2f9fd29225894507",
+    "hash": "6166c1d041b140f8",
     "questions": [
-      "how do I ask for documentation for an older Polaris release?",
-      "why is my full patch version rejected by docs?",
-      "what does latest mean on the docs server?",
-      "why are docs for my older version unavailable?",
-      "how can I see which minor versions have docs?"
+      "get docs for an older polaris version",
+      "E-DOCS-VERSION error",
+      "can i pass a full version number like 0.11.2",
+      "E-DOCS-UNAVAILABLE what to do",
+      "which docs versions are available",
+      "docs for the version i have installed"
     ]
   },
   "add-to-claude-code": {
@@ -452,14 +454,16 @@
     ]
   },
   "sweep_start": {
-    "hash": "bf599ab3e8706828",
+    "hash": "400b8184857d2fa5",
     "questions": [
-      "ask the agent to do a security review of the api folder",
-      "start a security audit on the auth routes",
-      "import a sarif file through the agent tool",
-      "why does the agent see old security issues when it starts",
-      "can two security passes run in one chat",
-      "imported scan didn't mark anything fixed"
+      "start a security scan from an agent tool call",
+      "import a sarif file via mcp",
+      "codex security findings.json import",
+      "agent records the same vulnerability twice",
+      "why didn't importing a report mark issues fixed",
+      "what happens to suppressions in an imported report",
+      "import path not allowed error",
+      "how many sweeps can run at once in a session"
     ]
   },
   "vulnerability_record": {

@@ -159,14 +159,14 @@ When every pair's claim is accepted, the review settles and the hold lifts. You 
 
 <PairedSweeps />
 
-If the lead gave each pair a different part of the scope, a flaw that only one pair found is expected, not a disagreement.
+If the lead gave each pair a different part of the scope, a flaw that only one pair found is expected.
 
 ## Limits
 
 - You can't record a vulnerability by hand yet. A vulnerability enters through an agent's sweep or an import.
 - The Desktop App has no import button. Ask an agent to import a report.
 - A sweep keeps the model that its session had when the sweep started, even if you change the session's model while it runs.
-- Paired sweeps hold back what the daemon serves an agent, not the disk. A worker with a shell could read another pair's worktree. Its brief tells it to stay out.
+- Paired sweeps hold back only what the daemon serves an agent. The disk stays open, so a worker with a shell could read another pair's worktree. Its brief tells it to stay out.
 
 ## Related pages
 
