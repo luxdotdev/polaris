@@ -28,6 +28,7 @@ import { highest, isDismissed, SEVERITIES } from "../model.ts";
 import { SeverityGlyph, severityLabel, severityText } from "../severity.tsx";
 import { AskToFix, QueueAccept } from "./actions.tsx";
 import { heroKicker, heroMeta, type QueueItem, riskNote } from "./queue.ts";
+import { SectionHeader } from "../../typography/SectionHeader.tsx";
 
 /** MX-K's hero edge and lift, the same in both themes. */
 const HERO_EDGE = "#ffffff1f";
@@ -226,16 +227,12 @@ const Kicker = ({
   return (
     <View style={styles.kickerRow}>
       {top === null ? null : <SeverityGlyph severity={top} size={9} />}
-      <Text
-        maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-        style={[
-          styles.kicker,
-          { color: top === null ? colours.textSubtle : severityText(colours, top) },
-        ]}
-        accessibilityRole="header"
+      <SectionHeader
+        color={top === null ? colours.textSubtle : severityText(colours, top)}
+        style={styles.kicker}
       >
         {heroKicker(index, count)}
-      </Text>
+      </SectionHeader>
       <PageDots count={count} index={index} />
     </View>
   );
@@ -311,15 +308,7 @@ const useStyles = themedStyles((c) => ({
     shadowOffset: { width: 0, height: 16 },
   },
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  kicker: {
-    flex: 1,
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: mobileWeight.medium,
-    letterSpacing: 0.88,
-    textTransform: "uppercase",
-  },
+  kicker: { flex: 1 },
   dots: { flexDirection: "row", alignItems: "center", gap: 5 },
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint, opacity: 0.6 },
   dotActive: { width: 14, backgroundColor: c.textStrong, opacity: 1 },
@@ -351,8 +340,6 @@ const useStyles = themedStyles((c) => ({
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 14,
-    borderWidth: 1,
-    borderColor: c.hairline,
     backgroundColor: c.wellRaised,
   },
   findingTop: { flexDirection: "row", alignItems: "flex-start", gap: 8 },

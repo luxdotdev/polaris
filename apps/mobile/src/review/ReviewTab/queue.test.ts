@@ -121,13 +121,13 @@ describe("the review queue", () => {
           item("clean", 300, reviewed()),
         ])
       )
-    ).toEqual(["waiting · 1: medium", "clean · 1: clean"]);
+    ).toEqual(["Waiting · 1: medium", "Clean · 1: clean"]);
     expect(lanes(buildQueue([item("critical", 100, reviewed(finding("c", "critical")))]))).toEqual(
       []
     );
     expect(
       lanes(buildQueue(Array.from({ length: 1001 }, (_, n) => item(`c${n}`, n, reviewed()))))[0]
-    ).toStartWith("clean · 1,001: ");
+    ).toStartWith("Clean · 1,001: ");
   });
 
   test("the header counts open Criticals and every turn", () => {

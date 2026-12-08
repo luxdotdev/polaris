@@ -20,6 +20,7 @@ import { NotReadyPanel } from "./NotReadyPanel.tsx";
 import { type NewSession, type NewSessionInput, useNewSession } from "./useNewSession.ts";
 import { useStartSheet } from "./useStartSheet.ts";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 export interface NewSessionScreenProps extends NewSessionInput {
   readonly onBack: () => void;
@@ -129,10 +130,11 @@ const Recents = ({
   readonly onPick: (chip: RecentChip) => void;
 }) => {
   const styles = useStyles();
+  const { colours } = useTheme();
 
   return chips.length === 0 ? null : (
     <View style={styles.recents}>
-      <Text style={styles.kicker}>RECENT</Text>
+      <SectionHeader color={colours.textFaint}>Recent</SectionHeader>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -303,14 +305,6 @@ const useStyles = themedStyles((colours) => ({
   bottom: { gap: 10, paddingHorizontal: 10, paddingTop: 4 },
   permissionNote: { ...mobileType.footnote, color: colours.textSubtle, marginHorizontal: 6 },
   recents: { flexDirection: "row", alignItems: "center", gap: 10, marginLeft: 6 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    color: colours.textFaint,
-  },
   chips: { gap: 8, paddingRight: 10 },
   chip: {
     height: 34,

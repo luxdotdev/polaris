@@ -9,6 +9,7 @@ import { Markdown } from "../markdown/index.ts";
 import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { answererLine, canBringIn, endedLine } from "./model.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 export interface ExchangeProps {
   readonly entry: AsideEntry;
@@ -58,9 +59,9 @@ export const Exchange = ({ entry, sessionHarness, onBringIn }: ExchangeProps) =>
         </View>
       </View>
       <View style={styles.answer}>
-        <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.kicker} numberOfLines={1}>
-          {answererLine(entry, sessionHarness).toUpperCase()}
-        </Text>
+        <SectionHeader numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+          {answererLine(entry, sessionHarness)}
+        </SectionHeader>
         {entry.answer === "" ? null : <Markdown text={entry.answer} />}
         {streaming && entry.answer === "" ? <Reading /> : null}
         <Ended entry={entry} />
@@ -98,14 +99,6 @@ const useStyles = themedStyles((colours) => ({
   },
   question: { ...mobileType.callout, color: colours.textStrong },
   answer: { gap: 8, paddingRight: 24 },
-  kicker: {
-    ...mobileType.index,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.9,
-    color: colours.textSubtle,
-  },
   reading: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colours.textSubtle },
   readingText: { ...mobileType.subhead, lineHeight: 20, flex: 1, color: colours.textFaint },
