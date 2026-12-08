@@ -14,7 +14,7 @@ import {
   TurnItem,
   Workspace,
 } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { AT, HOST, WS, claimed } from "../engine/constellation.testing.ts";
 import { gitText } from "../git/git.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
@@ -355,6 +355,74 @@ test.each(fxCases.filter(({ exitCode }) => exitCode !== 0))(
 );
 
 const redirected = fxCases[0]!;
+
+const nextFxRun = (run: ReturnType<typeof decodeFxCase>) => {
+  const decodeUpdate = Schema.decodeUnknownSync(SessionUpdate);
+  const decodeResult = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown));
+
+  return run.updates.map((raw) => {
+    const update = decodeUpdate(raw);
+
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")
+      return raw;
+    const toolCallId = `${update.toolCallId}-retry`;
+
+    if (update.toolCallId !== run.itemId) return { ...update, toolCallId };
+
+    if (update.sessionUpdate === "tool_call")
+      return { ...update, toolCallId, rawInput: { action: "interact", session_id: "shell-retry" } };
+
+    return {
+      ...update,
+      toolCallId,
+      command_result: {
+        ...decodeResult(update.command_result),
+        output_file: `fx-command-replay-000000000000-${"0".repeat(64)}.bin`,
+      },
+    };
+  });
+};
+
+test("an unavailable newest fx replay does not verify an earlier run of the same command", async () => {
+  const entries = replayBlobs([...redirected.updates, ...nextFxRun(redirected)], redirected.blobs);
+
+  const result = await inStore(
+    Effect.fnUntraced(function* (store) {
+      const older = yield* receiptItem(store, HOST, WORKER, { itemId: redirected.itemId });
+      const newestId = `${redirected.itemId}-retry`;
+
+      const byCommand = yield* Effect.result(
+        receiptItem(store, HOST, WORKER, { command: redirected.command })
+      );
+
+      const newest = yield* Effect.flip(receiptItem(store, HOST, WORKER, { itemId: newestId }));
+
+      return { older, byCommand, newest };
+    }),
+    entries,
+    "fx"
+  );
+
+  expect(result.older.itemId).toBe(redirected.itemId);
+  expect(codes(result.newest)).toEqual(["E-RECEIPT-UNKNOWN"]);
+  expect(
+    Result.match(result.byCommand, {
+      onFailure: codes,
+      onSuccess: (ref) => [ref.itemId],
+    })
+  ).toEqual(["E-RECEIPT-UNKNOWN"]);
+});
+
+test("a newer unfinished fx run leaves the previous completed receipt available", async () => {
+  const entries = replayBlobs(
+    [...redirected.updates, ...nextFxRun(redirected).slice(0, -1)],
+    redirected.blobs
+  );
+
+  const item = await inStore((store) => readReceipt(store, redirected.command), entries, "fx");
+
+  expect(item?.id).toBe(redirected.itemId);
+});
 
 test.each([
   ["a background launch without the finished result", "fx", redirected.updates.slice(0, -1)],

@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readlinkSync,
+  readSync,
+  realpathSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { FxCommandOutput, FxCommandResult } from "./fxCommandResult.ts";
 
@@ -13,6 +21,15 @@ const FRAME_HEADER_BYTES = 9;
 
 const MAX_REPLAY_BYTES = 1024 * 1024;
 
+// Bind the open descriptor to the expected path where the OS exposes it (ADR 0011).
+const matchesOpenPath = (fd: number, path: string) => {
+  if (process.platform === "darwin") return realpathSync(`/dev/fd/${fd}`) === path;
+
+  if (process.platform === "linux") return readlinkSync(`/proc/self/fd/${fd}`) === path;
+
+  return true;
+};
+
 const readBlob = (path: string) => {
   if (realpathSync(path) !== path) return null;
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -20,7 +37,7 @@ const readBlob = (path: string) => {
   try {
     const stat = fstatSync(fd);
 
-    if (!stat.isFile() || stat.size > MAX_REPLAY_BYTES) return null;
+    if (!stat.isFile() || stat.size > MAX_REPLAY_BYTES || !matchesOpenPath(fd, path)) return null;
     const buffer = Buffer.alloc(stat.size);
     let offset = 0;
 
