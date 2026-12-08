@@ -3,8 +3,9 @@ import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "bun:test";
+import { updateView } from "../model/store.ts";
 import { fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
-import { mount, installVulnerabilitiesLayout } from "./mount.testing.tsx";
+import { AT, mount, installVulnerabilitiesLayout } from "./mount.testing.tsx";
 
 installVulnerabilitiesLayout();
 
@@ -127,4 +128,33 @@ test("a pre-existing record carries its label on its row and in its detail; othe
   const detail = await screen.findByTestId("vulnerability-detail");
 
   expect(within(detail).getByTestId("pre-existing-label").textContent).toBe("pre-existing");
+});
+
+test("a Sweep's Found list labels its pre-existing record and leaves the others plain", async () => {
+  updateView(AT, { tab: "sweeps" });
+  mount(fixtureVulnerabilitiesApi());
+
+  await waitFor(() => expect(screen.getAllByTestId("sweep-row").length).toBeGreaterThan(0));
+
+  const s1 = screen
+    .getAllByTestId("sweep-row")
+    .find((r) => r.textContent?.includes("Sign-in and sessions"));
+
+  if (s1 === undefined) throw new Error("No row for S1");
+  fireEvent.click(s1);
+
+  const found = await screen.findByRole("region", { name: "Found" });
+
+  const label = (title: string) => {
+    const row = within(found)
+      .getAllByRole("listitem")
+      .find((r) => r.textContent?.includes(title));
+
+    if (row === undefined) throw new Error(`No Found row for ${title}`);
+
+    return within(row).queryByTestId("pre-existing-label")?.textContent ?? null;
+  };
+
+  expect(label("Sign-in has no rate limit")).toBe("pre-existing");
+  expect(label("Reset token still works after it is used")).toBeNull();
 });
