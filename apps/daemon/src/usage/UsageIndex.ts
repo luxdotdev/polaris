@@ -6,7 +6,13 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { PlanLimit, planLimitKey, UsageReport, UsageStreamItem } from "@polaris/protocol";
+import {
+  PlanLimit,
+  planLimitKey,
+  UsageReport,
+  UsageStreamItem,
+  withPlanEvidence,
+} from "@polaris/protocol";
 import {
   Clock,
   Context,
@@ -261,9 +267,14 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     const key = planLimitKey(reported);
     const previous = limits.get(key);
 
-    if (previous !== undefined && !keepsPlanLimit(reported, previous)) return;
+    const sample =
+      previous === undefined || keepsPlanLimit(reported, previous) ? reported : previous;
 
-    const limit = withSessionBurn(reported, history);
+    const other = sample === reported ? previous : reported;
+    const merged = other === undefined ? sample : withPlanEvidence(sample, other);
+
+    if (merged === previous) return;
+    const limit = withSessionBurn(merged, history);
     limits.set(key, limit);
     writer.putPlanLimit(limit);
     yield* PubSub.publish(pubsub, UsageStreamItem.cases.PlanLimitChanged.make({ limit }));

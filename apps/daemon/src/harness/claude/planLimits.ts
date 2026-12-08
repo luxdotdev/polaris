@@ -19,7 +19,7 @@ export const USAGE_REFRESH_MS = 5 * 60_000;
 
 export interface ClaudePlanLimits {
   readonly sink: PlanLimitReporter["Service"];
-  /** Shared by every session of the driver: the plan and scoped window names `get_usage` taught it. */
+  /** Shared by every session of the driver: the scoped window name `get_usage` taught it. */
   readonly context: ClaudeLimitContext;
 }
 

@@ -100,7 +100,7 @@ describe("Claude Plan Limits", () => {
     }
   });
 
-  test("reports rate_limit_event messages during a Turn, with the plan get_usage named", async () => {
+  test("reports rate_limit_event measurements without claiming fresh plan evidence", async () => {
     const { fake, session, reported, events, close } = await open({ reply: getUsage });
 
     await until(() => reported.length === 3, "the get_usage limits");
@@ -131,8 +131,8 @@ describe("Claude Plan Limits", () => {
 
     await until(() => events.some(HarnessEvent.$is("TurnEnded")), "the Turn's end");
     expect(reported.slice(3).map((l) => [l.kind, l.usedPercent, l.status, l.plan])).toEqual([
-      ["five-hour", 81, "warning", "max"],
-      ["weekly", 5, "ok", "max"],
+      ["five-hour", 81, "warning", null],
+      ["weekly", 5, "ok", null],
     ]);
     // The reply at open is fresh, so the Turn's end doesn't ask again.
     expect(fake.usageCalls).toBe(1);

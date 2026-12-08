@@ -1,4 +1,5 @@
 import {
+  claudePlanWindows,
   harnessEntry,
   planLimitResetPassed,
   type AgentSession,
@@ -43,6 +44,12 @@ export const checkPairQuotas = Effect.fnUntraced(function* (
       : null;
 
   const now = yield* Clock.currentTimeMillis;
+  const ultraSince = claudePlanWindows(limits).ultraSince(null);
+
+  const obsolete = (existing: AgentSession) =>
+    ultraSince !== null &&
+    existing.fiveHourLimitAt !== undefined &&
+    Date.parse(ultraSince) >= Date.parse(existing.fiveHourLimitAt);
 
   const findings = pairs.flatMap(({ taskId, pair, existing }) => {
     const name = harnessEntry(pair.harness)?.name ?? pair.harness;
@@ -52,7 +59,8 @@ export const checkPairQuotas = Effect.fnUntraced(function* (
       existing?.state === "limited" &&
       existing.harness === pair.harness &&
       existing.model === pair.model &&
-      !planLimitResetPassed(existing.limitResetsAt, now)
+      !planLimitResetPassed(existing.limitResetsAt, now) &&
+      !obsolete(existing)
     )
       return [
         finding(

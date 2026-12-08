@@ -57,7 +57,7 @@ test("the reset is the driver's, else the Harness's latest reached window, else 
       hint: undefined,
       limits: [reached("2026-10-12T14:00:00.000Z"), reached("2026-10-12T18:00:00.000Z", "codex")],
     })
-  ).toEqual({ resetsAt: "2026-10-12T14:00:00.000Z" });
+  ).toEqual({ resetsAt: "2026-10-12T14:00:00.000Z", fiveHourLimitAt: NOW });
   expect(
     usageLimitOf({ ...base, error: "You've hit your limit", hint: { resetsAt: null }, limits: [] })
   ).toEqual({ resetsAt: null });

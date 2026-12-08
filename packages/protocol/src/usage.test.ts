@@ -13,6 +13,7 @@ import {
   usageShare,
   UsageReport,
   UsageStreamItem,
+  withPlanEvidence,
 } from "./usage.ts";
 
 const bucket = (sessionId: string | null, output: number) =>
@@ -128,6 +129,30 @@ test("an Ultra-labelled placeholder never counts, even after a switch back to Ma
   const windows = [ultra, max];
 
   expect(windows.filter(planLimitWindowAbsent(windows))).toEqual([ultra]);
+});
+
+test("a refreshed measurement keeps its plan evidence's original date on the wire", () => {
+  const ultra = PlanLimit.make({
+    ...legacy,
+    provider: "claude",
+    account: null,
+    source: "harness",
+    plan: "ultra",
+    observedAt: "2026-12-07T11:00:00Z",
+  });
+
+  const measurement = PlanLimit.make({
+    ...ultra,
+    plan: null,
+    observedAt: "2026-12-07T13:00:00Z",
+  });
+
+  const fresh = withPlanEvidence(measurement, ultra);
+  const read = decode(encode(UsageStreamItem.cases.PlanLimitChanged.make({ limit: fresh }))).limit;
+  const laterMax = PlanLimit.make({ ...ultra, ...legacy, kind: "weekly", windowMinutes: 10_080 });
+
+  expect(read).toMatchObject({ plan: "ultra", planObservedAt: ultra.observedAt });
+  expect(planLimitWindowAbsent([read, laterMax])(read)).toBe(false);
 });
 
 test("an older Usage report does not claim CodexBar was found", () => {
