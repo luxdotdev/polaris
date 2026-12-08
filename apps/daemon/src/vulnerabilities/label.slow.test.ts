@@ -298,6 +298,98 @@ test(
 );
 
 test(
+  "V-76: reaching an export list alias counts that declaration, not the adjacent export",
+  () =>
+    repo(async (root) => {
+      write(
+        root,
+        "sink.ts",
+        "const amount = 1;\nexport { amount as total };\nexport const other = 0;\n"
+      );
+      const base = await commitAll(root, "Record existing exported values");
+
+      write(root, "consumer.ts", "import { total } from './sink';\nexport const result = total;\n");
+      const reached = [location("sink.ts", 1)];
+      const other = [location("sink.ts", 3)];
+      const classify = await Effect.runPromise(unchangedCode(root, base, [...reached, ...other]));
+
+      expect([classify?.(reached), classify?.(other)]).toEqual([false, true]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: an unresolved local export only withholds the affected module's attribution",
+  () =>
+    repo(async (root) => {
+      write(root, "sink.ts", "export { missing } from './other';\nexport const amount = 1;\n");
+      const base = await commitAll(root, "Record existing modules");
+
+      write(
+        root,
+        "consumer.ts",
+        "import { missing } from './sink';\nexport const result = missing;\n"
+      );
+      const uncertain = [location("sink.ts", 2)];
+      const other = [location("values.ts", 5)];
+      const classify = await Effect.runPromise(unchangedCode(root, base, [...uncertain, ...other]));
+
+      expect([classify?.(uncertain), classify?.(other)]).toEqual([false, true]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: a reach scan that cannot cover all changed callers is not proof of absence",
+  () =>
+    repo(async (root, outside, base) => {
+      for (let i = 0; i < 48; i += 1) write(root, `a${i}.ts`, `export const value = ${i};\n`);
+      write(root, "z.ts", "import { value5 } from './values';\nexport const result = value5;\n");
+      const head = await commitAll(root, "Add callers beyond the reach budget");
+
+      const uncertain = [location("values.ts", 5)];
+      const unrelated = [location("README.md", 1)];
+
+      const classify = await Effect.runPromise(
+        unchangedCode(root, base, [...uncertain, ...unrelated])
+      );
+
+      expect([classify?.(uncertain), classify?.(unrelated)]).toEqual([false, true]);
+      const { events, firstDispatch } = loopedReview(2, { head });
+
+      await run(
+        Effect.gen(function* () {
+          yield* registered(root, outside, root);
+          yield* commit(placed(events.slice(0, firstDispatch), root, head, base));
+          yield* start(TWO);
+          const result = yield* found(TWO, "values.ts", 5);
+
+          expect(result.vulnerabilities.get(v(1))?.preExisting).not.toBe(true);
+          expect((yield* count)?.count).toBe(1);
+        })
+      );
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: an unreadable changed source cannot verify reach for source findings",
+  () =>
+    repo(async (root, _outside, base) => {
+      write(root, "consumer.ts", "unreadable\0source\n");
+      const uncertain = [location("values.ts", 5)];
+      const unrelated = [location("README.md", 1)];
+
+      const classify = await Effect.runPromise(
+        unchangedCode(root, base, [...uncertain, ...unrelated])
+      );
+
+      expect([classify?.(uncertain), classify?.(unrelated)]).toEqual([false, true]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
   "an edit elsewhere in the cited file does not relabel the adjacent line",
   () =>
     repo(async (root, _outside, base) => {

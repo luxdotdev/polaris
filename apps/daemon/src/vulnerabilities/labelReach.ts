@@ -16,27 +16,24 @@ export const sourcePath = (path: string) => SOURCE.test(path);
 const syntax = (api: Ast, path: string, text: string): SgNode =>
   api.parse(path.endsWith("x") ? api.Lang.Tsx : api.Lang.TypeScript, text).root();
 
+const hasSyntaxError = (root: SgNode) => root.find({ rule: { kind: "ERROR" } }) !== null;
+
 const nodeSpan = (node: SgNode): Span => {
   const { start, end } = node.range();
 
   return { start: start.line + 1, end: end.line + (end.column === 0 ? 0 : 1) };
 };
 
-/** Resolve only an unambiguous local source file. Don't infer aliases or package resolution. */
-const resolveSource = (from: string, specifier: string, paths: ReadonlySet<string>) => {
-  if (!specifier.startsWith("./") && !specifier.startsWith("../")) return undefined;
+/** Multiple resolvable paths are uncertain only for those targets. */
+const possibleSources = (from: string, specifier: string, paths: ReadonlySet<string>) => {
+  if (!specifier.startsWith("./") && !specifier.startsWith("../")) return [];
   const path = posix.join(posix.dirname(from), specifier);
 
-  if (paths.has(path)) return sourcePath(path) ? path : undefined;
+  if (paths.has(path)) return sourcePath(path) ? [path] : [];
 
-  const candidates = EXTENSIONS.flatMap((extension) => [
-    `${path}${extension}`,
-    `${path}/index${extension}`,
-  ]);
-
-  const matched = candidates.filter((candidate) => paths.has(candidate));
-
-  return matched.length === 1 ? matched[0] : undefined;
+  return EXTENSIONS.flatMap((ext) => [`${path}${ext}`, `${path}/index${ext}`]).filter((p) =>
+    paths.has(p)
+  );
 };
 
 const useSpan = (node: SgNode) => {
@@ -56,16 +53,19 @@ const usedOnEdits = (root: SgNode, edits: ReadonlyArray<Span>) =>
       .map((node) => node.text())
   );
 
-const importedNames = (statement: SgNode, used: ReadonlySet<string>, root: SgNode) =>
+const importedNames = (statement: SgNode, used: ReadonlySet<string>, edits: ReadonlyArray<Span>) =>
   statement.findAll({ rule: { kind: "import_specifier" } }).flatMap((specifier) => {
     if (hasKeyword(specifier, "type")) return [];
     const imported = specifier.field("name")?.text();
     const local = specifier.field("alias")?.text() ?? imported;
+    const touched = edits.some((edit) => overlaps(edit, nodeSpan(specifier)));
 
-    return imported !== undefined && local !== undefined && used.has(local) && !rebinds(root, local)
-      ? [imported]
+    return imported !== undefined && local !== undefined && (used.has(local) || touched)
+      ? [{ imported, local }]
       : [];
   });
+
+type Reference = { readonly path: string; readonly name: string | null };
 
 export const changedImports = (
   api: Ast,
@@ -73,31 +73,80 @@ export const changedImports = (
   text: string,
   edits: ReadonlyArray<Span>,
   paths: ReadonlySet<string>
-) => {
+): ReadonlyArray<Reference> | undefined => {
   const root = syntax(api, path, text);
+
+  if (hasSyntaxError(root)) return undefined;
   const used = usedOnEdits(root, edits);
 
   return named(root).flatMap((statement) => {
     if (kindOf(statement) !== "import_statement" || hasKeyword(statement, "type")) return [];
     const specifier = stringValue(statement.field("source"));
-    const target = specifier === undefined ? undefined : resolveSource(path, specifier, paths);
+    const targets = specifier === undefined ? [] : possibleSources(path, specifier, paths);
 
-    return target === undefined
-      ? []
-      : importedNames(statement, used, root).map((name) => ({ path: target, name }));
+    if (targets.length === 0) return [];
+    const imports = importedNames(statement, used, edits);
+
+    return targets.flatMap((path) =>
+      imports.map(({ imported, local }) => ({
+        path,
+        name: targets.length === 1 && !rebinds(root, local) ? imported : null,
+      }))
+    );
   });
 };
 
-export const reachedSpans = (api: Ast, path: string, text: string, reached: ReadonlySet<string>) =>
-  exportsOf(syntax(api, path, text)).flatMap((statement) => {
-    const decl = statement.field("declaration");
+const definitions = (node: SgNode) =>
+  kindOf(node) === "lexical_declaration" ? named(node) : [node];
 
-    if (decl == null) return [];
-    const definitions = kindOf(decl) === "lexical_declaration" ? named(decl) : [decl];
+const declaredNames = (node: SgNode) =>
+  definitions(node).flatMap((definition) => {
+    const name = definition.field("name")?.text();
 
-    return definitions.flatMap((definition) => {
-      const name = definition.field("name")?.text();
-
-      return name !== undefined && reached.has(name) ? [nodeSpan(definition)] : [];
-    });
+    return name === undefined ? [] : [[name, nodeSpan(definition)] as const];
   });
+
+const localExports = (statement: SgNode, locals: ReadonlyMap<string, Span>) => {
+  const decl = statement.field("declaration");
+
+  if (decl !== null) return declaredNames(decl);
+
+  if (statement.field("source") !== null) return [];
+
+  return statement.findAll({ rule: { kind: "export_specifier" } }).flatMap((specifier) => {
+    if (hasKeyword(specifier, "type")) return [];
+    const name = specifier.field("name")?.text();
+    const alias = specifier.field("alias")?.text() ?? name;
+    const span = name === undefined ? undefined : locals.get(name);
+
+    return alias === undefined || span === undefined ? [] : [[alias, span] as const];
+  });
+};
+
+/** A missing requested export means we cannot prove that the cited location is unrelated. */
+export const reachedSpans = (
+  api: Ast,
+  path: string,
+  text: string,
+  reached: ReadonlySet<string>
+) => {
+  const root = syntax(api, path, text);
+
+  if (hasSyntaxError(root)) return undefined;
+
+  const locals = new Map(
+    named(root).flatMap((node) => declaredNames(node.field("declaration") ?? node))
+  );
+
+  const exported = new Map(exportsOf(root).flatMap((node) => localExports(node, locals)));
+  const spans: Array<Span> = [];
+
+  for (const name of reached) {
+    const span = exported.get(name);
+
+    if (span === undefined) return undefined;
+    spans.push(span);
+  }
+
+  return spans;
+};
