@@ -19,7 +19,7 @@ export const withholdTransfer: ProtectTransfer = () => Effect.succeed(false);
 export const attemptSession = (record: ConstellationRecord, id: AttemptId) =>
   record.graph.attempts.find((attempt) => attempt.id === id)?.sessionId;
 
-export const leadInputText = Effect.fnUntraced(function* (
+export const peerInputText = Effect.fnUntraced(function* (
   record: ConstellationRecord,
   input: PendingInput,
   protect: ProtectTransfer
@@ -27,9 +27,7 @@ export const leadInputText = Effect.fnUntraced(function* (
   const peer = record.peers.get(input.id);
   const source = peer === undefined ? undefined : attemptSession(record, peer.from);
 
-  return source !== undefined &&
-    input.sessionId === record.graph.leadSessionId &&
-    !(yield* protect(source, input.sessionId))
+  return source !== undefined && !(yield* protect(source, input.sessionId))
     ? PRIVATE_RESULT_WITHHELD
     : input.text;
 });

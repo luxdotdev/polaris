@@ -18,7 +18,7 @@ import { journalContext } from "./journal.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { pendingInputs, type PendingInput } from "./messages.ts";
-import { leadInputText, withholdTransfer } from "./privateResults.ts";
+import { peerInputText, withholdTransfer } from "./privateResults.ts";
 import { newTurn, startedTurn, takesDelivery, waitForBoundary } from "./turns.ts";
 import { unblocksAttempt } from "../blocked.ts";
 import { heldWait } from "../waiting.ts";
@@ -127,12 +127,12 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
 
           if (session.rejection !== null) return [];
           // A steer is marked delivered only once the Harness takes it (ENG-1156).
-          steerText = yield* leadInputText(graph, input, protect);
+          steerText = yield* peerInputText(graph, input, protect);
 
           return [];
         }
 
-        const prompt = yield* leadInputText(graph, input, protect);
+        const prompt = yield* peerInputText(graph, input, protect);
         const queued = newTurn(record.session, prompt, turn.startedAt, turn.id);
         const session = decideSession(record, { type: "turn.send", turn: queued });
 

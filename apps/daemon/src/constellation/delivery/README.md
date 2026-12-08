@@ -16,7 +16,7 @@ With a Navigator attached (ADR 0124) the runner holds a second window per Conste
 
 `engineDeliveryLayer` uses the Engine's existing supervisor and serialization. Final Daemon composition must also provide the local/remote worker provisioning hooks, Harness/MCP attachments, Client Host observations and W's relay services. Those boundaries are injected; this module creates no alternate Harness runtime.
 
-Worker-authored details in the Lead digest, Watch reports (including question-only Watches), and direct peer inputs to a Lead carrying an Attempt are selected under the EventStore privacy lock. A fenced Worker’s text crosses only to a private recipient whose fence is persisted before Turn publication or live steer. A previously shared recipient still gets content-free workflow state, including Claims in review; the owner retains the original graph and can review and accept the Claim. This does not change explicit graph/Logbook reads or inter-Host transfers.
+Worker-authored details in the Lead digest, Watch reports (including question-only Watches), and local peer inputs to any Worker (including a Lead carrying an Attempt) are selected under the EventStore privacy lock. A fenced Worker’s text crosses only to a private recipient whose fence is persisted before Turn publication or live steer. A previously shared recipient still gets content-free workflow state, including Claims in review; the owner retains the original graph and can review and accept the Claim. This does not change explicit graph/Logbook reads, Worker startup assignments, or inter-Host transfers.
 
 ## Evidence
 

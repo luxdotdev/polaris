@@ -318,16 +318,21 @@ test("a Claim-only Lead digest leaves the recipient shareable", async () => {
   );
 });
 
-test.each([true, false])(
-  "a Worker peer message to the Lead's Attempt respects Share ordering (shared: %s)",
-  async (shared) => {
+test.each([
+  { recipient: LEAD, shared: true },
+  { recipient: LEAD, shared: false },
+  { recipient: STANDALONE, shared: true },
+  { recipient: STANDALONE, shared: false },
+])(
+  "a local peer message to $recipient respects Share ordering (shared: $shared)",
+  async ({ recipient, shared }) => {
     const w = world();
     await w.run(
       Effect.gen(function* () {
         yield* setup(undefined, undefined, [task(A), task(B)]);
         yield* fenceWorker();
         const store = yield* EventStore;
-        const leadAttempt = draft(B, "lead-attempt", LEAD);
+        const target = draft(B, "peer-attempt", recipient);
         yield* store.commit({
           commandId: null,
           decide: (model) =>
@@ -335,12 +340,12 @@ test.each([true, false])(
               ConstellationEvent.cases.AttemptStarted.make({
                 constellationId: CID,
                 revision: model.constellations.get(CID)!.graph.revision + 1,
-                attempt: leadAttempt,
+                attempt: target,
               }),
             ]),
         });
 
-        if (shared) expect(yield* publishFixture(direct(LEAD))).toBe(true);
+        if (shared) expect(yield* publishFixture(direct(recipient))).toBe(true);
         yield* (yield* Constellations).command(
           worker,
           commandId(),
@@ -353,12 +358,12 @@ test.each([true, false])(
         );
 
         const input = pendingInputs((yield* store.model).constellations.get(CID)!).find(
-          (i) => i.sessionId === LEAD
+          (i) => i.sessionId === recipient
         )!;
 
         yield* deliverLocalInput(CID, input).pipe(Effect.provideService(ConstellationOwner, HOST));
         expect(w.prompts[0]?.includes(privateMessage)).toBe(!shared);
-        expect(store.memoryPrivacy.exposed(LEAD)).toBe(!shared);
+        expect(store.memoryPrivacy.exposed(recipient)).toBe(!shared);
         expect(pendingInputs((yield* store.model).constellations.get(CID)!)).toHaveLength(0);
       })
     );
