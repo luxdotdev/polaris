@@ -14,6 +14,16 @@ Five interleaved samples from fresh Daemons on the same Mac, with seven local Ha
 
 The supervisor now imports the Effect modules it uses directly and resolves Darwin's libc without loading the Host platform service. In seven interleaved fresh Bun processes per version with the transpiler cache disabled, importing the gate and Darwin retirement modules took a median of 72.5 ms on `63fca18f` and 39.1 ms with the narrower imports. This measures module loading only. Availability still opens a separate supervisor for every CLI invocation.
 
+The following source-build timings establish the baseline for the three retirement paths. Each column is the median of five interleaved samples with Bun 1.4.4. Availability measures the first refresh RPC after a fresh Daemon answers `hello`, with seven local Harness CLI fixtures. Usage measures one fixture returning JSON. Dedicated ACP measures initialization, Stop and confirmed exit of a fixture. Within each OS the outputs matched across revisions.
+
+| Workload | macOS `80e9e605` | macOS `63fca18f` | macOS `c2c088c4` | Linux `80e9e605` | Linux `c2c088c4` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Availability refresh | 165.3 ms | 477.7 ms | 292.7 ms | 346.0 ms | 327.7 ms |
+| Usage command | 53.0 ms | 132.2 ms | 97.5 ms | 73.2 ms | 71.8 ms |
+| Dedicated ACP open and retire | 43.4 ms | 115.3 ms | 87.6 ms | 232.5 ms | 229.3 ms |
+
+The import change recovered 185.0 ms of the availability refresh median in this run. The refresh still took 1.77× the base median, and dedicated ACP open and retire took about 2×. The remaining cost buys a separate ownership identity for each invocation, so reparented helpers can be accounted for independently. Linux ran in a local arm64 container with networking disabled, and its before-and-after ranges overlapped for all three workloads. Windows timings were not measured.
+
 The three-run quick idle/cold-start comparison failed the historical timing gates (11.9 busy background cores versus the baseline's 2.7). Settled idle without a Client measured one process, 76.42 MiB footprint and 7.50 wakeups/s versus one process, 76.33 MiB and 10.90 wakeups/s in the historical baseline. The noisy run does not establish a latency baseline; it did not replace the committed one.
 
 This uses private macOS interfaces exported by libSystem. A supervisor that cannot obtain its own distinct identity cannot start the CLI. Kernel responsibility is inherited by ordinary CLI children and is not a sandbox or an authorization boundary. A process launched independently by a system service need not share the CLI's identity. An externally killed supervisor loses the anchor, and identity checks before POSIX signals cannot eliminate every PID race. The Linux subreaper and Windows Job Object paths are unchanged.
