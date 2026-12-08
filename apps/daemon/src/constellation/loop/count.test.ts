@@ -7,11 +7,13 @@ import {
   ExitCondition,
   type Severity,
   SessionId,
+  Vulnerability,
+  VulnerabilityEvidence,
   Workspace,
   WorkspaceId,
   WorktreeId,
 } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Predicate, Ref } from "effect";
 import { CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { patchVulnerability } from "../../store/vulnerabilities.ts";
@@ -68,13 +70,18 @@ const outsider = new AgentSession({
   updatedAt: AT,
 });
 
+const sqlite = EventStore.layerSqlite(":memory:");
+
 /** The Host's own checks over a real store: a count needs no checkout. */
-const world = loopRunnerLayer.pipe(
-  Layer.provide(loopChecksLayer),
-  Layer.provide(Layer.mock(ConstellationWorktrees)({})),
-  Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
-  Layer.provideMerge(Layer.provideMerge(Vulnerabilities.layer, EventStore.layerSqlite(":memory:")))
-);
+const countWorld = (store = sqlite) =>
+  loopRunnerLayer.pipe(
+    Layer.provide(loopChecksLayer),
+    Layer.provide(Layer.mock(ConstellationWorktrees)({})),
+    Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
+    Layer.provideMerge(Layer.provideMerge(Vulnerabilities.layer, store))
+  );
+
+const world = countWorld();
 
 const noHigh = ExitCondition.cases.Count.make({
   of: CountSource.cases.OpenVulnerabilities.make({ severity: "high" }),
@@ -238,4 +245,98 @@ test("a Workspace with no Vulnerability recorded counts none, and the Loop exits
 
   expect(after.rounds[0]?.reading).toMatchObject({ count: 0, summary: null });
   expect(after.status).toBe("exited");
+});
+
+const syntheticRecord = DomainEvent.cases.VulnerabilityRecorded.make({
+  vulnerability: new Vulnerability({
+    id: v(1),
+    workspaceId: WS,
+    title: "Synthetic record",
+    severity: "high",
+    locations: [],
+    description: "A placeholder for the Store ordering test.",
+    attackScenario: "No scenario; synthetic data only.",
+    suggestedFix: null,
+    evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
+    cwe: null,
+    status: "open",
+    dismissal: null,
+    proposedDismissal: null,
+    fingerprints: [],
+    credits: [],
+    fixes: [],
+    fixedBy: null,
+    links: [],
+    mergedInto: null,
+    merged: [],
+    recordedAt: AT,
+    updatedAt: AT,
+  }),
+});
+
+/** Once armed, queue the record just ahead of the runner's next commit in one real batch. */
+const queueRecordBeforeCount = (armed: Ref.Ref<boolean>) =>
+  Layer.effect(
+    EventStore,
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+
+      return EventStore.of({
+        ...store,
+        commit: (options) =>
+          Effect.gen(function* () {
+            if (!(yield* Ref.getAndSet(armed, false))) return yield* store.commit(options);
+
+            const [, checked] = yield* Effect.all(
+              [
+                store.commit({ commandId: null, decide: () => Effect.succeed([syntheticRecord]) }),
+                store.commit({
+                  ...options,
+                  decide: (model) =>
+                    Effect.gen(function* () {
+                      // The write is visible to this decision, but wasn't published to the runner.
+                      expect(model.vulnerabilities?.get(WS)?.vulnerabilities.has(v(1))).toBe(true);
+                      expect((yield* store.model).vulnerabilities?.get(WS)).toBeUndefined();
+
+                      return yield* options.decide(model);
+                    }),
+                }),
+              ],
+              { concurrency: "unbounded" }
+            );
+
+            return checked;
+          }),
+      });
+    })
+  ).pipe(Layer.provide(sqlite));
+
+test("a Count retries when an earlier write in its SQLite batch changes the Workspace book", async () => {
+  const armed = Ref.makeUnsafe(false);
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed;
+        yield* Ref.set(armed, true);
+        const after = yield* checked;
+
+        expect(after.rounds[0]).toMatchObject({ reading: { count: 1 }, met: false });
+        expect(after).toMatchObject({ status: "running", round: 2 });
+
+        const store = yield* EventStore;
+
+        const history = yield* store.readConstellationEvents({
+          constellationId: CID,
+          after: 0,
+          upTo: (yield* store.model).sequence,
+        });
+
+        expect(
+          history.filter(({ event }) => Predicate.isTagged(event, "LoopChecked"))
+        ).toHaveLength(1);
+        expect(history.some(({ event }) => Predicate.isTagged(event, "LoopExited"))).toBe(false);
+      }).pipe(Effect.provide(countWorld(queueRecordBeforeCount(armed))))
+    )
+  );
 });

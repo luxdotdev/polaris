@@ -284,6 +284,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
     const sweep = yield* sweepOf(d, agent);
 
     const target = known === null ? byFingerprint(d.book, fingerprints) : yield* existing(d, known);
+    const observationVerified = d.preExisting?.(draft.locations) === true;
 
     if (target !== undefined)
       return [
@@ -293,7 +294,8 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
           sweepId: sweep.id,
           // Fixed reopens only here, and only for a Sweep started after the one that fixed it.
           reopens: reopensFixed(target, sweep.id),
-          clearsPreExisting: d.preExisting?.(draft.locations) !== true,
+          clearsPreExisting: !observationVerified,
+          observationVerified,
           severity: draft.severity,
           locations: draft.locations,
           evidence: draft.evidence,
@@ -305,7 +307,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
       id: VulnerabilityId.make(`V-${d.numbers?.vulnerability ?? d.book.vulnerabilities.size + 1}`),
       workspaceId: d.workspaceId,
       title: draft.title,
-      ...originField(d.preExisting?.(draft.locations) || undefined),
+      ...originField(observationVerified || undefined),
       severity: draft.severity,
       locations: draft.locations,
       description: draft.description,
@@ -327,7 +329,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
       updatedAt: d.at,
     });
 
-    return [events.VulnerabilityRecorded.make({ vulnerability })];
+    return [events.VulnerabilityRecorded.make({ vulnerability, observationVerified })];
   });
 
 /** What an agent may not do to a record a running review Task's pairs are still finding. */

@@ -1042,18 +1042,26 @@ Round advancement and dispatch.
 without revealing the confirming Sweep. The status model's `finish` keeps each Sweep's
 `noLongerFound` even when another Sweep already made the record Fixed; a second observation does
 not replace the original confirmation. `afterFind` clears an existing label when a later
-observation cannot establish attribution. `unpairedInLoop` admits a Loop worker's Sweep started in
-its Attempt's Worktree after the Attempt began, even after it ended. `blocksLoop` counts Open
-records at or above the threshold unless their label is verified for this Loop; `reportedAtExit`
-includes Open verified pre-existing records and Lows. The spec receives per-finding verification as a fact:
-it does not model Git ranges, static reach, or resolution of the accepted change's recorded base.
+observation is verified as changed. A legacy observation can leave the display label intact but
+permanently withholds the record's observation proof. The runtime persists that proof in the
+SQLite row, without inferring it from capped locations or backfilling old rows.
+`unpairedInLoop` admits a Loop worker's Sweep started in its Attempt's Worktree after the Attempt
+began, even after it ended. `blocksLoop` counts Open records at or above the threshold unless their
+label has observation proof and is verified for this Loop; `reportedAtExit` includes verified
+Open pre-existing records and Lows. `currentVulnerabilityCount` guards the reading against a
+book change in the serialized decision, including an earlier write in its own EventStore batch.
+It refuses a stale reading so the runner reads the new book. The spec receives per-finding
+verification as a fact: it does not model Git ranges, static reach coverage, or discovery of the
+accepted change's recorded base.
 The runtime maps these in `vulnerabilities/scope.ts`, `baseline.ts`, `preExisting.ts`,
-`loopAttribution.ts`, `store/vulnerabilities.ts`, `constellation/sweeps/visibility.ts` and
-`seenBook.ts`, and `constellation/loop/check.ts`. `vulnerabilities/label.slow.test.ts` exercises
-attribution and the real count against scratch Git repositories. `sweeps/worktreeRounds.test.ts`
-exercises published fixes, both Sweep observations, and continuous access across acceptance,
-Round advancement and dispatch. Full graph admission and abandoned Sweep closure remain in the
-decider tests, not this status model.
+`loopAttribution.ts`, `store/vulnerabilities.ts`, `store/vulnerabilityRows.ts`,
+`constellation/loop/runner.ts`, `constellation/delivery/journal.ts`,
+`constellation/sweeps/visibility.ts` and `seenBook.ts`. `vulnerabilities/label.slow.test.ts` checks
+attribution and the real count against scratch Git repositories; `legacyAttribution.slow.test.ts`
+checks hydration; `constellation/loop/count.test.ts` checks the serialized count.
+`sweeps/worktreeRounds.test.ts` exercises published fixes, both Sweep observations, and continuous
+access across acceptance, Round advancement and dispatch. Full graph admission and abandoned
+Sweep closure remain in the decider tests, not this status model.
 
 **Tested against real code.** `apps/daemon/src/vulnerabilities/decider.test.ts` and
 `decider.models.test.ts` drive the real decider and fold through each rule above;

@@ -57,7 +57,7 @@ module vulnerabilities_model {
   pure val SEVERITIES = Set(1, 2)
   /** Checkout/Round visibility and a Count Loop's reading (ADR 0129). */
   type ScopedRecord = { id: int, checkout: int, review: int, side: int, round: int,
-                        open: bool, severity: int, preExisting: bool, labelVerified: bool }
+                        open: bool, severity: int, preExisting: bool, labelVerified: bool, observationsVerified: bool }
 
   pure def visibleIn(r: ScopedRecord, checkout: int, review: int, side: int, round: int, phase: str): bool = {
     val paired = review > 0 and r.review == review
@@ -70,10 +70,15 @@ module vulnerabilities_model {
   pure def showsFixed(confirmationVisible: bool, publishedRecord: bool): bool =
     confirmationVisible or publishedRecord
 
-  pure def verifiedLabel(r: ScopedRecord): bool = r.preExisting and r.labelVerified
+  pure def verifiedLabel(r: ScopedRecord): bool =
+    r.preExisting and r.labelVerified and r.observationsVerified
 
-  pure def afterFind(r: ScopedRecord, observationAtBase: bool): ScopedRecord =
-    { ...r, preExisting: r.preExisting and observationAtBase }
+  pure def afterFind(r: ScopedRecord, observationAtBase: bool, checked: bool): ScopedRecord =
+    { ...r, preExisting: r.preExisting and (not(checked) or observationAtBase),
+      observationsVerified: r.observationsVerified and checked and observationAtBase }
+
+  pure def currentVulnerabilityCount(readingRevision: int, journalRevision: int): bool =
+    readingRevision == journalRevision
 
   pure def unpairedInLoop(attempt: { worker: int, checkout: int, started: int, ended: int },
                           sweep: { worker: int, checkout: int, started: int }): bool =
@@ -429,7 +434,7 @@ module vulnerabilities {
     .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 2 and status(2) == "open")
 
   pure val previous = { id: 1, checkout: 1, review: 1, side: 1, round: 1,
-                        open: true, severity: 2, preExisting: true, labelVerified: true }
+                        open: true, severity: 2, preExisting: true, labelVerified: true, observationsVerified: true }
 
   run laterRoundsCanReadSiblingHistoryNotCurrentWorkTest = init.expect(and {
     visibleIn(previous, 2, 1, 2, 2, "dispatched"),
@@ -473,11 +478,23 @@ module vulnerabilities {
     not(blocksLoop(previous, 2)),
     reportedAtExit(previous),
     blocksLoop({ ...previous, labelVerified: false }, 2),
-    blocksLoop(afterFind(previous, false), 2),
-    not(blocksLoop(afterFind(previous, true), 2)),
-    blocksLoop(afterFind(afterFind(previous, false), true), 2),
+    blocksLoop(afterFind(previous, false, true), 2),
+    not(blocksLoop(afterFind(previous, true, true), 2)),
+    blocksLoop(afterFind(afterFind(previous, false, true), true, true), 2),
     reportedAtExit({ ...previous, preExisting: false, severity: 1 }),
     not(reportedAtExit({ ...previous, open: false })),
+  })
+
+  run legacyObservationsCannotExemptALabelledRecordTest = init.expect(and {
+    afterFind(previous, false, false).preExisting,
+    blocksLoop(afterFind(previous, false, false), 2),
+    blocksLoop(afterFind(afterFind(previous, false, false), true, true), 2),
+  })
+
+  run countMustStillReadTheJournalBookTest = init.expect(and {
+    currentVulnerabilityCount(2, 2),
+    not(currentVulnerabilityCount(2, 3)),
+    currentVulnerabilityCount(3, 3),
   })
 
   run workerSweepsCountAfterAnAttemptEndsButNotFromAnotherCheckoutTest = init.expect(and {

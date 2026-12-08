@@ -478,7 +478,11 @@ export const vulnerabilityEventFields = {
     noLongerFound: Schema.Array(VulnerabilityId),
   },
   /** A new record, credited to the Sweep that found it. */
-  VulnerabilityRecorded: { vulnerability: Vulnerability },
+  VulnerabilityRecorded: {
+    vulnerability: Vulnerability,
+    /** This observation's own locations were verified as pre-existing. */
+    observationVerified: Schema.optionalKey(Schema.Boolean),
+  },
   /**
    * A Sweep found a recorded one again: it is credited with its own Severity (the highest it
    * gave), and what it adds is merged in. A Dismissed one stays Dismissed.
@@ -490,6 +494,8 @@ export const vulnerabilityEventFields = {
     reopens: Schema.Boolean,
     /** This observation could not establish that the Vulnerability was pre-existing. */
     clearsPreExisting: Schema.optionalKey(Schema.Boolean),
+    /** This observation's own locations were verified as pre-existing. */
+    observationVerified: Schema.optionalKey(Schema.Boolean),
     severity: Severity,
     locations: Schema.Array(VulnerabilityLocation),
     /** Null keeps the evidence; Proved replaces Reasoned and adds its attachments to Proved. */

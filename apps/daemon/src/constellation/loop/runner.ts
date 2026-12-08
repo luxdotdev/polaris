@@ -4,7 +4,6 @@
  */
 import {
   type ConstellationId,
-  type CountSource,
   ExitCondition,
   type LoopBasis,
   type LoopCheckRun,
@@ -13,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Predicate, Scope } from "effect";
 import { EventStore } from "../../store/EventStore.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { commitJournal } from "../delivery/journal.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { checkCommand, LoopChecks, readCount } from "./check.ts";
@@ -60,7 +60,7 @@ const make = Effect.gen(function* () {
 
     if (loop === undefined || !checkDue(graph, loop)) return null;
 
-    return { graph, loop, lead: model.sessions.get(graph.leadSessionId)?.session };
+    return { graph, loop, model, lead: model.sessions.get(graph.leadSessionId)?.session };
   });
 
   /** Ends what an earlier Daemon left of a recorded run, if it is still that run's process. */
@@ -132,30 +132,56 @@ const make = Effect.gen(function* () {
       readonly reading: LoopReading;
       readonly basis: LoopBasis;
       readonly runId: string | null;
-    }
+    },
+    current?: (model: ReadModel) => boolean
   ) =>
-    commitJournal(id, { type: "loopChecked", ...input }).pipe(
-      Effect.as<Step>("read"),
+    commitJournal(id, { type: "loopChecked", ...input }, current).pipe(
+      Effect.map((result): Step =>
+        current !== undefined &&
+        Predicate.isTagged(result, "Committed") &&
+        result.envelopes.length === 0
+          ? "again"
+          : "read"
+      ),
       Effect.catchTag("ConstellationRejected", () => Effect.succeed<Step>("again"))
     );
 
-  const counted = Effect.fnUntraced(function* (
-    id: ConstellationId,
-    taskId: TaskId,
-    of: CountSource
-  ) {
-    const at = yield* due(id, taskId);
+  const counted = Effect.fnUntraced(
+    function* (id: ConstellationId, taskId: TaskId) {
+      const at = yield* due(id, taskId);
 
-    if (at === null) return "idle" satisfies Step;
+      if (at === null || !Predicate.isTagged(at.loop.until, "Count")) return "idle" satisfies Step;
+      const { graph, loop, lead, model: before } = at;
+      const { workspaceId } = graph;
+      const book = before.vulnerabilities?.get(workspaceId);
 
-    return yield* commit(id, {
-      taskId,
-      round: at.loop.round,
-      reading: yield* readCount(at.graph, of, taskId),
-      basis: { attempts: roundBasis(at.graph, at.loop), head: null },
-      runId: null,
-    });
-  });
+      return yield* commit(
+        id,
+        {
+          taskId,
+          round: loop.round,
+          reading: yield* readCount(graph, at.loop.until.of, taskId),
+          basis: { attempts: roundBasis(graph, loop), head: null },
+          runId: null,
+        },
+        (model) => {
+          const now = model.sessions.get(graph.leadSessionId)?.session;
+
+          // The batch can see changes that store.model has not published yet.
+          return (
+            model.vulnerabilities?.get(workspaceId) === book &&
+            model.constellations.get(id) === before.constellations.get(id) &&
+            model.workspaces.get(workspaceId) === before.workspaces.get(workspaceId) &&
+            model.worktrees === before.worktrees &&
+            now?.workspaceId === lead?.workspaceId &&
+            now?.cwd === lead?.cwd &&
+            now?.worktreeId === lead?.worktreeId
+          );
+        }
+      );
+    },
+    Effect.repeat({ while: (step: Step) => step === "again" })
+  );
 
   /** One run of the command: an earlier run is settled first, and this one recorded before it. */
   const commanded = Effect.fnUntraced(function* (
@@ -290,8 +316,8 @@ const make = Effect.gen(function* () {
 
       const run = ExitCondition.match(until, {
         Command: ({ command }) => check(id, loop.taskId, command),
-        Count: ({ of }) => counted(id, loop.taskId, of),
-        Checks: () => Effect.succeed<Step>("read"),
+        Count: () => counted(id, loop.taskId),
+        Checks: (): ReturnType<typeof commit> => Effect.succeed("read"),
       });
 
       yield* run.pipe(

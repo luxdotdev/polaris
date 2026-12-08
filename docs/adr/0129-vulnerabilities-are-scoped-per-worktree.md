@@ -31,8 +31,11 @@ file, with a valid range inside the current file when lines are given. A file wi
 must be unchanged; with a range, edits elsewhere in the file do not disqualify it. An index flag
 that can hide an edit, or an unreadable source, disqualifies the affected location, not unrelated
 ones. A changed direct reference through a relative JS/TS named import also counts for the cited
-export it reaches. This bounded static check does not infer dynamic dispatch, package aliases, or
-arbitrary transitive reach; Sweeps can cite those changed entry points directly. Route locations
+export it reaches, including a local export list alias. An unresolved export withholds attribution
+only for the affected module. An unreadable caller or scan that runs out of budget cannot establish
+reach coverage for JS/TS locations; otherwise independently verified locations can still be labelled.
+The bounded check does not infer dynamic dispatch, package aliases, or arbitrary transitive reach;
+Sweeps can cite those changed entry points directly. Route locations
 without verifiable code withhold the label. A later Sweep or import finding the record without
 establishing attribution clears the label, whether it matched by id or fingerprint. A repeat never
 promotes an unlabelled record, and an explicit merge keeps the label only when both records have
@@ -60,8 +63,10 @@ A count Loop reads its own workers' records and the Lead's checkout history (not
 reviews). An unpaired Sweep from a worker still counts in its Attempt's Worktree after that
 Attempt ends, without publishing the Sweep to sibling pairs. The Loop counts Open Vulnerabilities
 at or above its chosen Severity unless it can verify the label on the Lead's and the credited
-Sweeps' checkouts against this Loop's baseline. A legacy label, another base or uncertainty
-cannot make it exit. The exit report still lists Open Lows and verified Open pre-existing
+Sweeps' checkouts against this Loop's baseline. Every recorded observation must also carry
+verification: an older label can still be displayed, but legacy rows and unverified observations
+count even if their retained locations are unchanged. The journal checks that the book used to
+read the count is still current when it decides the exit. A newer observation makes it retry. The exit report still lists Open Lows and verified Open pre-existing
 Vulnerabilities, with a total if the list is cut. The label never changes status or Severity.
 
 ## Considered options

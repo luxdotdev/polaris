@@ -1,7 +1,11 @@
 import type { Constellation, TaskId, Vulnerability, WorktreeId } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { ReadModel } from "../store/model.ts";
-import { listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
+import {
+  hasVerifiedAttribution,
+  listed,
+  type VulnerabilityBook,
+} from "../store/vulnerabilities.ts";
 import { loopBaseline } from "./baseline.ts";
 import { unchangedCode } from "./preExisting.ts";
 
@@ -44,7 +48,7 @@ export const loopAttribution = Effect.fnUntraced(function* (
 
   const candidates = new Map(
     records.flatMap((v) => {
-      if (base === undefined || v.status !== "open" || v.preExisting !== true) return [];
+      if (base === undefined || v.status !== "open" || !hasVerifiedAttribution(v)) return [];
       const ids = checkoutsOf(book, v, lead);
 
       return ids === undefined ? [] : [[v, ids]];
