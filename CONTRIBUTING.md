@@ -29,6 +29,8 @@ bun run --cwd apps/site dev        # the marketing site at localhost:3000
 
 Each app and package has a README with its own commands.
 
+Some tests read the docs bundle, `packages/docs/dist/docs-bundle.json`, which git ignores. `bun run worktree:setup` builds it; worker worktrees that Polaris creates run `bun install && bun run worktree:setup` as their setup, so they start with it.
+
 ## The stack, briefly
 
 - Bun, Turborepo, TypeScript, oxfmt for formatting and oxlint for linting.
@@ -143,6 +145,16 @@ These report and block no merge:
 - **Slow tier**: files named `*.slow.test.ts` (or `.tsx`). A file belongs here when it runs a real daemon process, real network or SSH, heavy real git, model-based or property runs, or Quint, or when it takes over 2 s.
 
 The watchdog behind each package's `test` script takes `--tier=fast|slow|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the details.
+
+### The heavy lease
+
+Wrap a heavy local run (a full suite, a build, a simulator) in the `heavy` lease, so agents on one host take turns:
+
+```sh
+bun run lease heavy -- bun run --cwd apps/daemon test
+```
+
+Under Polaris it is a host lease (capacity 1, like `bench` and `smoke`), held for your agent session and released when the command exits or its process dies; Settings → Hosts shows the holder and can change the capacity. Outside Polaris it falls back to the directory lock `/tmp/polaris-heavy-lock`, which records its owner's pid; a lock whose owner died is taken over. `bench` and `smoke` work the same way and the bench and smoke scripts take theirs themselves.
 
 ### Quarantine
 
