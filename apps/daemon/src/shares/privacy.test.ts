@@ -10,6 +10,8 @@ import {
   SessionId,
   ShareRefused,
   ShareTarget,
+  Starter,
+  TurnId,
   Workspace,
 } from "@polaris/protocol";
 import { Clock, Effect, Fiber, Layer, Redacted } from "effect";
@@ -40,8 +42,12 @@ const GRAPH = ShareTarget.cases.Constellation.make({ constellationId: CID });
 
 const direct = (sessionId: SessionId) => ShareTarget.cases.Session.make({ sessionId });
 
-const session = (id: SessionId) =>
+const session = (id: SessionId, starterId?: SessionId, parentSessionId: SessionId | null = null) =>
   DomainEvent.cases.SessionCreated.make({
+    starter:
+      starterId === undefined
+        ? Starter.cases.User.make({})
+        : Starter.cases.AgentSession.make({ sessionId: starterId }),
     session: new AgentSession({
       id,
       workspaceId: WS,
@@ -53,8 +59,8 @@ const session = (id: SessionId) =>
       permissionMode: "supervised",
       model: null,
       effort: null,
-      parentSessionId: null,
-      forkedFromTurnId: null,
+      parentSessionId,
+      forkedFromTurnId: parentSessionId === null ? null : TurnId.make(`${parentSessionId}-turn`),
       harnessCursor: null,
       turnCount: 0,
       contextUsage: null,
@@ -225,6 +231,50 @@ test("after restart, a fenced Agent Session blocks direct and Constellation Shar
         const share = yield* shares.create(invite(server, direct(OTHER)), OWNER);
         expect(share.target).toEqual(direct(OTHER));
       }).pipe(Effect.provide(host(root, server)))
+    );
+  });
+});
+
+test("a private Fork through a starter blocks Shares of both ancestors after archiving and reopening", async () => {
+  const root = tempDir("pl-share-lineage-");
+  const started = SessionId.make("started-by-lead");
+  const fork = SessionId.make("private-fork");
+
+  await withIssuer(async (server) => {
+    const layer = host(root, server);
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        yield* seed(store);
+        yield* commit(
+          store,
+          session(started, LEAD),
+          session(fork, undefined, started),
+          DomainEvent.cases.SessionStateChanged.make({
+            sessionId: LEAD,
+            state: "archived",
+            reason: null,
+          })
+        );
+        yield* fence(store, fork);
+      }).pipe(Effect.provide(layer))
+    );
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const shares = yield* Shares;
+
+        for (const target of [direct(started), direct(LEAD), GRAPH])
+          expect(yield* refusal(shares.create(invite(server, target), OWNER))).toMatchObject({
+            reason: "private-context",
+          });
+
+        expect(yield* shares.every).toEqual([]);
+        expect((yield* shares.create(invite(server, direct(OTHER)), OWNER)).target).toEqual(
+          direct(OTHER)
+        );
+      }).pipe(Effect.provide(layer))
     );
   });
 });

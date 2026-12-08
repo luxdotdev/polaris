@@ -15,6 +15,7 @@ import {
   SharePerson,
   SHARE_ROLE_GRANTS,
   ShareTarget,
+  Starter,
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
@@ -40,8 +41,16 @@ const targetOf = (sessionId: SessionId) => ShareTarget.cases.Session.make({ sess
 
 const graphTarget = ShareTarget.cases.Constellation.make({ constellationId: GRAPH });
 
-const created = (id: SessionId, parent: SessionId | null = null) =>
-  DomainEvent.cases.SessionCreated.make({
+type Ancestry = "Parent" | "Starter";
+
+const created = (id: SessionId, ancestor: SessionId | null = null, via: Ancestry = "Parent") => {
+  const parent = via === "Parent" ? ancestor : null;
+
+  return DomainEvent.cases.SessionCreated.make({
+    starter:
+      via === "Starter" && ancestor !== null
+        ? Starter.cases.AgentSession.make({ sessionId: ancestor })
+        : Starter.cases.User.make({}),
     session: new AgentSession({
       id,
       workspaceId: WS,
@@ -64,8 +73,9 @@ const created = (id: SessionId, parent: SessionId | null = null) =>
       updatedAt: AT,
     }),
   });
+};
 
-const direct = (target: ShareTarget) =>
+const direct = (target: ShareTarget, revokedAt: string | null = null) =>
   new Share({
     id: ShareId.make("share-one"),
     target,
@@ -81,7 +91,7 @@ const direct = (target: ShareTarget) =>
     grant: SHARE_ROLE_GRANTS.commenter,
     createdAt: AT,
     expiresAt: "2099-01-01T00:00:00.000Z",
-    revokedAt: null,
+    revokedAt,
   });
 
 const commit = (store: EventStore["Service"], ...events: ReadonlyArray<DomainEvent>) =>
@@ -117,7 +127,7 @@ const seedGraph = DomainEvent.cases.ConstellationStarted.make({
   }),
 });
 
-const variants = ["expose", "fork", "shareChild", "attach", "exposeChild"] as const;
+const variants = ["expose", "createChild", "shareChild", "attach", "exposeChild"] as const;
 
 type Step = (typeof variants)[number];
 
@@ -127,16 +137,16 @@ interface Model {
   parentShared: boolean;
 }
 
-const apply = (state: Model, step: Step): boolean => {
+const apply = (state: Model, step: Step, via: Ancestry): boolean => {
   switch (step) {
     case "expose":
       if (state.parentShared) return false;
       state.parentExposure = true;
 
       return true;
-    case "fork":
+    case "createChild":
       if (state.child !== "absent") return false;
-      state.child = state.parentExposure ? "exposed" : "private";
+      state.child = state.parentExposure && via === "Parent" ? "exposed" : "private";
 
       return true;
     case "shareChild":
@@ -145,19 +155,19 @@ const apply = (state: Model, step: Step): boolean => {
 
       return true;
     case "attach":
-      if (state.parentExposure) return false;
+      if (state.parentExposure || state.child === "exposed") return false;
       state.parentShared = true;
 
       return true;
     case "exposeChild":
-      if (state.child === "absent" || state.child === "shared") return false;
+      if (state.child === "absent" || state.child === "shared" || state.parentShared) return false;
       state.child = "exposed";
 
       return true;
   }
 };
 
-const exercise = (steps: ReadonlyArray<Step>) =>
+const exercise = (steps: ReadonlyArray<Step>, via: Ancestry) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
     const { memoryPrivacy } = store;
@@ -169,11 +179,11 @@ const exercise = (steps: ReadonlyArray<Step>) =>
     const actions = {
       expose: Effect.exit(expose(store, PARENT)).pipe(Effect.map(Exit.isSuccess)),
       exposeChild: Effect.exit(expose(store, CHILD)).pipe(Effect.map(Exit.isSuccess)),
-      fork: store
+      createChild: store
         .commit({
           commandId: null,
           decide: (current) =>
-            Effect.succeed(current.sessions.has(CHILD) ? [] : [created(CHILD, PARENT)]),
+            Effect.succeed(current.sessions.has(CHILD) ? [] : [created(CHILD, PARENT, via)]),
         })
         .pipe(Effect.map((result) => "envelopes" in result && result.envelopes.length > 0)),
       attach: Effect.exit(commit(store, attach(PARENT))).pipe(Effect.map(Exit.isSuccess)),
@@ -191,7 +201,7 @@ const exercise = (steps: ReadonlyArray<Step>) =>
     };
 
     for (const step of steps) {
-      expect(yield* actions[step]).toBe(apply(model, step));
+      expect(yield* actions[step]).toBe(apply(model, step, via));
       expect(memoryPrivacy.exposed(PARENT)).toBe(model.parentExposure);
       expect(memoryPrivacy.exposed(CHILD)).toBe(model.child === "exposed");
       expect(
@@ -200,15 +210,15 @@ const exercise = (steps: ReadonlyArray<Step>) =>
     }
   });
 
-test(
-  "the store agrees with the Share, exposure and Fork ordering model",
-  async () => {
+test.each(["Starter", "Parent"] as const)(
+  "the store agrees with the Share and exposure ordering model for %s ancestry",
+  async (via) => {
     await fc.assert(
       fc.asyncProperty(
         fc.shuffledSubarray([...variants], { minLength: variants.length }),
         (steps) =>
           Effect.runPromise(
-            exercise(steps).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+            exercise(steps, via).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
           )
       ),
       { numRuns: pbtRuns(35), ...pbtSeed() }
@@ -254,12 +264,83 @@ test("content-free fences survive repair and reopening with no pilot services", 
   );
 });
 
-test("a Navigator with a previously authorized feed cannot gain memory after leaving its graph", async () => {
+test.each(["Starter", "Parent"] as const)(
+  "direct Share history on %s ancestry blocks exposure, even after revocation",
+  async (via) => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const { memoryPrivacy } = store;
+        yield* commit(store, created(PARENT), created(CHILD, PARENT, via), created(LEAD));
+
+        for (const revokedAt of [null, AT]) {
+          memoryPrivacy.bindShares(Effect.succeed([direct(targetOf(PARENT), revokedAt)]));
+          expect(yield* memoryPrivacy.isPrivate(CHILD)).toBe(false);
+          expect(Exit.isFailure(yield* Effect.exit(expose(store, CHILD)))).toBe(true);
+          expect(memoryPrivacy.exposed(CHILD)).toBe(false);
+        }
+
+        yield* expose(store, LEAD);
+        expect(memoryPrivacy.exposed(LEAD)).toBe(true);
+      }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+    );
+  }
+);
+
+test("an unresolved ancestor refuses new exposure without fencing the receiver", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {
       const store = yield* EventStore;
-      yield* commit(store, created(PARENT), created(LEAD), seedGraph, attach(PARENT));
-      store.memoryPrivacy.bindShares(Effect.succeed([direct(graphTarget)]));
+      yield* commit(store, created(CHILD, PARENT, "Starter"));
+      store.memoryPrivacy.bindShares(Effect.succeed([]));
+
+      expect(Exit.isFailure(yield* Effect.exit(expose(store, CHILD)))).toBe(true);
+      expect(store.memoryPrivacy.exposed(CHILD)).toBe(false);
+    }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+  );
+});
+
+test("legacy coverage blocks new exposure, not unrelated graph changes", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const other = SessionId.make("unrelated-navigator");
+      yield* commit(
+        store,
+        created(PARENT),
+        created(CHILD, PARENT, "Starter"),
+        created(LEAD),
+        created(other),
+        seedGraph
+      );
+      store.memoryPrivacy.bindShares(Effect.succeed([]));
+      yield* expose(store, CHILD);
+
+      store.memoryPrivacy.bindShares(
+        Effect.succeed([direct(targetOf(PARENT)), direct(graphTarget)])
+      );
+      expect(Exit.isFailure(yield* Effect.exit(expose(store, CHILD)))).toBe(true);
+      yield* commit(store, attach(other));
+      expect((yield* store.model).constellations.get(GRAPH)?.graph.navigatorSessionId).toBe(other);
+    }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
+  );
+});
+
+test("a departed Navigator's previously authorized graph feed still excludes its lineage", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      const grandchild = SessionId.make("grandchild");
+      yield* commit(
+        store,
+        created(PARENT),
+        created(LEAD),
+        created(CHILD, PARENT, "Starter"),
+        created(grandchild, CHILD),
+        seedGraph,
+        attach(PARENT)
+      );
+      store.memoryPrivacy.bindShares(Effect.succeed([direct(graphTarget, AT)]));
       yield* commit(
         store,
         DomainEvent.cases.NavigatorReleased.make({
@@ -270,7 +351,9 @@ test("a Navigator with a previously authorized feed cannot gain memory after lea
         })
       );
       expect((yield* store.model).constellations.get(GRAPH)?.graph.navigatorSessionId).toBeNull();
-      expect(Exit.isFailure(yield* Effect.exit(expose(store, PARENT)))).toBe(true);
+
+      for (const id of [PARENT, CHILD, grandchild])
+        expect(Exit.isFailure(yield* Effect.exit(expose(store, id)))).toBe(true);
     }).pipe(Effect.provide(EventStore.layerSqlite(":memory:")))
   );
 });
