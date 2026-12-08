@@ -85,8 +85,16 @@ type VulnerabilityPatch = Partial<typeof Vulnerability.Type>;
 export const originField = (preExisting: Vulnerability["preExisting"]) =>
   preExisting === undefined ? {} : { preExisting };
 
-export const worktreeField = (worktreeId: Sweep["worktreeId"]) =>
-  worktreeId === undefined ? {} : { worktreeId };
+export type SweepCheckout = Pick<Sweep, "worktreeId" | "checkoutGeneration">;
+
+export const checkoutFields = ({
+  worktreeId,
+  checkoutGeneration,
+}: SweepCheckout): SweepCheckout => {
+  if (worktreeId === undefined) return {};
+
+  return checkoutGeneration === undefined ? { worktreeId } : { worktreeId, checkoutGeneration };
+};
 
 export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch): Vulnerability =>
   new Vulnerability({
@@ -121,7 +129,7 @@ export const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Swe
     id: sweep.id,
     workspaceId: sweep.workspaceId,
     sessionId: sweep.sessionId,
-    ...worktreeField(sweep.worktreeId),
+    ...checkoutFields(sweep),
     harness: sweep.harness,
     model: sweep.model,
     source: sweep.source,

@@ -1,10 +1,12 @@
 /** Checkout books and the shared history of a paired review or Loop (ADR 0129). */
+import { isAbsolute, relative, sep } from "node:path";
 import type {
   Constellation,
   SessionId,
   Sweep,
   TaskId,
   WorkspaceId,
+  Worktree,
   WorktreeId,
 } from "@polaris/protocol";
 import { enclosingLoop, descendants } from "../constellation/loop/model.ts";
@@ -13,7 +15,7 @@ import { pairOf } from "../constellation/sweeps/declare.ts";
 import { pairingVisibility, reviewRunning } from "../constellation/sweeps/visibility.ts";
 import { worktreeIdFor } from "../engine/decider.ts";
 import type { ReadModel } from "../store/model.ts";
-import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
+import type { SweepCheckout, VulnerabilityBook } from "../store/vulnerabilities.ts";
 
 const belongsTo = (graph: Constellation, tasks: ReadonlySet<TaskId>) => (sweep: Sweep) => {
   if (sweep.pairing != null)
@@ -106,6 +108,25 @@ export const relatedSweeps = (model: ReadModel, workspaceId: WorkspaceId, sessio
     : activeSweeps(active);
 };
 
+const worktreeContaining = (model: ReadModel, workspaceId: WorkspaceId, cwd: string) => {
+  let closest: Worktree | undefined;
+
+  for (const worktree of model.worktrees.values()) {
+    if (
+      worktree.workspaceId !== workspaceId ||
+      worktree.path === model.workspaces.get(workspaceId)?.path
+    )
+      continue;
+    const from = relative(worktree.path, cwd);
+
+    if (isAbsolute(from) || from === ".." || from.startsWith(`..${sep}`)) continue;
+
+    if (closest === undefined || worktree.path.length > closest.path.length) closest = worktree;
+  }
+
+  return closest;
+};
+
 /** The Workspace directory has no Worktree id in the Vulnerability book. */
 export const sessionWorktree = (
   model: ReadModel,
@@ -119,12 +140,17 @@ export const sessionWorktree = (
 
   if (session.cwd === workspace?.path) return undefined;
 
+  const id = session.worktreeId;
+
+  if (id !== null && model.worktrees.get(id)?.workspaceId === workspaceId) return id;
+  const detected = worktreeContaining(model, workspaceId, session.cwd);
+
+  if (detected !== undefined) return detected.id;
+
+  if (id !== null) return id;
   const worker = workerContext(model, workspaceId, sessionId);
 
-  return (
-    session.worktreeId ??
-    (worker === undefined ? undefined : worktreeIdFor(worker.attempt.worktree))
-  );
+  return worker === undefined ? undefined : worktreeIdFor(worker.attempt.worktree);
 };
 
 /** The lead branch can live in its own Worktree, not the Lead's session directory. */
@@ -144,8 +170,23 @@ export const leadWorktree = (model: ReadModel, graph: Constellation) => {
 
   if (path === model.workspaces.get(workspaceId)?.path) return undefined;
 
-  return holder?.id ?? worktreeIdFor(path);
+  return holder?.id ?? worktreeContaining(model, workspaceId, path)?.id ?? worktreeIdFor(path);
 };
+
+export const checkoutOf = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  worktreeId: WorktreeId | undefined
+): SweepCheckout =>
+  worktreeId === undefined
+    ? {}
+    : {
+        worktreeId,
+        checkoutGeneration: model.worktreeGenerations?.get(workspaceId)?.get(worktreeId) ?? 0,
+      };
+
+const sameCheckout = (sweep: Sweep, scope: SweepCheckout) =>
+  sweep.worktreeId === scope.worktreeId && sweep.checkoutGeneration === scope.checkoutGeneration;
 
 const selectSweeps = (
   book: VulnerabilityBook,
@@ -167,23 +208,23 @@ const selectSweeps = (
 /** Keep global V-/S- ids, but never match or mutate records outside this checkout and its review. */
 export const checkoutBook = (
   book: VulnerabilityBook,
-  worktreeId: WorktreeId | undefined,
+  scope: SweepCheckout,
   related?: (sweep: Sweep) => boolean
 ): VulnerabilityBook =>
   selectSweeps(
     book,
-    (sweep) => sweep.worktreeId === worktreeId || related?.(sweep) === true,
-    worktreeId === undefined
+    (sweep) => sameCheckout(sweep, scope) || related?.(sweep) === true,
+    scope.worktreeId === undefined
   );
 
 /** Other paired reviews do not count, including legacy Sweeps filed under the Workspace root. */
 export const loopBook = (
   book: VulnerabilityBook,
-  worktreeId: WorktreeId | undefined,
+  scope: SweepCheckout,
   related: (sweep: Sweep) => boolean
 ) =>
   selectSweeps(
     book,
-    (sweep) => related(sweep) || (sweep.pairing == null && sweep.worktreeId === worktreeId),
-    worktreeId === undefined
+    (sweep) => related(sweep) || (sweep.pairing == null && sameCheckout(sweep, scope)),
+    scope.worktreeId === undefined
   );

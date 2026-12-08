@@ -1,4 +1,10 @@
-import type { Constellation, EventEnvelope, HostId } from "@polaris/protocol";
+import {
+  DomainEvent,
+  type Constellation,
+  type EventEnvelope,
+  type HostId,
+} from "@polaris/protocol";
+import { worktreeIdFor } from "../../engine/decider.ts";
 import { Effect, Option, Predicate } from "effect";
 import { samePath } from "../../git/WorktreeTracker.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -26,6 +32,42 @@ export const cleanupEligible = (graph: Constellation) => {
     )
   );
 };
+
+const recordRemoval = (store: EventStore["Service"], candidate: CleanupCandidate) =>
+  store
+    .commit({
+      commandId: null,
+      decide: (model) => {
+        const { attempt, prepared } = candidate;
+
+        const workspaceId =
+          model.sessions.get(attempt.sessionId)?.session.workspaceId ??
+          [...model.workspaces.values()].find((workspace) =>
+            samePath(workspace.path, prepared.repoPath)
+          )?.id;
+
+        if (workspaceId === undefined) return Effect.succeed([]);
+        const id = worktreeIdFor(prepared.worktree);
+
+        const detected = [...model.worktrees.values()].find(
+          (tree) => tree.workspaceId === workspaceId && samePath(tree.path, prepared.worktree)
+        );
+
+        const ids = new Set([id, worktreeIdFor(attempt.worktree), detected?.id ?? id]);
+
+        return Effect.succeed(
+          [...ids].map((worktreeId) =>
+            DomainEvent.cases.WorktreeRemoved.make({ workspaceId, worktreeId })
+          )
+        );
+      },
+    })
+    .pipe(
+      Effect.asVoid,
+      Effect.catchTag("ServiceError", (error) =>
+        Effect.logWarning(`Could not record Worktree removal: ${error.message}`)
+      )
+    );
 
 /**
  * Run after working scopes close; remote callers supply the fetched owner head reference.
@@ -61,7 +103,14 @@ export const cleanupConstellationWorktrees = Effect.fnUntraced(function* (
     occupancyOf(model, hostId, model.constellations.get(graph.id)?.graph ?? graph)
   );
 
-  const results = yield* worktrees.cleanup(graph, leadPath, candidates, occupancy, mergedRef);
+  const results = yield* worktrees.cleanup(
+    graph,
+    leadPath,
+    candidates,
+    occupancy,
+    mergedRef,
+    (candidate) => recordRemoval(store, candidate)
+  );
 
   const reports = yield* Effect.serviceOption(CleanupReports);
 
