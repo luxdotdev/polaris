@@ -119,9 +119,14 @@ const turnEnded = (
   const turn = record.turns.find((t) => t.id === event.turnId);
 
   if (turn === undefined || turn.status !== "working") return undefined;
-  // At a usage limit the Turn stops short, like an interrupt, so Continue picks it up.
-  const limited = withState && event.status === "failed" && event.limit != null;
-  const status = limited ? "interrupted" : event.status;
+
+  const outcome =
+    withState && event.limit != null && turn.interruptRequestedAt != null
+      ? { ...event, status: "interrupted" as const }
+      : event;
+
+  const state = withState ? turnEndState(outcome) : undefined;
+  const status = state?.state === "limited" ? "interrupted" : outcome.status;
 
   const events: Array<DomainEvent> =
     status === "failed"
@@ -145,12 +150,11 @@ const turnEnded = (
   );
 
   // A completed Turn starts the head of the queue, as if sent then; an interrupted one pauses it.
-  const next = afterTurn(record, event, withState);
+  const next = afterTurn(record, outcome, withState);
 
   events.push(...next.cancelled);
 
-  if (next.started === null)
-    return settle(enq, record, events, withState ? turnEndState(event) : undefined);
+  if (next.started === null) return settle(enq, record, events, state);
 
   enq.emit({ type: "effect", effect: { type: "runQueuedTurn", turnId: next.started.turn.id } });
 

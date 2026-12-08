@@ -211,7 +211,7 @@ const make = Effect.gen(function* () {
 
   const signalWith = (
     sessionId: SessionId,
-    input: (record: SessionRecord | undefined) => SessionInput
+    input: (record: SessionRecord | undefined, model: ReadModel) => SessionInput
   ): Effect.Effect<SignalResult, ServiceError> =>
     Effect.gen(function* () {
       let effects: ReadonlyArray<SessionEffect> = [];
@@ -219,7 +219,7 @@ const make = Effect.gen(function* () {
       const at = yield* now;
 
       const result = yield* recordDecision(sessionId, (record, model) => {
-        let decision = decideSession(record, input(record));
+        let decision = decideSession(record, input(record, model));
         const refusal = wakingBudgetRefusal(model, record, decision.events);
 
         if (refusal !== null)
@@ -484,7 +484,7 @@ export class EngineRuntime extends Context.Service<
     /** `signal` with an input built from the record it is decided against. */
     readonly signalWith: (
       sessionId: SessionId,
-      input: (record: SessionRecord | undefined) => SessionInput
+      input: (record: SessionRecord | undefined, model: ReadModel) => SessionInput
     ) => Effect.Effect<SignalResult, ServiceError>;
     /** The Turn in flight fails and the session goes Failed. */
     readonly failSession: (

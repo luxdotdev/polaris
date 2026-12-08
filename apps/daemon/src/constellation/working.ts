@@ -244,7 +244,8 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
           attempt.sessionId,
           scope,
           hooks.acquireWorker(attempt.sessionId),
-          mayRelease
+          mayRelease,
+          () => ({ attemptId: attempt.id, mirrored: false, eligible: !abandoned })
         );
 
         working.set(attempt.id, {

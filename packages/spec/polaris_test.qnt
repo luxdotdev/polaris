@@ -211,6 +211,20 @@ module polaris_test {
         safety,
       })
 
+  run aStopWinsTheQuotaRaceTest =
+    waitingOnApproval
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch).then(publishBatch)
+      .then(harnessReports("s1", HTurnLimited))
+      .then(commitBatch).then(publishBatch)
+      .expect(all {
+        viewOf(log, "s1").turn == "interrupted",
+        viewOf(log, "s1").state == "idle",
+        viewOf(log, "s1").stopAsked,
+        not(witnessLimited),
+        safety,
+      })
+
   run twoDevicesAnswerAtOnceTest =
     waitingOnApproval
       .then(clientSends("mac", "k2", r1))

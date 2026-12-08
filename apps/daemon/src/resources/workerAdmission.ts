@@ -1,15 +1,20 @@
-import type { SessionId, DomainEvent } from "@polaris/protocol";
-import { Deferred, Effect, Exit, Scope, Semaphore, Predicate } from "effect";
+import type { AttemptId, SessionId, DomainEvent } from "@polaris/protocol";
+import { Deferred, Effect, Exit, Option, Scope, Semaphore, Predicate } from "effect";
 import type { EventStore } from "../store/EventStore.ts";
 import type { SessionRecord } from "../store/model.ts";
 
 type Store = EventStore["Service"];
 
-export type ResetAdmission = "local" | "mirrored" | null;
+export interface ResetAdmission {
+  readonly attemptId: AttemptId;
+  readonly mirrored: boolean;
+  readonly eligible: boolean;
+}
 
 interface Admission {
-  readonly resetAdmission: () => ResetAdmission;
+  readonly resetAdmission: () => ResetAdmission | null;
   readonly pin: Effect.Effect<void>;
+  readonly pinReady: Effect.Effect<boolean>;
   readonly enter: Effect.Effect<boolean>;
   readonly leave: Effect.Effect<void>;
 }
@@ -17,6 +22,7 @@ interface Admission {
 const closedAdmission: Admission = {
   resetAdmission: () => null,
   pin: Effect.void,
+  pinReady: Effect.succeed(false),
   enter: Effect.succeed(false),
   leave: Effect.void,
 };
@@ -24,6 +30,28 @@ const closedAdmission: Admission = {
 const admissions = new WeakMap<Store, Map<SessionId, Admission>>();
 
 const registrations = new WeakMap<Store, Map<SessionId, Deferred.Deferred<Admission>>>();
+
+type ResetListener = (sessionId: SessionId) => Effect.Effect<void>;
+
+const resetListeners = new WeakMap<Store, ResetListener>();
+
+export const watchWorkerResetEligibility = (
+  store: Store,
+  scope: Scope.Scope,
+  listener: ResetListener
+) =>
+  Effect.gen(function* () {
+    resetListeners.set(store, listener);
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.sync(() => {
+        if (resetListeners.get(store) === listener) resetListeners.delete(store);
+      })
+    );
+  });
+
+export const workerResetEligibilityChanged = (store: Store, sessionId: SessionId) =>
+  Effect.suspend(() => resetListeners.get(store)?.(sessionId) ?? Effect.void);
 
 interface AssignmentSource {
   readonly check: (sessionId: SessionId) => Effect.Effect<boolean>;
@@ -129,6 +157,7 @@ export const workerBusy = (record: SessionRecord | undefined) =>
   record === undefined ||
   record.turns.some((turn) => turn.status === "working") ||
   record.session.backgroundTasks.length > 0 ||
+  record.session.backgroundReportsPending ||
   record.subagents.size > 0;
 
 /** Keep the assignment registered while replacing only its FIFO admission scope. */
@@ -138,7 +167,7 @@ export const registerWorkerAdmission = <E>(
   parent: Scope.Scope,
   acquire: Effect.Effect<void, E, Scope.Scope>,
   mayRelease: Effect.Effect<boolean>,
-  resetAdmission: () => ResetAdmission = () => "local"
+  resetAdmission: () => ResetAdmission | null = () => null
 ) =>
   Effect.gen(function* () {
     const gate = yield* Semaphore.make(1);
@@ -208,6 +237,19 @@ export const registerWorkerAdmission = <E>(
       pin: Effect.sync(() => {
         pins++;
       }),
+      pinReady: gate.withPermit(
+        Effect.gen(function* () {
+          if (closed || slot === undefined) return false;
+          const completion = yield* Deferred.poll(slot.ready);
+
+          if (Option.isNone(completion)) return false;
+          const ready = yield* completion.value.pipe(Effect.catch(() => Effect.succeed(false)));
+
+          if (ready) pins++;
+
+          return ready;
+        })
+      ),
       enter: ensure.pipe(Effect.orDie),
       leave: Effect.sync(() => pins--).pipe(Effect.andThen(suspend)),
     };
@@ -228,29 +270,34 @@ export const registerWorkerAdmission = <E>(
       yield* Deferred.succeed(registration, admission);
     }
 
+    const changed = workerResetEligibilityChanged(store, sessionId);
     const entries = registered;
 
     // Keep failure visible while assigned; replacement or terminal assignment cleanup removes it.
-    const retire = gate.withPermit(
-      Effect.gen(function* () {
-        closed = true;
-
-        if (entries.get(sessionId) === admission) entries.set(sessionId, closedAdmission);
-        yield* release;
-      })
-    );
-
-    yield* Scope.addFinalizer(
-      parent,
-      gate.withPermit(
+    const retire = gate
+      .withPermit(
         Effect.gen(function* () {
           closed = true;
 
-          if (entries.get(sessionId) === admission) entries.delete(sessionId);
-          yield* clearClosedWorkerAdmission(store, sessionId);
+          if (entries.get(sessionId) === admission) entries.set(sessionId, closedAdmission);
           yield* release;
         })
       )
+      .pipe(Effect.andThen(changed));
+
+    yield* Scope.addFinalizer(
+      parent,
+      gate
+        .withPermit(
+          Effect.gen(function* () {
+            closed = true;
+
+            if (entries.get(sessionId) === admission) entries.delete(sessionId);
+            yield* clearClosedWorkerAdmission(store, sessionId);
+            yield* release;
+          })
+        )
+        .pipe(Effect.andThen(changed))
     );
 
     const observe = (event: DomainEvent) =>
@@ -289,6 +336,8 @@ export const registerWorkerAdmission = <E>(
         yield* suspend;
       });
 
+    yield* changed;
+
     return { ensure, suspend, observe, retire };
   });
 
@@ -297,6 +346,34 @@ export const hasWorkerAdmission = (store: Store, sessionId: SessionId) =>
 
 export const resetAdmissionOf = (store: Store, sessionId: SessionId) =>
   admissions.get(store)?.get(sessionId)?.resetAdmission() ?? null;
+
+/** A native Turn is already starting, so it must use an already held slot, never wait in FIFO. */
+export const withNativeWorkerAdmission = <E>(
+  store: Store,
+  sessionId: SessionId,
+  record: Effect.Effect<void, E>,
+  stop: Effect.Effect<void>
+): Effect.Effect<void, E> =>
+  Effect.suspend(() => {
+    if (unassigned(store, sessionId)) return record;
+
+    return Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const admission = admissions.get(store)?.get(sessionId);
+
+        if (admission === undefined)
+          return yield* restore(
+            Effect.flatMap(hasAssignment(store, sessionId), (assigned) =>
+              assigned ? stop : record
+            )
+          );
+
+        if (!(yield* admission.pinReady)) return yield* restore(stop);
+
+        return yield* restore(record).pipe(Effect.ensuring(admission.leave));
+      })
+    );
+  });
 
 /** Pin admission through the atomic delivery commit and its execution side effect. */
 export const withWorkerAdmission = <A, E, R>(

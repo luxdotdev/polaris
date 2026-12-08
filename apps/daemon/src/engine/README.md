@@ -86,8 +86,8 @@ stateDiagram-v2
     working --> working: turn.interruptExpired (closing wouldn't stop it: InterruptUnconfirmed)
     working --> working: harness.turnEnded (completed, a Turn queued: it starts; runQueuedTurn effect)
     needs_you --> working: harness.turnEnded (completed, a Turn queued: it starts)
-    working --> idle: harness.turnEnded (nothing queued, or interrupted: the queue pauses)
-    needs_you --> idle: harness.turnEnded (nothing queued, or interrupted: the queue pauses)
+    working --> idle: harness.turnEnded (nothing queued, interrupted, or usage limit after Stop: the queue pauses)
+    needs_you --> idle: harness.turnEnded (nothing queued, interrupted, or usage limit after Stop: the queue pauses)
     idle --> idle: turn.send (queue paused: TurnQueued, joins the back)
     idle --> working: queue.resume (the head of a paused queue starts)
   }
@@ -107,9 +107,9 @@ stateDiagram-v2
   in_terminal --> in_terminal: daemon.recover upgrade (withdraw Daemon-owned approvals)
   in_terminal --> starting: terminal.return
   live --> failed: harness.turnEnded (failed), harness.exited (error), session.fail
-  live --> limited: harness.turnEnded (usage limit; Turn Interrupted, quiescent worker slot freed)
-  limited --> starting: turn.send, turn.deliver, turn.continue (user or reset timer; workers reacquire a Host slot)
-  limited --> working: harness.turnStarted (the live Harness ran again: the limit lifted)
+  live --> limited: harness.turnEnded (usage limit without Stop; Turn Interrupted, quiescent worker slot freed)
+  limited --> starting: turn.send, turn.deliver, turn.continue (user or reset timer; workers reacquire a Host slot, tied to the held Attempt)
+  limited --> working: harness.turnStarted (live Harness ran again with admission; otherwise interrupt without adopting)
   limited --> in_terminal: terminal.open
   limited --> archived: session.archive
   live --> dormant: harness.exited, turn.interruptUnattended

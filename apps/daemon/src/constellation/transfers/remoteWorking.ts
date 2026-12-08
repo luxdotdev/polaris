@@ -16,6 +16,7 @@ import {
   registerWorkerAdmission,
   registerWorkerAdmissionSource,
   workerBusy,
+  workerResetEligibilityChanged,
 } from "../../resources/workerAdmission.ts";
 import { HostResources } from "../../resources/index.ts";
 import { McpTokens } from "../../mcp/index.ts";
@@ -98,7 +99,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         AttemptId,
         {
           scope: Scope.Closeable;
-          updateReset: (open: boolean) => void;
+          updateReset: (open: boolean) => Effect.Effect<void>;
           suspend: Effect.Effect<void>;
           observe: (event: DomainEvent) => Effect.Effect<void>;
         }
@@ -158,7 +159,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         const existing = working.get(attempt.id);
 
         if (existing !== undefined) {
-          existing.updateReset(attempt.state === "working");
+          yield* existing.updateReset(attempt.state === "working");
           yield* existing.suspend;
 
           return;
@@ -204,14 +205,18 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           scope,
           resources.acquireWorker(attempt.sessionId),
           mayRelease,
-          () => (resetAllowed && !abandoned ? "mirrored" : null)
+          () => ({ attemptId: attempt.id, mirrored: true, eligible: resetAllowed && !abandoned })
         );
 
         working.set(attempt.id, {
           scope,
-          updateReset: (open) => {
-            resetAllowed = open;
-          },
+          updateReset: (open) =>
+            Effect.suspend(() => {
+              if (open === resetAllowed) return Effect.void;
+              resetAllowed = open;
+
+              return workerResetEligibilityChanged(store, attempt.sessionId);
+            }),
           suspend: admission.suspend,
           observe: admission.observe,
         });

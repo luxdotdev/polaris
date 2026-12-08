@@ -322,7 +322,9 @@ const make = Effect.gen(function* () {
             resumeDue(model, command.sessionId, resetAdmissionOf(store, command.sessionId))?.key !==
               input.resetResumeKey
           )
-            return Effect.succeed([]);
+            return Effect.fail(
+              new CommandRejected({ commandId, reason: "The quota hold no longer owns this seat" })
+            );
 
           if (argvSession !== null) {
             const running =

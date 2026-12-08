@@ -44,7 +44,15 @@ import {
   type Step,
   stepModel,
 } from "./session.testing.ts";
-import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor } from "./testing.ts";
+import {
+  cid,
+  engineLayer,
+  makeFakeDriver,
+  makeFakes,
+  tempDir,
+  waitFor,
+  waitUntil,
+} from "./testing.ts";
 
 const PARENT = SessionId.make("s-parent");
 
@@ -378,6 +386,23 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
                 error: step.type === "complete" ? null : "the Turn failed",
               })
             );
+          case "stopAtLimit": {
+            const live = driver.latest(SESSION)!;
+            const before = live.interrupts;
+            yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            yield* waitUntil(() => live.interrupts > before);
+
+            return emit(
+              snapshot,
+              HarnessEvent.TurnEnded({
+                turnId: yield* working(),
+                status: "failed",
+                error: "usage limit",
+                limit: { resetsAt: RESETS_AT },
+              })
+            );
+          }
+
           case "limitTurn":
             return emit(
               snapshot,
@@ -451,6 +476,15 @@ test("a usage hold keeps its reset across restart and Continue clears it", async
       { type: "limitTurn" },
       { type: "restart" },
       { type: "continue" },
+    ])
+  );
+});
+
+test("a persisted Stop wins a racing quota report", async () => {
+  await Effect.runPromise(
+    replay({ harness: "claude", liveCoAttach: false, switchModel: true }, [
+      { type: "start" },
+      { type: "stopAtLimit" },
     ])
   );
 });

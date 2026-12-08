@@ -1,17 +1,21 @@
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import {
+  Command,
   CommandId,
   DomainEvent,
   PlanOperation,
   SessionId,
   TaskId,
+  TurnId,
   WorkerPlacement,
   Workspace,
+  type Attempt,
+  type TaskDefinition,
 } from "@polaris/protocol";
 import { Clock, Duration, Effect, Exit, Layer, Scope, Semaphore } from "effect";
 import { TestClock } from "effect/testing";
-import { AT, C, CID, LEAD, WS, ctx, draft } from "../../engine/constellation.testing.ts";
+import { AT, C, CID, G, LEAD, WS, ctx, draft, task } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
 import { Engine } from "../../engine/Engine.ts";
@@ -26,7 +30,7 @@ import {
 } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { registerWorkerAdmission } from "../../resources/workerAdmission.ts";
+import { hasWorkerAdmission, registerWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { session } from "../delivery/testing.ts";
 import { newTurn } from "../delivery/turns.ts";
 import { decideConstellationJournal } from "../journal.ts";
@@ -36,23 +40,16 @@ import { paired } from "./quota.testing.ts";
 
 const worker = draft(TaskId.make("S1-1"), "seat", SessionId.make("pair-worker"));
 
-const resetMs = 60_000;
+const gate = { task: task(G, [], "gate"), attempt: draft(G, "gate", LEAD) };
 
-const resetAt = new Date(resetMs).toISOString();
+const pair = { task: paired, attempt: worker };
+
+const RESET_MS = 60_000;
+
+const resetAt = new Date(RESET_MS).toISOString();
 
 const seed = Effect.fnUntraced(function* (id: SessionId) {
   const store = yield* EventStore;
-
-  const plan = decideConstellation(
-    undefined,
-    C.Plan.make({
-      constellationId: CID,
-      start: { workspaceId: WS, leadSessionId: LEAD, name: "seats" },
-      operations: [PlanOperation.cases.Add.make({ task: paired })],
-    }),
-    ctx()
-  );
-
   yield* store.commit({
     commandId: null,
     decide: () =>
@@ -70,12 +67,27 @@ const seed = Effect.fnUntraced(function* (id: SessionId) {
         }),
         ...decideSession(undefined, { type: "session.fork", session: session(id, "claude") })
           .events,
-        ...plan.events,
       ]),
   });
 });
 
-const assign = Effect.gen(function* () {
+const plan = Effect.fnUntraced(function* (taskDefinition: TaskDefinition) {
+  const store = yield* EventStore;
+
+  const planned = decideConstellation(
+    undefined,
+    C.Plan.make({
+      constellationId: CID,
+      start: { workspaceId: WS, leadSessionId: LEAD, name: "seats" },
+      operations: [PlanOperation.cases.Add.make({ task: taskDefinition })],
+    }),
+    ctx()
+  );
+
+  yield* store.commit({ commandId: null, decide: () => Effect.succeed(planned.events) });
+});
+
+const assign = Effect.fnUntraced(function* (attempt: Attempt) {
   const store = yield* EventStore;
   yield* store.commit({
     commandId: null,
@@ -86,12 +98,12 @@ const assign = Effect.gen(function* () {
           constellationId: CID,
           tasks: [
             {
-              taskId: worker.taskId,
-              worker: WorkerPlacement.cases.Existing.make({ sessionId: worker.sessionId }),
+              taskId: attempt.taskId,
+              worker: WorkerPlacement.cases.Existing.make({ sessionId: attempt.sessionId }),
             },
           ],
         }),
-        ctx({ attempts: [worker] })
+        ctx({ attempts: [attempt] })
       );
 
       expect(decision.rejection).toBeNull();
@@ -101,7 +113,22 @@ const assign = Effect.gen(function* () {
   });
 });
 
-const begin = Effect.fnUntraced(function* (id: SessionId) {
+const settle = Effect.fnUntraced(function* (attempt: Attempt) {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed(
+        decideConstellationJournal(
+          model.constellations.get(CID)!,
+          { type: "settle", attemptId: attempt.id, outcome: "lost", reason: "stopped" },
+          ctx()
+        ).events
+      ),
+  });
+});
+
+const begin = Effect.fnUntraced(function* (id: SessionId, attempt?: Attempt) {
   const store = yield* EventStore;
   const record = (yield* store.model).sessions.get(id)!;
 
@@ -109,7 +136,7 @@ const begin = Effect.fnUntraced(function* (id: SessionId) {
     record.session,
     "Check the parser",
     new Date().toISOString(),
-    id === LEAD ? "lead-brief" : `${worker.id}:start`
+    attempt === undefined ? "lead-brief" : `${attempt.id}:start`
   );
 
   yield* store.commit({
@@ -121,163 +148,349 @@ const begin = Effect.fnUntraced(function* (id: SessionId) {
   return turn.id;
 });
 
-const scenario = (seat: "lead" | "pair" | "stopped-pair" | "mirrored-worker") =>
-  Effect.scoped(
+const ownerCommand = (command: Command) =>
+  Effect.flatMap(Engine, (engine) =>
+    engine.dispatch({ commandId: CommandId.make(command._tag), command, deviceLabel: "test" })
+  );
+
+const fixture = Effect.gen(function* () {
+  const clock = yield* TestClock.make();
+  const driver = makeFakeDriver("claude");
+  const filename = join(tempDir(), "state.sqlite");
+  const slots = yield* Semaphore.make(1);
+  let armed = false;
+  let held = 0;
+  let requests = 0;
+
+  const timed = {
+    ...clock,
+    sleep: (delay: Duration.Duration) => {
+      if (Duration.toMillis(delay) === RESET_MS) armed = true;
+
+      return clock.sleep(delay);
+    },
+  };
+
+  const build = Layer.build(
+    engineLayer({ filename, fakes: makeFakes(), drivers: [driver] }).pipe(
+      Layer.provide(Layer.succeed(Clock.Clock)(timed))
+    )
+  );
+
+  const acquire = () =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          requests++;
+        }).pipe(
+          Effect.andThen(restore(slots.take(1))),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              held++;
+            })
+          )
+        ),
+        () =>
+          Effect.sync(() => {
+            held--;
+          }).pipe(Effect.andThen(slots.release(1)))
+      )
+    ).pipe(Effect.asVoid);
+
+  const holdLimit = (id: SessionId, turnId: TurnId) =>
     Effect.gen(function* () {
-      const clock = yield* TestClock.make();
-      let armed = false;
-      const driver = makeFakeDriver("claude");
-
-      const timed = {
-        ...clock,
-        sleep: (delay: Duration.Duration) => {
-          if (Duration.toMillis(delay) === resetMs) armed = true;
-
-          return clock.sleep(delay);
-        },
-      };
-
-      const built = yield* Layer.build(
-        engineLayer({
-          filename: join(tempDir(), "state.sqlite"),
-          fakes: makeFakes(),
-          drivers: [driver],
-        }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(timed)))
+      driver.latest(id)!.emit(
+        HarnessEvent.TurnEnded({
+          turnId,
+          status: "failed",
+          error: "Usage limit reached",
+          limit: { resetsAt: resetAt },
+        })
       );
 
-      yield* Effect.gen(function* () {
-        const id = seat === "lead" ? LEAD : worker.sessionId;
-        const slots = yield* Semaphore.make(1);
-        let held = 0;
-        let requests = 0;
+      return yield* waitFor(
+        (model) => model.sessions.get(id)?.turns.at(-1)?.status === "interrupted"
+      );
+    });
 
-        const acquire = () =>
-          Effect.uninterruptibleMask((restore) =>
-            Effect.acquireRelease(
-              Effect.sync(() => {
-                requests++;
-              }).pipe(
-                Effect.andThen(restore(slots.take(1))),
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    held++;
-                  })
-                )
-              ),
-              () =>
-                Effect.sync(() => {
-                  held--;
-                }).pipe(Effect.andThen(slots.release(1)))
-            )
-          ).pipe(Effect.asVoid);
+  return {
+    clock,
+    driver,
+    build,
+    acquire,
+    holdLimit,
+    armed: () => armed,
+    held: () => held,
+    requests: () => requests,
+    borrow: Effect.gen(function* () {
+      const scope = yield* Scope.fork(yield* Scope.Scope);
+      yield* Scope.provide(
+        Effect.acquireRelease(slots.take(1), () => slots.release(1)),
+        scope
+      );
 
-        const store = yield* EventStore;
+      return Scope.close(scope, Exit.void);
+    }),
+  };
+});
+
+type Fixture = Effect.Success<typeof fixture>;
+
+const run = <E>(
+  scenario: (f: Fixture) => Effect.Effect<void, E, Scope.Scope | Engine | EventStore>
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const engine = yield* f.build;
+        yield* scenario(f).pipe(Effect.provide(engine));
+      })
+    )
+  );
+
+const startAttempt = Effect.fnUntraced(function* (f: Fixture, seat: typeof pair = pair) {
+  const { attempt } = seat;
+  const store = yield* EventStore;
+  yield* seed(attempt.sessionId);
+  yield* plan(seat.task);
+  yield* assign(attempt);
+
+  const layer = yield* Layer.build(
+    workingAttemptsLayer({
+      runtime: yield* ConstellationRuntime,
+      acquireWorker: f.acquire,
+      startWorker: () => Effect.void,
+      resumeWorker: () => Effect.void,
+      failed: () => Effect.void,
+    }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
+  );
+
+  yield* Effect.provide(ConstellationRuntime, layer).pipe(
+    Effect.flatMap((runtime) => runtime.resumeWorking())
+  );
+  yield* waitUntil(() => f.held() === 1);
+});
+
+const openTurn = Effect.fnUntraced(function* (f: Fixture, id: SessionId, attempt?: Attempt) {
+  const turnId = yield* begin(id, attempt);
+  yield* waitUntil(() => f.driver.latest(id)?.turns.length === 1);
+
+  return turnId;
+});
+
+const assertResumed = Effect.fnUntraced(function* (f: Fixture, id: SessionId, turnId: TurnId) {
+  yield* waitUntil(() => f.driver.latest(id)?.turns.length === 2);
+  expect(f.driver.latest(id)!.turns[1]).toMatchObject({ turnId, prompt: CONTINUE_PROMPT });
+});
+
+const assertNotResumed = Effect.fnUntraced(function* (f: Fixture, id: SessionId, turnId: TurnId) {
+  const store = yield* EventStore;
+  const model = yield* store.model;
+  expect(model.sessions.get(id)?.session.state).toBe("limited");
+  expect(
+    f.driver.sessions.flatMap((session) => session.turns).filter((turn) => turn.turnId === turnId)
+  ).toHaveLength(1);
+  expect(
+    yield* store.hasCommandReceipt(CommandId.make(`resume-at-reset:${id}:${turnId}:${resetAt}`))
+  ).toBe(false);
+});
+
+test.each(["lead", "late lead", "mirrored worker"] as const)(
+  "%s resumes its held Turn at reset",
+  (seat) =>
+    run((f) =>
+      Effect.gen(function* () {
+        const id = seat === "mirrored worker" ? worker.sessionId : LEAD;
         yield* seed(id);
 
-        if (seat === "mirrored-worker") {
+        if (seat === "lead") yield* plan(paired);
+
+        if (seat === "mirrored worker")
           yield* registerWorkerAdmission(
-            store,
+            yield* EventStore,
             id,
             yield* Scope.Scope,
-            acquire(),
+            f.acquire(),
             Effect.succeed(false),
-            () => "mirrored"
+            () => ({ attemptId: worker.id, mirrored: true, eligible: true })
           );
-        } else if (seat !== "lead") {
-          yield* assign;
-
-          const layer = yield* Layer.build(
-            workingAttemptsLayer({
-              runtime: yield* ConstellationRuntime,
-              acquireWorker: acquire,
-              startWorker: () => Effect.void,
-              resumeWorker: () => Effect.void,
-              failed: () => Effect.void,
-            }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
-          );
-
-          yield* Effect.provide(ConstellationRuntime, layer).pipe(
-            Effect.flatMap((runtime) => runtime.resumeWorking())
-          );
-          yield* waitUntil(() => held === 1);
-        }
-
-        const turnId = yield* begin(id);
-        yield* waitUntil(() => driver.latest(id)?.turns.length === 1);
-        driver.latest(id)!.emit(
-          HarnessEvent.TurnEnded({
-            turnId,
-            status: "failed",
-            error: "Usage limit reached",
-            limit: { resetsAt: resetAt },
-          })
-        );
-
-        const limited = yield* waitFor(
-          (model) => model.sessions.get(id)?.session.state === "limited"
-        );
-
-        expect(limited.sessions.get(id)?.turns.at(-1)?.status).toBe("interrupted");
+        const turnId = yield* openTurn(f, id);
+        const limited = yield* f.holdLimit(id, turnId);
         expect(limited.sessions.get(id)?.session.resumeAtReset).toBe(false);
-        yield* waitUntil(() => armed);
-        yield* clock.adjust(resetMs - 1);
-        expect(driver.latest(id)!.turns).toHaveLength(1);
 
-        let borrowed: Scope.Closeable | undefined;
+        if (seat === "late lead") {
+          yield* Effect.sleep(10);
+          expect(f.armed()).toBe(false);
+          yield* plan(paired);
+        }
 
-        if (seat === "pair" || seat === "stopped-pair") {
-          // A different worker could use the slot. The pair keeps its Attempt and must rejoin FIFO.
-          yield* waitUntil(() => held === 0);
-          expect(limited.constellations.get(CID)?.graph.attempts[0]).toMatchObject({
-            id: worker.id,
-            state: "working",
-          });
-          borrowed = yield* Scope.fork(yield* Scope.Scope);
-          yield* Scope.provide(
-            Effect.acquireRelease(slots.take(1), () => slots.release(1)),
-            borrowed
+        yield* waitUntil(f.armed, 500, "the reset is scheduled");
+        yield* f.clock.adjust(RESET_MS - 1);
+        expect(f.driver.latest(id)?.turns).toHaveLength(1);
+        yield* f.clock.adjust(1);
+        yield* assertResumed(f, id, turnId);
+
+        if (seat === "mirrored worker") expect(f.held()).toBe(1);
+      })
+    )
+);
+
+test("a quota report confirms an already requested Lead Stop instead of resuming it", () =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* seed(LEAD);
+      yield* plan(paired);
+      const turnId = yield* openTurn(f, LEAD);
+      yield* ownerCommand(Command.cases.Interrupt.make({ sessionId: LEAD }));
+      yield* waitUntil(() => f.driver.latest(LEAD)?.interrupts === 1);
+      const stopped = yield* f.holdLimit(LEAD, turnId);
+      expect(stopped.sessions.get(LEAD)?.session.state).toBe("idle");
+      expect(stopped.sessions.get(LEAD)?.session.limitResetsAt).toBeNull();
+      yield* f.clock.adjust(RESET_MS);
+      expect(f.driver.latest(LEAD)?.turns).toHaveLength(1);
+    })
+  ));
+
+test.each([false, true])(
+  "a quiescent pair releases its slot and re-enters FIFO (stopped: %s)",
+  (stopped) =>
+    run((f) =>
+      Effect.gen(function* () {
+        yield* startAttempt(f);
+        const id = worker.sessionId;
+        const turnId = yield* openTurn(f, id, worker);
+        const limited = yield* f.holdLimit(id, turnId);
+        expect(limited.constellations.get(CID)?.graph.attempts[0]).toMatchObject({
+          id: worker.id,
+          state: "working",
+        });
+        yield* waitUntil(() => f.armed() && f.held() === 0);
+        const returnSlot = yield* f.borrow;
+        yield* f.clock.adjust(RESET_MS);
+        yield* waitUntil(() => f.requests() === 2);
+        expect(f.driver.latest(id)?.turns).toHaveLength(1);
+
+        if (stopped) {
+          const store = yield* EventStore;
+          yield* settle(worker);
+          yield* waitUntil(
+            () => !hasWorkerAdmission(store, id),
+            500,
+            "the queued admission is retired"
           );
-        }
-
-        yield* clock.adjust(1);
-
-        if (borrowed !== undefined) yield* waitUntil(() => requests === 2);
-
-        if (seat === "stopped-pair") {
-          yield* store.commit({
-            commandId: null,
-            decide: (model) =>
-              Effect.succeed(
-                decideConstellationJournal(
-                  model.constellations.get(CID)!,
-                  { type: "settle", attemptId: worker.id, outcome: "lost", reason: "stopped" },
-                  ctx()
-                ).events
-              ),
-          });
-        }
-
-        if (borrowed !== undefined) {
-          expect(driver.latest(id)!.turns).toHaveLength(1);
-          yield* Scope.close(borrowed, Exit.void);
-        }
-
-        if (seat === "stopped-pair") {
-          expect((yield* store.model).sessions.get(id)?.session.state).toBe("limited");
-          expect(driver.latest(id)!.turns).toHaveLength(1);
+          yield* returnSlot;
+          yield* assertNotResumed(f, id, turnId);
 
           return;
         }
 
-        yield* waitUntil(() => driver.latest(id)?.turns.length === 2);
-        expect(driver.latest(id)!.turns[1]).toMatchObject({ turnId, prompt: CONTINUE_PROMPT });
-
-        if (seat !== "lead") expect(held).toBe(1);
-      }).pipe(Effect.provide(built));
-    })
-  );
-
-test.each(["lead", "pair", "stopped-pair", "mirrored-worker"] as const)(
-  "%s follows its usage reset and Host admission",
-  (seat) => Effect.runPromise(scenario(seat))
+        yield* returnSlot;
+        yield* assertResumed(f, id, turnId);
+        expect(f.held()).toBe(1);
+      })
+    )
 );
+
+test.each([pair, gate])("a retired $attempt.id cannot use the Session's reset policy", (seat) =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* startAttempt(f, seat);
+      const { attempt } = seat;
+      const id = attempt.sessionId;
+      const store = yield* EventStore;
+
+      if (seat === pair)
+        yield* ownerCommand(
+          Command.cases.SetResumeAtReset.make({ sessionId: id, resumeAtReset: true })
+        );
+      const turnId = yield* openTurn(f, id, attempt);
+      yield* f.holdLimit(id, turnId);
+      yield* waitUntil(() => f.armed() && f.held() === 0);
+      yield* settle(attempt);
+      yield* waitUntil(() => !hasWorkerAdmission(store, id));
+      yield* f.clock.adjust(RESET_MS);
+      yield* Effect.sleep(25);
+      yield* assertNotResumed(f, id, turnId);
+    })
+  )
+);
+
+test("a retired opted-in worker stays held after a Daemon restart", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const first = yield* Scope.fork(yield* Scope.Scope);
+        const oldEngine = yield* Scope.provide(f.build, first);
+        const id = worker.sessionId;
+
+        const turnId = yield* Effect.gen(function* () {
+          yield* startAttempt(f);
+          yield* ownerCommand(
+            Command.cases.SetResumeAtReset.make({ sessionId: id, resumeAtReset: true })
+          );
+          const turnId = yield* openTurn(f, id, worker);
+          yield* f.holdLimit(id, turnId);
+          yield* waitUntil(f.armed);
+          yield* settle(worker);
+
+          return turnId;
+        }).pipe(Scope.provide(first), Effect.provide(oldEngine));
+
+        yield* Scope.close(first, Exit.void);
+        const engine = yield* f.build;
+        yield* Effect.gen(function* () {
+          yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+          yield* f.clock.adjust(RESET_MS);
+          yield* Effect.sleep(25);
+          yield* assertNotResumed(f, id, turnId);
+        }).pipe(Effect.provide(engine));
+      })
+    )
+  ));
+
+test("a native Turn starting without admission is interrupted and does not consume the hold", () =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* startAttempt(f);
+      const id = worker.sessionId;
+      const turnId = yield* openTurn(f, id, worker);
+      yield* f.holdLimit(id, turnId);
+      yield* waitUntil(() => f.held() === 0);
+      const returnSlot = yield* f.borrow;
+      const live = f.driver.latest(id)!;
+      live.emit(HarnessEvent.TurnStarted({ turnId: TurnId.make("native"), prompt: null }));
+      yield* waitFor(
+        (model) => live.interrupts === 1 || model.sessions.get(id)?.session.state === "working"
+      );
+      expect(live.interrupts).toBe(1);
+      yield* assertNotResumed(f, id, turnId);
+      expect(f.requests()).toBe(1);
+      yield* returnSlot;
+      yield* waitUntil(f.armed);
+      yield* f.clock.adjust(RESET_MS);
+      yield* assertResumed(f, id, turnId);
+    })
+  ));
+
+test("a pending native background report keeps admission and may start through the Session machine", () =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* startAttempt(f);
+      const id = worker.sessionId;
+      const turnId = yield* openTurn(f, id, worker);
+      const live = f.driver.latest(id)!;
+      live.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [], reportsPending: true }));
+      yield* waitFor((model) => model.sessions.get(id)?.session.backgroundReportsPending === true);
+      yield* f.holdLimit(id, turnId);
+      yield* Effect.sleep(25);
+      expect(f.held()).toBe(1);
+      const native = TurnId.make("report");
+      live.emit(HarnessEvent.TurnStarted({ turnId: native, prompt: null }));
+      const model = yield* waitFor((model) => model.sessions.get(id)?.turns.at(-1)?.id === native);
+      expect(model.sessions.get(id)?.session.state).toBe("working");
+      expect(f.held()).toBe(1);
+      expect(f.requests()).toBe(1);
+    })
+  ));

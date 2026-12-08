@@ -53,7 +53,12 @@ import {
 } from "./supervisor.turns.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { PairingBook, queueAccess } from "./queueAccess.ts";
-import { withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { resetSeatAtLimit } from "../constellation/liveness/resume.ts";
+import {
+  resetAdmissionOf,
+  withNativeWorkerAdmission,
+  withWorkerAdmission,
+} from "../resources/workerAdmission.ts";
 import { HarnessTurnAliases } from "./supervisor.aliases.ts";
 import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
@@ -289,25 +294,43 @@ const make = (
               ]
         ),
       TurnStarted: (e) =>
-        Effect.gen(function* () {
-          const result = yield* rt.signal(sessionId, {
-            type: "harness.turnStarted",
-            turnId: e.turnId,
-            prompt: e.prompt ?? "",
-            trigger: e.trigger ?? null,
-            at,
-          });
+        withNativeWorkerAdmission(
+          store,
+          sessionId,
+          Effect.gen(function* () {
+            const result = yield* rt.signal(sessionId, {
+              type: "harness.turnStarted",
+              turnId: e.turnId,
+              prompt: e.prompt ?? "",
+              trigger: e.trigger ?? null,
+              at,
+            });
 
-          const record = "model" in result ? result.model.sessions.get(sessionId) : undefined;
-          const working = record?.turns.find((turn) => turn.status === "working");
-          // A user command committed before this queued native start: correlate the merged run.
+            const record = "model" in result ? result.model.sessions.get(sessionId) : undefined;
+            const working = record?.turns.find((turn) => turn.status === "working");
+            // A user command committed before this queued native start: correlate the merged run.
 
-          if (harnessTriggered(e.trigger) && working !== undefined && working.id !== e.turnId) {
-            turnAliases.set(entry, e.turnId, working.id);
-          }
+            if (harnessTriggered(e.trigger) && working !== undefined && working.id !== e.turnId) {
+              turnAliases.set(entry, e.turnId, working.id);
+            }
 
-          yield* rt.cancelIdle(sessionId);
-        }),
+            yield* rt.cancelIdle(sessionId);
+          }),
+          Effect.suspend(() => {
+            const live = rt.live.get(sessionId);
+
+            return live === entry
+              ? live.session.interrupt.pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning(
+                      "Stopping a native Turn without worker admission failed",
+                      error
+                    )
+                  )
+                )
+              : Effect.void;
+          })
+        ),
       ItemDelta: () => Effect.void, // handled by onHarnessEvent
       ItemUpdated: (e) => onItemUpdated(sessionId, e),
       ItemCompleted: (e) =>
@@ -485,22 +508,38 @@ const make = (
 
   const onTurnEnded = (sessionId: SessionId, event: HarnessEventOf<"TurnEnded">, at: string) =>
     Effect.gen(function* () {
+      const priorAdmission = resetAdmissionOf(store, sessionId);
       rt.dropProgress(sessionId, event.turnId);
       patchBudgets.end(`${sessionId}:${event.turnId}`);
       const after = yield* rt.capture(sessionId, event.turnId, "after");
 
-      const ended = yield* rt.signal(sessionId, {
+      const limit = yield* limitOf(sessionId, event, at);
+      const barred = yield* queueAccess(store, shares, pairings, sessionId);
+
+      const errorRecorded =
+        event.status === "failed" && (yield* harnessRecordedError(store, event.turnId));
+
+      const ended = yield* rt.signalWith(sessionId, (_, model) => ({
         type: "harness.turnEnded",
         turnId: event.turnId,
         status: event.status,
         error: redactNullable(event.error),
         checkpoint: after,
-        limit: yield* limitOf(sessionId, event, at),
-        barred: yield* queueAccess(store, shares, pairings, sessionId),
-        errorRecorded:
-          event.status === "failed" && (yield* harnessRecordedError(store, event.turnId)),
+        limit:
+          limit === null
+            ? null
+            : {
+                ...limit,
+                resetSeat: resetSeatAtLimit(
+                  model,
+                  sessionId,
+                  priorAdmission ?? resetAdmissionOf(store, sessionId)
+                ),
+              },
+        barred,
+        errorRecorded,
         at,
-      });
+      }));
 
       yield* runQueued(sessionId, ended);
     });

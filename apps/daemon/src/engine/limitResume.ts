@@ -16,7 +16,8 @@ import {
   Stream,
 } from "effect";
 import { resumeDue } from "../constellation/liveness/resume.ts";
-import { resetAdmissionOf } from "../resources/workerAdmission.ts";
+import type { ReadModel } from "../store/model.ts";
+import { resetAdmissionOf, watchWorkerResetEligibility } from "../resources/workerAdmission.ts";
 import { Dispatcher } from "./dispatch.ts";
 import { EngineConfig, EngineRuntime } from "./runtime.ts";
 
@@ -31,12 +32,46 @@ interface Timer {
   fiber?: Fiber.Fiber<void>;
 }
 
-/** The session whose schedule this event may move, or null. */
-const watched = (event: DomainEvent): SessionId | null =>
-  Predicate.isTagged(event, "SessionStateChanged") ||
-  Predicate.isTagged(event, "SessionResumeAtResetChanged")
-    ? event.sessionId
-    : null;
+const WAKE_EVENTS = [
+  "SessionStateChanged",
+  "SessionResumeAtResetChanged",
+  "ConstellationStarted",
+  "ConstellationStateChanged",
+  "LeadChanged",
+  "NavigatorAttached",
+  "NavigatorReleased",
+  "AttemptBlocked",
+  "AttemptUnblocked",
+  "AttemptStale",
+  "AttemptFresh",
+  "AttemptSettled",
+  "AttemptClaimed",
+  "AttemptRejected",
+  "AttemptAccepted",
+] as const;
+
+const watched = DomainEvent.isAnyOf(WAKE_EVENTS);
+
+type WakeEvent = Extract<DomainEvent, { _tag: (typeof WAKE_EVENTS)[number] }>;
+
+const affectedSessions = (event: WakeEvent, model: ReadModel): ReadonlyArray<SessionId> => {
+  if ("sessionId" in event) return [event.sessionId];
+
+  if (Predicate.isTagged(event, "LeadChanged")) return [event.from, event.to];
+  const graph = model.constellations.get(event.constellationId)?.graph;
+
+  if (graph === undefined) return [];
+
+  if ("attemptId" in event) {
+    const worker = graph.attempts.find((attempt) => attempt.id === event.attemptId);
+
+    return worker === undefined ? [] : [worker.sessionId];
+  }
+
+  const { leadSessionId, navigatorSessionId } = graph;
+
+  return navigatorSessionId == null ? [leadSessionId] : [leadSessionId, navigatorSessionId];
+};
 
 const make = Effect.gen(function* () {
   const rt = yield* EngineRuntime;
@@ -66,7 +101,10 @@ const make = Effect.gen(function* () {
         deviceLabel: RESUME_DEVICE,
         resetResumeKey: key,
       });
-    }).pipe(Effect.catchCause((cause) => Effect.logWarning("resume at reset failed", cause)));
+    }).pipe(
+      Effect.catchTag("CommandRejected", () => Effect.void),
+      Effect.catchCause((cause) => Effect.logWarning("resume at reset failed", cause))
+    );
 
   const sync = (sessionId: SessionId) =>
     Effect.gen(function* () {
@@ -99,23 +137,31 @@ const make = Effect.gen(function* () {
   );
 
   const start = Effect.gen(function* () {
+    yield* watchWorkerResetEligibility(rt.store, rt.engineScope, (sessionId) =>
+      gate.withPermit(sync(sessionId))
+    );
     yield* Effect.forkIn(
       Effect.scoped(
         Effect.gen(function* () {
           const live = yield* rt.store.subscribe({
-            filter: (item) =>
-              Predicate.isTagged(item, "Event") && watched(item.envelope.event) !== null,
+            filter: (item) => Predicate.isTagged(item, "Event") && watched(item.envelope.event),
           });
 
           // Subscribed first, so nothing committed between the scan and the feed is missed.
           yield* refresh;
 
           yield* Stream.runForEach(live, (item) => {
-            const sessionId = Predicate.isTagged(item, "Event")
-              ? watched(item.envelope.event)
-              : null;
+            if (!Predicate.isTagged(item, "Event") || !watched(item.envelope.event))
+              return Effect.void;
+            const { event } = item.envelope;
 
-            return sessionId === null ? Effect.void : gate.withPermit(sync(sessionId));
+            return gate.withPermit(
+              Effect.gen(function* () {
+                const ids = affectedSessions(event, yield* rt.store.model);
+
+                for (const id of ids) yield* sync(id);
+              })
+            );
           });
         })
       ).pipe(Effect.forever),

@@ -102,6 +102,8 @@ export const DomainEvent = Schema.TaggedUnion({
     reason: Schema.NullOr(Schema.String),
     /** Entering Limited: when the usage limit resets, null when unknown. */
     resetsAt: optionalNullable(Timestamp),
+    /** The seat at the quota stop, or null for a plain Agent Session. */
+    resetSeat: optionalNullable(Schema.String),
   },
   SessionRenamed: { sessionId: SessionId, title: Schema.String },
   /** `PinSession`: when it was pinned, or null when unpinned (capability `session.pin`). */

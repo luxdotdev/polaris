@@ -395,7 +395,9 @@ module polaris {
         // Archived keeps the Harness's own word, as for any Turn that ends there.
         if (not(inFlight(v, turn))) []
         else if (v.state == "archived") withdrawAll(v, "harness").concat([TurnEnded("failed")])
-        else withdrawAll(v, "harness").concat([TurnEnded("interrupted"), StateChanged("limited")])
+        else withdrawAll(v, "harness").concat([
+          TurnEnded("interrupted"), StateChanged(if (v.stopAsked) "idle" else "limited"),
+        ])
       | HTurnInterrupted =>
         if (inFlight(v, turn))
           withdrawAll(v, "harness").concat([TurnEnded("interrupted")]).concat(
@@ -1039,7 +1041,7 @@ module polaris {
     SESSIONS.forall(s => {
       val v = viewOf(log, s)
       v.turn == "interrupted"
-        implies (v.state == "needs-you" or v.state == "limited" or v.archivedSinceTurn
+        implies (v.state == "needs-you" or (v.state == "limited" and not(v.stopAsked)) or v.archivedSinceTurn
           or (v.stopAsked and (v.state == "idle" or v.state == "dormant")))
     })
 

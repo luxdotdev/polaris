@@ -82,6 +82,7 @@ type StepVariant =
   | { readonly type: "failTurn" }
   /** …the Turn stopped at a usage limit. */
   | { readonly type: "limitTurn" }
+  | { readonly type: "stopAtLimit" }
   | { readonly type: "exit" }
   | { readonly type: "crash" }
   /** The Daemon restarts onto the same store. */
@@ -398,6 +399,10 @@ const INPUTS = {
   complete: (c) => turnEnded(c, "complete"),
   failTurn: (c) => turnEnded(c, "fail"),
   limitTurn: (c) => turnEnded(c, "limit"),
+  stopAtLimit: (c) =>
+    c.snapshot.live && c.working !== undefined
+      ? [{ type: "turn.interrupt", force: false, at: AT }, ...turnEnded(c, "limit")]
+      : [],
   exit: (c) => exited(c, null),
   crash: (c) => exited(c, "boom"),
   restart: (c) =>

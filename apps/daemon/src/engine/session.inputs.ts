@@ -181,7 +181,12 @@ export const eventSchemas = {
       checkpoint: Schema.NullOr(Schema.Struct({ ref: Schema.String, commit: Schema.String })),
       /** A failed Turn the Harness ended at a usage limit (the supervisor classifies it). */
       limit: Schema.optionalKey(
-        Schema.NullOr(Schema.Struct({ resetsAt: Schema.NullOr(Schema.String) }))
+        Schema.NullOr(
+          Schema.Struct({
+            resetsAt: Schema.NullOr(Schema.String),
+            resetSeat: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          })
+        )
       ),
       barred: Schema.optionalKey(Barred),
       /** The Harness already recorded an Error item in this Turn, so a failure adds none. */

@@ -41,6 +41,7 @@ export const settle = (
     readonly state: SessionState;
     readonly reason?: string | null;
     readonly resetsAt?: string | null;
+    readonly resetSeat?: string | null;
   }
 ) => {
   const sessionId =
@@ -49,7 +50,10 @@ export const settle = (
   if (sessionId === undefined) return undefined;
 
   const all = enter
-    ? [...events, stateChanged(sessionId, enter.state, enter.reason, enter.resetsAt)]
+    ? [
+        ...events,
+        stateChanged(sessionId, enter.state, enter.reason, enter.resetsAt, enter.resetSeat),
+      ]
     : events;
 
   if (all.length === 0) return HANDLED;
