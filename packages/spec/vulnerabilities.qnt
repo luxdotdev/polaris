@@ -56,10 +56,11 @@ module vulnerabilities_model {
   pure val RECORDS = Set(1, 2)
   pure val SEVERITIES = Set(1, 2)
   /** Checkout/Round visibility and a Count Loop's reading (ADR 0129). */
-  type ScopedRecord = { id: int, checkout: int, review: int, side: int, round: int,
+  type Checkout = { path: int, generation: int }
+  type ScopedRecord = { id: int, checkout: Checkout, review: int, side: int, round: int,
                         open: bool, severity: int, preExisting: bool, labelVerified: bool, observationsVerified: bool }
 
-  pure def visibleIn(r: ScopedRecord, checkout: int, review: int, side: int, round: int, phase: str): bool = {
+  pure def visibleIn(r: ScopedRecord, checkout: Checkout, review: int, side: int, round: int, phase: str): bool = {
     val paired = review > 0 and r.review == review
     val related = paired and (phase != "betweenRounds" or r.round < round)
     val hidden = phase != "settled" and paired and r.side != side and r.round >= round
@@ -80,8 +81,8 @@ module vulnerabilities_model {
   pure def currentVulnerabilityCount(readingRevision: int, journalRevision: int): bool =
     readingRevision == journalRevision
 
-  pure def unpairedInLoop(attempt: { worker: int, checkout: int, started: int, ended: int },
-                          sweep: { worker: int, checkout: int, started: int }): bool =
+  pure def unpairedInLoop(attempt: { worker: int, checkout: Checkout, started: int, ended: int },
+                          sweep: { worker: int, checkout: Checkout, started: int }): bool =
     sweep.worker == attempt.worker and sweep.checkout == attempt.checkout and sweep.started >= attempt.started
 
   pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
@@ -433,29 +434,37 @@ module vulnerabilities {
     .then(publish(Start(CODEX))).then(publish(swept(CODEX, 1)))
     .expect(status(1) == "fixed" and view.records.get(1).fixedBy == 2 and status(2) == "open")
 
-  pure val previous = { id: 1, checkout: 1, review: 1, side: 1, round: 1,
+  pure val initial = { path: 1, generation: 0 }
+  pure val sibling = { path: 2, generation: 0 }
+
+  pure val previous = { id: 1, checkout: initial, review: 1, side: 1, round: 1,
                         open: true, severity: 2, preExisting: true, labelVerified: true, observationsVerified: true }
 
+  run replacementAtTheSamePathDoesNotInheritAnOldBookTest = init.expect(and {
+    visibleIn(previous, initial, 0, 0, 0, "settled"),
+    not(visibleIn(previous, { ...initial, generation: 1 }, 0, 0, 0, "settled")),
+  })
+
   run laterRoundsCanReadSiblingHistoryNotCurrentWorkTest = init.expect(and {
-    visibleIn(previous, 2, 1, 2, 2, "dispatched"),
-    visibleIn(previous, 2, 1, 2, 3, "dispatched"),
-    not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2, "dispatched")),
-    not(visibleIn({ ...previous, round: 3 }, 2, 1, 2, 3, "dispatched")),
-    not(visibleIn(previous, 2, 2, 2, 2, "dispatched")),
+    visibleIn(previous, sibling, 1, 2, 2, "dispatched"),
+    visibleIn(previous, sibling, 1, 2, 3, "dispatched"),
+    not(visibleIn({ ...previous, round: 2 }, sibling, 1, 2, 2, "dispatched")),
+    not(visibleIn({ ...previous, round: 3 }, sibling, 1, 2, 3, "dispatched")),
+    not(visibleIn(previous, sibling, 2, 2, 2, "dispatched")),
   })
 
   run settledPairsCanReadSharedHistoryTest = init.expect(and {
-    not(visibleIn(previous, 2, 1, 2, 1, "dispatched")),
-    visibleIn(previous, 2, 1, 2, 1, "settled"),
-    not(visibleIn(previous, 2, 0, 2, 1, "settled")),
+    not(visibleIn(previous, sibling, 1, 2, 1, "dispatched")),
+    visibleIn(previous, sibling, 1, 2, 1, "settled"),
+    not(visibleIn(previous, sibling, 0, 2, 1, "settled")),
   })
 
   run publishedHistoryStaysVisibleBetweenRoundsTest = init.expect(and {
-    visibleIn(previous, 2, 1, 2, 1, "settled"),
-    visibleIn(previous, 2, 1, 2, 2, "betweenRounds"),
-    visibleIn(previous, 2, 1, 2, 2, "dispatched"),
-    not(visibleIn({ ...previous, round: 2 }, 2, 1, 2, 2, "betweenRounds")),
-    not(visibleIn(previous, 2, 0, 2, 2, "betweenRounds")),
+    visibleIn(previous, sibling, 1, 2, 1, "settled"),
+    visibleIn(previous, sibling, 1, 2, 2, "betweenRounds"),
+    visibleIn(previous, sibling, 1, 2, 2, "dispatched"),
+    not(visibleIn({ ...previous, round: 2 }, sibling, 1, 2, 2, "betweenRounds")),
+    not(visibleIn(previous, sibling, 0, 2, 2, "betweenRounds")),
   })
 
   run aHiddenConfirmationUpdatesOnlyPublishedHistoryTest = init.expect(and {
@@ -498,9 +507,10 @@ module vulnerabilities {
   })
 
   run workerSweepsCountAfterAnAttemptEndsButNotFromAnotherCheckoutTest = init.expect(and {
-    unpairedInLoop({ worker: 1, checkout: 2, started: 1, ended: 3 }, { worker: 1, checkout: 2, started: 4 }),
-    not(unpairedInLoop({ worker: 1, checkout: 2, started: 1, ended: 3 }, { worker: 1, checkout: 3, started: 4 })),
-    not(unpairedInLoop({ worker: 1, checkout: 2, started: 1, ended: 3 }, { worker: 1, checkout: 2, started: 0 })),
+    unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 4 }),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: initial, started: 4 })),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 0 })),
+    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: { ...sibling, generation: 1 }, started: 4 })),
   })
 
   run fixedNeedsAnotherModelOrHarnessTest = recorded

@@ -1036,8 +1036,9 @@ with, a fix the one it was recorded on.
 **Checkout and Round visibility** (ENG-1292, ADR 0129). `ScopedRecord` models the book
 selection separately from the status simulator. `visibleIn` allows the checkout's own records
 and a paired review's published Rounds, not sibling-only in-flight work or unrelated checkout
-history. A participating Worktree keeps reading the shared history after acceptance and between
-Round advancement and dispatch.
+history. Checkout identity includes its generation: `vulnerabilities/checkout.test.ts` checks that
+a replacement at the same path starts a separate book after restart. A participating Worktree keeps
+reading published history after acceptance and between Round advancement and dispatch.
 `showsFixed` projects a hidden confirmation's Fixed status only for previously published history,
 without revealing the confirming Sweep. The status model's `finish` keeps each Sweep's
 `noLongerFound` even when another Sweep already made the record Fixed; a second observation does

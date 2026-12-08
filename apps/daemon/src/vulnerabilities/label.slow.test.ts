@@ -472,23 +472,22 @@ test(
       const { events, firstDispatch } = loopedReview(2, { head });
       const running = placed(events.slice(0, firstDispatch), cwd, head, changeBase);
 
+      const detected = DomainEvent.cases.WorktreeDetected.make({
+        worktree: new Worktree({
+          id,
+          workspaceId: WS,
+          path: cwd,
+          branch: null,
+          head,
+          createdBySessionId: null,
+          isMain: false,
+        }),
+      });
+
       await run(
         Effect.gen(function* () {
           yield* registered(root, outside, cwd);
-          yield* commit([
-            DomainEvent.cases.WorktreeDetected.make({
-              worktree: new Worktree({
-                id,
-                workspaceId: WS,
-                path: cwd,
-                branch: null,
-                head,
-                createdBySessionId: null,
-                isMain: false,
-              }),
-            }),
-            ...running,
-          ]);
+          yield* commit([detected, ...running]);
           yield* start(TWO);
           yield* found(TWO, "values.ts", 5);
           const after = yield* found(TWO, "consumer.ts", 1);
@@ -507,6 +506,14 @@ test(
           yield* Effect.sync(() =>
             write(cwd, "values.ts", CODE.replace("value5 = 4", "value5 = 55"))
           );
+          expect((yield* count)?.count).toBe(2);
+
+          yield* Effect.sync(() => write(cwd, "values.ts", CODE));
+          expect((yield* count)?.count).toBe(1);
+          yield* commit([
+            DomainEvent.cases.WorktreeRemoved.make({ workspaceId: WS, worktreeId: id }),
+            detected,
+          ]);
           expect((yield* count)?.count).toBe(2);
         })
       );

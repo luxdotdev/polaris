@@ -4,7 +4,8 @@
  * receives is appended to `FAKE_ACP_LOG` as one JSON line; an `mcp` step's outcome is logged
  * as a `fake/mcp` message. It starts a stdio MCP server it was given the way a Harness does.
  */
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Option, Predicate, Schema } from "effect";
 
 const Json = Schema.Record(Schema.String, Schema.Unknown);
@@ -14,6 +15,8 @@ const Permission = Schema.Struct({ toolCall: Json, options: Schema.Array(Json) }
 const Step = Schema.Union([
   /** Sends `session/update` with this update. */
   Schema.Struct({ update: Json }),
+  /** Appends a model call to the fake fx session journal. */
+  Schema.Struct({ fxModelCall: Json }),
   /** Sends `session/request_permission` and waits for the answer. */
   Schema.Struct({ permission: Permission }),
   /** Waits until the test lets the next prompt step run. */
@@ -52,6 +55,7 @@ export const Scenario = Schema.Struct({
   /** A JSON-RPC error `session/new` answers with (e.g. auth required). */
   newSessionError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   sessionId: Schema.optional(Schema.String),
+  fxJournal: Schema.optional(Schema.Boolean),
   /** `modes` and `configOptions` the session starts with. */
   setup: Schema.optional(
     Schema.Struct({
@@ -64,7 +68,11 @@ export const Scenario = Schema.Struct({
   /** One script per `session/prompt`, in order; the last one repeats. */
   prompts: Schema.optional(
     Schema.Array(
-      Schema.Struct({ steps: Schema.Array(Step), stopReason: Schema.optional(Schema.String) })
+      Schema.Struct({
+        steps: Schema.Array(Step),
+        stopReason: Schema.optional(Schema.String),
+        error: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
+      })
     )
   ),
 });
@@ -114,6 +122,19 @@ if (log && scenario.spawnTool) {
 let sessionId =
   scenario.sessionId ??
   (scenario.oneSessionPerConnection === true ? `fake-${process.pid}` : "fake-session");
+
+const fxJournalPath = () =>
+  log && scenario.fxJournal
+    ? join(dirname(log), "fx", "sessions", "v2", sessionId, "log.jsonl")
+    : null;
+
+const fxModelCall = (data: typeof Json.Type) => {
+  const path = fxJournalPath();
+
+  if (path === null) return;
+  mkdirSync(dirname(path), { recursive: true });
+  appendFileSync(path, `${JSON.stringify({ type: "model_call", data })}\n`);
+};
 
 let opened = false;
 
@@ -291,6 +312,7 @@ const waitForFile = async (path: string) => {
 /** Runs one step; a stop reason ends the Turn early. */
 const runStep = async (step: Step): Promise<string | null> => {
   if ("update" in step) update(step.update);
+  else if ("fxModelCall" in step) fxModelCall(step.fxModelCall);
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });
   else if ("waitForFile" in step) await waitForFile(step.waitForFile);
@@ -319,6 +341,7 @@ const prompt = async (id: string | number | undefined) => {
     if (stop !== null) return send({ id, result: { stopReason: stop } });
   }
 
+  if (script?.error !== undefined) return send({ id, error: script.error });
   send({ id, result: { stopReason: script?.stopReason ?? "end_turn" } });
 };
 

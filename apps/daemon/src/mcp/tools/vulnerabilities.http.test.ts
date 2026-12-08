@@ -13,7 +13,11 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   CommandId,
   ConstellationId,
-  type SessionId,
+  DomainEvent,
+  ReviewCheckout,
+  ReviewCheckoutId,
+  ReviewSubject,
+  SessionId,
   VULNERABILITY_VIEW_META,
   SweepId,
   VulnerabilityId,
@@ -23,16 +27,22 @@ import {
 } from "@polaris/protocol";
 import { Effect, Layer, Option, Schema, type Scope } from "effect";
 import { RpcTest } from "effect/rpc";
+import { EventStore } from "../../store/EventStore.ts";
 import { VulnerabilityRpcsLive } from "../../vulnerabilities/rpc.ts";
 import {
+  AT,
   AWAY,
   DEFAULTED,
   FINDER,
   FIXER,
+  finish,
+  fixtureSession,
   HOME,
   layerAt,
   OUTSIDER,
+  record,
   seed,
+  start,
   VERIFIER,
 } from "../../vulnerabilities/service.testing.ts";
 import { McpBinding } from "../binding.ts";
@@ -82,6 +92,7 @@ const layers = (root: string) =>
 const daemon = <A>(
   use: (world: {
     readonly as: (sessionId: SessionId, workspaceId?: WorkspaceId) => Promise<Call>;
+    readonly root: string;
     readonly tools: (sessionId: SessionId) => Promise<Awaited<ReturnType<Client["listTools"]>>>;
   }) => Effect.Effect<A, unknown, Layer.Success<ReturnType<typeof layers>> | Scope.Scope>
 ) => {
@@ -115,6 +126,7 @@ const daemon = <A>(
     };
 
     return yield* use({
+      root,
       tools: async (sessionId) => (await connect(sessionId, HOME)).listTools(),
       as: async (sessionId, workspaceId = HOME) => {
         const client = await connect(sessionId, workspaceId);
@@ -682,5 +694,79 @@ test("each tool's result carries its view in _meta for Clients, whatever the age
 
       expect(refused.error).toBe(true);
       expect(viewAs(refused.view, "Refused").findings.map((f) => f.code)).toEqual(["E-UNKNOWN"]);
+    })
+  ));
+
+test("a regular Review Checkout session cannot read or change the Workspace-root book", () =>
+  daemon(({ as, root }) =>
+    Effect.gen(function* () {
+      const cwd = join(root, "review-checkout");
+      const visitor = SessionId.make("s-review-checkout");
+      mkdirSync(cwd);
+      cpSync(
+        join(import.meta.dir, "../../vulnerabilities/import/fixtures/semgrep.sarif"),
+        join(cwd, "report.sarif")
+      );
+      const store = yield* EventStore;
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.ReviewCheckoutOpened.make({
+              checkout: new ReviewCheckout({
+                id: ReviewCheckoutId.make("review-1"),
+                workspaceId: HOME,
+                path: cwd,
+                subject: ReviewSubject.cases.SessionTurns.make({
+                  sessionId: FINDER,
+                  firstTurnId: null,
+                  lastTurnId: null,
+                }),
+                state: "ready",
+                blocked: null,
+                head: "abc",
+                mergeBase: "def",
+                latestHead: "abc",
+                latestBase: "def",
+                reviewedHead: null,
+                reviewedMergeBase: null,
+                openedAt: AT,
+                updatedAt: AT,
+              }),
+            }),
+            DomainEvent.cases.SessionCreated.make({
+              session: fixtureSession(visitor, HOME, "claude", null, { cwd, worktreeId: null }),
+            }),
+          ]),
+      });
+      yield* start(FINDER);
+      yield* record(FINDER, "Workspace-only finding");
+      yield* finish(FINDER);
+      const client = yield* rpc;
+      const before = yield* client["vulnerabilities.list"]({ workspaceId: HOME });
+      expect(before.vulnerabilities.map(({ id }) => id)).toEqual([V1]);
+
+      const call = yield* Effect.promise(() => as(visitor));
+
+      const results = yield* Effect.promise(async () => [
+        await call("vulnerabilities", { id: "V-1" }),
+        await call("sweep_start", { scope: "Review Checkout" }),
+        await call("vulnerability_record", { id: "V-1", fix: { note: "Reviewed the change" } }),
+        await call("sweep_finish", { clean: ["src"], notChecked: [] }),
+        await call("sweep_start", { importPath: "report.sarif" }),
+      ]);
+
+      const after = yield* client["vulnerabilities.list"]({ workspaceId: HOME });
+
+      expect(results.map(({ error }) => error)).toEqual([true, true, true, true, true]);
+      expect(after).toEqual(before);
+
+      for (const result of results) {
+        expect(viewAs(result.view, "Refused").findings.map(({ code }) => code)).toEqual([
+          "E-CHECKOUT-UNSUPPORTED",
+        ]);
+        expect(result.text).not.toContain("Workspace-only finding");
+        expect(result.text).toContain("Fix:");
+      }
     })
   ));

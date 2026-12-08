@@ -6,7 +6,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { emptyBook, listed } from "../../store/vulnerabilities.ts";
 import { loopAttribution } from "../../vulnerabilities/loopAttribution.ts";
-import { countsInLoop, leadWorktree, loopBook } from "../../vulnerabilities/scope.ts";
+import { checkoutOf, countsInLoop, leadWorktree, loopBook } from "../../vulnerabilities/scope.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { countOpen, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
 
@@ -14,9 +14,10 @@ const source = (model: ReadModel, requested: Constellation, taskId: TaskId) => {
   const graph = model.constellations.get(requested.id)?.graph ?? requested;
   const all = model.vulnerabilities?.get(graph.workspaceId) ?? emptyBook;
   const worktree = leadWorktree(model, graph);
-  const related = countsInLoop(graph, taskId, model.workspaces.get(graph.workspaceId)?.path);
+  const related = countsInLoop(model, graph, taskId);
+  const scope = checkoutOf(model, graph.workspaceId, worktree);
 
-  return { graph, worktree, book: loopBook(all, worktree, related) };
+  return { graph, worktree, book: loopBook(all, scope, related) };
 };
 
 export const loopChecksLayer = Layer.effect(
@@ -47,6 +48,7 @@ export const loopChecksLayer = Layer.effect(
             before.vulnerabilities?.get(graph.workspaceId) !==
               after.vulnerabilities?.get(graph.workspaceId) ||
             before.constellations.get(graph.id) !== after.constellations.get(graph.id) ||
+            before.worktreeGenerations !== after.worktreeGenerations ||
             before.worktrees !== after.worktrees ||
             before.workspaces !== after.workspaces
           ) {

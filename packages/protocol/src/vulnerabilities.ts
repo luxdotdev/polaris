@@ -294,6 +294,8 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   workspaceId: WorkspaceId,
   /** Absent for the Workspace directory (including legacy Sweeps). */
   worktreeId: Schema.optionalKey(WorktreeId),
+  /** Checkout generation; absent on Workspace-root and legacy Sweeps. */
+  checkoutGeneration: Schema.optionalKey(Schema.Int),
   /** The agent session that swept or imported; null for the user's import. */
   sessionId: Schema.NullOr(SessionId),
   /**

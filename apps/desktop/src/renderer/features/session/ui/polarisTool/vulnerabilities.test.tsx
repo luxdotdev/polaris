@@ -49,21 +49,23 @@ const toolCall = (id: string, name: string, input: ToolInput, view: Vulnerabilit
     status: "completed",
   });
 
+const S3 = {
+  id: SweepId.make("S-3"),
+  scope: "sign-in and sessions",
+  harness: "claude",
+  model: "claude-opus-5-5",
+  finished: false,
+  found: 0,
+  noLongerFound: 0,
+  fixed: 0,
+};
+
 const started = toolCall(
   "v1",
   "sweep_start",
   { scope: "sign-in and sessions" },
   View.SweepStarted.make({
-    sweep: {
-      id: SweepId.make("S-3"),
-      scope: "sign-in and sessions",
-      harness: "claude",
-      model: "claude-opus-5-5",
-      finished: false,
-      found: 0,
-      noLongerFound: 0,
-      fixed: 0,
-    },
+    sweep: S3,
     open: [V4],
     openTotal: 1,
   })
@@ -160,4 +162,42 @@ test("a recorded Vulnerability's foot opens the Vulnerabilities view at that rec
     workspaceId: DATA_WORKSPACE_ID,
     vulnerabilityId: VulnerabilityId.make("V-4"),
   });
+});
+
+test("only a pre-existing record carries the 'pre-existing' label, in the well and on the row", () => {
+  const V5 = { ...V4, id: VulnerabilityId.make("V-5"), title: "Open redirect", preExisting: true };
+
+  const sweep = toolCall(
+    "v3",
+    "sweep_start",
+    { scope: "sign-in and sessions" },
+    View.SweepStarted.make({ sweep: S3, open: [V4, V5], openTotal: 2 })
+  );
+
+  const { screen } = mount(sweep);
+
+  fireEvent.click(screen.getByRole("button", { name: /Started sweep/ }));
+
+  const label = (id: string) =>
+    screen.container.querySelector(
+      `[data-vulnerability="${id}"] [data-testid="pre-existing-label"]`
+    );
+
+  expect(label("V-5")?.textContent).toBe("pre-existing");
+  expect(label("V-4")).toBeNull();
+
+  cleanup();
+
+  const head = mount(
+    toolCall(
+      "v4",
+      "vulnerability_record",
+      { title: V5.title, severity: "critical" },
+      View.Recorded.make({ vulnerability: V5, standing: "new", firstFoundBy: null })
+    )
+  ).screen.getByRole("button", { name: /Recorded/ });
+
+  expect(head.querySelector('[data-testid="pre-existing-label"]')?.textContent).toBe(
+    "pre-existing"
+  );
 });

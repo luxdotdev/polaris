@@ -173,6 +173,8 @@ const make = Effect.gen(function* () {
             model.constellations.get(id) === before.constellations.get(id) &&
             model.workspaces.get(workspaceId) === before.workspaces.get(workspaceId) &&
             model.worktrees === before.worktrees &&
+            model.worktreeGenerations?.get(workspaceId) ===
+              before.worktreeGenerations?.get(workspaceId) &&
             now?.workspaceId === lead?.workspaceId &&
             now?.cwd === lead?.cwd &&
             now?.worktreeId === lead?.worktreeId

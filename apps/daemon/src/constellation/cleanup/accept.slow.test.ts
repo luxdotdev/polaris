@@ -15,10 +15,12 @@ import {
   TaskDefinition,
   TaskId,
   Workspace,
+  Worktree,
   WorktreeRequest,
 } from "@polaris/protocol";
 import { Effect, Layer, Struct } from "effect";
 import { AT, C, CID, draft, HOST, LEAD, report, WS } from "../../engine/constellation.testing.ts";
+import { worktreeIdFor } from "../../engine/decider.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import {
@@ -245,7 +247,27 @@ test("accepting the final Task merges, completes, and removes its worktree; the 
   await run(
     Effect.gen(function* () {
       const { graphs, placed } = yield* start([finalA]);
+      const store = yield* EventStore;
+      const worktreeId = worktreeIdFor(placed.worktree);
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.WorktreeDetected.make({
+              worktree: new Worktree({
+                id: worktreeId,
+                workspaceId: WS,
+                path: placed.worktree,
+                branch: placed.branch,
+                head: placed.base,
+                createdBySessionId: WORKER,
+                isMain: false,
+              }),
+            }),
+          ]),
+      });
       const result = yield* settle(graphs, A, workerA(placed), work(placed));
+      expect((yield* store.model).worktrees.has(worktreeId)).toBe(false);
 
       expect(result.constellation?.state).toBe("completed");
       expect(result.summary).toContain(

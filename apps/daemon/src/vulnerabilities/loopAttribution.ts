@@ -8,6 +8,7 @@ import {
 } from "../store/vulnerabilities.ts";
 import { loopBaseline } from "./baseline.ts";
 import { unchangedCode } from "./preExisting.ts";
+import { checkoutOf } from "./scope.ts";
 
 const checkoutPath = (model: ReadModel, graph: Constellation, id: WorktreeId | undefined) => {
   if (id === undefined) return model.workspaces.get(graph.workspaceId)?.path;
@@ -17,6 +18,7 @@ const checkoutPath = (model: ReadModel, graph: Constellation, id: WorktreeId | u
 };
 
 const checkoutsOf = (
+  model: ReadModel,
   book: VulnerabilityBook,
   record: Vulnerability,
   lead: WorktreeId | undefined
@@ -29,6 +31,9 @@ const checkoutsOf = (
     const sweep = book.sweeps.get(credit.sweepId);
 
     if (sweep === undefined) return undefined;
+    const scope = checkoutOf(model, record.workspaceId, sweep.worktreeId);
+
+    if (scope.checkoutGeneration !== sweep.checkoutGeneration) return undefined;
     ids.add(sweep.worktreeId);
   }
 
@@ -49,7 +54,7 @@ export const loopAttribution = Effect.fnUntraced(function* (
   const candidates = new Map(
     records.flatMap((v) => {
       if (base === undefined || v.status !== "open" || !hasVerifiedAttribution(v)) return [];
-      const ids = checkoutsOf(book, v, lead);
+      const ids = checkoutsOf(model, book, v, lead);
 
       return ids === undefined ? [] : [[v, ids]];
     })
