@@ -91,13 +91,13 @@ try {
     await typing.scrollIntoViewIfNeeded();
     await page
       .getByTestId("computer-use-card")
-      .last()
+      .filter({ has: typing })
       .screenshot({ path: join(out, `allow-typing-${theme}.png`) });
-    await page.getByText("Next").click();
+    await typing.getByText("Next").click();
     await page.getByTestId("computer-use-allow-app").waitFor({ timeout: 5000 });
     await page
       .getByTestId("computer-use-card")
-      .last()
+      .filter({ has: page.getByTestId("computer-use-allow-app") })
       .screenshot({ path: join(out, `allow-refused-${theme}.png`) });
     console.log(`screens: allow-*-${theme}.png`);
   }
