@@ -1082,7 +1082,9 @@ verification as a fact: it does not model Git comparisons, index modes or flags,
 file reach, or validation of accepted Claim commits and their ancestry. The Count reading journals
 the original dependency's commit in `LoopBasis.head` and the Loop's internal accepted base/head
 pairs in `LoopBasis.acceptedChanges`; command checks continue to record the checkout head they ran
-on. `vulnerabilities/loopPins.slow.test.ts` checks the real Git and journal behavior across Rounds.
+on. `acceptedChanges` selects by the Loop stamped on `AttemptAccepted`, not by the current Plan.
+`vulnerabilities/loopPins.slow.test.ts` checks real Git and journal behavior across Rounds and after a
+Plan moves and cancels an accepted Task. Legacy acceptances recover their stamp at event replay.
 The runtime maps these in `vulnerabilities/scope.ts`, `baseline.ts`, `preExisting.ts`,
 `loopAttribution.ts`, `store/vulnerabilities.ts`, `store/vulnerabilityRows.ts`,
 `constellation/loop/runner.ts`, `constellation/delivery/journal.ts`,

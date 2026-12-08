@@ -487,6 +487,9 @@ export class Inspection extends Schema.Class<Inspection>("ConstellationInspectio
   endedAt: Schema.NullOr(Timestamp),
 }) {}
 
+/** Where a change was accepted, independent of later Plan edits. */
+export const LoopAcceptance = Schema.Struct({ taskId: TaskId, round: RoundNumber });
+
 export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   id: AttemptId,
   taskId: TaskId,
@@ -512,6 +515,7 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   state: AttemptState,
   claim: optionalNullable(Claim),
   mergedHead: optionalNullable(Schema.String),
+  acceptedInLoop: optionalNullable(LoopAcceptance),
   receipts: optionalArray(CheckReceipt),
   evidence: optionalNullable(EvidenceTier),
   /** What Accept recorded about its merge, e.g. notices it may have left stale (ENG-276). */

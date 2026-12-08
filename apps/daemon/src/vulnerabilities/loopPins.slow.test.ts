@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
-import { Attempt, AttemptCause, DomainEvent, ExitCondition, SessionId } from "@polaris/protocol";
-import { Effect, Layer } from "effect";
+import {
+  Attempt,
+  AttemptCause,
+  DomainEvent,
+  ExitCondition,
+  PlanOperation,
+  SessionId,
+} from "@polaris/protocol";
+import { Effect, Layer, Struct } from "effect";
 import { attemptData } from "../constellation/data.ts";
 import { wait } from "../constellation/delivery/testing.ts";
 import { loopChecksLayer } from "../constellation/loop/host.ts";
@@ -11,13 +18,14 @@ import {
   dispatchOf,
   F,
   firstRound,
+  L,
   mapFix,
 } from "../constellation/loop/loop.testing.ts";
 import { LoopRunner, loopRunnerLayer } from "../constellation/loop/runner.ts";
 import { ConstellationOwner } from "../constellation/runtime.ts";
 import { ConstellationWorktrees } from "../constellation/worktrees.ts";
 import { decideConstellation } from "../engine/constellation.ts";
-import { A, CID, ctx, draft, HOST, WS } from "../engine/constellation.testing.ts";
+import { A, B, C, CID, ctx, draft, HOST, task, WS } from "../engine/constellation.testing.ts";
 import { gitText } from "../git/git.ts";
 import { commitAll, HEAVY_GIT_MS, write } from "../git/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -38,20 +46,42 @@ const storeRecord = EventStore.use((store) =>
 
 const apply = Effect.fnUntraced(function* (
   command: Parameters<typeof decideConstellation>[1],
-  context: Parameters<typeof decideConstellation>[2] = ctx()
+  context: Parameters<typeof decideConstellation>[2] = ctx(),
+  legacy = false
 ) {
   const decision = decideConstellation(yield* storeRecord, command, context);
 
   if (decision.rejection !== null) return yield* Effect.die(decision.rejection);
-  yield* commit(decision.events);
+
+  const events = legacy
+    ? decision.events.map((event) =>
+        DomainEvent.guards.AttemptAccepted(event)
+          ? DomainEvent.cases.AttemptAccepted.make(Struct.omit(event, ["acceptedInLoop"]))
+          : event
+      )
+    : decision.events;
+
+  yield* commit(events);
 });
 
-const accept = Effect.fnUntraced(function* (attempt: Attempt, head: string) {
+const accept = Effect.fnUntraced(function* (attempt: Attempt, head: string, legacy = false) {
   yield* apply(...claimOf(attempt, [], head));
   const claimed = (yield* storeRecord).graph.attempts.find(({ id }) => id === attempt.id)!;
 
-  yield* apply(...acceptOf(attempt, claimed.revision, head));
+  yield* apply(...acceptOf(attempt, claimed.revision, head), legacy);
 });
+
+const journal = EventStore.use((store) =>
+  Effect.gen(function* () {
+    const events = yield* store.readConstellationEvents({
+      constellationId: CID,
+      after: 0,
+      upTo: (yield* store.model).sequence,
+    });
+
+    return events.map(({ event }) => event);
+  })
+);
 
 const reading = Effect.fnUntraced(function* (round: number) {
   const store = yield* EventStore;
@@ -67,15 +97,9 @@ const reading = Effect.fnUntraced(function* (round: number) {
     )
   );
 
-  const events = yield* store.readConstellationEvents({
-    constellationId: CID,
-    after: 0,
-    upTo: (yield* store.model).sequence,
-  });
-
-  return events
-    .map(({ event }) => event)
-    .find((event) => DomainEvent.guards.LoopChecked(event) && event.round === round);
+  return (yield* journal).find(
+    (event) => DomainEvent.guards.LoopChecked(event) && event.round === round
+  );
 });
 
 const prepare = Effect.fnUntraced(function* (
@@ -108,7 +132,12 @@ const prepare = Effect.fnUntraced(function* (
   return worker;
 });
 
-const fixInRound = Effect.fnUntraced(function* (root: string, base: string, head: string) {
+const fixInRound = Effect.fnUntraced(function* (
+  root: string,
+  base: string,
+  head: string,
+  legacy: boolean
+) {
   yield* apply(mapFix);
 
   const fix = new Attempt({
@@ -118,12 +147,48 @@ const fixInRound = Effect.fnUntraced(function* (root: string, base: string, head
   });
 
   yield* apply(...dispatchOf(fix));
-  yield* accept(fix, head);
+  yield* accept(fix, head, legacy);
+
+  return fix.id;
 });
 
-test.each(["missing", "restored", "unavailable"] as const)(
-  "a Count includes the finding when an accepted Round fix is %s",
-  (history) =>
+const moveAndCancel = Effect.fnUntraced(function* () {
+  yield* apply(
+    C.Plan.make({
+      constellationId: CID,
+      operations: [PlanOperation.cases.Add.make({ task: task(B) })],
+    })
+  );
+  yield* apply(
+    C.Plan.make({
+      constellationId: CID,
+      operations: [
+        PlanOperation.cases.Edit.make({ taskId: F, revision: 0, task: { parent: B } }),
+        PlanOperation.cases.Cancel.make({ taskId: B, revision: 0 }),
+      ],
+    })
+  );
+});
+
+const restore = async (root: string) => {
+  write(root, "consumer.ts", "export const enabled = false;\n");
+
+  return commitAll(root, "Restore the caller without removing the fix from history");
+};
+
+test.each([
+  { history: "missing", moved: false, legacy: false },
+  { history: "restored", moved: false, legacy: false },
+  { history: "unavailable", moved: false, legacy: false },
+  { history: "restored after moving and canceling its Task", moved: true, legacy: false },
+  {
+    history: "restored after moving and canceling its Task (legacy acceptance)",
+    moved: true,
+    legacy: true,
+  },
+])(
+  "a Count includes the finding when an accepted Round fix is $history",
+  ({ history, moved, legacy }) =>
     repo(async (root, outside, base) => {
       write(root, "README.md", "Accepted notes\n");
       const original = await commitAll(root, "Review the notes");
@@ -139,14 +204,18 @@ test.each(["missing", "restored", "unavailable"] as const)(
             return commitAll(root, "Call into the existing module as part of a fix");
           });
 
-          yield* fixInRound(root, original, fixed);
+          const fixId = yield* fixInRound(root, original, fixed, legacy);
+
+          if (moved) {
+            yield* moveAndCancel();
+            expect((yield* storeRecord).graph.tasks.find(({ id }) => id === F)).toMatchObject({
+              parent: B,
+              canceled: true,
+            });
+          }
 
           const head = yield* Effect.promise(async () => {
-            if (history === "restored") {
-              write(root, "consumer.ts", "export const enabled = false;\n");
-
-              return commitAll(root, "Restore the caller without removing the fix from history");
-            }
+            if (history.startsWith("restored")) return restore(root);
 
             if (history === "missing") await gitText(root, ["switch", "--detach", original]);
 
@@ -156,6 +225,13 @@ test.each(["missing", "restored", "unavailable"] as const)(
           yield* accept(worker, original);
 
           expect((yield* count)?.count).toBe(1);
+
+          const accepted = (yield* journal)
+            .filter(DomainEvent.guards.AttemptAccepted)
+            .find((event) => event.attemptId === fixId);
+
+          expect(accepted?.mergedHead).toBe(fixed);
+          expect(accepted?.acceptedInLoop).toEqual(legacy ? undefined : { taskId: L, round: 1 });
 
           const first = { base: original, head: fixed };
           const blocked = { reading: { count: 1 }, met: false };

@@ -59,6 +59,7 @@ export const attemptData = (attempt: Attempt) => ({
   state: attempt.state,
   claim: attempt.claim,
   mergedHead: attempt.mergedHead,
+  acceptedInLoop: attempt.acceptedInLoop,
   receipts: attempt.receipts,
   evidence: attempt.evidence,
   acceptFindings: attempt.acceptFindings,

@@ -23,6 +23,7 @@ import {
 } from "@polaris/protocol";
 import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
+import { acceptanceLoop } from "../constellation/loop/model.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
 import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
@@ -446,6 +447,13 @@ export const foldConstellation = (
         attempts: patchAttempt(next, e, {
           state: "accepted",
           mergedHead: e.mergedHead,
+          acceptedInLoop:
+            e.acceptedInLoop === undefined
+              ? acceptanceLoop(
+                  graph,
+                  graph.attempts.find((a) => a.id === e.attemptId)
+                )
+              : e.acceptedInLoop,
           receipts: e.receipts,
           evidence: e.evidence,
           acceptFindings: e.findings ?? [],

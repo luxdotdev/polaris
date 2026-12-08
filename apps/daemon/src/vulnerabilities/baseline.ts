@@ -45,12 +45,12 @@ const externalReview = (
   return pinned;
 };
 
-const acceptedInside = (graph: Constellation, internal: ReadonlySet<TaskId>) => {
+const acceptedInside = (graph: Constellation, loop: TaskId) => {
   const changes = new Map<string, AcceptedChange>();
   let complete = true;
 
   for (const attempt of graph.attempts) {
-    if (attempt.state !== "accepted" || !internal.has(attempt.taskId)) continue;
+    if (attempt.state !== "accepted" || attempt.acceptedInLoop?.taskId !== loop) continue;
     const { base, mergedHead: head, claim } = attempt;
 
     if (head == null || claim?.head !== head) complete = false;
@@ -71,7 +71,7 @@ export const loopBaseline = (graph: Constellation, loop: TaskId) => {
 
   return {
     review: externalReview(graph, task, under, internal),
-    ...acceptedInside(graph, internal),
+    ...acceptedInside(graph, loop),
   };
 };
 

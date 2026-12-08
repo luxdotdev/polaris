@@ -16,7 +16,7 @@ import { finalOpen, refuseFinalWaiting } from "./final.ts";
 import { foreignReceipt, receiptBelongsTo } from "./claimDraft.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
-import { enclosingLoop, loopOf } from "./loop/model.ts";
+import { acceptanceLoop, enclosingLoop, loopOf } from "./loop/model.ts";
 import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
@@ -522,6 +522,7 @@ const accept = (
       attemptId: attempt.id,
       attemptRevision: attempt.revision + 1,
       mergedHead: action.mergedHead,
+      acceptedInLoop: acceptanceLoop(d.record.graph, attempt),
       receipts,
       findings: d.ctx.mergeFindings ?? [],
       ...acceptedEvidence(weighed),

@@ -33,10 +33,13 @@ history remains visible through the separately authorized review scope.
 base. A Loop uses the change dependency's accepted Claim commit and recorded Attempt base, not
 its Sweep's dispatch base. It also pins every accepted change inside the Loop, including fix Tasks
 and accepted Attempts from earlier Rounds, using each accepted Claim head and its own Attempt
-base. A Claim at its unchanged Attempt base adds no pin. The Count journals the dependency's head
-and these additional base/head pairs with the reading. If dependencies do not establish one review
-base and commit, or any pinned commit is unavailable or outside a scanned HEAD's ancestry, the
-label cannot exempt the Vulnerability. A non-Loop worker may use its own recorded Attempt base.
+base. `AttemptAccepted` stamps the Loop and Round at acceptance; older events recover membership
+from the graph at that point in replay. A later Plan edit, including cancellation, cannot remove an
+accepted change from its Loop. A Claim at its unchanged Attempt base adds no pin. The Count
+journals the dependency's head and these additional base/head pairs with the reading. If dependencies
+do not establish one review base and commit, or any pinned commit is unavailable or outside a scanned
+HEAD's ancestry, the label cannot exempt the Vulnerability. A non-Loop worker may use its own
+recorded Attempt base.
 Outside a Constellation the Daemon has no trusted review base and does not use the Worktree's reflog.
 
 Attribution is per Vulnerability, not per checkout. Each Code location must cite a tracked regular
