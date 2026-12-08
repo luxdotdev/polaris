@@ -214,12 +214,29 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","gateway"],"ac
     expect(JSON.stringify(Schema.encodeSync(HarnessAvailability)(report))).not.toContain(version);
   });
 
-  test("parses the versions the Harnesses print", () => {
-    expect(parseVersion("2.1.284 (Claude Code)\n")).toBe("2.1.284");
-    expect(parseVersion("codex-cli 0.158.0\n")).toBe("0.158.0");
-    expect(parseVersion("codex-cli 0.159.0-alpha.2")).toBe("0.159.0-alpha.2");
-    expect(parseVersion("GitHub Copilot CLI 1.0.89.\nRun 'copilot update'")).toBe("1.0.89");
-    expect(parseVersion("dev build")).toBeNull();
+  test.each([
+    ["claude", "2.1.284 (Claude Code)\n", "2.1.284"],
+    ["codex", "codex-cli 0.158.0\n", "0.158.0"],
+    ["codex", "codex-cli 0.159.0-alpha.2", "0.159.0-alpha.2"],
+    ["opencode", "opencode v2.4.3", "2.4.3"],
+    ["copilot", "GitHub Copilot CLI 1.0.89.\nRun 'copilot update'", "1.0.89"],
+    ["cursor", "2026.12.01-2cce722", "2026.12.01"],
+  ] as const)("parses %s version output %j", (kind, output, expected) => {
+    expect(parseVersion(output, kind)).toBe(expected);
+  });
+
+  test.each([
+    ["claude", "2.1.284-sk-test-canary (Claude Code)"],
+    ["codex", "codex-cli 0.158.0+token-canary"],
+    ["codex", "codex-cli 0.158.0-alpha.123456"],
+    ["opencode", "opencode v2.4.3-preview.token-canary"],
+    ["copilot", "GitHub Copilot CLI 1.0.89-ghp_test_canary."],
+    ["cursor", "2026.12.01-2cce722-token-canary"],
+    ["cursor", "2026.12.01-0123456789abcdef"],
+    ["claude", "12345.1.1"],
+    ["opencode", "dev build 2.4.3"],
+  ] as const)("rejects unrecognized %s version text", (kind, output) => {
+    expect(parseVersion(output, kind)).toBeNull();
   });
 
   test("a Harness missing from PATH is not installed, with no sign-in", async () => {
@@ -548,7 +565,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","gateway"],"ac
 
     expect(report).toMatchObject({
       status: "ready",
-      version: "2026.12.01-2cce722",
+      version: "2026.12.01",
       detail: null,
       olderThanTested: null,
       signInArgv: [host.exe("cursor-agent"), "login"],
@@ -563,7 +580,7 @@ echo '{"auth":"Codex subscription","connected_providers":["codex","gateway"],"ac
 
     expect(await probe("cursor", old.env)).toMatchObject({
       status: "outdated",
-      version: "2026.11.30-0a1b2c3",
+      version: "2026.11.30",
     });
 
     const newer = fakeHost();
