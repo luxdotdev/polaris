@@ -5,6 +5,7 @@ import {
   DomainEvent,
   SessionId,
   ShareTarget,
+  Starter,
   TurnItem,
   WorkspaceId,
 } from "@polaris/protocol";
@@ -33,7 +34,8 @@ const run = <A, E>(effect: Effect.Effect<A, E, EventStore>) =>
 const create = Effect.fnUntraced(function* (
   sessionId: SessionId,
   title: string,
-  workspaceId: WorkspaceId
+  workspaceId: WorkspaceId,
+  starter: Starter = Starter.cases.User.make({})
 ) {
   const store = yield* EventStore;
 
@@ -60,7 +62,8 @@ const create = Effect.fnUntraced(function* (
 
   yield* store.commit({
     commandId: null,
-    decide: () => Effect.succeed([DomainEvent.cases.SessionCreated.make({ session: created })]),
+    decide: () =>
+      Effect.succeed([DomainEvent.cases.SessionCreated.make({ session: created, starter })]),
   });
 });
 
@@ -645,5 +648,24 @@ test("queued control admission observes preceding committed Share membership", (
 
       expect(refused).toMatchObject({ id: NEIGHBOUR });
       expect(yield* store.hasCommandReceipt(commandId)).toBe(false);
+    })
+  ));
+
+test("a caller with a historically shared Starter cannot read or control a fenced session", () =>
+  run(
+    Effect.gen(function* () {
+      const tools = yield* world;
+      const store = yield* EventStore;
+      const { publish, expose } = privacyRecords(store);
+      yield* expose(NEIGHBOUR);
+      expect(yield* publish(direct(SELF), "revoked")).toBe(true);
+      const child = SessionId.make("child-of-shared-starter");
+      yield* create(child, "Child", HOME, Starter.cases.AgentSession.make({ sessionId: SELF }));
+
+      expect(yield* tools.transcript(child, NEIGHBOUR, readOne)).toBeNull();
+      expect(yield* tools.transcript(child, ELSEWHERE, readOne)).toContain("Uber eats receipts");
+      expect(yield* Effect.flip(admitSessionControl(store, child, NEIGHBOUR))).toMatchObject({
+        id: NEIGHBOUR,
+      });
     })
   ));

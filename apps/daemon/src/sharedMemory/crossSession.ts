@@ -12,7 +12,7 @@ type Caller = SessionId | null;
 const restricted = Effect.fnUntraced(function* (store: Store, caller: Caller) {
   if (caller === null || !hasTrustedStarter(yield* store.model, caller)) return true;
 
-  return yield* store.memoryPrivacy.isShared(caller);
+  return !(yield* store.memoryPrivacy.isPrivate(caller));
 });
 
 const fencedTarget = (privacy: MemoryPrivacyBoundary, caller: Caller, target: SessionId) =>

@@ -148,8 +148,7 @@ const liveSessionPrivacy = Layer.effect(
   MemorySessionPrivacy,
   Effect.map(EventStore, ({ memoryPrivacy }) => ({
     serialize: memoryPrivacy.serialize,
-    isPrivate: (sessionId: SessionId) =>
-      Effect.map(memoryPrivacy.isShared(sessionId), (shared) => !shared),
+    isPrivate: memoryPrivacy.isPrivate,
     recordExposure: memoryPrivacy.recordExposure,
   }))
 );
