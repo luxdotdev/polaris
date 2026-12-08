@@ -701,7 +701,7 @@ module constellations {
       and unanswered(v, id) and not(v.escalated.contains(id))) [QuestionEscalated(id)] else []
   pure val DIGEST_CEILING = 1800000
   pure def retryId(v: View): int = if (v.retryTurns.intersect(v.unwatched) != Set()
-    or v.retryQuestions.intersect(v.routed) != Set() or v.retrySignal) v.retryWatch else -1
+    or v.retryQuestions.exists(id => unanswered(v, id)) or v.retrySignal) v.retryWatch else -1
   pure def watchRecipient(v: View): int = if (v.finalNav >= 0) v.finalNav else v.navigator
   pure def watchDue(v: View, at: int): bool = v.finalNav >= 0 or v.navSignal > 0 or v.routed != Set()
     or v.replyTurns.intersect(v.unwatched) != Set()

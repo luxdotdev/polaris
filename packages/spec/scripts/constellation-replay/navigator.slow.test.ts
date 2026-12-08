@@ -18,7 +18,7 @@ import { DomainEvent } from "../../../protocol/src/events.ts";
 import { HostId, SessionId, TurnId, WorkspaceId } from "../../../protocol/src/ids.ts";
 import { SessionNotification } from "../../../protocol/src/notification.ts";
 import { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
-import type { ConstellationTrace } from "./index.ts";
+import { decodeConstellationTrace, type ConstellationTrace } from "./index.ts";
 import { expectVerdicts } from "./harness.testing.ts";
 
 const host = HostId.make("lead-host");
@@ -226,6 +226,26 @@ const trace = (batches: ConstellationTrace["batches"]): ConstellationTrace => ({
 const navigated = [batch([...started, attached]), batch(running)];
 
 setDefaultTimeout(600_000);
+
+test("a final Watch redelivering an open question retains its recovered steer revision", async () => {
+  const captured = decodeConstellationTrace(
+    await Bun.file(new URL("./recovered-question-final.trace.json", import.meta.url)).text()
+  );
+
+  const wrongRevision = captured.batches.map((batch) => ({
+    ...batch,
+    events: batch.events.map((event) =>
+      DomainEvent.guards.NavigatorWatched(event) && !event.steered
+        ? E.NavigatorWatched.make({ ...event, preparedRevision: event.revision })
+        : event
+    ),
+  }));
+
+  await expectVerdicts([
+    ["final receipt names the recovered question's preparation", captured, true],
+    ["final receipt names another revision", { ...captured, batches: wrongRevision }, false],
+  ]);
+});
 
 test("a Navigator replays as attached once, never the Lead, and released with the end", async () => {
   await expectVerdicts([

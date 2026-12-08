@@ -1,0 +1,459 @@
+{
+  "version": 1,
+  "ownerHostId": "host",
+  "batches": [
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": true },
+      "events": [
+        {
+          "_tag": "WorkspaceRegistered",
+          "workspace": {
+            "id": "ws",
+            "path": "/repo",
+            "name": "test",
+            "isGitRepo": true,
+            "worktreeRoot": "/repo.worktrees",
+            "hidden": false,
+            "worktreeSetup": null,
+            "sessionGrant": ["read", "comment"],
+            "registeredAt": "2026-10-01T00:00:00.000Z",
+            "missing": false
+          }
+        },
+        {
+          "_tag": "SessionCreated",
+          "session": {
+            "starter": { "_tag": "User" },
+            "grant": ["read", "comment"],
+            "startLimit": null,
+            "id": "navigator",
+            "workspaceId": "ws",
+            "harness": "claude",
+            "title": "Ship the importer",
+            "cwd": "/repo/checkout",
+            "worktreeId": null,
+            "state": "idle",
+            "backgroundTasks": [],
+            "backgroundChangedAt": null,
+            "backgroundReportsPending": false,
+            "permissionMode": "auto",
+            "model": "opus",
+            "effort": "high",
+            "serviceTier": null,
+            "celestial": null,
+            "parentSessionId": null,
+            "forkedFromTurnId": null,
+            "harnessCursor": "navigator-cursor",
+            "turnCount": 4,
+            "currentUserTurn": null,
+            "lastReplyPreview": null,
+            "contextUsage": null,
+            "lastCompaction": null,
+            "suggestedReply": null,
+            "worktreeSetup": null,
+            "lastError": null,
+            "acceptedThroughIndex": null,
+            "acceptedThroughUserTurn": null,
+            "pullRequest": null,
+            "origin": null,
+            "reviewSubject": null,
+            "worker": null,
+            "pinnedAt": null,
+            "limitResetsAt": null,
+            "resumeAtReset": false,
+            "createdAt": "2026-10-01T00:00:00.000Z",
+            "updatedAt": "2026-10-01T00:00:00.000Z"
+          },
+          "actor": null,
+          "starter": { "_tag": "User" }
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": true },
+      "events": [
+        {
+          "_tag": "SessionCreated",
+          "session": {
+            "starter": { "_tag": "AgentSession", "sessionId": "navigator" },
+            "grant": ["read", "comment"],
+            "startLimit": null,
+            "id": "c1:lead",
+            "workspaceId": "ws",
+            "harness": "claude",
+            "title": "Importer · Lead",
+            "cwd": "/repo/checkout",
+            "worktreeId": null,
+            "state": "dormant",
+            "backgroundTasks": [],
+            "backgroundChangedAt": null,
+            "backgroundReportsPending": false,
+            "permissionMode": "auto",
+            "model": "opus",
+            "effort": "high",
+            "serviceTier": null,
+            "celestial": "crescent",
+            "parentSessionId": null,
+            "forkedFromTurnId": null,
+            "harnessCursor": null,
+            "turnCount": 0,
+            "currentUserTurn": null,
+            "lastReplyPreview": null,
+            "contextUsage": null,
+            "lastCompaction": null,
+            "suggestedReply": null,
+            "worktreeSetup": null,
+            "lastError": null,
+            "acceptedThroughIndex": null,
+            "acceptedThroughUserTurn": null,
+            "pullRequest": null,
+            "origin": null,
+            "reviewSubject": null,
+            "worker": null,
+            "pinnedAt": null,
+            "limitResetsAt": null,
+            "resumeAtReset": false,
+            "createdAt": "2026-12-08T18:27:26.962Z",
+            "updatedAt": "2026-12-08T18:27:26.962Z"
+          },
+          "actor": null,
+          "starter": { "_tag": "AgentSession", "sessionId": "navigator" }
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": true },
+      "events": [
+        {
+          "_tag": "TurnStarted",
+          "turn": {
+            "id": "c1:lead:brief",
+            "sessionId": "c1:lead",
+            "index": 0,
+            "prompt": "You are the Lead of the Constellation \"Importer\".\n\nYour Navigator is the session \"Ship the importer\" (navigator). It started this Constellation, holds the user's intent and reads routine Turns in a digest. For something it needs now, message it with to: navigator.\n\nAsk for user decisions with the Polaris ask tool. Never put lettered or numbered choices or a question for the user in your Turn text. Use message with to: navigator for coordination, not for user questions.\n\nIt sent no brief. Read the Constellation's status, then message your Navigator with to: navigator to ask what to build. Plan no Tasks until it answers.",
+            "trigger": null,
+            "userTurnNumber": 1,
+            "replyPreview": null,
+            "attachments": [],
+            "model": "opus",
+            "effort": "high",
+            "serviceTier": null,
+            "status": "working",
+            "feedback": null,
+            "actor": null,
+            "shellCommand": null,
+            "idleCompaction": null,
+            "checkpointBefore": null,
+            "checkpointAfter": null,
+            "checkpointAfterCommit": null,
+            "interruptRequestedAt": null,
+            "interruptUnconfirmedAt": null,
+            "startedAt": "2026-12-08T18:27:26.962Z",
+            "endedAt": null
+          },
+          "actor": null
+        },
+        {
+          "_tag": "SessionStateChanged",
+          "sessionId": "c1:lead",
+          "state": "starting",
+          "reason": null,
+          "resetsAt": null
+        },
+        {
+          "_tag": "ConstellationStarted",
+          "constellationId": "c1",
+          "revision": 0,
+          "constellation": {
+            "id": "c1",
+            "workspaceId": "ws",
+            "hostId": "host",
+            "leadSessionId": "c1:lead",
+            "navigatorSessionId": null,
+            "name": "Importer",
+            "state": "planning",
+            "revision": 0,
+            "settings": {
+              "defaults": null,
+              "backend": null,
+              "ui": null,
+              "inspector": null,
+              "navigator": true
+            },
+            "tasks": [],
+            "attempts": [],
+            "pendingNotifications": [],
+            "openQuestions": [],
+            "loops": [],
+            "createdAt": "2026-12-08T18:27:26.962Z",
+            "updatedAt": "2026-12-08T18:27:26.962Z"
+          }
+        },
+        {
+          "_tag": "NavigatorAttached",
+          "constellationId": "c1",
+          "revision": 1,
+          "sessionId": "navigator"
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": false },
+      "events": [
+        {
+          "_tag": "SessionStateChanged",
+          "sessionId": "c1:lead",
+          "state": "working",
+          "reason": null,
+          "resetsAt": null
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": false },
+      "events": [
+        {
+          "_tag": "TurnStarted",
+          "turn": {
+            "id": "2cea844e-da12-45a8-8e5b-ca8e56a1fbb0",
+            "sessionId": "navigator",
+            "index": 4,
+            "prompt": "Hold the Navigator Turn open",
+            "trigger": null,
+            "userTurnNumber": 1,
+            "replyPreview": null,
+            "attachments": [],
+            "model": "opus",
+            "effort": "high",
+            "serviceTier": null,
+            "status": "working",
+            "feedback": null,
+            "actor": null,
+            "shellCommand": null,
+            "idleCompaction": null,
+            "checkpointBefore": null,
+            "checkpointAfter": null,
+            "checkpointAfterCommit": null,
+            "interruptRequestedAt": null,
+            "interruptUnconfirmedAt": null,
+            "startedAt": "2026-12-08T18:27:26.969Z",
+            "endedAt": null
+          },
+          "actor": null
+        },
+        {
+          "_tag": "SessionStateChanged",
+          "sessionId": "navigator",
+          "state": "working",
+          "reason": null,
+          "resetsAt": null
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": true },
+      "events": [
+        {
+          "_tag": "NotificationQueued",
+          "constellationId": "c1",
+          "revision": 2,
+          "notification": {
+            "id": "c1:2",
+            "item": {
+              "_tag": "Question",
+              "attemptId": "@lead",
+              "question": {
+                "id": "q1",
+                "to": "user",
+                "text": "Which column is authoritative?",
+                "blocking": true
+              },
+              "routedTo": "navigator",
+              "leadTurnId": "c1:lead:brief"
+            },
+            "queuedAt": "2026-12-08T18:27:26.971Z"
+          }
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": false },
+      "events": [
+        {
+          "_tag": "NavigatorWatched",
+          "constellationId": "c1",
+          "revision": 3,
+          "navigatorSessionId": "navigator",
+          "turnId": "2cea844e-da12-45a8-8e5b-ca8e56a1fbb0",
+          "leadTurnIds": [],
+          "steered": true,
+          "at": "2026-12-08T18:27:26.956Z",
+          "phase": "prepared",
+          "prefix": {
+            "snapshotRevision": 2,
+            "turnEnds": [],
+            "questionKeys": ["[\"@lead\",\"q1\"]"],
+            "signalRevisions": []
+          }
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": false },
+      "events": [
+        {
+          "_tag": "NavigatorWatched",
+          "constellationId": "c1",
+          "revision": 4,
+          "navigatorSessionId": "navigator",
+          "turnId": "2cea844e-da12-45a8-8e5b-ca8e56a1fbb0",
+          "leadTurnIds": [],
+          "steered": true,
+          "at": "2026-12-08T18:27:26.956Z",
+          "phase": "recovered",
+          "preparedRevision": 3
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": true },
+      "events": [
+        {
+          "_tag": "ConstellationStateChanged",
+          "constellationId": "c1",
+          "revision": 5,
+          "state": "running"
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": true },
+      "events": [
+        {
+          "_tag": "ConstellationStateChanged",
+          "constellationId": "c1",
+          "revision": 6,
+          "state": "completed"
+        },
+        {
+          "_tag": "NavigatorReleased",
+          "constellationId": "c1",
+          "revision": 7,
+          "sessionId": "navigator",
+          "reason": "completed",
+          "finalWatch": true
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": false },
+      "events": [
+        {
+          "_tag": "TurnEnded",
+          "turn": {
+            "id": "2cea844e-da12-45a8-8e5b-ca8e56a1fbb0",
+            "sessionId": "navigator",
+            "index": 4,
+            "prompt": "Hold the Navigator Turn open",
+            "trigger": null,
+            "userTurnNumber": 1,
+            "replyPreview": null,
+            "attachments": [],
+            "model": "opus",
+            "effort": "high",
+            "serviceTier": null,
+            "status": "completed",
+            "feedback": null,
+            "actor": null,
+            "shellCommand": null,
+            "idleCompaction": null,
+            "checkpointBefore": null,
+            "checkpointAfter": null,
+            "checkpointAfterCommit": null,
+            "interruptRequestedAt": null,
+            "interruptUnconfirmedAt": null,
+            "startedAt": "2026-12-08T18:27:26.969Z",
+            "endedAt": "2026-12-08T18:27:27.956Z"
+          }
+        },
+        {
+          "_tag": "SessionStateChanged",
+          "sessionId": "navigator",
+          "state": "idle",
+          "reason": null,
+          "resetsAt": null
+        }
+      ]
+    },
+    {
+      "hostId": "host",
+      "context": { "offlineSessionIds": [], "commanded": false },
+      "events": [
+        {
+          "_tag": "TurnStarted",
+          "turn": {
+            "id": "01009d0f-49ec-4b14-81f5-b3157499fa07",
+            "sessionId": "navigator",
+            "index": 5,
+            "prompt": "Navigator delivery c1:3: redelivered after a Daemon restart; ignore if already seen.\n- @lead asks (questionId q1, blocking): Which column is authoritative?\n\nNew items and current status (not covered by the restart marker):\nPolaris · Importer · the Constellation ended\n\nImporter · completed · revision 7 · changes since revision 1: 3\n4 · 2026-12-08T18:27:27.956Z · Navigator delivery c1:3 was unconfirmed at restart. Read Lead session history for its original Turns.\n5 · 2026-12-08T18:27:27.956Z · Constellation running.\n6 · 2026-12-08T18:27:27.956Z · Constellation completed.\nIn review: none\nReady: none\nLead updates queued: 1\n\nThe Constellation ended. Write a short, self-contained outcome summary as your reply. Call notify exactly once with that outcome so the user receives it. You no longer act on the Constellation’s behalf.",
+            "trigger": {
+              "_tag": "WatchTurn",
+              "constellationId": "c1",
+              "leadTurnIds": [],
+              "sinceRevision": 1,
+              "final": true
+            },
+            "userTurnNumber": 2,
+            "replyPreview": null,
+            "attachments": [],
+            "model": "opus",
+            "effort": "high",
+            "serviceTier": null,
+            "status": "working",
+            "feedback": null,
+            "actor": null,
+            "shellCommand": null,
+            "idleCompaction": null,
+            "checkpointBefore": null,
+            "checkpointAfter": null,
+            "checkpointAfterCommit": null,
+            "interruptRequestedAt": null,
+            "interruptUnconfirmedAt": null,
+            "startedAt": "2026-12-08T18:27:27.956Z",
+            "endedAt": null
+          },
+          "actor": null
+        },
+        {
+          "_tag": "SessionStateChanged",
+          "sessionId": "navigator",
+          "state": "working",
+          "reason": null,
+          "resetsAt": null
+        },
+        {
+          "_tag": "NavigatorWatched",
+          "constellationId": "c1",
+          "revision": 8,
+          "navigatorSessionId": "navigator",
+          "turnId": "01009d0f-49ec-4b14-81f5-b3157499fa07",
+          "leadTurnIds": [],
+          "steered": false,
+          "at": "2026-12-08T18:27:27.956Z",
+          "preparedRevision": 3
+        }
+      ]
+    }
+  ]
+}
