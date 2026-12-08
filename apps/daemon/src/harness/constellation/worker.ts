@@ -89,6 +89,13 @@ export const ignoredServiceTier = (
   return serviceTier == null ? null : { harness, serviceTier };
 };
 
+export type AssignmentClaim =
+  | Claim
+  | (Pick<Claim, "branch" | "head" | "commits"> & {
+      readonly attemptId: Attempt["id"];
+      readonly detailsWithheld: true;
+    });
+
 export interface WorkerAssignment {
   readonly constellationId: ConstellationId;
   readonly workspaceId: WorkspaceId;
@@ -96,20 +103,28 @@ export interface WorkerAssignment {
   readonly attempt: Attempt;
   readonly acceptedDeps: ReadonlyArray<{
     readonly taskId: TaskDefinition["id"];
-    readonly claim: Claim;
+    readonly claim: AssignmentClaim;
+    readonly mergedHead?: string | null;
   }>;
   readonly selection: WorkerSelection;
   readonly permissionMode: PermissionMode;
-  readonly feedback?: string;
-  readonly feedbackFrom?: "user";
-  readonly rejectedClaim?: Claim;
+  readonly feedback?: string | undefined;
+  readonly feedbackFrom?: "user" | undefined;
+  readonly rejectedClaim?: AssignmentClaim | undefined;
 }
 
 export const workerBrief = (assignment: WorkerAssignment): string => {
   const { task, attempt } = assignment;
 
   const deps = assignment.acceptedDeps
-    .map((dep) => `${dep.taskId}: ${JSON.stringify(dep.claim)}`)
+    .map((dep) => {
+      const claim =
+        "detailsWithheld" in dep.claim
+          ? { ...dep.claim, state: "accepted", mergedHead: dep.mergedHead ?? null }
+          : dep.claim;
+
+      return `${dep.taskId}: ${JSON.stringify(claim)}`;
+    })
     .join("\n");
 
   return [
