@@ -26,7 +26,11 @@ export const spawnAgentProcess = (
   const env = harnessEnv();
 
   if (dedicated) {
-    const { watchActivity, ...agent } = spawnOwnedProcess(argv, { ...stdio, env });
+    const { watchActivity, ...agent } = spawnOwnedProcess(argv, {
+      ...stdio,
+      env,
+      confirmToolForks: true,
+    });
 
     return { ...agent, watchTurn: watchActivity };
   }

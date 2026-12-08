@@ -39,22 +39,58 @@ const darwinTable: TreeTable = {
 export class OwnedProcessTree {
   private readonly descendants = new Map<number, string>();
   private readonly started: string | undefined;
-  private groupGone = false;
+  private readonly groups = new Map<number, string | undefined>();
+  private readonly retiredGroups = new Set<number>();
 
   constructor(
     private readonly pid: number,
     private readonly table = darwinTable
   ) {
     this.started = table.status(pid)?.started;
+
+    if (table.signalGroup !== undefined) this.groups.set(pid, this.started);
   }
 
-  remember(owned: ReadonlyArray<readonly [number, string]>): void {
+  remember(owned: ReadonlyArray<readonly [number, string]>, watch?: (pid: number) => void): number {
+    let recovered = 0;
+
     for (const [pid, started] of owned) {
-      if (pid !== this.pid) this.descendants.set(pid, started);
+      if (pid === this.pid || this.descendants.get(pid) === started) continue;
+      const status = this.table.status(pid);
+
+      if (status?.started !== started || status.dead) continue;
+      this.descendants.set(pid, started);
+      this.rememberGroup(pid, started, status.group);
+      watch?.(pid);
+
+      if (status.parentPid === 1) recovered++;
     }
+
+    return recovered;
   }
 
-  capture(watch?: (pid: number) => void): void {
+  private rememberGroup(pid: number, started: string, group: number): void {
+    if (this.table.signalGroup !== undefined && pid === group && !this.retiredGroups.has(pid))
+      this.groups.set(pid, started);
+  }
+
+  refreshGroups(): void {
+    for (const [pid, started] of this.descendants) {
+      const status = this.table.status(pid);
+
+      if (status?.started === started && !status.dead)
+        this.rememberGroup(pid, started, status.group);
+    }
+
+    this.pruneToolGroups();
+  }
+
+  private pruneToolGroups(): void {
+    for (const [pgid, started] of this.groups)
+      if (pgid !== this.pid) this.signalGroup(pgid, started, 0);
+  }
+
+  capture(watch?: (pid: number, parent: number) => void): void {
     const parents = [this.pid, ...this.descendants.keys()];
     const visited = new Set<number>();
 
@@ -70,47 +106,74 @@ export class OwnedProcessTree {
         continue;
       }
 
-      for (const pid of this.table.children(parent)) {
-        const status = this.table.status(pid);
+      this.rememberGroup(parent, started, status.group);
 
-        if (status?.parentPid !== parent || pid <= 1 || pid === this.pid) continue;
-
-        if (this.descendants.get(pid) !== status.started) {
-          this.descendants.set(pid, status.started);
-          watch?.(pid);
-        }
-
-        parents.push(pid);
-      }
+      this.captureChildren(parent, parents, watch);
     }
   }
 
-  private signalGroup(signal: NodeJS.Signals | 0): GroupResult {
-    if (this.groupGone || this.table.signalGroup === undefined) return "absent";
-    const root = this.table.status(this.pid);
+  private captureChildren(
+    parent: number,
+    parents: Array<number>,
+    watch?: (pid: number, parent: number) => void
+  ): void {
+    for (const pid of this.table.children(parent)) {
+      const status = this.table.status(pid);
 
-    // The detached group's ID stays reserved while any member remains.
-    const reused = root !== undefined && (root.started !== this.started || root.group !== this.pid);
-    const result = reused ? "absent" : this.table.signalGroup(this.pid, signal);
-    this.groupGone = result === "absent";
+      if (status?.parentPid !== parent || pid <= 1 || pid === this.pid) continue;
+
+      if (!status.dead) this.rememberGroup(pid, status.started, status.group);
+
+      if (this.descendants.get(pid) !== status.started) {
+        this.descendants.set(pid, status.started);
+        watch?.(pid, parent);
+      }
+
+      parents.push(pid);
+    }
+  }
+
+  private signalGroup(pgid: number, started: string | undefined, signal: NodeJS.Signals | 0) {
+    const leader = this.table.status(pgid);
+
+    // A group's ID stays reserved while any member remains; never revisit an observed-empty group.
+    const reused =
+      leader !== undefined &&
+      (leader.started !== started || (pgid === this.pid && leader.group !== pgid));
+
+    const result = reused ? "absent" : (this.table.signalGroup?.(pgid, signal) ?? "absent");
+
+    if (result === "absent") {
+      this.groups.delete(pgid);
+      this.retiredGroups.add(pgid);
+    }
 
     return result;
   }
 
   hasRemainingGroup(): boolean {
-    return this.signalGroup(0) !== "absent";
+    let remaining = false;
+
+    for (const [pgid, started] of this.groups)
+      if (this.signalGroup(pgid, started, 0) !== "absent") remaining = true;
+
+    return remaining;
   }
 
   signal(signal: NodeJS.Signals): void {
-    const groupSignalled = this.signalGroup(signal) === "sent";
-    this.signalDescendants(signal, groupSignalled ? this.pid : undefined);
+    const signalled = new Set<number>();
+
+    for (const [pgid, started] of this.groups)
+      if (this.signalGroup(pgid, started, signal) === "sent") signalled.add(pgid);
+
+    this.signalDescendants(signal, signalled);
   }
 
-  signalDescendants(signal: NodeJS.Signals, skipGroup?: number): void {
+  signalDescendants(signal: NodeJS.Signals, skipGroups?: ReadonlySet<number>): void {
     for (const [pid, started] of this.descendants) {
       const status = this.table.status(pid);
 
-      if (status?.started !== started || status.dead || status.group === skipGroup) continue;
+      if (status?.started !== started || status.dead || skipGroups?.has(status.group)) continue;
       this.table.signal(pid, signal, started);
     }
   }
@@ -141,14 +204,9 @@ const waitFor = async (done: () => boolean, deadline: number): Promise<void> => 
 export const stopPosixTree = async (
   child: Child,
   tree: OwnedProcessTree,
-  scan = () => {},
+  capture = () => tree.capture(),
   killGraceMs = 1_500
 ): Promise<boolean> => {
-  const capture = () => {
-    scan();
-    tree.capture();
-  };
-
   const stopped = () => !running(child) && !tree.hasRemainingGroup() && !tree.hasLiveDescendants();
   capture();
 

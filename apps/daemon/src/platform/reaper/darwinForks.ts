@@ -21,7 +21,9 @@ const EVFILT_PROC = -5;
 
 const EV_ADD_CLEAR = 0x21;
 
-const NOTE_FORK_EXIT = 0xc000_0000;
+const NOTE_FORK = 0x4000_0000;
+
+const NOTE_EXIT = 0x8000_0000;
 
 /** Darwin reports a fork, not its child's PID. A tree walk follows a pending event. */
 export const watchForks = () => {
@@ -40,16 +42,33 @@ export const watchForks = () => {
   const view = new DataView(register.buffer);
   view.setInt16(8, EVFILT_PROC, true);
   view.setUint16(10, EV_ADD_CLEAR, true);
-  view.setUint32(12, NOTE_FORK_EXIT, true);
-  const events = new Uint8Array(32 * KEVENT64_SIZE);
+  view.setUint32(12, NOTE_FORK + NOTE_EXIT, true);
+  const capacity = 32;
+  const events = new Uint8Array(capacity * KEVENT64_SIZE);
+  const ready = new DataView(events.buffer);
   const nonblocking = new BigUint64Array(2);
 
   return {
     watch: (pid: number) => {
       view.setBigUint64(0, BigInt(pid), true);
-      k.kevent64(fd, register, 1, null, 0, 0, nonblocking);
+
+      return k.kevent64(fd, register, 1, null, 0, 0, nonblocking) === 0;
     },
-    changed: () => k.kevent64(fd, null, 0, events, 32, 0, nonblocking) > 0,
+    poll: () => {
+      const count = k.kevent64(fd, null, 0, events, capacity, 0, nonblocking);
+
+      if (count === 0) return undefined;
+      const forks = new Set<number>();
+
+      for (let i = 0; i < count; i++) {
+        const offset = i * KEVENT64_SIZE;
+
+        if ((ready.getUint32(offset + 12, true) & NOTE_FORK) !== 0)
+          forks.add(Number(ready.getBigUint64(offset, true)));
+      }
+
+      return { forks, complete: count > 0 && count < capacity };
+    },
     close: () => void k.close(fd),
   };
 };
