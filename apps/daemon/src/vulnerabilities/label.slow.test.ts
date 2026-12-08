@@ -270,7 +270,7 @@ test(
 );
 
 test(
-  "an edited call through an existing import affects the cited export, not the next export",
+  "an edited call through an existing import counts findings anywhere in the target file",
   () =>
     repo(async (root) => {
       write(
@@ -286,13 +286,13 @@ test(
       const base = await commitAll(root, "Set up shared functions");
       write(root, "consumer.ts", caller.replace("  1", "  2"));
       const reached = [location("sink.ts", 1)];
-      const untouched = [location("sink.ts", 2)];
+      const adjacent = [location("sink.ts", 2)];
 
       const classify = await Effect.runPromise(
-        unchangedCode(root, base, [...reached, ...untouched])
+        unchangedCode(root, base, [...reached, ...adjacent])
       );
 
-      expect([classify?.(reached), classify?.(untouched)]).toEqual([false, true]);
+      expect([classify?.(reached), classify?.(adjacent)]).toEqual([false, false]);
     }),
   HEAVY_GIT_MS
 );
@@ -357,6 +357,53 @@ const expectReachCount = async (
     })
   );
 };
+
+test.each([
+  [
+    "shorthand",
+    "import { read } from './provider';\nexport const result = {};\n",
+    "import { read } from './provider';\nexport const result = { read };\n",
+  ],
+  [
+    "multiline constructor",
+    "import { Reader } from './provider';\nexport const result = new Reader(\n  1\n);\n",
+    "import { Reader } from './provider';\nexport const result = new Reader(\n  2\n);\n",
+  ],
+  [
+    "import-equals",
+    "import provider = require('./provider');\nexport const result = 0;\n",
+    "import provider = require('./provider');\nexport const result = provider.read();\n",
+  ],
+  [
+    "an unchanged import with an edit elsewhere in its caller",
+    "import { read } from './provider';\nexport const result = read();\nexport const enabled = false;\n",
+    "import { read } from './provider';\nexport const result = read();\nexport const enabled = true;\n",
+  ],
+  ["export-from", "export const result = 0;\n", "export { read } from './provider';\n"],
+  ["require call", "export const result = 0;\n", "export const result = require('./provider');\n"],
+  [
+    "literal dynamic import",
+    "export const result = 0;\n",
+    "export const result = import('./provider');\n",
+  ],
+])(
+  "V-76: file-level reach covers %s without depending on a changed binding or use",
+  (_form, before, after) =>
+    repo(async (root, outside) => {
+      write(
+        root,
+        "provider.ts",
+        "export class Reader { constructor(readonly size: number) {} }\nexport const read = () => 42;\n"
+      );
+      write(root, "consumer.ts", before);
+      const base = await commitAll(root, "Set up the existing provider and caller");
+      write(root, "consumer.ts", after);
+      const head = await commitAll(root, "Edit the caller");
+
+      await expectReachCount(root, outside, base, head, "values.ts", "provider.ts");
+    }),
+  HEAVY_GIT_MS
+);
 
 test.each([
   ["js", "ts"],
@@ -450,7 +497,7 @@ test(
 );
 
 test(
-  "V-76: reaching an export list alias counts that declaration, not the adjacent export",
+  "V-76: importing an export list alias reaches the whole file",
   () =>
     repo(async (root) => {
       write(
@@ -465,13 +512,13 @@ test(
       const other = [location("sink.ts", 3)];
       const classify = await Effect.runPromise(unchangedCode(root, base, [...reached, ...other]));
 
-      expect([classify?.(reached), classify?.(other)]).toEqual([false, true]);
+      expect([classify?.(reached), classify?.(other)]).toEqual([false, false]);
     }),
   HEAVY_GIT_MS
 );
 
 test(
-  "V-76: an unresolved local export only withholds the affected module's attribution",
+  "V-76: a reached file counts even if its re-export cannot be analyzed",
   () =>
     repo(async (root) => {
       write(root, "sink.ts", "export { missing } from './other';\nexport const amount = 1;\n");
@@ -542,7 +589,7 @@ test(
 );
 
 test(
-  "an edit elsewhere in the cited file does not relabel the adjacent line",
+  "an edit elsewhere in the cited file makes the adjacent line count",
   () =>
     repo(async (root, _outside, base) => {
       write(root, "values.ts", CODE.replace("value5 = 4", "value5 = 55"));
@@ -556,7 +603,7 @@ test(
 
       expect([classify?.(edited), classify?.(adjacent), classify?.(whole)]).toEqual([
         false,
-        true,
+        false,
         false,
       ]);
     }),

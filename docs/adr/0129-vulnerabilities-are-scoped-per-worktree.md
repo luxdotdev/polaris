@@ -35,20 +35,16 @@ Sweep was dispatched on. If dependencies do not establish one base, the label is
 non-Loop worker may use its own recorded Attempt base. Outside a Constellation the Daemon has no
 trusted review base and does not use the Worktree's reflog.
 
-Attribution is per Vulnerability, not per checkout. A Code location must be in a tracked regular
-file, with a valid range inside the current file when lines are given. A file without a cited range
-must be unchanged; with a range, edits elsewhere in the file do not disqualify it. An index flag
-that can hide an edit, or an unreadable source, disqualifies the affected location, not unrelated
-ones. A changed direct reference through a relative JS/TS named import also counts for the cited
-export it reaches, including a local export list alias. Static relative value imports have three
-outcomes: one tracked JS/TS target, uncertain, or out of scope. Resolution includes the emitted
-`.js`, `.mjs`, and `.cjs` names for TypeScript sources. An uncertain import withholds attribution
-in the changed or reached module. If the edit touches the import or a use, it also withholds
-attribution for every possible target; when no target can be bounded, JS/TS reach is unverified.
-An unresolved export withholds attribution only for its module. Unreadable callers and exhausted
-scan budgets also leave JS/TS reach unverified; independently verified locations can still be labelled.
-The bounded check does not infer dynamic dispatch, package aliases, or arbitrary transitive reach;
-Sweeps can cite those changed entry points directly. Route locations
+Attribution is per Vulnerability, not per checkout. Each Code location must cite a tracked regular
+file that is unchanged, with a range inside that file when lines are given. An index flag that
+can hide an edit or an unreadable cited file withholds attribution for that location.
+A changed JS/TS file reaches the whole module of any direct relative import, re-export,
+import-equals, `require()` call or literal `import()` call, whether or not the import or a use
+changed. Resolution includes emitted `.js`, `.mjs`, and `.cjs` names for TypeScript sources.
+Competing targets all count. If the scan cannot bound the targets, including on unreadable
+callers or exhausted scan budgets, JS/TS reach is unverified. Independently verified files can
+still earn the label. The check does not resolve package aliases or follow arbitrary transitive
+reach. Sweeps can cite those changed entry points directly. Route locations
 without verifiable code withhold the label. A later Sweep or import finding the record without
 establishing attribution clears the label, whether it matched by id or fingerprint. A repeat never
 promotes an unlabelled record, and an explicit merge keeps the label only when both records have

@@ -3,8 +3,8 @@ import { isAbsolute } from "node:path";
 import { VulnerabilityLocation, type Vulnerability } from "@polaris/protocol";
 import { Effect, Option } from "effect";
 import { git, gitTextEffect } from "../git/git.ts";
-import { fileEdit, linesOf, overlaps, type Span } from "./labelDiff.ts";
-import { changedImports, reachedSpans, sourcePath } from "./labelReach.ts";
+import { editedSource, linesOf } from "./labelDiff.ts";
+import { referencedModules, sourcePath } from "./labelReach.ts";
 
 type Locations = Vulnerability["locations"];
 
@@ -33,12 +33,12 @@ const readGit = (
     Effect.orElseSucceed(() => null)
   );
 
-const readEdit = (cwd: string, base: string, path: string, maxOutputBytes?: number) =>
+const readEdit = (cwd: string, base: string, path: string) =>
   readGit(
     cwd,
     [...DIFF, "--unified=1000000", base, "--", `:(top,literal)${path}`],
-    maxOutputBytes
-  ).pipe(Effect.map((patch) => (patch === null ? undefined : fileEdit(patch))));
+    REACH_FILE_LIMIT
+  ).pipe(Effect.map((patch) => (patch === null ? undefined : editedSource(patch))));
 
 const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
   const [history, tree, index, diff, untracked] = yield* Effect.all(
@@ -82,110 +82,37 @@ const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
   };
 });
 
-type Source = {
-  readonly text: string;
-  readonly lines: number;
-  readonly changed: ReadonlyArray<Span>;
-};
-
-const checkoutSource = Effect.fnUntraced(function* (
-  cwd: string,
-  base: string,
-  path: string,
-  changed: boolean
-): Effect.fn.Return<Source | undefined> {
-  if (changed) return yield* readEdit(cwd, base, path);
-
-  const text = yield* git(
-    cwd,
-    ["--no-replace-objects", "cat-file", "blob", `${base}:${path}`],
-    LIMITS
-  ).pipe(
-    Effect.map(({ stdout }) => new TextDecoder().decode(stdout)),
-    Effect.orElseSucceed(() => null)
+const checkoutLines = (cwd: string, base: string, path: string) =>
+  git(cwd, ["--no-replace-objects", "cat-file", "blob", `${base}:${path}`], LIMITS).pipe(
+    Effect.map(({ stdout }) => linesOf(new TextDecoder().decode(stdout))),
+    Effect.orElseSucceed(() => undefined)
   );
 
-  return text === null ? undefined : { text, lines: linesOf(text), changed: [] };
-});
-
-type Reach = {
-  readonly complete: boolean;
-  readonly byPath: ReadonlyMap<string, ReadonlyArray<Span> | null>;
-};
-
-const COMPLETE: Reach = { complete: true, byPath: new Map() };
-
-const UNCERTAIN: Reach = { complete: false, byPath: new Map() };
+const COMPLETE: ReadonlySet<string> = new Set();
 
 const REACH_CALLERS = 48;
 
-type Ast = Awaited<ReturnType<typeof import("../rules/patterns/native.ts").loadAstGrep>>;
-
-type Edit = { readonly path: string; readonly edit: Source | undefined };
-
-const references = (api: Ast, edits: ReadonlyArray<Edit>, paths: ReadonlySet<string>) => {
-  const refs = new Map<string, Set<string | null>>();
-
-  for (const { path, edit } of edits) {
-    const imports =
-      edit === undefined || edit.text.length > REACH_FILE_LIMIT
-        ? undefined
-        : changedImports(api, path, edit.text, edit.changed, paths);
-
-    if (imports === undefined) return undefined;
-
-    for (const ref of imports) {
-      const names = refs.get(ref.path) ?? new Set();
-
-      names.add(ref.name);
-      refs.set(ref.path, names);
-    }
-  }
-
-  return refs;
-};
-
-const targetReach = (
-  api: Ast,
-  path: string,
-  target: Source,
-  names: ReadonlySet<string | null>,
-  paths: ReadonlySet<string>
-) =>
-  names.has(null) || target.text.length > REACH_FILE_LIMIT
-    ? null
-    : (reachedSpans(
-        api,
-        path,
-        target.text,
-        new Set([...names].filter((name) => name !== null)),
-        paths
-      ) ?? null);
+type Caller = { readonly path: string; readonly text: string | undefined };
 
 const readReach = (
-  api: Ast,
-  edits: ReadonlyArray<Edit>,
-  paths: ReadonlySet<string>,
-  targets: ReadonlyMap<string, Source>
-): Reach => {
-  if (edits.reduce((size, { edit }) => size + (edit?.text.length ?? 0), 0) > 8 * REACH_FILE_LIMIT)
-    return UNCERTAIN;
+  api: Awaited<ReturnType<typeof import("../rules/patterns/native.ts").loadAstGrep>>,
+  callers: ReadonlyArray<Caller>,
+  paths: ReadonlySet<string>
+): ReadonlySet<string> | undefined => {
+  if (callers.reduce((size, { text }) => size + (text?.length ?? 0), 0) > 8 * REACH_FILE_LIMIT)
+    return undefined;
+  const modules = new Set<string>();
 
-  const refs = references(api, edits, paths);
+  for (const { path, text } of callers) {
+    if (text === undefined) return undefined;
+    const refs = referencedModules(api, path, text, paths);
 
-  if (refs === undefined) return UNCERTAIN;
+    if (refs === undefined) return undefined;
 
-  const byPath = new Map(
-    [...refs].flatMap(([path, names]) => {
-      const target = targets.get(path);
+    for (const target of refs) modules.add(target);
+  }
 
-      return target === undefined
-        ? []
-        : [[path, targetReach(api, path, target, names, paths)] as const];
-    })
-  );
-
-  return { complete: true, byPath };
+  return modules;
 };
 
 /** Unknown callers withhold attribution for JS/TS locations, not unrelated location kinds. */
@@ -193,12 +120,12 @@ const changedReach = Effect.fnUntraced(function* (
   cwd: string,
   base: string,
   diff: NonNullable<Effect.Success<ReturnType<typeof checkoutDiff>>>,
-  targets: ReadonlyMap<string, Source>
+  candidates: ReadonlyArray<string>
 ) {
-  if (![...targets.keys()].some(sourcePath)) return COMPLETE;
+  if (!candidates.some(sourcePath)) return COMPLETE;
   const callers = [...diff.changed].filter(sourcePath);
 
-  if (diff.untrackedSource || callers.length > REACH_CALLERS) return UNCERTAIN;
+  if (diff.untrackedSource || callers.length > REACH_CALLERS) return undefined;
 
   if (callers.length === 0) return COMPLETE;
 
@@ -208,17 +135,11 @@ const changedReach = Effect.fnUntraced(function* (
 
   const edits = yield* Effect.forEach(
     callers,
-    (path) =>
-      Effect.map(
-        targets.has(path)
-          ? Effect.succeed(targets.get(path))
-          : readEdit(cwd, base, path, REACH_FILE_LIMIT),
-        (edit) => ({ path, edit })
-      ),
+    (path) => Effect.map(readEdit(cwd, base, path), (text) => ({ path, text })),
     { concurrency: 4 }
   );
 
-  return yield* Effect.try(() => readReach(api, edits, diff.indexed, targets));
+  return yield* Effect.try(() => readReach(api, edits, diff.indexed));
 });
 
 /** Unverified baselines, locations and evidence of changed reach cannot earn the label. */
@@ -240,45 +161,36 @@ export const unchangedCode = Effect.fnUntraced(function* (
   const diff = yield* checkoutDiff(cwd, base);
 
   if (diff === undefined) return undefined;
-  const sources = new Map<string, Source>();
 
-  const files = yield* Effect.forEach(
-    [...paths].filter((path) => diff.tracked.has(path) && diff.visible.has(path)),
-    (path) =>
-      Effect.map(checkoutSource(cwd, base, path, diff.changed.has(path)), (source) => ({
-        path,
-        source,
-      })),
-    { concurrency: 4 }
+  const candidates = [...paths].filter(
+    (path) => diff.tracked.has(path) && diff.visible.has(path) && !diff.changed.has(path)
   );
 
-  for (const { path, source } of files) if (source !== undefined) sources.set(path, source);
-
-  const reach = yield* changedReach(cwd, base, diff, sources).pipe(
+  const reach = yield* changedReach(cwd, base, diff, candidates).pipe(
     Effect.timeoutOption("2 seconds"),
-    Effect.map(Option.getOrElse(() => UNCERTAIN)),
-    Effect.orElseSucceed(() => UNCERTAIN)
+    Effect.map(Option.getOrUndefined),
+    Effect.orElseSucceed(() => undefined)
+  );
+
+  const files = new Map(
+    yield* Effect.forEach(
+      candidates.filter((path) => (reach === undefined ? !sourcePath(path) : !reach.has(path))),
+      (path) => Effect.map(checkoutLines(cwd, base, path), (lines) => [path, lines] as const),
+      { concurrency: 4 }
+    )
   );
 
   return (locations: Locations) =>
     locations.length > 0 &&
     locations.every((loc) => {
       if (!VulnerabilityLocation.guards.Code(loc)) return false;
-      const source = sources.get(loc.path);
+      const lineCount = files.get(loc.path);
 
-      if (source === undefined || (sourcePath(loc.path) && !reach.complete)) return false;
-      const incoming = reach.byPath.get(loc.path);
-
-      if (incoming === null) return false;
-      const edits = [...source.changed, ...(incoming ?? [])];
-
+      if (lineCount === undefined) return false;
       const { lines } = loc;
 
-      return lines === null
-        ? edits.length === 0
-        : lines.start >= 1 &&
-            lines.end >= lines.start &&
-            lines.end <= source.lines &&
-            !edits.some((edit) => overlaps(edit, lines));
+      return (
+        lines === null || (lines.start >= 1 && lines.end >= lines.start && lines.end <= lineCount)
+      );
     });
 });
