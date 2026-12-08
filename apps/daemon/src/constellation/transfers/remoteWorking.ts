@@ -66,31 +66,16 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
       const hostId = yield* ConstellationOwner;
       const parent = yield* Effect.scope;
       const context = yield* Effect.context<R>();
+
+      const unmount = store.setTurnAttemptSource?.(
+        (sessionId) => storage.currentMirror(sessionId, hostId)?.attempt.id ?? null
+      );
+
+      if (unmount) yield* Scope.addFinalizer(parent, Effect.sync(unmount));
       yield* registerWorkerAdmissionSource(
         store,
         parent,
-        (sessionId) =>
-          Effect.gen(function* () {
-            const assignments = yield* storage.assignmentsForSession(sessionId);
-
-            if (assignments.length === 0) return false;
-            const claimed = yield* storage.claimedAttempts.pipe(Effect.orDie);
-
-            return (yield* storage.assignmentsForSession(sessionId)).some((assignment) => {
-              const attempt = assignmentAttempt(assignment);
-
-              return (
-                attempt.sessionId === sessionId &&
-                attempt.hostId === hostId &&
-                retainsAssignment(attempt) &&
-                !claimed.has(attempt.id) &&
-                assignment.graph.state !== "completed" &&
-                assignment.graph.state !== "archived" &&
-                assignment.graph.attempts.findLast((a) => a.taskId === attempt.taskId)?.id ===
-                  attempt.id
-              );
-            });
-          }),
+        (sessionId) => Effect.sync(() => storage.currentMirror(sessionId, hostId) !== null),
         (sessionId) => storage.hasAssignmentsForSession?.(sessionId) !== false
       );
       const started = new Set<AttemptId>();
@@ -205,7 +190,22 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           scope,
           resources.acquireWorker(attempt.sessionId),
           mayRelease,
-          () => ({ attemptId: attempt.id, mirrored: true, eligible: resetAllowed && !abandoned })
+          (purpose) => {
+            const current = storage.currentMirror(attempt.sessionId, hostId);
+
+            if (
+              current?.attempt.id !== attempt.id ||
+              current.graph.id !== assignment.graph.id ||
+              current.graph.hostId !== assignment.graph.hostId
+            )
+              return null;
+
+            return {
+              attemptId: attempt.id,
+              mirrored: true,
+              eligible: !abandoned && (purpose === "native" || current.attempt.state === "working"),
+            };
+          }
         );
 
         working.set(attempt.id, {

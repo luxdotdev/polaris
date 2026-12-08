@@ -11,7 +11,7 @@ import {
   backgroundIdleStop,
 } from "./session.backgroundTasks.ts";
 import { deferredDelivery, refusedInput } from "./session.deferred.ts";
-import { harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
+import { canAdoptLimitedTurn, harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
 import { recallRefusal, steerRefusal } from "./session.steers.ts";
 import { modelChanged } from "./session.model.ts";
 import {
@@ -702,13 +702,19 @@ export const sessionMachine = createMachine({
         "turn.continue": continueTurn,
         "terminal.open": ({ context }, enq) =>
           settle(enq, need(context), [], { state: "in-terminal" }),
-        // A still-live Harness calling the model again means the limit has lifted.
         "harness.turnStarted": ({ context, event }, enq) => {
-          const started = harnessTurn(need(context), event);
+          const record = need(context);
+          const started = harnessTurn(record, event);
 
-          return started === null
-            ? undefined
-            : settle(enq, need(context), [started], { state: "working" });
+          if (started === null) return HANDLED;
+
+          if (!canAdoptLimitedTurn(record, event.pinnedAttemptId)) {
+            enq.emit({ type: "effect", effect: "interruptNativeTurn" });
+
+            return HANDLED;
+          }
+
+          return settle(enq, record, [started], { state: "working" });
         },
         // The limit is still the fact; a Harness that goes away only ends its background work.
         "harness.exited": ({ context, event }, enq) => exited(need(context), event, enq, false),

@@ -38,7 +38,8 @@ import { newTurn } from "../delivery/turns.ts";
 import { decideConstellationJournal } from "../journal.ts";
 import { ConstellationRuntime } from "../runtime.ts";
 import { workingAttemptsLayer } from "../working.ts";
-import { paired } from "./quota.testing.ts";
+import { ConstellationHarness } from "../composition/attachments.ts";
+import { loadLegacyHold, paired, retiredMirror } from "./quota.testing.ts";
 
 const worker = draft(TaskId.make("S1-1"), "seat", SessionId.make("pair-worker"));
 
@@ -217,6 +218,7 @@ const fixture = Effect.gen(function* () {
 
   return {
     clock,
+    filename,
     driver,
     build,
     acquire,
@@ -311,15 +313,19 @@ test.each(["lead", "late lead", "mirrored worker"] as const)(
 
         if (seat === "lead") yield* plan(paired);
 
-        if (seat === "mirrored worker")
+        if (seat === "mirrored worker") {
+          const store = yield* EventStore;
           yield* registerWorkerAdmission(
-            yield* EventStore,
+            store,
             id,
             yield* Scope.Scope,
             f.acquire(),
             Effect.succeed(false),
             () => ({ attemptId: worker.id, mirrored: true, eligible: true })
           );
+          store.setTurnAttemptSource?.((id) => (id === worker.sessionId ? worker.id : null));
+        }
+
         const turnId = yield* openTurn(f, id);
         const limited = yield* f.holdLimit(id, turnId);
         expect(limited.sessions.get(id)?.session.resumeAtReset).toBe(false);
@@ -509,21 +515,6 @@ test("a retired opted-in worker stays held after a Daemon restart", () =>
     )
   ));
 
-const persistLegacyHold = Effect.fnUntraced(function* (f: Fixture, scope: Scope.Scope) {
-  const oldEngine = yield* Scope.provide(f.build, scope);
-  const id = worker.sessionId;
-
-  return yield* Effect.gen(function* () {
-    yield* seed(id);
-    yield* plan(paired);
-    yield* assign(worker);
-    const turnId = yield* openTurn(f, id, worker);
-    yield* f.holdLimit(id, turnId);
-
-    return turnId;
-  }).pipe(Scope.provide(scope), Effect.provide(oldEngine));
-});
-
 test.each([false, true])(
   "a reopened legacy worker Turn can only Continue manually (Review Stop: %s)",
   (stop) =>
@@ -531,9 +522,8 @@ test.each([false, true])(
       Effect.scoped(
         Effect.gen(function* () {
           const f = yield* fixture;
-          const first = yield* Scope.fork(yield* Scope.Scope);
-          const turnId = yield* persistLegacyHold(f, first);
-          yield* Scope.close(first, Exit.void);
+          yield* loadLegacyHold(f.filename);
+          const turnId = TurnId.make("seat:start");
           const engine = yield* f.build;
           const id = worker.sessionId;
 
@@ -568,7 +558,7 @@ test.each([false, true])(
             yield* f.clock.adjust(RESET_MS);
             yield* Effect.sleep(25);
             expect((yield* store.model).sessions.get(id)?.session.state).toBe("limited");
-            expect(f.driver.sessions.flatMap((s) => s.turns)).toHaveLength(2);
+            expect(f.driver.sessions.flatMap((s) => s.turns)).toHaveLength(1);
             expect(
               yield* store.hasCommandReceipt(
                 CommandId.make(`resume-at-reset:${id}:${turnId}:${resetAt}`)
@@ -641,4 +631,82 @@ test("a pending native background report keeps admission and may start through t
       expect(f.held()).toBe(1);
       expect(f.requests()).toBe(1);
     })
+  ));
+
+test("a Claude report arriving after Review Stop cannot start without a slot", () =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* startAttempt(f);
+      const id = worker.sessionId;
+      const turnId = yield* openTurn(f, id, worker);
+      const live = f.driver.latest(id)!;
+      const store = yield* EventStore;
+      live.emit(HarnessEvent.BackgroundTasksChanged({ tasks: [], reportsPending: true }));
+      yield* waitFor((model) => model.sessions.get(id)?.session.backgroundReportsPending === true);
+      yield* f.holdLimit(id, turnId);
+      expect(f.held()).toBe(1);
+      yield* reviewStop(worker);
+      yield* waitUntil(() => !hasWorkerAdmission(store, id) && f.held() === 0);
+
+      const trigger = TurnTrigger.cases.BackgroundTasksReported.make({
+        tasks: [{ id: "completed-command", kind: "command" }],
+      });
+
+      live.emit(
+        HarnessEvent.TurnStarted({
+          turnId: TurnId.make("report-after-retirement"),
+          prompt: null,
+          trigger,
+        })
+      );
+
+      const model = yield* waitFor(
+        (model) => live.interrupts > 0 || model.sessions.get(id)?.session.state === "working"
+      );
+
+      const record = model.sessions.get(id)!;
+      expect(record.session.state).toBe("limited");
+      expect(record.turns.map((t) => t.id)).toEqual([turnId]);
+      expect(live.interrupts).toBe(1);
+    })
+  ));
+
+test("a fresh standalone Turn still resumes after a retired remote Existing assignment", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const mirror = yield* retiredMirror(worker);
+
+        const engine = yield* f.build.pipe(
+          Effect.provideService(ConstellationHarness, mirror.harness)
+        );
+
+        yield* Effect.gen(function* () {
+          const id = worker.sessionId;
+          yield* seed(id);
+          yield* mirror.mount;
+          const store = yield* EventStore;
+          expect(hasWorkerAdmission(store, id)).toBe(false);
+          expect((yield* store.model).constellations.size).toBe(0);
+          yield* ownerCommand(
+            Command.cases.SetResumeAtReset.make({ sessionId: id, resumeAtReset: true })
+          );
+          yield* ownerCommand(
+            Command.cases.SendTurn.make({
+              sessionId: id,
+              prompt: "Fresh ordinary work",
+              attachments: [],
+            })
+          );
+          yield* waitUntil(() => f.driver.latest(id)?.turns.length === 1);
+          const turnId = f.driver.latest(id)!.turns[0]!.turnId;
+          yield* f.holdLimit(id, turnId);
+          yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+          yield* f.clock.adjust(RESET_MS);
+          yield* assertResumed(f, id, turnId);
+          expect((yield* store.model).sessions.get(id)?.session.state).toBe("working");
+        }).pipe(Effect.provide(engine));
+      })
+    )
   ));

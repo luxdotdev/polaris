@@ -5,6 +5,7 @@
 import {
   Actor,
   AgentSession,
+  AttemptId,
   BackgroundTask,
   ApprovalDecision,
   ApprovalRequest,
@@ -143,6 +144,8 @@ export const eventSchemas = {
       turnId: TurnId,
       prompt: Schema.String,
       trigger: Schema.NullOr(TurnTrigger),
+      /** The eligible Attempt whose live slot is pinned at the commit, if any. */
+      pinnedAttemptId: Schema.optionalKey(Schema.NullOr(AttemptId)),
       ...At,
     })
   ),
@@ -248,6 +251,8 @@ export type SessionEffect =
   | "scheduleIdleStop"
   /** The idle timer fired and the session went Dormant: stop its Harness now. */
   | "stopHarness"
+  /** The unsolicited Turn lacks its owner's admission: interrupt only the emitting Harness. */
+  | "interruptNativeTurn"
   /** The deferred input lane waits outside the reactor lock, then signals delivery again. */
   | { readonly type: "waitForTurn"; readonly turnId: TurnId }
   /** The Turn before it ended and this queued Turn started: hand it to the Harness. */
@@ -290,6 +295,9 @@ export const normalizedInput = (input: SessionInput, at: string) => {
 
   if (input.type === "turns.accept")
     return { ...input, userTurnNumber: input.userTurnNumber ?? null };
+
+  if (input.type === "harness.turnStarted")
+    return { ...input, pinnedAttemptId: input.pinnedAttemptId ?? null };
 
   if (input.type === "harness.exited")
     return { ...input, errorRecorded: input.errorRecorded ?? false };

@@ -342,7 +342,7 @@ export class Turn extends Schema.Class<Turn>("Turn")({
   effort: addedNullable(ReasoningEffort),
   serviceTier: optionalNullable(ServiceTier),
   status: TurnStatus,
-  /** The owning Attempt at start; null for a known non-worker Turn, absent if not recorded. */
+  /** Immutable TurnStarted owner: Attempt id for a worker, null for standalone, absent only on legacy Turns. */
   workerAttemptId: Schema.optionalKey(Schema.NullOr(AttemptId)),
   /** Set when the Turn was sent from Review feedback (`SendFeedback`); `prompt` is its rendering. */
   feedback: optionalNullable(FeedbackBatch),

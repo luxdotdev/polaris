@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   ApprovalDecision,
+  AttemptId,
   Command,
   CommandRejected,
   RequestId,
@@ -22,8 +23,10 @@ import {
 } from "@polaris/protocol";
 import { type Context, Duration, Effect, Exit, Layer, Scope } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import type { ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
+import { nativeWorkerFixture } from "./session.native.testing.ts";
 import { decideSession } from "./session.ts";
 import { Engine } from "./Engine.ts";
 import {
@@ -84,11 +87,24 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
       },
     });
 
+    let beforeNextCommit: Effect.Effect<void, ServiceError> | null = null;
+
     const layer = engineLayer({
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
       drivers: [driver],
       interruptGrace: INTERRUPT_GRACE,
+      wrapStore: (store) => ({
+        ...store,
+        commit: (input) => {
+          const first = beforeNextCommit;
+          beforeNextCommit = null;
+
+          return first === null
+            ? store.commit(input)
+            : first.pipe(Effect.andThen(store.commit(input)));
+        },
+      }),
     });
 
     let scope = yield* Scope.make();
@@ -145,6 +161,16 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
       Effect.flatMap(EventStore, (store) => store.model)
     ).pipe(Effect.map((model) => [...model.workspaces.keys()][0]!));
 
+    const beforeNative =
+      options.nativeWorker === undefined
+        ? Effect.void
+        : yield* nativeWorkerFixture(
+            yield* inEngine(EventStore),
+            workspaceId,
+            scope,
+            options.nativeWorker
+          );
+
     const start = (sessionId: SessionId) =>
       dispatch(
         Command.cases.StartSession.make({
@@ -179,6 +205,27 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
 
     const firstPending = () =>
       Effect.map(record(), (r) => [...(r?.pending.keys() ?? [])][0] ?? RequestId.make("none"));
+
+    const reportNative = Effect.fnUntraced(function* (snapshot: ModelSnapshot) {
+      const worker = options.nativeWorker;
+
+      // In this race the real Review Stop wins the commit lock after native admission pinned its slot.
+      if (worker?.pinned === null) beforeNextCommit = beforeNative;
+      else yield* beforeNative;
+      emit(
+        snapshot,
+        HarnessEvent.TurnStarted({
+          turnId: TurnId.make(`auto${snapshot.counter}`),
+          prompt: null,
+          trigger: TurnTrigger.cases.BackgroundTasksReported.make({
+            tasks: [{ id: "sub1", kind: "subagent" }],
+          }),
+        })
+      );
+
+      if (worker && worker.owner !== worker.pinned)
+        yield* waitUntil(() => driver.latest(SESSION)!.interrupts === 1);
+    });
 
     const drive = (snapshot: ModelSnapshot, step: Step) =>
       Effect.gen(function* () {
@@ -361,16 +408,7 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
               HarnessEvent.TurnStarted({ turnId: TurnId.make(`tui${n}`), prompt: "tui" })
             );
           case "backgroundTurn":
-            return emit(
-              snapshot,
-              HarnessEvent.TurnStarted({
-                turnId: TurnId.make(`auto${n}`),
-                prompt: null,
-                trigger: TurnTrigger.cases.BackgroundTasksReported.make({
-                  tasks: [{ id: "sub1", kind: "subagent" }],
-                }),
-              })
-            );
+            return yield* reportNative(snapshot);
           case "reportBackground":
             return emit(
               snapshot,
@@ -499,6 +537,33 @@ test("a native background report starts a fresh Turn from Limited", async () => 
     ])
   );
 });
+
+const quotaOwner = AttemptId.make("quota-owner");
+
+for (const [label, pinned] of [
+  ["Review Stop commits before controller teardown", null],
+  ["a replacement already holds a slot", AttemptId.make("replacement")],
+  ["the same Blocked Attempt holds its slot for a pending report", quotaOwner],
+] as const) {
+  test(`a native report when ${label}`, async () => {
+    await Effect.runPromise(
+      replay(
+        {
+          harness: "claude",
+          liveCoAttach: false,
+          switchModel: true,
+          nativeWorker: { owner: quotaOwner, pinned },
+        },
+        [
+          { type: "start" },
+          { type: "reportBackground" },
+          { type: "limitTurn" },
+          { type: "backgroundTurn" },
+        ]
+      )
+    );
+  });
+}
 
 const suites: ReadonlyArray<ModelOptions> = [
   { harness: "claude", liveCoAttach: false, switchModel: true },

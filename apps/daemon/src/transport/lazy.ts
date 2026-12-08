@@ -118,12 +118,10 @@ export const lazyConstellationHandlers = Layer.fromBuild((memoMap, scope) =>
       })
     );
 
-    const harness = yield* ConstellationHarness;
-    yield* harness.defer(Effect.asVoid(load));
+    yield* (yield* ConstellationHarness).defer(Effect.asVoid(load));
 
     if (yield* needsConstellationStartup(root, yield* store.model)) yield* load;
     else {
-      yield* harness.recordWorkerHistory(() => false);
       const engine = yield* Effect.serviceOption(Engine);
 
       if (Option.isSome(engine)) yield* engine.value.refreshLimitResumes ?? Effect.void;

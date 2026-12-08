@@ -8,6 +8,7 @@ import { Schema } from "effect";
  */
 import {
   AgentSession,
+  type AttemptId,
   BackgroundTask,
   ApprovalDecision,
   ApprovalRequest,
@@ -27,6 +28,7 @@ import {
   getShortestPaths,
   type TraversalOptions,
 } from "xstate/graph";
+import { withTurnAttempt } from "../store/patch.ts";
 import { lastTurn, type SessionRecord, workingTurn } from "../store/model.ts";
 import {
   decideSession,
@@ -121,6 +123,8 @@ export interface ModelOptions {
   readonly liveCoAttach: boolean;
   /** The Harness can change Model mid-session; without it, `SetModel` is refused once it has a cursor. */
   readonly switchModel: boolean;
+  /** The assignment at the first Turn and the eligible pin when the native Turn reports. */
+  readonly nativeWorker?: { readonly owner: AttemptId; readonly pinned: AttemptId | null };
 }
 
 const recordOf = (snapshot: ModelSnapshot): SessionRecord | undefined =>
@@ -384,6 +388,7 @@ const INPUTS = {
           {
             type: "harness.turnStarted",
             turnId: TurnId.make(`auto${c.n}`),
+            pinnedAttemptId: c.options.nativeWorker?.pinned ?? null,
             prompt: "",
             at: AT,
             trigger: TurnTrigger.cases.BackgroundTasksReported.make({
@@ -444,8 +449,23 @@ export const stepModel = (
   let live = snapshot.live;
 
   const run = (input: SessionInput) => {
-    const decision = decideSession(machine.context.record ?? undefined, input);
+    const before = machine.context.record;
+    const decision = decideSession(before ?? undefined, input);
     machine = decision.next;
+    const next = machine.context.record;
+
+    // The store stamps each fresh Turn, including native Turns; Continue retains the first stamp.
+    if (next && next.turns.length > (before?.turns.length ?? 0)) {
+      const owner =
+        input.type === "harness.turnStarted"
+          ? options.nativeWorker?.pinned
+          : options.nativeWorker?.owner;
+
+      machine = snapshotOf({
+        ...next,
+        turns: [...next.turns.slice(0, -1), withTurnAttempt(lastTurn(next)!, owner ?? null)],
+      });
+    }
 
     return decision;
   };

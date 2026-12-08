@@ -1,147 +1,69 @@
 import { expect, test } from "bun:test";
-import { DomainEvent, ReviewAction, type Turn } from "@polaris/protocol";
-import {
-  C,
-  CID,
-  G,
-  LEAD,
-  apply,
-  dispatched,
-  draft,
-  planned,
-  task,
-} from "../../engine/constellation.testing.ts";
-import { emptyModel } from "../../store/model.ts";
+import { DomainEvent, type AttemptId, type Turn } from "@polaris/protocol";
+import { draft, G, LEAD } from "../../engine/constellation.testing.ts";
+import { emptyModel, type ReadModel } from "../../store/model.ts";
+import { patchTurn } from "../../store/patch.ts";
 import { bindTurnAttempt } from "../../store/turnAttempt.ts";
 import { session } from "../delivery/testing.ts";
 import { newTurn } from "../delivery/turns.ts";
-import { resolveTurnOwner, type TurnOwner } from "./turnOwner.ts";
+import { resolveTurnOwner } from "./turnOwner.ts";
 
 const worker = draft();
 
 const gate = draft(G, "gate", LEAD);
 
-const running = dispatched();
+const legacy = newTurn(session(LEAD), "Check", gate.startedAt, "original");
 
-const stop = (record: typeof running, attempt: typeof worker) =>
-  apply(
-    record,
-    C.Review.make({
-      constellationId: CID,
-      attemptId: attempt.id,
-      revision: record.graph.attempts[0]!.revision,
-      action: ReviewAction.cases.Stop.make({ reason: "Retired" }),
-    })
-  );
-
-const retired = stop(running, worker);
-
-const gating = dispatched(planned([task(G, [], "gate")]), gate);
-
-const pastGate = stop(gating, gate);
-
-const standalone = () => {
-  const model = { ...emptyModel, constellations: new Map([[CID, pastGate]]) };
-  const turn = newTurn(session(LEAD), "Check", gate.startedAt, "new");
-  const event = bindTurnAttempt(model, DomainEvent.cases.TurnStarted.make({ turn }), () => null);
+const start = (model: ReadModel, turn: Turn, attempt: AttemptId | null) => {
+  const event = bindTurnAttempt(model, DomainEvent.cases.TurnStarted.make({ turn }), () => attempt);
 
   if (!DomainEvent.guards.TurnStarted(event)) throw new Error("expected a Turn start");
 
   return event.turn;
 };
 
-const legacy = newTurn(session(worker.sessionId), "Check", worker.startedAt, "old");
-
-const continued = () => {
-  const prior = {
-    ...emptyModel,
-    sessions: new Map([
-      [
-        worker.sessionId,
-        {
-          session: session(worker.sessionId),
-          titleLocked: false,
-          turns: [legacy],
-          pending: new Map(),
-          subagents: new Map(),
-        },
-      ],
-    ]),
-  };
-
-  const event = bindTurnAttempt(
-    prior,
-    DomainEvent.cases.TurnStarted.make({ turn: legacy }),
-    () => worker.id
-  );
-
-  if (!DomainEvent.guards.TurnStarted(event)) throw new Error("expected a Turn start");
-
-  return event.turn;
-};
-
-const cases = [
-  {
-    name: "bound",
-    constellation: running,
-    turn: { sessionId: worker.sessionId, workerAttemptId: worker.id },
-    owner: { kind: "attempt", attemptId: worker.id },
-  },
-  {
-    name: "legacy unbound",
-    constellation: running,
-    turn: legacy,
-    owner: { kind: "ambiguous-worker" },
-  },
-  {
-    name: "legacy reused by Continue",
-    constellation: running,
-    turn: continued(),
-    owner: { kind: "ambiguous-worker" },
-  },
-  {
-    name: "bound Gate on a Lead Session",
-    constellation: gating,
-    turn: { sessionId: LEAD, workerAttemptId: gate.id },
-    owner: { kind: "attempt", attemptId: gate.id },
-  },
-  {
-    name: "unbound Gate cannot fall back to Lead",
-    constellation: gating,
-    turn: { sessionId: LEAD },
-    owner: { kind: "ambiguous-worker" },
-  },
-  {
-    name: "a fresh standalone Turn after a Gate retires",
-    constellation: pastGate,
-    turn: standalone(),
-    owner: { kind: "session" },
-  },
-  {
-    name: "retired bound Attempt keeps its identity",
-    constellation: retired,
-    turn: { sessionId: worker.sessionId, workerAttemptId: worker.id },
-    owner: { kind: "attempt", attemptId: worker.id },
-  },
-  {
-    name: "retired legacy Attempt stays ambiguous",
-    constellation: retired,
-    turn: legacy,
-    owner: { kind: "ambiguous-worker" },
-  },
-] satisfies ReadonlyArray<{
-  name: string;
-  constellation: typeof running;
-  turn: Pick<Turn, "sessionId" | "workerAttemptId">;
-  owner: TurnOwner;
-}>;
-
-test.each(cases)("resolves $name from durable facts", ({ constellation, turn, owner }) => {
-  const model = { ...emptyModel, constellations: new Map([[CID, constellation]]) };
-
-  expect(resolveTurnOwner(model, turn)).toEqual(owner);
+const withTurn = (turn: Turn): ReadModel => ({
+  ...emptyModel,
+  sessions: new Map([
+    [
+      turn.sessionId,
+      {
+        session: session(turn.sessionId),
+        titleLocked: false,
+        turns: [turn],
+        pending: new Map(),
+        subagents: new Map(),
+      },
+    ],
+  ]),
 });
 
-test("a legacy mirrored worker with no local graph stays ambiguous", () => {
-  expect(resolveTurnOwner(emptyModel, legacy, true)).toEqual({ kind: "ambiguous-worker" });
+const bound = start(emptyModel, legacy, gate.id);
+
+const standalone = start(emptyModel, legacy, null);
+
+test("a fresh Gate on the Lead's Session gets its worker stamp, not the Session owner's", () => {
+  expect(resolveTurnOwner(bound)).toEqual({ kind: "attempt", attemptId: gate.id });
 });
+
+test("a fresh standalone Turn gets an explicit stamp, distinct from a legacy Turn with no graph", () => {
+  expect(resolveTurnOwner(standalone)).toEqual({ kind: "session" });
+  expect(resolveTurnOwner(legacy)).toEqual({ kind: "ambiguous-legacy" });
+});
+
+test.each([
+  { name: "retired Gate", original: bound, owner: { kind: "attempt", attemptId: gate.id } },
+  { name: "standalone", original: standalone, owner: { kind: "session" } },
+  { name: "ambiguous legacy", original: legacy, owner: { kind: "ambiguous-legacy" } },
+])(
+  "Continue preserves the $name Turn's original owner under a new assignment",
+  ({ original, owner }) => {
+    const reopened = start(
+      withTurn(original),
+      patchTurn(original, { workerAttemptId: worker.id }),
+      worker.id
+    );
+
+    expect(resolveTurnOwner(reopened)).toEqual(owner);
+  }
+);

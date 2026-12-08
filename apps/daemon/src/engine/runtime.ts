@@ -93,6 +93,8 @@ const settlesStop = (events: ReadonlyArray<DomainEvent>) =>
 
 /** Something whose `HarnessEvent`s the engine consumes: a live Harness, or a terminal follower. */
 export interface EventSource {
+  /** The emitting Harness, absent for a terminal follower. */
+  readonly session?: HarnessSession;
   readonly scope: Scope.Closeable;
   /** Set when Polaris stops the source on purpose, so its exit is not treated as a crash. */
   stopping: boolean;

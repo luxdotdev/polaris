@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Command, SessionId, SessionPlacement, type TurnId } from "@polaris/protocol";
 import { Clock, Duration, Effect, Layer, Predicate, Scope } from "effect";
 import { TestClock } from "effect/testing";
+import { ConstellationHarness } from "../constellation/composition/attachments.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { CONTINUE_PROMPT } from "./decider.ts";
@@ -187,6 +188,25 @@ test("Resume at reset continues the same Turn at the reset, and a restart re-arm
 
       const continued = events.findLast((e) => Predicate.isTagged(e.event, "TurnStarted"));
       expect(continued?.commandId).toStartWith("resume-at-reset:");
+    })
+  );
+});
+
+test("an overdue standalone reset waits for the Daemon to restore worker admissions", async () => {
+  const driver = makeFakeDriver("claude");
+  const { clock, sleeps } = recording(testClock());
+  await run(
+    limitedLayer(driver, clock).pipe(Layer.provide(ConstellationHarness.layer)),
+    Effect.gen(function* () {
+      const turnId = yield* limitedSession(driver, { resetsAt: RESETS_AT });
+      yield* setResumeAtReset(SESSION, true);
+      yield* clock.adjust(RESET_MS);
+      expect(sleeps).not.toContain(RESET_MS);
+      const store = yield* EventStore;
+      expect((yield* store.model).sessions.get(SESSION)?.session.state).toBe("limited");
+      yield* (yield* Engine).refreshLimitResumes!;
+      yield* waitUntil(() => driver.latest(SESSION)?.turns.at(-1)?.prompt === CONTINUE_PROMPT);
+      expect(driver.latest(SESSION)?.turns.at(-1)?.turnId).toBe(turnId);
     })
   );
 });

@@ -51,7 +51,7 @@ import {
 } from "./vulnerabilities.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
-import { patchSession, patchTurn, type SessionPatch } from "./patch.ts";
+import { patchSession, patchTurn, withTurnAttempt, type SessionPatch } from "./patch.ts";
 
 export {
   patchQueuedTurn,
@@ -299,10 +299,7 @@ const recordTurn =
             })
           : null;
 
-      const withAttempt =
-        known?.workerAttemptId !== undefined && turn.workerAttemptId === undefined
-          ? patchTurn(turn, { workerAttemptId: known.workerAttemptId })
-          : turn;
+      const withAttempt = known === undefined ? turn : withTurnAttempt(turn, known.workerAttemptId);
 
       const kept = patchTurn(withAttempt, {
         userTurnNumber: known?.userTurnNumber ?? opened?.number ?? turn.userTurnNumber,

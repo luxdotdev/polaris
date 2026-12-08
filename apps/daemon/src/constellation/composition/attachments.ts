@@ -23,26 +23,20 @@ export interface ConstellationHarnessService extends ConstellationHarnessDelegat
   readonly activate: (delegate: ConstellationHarnessDelegate) => Effect.Effect<void>;
   readonly defer: (load: Effect.Effect<void>) => Effect.Effect<void>;
   readonly probe: () => Effect.Effect<boolean>;
-  /** Undefined until the durable remote assignment index is available at Daemon startup. */
-  readonly workerHistory: (id: SessionId) => boolean | undefined;
-  readonly recordWorkerHistory: (has: (id: SessionId) => boolean) => Effect.Effect<void>;
+  /** The Daemon mounts its local and mirrored admissions before running overdue quota timers. */
+  readonly waitsForWorkerStartup: boolean;
 }
 
-const proxy = (pending: boolean): ConstellationHarnessService => {
+const proxy = (waitsForWorkerStartup: boolean): ConstellationHarnessService => {
   let delegate: ConstellationHarnessDelegate = {
     install: () => Effect.void,
     open: () => Effect.succeed({ constellations: [], environment: {} }),
   };
 
   let load = Effect.void;
-  let workerHistory: (id: SessionId) => boolean | undefined = () => (pending ? undefined : false);
 
   return {
-    workerHistory: (id) => workerHistory(id),
-    recordWorkerHistory: (has) =>
-      Effect.sync(() => {
-        if (pending) workerHistory = has;
-      }),
+    waitsForWorkerStartup,
     defer: (initialize) =>
       Effect.sync(() => {
         load = initialize;

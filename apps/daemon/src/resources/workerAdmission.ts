@@ -12,7 +12,7 @@ export interface ResetAdmission {
 }
 
 interface Admission {
-  readonly resetAdmission: () => ResetAdmission | null;
+  readonly resetAdmission: (purpose?: "native" | "reset") => ResetAdmission | null;
   readonly pin: Effect.Effect<void>;
   readonly pinReady: Effect.Effect<boolean>;
   readonly enter: Effect.Effect<boolean>;
@@ -167,7 +167,7 @@ export const registerWorkerAdmission = <E>(
   parent: Scope.Scope,
   acquire: Effect.Effect<void, E, Scope.Scope>,
   mayRelease: Effect.Effect<boolean>,
-  resetAdmission: () => ResetAdmission | null = () => null
+  resetAdmission: Admission["resetAdmission"] = () => null
 ) =>
   Effect.gen(function* () {
     const gate = yield* Semaphore.make(1);
@@ -259,7 +259,6 @@ export const registerWorkerAdmission = <E>(
     if (registered === undefined) {
       registered = new Map();
       admissions.set(store, registered);
-      store.setTurnAttemptSource?.((id) => resetAdmissionOf(store, id)?.attemptId ?? null);
     }
 
     registered.set(sessionId, admission);
@@ -348,15 +347,17 @@ export const hasWorkerAdmission = (store: Store, sessionId: SessionId) =>
 export const resetAdmissionOf = (store: Store, sessionId: SessionId) =>
   admissions.get(store)?.get(sessionId)?.resetAdmission() ?? null;
 
+const noNativePin = () => null;
+
 /** A native Turn is already starting, so it must use an already held slot, never wait in FIFO. */
 export const withNativeWorkerAdmission = <E>(
   store: Store,
   sessionId: SessionId,
-  record: Effect.Effect<void, E>,
+  record: (pinned: () => ResetAdmission | null) => Effect.Effect<void, E>,
   stop: Effect.Effect<void>
 ): Effect.Effect<void, E> =>
   Effect.suspend(() => {
-    if (unassigned(store, sessionId)) return record;
+    if (unassigned(store, sessionId)) return record(noNativePin);
 
     return Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -365,13 +366,19 @@ export const withNativeWorkerAdmission = <E>(
         if (admission === undefined)
           return yield* restore(
             Effect.flatMap(hasAssignment(store, sessionId), (assigned) =>
-              assigned ? stop : record
+              assigned ? stop : record(noNativePin)
             )
           );
 
         if (!(yield* admission.pinReady)) return yield* restore(stop);
 
-        return yield* restore(record).pipe(Effect.ensuring(admission.leave));
+        // Retirement or replacement while waiting for the commit lock invalidates this pin.
+        const pinned = () =>
+          admissions.get(store)?.get(sessionId) === admission
+            ? admission.resetAdmission("native")
+            : null;
+
+        return yield* restore(record(pinned)).pipe(Effect.ensuring(admission.leave));
       })
     );
   });

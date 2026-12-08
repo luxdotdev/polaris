@@ -16,6 +16,7 @@ import {
 import type { StartupAbandoned } from "./composition/startupAbandoned.ts";
 import { limitHeld } from "./liveness/limitHeld.ts";
 import { graphEvent } from "../store/constellation.ts";
+import { currentLocalAssignment } from "../store/startupSessions.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { ConstellationRuntime, type ConstellationRuntimeService } from "./runtime.ts";
 
@@ -49,24 +50,10 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
             if (graphs.length === 0) return false;
             const model = yield* store.model;
 
-            return graphs.some((graph) => {
-              const record = model.constellations.get(graph.id);
-
-              return (
-                record !== undefined &&
-                record.graph.state !== "completed" &&
-                record.graph.state !== "archived" &&
-                record.graph.attempts.some(
-                  (attempt) =>
-                    attempt.sessionId === sessionId &&
-                    hooks.ownsAttempt?.(attempt) !== false &&
-                    (attempt.state === "working" || attempt.state === "blocked") &&
-                    record.graph.attempts.findLast((a) => a.taskId === attempt.taskId)?.id ===
-                      attempt.id &&
-                    !record.stale.has(attempt.id)
-                )
-              );
-            });
+            return graphs.some(
+              (graph) =>
+                currentLocalAssignment(model, sessionId, graph.id, hooks.ownsAttempt) !== null
+            );
           }),
         (sessionId) => store.hasStartupGraphs?.(sessionId) !== false
       );

@@ -4,6 +4,7 @@
  * written out by hand; `safety` must hold after every step of it.
  */
 module polaris_test {
+  import quota_ownership.* from "./quota-ownership"
   import polaris(
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
@@ -561,6 +562,25 @@ module polaris_test {
       .then(harnessReports("s1", HTurnLimited)).then(commitBatch).then(publishBatch)
       .then(harnessReports("s1", HTurnStarted)).then(commitBatch).then(publishBatch)
       .expect(viewOf(log, "s1").turns == 2 and viewOf(log, "s1").state == "working" and safety)
+
+  /** Fold the original TurnStarted stamp as if replaying a worker or legacy log. */
+  pure def heldView(owner: OwnerStamp): SessionView = viewOf([
+    { seq: 1, session: "s1", cmd: "k1", kind: TurnStarted({ continued: false, owner: owner }) },
+    { seq: 2, session: "s1", cmd: "", kind: TurnEnded("interrupted") },
+    { seq: 3, session: "s1", cmd: "", kind: StateChanged("limited") },
+  ], "s1")
+
+  run aHeldAttemptNeedsItsOwnLivePinTest = init.expect(all {
+    nativeStartEvents(heldView(AttemptStamp(1)), 2, Pinned(2)) == [],
+    nativeStartEvents(heldView(AttemptStamp(1)), 2, NoAssignment) == [],
+    nativeStartEvents(heldView(AttemptStamp(1)), 2, Pinned(1)) ==
+      [TurnStarted({ continued: false, owner: AttemptStamp(1) }), StateChanged("working")],
+  })
+  run aLegacyTurnStaysUnstampedOnManualContinueTest = init.expect(all {
+    nativeStartEvents(heldView(MissingStamp), 2, NoAssignment) == [],
+    decideClient(heldView(MissingStamp), Continue("s1"), "mac") ==
+      Accept([TurnStarted({ continued: true, owner: MissingStamp }), StateChanged("working")]),
+  })
 
   /** ENG-1131: Stop is recorded once, and the Harness that ends the Turn leaves the session Idle. */
   run aStopIsRecordedAndConfirmedTest =

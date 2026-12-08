@@ -77,20 +77,15 @@ const affectedSessions = (event: WakeEvent, model: ReadModel): ReadonlyArray<Ses
 const make = Effect.gen(function* () {
   const rt = yield* EngineRuntime;
   const { dispatch } = yield* Dispatcher;
-  const { workerHistory } = yield* ConstellationHarness;
   const config = yield* EngineConfig;
+  let ready = !(yield* ConstellationHarness).waitsForWorkerStartup;
   const grace = Duration.toMillis(config.resumeAtResetGrace ?? DEFAULT_GRACE);
   const timers = new Map<SessionId, Timer>();
   const gate = yield* Semaphore.make(1);
 
   const dueOf = (sessionId: SessionId) =>
     Effect.map(rt.store.model, (model) =>
-      resumeDue(
-        model,
-        sessionId,
-        resetAdmissionOf(rt.store, sessionId),
-        workerHistory(sessionId) !== false
-      )
+      resumeDue(model, sessionId, resetAdmissionOf(rt.store, sessionId))
     );
 
   /** The key is the command id too: a repeat (or a restart mid-dispatch) replays the receipt. */
@@ -115,6 +110,7 @@ const make = Effect.gen(function* () {
 
   const sync = (sessionId: SessionId) =>
     Effect.gen(function* () {
+      if (!ready) return;
       const due = yield* dueOf(sessionId);
       const timer = timers.get(sessionId);
 
@@ -176,7 +172,12 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return LimitResume.of({ start, refresh });
+  return LimitResume.of({
+    start,
+    refresh: Effect.sync(() => {
+      ready = true;
+    }).pipe(Effect.andThen(refresh)),
+  });
 });
 
 export class LimitResume extends Context.Service<

@@ -134,8 +134,8 @@ export class EventStore extends Context.Service<
   {
     readonly model: Effect.Effect<ReadModel>;
     readonly hasStartupGraphs?: (sessionId: SessionId) => boolean;
-    /** The admission binding to include in a new Turn’s committed start. */
-    readonly setTurnAttemptSource?: (source: TurnAttemptSource) => void;
+    /** Current worker assignment on a remote owner's mirror, read when committing a fresh Turn. */
+    readonly setTurnAttemptSource?: (source: TurnAttemptSource) => () => void;
     readonly hasQueuedInputNow?: (sessionId: SessionId) => boolean;
     readonly hasQueuedInput: (sessionId: SessionId) => Effect.Effect<boolean>;
     readonly markQueuedInput: (sessionId: SessionId) => Effect.Effect<void>;
@@ -237,14 +237,14 @@ export class EventStore extends Context.Service<
       const { subscriberCapacity } = yield* StoreConfig;
       const hub = new LiveHub(subscriberCapacity);
       const startupIndex = new StartupGraphIndex(loaded);
-      let turnAttempt: TurnAttemptSource = () => null;
+      let mirror: TurnAttemptSource | undefined;
 
       const commit = yield* groupCommit({
         sql,
         modelRef,
         hub,
         startupIndex,
-        attemptOf: (id) => turnAttempt(id),
+        attemptOf: (id, model) => mirror?.(id, model) ?? null,
       });
 
       const readEvents = (options: {
@@ -402,7 +402,11 @@ export class EventStore extends Context.Service<
         model: Ref.get(modelRef),
         hasStartupGraphs: (sessionId) => startupIndex.sessions.has(sessionId),
         setTurnAttemptSource: (source) => {
-          turnAttempt = source;
+          mirror = source;
+
+          return () => {
+            if (mirror === source) mirror = undefined;
+          };
         },
         hasQueuedInputNow: (sessionId) => startupIndex.queuedTurns.has(sessionId),
         hasQueuedInput: (sessionId) => Effect.sync(() => startupIndex.queuedTurns.has(sessionId)),
@@ -492,6 +496,7 @@ interface CommitTarget {
 interface Batch {
   readonly now: string;
   next: ReadModel;
+  starts?: Map<SessionId, ConstellationId>;
   readonly writes: Array<Effect.Effect<unknown, SqlError.SqlError>>;
   readonly published: Array<EventEnvelope>;
   /** Receipts written earlier in this batch, not yet visible in SQL. */
@@ -561,13 +566,20 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
     ): Outcome => {
       const envelopes: Array<EventEnvelope> = [];
 
+      const current: TurnAttemptSource = (id, model) =>
+        startupIndex.currentAttempt(model, id, batch.starts?.get(id)) ?? attemptOf(id, model);
+
       for (const event of events) {
         const envelope = new EventEnvelope({
           sequence: Sequence.make(batch.next.sequence + 1),
           occurredAt: batch.now,
           commandId,
-          event: bindTurnAttempt(batch.next, event, attemptOf),
+          event: bindTurnAttempt(batch.next, event, current),
         });
+
+        if (Predicate.isTagged(event, "AttemptStarted")) {
+          (batch.starts ??= new Map()).set(event.attempt.sessionId, event.constellationId);
+        }
 
         const after = project(batch.next, envelope);
         batch.writes.push(
