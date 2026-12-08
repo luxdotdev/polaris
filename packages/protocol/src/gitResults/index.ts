@@ -6,9 +6,11 @@ import {
   commitAt,
   endsOutput,
   prAt,
+  type PrLine,
   pushBlocks,
   type PushBlock,
   type Repository,
+  identicalRepository,
   repositoryOf,
   sameRepository,
 } from "./output.ts";
@@ -50,8 +52,8 @@ interface Context {
   readonly lines: ReadonlyArray<string>;
   readonly links: ReadonlyArray<Link>;
   readonly blocks: ReadonlyArray<PushBlock>;
-  /** How many pushes print a report, so each `To` block can be matched to exactly one. */
-  readonly loudPushes: number;
+  /** How many push steps the call has, printing or not. */
+  readonly pushes: number;
 }
 
 /** No evidence: a step whose output we'd see failed; one piped elsewhere is unknown. */
@@ -74,11 +76,37 @@ const commitOutcome = (context: Context, cursor: number, piped: boolean): Outcom
   return { result: { kind: "committed", sha: found.sha }, status: "ok", cursor: found.end };
 };
 
+/** A push named by its location (`git push git@host:o/r.git main`) that its `To` line repeats. */
+const namesTarget = (remote: string | null, target: string | null) => {
+  const named = remote === null ? null : repositoryOf(remote);
+  const reported = target === null ? null : repositoryOf(target);
+
+  return named !== null && reported !== null && identicalRepository(named, reported);
+};
+
 /**
- * A push's report is its own when every report has a `To` line and there's one per push, when
- * the push is the only command that prints, or when it prints last and its report ends the
- * output (`git push | tail -1`). Otherwise it's left out.
+ * With one push in the call, its report is its own when it's the only report and has a `To`
+ * line, when the push is the only command that prints, or when it prints last and its report
+ * ends the output (`git push | tail -1`). With several, only a `To` line naming the step's own
+ * remote says whose report it is; otherwise each is left out.
  */
+const attributable = (
+  context: Context,
+  step: Extract<GitStep, { kind: "push" }>,
+  index: number,
+  block: PushBlock
+): boolean => {
+  if (context.pushes > 1) return namesTarget(step.remote, block.target);
+
+  const counted = context.blocks.length === 1 && block.target !== null;
+  const own = printers(context.links);
+  const alone = own.every((link) => link === context.links[index]);
+  const last = own.at(-1) === context.links[index] && endsOutput(context.lines, block.end);
+
+  return counted || alone || last;
+};
+
+/** The push step's outcome from the next report after `cursor`, when that report is its own. */
 const pushOutcome = (
   context: Context,
   step: Extract<GitStep, { kind: "push" }>,
@@ -89,13 +117,7 @@ const pushOutcome = (
 
   if (block === undefined) return missing(piped, cursor);
 
-  const headed = context.blocks.every((candidate) => candidate.target !== null);
-  const counted = headed && context.blocks.length === context.loudPushes;
-  const own = printers(context.links);
-  const alone = own.every((link) => link === context.links[index]);
-  const last = own.at(-1) === context.links[index] && endsOutput(context.lines, block.end);
-
-  if (!counted && !alone && !last) return unknown(cursor);
+  if (!attributable(context, step, index, block)) return unknown(cursor);
 
   const remote = step.remote === "origin" ? null : step.remote;
 
@@ -105,37 +127,61 @@ const pushOutcome = (
   return { result, status: block.rejected ? "failed" : "ok", cursor: block.end };
 };
 
-/** Every repository the tool call names: `--repo`, and each push's `To` target. */
-const namedRepositories = (context: Context, repo: string | null) => {
+/** GitHub's own host, for `--repo owner/name`. */
+const DEFAULT_HOST = "github.com";
+
+/**
+ * The repositories the call names apart from gh's output, each in full: `--repo`, and each
+ * push's `To` target with its host and owner.
+ */
+const independentRepositories = (context: Context, repo: string | null) => {
+  const flagged = repo === null ? null : repositoryOf(repo);
+  const named = flagged === null ? [] : [{ ...flagged, host: flagged.host ?? DEFAULT_HOST }];
+
   const pushed = context.blocks.flatMap((block) => {
     const repository = block.target === null ? null : repositoryOf(block.target);
 
-    return repository === null ? [] : [repository];
+    return repository === null || repository.owner === null ? [] : [repository];
   });
 
-  const flagged = repo === null ? null : repositoryOf(repo);
-
-  return { pushed, flagged };
+  return [...named, ...pushed];
 };
 
+/** The PR's host and owner/name match everything independent the call names, and something does. */
 const corroborated = (
   context: Context,
   repo: string | null,
   pr: Repository,
   header: Repository | null
 ) => {
-  const { pushed, flagged } = namedRepositories(context, repo);
+  const sources = independentRepositories(context, repo);
 
   return (
-    (header === null || sameRepository(header, pr, true)) &&
-    (flagged === null || sameRepository(flagged, pr, true)) &&
-    pushed.every((repository) => sameRepository(repository, pr, false))
+    sources.length > 0 &&
+    sources.every((source) => identicalRepository(source, pr)) &&
+    (header === null || sameRepository(header, pr, true))
   );
 };
 
 /**
- * A PR URL is gh's when gh's own header line comes right before it, or when gh is the last
- * command that prints and the URL ends the output; and every repository the call names agrees.
+ * gh's output is its own when gh is the only command that prints, or when gh's header line
+ * comes right before the URL and every other command that prints is a git step we read.
+ */
+const ownedByGh = (context: Context, index: number, found: PrLine, cursor: number) => {
+  const others = printers(context.links).filter((link) => link !== context.links[index]);
+
+  if (others.length === 0) return true;
+
+  return (
+    found.header !== null &&
+    found.header.line >= cursor &&
+    others.every((link) => link.step !== null)
+  );
+};
+
+/**
+ * A PR shows only when its URL is gh's own output and the host and owner/name are corroborated
+ * by `--repo` or a push's `To` target; anything less leaves the clause out.
  */
 const prOutcome = (
   context: Context,
@@ -147,10 +193,10 @@ const prOutcome = (
 
   if (found === null) return missing(piped, cursor);
 
-  const lastPrinter = printers(context.links).at(-1) === context.links[index];
-  const own = found.header !== null || (lastPrinter && found.last);
-
-  if (!own || !corroborated(context, step.repo, found.repository, found.header))
+  if (
+    !ownedByGh(context, index, found, cursor) ||
+    !corroborated(context, step.repo, found.repository, found.header?.repository ?? null)
+  )
     return unknown(cursor);
 
   const result: GitResult = {
@@ -170,7 +216,7 @@ const outcomeOf = (context: Context, index: number, cursor: number): Outcome => 
 
   if (step === null) return { result: null, status: "ok", cursor };
 
-  if ("quiet" in step && step.quiet) return unknown(cursor);
+  if (link?.prints === false) return unknown(cursor);
 
   switch (step.kind) {
     case "commit":
@@ -208,7 +254,7 @@ export const gitResults = (command: string, output: string): ReadonlyArray<GitRe
     lines,
     links,
     blocks: pushBlocks(lines),
-    loudPushes: links.filter((link) => link.step?.kind === "push" && !link.step.quiet).length,
+    pushes: links.filter((link) => link.step?.kind === "push").length,
   };
 
   const results: Array<GitResult> = [];

@@ -76,8 +76,8 @@ EOF
     results: [pushed(["main"])],
   },
   {
-    name: "gh's URL alone, piped through tail, still names the PR",
-    command: `cd /work/billing-api && gh pr create --base main --title "fix(api): round totals (ENG-12)" --body "Rounds totals." | tail -1`,
+    name: "gh's URL alone, piped through tail, names the PR when --repo vouches for it",
+    command: `cd /work/billing-api && gh pr create -R acme/billing-api --base main --title "fix(api): round totals (ENG-12)" --body "Rounds totals." | tail -1`,
     output: "https://github.com/acme/billing-api/pull/117\n",
     results: [opened("fix(api): round totals (ENG-12)", 117)],
   },
@@ -101,7 +101,7 @@ To github.com:acme/billing-api.git
     results: [committed("4262a06"), pushed(["release/2.4"], "upstream")],
   },
   {
-    name: "a heredoc body file, then a push through a lease runner and a draft PR",
+    name: "a heredoc body file, a push through a lease runner, and a draft PR without gh's header",
     command: `/bin/zsh -lc "cat > /tmp/pr.md <<'MD'
 ## Summary
 
@@ -109,7 +109,7 @@ The export's totals are rounded "'\`half-even\`. Totals'"'s rounding is document
 MD
 bun polaris lease bench -- git push -u origin invoice-export && gh pr create --draft --base main --head invoice-export --title 'fix(api): round totals (ENG-12)' --body-file /tmp/pr.md"`,
     output: `waiting on bench\n${PUSH_NEW}\nhttps://github.com/acme/billing-api/pull/13\n`,
-    results: [pushed(["invoice-export"]), opened("fix(api): round totals (ENG-12)", 13)],
+    results: [pushed(["invoice-export"])],
   },
   {
     name: "set -e lines run in order",
@@ -165,19 +165,19 @@ https://github.com/acme/billing-api/pull/135
 const edges: ReadonlyArray<Case> = [
   {
     name: "no --title: the PR by its number",
-    command: "gh pr create --fill",
+    command: "gh pr create -R acme/billing-api --fill",
     output: GH_CREATE,
     results: [opened(null, 123)],
   },
   {
     name: "a title an expansion writes isn't shown",
-    command: `gh pr create --title "$(git log -1 --format=%s)" --fill`,
+    command: `gh pr create --repo=acme/billing-api --title "$(git log -1 --format=%s)" --fill`,
     output: GH_CREATE,
     results: [opened(null, 123)],
   },
   {
     name: "--title= and -t give the title too",
-    command: "gh pr create -t 'Round totals' --fill",
+    command: "gh pr create -t 'Round totals' --repo acme/billing-api --fill",
     output: GH_CREATE,
     results: [opened("Round totals", 123)],
   },
@@ -272,11 +272,49 @@ const provenance: ReadonlyArray<Case> = [
     results: [],
   },
   {
-    name: "a quiet push doesn't take a later push's report, or lend it its remote",
+    name: "with two pushes, a report whose To line names neither remote is nobody's",
     command: "git push -q upstream release/2.4 && git push origin invoice-export",
     output:
       "To github.com:acme/billing-api.git\n   4262a06..007b659  invoice-export -> invoice-export",
+    results: [],
+  },
+  {
+    name: "an unrecognized step that fails before gh leaves its header and URL unclaimed",
+    command: "./scripts/check-release.sh && gh pr create -R acme/billing-api --fill",
+    output: `${GH_CREATE}check-release: 2 lint errors\n`,
+    results: [],
+  },
+  {
+    name: "a URL whose owner differs from the push's target isn't corroborated",
+    command: "git push -u origin invoice-export && gh pr create --fill",
+    output: `${PUSH_NEW}\n\nCreating pull request for invoice-export into main in someone-else/billing-api\n\nhttps://github.com/someone-else/billing-api/pull/4\n`,
     results: [pushed(["invoice-export"])],
+  },
+  {
+    name: "a header-shaped line another command printed isn't gh's",
+    command: "cat notes/pr.txt; gh pr create -R acme/billing-api --fill",
+    output: `${GH_CREATE}pull request create failed: GraphQL: No commits between main and invoice-export\n`,
+    results: [],
+  },
+  {
+    name: "gh alone, with nothing independent naming its repository, isn't shown",
+    command: "gh pr create --fill",
+    output: GH_CREATE,
+    results: [],
+  },
+  {
+    name: "a push to upstream, then one to origin into a log: the one report is nobody's",
+    command:
+      "git push upstream main:release/2.4 && git push origin invoice-export > /tmp/push.log 2>&1",
+    output: "To github.com:acme/billing-api.git\n * [new branch]      main -> release/2.4",
+    results: [],
+  },
+  {
+    name: "with two pushes, a To line repeating the remote's own location names its push",
+    command:
+      "git push git@github.com:acme/billing-api.git main:release/2.4 && git push origin invoice-export > /tmp/push.log 2>&1",
+    output: "To github.com:acme/billing-api.git\n * [new branch]      main -> release/2.4",
+    results: [pushed(["release/2.4"], "git@github.com:acme/billing-api.git")],
   },
   {
     name: "steps read in the order they ran: a push, then a commit",
@@ -287,7 +325,7 @@ const provenance: ReadonlyArray<Case> = [
   {
     name: "GitHub Enterprise: the push and the PR on the same host",
     command: "git push -u origin invoice-export && gh pr create --fill",
-    output: `To ghe.example.com:acme/billing-api.git\n * [new branch]      invoice-export -> invoice-export\nhttps://ghe.example.com/acme/billing-api/pull/7\n`,
+    output: `To ghe.example.com:acme/billing-api.git\n * [new branch]      invoice-export -> invoice-export\n\nCreating pull request for invoice-export into main in acme/billing-api\n\nhttps://ghe.example.com/acme/billing-api/pull/7\n`,
     results: [
       pushed(["invoice-export"]),
       {

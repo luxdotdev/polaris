@@ -19,11 +19,14 @@ export type Joint = "and" | "or" | "pipe" | "next";
 export interface Statement {
   readonly words: ReadonlyArray<Word>;
   readonly joint: Joint;
+  /** Its standard output goes to a file (`> log`, `&> log`), so the transcript doesn't show it. */
+  readonly muted?: boolean;
 }
 
 type Token =
   | { readonly kind: "word"; readonly word: Word }
-  | { readonly kind: "break"; readonly joint: Joint };
+  | { readonly kind: "break"; readonly joint: Joint }
+  | { readonly kind: "muted" };
 
 const NEXT: Token = { kind: "break", joint: "next" };
 
@@ -215,11 +218,15 @@ class Scanner {
 
   /** `n>`, `>>`, `>&2`, `&>`: the file named after it is not an argument; `<<` starts a heredoc. */
   private redirect() {
-    if (this.open && /^\d+$/.test(this.text) && !this.dynamic) this.reset();
-    else this.endWord();
+    const fd = this.open && /^\d+$/.test(this.text) && !this.dynamic ? this.text : "";
+
+    if (fd === "") this.endWord();
+    else this.reset();
 
     if (this.src.startsWith("<<", this.i) && !this.src.startsWith("<<<", this.i))
       return this.heredoc();
+
+    const start = this.i;
 
     while (/[<>&|]/.test(this.src.charAt(this.i))) this.i += 1;
 
@@ -229,6 +236,9 @@ class Scanner {
       return;
     }
 
+    const operator = this.src.slice(start, this.i);
+
+    if ((fd === "" || fd === "1") && /^&?>/.test(operator)) this.tokens.push({ kind: "muted" });
     this.dropNext = true;
   }
 
@@ -300,14 +310,19 @@ const heredocEnd = (src: string, from: number, delimiter: string, strip: boolean
 export const statements = (script: string): ReadonlyArray<Statement> => {
   const scanner = new Scanner(script, 0, false);
   scanner.scan();
-  const found: Array<{ words: Array<Word>; joint: Joint }> = [{ words: [], joint: "next" }];
+
+  const found: Array<{ words: Array<Word>; joint: Joint; muted: boolean }> = [
+    { words: [], joint: "next", muted: false },
+  ];
 
   for (const token of scanner.tokens) {
     const last = found.at(-1);
 
-    if (token.kind === "word") last?.words.push(token.word);
+    if (token.kind === "muted") {
+      if (last !== undefined) last.muted = true;
+    } else if (token.kind === "word") last?.words.push(token.word);
     else if (last?.words.length === 0) last.joint = weaker(last.joint, token.joint);
-    else found.push({ words: [], joint: token.joint });
+    else found.push({ words: [], joint: token.joint, muted: false });
   }
 
   return found.filter((statement) => statement.words.length > 0);

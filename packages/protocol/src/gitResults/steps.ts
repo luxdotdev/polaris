@@ -73,14 +73,15 @@ const afterDashes = (command: ReadonlyArray<Word>): ReadonlyArray<Word> | null =
  */
 const unwrapped = (statement: Statement, depth: number): ReadonlyArray<Statement> => {
   const words = unprefixed(statement.words);
-  const command = { words, joint: statement.joint };
+  const muted = statement.muted === true;
+  const command = { words, joint: statement.joint, muted };
   const program = basename(words[0]?.text ?? "");
 
   if (depth >= MAX_DEPTH) return [command];
 
   const inner = SHELLS.has(program) ? null : afterDashes(words);
 
-  if (inner !== null) return unwrapped({ words: inner, joint: statement.joint }, depth + 1);
+  if (inner !== null) return unwrapped({ ...command, words: inner }, depth + 1);
 
   if (!SHELLS.has(program)) return [command];
 
@@ -90,7 +91,14 @@ const unwrapped = (statement: Statement, depth: number): ReadonlyArray<Statement
   if (script === undefined) return [command];
 
   return statements(script.text).flatMap((inner, i) =>
-    unwrapped(i === 0 ? { ...inner, joint: statement.joint } : inner, depth + 1)
+    unwrapped(
+      {
+        ...inner,
+        joint: i === 0 ? statement.joint : inner.joint,
+        muted: muted || inner.muted === true,
+      },
+      depth + 1
+    )
   );
 };
 
@@ -225,13 +233,13 @@ export const gitFlow = (command: string): ReadonlyArray<Link> => {
 
   return statements(command)
     .flatMap((statement) => unwrapped(statement, 0))
-    .map(({ words, joint }) => {
+    .map(({ words, joint, muted }) => {
       const step = stepOf(words);
 
       const link: Link = {
         step,
         joint: stopOnFailure && joint === "next" ? "and" : joint,
-        prints: printsOf(words, step),
+        prints: muted !== true && printsOf(words, step),
       };
 
       if (errexit(words)) stopOnFailure = true;

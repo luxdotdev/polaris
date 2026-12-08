@@ -24,8 +24,8 @@ const PR_URL = /^(https:\/\/([^\s/]+)\/([^\s/]+)\/([^\s/]+)\/pull\/(\d+))\s*$/;
 /** gh's own line before the URL: `Creating [draft ]pull request for <head> into <base> in <repo>`. */
 const PR_HEADER = /^Creating (?:draft )?pull request for \S+ into \S+ in (\S+)\s*$/;
 
-/** Lines gh or a Harness prints between gh's header and its URL. */
-const PR_FILLER = /^(Working\.\.\.|Warning: .*)?\s*$/;
+/** Lines a Harness prints between gh's header and its URL: blanks and Antigravity's progress. */
+const PR_FILLER = /^(Working\.\.\.)?\s*$/;
 
 /** gh prints an existing PR's URL after this line, and exits 1. */
 const ALREADY_EXISTS = /already exists:?\s*$/;
@@ -55,6 +55,13 @@ export const repositoryOf = (location: string): Repository | null => {
 
   return { host: match[1] ?? null, owner: match[2] ?? null, name: match[3] ?? "" };
 };
+
+/** The same repository, every part known on both sides: host, owner and name, ignoring case. */
+export const identicalRepository = (a: Repository, b: Repository): boolean =>
+  [a.host, a.owner, a.name].every(
+    (part, i) =>
+      part !== null && part.toLowerCase() === ([b.host, b.owner, b.name][i] ?? "").toLowerCase()
+  );
 
 /** Two names for the same repository: every part both know agrees, ignoring case. */
 export const sameRepository = (a: Repository, b: Repository, owners: boolean): boolean => {
@@ -147,18 +154,21 @@ export interface PrLine extends Span {
   readonly url: string;
   readonly number: number;
   readonly repository: Repository;
-  /** The repository from gh's `Creating pull request … in <repo>` line just before the URL. */
-  readonly header: Repository | null;
+  /** gh's `Creating pull request … in <repo>` line just before the URL, and where it is. */
+  readonly header: { readonly repository: Repository; readonly line: number } | null;
   /** True when nothing but a Harness's trailer follows the URL. */
   readonly last: boolean;
 }
 
-const headerBefore = (lines: ReadonlyArray<string>, index: number): Repository | null => {
+const headerBefore = (lines: ReadonlyArray<string>, index: number): PrLine["header"] => {
   for (let i = index - 1; i >= 0; i -= 1) {
     const line = lines[i] ?? "";
     const repo = PR_HEADER.exec(line)?.[1];
+    const repository = repo === undefined ? null : repositoryOf(repo);
 
-    if (repo !== undefined) return repositoryOf(repo);
+    if (repository !== null) return { repository, line: i };
+
+    if (repo !== undefined) return null;
 
     if (!PR_FILLER.test(line)) return null;
   }
