@@ -11,7 +11,6 @@ import {
   listed,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
-import { writeUnavailable } from "./refusals.ts";
 
 /** The most a Workspace's list may take, as UTF-8 JSON. */
 export const LIST_BUDGET_BYTES = 8 * 1024 * 1024;
@@ -128,41 +127,38 @@ const after = (book: VulnerabilityBook, events: ReadonlyArray<DomainEvent>, at: 
     book
   );
 
-/** The refusal when `book`'s list passes the budget; `code` says whose command it refuses. */
-const budgetRefusal = (book: VulnerabilityBook, code: string): VulnerabilityRefused | null => {
-  const size = measureList(book);
-
-  if (size.within) return null;
+const limitRefusal = (code: string, counted?: number) => {
+  const detail = counted === undefined ? "" : ` (counted past ${(counted / MiB).toFixed(1)} MiB)`;
 
   return new VulnerabilityRefused({
     code,
-    message: `This would make the Workspace's Vulnerabilities more than ${LIST_BUDGET_BYTES / MiB} MiB as Clients receive them (counted past ${(size.bytes / MiB).toFixed(1)} MiB); they stay under ${LIST_BUDGET_BYTES / MiB} MiB`,
+    message: `This would make the Workspace's Vulnerabilities more than ${LIST_BUDGET_BYTES / MiB} MiB as Clients receive them${detail}; they stay under ${LIST_BUDGET_BYTES / MiB} MiB`,
     fix: "Nothing was recorded. Record or import fewer results with shorter texts, or merge duplicates first.",
   });
 };
 
-/** Enforce the stored budget, reporting details only if the caller's book also exceeds it. */
+/** Check the visible budget first; a paired refusal never identifies which book exceeded it (ADR 0129). */
 export const writeBudget = (
-  book: VulnerabilityBook,
+  stored: () => VulnerabilityBook,
   code: string,
-  seen: () => VulnerabilityBook
-) => {
-  const refusal = budgetRefusal(book, code);
+  visible?: () => VulnerabilityBook
+): VulnerabilityRefused | null => {
+  if (visible !== undefined && !measureList(visible()).within) return limitRefusal(code);
+  const size = measureList(stored());
 
-  return refusal === null ? null : (budgetRefusal(seen(), code) ?? writeUnavailable());
+  return size.within ? null : limitRefusal(code, visible === undefined ? size.bytes : undefined);
 };
 
-/** The refusal of `events` when the list after them would pass the budget. */
+/** The refusal of `events` when either list after them would pass the budget. */
 export const overBudget = (
   book: VulnerabilityBook,
   events: ReadonlyArray<DomainEvent>,
   at: string,
   code: string,
   visible?: VulnerabilityBook
-) => {
-  const stored = after(book, events, at);
-
-  return writeBudget(stored, code, () =>
-    visible === undefined ? stored : after(visible, events, at)
+) =>
+  writeBudget(
+    () => after(book, events, at),
+    code,
+    visible === undefined ? undefined : () => after(visible, events, at)
   );
-};

@@ -61,6 +61,11 @@ cannot redirect matches. A pair can still independently match an entirely held r
 report, receiving credit without its sibling's draft. A Sweep keeps an observation even when it
 cannot confirm a fix; confirmation needs a visible fix and must also satisfy the stored rules.
 
+The paired command checks the projected list against the snapshot byte budget before checking the
+stored list. Neither is an upper bound on the other: a held Sweep can grow the stored list, while
+an Open-only fix can grow just the projected list. Either overflow returns the same refusal,
+without saying which list exceeded the budget or how large it was.
+
 For a record published in an earlier Round of the review, confirmation updates the shared Fixed
 status without exposing the confirming sibling's Sweep. A second Sweep can still record that it
 no longer finds the Vulnerability, but it does not replace the original confirmation. History and

@@ -317,7 +317,11 @@ export const decideImport = (
       decided.add(events.VulnerabilityFixed.make({ ...on, vulnerabilityId: v.id }));
 
   // A feed's snapshot carries the whole list in one frame.
-  const refused = writeBudget(decided.book, "E-IMPORT", () => decided.visible);
+  const refused = writeBudget(
+    () => decided.book,
+    "E-IMPORT",
+    d.projection === undefined ? undefined : () => decided.visible
+  );
 
   return refused === null ? Effect.succeed(decided.events) : Effect.fail(refused);
 };

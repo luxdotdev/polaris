@@ -83,6 +83,10 @@ module vulnerabilities_model {
   pure def openWrite(visibleOpen: bool, storedOpen: bool): { accepted: bool, applied: bool } =
     { accepted: visibleOpen, applied: visibleOpen and storedOpen }
 
+  /** Either post-write list can exceed the cap, but the refusal does not distinguish them. */
+  pure def pairedBudget(visible: int, stored: int, cap: int): str =
+    if (visible > cap or stored > cap) "too-large" else "accepted"
+
   /** Only an original report can be matched without being shown. */
   pure def matchesDraft(visible: Contents, fingerprint: int, hiddenFirstReport: Set[int]): bool =
     visible.additions.contains(("fingerprint", fingerprint)) or hiddenFirstReport.contains(fingerprint)
@@ -502,6 +506,16 @@ module vulnerabilities {
       not(openWrite(authorOpen, settledOpen).applied),
     })
   }
+
+  run pairedBudgetChecksTheProjectedLimitEvenWhenStoredFitsTest = init.expect(and {
+    pairedBudget(99, 99, 100) == pairedBudget(99, 96, 100),
+    pairedBudget(99, 96, 100) == "accepted",
+    pairedBudget(100, 100, 100) == pairedBudget(100, 97, 100),
+    pairedBudget(100, 97, 100) == "accepted",
+    pairedBudget(101, 101, 100) == pairedBudget(101, 98, 100),
+    pairedBudget(101, 98, 100) == "too-large",
+    pairedBudget(100, 101, 100) == pairedBudget(101, 98, 100),
+  })
 
   run dedupUsesVisibleFingerprintsAndNotHiddenRefindsTest = {
     val refind = { review: 1, side: 1, round: 2, field: "fingerprint", value: 5 }

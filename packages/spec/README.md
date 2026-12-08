@@ -1047,6 +1047,9 @@ only after filtering the inputs to the fold. `openWrite` models admission of fix
 intents against the caller's record, then guarded application in each replay. The authoritative
 fold keeps a held confirmation; the author sees the intent only until that confirmation publishes.
 `worktreeRounds.test.ts` compares the bound MCP result both with and without a held confirmation.
+`pairedBudget` models the one refusal for either post-write list exceeding its cap. `listSize.ts`
+checks the projected list first, then the stored list, with no per-list counts in a paired refusal.
+`listSize.test.ts` checks the 8 MiB boundary with and without a held confirmation.
 `matchesDraft` models deduplication against the visible
 fingerprints, except for a blind match on an entirely held record's original report. The runtime
 uses the same projection inside `vulnerabilities/layer.ts`'s commit callback, including earlier
