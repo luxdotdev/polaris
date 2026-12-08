@@ -96,8 +96,7 @@ import { readConfinement } from "../confinement.ts";
 import { readOnlyEnv, readOnlyOptions } from "./readOnly.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { claudeToolServers } from "./toolServers.ts";
-import { withoutShadowedWarning } from "./sdkWarnings.ts";
-import { claudeStartLog } from "./startLog.ts";
+import { claudeStartLog, startQuery } from "./startLog.ts";
 import { logStart } from "../startLog.ts";
 import { type ClaudeSandbox, describeSandboxFailure, probeClaudeSandbox } from "./sandbox.ts";
 import { shortHostName } from "../../service/hostName.ts";
@@ -170,24 +169,6 @@ interface ActiveTurn {
   outcome: TurnOutcome;
   resultArrived: boolean;
 }
-
-/** Starts the query; the SDK's expected shadowed-`canUseTool` warning becomes one debug line. */
-const startQuery = Effect.fnUntraced(function* (
-  query: QueryFn,
-  params: Parameters<QueryFn>[0],
-  sessionId: string
-) {
-  const started = yield* Effect.try({
-    try: () => withoutShadowedWarning(() => query(params)),
-    catch: (cause) => harnessError("Could not start Claude Code", cause),
-  });
-
-  if (started.shadowed !== null)
-    yield* Effect.logDebug(`session ${sessionId}: ${started.shadowed}`);
-  yield* logStart(sessionId, "Claude Code started; waiting for it to be ready");
-
-  return started.value;
-});
 
 const openSession = Effect.fnUntraced(function* (
   driver: Required<Pick<ClaudeDriverOptions, "query" | "claudePath">> &
@@ -428,7 +409,8 @@ const openSession = Effect.fnUntraced(function* (
   const q = yield* startQuery(
     driver.query,
     { prompt: inbox, options: sdkOptions },
-    options.sessionId
+    options.sessionId,
+    startLog
   );
 
   const limits = driver.limits ? claudePlanLimitReader(driver.limits, q) : null;

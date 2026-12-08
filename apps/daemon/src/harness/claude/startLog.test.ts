@@ -4,6 +4,7 @@ import { Effect, Exit, Logger, References, Scope } from "effect";
 import type { QueryFn } from "./ClaudeDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, init } from "./fakeClaude.ts";
+import { claudeStartLog, SLOW_SDK_REQUEST_MS } from "./startLog.ts";
 import { SHADOWED_WARNING, withoutShadowedWarning } from "./sdkWarnings.ts";
 
 const warnings: Array<Error> = [];
@@ -63,6 +64,33 @@ describe("starting Claude Code", () => {
     expect(lines.some((l) => l.includes("Claude Code started; waiting"))).toBe(true);
     expect(lines.some((l) => l.includes("Claude Code 2.1.0 ready"))).toBe(true);
     await t.close();
+  });
+
+  test("logs every in-process MCP request before init, and only slow ones after", () => {
+    const lines: Array<string> = [];
+    const logger = Logger.make((entry) => void lines.push(Logger.formatSimple.log(entry)));
+
+    const run = (log: Effect.Effect<void>) =>
+      Effect.runSync(log.pipe(Effect.provide(Logger.layer([logger]))));
+
+    let clock = 0;
+    const log = claudeStartLog("session-1", run, () => clock);
+
+    const request = (method: string, answeredMs: number) =>
+      log.onSdkRequest({ server: "polaris_desktop", method, askedMs: 5600, answeredMs });
+
+    request("tools/list", 3);
+    clock = 6120;
+    log.onMessage({ ...init("claude-session-1"), claude_code_version: "2.1.0" });
+    request("tools/call", 3);
+    request("tools/call", SLOW_SDK_REQUEST_MS);
+
+    const mcp = lines.flatMap((l) => l.match(/MCP polaris_desktop [^"]*/)?.[0] ?? []);
+    expect(mcp).toEqual([
+      "MCP polaris_desktop tools/list asked at 5600 ms, answered in 3 ms",
+      `MCP polaris_desktop tools/call asked at 5600 ms, answered in ${SLOW_SDK_REQUEST_MS} ms`,
+    ]);
+    expect(lines.some((l) => l.includes("Claude Code 2.1.0 ready in 6120 ms"))).toBe(true);
   });
 
   test("the shadowed canUseTool warning is one debug line, never a process warning", async () => {
