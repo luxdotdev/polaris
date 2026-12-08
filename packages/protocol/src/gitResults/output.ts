@@ -179,6 +179,10 @@ const headerBefore = (lines: ReadonlyArray<string>, index: number): PrLine["head
 const previousLine = (lines: ReadonlyArray<string>, index: number) =>
   lines.slice(0, index).findLast((line) => line.trim() !== "") ?? "";
 
+/** How many lines of the output are a PR URL alone on its line. */
+export const prUrlCount = (lines: ReadonlyArray<string>) =>
+  lines.filter((line) => PR_URL.test(line)).length;
+
 /** The first PR URL at or after line `from` that gh didn't print for a PR that already existed. */
 export const prAt = (lines: ReadonlyArray<string>, from: number): PrLine | null => {
   for (let i = from; i < lines.length; i += 1) {

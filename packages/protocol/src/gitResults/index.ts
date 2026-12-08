@@ -7,6 +7,7 @@ import {
   endsOutput,
   prAt,
   type PrLine,
+  prUrlCount,
   pushBlocks,
   type PushBlock,
   type Repository,
@@ -152,30 +153,30 @@ const otherPrinters = (context: Context, index: number) =>
   printers(context.links).filter((link) => link !== context.links[index]);
 
 /**
- * gh's own header names the repository when gh is the only command that prints and the header
- * sits right before the URL; its host is the URL's unless the header names one.
+ * gh's own header names the repository when it sits right before the URL; its host is the
+ * URL's unless the header names one.
  */
-const ghHeaderRepository = (context: Context, index: number, found: PrLine, cursor: number) => {
+const ghHeaderRepository = (found: PrLine, cursor: number) => {
   const header = found.header;
 
-  if (header === null || header.line < cursor || otherPrinters(context, index).length > 0)
-    return [];
+  if (header === null || header.line < cursor) return [];
 
   return [{ ...header.repository, host: header.repository.host ?? found.repository.host }];
 };
 
+/** What gh alone printing says about its PR: its header, or a URL that is the only one. */
+interface GhAlone {
+  readonly header: ReadonlyArray<Repository>;
+  readonly bare: boolean;
+}
+
 /** The PR's host and owner/name match every source the call names, and something does. */
-const corroborated = (
-  context: Context,
-  repo: string | null,
-  found: PrLine,
-  ghHeader: ReadonlyArray<Repository>
-) => {
-  const sources = [...independentRepositories(context, repo), ...ghHeader];
+const corroborated = (context: Context, repo: string | null, found: PrLine, gh: GhAlone) => {
+  const sources = [...independentRepositories(context, repo), ...gh.header];
   const header = found.header?.repository ?? null;
 
   return (
-    sources.length > 0 &&
+    (sources.length > 0 || gh.bare) &&
     sources.every((source) => identicalRepository(source, found.repository)) &&
     (header === null || sameRepository(header, found.repository, true))
   );
@@ -199,7 +200,7 @@ const ownedByGh = (context: Context, index: number, found: PrLine, cursor: numbe
 
 /**
  * A PR shows only when its URL is gh's own output and the host and owner/name are corroborated
- * by `--repo`, a push's `To` target or, when gh alone prints, gh's header; else it's left out.
+ * by `--repo`, a push's `To` target or, when gh alone prints, its header or its only PR URL.
  */
 const prOutcome = (
   context: Context,
@@ -211,10 +212,14 @@ const prOutcome = (
 
   if (found === null) return missing(piped, cursor);
 
-  if (
-    !ownedByGh(context, index, found, cursor) ||
-    !corroborated(context, step.repo, found, ghHeaderRepository(context, index, found, cursor))
-  )
+  const alone = otherPrinters(context, index).length === 0;
+
+  const gh: GhAlone = {
+    header: alone ? ghHeaderRepository(found, cursor) : [],
+    bare: alone && prUrlCount(context.lines) === 1,
+  };
+
+  if (!ownedByGh(context, index, found, cursor) || !corroborated(context, step.repo, found, gh))
     return unknown(cursor);
 
   const result: GitResult = {

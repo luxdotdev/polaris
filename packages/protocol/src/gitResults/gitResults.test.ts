@@ -309,9 +309,29 @@ const provenance: ReadonlyArray<Case> = [
     results: [],
   },
   {
-    name: "gh alone, a URL with no header before it, isn't shown",
+    name: "gh alone, its only PR URL bare, is shown",
     command: "gh pr create --fill",
     output: "https://github.com/acme/billing-api/pull/123\n",
+    results: [opened(null, 123)],
+  },
+  {
+    name: "gh alone, a bare URL whose owner/repo isn't the --repo, isn't shown",
+    command: "gh pr create --repo acme/ledger --fill",
+    output: "https://github.com/acme/billing-api/pull/123\n",
+    results: [],
+  },
+  {
+    name: "a bare PR URL another command printed isn't gh's",
+    command: "cat notes/pr-url.txt; gh pr create --fill",
+    output:
+      "https://github.com/acme/billing-api/pull/123\npull request create failed: GraphQL: No commits between main and invoice-export\n",
+    results: [],
+  },
+  {
+    name: "gh alone, two PR URLs in its output, isn't shown",
+    command: "gh pr create --fill",
+    output:
+      "https://github.com/acme/billing-api/pull/122\nhttps://github.com/acme/billing-api/pull/123\n",
     results: [],
   },
   {
