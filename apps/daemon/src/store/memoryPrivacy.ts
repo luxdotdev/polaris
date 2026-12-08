@@ -90,12 +90,12 @@ export const memoryPrivacyStore = Effect.fnUntraced(function* (
       : Effect.map(historicalMembership(ids, all), (shared) => !shared);
   };
 
-  const isPrivate = Effect.fnUntraced(function* (id: SessionId) {
-    if (shares === undefined) return false;
-    const all = yield* shares;
+  const privateIn = (current: ReadModel, id: SessionId) =>
+    shares === undefined
+      ? Effect.succeed(false)
+      : Effect.flatMap(shares, (all) => lineageIsPrivate(current, id, all));
 
-    return yield* lineageIsPrivate(yield* model, id, all);
-  });
+  const isPrivate = (id: SessionId) => Effect.flatMap(model, (current) => privateIn(current, id));
 
   const refusal = () => new ServiceError({ service: "store", message: PRIVATE_SHARE_REFUSAL });
 
@@ -133,6 +133,7 @@ export const memoryPrivacyStore = Effect.fnUntraced(function* (
       );
       fenced.add(id);
     }, Effect.uninterruptible),
+    privateIn,
     fenceOnTransfer: (
       event: DomainEvent,
       before: ReadModel,

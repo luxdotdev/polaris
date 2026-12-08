@@ -1,0 +1,398 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import {
+  AttemptId,
+  CommandId,
+  Constellation,
+  ConstellationEvent,
+  ConstellationId,
+  ConstellationQuestion,
+  DomainEvent,
+  PersonId,
+  ReviewAction,
+  Share,
+  ShareId,
+  SharePerson,
+  ShareTarget,
+  SHARE_ROLE_GRANTS,
+} from "@polaris/protocol";
+import { Effect } from "effect";
+import {
+  A,
+  AT,
+  B,
+  C,
+  CID,
+  HOST,
+  LEAD,
+  draft,
+  report,
+  task,
+} from "../../engine/constellation.testing.ts";
+import { tempDir } from "../../platform/tempDir.testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { graphData } from "../data.ts";
+import { ConstellationOwner } from "../runtime.ts";
+import { Constellations } from "../service.ts";
+import { deliverDigest } from "./digest.ts";
+import { deliverLocalInput } from "./local.ts";
+import { pendingInputs } from "./messages.ts";
+import { finish, send, setup, signal, STANDALONE, WORKER, world } from "./testing.ts";
+import { deliverWatch } from "./watchTurn.ts";
+
+const PREVIOUS = ConstellationId.make("also-shared");
+
+const ATTEMPT = AttemptId.make("a1");
+
+const worker = { kind: "session", sessionId: WORKER } as const;
+
+const user = { kind: "user" } as const;
+
+const privateQuestion = "Question text for review";
+
+const privateProgress = "Progress note for review";
+
+const privateMessage = "Peer message for review";
+
+const claim = report(undefined, undefined, "Claim summary for review");
+
+const commandId = () => CommandId.make(crypto.randomUUID());
+
+const share = (target: ShareTarget) =>
+  new Share({
+    id: ShareId.make("existing-share"),
+    target,
+    issuer: "https://example.com",
+    person: new SharePerson({
+      id: PersonId.make("guest"),
+      login: "guest",
+      name: "Guest",
+      avatarUrl: null,
+      commitEmail: null,
+    }),
+    role: "commenter",
+    grant: SHARE_ROLE_GRANTS.commenter,
+    createdAt: AT,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    revokedAt: null,
+  });
+
+const direct = (sessionId: typeof LEAD) => ShareTarget.cases.Session.make({ sessionId });
+
+const effective = ShareTarget.cases.Constellation.make({ constellationId: PREVIOUS });
+
+const fenceWorker = Effect.fnUntraced(function* () {
+  const { memoryPrivacy } = yield* EventStore;
+  memoryPrivacy.bindShares(Effect.succeed([]));
+  yield* memoryPrivacy.serialize(memoryPrivacy.recordExposure(WORKER));
+});
+
+const publishFixture = Effect.fnUntraced(function* (target: ShareTarget) {
+  const store = yield* EventStore;
+  const privacy = store.memoryPrivacy;
+
+  return yield* privacy.serialize(
+    Effect.gen(function* () {
+      if (!privacy.allowsTarget(yield* store.model, target)) return false;
+      privacy.bindShares(Effect.succeed([share(target)]));
+
+      return true;
+    })
+  );
+});
+
+const results = Effect.fnUntraced(function* (to: "lead" | "user") {
+  const graphs = yield* Constellations;
+  yield* graphs.command(
+    worker,
+    commandId(),
+    C.WorkerProgress.make({
+      constellationId: CID,
+      attemptId: ATTEMPT,
+      note: privateProgress,
+    })
+  );
+  yield* graphs.command(
+    worker,
+    commandId(),
+    C.WorkerClaim.make({
+      constellationId: CID,
+      attemptId: ATTEMPT,
+      claim,
+    })
+  );
+  yield* graphs.command(
+    worker,
+    commandId(),
+    C.WorkerAsk.make({
+      constellationId: CID,
+      attemptId: ATTEMPT,
+      question: new ConstellationQuestion({ id: "q1", text: privateQuestion, to, blocking: true }),
+    })
+  );
+});
+
+const otherGraph = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed([
+        ConstellationEvent.cases.ConstellationStarted.make({
+          constellationId: PREVIOUS,
+          revision: 1,
+          constellation: new Constellation({
+            ...graphData(model.constellations.get(CID)!.graph),
+            id: PREVIOUS,
+            revision: 1,
+            tasks: [],
+            attempts: [],
+          }),
+        }),
+      ]),
+  });
+});
+
+const acceptAsUser = Effect.fnUntraced(function* () {
+  const graphs = yield* Constellations;
+  const owner = yield* graphs.status(user, CID, true);
+  const attempt = owner.constellation!.attempts.find((a) => a.id === ATTEMPT)!;
+  expect(attempt.claim?.summary).toBe(claim.summary);
+
+  const accepted = yield* graphs.command(
+    user,
+    commandId(),
+    C.Review.make({
+      constellationId: CID,
+      attemptId: ATTEMPT,
+      revision: attempt.revision,
+      action: ReviewAction.cases.Accept.make({ mergedHead: claim.head, receipts: [] }),
+    })
+  );
+
+  expect(accepted.constellation?.attempts[0]?.state).toBe("accepted");
+});
+
+test.each([
+  { route: "turn", coverage: "direct" },
+  { route: "steer", coverage: "effective" },
+  { route: "turn", coverage: "private" },
+  { route: "steer", coverage: "private" },
+])(
+  "Lead $route preserves Claim state and orders Worker prose against $coverage Share coverage",
+  async ({ route, coverage }) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        yield* fenceWorker();
+
+        if (coverage === "effective") yield* otherGraph();
+
+        if (coverage !== "private")
+          expect(yield* publishFixture(coverage === "effective" ? effective : direct(LEAD))).toBe(
+            true
+          );
+
+        if (route === "steer") {
+          yield* send(LEAD);
+          yield* signal(LEAD, { type: "harness.opened" });
+        }
+
+        yield* results("lead");
+        expect(
+          yield* deliverDigest(CID).pipe(Effect.provideService(ConstellationOwner, HOST))
+        ).toBe(true);
+        const body = (route === "steer" ? w.steers[0] : w.prompts[0])!;
+        expect(body).toContain("A: review.");
+        expect(body.includes(privateQuestion)).toBe(coverage === "private");
+        const store = yield* EventStore;
+        expect(store.memoryPrivacy.exposed(LEAD)).toBe(coverage === "private");
+
+        if (coverage === "private") expect(yield* publishFixture(direct(LEAD))).toBe(false);
+        yield* acceptAsUser();
+      })
+    );
+  }
+);
+
+const attachNavigator = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed([
+        DomainEvent.cases.NavigatorAttached.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          sessionId: STANDALONE,
+        }),
+      ]),
+  });
+});
+
+const peerMessage = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed([
+        ConstellationEvent.cases.PeerMessage.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          from: ATTEMPT,
+          to: ATTEMPT,
+          text: privateMessage,
+        }),
+      ]),
+  });
+});
+
+test.each([
+  { route: "turn", shared: true },
+  { route: "steer", shared: true },
+  { route: "turn", shared: false },
+  { route: "steer", shared: false },
+])(
+  "Navigator $route keeps Worker results private (recipient shared: $shared)",
+  async ({ route, shared }) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        yield* attachNavigator();
+        yield* fenceWorker();
+
+        if (shared) expect(yield* publishFixture(direct(STANDALONE))).toBe(true);
+
+        if (route === "steer") {
+          yield* send(STANDALONE);
+          yield* signal(STANDALONE, { type: "harness.opened" });
+        }
+
+        yield* peerMessage();
+        yield* results("user");
+        // No Lead Turn is copied: the source of all private prose is the Worker.
+        expect(
+          yield* deliverWatch(CID, undefined).pipe(Effect.provideService(ConstellationOwner, HOST))
+        ).not.toBeNull();
+        const body = (route === "steer" ? w.steers[0] : w.prompts[0])!;
+        expect(body).toContain("In review: A");
+
+        for (const text of [claim.summary, privateProgress, privateQuestion, privateMessage])
+          expect(body.includes(text)).toBe(!shared);
+        const store = yield* EventStore;
+        expect(store.memoryPrivacy.exposed(STANDALONE)).toBe(!shared);
+
+        if (!shared) expect(yield* publishFixture(direct(STANDALONE))).toBe(false);
+
+        if (route === "turn") yield* finish(STANDALONE);
+        expect(
+          yield* deliverWatch(CID, undefined).pipe(Effect.provideService(ConstellationOwner, HOST))
+        ).toBeNull();
+      })
+    );
+  }
+);
+
+test("a Claim-only Lead digest leaves the recipient shareable", async () => {
+  const w = world();
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      yield* fenceWorker();
+      yield* (yield* Constellations).command(
+        worker,
+        commandId(),
+        C.WorkerClaim.make({
+          constellationId: CID,
+          attemptId: ATTEMPT,
+          claim,
+        })
+      );
+      yield* deliverDigest(CID).pipe(Effect.provideService(ConstellationOwner, HOST));
+      expect(w.prompts[0]).toContain("A: review.");
+      expect(w.prompts[0]).not.toContain(claim.summary);
+      expect(yield* publishFixture(direct(LEAD))).toBe(true);
+    })
+  );
+});
+
+test.each([true, false])(
+  "a Worker peer message to the Lead's Attempt respects Share ordering (shared: %s)",
+  async (shared) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup(undefined, undefined, [task(A), task(B)]);
+        yield* fenceWorker();
+        const store = yield* EventStore;
+        const leadAttempt = draft(B, "lead-attempt", LEAD);
+        yield* store.commit({
+          commandId: null,
+          decide: (model) =>
+            Effect.succeed([
+              ConstellationEvent.cases.AttemptStarted.make({
+                constellationId: CID,
+                revision: model.constellations.get(CID)!.graph.revision + 1,
+                attempt: leadAttempt,
+              }),
+            ]),
+        });
+
+        if (shared) expect(yield* publishFixture(direct(LEAD))).toBe(true);
+        yield* (yield* Constellations).command(
+          worker,
+          commandId(),
+          C.WorkerMessage.make({
+            constellationId: CID,
+            attemptId: ATTEMPT,
+            to: B,
+            text: privateMessage,
+          })
+        );
+
+        const input = pendingInputs((yield* store.model).constellations.get(CID)!).find(
+          (i) => i.sessionId === LEAD
+        )!;
+
+        yield* deliverLocalInput(CID, input).pipe(Effect.provideService(ConstellationOwner, HOST));
+        expect(w.prompts[0]?.includes(privateMessage)).toBe(!shared);
+        expect(store.memoryPrivacy.exposed(LEAD)).toBe(!shared);
+        expect(pendingInputs((yield* store.model).constellations.get(CID)!)).toHaveLength(0);
+      })
+    );
+  }
+);
+
+test("a private Lead Turn starts behind a durable fence that survives reopening", async () => {
+  const db = join(tempDir("polaris-private-result-"), "host.sqlite");
+
+  const w = world(db, {
+    onRun: (turn) =>
+      Effect.gen(function* () {
+        expect(turn.prompt).toContain(privateQuestion);
+        expect((yield* EventStore).memoryPrivacy.exposed(turn.sessionId)).toBe(true);
+      }),
+  });
+
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      yield* fenceWorker();
+      yield* results("lead");
+      expect(yield* deliverDigest(CID).pipe(Effect.provideService(ConstellationOwner, HOST))).toBe(
+        true
+      );
+    })
+  );
+  await world(db).run(
+    Effect.gen(function* () {
+      const store = yield* EventStore;
+      expect(yield* publishFixture(direct(LEAD))).toBe(false);
+      expect((yield* store.model).sessions.get(LEAD)?.turns.at(-1)?.prompt).toContain(
+        privateQuestion
+      );
+    })
+  );
+});

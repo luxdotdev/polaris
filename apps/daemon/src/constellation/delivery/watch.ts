@@ -144,11 +144,17 @@ export const watchPrompt = (
     readonly lastMessage: string;
     readonly status: string;
     readonly steered: boolean;
+    readonly showQuestion?: (
+      question: ConstellationRecord["graph"]["openQuestions"][number]
+    ) => boolean;
   }
 ) => {
   const message = input.lastMessage.trim();
 
-  const questions = record.graph.openQuestions.filter((q) => q.question.to === "user");
+  const questions = record.graph.openQuestions.filter(
+    (q) => q.question.to === "user" && (input.showQuestion?.(q) ?? true)
+  );
+
   const task = (id: string) => record.graph.attempts.find((a) => a.id === id)?.taskId ?? id;
 
   const escalated = (q: (typeof questions)[number]) =>

@@ -2009,6 +2009,7 @@ module fork_permission_mode {
 module shared_memory_privacy {
   type State = {
     fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
+    resultStates: Set[int], resultText: Set[int],
     enabled: bool, childExists: bool, childHasAncestor: bool, childContextContainsLesson: bool, refused: bool
   }
   var s: State
@@ -2017,10 +2018,12 @@ module shared_memory_privacy {
   def safety = protected.intersect(s.shared) == Set()
     and protected.intersect(s.published) == Set()
     and s.opened.subseteq(s.fenced)
+    and s.resultText.subseteq(s.fenced.intersect(s.resultStates))
     and (not(s.childContextContainsLesson) or s.fenced.contains(1))
 
   action init = s' = {
     fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
+    resultStates: Set(), resultText: Set(),
     childExists: false, childHasAncestor: false, childContextContainsLesson: false, refused: false
   }
 
@@ -2075,6 +2078,14 @@ module shared_memory_privacy {
   action controlSession(source: int, recipient: int): bool =
     s' = { ...s, refused: crossSessionRefused(source, recipient) }
 
+  // Lead and Navigator receive graph state even when private Worker text cannot travel.
+  action deliverResult(source: int, recipient: int, hasText: bool): bool = {
+    val copiesPrivate = s.fenced.contains(source) and hasText and not(crossSessionRefused(source, recipient))
+    s' = { ...s, refused: false, resultStates: s.resultStates.union(Set(recipient)),
+      resultText: if (copiesPrivate) s.resultText.union(Set(recipient)) else s.resultText,
+      fenced: if (copiesPrivate) s.fenced.union(Set(recipient)) else s.fenced }
+  }
+
   action disable = s' = { ...s, enabled: false }
   action restart = s' = { ...s, opened: Set() }
 
@@ -2119,6 +2130,13 @@ module shared_memory_privacy {
     .expect(not(s.refused) and s.fenced == Set(0, 2)).then(share(Set(2))).expect(s.refused and safety)
   run metadataAndControlDoNotTransferFenceTest = init.then(expose(0, true)).then(readSession(0, 2, false))
     .then(controlSession(0, 2)).then(share(Set(2))).expect(not(s.refused) and s.fenced == Set(0) and safety)
+  run sharedLeadStillHearsClaimStateTest = init.then(expose(0, true)).then(share(Set(2)))
+    .then(deliverResult(0, 2, true)).expect(s.resultStates.contains(2) and s.resultText == Set() and safety)
+  run questionOnlyWatchCanFenceNavigatorTest = init.then(startChild).then(expose(0, true))
+    .then(deliverResult(0, 1, true)).then(restart).then(share(Set(1)))
+    .expect(s.refused and s.resultText.contains(1) and safety)
+  run contentFreeResultStillAllowsShareTest = init.then(expose(0, true)).then(deliverResult(0, 2, false))
+    .then(share(Set(2))).expect(not(s.refused) and s.resultStates.contains(2) and s.resultText == Set() and safety)
 }
 
 // An argv-mode Harness keeps its process mode for the current Turn.

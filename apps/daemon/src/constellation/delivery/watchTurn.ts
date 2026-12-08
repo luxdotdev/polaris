@@ -2,6 +2,7 @@
 import {
   ConstellationEvent,
   type ConstellationId,
+  type SessionId,
   type Turn,
   TurnTrigger,
 } from "@polaris/protocol";
@@ -14,6 +15,7 @@ import { statusSince } from "../status.ts";
 import { serialInput } from "./boundary.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
 import { journalContext } from "./journal.ts";
+import { PRIVATE_RESULT_WITHHELD, watchResults, withholdTransfer } from "./privateResults.ts";
 import { newTurn, startedTurn } from "./turns.ts";
 import { watchPending, watchPrompt, watchRoute } from "./watch.ts";
 
@@ -41,6 +43,7 @@ const lastMessage = Effect.fnUntraced(function* (turns: ReadonlyArray<Turn>, upT
 
 const watch = Effect.fn("Constellation.deliverWatch")(function* (
   id: ConstellationId,
+  navigatorId: SessionId,
   mark: WatchMark | undefined
 ) {
   const store = yield* EventStore;
@@ -48,9 +51,13 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
   const owner = yield* ConstellationOwner;
   const model = yield* store.model;
   const record = model.constellations.get(id);
-  const navigatorId = record?.graph.navigatorSessionId;
 
-  if (record?.watch == null || navigatorId == null || record.graph.hostId !== owner) return null;
+  if (
+    record?.watch == null ||
+    record.graph.navigatorSessionId !== navigatorId ||
+    record.graph.hostId !== owner
+  )
+    return null;
   const pending = watchPending(record, model.sessions);
   const { turns } = pending;
   const canSteer = yield* effects.canSteer(navigatorId);
@@ -67,89 +74,99 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
     upTo: model.sequence,
   });
 
-  const said = {
-    leadTurns: turns.length,
-    lastMessage: turns.length === 0 ? "" : yield* lastMessage(turns, model.sequence),
-    status: statusSince(record, events, since, model.sessions),
-  };
+  const message = turns.length === 0 ? "" : yield* lastMessage(turns, model.sequence);
+  let steerPrompt: string | undefined;
 
   const result = yield* store.commit({
     commandId: null,
-    decide: (current) => {
-      const graph = current.constellations.get(id);
-      const navigator = current.sessions.get(navigatorId);
-      const route = watchRoute(navigator, canSteer);
+    decide: (current, protect = withholdTransfer) =>
+      Effect.gen(function* () {
+        const graph = current.constellations.get(id);
+        const navigator = current.sessions.get(navigatorId);
+        const route = watchRoute(navigator, canSteer);
 
-      // The prompt was read at one revision: anything newer rebuilds it on the next refresh.
-      if (
-        graph === undefined ||
-        navigator === undefined ||
-        route === null ||
-        graph.graph.navigatorSessionId !== navigatorId ||
-        graph.graph.leadSessionId !== record.graph.leadSessionId ||
-        graph.graph.revision !== record.graph.revision ||
-        watchPending(graph, current.sessions).key !== pending.key
-      )
-        return Effect.succeed([]);
+        // The prompt was read at one revision: anything newer rebuilds it on the next refresh.
+        if (
+          graph === undefined ||
+          navigator === undefined ||
+          route === null ||
+          graph.graph.navigatorSessionId !== navigatorId ||
+          graph.graph.leadSessionId !== record.graph.leadSessionId ||
+          graph.graph.revision !== record.graph.revision ||
+          watchPending(graph, current.sessions).key !== pending.key
+        )
+          return [];
 
-      const now = new Date().toISOString();
-      const d = new GraphDecision(graph, journalContext(graph, now));
+        const shown = yield* watchResults(graph, events, since, navigatorId, protect);
+        const status = statusSince(graph, shown.visible, since, current.sessions);
 
-      const watched = (turnId: Turn["id"], steered: boolean) =>
-        d.emit(
-          ConstellationEvent.cases.NavigatorWatched.make({
-            ...d.fields(),
-            navigatorSessionId: navigatorId,
-            turnId,
-            leadTurnIds,
+        const prompt = (steered: boolean) =>
+          watchPrompt(graph, {
+            leadTurns: turns.length,
+            lastMessage: message,
+            status: shown.withheld ? `${status}\n${PRIVATE_RESULT_WITHHELD}` : status,
+            showQuestion: (question) => !shown.withheldQuestions.has(question),
             steered,
+          });
+
+        const now = new Date().toISOString();
+        const d = new GraphDecision(graph, journalContext(graph, now));
+
+        const watched = (turnId: Turn["id"], steered: boolean) =>
+          d.emit(
+            ConstellationEvent.cases.NavigatorWatched.make({
+              ...d.fields(),
+              navigatorSessionId: navigatorId,
+              turnId,
+              leadTurnIds,
+              steered,
+            })
+          );
+
+        const working = navigator.turns.find((t) => t.status === "working");
+
+        if (route === "steer" && working !== undefined) {
+          const session = decideSession(navigator, {
+            type: "turn.steer",
+            canSteer,
+            takesAttachments: true,
+          });
+
+          if (session.rejection !== null) return [];
+          watched(working.id, true);
+
+          steerPrompt = prompt(true);
+
+          return [...session.events, ...d.events];
+        }
+
+        const turn = newTurn(
+          navigator.session,
+          prompt(false),
+          now,
+          undefined,
+          TurnTrigger.cases.WatchTurn.make({
+            constellationId: id,
+            leadTurnIds,
+            sinceRevision: graph.watch?.revision ?? since,
           })
         );
 
-      const working = navigator.turns.find((t) => t.status === "working");
+        const session = decideSession(navigator, { type: "turn.send", turn });
 
-      if (route === "steer" && working !== undefined) {
-        const session = decideSession(navigator, {
-          type: "turn.steer",
-          canSteer,
-          takesAttachments: true,
-        });
+        if (session.rejection !== null || startedTurn(session.events) === undefined) return [];
+        watched(turn.id, false);
 
-        if (session.rejection !== null) return Effect.succeed([]);
-        watched(working.id, true);
-
-        return Effect.succeed([...session.events, ...d.events]);
-      }
-
-      const turn = newTurn(
-        navigator.session,
-        watchPrompt(graph, { ...said, steered: false }),
-        now,
-        undefined,
-        TurnTrigger.cases.WatchTurn.make({
-          constellationId: id,
-          leadTurnIds,
-          sinceRevision: graph.watch?.revision ?? since,
-        })
-      );
-
-      const session = decideSession(navigator, { type: "turn.send", turn });
-
-      if (session.rejection !== null || startedTurn(session.events) === undefined)
-        return Effect.succeed([]);
-      watched(turn.id, false);
-
-      return Effect.succeed([...session.events, ...d.events]);
-    },
+        return [...session.events, ...d.events];
+      }),
   });
 
   if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return null;
   const committed = result.envelopes.map((e) => e.event);
   const turn = startedTurn(committed);
 
-  if (turn === undefined)
-    yield* effects.steer(navigatorId, watchPrompt(record, { ...said, steered: true }));
-  else yield* effects.runTurn(turn, turn.prompt, "new-turn");
+  if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn");
+  else if (steerPrompt !== undefined) yield* effects.steer(navigatorId, steerPrompt);
 
   const watchedEvent = committed.find((e) => Predicate.isTagged(e, "NavigatorWatched"));
 
@@ -165,5 +182,7 @@ export const deliverWatch = (id: ConstellationId, mark: WatchMark | undefined) =
     const store = yield* EventStore;
     const navigatorId = (yield* store.model).constellations.get(id)?.graph.navigatorSessionId;
 
-    return navigatorId == null ? null : yield* serialInput(navigatorId, watch(id, mark));
+    return navigatorId == null
+      ? null
+      : yield* serialInput(navigatorId, watch(id, navigatorId, mark));
   });

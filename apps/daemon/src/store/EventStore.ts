@@ -120,6 +120,10 @@ export type Rejection =
   | ConstellationRejected
   | VulnerabilityRefused;
 
+export type ProtectTransfer = (source: SessionId, recipient: SessionId) => Effect.Effect<boolean>;
+
+const unprotectedTransfer: ProtectTransfer = () => Effect.succeed(true);
+
 export interface CommitOptions<E extends Rejection> {
   /** Runs under the writer lock against committed privacy state, before even receipt replay. */
   readonly authorize?: Effect.Effect<void, E> | undefined;
@@ -127,8 +131,11 @@ export interface CommitOptions<E extends Rejection> {
   readonly recordRejection?: boolean;
   /** Client-chosen id; null for events the Daemon records on its own (Harness output, recovery). */
   readonly commandId: CommandId | null;
-  /** Runs under the commit lock against the latest read model. */
-  readonly decide: (model: ReadModel) => Effect.Effect<ReadonlyArray<DomainEvent>, E>;
+  /** Use protectTransfer before including source text; a successful decision commits its fence. */
+  readonly decide: (
+    model: ReadModel,
+    protectTransfer?: ProtectTransfer
+  ) => Effect.Effect<ReadonlyArray<DomainEvent>, E>;
 }
 
 export class EventStore extends Context.Service<
@@ -551,15 +558,43 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
       return Exit.failCause(cause);
     };
 
+    const stageFence = (batch: Batch, fences: Set<SessionId>, id: SessionId) => {
+      if (fences.has(id)) return;
+      fences.add(id);
+      batch.writes.push(memoryPrivacy.persist(id));
+    };
+
+    const inheritFence = (
+      batch: Batch,
+      fences: Set<SessionId> | undefined,
+      event: DomainEvent,
+      before: ReadModel
+    ) => {
+      if (fences === undefined) return;
+      const id = memoryPrivacy.fenceOnTransfer(event, before, fences, batch.fences);
+
+      if (id !== null) stageFence(batch, fences, id);
+    };
+
+    const deliveryFences = (batch: Batch, transfers: ReadonlySet<SessionId> | undefined) => {
+      if (!memoryPrivacy.hasExposures()) return undefined;
+      const fences = new Set<SessionId>();
+
+      for (const id of transfers ?? []) stageFence(batch, fences, id);
+
+      return fences;
+    };
+
     const committed = Effect.fnUntraced(function* (
       batch: Batch,
       commandId: CommandId | null,
-      events: ReadonlyArray<DomainEvent>
+      events: ReadonlyArray<DomainEvent>,
+      transfers: ReadonlySet<SessionId> | undefined
     ): Effect.fn.Return<Outcome> {
       const envelopes: Array<EventEnvelope> = [];
       const writeStart = batch.writes.length;
       const publishStart = batch.published.length;
-      const fences = memoryPrivacy.hasExposures() ? new Set<SessionId>() : undefined;
+      const fences = deliveryFences(batch, transfers);
       let next = batch.next;
 
       for (const event of events) {
@@ -576,14 +611,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
           writeProjection(sql, { before: next, after }, envelope)
         );
 
-        if (fences !== undefined) {
-          const inherited = memoryPrivacy.fenceOnTransfer(event, next, fences, batch.fences);
-
-          if (inherited !== null) {
-            fences.add(inherited);
-            batch.writes.push(memoryPrivacy.persist(inherited));
-          }
-        }
+        inheritFence(batch, fences, event, next);
 
         envelopes.push(envelope);
         batch.published.push(envelope);
@@ -613,6 +641,31 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
       return Exit.succeed(CommitResult.Committed({ envelopes, sequence, model: next }));
     });
 
+    const protectInBatch = (batch: Batch, transfers: Set<SessionId>): ProtectTransfer => {
+      const refused = new Set<SessionId>();
+
+      return Effect.fnUntraced(function* (source, recipient) {
+        if (source === recipient) return true;
+
+        if (!memoryPrivacy.exposed(source) && !batch.fences.has(source) && !transfers.has(source))
+          return true;
+
+        if (transfers.has(recipient)) return true;
+
+        if (refused.has(recipient)) return false;
+
+        if (!(yield* memoryPrivacy.privateIn(batch.next, recipient))) {
+          refused.add(recipient);
+
+          return false;
+        }
+
+        transfers.add(recipient);
+
+        return true;
+      });
+    };
+
     /** Decide one command against the batch's model so far. */
     const decideOne = (batch: Batch, options: CommitOptions<Rejection>) =>
       Effect.gen(function* () {
@@ -634,11 +687,16 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, memoryPrivacy }: Commit
           }
         }
 
-        const decided = yield* Effect.exit(options.decide(batch.next));
+        const transfers = memoryPrivacy.hasExposures() ? new Set<SessionId>() : undefined;
+
+        const protectTransfer =
+          transfers === undefined ? unprotectedTransfer : protectInBatch(batch, transfers);
+
+        const decided = yield* Effect.exit(options.decide(batch.next, protectTransfer));
 
         return Exit.isFailure(decided)
           ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)
-          : yield* committed(batch, commandId, decided.value);
+          : yield* committed(batch, commandId, decided.value, transfers);
       });
 
     const runBatch = (pending: ReadonlyArray<Pending>) =>

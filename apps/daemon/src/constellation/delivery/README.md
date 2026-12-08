@@ -16,6 +16,8 @@ With a Navigator attached (ADR 0124) the runner holds a second window per Conste
 
 `engineDeliveryLayer` uses the Engine's existing supervisor and serialization. Final Daemon composition must also provide the local/remote worker provisioning hooks, Harness/MCP attachments, Client Host observations and W's relay services. Those boundaries are injected; this module creates no alternate Harness runtime.
 
+Worker-authored details in the Lead digest, Watch reports (including question-only Watches), and direct peer inputs to a Lead carrying an Attempt are selected under the EventStore privacy lock. A fenced Worker’s text crosses only to a private recipient whose fence is persisted before Turn publication or live steer. A previously shared recipient still gets content-free workflow state, including Claims in review; the owner retains the original graph and can review and accept the Claim. This does not change explicit graph/Logbook reads or inter-Host transfers.
+
 ## Evidence
 
 `delivery.test.ts` (burst debounce, ceiling, blocking questions), `watch.test.ts` (the Navigator's window), `schedule.test.ts`, `lease.test.ts`, `../../verification/constellation.lease.slow.test.ts`, `receipts.test.ts`, `../recovery.test.ts` and `../handover/handover.test.ts` exercise real SQLite commits and Session-machine decisions. Quint scenarios and the real-log replay reader cover request ordering, cancelled and superseded requests, old-Lead delivery, stale facts and recipient receipts. `idle.fixture.ts on|off` seeds 128 idle Constellations in a temporary `POLARIS_HOME`; the on variant starts the actual delivery observer and reports its pending timer count for process-tree sampling.
