@@ -6,6 +6,8 @@
  */
 import { type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
 import { HarnessEvent } from "../HarnessDriver.ts";
+import { fxCommandResult } from "./fxCommandResult.ts";
+import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
 
 type ToolItemStatus = "running" | "completed" | "failed" | "declined";
@@ -24,6 +26,7 @@ interface ToolCallState {
 }
 
 export interface TranslatorHooks {
+  readonly harness?: AcpKind;
   readonly emit: (event: HarnessEvent) => void;
   readonly onModeChanged: (modeId: string) => void;
   readonly onConfigOptions: (options: ReadonlyArray<P.ConfigOption>) => void;
@@ -76,20 +79,37 @@ const TOOL_KINDS = new Map<P.ToolKind, ToolKind>([
   ["fetch", "fetch"],
 ]);
 
+const commandItem = (
+  fields: P.ToolCallFields,
+  status: ToolItemStatus,
+  cwd: string,
+  harness?: AcpKind
+) => {
+  const fx = harness === "fx";
+
+  const result =
+    fx && (status === "completed" || status === "failed") ? fxCommandResult(fields) : null;
+
+  const fxExit =
+    result !== null && !result.timed_out && result.signal === null ? result.exit_code : null;
+
+  return TurnItem.cases.CommandExecution.make({
+    id: fields.toolCallId,
+    command:
+      result?.command ?? P.shellCommand(fields) ?? (fields.title || fields.name || "command"),
+    cwd: result?.cwd ?? cwd,
+    output: contentText(fields.content),
+    exitCode: fx ? fxExit : P.exitCode(fields),
+    status,
+  });
+};
+
 /** A tool call as the `TurnItem` it reads best as. */
-export const toolCallItem = (state: ToolCallState, cwd: string): TurnItem => {
+export const toolCallItem = (state: ToolCallState, cwd: string, harness?: AcpKind): TurnItem => {
   const { fields } = state;
   const status = toolStatus(state);
 
-  if (fields.kind === "execute")
-    return TurnItem.cases.CommandExecution.make({
-      id: fields.toolCallId,
-      command: P.shellCommand(fields) ?? (fields.title || fields.name || "command"),
-      cwd,
-      output: contentText(fields.content),
-      exitCode: P.exitCode(fields),
-      status,
-    });
+  if (fields.kind === "execute") return commandItem(fields, status, cwd, harness);
   const changes = fields.kind === "edit" || fields.kind === "delete" || fields.kind === "move";
 
   if (changes && fileChanges(fields).length > 0)
@@ -122,7 +142,7 @@ const planItem = (id: string, entries: ReadonlyArray<P.PlanEntry>) =>
     explanation: null,
   });
 
-/** Merges an update into what is known of a tool call; `null` and absent leave a field as it was. */
+/** Merges a partial tool update. fx's command result belongs to the update that reports it. */
 const merge = (
   previous: P.ToolCallFields | undefined,
   update: P.ToolCallFields
@@ -139,6 +159,7 @@ const merge = (
         locations: update.locations ?? previous.locations,
         rawInput: update.rawInput ?? previous.rawInput,
         rawOutput: update.rawOutput ?? previous.rawOutput,
+        command_result: update.command_result,
         _meta: update._meta ?? previous._meta,
       };
 
@@ -211,7 +232,7 @@ export const newTranslator = (
   };
 
   const emitToolCall = (turnId: TurnId, state: ToolCallState) => {
-    const item = toolCallItem(state, cwd);
+    const item = toolCallItem(state, cwd, hooks.harness);
 
     hooks.emit(
       toolStatus(state) === "running"

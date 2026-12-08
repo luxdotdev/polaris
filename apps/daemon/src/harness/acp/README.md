@@ -19,10 +19,21 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `prompt.ts` | A Turn's prompt as content blocks: text, images inline when the agent takes them, other attachments as links. |
 | `elicitation.ts` | A form the agent asks the user to fill in (`elicitation/create`) as a question, and the decision as its content. |
 | `translate.ts` | `session/update` → `HarnessEvent`s. |
+| `fxCommandResult.ts` | fx's native shell completion metadata, including a background command's result on `shell interact`. |
 | `permissions.ts` | Which requests Polaris answers itself by permission mode, how a request reads as an approval, which option a decision picks. |
 | `models.ts` | Models and effort from session config options. |
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against `@agentclientprotocol/sdk`'s types (a type-only dev dependency: nothing from it loads at runtime). |
 | `testing/` | `fakeAgent.ts`, a scriptable ACP agent run as a real process, and test helpers. |
+
+fx sends the original shell command and its exit code in the live ACP `command_result`. For a
+background run, this arrives on the `shell interact` call that collects the result, not the
+launch. A claim by command resolves to that completion item; launch or unfinished wait items do
+not verify. fx's ACP history replay omits `command_result`, so Polaris cannot backfill items that
+were recorded before this fix.
+
+The `fx-command-receipts.jsonl` fixture has a redacted live ACP capture. The C, S1R-1 and A46
+cases reconstruct that live envelope from the original commands, waits, exit codes and output
+excerpts in their `~/.fx/sessions` logs.
 
 ## Process model
 

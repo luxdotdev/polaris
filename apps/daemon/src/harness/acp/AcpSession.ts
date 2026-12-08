@@ -207,6 +207,7 @@ export const openSession = (
     let injected: ReadonlySet<string> = new Set();
 
     const translator = newTranslator(options.cwd, {
+      harness: harness.kind,
       emit,
       onModeChanged: (modeId) => {
         if (modes !== null) modes = { ...modes, currentModeId: modeId };
