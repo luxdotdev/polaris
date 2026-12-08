@@ -195,6 +195,11 @@ export type HarnessEvent = Data.TaggedEnum<{
 /** Constructors (`HarnessEvent.ItemDelta({ ... })`), `$is` and `$match` for `HarnessEvent`s. */
 export const HarnessEvent = Data.taggedEnum<HarnessEvent>();
 
+export interface SharedMemoryStartup {
+  readonly turnId: TurnId;
+  readonly read: Effect.Effect<string | undefined>;
+}
+
 export interface OpenOptions {
   readonly sessionId: SessionId;
   readonly cwd: string;
@@ -205,8 +210,8 @@ export interface OpenOptions {
   readonly serviceTier?: "default" | "priority" | null;
   /** Resume an existing Harness-native session; null starts a fresh one. */
   readonly resumeCursor: string | null;
-  /** Private, untrusted Markdown (at most 4,000 characters), supplied only for a fresh non-Fork after fencing. */
-  readonly sharedMemoryBrief?: string;
+  /** Read fresh, bounded startup data for the intended Turn, after committing its exposure fence. */
+  readonly sharedMemoryStartup?: SharedMemoryStartup;
   /** The committed Turn that needs this connection when reopening a saved cursor. */
   readonly delivery?: TurnDelivery | undefined;
   /** A read-only session (the Reviewer): no network and no writes, where the Harness can enforce them. */
@@ -230,6 +235,8 @@ export interface TurnDelivery {
 
 export interface TurnInput {
   readonly turnId: TurnId;
+  /** Initial delivery only; recovery may reuse the Turn ID but not this admission. */
+  readonly admitsStartupMemory?: boolean;
   readonly prompt: string;
   readonly attachments: ReadonlyArray<Attachment>;
   /**
@@ -322,6 +329,8 @@ export interface HarnessProbe {
 
 export interface HarnessDriver {
   readonly kind: HarnessKind;
+  /** An installed version may not support a separate Shared Memory data input. */
+  readonly canAttachSharedMemory?: Effect.Effect<boolean>;
   readonly capabilities: {
     readonly steer: boolean;
     /** A steer can carry attachments (`Steer.attachments`), images inline where the Harness reads them. */

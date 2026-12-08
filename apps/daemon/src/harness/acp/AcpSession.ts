@@ -33,7 +33,6 @@ import {
   type TurnDelivery,
   type TurnInput,
 } from "../HarnessDriver.ts";
-import { sharedMemoryContext } from "../sharedMemoryBrief.ts";
 import type { ToolServers } from "../toolServers.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
@@ -608,9 +607,6 @@ export const openSession = (
       });
 
     let preamble: P.PromptBlock[] = [{ type: "text", text: polaris.context }];
-    const memory = harness.kind === "fx" ? sharedMemoryContext(options) : undefined;
-
-    if (memory !== undefined) preamble.push({ type: "text", text: memory });
 
     const runPrompt = (
       input: TurnInput,

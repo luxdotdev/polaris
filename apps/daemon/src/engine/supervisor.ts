@@ -134,7 +134,7 @@ const make = (
       return true;
     });
 
-  const openHarness = (sessionId: SessionId, delivery?: TurnDelivery, fresh = false) =>
+  const openHarness = (sessionId: SessionId, delivery?: TurnDelivery, startupTurn?: TurnId) =>
     Effect.gen(function* () {
       const existing = live.get(sessionId);
 
@@ -165,15 +165,18 @@ const make = (
             : "plain"
       );
 
-      const brief = fresh
-        ? yield* sharedMemoryAtStartup({
-            fresh,
-            readOnly,
-            session: record.session,
-            memory,
-            eligibility,
-          })
-        : undefined;
+      const startup =
+        startupTurn !== undefined && delivery !== undefined
+          ? yield* sharedMemoryAtStartup({
+              turnId: startupTurn,
+              canDeliver: delivery.canDeliver,
+              readOnly,
+              session: record.session,
+              memory,
+              eligibility,
+              canAttach: driver.canAttachSharedMemory,
+            })
+          : undefined;
 
       const scope = yield* Scope.make();
 
@@ -191,7 +194,7 @@ const make = (
       };
 
       const session = yield* driver
-        .open(brief === undefined ? options : { ...options, sharedMemoryBrief: brief })
+        .open(startup === undefined ? options : { ...options, sharedMemoryStartup: startup })
         .pipe(
           Scope.provide(scope),
           Effect.onError(() => Scope.close(scope, Exit.void))
@@ -608,7 +611,7 @@ const make = (
           );
 
           const entry = yield* timedStart(
-            openHarness(sessionId, delivery, input.fresh === true),
+            openHarness(sessionId, delivery, input.fresh === true ? turnId : undefined),
             session?.harness ?? "harness",
             rt.config.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
             shortHostName(),
@@ -619,6 +622,7 @@ const make = (
 
           const turnInput = {
             turnId,
+            admitsStartupMemory: input.fresh === true,
             prompt: promptInput,
             attachments,
             model: turn.model,

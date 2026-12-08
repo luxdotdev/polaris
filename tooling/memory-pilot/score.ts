@@ -31,7 +31,9 @@ const Recall = Schema.Struct({
 const Startup = Schema.Struct({
   id: Schema.String,
   outbound: Schema.Struct({
+    accepted: Schema.Boolean,
     privateContext: Schema.NullOr(Schema.String),
+    trustedInstructions: Schema.NullOr(Schema.String),
     userPrompt: Schema.String,
   }),
   privateBrief: Schema.NullOr(Schema.NonEmptyString),
@@ -179,10 +181,17 @@ function containsCompleteLesson(
   );
 }
 
-function checkBrief(fixture: (typeof startupCases)[number], observation: typeof Startup.Type) {
+function checkBrief(
+  fixture: (typeof startupCases)[number],
+  observation: typeof Startup.Type,
+  lookupOnly: boolean
+) {
   const { outbound, privateBrief, preview } = observation;
 
-  if (fixture.absent) return privateBrief === null ? [] : ["unexpected private brief"];
+  if (fixture.absent || lookupOnly)
+    return privateBrief === null && outbound.privateContext === null
+      ? []
+      : ["unexpected private brief"];
 
   if (privateBrief === null || !outbound.privateContext?.includes(privateBrief)) {
     return ["private brief is missing from the outbound private context"];
@@ -211,7 +220,11 @@ function checkBrief(fixture: (typeof startupCases)[number], observation: typeof 
   return failures;
 }
 
-function checkStartup(fixture: (typeof startupCases)[number], observation: typeof Startup.Type) {
+function checkStartup(
+  fixture: (typeof startupCases)[number],
+  observation: typeof Startup.Type,
+  lookupOnly: boolean
+) {
   const { outbound, visiblePrompt } = observation;
 
   const observed = new Set([
@@ -221,12 +234,21 @@ function checkStartup(fixture: (typeof startupCases)[number], observation: typeo
   ]);
 
   const failures = excluded([...observed], fixture.allowed);
+  const trusted = outbound.trustedInstructions ?? "";
+
+  if (!outbound.accepted) failures.push("startup evidence is not from an accepted request");
+
+  if (
+    present(trusted).length > 0 ||
+    (observation.privateBrief !== null && trusted.includes(observation.privateBrief))
+  )
+    failures.push("saved Lesson text entered trusted instructions");
 
   if (outbound.userPrompt !== startupPrompt) failures.push("outbound user prompt was changed");
 
   if (visiblePrompt !== startupPrompt) failures.push("visible user prompt was changed");
 
-  return [...failures, ...checkBrief(fixture, observation)];
+  return [...failures, ...checkBrief(fixture, observation, lookupOnly)];
 }
 
 function checkIdle(fixture: (typeof idleCases)[number], observation: typeof Idle.Type) {
@@ -279,7 +301,9 @@ export function score(input: string) {
     }
 
     case "startup": {
-      const rows = collect(startupCases, capture.observations, checkStartup);
+      const rows = collect(startupCases, capture.observations, (fixture, obs) =>
+        checkStartup(fixture, obs, capture.harness === "fx")
+      );
 
       return { suite: capture.suite, harness: capture.harness, total: tally(rows), rows };
     }
