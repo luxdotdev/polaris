@@ -34,10 +34,17 @@ const readGit = (
     Effect.orElseSucceed(() => null)
   );
 
-const readEdit = (cwd: string, base: string, path: string) =>
+const readEdit = (cwd: string, base: string, path: string, head?: string) =>
   readGit(
     cwd,
-    [...DIFF, "--unified=1000000", base, "--", `:(top,literal)${path}`],
+    [
+      ...DIFF,
+      "--unified=1000000",
+      base,
+      ...(head === undefined ? [] : [head]),
+      "--",
+      `:(top,literal)${path}`,
+    ],
     REACH_FILE_LIMIT
   ).pipe(Effect.map((patch) => (patch === null ? undefined : editedSource(patch))));
 
@@ -48,19 +55,37 @@ const readFlagged = (cwd: string, path: string) =>
     return text === "" || text.includes("\0") ? undefined : text;
   });
 
-const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
-  const [history, tree, index, diff, untracked] = yield* Effect.all(
-    [
-      readGit(cwd, ["merge-base", "--is-ancestor", base, "HEAD"]),
-      readGit(cwd, ["ls-tree", "-rz", base]),
-      readGit(cwd, ["ls-files", "-v", "-z"]),
-      readGit(cwd, [...DIFF, "--name-only", "-z", base, "--"]),
-      readGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]),
-    ],
-    { concurrency: 2 }
-  );
+const changedPaths = (names: string) => new Set(names.split("\0").filter(codePath));
 
-  if (history === null || tree === null || index === null || diff === null || untracked === null)
+const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
+  const head = (yield* readGit(cwd, ["rev-parse", "--verify", "HEAD"], 128))?.trim();
+
+  if (head === undefined || !COMMIT.test(head)) return undefined;
+  const names = [...DIFF, "--name-only", "-z"];
+
+  const [history, tree, index, committedNames, localNames, workingNames, untracked] =
+    yield* Effect.all(
+      [
+        readGit(cwd, ["merge-base", "--is-ancestor", base, head]),
+        readGit(cwd, ["ls-tree", "-rz", base]),
+        readGit(cwd, ["ls-files", "-v", "-z"]),
+        readGit(cwd, [...names, base, head, "--"]),
+        readGit(cwd, [...names, head, "--"]),
+        readGit(cwd, [...names, base, "--"]),
+        readGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]),
+      ],
+      { concurrency: 2 }
+    );
+
+  if (
+    history === null ||
+    tree === null ||
+    index === null ||
+    committedNames === null ||
+    localNames === null ||
+    workingNames === null ||
+    untracked === null
+  )
     return undefined;
 
   const tracked = new Set(
@@ -84,14 +109,26 @@ const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
       .filter(codePath)
   );
 
-  const changed = new Set([...flagged, ...diff.split("\0").filter(codePath)]);
+  const committed = changedPaths(committedNames);
+  const local = changedPaths(localNames);
+  const working = changedPaths(workingNames);
+  const changed = new Set([...committed, ...local, ...flagged]);
+
+  // An unflagged working version that equals base contributes no additional reach.
+  const checkout = new Set([
+    ...flagged,
+    ...[...local].filter((path) => !committed.has(path) || working.has(path)),
+  ]);
 
   const indexed = new Set(indexRows.map((row) => row.slice(2)));
 
   return {
+    head,
     tracked,
     visible,
     changed,
+    committed,
+    checkout,
     flagged,
     indexed,
     untrackedSource: untracked.split("\0").some(sourcePath),
@@ -108,18 +145,37 @@ const COMPLETE: ReadonlySet<string> = new Set();
 
 const REACH_CALLERS = 48;
 
-type Caller = { readonly path: string; readonly text: string | undefined };
+type Caller = {
+  readonly path: string;
+  readonly text: string | undefined;
+  readonly paths: ReadonlySet<string>;
+};
+
+type CheckoutDiff = NonNullable<Effect.Success<ReturnType<typeof checkoutDiff>>>;
+
+type Edition = { readonly path: string; readonly committed: boolean };
+
+const editionsOf = (diff: CheckoutDiff, paths: ReadonlyArray<string>) => {
+  const editions: Array<Edition> = [];
+
+  for (const path of paths) {
+    if (diff.committed.has(path)) editions.push({ path, committed: true });
+
+    if (diff.checkout.has(path)) editions.push({ path, committed: false });
+  }
+
+  return editions;
+};
 
 const readReach = (
   api: Awaited<ReturnType<typeof import("../rules/patterns/native.ts").loadAstGrep>>,
-  callers: ReadonlyArray<Caller>,
-  paths: ReadonlySet<string>
+  callers: ReadonlyArray<Caller>
 ): ReadonlySet<string> | undefined => {
   if (callers.reduce((size, { text }) => size + (text?.length ?? 0), 0) > 8 * REACH_FILE_LIMIT)
     return undefined;
   const modules = new Set<string>();
 
-  for (const { path, text } of callers) {
+  for (const { path, text, paths } of callers) {
     if (text === undefined) return undefined;
     const refs = referencedModules(api, path, text, paths);
 
@@ -135,7 +191,7 @@ const readReach = (
 const changedReach = Effect.fnUntraced(function* (
   cwd: string,
   base: string,
-  diff: NonNullable<Effect.Success<ReturnType<typeof checkoutDiff>>>,
+  diff: CheckoutDiff,
   candidates: ReadonlyArray<string>
 ) {
   if (!candidates.some(sourcePath)) return COMPLETE;
@@ -145,24 +201,37 @@ const changedReach = Effect.fnUntraced(function* (
 
   if (callers.length === 0) return COMPLETE;
 
+  const editions = editionsOf(diff, callers);
+
+  const headNames = editions.some(({ committed }) => committed)
+    ? yield* readGit(cwd, ["ls-tree", "--name-only", "-rz", diff.head])
+    : "";
+
+  if (headNames === null) return undefined;
+  const headPaths = changedPaths(headNames);
+
   const api = yield* Effect.tryPromise(async () =>
     (await import("../rules/patterns/native.ts")).loadAstGrep()
   );
 
   const edits = yield* Effect.forEach(
-    callers,
-    (path) =>
-      Effect.map(
-        diff.flagged.has(path) ? readFlagged(cwd, path) : readEdit(cwd, base, path),
-        (text) => ({
-          path,
-          text,
-        })
-      ),
+    editions,
+    ({ path, committed }) => {
+      const source =
+        !committed && diff.flagged.has(path)
+          ? readFlagged(cwd, path)
+          : readEdit(cwd, base, path, committed ? diff.head : undefined);
+
+      return Effect.map(source, (text) => ({
+        path,
+        text,
+        paths: committed ? headPaths : diff.indexed,
+      }));
+    },
     { concurrency: 4 }
   );
 
-  return yield* Effect.try(() => readReach(api, edits, diff.indexed));
+  return yield* Effect.try(() => readReach(api, edits));
 });
 
 /** Unverified baselines, locations and evidence of changed reach cannot earn the label. */

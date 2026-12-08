@@ -453,6 +453,63 @@ test.each(["--skip-worktree", "--assume-unchanged"])(
 );
 
 test.each([
+  [
+    "caller",
+    "consumer.ts",
+    "import { value1 } from './values';\nexport const enabled = value1;\n",
+    "import { value } from './provider';\nexport const enabled = value;\n",
+    "values.ts",
+  ],
+  [
+    "cited file",
+    "provider.ts",
+    "export const value = 1;\n",
+    "export const value = 2;\n",
+    "values.ts",
+  ],
+  [
+    "unreadable caller",
+    "consumer.ts",
+    "export const enabled = false;\n",
+    "binary\0caller\n",
+    "README.md",
+  ],
+])(
+  "V-76: a committed %s restored to its base in the checkout still counts",
+  (_case, path, before, after, inherited) =>
+    repo(async (root, outside) => {
+      write(root, "provider.ts", "export const value = 1;\n");
+      write(root, path, before);
+      const base = await commitAll(root, "Set up the value provider");
+      write(root, path, after);
+      const head = await commitAll(root, "Change the reviewed source");
+      write(root, path, before);
+      expect(await gitText(root, ["diff", "--name-only", base, "--", path])).toBe("");
+
+      await expectReachCount(root, outside, base, head, inherited, "provider.ts");
+    }),
+  HEAVY_GIT_MS
+);
+
+test(
+  "V-76: distinct committed and working-tree caller versions both contribute reach",
+  () =>
+    repo(async (root) => {
+      write(root, "first.ts", "export const value = 1;\n");
+      write(root, "second.ts", "export const value = 2;\n");
+      const base = await commitAll(root, "Set up two value providers");
+      write(root, "consumer.ts", "export { value } from './first';\n");
+      await commitAll(root, "Use the first provider in the reviewed commit");
+      write(root, "consumer.ts", "export { value } from './second';\n");
+      const cites = [location("first.ts", 1), location("second.ts", 1), location("values.ts", 1)];
+      const classify = await Effect.runPromise(unchangedCode(root, base, cites));
+
+      expect(cites.map((cite) => classify?.([cite]))).toEqual([false, false, true]);
+    }),
+  HEAVY_GIT_MS
+);
+
+test.each([
   ["js", "ts"],
   ["js", "tsx"],
   ["mjs", "mts"],

@@ -36,9 +36,11 @@ non-Loop worker may use its own recorded Attempt base. Outside a Constellation t
 trusted review base and does not use the Worktree's reflog.
 
 Attribution is per Vulnerability, not per checkout. Each Code location must cite a tracked regular
-file that is unchanged, with a range inside that file when lines are given. The Daemon treats
-assume-unchanged and skip-worktree paths as changed. For dependency reach it reads flagged JS/TS
-files from the checkout with the same byte budget as other changed sources.
+file that is unchanged, with a range inside that file when lines are given. The changed set includes
+committed changes at the observed HEAD, working-tree edits relative to that HEAD, and paths marked
+assume-unchanged or skip-worktree. A local restoration to base does not hide a committed change.
+The Daemon checks reach from both versions that differ from base, resolving each against its own
+tree or index. It reads flagged JS/TS files from the checkout within the same byte budget.
 Every relative string literal in a changed JS/TS file is a candidate dependency, regardless of
 loader or use. Resolution includes emitted `.js`, `.mjs`, and `.cjs` names for TypeScript sources.
 A resolved literal reaches its target file, not other files; competing targets all count. A relative
