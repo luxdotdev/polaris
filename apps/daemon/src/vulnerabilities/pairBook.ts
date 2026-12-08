@@ -50,7 +50,7 @@ export const pairBook = Effect.fnUntraced(function* (
   );
 
   const durable =
-    book.vulnerabilities.size === 0 || removed >= 0
+    (book.vulnerabilities.size === 0 && book.sweeps.size === 0) || removed >= 0
       ? []
       : yield* store.readVulnerabilityEvents(
           workspaceId,

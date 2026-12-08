@@ -16,7 +16,7 @@ export {
   sharedWorktree,
 } from "./dispatch.ts";
 
-export { pairSelection, sameSweep, sweepPairingOf } from "./pairing.ts";
+export { pairSelection, sameSweep } from "./pairing.ts";
 
 export { agreementLines, constellationAgreements } from "./status.ts";
 

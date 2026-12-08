@@ -71,12 +71,20 @@ An accepted pair's Agent Session in the same Worktree keeps access to that publi
 including after a new Round starts and before its workers are dispatched.
 
 A contribution to a shared record follows the same rule as a new record. A re-find names its
-Sweep; an update or dismissal proposal stamps the deciding Attempt's pair and Round even before
-its Sweep starts. Legacy writes use the fix's stamp or the covering Attempt, and a sibling's
-write with unknown provenance stays held. The paired view replays the Workspace's record events
-from the same store snapshot, skipping hidden inputs before the fold combines them. This keeps a
-published suggestion when a sibling replaces it, and a sibling's proof and locations do not take
-space in another pair's view. The ordinary Client view still uses the folded rows.
+Sweep; a Sweep start, update, dismissal proposal or merge stamps the session's worker Task and
+its review's open Round, even after its Attempt is accepted. A replacement session takes over
+running Sweeps; the earlier session's updates still belong to the pair. Legacy writes with no
+stamp use the fix's stamp or the covering Attempt, and a sibling's write with unknown provenance
+stays held. The paired view replays record and Sweep events from the same store snapshot, skipping
+hidden inputs before the fold combines them. This keeps the last published suggestion, and leaves
+both record ids and the original Sweep references intact until a sibling's merge publishes. The
+ordinary Client view still uses the folded rows.
+
+A later find, update or Sweep observation keeps its visible record id in the event. Each fold
+uses the merge aliases visible to it, so a hidden merge does not redirect the caller's own
+observation before publication. If two merges conflict, each pair sees its own intent until
+publication; the journal applies merges in order, ignoring any whose endpoints no longer stand
+or whose statuses do not allow it.
 
 Commands use that same paired view under the commit lock, including prior events staged in a
 group commit. Fixes and dismissal proposals are accepted against the caller's Open record and
@@ -85,8 +93,11 @@ its history. A held confirmation therefore cannot reject the write or hide it fr
 keeps the authoritative record Fixed and discards the superseded intent when the confirmation
 becomes visible. Other fields in the same update still apply. Fingerprints from held re-finds
 cannot redirect matches. A pair can still independently match an entirely held record's first
-report, receiving credit without its sibling's draft. A Sweep keeps an observation even when it
-cannot confirm a fix; confirmation needs a visible fix and must also satisfy the stored rules.
+report, receiving credit without its sibling's draft. A Sweep finish answers with the author's
+observations and confirmations from its projected book until the Round publishes. Only a
+confirmation that also satisfies the stored rules makes a durable change to status. If a stored
+merge maps a Sweep's found and no-longer-found observations to the same id, the stored Sweep
+keeps it once, as found. This holds whether the merge came before or after the finish.
 
 The paired command checks the projected list against the snapshot byte budget before checking the
 stored list. Neither is an upper bound on the other: a held Sweep can grow the stored list, while

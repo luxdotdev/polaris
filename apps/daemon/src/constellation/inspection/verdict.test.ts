@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  Attempt,
   AttemptCause,
   AttemptId,
   CheckReceipt,
@@ -22,9 +23,10 @@ import {
   WorkerPlacement,
 } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Layer, Predicate } from "effect";
-import { A, AT, C, CID, HOST, LEAD, draft, report } from "../../engine/constellation.testing.ts";
+import { A, AT, C, CID, LEAD, draft, report } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { RecordedCheck } from "../../engine/constellation.inputs.ts";
+import { attemptData } from "../data.ts";
 import { finding, refusal } from "../decision.ts";
 import { setup, world, WORKER } from "../delivery/testing.ts";
 import { ConstellationRuntime, type ConstellationRuntimeService } from "../runtime.ts";
@@ -34,24 +36,33 @@ const ATTEMPT = AttemptId.make("a1");
 
 const commandId = () => CommandId.make(crypto.randomUUID());
 
+const LOCAL = new Attempt({ ...attemptData(draft()), worktree: import.meta.dir });
+
+const REMOTE = new Attempt({
+  ...attemptData(draft()),
+  hostId: HostId.make("remote"),
+  worktree: "/work",
+});
+
 const RETRY = draft(A, "a2", WORKER, AttemptCause.cases.SentBack.make({ ref: ATTEMPT }));
 
 /**
  * A runtime that records what it was asked to prepare and, as `merged`, each head an Accept's
  * preparation put on the lead branch; it refuses the merge on demand. `beforeSendBack` runs
- * inside a Lead SendBack's preparation, to hold it there.
+ * inside a Lead SendBack's preparation, to hold it there. Claim admission is faked so verdicts
+ * can also be tested against older Claims with failed or missing recorded checks.
  */
 const recording = (
   conflict: boolean,
   beforeSendBack: Effect.Effect<void> = Effect.void,
-  relayed?: ReadonlyArray<RecordedCheck>
+  relay?: { attempt: Attempt; check: RecordedCheck }
 ) => {
   const prepared: Array<ConstellationCommand> = [];
   const merged: Array<string> = [];
 
   // An Accept's preparation answers with the worker Host's relayed checks, as the real one does.
   const answer = (sendBack: boolean, recordedChecks: ReadonlyArray<RecordedCheck> = []) => ({
-    attempts: [sendBack ? RETRY : draft()],
+    attempts: [sendBack ? RETRY : (relay?.attempt ?? LOCAL)],
     newLeadSessionId: null,
     claimProbe: { dirtyPaths: [], branch: "polaris/A", head: "head" },
     recordedChecks,
@@ -80,9 +91,16 @@ const recording = (
 
       merged.push(command.action.mergedHead);
 
-      return Effect.succeed(answer(false, relayed));
+      return Effect.succeed(answer(false, relay === undefined ? [] : [relay.check]));
     },
-    relayedChecks: () => Effect.succeed(relayed ?? []),
+    relayedChecks: (attempt) =>
+      Effect.succeed(
+        relay?.attempt.id === attempt.id &&
+          relay.attempt.hostId === attempt.hostId &&
+          relay.attempt.sessionId === attempt.sessionId
+          ? [relay.check]
+          : []
+      ),
     resumeWorking: () => Effect.void,
     afterCommit: () => Effect.void,
   };
@@ -100,10 +118,10 @@ const attempts = Effect.gen(function* () {
 const held = Effect.fnUntraced(function* (
   accept: boolean,
   claim: Claim = report(),
-  tasks?: ReadonlyArray<TaskDefinition>
+  options: { tasks?: ReadonlyArray<TaskDefinition>; recordedExitCode?: number } = {}
 ) {
   const graphs = yield* Constellations;
-  yield* setup(undefined, "codex", tasks);
+  yield* setup(undefined, "codex", options.tasks);
   yield* graphs.command(
     { kind: "session", sessionId: LEAD },
     commandId(),
@@ -114,6 +132,9 @@ const held = Effect.fnUntraced(function* (
       ],
     })
   );
+
+  if (options.recordedExitCode !== undefined) yield* recordCheck(options.recordedExitCode);
+
   yield* graphs.command(
     { kind: "session", sessionId: WORKER },
     commandId(),
@@ -139,8 +160,8 @@ const approve = (inspection: { readonly id: string; readonly sessionId: SessionI
   );
 
 const CHECK = new ToolCallReference({
-  hostId: HOST,
-  sessionId: LEAD,
+  hostId: LOCAL.hostId,
+  sessionId: LOCAL.sessionId,
   turnId: TurnId.make("check"),
   itemId: "check",
 });
@@ -159,7 +180,7 @@ const verifiedClaim = new Claim({
 });
 
 /** The command the receipt names, as the Daemon recorded it in a Turn of this Host. */
-const recordCheck = (exitCode = 0) =>
+const recordCheck = (exitCode: number) =>
   Effect.flatMap(EventStore, (store) =>
     store.commit({
       commandId: commandId(),
@@ -168,7 +189,7 @@ const recordCheck = (exitCode = 0) =>
           DomainEvent.cases.TurnStarted.make({
             turn: new Turn({
               id: CHECK.turnId,
-              sessionId: LEAD,
+              sessionId: CHECK.sessionId,
               index: 0,
               prompt: "check",
               attachments: [],
@@ -182,14 +203,14 @@ const recordCheck = (exitCode = 0) =>
             }),
           }),
           DomainEvent.cases.TurnItemCompleted.make({
-            sessionId: LEAD,
+            sessionId: CHECK.sessionId,
             turnId: CHECK.turnId,
             subagentId: null,
             item: TurnItem.cases.CommandExecution.make({
               id: CHECK.itemId,
               command: "bun test",
-              cwd: "/tmp",
-              output: "pass",
+              cwd: LOCAL.worktree,
+              output: exitCode === 0 ? "pass" : "fail",
               exitCode,
               status: "completed",
             }),
@@ -266,8 +287,7 @@ test("a granted approval of a Claim with a Verified receipt resolves it as a Lea
 
   const [attempt] = await w.run(
     Effect.gen(function* () {
-      const inspection = yield* held(true, verifiedClaim);
-      yield* recordCheck();
+      const inspection = yield* held(true, verifiedClaim, { recordedExitCode: 0 });
       yield* approve(inspection);
 
       return yield* attempts;
@@ -285,18 +305,20 @@ test("in a checks Loop a granted approval of a Claim whose recorded check failed
 
   const graph = await w.run(
     Effect.gen(function* () {
-      const inspection = yield* held(true, verifiedClaim, [
-        new TaskDefinition({
-          id: L,
-          title: "Until the checks pass",
-          brief: "",
-          kind: "task",
-          loop: { until: ExitCondition.cases.Checks.make({}), cap: 3 },
-        }),
-        new TaskDefinition({ id: A, title: "A", brief: "Run A", kind: "task", parent: L }),
-      ]);
+      const inspection = yield* held(true, verifiedClaim, {
+        recordedExitCode: 1,
+        tasks: [
+          new TaskDefinition({
+            id: L,
+            title: "Until the checks pass",
+            brief: "",
+            kind: "task",
+            loop: { until: ExitCondition.cases.Checks.make({}), cap: 3 },
+          }),
+          new TaskDefinition({ id: A, title: "A", brief: "Run A", kind: "task", parent: L }),
+        ],
+      });
 
-      yield* recordCheck(1);
       yield* approve(inspection);
 
       return (yield* (yield* EventStore).model).constellations.get(CID)!.graph;
@@ -424,8 +446,8 @@ test("a granted approval after the Constellation completed merges nothing", asyn
 
 test("a granted approval of a remote worker's Claim weighs the receipts its Host relayed, then merges", async () => {
   const remote = new ToolCallReference({
-    hostId: HostId.make("remote"),
-    sessionId: WORKER,
+    hostId: REMOTE.hostId,
+    sessionId: REMOTE.sessionId,
     turnId: TurnId.make("remote-check"),
     itemId: "remote-check",
   });
@@ -433,7 +455,7 @@ test("a granted approval of a remote worker's Claim weighs the receipts its Host
   const item = TurnItem.cases.CommandExecution.make({
     id: remote.itemId,
     command: "bun test",
-    cwd: "/work",
+    cwd: REMOTE.worktree,
     output: "pass",
     exitCode: 0,
     status: "completed",
@@ -453,7 +475,11 @@ test("a granted approval of a remote worker's Claim weighs the receipts its Host
   });
 
   // The item is in no Turn of this Host: only the worker Host's outbox vouches for it.
-  const runtime = recording(false, Effect.void, [{ reference: remote, item }]);
+  const runtime = recording(false, Effect.void, {
+    attempt: REMOTE,
+    check: { reference: remote, item },
+  });
+
   const w = world(":memory:", { runtime: runtime.layer });
 
   const [attempt] = await w.run(

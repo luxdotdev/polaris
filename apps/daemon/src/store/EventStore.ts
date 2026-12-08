@@ -446,8 +446,8 @@ export class EventStore extends Context.Service<
         readEvents,
         readVulnerabilityEvents: (workspaceId, upTo) =>
           sql<EventRow>`SELECT sequence, occurred_at, command_id, payload FROM events
-            WHERE event_type IN ${sql.in(VULNERABILITY_EVENT_TAGS.filter((tag) => tag !== "SweepStarted" && tag !== "SweepFinished"))}
-              AND COALESCE(json_extract(payload, '$.workspaceId'), json_extract(payload, '$.vulnerability.workspaceId')) = ${workspaceId}
+            WHERE event_type IN ${sql.in([...VULNERABILITY_EVENT_TAGS])}
+              AND COALESCE(json_extract(payload, '$.workspaceId'), json_extract(payload, '$.vulnerability.workspaceId'), json_extract(payload, '$.sweep.workspaceId')) = ${workspaceId}
               AND sequence <= ${upTo} AND sequence > (
                 SELECT COALESCE(MAX(sequence), 0) FROM events WHERE event_type = 'WorkspaceRemoved'
                   AND sequence <= ${upTo} AND json_extract(payload, '$.workspaceId') = ${workspaceId}

@@ -8,6 +8,7 @@ import {
   higherSeverity,
   highestSeverity,
   recordNumber,
+  reopensFixed,
   Sweep,
   SweepCredit,
   type SweepId,
@@ -283,9 +284,14 @@ const standingOf = (v: Vulnerability, open: boolean) =>
 
 type Of<T extends VulnerabilityEvent["_tag"]> = Extract<VulnerabilityEvent, { readonly _tag: T }>;
 
-const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string) =>
-  changeSweep(
-    changeVulnerability(book, e.vulnerabilityId, at, (v) => {
+const standingId = (book: VulnerabilityBook, id: VulnerabilityId) =>
+  resolveVulnerability(book, id)?.id ?? id;
+
+const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string) => {
+  const id = standingId(book, e.vulnerabilityId);
+
+  return changeSweep(
+    changeVulnerability(book, id, at, (v) => {
       const credits = joinCredits(v.credits, [
         new SweepCredit({ sweepId: e.sweepId, severity: e.severity, at }),
       ]);
@@ -310,11 +316,13 @@ const found = (book: VulnerabilityBook, e: Of<"VulnerabilityFound">, at: string)
       };
     }),
     e.sweepId,
-    (sweep) => ({ found: withId(sweep.found, e.vulnerabilityId) })
+    (sweep) => ({ found: withId(sweep.found, id) })
   );
+};
 
 const updated = (book: VulnerabilityBook, e: Of<"VulnerabilityUpdated">, at: string) => {
-  const fix = book.vulnerabilities.get(e.vulnerabilityId)?.status === "open" ? e.fix : null;
+  const id = standingId(book, e.vulnerabilityId);
+  const fix = book.vulnerabilities.get(id)?.status === "open" ? e.fix : null;
 
   if (
     e.fix !== null &&
@@ -325,7 +333,7 @@ const updated = (book: VulnerabilityBook, e: Of<"VulnerabilityUpdated">, at: str
   )
     return book;
 
-  return changeVulnerability(book, e.vulnerabilityId, at, (v) => ({
+  return changeVulnerability(book, id, at, (v) => ({
     evidence: joinEvidence(v.evidence, e.evidence),
     suggestedFix: e.suggestedFix ?? v.suggestedFix,
     fixes: fix === null ? v.fixes : [...v.fixes, fix],
@@ -343,10 +351,13 @@ const dismissalProposed = (
   book: VulnerabilityBook,
   e: Of<"VulnerabilityDismissalProposed">,
   at: string
-) =>
-  book.vulnerabilities.get(e.vulnerabilityId)?.status === "open"
-    ? changeVulnerability(book, e.vulnerabilityId, at, () => ({ proposedDismissal: e.proposal }))
+) => {
+  const id = standingId(book, e.vulnerabilityId);
+
+  return book.vulnerabilities.get(id)?.status === "open"
+    ? changeVulnerability(book, id, at, () => ({ proposedDismissal: e.proposal }))
     : book;
+};
 
 const renamed = (
   ids: ReadonlyArray<VulnerabilityId>,
@@ -360,14 +371,45 @@ const renamed = (
       )
     : ids;
 
+const withoutFound = (
+  ids: ReadonlyArray<VulnerabilityId>,
+  found: ReadonlyArray<VulnerabilityId>
+) => {
+  if (ids.length === 0 || found.length === 0) return ids;
+  const hits = new Set(found);
+
+  return ids.filter((id) => !hits.has(id));
+};
+
+// A hidden merge or status change can supersede a pair's intent in another replay.
+const pairedReopens = (from: Vulnerability, into: Vulnerability): boolean | null => {
+  if (from.status === into.status) return false;
+
+  if (from.status === "dismissed" || into.status === "dismissed") return null;
+  const [open, fixed] = from.status === "open" ? [from, into] : [into, from];
+
+  return open.credits.some((credit) => reopensFixed(fixed, credit.sweepId))
+    ? into.status === "fixed"
+    : null;
+};
+
 /** `into` takes what `from` holds; `from` and the records merged into it point at `into`. */
 const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: string) => {
   const from = book.vulnerabilities.get(e.from);
   const into = book.vulnerabilities.get(e.into);
 
-  if (from === undefined || into === undefined) return book;
+  if (
+    from === undefined ||
+    into === undefined ||
+    from.mergedInto !== null ||
+    into.mergedInto !== null
+  )
+    return book;
+  const reopens = e.pairing == null ? e.reopens : pairedReopens(from, into);
+
+  if (reopens === null) return book;
   const credits = joinCredits(from.credits, into.credits);
-  const standing = standingOf(into, e.reopens);
+  const standing = standingOf(into, reopens);
   const locations = joinLocations(into.locations, from.locations);
 
   const joined = patchVulnerability(into, {
@@ -419,7 +461,16 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
         lists.noLongerFound === sweep.noLongerFound &&
         lists.fixed === sweep.fixed;
 
-      return [id, same ? sweep : patchSweep(sweep, lists)];
+      return [
+        id,
+        same
+          ? sweep
+          : patchSweep(sweep, {
+              found: lists.found,
+              noLongerFound: withoutFound(lists.noLongerFound, lists.found),
+              fixed: withoutFound(lists.fixed, lists.found),
+            }),
+      ];
     })
   );
 
@@ -448,23 +499,61 @@ const recorded = (book: VulnerabilityBook, e: Of<"VulnerabilityRecorded">): Vuln
   );
 };
 
+const confirmedBy = (
+  book: VulnerabilityBook,
+  requested: VulnerabilityId,
+  sweepId: SweepId,
+  at: string
+) => {
+  const id = standingId(book, requested);
+
+  return changeSweep(
+    changeVulnerability(book, id, at, () => ({
+      status: "fixed",
+      fixedBy: sweepId,
+      proposedDismissal: null,
+    })),
+    sweepId,
+    (sweep) => ({ fixed: withId(sweep.fixed, id) })
+  );
+};
+
+const finished = (
+  book: VulnerabilityBook,
+  e: Of<"SweepFinished">,
+  at: string,
+  includeViewOnly: boolean
+) => {
+  const next = changeSweep(book, e.sweepId, (sweep) => ({
+    coverage: e.coverage,
+    noLongerFound: withoutFound(
+      [...new Set(e.noLongerFound.map((id) => standingId(book, id)))],
+      sweep.found
+    ),
+    endedAt: at,
+  }));
+
+  return includeViewOnly
+    ? (e.viewConfirmations ?? []).reduce(
+        (visible, id) => confirmedBy(visible, id, e.sweepId, at),
+        next
+      )
+    : next;
+};
+
 /** Fold one Vulnerability event, recorded `at`, into its Workspace's book. */
 export const foldVulnerabilityEvent = (
   book: VulnerabilityBook,
   event: VulnerabilityEvent,
-  at: string
+  at: string,
+  includeViewOnly = false
 ): VulnerabilityBook =>
   Match.valueTags(event, {
     SweepStarted: ({ sweep }) =>
       book.sweeps.has(sweep.id)
         ? book
         : { ...book, sweeps: new Map([...book.sweeps, [sweep.id, sweep]]) },
-    SweepFinished: (e) =>
-      changeSweep(book, e.sweepId, () => ({
-        coverage: e.coverage,
-        noLongerFound: e.noLongerFound,
-        endedAt: at,
-      })),
+    SweepFinished: (e) => finished(book, e, at, includeViewOnly),
     VulnerabilityRecorded: (e) => recorded(book, e),
     VulnerabilityFound: (e) => found(book, e, at),
     VulnerabilityUpdated: (e) => updated(book, e, at),
@@ -481,16 +570,7 @@ export const foldVulnerabilityEvent = (
         ...reopened,
         proposedDismissal: null,
       })),
-    VulnerabilityFixed: (e) =>
-      changeSweep(
-        changeVulnerability(book, e.vulnerabilityId, at, () => ({
-          status: "fixed",
-          fixedBy: e.sweepId,
-          proposedDismissal: null,
-        })),
-        e.sweepId,
-        (sweep) => ({ fixed: withId(sweep.fixed, e.vulnerabilityId) })
-      ),
+    VulnerabilityFixed: (e) => confirmedBy(book, e.vulnerabilityId, e.sweepId, at),
     VulnerabilitiesMerged: (e) => merged(book, e, at),
   });
 
