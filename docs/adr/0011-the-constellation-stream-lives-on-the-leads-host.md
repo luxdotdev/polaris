@@ -75,6 +75,12 @@ file descriptor against the expected path on macOS and Linux, rejecting a mismat
 before reading. Every read is bounded and checks the content hash and both stream
 byte counts, which also bind the bytes on platforms without a descriptor-path check.
 
+**fx Worker profile MCP (ENG-1303).** Polaris opts Workers into fx's profile MCP servers
+with `profileMcpServers`; fx owns the connections and sign-ins. In `auto`, fx's own permission
+rules and safety reviewer decide profile MCP calls without a second Polaris approval. In
+`supervised` (fx `ask`), fx sends unresolved calls through Polaris's approval path.
+`full-access` intentionally runs without permission prompts.
+
 The formal model is `packages/spec/constellations.qnt`: `commit`, `enqueue`,
 `relay`, `handover`, `onlyOwnerCommits`, `outboxAppliedExactlyOnce` and
 `noOldLeadDelivery`. It abstracts bundle bytes and binding cryptography; real
