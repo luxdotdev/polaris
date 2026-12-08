@@ -3,7 +3,6 @@ import { DomainEvent, SweepId, Workspace, type SessionId } from "@polaris/protoc
 import { Effect, Predicate } from "effect";
 import { CID, LEAD, WS, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
-import { worktreeIdFor } from "../../engine/decider.ts";
 import { sessionVulnerabilityTools } from "../../mcp/sessions/vulnerabilities.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { v } from "../../vulnerabilities/decider.testing.ts";
@@ -26,7 +25,7 @@ const one = draft(SR1, "w1", ONE);
 const two = draft(SR2, "w2", TWO);
 
 const worker = (id: SessionId, cwd: string, harness: string) =>
-  fixtureSession(id, WS, harness, null, { cwd, worktreeId: worktreeIdFor(cwd) });
+  fixtureSession(id, WS, harness, null, { cwd, worktreeId: null });
 
 const run = <A, E>(program: Effect.Effect<A, E, EventStore | Vulnerabilities>) =>
   Effect.runPromise(program.pipe(Effect.provide(layerAt(":memory:"))));

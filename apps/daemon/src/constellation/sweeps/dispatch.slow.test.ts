@@ -457,7 +457,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           for (const driver of [codex, claude])
             yield* tool(driver, "sweep_finish", { clean: ["apps/api/health.ts"], notChecked: [] });
 
-          const book = yield* vulnerabilities.book(WS, undefined, attempts[1]!.sessionId);
+          const book = yield* vulnerabilities.agentBook(WS, attempts[1]!.sessionId);
 
           const sides = (sessionId: SessionId) =>
             [...book.sweeps.values()].find((sweep) => sweep.sessionId === sessionId)?.pairing;

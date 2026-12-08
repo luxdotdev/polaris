@@ -20,15 +20,15 @@ import {
   VulnerabilityLink,
   VulnerabilityRefused,
   type WorkspaceId,
-  type WorktreeId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { hidesVulnerability, type PairedSweeps } from "../constellation/sweeps/index.ts";
 import {
   byFingerprint,
   originField,
-  worktreeField,
+  checkoutFields,
   resolveVulnerability,
+  type SweepCheckout,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
@@ -36,10 +36,9 @@ import { decideImport } from "./import/decide.ts";
 import { overBudget } from "./listSize.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
-export interface Deciding {
+export interface Deciding extends SweepCheckout {
   readonly book: VulnerabilityBook;
   readonly workspaceId: WorkspaceId;
-  readonly worktreeId?: WorktreeId | undefined;
   readonly numbers?: { readonly sweep: number; readonly vulnerability: number };
   readonly preExisting?: ((locations: Vulnerability["locations"]) => boolean) | undefined;
   readonly caller: VulnerabilityCaller;
@@ -214,7 +213,7 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
     const sweep = new Sweep({
       id: SweepId.make(`S-${d.numbers?.sweep ?? d.book.sweeps.size + 1}`),
       workspaceId: d.workspaceId,
-      ...worktreeField(d.worktreeId),
+      ...checkoutFields(d),
       sessionId: agent.sessionId,
       harness: agent.harness,
       model: agent.model,

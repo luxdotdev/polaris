@@ -18,7 +18,16 @@ history. The event log and SQL rows keep their existing Workspace keys and numbe
 ids stay stable and unique within a Workspace, and gaps in a Worktree's list are normal. The Daemon
 selects the checkout book before ranking, deduplicating, reading or mutating it. Client RPCs select a
 Worktree by id; omitting it selects the Workspace directory. Agent tools infer the checkout from the
-Agent Session and do not accept it as input.
+Agent Session and do not accept it as input. A session in a subdirectory uses the containing Worktree.
+The Workspace book is available to Agent Sessions working in its directory. Review Checkouts and
+unidentified checkouts are refused with `E-CHECKOUT-UNSUPPORTED`; neither falls back to that book.
+
+The public Worktree id still names its path. A Sweep also records the checkout generation: zero
+until the first recorded removal, then the sequence of the last `WorktreeRemoved` event. Removal
+closes that generation, even when the next checkout has the same path, branch and HEAD. A watch
+on that Worktree resets to a new snapshot. Unstamped Worktree Sweeps are not migrated into a live
+checkout book. The numbered records stay in the Workspace's log and published paired review
+history remains visible through the separately authorized review scope.
 
 `preExisting: true` labels a record whose reported code was already there. At the first record, the
 Daemon compares the Sweep's checkout (including staged and unstaged changes) with the first

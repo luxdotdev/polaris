@@ -89,6 +89,8 @@ export interface ReadModel {
   readonly hostResources?: ResourcesModel;
   readonly workspaces: ReadonlyMap<WorkspaceId, Workspace>;
   readonly worktrees: ReadonlyMap<WorktreeId, Worktree>;
+  /** Checkout generations, named by their last WorktreeRemoved sequence. */
+  readonly worktreeGenerations?: ReadonlyMap<WorkspaceId, ReadonlyMap<WorktreeId, number>>;
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
   /** Review Checkouts not yet removed. Risk Summaries and Verdicts are in SQL only (`review.ts`). */
   readonly reviewCheckouts: ReadonlyMap<ReviewCheckoutId, ReviewCheckout>;
@@ -182,6 +184,7 @@ const upsertTurn = (turns: ReadonlyArray<Turn>, turn: Turn): ReadonlyArray<Turn>
 /** The model an event is folded into, and what its envelope says about it. */
 interface Fold {
   readonly model: ReadModel;
+  readonly sequence: number;
   readonly at: string;
   /** The event records a Client's command (it carries a command id). */
   readonly byClient: boolean;
@@ -504,8 +507,16 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
     ({ worktree }) =>
     ({ model }) => ({ ...model, worktrees: withMap(model.worktrees, worktree.id, worktree) }),
   WorktreeRemoved:
-    ({ worktreeId }) =>
-    ({ model }) => ({ ...model, worktrees: withMap(model.worktrees, worktreeId, undefined) }),
+    ({ workspaceId, worktreeId }) =>
+    ({ model, sequence }) => ({
+      ...model,
+      worktrees: withMap(model.worktrees, worktreeId, undefined),
+      worktreeGenerations: withMap(
+        model.worktreeGenerations ?? new Map(),
+        workspaceId,
+        withMap(model.worktreeGenerations?.get(workspaceId) ?? new Map(), worktreeId, sequence)
+      ),
+    }),
   SessionCreated: (event) =>
     createSession({ ...event, session: patchSession(event.session, { starter: event.starter }) }),
   SessionGrantRemembered: (event) => (fold) => {
@@ -714,6 +725,7 @@ export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel =>
   const next = apply(envelope.event)({
     model,
     at: envelope.occurredAt,
+    sequence: envelope.sequence,
     byClient: envelope.commandId !== null,
   });
 
@@ -736,7 +748,8 @@ export const foldSession = (
     sessions: record === undefined ? new Map() : new Map([[sessionId, record]]),
   };
 
-  for (const event of events) model = apply(event)({ model, at: occurredAt, byClient: false });
+  for (const event of events)
+    model = apply(event)({ model, at: occurredAt, byClient: false, sequence: 0 });
 
   return model.sessions.get(sessionId);
 };
