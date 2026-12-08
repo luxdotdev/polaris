@@ -1,8 +1,4 @@
-import {
-  SHARED_MEMORY_OUTCOME_META,
-  SharedMemoryToolOutcome,
-  type TurnItem,
-} from "@polaris/protocol";
+import { SHARED_MEMORY_OUTCOME_META, SharedMemoryToolOutcome, TurnItem } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { plural } from "../format.ts";
 import { polarisMcpTool } from "./index.ts";
@@ -38,14 +34,15 @@ const decodeFxResult = Schema.decodeUnknownOption(
 
 type ToolCall = Extract<TurnItem, { readonly _tag: "ToolCall" }>;
 
-const fxResult = (item: ToolCall) => {
+const fxEnvelope = (item: ToolCall) => {
   if (item.mcp !== null) return Option.none();
   const envelope = decodeFxEnvelope(item.output);
 
-  return Option.isSome(envelope) && envelope.value.tool === item.name
-    ? decodeFxResult(envelope.value.result)
-    : Option.none();
+  return Option.filter(envelope, ({ tool }) => tool === item.name);
 };
+
+const fxResult = (item: ToolCall) =>
+  Option.flatMap(fxEnvelope(item), ({ result }) => decodeFxResult(result));
 
 const TOOL_FOR_OPERATION = {
   recall: "recall",
@@ -68,6 +65,25 @@ export const memoryOutcomeOf = (item: ToolCall, live: boolean) => {
   const outcome = recorded.value._meta[SHARED_MEMORY_OUTCOME_META];
 
   return TOOL_FOR_OPERATION[outcome.operation] === tool ? outcome : null;
+};
+
+/**
+ * A confirmed fx Memory call read as the Polaris call it carries, so its row is Claude's and
+ * Codex's; the caller keeps the recorded call for Show raw. Null for any other call.
+ */
+export const fxMemoryCall = (item: ToolCall): ToolCall | null => {
+  const tool = FX_MEMORY_TOOLS.get(item.name);
+  const envelope = fxEnvelope(item);
+
+  if (tool === undefined || Option.isNone(envelope) || memoryOutcomeOf(item, false) == null)
+    return null;
+
+  return TurnItem.cases.ToolCall.make({
+    ...item,
+    name: `mcp__polaris__${tool}`,
+    mcp: { server: "polaris", tool },
+    output: JSON.stringify(envelope.value.result),
+  });
 };
 
 const VERBS = { recall: "recalled", write: "wrote", update: "updated", forget: "forgot" } as const;
