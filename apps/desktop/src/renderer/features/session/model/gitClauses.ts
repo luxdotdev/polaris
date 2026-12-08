@@ -48,41 +48,61 @@ const pushClause = (branches: ReadonlyArray<string>, remote: string | null): str
   return remote === null ? `pushed to ${where}` : `pushed to ${where} on ${remote}`;
 };
 
-type Pushed = Extract<GitResult, { kind: "pushed" }>;
+/** Neighbouring results of one kind, read as one clause: commits, or pushes to one remote. */
+type Group =
+  | { readonly kind: "committed"; readonly shas: Array<string> }
+  | { readonly kind: "pushed"; readonly remote: string | null; readonly branches: Array<string> }
+  | Extract<GitResult, { kind: "opened" }>;
 
-/** Pushes to one remote read as one clause, in the order of their first push. */
-const pushClauses = (pushes: ReadonlyArray<Pushed>): ReadonlyArray<string> => {
-  const byRemote = new Map<string | null, Array<string>>();
+const joins = (group: Group | undefined, result: GitResult): boolean => {
+  if (group?.kind === "committed") return result.kind === "committed";
 
-  for (const push of pushes) {
-    const branches = byRemote.get(push.remote) ?? [];
+  return group?.kind === "pushed" && result.kind === "pushed" && group.remote === result.remote;
+};
 
-    for (const branch of push.branches) if (!branches.includes(branch)) branches.push(branch);
-    byRemote.set(push.remote, branches);
-  }
+const added = (group: Group, result: GitResult) => {
+  if (group.kind === "committed" && result.kind === "committed") group.shas.push(result.sha);
+  else if (group.kind === "pushed" && result.kind === "pushed")
+    for (const branch of result.branches)
+      if (!group.branches.includes(branch)) group.branches.push(branch);
+};
 
-  return [...byRemote].map(([remote, branches]) => pushClause(branches, remote));
+const groupOf = (result: GitResult): Group => {
+  if (result.kind === "committed") return { kind: "committed", shas: [result.sha] };
+
+  if (result.kind === "pushed")
+    return { kind: "pushed", remote: result.remote, branches: [...result.branches] };
+
+  return result;
+};
+
+const clauseOf = (group: Group): ReadonlyArray<SummaryPart> => {
+  if (group.kind === "committed") return [text(commitClause(group.shas))];
+
+  if (group.kind === "pushed") return [text(pushClause(group.branches, group.remote))];
+
+  const { title, number, url } = group;
+
+  return [text("opened "), { kind: "pr", title, number, url }];
 };
 
 /**
- * The clauses of `results`: commits, then pushes, then each PR opened, each part of the
- * sentence's comma list. A clause's parts follow one another; `", "` separates clauses.
+ * The clauses of `results`, in the order the steps ran, each part of the sentence's comma list.
+ * Neighbouring commits merge, as do neighbouring pushes to one remote.
  */
 export const gitClauses = (
   results: ReadonlyArray<GitResult>
 ): ReadonlyArray<ReadonlyArray<SummaryPart>> => {
-  const shas = results.flatMap((r) => (r.kind === "committed" ? [r.sha] : []));
-  const pushes = results.filter((r): r is Pushed => r.kind === "pushed");
-  const prs = results.flatMap((r) => (r.kind === "opened" ? [r] : []));
+  const groups: Array<Group> = [];
 
-  return [
-    ...(shas.length === 0 ? [] : [[text(commitClause(shas))]]),
-    ...pushClauses(pushes).map((clause) => [text(clause)]),
-    ...prs.map(({ title, number, url }): ReadonlyArray<SummaryPart> => [
-      text("opened "),
-      { kind: "pr", title, number, url },
-    ]),
-  ];
+  for (const result of results) {
+    const last = groups.at(-1);
+
+    if (last !== undefined && joins(last, result)) added(last, result);
+    else groups.push(groupOf(result));
+  }
+
+  return groups.map(clauseOf);
 };
 
 /** Clauses joined into one summary, its first letter capitalized. */

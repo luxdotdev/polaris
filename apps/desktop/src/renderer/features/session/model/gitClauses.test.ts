@@ -106,6 +106,16 @@ describe("git results in a tool run's summary", () => {
     ]);
   });
 
+  test("clauses keep the order the steps ran: a push, then a commit", () => {
+    const pushFirst = shell(
+      "o",
+      "git push && git commit -m 'Round totals'",
+      "To github.com:acme/billing-api.git\n   0a0a0a0..1a2b3c4  main -> main\n[main 5d6e7f8] Round totals\n 1 file changed"
+    );
+
+    expect(summaries([pushFirst])).toEqual(["Pushed to main, committed 5d6e7f8"]);
+  });
+
   test("a failed git command keeps its own row", () => {
     const failed = shell(
       "f",

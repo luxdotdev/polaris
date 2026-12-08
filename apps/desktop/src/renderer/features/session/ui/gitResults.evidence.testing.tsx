@@ -1,6 +1,7 @@
 /**
  * Evidence for git results in a tool run's summary (ENG-1302): runs folded and open, a lone
- * git command and a failed chain, through the real `EntryView`. `?theme=light` switches the look.
+ * git command, a long title and a failed chain, through the real `EntryView`. `?theme=light` switches
+ * the look; `?width=448` narrows the pane.
  */
 import "../../../styles.css";
 import "../../../app/slots.tsx";
@@ -78,6 +79,19 @@ const SECTIONS: ReadonlyArray<readonly [string, ReadonlyArray<ItemView>]> = [
     ],
   ],
   [
+    "A long title and branch",
+    [
+      shell(
+        "l",
+        `git push -u origin invoice-export-with-rounding-and-currency-totals && gh pr create --title "Export invoices as CSV with rounded totals per currency and a summary row" --fill`,
+        `To github.com:acme/billing-api.git
+ * [new branch]      invoice-export-with-rounding-and-currency-totals -> invoice-export-with-rounding-and-currency-totals
+https://github.com/acme/billing-api/pull/4821
+`
+      ),
+    ],
+  ],
+  [
     "A failed chain",
     [
       shell(
@@ -97,7 +111,11 @@ hint: before pushing again.`,
   ],
 ];
 
-const light = new URLSearchParams(location.search).get("theme") === "light";
+const params = new URLSearchParams(location.search);
+
+const light = params.get("theme") === "light";
+
+const width = Number(params.get("width") ?? 720);
 
 document.documentElement.dataset.theme = light ? "light" : "dark";
 
@@ -123,7 +141,11 @@ createRoot(root).render(
     }}
   >
     <TooltipProvider>
-      <div className="bg-bg text-text-default flex w-[720px] flex-col gap-4 p-5">
+      <div
+        className="bg-bg text-text-default flex flex-col gap-4 p-5"
+        style={{ width }}
+        data-testid="pane"
+      >
         {SECTIONS.map(([label, items]) => (
           <div key={label} className="flex flex-col gap-1.5">
             <div className="text-caption text-text-faint">{label}</div>

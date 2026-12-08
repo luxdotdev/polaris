@@ -54,7 +54,7 @@ const Run = ({ entry, ctx }: { entry: Extract<Entry, { kind: "run" }>; ctx: Cont
   return (
     <div className="flex flex-col" data-testid="tool-run">
       {/* The toggle lies under the line, so the PR link inside it stays its own control. */}
-      <div className="text-caption text-text-subtle hover:text-text-default relative flex h-6 min-w-0 items-center gap-2 self-start">
+      <div className="text-caption text-text-subtle hover:text-text-default relative flex h-6 max-w-full min-w-0 items-center gap-2 self-start">
         <button
           type="button"
           aria-expanded={open}
