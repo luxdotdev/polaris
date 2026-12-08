@@ -2,20 +2,32 @@
  * The checkout that holds a Constellation's lead branch: where Accept merges and a Gate runs.
  * Never the Workspace root's current branch unless that is the lead branch (docs/adr/0099).
  */
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { type Constellation, ConstellationTransferError } from "@polaris/protocol";
-import { gitText, HOOKS_OFF, resolveCommit } from "../git/git.ts";
+import { findRepoRoot, gitText, HOOKS_OFF, resolveCommit } from "../git/git.ts";
 import { gitStatus } from "../git/status.ts";
 import { listWorktrees, samePath } from "../git/WorktreeTracker.ts";
 
-/** `@` keeps it apart from Task worktrees, whose IDs are plain path components. */
-export const leadWorktreePath = (leadPath: string, constellationId: string) => {
-  if (!/^[a-zA-Z0-9_-]+$/.test(constellationId))
+const constellationPath = (root: string, id: string) => {
+  if (!/^[a-zA-Z0-9_-]+$/.test(id))
     throw new Error("Constellation IDs must be single path components");
 
-  return join(`${leadPath}.worktrees`, constellationId, "@lead");
+  return join(`${root}.worktrees`, id);
 };
+
+/** Legacy and retargeted lead worktrees keep their original path. */
+export const leadWorktreePath = (leadPath: string, constellationId: string) =>
+  join(constellationPath(leadPath, constellationId), "@lead");
+
+export const integrationWorktreePath = (root: string, id: string) =>
+  join(constellationPath(root, id), "integration");
+
+/** Distinct from a Task's default branch and from the Lead session's source branch. */
+export const integrationBranch = (id: string) => `polaris/integration/${id}/lead`;
+
+export const isIntegrationBranch = (branch: string) =>
+  /^polaris\/integration\/[a-zA-Z0-9_-]+\/lead$/.test(branch);
 
 /** The ref new work branches from and merges are checked against: the lead branch, else HEAD. */
 export const leadRef = (graph: Constellation) =>
@@ -90,6 +102,54 @@ export const currentBranch = async (leadPath: string) => (await gitStatus(leadPa
 const refused = (code: string, message: string, fix: string) =>
   new ConstellationTransferError({ code, message, retryable: false, fix });
 
+const integrationPath = (root: string, id: string) => {
+  const path = integrationWorktreePath(root, id);
+
+  for (const piece of [`${root}.worktrees`, constellationPath(root, id), path]) {
+    if (lstatSync(piece, { throwIfNoEntry: false })?.isSymbolicLink())
+      return refused(
+        "E-LEAD-WORKTREE",
+        `${piece} is a symbolic link`,
+        "Move the link aside; Polaris needs its own integration worktree directory."
+      );
+  }
+
+  return path;
+};
+
+/** Provision the new Plan's integration branch at the starting commit without checking it out in the Lead's session. */
+export const startIntegration = async (cwd: string, id: string) => {
+  if ((await findRepoRoot(cwd)) === null) return undefined;
+  const head = await resolveCommit(cwd, "HEAD");
+
+  if (head === null) return undefined;
+  const worktrees = await listWorktrees(cwd);
+  const root = worktrees[0]?.path ?? cwd;
+  const path = integrationPath(root, id);
+
+  if (path instanceof ConstellationTransferError) return path;
+  const branch = integrationBranch(id);
+  const registered = worktrees.find((w) => samePath(w.path, path));
+
+  if (registered?.branch === branch && registered.head === head)
+    return (await foreignCheckout(cwd, path)) ?? branch;
+
+  if (
+    registered !== undefined ||
+    existsSync(path) ||
+    (await resolveCommit(cwd, `refs/heads/${branch}`)) !== null
+  )
+    return refused(
+      "E-LEAD-WORKTREE",
+      `The integration worktree or branch for ${id} already exists`,
+      `Keep the existing work and start a new Constellation with a different id.`
+    );
+
+  await gitText(cwd, [...HOOKS_OFF, "worktree", "add", "--quiet", "-b", branch, path, head]);
+
+  return branch;
+};
+
 /**
  * The Lead's checkout when it is on the lead branch, else the Daemon-owned lead worktree,
  * created or switched to it; refuses when another checkout holds the branch, or when the lead
@@ -106,10 +166,15 @@ export const leadCheckout = async (
 
   const worktrees = await listWorktrees(leadPath);
   const holder = worktrees.find((w) => w.branch === branch);
-  const path = leadWorktreePath(leadPath, graph.id);
+  const integrate = branch === integrationBranch(graph.id);
 
-  // Our own spelling, not git's, so each call returns the same string.
-  if (holder !== undefined && samePath(holder.path, leadPath)) return leadPath;
+  const path = integrate
+    ? integrationPath(worktrees[0]?.path ?? leadPath, graph.id)
+    : leadWorktreePath(leadPath, graph.id);
+
+  if (path instanceof ConstellationTransferError) return path;
+
+  if (!integrate && holder !== undefined && samePath(holder.path, leadPath)) return leadPath;
 
   // The lead worktree's registration alone is not trusted: its directory may have been swapped.
   if (holder !== undefined && samePath(holder.path, path))

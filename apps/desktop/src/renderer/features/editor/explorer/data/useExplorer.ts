@@ -1,5 +1,6 @@
 /** Everything the explorer shows for one Workspace, live: rows, changes, git and agents. */
 import { useMemo } from "react";
+import { useApp } from "../../../../shell/hooks.ts";
 import { changeRows, type ChangeRow } from "../model/changes.ts";
 import type { AgentMarks } from "../model/agents.ts";
 import { noMarks } from "../model/git.ts";
@@ -35,8 +36,14 @@ export const useExplorer = (
     [root, state.listings, state.expanded, marks, agents]
   );
 
-  useListings(key, hostKey, input);
-  useRefresh(key, hostKey, root);
+  const missing = useApp(
+    (s) => s.hostModels[hostKey]?.workspaces.get(workspaceId)?.missing === true
+  );
+
+  const enabled = !missing || root !== workspacePath;
+
+  useListings(key, hostKey, input, enabled);
+  useRefresh(key, hostKey, root, enabled);
   useReveal(key, hostKey, workspacePath, state.reveal);
 
   const rows = useMemo(() => treeRows(input), [input]);

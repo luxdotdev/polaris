@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { type ByteTransport, makeWire, type TransportError } from "@polaris/protocol";
-import { type Cause, Effect, Predicate, Queue, Schema, Stream, type Tracer } from "effect";
+import {
+  type ByteTransport,
+  ConstellationFinding,
+  ConstellationRejected,
+  makeWire,
+  type TransportError,
+} from "@polaris/protocol";
+import { Effect, type Cause, Predicate, Queue, Schema, Stream, type Tracer } from "effect";
 import { RpcClient } from "effect/rpc";
 import { connectRpc } from "../rpc.ts";
 import { selfSpanOf } from "./span.ts";
@@ -41,6 +47,38 @@ describe("gated Tracer", () => {
 
     expect(ended).toHaveLength(2);
   });
+});
+
+test("constellation.subscribe Self-Traces keep the failure tag and finding", async () => {
+  const { ended, tracer } = recorder({ value: true });
+
+  const refusal = new ConstellationRejected({
+    findings: [
+      new ConstellationFinding({
+        code: "E-NOT-FOUND",
+        message: "The constellation does not exist",
+        fix: "Start it with plan.",
+      }),
+    ],
+    graph: null,
+    revision: 0,
+  });
+
+  await Effect.runPromiseExit(
+    Stream.fail(Schema.encodeSync(ConstellationRejected)(refusal)).pipe(
+      Stream.withSpan("constellation.subscribe"),
+      Stream.runDrain,
+      Effect.withTracer(tracer)
+    )
+  );
+
+  expect(ended.map((span) => selfSpanOf(span, origin))).toMatchObject([
+    {
+      name: "constellation.subscribe",
+      status: "error",
+      statusMessage: "ConstellationRejected: E-NOT-FOUND: The constellation does not exist",
+    },
+  ]);
 });
 
 const Sent = Schema.Struct({

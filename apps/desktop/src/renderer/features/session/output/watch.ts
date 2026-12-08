@@ -6,8 +6,10 @@
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { useApp } from "../../../shell/hooks.ts";
+import { useApp, useConnection } from "../../../shell/hooks.ts";
+import type { AppState, AppStore } from "../../../store/store.ts";
 import { polaris } from "../../bridge.ts";
+import { workspacePathMissing } from "../workspacePresence.ts";
 
 /** A burst of writes (a formatter, a checkout) becomes one refetch. */
 export const SETTLE_MS = 250;
@@ -21,6 +23,8 @@ interface Watch {
   epoch: number;
   /** The Host announces `git.watch`; older Daemons have only the files feed. */
   git: boolean;
+  missing: boolean;
+  readonly offPresence: () => void;
   close: (() => void) | null;
   closeGit: (() => void) | null;
   settle: ReturnType<typeof setTimeout> | null;
@@ -56,18 +60,33 @@ const schedule = (key: string, watch: Watch) => {
   }, SETTLE_MS);
 };
 
-/** Git's feed ends quietly outside a repository; the files feed's reopen reopens it too. */
-const openGit = (key: string, watch: Watch, hostKey: string, root: string) => {
-  watch.closeGit?.();
+/** Detach both feeds before closing them; a queued callback may still be delivered. */
+const stopFeeds = (watch: Watch) => {
+  const close = watch.close;
+  const closeGit = watch.closeGit;
+  watch.close = null;
   watch.closeGit = null;
 
+  if (watch.settle !== null) clearTimeout(watch.settle);
+
+  if (watch.retry !== null) clearTimeout(watch.retry);
+  watch.settle = null;
+  watch.retry = null;
+  close?.();
+  closeGit?.();
+};
+
+/** Git's feed ends quietly outside a repository; the files feed's reopen reopens it too. */
+const openGit = (key: string, watch: Watch, hostKey: string, root: string) => {
   if (!watch.git) return;
 
   const close = polaris().subscribe(
     "git.watch",
     { hostKey, cwd: root },
     {
-      items: () => schedule(key, watch),
+      items: () => {
+        if (watch.closeGit === close) schedule(key, watch);
+      },
       end: () => {
         if (watch.closeGit === close) watch.closeGit = null;
       },
@@ -78,7 +97,7 @@ const openGit = (key: string, watch: Watch, hostKey: string, root: string) => {
 };
 
 const open = (key: string, watch: Watch, hostKey: string, root: string) => {
-  watch.close?.();
+  stopFeeds(watch);
   openGit(key, watch, hostKey, root);
 
   const close = polaris().subscribe(
@@ -86,6 +105,7 @@ const open = (key: string, watch: Watch, hostKey: string, root: string) => {
     { hostKey, root },
     {
       items: (batches) => {
+        if (watch.close !== close) return;
         watch.attempt = 0;
 
         if (batches.some((batch) => batch.some((change) => counts(change.path))))
@@ -101,36 +121,55 @@ const open = (key: string, watch: Watch, hostKey: string, root: string) => {
         watch.retry = setTimeout(() => {
           watch.retry = null;
 
-          if (watch.users === 0 || watch.close !== null) return;
+          if (watch.missing || watch.users === 0 || watch.close !== null) return;
           watch.attempt++;
           open(key, watch, hostKey, root);
-          bump(key);
         }, retryDelay(watch.attempt));
       },
     }
   );
 
   watch.close = close;
+  // Whatever changed while nobody watched shows now.
+  bump(key);
 };
 
 const release = (key: string, watch: Watch) => {
-  watch.close?.();
-  watch.closeGit?.();
-
-  if (watch.settle !== null) clearTimeout(watch.settle);
-
-  if (watch.retry !== null) clearTimeout(watch.retry);
   watches.delete(key);
+  watch.offPresence();
+
+  if (watch.linger !== null) clearTimeout(watch.linger);
+  stopFeeds(watch);
 };
 
-/** Holds the feeds for `root` while the returned release is uncalled; shared across users. */
-export const acquireWatch = (hostKey: string, root: string, epoch: number, git: boolean) => {
-  const key = watchKey(hostKey, root);
+const watchEpoch = (state: AppState, hostKey: string) => {
+  const status = state.hosts.find((h) => h.key === hostKey)?.status;
 
-  const watch = watches.get(key) ?? {
+  return status?.state === "connected" && status.capabilities.includes("files.watch")
+    ? status.epoch
+    : null;
+};
+
+const makeWatch = (app: AppStore, hostKey: string, root: string, epoch: number, git: boolean) => {
+  const key = watchKey(hostKey, root);
+  const workspaces = (state: AppState) => state.hostModels[hostKey]?.workspaces;
+
+  const watch: Watch = {
     users: 0,
     epoch,
     git,
+    missing: workspacePathMissing(app.getState(), hostKey, root),
+    offPresence: app.subscribe((state, previous) => {
+      if (workspaces(state) === workspaces(previous)) return;
+      const missing = workspacePathMissing(state, hostKey, root);
+
+      if (watch.missing === missing) return;
+      watch.missing = missing;
+
+      if (missing) stopFeeds(watch);
+      else if (watch.users > 0 && watchEpoch(state, hostKey) === watch.epoch)
+        open(key, watch, hostKey, root);
+    }),
     close: null,
     closeGit: null,
     settle: null,
@@ -139,26 +178,43 @@ export const acquireWatch = (hostKey: string, root: string, epoch: number, git: 
     linger: null,
   };
 
+  return watch;
+};
+
+/** Holds the feeds for `root` while the returned release is uncalled; shared across users. */
+export const acquireWatch = (
+  app: AppStore,
+  hostKey: string,
+  root: string,
+  epoch: number,
+  git: boolean
+) => {
+  const key = watchKey(hostKey, root);
+  const watch = watches.get(key) ?? makeWatch(app, hostKey, root, epoch, git);
+
   watches.set(key, watch);
   watch.users++;
 
   if (watch.linger !== null) clearTimeout(watch.linger);
   watch.linger = null;
 
-  if (watch.close === null || watch.epoch !== epoch || watch.git !== git) {
-    if (watch.retry !== null) clearTimeout(watch.retry);
-    watch.retry = null;
-    watch.epoch = epoch;
-    watch.git = git;
-    open(key, watch, hostKey, root);
-    // Whatever changed while nobody watched shows now.
-    bump(key);
-  }
+  const reopen = watch.close === null || watch.epoch !== epoch || watch.git !== git;
+  watch.epoch = epoch;
+  watch.git = git;
+
+  if (!watch.missing && reopen) open(key, watch, hostKey, root);
 
   return () => {
     watch.users--;
 
     if (watch.users > 0) return;
+
+    if (watch.missing) {
+      release(key, watch);
+
+      return;
+    }
+
     watch.linger = setTimeout(() => {
       if (watch.users === 0) release(key, watch);
     }, LINGER_MS);
@@ -169,33 +225,24 @@ export const acquireWatch = (hostKey: string, root: string, epoch: number, git: 
 export const filesTick = (hostKey: string, root: string) =>
   ticks.getState()[watchKey(hostKey, root)] ?? 0;
 
-/** The live connection's epoch: a new one means feeds must reopen. */
-const useEpoch = (hostKey: string) =>
-  useApp((s) => {
-    const status = s.hosts.find((h) => h.key === hostKey)?.status;
-
-    return status?.state === "connected" && status.capabilities.includes("files.watch")
-      ? status.epoch
-      : null;
-  });
-
 const useGitWatch = (hostKey: string) =>
   useApp(
     (s) =>
       s.hosts.find((h) => h.key === hostKey)?.status.capabilities.includes("git.watch") === true
   );
 
-/** Bumps when files or git's state under `root` change; 0 while there's nothing to watch. */
+/** Bumps on changes under `root`; keeps its last tick while the Workspace is missing. */
 export const useFilesTick = (hostKey: string, root: string | null): number => {
-  const epoch = useEpoch(hostKey);
+  const app = useConnection().store;
+  const epoch = useApp((s) => watchEpoch(s, hostKey));
   const git = useGitWatch(hostKey);
   const key = root === null ? "" : watchKey(hostKey, root);
 
   useEffect(() => {
     if (root === null || root === "" || epoch === null) return undefined;
 
-    return acquireWatch(hostKey, root, epoch, git);
-  }, [hostKey, root, epoch, git]);
+    return acquireWatch(app, hostKey, root, epoch, git);
+  }, [app, hostKey, root, epoch, git]);
 
   return useStore(ticks, (t) => t[key] ?? 0);
 };

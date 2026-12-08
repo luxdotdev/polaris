@@ -1,7 +1,7 @@
 /** Effect Spans as Self-Trace Spans (`SelfSpan`), and the W3C `traceparent` of a Span. */
 import type { SelfSpan, TraceAttributes, TraceParent } from "@polaris/protocol";
 import { TraceParent as TraceParentSchema } from "@polaris/protocol";
-import { Cause, Exit, Option, Predicate, Schema, Tracer } from "effect";
+import { Cause, Exit, Option, Predicate, Pull, Schema, Tracer } from "effect";
 
 export interface SelfSpanOrigin {
   /** `service.name`, e.g. `polaris-desktop-main`. */
@@ -30,16 +30,39 @@ const attributesOf = (entries: Iterable<readonly [string, unknown]>): TraceAttri
   return out;
 };
 
-const failureText = (exit: Exit.Exit<unknown, unknown>): string => {
-  if (Exit.isSuccess(exit)) return "";
-  const error = Cause.squash(exit.cause);
-  const text = Predicate.isError(error) ? error.message : String(error);
+const isTaggedFailure = Schema.is(
+  Schema.Struct({ _tag: Schema.String, message: Schema.optional(Schema.String) })
+);
 
-  return text.slice(0, STATUS_MESSAGE_CHARS);
+const isConstellationRejection = Schema.is(
+  Schema.Struct({
+    _tag: Schema.Literal("ConstellationRejected"),
+    findings: Schema.Array(Schema.Struct({ code: Schema.String, message: Schema.String })),
+  })
+);
+
+const errorText = (cause: Cause.Cause<unknown>): string => {
+  const error = Cause.squash(cause);
+
+  if (isConstellationRejection(error)) {
+    const first = error.findings[0];
+
+    return first === undefined ? error._tag : `${error._tag}: ${first.code}: ${first.message}`;
+  }
+
+  if (isTaggedFailure(error)) return error.message ? `${error._tag}: ${error.message}` : error._tag;
+
+  return Predicate.isError(error) ? error.message : String(error);
 };
 
-const isFailure = (exit: Exit.Exit<unknown, unknown>) =>
-  Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause);
+const spanFailure = (exit: Exit.Exit<unknown, unknown>) => {
+  if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) return null;
+  const completion = Pull.doneExitFromCause(exit.cause);
+
+  return Exit.isFailure(completion)
+    ? errorText(completion.cause).slice(0, STATUS_MESSAGE_CHARS)
+    : null;
+};
 
 /** The ended Span as `traces.ingestSelf` carries it; null while it is still running. */
 export const selfSpanOf = (span: Tracer.Span, origin: SelfSpanOrigin): SelfSpan | null => {
@@ -47,7 +70,7 @@ export const selfSpanOf = (span: Tracer.Span, origin: SelfSpanOrigin): SelfSpan 
 
   if (!Predicate.isTagged(status, "Ended")) return null;
   const { startTime, endTime, exit } = status;
-  const failed = isFailure(exit);
+  const failure = spanFailure(exit);
   const events = span instanceof Tracer.NativeSpan ? span.events : [];
 
   return {
@@ -56,8 +79,8 @@ export const selfSpanOf = (span: Tracer.Span, origin: SelfSpanOrigin): SelfSpan 
     parentId: Option.match(span.parent, { onNone: () => null, onSome: (parent) => parent.spanId }),
     name: span.name,
     kind: span.kind,
-    status: failed ? "error" : "unset",
-    statusMessage: failed ? failureText(exit) : "",
+    status: failure === null ? "unset" : "error",
+    statusMessage: failure ?? "",
     traceState: "",
     startTimeUnixNano: startTime.toString(),
     endTimeUnixNano: endTime.toString(),

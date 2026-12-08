@@ -414,6 +414,34 @@ const make = Effect.gen(function* () {
       ? store.hasCommandReceipt(commandId).pipe(Effect.orElseSucceed(() => false))
       : Effect.succeed(false);
 
+  const validateStarter = Effect.fnUntraced(function* (
+    model: ReadModel,
+    binding: ConstellationBinding,
+    input: ConstellationCommand
+  ) {
+    if (!Predicate.isTagged(input, "Plan") || input.start === undefined) return;
+    const record = model.constellations.get(input.constellationId);
+    const lead = model.sessions.get(input.start.leadSessionId);
+
+    if (
+      !model.workspaces.has(input.start.workspaceId) ||
+      lead?.session.workspaceId !== input.start.workspaceId ||
+      lead.session.state === "archived" ||
+      (binding.kind === "session" && binding.sessionId !== input.start.leadSessionId)
+    )
+      return yield* refusal(record, [
+        finding(
+          "E-LEAD",
+          "Start requires a live lead in the registered workspace",
+          "Omit start.workspaceId: plan starts in your own Workspace, led by your session."
+        ),
+      ]);
+
+    const unsupported = constellationRoleFinding(lead.session.harness, "Lead");
+
+    if (unsupported !== null) return yield* refusal(record, [unsupported]);
+  });
+
   /** Prepare against the model as it stands, then commit; a review step runs this fenced. */
   const committed = Effect.fnUntraced(function* (
     binding: ConstellationBinding,
@@ -433,21 +461,6 @@ const make = Effect.gen(function* () {
 
     const input = yield* resolveHeads(before, hostId, given);
 
-    const prepared: VerdictPreparation = Predicate.isTagged(input, "Inspect")
-      ? yield* prepareVerdict(
-          runtime,
-          (attempt) =>
-            Effect.zipWith(
-              Effect.mapError(checksOf(before, attempt.claim?.receipts ?? []), storeRefused),
-              runtime.relayedChecks?.(attempt) ?? Effect.succeed([]),
-              (local, relayed) => [...local, ...relayed]
-            ),
-          { binding, input, model: before, commandId }
-        )
-      : (yield* dispatchedBefore(input, commandId))
-        ? nothingPrepared
-        : yield* runtime.prepare(binding, input, before, commandId);
-
     const start = Predicate.isTagged(input, "Plan") ? input.start : undefined;
     const defaults = start === undefined ? ConstellationSettings.make({}) : yield* getDefaults;
     const navigatorOn = start?.settings?.navigator ?? defaults.navigator ?? false;
@@ -465,6 +478,69 @@ const make = Effect.gen(function* () {
         ? yield* selectLeadSeat(source, start.settings?.navigatorLead, defaults.navigatorLead)
         : null;
 
+    const decide = (
+      model: ReadModel,
+      prepared: VerdictPreparation,
+      recorded: ReadonlyArray<RecordedCheck>
+    ) => {
+      const record = model.constellations.get(input.constellationId);
+
+      const resourceHolders = [...(model.hostResources?.resources.values() ?? [])].map(
+        (resource) => ({
+          hostId: resource.hostId,
+          name: resource.name,
+          holders: [...(model.hostResources?.leases.values() ?? [])].filter(
+            (lease) => lease.resource === resource.name
+          ).length,
+        })
+      );
+
+      const ctx: ConstellationContext = {
+        ...prepared,
+        binding,
+        hostId,
+        now: new Date().toISOString(),
+        recordedChecks: recorded,
+        resourceHolders,
+        defaults,
+        occupiedSessions: occupied(model, input.constellationId),
+        offlineSessionIds: new Set(),
+        navigatorState: navigatorStateOf(model.sessions, record?.graph),
+        commanded: true,
+      };
+
+      return record === undefined && navigatorStarts(input, navigatorOn)
+        ? decideNavigatorStart(model, input, ctx, navigatorLead)
+        : withNavigatorRelease(record, decideConstellation(record, input, ctx));
+    };
+
+    // Validate a new graph before preparing its integration worktree outside the store batch.
+    if (
+      Predicate.isTagged(input, "Plan") &&
+      input.start !== undefined &&
+      !before.constellations.has(input.constellationId)
+    ) {
+      yield* validateStarter(before, binding, input);
+      const preflight = decide(before, nothingPrepared, []);
+
+      if (preflight.rejection !== null) return yield* preflight.rejection;
+    }
+
+    const prepared: VerdictPreparation = Predicate.isTagged(input, "Inspect")
+      ? yield* prepareVerdict(
+          runtime,
+          (attempt) =>
+            Effect.zipWith(
+              Effect.mapError(checksOf(before, attempt.claim?.receipts ?? []), storeRefused),
+              runtime.relayedChecks?.(attempt) ?? Effect.succeed([]),
+              (local, relayed) => [...local, ...relayed]
+            ),
+          { binding, input, model: before, commandId }
+        )
+      : (yield* dispatchedBefore(input, commandId))
+        ? nothingPrepared
+        : yield* runtime.prepare(binding, input, before, commandId);
+
     const commit = yield* store
       .commit({
         commandId,
@@ -472,28 +548,7 @@ const make = Effect.gen(function* () {
           function* (model: ReadModel) {
             const record = model.constellations.get(input.constellationId);
 
-            if (Predicate.isTagged(input, "Plan") && input.start !== undefined) {
-              const lead = model.sessions.get(input.start.leadSessionId);
-
-              if (
-                !model.workspaces.has(input.start.workspaceId) ||
-                lead?.session.workspaceId !== input.start.workspaceId ||
-                lead.session.state === "archived" ||
-                (binding.kind === "session" && binding.sessionId !== input.start.leadSessionId)
-              )
-                return yield* refusal(record, [
-                  finding(
-                    "E-LEAD",
-                    "Start requires a live lead in the registered workspace",
-                    "Omit start.workspaceId: plan starts in your own Workspace, led by your session."
-                  ),
-                ]);
-
-              const unsupported = constellationRoleFinding(lead.session.harness, "Lead");
-
-              if (unsupported !== null) return yield* refusal(record, [unsupported]);
-            }
-
+            yield* validateStarter(model, binding, input);
             yield* checkPlacedWorkerModes(record, model, hostId, prepared.attempts);
 
             // A verdict's Accept stands on the Claim's own receipts, as a Lead's Accept does.
@@ -508,34 +563,7 @@ const make = Effect.gen(function* () {
               ...(yield* checksOf(model, [...references(input), ...claimReceipts])),
             ];
 
-            const resourceHolders = [...(model.hostResources?.resources.values() ?? [])].map(
-              (resource) => ({
-                hostId: resource.hostId,
-                name: resource.name,
-                holders: [...(model.hostResources?.leases.values() ?? [])].filter(
-                  (lease) => lease.resource === resource.name
-                ).length,
-              })
-            );
-
-            const ctx: ConstellationContext = {
-              ...prepared,
-              binding,
-              hostId,
-              now: new Date().toISOString(),
-              recordedChecks: recorded,
-              resourceHolders,
-              defaults,
-              occupiedSessions: occupied(model, input.constellationId),
-              offlineSessionIds: new Set(),
-              navigatorState: navigatorStateOf(model.sessions, record?.graph),
-              commanded: true,
-            };
-
-            const decision =
-              record === undefined && navigatorStarts(input, navigatorOn)
-                ? decideNavigatorStart(model, input, ctx, navigatorLead)
-                : withNavigatorRelease(record, decideConstellation(record, input, ctx));
+            const decision = decide(model, prepared, recorded);
 
             if (decision.rejection !== null) return yield* decision.rejection;
 

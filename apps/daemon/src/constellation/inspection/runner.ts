@@ -15,7 +15,7 @@ import {
   type LogbookEntry,
   type SessionId,
 } from "@polaris/protocol";
-import { Clock, Context, Effect, Layer, Predicate, Scope } from "effect";
+import { Clock, Context, Effect, Layer, Predicate, Scope, Struct } from "effect";
 import { decideSession } from "../../engine/session.ts";
 import { inspectorRefusal } from "../../engine/supervisor.inspector.ts";
 import { driverCapabilities } from "../../harness/registry.ts";
@@ -32,6 +32,7 @@ import { newTurn, startedTurn } from "../delivery/turns.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationBranchStatus } from "../transfers/branches.ts";
 import { inspectorBrief } from "./brief.ts";
+import { InspectionCheckouts } from "./checkout.ts";
 import { claimDiff } from "./diff.ts";
 import { fenced } from "./fence.ts";
 import { remoteHeadDeadline } from "./wake.ts";
@@ -70,7 +71,7 @@ const held = (model: ReadModel, id: ConstellationId, attemptId: Attempt["id"], k
 const working = (session: SessionRecord | undefined) =>
   session?.turns.some((t) => t.status === "working") === true;
 
-/** The Inspector's session: the Constellation's own, on the worker's checkout when it is local. */
+/** The Inspector's session settings; its checkout is assigned before the session is created. */
 const inspectorSession = Effect.fnUntraced(function* (
   graph: Constellation,
   attempt: Attempt,
@@ -90,7 +91,7 @@ const inspectorSession = Effect.fnUntraced(function* (
     id: inspection.sessionId,
     workspaceId: graph.workspaceId,
     ...selectWorker(null, null, graph.settings.inspector ?? defaults.inspector, lead ?? BUILT_IN),
-    cwd: attempt.hostId === graph.hostId ? attempt.worktree : (lead?.cwd ?? attempt.worktree),
+    cwd: lead?.cwd ?? "",
     worktreeId: null,
     title: `${attempt.taskId} · inspection`,
     state: "dormant",
@@ -115,6 +116,7 @@ const inspectorSession = Effect.fnUntraced(function* (
 const make = Effect.gen(function* () {
   const logbook = yield* InspectorLogbookReader;
   const branches = yield* ConstellationBranchStatus;
+  const checkouts = yield* InspectionCheckouts;
   const store = yield* EventStore;
   const owner = yield* ConstellationOwner;
   const effects = yield* ConstellationSessionEffects;
@@ -154,7 +156,7 @@ const make = Effect.gen(function* () {
 
     if (task === undefined || claim === null) return "no Claim to read";
 
-    const session = yield* inspectorSession(
+    const candidate = yield* inspectorSession(
       graph,
       attempt,
       inspection,
@@ -163,11 +165,24 @@ const make = Effect.gen(function* () {
     );
 
     // A Harness that can't hold an Inspector to its checkout never gets the session.
-    const refusal = inspectorRefusal(driverCapabilities(session.harness), session.harness);
+    const refusal = inspectorRefusal(driverCapabilities(candidate.harness), candidate.harness);
 
     if (refusal !== null) return refusal.message;
 
     if (!(yield* harness.probe())) return "the Polaris MCP endpoint did not answer";
+
+    if (candidate.cwd === "") return "the Lead's repository is unavailable";
+
+    const checkout = yield* checkouts.open(candidate.cwd, inspection).pipe(
+      Effect.match({
+        onFailure: (error) => ({ error: error.message }),
+        onSuccess: (cwd) => ({ cwd }),
+      })
+    );
+
+    if ("error" in checkout) return `its Claim checkout could not be opened: ${checkout.error}`;
+    const { cwd } = checkout;
+    const session = new AgentSession(Struct.assign(candidate, { cwd }));
 
     yield* store.commit({
       commandId: CommandId.make(`${inspection.id}:session`),
@@ -184,6 +199,7 @@ const make = Effect.gen(function* () {
       attempt,
       claim,
       inspection,
+      checkout: cwd,
       diff: yield* claimDiff(session.cwd, attempt.base, claim.head),
       logbook: yield* logbook(graph.id, attempt.taskId),
     });
@@ -256,7 +272,7 @@ const make = Effect.gen(function* () {
   });
 
   /** An Inspector whose Inspection is over: stop its Turn, then archive its session. */
-  const close = Effect.fnUntraced(function* (session: SessionRecord) {
+  const close = Effect.fnUntraced(function* (graph: Constellation, session: SessionRecord) {
     const id = session.session.id;
 
     if (working(session)) {
@@ -284,6 +300,17 @@ const make = Effect.gen(function* () {
         },
       })
       .pipe(Effect.andThen(effects.retire(id)));
+
+    const repo = (yield* store.model).sessions.get(graph.leadSessionId)?.session.cwd;
+
+    if (repo !== undefined)
+      yield* checkouts
+        .release(repo, session.session.cwd, id)
+        .pipe(
+          Effect.catchTag("ConstellationTransferError", (error) =>
+            Effect.logWarning("Could not remove the Inspection checkout", error.message)
+          )
+        );
   });
 
   const reconcile = Effect.fnUntraced(function* (
@@ -296,7 +323,8 @@ const make = Effect.gen(function* () {
     const over = graph.state === "completed" || graph.state === "archived";
 
     if (over || !inspecting(attempt)) {
-      if (session !== undefined && session.session.state !== "archived") yield* close(session);
+      if (session !== undefined && session.session.state !== "archived")
+        yield* close(graph, session);
 
       return;
     }
@@ -341,7 +369,7 @@ const make = Effect.gen(function* () {
         session.session.state !== "archived" &&
         !named.has(session.session.id)
       )
-        yield* close(session);
+        yield* close(graph, session);
   });
 
   const refresh = Effect.fn("Constellation.refreshInspections")(function* (id: ConstellationId) {

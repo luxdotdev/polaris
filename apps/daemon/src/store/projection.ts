@@ -45,6 +45,7 @@ import { json } from "./json.ts";
 import type { VulnerabilityBooks, VulnerabilityEvent } from "./vulnerabilities.ts";
 import {
   loadVulnerabilityBooks,
+  loadWorktreeGenerations,
   purgeVulnerabilityRows,
   writeVulnerabilityRows,
 } from "./vulnerabilityRows.ts";
@@ -677,6 +678,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
       sessions: new Map(records.map((record) => [record.session.id, record])),
       reviewCheckouts: byId(checkouts.map((row) => ReviewCheckoutJson.decode(row.data))),
       vulnerabilities: yield* loadVulnerabilityBooks(sql),
+      worktreeGenerations: yield* loadWorktreeGenerations(sql),
     };
 
     if (Predicate.isTagged(limitEvent, "HostSessionStartLimitChanged"))

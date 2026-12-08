@@ -23,7 +23,7 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
   book: Effect.fnUntraced(function* (sessionId: SessionId) {
     const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
 
-    const book = yield* vulnerabilities.book(workspaceId, undefined, sessionId);
+    const book = yield* vulnerabilities.agentBook(workspaceId, sessionId);
 
     return { caller, book: yield* vulnerabilities.seenBy(sessionId, book) };
   }),
