@@ -13,6 +13,8 @@ import type { TurnView } from "../../store/sessionModel.ts";
 import type { TurnSpan } from "./model/turnGroups.ts";
 import type { HostView } from "../../../shared/api.ts";
 import { hasCapability, useHost } from "./hooks.ts";
+import { useApp, useConnection } from "../../shell/hooks.ts";
+import { workspacePathMissing } from "./workspacePresence.ts";
 
 export type DiffState =
   | { readonly kind: "loading" }
@@ -83,6 +85,8 @@ export const useTurnDiff = (
   const last = span?.last ?? null;
   const host = useHost(hostKey);
   const unsupported = span !== null && !spanDiffable(span, host);
+  const app = useConnection().store;
+  const missing = useApp((s) => workspacePathMissing(s, hostKey, cwd));
 
   const key =
     first === null || last === null
@@ -90,31 +94,37 @@ export const useTurnDiff = (
       : `${hostKey}\u0000${sessionId}\u0000${first}\u0000${last}`;
 
   const [state, setState] = useState<{ key: string; value: DiffState } | null>(null);
-  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (first === null || last === null || unsupported) return undefined;
+    if (first === null || last === null || unsupported || missing) return undefined;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // A retry may fire after the Host marks the Workspace missing but before React cleans up.
+    const canRead = () => live && !workspacePathMissing(app.getState(), hostKey, cwd);
 
-    void load(hostKey, cwd, sessionId, { first, last }).then((value) => {
-      if (!live) return;
+    const read = async (attempt: number) => {
+      if (!canRead()) return;
+      const value = await load(hostKey, cwd, sessionId, { first, last });
+
+      if (!canRead()) return;
 
       if (retryable(value) && attempt < RETRIES) {
-        timer = setTimeout(() => setAttempt(attempt + 1), RETRY_MS);
+        timer = setTimeout(() => void read(attempt + 1), RETRY_MS);
 
         return;
       }
 
       cache.set(key, value);
       setState({ key, value });
-    });
+    };
+
+    void read(0);
 
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [hostKey, cwd, sessionId, first, last, key, revision, attempt, unsupported]);
+  }, [app, hostKey, cwd, sessionId, first, last, key, revision, unsupported, missing]);
 
   if (unsupported) return UNSUPPORTED;
 
