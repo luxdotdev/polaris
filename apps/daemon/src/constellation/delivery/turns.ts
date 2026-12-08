@@ -8,7 +8,7 @@ import {
   TurnId,
   type TurnTrigger,
 } from "@polaris/protocol";
-import { Clock, Effect, Match, Predicate, Stream, SubscriptionRef } from "effect";
+import { Effect, Match, Predicate, Stream } from "effect";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { decideSession } from "../../engine/session.ts";
 import { serialInput, startupReceipted } from "./boundary.ts";
@@ -82,8 +82,7 @@ export const waitForBoundary = Effect.fn("Constellation.waitForBoundary")(functi
 
 const deliveryReadiness = Effect.fnUntraced(function* (
   record: SessionRecord | undefined,
-  pendingStartup: boolean,
-  quota?: StartupQuota
+  quota: StartupQuota
 ) {
   const session = record?.session;
 
@@ -91,81 +90,52 @@ const deliveryReadiness = Effect.fnUntraced(function* (
     record === undefined ||
     session === undefined ||
     session.state === "archived" ||
-    (pendingStartup && session.state === "failed")
+    session.state === "failed"
   )
     return { state: "gone" } as const;
 
+  const blocker = yield* quota.blocker(session);
+
+  if (blocker !== null) return { state: "quota", retryAt: blocker.retryAt } as const;
   const turn = newTurn(session, "", new Date().toISOString());
-  const heldStartup = pendingStartup && quota !== undefined && session.state === "limited";
 
   const interruptedStartup =
-    pendingStartup &&
     session.state === "needs-you" &&
     record.turns.at(-1)?.status === "interrupted" &&
     record.pending.size === 0;
 
   const takesStartup =
-    (heldStartup || interruptedStartup) &&
+    (session.state === "limited" || interruptedStartup) &&
     decideSession(record, { type: "turn.send", turn }).rejection === null;
 
-  if (!takesStartup && !takesDelivery(record, turn)) return { state: "wait" } as const;
-  const blocker = yield* quota?.blocker(session) ?? Effect.succeed(null);
-
-  return blocker === null
+  return takesStartup || takesDelivery(record, turn)
     ? ({ state: "ready" } as const)
-    : ({ state: "quota", retryAt: blocker.retryAt } as const);
+    : ({ state: "wait" } as const);
 });
-
-const waitForQuotaChange = (
-  version: StartupQuota["version"],
-  before: number,
-  retryAt: number | null
-) => {
-  const changed =
-    version === undefined
-      ? Effect.never
-      : SubscriptionRef.changes(version).pipe(
-          Stream.filter((current) => before !== current),
-          Stream.take(1),
-          Stream.runDrain
-        );
-
-  const reset =
-    retryAt === null
-      ? Effect.never
-      : Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Math.max(0, retryAt - now)));
-
-  return Effect.raceFirst(changed, reset);
-};
 
 /** Existing Sessions retain approvals and terminal ownership until their machine accepts a Turn. */
 export const waitForDeliveryReady = Effect.fn("Constellation.waitForDeliveryReady")(function* (
+  store: EventStore["Service"],
   sessionId: SessionId,
-  pendingStartup: boolean = false,
-  quota?: StartupQuota
+  quota: StartupQuota,
+  onQuota: Effect.Effect<void>
 ) {
-  const store = yield* EventStore;
-  const version = quota?.version;
-
   while (true) {
     const result = yield* Effect.scoped(
       Effect.gen(function* () {
         const feed = yield* store.subscribe({ sessionId });
-        const before = version === undefined ? 0 : yield* SubscriptionRef.get(version);
+        const quotaChanged = yield* quota.watch;
         const model = yield* store.model;
 
-        const readiness = yield* deliveryReadiness(
-          model.sessions.get(sessionId),
-          pendingStartup,
-          quota
-        );
+        const readiness = yield* deliveryReadiness(model.sessions.get(sessionId), quota);
 
         if (readiness.state === "gone" || readiness.state === "ready") return readiness.state;
         const changed = feed.pipe(Stream.take(1), Stream.runDrain);
 
-        yield* readiness.state === "wait"
-          ? changed
-          : Effect.raceFirst(changed, waitForQuotaChange(version, before, readiness.retryAt));
+        const retryAt = readiness.state === "quota" ? readiness.retryAt : null;
+
+        if (readiness.state === "quota") yield* onQuota;
+        yield* quotaChanged(changed, retryAt);
 
         return "wait";
       })

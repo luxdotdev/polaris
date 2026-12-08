@@ -255,7 +255,7 @@ export const registerWorkerAdmission = <E>(
       }),
       waitForStartupQuota: Effect.sync(() => {
         startupWaiting = true;
-      }),
+      }).pipe(Effect.andThen(suspend), Effect.uninterruptible),
       pinReady: gate.withPermit(
         Effect.gen(function* () {
           if (closed || slot === undefined) return false;
@@ -402,18 +402,58 @@ export const withNativeWorkerAdmission = <E>(
     );
   });
 
+type StartupReadiness<E, R> = (onQuota: Effect.Effect<void>) => Effect.Effect<boolean, E, R>;
+
+const runPinned = <A, E, R>(
+  admission: Admission,
+  effect: Effect.Effect<A, E, R>,
+  waitsForQuota?: (result: A) => boolean
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const run =
+        waitsForQuota === undefined
+          ? restore(effect)
+          : restore(effect).pipe(
+              Effect.tap((result) =>
+                waitsForQuota(result) ? admission.waitForStartupQuota : Effect.void
+              )
+            );
+
+      yield* waitsForQuota === undefined ? admission.pin : admission.pinStartup;
+
+      return yield* restore(admission.enter).pipe(
+        Effect.flatMap((ready): Effect.Effect<A | void, E, R> => (ready ? run : Effect.void)),
+        Effect.ensuring(admission.leave)
+      );
+    })
+  );
+
 const withAdmission = <A, E, R>(
   store: Store,
   sessionId: SessionId,
   effect: Effect.Effect<A, E, R>,
   waitForRegistration: boolean,
-  waitsForQuota?: (result: A) => boolean
-): Effect.Effect<A | void, E, R> =>
-  Effect.suspend(() => {
-    if (!waitForRegistration && unassigned(store, sessionId)) return effect;
+  startup?: { waitsForQuota: (result: A) => boolean; ready: StartupReadiness<E, R> | undefined }
+): Effect.Effect<A | void, E, R> => {
+  const run = (admission?: Admission) => {
+    const pinned =
+      admission === undefined ? effect : runPinned(admission, effect, startup?.waitsForQuota);
+
+    const ready = startup?.ready?.(admission?.waitForStartupQuota ?? Effect.void);
+
+    return ready === undefined
+      ? pinned
+      : Effect.flatMap(ready, (ready): Effect.Effect<A | void, E, R> =>
+          ready ? pinned : Effect.void
+        );
+  };
+
+  return Effect.suspend(() => {
+    if (!waitForRegistration && unassigned(store, sessionId)) return run();
 
     return Effect.gen(function* () {
-      if (yield* clearClosedWorkerAdmission(store, sessionId)) return yield* effect;
+      if (yield* clearClosedWorkerAdmission(store, sessionId)) return yield* run();
 
       const admission =
         admissions.get(store)?.get(sessionId) ??
@@ -421,29 +461,10 @@ const withAdmission = <A, E, R>(
           ? yield* awaitRegistration(store, sessionId)
           : undefined);
 
-      if (admission === undefined) return yield* effect;
-
-      return yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const run =
-            waitsForQuota === undefined
-              ? restore(effect)
-              : restore(effect).pipe(
-                  Effect.tap((result) =>
-                    waitsForQuota(result) ? admission.waitForStartupQuota : Effect.void
-                  )
-                );
-
-          yield* waitsForQuota === undefined ? admission.pin : admission.pinStartup;
-
-          return yield* restore(admission.enter).pipe(
-            Effect.flatMap((ready): Effect.Effect<A | void, E, R> => (ready ? run : Effect.void)),
-            Effect.ensuring(admission.leave)
-          );
-        })
-      );
+      return yield* run(admission);
     });
   });
+};
 
 /** Pin admission through the atomic delivery commit and its execution side effect. */
 export const withWorkerAdmission = <A, E, R>(
@@ -453,10 +474,11 @@ export const withWorkerAdmission = <A, E, R>(
   waitForRegistration = false
 ) => withAdmission(store, sessionId, effect, waitForRegistration);
 
-/** A quota-refused startup yields a quiescent slot without retiring the assignment (ADR 0130). */
+/** Readiness and the pinned commit both yield a quiescent slot on quota (ADR 0130). */
 export const withWorkerStartupAdmission = <A, E, R>(
   store: Store,
   sessionId: SessionId,
   effect: Effect.Effect<A, E, R>,
-  waitsForQuota: (result: A) => boolean
-) => withAdmission(store, sessionId, effect, false, waitsForQuota);
+  waitsForQuota: (result: A) => boolean,
+  ready?: StartupReadiness<E, R>
+) => withAdmission(store, sessionId, effect, false, { waitsForQuota, ready });

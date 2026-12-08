@@ -19,7 +19,7 @@ import { workingAttemptsLayer } from "../working.ts";
 import { checkPairQuotas } from "./quota.ts";
 import { NOW, paired, reachedUltraWeekly, ultraWeekly } from "./quota.testing.ts";
 
-test("a New worker yields its Host slot when a weekly limit arrives before the first Turn commits", async () => {
+const checkSlotYield = async (boundary: "readiness" | "commit") => {
   const host = fixtureHost();
 
   try {
@@ -36,7 +36,7 @@ test("a New worker yields its Host slot when a weekly limit arrives before the f
     let acquisitions = 0;
     let weeklyReads = 0;
     let injected = false;
-    const seenAfterCommit = Latch.makeUnsafe(false);
+    const sawQuotaBlock = Latch.makeUnsafe(false);
     const w = world(join(host.root, "events.sqlite"));
 
     const usage = UsageIndexLive({ dbPath: join(host.root, "usage.sqlite"), env: host.env }).pipe(
@@ -94,9 +94,9 @@ test("a New worker yields its Host slot when a weekly limit arrives before the f
               Effect.sync(() => {
                 if (
                   limits.some((row) => row.kind === "weekly" && row.status === "reached") &&
-                  ++weeklyReads === 2
+                  ++weeklyReads === (boundary === "readiness" ? 1 : 2)
                 )
-                  seenAfterCommit.openUnsafe();
+                  sawQuotaBlock.openUnsafe();
               })
             )
           ),
@@ -111,7 +111,7 @@ test("a New worker yields its Host slot when a weekly limit arrives before the f
             ...effects,
             retire: () =>
               Effect.suspend(() => {
-                if (injected) return Effect.void;
+                if (boundary !== "commit" || injected) return Effect.void;
                 injected = true;
 
                 return sink.report(reachedUltraWeekly);
@@ -139,18 +139,34 @@ test("a New worker yields its Host slot when a weekly limit arrives before the f
           }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
         );
 
+        if (boundary === "readiness") yield* sink.report(reachedUltraWeekly);
         yield* Context.get(bundle, ConstellationRuntime).resumeWorking();
-        yield* seenAfterCommit.await;
+        yield* sawQuotaBlock.await;
         expect(yield* store.hasCommandReceipt(command)).toBe(false);
         expect(w.turns).toHaveLength(0);
-        expect((yield* store.model).sessions.get(id)!.session.state).toBe("dormant");
-        expect(acquisitions).toBe(1);
-        expect((yield* store.model).hostResources?.leases.size).toBe(0);
+        const paused = yield* store.model;
+        expect(paused.sessions.get(id)!.session.state).toBe("dormant");
+        expect(
+          paused.constellations.get(CID)?.graph.attempts.find(({ id }) => id === attempt.id)?.state
+        ).toBe("working");
 
         const sibling = yield* Scope.fork(yield* Effect.scope);
-        yield* resources.acquireWorker(SessionId.make("sibling")).pipe(Scope.provide(sibling));
+        const siblingId = SessionId.make("sibling");
+        yield* resources.acquireWorker(siblingId).pipe(Scope.provide(sibling), Effect.forkChild);
+        yield* wait(() =>
+          Effect.map(store.model, (m) =>
+            [...(m.hostResources?.leases.values() ?? [])].some(
+              (lease) => lease.sessionId === siblingId
+            )
+          )
+        );
+        expect(acquisitions).toBe(1);
         yield* sink.report(ultraWeekly);
-        yield* wait(() => Effect.map(store.model, (m) => m.hostResources?.waiting.size === 1));
+        yield* wait(() =>
+          Effect.map(store.model, (m) =>
+            [...(m.hostResources?.waiting.values() ?? [])].some((waiter) => waiter.sessionId === id)
+          )
+        );
         expect(yield* store.hasCommandReceipt(command)).toBe(false);
         expect(w.turns).toHaveLength(0);
         yield* Scope.close(sibling, Exit.void);
@@ -163,4 +179,10 @@ test("a New worker yields its Host slot when a weekly limit arrives before the f
   } finally {
     host.cleanup();
   }
-});
+};
+
+test("a New worker yields its Host slot when weekly quota is reached before readiness", () =>
+  checkSlotYield("readiness"));
+
+test("a New worker yields its Host slot when weekly quota is reached before the first Turn commits", () =>
+  checkSlotYield("commit"));

@@ -183,17 +183,15 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
   const quota = yield* startupQuota(task);
 
   while (true) {
-    if (!(yield* waitForDeliveryReady(attempt.sessionId, true, quota))) {
-      yield* checkFailedReadiness(attempt);
-
-      return;
-    }
-
     const result = yield* withWorkerStartupAdmission(
       store,
       attempt.sessionId,
       launch(graph, attempt, task, guard, quota, setupAtBoundary),
-      (result) => result === "quota"
+      (result) => result === "quota",
+      (onQuota) =>
+        waitForDeliveryReady(store, attempt.sessionId, quota, onQuota).pipe(
+          Effect.tap((ready) => (ready ? Effect.void : checkFailedReadiness(attempt)))
+        )
     );
 
     if (result !== "quota") return;
@@ -253,6 +251,7 @@ const launch = Effect.fnUntraced(function* (
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const feed = yield* store.subscribe({ sessionId: attempt.sessionId });
+          const quotaChanged = yield* quota.watch;
 
           const result = yield* store
             .commit({
@@ -322,7 +321,7 @@ const launch = Effect.fnUntraced(function* (
           if (result === "quota") return "quota" as const;
 
           if (result === null) {
-            yield* restore(feed.pipe(Stream.take(1), Stream.runDrain));
+            yield* restore(quotaChanged(feed.pipe(Stream.take(1), Stream.runDrain)));
 
             return false;
           }

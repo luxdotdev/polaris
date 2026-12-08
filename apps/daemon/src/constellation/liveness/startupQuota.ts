@@ -1,5 +1,5 @@
 import { type AgentSession, type Task } from "@polaris/protocol";
-import { Clock, Effect, Option } from "effect";
+import { Clock, Effect, Option, Stream, SubscriptionRef } from "effect";
 import { Availability } from "../../harness/availability/Availability.ts";
 import { emptyQuota, readQuota, UsageIndex } from "../../usage/service.ts";
 import { pairOf } from "../sweeps/declare.ts";
@@ -40,7 +40,31 @@ export const startupQuota = Effect.fnUntraced(function* (task: Task) {
   const version =
     usage !== undefined && Object.hasOwn(usage, "quotaVersion") ? usage.quotaVersion : undefined;
 
-  return { blocker, version };
+  const watch = Effect.gen(function* () {
+    const before = version === undefined ? 0 : yield* SubscriptionRef.get(version);
+
+    const changed =
+      version === undefined
+        ? null
+        : SubscriptionRef.changes(version).pipe(
+            Stream.filter((current) => current !== before),
+            Stream.take(1),
+            Stream.runDrain
+          );
+
+    return (sessionChanged: Effect.Effect<void>, retryAt: number | null = null) => {
+      const wake = changed === null ? sessionChanged : Effect.raceFirst(sessionChanged, changed);
+
+      if (retryAt === null) return wake;
+
+      return Effect.raceFirst(
+        wake,
+        Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Math.max(0, retryAt - now)))
+      );
+    };
+  });
+
+  return { blocker, watch };
 });
 
 export type StartupQuota = Effect.Success<ReturnType<typeof startupQuota>>;
