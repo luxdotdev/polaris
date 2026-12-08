@@ -297,10 +297,41 @@ const provenance: ReadonlyArray<Case> = [
     results: [],
   },
   {
-    name: "gh alone, with nothing independent naming its repository, isn't shown",
+    name: "gh alone counts its own header, right before the URL, as the repository",
     command: "gh pr create --fill",
     output: GH_CREATE,
+    results: [opened(null, 123)],
+  },
+  {
+    name: "gh alone, its header naming another owner than the URL, isn't shown",
+    command: "gh pr create --fill",
+    output: GH_CREATE.replace("in acme/billing-api", "in mallory/billing-api"),
     results: [],
+  },
+  {
+    name: "gh alone, a URL with no header before it, isn't shown",
+    command: "gh pr create --fill",
+    output: "https://github.com/acme/billing-api/pull/123\n",
+    results: [],
+  },
+  {
+    name: "gh's header and URL agree, but --repo names another repository",
+    command: "gh pr create -R acme/ledger --fill",
+    output: GH_CREATE,
+    results: [],
+  },
+  {
+    name: "gh's header names an Enterprise repository by owner; the URL's host stands",
+    command: "gh pr create --fill",
+    output: GH_CREATE.replaceAll("github.com", "git.acme.dev"),
+    results: [
+      {
+        kind: "opened",
+        title: null,
+        number: 123,
+        url: "https://git.acme.dev/acme/billing-api/pull/123",
+      },
+    ],
   },
   {
     name: "a push to upstream, then one to origin into a log: the one report is nobody's",
