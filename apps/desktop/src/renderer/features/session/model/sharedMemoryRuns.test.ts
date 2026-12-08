@@ -1,9 +1,10 @@
-import { TurnItem } from "@polaris/protocol";
+import { SHARED_MEMORY_OUTCOME_META, TurnItem } from "@polaris/protocol";
 import { expect, test } from "bun:test";
 import { memoryCall, memoryResult, syntheticMemoryTurn } from "../output/sharedMemory.testing.ts";
 import { completedItemView, liveItemView } from "./items.ts";
 import { withLiveWell } from "./liveWell.ts";
 import { type Entry, groupItems } from "./runs.ts";
+import type { ToolOutput } from "./toolCalls/index.ts";
 
 const label = (entry: Entry) => {
   if (entry.kind === "run") return entry.summary;
@@ -142,6 +143,111 @@ test("an MCP error, invalid/mismatched metadata, and unknown legacy text keep in
     memoryCall("typed-not-polaris", "recall", memoryResult({ operation: "recall", count: 2 }), {
       server: "unrelated",
     }),
+  ];
+
+  expect(groupItems(calls.map(completedItemView)).map(label)).toEqual(calls.map(({ id }) => id));
+});
+
+const fxRecallName = "mcp_polaris_recall";
+
+const fxRecallEnvelope = {
+  server: "polaris",
+  tool: fxRecallName,
+  result: {
+    content: [{ type: "text", text: "Synthetic lesson summary" }],
+    isError: false,
+    _meta: { [SHARED_MEMORY_OUTCOME_META]: { operation: "recall", count: 2 } },
+  },
+};
+
+const fxCall = (id: string, output: ToolOutput, name = fxRecallName) =>
+  TurnItem.cases.ToolCall.make({
+    id,
+    name,
+    kind: "other",
+    status: "completed",
+    input: { query: "Synthetic query" },
+    output,
+  });
+
+test("replayed fx ACP output contributes a count-only Memory disclosure in Turn order", () => {
+  const output = JSON.stringify(fxRecallEnvelope);
+  const call = fxCall("fx-recall", output);
+
+  const entries = groupItems([
+    completedItemView(call),
+    completedItemView(fxCall("fx-no-meta", "Unknown result")),
+    completedItemView(remember("direct-remember", "write")),
+  ]);
+
+  expect(entries.map(label)).toEqual(["Recalled 2 memories", "fx-no-meta", "Wrote 1 memory"]);
+  expect(entries[0]).toMatchObject({ memory: true, items: [{ id: call.id, output }] });
+});
+
+test.each([
+  ["remember", "write", "Wrote 1 memory"],
+  ["remember", "update", "Updated 1 memory"],
+  ["forget", "forget", "Forgot 1 memory"],
+])("fx %s recognizes %s", (tool, operation, summary) => {
+  const name = `mcp_polaris_${tool}`;
+
+  const output = JSON.stringify({
+    ...fxRecallEnvelope,
+    tool: name,
+    result: memoryResult({ operation, count: 1 }),
+  });
+
+  const item = completedItemView(fxCall("fx-mutation", output, name));
+
+  expect(groupItems([item]).map(label)).toEqual([summary]);
+});
+
+test("fx keeps ordinary rows for unverified outcomes and conflicting identities", () => {
+  const envelope = fxRecallEnvelope;
+
+  const wrongName = TurnItem.cases.ToolCall.make({
+    ...fxCall("wrong-name", JSON.stringify(envelope)),
+    name: "mcp_polaris_forget",
+  });
+
+  const wrongIdentity = TurnItem.cases.ToolCall.make({
+    ...fxCall("wrong-identity", JSON.stringify(envelope)),
+    mcp: { server: "unrelated", tool: "recall" },
+  });
+
+  const failed = TurnItem.cases.ToolCall.make({
+    ...fxCall("failed", JSON.stringify(envelope)),
+    status: "failed",
+  });
+
+  const calls = [
+    fxCall(
+      "missing-meta",
+      JSON.stringify({
+        ...envelope,
+        result: { content: [{ type: "text", text: "2 saved lessons" }], isError: false },
+      })
+    ),
+    fxCall(
+      "wrong-op",
+      JSON.stringify({ ...envelope, result: memoryResult({ operation: "forget", count: 1 }) })
+    ),
+    fxCall(
+      "invalid-count",
+      JSON.stringify({ ...envelope, result: memoryResult({ operation: "recall", count: 1.5 }) })
+    ),
+    fxCall(
+      "mcp-error",
+      JSON.stringify({ ...envelope, result: { ...envelope.result, isError: true } })
+    ),
+    fxCall("wrong-server", JSON.stringify({ ...envelope, server: "polaris_desktop" })),
+    fxCall("bare-tool", JSON.stringify({ ...envelope, tool: "recall" })),
+    fxCall("extra-key", JSON.stringify({ ...envelope, isError: true })),
+    fxCall("unknown", "{unrecognized output"),
+    fxCall("unwrapped", envelope.result),
+    wrongName,
+    wrongIdentity,
+    failed,
   ];
 
   expect(groupItems(calls.map(completedItemView)).map(label)).toEqual(calls.map(({ id }) => id));

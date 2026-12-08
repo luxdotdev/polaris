@@ -184,7 +184,7 @@ test("fx asks if a desktop alias has no announced identity or belongs to another
 test.each([
   ["ask", ask],
   ["auto", auto],
-] as const)("fx translates recorded %s tool activity and reply", (_mode, frames) => {
+] as const)("fx translates recorded %s tool activity and reply", (mode, frames) => {
   const events: Array<HarnessEvent> = [];
   const turnId = TurnId.make("turn");
 
@@ -207,11 +207,29 @@ test.each([
     HarnessEvent.$is("ItemCompleted")(event) ? [event.item] : []
   );
 
-  const visualize = items.find(
-    (item) => TurnItem.guards.ToolCall(item) && item.name === "mcp_polaris_visualize"
-  );
+  const visualize = items
+    .filter(TurnItem.guards.ToolCall)
+    .find((item) => item.name === "mcp_polaris_visualize");
 
   expect(visualize).toMatchObject({ status: "completed" });
+
+  if (mode === "auto") {
+    expect(visualize?.mcp).toBeNull();
+
+    const envelope = Schema.decodeUnknownSync(
+      Schema.fromJsonString(
+        Schema.Struct({ server: Schema.String, tool: Schema.String, result: Schema.Unknown })
+      ),
+      { onExcessProperty: "error" }
+    )(visualize?.output);
+
+    expect(envelope).toMatchObject({
+      server: "polaris",
+      tool: "mcp_polaris_visualize",
+      result: { isError: false },
+    });
+  }
+
   expect(items.find(TurnItem.guards.CommandExecution)).toMatchObject({
     output: "shell: hello\n",
     status: "completed",
