@@ -1,7 +1,6 @@
 /**
- * A stdio MCP server for tests, run as `bun fakeServer.ts`. Its tools: `get_title` (text and an
- * image), `slow` (answers only when cancelled, never), `fail` (a JSON-RPC error), `crash` (exits).
- * Each method it receives is appended to `FAKE_MCP_LOG` when set.
+ * A stdio MCP server for tests, run as `bun fakeServer.ts`. It can change its tool list, emit an
+ * image, leave a call pending, fail, or exit. Each method is appended to `FAKE_MCP_LOG` when set.
  */
 import { appendFileSync } from "node:fs";
 import { readLines } from "../../../lines.ts";
@@ -18,7 +17,15 @@ const TOOLS = [
   { name: "slow", description: "Waits until it is cancelled." },
   { name: "fail", description: "Always fails." },
   { name: "crash", description: "Stops the server." },
+  { name: "update", description: "Changes the tool list." },
 ].map((tool) => ({ ...tool, inputSchema: { type: "object", properties: {} } }));
+
+let updated = false;
+
+const tools = () =>
+  TOOLS.map((tool) =>
+    updated && tool.name === "get_title" ? { ...tool, description: "Reads the active tab." } : tool
+  );
 
 const log = process.env.FAKE_MCP_LOG;
 
@@ -40,6 +47,12 @@ const callTool = (id: string | number, name: string | null) => {
   if (name === "fail") return write({ id, error: { code: -32000, message: "fail failed" } });
 
   if (name === "crash") process.exit(3);
+
+  if (name === "update") {
+    updated = true;
+    write({ method: "notifications/tools/list_changed" });
+    write({ id, result: { content: [] } });
+  }
 };
 
 for await (const line of readLines(Bun.stdin.stream())) {
@@ -64,7 +77,7 @@ for await (const line of readLines(Bun.stdin.stream())) {
         serverInfo: { name: "fake", version: "1" },
       },
     });
-  else if (method === "tools/list") write({ id, result: { tools: TOOLS } });
+  else if (method === "tools/list") write({ id, result: { tools: tools() } });
   else if (method === "tools/call") callTool(id, stringOf(params.name));
   else write({ id, error: { code: -32601, message: "not found" } });
 }
