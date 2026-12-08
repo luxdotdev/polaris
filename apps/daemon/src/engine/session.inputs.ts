@@ -5,6 +5,7 @@
 import {
   Actor,
   AgentSession,
+  AttemptId,
   BackgroundTask,
   ApprovalDecision,
   ApprovalRequest,
@@ -143,6 +144,10 @@ export const eventSchemas = {
       turnId: TurnId,
       prompt: Schema.String,
       trigger: Schema.NullOr(TurnTrigger),
+      /** The eligible Attempt whose live slot is pinned at the commit, if any. */
+      pinnedAttemptId: Schema.optionalKey(Schema.NullOr(AttemptId)),
+      /** The durable assignment at this commit: null for standalone, undefined if not read. */
+      assignedAttemptId: Schema.optional(Schema.NullOr(AttemptId)),
       ...At,
     })
   ),
@@ -181,7 +186,12 @@ export const eventSchemas = {
       checkpoint: Schema.NullOr(Schema.Struct({ ref: Schema.String, commit: Schema.String })),
       /** A failed Turn the Harness ended at a usage limit (the supervisor classifies it). */
       limit: Schema.optionalKey(
-        Schema.NullOr(Schema.Struct({ resetsAt: Schema.NullOr(Schema.String) }))
+        Schema.NullOr(
+          Schema.Struct({
+            resetsAt: Schema.NullOr(Schema.String),
+            resetSeat: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          })
+        )
       ),
       barred: Schema.optionalKey(Barred),
       /** The Harness already recorded an Error item in this Turn, so a failure adds none. */
@@ -243,6 +253,8 @@ export type SessionEffect =
   | "scheduleIdleStop"
   /** The idle timer fired and the session went Dormant: stop its Harness now. */
   | "stopHarness"
+  /** The unsolicited Turn lacks its owner's admission: interrupt only the emitting Harness. */
+  | "interruptNativeTurn"
   /** The deferred input lane waits outside the reactor lock, then signals delivery again. */
   | { readonly type: "waitForTurn"; readonly turnId: TurnId }
   /** The Turn before it ended and this queued Turn started: hand it to the Harness. */
@@ -285,6 +297,13 @@ export const normalizedInput = (input: SessionInput, at: string) => {
 
   if (input.type === "turns.accept")
     return { ...input, userTurnNumber: input.userTurnNumber ?? null };
+
+  if (input.type === "harness.turnStarted")
+    return {
+      ...input,
+      pinnedAttemptId: input.pinnedAttemptId ?? null,
+      assignedAttemptId: input.assignedAttemptId,
+    };
 
   if (input.type === "harness.exited")
     return { ...input, errorRecorded: input.errorRecorded ?? false };

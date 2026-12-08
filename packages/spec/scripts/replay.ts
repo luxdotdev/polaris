@@ -315,7 +315,7 @@ class Replayer {
         return out(
           cmd === "" && e.autonomous === false && !continued
             ? "UserTurnStarted"
-            : `TurnStarted(${continued})`
+            : `sessionStart(${continued})`
         );
       }
 

@@ -51,7 +51,7 @@ import {
 } from "./vulnerabilities.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
-import { patchSession, patchTurn, type SessionPatch } from "./patch.ts";
+import { patchSession, patchTurn, withTurnAttempt, type SessionPatch } from "./patch.ts";
 
 export {
   patchQueuedTurn,
@@ -65,6 +65,8 @@ export interface SessionRecord {
   readonly session: AgentSession;
   /** Set once the user renames the session; Harness title suggestions are then ignored. */
   readonly titleLocked: boolean;
+  /** The seat that owned the Turn entering Limited, retained until the next Session State. */
+  readonly limitResetSeat?: string | null;
   /**
    * The most recent Turns (at most `RECENT_TURNS`), ordered by `index`. The
    * session's `turnCount` counts all of them; older ones are in SQL.
@@ -196,6 +198,7 @@ type Reducer = (fold: Fold) => ReadModel;
 interface RecordChange {
   readonly session?: SessionPatch;
   readonly titleLocked?: boolean;
+  readonly limitResetSeat?: string | null;
   readonly turns?: ReadonlyArray<Turn>;
   readonly pending?: ReadonlyMap<RequestId, ApprovalRequest>;
   readonly subagents?: ReadonlyMap<SubagentId, Subagent>;
@@ -217,6 +220,8 @@ const updateSession = (
     ...record,
     session: patchSession(record.session, { ...change.session, updatedAt: fold.at }),
     titleLocked: change.titleLocked ?? record.titleLocked,
+    limitResetSeat:
+      change.limitResetSeat === undefined ? (record.limitResetSeat ?? null) : change.limitResetSeat,
     turns: change.turns ?? record.turns,
     pending: change.pending ?? record.pending,
     subagents: change.subagents ?? record.subagents,
@@ -297,7 +302,9 @@ const recordTurn =
             })
           : null;
 
-      const kept = patchTurn(turn, {
+      const withAttempt = known === undefined ? turn : withTurnAttempt(turn, known.workerAttemptId);
+
+      const kept = patchTurn(withAttempt, {
         userTurnNumber: known?.userTurnNumber ?? opened?.number ?? turn.userTurnNumber,
         replyPreview: known?.replyPreview ?? turn.replyPreview,
         checkpointAfterCommit: checkpointCommit(turn, known),
@@ -560,6 +567,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
         lastError: event.state === "failed" ? event.reason : r.session.lastError,
         limitResetsAt: event.state === "limited" ? (event.resetsAt ?? null) : null,
       },
+      limitResetSeat: event.state === "limited" ? (event.resetSeat ?? null) : null,
     })),
   SessionRenamed: (event) => (fold) =>
     updateSession(fold, event.sessionId, (r) => ({

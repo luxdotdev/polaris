@@ -15,6 +15,7 @@
  *   - `stop`:     `current` with Clients also stopping Turns (ENG-1131).
  */
 module polaris {
+  import quota_ownership.* from "./quota-ownership"
   // SessionSetupChanged is capability-gated metadata; setup failures use Session failure,
   // outside this Turn/approval abstraction (README mapping and real preparation tests).
   // SetModel serviceTier is Session metadata: refused during a Turn, recorded on the next Turn.
@@ -81,7 +82,7 @@ module polaris {
   // ── Types ─────────────────────────────────────────────────────────────────
 
   type EventKind =
-    | TurnStarted(bool) // true: a Continue of an Interrupted Turn
+    | TurnStarted({ continued: bool, owner: OwnerStamp })
     | UserTurnStarted // accepted input delivered after an autonomous Turn ended
     | TurnEnded(str) // "completed" | "interrupted" | "failed"
     | InterruptRequested // Stop asked for the Turn in flight
@@ -94,6 +95,9 @@ module polaris {
     | TurnsAccepted(int) // accepted through this Turn number
     | ReviewRecorded // a Verdict or Risk Summary event: no session, and off the host stream
     | WorkspaceRemoved // host stream: purges every session of the Workspace from the model
+
+  // Stream replays exercise ordinary Sessions; their fresh Turns carry explicit null.
+  pure def sessionStart(continued: bool): EventKind = TurnStarted({ continued: continued, owner: Standalone })
 
   /** A committed event. `cmd` is the command id, "" for events the Daemon records on its own. */
   type Event = { seq: int, session: str, cmd: str, kind: EventKind }
@@ -179,6 +183,7 @@ module polaris {
    */
   type SessionView = {
     turn: str,
+    owner: OwnerStamp,
     autonomous: bool,
     state: str,
     pending: Set[str],
@@ -220,15 +225,15 @@ module polaris {
 
   pure val emptyView: SessionView =
     {
-      turn: "none", autonomous: false, state: "dormant", pending: Set(), requested: [], turns: 0,
+      turn: "none", owner: MissingStamp, autonomous: false, state: "dormant", pending: Set(), requested: [], turns: 0,
       archivedSinceTurn: false, accepted: 0, removed: false, stopAsked: false, stuck: false,
     }
 
   pure def applyEvent(v: SessionView, e: Event): SessionView =
     match e.kind {
-      | TurnStarted(continued) =>
-        { ...v, turn: "working", autonomous: if (continued) v.autonomous else e.cmd == "", turns: if (continued) v.turns else v.turns + 1, archivedSinceTurn: false, stopAsked: false, stuck: false }
-      | UserTurnStarted => { ...v, turn: "working", autonomous: false, turns: v.turns + 1, archivedSinceTurn: false, stopAsked: false, stuck: false }
+      | TurnStarted(start) =>
+        { ...v, turn: "working", owner: start.owner, autonomous: if (start.continued) v.autonomous else e.cmd == "", turns: if (start.continued) v.turns else v.turns + 1, archivedSinceTurn: false, stopAsked: false, stuck: false }
+      | UserTurnStarted => { ...v, turn: "working", owner: Standalone, autonomous: false, turns: v.turns + 1, archivedSinceTurn: false, stopAsked: false, stuck: false }
       | TurnEnded(status) => { ...v, turn: status, archivedSinceTurn: false }
       | InterruptRequested => { ...v, stopAsked: true }
       | InterruptUnconfirmed => { ...v, stuck: true }
@@ -261,8 +266,20 @@ module polaris {
 
   // ── The decider (engine/session.ts: commands and Harness events) ─────────
 
+  pure def acceptsNativeTurn(v: SessionView): bool =
+    (v.state == "idle" or v.state == "limited") and v.turn != "working"
+
+  // The core stream scenarios are non-worker Sessions; worker-admission varies the same commit-time guard.
+  pure def nativeStartEvents(v: SessionView, turn: int, capacity: NativeCapacity): List[EventKind] =
+    if (not(acceptsNativeTurn(v)) or turn != v.turns + 1 or capacity == Unavailable) []
+    else if (v.state == "limited" and not(adoptsFromLimit(v.owner, capacity))) []
+    else {
+      val owner = match capacity { | Pinned(id) => AttemptStamp(id) | _ => Standalone }
+      [TurnStarted({ continued: false, owner: owner }), StateChanged("working")]
+    }
+
   /**
-   * `takesTurn`: no Turn in flight, Idle, Dormant or Failed,
+   * `takesTurn`: no Turn in flight, Idle, Dormant, Failed or Limited,
    * or Needs You with nothing pending (after a restart).
    */
   pure def acceptsTurn(v: SessionView): bool =
@@ -282,16 +299,16 @@ module polaris {
     match cmd {
       | SendTurn(_) =>
         if (v.state == "working" and v.autonomous) Accept([])
-        else if (acceptsTurn(v)) Accept([TurnStarted(false), StateChanged("working")]) else Refuse
+        else if (acceptsTurn(v)) Accept([sessionStart(false), StateChanged("working")]) else Refuse
       | Continue(_) =>
         // An accepted Interrupted Turn stays closed (finding 4).
         if (v.turn == "interrupted" and acceptsTurn(v) and (CONTINUES_ACCEPTED or v.accepted < v.turns))
-          Accept([TurnStarted(true), StateChanged("working")])
+          Accept([TurnStarted({ continued: true, owner: v.owner }), StateChanged("working")])
         else Refuse
       | Retry(_) =>
         // A new Turn with the Failed Turn's prompt.
         if (v.turn == "failed" and acceptsTurn(v))
-          Accept([TurnStarted(false), StateChanged("working")])
+          Accept([sessionStart(false), StateChanged("working")])
         else Refuse
       | Respond(x) =>
         // First answer wins: a request no longer pending is rejected.
@@ -369,10 +386,7 @@ module polaris {
         if (v.pending.contains(r))
           [ApprovalWithdrawn({ req: r, by: "daemon" })].concat(backToWork(v, r))
         else []
-      | HTurnStarted =>
-        if (v.state == "idle" and v.turn != "working" and turn == v.turns + 1)
-          [TurnStarted(false), StateChanged("working")]
-        else []
+      | HTurnStarted => nativeStartEvents(v, turn, NoAssignment)
       | HUserTurnStarted =>
         if (acceptsTurn(v) and turn == v.turns + 1)
           [UserTurnStarted, StateChanged("working")]
@@ -395,7 +409,9 @@ module polaris {
         // Archived keeps the Harness's own word, as for any Turn that ends there.
         if (not(inFlight(v, turn))) []
         else if (v.state == "archived") withdrawAll(v, "harness").concat([TurnEnded("failed")])
-        else withdrawAll(v, "harness").concat([TurnEnded("interrupted"), StateChanged("limited")])
+        else withdrawAll(v, "harness").concat([
+          TurnEnded("interrupted"), StateChanged(if (v.stopAsked) "idle" else "limited"),
+        ])
       | HTurnInterrupted =>
         if (inFlight(v, turn))
           withdrawAll(v, "harness").concat([TurnEnded("interrupted")]).concat(
@@ -634,7 +650,7 @@ module polaris {
       }
       | HWithdraw(r) => v.pending.contains(r)
       | HExpire(r) => v.pending.contains(r)
-      | HTurnStarted => v.state == "idle"
+      | HTurnStarted => acceptsNativeTurn(v)
       | HUserTurnStarted => acceptsTurn(v)
       | HItem => v.turn == "working"
       | HInputRefused => v.turns > 0
@@ -1017,12 +1033,16 @@ module polaris {
 
   /**
    * Only a command continues an interrupted Turn (a Client's, or Resume at reset's Continue,
-   * which the user opted into); a live Harness can start a fresh Turn while Idle.
+   * which checks the stamped owner). A live Harness may start a fresh Turn from Idle or with matching admission from Limited.
    */
   val noAutoContinue: bool =
     log.indices().forall(i => match log[i].kind {
-      | TurnStarted(continued) => log[i].cmd != "" or (not(continued)
-          and viewOf(log.slice(0, i), log[i].session).state == "idle")
+      | TurnStarted(start) => {
+          val before = viewOf(log.slice(0, i), log[i].session)
+          if (start.continued) log[i].cmd != "" and start.owner == before.owner
+          else log[i].cmd != "" or (acceptsNativeTurn(before) and (before.state != "limited"
+            or before.owner == Standalone or (before.owner != MissingStamp and start.owner == before.owner)))
+        }
       | UserTurnStarted => acceptsTurn(viewOf(log.slice(0, i), log[i].session))
       | _ => true
     })
@@ -1039,7 +1059,7 @@ module polaris {
     SESSIONS.forall(s => {
       val v = viewOf(log, s)
       v.turn == "interrupted"
-        implies (v.state == "needs-you" or v.state == "limited" or v.archivedSinceTurn
+        implies (v.state == "needs-you" or (v.state == "limited" and not(v.stopAsked)) or v.archivedSinceTurn
           or (v.stopAsked and (v.state == "idle" or v.state == "dormant")))
     })
 
@@ -1086,7 +1106,7 @@ module polaris {
   /** No Turn starts in a session whose Turn didn't stop. */
   val stuckBlocksTurns: bool =
     log.indices().forall(i =>
-      (log[i].kind == TurnStarted(false) or log[i].kind == TurnStarted(true) or log[i].kind == UserTurnStarted)
+      (match log[i].kind { | TurnStarted(_) => true | UserTurnStarted => true | _ => false })
         implies {
           val before = viewOf(log.slice(0, i), log[i].session)
           not(before.stuck and before.turn == "working")
@@ -1213,16 +1233,16 @@ module polaris {
     log.indices().exists(i => match log[i].kind { | ApprovalWithdrawn(x) => x.by == "harness" | _ => false })
   val witnessRestartWithdrew: bool =
     log.indices().exists(i => match log[i].kind { | ApprovalWithdrawn(x) => x.by == "daemon" | _ => false })
-  val witnessContinued: bool = log.indices().exists(i => log[i].kind == TurnStarted(true))
+  val witnessContinued: bool = log.indices().exists(i => log[i].kind == sessionStart(true))
   /** A usage limit stopped a Turn (Continue from Limited: `aUsageLimitWaitsForContinueTest`). */
   val witnessLimited: bool = log.indices().exists(i => log[i].kind == StateChanged("limited"))
   /** A Limited session's Turn continued (by the user, or at the reset). */
   val witnessLimitContinued: bool =
-    log.indices().exists(i => log[i].kind == TurnStarted(true)
+    log.indices().exists(i => log[i].kind == sessionStart(true)
       and viewOf(log.slice(0, i), log[i].session).state == "limited")
   /** A Turn started right after a Failed one: a Retry. */
   val witnessRetried: bool =
-    log.indices().exists(i => i > 0 and log[i].kind == TurnStarted(false) and log[i].cmd != ""
+    log.indices().exists(i => i > 0 and log[i].kind == sessionStart(false) and log[i].cmd != ""
       and viewOf(log.slice(0, i), log[i].session).turn == "failed")
   /** A Stop is pending: recorded, with its Turn still in flight. */
   val witnessStopPending: bool =
@@ -1259,7 +1279,7 @@ module polaris {
       and sentBy.get(id) != "" and receipts.get(id) == Applied(0))
   /** A Stopped Turn continued: the request is cleared with it. */
   val witnessStopContinued: bool =
-    log.indices().exists(i => log[i].kind == TurnStarted(true)
+    log.indices().exists(i => log[i].kind == sessionStart(true)
       and viewOf(log.slice(0, i), log[i].session).stopAsked)
   val witnessBatchOfTwo: bool = toSettle.length() + toPublish.length() > 0 and toSettle.length() >= 2
   val witnessArchived: bool = log.indices().exists(i => log[i].kind == StateChanged("archived"))

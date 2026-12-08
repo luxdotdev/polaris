@@ -86,6 +86,13 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
           responses: (query) => Effect.flatMap(load, ({ index }) => index.responses(query)),
           changes: (userAccess) =>
             Stream.unwrap(Effect.map(load, ({ index }) => index.changes(userAccess))),
+          cachedPlanLimits: Effect.suspend(() => {
+            if (loaded !== null) return loaded.cachedPlanLimits ?? loaded.planLimits;
+
+            return existsSync(options.dbPath ?? join(paths().root, "usage.sqlite"))
+              ? Effect.flatMap(load, ({ index }) => index.cachedPlanLimits ?? index.planLimits)
+              : Effect.succeed([]);
+          }),
           planLimits: Effect.suspend(() =>
             loaded === null ? Effect.succeed([]) : loaded.planLimits
           ),

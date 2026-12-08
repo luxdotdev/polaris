@@ -150,7 +150,7 @@ describe("EventStore", () => {
         expect(record.titleLocked).toBe(true);
         // The fold numbers the Turn and keeps its reply's preview, and both survive the reload.
         expect(record.turns).toEqual([
-          patchTurn(turn, { userTurnNumber: 1, replyPreview: "hello" }),
+          patchTurn(turn, { userTurnNumber: 1, replyPreview: "hello", workerAttemptId: null }),
         ]);
         const items = yield* store.readTurnItems({ turnIds: [tId], upTo: 5 });
         expect(items.get(tId)).toEqual([

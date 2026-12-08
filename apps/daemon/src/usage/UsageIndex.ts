@@ -463,7 +463,18 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
     };
   });
 
-  const service = UsageIndex.of({ refresh, query, responses, changes, planLimits });
+  const cachedPlanLimits = Effect.suspend(() =>
+    hasDb() ? Effect.andThen(loadedLimits, planLimits) : Effect.succeed([])
+  );
+
+  const service = UsageIndex.of({
+    refresh,
+    query,
+    responses,
+    changes,
+    planLimits,
+    cachedPlanLimits,
+  });
 
   return {
     service,

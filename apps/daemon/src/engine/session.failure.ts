@@ -32,7 +32,7 @@ export const failureItem = (
 export const turnEndState = (event: {
   readonly status: "completed" | "interrupted" | "failed";
   readonly error: string | null;
-  readonly limit?: { readonly resetsAt: string | null } | null;
+  readonly limit?: { readonly resetsAt: string | null; readonly resetSeat?: string | null } | null;
 }) => {
   if (event.status !== "failed") return { state: "idle" } as const;
 
@@ -40,5 +40,5 @@ export const turnEndState = (event: {
 
   return event.limit == null
     ? ({ state: "failed", reason } as const)
-    : ({ state: "limited", reason, resetsAt: event.limit.resetsAt } as const);
+    : ({ state: "limited", reason, ...event.limit } as const);
 };

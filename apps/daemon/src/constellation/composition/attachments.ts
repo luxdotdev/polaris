@@ -23,9 +23,11 @@ export interface ConstellationHarnessService extends ConstellationHarnessDelegat
   readonly activate: (delegate: ConstellationHarnessDelegate) => Effect.Effect<void>;
   readonly defer: (load: Effect.Effect<void>) => Effect.Effect<void>;
   readonly probe: () => Effect.Effect<boolean>;
+  /** The Daemon mounts its local and mirrored admissions before running overdue quota timers. */
+  readonly waitsForWorkerStartup: boolean;
 }
 
-const proxy = (): ConstellationHarnessService => {
+const proxy = (waitsForWorkerStartup: boolean): ConstellationHarnessService => {
   let delegate: ConstellationHarnessDelegate = {
     install: () => Effect.void,
     open: () => Effect.succeed({ constellations: [], environment: {} }),
@@ -34,6 +36,7 @@ const proxy = (): ConstellationHarnessService => {
   let load = Effect.void;
 
   return {
+    waitsForWorkerStartup,
     defer: (initialize) =>
       Effect.sync(() => {
         load = initialize;
@@ -57,7 +60,7 @@ const proxy = (): ConstellationHarnessService => {
 /** Stable per-Daemon proxy captured before the heavy composition is loaded. */
 export class ConstellationHarness extends Context.Reference<ConstellationHarnessService>(
   "polaris/constellation/Harness",
-  { defaultValue: proxy }
+  { defaultValue: () => proxy(false) }
 ) {
-  static readonly layer = Layer.sync(ConstellationHarness, proxy);
+  static readonly layer = Layer.sync(ConstellationHarness, () => proxy(true));
 }
