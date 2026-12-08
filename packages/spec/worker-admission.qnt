@@ -47,7 +47,7 @@ module worker_admission {
     slots.limited, nativeCapacity != Unavailable, slots.nativePins == Set(),
     slots' = { ...slots, nativePins: Set(nativeCapacity) },
   }
-  action nativeStartWith(pin: NativeCapacity) = all {
+  action nativeStartWith(pin: NativeCapacity): bool = all {
     not(slots.foreground), slots.limited or (slots.reporting and nativeCapacity == Pinned(slots.attempt)),
     slots' = if (slots.limited and not(adoptsFromLimit(slots.stamp, capacityAtCommit(pin, nativeCapacity))))
       { ...slots, nativeStopped: true, nativePins: Set() }
