@@ -66,8 +66,7 @@ const Stopped = () => {
         Stopped: it tried to open another page
       </Text>
       <Text style={styles.stoppedBody} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-        A visualization has to stay on its own page, so Polaris removed it. Ask the agent to draw it
-        again.
+        Removed. Ask the agent to draw it again.
       </Text>
     </View>
   );

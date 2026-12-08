@@ -121,7 +121,7 @@ const FollowUps = ({
         disabled={keep !== null}
         onChange={(deleteBranch) => onChange({ deleteBranch })}
         label={`Delete branch ${view.branch.name}`}
-        caption={keep ?? `On GitHub. The toast can restore it`}
+        caption={keep ?? "On GitHub. You can restore it right after merging."}
       />
       {checkout !== null && (
         <Check
@@ -129,7 +129,7 @@ const FollowUps = ({
           checked={follow.removeCheckout}
           onChange={(removeCheckout) => onChange({ removeCheckout })}
           label={`Remove the review checkout on ${checkout.hostLabel}`}
-          caption="Its worktree and review refs. Local edits or commits keep it"
+          caption="Kept if it has local edits or commits."
         />
       )}
       {session !== null && (

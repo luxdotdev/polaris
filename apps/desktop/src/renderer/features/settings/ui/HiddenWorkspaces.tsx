@@ -101,7 +101,7 @@ export const HiddenWorkspaces = ({
     <SettingsCard
       title="Hidden workspaces"
       aside={hiddenCount(rows.length)}
-      status="Removing never touches the folder on disk"
+      status="Files on disk stay untouched"
     >
       {rows.length === 0 ? (
         <SettingsEmpty>No hidden workspaces</SettingsEmpty>

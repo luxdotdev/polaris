@@ -88,7 +88,7 @@ export const Pairing = ({ linking, onCancel }: PairingProps) => {
             Link this iPhone
           </Text>
           <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.lead}>
-            Your agent sessions run on your Mac. Link it to follow them and answer from here.
+            Follow your Mac's agent sessions and answer approvals here.
           </Text>
         </View>
       </ScrollView>

@@ -62,7 +62,7 @@ export interface RefusedWarning {
 export const refusedWarning = (app: Candidate, host: string): RefusedWarning | null =>
   builtInRefused(app.id)
     ? {
-        title: `Polaris never lets agents use ${app.name} by default`,
+        title: `${app.name} is blocked by default`,
         line: `In ${app.name} an agent could run commands, read passwords or change settings on ${host}, past the approvals its session asks for. Every agent session there could use it without asking.`,
       }
     : null;

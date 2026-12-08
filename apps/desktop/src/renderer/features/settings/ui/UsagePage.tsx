@@ -194,7 +194,7 @@ export const UsagePage = () => {
   return (
     <SettingsPage
       title={info.title}
-      blurb="Tokens from every harness on every host, read from their own logs."
+      blurb="Tokens and estimated cost across hosts and harnesses."
       scope={
         several ? (
           <HostFilter hosts={data.hosts.map((h) => h.key)} value={chosen} onChange={setHost} />

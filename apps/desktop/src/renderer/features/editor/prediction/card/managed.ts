@@ -131,7 +131,7 @@ export const loadFact = (
 ): ReadonlyArray<Fact> =>
   view === null || view.status.endpoint?.url !== target.endpoint.url || view.status.loadMs === null
     ? []
-    : [{ label: "Load time", value: seconds(view.status.loadMs), note: "not counted in latency" }];
+    : [{ label: "Load time", value: seconds(view.status.loadMs), note: "initial load" }];
 
 /** The server's last lines when it won't start, for the card's failure block. */
 export const managedLog = (view: ManagedView | null): string | null =>

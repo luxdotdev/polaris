@@ -123,7 +123,7 @@ export const NewSessionForm = (props: {
         id="permissionMode"
         title="Permission mode"
         defaultValue="supervised"
-        info="Anything but Plan or Supervised also needs the Approve grant."
+        info="Auto-edits, auto, and full access also require the approve grant."
       >
         {modes.map((m) => (
           <Form.Dropdown.Item key={m.mode} title={`${m.label} · ${m.detail}`} value={m.mode} />

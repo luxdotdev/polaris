@@ -11,7 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@polaris/ui";
-import { useHost } from "../../session/hooks.ts";
 import { usePolarisAccounts } from "../../accounts/index.ts";
 import { polaris } from "../../bridge.ts";
 import { ShareForm } from "./ShareForm.tsx";
@@ -25,19 +24,15 @@ export interface ShareDialogProps {
   readonly title: string;
 }
 
-const SignedOut = ({ hostLabel }: { readonly hostLabel: string }) => (
+const SignedOut = () => (
   <>
     <DialogHeader>
       <DialogTitle>Share this session</DialogTitle>
       <DialogDescription>
-        Sharing needs a Polaris account, so the people you invite know it's you. Working alone on
-        your own hosts never does.
+        Sign in with a Polaris account to invite teammates to this session.
       </DialogDescription>
     </DialogHeader>
     <div className="flex flex-col gap-3 px-5 pb-5">
-      <p className="text-body text-text-subtle">
-        Your session stays on {hostLabel}; teammates connect to it through the relay.
-      </p>
       <Button
         variant="primary"
         data-testid="share-sign-in"
@@ -54,7 +49,6 @@ const SignedOut = ({ hostLabel }: { readonly hostLabel: string }) => (
 
 export const ShareDialog = ({ open, onClose, ...target }: ShareDialogProps) => {
   const view = usePolarisAccounts();
-  const host = useHost(target.hostKey);
   const accounts = (view?.accounts ?? []).filter((a) => a.signedOutAt === null);
 
   return (
@@ -65,7 +59,7 @@ export const ShareDialog = ({ open, onClose, ...target }: ShareDialogProps) => {
         data-testid="share-sheet"
       >
         {accounts.length === 0 ? (
-          <SignedOut hostLabel={host?.label ?? "your host"} />
+          <SignedOut />
         ) : (
           <ShareForm
             {...target}

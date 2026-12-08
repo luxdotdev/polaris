@@ -21,7 +21,7 @@ export const HostDropdown = (props: {
   readonly onChange: (value: string) => void;
 }) => (
   <List.Dropdown tooltip="Host" storeValue defaultValue={ALL} onChange={props.onChange}>
-    <List.Dropdown.Item title="All Hosts" value={ALL} />
+    <List.Dropdown.Item title="All hosts" value={ALL} />
     <List.Dropdown.Section>
       {props.views.map((view) => (
         <List.Dropdown.Item key={view.hostId} title={titleOf(view)} value={view.hostId} />

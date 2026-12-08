@@ -67,7 +67,7 @@ try {
       await page.waitForTimeout(400);
 
       const card = await page.evaluate<Box>(box('[data-testid="stats-popover"]'));
-      const status = await page.getByText(/^As of .* · revision 37$/i).boundingBox();
+      const status = await page.getByText(/^As of /i).boundingBox();
 
       assert.ok(card.bottom <= HEIGHT - EDGE + 0.5, `${theme}: the card ends at ${card.bottom}`);
       assert.ok(

@@ -212,7 +212,7 @@ export const cardView = (host: HostFacts, state: ComputerUseState, opened?: Open
         kind: "off",
         well: {
           title: "Off",
-          line: `Turn it on to let agents on ${host.name} see and use its apps, one app at a time, with your approval.`,
+          line: `Turn on to let agents operate apps on ${host.name}.`,
         },
       }),
       NeedsSetup: ({ setup }): CardView =>
@@ -247,10 +247,10 @@ export const checkedAgo = (checkedAt: string, now: number): string => {
   return minutes < 60 ? `checked ${minutes}m ago` : `checked ${Math.floor(minutes / 60)}h ago`;
 };
 
-/** The card's footer: how many apps skip the approval. */
-export const allowedLine = (count: number): string =>
+/** The card's footer: how many apps skip the approval; omitted when none. */
+export const allowedLine = (count: number): string | undefined =>
   count === 0
-    ? "No apps always allowed yet"
+    ? undefined
     : `${count} ${count === 1 ? "app" : "apps"} always allowed · others ask each time`;
 
 /** "Allowed 3 Nov": when the app joined the list, in the user's locale. */

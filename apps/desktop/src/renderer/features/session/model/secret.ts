@@ -20,7 +20,7 @@ export const isSecretRequest = (request: Pick<ApprovalRequest, "kind">) =>
 export type { SecretOutcome } from "../../../store/sessionModel.ts";
 
 export const SECRET_OUTCOME_TEXT: Readonly<Record<SecretOutcome, string>> = {
-  provided: "Saved securely and kept private",
+  provided: "Saved privately",
   declined: "Declined",
   ended: "Request ended",
 };
@@ -33,7 +33,7 @@ export const secretPlaceholder = (request: Pick<ApprovalRequest, "placeholder">)
     : request.placeholder;
 
 export const SECRET_FOOTER =
-  "Kept out of chat, in a private file this agent's commands can read for 24 hours";
+  "Kept out of the conversation. Saved to a private file readable by this agent for 24 hours.";
 
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 

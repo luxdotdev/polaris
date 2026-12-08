@@ -55,7 +55,7 @@ export const NotReadyPanel = ({
         {`No harness ready on ${hostName}`.toUpperCase()}
       </Text>
       <Text style={styles.lead} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-        Polaris drives the harnesses you already have. Set one up on {hostName}, then check again.
+        Install or sign in to a harness on {hostName}, then check again.
       </Text>
       {harnesses.map((harness) => (
         <HarnessWell key={harness.kind} harness={harness} />

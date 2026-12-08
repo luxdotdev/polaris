@@ -133,7 +133,7 @@ test("Cancel backs out of Clear now without deleting anything", async () => {
 
 test.each([
   [supported(hostView("mac", "offline")), "mac isn't connected; its settings show once it is"],
-  [hostView("mac"), "The daemon on mac is too old to manage attachments"],
+  [hostView("mac"), "Polaris on mac is too old to manage attachments"],
 ] as const)("a host it can't ask says why and asks nothing (%#)", async (host, line) => {
   const card = await mount([host]);
 

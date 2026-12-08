@@ -85,7 +85,7 @@ describe("what a refused ask says", () => {
     ["AsideRefused", "no-transcript", "Nothing to answer from yet · send a turn first"],
     ["AsideRefused", "no-runner", "No harness on this host can answer an aside"],
     ["AsideRefused", "answering", "Still answering · stop it to ask again"],
-    ["Unsupported", "session.asides", "The daemon on Mac Studio can't answer asides · update it"],
+    ["Unsupported", "session.asides", "Polaris on Mac Studio can't answer asides · upgrade it"],
     ["NotFound", "gone", "This session isn't on Mac Studio anymore"],
     ["Disconnected", "Not connected to Mac Studio", "Not connected to Mac Studio"],
   ])("%s %s", (code, message, said) => {

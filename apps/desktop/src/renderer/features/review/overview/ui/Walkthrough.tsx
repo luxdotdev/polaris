@@ -176,7 +176,6 @@ const Written = (props: WalkthroughProps) => {
           </TextAction>
         )}
         {!writing && delta && <TextAction onClick={delta.onFull}>Full walkthrough</TextAction>}
-        {!writing && !delta && <span className="text-caption text-text-subtle">Read-only</span>}
         {!writing && trailing}
       </CardHead>
       <div className="px-panel flex flex-col gap-4 py-3.5">
@@ -189,7 +188,7 @@ const Written = (props: WalkthroughProps) => {
             {[
               "Paths open in Changes",
               w.tokens === null ? null : tokens(w.tokens),
-              "rewritten only when the head moves",
+              "Updates on new commits",
             ]
               .filter((p) => p !== null)
               .join(" · ")}

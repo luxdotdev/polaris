@@ -215,7 +215,7 @@ const voicePage = (voice: Voice): Page => {
 const UNPAIRED = [
   "Pair with Polaris",
   "",
-  "Open this app on your phone in the Even app, then scan or paste a pairing string from Polaris: Settings → Extensions.",
+  "Open Polaris in the Even app on your phone, then scan or paste a pairing string from Settings → Extensions.",
 ].join("\n");
 
 const rowFor = (state: AppState, key: SessionKey) => findRow(state.hosts, key);

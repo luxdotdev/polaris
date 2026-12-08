@@ -64,7 +64,7 @@ Every row takes `title` and `caption` (one line each), plus `nested` (indents it
   options={[{ value: "default", label: "Branch only from the default branch", short: "Branch from default" }, …]} />
 ```
 
-**`SettingsHostRow`** takes `name`, `colour` (the host's own colour), `fact` (one mono line) and `offline`, with the control as its children. The lanes are fixed: the colour square, a 160px name, the fact, then the control. An offline host dims to 55% and shows a dashed "Not connected" where its control would be.
+**`SettingsHostRow`** takes `name`, `colour` (the host's own colour), `fact` (one mono line) and `offline`, with the control as its children. The lanes are fixed: the colour square, a 160px name, the fact, then the control. An offline host dims to 55% and shows a dashed "Offline" where its control would be.
 
 ```tsx
 <SettingsHostRow name="Mac Studio" colour={host.colour} fact="macOS arm64" offline={!connected}>

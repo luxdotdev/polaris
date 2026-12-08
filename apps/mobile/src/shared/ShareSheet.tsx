@@ -150,7 +150,7 @@ const ShareForm = ({
     return (
       <View style={styles.form}>
         <Body
-          text={`${connection.name} isn't linked through the relay, so it can't be shared from this phone.`}
+          text={`Link ${connection.name} from Polaris on your Mac to share sessions from this iPhone.`}
         />
       </View>
     );

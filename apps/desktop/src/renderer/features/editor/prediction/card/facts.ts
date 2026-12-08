@@ -119,7 +119,7 @@ export const contextFact = (
   const later = "language server after trust";
 
   if (context === null)
-    return [{ label: "Context", value: "None", note: "this host's daemon sends none" }];
+    return [{ label: "Context", value: "None", note: "unavailable on this host" }];
 
   if (context === undefined) {
     if (trusted === null) return [];
@@ -133,10 +133,10 @@ export const contextFact = (
 
   const note =
     context.languageServer > 0
-      ? `${context.languageServer} language-server pieces`
+      ? `${context.languageServer} ${context.languageServer === 1 ? "symbol" : "symbols"} from language server`
       : trusted === false
         ? later
-        : "no language-server pieces";
+        : "nearby code only";
 
   return [
     { label: "Context", value: context.pieces === 0 ? "None" : tokens(context.tokens), note },

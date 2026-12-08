@@ -92,7 +92,7 @@ const BUILT_IN_PATTERNS = 28;
 export const ChecksAgainst = () => (
   <SettingsCard
     title="What it checks against"
-    status="Rules use no tokens · nothing hides a critical finding"
+    status="Rules run locally · critical findings are always shown"
   >
     <SettingsWell>
       <CheckRow
@@ -121,7 +121,7 @@ export const UsageLine = () => {
   return (
     <div className="border-hairline px-panel flex min-h-10 items-center gap-3 rounded-[16px] border py-1.5">
       <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">
-        The reviewer&apos;s tokens count in Usage and plan limits like any session&apos;s.
+        The reviewer&apos;s tokens count in usage and plan limits like any session&apos;s.
       </span>
       <SettingsButton onClick={() => openSettings("usage")}>Open usage</SettingsButton>
     </div>

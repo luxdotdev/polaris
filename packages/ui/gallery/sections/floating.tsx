@@ -194,7 +194,7 @@ function Triggers() {
         <TooltipTrigger asChild>
           <Button variant="ghost">Tooltip</Button>
         </TooltipTrigger>
-        <TooltipContent shortcut="⌘2">Open in Review</TooltipContent>
+        <TooltipContent shortcut="⌘2">Open review</TooltipContent>
       </Tooltip>
       <Dialog>
         <DialogTrigger asChild>

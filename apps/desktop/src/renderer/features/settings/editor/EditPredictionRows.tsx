@@ -101,7 +101,7 @@ export const EditPredictionRows = ({
           onValueChange={(aggressiveness) => void set({ aggressiveness })}
         />
       </SettingsRow>
-      <SettingsRow title="Accept key" caption="Tab by default · a Keyboard page will remap it">
+      <SettingsRow title="Accept key" caption="Change in Settings → Keyboard">
         <Kbd aria-label={`Accept key: ${acceptKey()}`}>{acceptKey()}</Kbd>
       </SettingsRow>
       <div className="px-panel flex flex-wrap items-center gap-2 py-[calc(var(--spacing-gap)+4px)]">
@@ -169,7 +169,7 @@ export const ClearHistoryRow = () => {
   };
 
   return (
-    <SettingsRow title="Prediction history" caption="The status card's counts · never uploaded">
+    <SettingsRow title="Prediction history" caption="Accepted and dismissed counts">
       {state === "cleared" && (
         <span role="status" className="text-caption text-text-subtle">
           Cleared

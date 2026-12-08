@@ -156,8 +156,7 @@ const AccountsCard = ({
       )}
       {rows.length === 0 ? null : (
         <p className="text-caption text-text-subtle px-gap">
-          The commit email is a verified address on the GitHub account; it credits your shared
-          turns.
+          Verified GitHub address used to credit your shared turns.
         </p>
       )}
     </SettingsCard>

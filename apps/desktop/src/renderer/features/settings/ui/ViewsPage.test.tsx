@@ -50,7 +50,7 @@ test("Full-stack is chosen by default, with six of eight views in the title bar"
   expect(view.getByText("6 of 8 in the title bar")).toBeTruthy();
   expect(toggle("Vulnerabilities").getAttribute("aria-checked")).toBe("false");
   // The tools line is the Views card's footer only, not the page's subtitle.
-  expect(view.getAllByText(/never takes its tools from agents/i)).toHaveLength(1);
+  expect(view.getAllByText(/hidden views stay available to agents/i)).toHaveLength(1);
 });
 
 test("Custom is a dashed tile with no radio until a view is edited", () => {

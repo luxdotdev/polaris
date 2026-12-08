@@ -222,9 +222,7 @@ describe("the Reviewer's state, said the same way everywhere", () => {
 
     expect(reviewerState(waiting)).toBe("waiting");
     expect(rerunLabel(waiting)).toBe("Run reviewer");
-    expect(reviewerLine(waiting, names)).toBe(
-      "The reviewer is waiting: Run reviewer to review this change"
-    );
+    expect(reviewerLine(waiting, names)).toBe("Reviewer paused for large change");
     expect(askPlaceholder(waiting, false)).toBe("Run reviewer first to ask about this change");
     expect(canAskReviewer(waiting)).toBe(false);
   });

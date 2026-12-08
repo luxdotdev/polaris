@@ -176,7 +176,7 @@ const StatusRow = ({
           {hostsLine(step.hosts.length, step.hostName)}
         </Text>
         <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.statusDetail}>
-          {linked ? "Linked this iPhone" : "Linking through the Polaris Relay…"}
+          {linked ? "Linked this iPhone" : "Linking…"}
         </Text>
       </View>
     </View>

@@ -92,4 +92,13 @@ describe("the host page's computer use card", () => {
     expect(html).toContain('aria-checked="false"');
     expect(html).not.toContain("computer-use-step");
   });
+
+  test("ready steady-state renders no LIVE prefix or check-age kicker", () => {
+    const html = render(ComputerUseState.cases.Ready.make({}));
+
+    expect(html).toContain('data-state="ready"');
+    expect(html).toContain("Ready");
+    expect(html).not.toMatch(/live\s*·/i);
+    expect(html).not.toMatch(/checked \d+[smh] ago/i);
+  });
 });

@@ -114,13 +114,13 @@ const describe = (status: ManagedServerStatus, machine: string, ramBytes: number
       cancel: true,
     })),
     Match.tag("Verifying", () => ({
-      line: "Verifying the download against its published checksum",
+      line: "Verifying download…",
       primary: null,
       remove: false,
       cancel: false,
     })),
     Match.tag("Stopped", () => ({
-      line: "Downloaded · starts on the first keystroke, stops after 15 idle minutes",
+      line: "Downloaded · starts on demand",
       primary: null,
       remove: true,
       cancel: false,

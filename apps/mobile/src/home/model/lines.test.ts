@@ -9,7 +9,7 @@ import {
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { commandApproval, question } from "../fixtures.testing.ts";
-import { approvalDetail, quickQuestion } from "./lines.ts";
+import { approvalDetail, askLine, quickQuestion } from "./lines.ts";
 import { type Reply, respond } from "./respond.ts";
 
 test("a command reads as a shell line", () => {
@@ -18,6 +18,26 @@ test("a command reads as a shell line", () => {
     tooLong: false,
     preview: "$ cargo build --release",
   });
+});
+
+test.each([
+  ["grant", "Wants extra access"],
+  ["headed-input", "Wants mouse and keyboard"],
+] as const)("askLine uses plain copy for %s approvals", (kind, expected) => {
+  const base = commandApproval("s", "r", "test");
+
+  const approval = new ApprovalRequest({
+    id: base.id,
+    sessionId: base.sessionId,
+    turnId: base.turnId,
+    kind,
+    title: base.title,
+    detail: base.detail,
+    options: base.options,
+    openedAt: base.openedAt,
+  });
+
+  expect(askLine(approval)).toBe(expected);
 });
 
 test("a command's cd into its own agent session's directory isn't shown; one elsewhere is", () => {

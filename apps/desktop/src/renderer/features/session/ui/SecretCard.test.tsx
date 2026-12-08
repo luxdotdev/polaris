@@ -175,7 +175,7 @@ test("Decline is the ordinary Deny", () => {
 });
 
 test.each([
-  ["provided", "Saved securely and kept private"],
+  ["provided", "Saved privately"],
   ["declined", "Declined"],
   ["ended", "Request ended"],
 ] as const)("a %s secret's card says so and takes no value", (outcome, text) => {

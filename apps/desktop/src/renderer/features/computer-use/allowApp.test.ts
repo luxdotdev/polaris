@@ -26,7 +26,7 @@ describe("refusedWarning", () => {
       "dev.lux.polaris",
     ]
       .map((id) => refusedWarning({ id: AppId.make(id), name: id }, "Mac Studio"))
-      .map((warning) => warning?.title.startsWith("Polaris never lets agents use"));
+      .map((warning) => warning?.title.endsWith("is blocked by default"));
 
     expect(warned).toEqual([true, true, true, true]);
   });
@@ -43,7 +43,7 @@ describe("refusedWarning", () => {
 
     expect(typed.name).toBe("cmd.exe");
     expect(refusedWarning(typedCandidate("cmd.exe"), "win-box")?.title).toBe(
-      "Polaris never lets agents use cmd.exe by default"
+      "cmd.exe is blocked by default"
     );
   });
 });

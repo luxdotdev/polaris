@@ -66,11 +66,9 @@ const notice = (feed: LogbookFeed): ReactNode =>
     <Notice>
       {feed.kind === "loading" ? "Reading the logbook…" : null}
       {feed.kind === "offline"
-        ? "The lead's Host is offline. The logbook comes back when it reconnects."
+        ? "The lead's host is offline. The logbook comes back when it reconnects."
         : null}
-      {feed.kind === "unsupported"
-        ? "This Host's Daemon has no logbook. Update Polaris on it to read one."
-        : null}
+      {feed.kind === "unsupported" ? "Upgrade Polaris on this host to view the logbook." : null}
       {feed.kind === "failed" ? `Couldn't read the logbook. ${feed.error.message}` : null}
     </Notice>
   );

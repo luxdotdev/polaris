@@ -33,14 +33,15 @@
     ]
   },
   "use-a-constellation-for-large-changes": {
-    "hash": "0e6cc523bacd0461",
+    "hash": "f53251ba10c13c77",
     "questions": [
-      "run many agents in parallel on one big change",
-      "where is the new constellation button",
-      "split a migration across multiple agents",
-      "when to use multiple agents vs one",
-      "how do I start a constellation",
-      "see the plan before workers start"
+      "how to run multiple agents in parallel on one feature",
+      "where is the button to create a new constellation",
+      "can i preview the plan before parallel agents start",
+      "when to use one chat vs multiple agents",
+      "split a big migration across separate git worktrees",
+      "do i have to talk to every worker agent",
+      "start a multi-agent workflow"
     ]
   },
   "keep-up-with-the-agents": {

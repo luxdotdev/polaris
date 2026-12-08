@@ -48,7 +48,7 @@ export const KeyboardPage = () => {
   return (
     <SettingsPage
       title="Keyboard"
-      blurb="Customize shortcuts on this client. Changes apply immediately."
+      blurb={`Keyboard shortcuts on ${clientCopy().machine}.`}
       scope={clientCopy().machine}
     >
       <Input
@@ -64,7 +64,11 @@ export const KeyboardPage = () => {
       )}
       <SettingsCard
         title="Shortcuts"
-        aside={`${conflicts.length} conflicts`}
+        aside={
+          conflicts.length === 0
+            ? undefined
+            : `${conflicts.length} ${conflicts.length === 1 ? "conflict" : "conflicts"}`
+        }
         action={
           <SettingsButton
             disabled={saving || Object.keys(overrides).length === 0}
@@ -73,7 +77,7 @@ export const KeyboardPage = () => {
             Reset all
           </SettingsButton>
         }
-        status="Changes stay on this client · click a shortcut to record a replacement"
+        status="Click a shortcut to rebind it"
       >
         <SettingsWell>
           {rows.length === 0 && <SettingsEmpty>No actions match “{query}”.</SettingsEmpty>}
@@ -84,14 +88,14 @@ export const KeyboardPage = () => {
             const caption =
               conflict.length > 0
                 ? `Conflicting: ${conflict.map((c) => `${shortcutLabel(c.key, platform)} is assigned to ${defaults.find((b) => b.id === c.winner)?.title ?? c.winner}`).join("; ")}`
-                : action.id;
+                : undefined;
 
             return (
               <SettingsRow
                 key={action.id}
                 title={action.title}
                 wrap
-                caption={<span title={caption}>{caption}</span>}
+                caption={caption === undefined ? undefined : <span title={caption}>{caption}</span>}
                 className="flex-wrap"
               >
                 <div className="flex flex-wrap justify-end gap-1.5">

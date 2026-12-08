@@ -22,12 +22,11 @@ interface LimitCardProps {
 
 /** What the card says under its title, for the switch and whether the reset time is known. */
 export const limitBody = (who: string, limit: Pick<UsageLimit, "resetsAt" | "resumeAtReset">) => {
-  if (limit.resetsAt === null)
-    return `${who} stopped at your plan's limit and didn't say when it resets. Continue picks this Turn up where it stopped.`;
+  if (limit.resetsAt === null) return `${who} hit your plan limit (reset time unknown).`;
 
   return limit.resumeAtReset
-    ? `Polaris continues this Turn at ${clock(limit.resetsAt)}. You can still Continue now or start a new Turn.`
-    : `${who} stopped at your plan's limit. Continue picks this Turn up where it stopped.`;
+    ? `Resumes automatically at ${clock(limit.resetsAt)}, or continue now.`
+    : `${who} hit your plan limit.`;
 };
 
 export const LimitCard = ({ harness, number, limit, onContinue }: LimitCardProps) => {
@@ -68,9 +67,7 @@ export const LimitCard = ({ harness, number, limit, onContinue }: LimitCardProps
         </label>
       </div>
       {waiting ? (
-        <p className="text-caption text-text-subtle">
-          Resume at reset is on: it waits until the Harness reports a reset time.
-        </p>
+        <p className="text-caption text-text-subtle">Waiting for a reset time before resuming.</p>
       ) : null}
     </div>
   );

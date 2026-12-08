@@ -7,14 +7,14 @@ import { approvalDetail } from "../home/model/lines.ts";
 import type { SecretOutcome } from "../thread/fold.ts";
 
 const WANTS: Readonly<Record<ApprovalRequest["kind"], string>> = {
-  grant: "wants session authority",
+  grant: "wants extra access",
   command: "wants to run",
   "file-change": "wants to change files",
   tool: "wants to use a tool",
   question: "has a question",
   secret: "asks for a secret",
   app: "wants to use an app",
-  "headed-input": "wants headed input",
+  "headed-input": "wants mouse and keyboard",
   "computer-use": "wants computer use",
 };
 

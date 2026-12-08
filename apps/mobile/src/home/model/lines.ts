@@ -14,14 +14,14 @@ export const hasUnreviewedTurns = (session: Session) =>
 /** The yellow line above an approval's detail: what the agent wants. */
 export const askLine = (approval: ApprovalRequest): string =>
   Match.value(approval.kind).pipe(
-    Match.when("grant", () => "Wants session authority"),
+    Match.when("grant", () => "Wants extra access"),
     Match.when("command", () => "Wants to run a command"),
     Match.when("file-change", () => "Wants to change files"),
     Match.when("tool", () => "Wants to use a tool"),
     Match.when("question", () => "Asks"),
     Match.when("secret", () => "Asks for a secret"),
     Match.when("app", () => "Wants to use an app"),
-    Match.when("headed-input", () => "Wants headed input"),
+    Match.when("headed-input", () => "Wants mouse and keyboard"),
     Match.when("computer-use", () => "Wants computer use"),
     Match.exhaustive
   );

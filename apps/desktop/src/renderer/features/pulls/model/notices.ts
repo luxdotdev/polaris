@@ -112,7 +112,7 @@ export const noticesOf = (input: NoticesInput): ReadonlyArray<Notice> => {
             ...(input.list.errorKind === "keychain"
               ? {
                   title: clientCopy().tokenStoreBlockedTitle,
-                  caption: `Your GitHub sign-in is sealed there. ${clientCopy().relaunch}, then try again`,
+                  caption: `Your GitHub sign-in is stored there. ${clientCopy().relaunch}, then try again`,
                 }
               : { title: "Couldn’t reach GitHub", caption: input.list.error }),
           },
@@ -140,5 +140,5 @@ export const accountNotice = (kind: "signed-out" | "no-keychain"): Notice =>
         kind: "no-keychain",
         key: kind,
         title: "Polaris can’t keep a GitHub sign-in here",
-        caption: "This computer has no keychain Polaris can use, so it won’t store a token",
+        caption: "No system keychain available to save your GitHub sign-in.",
       };

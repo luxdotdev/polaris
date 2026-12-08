@@ -170,7 +170,7 @@ describe("the session's Subagent roster", () => {
     expect(roster).toMatchObject({ running: 1, done: 1 });
     expect(roster.rows.map((r) => [r.index, r.agent, r.task, r.status])).toEqual([
       [1, "general-purpose", "List files and report back", "Running ls -la"],
-      [0, "general-purpose", "List files and report back", "done"],
+      [0, "general-purpose", "List files and report back", "finished"],
     ]);
   });
 

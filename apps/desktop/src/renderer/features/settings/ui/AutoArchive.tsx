@@ -100,7 +100,6 @@ export const ArchiveCard = () => {
         ))}
         <SettingsToggleRow
           title="Delete merged branches"
-          caption="Unmerged branches are never deleted"
           checked={deleteMerged}
           onCheckedChange={(on) => setSessionPrefs({ deleteMergedBranch: on })}
         />

@@ -68,8 +68,8 @@ const MONOGRAMS = new Map<string, string>([
 
 /** What the row adds after "Ready" for an integration with something to say. */
 const READY_NOTES = new Map<string, string>([
-  ["typescript", "uses each project's TypeScript once you trust it"],
-  ["php", "uses the project's Composer and php-cs-fixer once you trust it"],
+  ["typescript", "uses each workspace's TypeScript once you trust it"],
+  ["php", "uses the workspace's Composer and php-cs-fixer once you trust it"],
   ["go", "starts once you trust the workspace"],
 ]);
 
@@ -221,7 +221,7 @@ const runtimeFact = (
 };
 
 const FORMATTER_NOTES = {
-  managed: "pinned by Polaris, using the project's config",
+  managed: "pinned by Polaris, using the workspace's config",
   developer: "yours, on the host",
   configured: "set under Advanced",
 } as const;
@@ -269,7 +269,7 @@ const factsOf = (
       label: "TypeScript 6 and older",
       value: `${older.id} ${versionOf(availability.get(older.id), older.version)}`,
       mono: true,
-      note: "after Trust, on Polaris's own Node",
+      note: "after trust, on Polaris's own Node",
     });
 
   const primary = tools.get(providers[0]?.tool ?? "");

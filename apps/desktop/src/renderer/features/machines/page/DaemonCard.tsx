@@ -25,9 +25,9 @@ import { DiagnosticsRow } from "./DiagnosticsRow.tsx";
 import { ChevronGlyph } from "./parts.tsx";
 
 const SERVICE: Record<Platform, string> = {
-  macos: "LAUNCHD · DEV.LUX.POLARIS",
-  linux: "SYSTEMD --USER · POLARIS",
-  windows: "SCHTASKS · POLARIS",
+  macos: "launchd · dev.lux.polaris",
+  linux: "systemd --user · polaris",
+  windows: "schtasks · polaris",
 };
 
 /** The footer's service line; after a restart, the manager and the new uptime. */
@@ -36,7 +36,7 @@ export const serviceLine = (platform: Platform | null, upMs: number | null, back
 
   if (!back || upMs === null) return SERVICE[platform];
 
-  return `${SERVICE[platform].split(" · ")[0]} · UP ${uptime(upMs)}`;
+  return `${SERVICE[platform].split(" · ")[0]} · up ${uptime(upMs)}`;
 };
 
 const HostSettings = ({

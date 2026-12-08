@@ -102,7 +102,7 @@ test("Workers at once shows each host's slots read-only, and Hosts… is where t
     "3 / 4",
   ]);
   expect(card.getByText("5 working · 11 free · 1 waiting")).not.toBeNull();
-  expect(card.getByText("Not connected")).not.toBeNull();
+  expect(card.getByText("Offline")).not.toBeNull();
 
   // Display only: the one control is the link to Hosts.
   expect(card.getAllByRole("button").map((b) => b.textContent)).toEqual(["Hosts…"]);
@@ -123,11 +123,11 @@ test("a daemon that doesn't run workers says so instead of drawing empty slots",
   expect(card.getAllByTestId("worker-slots")).toHaveLength(1);
 });
 
-test("spend per constellation is on Usage, one click away", async () => {
+test("usage per constellation is on Usage, one click away", async () => {
   fake({});
   const navigation = await mount();
 
-  fireEvent.click(screen.getByRole("button", { name: "Spend in Usage…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open usage" }));
   expect(navigation.store.getState().settings?.section).toBe("usage");
 });
 

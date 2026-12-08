@@ -82,8 +82,8 @@ export const trustFailure = (error: P.LanguageError, host: string) =>
     Match.when("cancelled", () => "Cancelled. Try again."),
     Match.orElse(() =>
       error.retryable
-        ? `Couldn't change Trust on ${host}. Try again.`
-        : `Couldn't change Trust on ${host}.`
+        ? `Couldn't change trust on ${host}. Try again.`
+        : `Couldn't change trust on ${host}.`
     )
   );
 

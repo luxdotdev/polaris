@@ -49,11 +49,8 @@ const MEASURES = [
   { value: "tokens", label: "Tokens" },
 ] as const;
 
-/** The footer's status line: when the stats were read, and at which revision. */
-const asOf = (view: ConstellationStatsView) => [
-  `As of ${clock(view.stats.asOf)}`,
-  `revision ${view.stats.revision}`,
-];
+/** The footer's status line: when the stats were read. */
+const asOf = (view: ConstellationStatsView) => `As of ${clock(view.stats.asOf)}`;
 
 const Notes = ({ view }: { readonly view: ConstellationStatsView }) => {
   const notes = statsCoverage(view);
@@ -122,7 +119,7 @@ export const StatsPopover = ({
                 </WorkWell>,
               ]
         }
-        footer={state.kind === "ready" ? { status: asOf(state.view).join(" · ") } : undefined}
+        footer={state.kind === "ready" ? { status: asOf(state.view) } : undefined}
       />
     </Popover>
   );
@@ -169,7 +166,7 @@ export const CompletionCard = ({
               </Well>,
             ]
       }
-      footer={state.kind === "ready" ? { status: asOf(state.view).join(" · ") } : undefined}
+      footer={state.kind === "ready" ? { status: asOf(state.view) } : undefined}
     />
   );
 };

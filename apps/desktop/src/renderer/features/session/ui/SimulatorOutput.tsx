@@ -51,7 +51,7 @@ export const SimulatorOutputTab = ({
         <span
           className="size-1.5 shrink-0 rounded-full"
           style={{ backgroundColor: hueVar(harness ?? "starlight") }}
-          aria-label="An agent opened a Simulator"
+          aria-label="An agent opened a simulator"
           data-testid="simulator-activity"
         />
       ) : null}
