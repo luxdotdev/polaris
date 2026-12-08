@@ -8,13 +8,14 @@ import {
   TurnId,
   type TurnTrigger,
 } from "@polaris/protocol";
-import { Effect, Match, Predicate, Stream } from "effect";
+import { Clock, Effect, Match, Predicate, Stream, SubscriptionRef } from "effect";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { decideSession } from "../../engine/session.ts";
 import { serialInput, startupReceipted } from "./boundary.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel, SessionRecord } from "../../store/model.ts";
 import { ConstellationSessionEffects, type DeliveryPacket } from "./inputs.ts";
+import type { StartupQuota } from "../liveness/startupQuota.ts";
 
 export const newTurn = (
   session: AgentSession,
@@ -79,53 +80,98 @@ export const waitForBoundary = Effect.fn("Constellation.waitForBoundary")(functi
   }
 });
 
-/** Existing Sessions retain approvals and terminal ownership until their machine accepts a Turn. */
-export const waitForDeliveryReady = Effect.fn("Constellation.waitForDeliveryReady")(function* (
-  sessionId: SessionId,
-  pendingStartup: boolean = false
+const deliveryReadiness = Effect.fnUntraced(function* (
+  record: SessionRecord | undefined,
+  pendingStartup: boolean,
+  quota?: StartupQuota
 ) {
-  const store = yield* EventStore;
+  const session = record?.session;
 
-  while (true) {
-    const ready = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const feed = yield* store.subscribe({ sessionId });
+  if (
+    record === undefined ||
+    session === undefined ||
+    session.state === "archived" ||
+    (pendingStartup && session.state === "failed")
+  )
+    return { state: "gone" } as const;
 
-        const inspect = Effect.map(store.model, (model) => {
-          const record = model.sessions.get(sessionId);
+  const turn = newTurn(session, "", new Date().toISOString());
+  const heldStartup = pendingStartup && quota !== undefined && session.state === "limited";
 
-          if (
-            record === undefined ||
-            record.session.state === "archived" ||
-            (pendingStartup && record.session.state === "failed")
-          )
-            return "gone";
+  const interruptedStartup =
+    pendingStartup &&
+    session.state === "needs-you" &&
+    record.turns.at(-1)?.status === "interrupted" &&
+    record.pending.size === 0;
 
-          const turn = newTurn(record.session, "", new Date().toISOString());
+  const takesStartup =
+    (heldStartup || interruptedStartup) &&
+    decideSession(record, { type: "turn.send", turn }).rejection === null;
 
-          const interruptedStartup =
-            pendingStartup &&
-            record.session.state === "needs-you" &&
-            record.turns.at(-1)?.status === "interrupted" &&
-            record.pending.size === 0 &&
-            decideSession(record, { type: "turn.send", turn }).rejection === null;
+  if (!takesStartup && !takesDelivery(record, turn)) return { state: "wait" } as const;
+  const blocker = yield* quota?.blocker(session) ?? Effect.succeed(null);
 
-          return interruptedStartup || takesDelivery(record, turn) ? "ready" : "wait";
-        });
+  return blocker === null
+    ? ({ state: "ready" } as const)
+    : ({ state: "quota", retryAt: blocker.retryAt } as const);
+});
 
-        const state = yield* inspect;
-
-        if (state !== "wait") return state;
-        yield* feed.pipe(
-          Stream.takeUntilEffect(() => Effect.map(inspect, (state) => state !== "wait")),
+const waitForQuotaChange = (
+  version: StartupQuota["version"],
+  before: number,
+  retryAt: number | null
+) => {
+  const changed =
+    version === undefined
+      ? Effect.never
+      : SubscriptionRef.changes(version).pipe(
+          Stream.filter((current) => before !== current),
+          Stream.take(1),
           Stream.runDrain
         );
 
-        return yield* inspect;
+  const reset =
+    retryAt === null
+      ? Effect.never
+      : Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Math.max(0, retryAt - now)));
+
+  return Effect.raceFirst(changed, reset);
+};
+
+/** Existing Sessions retain approvals and terminal ownership until their machine accepts a Turn. */
+export const waitForDeliveryReady = Effect.fn("Constellation.waitForDeliveryReady")(function* (
+  sessionId: SessionId,
+  pendingStartup: boolean = false,
+  quota?: StartupQuota
+) {
+  const store = yield* EventStore;
+  const version = quota?.version;
+
+  while (true) {
+    const result = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const feed = yield* store.subscribe({ sessionId });
+        const before = version === undefined ? 0 : yield* SubscriptionRef.get(version);
+        const model = yield* store.model;
+
+        const readiness = yield* deliveryReadiness(
+          model.sessions.get(sessionId),
+          pendingStartup,
+          quota
+        );
+
+        if (readiness.state === "gone" || readiness.state === "ready") return readiness.state;
+        const changed = feed.pipe(Stream.take(1), Stream.runDrain);
+
+        yield* readiness.state === "wait"
+          ? changed
+          : Effect.raceFirst(changed, waitForQuotaChange(version, before, readiness.retryAt));
+
+        return "wait";
       })
     );
 
-    if (ready !== "wait") return ready === "ready";
+    if (result !== "wait") return result === "ready";
   }
 });
 

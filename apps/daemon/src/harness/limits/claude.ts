@@ -5,7 +5,7 @@
  * messages during Turns (0–1 fractions, epoch-second resets). Callers decode
  * both with the schemas here, so an SDK change degrades to "no value".
  */
-import { PlanLimit, type PlanLimitStatus } from "@polaris/protocol";
+import { PlanEvidence, PlanLimit, type PlanLimitStatus } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import type { PlanLimitObservation } from "../../services.ts";
 
@@ -247,14 +247,24 @@ export const claudeUsageSnapshot = (
     available != null &&
     (limits.length > 0 || available.five_hour === null);
 
-  const ultra = limits.some((limit) => limit.kind === "weekly" && limit.plan === "ultra");
+  const plan =
+    response.subscription_type == null
+      ? undefined
+      : PlanEvidence.make({
+          provider: "claude",
+          account: null,
+          plan: response.subscription_type,
+          observedAt,
+        });
+
+  const ultra = plan?.plan === "ultra";
 
   const noFiveHour: PlanLimitObservation | undefined =
     ultra || (complete && !reportedFiveHour)
       ? { provider: "claude", account: null, source: "harness", observedAt }
       : undefined;
 
-  return { limits, noFiveHour };
+  return { limits, noFiveHour, plan };
 };
 
 const eventWindow = (name: string, context: ClaudeLimitContext): Window | undefined => {

@@ -61,3 +61,5 @@ Measured on this Mac (Claude Code 2.1.284 with SDK 0.3.283, Max plan; codex-cli 
 
 - **No statusline while In Terminal** (decided: the user's own statusline is never overridden). A `statusLine` in our `--settings` would keep Claude's limits fresh while the TUI owns the session, but it replaces the user's, and chaining to theirs means reading their settings file, which may hold an `apiKeyHelper` or keys in `env`. A Claude session In Terminal leaves the last value, with its age.
 - **Stale windows.** A window whose `resetsAt` has passed is still shown as last seen; Clients should read it as reset.
+
+Named plan observations travel with the callback even when its window measurements are unchanged. The Usage index persists the latest name and observation time independently of those windows (ADR 0130).

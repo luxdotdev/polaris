@@ -5,7 +5,7 @@ import {
   type PlanLimit,
 } from "@polaris/protocol";
 
-interface Seat {
+export interface Seat {
   readonly harness: string;
   readonly model: string | null;
 }
@@ -15,10 +15,10 @@ export const reachedWindows = (
   seat: Seat,
   limits: ReadonlyArray<PlanLimit>,
   now: number,
-  connectedProviders: ReadonlyArray<string> | null = null
+  connectedProviders: ReadonlyArray<string> | null = null,
+  absent = planLimitWindowAbsent(limits)
 ) => {
   const providers = sessionProviders({ ...seat, connectedProviders });
-  const absent = planLimitWindowAbsent(limits);
 
   return limits.filter(
     (limit) =>

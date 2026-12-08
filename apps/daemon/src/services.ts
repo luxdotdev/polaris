@@ -10,6 +10,7 @@ import type {
   AttachmentId,
   BlobId,
   HarnessKind,
+  PlanEvidence,
   PlanLimit,
   SessionId,
   TakeStreamOptions,
@@ -236,6 +237,12 @@ export class PlanLimitSink extends Context.Service<
   {
     /** The latest value of one Plan Limit window, keyed by (`provider`, `account`, `kind`, `scope`). */
     readonly report: (limit: PlanLimit) => Effect.Effect<void>;
+    /** One Harness callback, with plan evidence independent of metric deduplication. */
+    readonly reportSnapshot: (
+      windows: ReadonlyArray<PlanLimit>,
+      absence: PlanLimitObservation | undefined,
+      plans: ReadonlyArray<PlanEvidence>
+    ) => Effect.Effect<void>;
     /** An authoritative snapshot showed no five-hour window for this account. */
     readonly noFiveHour: (reading: PlanLimitObservation) => Effect.Effect<void>;
   }

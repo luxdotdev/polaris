@@ -135,6 +135,7 @@ describe("get_usage", () => {
     expect(claudeUsageSnapshot(reply, AT, emptyClaudeLimitContext())).toEqual({
       limits: [],
       noFiveHour: undefined,
+      plan: undefined,
     });
   });
 });

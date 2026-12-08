@@ -2,7 +2,13 @@
  * Which failed Turns stopped at a usage limit, so the session goes Limited rather than Failed.
  * The text reading is K-ENG's capacity classifier, without provider overload.
  */
-import { planEvidenceAt, type HarnessKind, type PlanLimit } from "@polaris/protocol";
+import {
+  claudePlanWindows,
+  planEvidenceAt,
+  type HarnessKind,
+  type PlanEvidence,
+  type PlanLimit,
+} from "@polaris/protocol";
 import { classifyFailure } from "../constellation/failureKind.ts";
 import { reachedWindows, resetOf } from "../constellation/liveness/limitWindows.ts";
 
@@ -38,6 +44,7 @@ export const usageLimitOf = (input: {
   readonly model?: string | null;
   readonly connectedProviders?: ReadonlyArray<string> | null;
   readonly limits: ReadonlyArray<PlanLimit>;
+  readonly plans?: ReadonlyArray<PlanEvidence>;
   readonly now: string;
 }): UsageLimit | null => {
   if (input.hint === undefined && !namesUsageLimit(input.error)) return null;
@@ -48,11 +55,12 @@ export const usageLimitOf = (input: {
     { harness: input.harness, model: input.model ?? null },
     input.limits,
     Date.parse(input.now),
-    input.connectedProviders
+    input.connectedProviders,
+    claudePlanWindows(input.limits, input.plans).absent
   );
 
   const resetsAt = resetOf(windows);
-  const fiveHourLimitAt = claudeFiveHourEvidenceAt(windows);
+  const fiveHourLimitAt = input.hint === undefined ? claudeFiveHourEvidenceAt(windows) : undefined;
 
   return fiveHourLimitAt === undefined ? { resetsAt } : { resetsAt, fiveHourLimitAt };
 };

@@ -197,10 +197,30 @@ type PlanReading = Pick<PlanLimit, "provider" | "plan" | "observedAt" | "planObs
 
 type WindowReading = PlanReading & Pick<PlanLimit, "kind" | "account">;
 
+/** A named plan observation, independent of the windows measured alongside it. */
+export const PlanEvidence = Schema.Struct({
+  provider: Schema.String,
+  account: Schema.NullOr(Schema.String),
+  plan: Schema.String,
+  observedAt: Timestamp,
+});
+
+export type PlanEvidence = typeof PlanEvidence.Type;
+
 export const planEvidenceAt = (reading: PlanReading) =>
   reading.planObservedAt ?? reading.observedAt;
 
-const newerPlan = (next: PlanReading, previous: PlanReading) => {
+export const namedPlanEvidence = (reading: PlanReading & Pick<PlanLimit, "account">) =>
+  reading.plan === null
+    ? undefined
+    : PlanEvidence.make({
+        provider: reading.provider,
+        account: reading.account,
+        plan: reading.plan,
+        observedAt: planEvidenceAt(reading),
+      });
+
+export const newerPlan = (next: PlanReading, previous: PlanReading) => {
   if (next.plan === null) return false;
 
   if (previous.plan === null) return true;
@@ -222,8 +242,18 @@ export const withPlanEvidence = (sample: PlanLimit, other: PlanLimit) =>
     : sample;
 
 /** Claude Ultra has no five-hour window. Use the newest named plan for each account (ADR 0130). */
-export const claudePlanWindows = (limits: ReadonlyArray<WindowReading>) => {
+export const claudePlanWindows = (
+  limits: ReadonlyArray<WindowReading>,
+  evidence: ReadonlyArray<PlanEvidence> = []
+) => {
   const latest = new Map<string | null, PlanReading>();
+
+  for (const plan of evidence) {
+    if (plan.provider !== "claude") continue;
+    const previous = latest.get(plan.account);
+
+    if (previous === undefined || newerPlan(plan, previous)) latest.set(plan.account, plan);
+  }
 
   for (const limit of limits) {
     if (limit.provider !== "claude" || limit.plan === null) continue;

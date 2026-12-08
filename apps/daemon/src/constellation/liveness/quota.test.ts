@@ -25,33 +25,23 @@ import { UsageIndex } from "../../usage/service.ts";
 import { UsageSessions } from "../../usage/sessions.ts";
 import { fixtureHost } from "../../usage/testing.ts";
 import { session } from "../delivery/testing.ts";
-import { newTurn } from "../delivery/turns.ts";
 import { constellationGitLayer } from "../transfers/index.ts";
 import { prepareWorkerAttempts } from "../transfers/prepareWorkers.ts";
 import { resetOf, reachedWindows } from "./limitWindows.ts";
-import { checkPairQuotas } from "./quota.ts";
-import { paired } from "./quota.testing.ts";
+import {
+  exhaustedClaude,
+  HIT_LIMIT,
+  maxFiveHour,
+  paired,
+  preflight,
+  reached,
+  reachedUltraWeekly,
+  RESET,
+  NOW,
+  ultraWeekly,
+} from "./quota.testing.ts";
 
 const codex = { harness: "codex", model: "gpt-5.3-codex-spark" };
-
-const RESET = "2026-10-01T07:00:00.000Z";
-
-const reached = (patch: Partial<PlanLimit> = {}) =>
-  PlanLimit.make({
-    account: null,
-    source: "harness",
-    harness: "codex",
-    provider: "codex",
-    status: "reached",
-    kind: "weekly",
-    scope: "GPT-5.3 Spark",
-    windowMinutes: 10_080,
-    usedPercent: 100,
-    plan: null,
-    resetsAt: RESET,
-    observedAt: AT,
-    ...patch,
-  });
 
 test("a paired dispatch refuses the reached second pair before preparing any worker", async () => {
   const graph = planned([paired]).graph;
@@ -139,25 +129,6 @@ test("quota applies to the seat's provider, model scope, and current reset windo
   expect(resetOf([...relevant, reached({ scope: null, resetsAt: null })])).toBeNull();
 });
 
-const NOW = "2026-12-08T10:15:00.000Z";
-
-const preflight = (taskId: string, limits: ReadonlyArray<PlanLimit>, existing?: AgentSession) =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const record = planned([paired]);
-        const task = record.graph.tasks.find((task) => task.id === taskId)!;
-        const clock = yield* TestClock.make();
-        yield* clock.setTime(Date.parse(NOW));
-
-        return yield* Effect.result(checkPairQuotas(record, [{ task, existing }])).pipe(
-          Effect.provideService(Clock.Clock, clock),
-          Effect.provide(Layer.mock(UsageIndex)({ cachedPlanLimits: Effect.succeed(limits) }))
-        );
-      })
-    )
-  );
-
 const existingAtLimit = (limitResetsAt: string | null) =>
   AgentSession.make(
     Struct.assign(session(SessionId.make("existing-review"), "codex"), {
@@ -181,28 +152,6 @@ test.each(["2026-12-08T11:00:00.000Z", null])(
     expect(Result.isFailure(outcome) && outcome.failure.findings[0]?.code).toBe("E-PLAN-LIMIT");
   }
 );
-
-const maxFiveHour = reached({
-  harness: "claude",
-  provider: "claude",
-  kind: "five-hour",
-  scope: null,
-  windowMinutes: 300,
-  plan: "max",
-  observedAt: "2026-12-08T09:00:00.000Z",
-  resetsAt: "2026-12-08T11:00:00.000Z",
-});
-
-const ultraWeekly = reached({
-  harness: "claude",
-  provider: "claude",
-  scope: null,
-  status: "ok",
-  usedPercent: 20,
-  plan: "ultra",
-  observedAt: "2026-12-08T10:00:00.000Z",
-  resetsAt: "2026-12-12T11:00:00.000Z",
-});
 
 test("a newer Ultra reading prevents a stale Max five-hour window from refusing preflight", async () => {
   expect(Result.isSuccess(await preflight("S1-1", [maxFiveHour, ultraWeekly]))).toBe(true);
@@ -258,43 +207,6 @@ test("a Spark scope applies to Codex Spark but not base Codex or another provide
   ).toEqual([]);
 });
 
-const HIT_LIMIT = {
-  error: "You've hit your limit",
-  hint: undefined,
-  harness: "claude",
-  model: "sonnet",
-} as const;
-
-const reachedUltraWeekly = PlanLimit.make({ ...ultraWeekly, status: "reached", usedPercent: 100 });
-
-const exhaustedClaude = (id: SessionId, limits: ReadonlyArray<PlanLimit>, hint?: string) => {
-  const at = "2026-12-08T09:30:00.000Z";
-
-  const limit = usageLimitOf({
-    ...HIT_LIMIT,
-    limits,
-    now: at,
-    hint: hint ? { resetsAt: hint } : undefined,
-  });
-
-  const idle = AgentSession.make(Struct.assign(session(id, "claude"), { model: "sonnet" }));
-  const created = decideSession(undefined, { type: "session.fork", session: idle });
-  const turn = newTurn(idle, "Review", at, `${id}:turn`);
-  const working = decideSession(created.next.context.record!, { type: "turn.send", turn });
-
-  const ended = decideSession(working.next.context.record!, {
-    type: "harness.turnEnded",
-    turnId: turn.id,
-    status: "failed",
-    error: HIT_LIMIT.error,
-    checkpoint: null,
-    limit,
-    at,
-  });
-
-  return [...created.events, ...working.events, ...ended.events];
-};
-
 test("an Existing hold inferred only from Max five-hour limits is re-evaluated after reopening on Ultra", async () => {
   const host = fixtureHost();
 
@@ -302,6 +214,7 @@ test("an Existing hold inferred only from Max five-hour limits is re-evaluated a
     const layer = EventStore.layerSqlite(join(host.root, "events.sqlite"));
     const id = SessionId.make("max-to-ultra");
     const fromHarness = SessionId.make("direct-harness-hold");
+    const unknownHarnessReset = SessionId.make("direct-harness-hold-without-reset");
     const mixed = SessionId.make("mixed-hold");
     const weeklyMax = PlanLimit.make({ ...maxFiveHour, kind: "weekly", windowMinutes: 10_080 });
     await Effect.runPromise(
@@ -312,7 +225,8 @@ test("an Existing hold inferred only from Max five-hour limits is re-evaluated a
           decide: () =>
             Effect.succeed([
               ...exhaustedClaude(id, [maxFiveHour]),
-              ...exhaustedClaude(fromHarness, [maxFiveHour], maxFiveHour.resetsAt!),
+              ...exhaustedClaude(fromHarness, [maxFiveHour], maxFiveHour.resetsAt),
+              ...exhaustedClaude(unknownHarnessReset, [maxFiveHour], null),
               ...exhaustedClaude(mixed, [maxFiveHour, weeklyMax]),
             ]),
         });
@@ -329,6 +243,7 @@ test("an Existing hold inferred only from Max five-hour limits is re-evaluated a
 
     for (const hold of [
       model.sessions.get(fromHarness)!.session,
+      model.sessions.get(unknownHarnessReset)!.session,
       model.sessions.get(mixed)!.session,
     ]) {
       const result = await preflight("S1-1", [ultraWeekly], hold);

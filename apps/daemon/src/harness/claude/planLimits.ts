@@ -52,7 +52,7 @@ export const claudePlanLimitReader = (
 
           if (Option.isSome(usage)) {
             const snapshot = claudeUsageSnapshot(usage.value, at(), limits.context);
-            limits.sink.report(snapshot.limits, snapshot.noFiveHour);
+            limits.sink.report(snapshot.limits, snapshot.noFiveHour, snapshot.plan);
           }
         },
         () => {}
