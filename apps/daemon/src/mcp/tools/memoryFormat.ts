@@ -35,14 +35,13 @@ const CUT = "\nMore text was left out. Narrow query or use recall with a lesson 
 
 const bounded = (lines: ReadonlyArray<string>) => {
   const result = lines.join("\n");
+  const kept = result.length <= RECALL_CAP ? result.length : RECALL_CAP - CUT.length;
 
-  return text([
-    result.length <= RECALL_CAP ? result : result.slice(0, RECALL_CAP - CUT.length) + CUT,
-  ]);
+  return { kept, reply: text([kept === result.length ? result : result.slice(0, kept) + CUT]) };
 };
 
 export const recalledLesson = (lesson: Lesson) =>
-  withMemoryOutcome(bounded(["Saved lesson:", summary(lesson), "", lesson.body]), {
+  withMemoryOutcome(bounded(["Saved lesson:", summary(lesson), "", lesson.body]).reply, {
     operation: "recall",
     count: 1,
   });
@@ -55,31 +54,22 @@ const searchHeading = (count: number) => {
   return `${count} saved ${count === 1 ? "lesson" : "lessons"}:`;
 };
 
-/** Keep whole, readable summaries so the count matches what the agent can use. */
+/** Count only complete summaries before the existing text cap. */
 export const recalledLessons = ({ lessons, truncated }: LessonSearchResult) => {
-  const shown: Array<string> = [];
-  let length = searchHeading(lessons.length).length;
+  const heading = searchHeading(lessons.length);
+  const summaries = lessons.map(summary);
+  const { kept, reply } = bounded([heading, ...summaries, ...(truncated ? [MORE_MATCHES] : [])]);
+  let end = heading.length;
+  let count = 0;
 
-  for (const lesson of lessons) {
-    const line = summary(lesson);
-    const reserved = truncated || shown.length + 1 < lessons.length ? MORE_MATCHES.length + 1 : 0;
-    const next = length + line.length + 1;
+  for (const line of summaries) {
+    end += line.length + 1;
 
-    if (next + reserved > RECALL_CAP) break;
-    shown.push(line);
-    length = next;
+    if (end > kept) break;
+    count++;
   }
 
-  const count = shown.length;
-  const more = truncated || count < lessons.length;
-
-  const heading =
-    count === 0 && more ? "No saved lessons fit in this result." : searchHeading(count);
-
-  return withMemoryOutcome(text([heading, ...shown, ...(more ? [MORE_MATCHES] : [])]), {
-    operation: "recall",
-    count,
-  });
+  return withMemoryOutcome(reply, { operation: "recall", count });
 };
 
 export const mutationReceipt = (

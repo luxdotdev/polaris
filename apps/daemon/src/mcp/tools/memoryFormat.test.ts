@@ -68,9 +68,10 @@ test("the search count excludes summaries that do not fit in the result", () => 
   const result = recalledLessons({ lessons: [workspaceLesson, large], truncated: false });
   const content = result.content[0]?.text;
 
-  expect(content).toStartWith("1 saved lesson:\nL-7");
-  expect(content).not.toContain("L-9");
-  expect(content).toContain("More matches were left out.");
+  expect(content).toStartWith("2 saved lessons:\nL-7");
+  expect(content).toContain("L-9 · revision 3");
+  expect(content).toHaveLength(16_000);
+  expect(content).toEndWith("More text was left out. Narrow query or use recall with a lesson id.");
   expect(result._meta[SHARED_MEMORY_OUTCOME_META]).toEqual({ operation: "recall", count: 1 });
 });
 
