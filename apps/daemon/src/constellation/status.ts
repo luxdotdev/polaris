@@ -2,6 +2,7 @@ import {
   inspecting,
   ConstellationEvent,
   type Task,
+  type AttemptId,
   type Attempt,
   type EventEnvelope,
   type TaskDefinition,
@@ -21,13 +22,14 @@ import { heldWait } from "./waiting.ts";
 import { userName } from "./userName.ts";
 import { sharedFilesWarning } from "./sharedFiles.ts";
 import { agreementLines } from "./sweeps/index.ts";
+import { eventTask, statusScope, type StatusScope, type StatusView } from "./statusView.ts";
 import {
-  eventTask,
-  statusScope,
-  type StatusHeld,
-  type StatusScope,
-  type StatusView,
-} from "./statusView.ts";
+  allowsWorkerText,
+  attemptSource,
+  PRIVATE_WORKER_TEXT,
+  type WorkerText,
+  workerText,
+} from "./statusPrivacy.ts";
 
 export const proposalDetails = (task: TaskDefinition): ReadonlyArray<string> => [
   `  Kind: ${task.kind} · parent: ${task.parent ?? "none"} · group: ${task.group ?? "none"}`,
@@ -71,7 +73,8 @@ const reviewLines = (
   record: ConstellationRecord,
   attempt: Attempt,
   session?: SessionRecord,
-  host?: HostSlots
+  host?: HostSlots,
+  allow?: WorkerText
 ): ReadonlyArray<string> => {
   const lines: Array<string> = [];
 
@@ -93,11 +96,13 @@ const reviewLines = (
   )
     lines.push("  Stopped without claiming · nudged once.");
   else if (attempt.state === "working" && session !== undefined)
-    lines.push(`  ${workerLine(record, attempt, session, host)}`);
+    lines.push(
+      `  ${workerLine(record, attempt, session, host, (text) => workerText(allow, attempt.sessionId, text))}`
+    );
 
   if (attempt.state === "blocked")
     lines.push(
-      `  blocked${attempt.blockedOn.length === 0 ? " awaiting the Lead" : ` by ${attempt.blockedOn.join(", ")}`}: ${attempt.blockedReason}`
+      `  blocked${attempt.blockedOn.length === 0 ? " awaiting the Lead" : ` by ${attempt.blockedOn.join(", ")}`}: ${workerText(allow, attempt.sessionId, attempt.blockedReason ?? "null")}`
     );
 
   return lines;
@@ -142,7 +147,8 @@ const attemptLines = (
   attempt: Attempt,
   projection: ReturnType<typeof projectTask>,
   sessions?: ReadonlyMap<Attempt["sessionId"], SessionRecord>,
-  host?: HostSlots
+  host?: HostSlots,
+  allow?: WorkerText
 ): ReadonlyArray<string> => {
   const lines: Array<string> = [];
 
@@ -150,7 +156,7 @@ const attemptLines = (
     `  ${attempt.id} · attempt revision ${attempt.revision}${attempt.round === null ? "" : ` · round ${attempt.round}`} · ${attempt.sessionId} · ${attempt.branch}${projection.stale ? " · host offline" : ""}`
   );
 
-  lines.push(...reviewLines(record, attempt, sessions?.get(attempt.sessionId), host));
+  lines.push(...reviewLines(record, attempt, sessions?.get(attempt.sessionId), host, allow));
   lines.push(...failureLines(attempt));
 
   for (const finding of attempt.acceptFindings)
@@ -160,7 +166,7 @@ const attemptLines = (
 
   if (attempt.claim !== null && attempt.state === "review")
     lines.push(
-      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${attempt.claim.summary}`
+      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${workerText(allow, attempt.sessionId, attempt.claim.summary)}`
     );
 
   return lines;
@@ -171,7 +177,7 @@ const taskLines = (
   task: Task,
   sessions?: ReadonlyMap<Attempt["sessionId"], SessionRecord>,
   host?: HostSlots,
-  held?: StatusHeld
+  view: StatusView = {}
 ): ReadonlyArray<string> => {
   const graph = record.graph;
   const lines: Array<string> = [];
@@ -183,21 +189,22 @@ const taskLines = (
     `${task.id} · ${task.title} · ${task.kind}${task.final ? " · final: accepting it completes the Constellation" : ""} · ${projection.state} · task revision ${task.revision}${task.round === null ? "" : ` · round ${task.round}`}${projection.blockedBy.length === 0 ? "" : ` · waiting on ${projection.blockedBy.join(", ")}`}`
   );
 
-  if (held?.tasks.has(task.id) === true)
+  if (view.held?.tasks.has(task.id) === true)
     return [
       ...lines,
       `  Another pair of ${task.parent ?? "your review Task"}: its work is held from you until ${task.parent ?? "it"} settles.`,
     ];
 
-  if (loop !== undefined) lines.push(...loopStatusLines(loop, held?.readings?.(loop) === true));
+  if (loop !== undefined)
+    lines.push(...loopStatusLines(loop, view.held?.readings?.(loop) === true));
 
   if (attempt !== undefined)
-    lines.push(...attemptLines(record, attempt, projection, sessions, host));
+    lines.push(...attemptLines(record, attempt, projection, sessions, host, view.workerText));
 
   lines.push(...rejectionLines(record, task));
 
   lines.push(
-    ...(held?.agreement(task.id) === true
+    ...(view.held?.agreement(task.id) === true
       ? [`  Agreement: held from ${task.id}'s pairs until it settles.`]
       : agreementLines(task, host?.agreements))
   );
@@ -228,7 +235,7 @@ const treeLines = (
   scope: StatusScope | null,
   sessions?: ReadonlyMap<Attempt["sessionId"], SessionRecord>,
   host?: HostSlots,
-  held?: StatusHeld
+  view: StatusView = {}
 ): ReadonlyArray<string> => {
   const lines: Array<string> = [];
   const shown = (task: Task) => scope === null || scope.shown(task.id);
@@ -243,7 +250,7 @@ const treeLines = (
 
   const append = (task: Task, depth: number) => {
     lines.push(
-      ...taskLines(record, task, sessions, host, held).map((line) => `${"  ".repeat(depth)}${line}`)
+      ...taskLines(record, task, sessions, host, view).map((line) => `${"  ".repeat(depth)}${line}`)
     );
 
     for (const child of childTasks(record.graph.tasks, task.id).filter(shown))
@@ -266,6 +273,36 @@ const scopedAttempt = (record: ConstellationRecord, scope: StatusScope, attemptI
   return task !== undefined && scope.inScope(task);
 };
 
+const questionLines = (
+  record: ConstellationRecord,
+  inScope: (id: AttemptId) => boolean,
+  allow: WorkerText | undefined
+) =>
+  record.graph.openQuestions
+    .filter((q) => inScope(q.attemptId))
+    .map(({ attemptId, question }) => {
+      const attempt = record.graph.attempts.find((a) => a.id === attemptId);
+      const route = `${attempt?.taskId ?? attemptId} · to ${question.to}${question.blocking ? " · blocking" : ""}`;
+      const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+      return `Question ${oneLine(question.id)} · ${route}: ${workerText(allow, attempt?.sessionId, oneLine(question.text))}`;
+    });
+
+const proposalLines = (
+  record: ConstellationRecord,
+  inScope: (id: AttemptId) => boolean,
+  allow: WorkerText | undefined
+) =>
+  [...record.proposals]
+    .filter(([, p]) => inScope(p.by))
+    .flatMap(([id, proposal]) => {
+      const label = `Proposal ${id} · ${proposal.task.id} · by ${proposal.by}`;
+
+      return allowsWorkerText(allow, attemptSource(record.graph.attempts, proposal.by), true)
+        ? [`${label}: ${proposal.task.title}`, ...proposalDetails(proposal.task)]
+        : [`${label}: ${PRIVATE_WORKER_TEXT}`];
+    });
+
 /** A stable, readable outline, computed only when requested. */
 export const statusOutline = (
   record: ConstellationRecord,
@@ -282,22 +319,12 @@ export const statusOutline = (
     `Lead: ${graph.leadSessionId}`,
   ];
 
-  lines.push(...treeLines(record, scope, sessions, host, view.held));
+  lines.push(...treeLines(record, scope, sessions, host, view));
 
   if (graph.tasks.length === 0) lines.push("No tasks yet.");
 
-  // A worker writes the question: keep it on its own line of the Lead's status.
-  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-
-  for (const { attemptId, question } of graph.openQuestions.filter((q) => inScope(q.attemptId)))
-    lines.push(
-      `Question ${oneLine(question.id)} · ${graph.attempts.find((a) => a.id === attemptId)?.taskId ?? attemptId} · to ${question.to}${question.blocking ? " · blocking" : ""}: ${oneLine(question.text)}`
-    );
-
-  for (const [id, proposal] of [...record.proposals].filter(([, p]) => inScope(p.by))) {
-    lines.push(`Proposal ${id} · ${proposal.task.id} · by ${proposal.by}: ${proposal.task.title}`);
-    lines.push(...proposalDetails(proposal.task));
-  }
+  lines.push(...questionLines(record, inScope, view.workerText));
+  lines.push(...proposalLines(record, inScope, view.workerText));
 
   if (record.handoverRequest !== null)
     lines.push(
@@ -340,8 +367,19 @@ const sentBackBy = (by: "user" | "lead" | "inspector" | null) =>
   );
 
 /** One line per graph event, in the Lead's words; internal bookkeeping stays out. */
-const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string | null => {
+const eventLine = (
+  record: ConstellationRecord,
+  e: ConstellationEvent,
+  allow: WorkerText | undefined
+): string | null => {
   const task = (id: string) => record.graph.attempts.find((a) => a.id === id)?.taskId ?? id;
+
+  const from = (id: AttemptId | null, text: string) =>
+    workerText(
+      allow,
+      id === null ? undefined : attemptSource(record.graph.attempts, id),
+      first(text)
+    );
 
   return ConstellationEvent.match(e, {
     ConstellationStarted: () => "Constellation started.",
@@ -358,18 +396,18 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     TaskDeclared: (x) => `${x.task.id} declared · ${x.task.title}.`,
     TaskEdited: (x) => `${x.task.id} edited · deps ${x.task.deps.join(", ") || "none"}.`,
     TaskCanceled: (x) => `${x.taskId} canceled.`,
-    TaskProposed: (x) => `${task(x.by)} proposed ${x.task.id} · ${x.task.title}.`,
+    TaskProposed: (x) => `${task(x.by)} proposed ${x.task.id} · ${from(x.by, x.task.title)}.`,
     ProposalAccepted: (x) => `Proposal accepted: ${x.task.id}.`,
     ProposalDeclined: (x) => `Proposal declined: ${first(x.reason)}.`,
     AttemptStarted: (x) =>
       `${x.attempt.taskId}: ${x.attempt.id} started on ${x.attempt.sessionId} (${x.attempt.cause._tag}).`,
-    AttemptProgressed: (x) => `${task(x.attemptId)}: progress · ${first(x.note)}.`,
+    AttemptProgressed: (x) => `${task(x.attemptId)}: progress · ${from(x.attemptId, x.note)}.`,
     AttemptClaimed: (x) =>
-      `${task(x.attemptId)}: claimed ${x.claim.head} · ${first(x.claim.summary)}.`,
+      `${task(x.attemptId)}: claimed ${x.claim.head} · ${from(x.attemptId, x.claim.summary)}.`,
     ClaimApproved: (x) => `${task(x.attemptId)}: approved by the user.`,
     ClaimHandedUp: (x) => `${task(x.attemptId)}: handed up to the user.`,
     AttemptBlocked: (x) =>
-      `${task(x.attemptId)}: blocked${x.on.length === 0 ? " awaiting the Lead" : ` by ${x.on.join(", ")}`} · ${first(x.reason)}.`,
+      `${task(x.attemptId)}: blocked${x.on.length === 0 ? " awaiting the Lead" : ` by ${x.on.join(", ")}`} · ${from(x.attemptId, x.reason)}.`,
     AttemptUnblocked: (x) => `${task(x.attemptId)}: unblocked (${x.cause}).`,
     AttemptNudged: (x) => `${task(x.attemptId)}: nudged after a silent end.`,
     AttemptInterrupted: (x) => `${task(x.attemptId)}: Turn interrupted by a Daemon restart.`,
@@ -400,8 +438,9 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     OperatorMessageHeld: () => null,
     OperatorMessageRouted: () => null,
     OperatorMessageResolved: (x) => x.reason ?? null,
-    PeerMessage: (x) => `${task(x.from)} → ${task(x.to)}: ${first(x.text)}.`,
-    LogbookNoted: (x) => `${x.taskId}: note by ${x.author} · ${first(x.text)}.`,
+    PeerMessage: (x) => `${task(x.from)} → ${task(x.to)}: ${from(x.from, x.text)}.`,
+    LogbookNoted: (x) =>
+      `${x.taskId}: note by ${x.author} · ${x.author === "worker" ? from(x.attemptId, x.text) : first(x.text)}.`,
     NavigatorAttached: () => null,
     NavigatorReleased: () => null,
     NavigatorWatched: () => null,
@@ -440,7 +479,7 @@ export const statusSince = (
     const event = graphEvent(envelope.event);
 
     if (event === null || event.revision <= since || !about(eventTask(record, event))) return [];
-    const text = eventLine(record, event);
+    const text = eventLine(record, event, view.workerText);
 
     return text === null ? [] : [`${event.revision} · ${envelope.occurredAt} · ${text}`];
   });
@@ -459,7 +498,11 @@ export const statusSince = (
     if (a.state !== "working" || session === undefined || !about(a.taskId)) return [];
     const phase = phaseOf(record, a, session, host);
 
-    return phase.kind === "working" ? [] : [`${a.taskId} (${phaseText(phase, host?.now ?? null)})`];
+    return phase.kind === "working"
+      ? []
+      : [
+          `${a.taskId} (${phaseText(phase, host?.now ?? null, (text) => workerText(view.workerText, a.sessionId, text))})`,
+        ];
   });
 
   return [

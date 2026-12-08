@@ -10,6 +10,7 @@ import type { ConstellationRecord } from "../store/constellation.ts";
 import { graphData } from "./data.ts";
 import { childTasks } from "./parents.ts";
 import { projectTask } from "./projections.ts";
+import type { WorkerText } from "./statusPrivacy.ts";
 
 /** What a status read covers (ENG-281): changes since a revision, one Task's subtree, open Tasks only. */
 export interface StatusView {
@@ -20,6 +21,10 @@ export interface StatusView {
   readonly held?: StatusHeld;
   /** The reading session, set by the service: a worker's Next line names its own steps. */
   readonly reader?: SessionId | undefined;
+  /** Internal metadata lookups do not copy Worker prose to the caller. */
+  readonly metadataOnly?: boolean;
+  /** Set by the service for the authenticated reader. */
+  readonly workerText?: WorkerText | undefined;
 }
 
 /** What a status read keeps from its reader (`pairingVisibility`, ENG-1102). */

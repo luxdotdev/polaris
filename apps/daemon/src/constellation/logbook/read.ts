@@ -1,11 +1,13 @@
 /** Reading a Logbook from the store: one page, or a feed of pages as it grows. */
-import type { ConstellationFinding, LogbookPage } from "@polaris/protocol";
+import { type ConstellationFinding, LogbookPage } from "@polaris/protocol";
 import { Effect, Predicate, Stream } from "effect";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import { type ConstellationRecord, graphEvent } from "../../store/constellation.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import { finding, refusal } from "../decision.ts";
 import { foldLogbook, type LogbookEvent, type LogbookFold, stepLogbook } from "./fold.ts";
+import { withWorkerText } from "../statusPrivacy.ts";
+import { projectEntries } from "./privacy.ts";
 import { logbookPage, logbookRefusal, type LogbookScope } from "./page.ts";
 
 type Store = EventStore["Service"];
@@ -59,7 +61,7 @@ const folded = Effect.fn("Logbook.fold")(function* (
       : [{ sequence: envelope.sequence, occurredAt: envelope.occurredAt, event }];
   });
 
-  return { ...foldLogbook(events), cut: model.sequence, sessions: model.sessions };
+  return { ...foldLogbook(events), events, cut: model.sequence, sessions: model.sessions };
 });
 
 /** One page: every Attempt boundary, and the entries after `scope.since`. */
@@ -72,6 +74,28 @@ export const readLogbook = Effect.fn("Logbook.read")(function* (
 
   return logbookPage(fold, entries, scope, cut, sessions);
 });
+
+/** Explicit graph reads protect Worker prose; the startup digest uses its own delivery path. */
+export const readBoundLogbook = (
+  store: Store,
+  binding: ConstellationBinding,
+  scope: LogbookScope
+) =>
+  withWorkerText(store, binding, (allow) =>
+    Effect.map(folded(store, binding, scope), ({ fold, entries, cut, sessions, events }) => {
+      const page = logbookPage(fold, entries, scope, cut, sessions);
+
+      return allow === undefined
+        ? page
+        : new LogbookPage({
+            constellationId: page.constellationId,
+            taskId: page.taskId,
+            attempts: page.attempts,
+            cursor: page.cursor,
+            entries: projectEntries(allow, fold, events, page.entries),
+          });
+    })
+  );
 
 /** What a boundary list looks like, to tell whether a later one differs. */
 const boundaryKey = (page: LogbookPage) =>

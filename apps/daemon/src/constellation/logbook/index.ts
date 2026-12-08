@@ -19,4 +19,4 @@ export {
   type LogbookScope,
 } from "./page.ts";
 
-export { readLogbook, subscribeLogbook } from "./read.ts";
+export { readBoundLogbook, readLogbook, subscribeLogbook } from "./read.ts";
