@@ -103,12 +103,15 @@ export const sharedMemoryEligibilityLayerAt = (settingsPath: () => string) =>
       const admission = Effect.fnUntraced(function* (sessionId: SessionId) {
         if (!(yield* enabled)) return yield* disabled();
 
-        const { hostRecordsHeld } = yield* Effect.promise(
-          () => import("../constellation/sweeps/visibility.ts")
-        );
+        const { hostRecordsHeld } = yield* Effect.tryPromise({
+          try: () => import("../constellation/sweeps/visibility.ts"),
+          catch: ineligible,
+        });
 
         const isPrivate = yield* privacy.isPrivate(sessionId);
         const model = yield* store.model;
+
+        if (!(yield* enabled)) return yield* disabled();
         const context = yield* contextFor(model, sessionId, isPrivate, hostRecordsHeld);
 
         return { model, context };
