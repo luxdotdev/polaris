@@ -66,10 +66,21 @@ only worker commands, and verified receipts point to Host/session/Turn/item.
 The owner must resolve those recorded items; a textual remote receipt remains
 reported evidence until a Daemon-recorded reference can be verified.
 
-**fx background receipts (ENG-1298).** A native `shell interact` completion names a
-shell process and an output replay in that fx session. A command lookup stops at the
-latest collected completion even when that run is unverifiable; choosing an earlier
-completed item by id is still explicit. A launch or unfinished wait is not a completion.
+**Worker Claim receipts (ENG-1298).** For every Verified receipt, the worker's
+Host resolves the recorded command in the Attempt's own Agent Session and checks
+that its canonical recorded working directory is the worktree or one of its
+subdirectories. The full reference carries no authority of its own. The Lead's
+separate Accept receipts are not bound to the worker's Agent Session.
+
+A command lookup stops at the latest finished matching run in that worktree,
+even if it timed out, was killed or has no verifiable exit code. An item id
+still selects that exact run. A native fx `shell interact` completion names a
+shell process and an output replay in that fx session. A launch or unfinished
+wait can complete the tool call without completing the process; the Daemon now
+records that distinction separately from the exit code. An older fx terminal
+item without the marker or an exit code is ambiguous, so it cannot verify an
+older pass. Rerunning the check records the distinction.
+
 To keep an ancestor swap from substituting the replay file, the reader checks the open
 file descriptor against the expected path on macOS and Linux, rejecting a mismatch
 before reading. Every read is bounded and checks the content hash and both stream
