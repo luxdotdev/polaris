@@ -233,7 +233,7 @@ export const inspect = (d: GraphDecision, command: GraphCommand<"Inspect">) => {
     ConstellationEvent.cases.AttemptAccepted.make({
       ...fields(d, recorded),
       mergedHead: inspection.head,
-      acceptedInLoop: acceptanceLoop(d.record.graph, recorded),
+      acceptedInLoop: acceptanceLoop(recorded),
       receipts: [...(attempt.claim?.receipts ?? [])],
       findings: d.ctx.mergeFindings ?? [],
       ...acceptedEvidence(granted.weighed),

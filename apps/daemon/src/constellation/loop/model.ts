@@ -28,16 +28,15 @@ export const enclosingLoop = (tasks: ReadonlyArray<Task>, id: TaskId): Task | un
   return tasks.find((task) => task.loop !== null && lineage.has(task.id));
 };
 
-/** The Loop and Round to stamp on an acceptance, before later Plan edits (ADR 0129). */
-export const acceptanceLoop = (graph: Constellation, attempt: Attempt | undefined) => {
-  if (attempt === undefined) return null;
-  const holder = enclosingLoop(graph.tasks, attempt.taskId);
+/** Capture both fields from the same Loop when an Attempt is dispatched (ADR 0129). */
+export const dispatchLoop = (graph: Constellation, taskId: TaskId) => {
+  const holder = enclosingLoop(graph.tasks, taskId);
+  const loop = holder === undefined ? undefined : loopOf(graph, holder.id);
 
-  if (holder === undefined) return null;
-  const round = attempt.round ?? loopOf(graph, holder.id)?.round;
-
-  return round == null ? null : { taskId: holder.id, round };
+  return loop === undefined ? null : { taskId: loop.taskId, round: loop.round };
 };
+
+export const acceptanceLoop = (attempt: Attempt | undefined) => attempt?.dispatchedInLoop ?? null;
 
 /** Every Task under `id`, to any depth. */
 export const descendants = (tasks: ReadonlyArray<Task>, id: TaskId): ReadonlyArray<Task> =>

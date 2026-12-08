@@ -1084,7 +1084,10 @@ the original dependency's commit in `LoopBasis.head` and the Loop's internal acc
 pairs in `LoopBasis.acceptedChanges`; command checks continue to record the checkout head they ran
 on. `acceptedChanges` selects by the Loop stamped on `AttemptAccepted`, not by the current Plan.
 `vulnerabilities/loopPins.slow.test.ts` checks real Git and journal behavior across Rounds and after a
-Plan moves and cancels an accepted Task. Legacy acceptances recover their stamp at event replay.
+Plan moves and cancels an accepted Task. The runtime takes the Loop and Round together at dispatch;
+legacy acceptances recover the same pair from historical dispatch. `constellation/loop/plan.test.ts`
+checks the started Loop guard even when the same Plan cancels the source Loop. These capture and
+legacy replay details do not change the model's started-Loop membership rule (`loopsFrozen`).
 The runtime maps these in `vulnerabilities/scope.ts`, `baseline.ts`, `preExisting.ts`,
 `loopAttribution.ts`, `store/vulnerabilities.ts`, `store/vulnerabilityRows.ts`,
 `constellation/loop/runner.ts`, `constellation/delivery/journal.ts`,

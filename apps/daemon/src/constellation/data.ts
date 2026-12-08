@@ -55,6 +55,7 @@ export const attemptData = (attempt: Attempt) => ({
   branch: attempt.branch,
   base: attempt.base,
   round: attempt.round,
+  dispatchedInLoop: attempt.dispatchedInLoop,
   startupSetup: attempt.startupSetup,
   state: attempt.state,
   claim: attempt.claim,

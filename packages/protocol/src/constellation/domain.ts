@@ -487,8 +487,8 @@ export class Inspection extends Schema.Class<Inspection>("ConstellationInspectio
   endedAt: Schema.NullOr(Timestamp),
 }) {}
 
-/** Where a change was accepted, independent of later Plan edits. */
-export const LoopAcceptance = Schema.Struct({ taskId: TaskId, round: RoundNumber });
+/** A Loop and the Round that belongs to it, recorded as one pair. */
+export const LoopMembership = Schema.Struct({ taskId: TaskId, round: RoundNumber });
 
 export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   id: AttemptId,
@@ -505,6 +505,8 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   workerHarness: Schema.optionalKey(HarnessKind),
   /** The Round of its Task's Loop this Attempt runs in; null outside a Loop. */
   round: optionalNullable(RoundNumber),
+  /** Captured at dispatch so acceptance cannot borrow another Loop's Round. */
+  dispatchedInLoop: optionalNullable(LoopMembership),
   /** Deferred setup policy, used before the durable first-Turn receipt. */
   startupSetup: optionalNullable(
     Schema.Struct({
@@ -515,7 +517,7 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   state: AttemptState,
   claim: optionalNullable(Claim),
   mergedHead: optionalNullable(Schema.String),
-  acceptedInLoop: optionalNullable(LoopAcceptance),
+  acceptedInLoop: optionalNullable(LoopMembership),
   receipts: optionalArray(CheckReceipt),
   evidence: optionalNullable(EvidenceTier),
   /** What Accept recorded about its merge, e.g. notices it may have left stale (ENG-276). */

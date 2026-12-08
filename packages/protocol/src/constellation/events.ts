@@ -24,8 +24,8 @@ import {
   EvidenceTier,
   FailureKind,
   HostResource,
-  LoopAcceptance,
   LoopBasis,
+  LoopMembership,
   LoopCheckProcess,
   LoopCheckRun,
   LoopCheckSettlement,
@@ -140,8 +140,8 @@ export const constellationEventFields = {
   AttemptAccepted: {
     ...attempt,
     mergedHead: Schema.String,
-    /** Before this stamp, replay uses the graph at acceptance, not its latest Plan. */
-    acceptedInLoop: Schema.optionalKey(Schema.NullOr(LoopAcceptance)),
+    /** Before this stamp, replay recovers membership from the Attempt's dispatch. */
+    acceptedInLoop: Schema.optionalKey(Schema.NullOr(LoopMembership)),
     receipts: Schema.Array(Schema.suspend(() => CheckReceipt)),
     evidence: EvidenceTier,
     /** Absent on events written before Accept recorded its merge's findings. */
