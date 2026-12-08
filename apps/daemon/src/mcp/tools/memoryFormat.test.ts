@@ -7,10 +7,15 @@ import {
   LessonScope,
   SessionId,
   SHARED_MEMORY_LIMITS,
+  SHARED_MEMORY_OUTCOME_META,
   SharedMemoryError,
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
+import { Schema } from "effect";
+import { toolItem } from "../../harness/claude/translate.ts";
+import { toTurnItem } from "../../harness/codex/mapping.ts";
+import { ThreadItem } from "../../harness/codex/protocol.ts";
 import { memoryRefusal, recalledLesson, recalledLessons } from "./memoryFormat.ts";
 
 const bodyStart = "  Keep the checklist next to the release notes.\n\n";
@@ -50,6 +55,62 @@ test("recall search labels the saved scope of each summary without including bod
   expect(text).not.toContain("Keep the checklist next to the release notes.");
   expect(text).not.toContain(hostLesson.body);
   expect(text).toContain("More matches were left out.");
+  expect(result._meta).toEqual({ [SHARED_MEMORY_OUTCOME_META]: { operation: "recall", count: 2 } });
+});
+
+test("the search count excludes summaries that do not fit in the result", () => {
+  const large = Lesson.make({
+    ...workspaceLesson,
+    id: LessonId.make("L-9"),
+    sourceTurn: { ...workspaceLesson.sourceTurn, turnId: TurnId.make("synthetic".repeat(2_000)) },
+  });
+
+  const result = recalledLessons({ lessons: [workspaceLesson, large], truncated: false });
+  const content = result.content[0]?.text;
+
+  expect(content).toStartWith("2 saved lessons:\nL-7");
+  expect(content).toContain("L-9 · revision 3");
+  expect(content).toHaveLength(16_000);
+  expect(content).toEndWith("More text was left out. Narrow query or use recall with a lesson id.");
+  expect(result._meta[SHARED_MEMORY_OUTCOME_META]).toEqual({ operation: "recall", count: 1 });
+});
+
+test("both Claude Code and Codex adapters preserve count-only metadata beside the original tool result", () => {
+  const result = recalledLesson(workspaceLesson);
+  const input = { id: workspaceLesson.id };
+
+  const claude = toolItem({
+    id: "synthetic-claude",
+    name: "mcp__polaris__recall",
+    input,
+    cwd: "/fixture",
+    status: "completed",
+    resultText: result.content[0]?.text ?? null,
+    structured: result,
+  });
+
+  const codex = toTurnItem(
+    Schema.decodeUnknownSync(ThreadItem)({
+      type: "mcpToolCall",
+      id: "synthetic-codex",
+      server: "polaris",
+      tool: "recall",
+      status: "completed",
+      arguments: input,
+      result: { ...result, structuredContent: null },
+      error: null,
+    })
+  );
+
+  for (const item of [claude, codex])
+    expect(item).toMatchObject({
+      mcp: { server: "polaris", tool: "recall" },
+      status: "completed",
+      output: {
+        content: result.content,
+        _meta: { [SHARED_MEMORY_OUTCOME_META]: { operation: "recall", count: 1 } },
+      },
+    });
 });
 
 test("recall by ID reports the same scope and returns the full saved body verbatim", () => {

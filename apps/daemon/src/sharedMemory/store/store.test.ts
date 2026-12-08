@@ -569,9 +569,10 @@ test("request IDs are operation- and caller-bound; durable retries never return 
             requestId,
           })
         ).toEqual({ kind: "replayed", value: refReceipt(saved.revised) });
-        expect(applied(yield* store.forget(billing, { ...ref(saved.revised), requestId }))).toEqual(
-          saved.forgotten
-        );
+        expect(yield* store.forget(billing, { ...ref(saved.revised), requestId })).toEqual({
+          kind: "replayed",
+          value: saved.forgotten,
+        });
         expect((yield* store.search(billing, {})).lessons).toEqual([]);
 
         const peer = session("billing-reviewer", "billing");
@@ -786,7 +787,7 @@ test.each([
           completed.receipt
         );
         expect(yield* request(freshId)).toEqual({
-          kind: completed.draft.kind === "forget" ? "applied" : "replayed",
+          kind: "replayed",
           value: completed.receipt,
         });
       })

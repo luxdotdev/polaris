@@ -55,7 +55,8 @@ const Run = ({ entry, ctx }: { entry: Extract<Entry, { kind: "run" }>; ctx: Cont
         type="button"
         aria-expanded={open}
         onClick={toggle}
-        className="text-caption text-text-subtle hover:text-text-default flex h-6 min-w-0 cursor-default items-center gap-2 self-start"
+        title={entry.memory === true ? entry.summary : undefined}
+        className="text-caption text-text-subtle hover:text-text-default flex h-6 max-w-full min-w-0 cursor-default items-center gap-2 self-start"
       >
         <CheckIcon size={12} className="text-text-faint shrink-0" />
         <span className="truncate">{entry.summary}</span>

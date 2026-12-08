@@ -3,12 +3,19 @@ import {
   type Lesson,
   type LessonSearchResult,
   type LessonSummary,
+  SHARED_MEMORY_OUTCOME_META,
   type SharedMemoryError,
+  type SharedMemoryToolOutcome,
 } from "@polaris/protocol";
 import { Match } from "effect";
 import type { MemoryApprovalChange, MemoryMutationReceipt } from "../../sharedMemory/service.ts";
 import { text } from "./session.ts";
-import { rejection } from "./shared.ts";
+import { rejection, type McpToolResult } from "./shared.ts";
+
+export const withMemoryOutcome = (result: McpToolResult, outcome: SharedMemoryToolOutcome) => ({
+  ...result,
+  _meta: { ...result._meta, [SHARED_MEMORY_OUTCOME_META]: outcome },
+});
 
 const scope = (lesson: LessonSummary) =>
   LessonScope.match(lesson.scope, {
@@ -28,25 +35,42 @@ const CUT = "\nMore text was left out. Narrow query or use recall with a lesson 
 
 const bounded = (lines: ReadonlyArray<string>) => {
   const result = lines.join("\n");
+  const kept = result.length <= RECALL_CAP ? result.length : RECALL_CAP - CUT.length;
 
-  return text([
-    result.length <= RECALL_CAP ? result : result.slice(0, RECALL_CAP - CUT.length) + CUT,
-  ]);
+  return { kept, reply: text([kept === result.length ? result : result.slice(0, kept) + CUT]) };
 };
 
 export const recalledLesson = (lesson: Lesson) =>
-  bounded(["Saved lesson:", summary(lesson), "", lesson.body]);
+  withMemoryOutcome(bounded(["Saved lesson:", summary(lesson), "", lesson.body]).reply, {
+    operation: "recall",
+    count: 1,
+  });
 
-export const recalledLessons = ({ lessons, truncated }: LessonSearchResult) =>
-  bounded([
-    lessons.length === 0
-      ? "No saved lessons matched."
-      : `${lessons.length} saved ${lessons.length === 1 ? "lesson" : "lessons"}:`,
-    ...lessons.map(summary),
-    ...(truncated
-      ? ["More matches were left out. Narrow query or use recall with a lesson id."]
-      : []),
-  ]);
+const MORE_MATCHES = "More matches were left out. Narrow query or use recall with a lesson id.";
+
+const searchHeading = (count: number) => {
+  if (count === 0) return "No saved lessons matched.";
+
+  return `${count} saved ${count === 1 ? "lesson" : "lessons"}:`;
+};
+
+/** Count only complete summaries before the existing text cap. */
+export const recalledLessons = ({ lessons, truncated }: LessonSearchResult) => {
+  const heading = searchHeading(lessons.length);
+  const summaries = lessons.map(summary);
+  const { kept, reply } = bounded([heading, ...summaries, ...(truncated ? [MORE_MATCHES] : [])]);
+  let end = heading.length;
+  let count = 0;
+
+  for (const line of summaries) {
+    end += line.length + 1;
+
+    if (end > kept) break;
+    count++;
+  }
+
+  return withMemoryOutcome(reply, { operation: "recall", count });
+};
 
 export const mutationReceipt = (
   tool: "remember" | "forget",

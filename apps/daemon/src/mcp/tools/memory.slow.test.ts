@@ -6,6 +6,7 @@ import {
   Constellation,
   ConstellationSettings,
   LessonId,
+  SHARED_MEMORY_OUTCOME_META,
   Starter,
 } from "@polaris/protocol";
 import { Deferred, Effect, Fiber, Result, type Schema } from "effect";
@@ -92,14 +93,19 @@ test("memory catalog is opt-in and cached calls fail closed; only nonempty recal
       expect(f.controls.exposures).toBe(0);
 
       f.controls.empty = true;
-      expect(JSON.stringify(yield* recall())).toContain("No saved lessons");
+      const empty = yield* recall();
+      expect(JSON.stringify(empty)).toContain("No saved lessons");
+      expect(empty._meta?.[SHARED_MEMORY_OUTCOME_META]).toEqual({ operation: "recall", count: 0 });
       expect(f.controls.exposures).toBe(0);
       f.controls.fence = false;
       const refused = yield* recall({ id: "L-1" });
       expect(refused.isError).toBe(true);
+      expect(refused._meta?.[SHARED_MEMORY_OUTCOME_META]).toBeUndefined();
       expect(JSON.stringify(refused)).not.toContain(OLD_TEXT);
       f.controls.fence = true;
-      expect(JSON.stringify(yield* recall({ id: "L-1" }))).toContain(OLD_TEXT);
+      const found = yield* recall({ id: "L-1" });
+      expect(JSON.stringify(found)).toContain(OLD_TEXT);
+      expect(found._meta?.[SHARED_MEMORY_OUTCOME_META]).toEqual({ operation: "recall", count: 1 });
       expect(f.controls.exposures).toBe(1);
 
       const attachment = yield* attachConstellation(server.binding, server.origin, server.commands);
@@ -238,8 +244,12 @@ test("local MCP creation and exact owner Approval return narrow receipts and coa
       expect(forged.isError).toBe(true);
       expect(f.controls.applied).toBe(0);
       const ordinary = { title: "Workspace note", body: "Local", requestId: "workspace-note" };
-      expect(JSON.stringify(yield* call(ordinary))).toContain("Saved L-2");
-      expect(JSON.stringify(yield* call(ordinary))).toContain("Saved L-2");
+      const saved = yield* call(ordinary);
+      const repeated = yield* call(ordinary);
+      expect(JSON.stringify(saved.content)).toContain("Saved L-2");
+      expect(saved._meta?.[SHARED_MEMORY_OUTCOME_META]).toEqual({ operation: "write", count: 1 });
+      expect(repeated.content).toEqual(saved.content);
+      expect(repeated._meta?.[SHARED_MEMORY_OUTCOME_META]).toBeUndefined();
       expect(f.controls.applied).toBe(1);
       expect(f.controls.exposures).toBe(0);
 
@@ -257,11 +267,16 @@ test("local MCP creation and exact owner Approval return narrow receipts and coa
       f.controls.owner = true;
       yield* f.ask(pending.id, "owner");
 
-      for (const attempt of [first, retry]) {
-        const result = yield* Fiber.join(attempt);
-        expect(result.isError).not.toBe(true);
-        expect(JSON.stringify(result)).not.toContain(host.body);
-      }
+      const approved = yield* Fiber.join(first);
+      const joined = yield* Fiber.join(retry);
+      expect(approved.isError).not.toBe(true);
+      expect(JSON.stringify(approved)).not.toContain(host.body);
+      expect(approved._meta?.[SHARED_MEMORY_OUTCOME_META]).toEqual({
+        operation: "write",
+        count: 1,
+      });
+      expect(joined.content).toEqual(approved.content);
+      expect(joined._meta?.[SHARED_MEMORY_OUTCOME_META]).toBeUndefined();
 
       expect(f.controls.applied).toBe(2);
       expect(f.controls.exposures).toBe(0);
@@ -450,6 +465,46 @@ test("one unresolved lesson Approval occupies the source turn through denial", a
   );
 });
 
+test("SQLite recalls and applies write, update and forget, but a durable retry is not new activity", async () => {
+  const f = fixture(false, true);
+  f.enable(true);
+
+  await f.run(
+    Effect.gen(function* () {
+      const server = yield* f.start();
+      const client = yield* connect(server, server.binding);
+
+      const call = (name: string, args: Schema.JsonObject) =>
+        Effect.promise(() => client.callTool({ name, arguments: args }));
+
+      const first = yield* call("remember", { title: "Synthetic first", body: "One" });
+      const second = yield* call("remember", { title: "Synthetic second", body: "Two" });
+      expect(first.content).toEqual([{ type: "text", text: "Saved L-1 (revision 1)." }]);
+      expect(second._meta?.[SHARED_MEMORY_OUTCOME_META]).toEqual({ operation: "write", count: 1 });
+      const search = yield* call("recall", { limit: 10 });
+      expect(search._meta?.[SHARED_MEMORY_OUTCOME_META]).toEqual({ operation: "recall", count: 2 });
+
+      const updated = yield* call("remember", { ...revise, expectedRevision: 1 });
+      expect(updated._meta?.[SHARED_MEMORY_OUTCOME_META]).toEqual({
+        operation: "update",
+        count: 1,
+      });
+      const forget = { id: "L-1", expectedRevision: 2, requestId: "forget-synthetic" };
+      const forgotten = yield* call("forget", forget);
+      expect(forgotten._meta?.[SHARED_MEMORY_OUTCOME_META]).toEqual({
+        operation: "forget",
+        count: 1,
+      });
+
+      yield* server.rebuildMemoryCatalog;
+      const retry = yield* call("forget", forget);
+      expect(retry.content).toEqual(forgotten.content);
+      expect(retry._meta?.[SHARED_MEMORY_OUTCOME_META]).toBeUndefined();
+      expect((yield* call("recall", { id: "L-1" })).isError).toBe(true);
+    })
+  );
+});
+
 test("a waiting, exactly approved Host draft survives an unrelated committed update", async () => {
   const f = fixture(false, true);
   f.enable(true);
@@ -475,7 +530,9 @@ test("a waiting, exactly approved Host draft survives an unrelated committed upd
 
       const result = yield* Fiber.join(write);
       expect(JSON.stringify(result)).toContain("Saved L-1 (revision 1)");
-      expect(yield* call).toEqual(result);
+      const repeated = yield* call;
+      expect(repeated.content).toEqual(result.content);
+      expect(repeated._meta?.[SHARED_MEMORY_OUTCOME_META]).toBeUndefined();
       expect(
         yield* server.memory.read(
           { kind: "user", view: { workspaceId: null } },
