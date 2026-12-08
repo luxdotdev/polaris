@@ -49,11 +49,11 @@ export const loopAttribution = Effect.fnUntraced(function* (
   lead: WorktreeId | undefined
 ) {
   const records = listed(book);
-  const base = loopBaseline(graph, loop);
+  const review = loopBaseline(graph, loop);
 
   const candidates = new Map(
     records.flatMap((v) => {
-      if (base === undefined || v.status !== "open" || !hasVerifiedAttribution(v)) return [];
+      if (review === undefined || v.status !== "open" || !hasVerifiedAttribution(v)) return [];
       const ids = checkoutsOf(model, book, v, lead);
 
       return ids === undefined ? [] : [[v, ids]];
@@ -72,20 +72,23 @@ export const loopAttribution = Effect.fnUntraced(function* (
     (id) => {
       const cwd = checkoutPath(model, graph, id);
 
-      if (cwd === undefined) return Effect.void;
+      if (cwd === undefined || review === undefined) return Effect.void;
 
-      return Effect.map(unchangedCode(cwd, base, locations), (classify) => {
+      return Effect.map(unchangedCode(cwd, review.base, locations, review.head), (classify) => {
         if (classify !== undefined) verified.set(id, classify);
       });
     },
     { concurrency: 2, discard: true }
   ).pipe(Effect.timeoutOption("4 seconds"));
 
-  return records.map((v) => ({
-    id: v.id,
-    status: v.status,
-    severity: v.severity,
-    preExisting:
-      candidates.get(v)?.every((id) => verified.get(id)?.(v.locations) === true) === true,
-  }));
+  return {
+    head: review?.head ?? null,
+    records: records.map((v) => ({
+      id: v.id,
+      status: v.status,
+      severity: v.severity,
+      preExisting:
+        candidates.get(v)?.every((id) => verified.get(id)?.(v.locations) === true) === true,
+    })),
+  };
 });

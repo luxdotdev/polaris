@@ -14,7 +14,7 @@ import {
   WorktreeId,
 } from "@polaris/protocol";
 import { Effect, Layer, Predicate, Ref } from "effect";
-import { CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
+import { A, B, CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { patchVulnerability } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
@@ -89,7 +89,7 @@ const noHigh = ExitCondition.cases.Count.make({
 });
 
 /** Two Workspaces with a session each, and a count Loop in WS whose first Round is complete. */
-const seed = Effect.gen(function* () {
+const seedWith = Effect.fnUntraced(function* (reviews?: Parameters<typeof firstRound>[2]) {
   const store = yield* EventStore;
 
   yield* store.commit({
@@ -108,10 +108,12 @@ const seed = Effect.gen(function* () {
             worktreeId: WorktreeId.make("other"),
           }),
         }),
-        ...firstRound(noHigh).events,
+        ...firstRound(noHigh, [], reviews).events,
       ]),
   });
 });
+
+const seed = seedWith();
 
 const record = (sessionId: SessionId, title: string, severity: Severity) => {
   const recorded = draft(title, severity, `src/${title}.ts`);
@@ -247,6 +249,46 @@ test("a Workspace with no Vulnerability recorded counts none, and the Loop exits
 
   expect(after.rounds[0]?.reading).toMatchObject({ count: 0, summary: null });
   expect(after.status).toBe("exited");
+});
+
+const BASE = "a".repeat(40);
+
+const HEAD = "b".repeat(40);
+
+const fullReview = { taskId: A, base: BASE, head: HEAD };
+
+test.each([
+  { label: "one accepted head", reviews: [fullReview], expected: HEAD },
+  {
+    label: "a legacy short head",
+    reviews: [{ ...fullReview, head: HEAD.slice(0, 8) }],
+    expected: null,
+  },
+  {
+    label: "different accepted heads from a shared base",
+    reviews: [fullReview, { taskId: B, base: BASE, head: "c".repeat(40) }],
+    expected: null,
+  },
+])("a Count journals its review basis with $label", async ({ reviews, expected }) => {
+  const event = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seedWith(reviews);
+        yield* checked;
+        const store = yield* EventStore;
+
+        const history = yield* store.readConstellationEvents({
+          constellationId: CID,
+          after: 0,
+          upTo: (yield* store.model).sequence,
+        });
+
+        return history.find(({ event }) => Predicate.isTagged(event, "LoopChecked"))?.event;
+      }).pipe(Effect.provide(world))
+    )
+  );
+
+  expect(event).toMatchObject({ basis: { head: expected }, reading: { count: 0 } });
 });
 
 const syntheticRecord = DomainEvent.cases.VulnerabilityRecorded.make({

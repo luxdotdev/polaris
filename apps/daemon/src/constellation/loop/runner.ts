@@ -154,14 +154,15 @@ const make = Effect.gen(function* () {
       const { graph, loop, lead, model: before } = at;
       const { workspaceId } = graph;
       const book = before.vulnerabilities?.get(workspaceId);
+      const { head, reading } = yield* readCount(graph, at.loop.until.of, taskId);
 
       return yield* commit(
         id,
         {
           taskId,
           round: loop.round,
-          reading: yield* readCount(graph, at.loop.until.of, taskId),
-          basis: { attempts: roundBasis(graph, loop), head: null },
+          reading,
+          basis: { attempts: roundBasis(graph, loop), head },
           runId: null,
         },
         (model) => {

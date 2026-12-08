@@ -107,12 +107,16 @@ const classification = (
     if (context === undefined) return undefined;
     const { graph, attempt } = context;
     const loop = enclosingLoop(graph.tasks, attempt.taskId);
-    const base = loop === undefined ? attempt.base : loopBaseline(graph, loop.id);
+    const review = loop === undefined ? undefined : loopBaseline(graph, loop.id);
 
-    return yield* unchangedCode(attempt.worktree, base, locations).pipe(
-      Effect.timeoutOption("4 seconds"),
-      Effect.map(Option.getOrUndefined)
-    );
+    if (loop !== undefined && review === undefined) return undefined;
+
+    return yield* unchangedCode(
+      attempt.worktree,
+      review?.base ?? attempt.base,
+      locations,
+      review?.head
+    ).pipe(Effect.timeoutOption("4 seconds"), Effect.map(Option.getOrUndefined));
   });
 
 const changed = <K, V>(before: ReadonlyMap<K, V>, after: ReadonlyMap<K, V>): ReadonlyArray<V> =>

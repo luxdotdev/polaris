@@ -1,7 +1,21 @@
-import type { Constellation, TaskId } from "@polaris/protocol";
+import type { Attempt, Constellation, TaskId } from "@polaris/protocol";
 import { descendants } from "../constellation/loop/model.ts";
 
-/** Use the reviewed change's recorded base, never the checkout used to dispatch the Sweep. */
+const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+const reviewed = (attempt: Attempt | undefined) => {
+  if (attempt?.state !== "accepted" || attempt.claim == null) return undefined;
+
+  const { base, claim, mergedHead } = attempt;
+  const { head } = claim;
+
+  if (mergedHead !== head || head === base || !FULL_SHA.test(head) || !FULL_SHA.test(base))
+    return undefined;
+
+  return claim.commits.some((commit) => commit !== base) ? { base, head } : undefined;
+};
+
+/** Use the reviewed change's recorded base and accepted Claim, not a Sweep's live checkout. */
 export const loopBaseline = (graph: Constellation, loop: TaskId) => {
   const task = graph.tasks.find((task) => task.id === loop);
 
@@ -15,17 +29,18 @@ export const loopBaseline = (graph: Constellation, loop: TaskId) => {
       .filter((id) => !internal.has(id))
   );
 
-  const bases = new Set<string>();
+  let pinned: ReturnType<typeof reviewed>;
 
   for (const id of dependencies) {
-    const held = graph.attempts.findLast(
-      (attempt) => attempt.taskId === id && attempt.state === "accepted"
-    );
+    const review = reviewed(graph.attempts.findLast((attempt) => attempt.taskId === id));
 
-    if (held?.claim == null || !held.claim.commits.some((commit) => commit !== held.base))
+    if (
+      review === undefined ||
+      (pinned !== undefined && (pinned.base !== review.base || pinned.head !== review.head))
+    )
       return undefined;
-    bases.add(held.base);
+    pinned = review;
   }
 
-  return bases.size === 1 ? [...bases][0] : undefined;
+  return pinned;
 };

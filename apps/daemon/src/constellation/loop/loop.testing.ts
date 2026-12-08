@@ -1,5 +1,6 @@
 /** A Loop's first Round as committed events, for tests that need it in a real store. */
 import {
+  Attempt,
   CheckReceipt,
   Claim,
   type ConstellationCommand,
@@ -12,9 +13,19 @@ import {
   TaskId,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { C, CID, LEAD, WS, ctx, draft, foldDecision } from "../../engine/constellation.testing.ts";
+import {
+  C,
+  CID,
+  LEAD,
+  WS,
+  ctx,
+  draft,
+  foldDecision,
+  task,
+} from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { attemptData } from "../data.ts";
 
 export const L = TaskId.make("L");
 
@@ -50,15 +61,19 @@ export const dispatchOf = (attempt: Drafted) =>
     ctx({ attempts: [attempt] }),
   ] as const;
 
-export const claimOf = (attempt: Drafted, receipts: ReadonlyArray<typeof CheckReceipt.Type> = []) =>
+export const claimOf = (
+  attempt: Drafted,
+  receipts: ReadonlyArray<typeof CheckReceipt.Type> = [],
+  head = "head"
+) =>
   [
     C.WorkerClaim.make({
       constellationId: CID,
       attemptId: attempt.id,
       claim: new Claim({
         branch: attempt.branch,
-        head: "head",
-        commits: ["head"],
+        head,
+        commits: [head],
         receipts: [...receipts],
         notDone: [],
         followups: [],
@@ -70,17 +85,17 @@ export const claimOf = (attempt: Drafted, receipts: ReadonlyArray<typeof CheckRe
     }),
     ctx({
       binding: { kind: "session", sessionId: attempt.sessionId },
-      claimProbe: { dirtyPaths: [], branch: attempt.branch, head: "head" },
+      claimProbe: { dirtyPaths: [], branch: attempt.branch, head },
     }),
   ] as const;
 
-export const acceptOf = (attempt: Drafted, revision: number) =>
+export const acceptOf = (attempt: Drafted, revision: number, head = "head") =>
   [
     C.Review.make({
       constellationId: CID,
       attemptId: attempt.id,
       revision,
-      action: ReviewAction.cases.Accept.make({ mergedHead: "head", receipts: [] }),
+      action: ReviewAction.cases.Accept.make({ mergedHead: head, receipts: [] }),
     }),
     ctx(),
   ] as const;
@@ -88,7 +103,12 @@ export const acceptOf = (attempt: Drafted, revision: number) =>
 /** Loop L over C1, planned, with C1's Round 1 Attempt accepted on a Claim carrying `receipts`. */
 export const firstRound = (
   until: ExitCondition,
-  receipts: ReadonlyArray<typeof CheckReceipt.Type> = []
+  receipts: ReadonlyArray<typeof CheckReceipt.Type> = [],
+  reviews: ReadonlyArray<{
+    readonly taskId: TaskId;
+    readonly base: string;
+    readonly head: string;
+  }> = []
 ) => {
   const events: Array<DomainEvent> = [];
   let record: ConstellationRecord | undefined;
@@ -110,24 +130,37 @@ export const firstRound = (
       constellationId: CID,
       start: { name: "Build", workspaceId: WS, leadSessionId: LEAD },
       operations: [
+        ...reviews.map(({ taskId }) => task(taskId)),
         new TaskDefinition({
           id: L,
           title: "Loop",
           brief: "",
           kind: "task",
+          deps: reviews.map(({ taskId }) => taskId),
           loop: { until, cap: 3 },
         }),
         new TaskDefinition({ id: C1, title: "C1", brief: "Run", kind: "task", parent: L }),
       ].map((task) => PlanOperation.cases.Add.make({ task })),
     })
   );
+
+  for (const { taskId, base, head } of reviews) {
+    const id = `reviewed-${taskId}`;
+    const change = new Attempt({ ...attemptData(draft(taskId, id, SessionId.make(id))), base });
+
+    step(...dispatchOf(change));
+    const claimed = step(...claimOf(change, [], head));
+
+    step(...acceptOf(change, claimed.graph.attempts.at(-1)!.revision, head));
+  }
+
   step(...dispatchOf(attempt));
 
   const claimed = step(...claimOf(attempt, receipts));
   const planned = events.length;
 
   return {
-    record: step(...acceptOf(attempt, claimed.graph.attempts[0]!.revision)),
+    record: step(...acceptOf(attempt, claimed.graph.attempts.at(-1)!.revision)),
     events,
     /** How many of `events` precede the Accept that completes the Round. */
     planned,

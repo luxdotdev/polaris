@@ -1,144 +1,32 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import {
-  Attempt,
-  CountSource,
-  DomainEvent,
-  VulnerabilityLocation,
-  type VulnerabilityDraft,
-  Workspace,
-  Worktree,
-  type SessionId,
-} from "@polaris/protocol";
-import { Effect, Layer, Predicate } from "effect";
-import { attemptData } from "../constellation/data.ts";
-import { countOpen, LoopChecks } from "../constellation/loop/check.ts";
-import { loopChecksLayer } from "../constellation/loop/host.ts";
-import { L, loopedReview } from "../constellation/sweeps/loop.testing.ts";
+import { DomainEvent, VulnerabilityLocation, Worktree } from "@polaris/protocol";
+import { Effect, Predicate } from "effect";
+import { countOpen } from "../constellation/loop/check.ts";
+import { loopedReview } from "../constellation/sweeps/loop.testing.ts";
 import { ONE, TWO, sweepingEvents } from "../constellation/sweeps/testing.ts";
-import { ConstellationWorktrees } from "../constellation/worktrees.ts";
-import { A, CID, LEAD, WS } from "../engine/constellation.testing.ts";
+import { WS } from "../engine/constellation.testing.ts";
 import { worktreeIdFor } from "../engine/decider.ts";
 import { gitText } from "../git/git.ts";
-import {
-  commitAll,
-  HEAVY_GIT_MS,
-  makeRepo,
-  removeTempDir,
-  tempDir,
-  write,
-} from "../git/testing.ts";
-import { EventStore } from "../store/EventStore.ts";
+import { commitAll, HEAVY_GIT_MS, write } from "../git/testing.ts";
 import { listed } from "../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "./commands.ts";
-import { draft, v } from "./decider.testing.ts";
-import { fingerprintsOf } from "./fingerprint.ts";
+import { v } from "./decider.testing.ts";
 import { log, sarif } from "./import/import.testing.ts";
+import {
+  atMedium,
+  CODE,
+  commit,
+  count,
+  found,
+  location,
+  placed,
+  registered,
+  repo,
+  run,
+} from "./label.testing.ts";
 import { unchangedCode } from "./preExisting.ts";
-import type { Vulnerabilities } from "./service.ts";
-import { as, AT, finish, fixtureSession, layerAt, start } from "./service.testing.ts";
-
-const CODE =
-  Array.from({ length: 16 }, (_, i) => `export const value${i + 1} = ${i};`).join("\n") + "\n";
-
-const location = (path: string, start: number) =>
-  VulnerabilityLocation.cases.Code.make({ path, lines: { start, end: start } });
-
-const found = (session: SessionId, path: string, line: number, known = false) => {
-  const recorded: VulnerabilityDraft = {
-    ...draft("Missing validation", "high", path),
-    locations: [location(path, line)],
-    description: "A validation check is missing.",
-    attackScenario: "An invalid value can be accepted.",
-  };
-
-  return as(
-    session,
-    VulnerabilityCommand.Record({
-      draft: recorded,
-      fingerprints: fingerprintsOf(recorded, null),
-      known: known ? v(1) : null,
-    })
-  );
-};
-
-const world = Layer.provideMerge(
-  Layer.provide(loopChecksLayer, Layer.mock(ConstellationWorktrees)({})),
-  layerAt(":memory:")
-);
-
-const run = <A, E>(program: Effect.Effect<A, E, EventStore | Vulnerabilities>) =>
-  Effect.runPromise(program.pipe(Effect.provide(world)));
-
-const commit = (events: ReadonlyArray<DomainEvent>) =>
-  EventStore.use((store) =>
-    store.commit({ commandId: null, decide: () => Effect.succeed(events) })
-  );
-
-const registered = (root: string, outside: string, cwd: string) =>
-  commit([
-    DomainEvent.cases.WorkspaceRegistered.make({
-      workspace: new Workspace({
-        id: WS,
-        path: root,
-        name: "Repo",
-        isGitRepo: true,
-        worktreeRoot: outside,
-        hidden: false,
-        registeredAt: AT,
-      }),
-    }),
-    DomainEvent.cases.SessionCreated.make({
-      session: fixtureSession(LEAD, WS, "codex", null, { cwd: root, worktreeId: null }),
-    }),
-    ...[ONE, TWO].map((id) =>
-      DomainEvent.cases.SessionCreated.make({
-        session: fixtureSession(id, WS, "codex", null, { cwd, worktreeId: worktreeIdFor(cwd) }),
-      })
-    ),
-  ]);
-
-const placed = (events: ReadonlyArray<DomainEvent>, cwd: string, base: string, changeBase = base) =>
-  events.map((event) =>
-    Predicate.isTagged(event, "AttemptStarted")
-      ? DomainEvent.cases.AttemptStarted.make({
-          ...event,
-          attempt: new Attempt({
-            ...attemptData(event.attempt),
-            worktree: cwd,
-            base: event.attempt.taskId === A ? changeBase : base,
-          }),
-        })
-      : event
-  );
-
-const atMedium = CountSource.cases.OpenVulnerabilities.make({ severity: "medium" });
-
-const count = Effect.gen(function* () {
-  const { constellations } = yield* EventStore.use((store) => store.model);
-  const graph = constellations.get(CID)?.graph;
-
-  if (graph === undefined) return yield* Effect.die("Missing Constellation");
-
-  return yield* (yield* LoopChecks).count(graph, atMedium, L);
-});
-
-const repo = async (use: (root: string, outside: string, base: string) => Promise<void>) => {
-  const root = await makeRepo({
-    "README.md": "Original notes\n",
-    "values.ts": CODE,
-    "consumer.ts": "export const enabled = false;\n",
-  });
-
-  const outside = tempDir("polaris-label-test-");
-
-  try {
-    await use(root, outside, await gitText(root, ["rev-parse", "HEAD"]));
-  } finally {
-    removeTempDir(outside);
-    removeTempDir(root);
-  }
-};
+import { as, finish, start } from "./service.testing.ts";
 
 const refound = (known: boolean) =>
   repo(async (root, outside, base) => {

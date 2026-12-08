@@ -40,7 +40,7 @@ export const loopChecksLayer = Layer.effect(
         Effect.gen(function* () {
           const before = yield* store.model;
           const { book, graph, worktree } = source(before, requested, taskId);
-          const attributed = yield* loopAttribution(before, book, graph, taskId, worktree);
+          const { head, records } = yield* loopAttribution(before, book, graph, taskId, worktree);
           const after = yield* store.model;
 
           // A Sweep may have recorded while Git was running. Use the latest book, without exemptions.
@@ -60,7 +60,7 @@ export const loopChecksLayer = Layer.effect(
             );
           }
 
-          return countOpen(attributed, of);
+          return countOpen(records, of, head);
         }),
       timeoutMs: LOOP_CHECK_TIMEOUT_MS,
     };

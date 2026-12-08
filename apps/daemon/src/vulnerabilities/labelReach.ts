@@ -9,6 +9,7 @@ import {
   stringValue,
 } from "../exposure/routes/source.ts";
 import type { loadAstGrep } from "../rules/patterns/native.ts";
+import { type Modes, regularMode, throughSymlink } from "./labelSnapshot.ts";
 
 export const sourcePath = isSource;
 
@@ -41,21 +42,24 @@ const candidatePaths = (path: string) => {
   return [path, ...(EMITTED.get(ext) ?? []).map((suffix) => `${stem}${suffix}`)];
 };
 
-const resolveImport = (
-  from: string,
-  specifier: string | undefined,
-  paths: ReadonlySet<string>
-): Resolution => {
+const resolveImport = (from: string, specifier: string | undefined, paths: Modes): Resolution => {
   if (specifier === undefined) return { kind: "uncertain", candidates: [] };
 
   if (!relative(specifier)) return { kind: "outside" };
-  const path = posix.join(posix.dirname(from), specifier);
-  const candidates = candidatePaths(path).filter((candidate) => paths.has(candidate));
-  const [only, ...others] = candidates;
+  const raw = `${posix.dirname(from)}/${specifier}`;
+  const candidates = candidatePaths(posix.normalize(raw));
+
+  if (throughSymlink(paths, raw) || candidates.some((path) => throughSymlink(paths, path)))
+    return { kind: "uncertain", candidates: [] };
+  const tracked = candidates.filter((path) => paths.has(path));
+
+  if (tracked.some((path) => !regularMode(paths.get(path))))
+    return { kind: "uncertain", candidates: [] };
+  const [only, ...others] = tracked;
 
   return only !== undefined && others.length === 0
     ? { kind: "resolved", path: only }
-    : { kind: "uncertain", candidates };
+    : { kind: "uncertain", candidates: tracked };
 };
 
 const uncertainTemplate = (node: SgNode) => {
@@ -76,7 +80,7 @@ export const referencedModules = (
   api: Awaited<ReturnType<typeof loadAstGrep>>,
   path: string,
   text: string,
-  paths: ReadonlySet<string>
+  paths: Modes
 ): ReadonlySet<string> | undefined => {
   const root = parse(api, { path, text });
 

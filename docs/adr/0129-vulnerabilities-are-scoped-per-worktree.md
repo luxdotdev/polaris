@@ -30,17 +30,21 @@ checkout book. The numbered records stay in the Workspace's log and published pa
 history remains visible through the separately authorized review scope.
 
 `preExisting: true` labels a record only when the Daemon can establish attribution to the review
-base. A Loop uses the accepted change dependency's recorded Attempt base, not the first commit a
-Sweep was dispatched on. If dependencies do not establish one base, the label is withheld. A
-non-Loop worker may use its own recorded Attempt base. Outside a Constellation the Daemon has no
-trusted review base and does not use the Worktree's reflog.
+base. A Loop uses the change dependency's accepted Claim commit and recorded Attempt base, not
+its Sweep's dispatch base. The Count journals that accepted commit with the reading. If dependencies
+do not establish one base and commit, or the commit is unavailable or outside the scanned HEAD's
+ancestry, the label cannot exempt a finding. A non-Loop worker may use its own recorded Attempt
+base. Outside a Constellation the Daemon has no trusted review base and does not use the Worktree's
+reflog.
 
 Attribution is per Vulnerability, not per checkout. Each Code location must cite a tracked regular
 file that is unchanged, with a range inside that file when lines are given. The changed set includes
-committed changes at the observed HEAD, working-tree edits relative to that HEAD, and paths marked
-assume-unchanged or skip-worktree. A local restoration to base does not hide a committed change.
-The Daemon checks reach from both versions that differ from base, resolving each against its own
-tree or index. It reads flagged JS/TS files from the checkout within the same byte budget.
+changes at the accepted commit and the observed HEAD, working-tree edits relative to that HEAD,
+and paths marked assume-unchanged or skip-worktree. A restoration to base in a later commit or
+working tree does not hide the earlier accepted change. The Daemon reads committed sources from
+Git objects and checks each changed version against its own tree or index. It reads flagged JS/TS
+files from the checkout within the same byte budget. Snapshot entries retain modes: a resolution
+through a tracked symlink leaves JS/TS reach unverified rather than following the link.
 Every relative string literal in a changed JS/TS file is a candidate dependency, regardless of
 loader or use. Resolution includes emitted `.js`, `.mjs`, and `.cjs` names for TypeScript sources.
 A resolved literal reaches its target file, not other files; competing targets all count. A relative

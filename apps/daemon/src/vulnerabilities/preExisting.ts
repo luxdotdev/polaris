@@ -1,11 +1,11 @@
 /** Check whether a Sweep can establish attribution to the review base (ADR 0129). */
-import { isAbsolute } from "node:path";
 import { VulnerabilityLocation, type Vulnerability } from "@polaris/protocol";
 import { Effect, Option } from "effect";
 import { read as readCheckoutFile } from "../data/read.ts";
 import { git, gitTextEffect } from "../git/git.ts";
 import { editedSource, linesOf } from "./labelDiff.ts";
 import { referencedModules, sourcePath } from "./labelReach.ts";
+import { codePath, indexModes, type Modes, regularMode, treeModes } from "./labelSnapshot.ts";
 
 type Locations = Vulnerability["locations"];
 
@@ -15,15 +15,7 @@ const REACH_FILE_LIMIT = 256 * 1024;
 
 const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
-const BLOB = /^100(?:644|755) blob [0-9a-f]+\t/;
-
 const DIFF = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"];
-
-const codePath = (path: string) =>
-  !isAbsolute(path) &&
-  !path.includes("\\") &&
-  !path.includes("\0") &&
-  path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 
 const readGit = (
   cwd: string,
@@ -34,17 +26,10 @@ const readGit = (
     Effect.orElseSucceed(() => null)
   );
 
-const readEdit = (cwd: string, base: string, path: string, head?: string) =>
+const readEdit = (cwd: string, base: string, path: string) =>
   readGit(
     cwd,
-    [
-      ...DIFF,
-      "--unified=1000000",
-      base,
-      ...(head === undefined ? [] : [head]),
-      "--",
-      `:(top,literal)${path}`,
-    ],
+    [...DIFF, "--unified=1000000", base, "--", `:(top,literal)${path}`],
     REACH_FILE_LIMIT
   ).pipe(Effect.map((patch) => (patch === null ? undefined : editedSource(patch))));
 
@@ -57,18 +42,51 @@ const readFlagged = (cwd: string, path: string) =>
 
 const changedPaths = (names: string) => new Set(names.split("\0").filter(codePath));
 
-const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
+const names = [...DIFF, "--name-only", "-z"];
+
+type CommitChanges = { readonly head: string; readonly paths: ReadonlySet<string> };
+
+const reviewedChanges = Effect.fnUntraced(function* (
+  cwd: string,
+  base: string,
+  accepted: string,
+  head: string
+) {
+  const [kind, based, integrated, changes] = yield* Effect.all(
+    [
+      readGit(cwd, ["cat-file", "-t", accepted], 128),
+      readGit(cwd, ["merge-base", "--is-ancestor", base, accepted]),
+      readGit(cwd, ["merge-base", "--is-ancestor", accepted, head]),
+      readGit(cwd, [...names, base, accepted, "--"]),
+    ],
+    { concurrency: 2 }
+  );
+
+  if (kind !== "commit" || based === null || integrated === null || changes === null)
+    return undefined;
+
+  return { head: accepted, paths: changedPaths(changes) } satisfies CommitChanges;
+});
+
+const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string, accepted?: string) {
   const head = (yield* readGit(cwd, ["rev-parse", "--verify", "HEAD"], 128))?.trim();
 
   if (head === undefined || !COMMIT.test(head)) return undefined;
-  const names = [...DIFF, "--name-only", "-z"];
+  const snapshots: Array<CommitChanges> = [];
+
+  if (accepted !== undefined && accepted !== head) {
+    const review = yield* reviewedChanges(cwd, base, accepted, head);
+
+    if (review === undefined) return undefined;
+    snapshots.push(review);
+  }
 
   const [history, tree, index, committedNames, localNames, workingNames, untracked] =
     yield* Effect.all(
       [
         readGit(cwd, ["merge-base", "--is-ancestor", base, head]),
         readGit(cwd, ["ls-tree", "-rz", base]),
-        readGit(cwd, ["ls-files", "-v", "-z"]),
+        readGit(cwd, ["ls-files", "-v", "--stage", "-z"]),
         readGit(cwd, [...names, base, head, "--"]),
         readGit(cwd, [...names, head, "--"]),
         readGit(cwd, [...names, base, "--"]),
@@ -88,31 +106,13 @@ const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
   )
     return undefined;
 
-  const tracked = new Set(
-    tree
-      .split("\0")
-      .filter((row) => BLOB.test(row))
-      .map((row) => row.replace(BLOB, ""))
-  );
-
-  // Git diff can omit assume-unchanged (lowercase tags) and skip-worktree (S).
-  const indexRows = index.split("\0").filter(Boolean);
-
-  const visible = new Set(
-    indexRows.filter((row) => row.startsWith("H ")).map((row) => row.slice(2))
-  );
-
-  const flagged = new Set(
-    indexRows
-      .filter((row) => /^[a-zS] /.test(row))
-      .map((row) => row.slice(2))
-      .filter(codePath)
-  );
-
+  const { modes: indexed, visible, flagged } = indexModes(index);
   const committed = changedPaths(committedNames);
   const local = changedPaths(localNames);
   const working = changedPaths(workingNames);
-  const changed = new Set([...committed, ...local, ...flagged]);
+
+  snapshots.push({ head, paths: committed });
+  const changed = new Set([...snapshots.flatMap(({ paths }) => [...paths]), ...local, ...flagged]);
 
   // An unflagged working version that equals base contributes no additional reach.
   const checkout = new Set([
@@ -120,14 +120,11 @@ const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
     ...[...local].filter((path) => !committed.has(path) || working.has(path)),
   ]);
 
-  const indexed = new Set(indexRows.map((row) => row.slice(2)));
-
   return {
-    head,
-    tracked,
+    tracked: treeModes(tree),
     visible,
     changed,
-    committed,
+    snapshots,
     checkout,
     flagged,
     indexed,
@@ -135,10 +132,18 @@ const checkoutDiff = Effect.fnUntraced(function* (cwd: string, base: string) {
   };
 });
 
-const checkoutLines = (cwd: string, base: string, path: string) =>
-  git(cwd, ["--no-replace-objects", "cat-file", "blob", `${base}:${path}`], LIMITS).pipe(
-    Effect.map(({ stdout }) => linesOf(new TextDecoder().decode(stdout))),
+const readBlob = (cwd: string, head: string, path: string, maxOutputBytes: number) =>
+  git(cwd, ["--no-replace-objects", "cat-file", "blob", `${head}:${path}`], {
+    ...LIMITS,
+    maxOutputBytes,
+  }).pipe(
+    Effect.map(({ stdout }) => new TextDecoder().decode(stdout)),
     Effect.orElseSucceed(() => undefined)
+  );
+
+const checkoutLines = (cwd: string, base: string, path: string) =>
+  readBlob(cwd, base, path, LIMITS.maxOutputBytes).pipe(
+    Effect.map((text) => (text === undefined ? undefined : linesOf(text)))
   );
 
 const COMPLETE: ReadonlySet<string> = new Set();
@@ -148,24 +153,57 @@ const REACH_CALLERS = 48;
 type Caller = {
   readonly path: string;
   readonly text: string | undefined;
-  readonly paths: ReadonlySet<string>;
+  readonly paths: Modes;
 };
 
 type CheckoutDiff = NonNullable<Effect.Success<ReturnType<typeof checkoutDiff>>>;
 
-type Edition = { readonly path: string; readonly committed: boolean };
+const readCallers = Effect.fnUntraced(function* (
+  cwd: string,
+  base: string,
+  diff: CheckoutDiff,
+  callers: ReadonlyArray<string>
+) {
+  const committed = yield* Effect.forEach(diff.snapshots, ({ head, paths }) => {
+    const sources = callers.filter((path) => paths.has(path));
 
-const editionsOf = (diff: CheckoutDiff, paths: ReadonlyArray<string>) => {
-  const editions: Array<Edition> = [];
+    if (sources.length === 0) return Effect.succeed([]);
 
-  for (const path of paths) {
-    if (diff.committed.has(path)) editions.push({ path, committed: true });
+    return readGit(cwd, ["ls-tree", "-rz", head]).pipe(
+      Effect.flatMap((tree) => {
+        const modes = treeModes(tree ?? "");
 
-    if (diff.checkout.has(path)) editions.push({ path, committed: false });
-  }
+        return Effect.forEach(
+          sources,
+          (path) => {
+            const source = regularMode(modes.get(path))
+              ? readBlob(cwd, head, path, REACH_FILE_LIMIT)
+              : Effect.succeed(undefined);
 
-  return editions;
-};
+            return Effect.map(source, (text) => ({ path, text, paths: modes }));
+          },
+          { concurrency: 4 }
+        );
+      })
+    );
+  });
+
+  const working = yield* Effect.forEach(
+    callers.filter((path) => diff.checkout.has(path)),
+    (path) => {
+      const source = !regularMode(diff.indexed.get(path))
+        ? Effect.succeed(undefined)
+        : diff.flagged.has(path)
+          ? readFlagged(cwd, path)
+          : readEdit(cwd, base, path);
+
+      return Effect.map(source, (text) => ({ path, text, paths: diff.indexed }));
+    },
+    { concurrency: 4 }
+  );
+
+  return [...committed.flat(), ...working];
+});
 
 const readReach = (
   api: Awaited<ReturnType<typeof import("../rules/patterns/native.ts").loadAstGrep>>,
@@ -176,7 +214,7 @@ const readReach = (
   const modules = new Set<string>();
 
   for (const { path, text, paths } of callers) {
-    if (text === undefined) return undefined;
+    if (text === undefined || text.includes("\0")) return undefined;
     const refs = referencedModules(api, path, text, paths);
 
     if (refs === undefined) return undefined;
@@ -201,35 +239,11 @@ const changedReach = Effect.fnUntraced(function* (
 
   if (callers.length === 0) return COMPLETE;
 
-  const editions = editionsOf(diff, callers);
-
-  const headNames = editions.some(({ committed }) => committed)
-    ? yield* readGit(cwd, ["ls-tree", "--name-only", "-rz", diff.head])
-    : "";
-
-  if (headNames === null) return undefined;
-  const headPaths = changedPaths(headNames);
-
   const api = yield* Effect.tryPromise(async () =>
     (await import("../rules/patterns/native.ts")).loadAstGrep()
   );
 
-  const edits = yield* Effect.forEach(
-    editions,
-    ({ path, committed }) => {
-      const source =
-        !committed && diff.flagged.has(path)
-          ? readFlagged(cwd, path)
-          : readEdit(cwd, base, path, committed ? diff.head : undefined);
-
-      return Effect.map(source, (text) => ({
-        path,
-        text,
-        paths: committed ? headPaths : diff.indexed,
-      }));
-    },
-    { concurrency: 4 }
-  );
+  const edits = yield* readCallers(cwd, base, diff, callers);
 
   return yield* Effect.try(() => readReach(api, edits));
 });
@@ -238,9 +252,12 @@ const changedReach = Effect.fnUntraced(function* (
 export const unchangedCode = Effect.fnUntraced(function* (
   cwd: string,
   base: string | undefined,
-  locations: Locations
+  locations: Locations,
+  accepted?: string
 ) {
   if (base === undefined || !COMMIT.test(base)) return undefined;
+
+  if (accepted !== undefined && !COMMIT.test(accepted)) return undefined;
 
   const paths = new Set(
     locations
@@ -250,12 +267,13 @@ export const unchangedCode = Effect.fnUntraced(function* (
   );
 
   if (paths.size === 0) return undefined;
-  const diff = yield* checkoutDiff(cwd, base);
+  const diff = yield* checkoutDiff(cwd, base, accepted);
 
   if (diff === undefined) return undefined;
 
   const candidates = [...paths].filter(
-    (path) => diff.tracked.has(path) && diff.visible.has(path) && !diff.changed.has(path)
+    (path) =>
+      regularMode(diff.tracked.get(path)) && diff.visible.has(path) && !diff.changed.has(path)
   );
 
   const reach = yield* changedReach(cwd, base, diff, candidates).pipe(
