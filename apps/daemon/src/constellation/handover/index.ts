@@ -18,7 +18,7 @@ import { ConstellationOwner, type ConstellationRuntimeService } from "../runtime
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
 import { journalContext } from "../delivery/journal.ts";
 import { newTurn, startedTurn, waitForBoundary } from "../delivery/turns.ts";
-import { handoverHeader } from "./header.ts";
+import { handoverHeader, handoverWorkerText } from "./header.ts";
 import { handoverPrompt } from "./prompt.ts";
 
 /** Under a Navigator the new Lead is the Navigator's, as the first one was (ADR 0124). */
@@ -153,7 +153,7 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
     Effect.gen(function* () {
       const result = yield* store.commit({
         commandId: null,
-        decide: (model) => {
+        decide: Effect.fnUntraced(function* (model, protect) {
           const graph = model.constellations.get(id);
           const request = graph?.handoverRequest;
 
@@ -169,11 +169,11 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
             old === undefined ||
             old.turns.some((t) => t.status === "working")
           )
-            return Effect.succeed([]);
+            return [];
           const at = new Date().toISOString();
           const to = SessionId.make(`${requestId}:lead`);
 
-          if (model.sessions.has(to)) return Effect.succeed([]);
+          if (model.sessions.has(to)) return [];
           const selection = selectWorker(request.selection, null, null, old.session);
 
           const session = patchSession(old.session, {
@@ -196,11 +196,13 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
           const fresh = foldSession(to, undefined, fork, at);
           const archive = decideSession(old, { type: "session.archive", at });
 
-          if (fresh === undefined || archive.rejection !== null) return Effect.succeed([]);
+          if (fresh === undefined || archive.rejection !== null) return [];
+
+          const allow = yield* handoverWorkerText(graph, to, protect);
 
           const turn = newTurn(
             fresh.session,
-            handoverHeader(graph, to, summary, model.sessions),
+            handoverHeader(graph, to, summary, model.sessions, allow),
             at,
             `${requestId}:header`
           );
@@ -223,10 +225,8 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
             }
           );
 
-          return decision.rejection === null
-            ? Effect.succeed(decision.events)
-            : Effect.fail(decision.rejection);
-        },
+          return decision.rejection === null ? decision.events : yield* decision.rejection;
+        }),
       });
 
       if (Predicate.isTagged(result, "Committed")) {

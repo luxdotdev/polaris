@@ -1,23 +1,41 @@
 import { expect, test } from "bun:test";
 import {
+  CheckReceipt,
+  Claim,
   CommandId,
+  ConstellationQuestion,
   ConstellationEvent,
   DomainEvent,
   MessageTarget,
+  ReviewAction,
   SetConstellationStateAction,
   TurnItem,
+  TaskDefinition,
   PlanOperation,
   AttemptCause,
   AttemptId,
   WorkerPlacement,
   Starter,
 } from "@polaris/protocol";
-import { Effect, Predicate } from "effect";
+import { Effect, Predicate, Struct } from "effect";
 import { TestClock } from "effect/testing";
-import { C, CID, LEAD, G, draft, task, ctx } from "../../engine/constellation.testing.ts";
+import {
+  B,
+  C,
+  CID,
+  HOST,
+  LEAD,
+  G,
+  draft,
+  report,
+  task,
+  ctx,
+} from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
+import { ConstellationOwner } from "../runtime.ts";
+import { performHandover } from "./index.ts";
 import { ConstellationDelivery } from "../delivery/index.ts";
 import {
   setup,
@@ -89,6 +107,158 @@ const completeSummary = Effect.fnUntraced(function* (turn: import("@polaris/prot
       ]),
   });
   yield* finish(turn.sessionId).pipe(Effect.orDie);
+});
+
+const workerTextFixture = {
+  claim: "Sample Claim narrative",
+  receipt: "Sample check output",
+  question: "Sample question about the fixture",
+  proposal: "Sample additional work",
+  peer: "Sample peer update",
+};
+
+const seedWorkerText = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+  const graphs = yield* Constellations;
+  const attemptId = draft().id;
+  const worker = { kind: "session", sessionId: WORKER } as const;
+  const fields = { constellationId: CID, attemptId };
+  yield* graphs.command(
+    worker,
+    cid(),
+    C.WorkerPropose.make({
+      ...fields,
+      task: new TaskDefinition({
+        id: B,
+        kind: "task",
+        title: "Additional work",
+        brief: workerTextFixture.proposal,
+      }),
+    })
+  );
+  yield* graphs.command(
+    worker,
+    cid(),
+    C.WorkerClaim.make({
+      ...fields,
+      claim: new Claim({
+        ...Struct.omit(report(undefined, undefined, workerTextFixture.claim), ["receipts"]),
+        receipts: [
+          CheckReceipt.cases.Reported.make({
+            label: "Example check",
+            text: workerTextFixture.receipt,
+          }),
+        ],
+      }),
+    })
+  );
+  yield* graphs.command(
+    worker,
+    cid(),
+    C.WorkerAsk.make({
+      ...fields,
+      question: new ConstellationQuestion({
+        id: "q1",
+        to: "lead",
+        text: workerTextFixture.question,
+        blocking: true,
+      }),
+    })
+  );
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed([
+        ConstellationEvent.cases.PeerMessage.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          from: attemptId,
+          to: attemptId,
+          text: workerTextFixture.peer,
+        }),
+      ]),
+  });
+});
+
+const runHeader = Effect.fnUntraced(function* () {
+  const store = yield* EventStore;
+  const graphs = yield* Constellations;
+  yield* graphs.command({ kind: "user" }, cid(), handover());
+  const queued = (yield* store.model).constellations.get(CID)!.handoverRequest!;
+  yield* performHandover(CID, queued.requestId).pipe(
+    Effect.provideService(ConstellationOwner, HOST)
+  );
+
+  return (yield* store.model).constellations.get(CID)!.graph.leadSessionId;
+});
+
+test.each([
+  { fenceWorker: false, fenceLead: false },
+  { fenceWorker: true, fenceLead: false },
+  { fenceWorker: true, fenceLead: true },
+])(
+  "Handover keeps workflow state (Worker fenced: $fenceWorker, old Lead fenced: $fenceLead)",
+  async ({ fenceWorker, fenceLead }) => {
+    const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        const store = yield* EventStore;
+        const graphs = yield* Constellations;
+        const privacy = store.memoryPrivacy;
+        privacy.bindShares(Effect.succeed([]));
+
+        if (fenceWorker) yield* privacy.serialize(privacy.recordExposure(WORKER));
+
+        if (fenceLead) yield* privacy.serialize(privacy.recordExposure(LEAD));
+        yield* seedWorkerText();
+        const incoming = yield* runHeader();
+        const prompt = w.prompts[1]!;
+        expect(prompt).toContain("Claim head");
+        expect(prompt).toContain("Question q1 · A · to lead · blocking");
+        expect(prompt).toContain('"from":"a1","to":"a1"');
+        expect(prompt).toContain("The implementation is ready; review the Gate.");
+        expect(privacy.exposed(incoming)).toBe(fenceLead);
+        expect((yield* store.model).sessions.get(incoming)?.turns[0]?.prompt).toBe(prompt);
+
+        for (const text of Object.values(workerTextFixture))
+          expect(prompt.includes(text)).toBe(!fenceWorker);
+
+        const owner = yield* graphs.status({ kind: "user" }, CID, true);
+        expect(owner.constellation?.attempts[0]?.claim?.receipts[0]).toMatchObject({
+          text: workerTextFixture.receipt,
+        });
+      })
+    );
+  }
+);
+
+test("Handover preserves a fenced Worker's accepted head", async () => {
+  const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      yield* seedWorkerText();
+      const store = yield* EventStore;
+      const graphs = yield* Constellations;
+      const privacy = store.memoryPrivacy;
+      privacy.bindShares(Effect.succeed([]));
+      yield* privacy.serialize(privacy.recordExposure(WORKER));
+      const attempt = (yield* store.model).constellations.get(CID)!.graph.attempts[0]!;
+      yield* graphs.command(
+        { kind: "user" },
+        cid(),
+        C.Review.make({
+          constellationId: CID,
+          attemptId: attempt.id,
+          revision: attempt.revision,
+          action: ReviewAction.cases.Accept.make({ mergedHead: "head", receipts: [] }),
+        })
+      );
+      yield* runHeader();
+      expect(w.prompts[1]).toContain("A · a1: accepted head");
+    })
+  );
 });
 
 test("the incoming Lead header retains the worker's stopped-after-nudge line", async () => {
