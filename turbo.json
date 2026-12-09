@@ -36,7 +36,15 @@
         "KV_REST_API_URL",
         "KV_REST_API_TOKEN",
         "UPSTASH_REDIS_REST_URL",
-        "UPSTASH_REDIS_REST_TOKEN"
+        "UPSTASH_REDIS_REST_TOKEN",
+        "TELEMETRY_INGEST_ENABLED",
+        "TELEMETRY_AXIOM_INGEST_TOKEN",
+        "TELEMETRY_AXIOM_REGION",
+        "TELEMETRY_SEED_INSTALLATION_IDS",
+        "TELEMETRY_R2_ACCOUNT_ID",
+        "TELEMETRY_R2_BUCKET",
+        "TELEMETRY_R2_ACCESS_KEY_ID",
+        "TELEMETRY_R2_SECRET_ACCESS_KEY"
       ]
     },
     "typecheck": { "dependsOn": ["^typecheck"] },
