@@ -106,6 +106,9 @@ export const collect = (session: HarnessSession): Collected => {
         if (HarnessEvent.$is("Exited")(event) && event.error !== null)
           console.error(`fake agent exited: ${event.error}`);
 
+        if (HarnessEvent.$is("TurnEnded")(event) && event.error !== null)
+          console.error(`Turn ${event.turnId} ended ${event.status}: ${event.error}`);
+
         for (const wake of waiters.splice(0)) wake();
       })
     )

@@ -11,6 +11,7 @@ import { HarnessError } from "../HarnessDriver.ts";
 import * as P from "./protocol.ts";
 import { stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
+import { agentInput } from "./agentInput.ts";
 import { spawnAgentProcess } from "./agentProcess.ts";
 import { CURSOR_UPDATE_TODOS, type CursorTodoUpdate, decodeCursorTodos } from "./cursorTodos.ts";
 
@@ -238,6 +239,21 @@ export const spawnAgent = (
 
     if (options.onSpawn !== undefined) yield* options.onSpawn(stop(agent));
 
+    const writeFailure = (cause: unknown) =>
+      `Failed to write to ${options.harness}: ${cause instanceof Error ? cause.message : String(cause)}`;
+
+    const input = agentInput({
+      write: (line) => {
+        void proc.stdin.write(line);
+        void proc.stdin.flush();
+      },
+      onFailure: (cause) => {
+        if (stopping) return;
+        finish(writeFailure(cause));
+        Effect.runSync(stop(agent));
+      },
+    });
+
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
         if (stopping || Deferred.isDoneUnsafe(closed))
@@ -247,10 +263,9 @@ export const spawnAgent = (
           try: () => {
             const raw = JSON.stringify({ jsonrpc: "2.0", ...message });
             trace("out", raw);
-            void proc.stdin.write(`${raw}\n`);
-            void proc.stdin.flush();
+            input.write(`${raw}\n`);
           },
-          catch: (cause) => fail(`Failed to write to ${options.harness}`, cause),
+          catch: (cause) => fail(writeFailure(cause), cause),
         });
       });
 

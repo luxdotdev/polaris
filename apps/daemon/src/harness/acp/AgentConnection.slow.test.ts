@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Deferred, Effect } from "effect";
 import { OwnedProcessTree, running, stopPosixTree } from "../../platform/reaper/tree.ts";
 import { spawnAgent, type SessionRoute } from "./AgentConnection.ts";
+import { spawnAgentProcess } from "./agentProcess.ts";
 import { cursorTodoCall, cursorTodoSteps, cursorTodosRequest } from "./testing/cursor.ts";
 import { fakeBinary } from "./testing/harness.ts";
 
@@ -207,5 +208,54 @@ test("a confirmed ACP exit drains buffered updates before closing", async () => 
     if (running(child)) child.kill("SIGKILL");
     await child.exited;
     await finishOutput();
+  }
+});
+
+test("a prompt refused by a starved stdin socket (ENOBUFS) still reaches the agent, once and in order", async () => {
+  const fake = fakeBinary({});
+  let refusals = 2;
+
+  // Bun's FileSink.write throws a socket's ENOBUFS synchronously, as macOS CI runners return it.
+  const starved = (argv: ReadonlyArray<string>, dedicated: boolean) => {
+    const spawned = spawnAgentProcess(argv, dedicated);
+    const { stdin } = spawned.child;
+
+    const write = (line: string) => {
+      if (line.includes("session/prompt") && refusals-- > 0)
+        throw Object.assign(new Error("ENOBUFS: no buffer space available, write"), {
+          code: "ENOBUFS",
+        });
+
+      return stdin.write(line);
+    };
+
+    // SAFETY: AgentConnection only calls write, flush and end on the agent's stdin.
+    const proxied = { write, flush: () => stdin.flush(), end: () => stdin.end() } as typeof stdin;
+    Object.defineProperty(spawned.child, "stdin", { value: proxied });
+
+    return spawned;
+  };
+
+  try {
+    const methods = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const conn = yield* spawnAgent(
+            { harness: "copilot", argv: [fake.binary], clientVersion: "0.0.0" },
+            starved
+          );
+
+          yield* conn.request("session/new", { cwd: fake.dir, mcpServers: [] });
+          yield* conn.request("session/prompt", { sessionId: "fake-session", prompt: [] });
+          yield* conn.request("session/set_mode", { sessionId: "fake-session", modeId: "x" });
+
+          return fake.methods();
+        })
+      ).pipe(Effect.timeout("5 seconds"))
+    );
+
+    expect(methods).toEqual(["initialize", "session/new", "session/prompt", "session/set_mode"]);
+  } finally {
+    fake.remove();
   }
 });
