@@ -21,8 +21,6 @@ class Slot<A> {
   private pending: Work<A> | undefined;
   private unconfirmed = false;
 
-  constructor(private readonly ended: AbortSignal) {}
-
   submit(run: Work<A>["run"], signal: AbortSignal) {
     if (signal.aborted) return Promise.resolve(abortError(signal));
 
@@ -63,20 +61,8 @@ class Slot<A> {
     this.pending?.finish(error);
     this.pending = undefined;
 
-    if (this.ended.aborted) {
-      retired();
-
-      return;
-    }
-
-    const release = () => {
-      this.ended.removeEventListener("abort", release);
-      retired();
-    };
-
-    this.ended.addEventListener("abort", release, { once: true });
     void whenRetired?.then((confirmed) => {
-      if (confirmed) release();
+      if (confirmed) retired();
     });
   }
 
@@ -105,7 +91,7 @@ class Slot<A> {
 
 export class GeneratorRequests<A> {
   private readonly terminals = new Map<TerminalId, Map<string, Slot<A>>>();
-  private size = 0;
+  private hostSlots = 0;
 
   run(id: TerminalId, key: string, run: Work<A>["run"], signal: AbortSignal, ended: AbortSignal) {
     if (signal.aborted || ended.aborted)
@@ -116,22 +102,33 @@ export class GeneratorRequests<A> {
 
     if (existing !== undefined) return existing.submit(run, signal);
 
-    if (this.size >= PER_HOST || slots.size >= PER_TERMINAL)
+    if (this.hostSlots >= PER_HOST || slots.size >= PER_TERMINAL)
       return Promise.resolve(
         new TerminalCompletionError({ message: "Too many generators are running" })
       );
 
-    const slot = new Slot<A>(ended);
+    const slot = new Slot<A>();
     const result = slot.submit(run, signal);
     slots.set(key, slot);
     this.terminals.set(id, slots);
-    this.size++;
-    void slot.drain(() => {
-      if (slots.get(key) !== slot) return;
-      slots.delete(key);
-      this.size--;
+    this.hostSlots++;
 
-      if (slots.size === 0) this.terminals.delete(id);
+    // Terminal end detaches the key, but only confirmed retirement frees Host capacity.
+    const detach = () => {
+      const current = this.terminals.get(id);
+
+      if (current?.get(key) !== slot) return;
+
+      current.delete(key);
+
+      if (current.size === 0) this.terminals.delete(id);
+    };
+
+    ended.addEventListener("abort", detach, { once: true });
+    void slot.drain(() => {
+      ended.removeEventListener("abort", detach);
+      detach();
+      this.hostSlots--;
     });
 
     return result;

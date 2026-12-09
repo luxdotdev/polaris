@@ -48,7 +48,7 @@ test("replacement and capacity stay blocked until the earlier tree is confirmed 
   expect(await second).toEqual("ran");
 });
 
-test("the Terminal lifetime releases unconfirmed accounting without affecting new work", async () => {
+test("Terminal end frees per-Terminal slots without affecting newer slots", async () => {
   const requests = new GeneratorRequests<string>();
   const id = TerminalId.make("term_test");
   const ended = new AbortController();
@@ -81,6 +81,53 @@ test("the Terminal lifetime releases unconfirmed accounting without affecting ne
   second.resolve(await completed());
   expect(await active).toEqual("ran");
   expect(await other).toEqual("ran");
+});
+
+test("Host capacity counts unconfirmed generators after their Terminals end", async () => {
+  const requests = new GeneratorRequests<string>();
+  const signal = new AbortController().signal;
+  const unconfirmed = Promise.withResolvers<boolean>();
+  const confirmed = Promise.withResolvers<boolean>();
+
+  const confirmations = [
+    unconfirmed,
+    confirmed,
+    ...Array.from({ length: 14 }, () => Promise.withResolvers<boolean>()),
+  ];
+
+  for (const [index, confirmation] of confirmations.entries()) {
+    const id = TerminalId.make(`term_${index}`);
+    const ended = new AbortController();
+
+    const retiring = requests.run(
+      id,
+      "first",
+      async () => ({ retired: false, whenRetired: confirmation.promise }),
+      signal,
+      ended.signal
+    );
+
+    if (index % 2 === 0) ended.abort();
+    expect(await retiring).toEqual(notRetired);
+    ended.abort();
+  }
+
+  const id = TerminalId.make("term_fresh");
+  const ended = new AbortController().signal;
+  const atCapacity = new TerminalCompletionError({ message: "Too many generators are running" });
+  expect(await requests.run(id, "first", completed, signal, ended)).toEqual(atCapacity);
+
+  unconfirmed.resolve(false);
+  await unconfirmed.promise;
+  expect(await requests.run(id, "first", completed, signal, ended)).toEqual(atCapacity);
+
+  confirmed.resolve(true);
+  await confirmed.promise;
+  const held = Promise.withResolvers<Retirement<string>>();
+  const active = requests.run(id, "first", () => held.promise, signal, ended);
+  expect(await requests.run(id, "second", completed, signal, ended)).toEqual(atCapacity);
+  held.resolve(await completed());
+  expect(await active).toEqual("ran");
 });
 
 test("a waiting replacement can time out without waiting for or reusing the active slot", async () => {
