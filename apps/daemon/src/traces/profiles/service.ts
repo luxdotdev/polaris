@@ -17,6 +17,7 @@ export class Profiles extends Context.Service<
       pid: number,
       seconds?: number
     ) => Effect.Effect<Profile, ProfileError>;
+    readonly self: (sessionId: SessionId, seconds?: number) => Effect.Effect<Profile, ProfileError>;
     readonly record: (
       sessionId: SessionId,
       meta: ProfileRecordingMeta

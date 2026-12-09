@@ -365,21 +365,23 @@ Lists, describes, reads or changes host and client settings. The `verb` field pi
 
 ### `profile`
 
-Profiles a Node or Bun command, restarts a process that Polaris launched, attaches to a registered Node process, or reads a recording. Give exactly one of `command`, `process`, `attach` or `id`.
+Profiles a Node or Bun command, restarts a process that Polaris launched, attaches to a registered Node process, reads a recording, or, with Developer Mode on in the Polaris workspace, profiles this daemon itself. Give exactly one of `command`, `process`, `attach`, `self` or `id`.
 
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `command` | string array, 1–128 items, each at most 8,192 characters | one of four | An argv to run in the checkout. |
+| `command` | string array, 1–128 items, each at most 8,192 characters | one of five | An argv to run in the checkout. |
 | `waitSeconds` | integer, 1–120 | no | With `command` only. Default 30. It does not stop a long-running command. |
-| `process` | integer, ≥ 1 | one of four | The pid of a process Polaris's Profiles service launched, to restart under the profiler. |
-| `attach` | integer, ≥ 1 | one of four | The pid of a registered Node process. Needs the user's approval. |
-| `seconds` | integer, 1–30 | no | With `attach` only. Default 5. |
-| `id` | string | one of four | A recording to read. |
+| `process` | integer, ≥ 1 | one of five | The pid of a process Polaris's Profiles service launched, to restart under the profiler. |
+| `attach` | integer, ≥ 1 | one of five | The pid of a registered Node process. Needs the user's approval. |
+| `self` | `true` | one of five | Profiles this running daemon in-process without restarting it. Requires Developer Mode on in the Polaris workspace. |
+| `seconds` | integer, 1–30 | no | With `attach` or `self` only. Default 5. |
+| `id` | string | one of five | A recording to read. |
 | `requestId` | string | no | Reuse it with the same input within five minutes to get the same recording, failed ones included, instead of running the command again. |
 
 - A finished recording returns a summary in text and `structuredContent`. The header gives the recording's id and the process's pid. A recording still in progress returns its status and says to call `profile` with its `id` after the command exits. The artifact is final when the process exits.
 - Unregistered processes are refused. The profiler opens no network port.
-- Errors: `E-INPUT`, `E-PROFILE-UNAVAILABLE`, and the Profiles service's own codes.
+- Self-profiling runs one recording at a time (`E-PROFILE-BUSY`). Calling `self: true` with Developer Mode off or outside the Polaris workspace fails with `E-DEVELOPER-MODE`; during running paired sweeps it fails with `E-SWEEP-INDEPENDENT`.
+- Errors: `E-INPUT`, `E-PROFILE-UNAVAILABLE`, `E-PROFILE-BUSY`, `E-DEVELOPER-MODE`, `E-SWEEP-INDEPENDENT`, and the Profiles service's own codes.
 
 ## Data
 
@@ -1024,7 +1026,7 @@ While the review task runs, a pair's worker works alone. It sees nothing that on
 | `origins` | Counts the other sessions that wrote the lines, without their turns. |
 | `query`, `describe` on the daemon's own databases | `E-DATA-DENIED`. |
 | `scope: "self"` on the trace tools | `E-TRACE-UNAVAILABLE`. |
-| `daemon_logs`, `desktop_view` | `E-SWEEP-INDEPENDENT`. |
+| `daemon_logs`, `desktop_view`, `profile { self: true }` | `E-SWEEP-INDEPENDENT`. |
 
 Everything opens again when the review task settles.
 
