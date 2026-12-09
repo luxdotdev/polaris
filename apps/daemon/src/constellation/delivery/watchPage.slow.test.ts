@@ -165,7 +165,7 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
       const store = yield* EventStore;
       const target = MessageTarget.cases.Navigator.make({});
 
-      for (const label of labels) yield* message(lead, target, `${label} ${'茶"'.repeat(72)}`);
+      for (const label of labels) yield* message(lead, target, `${label}${'\n茶"'.repeat(72)}`);
 
       const question = "Which delivery option should we use?";
       yield* (yield* Constellations).command(
@@ -187,7 +187,9 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
         const lines =
           watch.prompt.split("Lead messages and questions from its Turn text:\n")[1] ?? "";
 
-        received.push(...Array.from(lines.matchAll(/^Budget item \d+:/gm), ([label]) => label));
+        received.push(
+          ...Array.from(lines.matchAll(/^> (Budget item \d+:)/gm), ([, label]) => label!)
+        );
 
         const model = yield* store.model;
 
@@ -315,7 +317,11 @@ test("a steer receipts its rendered signal page and leaves the remainder owed", 
       yield* deliver;
       expect(w.steers).toHaveLength(1);
 
-      const included = Array.from(w.steers[0]!.matchAll(/^Steer item \d+:/gm), ([label]) => label);
+      const included = Array.from(
+        w.steers[0]!.matchAll(/^> (Steer item \d+:)/gm),
+        ([, label]) => label!
+      );
+
       const store = yield* EventStore;
       const owed = (yield* store.model).constellations.get(CID)?.watch?.signals;
 

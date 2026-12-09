@@ -118,7 +118,7 @@ test("a later journaled Lead end wins when an older reply is promoted at the sam
         yield* advance(NAVIGATOR_DIGEST_CEILING_MS);
         expect(watches(restarted)).toHaveLength(1);
         const watch = watches(restarted)[0]!;
-        expect(watch.prompt).toContain(`The Lead's last message:\n${newest}`);
+        expect(watch.prompt).toContain(`The Lead's last message:\n> ${newest}`);
         expect(watch.trigger).toMatchObject({ leadTurnIds: [first, second] });
       })
     );
@@ -171,7 +171,7 @@ test("a backwards Host clock step does not reverse the Watch's Lead Turn order",
       expect(watches(w)).toHaveLength(1);
       const watch = watches(w)[0]!;
 
-      expect(watch.prompt).toContain(`The Lead's last message:\n${newest}`);
+      expect(watch.prompt).toContain(`The Lead's last message:\n> ${newest}`);
       expect(watch.trigger).toMatchObject({ leadTurnIds: [first.id, second.id] });
     })
   );

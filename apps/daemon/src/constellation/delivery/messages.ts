@@ -4,6 +4,7 @@ import type { ConstellationRecord } from "../../store/constellation.ts";
 import { acceptedBlockInput } from "../blocked.ts";
 import { operatorRecipients, workerMessageAttempts } from "../heldMessages.ts";
 import { inputDeliveryKey } from "../../store/constellation.ts";
+import { frameText } from "./framing.ts";
 
 export interface PendingInput {
   readonly id: string;
@@ -15,9 +16,29 @@ export interface PendingInput {
   readonly revision?: number;
 }
 
-const operatorText = (
-  message: ConstellationRecord["messages"] extends ReadonlyMap<string, infer M> ? M : never
-) => {
+type OperatorMessage =
+  ConstellationRecord["messages"] extends ReadonlyMap<string, infer M> ? M : never;
+
+const senderLabel = (by: OperatorMessage["by"]) =>
+  Match.value(by).pipe(
+    Match.when("lead", () => "the Lead"),
+    Match.when("navigator", () => "the Navigator"),
+    Match.when("user", () => "the user"),
+    Match.orElse(() => "an unrecorded sender")
+  );
+
+const messageLabel = (message: OperatorMessage) => {
+  const from = senderLabel(message.by);
+
+  if (message.questionId !== null)
+    return `answer from ${from} to question ${frameText(message.questionId, "inline")}`;
+
+  if (message.amend === true) return `Attempt amendment from ${from}`;
+
+  return `${message.by === "user" ? "operator message" : "message"} from ${from}`;
+};
+
+const operatorText = (message: OperatorMessage, questionOpen: boolean) => {
   const authority = Match.value(message.authority).pipe(
     Match.when("conversation", () => "Ordinary conversation. No additional decision authority."),
     Match.when(
@@ -31,16 +52,15 @@ const operatorText = (
     Match.exhaustive
   );
 
-  const kind = message.amend === true ? "Attempt amendment from the Lead" : "operator message";
+  const waiting = questionOpen
+    ? "\nA blocking question for the user is still open. This message does not answer it."
+    : "";
 
-  const text =
-    message.questionId === null ? message.text : `Answer to ${message.questionId}: ${message.text}`;
-
-  return `Polaris ${kind} · ${message.id}\n${authority}\n\n${text}`;
+  return `Polaris ${messageLabel(message)} · ${frameText(message.id, "inline")}\n${authority}${waiting}\n\n${frameText(message.text)}`;
 };
 
 const messageBoundary = (
-  message: ConstellationRecord["messages"] extends ReadonlyMap<string, infer M> ? M : never
+  message: OperatorMessage
 ): NonNullable<PendingInput["boundary"]> | null => {
   if (!Predicate.isTagged(message.target, "Worker")) return null;
 
@@ -55,19 +75,26 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
   for (const message of record.messages.values()) {
     const target = message.target;
 
-    const sessions = Predicate.isTagged(target, "Lead")
-      ? operatorRecipients(record, message)
-      : workerMessageAttempts(record, message).flatMap((a) =>
-          a.state === "working" || a.state === "blocked" ? [a.sessionId] : []
+    const recipients = Predicate.isTagged(target, "Lead")
+      ? operatorRecipients(record, message).map((sessionId) => ({ sessionId, attemptId: null }))
+      : workerMessageAttempts(record, message).flatMap(({ id, sessionId, state }) =>
+          state === "working" || state === "blocked" ? [{ sessionId, attemptId: id }] : []
         );
 
     const boundary = messageBoundary(message);
 
-    for (const sessionId of sessions) {
+    for (const { sessionId, attemptId } of recipients) {
+      const questionOpen =
+        message.questionId === null &&
+        attemptId !== null &&
+        record.graph.openQuestions.some(
+          (q) => q.attemptId === attemptId && q.question.to === "user" && q.question.blocking
+        );
+
       const input = {
         id: message.id,
         sessionId,
-        text: operatorText(message),
+        text: operatorText(message, questionOpen),
         revision: message.revision,
         worker: Predicate.isTagged(target, "Worker") || Predicate.isTagged(target, "All"),
       };
@@ -86,7 +113,7 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
         sessionId: target.sessionId,
         revision: peer.revision,
         worker: true,
-        text: `Polaris peer message from ${from?.taskId ?? peer.from}\n\n${peer.text}`,
+        text: `Polaris peer message from task ${frameText(from?.taskId ?? peer.from, "inline")}\n\n${frameText(peer.text)}`,
       });
   }
 
