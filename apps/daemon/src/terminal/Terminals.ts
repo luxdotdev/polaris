@@ -31,7 +31,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { FileError, NotFound, TerminalAttach, TerminalId } from "@polaris/protocol";
 import { Context, Effect, Layer, Option, Predicate, Queue, Schema, Stream } from "effect";
@@ -91,6 +91,7 @@ interface Pty {
 interface Live {
   readonly info: Omit<TerminalInfo, "exit" | "endedBy">;
   readonly environment: TerminalEnvironment;
+  readonly completionLifetime: AbortController;
   pty: Pty | null;
   /** The PTY master fd, when known; what an upgrade hands over. */
   masterFd: number | null;
@@ -141,9 +142,14 @@ export class Terminals extends Context.Service<
     /** Scrollback first, then live output; ends after `Exit`. */
     readonly attach: (id: TerminalId) => Stream.Stream<TerminalItem, NotFound>;
     readonly input: (id: TerminalId, data: Uint8Array) => Effect.Effect<void, NotFound>;
-    readonly completionEnvironment: (
-      id: TerminalId
-    ) => Effect.Effect<TerminalEnvironment, NotFound>;
+    readonly completionContext: (id: TerminalId) => Effect.Effect<
+      {
+        readonly cwd: string;
+        readonly environment: TerminalEnvironment;
+        readonly ended: AbortSignal;
+      },
+      NotFound
+    >;
     readonly resize: (id: TerminalId, cols: number, rows: number) => Effect.Effect<void, NotFound>;
     /** Hangs up the process (SIGHUP, as closing a terminal window does) and forgets the terminal. */
     readonly close: (id: TerminalId) => Effect.Effect<void, NotFound>;
@@ -368,6 +374,7 @@ const liveFromHanded = (record: HandedTerminal): Live => {
     info: { id: record.id, cwd: record.cwd, argv: record.argv, pid: record.pid },
     // An older Daemon did not record the Terminal’s original policy.
     environment: record.environment ?? "repository",
+    completionLifetime: new AbortController(),
     pty: null,
     masterFd: null,
     slave: record.slave,
@@ -385,6 +392,7 @@ const liveFromHanded = (record: HandedTerminal): Live => {
 const endedLive = (record: TerminalRecord): Live => ({
   info: { id: record.id, cwd: record.cwd, argv: record.argv, pid: record.pid },
   environment: "repository",
+  completionLifetime: new AbortController(),
   pty: null,
   masterFd: null,
   slave: null,
@@ -481,6 +489,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
 
     const finish = (live: Live, code: number | null, endedBy: TerminalInfo["endedBy"] = "exit") => {
       if (live.exit !== null) return;
+      live.completionLifetime.abort();
       flush(live);
       live.exit = { code };
       live.endedBy = endedBy;
@@ -491,6 +500,8 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
 
     /** SIGHUP, as closing a terminal window does; on Windows the whole tree, unless `ended` already. */
     const kill = (live: Live, ended = false) => {
+      live.completionLifetime.abort();
+
       if (live.exit === null && !ended) {
         if (windows) killTreeSync(live.info.pid);
         else {
@@ -524,6 +535,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
         clearInterval(timer);
         reapers.delete(timer);
         const code = status === -1 ? null : libc.exitCodeOf(status);
+        live.completionLifetime.abort();
         setTimeout(() => finish(live, code), DRAIN_AFTER_EXIT_MS);
       }, REAP_INTERVAL_MS);
 
@@ -636,19 +648,27 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       readonly argv: ReadonlyArray<string> | null;
       readonly environment?: TerminalEnvironment;
     }) {
-      const cwd = resolveHostPath(openOptions.cwd);
-      yield* Effect.tryPromise({
+      const requestedCwd = resolveHostPath(openOptions.cwd);
+
+      const cwd = yield* Effect.tryPromise({
         try: async () => {
+          const cwd = await realpath(requestedCwd);
           const stats = await stat(cwd);
 
           if (!stats.isDirectory()) {
-            throw Object.assign(new Error(`not a directory: ${cwd}`), { code: "ENOTDIR" });
+            throw Object.assign(new Error(`not a directory: ${requestedCwd}`), { code: "ENOTDIR" });
           }
+
+          return cwd;
         },
         catch: (cause) => {
-          const failure = toFsFailure(cwd, cause);
+          const failure = toFsFailure(requestedCwd, cause);
 
-          return new FileError({ path: cwd, code: failure.code, message: failure.message });
+          return new FileError({
+            path: requestedCwd,
+            code: failure.code,
+            message: failure.message,
+          });
         },
       });
 
@@ -729,6 +749,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       const live: Live = {
         info: { id, cwd, argv, pid: spawned.proc.pid },
         environment: openOptions.environment ?? "user",
+        completionLifetime: new AbortController(),
         pty: {
           write: (data) => {
             if (!terminal.closed) terminal.write(data);
@@ -753,6 +774,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       terminals.set(id, live);
       persist();
       void spawned.proc.exited.then(() => {
+        live.completionLifetime.abort();
         // Let the PTY drain the last output before reporting the exit.
         setTimeout(() => finish(live, spawned.proc.exitCode), DRAIN_AFTER_EXIT_MS);
       });
@@ -796,9 +818,15 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       attach,
       input: (id, data) =>
         Effect.flatMap(lookup(id), (live) => Effect.sync(() => live.pty?.write(data))),
-      completionEnvironment: (id) =>
+      completionContext: (id) =>
         Effect.flatMap(lookup(id), (live) =>
-          live.exit === null ? Effect.succeed(live.environment) : Effect.fail(notFound(id))
+          live.exit !== null || live.completionLifetime.signal.aborted
+            ? Effect.fail(notFound(id))
+            : Effect.succeed({
+                cwd: live.info.cwd,
+                environment: live.environment,
+                ended: live.completionLifetime.signal,
+              })
         ),
       resize: (id, cols, rows) =>
         Effect.flatMap(lookup(id), (live) =>
@@ -817,6 +845,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
           };
 
           terminals.delete(id);
+          live.completionLifetime.abort();
 
           // taskkill finds the children through the shell, so it runs before the console closes.
           return windows && live.exit === null
