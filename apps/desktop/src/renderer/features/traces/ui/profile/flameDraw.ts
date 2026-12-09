@@ -20,31 +20,88 @@ export const LEVEL = FRAME + FRAME_GAP;
 
 const LABEL_PAD = 6;
 
+type Rgb = readonly [number, number, number];
+
 /**
- * Each origin's `flame-*` hue mixed into the panel as [light, dark] percentages, in strengths that
- * alternate by function; text-default labels keep 4.5:1 on every one.
+ * Frame fills keep each `flame-*` token's OKLCH hue (chroma scaled by `chroma`) at a set lightness,
+ * stepping by function; text-default labels keep 4.5:1 on every one. Idle is a faint panel mix.
  */
-const MIX: Record<Origin, ReadonlyArray<readonly [number, number]>> = {
-  own: [
-    [24, 30],
-    [30, 36],
-    [36, 42],
-  ],
-  dependency: [
-    [24, 30],
-    [30, 36],
-    [36, 42],
-  ],
-  runtime: [
-    [12, 18],
-    [18, 24],
-    [24, 30],
-  ],
-  idle: [[6, 10]],
+const FILLS: Record<
+  "dark" | "light",
+  Record<Origin, { lightness: ReadonlyArray<number>; chroma: number }>
+> = {
+  dark: {
+    own: { lightness: [0.46, 0.48, 0.5], chroma: 1.6 },
+    dependency: { lightness: [0.46, 0.48, 0.5], chroma: 1.6 },
+    runtime: { lightness: [0.33, 0.35, 0.37], chroma: 1 },
+    idle: { lightness: [], chroma: 1 },
+  },
+  light: {
+    own: { lightness: [0.84, 0.86, 0.88], chroma: 1 },
+    dependency: { lightness: [0.84, 0.86, 0.88], chroma: 1 },
+    runtime: { lightness: [0.9, 0.915, 0.93], chroma: 1 },
+    idle: { lightness: [], chroma: 1 },
+  },
 };
 
-const mixed = (origin: Origin, p: number) =>
-  `color-mix(in srgb, var(--color-flame-${origin}) ${p}%, var(--color-panel))`;
+/** How much of the idle token goes into the panel. */
+const IDLE_MIX = { dark: 0.08, light: 0.05 };
+
+const toLinear = (c: number) => {
+  const v = c / 255;
+
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+};
+
+const toByte = (v: number) => {
+  const c = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+
+  return Math.round(Math.min(255, Math.max(0, c * 255)));
+};
+
+const oklchOf = (rgb: Rgb) => {
+  const [r, g, b] = [toLinear(rgb[0]), toLinear(rgb[1]), toLinear(rgb[2])];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+
+  return { chroma: Math.hypot(a, bb), hue: Math.atan2(bb, a) };
+};
+
+const rgbOfOklch = (lightness: number, chroma: number, hue: number): Rgb => {
+  const a = chroma * Math.cos(hue);
+  const b = chroma * Math.sin(hue);
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+
+  return [
+    toByte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    toByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    toByte(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+  ];
+};
+
+const css = ([r, g, b]: Rgb) => `rgb(${r}, ${g}, ${b})`;
+
+/** An origin's frame fills from its resolved token and the panel, for the dark or light look. */
+export const frameShades = (origin: Origin, token: Rgb, panel: Rgb, dark: boolean): string[] => {
+  const look = dark ? "dark" : "light";
+
+  if (origin === "idle") {
+    const p = IDLE_MIX[look];
+    const mix = (i: 0 | 1 | 2) => Math.round(token[i] * p + panel[i] * (1 - p));
+
+    return [css([mix(0), mix(1), mix(2)])];
+  }
+
+  const { lightness, chroma } = FILLS[look][origin];
+  const { chroma: c, hue } = oklchOf(token);
+
+  return lightness.map((l) => css(rgbOfOklch(l, c * chroma, hue)));
+};
 
 export interface Palette {
   readonly fills: Readonly<Record<Origin, ReadonlyArray<string>>>;
@@ -55,11 +112,11 @@ export interface Palette {
   readonly font: string;
 }
 
-/** Whether a resolved `rgb(r, g, b)` is a dark ground, which takes the stronger mixes. */
-const isDark = (rgb: string) => {
+/** A resolved `rgb(r, g, b)` as its channels. */
+const channels = (rgb: string): Rgb => {
   const [r = 0, g = 0, b = 0] = (rgb.match(/[\d.]+/g) ?? []).map(Number);
 
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+  return [r, g, b];
 };
 
 /** CSS colours (custom properties, light-dark()) resolved to what the canvas can paint. */
@@ -70,10 +127,11 @@ export const paletteOf = (probe: HTMLElement): Palette => {
     return getComputedStyle(probe).color;
   };
 
-  const dark = isDark(resolve("var(--color-panel)"));
+  const panel = channels(resolve("var(--color-panel)"));
+  const dark = 0.2126 * panel[0] + 0.7152 * panel[1] + 0.0722 * panel[2] < 128;
 
   const shades = (origin: Origin) =>
-    MIX[origin].map(([light, darkMix]) => resolve(mixed(origin, dark ? darkMix : light)));
+    frameShades(origin, channels(resolve(`var(--color-flame-${origin})`)), panel, dark);
 
   return {
     fills: {
