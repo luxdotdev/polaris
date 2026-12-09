@@ -123,6 +123,18 @@ describe("the 25-Host floor", () => {
     expect(opencode?.topModel).toBe("claude-sonnet-5-5");
   });
 
+  test("a Model's top Harness in the speed table must clear the floor with that Model", () => {
+    const rows = [
+      ...hosts("a", 30).map((h) => usage(h, "claude-opus-5-5", 10)),
+      ...hosts("b", 3).map((h) => usage(h, "claude-opus-5-5", 10_000, { harness: "cursor" })),
+      ...hosts("c", 30).map((h) => usage(h, "gpt-6.2-sol", 10, { harness: "cursor" })),
+    ];
+
+    const opus = modelSpeed(rows, noSpend).find((row) => row.group === "claude-opus-5-5");
+
+    expect(opus?.harness).toBe("claude");
+  });
+
   test("speed, spend and the Harness, OS and Performance Class mixes fold small groups", () => {
     const records: StatsRecords = {
       usage: [

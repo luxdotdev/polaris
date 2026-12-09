@@ -84,13 +84,15 @@ const topBy = (rows: ReadonlyArray<HostDayUsage>, keyOf: (row: HostDayUsage) => 
 const speedRow = (
   group: string,
   rows: ReadonlyArray<HostDayUsage>,
-  spendOf: SpendOf
+  spendOf: SpendOf,
+  harnessOf: (row: HostDayUsage) => string
 ): ModelSpeed => {
   const spends = rows.map(spendOf);
+  const named = rows.filter((row) => harnessOf(row) !== OTHER);
 
   return {
     group,
-    harness: topBy(rows, (row) => row.harness) ?? OTHER,
+    harness: topBy(named, (row) => row.harness) ?? OTHER,
     tokensPerSec: median(
       mergeAll(rows, (row) => row.tokensPerSec, TPS),
       TPS
@@ -113,10 +115,13 @@ export const modelSpeed = (
   spendOf: SpendOf
 ): ReadonlyArray<ModelSpeed> => {
   const fold = floorFold(hostsBy(rows, modelGroup));
+  const pairOf = (row: HostDayUsage) => `${fold(modelGroup(row))}|${row.harness}`;
+  const pairFold = floorFold(hostsBy(rows, pairOf));
+  const harnessOf = (row: HostDayUsage) => pairFold(row.harness, pairOf(row));
   const groups = groupRows(rows, (row) => fold(modelGroup(row)));
 
   return [...groups]
-    .map(([group, list]) => speedRow(group, list, spendOf))
+    .map(([group, list]) => speedRow(group, list, spendOf, harnessOf))
     .sort(
       (a, b) =>
         Number(a.group === OTHER) - Number(b.group === OTHER) || b.outputTokens - a.outputTokens
