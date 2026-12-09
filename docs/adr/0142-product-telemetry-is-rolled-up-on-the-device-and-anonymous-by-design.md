@@ -84,6 +84,6 @@ own route, which drops the IP address.**
   range minus daily) can reveal <25-Host totals, never a Model name or Host. Accepted 2026-12-09.
 - Patient operators of fake installs can still lift a small group above the public floor: anonymous
   Installation IDs can qualify over time but do not prove distinct people or Hosts.
-- The registry defaults to 250,000 active pins; at capacity it evicts never-confirmed pins first, then the least recently renewed pin without confirmed live Reports on three of the last 30 UTC days. If all pins are protected, it refuses admission. The compact Redis namespace landed before activation and needed no migration.
+- The registry defaults to 250,000 active pins. At or above capacity it evicts one pin: the oldest never-confirmed pin first, then the least recently renewed pin without confirmed live Reports on three of the last 30 UTC days, then the least recently renewed protected pin. Capacity alone never refuses admission. Evicted senders re-register with the same Installation ID and retry queued Reports. The compact Redis namespace landed before activation and needed no migration.
 - Limits bound one network's impact. Anonymous registration cannot stop someone controlling many
   networks from crowding registrations or multiplying quotas across Installation IDs.
