@@ -1,13 +1,16 @@
 /**
  * The Product telemetry setting and each Host's status as React state. The setting is each Host's;
- * a change goes to every connected Host and re-reads it everywhere on the phone.
+ * a choice is applied to every connected Host and re-read everywhere on the phone.
  */
-import { PRODUCT_TELEMETRY_CAPABILITY, type ProductTelemetrySettings } from "@polaris/protocol";
+import { PRODUCT_TELEMETRY_CAPABILITY } from "@polaris/protocol";
+import * as SecureStore from "expo-secure-store";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts";
 import { devTelemetry, useDevTelemetry } from "./dev.ts";
 import type { HostTelemetry, SettingAccess } from "./model.ts";
-import { readHostTelemetry, type SettingHost, settleSetting, writeEverywhere } from "./source.ts";
+import { afterWrite, applyAction, type TelemetryAction } from "./actions.ts";
+import { createTelemetryConsent } from "./consent.ts";
+import { readHostTelemetry, type SettingHost } from "./source.ts";
 
 export interface TelemetryHost {
   readonly connection: HostConnection;
@@ -16,9 +19,6 @@ export interface TelemetryHost {
 
 /** Bumped after every write, so each reader on the phone reads the setting again. */
 let revision = 0;
-
-/** The choice made on this phone, for this app's life: a Host that reconnects is brought to it. */
-let chosen: ProductTelemetrySettings | null = null;
 
 const listeners = new Set<() => void>();
 
@@ -34,6 +34,13 @@ const changed = () => {
   for (const listener of listeners) listener();
 };
 
+const INTENT_KEY = "polaris.telemetry.off-intent";
+
+const consent = createTelemetryConsent({
+  load: () => SecureStore.getItemAsync(INTENT_KEY),
+  save: (value) => SecureStore.setItemAsync(INTENT_KEY, value),
+});
+
 /** The owner's own Hosts, connected now: a Teammate's shared Host doesn't carry this setting. */
 const reachable = (hosts: ReadonlyArray<TelemetryHost>) =>
   hosts.filter((h) => h.connection.teammate === null && h.status.state === "connected");
@@ -44,21 +51,35 @@ const keyOf = (hosts: ReadonlyArray<TelemetryHost>) =>
 const settingHosts = (hosts: ReadonlyArray<TelemetryHost>): ReadonlyArray<SettingHost> =>
   hosts.map(({ connection }) => ({ hostId: connection.hostId, run: connection.run }));
 
+/** The page shows the choice at once; each Host's own answer follows the write. */
+const optimistic = (access: SettingAccess, action: TelemetryAction): SettingAccess =>
+  access.kind === "ready"
+    ? {
+        kind: "ready",
+        hosts: access.hosts.map((host) => {
+          const next = applyAction(host, action);
+
+          return next === null ? host : afterWrite(host, next);
+        }),
+      }
+    : access;
+
 export interface TelemetrySetting {
   readonly access: SettingAccess;
-  /** Writes `change(current)` to every connected Host; no-op until the setting is read. */
-  readonly update: (
-    change: (value: ProductTelemetrySettings) => ProductTelemetrySettings
-  ) => Promise<void>;
+  /** Applies `action` to each of the owner's connected Hosts' latest value. */
+  readonly act: (action: TelemetryAction) => Promise<void>;
+  /** Reads every Host's setting again, after a failure. */
+  readonly retry: () => void;
 }
 
+/** The setting across `hosts`: pass every followed Host, even where only one shows a notice. */
 export const useTelemetrySetting = (hosts: ReadonlyArray<TelemetryHost>): TelemetrySetting => {
   const dev = useDevTelemetry();
   const live = reachable(hosts);
   const key = keyOf(live);
   const seen = useSyncExternalStore(subscribe, () => revision);
   const [access, setAccess] = useState<SettingAccess>({ kind: "loading" });
-  const read = useEffectEvent(() => settleSetting(settingHosts(live), chosen));
+  const read = useEffectEvent(() => consent.read(settingHosts(live)));
 
   useEffect(() => {
     let current = true;
@@ -72,18 +93,15 @@ export const useTelemetrySetting = (hosts: ReadonlyArray<TelemetryHost>): Teleme
     };
   }, [key, seen]);
 
-  const update: TelemetrySetting["update"] = async (change) => {
-    if (access.kind !== "ready") return;
-    const value = change(access.value);
-    chosen = value;
-    setAccess({ kind: "ready", value });
-    await writeEverywhere(settingHosts(live), value);
+  const act: TelemetrySetting["act"] = async (action) => {
+    setAccess((now) => optimistic(now, action));
+    await consent.act(settingHosts(live), action);
     changed();
   };
 
-  if (dev !== null) return { access: dev.access, update: devTelemetry.update };
+  if (dev !== null) return { access: dev.access, act: devTelemetry.act, retry: () => undefined };
 
-  return { access, update };
+  return { access, act, retry: changed };
 };
 
 export interface HostTelemetryRow {

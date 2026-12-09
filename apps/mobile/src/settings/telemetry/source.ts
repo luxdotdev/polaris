@@ -1,6 +1,6 @@
 /**
  * Product telemetry consent and per-Host status, from the phone. Each Host's Daemon holds the
- * `productTelemetry` Host Setting; the phone writes it to every Host, as the Desktop App does.
+ * `productTelemetry` Host Setting; the phone applies each choice to every Host (see `consent.ts`).
  */
 import {
   PRODUCT_TELEMETRY_SETTING_KEY,
@@ -13,7 +13,7 @@ import {
 import { Cause, Effect, Option, Schema } from "effect";
 import type { RpcClient, RpcGroup } from "effect/rpc";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
-import { type HostTelemetry, type SettingAccess, withoutMore } from "./model.ts";
+import type { HostTelemetry } from "./model.ts";
 
 /** The RPCs this page calls, behind the user gate as on `DaemonRpcs`; a `DaemonClient` is one. */
 export const TelemetryPageRpcs = gateUserRpcs(SettingsRpcs.merge(TelemetryRpcs));
@@ -26,8 +26,6 @@ export type TelemetryClient = RpcClient.RpcClient<
 const decodeSetting = Schema.decodeUnknownEffect(ProductTelemetrySettings);
 
 const encodeSetting = Schema.encodeEffect(ProductTelemetrySettings);
-
-const sameSetting = Schema.toEquivalence(ProductTelemetrySettings);
 
 /** The setting as this Host's Daemon holds it; an older Daemon answers NotFound. */
 export const readSetting = (client: TelemetryClient) =>
@@ -51,53 +49,6 @@ export interface SettingHost {
   readonly hostId: string;
   readonly run: HostRun;
 }
-
-/** Writes `value` to every Host given; one that fails gets it on its next connection. */
-export const writeEverywhere = async (
-  hosts: ReadonlyArray<SettingHost>,
-  value: ProductTelemetrySettings
-): Promise<void> => {
-  await Promise.all(
-    hosts.map((host) => host.run((client) => writeSetting(client, value)).catch(() => undefined))
-  );
-};
-
-/**
- * The setting across the connected Hosts, as the first holds it. A choice made on this phone
- * reaches a Host that missed it only where it turns tiers off (`withoutMore`), never back on.
- */
-export const settleSetting = async (
-  hosts: ReadonlyArray<SettingHost>,
-  chosen: ProductTelemetrySettings | null
-): Promise<SettingAccess> => {
-  const read = await Promise.all(
-    hosts.map((host) =>
-      host
-        .run((client) => readSetting(client))
-        .then(
-          (value) => ({ host, value }),
-          () => null
-        )
-    )
-  );
-
-  const held = read.flatMap((entry) => (entry === null ? [] : [entry]));
-  const [first] = held;
-
-  if (first === undefined) return { kind: "unavailable" };
-
-  if (chosen === null) return { kind: "ready", value: first.value };
-
-  await Promise.all(
-    held.flatMap(({ host, value }) => {
-      const target = withoutMore(value, chosen);
-
-      return sameSetting(target, value) ? [] : [writeEverywhere([host], target)];
-    })
-  );
-
-  return { kind: "ready", value: withoutMore(first.value, chosen) };
-};
 
 const UNSUPPORTED = ["TelemetryNotImplemented", "Unsupported"] as const;
 
@@ -123,11 +74,29 @@ export const readHostTelemetry = (client: TelemetryClient): Effect.Effect<HostTe
     )
   );
 
+/** One Host's setting, or why it has none: its Daemon predates it, or the read failed. */
+export type SettingReading =
+  | { readonly kind: "read"; readonly setting: ProductTelemetrySettings }
+  | { readonly kind: "too-old" }
+  | { readonly kind: "failed" };
+
+export const readSettingOf = (client: TelemetryClient): Effect.Effect<SettingReading> =>
+  readSetting(client).pipe(
+    Effect.map((setting): SettingReading => ({ kind: "read", setting })),
+    Effect.catchCause((cause) =>
+      Effect.succeed<SettingReading>(
+        failureTag(cause) === "NotFound" ? { kind: "too-old" } : { kind: "failed" }
+      )
+    )
+  );
+
 /** The last report; "elsewhere" when the Host keeps it to Clients on that Host (NotGranted). */
 export type LastReportResult =
   | {
       readonly kind: "report";
       readonly hour: string;
+      /** Null while it is still queued on the Host. */
+      readonly sentAt: string | null;
       readonly report: TelemetryLastReport["report"];
     }
   | { readonly kind: "none" }
@@ -137,7 +106,9 @@ export type LastReportResult =
 export const readLastReport = (client: TelemetryClient): Effect.Effect<LastReportResult> =>
   client["telemetry.lastReport"]({}).pipe(
     Effect.map((last): LastReportResult =>
-      last === null ? { kind: "none" } : { kind: "report", hour: last.hour, report: last.report }
+      last === null
+        ? { kind: "none" }
+        : { kind: "report", hour: last.hour, sentAt: last.sentAt, report: last.report }
     ),
     Effect.catchCause((cause) => {
       const tag = failureTag(cause);
