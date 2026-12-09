@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import type { Auth } from "../auth/index.ts";
 import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
+import { withPendingGitHubSignIn } from "../signIn/github.ts";
 import { finishPending, signInRequestOf, startPending } from "../signIn/index.ts";
 
 export const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -76,24 +77,39 @@ const beginSignIn = async (config: AccountsConfig, auth: Auth, db: Database, req
     return html("Can't sign in", "<p>This sign-in link isn't from a Polaris app.</p>", 400);
   }
 
-  const { id, browserSecret } = await startPending(db, wanted);
-  const started = await startSignIn(auth, request, "/sign-in/done");
-  started.headers.append("set-cookie", nonceCookie(config, `${id}.${browserSecret}`, 600));
+  const pending = await startPending(db, wanted);
+
+  const started = await withPendingGitHubSignIn(pending, () =>
+    startSignIn(auth, request, "/sign-in/done")
+  );
+
+  started.headers.append(
+    "set-cookie",
+    nonceCookie(config, `${pending.id}.${pending.browserSecret}`, 600)
+  );
 
   return started;
 };
 
 /** `/sign-in/done`: GitHub signed this browser in; hand the device a one-use code, never a token. */
 const finishSignIn = async (config: AccountsConfig, auth: Auth, db: Database, request: Request) => {
-  const [id, browserSecret] = (cookieOf(request, NONCE_COOKIE) ?? "").split(".");
-  const session = await auth.api.getSession({ headers: request.headers });
+  if (request.headers.has("authorization")) return cantSignIn();
 
-  if (id === undefined || browserSecret === undefined || session === null) return cantSignIn();
+  const [id, browserSecret] = (cookieOf(request, NONCE_COOKIE) ?? "").split(".");
+
+  if (!id || !browserSecret) return cantSignIn();
+
+  const session = await auth.api.getSession({
+    headers: new Headers({ cookie: request.headers.get("cookie") ?? "" }),
+    query: { disableCookieCache: true, disableRefresh: true },
+  });
+
+  if (session === null) return cantSignIn();
 
   const finished = await finishPending(
     db,
     { id, browserSecret },
-    { userId: session.user.id, sessionCreatedAt: session.session.createdAt }
+    { userId: session.user.id, sessionId: session.session.id }
   );
 
   if (finished === undefined) return cantSignIn();
