@@ -75,6 +75,7 @@ import {
 import { pickTab } from "../output/front/index.ts";
 import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
+import { todosAntigravity } from "./todosScene.ts";
 import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
 import { showOutput } from "../output/actions.ts";
 import { dataApproval } from "./dataApprovalScene.ts";
@@ -194,6 +195,7 @@ const lowUsage = (scene: (typeof LOW_USAGE_SCENES)[number]): SessionModel => {
 
 const SCENES = {
   session: planning,
+  "todos-antigravity": todosAntigravity,
   items: itemsScene,
   tools: toolsScene,
   approval,

@@ -5,10 +5,12 @@
  * text, a new message id) or the Turn ends; then it is completed once.
  */
 import { type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
+import { Option } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
 import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
+import { isStepsCall, stepEntries } from "./steps.ts";
 
 type ToolItemStatus = "running" | "completed" | "failed" | "declined";
 
@@ -261,7 +263,21 @@ export const newTranslator = (
     hooks.emit(ItemDelta({ turnId, itemId: segment.id, field: "text", text }));
   };
 
+  const setPlan = (turnId: TurnId, entries: ReadonlyArray<P.PlanEntry>) => {
+    plan = entries;
+    hooks.emit(ItemUpdated({ turnId, item: planItem(`${turnId}:plan`, plan) }));
+  };
+
   const emitToolCall = (turnId: TurnId, state: ToolCallState) => {
+    // agy's to-do tool is the Turn's plan, not a tool row.
+    if (isStepsCall(state.fields)) {
+      const entries = stepEntries(state.fields);
+
+      if (!state.declined && Option.isSome(entries)) setPlan(turnId, entries.value);
+
+      return;
+    }
+
     const item = toolCallItem(state, cwd, hooks);
 
     hooks.emit(
@@ -295,9 +311,7 @@ export const newTranslator = (
       case "tool_call_update":
         return applyToolCall(turnId, update, true);
       case "plan":
-        plan = update.entries;
-
-        return hooks.emit(ItemUpdated({ turnId, item: planItem(`${turnId}:plan`, plan) }));
+        return setPlan(turnId, update.entries);
       case "notice":
         if (update.severity !== "error") return;
         closeSegment(turnId);

@@ -171,4 +171,58 @@ describe("Antigravity CLI, from a recorded agy acp session", () => {
       windowTokens: 1_048_576,
     });
   });
+
+  test("update_steps is the Turn's to-do list, not a tool row", () => {
+    const events: Array<HarnessEvent> = [];
+    const turnId = TurnId.make("t-2");
+
+    const translator = newTranslator("/repo", {
+      emit: (event) => events.push(event),
+      onModeChanged: () => {},
+      onConfigOptions: () => {},
+    });
+
+    // Shaped as agy 1.5.21 sends its calls (name, args and rawInput), with the steps of a real transcript.
+    const stepsCall = (status: "in_progress" | "completed", done: number) => {
+      const steps = ["Read the docs", "Write the fix", "Run the tests"].map((title, n) => ({
+        title,
+        status: n < done ? "done" : n === done ? "in_progress" : "pending",
+      }));
+
+      return Schema.decodeUnknownSync(P.SessionUpdate)({
+        sessionUpdate: status === "in_progress" ? "tool_call" : "tool_call_update",
+        toolCallId: `steps-${done}`,
+        name: "update_steps",
+        args: { steps },
+        status,
+        kind: "other",
+        title: "Run update_steps",
+        rawInput: { steps },
+      });
+    };
+
+    translator.update(turnId, stepsCall("in_progress", 0));
+    translator.update(turnId, stepsCall("completed", 0));
+    translator.update(turnId, stepsCall("in_progress", 2));
+    translator.endTurn(turnId);
+
+    const items = events.flatMap((e) =>
+      HarnessEvent.$is("ItemUpdated")(e) || HarnessEvent.$is("ItemCompleted")(e) ? [e.item] : []
+    );
+
+    expect(items.some(TurnItem.guards.ToolCall)).toBe(false);
+    const plan = events.flatMap((e) => (HarnessEvent.$is("ItemCompleted")(e) ? [e.item] : []));
+
+    expect(plan).toEqual([
+      TurnItem.cases.Plan.make({
+        id: "t-2:plan",
+        steps: [
+          { text: "Read the docs", status: "completed", detail: null },
+          { text: "Write the fix", status: "completed", detail: null },
+          { text: "Run the tests", status: "in-progress", detail: null },
+        ],
+        explanation: null,
+      }),
+    ]);
+  });
 });

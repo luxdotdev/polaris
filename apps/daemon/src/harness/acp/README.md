@@ -124,6 +124,7 @@ One Turn at a time; `steer` isn't in ACP v1, so it fails and the capability is o
 | `usage_update` | `ContextUsed { usedTokens: used, windowTokens: size }` |
 | `tool_call`, `tool_call_update` (merged by id) | `ItemUpdated` while pending or in progress, `ItemCompleted` once completed or failed. `execute` → `CommandExecution` (command from `rawInput.command`, output from its text content, exit code from `rawOutput.exit_code`/`exitCode`); `edit`/`delete`/`move` with diffs or locations → `FileChange` (a diff without `oldText` is an add); anything else → `ToolCall` |
 | `plan` | `ItemUpdated` with the `Plan` (`<turn>:plan`); completed once when the Turn ends |
+| `tool_call` named `update_steps` (Antigravity CLI's to-do tool, `steps.ts`) | the same `Plan`, from `rawInput.steps` (`title`; `done` → completed); no tool row |
 | `session_info_update` with a title | `TitleSuggested` |
 | `notice` with severity `error` | `ItemCompleted` with an `Error` item |
 | `current_mode_update`, `config_option_update` | kept as session state |
