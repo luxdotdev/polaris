@@ -13,9 +13,7 @@ import { loopNotificationLine } from "../loop/format.ts";
 import type { SlotSource } from "../slots.ts";
 import { auditLines, dueAudit, nextSlotStall } from "../stall.ts";
 import { userName } from "../userName.ts";
-import { frameText } from "./framing.ts";
-
-const inline = (text: string) => frameText(text, "inline");
+import { frameInline as inline, frameText } from "./framing.ts";
 
 const proposalDetails = (task: TaskDefinition) => [
   `  Kind: ${task.kind} · parent: ${task.parent === null ? "none" : inline(task.parent)} · group: ${task.group === null ? "none" : inline(task.group)}`,

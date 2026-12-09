@@ -17,3 +17,6 @@ export const frameText = (text: string, style: "block" | "inline" | "folded" = "
     lineBreak.test(char) ? "\n> " : escapeControl(char)
   )}`;
 };
+
+/** Quote a free-text leaf of a structured row, never the row itself. */
+export const frameInline = (text: string): string => frameText(text, "inline");

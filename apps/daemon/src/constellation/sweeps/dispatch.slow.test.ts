@@ -494,7 +494,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
           expect(settled.summary).toContain("Found by both (1): V-2");
           expect(settled.summary).toContain("Found by one (1): V-3");
           expect(settled.summary).toContain(
-            "Severity disagreements (1): V-2 (codex daybreak-blue: high, claude claude-mythos-5-2: critical)"
+            'Severity disagreements (1): V-2 (codex "daybreak-blue": high, claude "claude-mythos-5-2": critical)'
           );
         })
       ).pipe(Effect.provide(layerAt(root, [codex, claude])))

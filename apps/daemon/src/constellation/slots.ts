@@ -16,6 +16,7 @@ import {
 import { RECENT_TURNS, type SessionRecord } from "../store/model.ts";
 import { WORKERS_RESOURCE, type LeaseWaiter, type ResourcesModel } from "../resources/model.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
+import { frameInline } from "./delivery/framing.ts";
 import { limitHeld } from "./liveness/limitHeld.ts";
 import { workerWait } from "./waiting.ts";
 
@@ -111,7 +112,7 @@ export const waitingOnText = (waiting: PhaseWaiting): string => {
 
   if (parts.length > 0) return parts.join(" and ");
 
-  return waiting.on ?? "background work";
+  return waiting.on === null ? "background work" : frameInline(waiting.on);
 };
 
 /** "40s", "12m", "1h05m": enough to spot an idle holder, short enough for every status. */
@@ -179,8 +180,10 @@ const heldFor = (attempt: Attempt, host: SlotSource | undefined) => {
 /** What it waits on, by name, and who ends the wait: its Harness, or the time it gave. */
 const waitDetail = (waiting: PhaseWaiting, host: SlotSource | undefined) => {
   const named = waiting.tasks.map((t) => t.description).filter((d) => d !== "");
-  const what = named.length === 0 ? "" : ` (${named.join("; ")})`;
-  const declared = waiting.on !== null && waiting.tasks.length > 0 ? ` · said: ${waiting.on}` : "";
+  const what = named.length === 0 ? "" : ` (${named.map(frameInline).join("; ")})`;
+
+  const declared =
+    waiting.on !== null && waiting.tasks.length > 0 ? ` · said: ${frameInline(waiting.on)}` : "";
 
   const ends =
     host === undefined
@@ -249,7 +252,7 @@ const ownerName = (
   const name =
     owner.record.graph.id === current
       ? owner.attempt.taskId
-      : `${owner.record.graph.name}/${owner.attempt.taskId}`;
+      : `${frameInline(owner.record.graph.name)}/${owner.attempt.taskId}`;
 
   // A slot held for an ended Attempt is the idle holder a Lead most needs to see.
   return owner.attempt.endedAt == null ? name : `${name} (${owner.attempt.state})`;

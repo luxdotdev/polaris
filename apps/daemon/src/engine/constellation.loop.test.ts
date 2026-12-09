@@ -288,19 +288,19 @@ test("a command exit condition exits on 0 and tells the Lead what it read agains
   const one = check(round(looped(lint)), ran(1, "31 errors", 31));
 
   expect(lastNote(one)).toBe(
-    "L: round 2 of 3 started (until `bun run lint` passes). Round 1 read: 31 errors. Its Tasks are ready again: map this round's fix Tasks under L and dispatch."
+    'L: round 2 of 3 started (until "bun run lint" passes). Round 1 read: "31 errors". Its Tasks are ready again: map this round\'s fix Tasks under L and dispatch.'
   );
   expect(state(one, B)).toBe("waiting");
 
   const two = check(round(one), ran(1, "12 errors", 12));
-  expect(statusOutline(two)).toContain("Round 2 read: 12 errors · was 31 · checked after C2");
+  expect(statusOutline(two)).toContain('Round 2 read: "12 errors" · was 31 · checked after C2');
 
   const done = check(round(two), ran(0, "0 errors", 0));
 
   expect(loopOf(done.graph, L)).toMatchObject({ round: 3, status: "exited" });
   expect([state(done, L), state(done, B)]).toEqual(["done", "ready"]);
   expect(lastNote(done)).toBe(
-    "L: exit condition met after round 3 (until `bun run lint` passes). Round 3 read: 0 errors · was 12. The Loop is done."
+    'L: exit condition met after round 3 (until "bun run lint" passes). Round 3 read: "0 errors" · was 12. The Loop is done.'
   );
 });
 
@@ -442,7 +442,7 @@ test("at its cap the Loop stops for the Lead, never the user, and a raised cap r
     "done",
   ]);
   expect(lastNote(capped)).toBe(
-    "L: cap reached. Stopped after round 1 of 1. Round 1 read: 31 errors. Raise its cap or end it with loop; hand it up if the user should decide."
+    'L: cap reached. Stopped after round 1 of 1. Round 1 read: "31 errors". Raise its cap or end it with loop; hand it up if the user should decide.'
   );
   expect(attentionOf(capped)).toEqual([]);
   expect(refused(capped, LoopAction.cases.RaiseCap.make({ cap: 1 }))).toEqual(["E-LOOP-CAP"]);
@@ -489,7 +489,7 @@ test("a check the Daemon could not run stops the Loop until the Lead rechecks it
   expect(loopOf(stopped.graph, L)).toMatchObject({ round: 1, status: "unchecked" });
   expect(state(stopped, L)).toBe("blocked");
   expect(lastNote(stopped)).toBe(
-    "L: its check did not run after round 1. Round 1 read: not run: it did not finish. Fix the cause and recheck it with loop, or end it; hand it up if the user should decide."
+    'L: its check did not run after round 1. Round 1 read: not run: "it did not finish". Fix the cause and recheck it with loop, or end it; hand it up if the user should decide.'
   );
   expect(checkDue(stopped.graph, loopOf(stopped.graph, L)!)).toBe(false);
 

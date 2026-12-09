@@ -541,7 +541,7 @@ const watch = Effect.fnUntraced(function* (sim: Sim, expire: boolean) {
 
   const prompt = how === "turn" ? sim.w.ran.at(-1)!.prompt : sim.w.steers.at(-1)!;
 
-  if (lastSaid !== undefined) expect(prompt).toContain(`The Lead's last message:\n${lastSaid}`);
+  if (lastSaid !== undefined) expect(prompt).toContain(`The Lead's last message:\n> ${lastSaid}`);
 
   if (final) {
     expect(prompt).toContain("The Constellation ended.");
