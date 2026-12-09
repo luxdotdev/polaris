@@ -73,9 +73,6 @@
     "apps/daemon/src/data/linuxListener.ts": {
       "polaris/named-async-callback": 3
     },
-    "apps/daemon/src/data/listener.ts": {
-      "polaris/named-async-callback": 5
-    },
     "apps/daemon/src/data/packages.ts": {
       "polaris/named-async-callback": 1
     },
@@ -660,9 +657,6 @@
     },
     "apps/daemon/src/traces/profiles/workerClient.ts": {
       "polaris/named-async-callback": 2
-    },
-    "apps/daemon/src/traces/receiver.ts": {
-      "polaris/named-async-callback": 1
     },
     "apps/daemon/src/traces/receiverHandler.ts": {
       "polaris/named-async-callback": 7
