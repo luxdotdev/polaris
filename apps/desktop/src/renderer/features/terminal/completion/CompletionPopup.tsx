@@ -23,6 +23,12 @@ export const KIND_LABEL: Readonly<Record<SuggestionKind, string>> = {
   shortcut: "shortcut",
 };
 
+const KEYS_HINT: Readonly<Record<PopupView["keys"], string>> = {
+  tabOrEnter: "Tab or Enter inserts it, Escape closes.",
+  tab: "Tab inserts it, Enter runs the command, Escape closes.",
+  none: "Tab and Enter go to the shell, Escape closes.",
+};
+
 /**
  * What a screen reader hears while focus stays in the terminal: the selected
  * suggestion, its kind and place, and the keys that insert it.
@@ -32,7 +38,7 @@ export const announcement = (view: PopupView) => {
 
   if (!view.open || item === undefined) return "";
 
-  return `${item.displayName}, ${KIND_LABEL[item.kind]}, ${view.selected + 1} of ${view.items.length}. Tab or Enter inserts it, Escape closes.`;
+  return `${item.displayName}, ${KIND_LABEL[item.kind]}, ${view.selected + 1} of ${view.items.length}. ${KEYS_HINT[view.keys]}`;
 };
 
 const Row = ({

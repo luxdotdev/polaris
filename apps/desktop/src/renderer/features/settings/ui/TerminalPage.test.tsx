@@ -195,3 +195,60 @@ test("a Host is read again when it reconnects", async () => {
     screen.getByRole("switch", { name: "Shell integration on Studio" }).getAttribute("aria-checked")
   ).toBe("true");
 });
+
+test("two refused saves in a row leave the switch where the Host confirmed it", async () => {
+  const answers: Array<() => void> = [];
+
+  fake.answer("terminal.shellIntegration", () => ({ ok: true, value: false }));
+  fake.answer(
+    "terminal.setShellIntegration",
+    () =>
+      new Promise((resolve) => {
+        answers.push(() =>
+          resolve({ ok: false, error: { code: "SettingsError", message: "read-only file" } })
+        );
+      })
+  );
+  await mount();
+
+  const studio = screen.getByRole("switch", { name: "Shell integration on Studio" });
+
+  await act(async () => void fireEvent.click(studio));
+  await act(async () => void fireEvent.click(studio));
+  expect(answers).toHaveLength(2);
+
+  for (const answer of answers) await act(async () => answer());
+
+  expect(studio.getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByRole("status").textContent).toBe("Couldn’t turn it off: read-only file");
+});
+
+test("a refused save after an accepted one goes back to the accepted value", async () => {
+  const answers: Array<(ok: boolean) => void> = [];
+
+  fake.answer("terminal.shellIntegration", () => ({ ok: true, value: false }));
+  fake.answer(
+    "terminal.setShellIntegration",
+    () =>
+      new Promise((resolve) => {
+        answers.push((ok) =>
+          resolve(
+            ok
+              ? { ok: true, value: null }
+              : { ok: false, error: { code: "SettingsError", message: "read-only file" } }
+          )
+        );
+      })
+  );
+  await mount();
+
+  const studio = screen.getByRole("switch", { name: "Shell integration on Studio" });
+
+  await act(async () => void fireEvent.click(studio));
+  await act(async () => void fireEvent.click(studio));
+  await act(async () => answers[0]!(true));
+  await act(async () => answers[1]!(false));
+
+  expect(studio.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("status").textContent).toBe("Couldn’t turn it off: read-only file");
+});

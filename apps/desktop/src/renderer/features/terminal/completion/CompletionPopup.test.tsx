@@ -25,7 +25,8 @@ afterEach(() => {
   for (const stop of stops.splice(0)) stop();
 });
 
-test("the selected suggestion is announced while focus stays in the terminal", async () => {
+/** A terminal at a prompt reading `line`, its popup rendered; returns the live region. */
+const promptWith = async (line: string) => {
   settingsStore.setState({ commandCompletion: true });
   const term = new Terminal({ cols: 40, rows: 6, allowProposedApi: true });
   const attached = attachCompletion("host", "t1", term, () => undefined);
@@ -34,14 +35,36 @@ test("the selected suggestion is announced while focus stays in the terminal", a
   render(<CompletionPopup hostKey="host" terminalId="t1" surface={createRef()} />);
 
   await act(async () => {
-    await new Promise<void>((resolve) => term.write(`${mark("A")}$ ${mark("B")}git che`, resolve));
+    await new Promise<void>((resolve) => term.write(`${mark("A")}$ ${mark("B")}${line}`, resolve));
     await new Promise((resolve) => requestAnimationFrame(resolve));
   });
 
-  const status = screen.getByRole("status");
+  return { term, status: screen.getByRole("status") };
+};
+
+test("the selected suggestion is announced while focus stays in the terminal", async () => {
+  const { status } = await promptWith("git che");
 
   expect(status.getAttribute("aria-live")).toBe("polite");
   expect(status.textContent).toMatch(
     /^checkout, command, 1 of \d+\. Tab or Enter inserts it, Escape closes\.$/u
+  );
+});
+
+test("when the word already is the selection, Enter is announced as running the command", async () => {
+  const { status } = await promptWith("git checkout");
+
+  expect(status.textContent).toMatch(
+    /^checkout, command, 1 of \d+\. Tab inserts it, Enter runs the command, Escape closes\.$/u
+  );
+});
+
+test("while typing is unechoed, Tab and Enter are announced as going to the shell", async () => {
+  const { term, status } = await promptWith("git che");
+
+  act(() => term.input("c", true));
+
+  expect(status.textContent).toMatch(
+    /^checkout, command, 1 of \d+\. Tab and Enter go to the shell, Escape closes\.$/u
   );
 });
