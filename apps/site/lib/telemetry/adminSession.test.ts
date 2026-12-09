@@ -15,6 +15,7 @@ void mock.module("next/headers", () => ({
 
 const {
   devAdmin,
+  gateStartupWarning,
   hideFromVisitor,
   issueSession,
   pollSignIn,
@@ -102,6 +103,41 @@ describe("the site session", () => {
 
     expect(readSession(admin, unsigned, NOW)).toBeNull();
     expect(readSession(issueSession(key("too-short"), "p_admin", NOW), short, NOW)).toBeNull();
+  });
+});
+
+describe("a missing or short secret", () => {
+  test("the secret is measured in bytes: 31 is refused, 32 accepted", () => {
+    const at31 = env({ TELEMETRY_ADMIN_SESSION_SECRET: "x".repeat(31) });
+    const at32 = env({ TELEMETRY_ADMIN_SESSION_SECRET: "é".repeat(16) });
+
+    expect(readSession(issueSession(key("x".repeat(31)), "p_admin", NOW), at31, NOW)).toBeNull();
+    expect(readSession(issueSession(key("é".repeat(16)), "p_admin", NOW), at32, NOW)).toEqual({
+      personId: "p_admin",
+    });
+  });
+
+  test("production warns at startup, naming the variable and never its value", () => {
+    const short = "s".repeat(20);
+
+    expect(gateStartupWarning(env())).toBeNull();
+    expect(gateStartupWarning(env({ TELEMETRY_ADMIN_SESSION_SECRET: undefined }))).toBe(
+      "Telemetry dashboards are off and every /telemetry URL is a 404: set TELEMETRY_ADMIN_SESSION_SECRET (at least 32 bytes)."
+    );
+
+    const warning = gateStartupWarning(
+      env({ TELEMETRY_ADMIN_SESSION_SECRET: short, TELEMETRY_ADMIN_PERSON_IDS: "" })
+    );
+
+    expect(warning).toContain(
+      "TELEMETRY_ADMIN_SESSION_SECRET (at least 32 bytes) and TELEMETRY_ADMIN_PERSON_IDS"
+    );
+    expect(warning).not.toContain(short);
+    expect(
+      gateStartupWarning(
+        env({ NODE_ENV: "development", TELEMETRY_ADMIN_SESSION_SECRET: undefined })
+      )
+    ).toBeNull();
   });
 });
 

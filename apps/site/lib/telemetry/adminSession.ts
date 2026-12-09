@@ -40,7 +40,7 @@ export const DEVICE_CLIENT_ID = "polaris-site-telemetry";
 
 const CLOCK_SKEW_S = 60;
 
-const MIN_SECRET_LENGTH = 32;
+const MIN_SECRET_BYTES = 32;
 
 /** Per source IP per window; polling every 5 s for a whole sign-in stays well inside `poll`. */
 export const SIGN_IN_LIMITS = { windowMs: 15 * 60 * 1000, start: 10, poll: 240 } as const;
@@ -67,11 +67,27 @@ const developmentSecret = randomBytes(32);
  * accepts no session; development signs with a per-process random key.
  */
 export function sessionSecret(env: AdminEnv): Uint8Array | null {
-  const secret = env.TELEMETRY_ADMIN_SESSION_SECRET?.trim() ?? "";
+  const secret = new TextEncoder().encode(env.TELEMETRY_ADMIN_SESSION_SECRET?.trim() ?? "");
 
-  if (secret.length >= MIN_SECRET_LENGTH) return new TextEncoder().encode(secret);
+  if (secret.byteLength >= MIN_SECRET_BYTES) return secret;
 
   return isProduction(env) ? null : developmentSecret;
+}
+
+/** Production's startup warning while the dashboards can't open; it names variables, never values. */
+export function gateStartupWarning(env: AdminEnv): string | null {
+  if (!isProduction(env)) return null;
+
+  const missing = [
+    ...(sessionSecret(env) === null
+      ? [`TELEMETRY_ADMIN_SESSION_SECRET (at least ${MIN_SECRET_BYTES} bytes)`]
+      : []),
+    ...(parseAllowlist(env).size === 0 ? ["TELEMETRY_ADMIN_PERSON_IDS"] : []),
+  ];
+
+  if (missing.length === 0) return null;
+
+  return `Telemetry dashboards are off and every /telemetry URL is a 404: set ${missing.join(" and ")}.`;
 }
 
 /** Whether anyone could sign in at all: a usable secret and a non-empty allowlist. */

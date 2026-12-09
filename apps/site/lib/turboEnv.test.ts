@@ -11,8 +11,8 @@ const SITE = join(import.meta.dir, "..");
 
 const TURBO = join(SITE, "../../turbo.json");
 
-/** Vercel's own variables and NODE_ENV; Next.js's `NEXT_PUBLIC_*` is turbo's framework inference. */
-const ALLOWED = ["NODE_ENV", "VERCEL", "VERCEL_*", "NEXT_PUBLIC_*"];
+/** Vercel's own variables, NODE_ENV and Next.js's NEXT_RUNTIME; `NEXT_PUBLIC_*` is turbo's framework inference. */
+const ALLOWED = ["NODE_ENV", "NEXT_RUNTIME", "VERCEL", "VERCEL_*", "NEXT_PUBLIC_*"];
 
 /** Dev and smoke scripts run outside the turbo build; tests set their own env. */
 const SKIPPED = /^(node_modules|\.next|scripts)\/|\.test\.tsx?$/;
