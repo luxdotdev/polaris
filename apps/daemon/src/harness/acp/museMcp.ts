@@ -7,14 +7,16 @@ import { museConfigDir } from "./harnesses.ts";
 
 const errno = Schema.is(Schema.Struct({ code: Schema.Literal("ENOENT") }));
 
-const exists = (path: string) =>
-  lstat(path).then(
-    () => true,
-    (error) => {
-      if (errno(error)) return false;
-      throw error;
-    }
-  );
+const exists = async (path: string) => {
+  try {
+    await lstat(path);
+
+    return true;
+  } catch (error) {
+    if (errno(error)) return false;
+    throw error;
+  }
+};
 
 const firstProjectConfig = async (cwd: string, canonical: string): Promise<string | null> => {
   // Cover nested workspaces and symlinked paths, regardless of how Muse locates the Git root.
