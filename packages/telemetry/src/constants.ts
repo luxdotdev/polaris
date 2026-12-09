@@ -7,6 +7,8 @@ export const TELEMETRY_ORIGIN = "https://polaris.lux.dev";
 
 export const TELEMETRY_INGEST_URL = `${TELEMETRY_ORIGIN}/api/telemetry/v1/reports`;
 
+export const TELEMETRY_REGISTER_URL = `${TELEMETRY_ORIGIN}/api/telemetry/v1/register`;
+
 export const TELEMETRY_PROFILE_UPLOAD_PATH = "/api/telemetry/v1/profiles";
 
 export const TELEMETRY_PROFILE_UPLOAD_URL = `${TELEMETRY_ORIGIN}${TELEMETRY_PROFILE_UPLOAD_PATH}`;
