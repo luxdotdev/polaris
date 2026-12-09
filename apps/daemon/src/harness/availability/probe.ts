@@ -1,14 +1,16 @@
 /**
- * Probes one Harness on this Host without side effects: its binary's
- * `--version`, then its own sign-in status command. Polaris never reads the
- * credentials (ADR 0001) and never imports a driver here (ENG-196).
+ * Probes one Harness on this Host: its binary's `--version`, then its own sign-in status.
+ * Polaris never reads credentials (ADR 0001) or imports a driver (ENG-196).
  */
-import { harnessEnv } from "../environment.ts";
-import { executableOf, findExecutable } from "../../platform/executable.ts";
+import { findExecutable, hasDirectory, pathOf } from "../../platform/executable.ts";
+import { collectUntilRetired, runOwnedCommand } from "../../platform/reaper/command.ts";
+import { spawnOwnedProcess } from "../../platform/reaper/index.ts";
+import { isWindowsBaseKey, repositoryChild } from "../../service/childEnv.ts";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join, win32 } from "node:path";
 import {
+  FxConnectedProviders,
   HarnessAvailability,
   type HarnessEntry,
   type HarnessStatus,
@@ -22,24 +24,34 @@ import { driverCapabilities, keptModes } from "../capabilities.ts";
 export type ProbeEnv = Readonly<Record<string, string | undefined>>;
 
 export interface RunResult {
-  /** Null when the command couldn't start or timed out. */
+  /** Null when the command did not reach a normal exit. */
   readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
+  readonly failure?: ProbeFailure;
 }
+
+type ProbeFailure =
+  | "could not start"
+  | "timed out"
+  | "was interrupted"
+  | "was terminated"
+  | "exceeded the output limit"
+  | "could not be read";
 
 interface SignInState {
   readonly status: Extract<HarnessStatus, "ready" | "needs-sign-in" | "unknown">;
   readonly detail: string | null;
   /** How it's signed in, when its status command says ("Claude Max", "ChatGPT"). */
   readonly kind?: string | null;
+  readonly connectedProviders?: (typeof FxConnectedProviders)["Type"];
 }
 
 interface Prober {
   /** Overrides the binary on PATH (launchd / systemd PATHs often lack nvm or Homebrew). */
   readonly binaryEnv: string;
   readonly binary: string;
-  /** Variables set on every probe command, on top of `env`. */
+  /** This Harness's config and no-update variables, on top of the allowlist. */
   readonly probeEnv: (env: ProbeEnv) => ProbeEnv;
   /** A variable `--version` gets pointed at an empty scratch directory (see `../acp/harnesses.ts`). */
   readonly scratchHomeEnv?: string | null;
@@ -48,43 +60,193 @@ interface Prober {
 
 const PROBE_TIMEOUT_MS = 5_000;
 
+const OUTPUT_LIMIT = 64 * 1024;
+
+const BASE_ENV: ReadonlySet<string> = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LANG",
+  "LANGUAGE",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "LC_ALL",
+  "LC_ADDRESS",
+  "LC_COLLATE",
+  "LC_CTYPE",
+  "LC_IDENTIFICATION",
+  "LC_MEASUREMENT",
+  "LC_MESSAGES",
+  "LC_MONETARY",
+  "LC_NAME",
+  "LC_NUMERIC",
+  "LC_PAPER",
+  "LC_TELEPHONE",
+  "LC_TIME",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_RUNTIME_DIR",
+]);
+
 const home = (env: ProbeEnv): string => env.HOME || homedir();
 
-const firstLine = (text: string): string | null => text.trim().split("\n")[0]?.trim() || null;
+const absoluteProbePath = (path: string): string => {
+  const entries = path.split(delimiter);
+
+  if (process.platform !== "win32") return entries.filter(isAbsolute).join(delimiter);
+
+  return entries
+    .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((entry) => win32.isAbsolute(entry) && win32.parse(entry).root.length > 1)
+    .join(delimiter);
+};
+
+const baseProbeEnv = (env: ProbeEnv): ProbeEnv => {
+  const allowed = new Map<string, string>();
+
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined || !(BASE_ENV.has(key) || isWindowsBaseKey(key))) continue;
+    const name = process.platform === "win32" ? key.toUpperCase() : key;
+
+    allowed.set(key, name === "PATH" ? absoluteProbePath(value) : value);
+  }
+
+  allowed.set("HOME", home(env));
+
+  const child = repositoryChild(Object.fromEntries(allowed));
+
+  if (process.platform !== "win32" && !child.PATH) child.PATH = "/usr/bin:/bin";
+
+  return child;
+};
+
+class ProbeOutputLimit extends Error {}
+
+const readOutput = async (reader: {
+  read(): Promise<{ done: true; value?: unknown } | { done?: false; value: Uint8Array }>;
+}): Promise<string> => {
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+
+  while (true) {
+    const next = await reader.read();
+
+    if (next.done) return text + decoder.decode();
+    size += next.value.byteLength;
+
+    if (size > OUTPUT_LIMIT) throw new ProbeOutputLimit();
+    text += decoder.decode(next.value, { stream: true });
+  }
+};
+
+const failedRun = (failure: ProbeFailure): RunResult => ({
+  exitCode: null,
+  stdout: "",
+  stderr: "",
+  failure,
+});
+
+const startProbe = async (
+  argv: ReadonlyArray<string>,
+  env: ProbeEnv,
+  signal: AbortSignal,
+  lookupEnv: ProbeEnv
+): Promise<RunResult> => {
+  const owned = spawnOwnedProcess(
+    argv,
+    {
+      cwd: home(env),
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    lookupEnv
+  );
+
+  const { child } = owned;
+  const out = child.stdout.getReader();
+  const err = child.stderr.getReader();
+
+  try {
+    return await collectUntilRetired(
+      owned,
+      { signal, timeoutMs: PROBE_TIMEOUT_MS },
+      async () => {
+        const [stdout, stderr, code] = await Promise.all([
+          readOutput(out),
+          readOutput(err),
+          child.exited,
+        ]);
+
+        return child.signalCode === null
+          ? { exitCode: code, stdout, stderr }
+          : { ...failedRun("was terminated"), stderr };
+      },
+      (reason) => failedRun(reason === "could not retire" ? "could not be read" : reason)
+    );
+  } catch (cause) {
+    return failedRun(
+      cause instanceof ProbeOutputLimit ? "exceeded the output limit" : "could not be read"
+    );
+  } finally {
+    await Promise.allSettled([out.cancel(), err.cancel()]);
+  }
+};
+
+// Only baseProbeEnv and the selected Prober populate the child environment.
+const runCommand = (
+  argv: ReadonlyArray<string>,
+  env: ProbeEnv,
+  lookupEnv: ProbeEnv = env
+): Effect.Effect<RunResult> =>
+  runOwnedCommand(
+    (signal) => startProbe(argv, env, signal, lookupEnv),
+    () => failedRun("could not start")
+  );
 
 /** Runs one probe command in the user's home directory; never fails. */
 export const runProbe = (argv: ReadonlyArray<string>, env: ProbeEnv): Effect.Effect<RunResult> =>
-  Effect.promise(async (): Promise<RunResult> => {
-    try {
-      const proc = Bun.spawn([executableOf(argv[0] ?? "", env), ...argv.slice(1)], {
-        cwd: home(env),
-        env: harnessEnv(env),
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: PROBE_TIMEOUT_MS,
-      });
+  Effect.suspend(() => runCommand(argv, baseProbeEnv(env), env));
 
-      const [stdout, stderr, code] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
+const failureDetail = (command: string, run: RunResult, noAnswer: string) => {
+  if (run.exitCode === null) return `\`${command}\` ${run.failure ?? "failed"}`;
 
-      return { exitCode: proc.signalCode === null ? code : null, stdout, stderr };
-    } catch (cause) {
-      return { exitCode: null, stdout: "", stderr: String(cause) };
-    }
-  });
+  if (run.exitCode !== 0) return `\`${command}\` exited with code ${run.exitCode}`;
 
-/** `2.1.283 (Claude Code)`, `codex-cli 0.158.0`, `GitHub Copilot CLI 1.0.89.` → the version. */
-export const parseVersion = (text: string): string | null =>
-  text.match(/(\d+\.\d+\.\d+(?:[-+][\w.-]*\w)?)/)?.[1] ?? null;
+  return `\`${command}\` ${noAnswer}`;
+};
 
-/** A date version with a build hash, as Cursor CLI's `2026.12.01-2cce722`. */
-const DATED = /^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-[0-9a-f]{6,})?$/;
+const VERSION_NUMBER = "(?:0|[1-9][0-9]{0,3})";
 
-/** Semver, except that a dated version's build hash is ignored rather than read as a prerelease. */
+const RELEASE = `${VERSION_NUMBER}(?:\\.${VERSION_NUMBER}){2}`;
+
+const PLAIN_RELEASE = new RegExp(`^(${RELEASE})$`);
+
+const VERSION_FORMATS: Record<KnownHarnessKind, RegExp> = {
+  claude: new RegExp(`^(${RELEASE})(?: \\(Claude Code\\))?$`),
+  codex: new RegExp(`^(?:codex-cli )?(${RELEASE}(?:-(?:alpha|beta|rc)\\.${VERSION_NUMBER})?)$`),
+  opencode: new RegExp(`^(?:opencode v?)?(${RELEASE})$`),
+  copilot: new RegExp(`^(?:GitHub Copilot CLI )?(${RELEASE})\\.?$`),
+  cursor: /^(\d{4}\.\d{1,2}\.\d{1,2})(?:-[0-9a-f]{7})?$/,
+  fx: PLAIN_RELEASE,
+  antigravity: PLAIN_RELEASE,
+};
+
+/** Accept only known CLI formats; never return arbitrary suffixes or a Cursor build hash. */
+export const parseVersion = (text: string, kind: KnownHarnessKind): string | null => {
+  const version = kind === "copilot" ? text.split(/\r?\n/, 1)[0] : text;
+
+  return VERSION_FORMATS[kind].exec(version?.trim() ?? "")?.[1] ?? null;
+};
+
+const DATED = /^(\d{4})\.(\d{1,2})\.(\d{1,2})$/;
+
+/** Date versions compare numerically even when the month or day has a leading zero. */
 const comparable = (version: string): string => {
   const dated = DATED.exec(version);
 
@@ -94,6 +256,19 @@ const comparable = (version: string): string => {
 /** Orders two versions as `Bun.semver.order` does, with dated versions compared by date. */
 export const compareVersions = (a: string, b: string): -1 | 0 | 1 =>
   Bun.semver.order(comparable(a), comparable(b));
+
+const readVersion = (run: RunResult, entry: HarnessEntry<KnownHarnessKind>) => {
+  if (run.exitCode !== 0) return null;
+  const version = parseVersion(run.stdout, entry.kind);
+
+  if (version === null) return null;
+
+  try {
+    return { version, belowMinimum: compareVersions(version, entry.minVersion) < 0 };
+  } catch {
+    return null;
+  }
+};
 
 const ClaudeAuthStatus = Schema.fromJsonString(
   Schema.Struct({
@@ -110,27 +285,35 @@ const PROVIDERS = new Map([
   ["foundry", "Microsoft Foundry"],
 ]);
 
-const titled = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+const CLAUDE_PLANS = new Map([
+  ["free", "Claude Free"],
+  ["pro", "Claude Pro"],
+  ["max", "Claude Max"],
+  ["team", "Claude Team"],
+  ["enterprise", "Claude Enterprise"],
+]);
 
-/** "Claude Max", "API key", "Amazon Bedrock"; null when the status doesn't say. */
+/** A public sign-in classification, never a label copied from the status command. */
 export const claudeSignInKind = (status: typeof ClaudeAuthStatus.Type): string | null => {
+  if (!status.loggedIn) return null;
   const provider = status.apiProvider ?? "firstParty";
 
-  if (provider !== "firstParty") return PROVIDERS.get(provider) ?? provider;
+  if (provider !== "firstParty") return PROVIDERS.get(provider) ?? null;
 
-  if (status.subscriptionType) return `Claude ${titled(status.subscriptionType)}`;
+  if (status.subscriptionType) return CLAUDE_PLANS.get(status.subscriptionType) ?? null;
 
-  return status.authMethod && /api/i.test(status.authMethod) ? "API key" : null;
+  return status.authMethod === "api_key" ? "API key" : null;
 };
 
 /** "Logged in using ChatGPT" → "ChatGPT"; "…using an API key - sk-…" → "API key" (never the key). */
 export const codexSignInKind = (output: string): string | null => {
-  const match = /logged in using (?:an? )?([^\n-]+?)\s*(?:-|$)/im.exec(output);
-  const kind = match?.[1]?.trim() ?? "";
+  for (const line of output.split(/\r?\n/)) {
+    if (/^logged in using chatgpt$/i.test(line)) return "ChatGPT";
 
-  if (kind === "") return null;
+    if (/^logged in using (?:an? )?api key(?: - .+)?$/i.test(line)) return "API key";
+  }
 
-  return /^api key$/i.test(kind) ? "API key" : kind;
+  return null;
 };
 
 const decodeClaudeAuth = Schema.decodeUnknownOption(ClaudeAuthStatus);
@@ -142,7 +325,11 @@ const decodeClaudeAuth = Schema.decodeUnknownOption(ClaudeAuthStatus);
 const claude: Prober = {
   binaryEnv: "POLARIS_CLAUDE",
   binary: "claude",
-  probeEnv: () => ({ DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
+  probeEnv: (env) => ({
+    CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR,
+    DISABLE_AUTOUPDATER: "1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  }),
   signIn: (path, env) =>
     Effect.gen(function* () {
       const config = env.CLAUDE_CONFIG_DIR
@@ -151,12 +338,12 @@ const claude: Prober = {
 
       if (!existsSync(config))
         return { status: "needs-sign-in", detail: "Claude Code hasn't been run on this host yet" };
-      const result = yield* runProbe([path, "auth", "status", "--json"], env);
+      const result = yield* runCommand([path, "auth", "status", "--json"], env);
 
       return Option.match(decodeClaudeAuth(result.stdout), {
         onNone: (): SignInState => ({
           status: "unknown",
-          detail: firstLine(result.stderr) ?? "`claude auth status` gave no answer",
+          detail: failureDetail("claude auth status", result, "gave no sign-in answer"),
         }),
         onSome: (status): SignInState =>
           status.loggedIn
@@ -180,7 +367,7 @@ const codex: Prober = {
     Effect.gen(function* () {
       if (!existsSync(codexHome(env)))
         return { status: "needs-sign-in", detail: "Codex hasn't been run on this host yet" };
-      const result = yield* runProbe([path, "login", "status"], env);
+      const result = yield* runCommand([path, "login", "status"], env);
 
       if (result.exitCode === 0)
         return {
@@ -194,7 +381,7 @@ const codex: Prober = {
 
       return {
         status: "unknown",
-        detail: firstLine(result.stderr) ?? "`codex login status` gave no answer",
+        detail: failureDetail("codex login status", result, "gave no sign-in answer"),
       };
     }),
 };
@@ -218,8 +405,8 @@ const opencode: Prober = {
 };
 
 /**
- * An ACP Harness has no sign-in status command; it says so only when a session
- * starts. So a Host where it has never run needs sign-in, and otherwise it's `unknown`.
+ * Fallback for an ACP Harness without a status command: a Host where it has
+ * never run needs sign-in, and otherwise it's `unknown`.
  */
 const acpProber = (harness: AcpHarness, name: string): Prober => ({
   binaryEnv: harness.binaryEnv,
@@ -240,11 +427,12 @@ const acpProber = (harness: AcpHarness, name: string): Prober => ({
  */
 const cursor: Prober = {
   ...acpProber(CURSOR, "Cursor CLI"),
+  probeEnv: (env) => ({ CURSOR_CONFIG_DIR: env.CURSOR_CONFIG_DIR }),
   signIn: (path, env) =>
     Effect.gen(function* () {
       if (!existsSync(CURSOR.configDir(env, home(env))))
         return { status: "needs-sign-in", detail: "Cursor CLI hasn't been run on this host yet" };
-      const result = yield* runProbe([path, "status"], env);
+      const result = yield* runCommand([path, "status"], env);
       const output = `${result.stdout}\n${result.stderr}`;
 
       if (/not logged in/i.test(output))
@@ -255,8 +443,84 @@ const cursor: Prober = {
 
       return {
         status: "unknown",
-        detail: firstLine(result.stderr) ?? "`cursor-agent status` gave no answer",
+        detail: failureDetail("cursor-agent status", result, "gave no sign-in answer"),
       };
+    }),
+};
+
+const decodeFxStatus = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      connected_providers: Schema.optionalKey(
+        Schema.Array(Schema.Literals(["codex", "gateway", "grok"])).check(Schema.isMaxLength(16))
+      ),
+      auth: Schema.optionalKey(Schema.String),
+    })
+  )
+);
+
+const ready: SignInState = { status: "ready", detail: null };
+
+const signedOut: SignInState = { status: "needs-sign-in", detail: "not signed in" };
+
+const fx: Prober = {
+  ...acpProber(FX, "fx"),
+  probeEnv: (env) => ({ FX_HOME: env.FX_HOME }),
+  signIn: (path, env) =>
+    Effect.gen(function* () {
+      const result = yield* runCommand([path, "status", "--json"], env);
+      const decoded = result.exitCode === 0 ? decodeFxStatus(result.stdout) : Option.none();
+
+      if (Option.isSome(decoded)) {
+        const providers = decoded.value.connected_providers;
+
+        if (providers !== undefined)
+          return {
+            ...(providers.length > 0 ? ready : signedOut),
+            connectedProviders: [...new Set(providers)],
+          };
+
+        if (decoded.value.auth === "missing") return signedOut;
+      }
+
+      return { status: "unknown", detail: "`fx status --json` gave no sign-in answer" };
+    }),
+};
+
+const decodeAgySuccess = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ status: Schema.Literal("SUCCESS") }))
+);
+
+const isAgySignInError = Schema.is(
+  Schema.Literal(
+    "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."
+  )
+);
+
+const antigravityHasRun = (env: ProbeEnv) => existsSync(ANTIGRAVITY.configDir(env, home(env)));
+
+const antigravity: Prober = {
+  ...acpProber(ANTIGRAVITY, "Antigravity CLI"),
+  signIn: (path, env) =>
+    Effect.gen(function* () {
+      if (!antigravityHasRun(env))
+        return {
+          status: "needs-sign-in",
+          detail: "Antigravity CLI hasn't been run on this host yet",
+        };
+
+      const result = yield* runCommand([path, "usage", "--json"], env);
+
+      if (result.exitCode === 0 && Option.isSome(decodeAgySuccess(result.stdout))) return ready;
+
+      if (
+        result.exitCode === 1 &&
+        result.stdout.trim() === "" &&
+        isAgySignInError(result.stderr.trim())
+      )
+        return signedOut;
+
+      return { status: "unknown", detail: "`agy usage --json` gave no sign-in answer" };
     }),
 };
 
@@ -264,33 +528,42 @@ const PROBERS: Record<KnownHarnessKind, Prober> = {
   claude,
   codex,
   opencode,
-  antigravity: acpProber(ANTIGRAVITY, "Antigravity CLI"),
-  copilot: acpProber(COPILOT, "GitHub Copilot CLI"),
+  antigravity,
+  copilot: {
+    ...acpProber(COPILOT, "GitHub Copilot CLI"),
+    probeEnv: (env) => ({ COPILOT_HOME: env.COPILOT_HOME }),
+  },
   cursor,
-  fx: acpProber(FX, "fx"),
+  fx,
 };
 
-/** The binary a Harness runs as on this Host, or null when it isn't installed. */
+/** Finds a Harness on the absolute PATH, or at the user's explicit override. */
 export const harnessBinary = (kind: KnownHarnessKind, env: ProbeEnv): string | null => {
   const prober = PROBERS[kind];
   const override = env[prober.binaryEnv];
 
-  if (override) {
+  if (override && hasDirectory(override)) {
     const path = findExecutable(override, env);
 
     return path !== null && existsSync(path) ? path : null;
   }
 
-  return findExecutable(prober.binary, env);
+  const path = absoluteProbePath(pathOf(env));
+
+  // An empty PATH would make findExecutable retry against the Daemon's unsanitized PATH.
+  if (path === "") return null;
+  const pathExt = Object.entries(env).findLast(([key]) => key.toUpperCase() === "PATHEXT")?.[1];
+
+  return findExecutable(override || prober.binary, { PATH: path, PATHEXT: pathExt });
 };
 
 /** `<binary> --version`, with `scratchHomeEnv` on a fresh empty directory removed afterwards. */
 const versionRun = (path: string, env: ProbeEnv, scratchHomeEnv: string | null) =>
   scratchHomeEnv === null
-    ? runProbe([path, "--version"], env)
+    ? runCommand([path, "--version"], env)
     : Effect.acquireUseRelease(
         Effect.sync(() => mkdtempSync(join(tmpdir(), "polaris-probe-"))),
-        (scratch) => runProbe([path, "--version"], { ...env, [scratchHomeEnv]: scratch }),
+        (scratch) => runCommand([path, "--version"], { ...env, [scratchHomeEnv]: scratch }),
         (scratch) => Effect.sync(() => rmSync(scratch, { recursive: true, force: true }))
       );
 
@@ -304,59 +577,90 @@ const availability = (
   entry: HarnessEntry<KnownHarnessKind>,
   fields: Pick<HarnessAvailability, "status" | "version" | "detail" | "signInArgv"> & {
     readonly signInKind?: string | null;
+    readonly connectedProviders?: (typeof FxConnectedProviders)["Type"];
   }
 ) =>
   new HarnessAvailability({
     harness: entry.kind,
     minVersion: entry.minVersion,
     signInKind: null,
+    connectedProviders: null,
     olderThanTested: fields.status === "outdated" ? null : olderThanTested(entry, fields.version),
     permissionModes: keptModes(driverCapabilities(entry.kind)),
     ...fields,
   });
 
-/**
- * Not installed → outdated (below `minVersion`) → the Harness's own sign-in
- * status. A version between `minVersion` and `testedVersion` is usable, noted
- * with `olderThanTested`.
- */
-export const probeHarness = Effect.fn("harness.availability.probe")(function* (
+export interface StagedProbe {
+  readonly report: HarnessAvailability;
+  readonly finish?: Effect.Effect<HarnessAvailability>;
+}
+
+/** Probe version and sign-in; the networked Antigravity CLI usage check may finish later. */
+export const stageHarnessProbe = Effect.fn("harness.availability.probe")(function* (
   entry: HarnessEntry<KnownHarnessKind>,
   env: ProbeEnv
-) {
+): Effect.fn.Return<StagedProbe> {
   const prober = PROBERS[entry.kind];
   const path = harnessBinary(entry.kind, env);
 
   if (path === null)
-    return availability(entry, {
-      status: "not-installed",
-      version: null,
-      detail: `${prober.binary} was not found on PATH`,
-      signInArgv: null,
-    });
-  const probeEnv = { ...env, ...prober.probeEnv(env) };
+    return {
+      report: availability(entry, {
+        status: "not-installed",
+        version: null,
+        detail: `${prober.binary} was not found on PATH`,
+        signInArgv: null,
+      }),
+    };
+  const probeEnv = { ...baseProbeEnv(env), ...prober.probeEnv(env) };
   const signInArgv = [path, ...entry.setup.signInCommand.slice(1)];
   const run = yield* versionRun(path, probeEnv, prober.scratchHomeEnv ?? null);
 
-  if (run.exitCode !== 0)
-    return availability(entry, {
-      status: "unknown",
-      version: null,
-      detail: firstLine(run.stderr) ?? `\`${prober.binary} --version\` failed`,
-      signInArgv,
-    });
-  const version = parseVersion(run.stdout);
+  const detected = readVersion(run, entry);
 
-  if (version !== null && compareVersions(version, entry.minVersion) < 0)
-    return availability(entry, {
-      status: "outdated",
-      version,
-      detail: `${entry.name} ${version} is older than ${entry.minVersion}`,
-      signInArgv,
-    });
-  const signIn = yield* prober.signIn(path, probeEnv);
+  if (detected === null) {
+    const detail = failureDetail(
+      `${prober.binary} --version`,
+      run,
+      "did not report a recognized version"
+    );
 
-  const { kind, ...state } = signIn;
+    // Arbitrary CLI text can contain credentials or identities no pattern would recognize.
+    if (run.stderr !== "") yield* Effect.logDebug(detail, { stderr: "[redacted]" });
 
-  return availability(entry, { ...state, signInKind: kind ?? null, version, signInArgv });
+    return {
+      report: availability(entry, { status: "unknown", version: null, detail, signInArgv }),
+    };
+  }
+
+  const { version, belowMinimum } = detected;
+
+  if (belowMinimum)
+    return {
+      report: availability(entry, {
+        status: "outdated",
+        version,
+        detail: `${entry.name} ${version} is older than ${entry.minVersion}`,
+        signInArgv,
+      }),
+    };
+
+  const finish = Effect.map(prober.signIn(path, probeEnv), ({ kind, ...state }) =>
+    availability(entry, { ...state, signInKind: kind ?? null, version, signInArgv })
+  );
+
+  if (entry.kind === "antigravity" && antigravityHasRun(probeEnv))
+    return {
+      report: availability(entry, { status: "unknown", version, detail: null, signInArgv }),
+      finish,
+    };
+
+  return { report: yield* finish };
 });
+
+/** Wait for this Harness's complete answer, including any staged sign-in check. */
+export const probeHarness = (entry: HarnessEntry<KnownHarnessKind>, env: ProbeEnv) =>
+  Effect.flatMap(
+    stageHarnessProbe(entry, env),
+    ({ report, finish }) => finish ?? Effect.succeed(report)
+  );

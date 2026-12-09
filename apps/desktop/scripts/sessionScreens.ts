@@ -50,6 +50,7 @@ const scrollFrames = `new Promise((resolve) => {
 })`;
 
 const SHOT_SCENES = new Map([
+  ["low-usage-expanded", "low-usage-context"],
   ["picker", "interrupted"],
   ["availability", "new"],
   ["new-cursor", "new"],
@@ -72,6 +73,7 @@ const SHOT_SCENES = new Map([
   ["polaris-raw", "polaris"],
   ["polaris-notify", "polaris"],
   ["polaris-ids", "polaris"],
+  ["polaris-vulnerabilities", "polaris"],
   ["windows-hover", "windows"],
   ["jump", "long"],
   ["recall", "steer"],
@@ -86,6 +88,9 @@ const SHOT_SCENES = new Map([
   ["recall-steer-gone", "steer-withdraw"],
   ["fan-out-plan", "fan-out"],
   ["constellation-menu", "fan-out"],
+  ["todos-antigravity-open", "todos-antigravity"],
+  ["todos-long-keys", "todos-long"],
+  ["todos-long-escaped", "todos-long"],
 ]);
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -192,6 +197,7 @@ const POLARIS_OPEN = new Map([
   ["polaris-notify", ["w6", "w9", "w10"]],
   ["polaris-raw", ["p2"]],
   ["polaris-ids", ["f1", "f3", "f6"]],
+  ["polaris-vulnerabilities", ["v1", "v3"]],
 ]);
 
 const openPolaris = async (page: Page, scene: string) => {
@@ -337,7 +343,86 @@ const constellationMenu = async (page: Page) => {
 };
 
 /** Shots opened by one step. */
+/** The notice strip's "+n" opened: every notice behind the top one, in order. */
+const expandNotices = async (page: Page) => {
+  if ((await page.getByTestId("notice-more").getAttribute("aria-expanded")) !== "true")
+    await page.getByTestId("notice-more").click();
+  await page.getByTestId("notice-usage").waitFor();
+};
+
+/** The working line clicked: the agent's checklist above the composer (ENG-1373). */
+const openTodos = async (page: Page) => {
+  await page.getByTestId("todo-toggle").click();
+  await page.getByTestId("todo-list").waitFor();
+  await page.waitForTimeout(300);
+};
+
+/** ↵ on the working line, then PageDown to the checklist's last item, as a keyboard user would. */
+const keyTodos = async (page: Page) => {
+  await page.getByTestId("todo-toggle").focus();
+  await page.keyboard.press("Enter");
+  const list = page.getByTestId("todo-list");
+
+  await list.waitFor();
+  await page.waitForTimeout(300);
+
+  for (let n = 0; n < 6; n += 1) await page.keyboard.press("PageDown");
+
+  const at = await page.evaluate<{
+    focused: boolean;
+    scrollTop: number;
+    end: number;
+    viewport: number;
+    content: number;
+    ring: string;
+  }>(`(() => {
+    const el = document.querySelector('[data-testid="todo-list"]');
+    const style = getComputedStyle(el);
+
+    return {
+      focused: el.contains(document.activeElement),
+      ring: el.matches(":focus-visible") ? style.outlineStyle + " " + style.outlineWidth : "none",
+      scrollTop: el.scrollTop,
+      end: el.scrollHeight - el.clientHeight,
+      viewport: el.clientHeight,
+      content: el.scrollHeight,
+    };
+  })()`);
+
+  if (!at.focused || at.ring !== "solid 2px" || at.end <= 0 || at.scrollTop < at.end)
+    throw new Error(`checklist keyboard path: ${JSON.stringify(at)}`);
+  console.log(`screens: checklist keyboard ${JSON.stringify(at)}`);
+};
+
+/** Escape from the checklist: it closes, focus is back on its line, and the Turn keeps running. */
+const escapeTodos = async (page: Page) => {
+  await keyTodos(page);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("todo-list").waitFor({ state: "detached" });
+
+  const back = await page
+    .waitForFunction(
+      `document.activeElement === document.querySelector('[data-testid="todo-toggle"]')`,
+      undefined,
+      { timeout: 2000 }
+    )
+    .then(
+      () => true,
+      () => false
+    );
+
+  const working = await page.getByTestId("notice-todo").getByText("Stop").isVisible();
+
+  if (!back || !working)
+    throw new Error(`checklist escape: focus back ${back}, working ${working}`);
+  console.log("screens: checklist escape returns focus to its line; Stop still shown");
+};
+
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["todos-long-keys", keyTodos],
+  ["todos-long-escaped", escapeTodos],
+  ["todos-antigravity-open", openTodos],
+  ["low-usage-expanded", expandNotices],
   ["jump", scrollAway],
   ["windows-hover", hoverUpgradedHost],
   ["recall", recallQueued],

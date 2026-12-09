@@ -1,6 +1,17 @@
 import { Schema } from "effect";
 import { describe, expect, test } from "bun:test";
-import { ApprovalRequest, DomainEvent, type HostStreamItem } from "@polaris/protocol";
+import {
+  ApprovalRequest,
+  Constellation,
+  ConstellationId,
+  ConstellationSettings,
+  DomainEvent,
+  type HostStreamItem,
+  HostId,
+  SessionId,
+  TurnTrigger,
+  WorkspaceId,
+} from "@polaris/protocol";
 import type { PushMessage } from "@polaris/protocol/relay";
 import {
   emptyPlan,
@@ -21,6 +32,7 @@ import {
   sessionCreated,
   snapshot,
   synchronized,
+  turn,
   turnEnded,
   turnFailed,
   turnStarted,
@@ -72,6 +84,125 @@ const start = [
   [0, snapshot()],
   [0, synchronized()],
 ] as const;
+
+const cid = ConstellationId.make("navigated");
+
+const navId = SessionId.make("nav");
+
+const startGraph = (navigator: boolean) => {
+  const at = "2026-12-01T00:00:00Z";
+
+  return event(
+    DomainEvent.cases.ConstellationStarted.make({
+      constellationId: cid,
+      revision: 0,
+      constellation: new Constellation({
+        id: cid,
+        hostId: HostId.make("host-1"),
+        workspaceId: WorkspaceId.make("w1"),
+        leadSessionId: SessionId.make("s1"),
+        name: "Launch",
+        state: "running",
+        revision: 0,
+        settings: new ConstellationSettings({ navigator }),
+        tasks: [],
+        attempts: [],
+        pendingNotifications: [],
+        createdAt: at,
+        updatedAt: at,
+      }),
+    })
+  );
+};
+
+const attached = () =>
+  event(
+    DomainEvent.cases.NavigatorAttached.make({
+      constellationId: cid,
+      revision: 1,
+      sessionId: navId,
+    })
+  );
+
+const released = () =>
+  event(
+    DomainEvent.cases.NavigatorReleased.make({
+      constellationId: cid,
+      revision: 3,
+      sessionId: navId,
+      reason: "completed",
+    })
+  );
+
+test("a navigated Lead's completion and question are quiet, not its approval", () => {
+  const sent = run(
+    [
+      ...start,
+      [1, startGraph(true)],
+      [2, attached()],
+      [10, turnEnded("t1", "internal")],
+      [20, approvalRequested("q", "question")],
+      [30, approvalRequested("approval")],
+    ],
+    10_000
+  );
+
+  expect(sent.map((m) => [m.kind, m.requestId])).toEqual([["needs-you", "approval"]]);
+});
+
+test.each(["released", "detached", "off"] as const)("Lead pushes resume when %s", (mode) => {
+  const removal =
+    mode === "released"
+      ? event(
+          DomainEvent.cases.ConstellationStateChanged.make({
+            constellationId: cid,
+            revision: 2,
+            state: "completed",
+          })
+        )
+      : released();
+
+  const sent = run(
+    [
+      ...start,
+      [1, startGraph(mode !== "off")],
+      [2, attached()],
+      ...(mode === "off" ? [] : [[3, removal] as const]),
+      [4, approvalRequested("q", "question")],
+      [5, turnFailed("t1", "Harness failed")],
+      [5_000, turnEnded("t2", "Now done")],
+    ],
+    10_000
+  );
+
+  expect(sent.map((m) => m.kind)).toEqual(["needs-you", "turn-ended", "turn-ended"]);
+  expect(sent[1]?.title).toBe("Claude Code's turn failed");
+});
+
+test.each([false, true])("Watch completion has no generic push (final: %s)", (final) => {
+  const watch = turn(
+    "watch",
+    "Outcome",
+    "completed",
+    TurnTrigger.cases.WatchTurn.make({
+      constellationId: cid,
+      leadTurnIds: [],
+      sinceRevision: 4,
+      final,
+    })
+  );
+
+  const sent = run(
+    [
+      ...start,
+      ...(final ? [[10, notified("final-outcome", false)] as const] : []),
+      [20, event(DomainEvent.cases.TurnEnded.make({ turn: watch }))],
+    ],
+    10_000
+  );
+
+  expect(sent.map((m) => m.kind)).toEqual(final ? ["notify"] : []);
+});
 
 describe("push plan", () => {
   test("a new approval pushes Needs You at once with what it asks, as the Desktop App words it", () => {

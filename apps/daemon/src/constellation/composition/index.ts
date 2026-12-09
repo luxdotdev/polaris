@@ -5,6 +5,7 @@ import {
   WorkerPlacement,
 } from "@polaris/protocol";
 import { Effect, Layer, Option, Stream } from "effect";
+import { frameLine } from "../delivery/framing.ts";
 import { registerStartupGraphs } from "../../engine/sessionBoundary.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -176,8 +177,8 @@ const remoteWorkers = Layer.unwrap(
                 code:
                   error.findings.find((finding) => finding.code === "E-HARNESS-PERMISSIONS")
                     ?.code ?? "E-SESSION",
-                message: error.findings.map((f) => f.message).join("; "),
-                fix: error.findings.map((f) => f.fix).join(" "),
+                message: error.findings.map((f) => frameLine(f.message)).join("; "),
+                fix: error.findings.map((f) => frameLine(f.fix)).join(" "),
                 retryable: false,
               })
           )
@@ -253,6 +254,8 @@ const remoteDelivery = Layer.effect(
 
     return {
       send: (packet) => deliveries.send(RemoteDeliveryPacket.make(packet)).pipe(Effect.orDie),
+      expire: (constellationId, attemptId) =>
+        deliveries.expire(constellationId, attemptId).pipe(Effect.orDie),
     };
   })
 );
@@ -298,6 +301,8 @@ export const constellationServices = Layer.effectDiscard(
       resumeRemote: assignments.resumeWorking().pipe(Effect.orDie),
       acknowledged: deliveries.acknowledged.pipe(Stream.orDie),
     });
+
+    if (Option.isSome(engine)) yield* engine.value.refreshLimitResumes ?? Effect.void;
   })
 ).pipe(
   Layer.provideMerge(delivery),

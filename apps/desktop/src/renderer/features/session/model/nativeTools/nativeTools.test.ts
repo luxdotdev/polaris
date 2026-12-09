@@ -1,3 +1,4 @@
+import { summaryText, type RunSummary } from "../gitClauses.ts";
 import { describe, expect, test } from "bun:test";
 import { SessionId, Subagent, SubagentId, TurnId, TurnItem } from "@polaris/protocol";
 import { turnWith } from "../../../../store/fixtures.testing.ts";
@@ -6,6 +7,10 @@ import { conversationRows } from "../conversation.ts";
 import { completedItemView, type ItemView, type ToolInput } from "../items.ts";
 import { type Entry, groupItems, runSummary, toolLabel } from "../runs.ts";
 import { NATIVE_TOOLS } from "./index.ts";
+
+const said = (items: Parameters<typeof runSummary>[0]) => summaryText(runSummary(items));
+
+const words = (text: string): RunSummary => [{ kind: "text", text }];
 
 const I = TurnItem.cases;
 
@@ -202,7 +207,7 @@ describe("Claude Code's own tools", () => {
   test.each(SAMPLES)("%s reads as a phrase and a row, never JSON", (name, input, phrase, shown) => {
     const item = view(name, input);
 
-    expect(runSummary([item])).toBe(phrase);
+    expect(said([item])).toBe(phrase);
     expect(row(item)).toBe(shown);
     expect(row(item)).not.toMatch(/[{}"]/);
   });
@@ -257,7 +262,7 @@ describe("Claude Code's own tools", () => {
     expect(groupItems([send("m1", "a1"), bash, linear, send("m2", "a2")])).toEqual([
       expect.objectContaining({
         kind: "run",
-        summary: "Ran 1 command, called Linear once, messaged 2 subagents",
+        summary: words("Ran 1 command, called Linear once, messaged 2 subagents"),
       }),
     ]);
   });
@@ -265,7 +270,7 @@ describe("Claude Code's own tools", () => {
   test("ToolSearch reads as the tools it loaded by name", () => {
     const search = view("ToolSearch", { query: "select:Monitor,TaskStop,SendMessage" });
 
-    expect(runSummary([search, view("ListAgents", {})])).toBe("Loaded 3 tools, listed agents");
+    expect(said([search, view("ListAgents", {})])).toBe("Loaded 3 tools, listed agents");
   });
 });
 

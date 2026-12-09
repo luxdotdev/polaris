@@ -12,11 +12,19 @@ export const stateChanged = (
   sessionId: SessionId,
   state: SessionState,
   reason: string | null = null,
-  resetsAt: string | null = null
-): DomainEvent =>
-  state === "limited"
-    ? DomainEvent.cases.SessionStateChanged.make({ sessionId, state, reason, resetsAt })
-    : DomainEvent.cases.SessionStateChanged.make({ sessionId, state, reason });
+  resetsAt: string | null = null,
+  resetSeat: string | null = null,
+  fiveHourLimitAt?: string
+): DomainEvent => {
+  const base = { sessionId, state, reason };
+
+  if (state !== "limited") return DomainEvent.cases.SessionStateChanged.make(base);
+  const limited = { ...base, resetsAt, resetSeat };
+
+  return DomainEvent.cases.SessionStateChanged.make(
+    fiveHourLimitAt === undefined ? limited : { ...limited, fiveHourLimitAt }
+  );
+};
 
 export const endTurn = (
   turn: Turn,
@@ -25,6 +33,7 @@ export const endTurn = (
   checkpoint: { readonly ref: string; readonly commit: string } | null = null
 ): DomainEvent =>
   DomainEvent.cases.TurnEnded.make({
+    replyPreviewKnown: true,
     turn: patchTurn(
       turn,
       checkpoint === null
@@ -82,7 +91,17 @@ const asFolded = (event: DomainEvent, record: SessionRecord | undefined): Domain
     event,
     {
       TurnStarted: ({ turn }) => DomainEvent.cases.TurnStarted.make({ turn: folded(turn) }),
-      TurnEnded: ({ turn }) => DomainEvent.cases.TurnEnded.make({ turn: folded(turn) }),
+      TurnEnded: (ended) => {
+        const turn = folded(ended.turn);
+
+        const fields = { ...ended, turn };
+
+        return DomainEvent.cases.TurnEnded.make(
+          turn.replyPreview == null && record?.unpreviewedReply === turn.id
+            ? { ...fields, replyWithoutPreview: true }
+            : fields
+        );
+      },
     },
     () => event
   );

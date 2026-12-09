@@ -25,6 +25,7 @@ import {
   FailureKind,
   HostResource,
   LoopBasis,
+  LoopMembership,
   LoopCheckProcess,
   LoopCheckRun,
   LoopCheckSettlement,
@@ -54,7 +55,11 @@ const task = { ...graph, taskId: TaskId, taskRevision: Revision };
 
 const loop = { ...graph, taskId: TaskId, round: RoundNumber, at: Timestamp };
 
-const loopActor = { by: Schema.Literals(["user", "lead"]), actor: optionalNullable(Actor) };
+const role = Schema.Literals(["user", "lead"]);
+
+const loopActor = { by: role, actor: optionalNullable(Actor) };
+
+const planAuthor = { by: Schema.optionalKey(role) };
 
 /** Field sets shared with DomainEvent so persisted and streamed events use one codec. */
 export const constellationEventFields = {
@@ -86,17 +91,9 @@ export const constellationEventFields = {
     leadCheckout: optionalNullable(Schema.NonEmptyString),
     unmerged: Schema.Array(TaskId),
   },
-  TaskDeclared: {
-    ...graph,
-    task: Schema.suspend(() => Task),
-    by: Schema.optionalKey(Schema.Literals(["user", "lead"])),
-  },
-  TaskEdited: {
-    ...graph,
-    task: Schema.suspend(() => Task),
-    by: Schema.optionalKey(Schema.Literals(["user", "lead"])),
-  },
-  TaskCanceled: task,
+  TaskDeclared: { ...graph, ...planAuthor, task: Schema.suspend(() => Task) },
+  TaskEdited: { ...graph, ...planAuthor, task: Schema.suspend(() => Task) },
+  TaskCanceled: { ...task, ...planAuthor },
   TaskProposed: {
     ...graph,
     proposalId: Schema.String,
@@ -115,6 +112,7 @@ export const constellationEventFields = {
   AttemptStarted: {
     ...graph,
     attempt: Schema.suspend(() => Attempt),
+    ...planAuthor,
     actor: optionalNullable(Actor),
   },
   AttemptProgressed: {
@@ -138,7 +136,13 @@ export const constellationEventFields = {
     reason: Schema.NonEmptyString,
     at: Timestamp,
   },
-  AttemptUnblocked: { ...attempt, cause: Schema.Literals(["Accepted", "Lead"]), at: Timestamp },
+  AttemptUnblocked: {
+    ...attempt,
+    cause: Schema.Literals(["Accepted", "Lead"]),
+    at: Timestamp,
+    /** A same-Host unblock witness that the older batch prefix left queued. */
+    queuedInputId: Schema.optionalKey(Schema.String),
+  },
   AttemptNudged: { ...attempt, at: Timestamp },
   AttemptInterrupted: {
     ...graph,
@@ -152,7 +156,10 @@ export const constellationEventFields = {
   AttemptFresh: { ...graph, attemptId: AttemptId, at: Timestamp },
   AttemptAccepted: {
     ...attempt,
+    by: Schema.optionalKey(role),
     mergedHead: Schema.String,
+    /** Before this stamp, replay recovers membership from the Attempt's dispatch. */
+    acceptedInLoop: Schema.optionalKey(Schema.NullOr(LoopMembership)),
     receipts: Schema.Array(Schema.suspend(() => CheckReceipt)),
     evidence: EvidenceTier,
     /** Absent on events written before Accept recorded its merge's findings. */
@@ -216,7 +223,12 @@ export const constellationEventFields = {
     resetsAt: optionalNullable(Timestamp),
   },
   GatePromoted: task,
-  NotificationQueued: { ...graph, notification: Schema.suspend(() => ConstellationNotification) },
+  NotificationQueued: {
+    ...graph,
+    notification: Schema.suspend(() => ConstellationNotification),
+    /** A restart requeues an open Lead question without asking it again. */
+    replayedQuestion: Schema.optionalKey(Schema.Literal(true)),
+  },
   /** `steered` lands the digest in the Lead's working Turn; otherwise `turnId` is a new Turn. */
   LeadNotified: {
     ...graph,
@@ -237,8 +249,20 @@ export const constellationEventFields = {
     actor: optionalNullable(Actor),
     /** Who sent it; null on events written before it was recorded. */
     by: optionalNullable(Schema.Literals(["user", "lead", "navigator"])),
+    /** The Daemon identified an unfiled user question in this ended Lead Turn. */
+    detectedQuestion: Schema.optionalKey(Schema.Struct({ turnId: TurnId, endedAt: Timestamp })),
+    /** An internal correction for choices the Navigator put in Turn text. */
+    navigatorReask: Schema.optionalKey(Schema.Literal(true)),
+    amend: Schema.optionalKey(Schema.Literal(true)),
   },
-  WorkerInputDelivered: { ...graph, id: Schema.String, sessionId: SessionId, at: Timestamp },
+  WorkerInputDelivered: {
+    ...graph,
+    id: Schema.String,
+    sessionId: SessionId,
+    at: Timestamp,
+    /** The local Turn that took the input, including steers to a working Turn. */
+    turnId: Schema.optionalKey(TurnId),
+  },
   /** An operator message no live recipient can hear yet; `hold` says what releases it. */
   OperatorMessageHeld: { ...graph, id: Schema.String, hold: Schema.suspend(() => MessageHold) },
   /** A held message's recipient, chosen before anything is sent; only that Session's ack counts. */
@@ -265,20 +289,52 @@ export const constellationEventFields = {
     actor: optionalNullable(Actor),
   },
   /** A session became the Constellation's Navigator (ADR 0124). */
-  NavigatorAttached: { ...graph, sessionId: SessionId },
+  NavigatorAttached: { ...graph, sessionId: SessionId, kickoffTurnId: Schema.optionalKey(TurnId) },
   /** The Navigator became a plain session again. */
   NavigatorReleased: {
     ...graph,
     sessionId: SessionId,
     reason: Schema.Literals(["completed", "canceled", "archived"]),
+    /** New completions owe one last Watch Turn; old releases do not open a window. */
+    finalWatch: Schema.optionalKey(Schema.Boolean),
   },
-  /** A Watch Turn began on the Navigator for the Lead Turns that ended. */
+  /** Lead Turn ends whose text did not contain an unfiled user question. */
+  LeadProseChecked: {
+    ...graph,
+    ends: Schema.Array(
+      Schema.Struct({
+        turnId: TurnId,
+        endedAt: Timestamp,
+        readableWithoutPreview: Schema.Boolean,
+      })
+    ),
+  },
+  /** A Watch Turn began, or the Daemon recorded delivery into one already working. */
   NavigatorWatched: {
     ...graph,
     navigatorSessionId: SessionId,
     turnId: TurnId,
     leadTurnIds: Schema.Array(TurnId),
     steered: Schema.Boolean,
+    /** The delivery clock: absent on watches written before the digest ceiling. */
+    at: Schema.optionalKey(Timestamp),
+    /** No phase on a successful receipt or a Watch Turn start. */
+    phase: Schema.optionalKey(Schema.Literals(["prepared", "refused", "recovered"])),
+    /** The steer preparation that this settles, or the recovery that a Watch Turn redelivers. */
+    preparedRevision: Schema.optionalKey(Revision),
+    /** Only the rendered page is eligible for coverage; older standalone receipts omit this. */
+    prefix: Schema.optionalKey(
+      Schema.Struct({
+        snapshotRevision: Revision,
+        turnEnds: Schema.Array(Schema.Struct({ turnId: TurnId, endedAt: Timestamp })),
+        questionKeys: Schema.Array(Schema.String),
+        signalRevisions: Schema.Array(Revision),
+      })
+    ),
+    /** Another page is still owed, including before the final Watch after release. */
+    more: Schema.optionalKey(Schema.Literal(true)),
+    /** After refusal, hold until another event on the recipient Session. */
+    refusedAfterSequence: Schema.optionalKey(Revision),
   },
   /** The Navigator passed a question it would not answer up to the user. */
   QuestionEscalated: { ...graph, attemptId: AttemptId, questionId: Schema.String },

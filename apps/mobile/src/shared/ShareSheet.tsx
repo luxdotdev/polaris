@@ -3,9 +3,15 @@
  * sharing allows, then the Invite on the Account Server and the Share on the Host. Mounted only
  * while open: it reads the accounts and relay providers.
  */
-import type { HarnessKind, PlanLimit, ShareRole } from "@polaris/protocol";
+import {
+  applyPlanLimitChange,
+  type HarnessKind,
+  type PlanLimit,
+  type ShareRole,
+  UsageStreamItem,
+} from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
-import { Effect, Predicate, Stream } from "effect";
+import { Effect, Stream } from "effect";
 import { useEffect, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { AccountsError } from "@polaris/client/accounts";
@@ -77,9 +83,9 @@ const usePlanLimits = (connection: HostConnection) => {
     void connection
       .run((client) => client["usage.watch"]({}).pipe(Stream.timeout(LIMITS_MS), Stream.runCollect))
       .then((items) => {
-        const found = items.flatMap((item) =>
-          Predicate.isTagged(item, "PlanLimitChanged") ? [item.limit] : []
-        );
+        const found = items
+          .filter((item) => !UsageStreamItem.guards.UsageChanged(item))
+          .reduce<ReadonlyArray<PlanLimit>>(applyPlanLimitChange, []);
 
         if (open) setLimits(found);
       })

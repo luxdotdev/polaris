@@ -252,6 +252,7 @@ describe("Host resource leases", () => {
       await runtime.runPromise(resources.remove(id("remove"), "bench"));
       expect((await runtime.runPromise(resources.get)).resources.map((r) => r.name)).toEqual([
         "smoke",
+        "heavy",
       ]);
       const store = await runtime.runPromise(EventStore);
       const cut = (await runtime.runPromise(store.model)).sequence;
@@ -518,6 +519,7 @@ describe("Host resource leases", () => {
       expect(fresh.resources.map((r) => [r.name, r.capacity])).toEqual([
         ["bench", 1],
         ["smoke", 1],
+        ["heavy", 1],
       ]);
 
       const lease = await runtime.runPromise(
@@ -546,6 +548,7 @@ describe("Host resource leases", () => {
       expect(snapshot.resources.map((r) => [r.name, r.capacity])).toEqual([
         ["bench", 3],
         ["smoke", 1],
+        ["heavy", 1],
       ]);
     } finally {
       await restarted.dispose();

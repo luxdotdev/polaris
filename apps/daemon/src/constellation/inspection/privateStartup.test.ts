@@ -195,6 +195,7 @@ test("a Workspace diff and a metadata-only Claim copy no Worker prose", async ()
         attempt,
         attempt.claim!,
         attempt.inspection!,
+        "/tmp/inspection-checkout",
         diff
       );
 

@@ -1,13 +1,14 @@
 import { SHARED_MEMORY_OUTCOME_META, TurnItem } from "@polaris/protocol";
 import { expect, test } from "bun:test";
 import { memoryCall, memoryResult, syntheticMemoryTurn } from "../output/sharedMemory.testing.ts";
+import { summaryText } from "./gitClauses.ts";
 import { completedItemView, liveItemView } from "./items.ts";
 import { withLiveWell } from "./liveWell.ts";
 import { type Entry, groupItems } from "./runs.ts";
 import type { ToolOutput } from "./toolCalls/index.ts";
 
 const label = (entry: Entry) => {
-  if (entry.kind === "run") return entry.summary;
+  if (entry.kind === "run") return summaryText(entry.summary);
 
   if (entry.kind === "item") return entry.item.id;
 

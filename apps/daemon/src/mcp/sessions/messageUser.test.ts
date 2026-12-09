@@ -4,10 +4,14 @@ import {
   ApprovalDecision,
   Command,
   ConstellationId,
+  DomainEvent,
+  SessionStreamItem,
+  TurnItem,
   SessionPlacement,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Fiber, type Layer, Predicate, Schema, type Scope } from "effect";
+import { Effect, Fiber, type Layer, Predicate, Schema, type Scope, Stream } from "effect";
+import { planned } from "../../engine/constellation.testing.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import {
@@ -205,6 +209,94 @@ describe("message_user", () => {
     expect(events).not.toContain("SessionNotified");
     expect(events).not.toContain("ApprovalRequested");
     expect(model.sessions.get(S)?.session.state).toBe("working");
+  });
+
+  test.each(["update", "decision"] as const)("%s cannot send choices in its text", async (kind) => {
+    const { layer } = setup();
+    await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking;
+        const call = yield* messageUser;
+
+        const result = yield* call({ kind, text: "1. Cedar\n2. Birch" }).pipe(
+          Effect.timeout("1 second")
+        );
+
+        expect(result.structuredContent?.findings).toMatchObject([{ code: "E-PROSE-CHOICES" }]);
+        expect(
+          (yield* sessionEvents).some(({ event }) => DomainEvent.guards.ApprovalRequested(event))
+        ).toBe(false);
+      })
+    );
+  });
+
+  test("attached Navigator prose stays inspectable without live reply deltas or a reply preview", async () => {
+    const { layer, driver } = setup();
+    await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking;
+        const store = yield* EventStore;
+        const engine = yield* Engine;
+        const graph = planned([]).graph;
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.ConstellationStarted.make({
+                constellation: graph,
+                constellationId: graph.id,
+                revision: graph.revision,
+              }),
+              DomainEvent.cases.NavigatorAttached.make({
+                constellationId: graph.id,
+                revision: graph.revision + 1,
+                sessionId: S,
+              }),
+            ]),
+        });
+        const turnId = (yield* store.model).sessions.get(S)!.turns.at(-1)!.id;
+        const seen: Array<SessionStreamItem> = [];
+        yield* engine
+          .subscribeSession({ sessionId: S, afterSequence: null, turnLimit: null, liveItems: true })
+          .pipe(
+            Stream.runForEach((item) => Effect.sync(() => void seen.push(item))),
+            Effect.forkScoped
+          );
+        yield* waitUntil(() => seen.some(SessionStreamItem.guards.Synchronized));
+
+        const item = TurnItem.cases.AssistantMessage.make({
+          id: "private-reply",
+          text: "A) Cedar\nB) Birch",
+        });
+
+        driver
+          .latest(S)!
+          .emit(
+            HarnessEvent.ItemDelta({ turnId, itemId: item.id, field: "text", text: item.text }),
+            HarnessEvent.ItemUpdated({ turnId, item }),
+            HarnessEvent.ItemCompleted({ turnId, item }),
+            HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
+          );
+        yield* waitUntil(() =>
+          seen.some(
+            (i) =>
+              SessionStreamItem.guards.Event(i) && DomainEvent.guards.TurnEnded(i.envelope.event)
+          )
+        );
+        expect(seen.filter(SessionStreamItem.guards.Delta)).toEqual([]);
+        expect(
+          seen.flatMap((item) => (SessionStreamItem.guards.ItemProgress(item) ? [item.item] : []))
+        ).toMatchObject([{ id: item.id, folded: true }]);
+
+        const model = yield* store.model;
+        const saved = yield* store.readTurnItems({ turnIds: [turnId], upTo: model.sequence });
+        expect(saved.get(turnId)).toMatchObject([{ id: item.id, text: item.text, folded: true }]);
+        expect(model.sessions.get(S)?.turns.at(-1)?.replyPreview).toBeNull();
+        expect(model.sessions.get(S)?.session.lastReplyPreview).toBeNull();
+      })
+    );
   });
 
   test("a dismissed decision says so, and a Turn's end withdraws an open one", async () => {

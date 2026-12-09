@@ -109,13 +109,18 @@ test("the Lead's binding is refused a checkout it didn't start in; the user's bi
 
           expect(refused).toStartWith("E-RETARGET-CHECKOUT: Retarget the branch instead");
           expect(refused).toContain("ask the user");
-          expect(yield* graph).toMatchObject({ leadBranch: "main" });
+          const startingBranch = `polaris/integration/${CID}/lead`;
+          expect(yield* graph).toMatchObject({ leadBranch: startingBranch });
           expect((yield* graph)?.leadCheckout).toBeUndefined();
 
           expect(yield* retarget("lead-branch", LEAD_BINDING, { branch: "landing" })).toBe(
             "retargeted"
           );
           expect(yield* graph).toMatchObject({ leadBranch: "landing" });
+          expect(
+            yield* retarget("lead-integration", LEAD_BINDING, { branch: startingBranch })
+          ).toBe("retargeted");
+          expect(yield* graph).toMatchObject({ leadBranch: startingBranch });
 
           expect(yield* retarget("user-foreign", { kind: "user" }, { checkout: other })).toBe(
             "retargeted"

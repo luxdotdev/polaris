@@ -19,6 +19,7 @@ import {
   type ModelSnapshot,
   modelLogic,
   pathsFor,
+  REJECTED_RESET_HINTS,
   SESSION,
   type Step,
   serialize,
@@ -143,10 +144,21 @@ describe("session machine", () => {
 
     // Update README.md when these move.
     expect(counts).toEqual([
-      [47, 305],
-      [55, 419],
+      [47, 307],
+      [55, 421],
     ]);
   });
+
+  test.each(REJECTED_RESET_HINTS)(
+    "a %s reset hint leaves the session Limited without a reset",
+    (_, resetHint) => {
+      const { session, turns } = record(run(["start", "limitTurn"], { ...claude, resetHint }));
+
+      expect(session.state).toBe("limited");
+      expect(session.limitResetsAt).toBeNull();
+      expect(turns.at(-1)?.status).toBe("interrupted");
+    }
+  );
 
   describe("guards", () => {
     const refusal = (snapshot: ModelSnapshot, type: Step["type"], options = claude) =>

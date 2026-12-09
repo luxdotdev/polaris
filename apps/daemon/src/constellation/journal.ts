@@ -1,3 +1,5 @@
+import { expireOnSettlement, expireWorkerMessages } from "./heldMessages.ts";
+import { unqueuedLeadQuestions } from "./leadQuestions.ts";
 import {
   ConstellationEvent,
   type DomainEvent,
@@ -38,6 +40,7 @@ export type ConstellationJournalInput =
       readonly type: "inputDelivered";
       readonly id: string;
       readonly sessionId: SessionId;
+      readonly turnId?: TurnId;
       readonly turnEvents: ReadonlyArray<DomainEvent>;
     }
   | { readonly type: "connection"; readonly attemptId: AttemptId; readonly offline: boolean }
@@ -71,6 +74,7 @@ export type ConstellationJournalInput =
       readonly turnId: TurnId;
       readonly turnEvents: ReadonlyArray<DomainEvent>;
     }
+  | { readonly type: "resumeDelivery" }
   | { readonly type: "messageResolved"; readonly id: string }
   /** An Inspector ended, failed or never started with its Inspection still pending. */
   | {
@@ -384,6 +388,11 @@ export const decideConstellationJournal = (
       companion = input.turnEvents;
       break;
 
+    case "resumeDelivery":
+      expireWorkerMessages(d);
+
+      for (const item of unqueuedLeadQuestions(d.record)) d.notify(item, true);
+      break;
     case "messageResolved":
       if (!record.messages.has(input.id))
         d.reject(
@@ -421,6 +430,8 @@ export const decideConstellationJournal = (
     advanceLoops(d);
     promote(d);
   }
+
+  expireOnSettlement(d);
 
   return d.findings.length > 0
     ? { events: [], rejection: refusal(record, d.findings) }

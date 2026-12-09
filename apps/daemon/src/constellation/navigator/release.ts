@@ -34,6 +34,7 @@ export const withNavigatorRelease = (
         constellationId: record.graph.id,
         revision: Math.max(...graphEvents.map((event) => event.revision)) + 1,
         sessionId,
+        finalWatch: true,
         // "canceled" stays unused: reserved until a Constellation can be canceled.
         reason: closed.state === "archived" ? "archived" : "completed",
       }),

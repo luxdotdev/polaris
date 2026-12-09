@@ -18,6 +18,7 @@ import {
   type SliceContent,
   type SliceState,
   sliceItem,
+  visibleNeeds,
 } from "./slice.ts";
 
 /** How long changes gather before a slice goes out; the relay coalesces further, to one per 5 s. */
@@ -26,7 +27,11 @@ export const LIVE_DEBOUNCE_MS = 1_000;
 /** How long shutdown waits for the last idle slice to be sealed and sent. */
 const IDLE_SLICE_TIMEOUT = "2 seconds";
 
-const LIVE_CAPABILITIES: ReadonlyArray<Capability> = ["session.user-turns"];
+const LIVE_CAPABILITIES: ReadonlyArray<Capability> = [
+  "session.user-turns",
+  "constellation",
+  "constellation.navigator",
+];
 
 /** The Host stream the Live Activity follows: the Engine's, from now. */
 export class LiveHostEvents extends Context.Service<
@@ -82,7 +87,7 @@ export const LiveNotifier = Layer.effectDiscard(
       cancel();
       const content = renderSlice(state, route.host);
       sent = encodeHostSlice({ ...content, seq: 0 });
-      sentNeeds = new Set(state.needs.keys());
+      sentNeeds = new Set(visibleNeeds(state).map(({ requestId }) => requestId));
       runFork(sendSlice(content, alert));
     };
 

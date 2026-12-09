@@ -16,6 +16,8 @@ import {
 import { RECENT_TURNS, type SessionRecord } from "../store/model.ts";
 import { WORKERS_RESOURCE, type LeaseWaiter, type ResourcesModel } from "../resources/model.ts";
 import type { ConstellationRecord } from "../store/constellation.ts";
+import { frameInline } from "./delivery/framing.ts";
+import { limitHeld } from "./liveness/limitHeld.ts";
 import { workerWait } from "./waiting.ts";
 
 /** One Host's `__workers` fold and the time it is read at; all folded state. */
@@ -31,6 +33,8 @@ export interface SlotSource {
 export interface HostSlots extends SlotSource {
   readonly constellations: ReadonlyMap<ConstellationId, ConstellationRecord>;
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
+  /** Counted from durable Turn items on a status read, not stored as Attempt state. */
+  readonly providerRetries?: ReadonlyMap<AttemptId, number>;
   /** What the Workspace's paired Sweeps agree on (`sweeps/status.ts`); absent when not read. */
   readonly agreements?: ReadonlyArray<SweepAgreement>;
   /** The Daemon's worker cap now (`HostResources.get`); `effective` while load holds it back. */
@@ -108,7 +112,7 @@ export const waitingOnText = (waiting: PhaseWaiting): string => {
 
   if (parts.length > 0) return parts.join(" and ");
 
-  return waiting.on ?? "background work";
+  return waiting.on === null ? "background work" : frameInline(waiting.on);
 };
 
 /** "40s", "12m", "1h05m": enough to spot an idle holder, short enough for every status. */
@@ -151,7 +155,7 @@ export const phaseText = (
       return "Turn running";
     case "waiting-on-background":
       return aged(
-        `waiting on ${phase.waiting.tasks.length === 0 && phase.waiting.on !== null ? text(phase.waiting.on) : waitingOnText(phase.waiting)}`,
+        `waiting on ${phase.waiting.tasks.length === 0 && phase.waiting.on !== null ? frameInline(text(phase.waiting.on)) : waitingOnText(phase.waiting)}`,
         phase.waiting.since
       );
     case "idle":
@@ -187,10 +191,14 @@ const heldFor = (attempt: Attempt, host: SlotSource | undefined) => {
 /** What it waits on, by name, and who ends the wait: its Harness, or the time it gave. */
 const waitDetail = (waiting: PhaseWaiting, host: SlotSource | undefined, text: WaitText) => {
   const named = waiting.tasks.map((t) => t.description).filter((d) => d !== "");
-  const what = named.length === 0 ? "" : ` (${text(named.join("; "))})`;
+
+  const what =
+    named.length === 0 ? "" : ` (${named.map((name) => frameInline(text(name))).join("; ")})`;
 
   const declared =
-    waiting.on !== null && waiting.tasks.length > 0 ? ` · said: ${text(waiting.on)}` : "";
+    waiting.on !== null && waiting.tasks.length > 0
+      ? ` · said: ${frameInline(text(waiting.on))}`
+      : "";
 
   const ends =
     host === undefined
@@ -208,6 +216,8 @@ export const workerLine = (
   host?: SlotSource,
   text: WaitText = verbatim
 ): string => {
+  if (limitHeld(session))
+    return `Worker: usage limit${session.session.limitResetsAt == null ? " · reset time unknown" : ` · resets at ${session.session.limitResetsAt}`}`;
   const phase = phaseOf(record, attempt, session, host);
   const head = `Worker: ${phaseText(phase, host?.now ?? null, text)}`;
 
@@ -258,7 +268,7 @@ const ownerName = (
   const name =
     owner.record.graph.id === current
       ? owner.attempt.taskId
-      : `${owner.record.graph.name}/${owner.attempt.taskId}`;
+      : `${frameInline(owner.record.graph.name)}/${owner.attempt.taskId}`;
 
   // A slot held for an ended Attempt is the idle holder a Lead most needs to see.
   return owner.attempt.endedAt == null ? name : `${name} (${owner.attempt.state})`;

@@ -6,6 +6,7 @@ import type { ApprovalRequest } from "@polaris/protocol";
 import { CONTEXT_NEARLY_FULL } from "./meta.ts";
 import type { Outgoing } from "./outbox.ts";
 import type { TodoList } from "./todoList.ts";
+import type { UsageLow } from "./usageLow.ts";
 import { dataWants } from "../../data/approval/model.ts";
 
 export type Notice =
@@ -15,16 +16,21 @@ export type Notice =
       /** The asking Subagent's moon (its place in the roster); null for the lead's own. */
       readonly moon: number | null;
     }
-  | { readonly kind: "working" }
+  /** The working line; it reads the to-do in progress when the agent keeps a list. */
+  | { readonly kind: "working"; readonly todo: TodoList | null }
+  /** The to-do list on its own row, only while the Turn waits (an approval, a stop). */
   | { readonly kind: "todo"; readonly list: TodoList }
   | { readonly kind: "queued"; readonly entries: ReadonlyArray<Outgoing> }
   | { readonly kind: "context"; readonly share: number }
+  | { readonly kind: "usage"; readonly low: UsageLow }
   | { readonly kind: "limited"; readonly resetsAt: string | null }
   | { readonly kind: "fanout"; readonly subagents: number };
 
 export interface NoticeInput {
   readonly approvals: ReadonlyArray<ApprovalRequest>;
   readonly working: boolean;
+  /** A Stop is on its way or unconfirmed: the working line says so instead of the to-do. */
+  readonly stopping?: boolean;
   /** The agent's todo list while its Turn works (`todoList`). */
   readonly todo: TodoList | null;
   readonly outbox: ReadonlyArray<Outgoing>;
@@ -32,6 +38,8 @@ export interface NoticeInput {
   readonly contextShare: number | null;
   /** The user closed the nearly-full notice at this share or above it. */
   readonly contextDismissedAt: number | null;
+  /** A Plan Limit window of this Harness and Model running low (`usageLow`). */
+  readonly usage?: UsageLow | null;
   readonly limited: boolean;
   readonly resetsAt: string | null;
   /** The session's Subagents with their moons (`subagentRoster`), for a Subagent's request. */
@@ -63,30 +71,31 @@ export const notices = (input: NoticeInput): ReadonlyArray<Notice> => {
     first === undefined
       ? null
       : { kind: "approval" as const, request: first, moon: moonOf(first, input) },
-    input.working ? { kind: "working" as const } : null,
-    input.todo === null ? null : { kind: "todo" as const, list: input.todo },
+    input.working
+      ? { kind: "working" as const, todo: input.stopping === true ? null : input.todo }
+      : null,
+    input.working || input.todo === null ? null : { kind: "todo" as const, list: input.todo },
     queued.length === 0 ? null : { kind: "queued" as const, entries: queued },
     share === null ? null : { kind: "context" as const, share },
+    // The limited row already says the limit is reached, with its reset.
+    input.usage == null || input.limited ? null : { kind: "usage" as const, low: input.usage },
     input.limited ? { kind: "limited" as const, resetsAt: input.resetsAt } : null,
     input.fanOut == null ? null : { kind: "fanout" as const, subagents: input.fanOut },
   ].filter((n) => n !== null);
 };
 
 export interface StripLayout {
-  /** The rows always shown: the top notice, and the todo list under Working. */
+  /** The row shown: the top notice. */
   readonly shown: ReadonlyArray<Notice>;
   /** The rest, behind "+n". */
   readonly behind: ReadonlyArray<Notice>;
 }
 
-/** One notice at a time, except that Working and the todo list share the strip. */
-export const stripLayout = (all: ReadonlyArray<Notice>): StripLayout => {
-  const [top, next] = all;
-  const shared = top?.kind === "working" && next?.kind === "todo";
-  const count = top === undefined ? 0 : shared ? 2 : 1;
-
-  return { shown: all.slice(0, count), behind: all.slice(count) };
-};
+/** One notice at a time; the working line carries the to-do list itself. */
+export const stripLayout = (all: ReadonlyArray<Notice>): StripLayout => ({
+  shown: all.slice(0, 1),
+  behind: all.slice(1),
+});
 
 const WANTS: Readonly<Record<ApprovalRequest["kind"], string>> = {
   grant: "wants session authority",

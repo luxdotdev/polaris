@@ -15,6 +15,7 @@ import { failureStatus, formPrompt, permissionPrompt, type ToolCall, toolItem } 
 import type { InboxWatcher } from "./steers.ts";
 import * as P from "./protocol.ts";
 import { OpenCodeSubagents, type SubagentScope } from "./subagents.ts";
+import { OpenCodePlans, TODOWRITE } from "./todos.ts";
 
 const decodeEnvelope = P.decoder(P.Envelope);
 
@@ -148,6 +149,7 @@ export const translatorFor = (
   const byOpenId = new Map<string, RequestId>();
   const context = new OpenCodeContext();
   const subagents = new OpenCodeSubagents();
+  const plans = new OpenCodePlans();
 
   const scopeOf = (id: string): Scope | null => {
     if (sessionId === null) return null;
@@ -220,6 +222,9 @@ export const translatorFor = (
     withdrawFor(sessionId);
 
     if (!active.announced) announce(active, null);
+    const plan = plans.take(active.id);
+
+    if (plan !== undefined) emit(HarnessEvent.ItemCompleted({ turnId: active.id, item: plan }));
 
     if (error !== null)
       emit(
@@ -239,6 +244,9 @@ export const translatorFor = (
     if (scope.own) end(status, error);
     else {
       withdrawFor(id);
+      const plan = plans.take(scope.subagentId);
+
+      if (plan !== undefined) completed(scope, plan);
 
       for (const event of subagents.ended(id, status)) emit(event);
     }
@@ -292,6 +300,9 @@ export const translatorFor = (
     if (call === undefined) return;
     call.input = p.input;
 
+    // OpenCode's to-do tool updates the Plan only after it succeeds, without a tool row.
+    if (call.name === TODOWRITE) return;
+
     if (call.name === "subagent")
       spawning.set(p.sessionID, [...(spawning.get(p.sessionID) ?? []), p.id]);
     emit(
@@ -317,6 +328,17 @@ export const translatorFor = (
 
     if (call === undefined) return;
     calls.delete(key);
+
+    if (call.name === TODOWRITE) {
+      if (rest.status !== "completed") return;
+      const turnId = turnOf(scope);
+      const plan = plans.set(scope.own ? turnId : scope.subagentId, call.input);
+
+      if (plan !== null) emit(HarnessEvent.ItemUpdated({ turnId, item: plan, ...asking(scope) }));
+
+      return;
+    }
+
     call.metadata = { ...call.metadata, ...p.metadata };
     completed(scope, toolCall(p.id, call, rest));
   };

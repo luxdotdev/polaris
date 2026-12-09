@@ -164,7 +164,7 @@ export function WorkingStrip({
     >
       <LiveDither harness={harness} active bloom={status ?? "working"} />
       <Dither hue={harness} size={12} moving className="relative" />
-      <span className="text-body relative shrink-0 font-medium whitespace-nowrap text-(--harness-text)">
+      <span className="text-body relative flex min-w-0 items-baseline font-medium whitespace-nowrap text-(--harness-text)">
         {children ?? `${harnessHue(harness).name} is working`}
       </span>
       <span className="text-caption text-text-subtle tabular relative shrink-0 font-mono whitespace-nowrap">

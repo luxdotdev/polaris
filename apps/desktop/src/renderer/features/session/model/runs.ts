@@ -7,6 +7,13 @@
  */
 import { type DesktopRun, foldDesktop } from "./computerUse/fold.ts";
 import { plural } from "./format.ts";
+import {
+  gitClauses,
+  gitResultsOf,
+  joinClauses,
+  type RunSummary,
+  type SummaryPart,
+} from "./gitClauses.ts";
 import type { ItemView } from "./items.ts";
 import type { LiveWellView } from "./liveWell.ts";
 import { nativeJoinsRuns, nativePhrases, nativeVerb } from "./nativeTools/index.ts";
@@ -142,14 +149,24 @@ const nativeCalls = (items: ReadonlyArray<ItemView>) =>
     i.kind === "tool" && i.native !== null && runKind(i) === "native" ? [i.native] : []
   );
 
-/** "Loaded grilling, read 2 files, ran 3 commands, called Paper 4 times, messaged a subagent". */
-export const runSummary = (items: ReadonlyArray<ItemView>): string => {
+/** Whether a call counts as its git clauses rather than under "ran N commands". */
+const saysGit = (item: ItemView) => gitResultsOf(item).length > 0;
+
+const words = (phrases: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<SummaryPart>> =>
+  phrases.map((phrase) => [{ kind: "text", text: phrase }]);
+
+/**
+ * "Loaded grilling, read 2 files, ran 3 commands, committed 1a2b3c4, opened Fix totals #12,
+ * called Paper 4 times, messaged a subagent": a command that committed, pushed or opened a PR
+ * is told by those clauses, not counted as a command.
+ */
+export const runSummary = (items: ReadonlyArray<ItemView>): RunSummary => {
   const counts = new Map<RunKind, number>();
 
   for (const item of items) {
     const kind = runKind(item);
 
-    if (kind !== null) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    if (kind !== null && !saysGit(item)) counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
 
   if (counts.has("edit")) counts.set("edit", editedFiles(items));
@@ -160,16 +177,15 @@ export const runSummary = (items: ReadonlyArray<ItemView>): string => {
     return n > 0 ? [phrase(n)] : [];
   });
 
-  const text =
-    [
-      ...skillPhrase(items),
-      ...toolsPhrase(items),
-      ...builtIn,
-      ...mcpPhrases(items),
-      ...nativePhrases(nativeCalls(items)),
-    ].join(", ") || "loaded tools";
+  const git = gitClauses(items.filter((item) => runKind(item) !== null).flatMap(gitResultsOf));
 
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  const clauses = [
+    ...words([...skillPhrase(items), ...toolsPhrase(items), ...builtIn]),
+    ...git,
+    ...words([...mcpPhrases(items), ...nativePhrases(nativeCalls(items))]),
+  ];
+
+  return joinClauses(clauses.length === 0 ? words(["loaded tools"]) : clauses);
 };
 
 export type Entry =
@@ -181,7 +197,7 @@ export type Entry =
       /** The first call's id: stable while later calls join. */
       readonly id: string;
       readonly items: ReadonlyArray<ItemView>;
-      readonly summary: string;
+      readonly summary: RunSummary;
     }
   /** Computer use calls on one app, as one line with its live view. */
   | {
@@ -275,7 +291,7 @@ const groupFlow = (
       memory: true,
       id: first.item.id,
       items: memory.map(({ item }) => item),
-      summary: memorySummary(memory.map(({ outcome }) => outcome)),
+      summary: [{ kind: "text", text: memorySummary(memory.map(({ outcome }) => outcome)) }],
     });
     memory = [];
   };
@@ -288,7 +304,8 @@ const groupFlow = (
     const first = pending[0];
     const calls = pending.filter((item) => runKind(item) !== null).length;
 
-    if (first !== undefined && calls > 1)
+    // A lone git command reads as its clauses on a run's row, opening to the command.
+    if (first !== undefined && (calls > 1 || (calls === 1 && pending.some(saysGit))))
       entries.push({ kind: "run", id: first.id, items: pending, summary: runSummary(pending) });
     else emit(pending);
     emit(held);

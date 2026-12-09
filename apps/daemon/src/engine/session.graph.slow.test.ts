@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   ApprovalDecision,
+  AttemptId,
   Command,
   CommandRejected,
   RequestId,
@@ -20,10 +21,12 @@ import {
   TurnId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { type Context, Duration, Effect, Exit, Layer, Scope } from "effect";
+import { Clock, type Context, Duration, Effect, Exit, Layer, Scope } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
+import type { ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
+import { nativeWorkerFixture } from "./session.native.testing.ts";
 import { decideSession } from "./session.ts";
 import { Engine } from "./Engine.ts";
 import {
@@ -38,13 +41,23 @@ import {
   observe,
   observeModel,
   pathsFor,
+  AT,
   BACKGROUND_COMMAND,
-  RESETS_AT,
+  REJECTED_RESET_HINTS,
+  resetHintOf,
   SESSION,
   type Step,
   stepModel,
 } from "./session.testing.ts";
-import { cid, engineLayer, makeFakeDriver, makeFakes, tempDir, waitFor } from "./testing.ts";
+import {
+  cid,
+  engineLayer,
+  makeFakeDriver,
+  makeFakes,
+  tempDir,
+  waitFor,
+  waitUntil,
+} from "./testing.ts";
 
 const PARENT = SessionId.make("s-parent");
 
@@ -52,6 +65,22 @@ const PARENT = SessionId.make("s-parent");
 const INTERRUPT_GRACE = Duration.millis(250);
 
 type Env = Engine | EventStore;
+
+/** Use the model's wall time without freezing the Engine's timers. */
+const replayClock = (live: Clock.Clock): Clock.Clock => {
+  const millis = Date.parse(AT);
+  const nanos = BigInt(millis) * 1_000_000n;
+
+  return {
+    currentTimeMillisUnsafe: () => millis,
+    currentTimeMillis: Effect.succeed(millis),
+    currentTimeNanosUnsafe: () => nanos,
+    currentTimeNanos: Effect.succeed(nanos),
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (duration) => live.sleep(duration),
+  };
+};
 
 /** Replays `steps` against a fresh Engine, checking it against the model after each. */
 const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
@@ -76,12 +105,27 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
       },
     });
 
+    let beforeNextCommit: Effect.Effect<void, ServiceError> | null = null;
+
+    const clock = replayClock(yield* Clock.Clock);
+
     const layer = engineLayer({
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
       drivers: [driver],
       interruptGrace: INTERRUPT_GRACE,
-    });
+      wrapStore: (store) => ({
+        ...store,
+        commit: (input) => {
+          const first = beforeNextCommit;
+          beforeNextCommit = null;
+
+          return first === null
+            ? store.commit(input)
+            : first.pipe(Effect.andThen(store.commit(input)));
+        },
+      }),
+    }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(clock)));
 
     let scope = yield* Scope.make();
     let services: Context.Context<Env> = yield* Layer.buildWithScope(layer, scope);
@@ -137,6 +181,16 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
       Effect.flatMap(EventStore, (store) => store.model)
     ).pipe(Effect.map((model) => [...model.workspaces.keys()][0]!));
 
+    const nativeFixture =
+      options.nativeWorker === undefined
+        ? { before: Effect.void, after: Effect.void }
+        : yield* nativeWorkerFixture(
+            yield* inEngine(EventStore),
+            workspaceId,
+            scope,
+            options.nativeWorker
+          );
+
     const start = (sessionId: SessionId) =>
       dispatch(
         Command.cases.StartSession.make({
@@ -171,6 +225,30 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
 
     const firstPending = () =>
       Effect.map(record(), (r) => [...(r?.pending.keys() ?? [])][0] ?? RequestId.make("none"));
+
+    const reportNative = Effect.fnUntraced(function* (snapshot: ModelSnapshot) {
+      const worker = options.nativeWorker;
+
+      // Dispatch or Review Stop wins the commit lock after the reporting Harness has checked admission.
+      if (worker?.pinned === null) beforeNextCommit = nativeFixture.before;
+      else yield* nativeFixture.before;
+      emit(
+        snapshot,
+        HarnessEvent.TurnStarted({
+          turnId: TurnId.make(`auto${snapshot.counter}`),
+          prompt: null,
+          trigger: TurnTrigger.cases.BackgroundTasksReported.make({
+            tasks: [{ id: "sub1", kind: "subagent" }],
+          }),
+        })
+      );
+
+      if (
+        worker &&
+        (worker.pinned === null || (worker.owner !== null && worker.owner !== worker.pinned))
+      )
+        yield* waitUntil(() => driver.latest(SESSION)!.interrupts === 1);
+    });
 
     const drive = (snapshot: ModelSnapshot, step: Step) =>
       Effect.gen(function* () {
@@ -353,16 +431,7 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
               HarnessEvent.TurnStarted({ turnId: TurnId.make(`tui${n}`), prompt: "tui" })
             );
           case "backgroundTurn":
-            return emit(
-              snapshot,
-              HarnessEvent.TurnStarted({
-                turnId: TurnId.make(`auto${n}`),
-                prompt: null,
-                trigger: TurnTrigger.cases.BackgroundTasksReported.make({
-                  tasks: [{ id: "sub1", kind: "subagent" }],
-                }),
-              })
-            );
+            return yield* reportNative(snapshot);
           case "reportBackground":
             return emit(
               snapshot,
@@ -378,6 +447,23 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
                 error: step.type === "complete" ? null : "the Turn failed",
               })
             );
+          case "stopAtLimit": {
+            const live = driver.latest(SESSION)!;
+            const before = live.interrupts;
+            yield* dispatch(Command.cases.Interrupt.make({ sessionId: SESSION }));
+            yield* waitUntil(() => live.interrupts > before);
+
+            return emit(
+              snapshot,
+              HarnessEvent.TurnEnded({
+                turnId: yield* working(),
+                status: "failed",
+                error: "usage limit",
+                limit: resetHintOf(options),
+              })
+            );
+          }
+
           case "limitTurn":
             return emit(
               snapshot,
@@ -385,7 +471,7 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
                 turnId: yield* working(),
                 status: "failed",
                 error: "usage limit",
-                limit: { resetsAt: RESETS_AT },
+                limit: resetHintOf(options),
               })
             );
           case "exit":
@@ -412,6 +498,17 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
       done.push(step);
       snapshot = next;
       yield* settle(observeModel(snapshot), done);
+    }
+
+    if (options.nativeWorker !== undefined) {
+      const observedOwners = (yield* record())?.turns.map((turn) => turn.workerAttemptId);
+
+      const expectedOwners = snapshot.machine.context.record?.turns.map(
+        (turn) => turn.workerAttemptId
+      );
+
+      expect(observedOwners).toEqual(expectedOwners);
+      yield* nativeFixture.after;
     }
 
     // Every command the machine refuses here, the Engine refuses, for the same reason.
@@ -443,6 +540,92 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
 
     return refused;
   });
+
+test("a usage hold keeps its reset across restart and Continue clears it", async () => {
+  await Effect.runPromise(
+    replay({ harness: "claude", liveCoAttach: false, switchModel: true }, [
+      { type: "start" },
+      { type: "limitTurn" },
+      { type: "restart" },
+      { type: "continue" },
+    ])
+  );
+});
+
+test.each(REJECTED_RESET_HINTS)(
+  "the Engine drops a %s reset hint without dropping the hold",
+  async (_, resetHint) => {
+    await Effect.runPromise(
+      replay({ harness: "claude", liveCoAttach: false, switchModel: true, resetHint }, [
+        { type: "start" },
+        { type: "limitTurn" },
+        { type: "restart" },
+        { type: "continue" },
+      ])
+    );
+  }
+);
+
+test("a persisted Stop wins a racing quota report", async () => {
+  await Effect.runPromise(
+    replay({ harness: "claude", liveCoAttach: false, switchModel: true }, [
+      { type: "start" },
+      { type: "stopAtLimit" },
+    ])
+  );
+});
+
+test("a native background report starts a fresh Turn from Limited", async () => {
+  await Effect.runPromise(
+    replay({ harness: "claude", liveCoAttach: false, switchModel: true }, [
+      { type: "start" },
+      { type: "limitTurn" },
+      { type: "backgroundTurn" },
+      { type: "complete" },
+    ])
+  );
+});
+
+const quotaOwner = AttemptId.make("quota-owner");
+
+for (const [label, worker] of [
+  ["Review Stop commits before controller teardown", { owner: quotaOwner, pinned: null }],
+  [
+    "a replacement already holds a slot",
+    { owner: quotaOwner, pinned: AttemptId.make("replacement") },
+  ],
+  [
+    "the same Blocked Attempt holds its slot for a pending report",
+    { owner: quotaOwner, pinned: quotaOwner },
+  ],
+  [
+    "a worker assignment arrives after standalone admission",
+    { owner: null, assigned: quotaOwner, pinned: null },
+  ],
+  [
+    "a former standalone pins its newly assigned Attempt",
+    { owner: null, assigned: quotaOwner, pinned: quotaOwner },
+  ],
+] as const) {
+  test(`a native report when ${label}`, async () => {
+    await Effect.runPromise(
+      replay(
+        {
+          harness: "claude",
+          liveCoAttach: false,
+          switchModel: true,
+          nativeWorker: worker,
+        },
+        [
+          { type: "start" },
+          { type: "reportBackground" },
+          { type: "limitTurn" },
+          { type: "backgroundTurn" },
+        ]
+      )
+    );
+  });
+}
 
 const suites: ReadonlyArray<ModelOptions> = [
   { harness: "claude", liveCoAttach: false, switchModel: true },

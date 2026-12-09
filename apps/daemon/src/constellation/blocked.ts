@@ -98,10 +98,12 @@ export const unblocksAttempt = (record: ConstellationRecord, attempt: Attempt, i
 
   return (
     message !== undefined &&
-    message.revision > (record.blockRevisions.get(attempt.id) ?? 0) &&
+    (message.revision > (record.blockRevisions.get(attempt.id) ?? 0) ||
+      (attempt.blockedOn.length === 0 && message.questionId !== null)) &&
     MessageTarget.match(message.target, {
       Worker: ({ attemptId }) => attemptId === attempt.id,
       Lead: () => false,
+      Navigator: () => false,
       All: () => false,
     })
   );
@@ -112,7 +114,8 @@ export const cancelBlockTarget = (d: GraphDecision, taskId: TaskId, taskRevision
     (a) => a.state === "blocked" && a.blockedOn.includes(taskId)
   );
 
-  d.emit(ConstellationEvent.cases.TaskCanceled.make({ ...d.fields(), taskId, taskRevision }));
+  const by = d.ctx.binding.kind === "user" ? "user" : "lead";
+  d.emit(ConstellationEvent.cases.TaskCanceled.make({ ...d.fields(), taskId, taskRevision, by }));
   releaseHeld(d, taskId);
 
   for (const attempt of waiting)

@@ -101,7 +101,7 @@ export const messageUserHook =
         rejection(
           "E-UNAVAILABLE",
           "Polaris couldn't put the question to the user",
-          "Try again, or say it in your reply."
+          "Try message_user again. Plain Turn text stays folded."
         )
       )
     );

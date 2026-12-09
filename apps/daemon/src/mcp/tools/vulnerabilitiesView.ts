@@ -16,7 +16,7 @@ import {
 } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import type { McpToolResult } from "./shared.ts";
-import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
+import { originField, type VulnerabilityBook } from "../../store/vulnerabilities.ts";
 import { link, runner, stillOpen, where } from "./vulnerabilitiesFormat.ts";
 
 /** Text cut to the view's bound, ending "…" when cut. */
@@ -55,6 +55,7 @@ export const rowView = (v: Vulnerability) => ({
   severity: v.severity,
   evidence: Predicate.isTagged(v.evidence, "Proved") ? ("proved" as const) : ("reasoned" as const),
   status: v.status,
+  ...originField(v.preExisting),
   where: v.locations[0] === undefined ? null : clipped(where(v.locations[0])),
 });
 
@@ -165,13 +166,17 @@ const allOutcomes = (
     if (v === undefined) return [];
 
     if (sweep.fixed.includes(id)) return [{ id, outcome: "fixed" as const, reason: null }];
+
+    if (v.status === "fixed") return [{ id, outcome: "not-open" as const, reason: null }];
     const check = checkFix(v, sweep);
 
     return [
       {
         id,
         outcome: "stays-open" as const,
-        reason: clipped(check === "verified" ? "it was found again" : stillOpen(check)),
+        reason: clipped(
+          check === "verified" ? "this Sweep did not change its status" : stillOpen(check)
+        ),
       },
     ];
   }),

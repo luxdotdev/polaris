@@ -1,4 +1,13 @@
-import { type ConstellationId, type SessionId, type DomainEvent } from "@polaris/protocol";
+import { activeAttempt } from "../projections.ts";
+import { expiredMessageReason } from "../heldMessages.ts";
+import { unqueuedLeadQuestions } from "../leadQuestions.ts";
+import {
+  type Attempt,
+  type ConstellationId,
+  type SessionId,
+  type TurnId,
+  type DomainEvent,
+} from "@polaris/protocol";
 import {
   Clock,
   Context,
@@ -17,6 +26,8 @@ import { hasWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { UsageIndex } from "../../usage/index.ts";
 import { graphEvent, type ConstellationRecord } from "../../store/constellation.ts";
+import { checkLeadQuestions, LEAD_PROSE_BATCH } from "../navigator/proseBackstop.ts";
+import { reaskNavigator } from "../navigator/reask.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationLiveness } from "../liveness.ts";
 import { performHandover } from "../handover/index.ts";
@@ -30,11 +41,13 @@ import { commitJournal } from "./journal.ts";
 import { deliverLocalInput, nudgeSilentWorker } from "./local.ts";
 import { deliverDigest } from "./digest.ts";
 import { watchWindow } from "./watch.ts";
+import { DaemonListening } from "../../transport/listening.ts";
+import { queuedWatchRecoveries, resumeQueuedWatch } from "./watchRecovery.ts";
 import { deliverWatch, type WatchMark } from "./watchTurn.ts";
 import { settleExpiredLease, settleFailedWorker } from "./failures.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
 import { acceptedBlockInput, unblocksAttempt } from "../blocked.ts";
-import { pendingInputs } from "./messages.ts";
+import { pendingInputs, type PendingInput } from "./messages.ts";
 import { expiredWaits } from "./waits.ts";
 import { nextWaitExpiry } from "../stall.ts";
 import {
@@ -42,6 +55,14 @@ import {
   ConstellationRemoteDelivery,
   DeliveryInput,
 } from "./inputs.ts";
+
+const inputCause = (attempt: Attempt, { boundary }: PendingInput) => {
+  if (boundary === "answer" && attempt.blockedOn.length === 0) return "answer";
+
+  if (attempt.state === "blocked") return "unblock";
+
+  return boundary === undefined ? "message" : "boundary";
+};
 
 interface Timer {
   readonly at: number;
@@ -79,7 +100,7 @@ const make = Effect.gen(function* () {
   const gate = yield* Semaphore.make(1);
   const timers = new Map<ConstellationId, DigestTimer>();
   /** One Navigator wake per Constellation (ADR 0124): its Lead's ended Turns, coalesced. */
-  const watchTimers = new Map<ConstellationId, DigestTimer>();
+  const watchTimers = new Map<ConstellationId, Timer>();
   const watchMarks = new Map<ConstellationId, WatchMark>();
   /** One worker wake per Constellation: its next held wait (ENG-742) or lease (ENG-1015) runs out. */
   const waitTimers = new Map<ConstellationId, Timer>();
@@ -87,12 +108,14 @@ const make = Effect.gen(function* () {
   const expired = new Set<string>();
   const handovers = new Map<ConstellationId, Job>();
   const inputs = new Set<string>();
+  const listening = yield* DaemonListening;
+  let recoveries: ReturnType<typeof queuedWatchRecoveries> = new Map();
   let running = false;
   let sequence = 0;
 
   const cancelTimer = Effect.fnUntraced(function* (
     id: ConstellationId,
-    map: Map<ConstellationId, DigestTimer> = timers
+    map: Map<ConstellationId, Timer> = timers
   ) {
     const timer = map.get(id);
     map.delete(id);
@@ -147,7 +170,7 @@ const make = Effect.gen(function* () {
       if (attempt === undefined || attempt.hostId === owner) {
         if (!hasWorkerAdmission(store, input.sessionId)) {
           inputs.delete(key);
-          yield* deliverLocalInput(id, input);
+          yield* deliverLocalInput(id, input, false);
           continue;
         }
 
@@ -172,11 +195,13 @@ const make = Effect.gen(function* () {
           sessionId: input.sessionId,
           input: DeliveryInput.Turn({
             text: input.text,
-            cause: attempt.state === "blocked" ? "unblock" : "message",
+            cause: inputCause(attempt, input),
           }),
         })
         .pipe(
-          Effect.andThen(acknowledge(input.id, input.sessionId)),
+          Effect.flatMap((result) =>
+            result === "expired" ? Effect.void : acknowledge(input.id, input.sessionId)
+          ),
           Effect.catchCause((cause) =>
             Effect.logError("Remote Constellation input remains queued", cause)
           ),
@@ -289,6 +314,15 @@ const make = Effect.gen(function* () {
   const refresh = Effect.fnUntraced(function* (
     id: ConstellationId
   ): Effect.fn.Return<void, ServiceFailure, never> {
+    yield* listening;
+    const queuedWatches = recoveries.get(id);
+
+    if (queuedWatches !== undefined) {
+      for (const watch of queuedWatches)
+        yield* resumeQueuedWatch(watch.sessionId, watch.turnId).pipe(Effect.provide(dependencies));
+      recoveries.delete(id);
+    }
+
     yield* settleLeases(id, yield* Clock.currentTimeMillis);
     const record = (yield* store.model).constellations.get(id);
 
@@ -318,7 +352,7 @@ const make = Effect.gen(function* () {
       now
     );
     const current = model.constellations.get(id);
-    const watch = current === undefined ? null : watchWindow(current, model.sessions);
+    const watch = current === undefined ? null : watchWindow(current);
 
     if (watch === null) yield* cancelTimer(id, watchTimers);
     else yield* armWatch(id, watch, now);
@@ -335,54 +369,56 @@ const make = Effect.gen(function* () {
   });
 
   /** One wake per Constellation in `map`; a delivered window ends it. */
-  const arm = (
-    map: Map<ConstellationId, DigestTimer>,
+  const arm = <Schedule extends { readonly at: number }, Window>(
+    map: Map<ConstellationId, Timer & Schedule>,
+    plan: (
+      existing: (Timer & Schedule) | undefined,
+      window: Window,
+      now: number
+    ) => Schedule | null,
     deliver: (id: ConstellationId) => Effect.Effect<boolean, ServiceFailure>,
     queued: string
   ) =>
-    Effect.fnUntraced(function* (id: ConstellationId, window: DigestWindow, now: number) {
-      const existing = map.get(id);
+    Effect.fnUntraced(function* (id: ConstellationId, window: Window, now: number) {
+      let timer = map.get(id);
+      const next = plan(timer, window, now);
 
-      // A due window delivers now, or stays due for a busy recipient's boundary (TurnEnded refreshes).
-      if (existing?.due !== true) {
-        const next = nextDigest(existing, window, now);
-
-        if (next === null) return;
+      if (next !== null) {
         yield* cancelTimer(id, map);
-        const timer: DigestTimer = { ...next, due: next.at <= now };
-        map.set(id, timer);
+        const scheduled: Timer & Schedule = { ...next, due: next.at <= now };
+        map.set(id, scheduled);
+        timer = scheduled;
 
-        if (!timer.due) {
-          timer.fiber = yield* Effect.sleep(next.at - now).pipe(
+        if (!scheduled.due)
+          scheduled.fiber = yield* Effect.sleep(next.at - now).pipe(
             Effect.andThen(
               Effect.gen(function* () {
-                if (map.get(id) !== timer) return;
-                timer.due = true;
-                timer.fiber = undefined;
+                if (map.get(id) !== scheduled) return;
+                scheduled.due = true;
+                scheduled.fiber = undefined;
                 yield* gate.withPermits(1)(refresh(id));
               })
             ),
             Effect.catchCause((cause) => Effect.logError(queued, cause)),
             Effect.forkIn(scope)
           );
-
-          return;
-        }
       }
 
-      // A delivered window ends; what arrives next coalesces afresh instead of riding the old timer.
-      if (yield* deliver(id)) map.delete(id);
+      // A held window stays due without another timer; a recipient Session event refreshes it.
+      if (timer?.due && (yield* deliver(id))) map.delete(id);
     });
 
-  const armDigest = arm(
+  const armDigest = arm<DigestSchedule, DigestWindow>(
     timers,
+    (existing, window: DigestWindow, now) =>
+      existing?.due ? null : nextDigest(existing, window, now),
     (id) => deliverDigest(id).pipe(Effect.provide(dependencies)),
     "Lead digest remains queued"
   );
 
-  /** A held window stays due with no timer; the Navigator's next Session event delivers it. */
   const armWatch = arm(
     watchTimers,
+    (existing, at: number) => (existing?.at === at ? null : { at }),
     (id) =>
       deliverWatch(id, watchMarks.get(id)).pipe(
         Effect.provide(dependencies),
@@ -422,37 +458,146 @@ const make = Effect.gen(function* () {
     if (attempt !== undefined) yield* liveness.touch(attempt.sessionId);
   });
 
-  const committed = Effect.fnUntraced(function* (event: DomainEvent) {
-    yield* touchWaiting(event);
+  const inspectLead = Effect.fnUntraced(function* (
+    record: ConstellationRecord,
+    turnIds: ReadonlyArray<TurnId>
+  ) {
+    yield* checkLeadQuestions(record.graph.id, turnIds).pipe(
+      Effect.provideService(EventStore, store),
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not check the Lead's reply for a user question", cause)
+      )
+    );
+  });
 
-    if (Predicate.isTagged(event, "TurnEnded") && event.turn.status === "completed") {
-      for (const record of (yield* store.model).constellations.values())
-        if (
-          record.graph.attempts.some(
-            (a) => a.sessionId === event.turn.sessionId && a.state === "working"
-          )
-        )
-          yield* nudgeSilentWorker(record.graph.id, event.turn.sessionId, event.turn.id).pipe(
-            Effect.provide(dependencies)
-          );
+  const resumeProseChecks = Effect.fnUntraced(function* (record: ConstellationRecord) {
+    if (record.graph.hostId !== owner || record.graph.navigatorSessionId === null) return;
+    let batch: Array<TurnId> = [];
+
+    for (const id of record.watch?.proseCandidates.keys() ?? []) {
+      batch.push(id);
+
+      if (batch.length === LEAD_PROSE_BATCH) {
+        yield* inspectLead(record, batch);
+        batch = [];
+      }
     }
 
-    if (Predicate.isTagged(event, "TurnEnded") && event.turn.status === "failed")
-      for (const record of (yield* store.model).constellations.values())
+    if (batch.length > 0) yield* inspectLead(record, batch);
+  });
+
+  const inspectNavigator = (
+    record: ConstellationRecord,
+    turn: Extract<DomainEvent, { _tag: "TurnEnded" }>["turn"]
+  ) =>
+    reaskNavigator(record, turn).pipe(
+      Effect.provideService(EventStore, store),
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not check the Navigator's reply for choices", cause)
+      )
+    );
+
+  const onTurnEnded = Effect.fnUntraced(function* (
+    turn: Extract<DomainEvent, { _tag: "TurnEnded" }>["turn"]
+  ) {
+    for (const record of (yield* store.model).constellations.values()) {
+      if (record.graph.hostId === owner && record.watch?.proseCandidates.has(turn.id))
+        yield* inspectLead(record, [turn.id]);
+
+      if (record.graph.hostId === owner && record.graph.navigatorSessionId === turn.sessionId)
+        yield* inspectNavigator(record, turn);
+
+      if (turn.status === "failed")
         yield* settleFailedWorker(
           record.graph.id,
-          event.turn.sessionId,
-          event.turn.id,
+          turn.sessionId,
+          turn.id,
           Option.isSome(usage) ? usage.value.planLimits : Effect.succeed([])
         ).pipe(Effect.provide(dependencies));
+      else if (
+        turn.status === "completed" &&
+        record.graph.attempts.some((a) => a.sessionId === turn.sessionId && a.state === "working")
+      )
+        yield* nudgeSilentWorker(record.graph.id, turn.sessionId, turn.id).pipe(
+          Effect.provide(dependencies)
+        );
+    }
+  });
+
+  const expireRemote = Effect.fnUntraced(function* (
+    record: ConstellationRecord,
+    attempt?: Attempt
+  ) {
+    if (record.graph.hostId !== owner || remote.expire === undefined) return;
+
+    for (const candidate of attempt === undefined ? record.graph.attempts : [attempt])
+      if (candidate.hostId !== owner && !activeAttempt(candidate))
+        yield* remote
+          .expire(record.graph.id, candidate.id)
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("Could not close expired remote worker inputs", cause)
+            )
+          );
+  });
+
+  const closeRemoteInput = Effect.fnUntraced(function* (event: DomainEvent) {
+    if (
+      !Predicate.isTagged(event, "AttemptSettled") &&
+      !Predicate.isTagged(event, "AttemptRejected") &&
+      !Predicate.isTagged(event, "AttemptAccepted")
+    )
+      return;
+    const record = (yield* store.model).constellations.get(event.constellationId);
+    const attempt = record?.graph.attempts.find((candidate) => candidate.id === event.attemptId);
+
+    if (record !== undefined && attempt !== undefined) yield* expireRemote(record, attempt);
+  });
+
+  const committed = Effect.fnUntraced(function* (event: DomainEvent) {
+    yield* touchWaiting(event);
+    yield* closeRemoteInput(event);
+
+    if (Predicate.isTagged(event, "TurnEnded")) yield* onTurnEnded(event.turn);
 
     yield* flush();
+  });
+
+  const resumeDelivery = Effect.fnUntraced(function* () {
+    for (const record of (yield* store.model).constellations.values()) {
+      if (record.graph.hostId !== owner) continue;
+      yield* expireRemote(record);
+
+      const expired = [...record.messages.values()].some(
+        (m) => expiredMessageReason(record, m) !== null
+      );
+
+      if (expired || unqueuedLeadQuestions(record).length > 0)
+        yield* commitJournal(record.graph.id, { type: "resumeDelivery" }).pipe(
+          Effect.provide(dependencies)
+        );
+    }
+  });
+
+  const resumeNavigatorChecks = Effect.fnUntraced(function* () {
+    const { constellations, sessions } = yield* store.model;
+
+    for (const record of constellations.values()) {
+      const { hostId, navigatorSessionId } = record.graph;
+
+      if (hostId !== owner || navigatorSessionId == null) continue;
+
+      // The Session keeps only recent Turns; each re-ask has its own durable receipt.
+      for (const turn of sessions.get(navigatorSessionId)?.turns ?? [])
+        if (turn.status === "completed") yield* inspectNavigator(record, turn);
+    }
   });
 
   const start = Effect.fn("ConstellationDelivery.start")(function* () {
     if (running) return;
     running = true;
-    const ready = yield* Deferred.make<void>();
+    const subscribed = yield* Deferred.make<void>();
+    recoveries = queuedWatchRecoveries(yield* store.model, owner);
 
     const observe = Effect.scoped(
       Effect.gen(function* () {
@@ -469,13 +614,23 @@ const make = Effect.gen(function* () {
         });
 
         const cut = (yield* store.model).sequence;
-        const suffix = yield* store.readEvents({ after: sequence, upTo: cut, sessionId: null });
+        yield* Deferred.succeed(subscribed, undefined);
+        yield* listening;
 
         // Restart re-derives work from the snapshot; old TurnEnded events must not re-trigger nudges.
-        if (sequence !== 0) for (const e of suffix) yield* committed(e.event);
+        if (sequence !== 0) {
+          const suffix = yield* store.readEvents({ after: sequence, upTo: cut, sessionId: null });
+
+          for (const e of suffix) yield* committed(e.event);
+        } else {
+          for (const record of (yield* store.model).constellations.values())
+            yield* resumeProseChecks(record);
+          yield* resumeNavigatorChecks();
+        }
+
+        if (sequence === 0) yield* resumeDelivery();
         sequence = cut;
         yield* flush();
-        yield* Deferred.succeed(ready, undefined);
         yield* feed.pipe(
           Stream.runForEach(
             Effect.fnUntraced(function* (i) {
@@ -496,7 +651,7 @@ const make = Effect.gen(function* () {
     );
 
     yield* observe.pipe(Effect.forever, Effect.forkIn(scope));
-    yield* Deferred.await(ready);
+    yield* Deferred.await(subscribed);
   });
 
   return {

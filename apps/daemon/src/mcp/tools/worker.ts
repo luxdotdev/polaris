@@ -188,7 +188,7 @@ export const workerTools = (
   ),
   define(
     "claim",
-    "Submit your Attempt's report for review. Give head (the full SHA or an unambiguous prefix), receipts and summary; branch and commits are filled in from your Attempt, and notDone, followups, questions, outsideArea and decisions default to []. A receipt is { label, command } for a command you ran in this session (its newest finished run is the proof, and must have exited 0), or { label, text } for one you report. In review, a clean changed head can be claimed again on the same Attempt; it supersedes the earlier Claim and needs a fresh review.",
+    "Submit your Attempt's report for review. Give head (the full SHA or an unambiguous prefix), receipts and summary; branch and commits are filled in from your Attempt, and notDone, followups, questions, outsideArea and decisions default to []. A receipt is { label, command } for a command you ran in this Agent Session and Attempt worktree (its newest finished run must have exited 0), or { label, text } for one you report. In review, a clean changed head can be claimed again on the same Attempt; it supersedes the earlier Claim and needs a fresh review.",
     ClaimInput,
     (input) =>
       Effect.flatMap(claimOf(input, ctx), (claim) =>

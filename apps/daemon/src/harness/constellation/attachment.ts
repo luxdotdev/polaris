@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { VisualsLevel } from "@polaris/protocol";
-import type { McpBinding } from "../../mcp/binding.ts";
+import { McpBinding } from "../../mcp/binding.ts";
 import { closedResult, missingToolFinding, revokedFinding } from "../../mcp/revocation.ts";
 import type { McpToolResult } from "../../mcp/tools/shared.ts";
 import {
@@ -10,6 +10,7 @@ import {
   type LeadStarted,
 } from "../../mcp/tools.ts";
 import { McpTokens, leadStarted } from "../../mcp/tokens.ts";
+import type { TurnRetryGuard } from "../HarnessDriver.ts";
 import { constellationInstructions } from "./skills.ts";
 
 export interface ConstellationAttachment {
@@ -24,6 +25,7 @@ export interface ConstellationAttachment {
   readonly visuals?: VisualsLevel;
   /** The binding's role; a driver that can't attach MCP may drop only a `Plain` one. */
   readonly role?: McpBinding["_tag"];
+  readonly workerRetryGuard?: Effect.Effect<TurnRetryGuard>;
 }
 
 export const attachConstellation = Effect.fn("attachConstellation")(function* (
@@ -93,5 +95,6 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
     refuse,
     visuals,
     role: binding._tag,
+    ...(McpBinding.guards.Worker(binding) && { workerRetryGuard: tokens.workerRetryGuard(token) }),
   } satisfies ConstellationAttachment;
 });

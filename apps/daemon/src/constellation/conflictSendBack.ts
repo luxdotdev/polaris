@@ -8,6 +8,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import type { ReadModel } from "../store/model.ts";
+import { frameLine } from "./delivery/framing.ts";
 import { currentBranch, ownLeadPath } from "./leadCheckout.ts";
 
 export const MERGE_CONFLICT = "E-MERGE-CONFLICT";
@@ -20,6 +21,10 @@ export const mergeConflictOf = (
   Predicate.isTagged(command, "Review") && Predicate.isTagged(command.action, "Accept")
     ? rejection.findings.find((finding) => finding.code === MERGE_CONFLICT)
     : undefined;
+
+/** The conflict's code and message as one row; merged file text never breaks the line. */
+const conflictRow = (conflict: ConstellationFinding) =>
+  `${frameLine(conflict.code)}: ${frameLine(conflict.message)}`;
 
 /** The branch an Accept merges into: the recorded lead branch, else the Lead checkout's own. */
 const mergeBase = (model: ReadModel, command: ConstellationCommand) =>
@@ -64,7 +69,7 @@ export const conflictSendBack = Effect.fnUntraced(function* (
       attemptId: command.attemptId,
       revision: command.revision,
       action: ReviewAction.cases.SendBack.make({
-        reason: `${conflict.code}: ${conflict.message}.`,
+        reason: `${conflictRow(conflict)}.`,
         worker: WorkerPlacement.cases.Existing.make({ sessionId: attempt.sessionId }),
         mergeConflictBase: base,
       }),
@@ -74,4 +79,4 @@ export const conflictSendBack = Effect.fnUntraced(function* (
 
 /** What the reviewer reads instead of the refusal, once the send-back committed. */
 export const conflictNote = (taskId: string, base: string, conflict: ConstellationFinding) =>
-  `${conflict.code}: ${conflict.message}. Polaris sent ${taskId} back to its worker to merge ${base} first and claim again.`;
+  `${conflictRow(conflict)}. Polaris sent ${frameLine(taskId)} back to its worker to merge ${frameLine(base)} first and claim again.`;

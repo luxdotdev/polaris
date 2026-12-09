@@ -204,7 +204,7 @@ const touchedFiles = (items: ReadonlyArray<TurnItem>): number => {
 type AssistantMessage = Extract<TurnItem, { readonly _tag: "AssistantMessage" }>;
 
 const isMessage = (item: TurnItem): item is AssistantMessage =>
-  Predicate.isTagged(item, "AssistantMessage");
+  Predicate.isTagged(item, "AssistantMessage") && item.folded !== true;
 
 /** What started a Turn, in words: its prompt, or what woke a Turn the Harness started. */
 export const turnOpening = (turn: TurnView["turn"]): string => quietOpening(turn) ?? turn.prompt;
@@ -275,7 +275,8 @@ export const groupRows = (
   expanded: boolean,
   latest: boolean,
   lastTurnId: string | null,
-  titles: SubagentTitles = noTitles
+  titles: SubagentTitles = noTitles,
+  inspectFolded = false
 ): ReadonlyArray<Row> => {
   if (!expanded) return [summaryRow(group)];
   const { id: turnId, number } = group;
@@ -288,6 +289,7 @@ export const groupRows = (
       latest,
       isLast: view.turn.id === lastTurnId,
       titles,
+      inspectFolded,
     })
   );
 };
@@ -503,7 +505,7 @@ export const conversationRows = ({
       placeCards(
         group,
         full
-          ? groupRows(group, open[n] ?? true, latest, lastTurnId, titles)
+          ? groupRows(group, open[n] ?? true, latest, lastTurnId, titles, watch || developerMode)
           : saidRows(group, latest)
       );
     }

@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import {
+  Attempt,
+  Constellation,
   ConstellationCommand,
   ConstellationFinding,
+  ConstellationResult,
   CheckReceipt,
   HostId,
-  SessionId,
   ToolCallReference,
   TurnId,
   ConstellationRejected,
@@ -18,7 +20,8 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { FriendlyAnswer, FriendlyReview } from "./inputs.ts";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Predicate, Schema, Struct } from "effect";
+import { A, draft, planned } from "../../engine/constellation.testing.ts";
 import { attachSessionTools, constellationTools } from "./index.ts";
 import {
   SERVICE_TOOL_NAMES,
@@ -104,6 +107,26 @@ test("block binds the worker and validates nonempty reasons and Task ids", async
     on: ["feed"],
     reason: "Waiting for the feed",
   });
+});
+
+test("preloading does not add Lead tools to a session-only or Navigator binding", () => {
+  const { commands } = fakeCommands();
+
+  const sessionOnly = McpBinding.cases.Plain.make({
+    sessionId: navigatorBinding.sessionId,
+    constellationId: navigatorBinding.constellationId,
+    workspaceId: navigatorBinding.workspaceId,
+    sessionToolsOnly: true,
+  });
+
+  for (const binding of [sessionOnly, navigatorBinding]) {
+    const names = constellationTools(binding, commands, undefined, { preloadLead: true }).map(
+      (tool) => tool.name
+    );
+
+    expect(names).not.toContain("plan");
+    expect(names).not.toContain("dispatch");
+  }
 });
 
 test("Lead dispatch resolves Host, model and worker names; review requires revision", async () => {
@@ -282,7 +305,13 @@ const flatClaim = {
   head: "abc1234",
   commits: ["abc1234"],
   receipts: [
-    { label: "tests", hostId: "host", sessionId: "s", turnId: "t", itemId: "i" },
+    {
+      label: "tests",
+      hostId: "host",
+      sessionId: workerBinding.sessionId,
+      turnId: "t",
+      itemId: "i",
+    },
     { label: "smoke", text: "skipped: no simulator" },
   ],
   notDone: [],
@@ -295,7 +324,28 @@ const flatClaim = {
 
 test("claim takes its fields at the top level and flat receipts", async () => {
   const fake = fakeCommands();
-  const tools = constellationTools(workerBinding, fake.commands);
+  const { graph } = planned();
+
+  const attempt = Attempt.make(
+    Struct.assign(draft(A, "attempt-1", workerBinding.sessionId), {
+      hostId: HostId.make("host"),
+    })
+  );
+
+  const tools = constellationTools(workerBinding, {
+    ...fake.commands,
+    status: () =>
+      Effect.succeed(
+        new ConstellationResult({
+          summary: "Outline.",
+          next: "Continue.",
+          revision: 1,
+          sequence: null,
+          constellation: Constellation.make(Struct.assign(graph, { attempts: [attempt] })),
+        })
+      ),
+  });
+
   const result = await invoke(tools, "claim", flatClaim);
 
   expect(result.isError).not.toBe(true);
@@ -309,7 +359,7 @@ test("claim takes its fields at the top level and flat receipts", async () => {
       label: "tests",
       item: ToolCallReference.make({
         hostId: HostId.make("host"),
-        sessionId: SessionId.make("s"),
+        sessionId: workerBinding.sessionId,
         turnId: TurnId.make("t"),
         itemId: "i",
       }),

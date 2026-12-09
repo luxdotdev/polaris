@@ -60,6 +60,7 @@ OpenCode has no Turn id. A Turn is one run of the session's agent: from `session
 | `session.text.ended` / `session.reasoning.ended` | `ItemCompleted` AssistantMessage / Reasoning (empty text skipped; reasoning timed by the events' `created`) |
 | `session.tool.input.started` + `session.tool.called` | `ItemUpdated`: `shell` → CommandExecution, `edit`/`write` → FileChange, anything else → ToolCall |
 | `session.tool.success` / `session.tool.failed` | `ItemCompleted`, same mapping: a command's output and `metadata.exit`, a file change's `metadata.files`; `permission.rejected` is `declined`, any other failure `failed` |
+| `todowrite` (`todos.ts`; experimental in 2.x, on with `OPENCODE_FLAGS=todo`) | no tool row: `ItemUpdated` with the Turn's (or Subagent's) `Plan` (`plan:<turn or subagent>`), cancelled todos left out; completed with its last state when the Turn or Subagent ends |
 | `session.execution.failed` | `ItemCompleted` Error, then `TurnEnded { status: "failed" }` |
 | `session.execution.succeeded` / `.interrupted` | `TurnEnded` |
 | `session.step.ended` | `ContextUsed { usedTokens, windowTokens }` |

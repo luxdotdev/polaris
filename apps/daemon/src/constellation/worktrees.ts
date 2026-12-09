@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import * as nodePath from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   type Attempt,
   type Constellation,
@@ -8,9 +9,10 @@ import {
   WorktreeRequest,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Schema, Semaphore } from "effect";
-import { gitText, HOOKS_OFF, resolveCommit } from "../git/git.ts";
+import { gitText, HOOKS_OFF, resolveCommit, runGitRaw } from "../git/git.ts";
 import { finishingGit } from "../git/interrupt.ts";
 import { gitStatus } from "../git/status.ts";
+import { mergedInto } from "../git/constellationBundles.ts";
 import { listWorktrees, removeRegisteredWorktree, samePath } from "../git/WorktreeTracker.ts";
 import {
   worktreeComponent,
@@ -19,13 +21,23 @@ import {
   type LocalBranch,
 } from "./worktreeBranch.ts";
 import { mergeClaim, type MergeOutcome } from "./merge.ts";
-import { leadCheckout } from "./leadCheckout.ts";
+import {
+  foreignCheckout,
+  integrationWorktreePath,
+  isIntegrationBranch,
+  leadCheckout,
+} from "./leadCheckout.ts";
+import { shellQuote } from "../git/safeConfig/index.ts";
 import { type CleanupCandidate, inspectCandidate, recheck } from "./cleanup/inspect.ts";
 import type { Occupancy } from "./cleanup/occupancy.ts";
 import type { CleanupResult } from "./cleanup/reports.ts";
 import { TransferStorage, decodePlacement, encodePlacement } from "./transfers/storage.ts";
 
-const requestJson = Schema.encodeSync(Schema.fromJsonString(WorktreeRequest));
+const RequestJson = Schema.fromJsonString(WorktreeRequest);
+
+const requestJson = Schema.encodeSync(RequestJson);
+
+const readRequest = Schema.decodeUnknownSync(RequestJson);
 
 export const transferError = (code: string, message: string, retryable = false) =>
   new ConstellationTransferError({ code, message, retryable });
@@ -35,8 +47,41 @@ export const gitOperation = <A>(f: () => Promise<A>) =>
   finishingGit({
     try: f,
     catch: (cause) =>
-      transferError("E-GIT", cause instanceof Error ? cause.message : String(cause), true),
+      cause instanceof ConstellationTransferError
+        ? cause
+        : transferError("E-GIT", cause instanceof Error ? cause.message : String(cause), true),
   });
+
+const repairBranch = (branch: string, head: string) => {
+  const name = /^[A-Za-z0-9/_.-]+$/.test(branch) ? branch : shellQuote(branch);
+
+  return `In the intended worker worktree, preserve any uncommitted work and commits on the assigned branch first. Then run git checkout -B ${name} ${head} and retry.`;
+};
+
+const reservedIntegration = (root: string, path: string) => {
+  const id = basename(dirname(path));
+
+  return /^[A-Za-z0-9_-]+$/.test(id) && samePath(path, integrationWorktreePath(root, id));
+};
+
+const taskDirectory = (id: string) =>
+  id.toLowerCase() === "integration" ? `@${id}-task` : worktreeComponent(id);
+
+/** One native path per worktree, so a retry naming the prepared path keeps its identity. */
+export const requestPath = (request: WorktreeRequest, paths: typeof nodePath.win32 = nodePath) =>
+  request.worktree === null
+    ? paths.join(
+        `${paths.resolve(request.repoPath)}.worktrees`,
+        worktreeComponent(request.constellationId),
+        taskDirectory(request.task.id)
+      )
+    : paths.resolve(request.repoPath, request.worktree);
+
+const otherTask = (request: WorktreeRequest, prior: string) => {
+  const old = readRequest(prior);
+
+  return old.constellationId !== request.constellationId || old.task.id !== request.task.id;
+};
 
 const calculate = async (request: WorktreeRequest, hideTitle = false) => {
   const repoPath = resolve(request.repoPath);
@@ -60,19 +105,42 @@ const calculate = async (request: WorktreeRequest, hideTitle = false) => {
 
   if (base === null) throw new Error("The requested base is not a commit in the repository");
 
-  const worktree =
-    request.worktree === null
-      ? `${repoPath}.worktrees/${worktreeComponent(request.constellationId)}/${worktreeComponent(request.task.id)}`
-      : resolve(repoPath, request.worktree);
+  const worktree = requestPath(request);
+  const worktrees = await listWorktrees(repoPath);
+  const registered = worktrees.find((w) => samePath(w.path, worktree));
 
-  const registered = (await listWorktrees(repoPath)).find((w) => samePath(w.path, worktree));
+  const root = worktrees[0]?.path ?? repoPath;
+
+  if (samePath(dirname(registered?.path ?? worktree), join(`${root}.worktrees`, ".inspection")))
+    throw new ConstellationTransferError({
+      code: "E-GIT",
+      message: "That worktree is reserved for a Constellation Inspection",
+      retryable: false,
+      fix: "Dispatch to a different worktree; the Inspection checkout is pinned to a Claim.",
+    });
+
+  if (
+    reservedIntegration(root, registered?.path ?? worktree) ||
+    isIntegrationBranch(request.branch ?? registered?.branch ?? "")
+  )
+    throw new ConstellationTransferError({
+      code: "E-GIT",
+      message: "That worktree is reserved for Constellation integration",
+      retryable: false,
+      fix: "Omit the worker's worktree to have Polaris create a separate one.",
+    });
 
   const branch = placementBranch(request, registered?.branch, hideTitle);
 
   await gitText(repoPath, ["check-ref-format", "--branch", branch]);
 
   if (registered !== undefined && registered.branch !== branch)
-    throw new Error("The existing worktree uses a different branch");
+    throw new ConstellationTransferError({
+      code: "E-GIT",
+      message: "The existing worktree uses a different branch",
+      retryable: false,
+      fix: repairBranch(branch, registered.head || base),
+    });
 
   if (registered === undefined && existsSync(worktree))
     throw new Error("The worktree path already holds an unregistered directory");
@@ -90,7 +158,45 @@ const calculate = async (request: WorktreeRequest, hideTitle = false) => {
   return { prepared, generated: registered === undefined && prepared.managedBranch };
 };
 
-const ensure = async (prepared: PreparedWorktree) => {
+const cleanAtBase = (status: Awaited<ReturnType<typeof gitStatus>>, branch: string, base: string) =>
+  status.branch === branch && status.head === base && status.entries.length === 0;
+
+const alignToBase = async ({ repoPath, worktree, base, managed, branch }: PreparedWorktree) => {
+  const foreign = await foreignCheckout(repoPath, worktree);
+
+  if (foreign !== null) throw foreign;
+  const status = await gitStatus(worktree);
+
+  if (cleanAtBase(status, branch, base)) return;
+
+  if (
+    managed &&
+    status.branch === branch &&
+    status.head !== null &&
+    status.entries.length === 0 &&
+    (await mergedInto(worktree, status.head, base))
+  ) {
+    const result = await runGitRaw(worktree, [
+      ...HOOKS_OFF,
+      "merge",
+      "--ff-only",
+      "--no-edit",
+      "--no-overwrite-ignore",
+      base,
+    ]);
+
+    if (result.code === 0 && cleanAtBase(await gitStatus(worktree), branch, base)) return;
+  }
+
+  throw new ConstellationTransferError({
+    code: "E-WORKTREE-BASE",
+    message: `The worktree at ${worktree} cannot move safely to the requested base ${base}`,
+    retryable: false,
+    fix: `Retry with a new worktree path and a new branch at ${base}, or preserve any local files (including ignored files) before aligning the existing branch yourself. Polaris did not reset it.`,
+  });
+};
+
+const ensure = async (prepared: PreparedWorktree, explicitBase: boolean) => {
   const registered = (await listWorktrees(prepared.repoPath)).find((w) =>
     samePath(w.path, prepared.worktree)
   );
@@ -98,6 +204,8 @@ const ensure = async (prepared: PreparedWorktree) => {
   if (registered !== undefined) {
     if (registered.branch !== prepared.branch || !existsSync(prepared.worktree))
       throw new Error("The prepared worktree changed or was deleted");
+
+    if (explicitBase) await alignToBase(prepared);
 
     return;
   }
@@ -111,6 +219,8 @@ const ensure = async (prepared: PreparedWorktree) => {
       ? ["-b", prepared.branch, prepared.worktree, prepared.base]
       : [prepared.worktree, prepared.branch]),
   ]);
+
+  if (explicitBase && existing !== null) await alignToBase(prepared);
 };
 
 const reservePlacement = Effect.fnUntraced(function* (
@@ -186,7 +296,8 @@ export class ConstellationWorktrees extends Context.Service<
       leadPath: string,
       candidates: ReadonlyArray<CleanupCandidate>,
       occupancy: Effect.Effect<Occupancy>,
-      mergedRef?: string
+      mergedRef?: string,
+      onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>
     ) => Effect.Effect<ReadonlyArray<CleanupResult>, ConstellationTransferError>;
   }
 >()("polaris/constellation/Worktrees") {
@@ -212,10 +323,30 @@ export class ConstellationWorktrees extends Context.Service<
                     "The placement ID already names another request"
                   );
 
-                if (!previous.removed) yield* gitOperation(() => ensure(previous.prepared));
+                if (!previous.removed)
+                  yield* gitOperation(() => ensure(previous.prepared, request.exactBase ?? false));
 
                 return previous.prepared;
               }
+
+              const placements = yield* storage.placements;
+              const path = requestPath(request);
+
+              if (
+                request.exactBase &&
+                placements.some(
+                  (p) =>
+                    !p.removed &&
+                    samePath(p.prepared.worktree, path) &&
+                    otherTask(request, p.request)
+                )
+              )
+                return yield* new ConstellationTransferError({
+                  code: "E-WORKTREE-BASE",
+                  message: `The worktree at ${path} belongs to another Task`,
+                  retryable: false,
+                  fix: "Dispatch this Task with its own worktree and branch at the requested base.",
+                });
 
               const { prepared: ordinary, generated } = yield* gitOperation(() =>
                 calculate(request)
@@ -233,7 +364,7 @@ export class ConstellationWorktrees extends Context.Service<
                   )
                 : reserve(ordinary);
 
-              yield* gitOperation(() => ensure(prepared));
+              yield* gitOperation(() => ensure(prepared, request.exactBase ?? false));
 
               return prepared;
             })
@@ -280,14 +411,14 @@ export class ConstellationWorktrees extends Context.Service<
               return yield* mergeClaim(graph, attempt, checkout, mergedHead, trailers);
             })
           ),
-        cleanup: (graph, leadPath, candidates, occupancy, mergedRef = "HEAD") =>
+        cleanup: (graph, leadPath, candidates, occupancy, mergedRef = "HEAD", onRemoved) =>
           serial.withPermits(1)(
             Effect.gen(function* () {
               const removed: Array<CleanupResult> = [];
 
               for (const candidate of candidates)
                 removed.push(
-                  yield* cleanOne(graph, leadPath, candidate, occupancy, mergedRef).pipe(
+                  yield* cleanOne(graph, leadPath, candidate, occupancy, mergedRef, onRemoved).pipe(
                     Effect.catchTag("ConstellationTransferError", (error) =>
                       Effect.succeed(kept(candidate, `The cleanup check failed: ${error.message}`))
                     )
@@ -358,7 +489,8 @@ const cleanOne = Effect.fnUntraced(function* (
   leadPath: string,
   candidate: CleanupCandidate,
   occupancy: Effect.Effect<Occupancy>,
-  mergedRef: string
+  mergedRef: string,
+  onRemoved?: (candidate: CleanupCandidate) => Effect.Effect<void>
 ) {
   const before = yield* occupancy;
   const input = { ...candidate, graph, leadPath, mergedRef, hostId: before.hostId };
@@ -393,6 +525,8 @@ const cleanOne = Effect.fnUntraced(function* (
       aliases: [candidate.prepared.worktree, candidate.attempt.worktree],
     })
   ).pipe(
+    Effect.tap(() => onRemoved?.(candidate) ?? Effect.void),
+    Effect.uninterruptible,
     Effect.as<CleanupResult>({
       taskId: candidate.attempt.taskId,
       worktree: candidate.prepared.worktree,

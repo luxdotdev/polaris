@@ -72,6 +72,7 @@ export const recordStartupFailure = Effect.fnUntraced(function* (
   yield* store
     .commit({
       recordRejection: false,
+      internalReceipt: "startup",
       commandId,
       decide: (model) => {
         const decision = decideSession(model.sessions.get(attempt.sessionId), {
@@ -104,6 +105,7 @@ export const recordAbandonedStartup = Effect.fnUntraced(function* (attempt: Atte
   const store = yield* EventStore;
   yield* store
     .commit({
+      internalReceipt: "startup",
       commandId: CommandId.make(`${attempt.id}:startup-failed`),
       decide: () => Effect.succeed([]),
     })

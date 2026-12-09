@@ -199,7 +199,7 @@ test("a worker interrupted a second time settles lost after the lease, re-armed 
       const delivery = yield* ConstellationDelivery;
       yield* TestClock.setTime(second + 1000);
       yield* delivery.start();
-      expect(yield* delivery.pendingTimers).toBe(1);
+      yield* wait(() => Effect.map(delivery.pendingTimers, (count) => count === 1));
       yield* TestClock.setTime(second + LEASE_MS - 1);
       expect((yield* attempt).state).toBe("working");
       yield* TestClock.adjust(1);

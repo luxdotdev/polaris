@@ -44,7 +44,10 @@ const scripted = (answer: Effect.Effect<{ reply: string | null }, HarnessError>)
 const enabled = SuggestedReplySettings.make({ enabled: true, fallback: null });
 
 const limitOf = (harness: "claude" | "codex", status: "warning" | "reached") =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind: "five-hour",
     scope: null,
@@ -72,7 +75,7 @@ const usageWith = (limits: ReadonlyArray<PlanLimit>) =>
       refresh: () => Effect.void,
       query: () => Effect.die("unused"),
       responses: () => Effect.die("unused"),
-      changes: Stream.empty,
+      changes: () => Stream.empty,
       planLimits: counted("limits", limits),
     })
   );

@@ -1,4 +1,4 @@
-import { access } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   CommandId,
@@ -9,7 +9,18 @@ import {
   type ConstellationId,
   type TaskId,
 } from "@polaris/protocol";
-import { Cause, Context, Effect, Exit, Layer, Match, Option, Semaphore, Struct } from "effect";
+import {
+  Cause,
+  Context,
+  Effect,
+  Exit,
+  Layer,
+  Match,
+  Option,
+  Schema,
+  Semaphore,
+  Struct,
+} from "effect";
 import { decideSession } from "../../engine/session.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { setupFingerprint } from "./inputs.ts";
@@ -21,6 +32,24 @@ const DEFAULTS = [
   ["pnpm-lock.yaml", "pnpm install"],
   ["uv.lock", "uv sync"],
 ] as const;
+
+/** A root `package.json` script that runs after a bun install, e.g. to build gitignored bundles. */
+export const WORKTREE_SETUP_SCRIPT = "worktree:setup";
+
+const Manifest = Schema.fromJsonString(
+  Schema.Struct({ scripts: Schema.optional(Schema.Record(Schema.String, Schema.String)) })
+);
+
+const declaresSetupScript = (cwd: string) =>
+  Effect.promise(() =>
+    readFile(join(cwd, "package.json"), "utf8").then(
+      (text) =>
+        Schema.decodeUnknownOption(Manifest)(text).pipe(
+          Option.exists((manifest) => manifest.scripts?.[WORKTREE_SETUP_SCRIPT] !== undefined)
+        ),
+      () => false
+    )
+  );
 
 export const setupCommand = Effect.fn("WorktreeSetup.command")(function* (
   cwd: string,
@@ -48,7 +77,9 @@ export const setupCommand = Effect.fn("WorktreeSetup.command")(function* (
         )
       )
     )
-      return command;
+      return command === "bun install" && (yield* declaresSetupScript(cwd))
+        ? `bun install && bun run ${WORKTREE_SETUP_SCRIPT}`
+        : command;
   }
 
   return "";

@@ -104,21 +104,22 @@ export const resolvers = (binding: McpBinding, commands: ConstellationCommands) 
       })
     );
 
-  /** The Attempt as the graph holds it now (its Claim and session), with the graph's revision. */
+  /** The Attempt as the graph holds it now, and whether a stale revision could refer to a predecessor. */
   const attemptRecord = (id: AttemptId) =>
     commands.status(caller, binding.constellationId, true).pipe(
-      Effect.flatMap((current) => {
-        const found = current.constellation?.attempts.find((item) => item.id === id);
+      Effect.map((current) => {
+        const attempts = current.constellation?.attempts ?? [];
+        const found = attempts.find((item) => item.id === id);
 
         return found === undefined
-          ? Effect.fail(
-              rejection(
-                "E-REFERENCE",
-                `Attempt ${id} is not in this Constellation`,
-                "Use a short Task id from status."
-              )
-            )
-          : Effect.succeed({ attempt: found, graphRevision: current.revision });
+          ? undefined
+          : {
+              attempt: found,
+              graphRevision: current.revision,
+              predecessorClaim: attempts.some(
+                (item) => item.id !== id && item.taskId === found.taskId && item.claim != null
+              ),
+            };
       })
     );
 

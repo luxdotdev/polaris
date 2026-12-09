@@ -1,6 +1,7 @@
 /** What a Polaris tool row opens to: the call's well, a refusal's fix, the raw call. */
 import { JsonText } from "../json.tsx";
 import { CheckIcon, cn, CopyButton, harnessHue, PixelFailedIcon, SeverityBadge } from "@polaris/ui";
+import { PreExistingLabel } from "../../../vulnerabilities/ui/PreExistingLabel.tsx";
 import { useOpenSession, useSessionTitle, useWorkspaceNames } from "./target.ts";
 import type {
   CheckMark,
@@ -44,6 +45,15 @@ const SegmentText = ({ segment }: { readonly segment: Segment }) => {
   return <span className={cn("truncate", segmentClass(segment))}>{segment.text}</span>;
 };
 
+/** A segment as its Severity badge, its label chip, or its text. */
+const SegmentMark = ({ segment }: { readonly segment: Segment }) => {
+  if (segment.severity !== undefined) return <SeverityBadge severity={segment.severity} />;
+
+  if (segment.label === "pre-existing") return <PreExistingLabel />;
+
+  return <SegmentText segment={segment} />;
+};
+
 export const Segments = ({
   segments,
   className,
@@ -54,13 +64,15 @@ export const Segments = ({
   segments.length === 0 ? null : (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
       {segments.map((segment, i) => (
-        <span key={i} className="flex min-w-0 items-center gap-1.5">
-          {segment.hue === undefined ? null : <HueDot kind={segment.hue} />}
-          {segment.severity === undefined ? (
-            <SegmentText segment={segment} />
-          ) : (
-            <SeverityBadge severity={segment.severity} className="pr-2" />
+        <span
+          key={i}
+          className={cn(
+            "flex items-center gap-1.5",
+            segment.severity === undefined && segment.label === undefined ? "min-w-0" : "shrink-0"
           )}
+        >
+          {segment.hue === undefined ? null : <HueDot kind={segment.hue} />}
+          <SegmentMark segment={segment} />
         </span>
       ))}
     </span>
@@ -206,10 +218,11 @@ const VulnerabilityRow = ({ line }: { readonly line: VulnerabilityLine }) => (
       </span>
     )}
     <span className="flex min-w-0 flex-1 flex-col">
-      <span className="text-text-default flex h-5 items-center">
+      <span className="text-text-default flex h-5 min-w-0 items-center gap-1.5">
         <span className="truncate" title={line.title}>
           {line.title}
         </span>
+        {line.preExisting ? <PreExistingLabel /> : null}
       </span>
       {line.note.length === 0 ? null : (
         <span className="text-text-subtle wrap-anywhere">

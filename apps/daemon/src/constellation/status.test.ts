@@ -4,6 +4,7 @@ import {
   Constellation,
   DomainEvent,
   EventEnvelope,
+  MessageTarget,
   Sequence,
   TaskDefinition,
   TaskId,
@@ -16,7 +17,7 @@ import {
   SessionId,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Predicate, Struct } from "effect";
+import { Struct } from "effect";
 import {
   A,
   AT,
@@ -37,7 +38,7 @@ import { assignment } from "../harness/constellation/testing.ts";
 import { workerBrief } from "../harness/constellation/worker.ts";
 import { stampKey } from "../store/constellation.ts";
 import { graphResult } from "./service.ts";
-import { notificationLine } from "./delivery/format.ts";
+import { digestPrompt, notificationLine } from "./delivery/format.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { newTurn } from "./delivery/turns.ts";
 import { session } from "./delivery/testing.ts";
@@ -58,7 +59,7 @@ test("status keeps only the latest rejected Claim with three indented feedback l
     Struct.assign(draft(A, "latest"), {
       state: "rejected" as const,
       claim: report("branch", "latest-head"),
-      rejectionReason: "one\ntwo\nthree\nfour\nfive",
+      rejectionReason: "one\r\ntwo\u2028three\nfour\nfive",
     })
   );
 
@@ -69,7 +70,7 @@ test("status keeps only the latest rejected Claim with three indented feedback l
   const text = statusOutline({ ...record, graph });
 
   expect(text).toContain("Claim latest-head");
-  expect(text).toContain("  Review feedback:\n    one\n    two\n    three\n    …");
+  expect(text).toContain("  Review feedback:\n    > one\n    > two\n    > three\n    …");
   expect(text).not.toContain("old-head");
   expect(text).not.toContain("four");
 });
@@ -78,12 +79,13 @@ test("proposal details are available in status, digest and structured JSON", () 
   const record = claimed();
 
   const proposed = TaskDefinition.make({
-    id: TaskId.make("cleanup"),
-    title: "Cleanup",
-    brief: "Remove stale entries\nRetain active ones",
+    id: TaskId.make("cleanup\u0085archive"),
+    title: "Cleanup\nRetain active entries",
+    brief: "Remove stale entries\rRetain active ones",
     deps: [A],
-    area: ["apps/daemon/src/constellation/**"],
-    criteria: ["No stale entries", "Active entries retained"],
+    area: ["apps/daemon/src/constellation/**", "notes\narchive.md"],
+    criteria: ["No stale entries", "Active entries retained\u2028Report the count"],
+    group: "Maintenance\nArchive",
     kind: "task",
   });
 
@@ -107,10 +109,21 @@ test("proposal details are available in status, digest and structured JSON", () 
   for (const text of [outline, digest]) {
     expect(text).toContain("Remove stale entries");
     expect(text).toContain("Retain active ones");
-    expect(text).toContain("Dependencies: A");
+    expect(text).toContain('Dependencies: "A"');
     expect(text).toContain("apps/daemon/src/constellation/**");
     expect(text).toContain("Active entries retained");
   }
+
+  const rows = outline.split("\n");
+
+  for (const line of [
+    'Proposal proposal-1 · "cleanup\\u0085archive" · by a1: "Cleanup\\nRetain active entries"',
+    '  Kind: task · parent: none · group: "Maintenance\\nArchive"',
+    '  Area: "apps/daemon/src/constellation/**", "notes\\narchive.md"',
+    '    "Active entries retained\\u2028Report the count"',
+  ])
+    expect(rows).toContain(line);
+  expect(outline).toContain("  Brief:\n    > Remove stale entries\n    > Retain active ones\n");
 
   const result = graphResult(enriched, null, true);
   expect(result.proposals[0]?.task).toEqual(proposed);
@@ -124,6 +137,28 @@ test("proposal details are available in status, digest and structured JSON", () 
   });
 
   expect(notificationLine(enriched, sentBack)).toBe("A: sent back.");
+});
+
+test("status keeps a pending message inside its transit row", () => {
+  const record = dispatched();
+  const attempt = record.graph.attempts[0]!;
+
+  const pending = apply(
+    record,
+    C.Message.make({
+      constellationId: CID,
+      target: MessageTarget.cases.Worker.make({ attemptId: attempt.id }),
+      text: "Use the new feed\r\nKeep the old fixture\u0085Compare the counts",
+    }),
+    ctx({ binding: { kind: "session", sessionId: LEAD } })
+  );
+
+  const [id] = pending.messages.keys();
+  const text = statusOutline(pending);
+
+  expect(text).toContain(`\nMessage ${id} · conversation · in transit:\n`);
+  expect(text).toContain("\n> Use the new feed\n> Keep the old fixture\n> Compare the counts\n");
+  expect(text).toContain("\nReady: none\n");
 });
 
 test("status separates a working Attempt from a Turn in flight and names a failed settle's kind", () => {
@@ -171,7 +206,7 @@ test("status separates a working Attempt from a Turn in flight and names a faile
   );
 
   expect(statusOutline({ ...record, graph: failed })).toContain(
-    "  capacity-blocked (reset time unknown): Selected model is at capacity. · not redispatched automatically"
+    '  capacity-blocked (reset time unknown): "Selected model is at capacity." · not redispatched automatically'
   );
 });
 
@@ -192,6 +227,24 @@ test("status since a revision lists only later graph events, one line each, then
       attemptRevision: attempt.revision,
       claim: report(),
     }),
+    DomainEvent.cases.TaskProposed.make({
+      constellationId: record.graph.id,
+      revision: 6,
+      by: attempt.id,
+      proposalId: "proposal-1",
+      task: TaskDefinition.make({
+        id: TaskId.make("cleanup"),
+        title: "Cleanup\nRetain active entries",
+        brief: "Clean up old entries",
+        kind: "task",
+      }),
+    }),
+    DomainEvent.cases.LeadHandoverCancelled.make({
+      constellationId: record.graph.id,
+      revision: 7,
+      requestId: "handover-1",
+      reason: "Keep the current Lead\u2028Wait for the next Turn",
+    }),
   ].map(
     (event, i) =>
       new EventEnvelope({
@@ -203,8 +256,12 @@ test("status since a revision lists only later graph events, one line each, then
   );
 
   const text = statusSince(record, events, 4);
-  expect(text).toContain("changes since revision 4: 1");
-  expect(text).toContain("5 · 2026-10-01T00:01:00.000Z · A: claimed head · Implemented the task.");
+  expect(text).toContain("changes since revision 4: 3");
+  expect(text.split("\n").slice(1, 4)).toEqual([
+    '5 · 2026-10-01T00:01:00.000Z · A: claimed head · "Implemented the task.".',
+    '6 · 2026-10-01T00:02:00.000Z · A proposed "cleanup" · "Cleanup\\nRetain active entries".',
+    '7 · 2026-10-01T00:03:00.000Z · Handover cancelled: "Keep the current Lead\\u2028Wait for the next Turn".',
+  ]);
   expect(text).not.toContain("Constellation running.");
   expect(text).toContain("In review: A");
   expect(statusSince(record, events, 99)).toContain("Nothing changed.");
@@ -341,13 +398,16 @@ test("a send-back names the user when the user sent it, in status, the Lead upda
       ctx({ binding, attempts: [retry] })
     );
 
-    const settled = sent.graph.pendingNotifications.find(
-      (n) => Predicate.isTagged(n.item, "Settled") && n.item.state === "rejected"
-    )!;
-
     expect(statusOutline(sent)).toContain(`  Sent back attempt a1${by} · Claim head`);
-    expect(notificationLine(sent, settled)).toBe(
-      `A: sent back${by}: Use the existing release script. Keep the DMG name.`
+
+    const sendBackLines = digestPrompt(sent)
+      .split("\n")
+      .filter((line) => line.startsWith("A: sent back"));
+
+    expect(sendBackLines).toEqual(
+      binding.kind === "user"
+        ? ["A: sent back by the user: Use the existing release script. Keep the DMG name."]
+        : []
     );
     const retried = sent.graph.attempts.at(-1)!;
 
@@ -392,7 +452,7 @@ test("an open question's row names its Task, not the opaque Attempt id answer ca
           question: new ConstellationQuestion({
             id: "base",
             to: "lead",
-            text: "Which base?",
+            text: "Which base?\nIs the release branch ready?",
             blocking: false,
           }),
           askedAt: record.graph.updatedAt,
@@ -401,5 +461,7 @@ test("an open question's row names its Task, not the opaque Attempt id answer ca
     }),
   };
 
-  expect(statusOutline(asked)).toContain("Question base · A · to lead: Which base?");
+  expect(statusOutline(asked)).toContain(
+    'Question base · A · to lead: "Which base?\\nIs the release branch ready?"'
+  );
 });

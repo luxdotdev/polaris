@@ -4,7 +4,16 @@
  * Read-only for now: no composer. Closing it, or Escape inside it, returns to Changes.
  */
 import type { SessionId } from "@polaris/protocol";
-import { Button, cn, CloseIcon, type Harness, IconButton } from "@polaris/ui";
+import {
+  Button,
+  cn,
+  CloseIcon,
+  type Harness,
+  IconButton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@polaris/ui";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -14,6 +23,7 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { useDeveloperModeOn } from "../../settings/developerModeSync.ts";
 import { useSession } from "../hooks.ts";
 import { cycleSubagent, followTarget } from "../model/subagentNav.ts";
 import { findSubagent, type SubagentCard, subagentRoster } from "../model/subagents.ts";
@@ -59,11 +69,12 @@ export interface ShownSubagent {
 /** The Subagent Output shows for this session, ↓'s preview first; null when none or gone. */
 export const useShownSubagent = (hostKey: string, sessionId: SessionId): ShownSubagent | null => {
   const model = useSession(hostKey, sessionId);
+  const inspectFolded = useDeveloperModeOn();
   const { subagent, preview: previewId } = useFrontSnapshot(uiKey(hostKey, sessionId)).context;
-  const preview = previewId === null ? null : findSubagent(model.turns, previewId);
+  const preview = findSubagent(model.turns, previewId, inspectFolded);
 
   if (preview !== null) return { ...preview, preview: true, follow: false };
-  const kept = findSubagent(model.turns, subagent?.id ?? null);
+  const kept = findSubagent(model.turns, subagent?.id ?? null, inspectFolded);
 
   return kept === null ? null : { ...kept, preview: false, follow: subagent?.follow === true };
 };
@@ -139,7 +150,7 @@ export const useSubagentTabKeys = (
   }, [key, kept]);
 };
 
-/** The Subagent's tab: its moon and agent type, and a close button back to Changes. */
+/** The Subagent's tab: its moon and agent type (in full on hover), and a close back to Changes. */
 export const SubagentTab = ({
   shown,
   harness,
@@ -150,22 +161,28 @@ export const SubagentTab = ({
   readonly onClose: () => void;
 }) => {
   const { subagent } = shown.card;
+  const name = subagent.agent ?? "Subagent";
 
   return (
     <span className="flex items-center" data-testid="output-tab-subagent">
-      <Button variant="secondary" className="text-text-strong gap-2" aria-pressed>
-        <SubagentMoon
-          index={shown.index}
-          working={subagent.status === "working"}
-          harness={harness}
-        />
-        <span className="max-w-40 truncate">{subagent.agent ?? "Subagent"}</span>
-        {shown.preview || shown.follow ? (
-          <span className="text-caption text-text-subtle" data-testid="subagent-tab-mode">
-            {shown.preview ? "preview" : "following"}
-          </span>
-        ) : null}
-      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button variant="secondary" className="text-text-strong gap-2" aria-pressed>
+            <SubagentMoon
+              index={shown.index}
+              working={subagent.status === "working"}
+              harness={harness}
+            />
+            <span className="max-w-40 truncate">{name}</span>
+            {shown.preview || shown.follow ? (
+              <span className="text-caption text-text-subtle" data-testid="subagent-tab-mode">
+                {shown.preview ? "preview" : "following"}
+              </span>
+            ) : null}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{name}</TooltipContent>
+      </Tooltip>
       <IconButton
         size="sm"
         label="Close subagent"

@@ -103,6 +103,10 @@ export const DomainEvent = Schema.TaggedUnion({
     reason: Schema.NullOr(Schema.String),
     /** Entering Limited: when the usage limit resets, null when unknown. */
     resetsAt: optionalNullable(Timestamp),
+    /** The seat at the quota stop, or null for a plain Agent Session. */
+    resetSeat: optionalNullable(Schema.String),
+    /** Only set when the hold was inferred entirely from Claude five-hour windows. */
+    fiveHourLimitAt: Schema.optionalKey(Timestamp),
   },
   SessionRenamed: { sessionId: SessionId, title: Schema.String },
   /** `PinSession`: when it was pinned, or null when unpinned (capability `session.pin`). */
@@ -168,7 +172,13 @@ export const DomainEvent = Schema.TaggedUnion({
    * server (capability `session.interrupt-requested`). Folded into `Turn.interruptUnconfirmedAt`.
    */
   InterruptUnconfirmed: { sessionId: SessionId, turnId: TurnId, at: Timestamp },
-  TurnEnded: { turn: Turn },
+  TurnEnded: {
+    turn: Turn,
+    /** The Daemon observed the reply preview; older ends defaulted a missing preview to null. */
+    replyPreviewKnown: Schema.optionalKey(Schema.Literal(true)),
+    /** An own AssistantMessage existed even though none produced a preview. */
+    replyWithoutPreview: Schema.optionalKey(Schema.Literal(true)),
+  },
 
   /** A Harness spawned a Subagent in a Turn (capability `session.subagents`). */
   SubagentStarted: { subagent: Subagent },

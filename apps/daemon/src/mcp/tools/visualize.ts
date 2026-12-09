@@ -8,6 +8,7 @@ import {
   validateVisualization,
 } from "@polaris/visualization";
 import { Effect, Schema } from "effect";
+import { findingRows } from "../../constellation/delivery/framing.ts";
 import { describeInputError, inputDecodeOptions } from "../inputIssues.ts";
 import type { VisualizationLog } from "../tokens.ts";
 import { jsonSchema, type BoundTool, type McpToolResult } from "./shared.ts";
@@ -21,10 +22,9 @@ const refused = (findings: ReadonlyArray<ConstellationFinding>): McpToolResult =
   content: [
     {
       type: "text",
-      text: [
-        ...findings.map((item) => `${item.code}: ${item.message}\nFix: ${item.fix}`),
-        "Next: Fix these and call visualize again.",
-      ].join("\n"),
+      text: [...findings.flatMap(findingRows), "Next: Fix these and call visualize again."].join(
+        "\n"
+      ),
     },
   ],
 });

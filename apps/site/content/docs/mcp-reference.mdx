@@ -21,7 +21,7 @@ The role of the session decides which tools it gets.
 | Catalog | Who gets it | Role tools |
 | --- | --- | --- |
 | Plain session | Every agent session that is not part of a constellation | The lead tools. Until `plan` starts a constellation, the other lead tools fail with `E-START-FIRST`. |
-| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `loop`, `retarget`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker` |
+| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `amend_attempt`, `loop`, `retarget`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker` |
 | Worker | The session that holds a task's attempt | `block`, `progress`, `waiting_on`, `ask`, `claim`, `propose`, `message`, `logbook_read`, `logbook_note`, `status` |
 | Inspector | A read-only session that checks one claim | `verdict` only |
 
@@ -81,6 +81,7 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 | [`review`](#review) | Lead | Lead, plain | No | Yes |
 | [`answer`](#answer) | Lead | Lead, plain | No | Yes |
 | [`message`](#message-lead) | Lead, worker | Lead, plain, worker | No | Yes |
+| [`amend_attempt`](#amend_attempt) | Lead | Lead, plain | No | Yes |
 | [`loop`](#loop) | Lead | Lead, plain | No | Yes |
 | [`retarget`](#retarget) | Lead | Lead, plain | No | Yes |
 | [`set_state`](#set_state) | Lead | Lead, plain | No | Yes |
@@ -801,6 +802,18 @@ Steers one worker, or sends a note to all of them.
 | `requestId` | string | no | |
 
 A worker's `message` takes `to` as a peer's short task id only.
+
+### `amend_attempt`
+
+Correct a working or blocked attempt without waiting for a claim. Polaris records the amendment in the task's logbook and queues it for the worker's next turn. It does not grant approval.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `task` | string | yes | Short task id or worker session name. |
+| `text` | string | yes | What the worker should change, up to 4,000 characters. |
+| `requestId` | string | no | Reuse the same key if you retry the same call. |
+
+Use `review` once the claim is in review. If the worker claims before receiving a queued amendment, `status` flags it; it expires when that attempt settles.
 
 ### `retarget`
 

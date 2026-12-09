@@ -14,7 +14,9 @@ import {
   workerBusy,
 } from "../resources/workerAdmission.ts";
 import type { StartupAbandoned } from "./composition/startupAbandoned.ts";
+import { limitHeld } from "./liveness/limitHeld.ts";
 import { graphEvent } from "../store/constellation.ts";
+import { currentLocalAssignment } from "../store/startupSessions.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { ConstellationRuntime, type ConstellationRuntimeService } from "./runtime.ts";
 
@@ -48,24 +50,10 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
             if (graphs.length === 0) return false;
             const model = yield* store.model;
 
-            return graphs.some((graph) => {
-              const record = model.constellations.get(graph.id);
-
-              return (
-                record !== undefined &&
-                record.graph.state !== "completed" &&
-                record.graph.state !== "archived" &&
-                record.graph.attempts.some(
-                  (attempt) =>
-                    attempt.sessionId === sessionId &&
-                    hooks.ownsAttempt?.(attempt) !== false &&
-                    (attempt.state === "working" || attempt.state === "blocked") &&
-                    record.graph.attempts.findLast((a) => a.taskId === attempt.taskId)?.id ===
-                      attempt.id &&
-                    !record.stale.has(attempt.id)
-                )
-              );
-            });
+            return graphs.some(
+              (graph) =>
+                currentLocalAssignment(model, sessionId, graph.id, hooks.ownsAttempt) !== null
+            );
           }),
         (sessionId) => store.hasStartupGraphs?.(sessionId) !== false
       );
@@ -230,9 +218,11 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
             .flatMap((r) => r.graph.attempts)
             .find((a) => a.id === attempt.id);
 
+          const session = model.sessions.get(attempt.sessionId);
+
           return (
-            (abandoned || current?.state === "blocked") &&
-            !workerBusy(model.sessions.get(attempt.sessionId))
+            (limitHeld(session) || abandoned || current?.state === "blocked") &&
+            !workerBusy(session)
           );
         });
 
@@ -241,7 +231,8 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
           attempt.sessionId,
           scope,
           hooks.acquireWorker(attempt.sessionId),
-          mayRelease
+          mayRelease,
+          () => ({ attemptId: attempt.id, mirrored: false, eligible: !abandoned })
         );
 
         working.set(attempt.id, {

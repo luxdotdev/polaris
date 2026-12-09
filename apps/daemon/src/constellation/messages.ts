@@ -5,13 +5,16 @@ import {
   type ConstellationCommand,
   ConstellationEvent,
   ConstellationQuestion,
+  LEAD_QUESTION_ATTEMPT_ID,
   MessageTarget,
   NotificationItem,
   QuestionDraft,
   type QuestionRoute,
   type SessionId,
   type SessionState,
+  type TurnId,
   Task,
+  type TaskDefinition,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { ConstellationContext, GraphCommand } from "../engine/constellation.inputs.ts";
@@ -24,7 +27,7 @@ import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
 import { HELD_PER_TASK, holdForNextAttempt, liveWorkers, waitingFor } from "./heldMessages.ts";
 import { fixRound } from "./loop/plan.ts";
-import { validateGraph, validateTaskId } from "./plan.ts";
+import { questionRef, taskRef, validateGraph, validateTaskId } from "./plan.ts";
 import { activeAttempt, latestAttempt } from "./projections.ts";
 
 /**
@@ -62,7 +65,7 @@ const targetFindings = (d: GraphDecision, attemptId: AttemptId): Attempt | null 
 };
 
 /** Who an operator message is from: the user, the attached Navigator, or the Lead. */
-const sender = (d: GraphDecision) => {
+const sender = (d: GraphDecision): "user" | "navigator" | "lead" => {
   if (d.ctx.binding.kind === "user") return "user";
 
   return d.ctx.binding.sessionId === d.record.graph.navigatorSessionId ? "navigator" : "lead";
@@ -138,15 +141,95 @@ export const withQuestionId = (
   });
 };
 
-/** Queues a worker's question for the Lead's digest, with its routing recorded beside it. */
-export const ask = (d: GraphDecision, attemptId: AttemptId, question: ConstellationQuestion) =>
-  d.notify(
-    NotificationItem.cases.Question.make({
-      attemptId,
-      question,
-      routedTo: routeOf(d.record.graph, question, d.ctx.navigatorState),
-    })
+/** Queues a question with its route recorded beside it. */
+export const ask = (
+  d: GraphDecision,
+  attemptId: AttemptId,
+  question: ConstellationQuestion,
+  leadTurnId?: TurnId
+) => {
+  const fields = {
+    attemptId,
+    question,
+    routedTo: routeOf(d.record.graph, question, d.ctx.navigatorState),
+  };
+
+  return d.notify(
+    NotificationItem.cases.Question.make(
+      leadTurnId === undefined ? fields : { ...fields, leadTurnId }
+    )
   );
+};
+
+export const leadAsk = (d: GraphDecision, { text, blocking }: GraphCommand<"LeadAsk">) => {
+  const { graph } = d.record;
+  const { binding, leadTurnId } = d.ctx;
+
+  if (binding.kind !== "session" || binding.sessionId !== graph.leadSessionId) {
+    d.reject(
+      "E-AUTHORITY",
+      "Only the current Lead can ask here",
+      "Use the current Lead's ask tool."
+    );
+  } else if (graph.navigatorSessionId == null) {
+    d.reject(
+      "E-NO-NAVIGATOR",
+      "The Lead's ask tool requires an attached Navigator",
+      "Ask the user directly in your Turn when you have no Navigator."
+    );
+  } else {
+    const draft = new QuestionDraft({ to: "user", text, blocking });
+    const question = withQuestionId(d.record, LEAD_QUESTION_ATTEMPT_ID, draft);
+
+    ask(d, LEAD_QUESTION_ATTEMPT_ID, question, leadTurnId);
+  }
+};
+
+const checkNavigatorTarget = (d: GraphDecision) => {
+  const { binding } = d.ctx;
+  const graph = d.record.graph;
+
+  if (binding.kind !== "session" || binding.sessionId !== graph.leadSessionId)
+    d.reject(
+      "E-AUTHORITY",
+      "Only the Lead sends a Navigator message here",
+      "Send a Turn to the Navigator instead."
+    );
+  else if (graph.navigatorSessionId == null)
+    d.reject(
+      "E-TARGET",
+      "This Constellation has no attached Navigator",
+      "Continue with the Lead or message a worker by Task id."
+    );
+};
+
+const checkAmendment = (d: GraphDecision, command: GraphCommand<"Message">) => {
+  const { binding } = d.ctx;
+  const { graph } = d.record;
+  const target = command.target;
+
+  if (
+    binding.kind !== "session" ||
+    binding.sessionId !== graph.leadSessionId ||
+    (command.authority !== undefined && command.authority !== "conversation")
+  )
+    d.reject(
+      "E-AUTHORITY",
+      "Only the current Lead can amend an Attempt as conversation",
+      "Use amend_attempt as the current Lead; only the user can grant approvals."
+    );
+  else if (
+    !Predicate.isTagged(target, "Worker") ||
+    !graph.attempts.some(
+      (a) => a.id === target.attemptId && (a.state === "working" || a.state === "blocked")
+    )
+  )
+    d.reject(
+      "E-AMEND-STATE",
+      "The amendment requires a working or blocked Attempt",
+      "Read status. Use message for a worker that has not started its next Attempt, or review a Claim already in review."
+    );
+};
 
 export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
   if (
@@ -161,22 +244,30 @@ export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
     );
   const target = command.target;
 
+  if (command.amend === true) checkAmendment(d, command);
+
+  if (Predicate.isTagged(target, "Navigator")) checkNavigatorTarget(d);
   const settled = Predicate.isTagged(target, "Worker") ? targetFindings(d, target.attemptId) : null;
 
   if (d.findings.length > 0) return;
   const fields = d.fields();
   const id = `${fields.constellationId}:${fields.revision}:message`;
+
+  const sent = {
+    ...fields,
+    id,
+    authority: command.authority ?? "conversation",
+    target: command.target,
+    text: command.text,
+    questionId: null,
+    actor: d.actor(),
+    by: sender(d),
+  };
+
   d.emit(
-    ConstellationEvent.cases.OperatorMessageSent.make({
-      ...fields,
-      id,
-      authority: command.authority ?? "conversation",
-      target: command.target,
-      text: command.text,
-      questionId: null,
-      actor: d.actor(),
-      by: sender(d),
-    })
+    ConstellationEvent.cases.OperatorMessageSent.make(
+      command.amend === true ? { ...sent, amend: true } : sent
+    )
   );
 
   if (settled !== null) holdForNextAttempt(d, id, settled);
@@ -235,7 +326,7 @@ const openQuestion = (d: GraphDecision, attemptId: AttemptId, questionId: string
   ) {
     d.reject(
       "E-QUESTION-CLOSED",
-      `Question ${questionId} closed when Attempt ${attemptId} settled`,
+      `Question ${questionRef(questionId)} closed when Attempt ${attemptId} settled`,
       "Message the Task's current worker if the answer still matters."
     );
 
@@ -274,6 +365,48 @@ export const escalate = (d: GraphDecision, command: GraphCommand<"Escalate">) =>
     );
 };
 
+/** An accepted proposal declares its Task, when the graph still takes it. */
+const acceptProposal = (d: GraphDecision, proposalId: string, proposed: TaskDefinition) => {
+  const drafted = new Task({ ...taskData(proposed), revision: 0, canceled: false });
+
+  const task = new Task({
+    ...taskData(proposed),
+    round: fixRound(d.record.graph, [...d.record.graph.tasks, drafted], drafted.id),
+    revision: 0,
+    canceled: false,
+  });
+
+  validateTaskId(
+    d,
+    task.id,
+    "Decline the proposal and propose a Task id of letters, digits, - and _."
+  );
+
+  if (task.sweep !== null)
+    d.reject(
+      "E-SWEEP-PROPOSAL",
+      `Proposed Task ${taskRef(task.id)} declares paired Sweeps`,
+      "Decline the proposal and declare the review Task with plan, which declares its worker Tasks."
+    );
+
+  if (d.record.graph.tasks.some((t) => t.id === task.id))
+    d.reject(
+      "E-TASK-EXISTS",
+      `Task ${taskRef(task.id)} already exists`,
+      "Decline the proposal and propose a fresh Task id."
+    );
+  validateGraph(d, [...d.record.graph.tasks, task]);
+
+  if (d.findings.length === 0)
+    d.emit(
+      ConstellationEvent.cases.ProposalAccepted.make({
+        ...d.fields(),
+        proposalId,
+        task,
+      })
+    );
+};
+
 export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
   if (Predicate.isTagged(command.action, "Proposal")) {
     const proposal = d.record.proposals.get(command.action.proposalId);
@@ -301,44 +434,7 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
       return;
     }
 
-    const drafted = new Task({ ...taskData(proposal.task), revision: 0, canceled: false });
-
-    const task = new Task({
-      ...taskData(proposal.task),
-      round: fixRound(d.record.graph, [...d.record.graph.tasks, drafted], drafted.id),
-      revision: 0,
-      canceled: false,
-    });
-
-    validateTaskId(
-      d,
-      task.id,
-      "Decline the proposal and propose a Task id of letters, digits, - and _."
-    );
-
-    if (task.sweep !== null)
-      d.reject(
-        "E-SWEEP-PROPOSAL",
-        `Proposed Task ${task.id} declares paired Sweeps`,
-        "Decline the proposal and declare the review Task with plan, which declares its worker Tasks."
-      );
-
-    if (d.record.graph.tasks.some((t) => t.id === task.id))
-      d.reject(
-        "E-TASK-EXISTS",
-        `Task ${task.id} already exists`,
-        "Decline the proposal and propose a fresh Task id."
-      );
-    validateGraph(d, [...d.record.graph.tasks, task]);
-
-    if (d.findings.length === 0)
-      d.emit(
-        ConstellationEvent.cases.ProposalAccepted.make({
-          ...d.fields(),
-          proposalId: command.action.proposalId,
-          task,
-        })
-      );
+    acceptProposal(d, command.action.proposalId, proposal.task);
 
     return;
   }
@@ -349,19 +445,31 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
   if (question === undefined || !mayAnswer(d, question)) return;
 
   const fields = d.fields();
+  const addressedToLead = attemptId === LEAD_QUESTION_ATTEMPT_ID;
+
   d.emit(
     ConstellationEvent.cases.OperatorMessageSent.make({
       ...fields,
       id: `${fields.constellationId}:${fields.revision}:answer`,
       authority: "conversation",
-      target: MessageTarget.cases.Worker.make({ attemptId }),
+      target: addressedToLead
+        ? MessageTarget.cases.Lead.make({})
+        : MessageTarget.cases.Worker.make({ attemptId }),
       text,
       questionId,
       actor: d.actor(),
       by: sender(d),
     })
   );
-  d.notify(
-    NotificationItem.cases.QuestionAnswered.make({ attemptId, questionId, text, actor: d.actor() })
-  );
+
+  // The Lead receives its own answer directly; only worker answers also need the Lead digest.
+  if (!addressedToLead)
+    d.notify(
+      NotificationItem.cases.QuestionAnswered.make({
+        attemptId,
+        questionId,
+        text,
+        actor: d.actor(),
+      })
+    );
 };

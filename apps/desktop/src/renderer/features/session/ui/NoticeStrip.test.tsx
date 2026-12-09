@@ -1,12 +1,19 @@
 import "../../../test/dom.testing.ts";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApprovalRequest, SubagentId } from "@polaris/protocol";
 import { subagentMoon } from "@polaris/ui";
 import { afterEach, describe, expect, test } from "bun:test";
 import { approval } from "../../../store/fixtures.testing.ts";
 import { type NoticeInput, notices } from "../model/notices.ts";
 import type { TodoList } from "../model/todoList.ts";
-import { NoticeStrip } from "./NoticeStrip.tsx";
+import {
+  dismissUsage,
+  type UsageDismissal,
+  type UsageLowInput,
+  usageLow,
+} from "../model/usageLow.ts";
+import { useState } from "react";
+import { NoticeStrip, usageWords } from "./NoticeStrip.tsx";
 
 afterEach(() => cleanup());
 
@@ -18,6 +25,7 @@ const todo: TodoList = {
   ],
   current: 1,
   label: "Writing the tests",
+  count: "2 of 3",
   done: 1,
 };
 
@@ -46,22 +54,92 @@ const show = (patch: Partial<NoticeInput>) =>
   );
 
 describe("the todo list in the notice strip", () => {
-  test("sits under Working with the item in progress and its count, and opens to the checklist", () => {
+  test("the working line reads the item in progress and its count, and opens the checklist", () => {
     show({ working: true, todo });
 
-    const row = screen.getByTestId("notice-todo");
+    const strip = screen.getByTestId("notice-strip");
+    const line = within(strip).getByTestId("notice-todo");
 
-    expect(row.textContent).toContain("Writing the tests");
-    expect(row.textContent).toContain("2 of 3");
-    expect(screen.queryByTestId("notice-more")).toBeNull();
+    expect(line.textContent).toContain("Writing the tests");
+    expect(line.textContent).toContain("· 2 of 3");
+    expect(line.textContent).toContain("1m 12s");
+    expect(line.textContent).not.toContain("is working");
+    expect(within(line).getByText("Stop")).not.toBeNull();
+    expect(strip.children).toHaveLength(1);
     expect(screen.queryByTestId("todo-list")).toBeNull();
 
-    fireEvent.click(within(row).getByTestId("todo-toggle"));
+    fireEvent.click(within(line).getByTestId("todo-toggle"));
 
     const list = screen.getByTestId("todo-list");
 
+    expect(strip.contains(list)).toBe(false);
     expect(list.textContent).toContain("Read the notice strip");
     expect(list.textContent).toContain("Run the checks");
+  });
+
+  test("the keyboard opens an overflowing checklist, scrolls it to its last item, and Escape returns to the line", async () => {
+    const steps = Array.from({ length: 40 }, (_, n) => ({
+      text: `Step ${n + 1} of the long synthetic list`,
+      status:
+        n < 20
+          ? ("completed" as const)
+          : n === 20
+            ? ("in-progress" as const)
+            : ("pending" as const),
+      detail: null,
+    }));
+
+    let stops = 0;
+
+    render(
+      <NoticeStrip
+        harness="claude"
+        notices={notices({
+          ...quiet,
+          working: true,
+          todo: { ...todo, steps, current: 20, count: "21 of 40" },
+        })}
+        working={{ elapsed: "1m 12s", onStop: () => (stops += 1) }}
+        onUnqueue={() => undefined}
+        onCompact={null}
+        onDismissContext={() => undefined}
+        onSwitchModel={() => undefined}
+      />
+    );
+
+    const toggle = screen.getByTestId("todo-toggle");
+
+    toggle.focus();
+    fireEvent.click(toggle);
+
+    const list = screen.getByRole("dialog", { name: "To-do list, 21 of 40" });
+
+    expect(list.contains(document.activeElement)).toBe(true);
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 611 });
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 1388 });
+
+    fireEvent.keyDown(document.activeElement ?? list, { key: "PageDown" });
+    expect(list.scrollTop).toBe(571);
+    fireEvent.keyDown(document.activeElement ?? list, { key: "PageDown" });
+    fireEvent.keyDown(document.activeElement ?? list, { key: "ArrowDown" });
+    expect(list.scrollTop).toBe(1388 - 611);
+    fireEvent.keyDown(document.activeElement ?? list, { key: "Home" });
+    expect(list.scrollTop).toBe(0);
+
+    fireEvent.keyDown(document.activeElement ?? list, { key: "Escape" });
+
+    expect(screen.queryByTestId("todo-list")).toBeNull();
+    // A boolean: bun's diff of a DOM node dumps the whole document, seconds per poll.
+    await waitFor(() => expect(document.activeElement === toggle).toBe(true));
+    expect(stops).toBe(0);
+  });
+
+  test("hovering the line shows the whole item in progress", () => {
+    const label = "Rewrite the synthetic importer so every long field survives a narrow window";
+
+    show({ working: true, todo: { ...todo, label } });
+
+    expect(screen.getByTestId("todo-toggle").getAttribute("title")).toBe(label);
   });
 
   test("waits behind an approval's +n", () => {
@@ -110,5 +188,149 @@ describe("an approval in the notice strip", () => {
 
     expect(row.textContent).toContain("Claude Code wants to run");
     expect(row.querySelector("[data-slot=celestial]")).toBeNull();
+  });
+});
+
+type Limit = UsageLowInput["limits"][number];
+
+const NOW = Date.parse("2026-12-07T10:00:00.000Z");
+
+const window_ = (patch: Partial<Limit>): Limit => ({
+  provider: "claude",
+  account: null,
+  source: "harness",
+  harness: "claude",
+  kind: "weekly",
+  scope: "Opus",
+  windowMinutes: 10_080,
+  usedPercent: 92,
+  status: "ok",
+  resetsAt: "2026-12-09T10:00:00.000Z",
+  observedAt: "2026-12-07T09:00:00.000Z",
+  plan: "max",
+  weeklyPerSession: null,
+  ...patch,
+});
+
+/** The composer's part in it: closes kept in state, as `SessionComposer` keeps them. */
+const Strip = (props: {
+  readonly limits: ReadonlyArray<Limit>;
+  readonly now?: number;
+  readonly contextShare?: number;
+}) => {
+  const [dismissed, setDismissed] = useState<ReadonlyArray<UsageDismissal>>([]);
+  const now = props.now ?? NOW;
+
+  const low = usageLow({
+    limits: props.limits,
+    hostKey: "studio",
+    harness: "claude",
+    model: "opus",
+    dismissed,
+    now,
+  });
+
+  return (
+    <NoticeStrip
+      harness="claude"
+      notices={notices({ ...quiet, contextShare: props.contextShare ?? null, usage: low })}
+      working={undefined}
+      onUnqueue={() => undefined}
+      onCompact={null}
+      onDismissContext={() => undefined}
+      onDismissUsage={(l) => setDismissed((d) => dismissUsage(d, l, "studio"))}
+      onSwitchModel={() => undefined}
+      now={now}
+    />
+  );
+};
+
+const usageRow = () => screen.getByTestId("notice-usage");
+
+describe("usage running low in the notice strip", () => {
+  const words = (patch: Partial<Limit>) => {
+    const low = usageLow({
+      limits: [window_(patch)],
+      hostKey: "studio",
+      harness: "claude",
+      model: "opus",
+      dismissed: [],
+      now: NOW,
+    });
+
+    return low === null ? null : usageWords(low, NOW);
+  };
+
+  test("says what's left, the window and its reset", () => {
+    expect(words({ usedPercent: 92 })).toEqual({
+      title: "Usage 8% left",
+      detail: "Weekly (Opus) · resets in 2d",
+    });
+  });
+
+  test("a status-only warning and a reached window say so in words", () => {
+    expect(words({ usedPercent: null, status: "warning" })?.title).toBe(
+      "Near the weekly (Opus) limit"
+    );
+    expect(words({ usedPercent: 100 })).toEqual({
+      title: "Weekly (Opus) limit reached",
+      detail: "resets in 2d",
+    });
+  });
+
+  test("a status-only warning draws a dial, not a meter", () => {
+    render(<Strip limits={[window_({ usedPercent: null, status: "warning" })]} />);
+
+    expect(within(usageRow()).getByTestId("usage-status-glyph")).not.toBeNull();
+    expect(usageRow().querySelector("[data-slot='context-ring']")).toBeNull();
+  });
+
+  test("waits behind the context bar, and +1 opens it under the bar", () => {
+    render(<Strip limits={[window_({ usedPercent: 93 })]} contextShare={0.95} />);
+
+    expect(screen.queryByTestId("notice-usage")).toBeNull();
+    fireEvent.click(screen.getByTestId("notice-more"));
+
+    expect(screen.getByTestId("notice-context")).not.toBeNull();
+    expect(usageRow().textContent).toContain("Usage 7% left");
+  });
+
+  test("closing one window shows the next one low", () => {
+    render(
+      <Strip
+        limits={[
+          window_({ kind: "five-hour", scope: null, usedPercent: 93 }),
+          window_({ usedPercent: 92 }),
+        ]}
+      />
+    );
+
+    expect(usageRow().textContent).toContain("5-hour");
+    fireEvent.click(within(usageRow()).getByLabelText("Close"));
+
+    expect(usageRow().textContent).toContain("Weekly (Opus)");
+    fireEvent.click(within(usageRow()).getByLabelText("Close"));
+
+    expect(screen.queryByTestId("notice-strip")).toBeNull();
+  });
+
+  test("a closed warning returns in the window's next cycle", () => {
+    const before = [window_({ usedPercent: 95 })];
+    const { rerender } = render(<Strip limits={before} />);
+
+    fireEvent.click(within(usageRow()).getByLabelText("Close"));
+    expect(screen.queryByTestId("notice-usage")).toBeNull();
+
+    const next = [window_({ usedPercent: 95, resetsAt: "2026-12-16T10:00:00.000Z" })];
+
+    rerender(<Strip limits={next} now={Date.parse("2026-12-09T10:00:00.000Z")} />);
+    expect(usageRow().textContent).toContain("Usage 5% left");
+  });
+
+  test("a reached window has Switch model and no close", () => {
+    render(<Strip limits={[window_({ usedPercent: 100 })]} />);
+
+    expect(within(usageRow()).getByText("Switch model")).not.toBeNull();
+    expect(within(usageRow()).queryByLabelText("Close")).toBeNull();
   });
 });

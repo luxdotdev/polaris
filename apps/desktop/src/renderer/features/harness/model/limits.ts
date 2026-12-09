@@ -20,6 +20,12 @@ const ORDER = ["five-hour", "weekly"];
 /** While a session of the Harness runs, values fresher than this read "live". */
 const LIVE_MS = 5 * 60_000;
 
+/** Readings left once CodexBar's switch is confirmed off on their Host: its rows go at once. */
+export const withoutCodexBar = <L extends { readonly source: string }>(
+  limits: ReadonlyArray<L>,
+  codexBarOff: boolean
+): ReadonlyArray<L> => (codexBarOff ? limits.filter((l) => l.source !== "codexbar") : limits);
+
 export const windowName = (limit: LimitData) => {
   const base = WINDOW_NAMES.get(limit.kind) ?? limit.kind;
 
@@ -32,9 +38,18 @@ const rank = (limit: LimitData) => {
   return (at === -1 ? ORDER.length : at) * 2 + (limit.scope === null ? 0 : 1);
 };
 
-/** One Harness's windows, whole-plan first, five-hour before weekly. */
-export const limitsFor = (limits: ReadonlyArray<LimitData>, harness: HarnessKind) =>
-  limits.filter((l) => l.harness === harness).toSorted((a, b) => rank(a) - rank(b));
+/**
+ * One Harness's windows, whole-plan first, five-hour before weekly: its own login's readings,
+ * or CodexBar's for one account when the Harness reported none.
+ */
+export const limitsFor = (limits: ReadonlyArray<LimitData>, harness: HarnessKind) => {
+  const mine = limits.filter((l) => l.harness === harness);
+  const own = mine.filter((l) => l.source === "harness");
+  const newest = mine.toSorted((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+  const shown = own.length > 0 ? own : mine.filter((l) => l.account === newest?.account);
+
+  return shown.toSorted((a, b) => rank(a) - rank(b));
+};
 
 /** "3m", "40m", "2h", "3d". */
 export const shortDuration = (ms: number): string => {
@@ -144,11 +159,3 @@ export const limitHint = (
 
   return [...lines, fresh].filter((p) => p !== null).join(" · ");
 };
-
-/** Replaces the window with the same key (harness, kind, scope) with its latest value. */
-export const upsertLimit = (limits: ReadonlyArray<LimitData>, next: LimitData) => [
-  ...limits.filter(
-    (l) => !(l.harness === next.harness && l.kind === next.kind && l.scope === next.scope)
-  ),
-  next,
-];

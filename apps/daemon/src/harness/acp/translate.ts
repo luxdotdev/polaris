@@ -5,8 +5,13 @@
  * text, a new message id) or the Turn ends; then it is completed once.
  */
 import { type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
+import { Option } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
+import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
+import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
+import { type CursorTodoUpdate, cursorTodoList, isCursorTodoCall } from "./cursorTodos.ts";
+import { isStepsCall, stepEntries } from "./steps.ts";
 
 type ToolItemStatus = "running" | "completed" | "failed" | "declined";
 
@@ -23,7 +28,17 @@ interface ToolCallState {
   declined: boolean;
 }
 
-export interface TranslatorHooks {
+interface TrackedToolCall extends ToolCallState {
+  readonly announcement: P.ToolCallFields | undefined;
+  readonly cursorTodo: boolean;
+}
+
+interface CommandSource {
+  readonly harness?: AcpKind;
+  readonly fxOutput?: FxCommandOutput | undefined;
+}
+
+export interface TranslatorHooks extends CommandSource {
   readonly emit: (event: HarnessEvent) => void;
   readonly onModeChanged: (modeId: string) => void;
   readonly onConfigOptions: (options: ReadonlyArray<P.ConfigOption>) => void;
@@ -76,20 +91,63 @@ const TOOL_KINDS = new Map<P.ToolKind, ToolKind>([
   ["fetch", "fetch"],
 ]);
 
+const fxExitCode = (
+  result: NonNullable<ReturnType<typeof fxCommandResult>>,
+  replay: string | null
+) => {
+  const { exit_code, signal, timed_out } = result.result;
+
+  if (timed_out || signal !== null) return null;
+
+  if (exit_code === 0 && result.backgroundTaskId !== null && replay === null) return null;
+
+  return exit_code;
+};
+
+const commandItem = (
+  fields: P.ToolCallFields,
+  status: ToolItemStatus,
+  cwd: string,
+  source: CommandSource
+) => {
+  const fx = source.harness === "fx";
+
+  const native =
+    fx && (status === "completed" || status === "failed") ? fxCommandResult(fields) : null;
+
+  const result = native?.result;
+
+  const replay =
+    native !== null && native.backgroundTaskId !== null
+      ? (source.fxOutput?.(native.result) ?? null)
+      : null;
+
+  const item = {
+    id: fields.toolCallId,
+    command:
+      result?.command ?? P.shellCommand(fields) ?? (fields.title || fields.name || "command"),
+    cwd: result?.cwd ?? cwd,
+    output: replay ?? contentText(fields.content),
+    backgroundTaskId: native?.backgroundTaskId ?? null,
+    exitCode: fx ? (native === null ? null : fxExitCode(native, replay)) : P.exitCode(fields),
+    status,
+  };
+
+  return TurnItem.cases.CommandExecution.make(
+    fx ? { ...item, processFinished: native !== null } : item
+  );
+};
+
 /** A tool call as the `TurnItem` it reads best as. */
-export const toolCallItem = (state: ToolCallState, cwd: string): TurnItem => {
+export const toolCallItem = (
+  state: ToolCallState,
+  cwd: string,
+  source: CommandSource = {}
+): TurnItem => {
   const { fields } = state;
   const status = toolStatus(state);
 
-  if (fields.kind === "execute")
-    return TurnItem.cases.CommandExecution.make({
-      id: fields.toolCallId,
-      command: P.shellCommand(fields) ?? (fields.title || fields.name || "command"),
-      cwd,
-      output: contentText(fields.content),
-      exitCode: P.exitCode(fields),
-      status,
-    });
+  if (fields.kind === "execute") return commandItem(fields, status, cwd, source);
   const changes = fields.kind === "edit" || fields.kind === "delete" || fields.kind === "move";
 
   if (changes && fileChanges(fields).length > 0)
@@ -122,7 +180,7 @@ const planItem = (id: string, entries: ReadonlyArray<P.PlanEntry>) =>
     explanation: null,
   });
 
-/** Merges an update into what is known of a tool call; `null` and absent leave a field as it was. */
+/** Merges a partial tool update. fx's command result belongs to the update that reports it. */
 const merge = (
   previous: P.ToolCallFields | undefined,
   update: P.ToolCallFields
@@ -139,12 +197,15 @@ const merge = (
         locations: update.locations ?? previous.locations,
         rawInput: update.rawInput ?? previous.rawInput,
         rawOutput: update.rawOutput ?? previous.rawOutput,
+        command_result: update.command_result,
         _meta: update._meta ?? previous._meta,
       };
 
 export interface Translator {
   /** Applies one decoded update; Turn items are dropped while no Turn is open. */
   readonly update: (turnId: TurnId | null, update: P.SessionUpdate) => void;
+  /** Applies Cursor's out-of-band to-do update for an announced tool call in this Turn. */
+  readonly updateCursorTodos: (turnId: TurnId, update: CursorTodoUpdate) => void;
   /** Records a tool call the agent asks permission for (it may not have been announced). */
   readonly toolCall: (turnId: TurnId, fields: P.ToolCallFields) => void;
   /** Fields received through session/update for this tool call. */
@@ -164,11 +225,9 @@ export const newTranslator = (
   let segments = 0;
   let errors = 0;
   let plan: ReadonlyArray<P.PlanEntry> | null = null;
+  const applyCursorTodos = hooks.harness === "cursor" ? cursorTodoList() : null;
 
-  const toolCalls = new Map<
-    string,
-    ToolCallState & { announcement: P.ToolCallFields | undefined }
-  >();
+  const toolCalls = new Map<string, TrackedToolCall>();
 
   const closeSegment = (turnId: TurnId) => {
     if (segment === null) return;
@@ -210,8 +269,24 @@ export const newTranslator = (
     hooks.emit(ItemDelta({ turnId, itemId: segment.id, field: "text", text }));
   };
 
-  const emitToolCall = (turnId: TurnId, state: ToolCallState) => {
-    const item = toolCallItem(state, cwd);
+  const setPlan = (turnId: TurnId, entries: ReadonlyArray<P.PlanEntry>) => {
+    plan = entries;
+    hooks.emit(ItemUpdated({ turnId, item: planItem(`${turnId}:plan`, plan) }));
+  };
+
+  const emitToolCall = (turnId: TurnId, state: TrackedToolCall) => {
+    if (state.cursorTodo) return;
+
+    // agy's to-do tool is the Turn's plan, not a tool row.
+    if (isStepsCall(state.fields)) {
+      const entries = stepEntries(state.fields);
+
+      if (!state.declined && Option.isSome(entries)) setPlan(turnId, entries.value);
+
+      return;
+    }
+
+    const item = toolCallItem(state, cwd, hooks);
 
     hooks.emit(
       toolStatus(state) === "running"
@@ -228,6 +303,8 @@ export const newTranslator = (
       fields: merge(previous?.fields, fields),
       announcement: announced ? merge(previous?.announcement, fields) : previous?.announcement,
       declined: previous?.declined ?? false,
+      cursorTodo:
+        previous?.cursorTodo === true || (applyCursorTodos !== null && isCursorTodoCall(fields)),
     };
 
     toolCalls.set(fields.toolCallId, state);
@@ -244,9 +321,7 @@ export const newTranslator = (
       case "tool_call_update":
         return applyToolCall(turnId, update, true);
       case "plan":
-        plan = update.entries;
-
-        return hooks.emit(ItemUpdated({ turnId, item: planItem(`${turnId}:plan`, plan) }));
+        return setPlan(turnId, update.entries);
       case "notice":
         if (update.severity !== "error") return;
         closeSegment(turnId);
@@ -286,6 +361,17 @@ export const newTranslator = (
         default:
           if (turnId !== null) turnUpdate(turnId, update);
       }
+    },
+    updateCursorTodos: (turnId, update) => {
+      const call = toolCalls.get(update.toolCallId);
+
+      if (
+        applyCursorTodos !== null &&
+        call?.cursorTodo &&
+        !call.declined &&
+        call.announcement !== undefined
+      )
+        setPlan(turnId, applyCursorTodos(update));
     },
     toolCall: (turnId, fields) => {
       if (!toolCalls.has(fields.toolCallId)) applyToolCall(turnId, fields, false);

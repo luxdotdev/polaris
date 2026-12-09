@@ -22,6 +22,9 @@ export const Capability = Schema.Literals([
   "constellation.logbook",
   /** A Navigator above the Lead: its settings, events and Watch Turn trigger (ADR 0124). */
   "constellation.navigator",
+  /** Operator messages can target the Navigator (ENG-1276). */
+  "constellation.navigator-messages",
+  "constellation.prose-checks",
   /** Loops (ADR 0122): the `Loop*` events, `constellation.loop` and Loop notifications. */
   "constellation.loops",
   /** The `LeadTargetChanged` event: a Lead retargets its lead branch or checkout (ADR 0099). */
@@ -92,6 +95,8 @@ export const Capability = Schema.Literals([
    * Lead, registers its devices for Needs You (`devices.registerPush`), and `shares.mute`.
    */
   "shares.contributor",
+  /** A shared session stream carries just its Lead notification eligibility. */
+  "shares.session-attention",
   /**
    * Remote Agents (ADR 0124): `remoteAgents.*`, and the `RemoteAgentRpcs` group a Polaris
    * Gateway calls over the relay. Advertised only when the Daemon serves them.
@@ -306,6 +311,12 @@ export const Capability = Schema.Literals([
   "simulator",
   /** `usage.query` and `usage.watch`: Usage and Plan Limits on this Host. */
   "usage",
+  /** Plan Limits carry provider, account and source; the Harness can be null (ADR 0128). */
+  "usage.plan-limit-sources",
+  /** `usage.watch` can remove a previously reported Plan Limit. */
+  "usage.plan-limit-removals",
+  /** `PlanLimitRemoved` can name any kind and one exact scope. */
+  "usage.plan-limit-window-removals",
   /**
    * The Review commands and events below each need their capability on both
    * sides: a Daemon sends their events only to Clients that announced it.

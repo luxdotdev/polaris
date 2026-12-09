@@ -87,21 +87,44 @@ type Message = Extract<TurnItem, { readonly _tag: "AssistantMessage" }>;
 const isMessage = (item: TurnItem): item is Message =>
   Predicate.isTagged(item, "AssistantMessage") && item.text.trim() !== "";
 
-export const subagentCard = (view: SubagentView, call: ToolCall | undefined): SubagentCard => {
-  const done = view.items.map(completedItemView);
-  const live = [...view.live].map(([id, item]) => liveItemView(id, item));
-  const working = view.subagent.status === "working";
+const foldedMessage = (item: TurnItem | null) =>
+  Predicate.isTagged(item, "AssistantMessage") && item.folded === true;
+
+const subagentReport = (view: SubagentView, call: ToolCall | undefined, inspectFolded: boolean) => {
   const handed = view.subagent.report ?? null;
-  const last = working || handed !== null ? undefined : view.items.findLast(isMessage);
-  const report = handed ?? (working ? null : (last?.text ?? resultText(call?.output)));
-  // The report shows on its own under the card; the transcript keeps everything else.
-  const shown = last === undefined ? done : done.filter((i) => i.id !== last.id);
+
+  if (handed !== null || view.subagent.status === "working") return { text: handed };
+  const last = view.items.findLast(isMessage);
+
+  // A folded final message must not fall back to the Agent call's copy of the result.
+  if (last !== undefined && !inspectFolded && foldedMessage(last)) return { text: null };
+
+  return { text: last?.text ?? resultText(call?.output), itemId: last?.id };
+};
+
+export const subagentCard = (
+  view: SubagentView,
+  call: ToolCall | undefined,
+  inspectFolded = false
+): SubagentCard => {
+  const { text: report, itemId } = subagentReport(view, call, inspectFolded);
+
+  // The report shows on its own under the card; the transcript keeps everything else visible.
+  const done = view.items.flatMap((item) =>
+    item.id === itemId || (!inspectFolded && foldedMessage(item)) ? [] : [completedItemView(item)]
+  );
+
+  const live = [...view.live].flatMap(([id, item]) =>
+    !inspectFolded && foldedMessage(item.item) ? [] : [liveItemView(id, item)]
+  );
+
+  const working = view.subagent.status === "working";
 
   return {
     id: view.subagent.id,
     subagent: view.subagent,
     task: taskOf(call),
-    entries: withLiveWell(groupItems([...shown, ...live]), working),
+    entries: withLiveWell(groupItems([...done, ...live]), working),
     report,
     activity: working ? activityOf(live, done) : null,
   };
@@ -179,7 +202,8 @@ export type SubagentRoster = ReturnType<typeof subagentRoster>;
 /** A Subagent of any Turn as Output's Subagent tab shows it, with its moon; null once it's gone. */
 export const findSubagent = (
   turns: ReadonlyArray<TurnView>,
-  id: string | null
+  id: string | null,
+  inspectFolded = false
 ): { readonly card: SubagentCard; readonly index: number } | null => {
   if (id === null) return null;
 
@@ -194,7 +218,7 @@ export const findSubagent = (
       (i): i is ToolCall => Predicate.isTagged(i, "ToolCall") && i.id === parent
     );
 
-    return { card: subagentCard(view, call), index };
+    return { card: subagentCard(view, call, inspectFolded), index };
   }
 
   return null;

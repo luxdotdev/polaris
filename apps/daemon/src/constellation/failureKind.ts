@@ -1,4 +1,5 @@
 import type { FailureKind, HarnessKind, PlanLimit } from "@polaris/protocol";
+import { isActiveHarnessLimit } from "../usage/service.ts";
 
 const CAPACITY =
   /\b(at capacity|usage limit|rate limit|quota|overloaded|too many requests|try a different model|plan limit|budget exceeded|insufficient_quota|429)\b/i;
@@ -32,7 +33,10 @@ export const capacityResetsAt = (
 ): string | null =>
   limits
     .flatMap((l) =>
-      l.harness === harness && l.status === "reached" && l.resetsAt !== null && l.resetsAt > now
+      isActiveHarnessLimit(harness, l) &&
+      l.status === "reached" &&
+      l.resetsAt !== null &&
+      l.resetsAt > now
         ? [l.resetsAt]
         : []
     )

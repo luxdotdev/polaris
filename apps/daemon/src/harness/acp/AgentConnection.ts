@@ -1,24 +1,26 @@
 /**
  * One ACP agent process and its JSON-RPC connection (newline-delimited JSON on
  * stdio). A process can serve one or more Agent Sessions:
- * `session/update` notifications and the agent's requests that name a session
- * (`session/request_permission`, `elicitation/create`) are routed to it; anything
- * else the agent asks is refused.
+ * `session/update` and session-scoped requests route by session ID. Cursor's
+ * to-do extension routes by the tool call's owner instead.
  */
-import { harnessEnv } from "../environment.ts";
 import { harnessProcesses } from "../processIdentity.ts";
 import { appendFileSync } from "node:fs";
+import type { FileSink } from "bun";
 import { Deferred, Effect, Option, Predicate, Schema, type Scope } from "effect";
 import { HarnessError } from "../HarnessDriver.ts";
 import * as P from "./protocol.ts";
-import { ownProcessGroup, stopChild } from "../../platform/processes.ts";
+import { stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
-import { DedicatedProcessTree, stopPosixTree, stopWindowsTree } from "./dedicatedProcess.ts";
+import { agentInput } from "./agentInput.ts";
+import { spawnAgentProcess } from "./agentProcess.ts";
+import { CURSOR_UPDATE_TODOS, type CursorTodoUpdate, decodeCursorTodos } from "./cursorTodos.ts";
 
 /** What a session receives from the agent. */
 export interface SessionRoute {
   readonly onUpdate: (update: P.RpcPayload) => void;
   readonly onRequest: (id: P.RpcId, method: string, params: P.RpcPayload) => void;
+  readonly onCursorTodos?: (update: CursorTodoUpdate) => void;
 }
 
 export interface AgentConnection {
@@ -51,8 +53,8 @@ export interface AgentConnection {
   readonly closed: Deferred.Deferred<string | null>;
   /** Closes the ACP session if supported. The process is owned by its scope. */
   readonly closeSession: (sessionId: string) => Effect.Effect<void>;
-  /** Waits for the child and the descendants captured during teardown to exit. */
-  readonly awaitExit: Effect.Effect<void>;
+  /** Waits for the child and its owned descendants to exit. */
+  readonly awaitExit: Effect.Effect<void, HarnessError>;
   /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
   readonly stop: Effect.Effect<void>;
 }
@@ -79,7 +81,7 @@ interface OutgoingMessage {
   readonly id?: P.RpcId;
   readonly method?: string;
   readonly params?: P.ClientParams[keyof P.ClientParams];
-  readonly result?: P.ClientResponse;
+  readonly result?: P.ClientResponse | Record<string, never>;
   readonly error?: { readonly code: number; readonly message: string };
 }
 
@@ -88,6 +90,10 @@ const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(P.RpcMess
 const decodeNotification = Schema.decodeUnknownOption(P.SessionNotification);
 
 const decodeSessionScoped = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
+
+const decodeToolCall = Schema.decodeUnknownOption(
+  Schema.Struct({ sessionUpdate: Schema.Literal("tool_call"), toolCallId: Schema.String })
+);
 
 const isAgentRpcError = Predicate.isTagged("AgentRpcError");
 
@@ -111,6 +117,17 @@ const trimmedLines = async (
   }
 };
 
+/** Ends the agent's stdin; a dead agent's EPIPE, thrown or rejected, is ignored. */
+const endInput = (stdin: Pick<FileSink, "end">) => {
+  try {
+    const ended = stdin.end();
+
+    if (ended instanceof Promise) ended.then(undefined, () => {});
+  } catch {
+    // The agent is being stopped anyway; stopChild must still run.
+  }
+};
+
 /** The last lines the agent wrote to stderr, for the error when it exits. */
 const stderrTail = (stream: ReadableStream<Uint8Array>) => {
   const lines: Array<string> = [];
@@ -131,7 +148,8 @@ const stderrTail = (stream: ReadableStream<Uint8Array>) => {
  * offer form elicitation, so the agent can ask the user questions.
  */
 export const spawnAgent = (
-  options: SpawnOptions
+  options: SpawnOptions,
+  spawnProcess = spawnAgentProcess
 ): Effect.Effect<AgentConnection, HarnessError, Scope.Scope> =>
   Effect.gen(function* () {
     const fail = (message: string, cause?: unknown) =>
@@ -149,73 +167,93 @@ export const spawnAgent = (
     >();
 
     const routes = new Map<string, SessionRoute>();
+    // Keep ownership until disconnect: a late request must not retarget a reused ID.
+    const cursorToolOwners = options.harness === "cursor" ? new Map<string, string | null>() : null;
     let nextId = 1;
     let stopping = false;
 
-    const group = options.dedicated === true && ownProcessGroup();
-    let tree: DedicatedProcessTree | undefined;
-    let retirement: Promise<void> | undefined;
+    type Process = ReturnType<typeof spawnAgentProcess>;
 
-    const retire = (child: Bun.Subprocess) =>
-      (retirement ??= tree === undefined ? stopWindowsTree(child) : stopPosixTree(child, tree));
+    let retirement: Promise<boolean | void> | undefined;
+    const unconfirmed = `${options.harness} tool process exit could not be confirmed`;
 
-    const awaitExit = (child: Bun.Subprocess) =>
-      Effect.promise(() => child.exited).pipe(Effect.asVoid);
+    const finish = (reason: string | null) => {
+      if (Deferred.isDoneUnsafe(closed)) return;
+      input.close();
 
-    const stop = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
-      Effect.suspend(() => {
-        if (stopping) return Effect.void;
-        stopping = true;
+      for (const deferred of pending.values())
+        Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
+      pending.clear();
+      cursorToolOwners?.clear();
+      Deferred.doneUnsafe(closed, Effect.succeed(reason));
+    };
 
-        if (options.dedicated) {
-          return Effect.promise(async () => {
-            const retiring = retire(child);
+    const retire = (agent: Process) =>
+      (retirement ??= agent.retire?.().then((confirmed) => {
+        if (confirmed === false) finish(unconfirmed);
 
-            // On Windows, keep stdin open until taskkill has found the live root.
-            if (!group) await retiring;
-            void child.stdin.end();
-          });
-        }
+        return confirmed;
+      }));
 
-        return Effect.sync(() => {
-          void child.stdin.end();
+    const awaitExit = (agent: Process) =>
+      Effect.promise(async () => {
+        const confirmed = await retirement;
 
-          if (child.exitCode === null) stopChild(child);
-        });
-      });
+        if (confirmed !== false) await agent.child.exited;
 
-    const release = (child: Bun.Subprocess<"pipe", "pipe", "pipe">) =>
-      stop(child).pipe(
-        Effect.andThen(
-          options.dedicated
-            ? Effect.promise(() => retire(child)).pipe(
-                Effect.andThen(awaitExit(child)),
-                Effect.timeout("2 seconds"),
-                Effect.ignore
-              )
-            : Effect.void
+        return confirmed ?? (await retire(agent));
+      }).pipe(
+        Effect.flatMap((confirmed) =>
+          confirmed === false ? Effect.fail(fail(unconfirmed)) : Effect.void
         )
       );
 
-    const proc = yield* Effect.acquireRelease(
+    const writeFailure = (cause: unknown) =>
+      `Failed to write to ${options.harness}: ${cause instanceof Error ? cause.message : String(cause)}`;
+
+    const input = agentInput({
+      send: (line) => {
+        const written = agent.child.stdin.write(line);
+
+        // A Promise holds the line's unsent tail; a flush now could wipe it (CIF7R).
+        return written instanceof Promise ? written : agent.child.stdin.flush();
+      },
+      onFailure: (cause) => {
+        if (stopping) return;
+        finish(writeFailure(cause));
+        Effect.runSync(stop(agent));
+      },
+    });
+
+    const stop = (agent: Process) =>
+      Effect.sync(() => {
+        if (stopping) return;
+        stopping = true;
+        void retire(agent);
+        input.close();
+        endInput(agent.child.stdin);
+
+        if (agent.retire === undefined && agent.child.exitCode === null) stopChild(agent.child);
+      });
+
+    const release = (agent: Process) =>
+      stop(agent).pipe(
+        Effect.andThen(
+          agent.retire === undefined
+            ? Effect.void
+            : awaitExit(agent).pipe(Effect.timeout("2 seconds"), Effect.ignore)
+        )
+      );
+
+    const agent = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => {
-          const child = Bun.spawn([...options.argv], {
-            env: harnessEnv(),
-            detached: group,
-            stdin: "pipe",
-            stdout: "pipe",
-            stderr: "pipe",
-          });
-
-          if (group) tree = new DedicatedProcessTree(child.pid);
-
-          return child;
-        },
+        try: () => spawnProcess(options.argv, options.dedicated === true),
         catch: (cause) => fail(`Failed to start ${options.argv[0]}`, cause),
       }),
       release
     );
+
+    const { child: proc } = agent;
 
     if (process.platform !== "win32") {
       const unregister = harnessProcesses.register(proc.pid, {
@@ -228,9 +266,9 @@ export const spawnAgent = (
 
     const tail = stderrTail(proc.stderr);
 
-    if (options.dedicated) void proc.exited.then(() => retire(proc));
+    if (options.dedicated) void proc.exited.then(() => retire(agent));
 
-    if (options.onSpawn !== undefined) yield* options.onSpawn(stop(proc));
+    if (options.onSpawn !== undefined) yield* options.onSpawn(stop(agent));
 
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
@@ -241,14 +279,39 @@ export const spawnAgent = (
           try: () => {
             const raw = JSON.stringify({ jsonrpc: "2.0", ...message });
             trace("out", raw);
-            void proc.stdin.write(`${raw}\n`);
-            void proc.stdin.flush();
+            input.write(`${raw}\n`);
           },
-          catch: (cause) => fail(`Failed to write to ${options.harness}`, cause),
+          catch: (cause) => fail(writeFailure(cause), cause),
         });
       });
 
+    const updateCursorTodos = (
+      id: P.RpcId,
+      params: P.RpcPayload,
+      owners: ReadonlyMap<string, string | null>
+    ) => {
+      const update = decodeCursorTodos(params);
+
+      if (Option.isNone(update))
+        return writeRaw({
+          id,
+          error: { code: P.ErrorCode.invalidParams, message: "Invalid Cursor to-do update" },
+        });
+
+      const owner = owners.get(update.value.toolCallId);
+
+      if (owner != null) routes.get(owner)?.onCursorTodos?.(update.value);
+
+      return writeRaw({ id, result: {} });
+    };
+
     const onRequest = (id: P.RpcId, method: string, params: P.RpcPayload) => {
+      if (cursorToolOwners !== null && method === CURSOR_UPDATE_TODOS) {
+        Effect.runFork(Effect.ignore(updateCursorTodos(id, params, cursorToolOwners)));
+
+        return;
+      }
+
       const scoped = decodeSessionScoped(params);
       const route = Option.isSome(scoped) ? routes.get(scoped.value.sessionId) : undefined;
 
@@ -261,21 +324,37 @@ export const spawnAgent = (
       );
     };
 
+    const onNotification = (params: P.RpcPayload) => {
+      const notification = decodeNotification(params);
+
+      if (Option.isNone(notification)) return;
+      const { sessionId, update } = notification.value;
+
+      if (cursorToolOwners !== null) {
+        const call = decodeToolCall(update);
+
+        if (Option.isSome(call)) {
+          const { toolCallId } = call.value;
+          const owner = cursorToolOwners.get(toolCallId);
+          cursorToolOwners.set(
+            toolCallId,
+            owner === undefined || owner === sessionId ? sessionId : null
+          );
+        }
+      }
+
+      routes.get(sessionId)?.onUpdate(update);
+    };
+
     const onLine = (raw: string) => {
+      if (Deferred.isDoneUnsafe(closed)) return;
       trace("in", raw);
       const message = decodeMessage(raw);
 
       if (Option.isNone(message)) return;
       const { id, method, params, result, error } = message.value;
 
-      if (method === "session/update") {
-        const notification = decodeNotification(params);
-
-        if (Option.isSome(notification))
-          routes.get(notification.value.sessionId)?.onUpdate(notification.value.update);
-
-        return;
-      }
+      if (method === "session/update") return onNotification(params);
 
       if (method !== undefined) {
         if (id !== undefined && id !== null) onRequest(id, method, params);
@@ -300,16 +379,13 @@ export const spawnAgent = (
       await trimmedLines(proc.stdout, onLine);
       const code = await proc.exited;
 
-      if (options.dedicated) await retire(proc);
+      if ((await retire(agent)) === false) return;
 
       const reason = stopping
         ? null
         : [`${options.harness} exited (${code})`, tail()].filter(Boolean).join(": ");
 
-      for (const deferred of pending.values())
-        Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
-      pending.clear();
-      Deferred.doneUnsafe(closed, Effect.succeed(reason));
+      finish(reason);
     })();
 
     const rawRequest = <M extends P.RequestMethod>(method: M, params: P.ClientParams[M]) =>
@@ -389,21 +465,9 @@ export const spawnAgent = (
       closed,
       closeSession: (sessionId) =>
         initialized.agentCapabilities?.sessionCapabilities?.close != null
-          ? Effect.sync(() => tree?.capture()).pipe(
-              Effect.andThen(request("session/close", { sessionId })),
-              Effect.timeout("2 seconds"),
-              Effect.ignore
-            )
+          ? request("session/close", { sessionId }).pipe(Effect.timeout("2 seconds"), Effect.ignore)
           : Effect.void,
-      awaitExit: awaitExit(proc).pipe(
-        Effect.andThen(
-          Effect.suspend(function check(): Effect.Effect<void> {
-            return tree?.hasLiveDescendants()
-              ? Effect.sleep("10 millis").pipe(Effect.andThen(Effect.suspend(check)))
-              : Effect.void;
-          })
-        )
-      ),
-      stop: stop(proc),
+      awaitExit: awaitExit(agent),
+      stop: stop(agent),
     } satisfies AgentConnection;
   });

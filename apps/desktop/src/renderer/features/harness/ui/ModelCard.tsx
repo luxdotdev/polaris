@@ -2,7 +2,7 @@
  * The model picker's wells (DESIGN.md, Menus and popovers; Paper X-F 01): the Models, then
  * effort as a full-width track, fast mode and the Plan Limits.
  */
-import type { HarnessKind } from "@polaris/protocol";
+import { type HarnessKind, planLimitKey } from "@polaris/protocol";
 import {
   Badge,
   CheckIcon,
@@ -405,7 +405,7 @@ const Limits = ({
   return (
     <div className={cn(DASHED, "flex flex-col gap-3 px-3.5 pt-3 pb-3.5")} data-testid="plan-limits">
       {limits.map((l) => (
-        <LimitRow key={`${l.kind}:${l.scope ?? ""}`} limit={l} now={now} />
+        <LimitRow key={planLimitKey(l)} limit={l} now={now} />
       ))}
       {fresh === null ? null : <span className={KICKER}>{fresh}</span>}
     </div>

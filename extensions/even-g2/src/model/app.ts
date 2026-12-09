@@ -3,7 +3,7 @@
  * like, and what each input or feed update changes. Side effects come back as
  * an `Act` for the controller to run.
  */
-import type { HostView } from "@polaris/sdk";
+import { attentionRequests, type HostView } from "@polaris/sdk";
 import { type MenuAction, type MenuItem, menuFor, type TurnStatus } from "./menu.ts";
 import { findRow, type SessionKey, sameKey, sessionRows } from "./sessions.ts";
 
@@ -92,8 +92,14 @@ const keyOf = (screen: Screen): SessionKey | null =>
 export const lastTurnOf = (state: AppState, key: SessionKey) =>
   state.lastTurn !== null && sameKey(state.lastTurn.key, key) ? state.lastTurn.status : null;
 
+const firstAttention = (state: AppState, key: SessionKey) => {
+  const entry = findRow(state.hosts, key)?.entry;
+
+  return entry === undefined ? undefined : attentionRequests(entry)[0];
+};
+
 const openQuestion = (state: AppState, key: SessionKey) => {
-  const approval = findRow(state.hosts, key)?.entry.pendingApprovals[0];
+  const approval = firstAttention(state, key);
 
   return approval?.kind === "question" ? approval.id : null;
 };
@@ -268,8 +274,16 @@ export const onInput = (state: AppState, input: Input): Step => {
   return [settle(next), act];
 };
 
-export const onHosts = (state: AppState, hosts: ReadonlyArray<HostView>): AppState =>
-  settle({ ...state, hosts });
+export const onHosts = (state: AppState, hosts: ReadonlyArray<HostView>): AppState => {
+  const next = settle({ ...state, hosts });
+  const { screen } = next;
+
+  // An open menu's indexes must not be retargeted when its leading request changes.
+  return screen.kind === "menu" &&
+    firstAttention(state, screen.key)?.id !== firstAttention(next, screen.key)?.id
+    ? { ...next, screen: { kind: "session", key: screen.key } }
+    : next;
+};
 
 export const onLastTurn = (state: AppState, key: SessionKey, status: TurnStatus): AppState => ({
   ...state,

@@ -59,6 +59,32 @@ const turns = (lastWatch: "working" | "completed" = "completed") =>
     ])
   )?.turns ?? [];
 
+test("a user-started Navigator Turn shows the prompt and explicit update, not plain prose", () => {
+  const turns =
+    applySessionItem(
+      null,
+      snapshot([
+        {
+          turn: turn(0, { prompt: "How is it going?" }),
+          items: [
+            TurnItem.cases.AssistantMessage.make({
+              id: "private",
+              text: "A) Cedar\nB) Birch",
+              folded: true,
+            }),
+            messageUser("update", "update", "The build passed."),
+          ],
+        },
+      ])
+    )?.turns ?? [];
+
+  expect(threadRows(turns, new Set()).map(line)).toEqual([
+    "prompt: How is it going?",
+    "reply: The build passed.",
+  ]);
+  expect(threadRows(turns, new Set(), true).map(line)).toContain("reply: A) Cedar\nB) Birch");
+});
+
 describe("Watch Turns (ADR 0124)", () => {
   test("fold to one line, showing only what the navigator said with message_user", () => {
     expect(threadRows(turns(), new Set()).map(line)).toEqual([

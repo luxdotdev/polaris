@@ -82,12 +82,13 @@ stateDiagram-v2
     working --> working: turn.deliver (waitForTurn effect; no events)
     working --> working: turn.send (shared session: TurnQueued, no state change)
     working --> working: turn.interrupt (InterruptRequested, once; no state change)
+    working --> working: Constellation Review Stop (retires Attempt, preserves Turn provenance)
     working --> working: permissionMode.set (tighter argv mode also records InterruptRequested)
     working --> working: turn.interruptExpired (closing wouldn't stop it: InterruptUnconfirmed)
     working --> working: harness.turnEnded (completed, a Turn queued: it starts; runQueuedTurn effect)
     needs_you --> working: harness.turnEnded (completed, a Turn queued: it starts)
-    working --> idle: harness.turnEnded (nothing queued, or interrupted: the queue pauses)
-    needs_you --> idle: harness.turnEnded (nothing queued, or interrupted: the queue pauses)
+    working --> idle: harness.turnEnded (nothing queued, interrupted, or usage limit after Stop: the queue pauses)
+    needs_you --> idle: harness.turnEnded (nothing queued, interrupted, or usage limit after Stop: the queue pauses)
     idle --> idle: turn.send (queue paused: TurnQueued, joins the back)
     idle --> working: queue.resume (the head of a paused queue starts)
   }
@@ -107,9 +108,10 @@ stateDiagram-v2
   in_terminal --> in_terminal: daemon.recover upgrade (withdraw Daemon-owned approvals)
   in_terminal --> starting: terminal.return
   live --> failed: harness.turnEnded (failed), harness.exited (error), session.fail
-  live --> limited: harness.turnEnded (failed at a usage limit; the Turn ends Interrupted)
-  limited --> starting: turn.send, turn.deliver, turn.continue (the user's, or Resume at reset's)
-  limited --> working: harness.turnStarted (the live Harness ran again: the limit lifted)
+  live --> limited: harness.turnEnded (usage limit without Stop; Turn Interrupted, quiescent worker slot freed)
+  limited --> starting: turn.send, turn.deliver, turn.continue (user or reset timer; workers reacquire a Host slot, tied to the held Attempt)
+  limited --> working: harness.turnStarted (including background reports; prior owner known, current assignment admitted)
+  limited --> limited: harness.turnStarted (including background reports; unknown owner or assignment, wrong owner, or missing slot: interrupt reporting Harness)
   limited --> in_terminal: terminal.open
   limited --> archived: session.archive
   live --> dormant: harness.exited, turn.interruptUnattended
@@ -175,7 +177,7 @@ A Subagent (CONTEXT.md) is a helper the Harness spawns inside a Turn (Claude's A
 - `AgentSession.backgroundTasks` lists live non-ambient tasks as `{ id, kind: "subagent" | "command", description }`. Idle with a nonempty list is waiting on background work. `SessionBackgroundTasksChanged { sessionId, tasks }` replaces membership and is gated by `session.background-tasks`; snapshots include the list. Ordinary idle shutdown is suppressed while tasks or Subagents remain, bounded by the configurable background inactivity timeout. Harness exit, recovery, failure and Archive clear the list. `Subagent.report` carries markdown from `SubagentHandback.message`, with the task notification summary as fallback.
 - `BackgroundCommand { sessionId, itemId }` (`command.background`, ENG-387) moves a command the Turn in flight is running into the background, or every one when `itemId` is null, as Ctrl-B does in Claude Code. The dispatcher passes the ids of the session's running `CommandExecution` items (the live progress) and the driver's `backgroundCommand` flag; the machine refuses without either. Accepted, it commits nothing and changes no Session State: the reactor asks the live Harness, the command's item completes with its `backgroundTaskId`, and the task arrives through `SessionBackgroundTasksChanged`. A Harness that finds nothing to move, or refuses, records `SessionBackgroundCommandFailed { sessionId, itemId, reason }` (`backgroundFailure.ts`, ENG-389; capability `session.background-command-failed`), which the read model ignores and the Desktop App shows as a "Couldn't run in background" toast.
 - `RecallSteer { sessionId, steerId }` (`turn.recall`, ENG-1135) takes back a steer the agent hasn't read; `steerId` is the `commandId` of its `Steer`. The machine refuses it with no Turn in flight. Accepted, it commits nothing and changes no Session State. `dispatch` waits for that Steer's reaction, then asks under the session's reactor lock and answers `recall` in its ack: `withdrawn` when the steer was still held behind a shell command (the Engine drops it) or the Harness's `recallSteer` dropped it unread, `taken-in` when the Harness has none (Codex, OpenCode), says the model has it, or fails. The whole wait (the Steer's reaction, the lock, the Harness) is bounded by `steerRecallTimeout` (3 s): out of time it lets go of the lock and answers `taken-in`, so a Harness that never answers can't hold back an Interrupt, a Steer or an approval. A retried `RecallSteer` gets the remembered answer without asking again (the last 256, in memory; after a restart the ack carries none).
-- A parent model call after background task reports emits `harness.turnStarted` with a fresh id, a compatibility prompt label `[Background task continuation]`, and `Turn.trigger = BackgroundTasksReported { tasks: [{ id, kind }] }`. The normal Idle → Working transition records and streams it before its items; its result closes that Turn. IDs in the trigger are CLI task IDs, distinct from Subagent tool-use IDs. No user message is synthesized. Reports received during an existing Turn remain queued for the next parent run. A racing user prompt is steered into the autonomous run (only a `BackgroundTasksReported` Turn takes one: a Turn Polaris started, `ConstellationDigest` or `WatchTurn`, queues or refuses it like the user's own, ADR 0124); if its user Turn committed first, native events are correlated to that Turn. An edge-less parent run uses an empty trigger task list.
+- A parent model call after background task reports emits `harness.turnStarted` with a fresh id, a compatibility prompt label `[Background task continuation]`, and `Turn.trigger = BackgroundTasksReported { tasks: [{ id, kind }] }`. The Idle or Limited → Working transition records and streams it before its items (a worker must already hold admission); its result closes that Turn. From Limited, the commit checks the previous Turn's stored owner against the durable assignment used to stamp the new Turn. An unassigned Session needs no slot; an assigned Session needs a live pin for its current Attempt, even if the previous Turn was standalone. An Attempt-owned Turn also requires that same Attempt to remain assigned. A missing assignment read or a legacy Turn with no owner stamp cannot authorize adoption. A refusal interrupts the emitting Harness without starting a Turn or clearing the reset. IDs in the trigger are CLI task IDs, distinct from Subagent tool-use IDs. No user message is synthesized. Reports received during an existing Turn remain queued for the next parent run. A racing user prompt is steered into the autonomous run (only a `BackgroundTasksReported` Turn takes one: a Turn Polaris started, `ConstellationDigest` or `WatchTurn`, queues or refuses it like the user's own, ADR 0124); if its user Turn committed first, native events are correlated to that Turn. An edge-less parent run uses an empty trigger task list.
 - It **may outlive its Turn** (Claude runs agents in the background by default): the Turn ending leaves it open, and its items still arrive for that Turn. `harness.subagentEnded` records `SubagentEnded` with the Harness's status, only for an open Subagent.
 - When the Harness goes away, so do its Subagents: `harness.exited`, `daemon.recover`, `session.fail`, `turn.interruptUnattended` and `session.archive` end every open one `interrupted`, first in their events. So no Subagent stays working without a Harness, as no approval stays pending without its Turn.
 
@@ -187,7 +189,7 @@ A Subagent (CONTEXT.md) is a helper the Harness spawns inside a Turn (Claude's A
 
 ### Restart recovery
 
-On start the engine sends `daemon.recover` (cause `restart`) to every session; `prepareForUpgrade` sends cause `upgrade` to the sessions whose Harness lives in the Daemon process. The rule: a Turn in flight ends Interrupted and the session Needs You (reason `interrupted`); pending approvals are withdrawn; Failed stays Failed; a Needs You already waiting on Continue stays; other states go Dormant (`daemon-restart` / `daemon-upgrade`). A forced Stop sends the same rule (`stoppedFor: harness-restart`, Dormant reason `harness-restarted`) to the other sessions on the Harness server it restarts (Stop, below). Dormant and Archived have nothing to recover (an Archived session from a log written before Archive refused a Turn in flight has its Turn ended Interrupted and its requests withdrawn, and stays Archived), and an upgrade leaves In Terminal alone. **Recovery never continues a Turn automatically**: only `turn.continue` reopens an Interrupted Turn, and only the user sends it. That Continue carries the restart note (`../constellation/restartNote.ts`): the background tasks and Subagents the restart stopped, which will not report back. A still-live Harness may start a fresh Turn after background reports; it is not a recovery continuation.
+On start the engine sends `daemon.recover` (cause `restart`) to every session; `prepareForUpgrade` sends cause `upgrade` to the sessions whose Harness lives in the Daemon process. The rule: a Turn in flight ends Interrupted and the session Needs You (reason `interrupted`); pending approvals are withdrawn; Failed stays Failed; a Needs You already waiting on Continue stays; other states go Dormant (`daemon-restart` / `daemon-upgrade`). A forced Stop sends the same rule (`stoppedFor: harness-restart`, Dormant reason `harness-restarted`) to the other sessions on the Harness server it restarts (Stop, below). Dormant and Archived have nothing to recover (an Archived session from a log written before Archive refused a Turn in flight has its Turn ended Interrupted and its requests withdrawn, and stays Archived), and an upgrade leaves In Terminal alone. Only `turn.continue` reopens an Interrupted Turn. For user-started Turns the user sends it; the Constellation delivery service can also continue an eligible working Attempt or any eligible Navigator Watch Turn cut by a restart. The user's Continue carries the restart note (`../constellation/restartNote.ts`): the background tasks and Subagents the restart stopped, which will not report back. A still-live Harness may start a fresh Turn after background reports; it is not a recovery continuation.
 
 ### Changes from the pre-machine engine
 
@@ -265,8 +267,10 @@ Every state but `absent` and `removing` takes `checkout.reportHead` (it records 
 
 | Driver | States (shortest paths) | State-changing transitions (one path each) |
 |---|---|---|
-| Claude (sequential hand-off) | 47 | 305 |
-| Codex (live co-attach) | 55 | 419 |
+| Claude (sequential hand-off) | 47 | 307 |
+| Codex (live co-attach) | 55 | 421 |
+
+Each driver has two Limited → Working paths for an admitted native background report: with and without an already reported background task. Replay uses the model's wall time for Harness reset hints while sleeps stay live. The default hint is in the future; focused paths check that past and malformed hints leave the Turn Interrupted and the reset unknown.
 
 `requestAttach` and `requestGrant` also drive Daemon-owned inspector and Grant Approvals through the machine.
 

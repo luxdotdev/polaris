@@ -5,7 +5,10 @@ import { PlanLimitSink } from "../../services.ts";
 import { mergeLimits, PlanLimitReporter } from "./PlanLimitReporter.ts";
 
 const limit = (overrides: Partial<PlanLimit> = {}) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "five-hour",
     scope: null,
@@ -32,13 +35,16 @@ describe("mergeLimits", () => {
     expect(mergeLimits(known, [limit({ usedPercent: 12, observedAt: at(70) })])).toHaveLength(1);
   });
 
-  test("an older reading never replaces a newer one; windows are keyed by harness, kind and scope", () => {
+  test("an older reading never replaces a newer one; windows are keyed by provider, account, kind and scope", () => {
     const known = new Map<string, PlanLimit>();
     mergeLimits(known, [limit({ usedPercent: 20, observedAt: at(60) })]);
 
     expect(mergeLimits(known, [limit({ usedPercent: 5 })])).toEqual([]);
     expect(
-      mergeLimits(known, [limit({ kind: "weekly", scope: "Fable" }), limit({ harness: "codex" })])
+      mergeLimits(known, [
+        limit({ kind: "weekly", scope: "Fable" }),
+        limit({ provider: "codex", harness: "codex" }),
+      ])
     ).toHaveLength(2);
     expect([...known.values()].map((l) => [l.harness, l.kind, l.scope, l.usedPercent])).toEqual([
       ["claude", "five-hour", null, 20],
@@ -54,7 +60,14 @@ describe("PlanLimitReporter", () => {
 
     const sink = Layer.succeed(
       PlanLimitSink,
-      PlanLimitSink.of({ report: (l) => Effect.sync(() => sent.push(l)) })
+      PlanLimitSink.of({
+        report: (l) => Effect.sync(() => sent.push(l)),
+        reportSnapshot: (windows) =>
+          Effect.sync(() => {
+            sent.push(...windows);
+          }),
+        noFiveHour: () => Effect.void,
+      })
     );
 
     await Effect.runPromise(

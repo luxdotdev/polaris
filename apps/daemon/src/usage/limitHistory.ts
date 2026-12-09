@@ -7,7 +7,7 @@
  * idle cost. Kept for the weekly window (the longest a Harness reports).
  */
 import type { Database } from "bun:sqlite";
-import type { PlanLimit } from "@polaris/protocol";
+import { type PlanLimit, planLimitKey } from "@polaris/protocol";
 
 export interface Reading {
   readonly observed: number;
@@ -40,20 +40,24 @@ CREATE TABLE IF NOT EXISTS plan_limit_history (
   observed INTEGER NOT NULL,
   used REAL NOT NULL,
   resets INTEGER NOT NULL,
+  source TEXT NOT NULL,
   PRIMARY KEY (key, observed)
 ) WITHOUT ROWID;
 `;
-
-/** A limit's history key: harness, kind and scope, as `UsageIndex` keys the latest value. */
-export const historyKey = (limit: Pick<PlanLimit, "harness" | "kind" | "scope">) =>
-  `${limit.harness}\u0000${limit.kind}\u0000${limit.scope ?? ""}`;
 
 export const limitHistory = (db: Database) => {
   db.run(HISTORY_SCHEMA);
 
   const statements = {
+    clear: db.query("DELETE FROM plan_limit_history WHERE key = ?"),
+    codexBarKeys: db.query<{ key: string }, []>(
+      "SELECT DISTINCT key FROM plan_limit_history WHERE source = 'codexbar'"
+    ),
+    clearCodexBar: db.query("DELETE FROM plan_limit_history WHERE source = 'codexbar'"),
     put: db.query(
-      "INSERT OR REPLACE INTO plan_limit_history (key, observed, used, resets) VALUES (?, ?, ?, ?)"
+      `INSERT INTO plan_limit_history (key, observed, used, resets, source) VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT (key, observed) DO UPDATE SET used = excluded.used, resets = excluded.resets, source = excluded.source
+       WHERE excluded.source = 'harness'`
     ),
     pruneOld: db.query("DELETE FROM plan_limit_history WHERE key = ? AND observed < ?"),
     pruneMany: db.query(
@@ -67,15 +71,29 @@ export const limitHistory = (db: Database) => {
   };
 
   return {
+    clear: (key: string) => statements.clear.run(key),
+    clearCodexBar: () => {
+      const keys = statements.codexBarKeys.all().map(({ key }) => key);
+
+      if (keys.length > 0) statements.clearCodexBar.run();
+
+      return new Set(keys);
+    },
     /** Keeps a reading that has a percentage and a reset; drops what has aged out. */
     record: (limit: PlanLimit) => {
       if (limit.usedPercent === null || limit.resetsAt === null) return;
-      const key = historyKey(limit);
+      const key = planLimitKey(limit);
       const observed = Date.parse(limit.observedAt);
       const windowMs = (limit.windowMinutes ?? 0) * 60_000;
 
       db.transaction(() => {
-        statements.put.run(key, observed, limit.usedPercent, Date.parse(limit.resetsAt ?? ""));
+        statements.put.run(
+          key,
+          observed,
+          limit.usedPercent,
+          Date.parse(limit.resetsAt ?? ""),
+          limit.source
+        );
         statements.pruneOld.run(key, observed - Math.max(RETAIN_MS, windowMs));
         statements.pruneMany.run(key, MAX_READINGS);
       })();

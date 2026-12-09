@@ -494,7 +494,7 @@ export const indexCodexFile = async (
     if (isReplayed(state, event, context)) return;
     const u = event.usage;
 
-    writer.insertCodex(
+    writer.insertUsage(
       {
         harness: "codex",
         native: state.thread,

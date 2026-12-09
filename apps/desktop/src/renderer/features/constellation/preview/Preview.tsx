@@ -17,6 +17,7 @@ import { showOutput } from "../../session/index.ts";
 import { installConstellationClient } from "../client.ts";
 import { type ConstellationRecord, startedRecord, type WorkerFacts } from "../model/index.ts";
 import { showLeadTab } from "../leadTab.ts";
+import { pickTab } from "../../session/output/front/index.ts";
 import { type LeadTab, type LeadUi, leadKey, patchLeadUi, setSignals } from "../state.ts";
 import { fakeClient } from "./fakeClient.ts";
 import { addLongEntries, resetLogbook, subscribeLogbook } from "./logbook.ts";
@@ -43,6 +44,7 @@ import {
   loopSessions,
 } from "./loops.ts";
 import { largeRecord } from "./large.ts";
+import { NAVIGATOR, navigatedLead, navigatorModel, navigatorSession } from "./navigator.ts";
 import { fixtureRecord, fixtureSessions } from "../../mission-control/constellation/fixture.ts";
 import { worstRecords } from "./worst.ts";
 import { b8Model, setupRecord, setupSessions } from "./setup.ts";
@@ -148,10 +150,18 @@ const SCENES = [
   "loop-earlier",
   "loop-lint",
   "site",
+  "navigator",
+  "navigator-logbook",
+  "navigator-ended",
+  "lead-aside",
   "mission-control",
 ] as const;
 
 type Scene = (typeof SCENES)[number];
+
+/** C1 under the Navigator, with B1's Claim handed up: the Lead's verdicts it must not show. */
+const navigatedRecord = () =>
+  c1Record({ attempts: handedUpAttempts(), navigatorSessionId: NAVIGATOR });
 
 const FIXED: Partial<Record<Scene, () => ConstellationRecord>> = {
   large: largeRecord,
@@ -166,6 +176,10 @@ const FIXED: Partial<Record<Scene, () => ConstellationRecord>> = {
   "loop-earlier": loopRunningRecord,
   "loop-lint": loopLintRecord,
   site: siteRecord,
+  navigator: navigatedRecord,
+  "navigator-logbook": navigatedRecord,
+  // Released at completion: only who started the Lead still names the Navigator.
+  "navigator-ended": () => c1Record({ state: "completed", attempts: completedAttempts() }),
   "mission-control": () => fixtureRecord(),
 };
 
@@ -312,6 +326,10 @@ const UI: Readonly<Record<Scene, Partial<LeadUi> & { readonly tab?: LeadTab }>> 
   "loop-earlier": { folds: LOOP_FOLDS, rounds: new Map([["L1", 1]]), selected: "parent:L1" },
   "loop-lint": { folds: LOOP_FOLDS },
   site: {},
+  navigator: { selected: "task:B1" },
+  "navigator-logbook": { tab: "logbook", selected: "task:B1" },
+  "navigator-ended": {},
+  "lead-aside": {},
   "mission-control": {},
 };
 
@@ -323,8 +341,10 @@ const LEADS = new Map<Scene, () => SessionModel>([
 const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
   if (scene === "site") return siteState(record);
 
+  const navigating = scene.startsWith("navigator");
+
   const sessions = [
-    leadSession,
+    ...(navigating ? [navigatorSession, navigatedLead] : [leadSession]),
     previousLead,
     ...(scene === "startup" ? workerSessions.map(withStartupSetups) : workerSessions),
     ...setupSessions,
@@ -333,7 +353,13 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
   ];
 
   const lead = (LEADS.get(scene) ?? leadModel)();
-  const open: ReadonlyArray<SessionModel> = [lead, b1Model(), b8Model()];
+
+  const open: ReadonlyArray<SessionModel> = [
+    lead,
+    b1Model(),
+    b8Model(),
+    ...(navigating ? [navigatorModel()] : []),
+  ];
 
   return {
     ...initialState,
@@ -466,17 +492,22 @@ export const mountConstellationPreview = (root: HTMLElement, hash: string) => {
   installConstellationClient(fakeClient(store, { unmerged: scene === "handed-unmerged" }));
   setPreviewSignals(scene);
   const lead = scene === "site" ? SITE_LEAD : LEAD;
+  // The Navigator's scenes open its session: its Output shows the Lead's tabs.
+  const shown = scene.startsWith("navigator") ? NAVIGATOR : lead;
 
   const { tab, ...ui } = UI[scene];
 
   patchLeadUi(leadKey(LOCAL, lead), () => ui);
-  showLeadTab(LOCAL, lead, tab ?? "constellation");
-  navigation.actions.selectSession({ hostKey: LOCAL, sessionId: lead });
-  showOutput({ hostKey: LOCAL, workspaceId: scene === "site" ? SITE_WORKSPACE : WORKSPACE }, lead);
+  showLeadTab(LOCAL, shown, tab ?? "constellation");
+  navigation.actions.selectSession({ hostKey: LOCAL, sessionId: shown });
+  showOutput({ hostKey: LOCAL, workspaceId: scene === "site" ? SITE_WORKSPACE : WORKSPACE }, shown);
 
   const commands = createCommandRegistry({ platform: "mac" });
 
   createRoot(root).render(<App value={{ connection, navigation, commands }} />);
+
+  // Output moves to its last tab with no click, as an agent opening a tool does.
+  if (scene === "lead-aside") setTimeout(() => pickTab(LOCAL, lead, "aside"), 800);
 
   return connection.setDensity;
 };

@@ -17,12 +17,36 @@ Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), *
 | `bridgeFiles.ts` | The private file behind each bridge or gateway entry, and the entry itself (`polaris mcp-bridge <file>`, `polaris mcp-gateway <file>`). The relay is `../../cli/mcpBridge.ts`, the gateway `../../cli/mcpGateway/`. |
 | `mcpServers.ts` | A session's `mcpServers`: one entry per server, or one gateway entry for a Harness with `toolGateway`. |
 | `prompt.ts` | A Turn's prompt as content blocks: text, images inline when the agent takes them, other attachments as links. |
+| `fxPromptRetry.ts`, `fxProviderJournal.ts` | Recover an fx `ModelError` only when this prompt appended a bare `provider_error` model call. |
 | `elicitation.ts` | A form the agent asks the user to fill in (`elicitation/create`) as a question, and the decision as its content. |
 | `translate.ts` | `session/update` → `HarnessEvent`s. |
+| `fxCommandResult.ts` | fx's native shell completion metadata, including a background command's result on `shell interact`. |
 | `permissions.ts` | Which requests Polaris answers itself by permission mode, how a request reads as an approval, which option a decision picks. |
 | `models.ts` | Models and effort from session config options. |
 | `protocol.ts` | Effect Schemas for the fields the driver reads, each checked at compile time against `@agentclientprotocol/sdk`'s types (a type-only dev dependency: nothing from it loads at runtime). |
 | `testing/` | `fakeAgent.ts`, a scriptable ACP agent run as a real process, and test helpers. |
+
+When fx reports `ModelError` after a bare provider error, the Daemon reads only the bounded,
+read-only journal tail appended by that prompt. It continues the same ACP session after 15 s and
+then 60 s, with the original request for reference, and records each retry on the same Turn. An
+Interrupt or Stop cancels the backoff; a declined permission prevents further retries. A Worker
+retry also requires its original Attempt and MCP binding to remain live. Review Stop or binding
+revocation cancels the wait without sending a new prompt.
+
+fx sends a background command's original command and exit code on the final `shell interact`
+update. The launch does not identify the shell process on ACP, and each update exposes only a
+slice of the output. The final update's `command_result.output_file` identifies the run's full
+replay in the active fx session's blob directory. The Daemon reads that bounded, content-addressed
+file, checks its frame lengths and byte counts, and records the combined output on the completion
+item. A missing, truncated, malformed, or larger-than-1-MiB replay makes the run unverifiable;
+lookup by command will not fall back to an older run. Launch and unfinished waits do not count
+as completions. See ADR 0011 for the replay's path and content checks. fx's ACP history replay
+omits `command_result`, so the Daemon cannot backfill earlier items.
+
+`fx-interleaved-receipts.json` contains redacted live frames and the original replay blobs for two
+interleaved processes, each with launch, wait and completion output. `fx-command-receipts.jsonl`
+includes another live capture; the C, S1R-1 and A46 cases reconstruct the ACP envelope and
+portable excerpts from their original output recorded in `~/.fx/sessions`.
 
 ## Process model
 
@@ -30,7 +54,13 @@ By default, one agent process per Harness per Host serves all of its Agent Sessi
 
 With `processPerSession`, each Agent Session owns a process from open to close, and a crash affects only that session. The driver's `sessionArgs` callback supplies additional argv after `acpArgs` using the session's permission mode and Model. Model listing starts a separate short-lived process with just `acpArgs`. The driver looks up the binary on every process start.
 
-On POSIX, each dedicated process leads a process group so tools it started are stopped on close, crash and replacement. On Windows, requested shutdown uses the process tree. During Daemon shutdown, Polaris signals its dedicated agent processes first, then closes their session scopes in parallel.
+Dedicated process teardown runs on close, an unconfirmed Stop that forces the process to close, crash, and replacement (including after a permission mode downgrade). During Daemon shutdown, Polaris signals its dedicated processes first, then closes their scopes in parallel.
+
+- On Windows, the agent waits behind a startup gate until its supervisor has an owned, kill-on-close Job Object that allows no breakaway. Closing the job retires the tools even if the agent has already crashed. A replacement requires confirmation that the job is empty. See ADR 0061 for the existing Job Object primitives.
+- On Linux, one supervisor per dedicated process adopts that process's orphaned tools, even after they leave the original process group. It signals by pidfd (Linux 5.3 or newer; a Host without usable pidfds refuses the dedicated launch) so PID reuse cannot redirect a signal. Only that supervisor reaps orphans; it does not change how the Daemon adopts children.
+- On macOS, the agent leads a process group. Polaris captures live ancestry at ACP boundaries and checks fork/exit events during a Turn. At teardown it also matches a random per-agent environment marker in same-user processes, so an ordinary reparented tool is still found. The scan does not log or store process arguments or environment. A tool that clears the inherited marker and reparents before Polaris observes it may still outlive this cleanup; this is not a sandbox.
+
+On POSIX, captured identities are checked before signalling, and a short SIGTERM grace precedes SIGKILL. The replacement waits for the old process and the tracked descendants to stop.
 
 `initialize` offers the agent no file system and no terminal (`fs` and `terminal` false): the Harness uses its own tools, and Polaris sees them as tool calls. It offers form elicitation (`elicitation: { form: {} }`), not URL mode. Polaris never calls `authenticate` or `logout` (ADR 0001).
 
@@ -53,7 +83,9 @@ Every session gets the Daemon's MCP servers in the `mcpServers` of `session/new`
 | `polaris_simulator` | bridge to the session's Simulator URL | the Host can run Simulators |
 | `polaris_desktop` | bridge to the session's computer use URL | the Host has a desktop: every tool when Ready, `request_computer_use` when Off or NeedsSetup |
 
-That is Cursor CLI and Copilot; Antigravity CLI gets them all behind one gateway entry (below). A read-only session gets none (the driver refuses to open one anyway). A missing Browser, Simulator or desktop server leaves its entry out; a Constellation attachment whose entry can't be written fails the open, since a worker without its tools can't claim.
+That is Cursor CLI, Copilot and fx; Antigravity CLI gets them all behind one gateway entry (below). A read-only session gets none (the driver refuses to open one anyway). A missing Browser, Simulator or desktop server leaves its entry out; a Constellation attachment whose entry can't be written fails the open, since a worker without its tools can't claim.
+
+**fx workers.** The driver sends `_meta.fx.profileMcpServers: true` on new, resume and load for an fx session with a Worker attachment. [fx ACP](https://fx.sh/docs/using-fx/acp#mcp-servers) otherwise omits the user's profile servers even when `fx mcp list` shows them signed in. fx reads its own profile and saved sign-ins; Polaris reads neither, adds no credentials or environment variables, and still passes its own stdio entries in `mcpServers`.
 
 **The bridge.** The Daemon's servers are loopback HTTP whose URL path is the session's token. `polaris mcp-bridge <file>` (`cli/mcpBridge.ts`) is a stdio MCP server that posts each JSON-RPC line to the URL in `<file>` and writes the answer back; requests run side by side, `notifications/cancelled` is forwarded and then aborts the request in flight, and a Daemon that is gone or a revoked token answers the request with a JSON-RPC error. It refuses a URL that isn't `http://127.0.0.1`.
 
@@ -93,6 +125,7 @@ One Turn at a time; `steer` isn't in ACP v1, so it fails and the capability is o
 | `usage_update` | `ContextUsed { usedTokens: used, windowTokens: size }` |
 | `tool_call`, `tool_call_update` (merged by id) | `ItemUpdated` while pending or in progress, `ItemCompleted` once completed or failed. `execute` → `CommandExecution` (command from `rawInput.command`, output from its text content, exit code from `rawOutput.exit_code`/`exitCode`); `edit`/`delete`/`move` with diffs or locations → `FileChange` (a diff without `oldText` is an add); anything else → `ToolCall` |
 | `plan` | `ItemUpdated` with the `Plan` (`<turn>:plan`); completed once when the Turn ends |
+| `tool_call` named `update_steps` (Antigravity CLI's to-do tool, `steps.ts`) | the same `Plan`, from `rawInput.steps` (`title`; `done` → completed); no tool row |
 | `session_info_update` with a title | `TitleSuggested` |
 | `notice` with severity `error` | `ItemCompleted` with an `Error` item |
 | `current_mode_update`, `config_option_update` | kept as session state |

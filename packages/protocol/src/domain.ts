@@ -43,7 +43,7 @@ import { BackgroundTaskKind, TurnTrigger } from "./turnTrigger.ts";
 export * from "./turnTrigger.ts";
 
 import { FilePatch } from "./filePatch.ts";
-import { ConstellationId } from "./constellation/domain.ts";
+import { AttemptId, ConstellationId } from "./constellation/domain.ts";
 import { FeedbackBatch, PullRequestRef, ReviewSubject } from "./review.ts";
 
 import { Compaction, ContextUsage } from "./contextUsage.ts";
@@ -295,6 +295,8 @@ export class AgentSession extends Schema.Class<AgentSession>("AgentSession")({
   pinnedAt: optionalNullable(Timestamp),
   /** While Limited: when the usage limit resets; null when the Harness didn't say. */
   limitResetsAt: optionalNullable(Timestamp),
+  /** While Limited: newest evidence for a hold inferred only from Claude five-hour windows. */
+  fiveHourLimitAt: Schema.optional(Timestamp),
   /** Continue a Limited session on its own at the reset (`SetResumeAtReset`); off by default. */
   resumeAtReset: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false)),
@@ -342,6 +344,8 @@ export class Turn extends Schema.Class<Turn>("Turn")({
   effort: addedNullable(ReasoningEffort),
   serviceTier: optionalNullable(ServiceTier),
   status: TurnStatus,
+  /** Immutable TurnStarted owner: Attempt id for a worker, null for standalone, absent only on legacy Turns. */
+  workerAttemptId: Schema.optionalKey(Schema.NullOr(AttemptId)),
   /** Set when the Turn was sent from Review feedback (`SendFeedback`); `prompt` is its rendering. */
   feedback: optionalNullable(FeedbackBatch),
   /** The Comments the Turn carried (`SendFeedback.commentIds`, capability `session.comments`). */
@@ -379,6 +383,8 @@ export class Turn extends Schema.Class<Turn>("Turn")({
    * (`InterruptUnconfirmed`). While `working`, it didn't stop: `Interrupt { force }` ends it.
    */
   interruptUnconfirmedAt: optionalNullable(Timestamp),
+  /** A Watch Turn cut by a Daemon restart or upgrade, eligible for automatic Continue. Historical wire name. */
+  finalWatchInterrupted: Schema.optionalKey(Schema.Boolean),
   startedAt: Timestamp,
   endedAt: Schema.NullOr(Timestamp),
 }) {}
@@ -467,6 +473,8 @@ export const TurnItem = Schema.TaggedUnion({
     id: Schema.String,
     text: Schema.String,
     startedAt,
+    /** Navigator prose is inspectable, but not a reply to the user. */
+    folded: Schema.optionalKey(Schema.Literal(true)),
     /** Set once the model call ends, when the Harness reports its usage. */
     stats: optionalNullable(ReplyStats),
   },
@@ -496,6 +504,8 @@ export const TurnItem = Schema.TaggedUnion({
     output: Schema.String,
     exitCode: Schema.NullOr(Schema.Int),
     status: Schema.Literals(["running", "completed", "failed", "declined"]),
+    /** Whether the process ended, when the Harness distinguishes that from its tool call ending. */
+    processFinished: Schema.optionalKey(Schema.Boolean),
     /** Set when it moved to the background: the background task it keeps running as. */
     backgroundTaskId: optionalNullable(Schema.String),
     /** `user`: the user's shell command, which the Daemon ran (`RunShellCommand`); null for the Harness's. */

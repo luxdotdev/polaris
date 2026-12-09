@@ -15,7 +15,8 @@ import { McpBinding } from "./binding.ts";
 import { revokeMcpBindings } from "./revoke.ts";
 import { Effect } from "effect";
 import { McpTokens } from "./tokens.ts";
-import { leadBinding, workerBinding } from "./testing.ts";
+import { fakeCommands, leadBinding, workerBinding } from "./testing.ts";
+import { constellationTools } from "./tools.ts";
 
 test("only token hashes persist; restart keeps credentials and revocation", async () => {
   const root = newTempDir("polaris-mcp-", { short: true });
@@ -181,6 +182,8 @@ test("a sent-back worker's URL answers for its next Attempt in the same session,
       Effect.gen(function* () {
         const tokens = yield* McpTokens;
         const worker = yield* tokens.issue(workerBinding);
+        const originalTurn = yield* tokens.workerRetryGuard(worker);
+        expect(yield* originalTurn.canRetry).toBe(true);
 
         const other = yield* tokens.issue(
           McpBinding.cases.Worker.make({ ...workerBinding, sessionId: SessionId.make("other") })
@@ -205,6 +208,8 @@ test("a sent-back worker's URL answers for its next Attempt in the same session,
         expect(yield* tokens.revocation(worker)).toBeNull();
         // A session's tools never move to another session's Attempt.
         expect(yield* tokens.authenticate(other)).toBeNull();
+        expect(yield* originalTurn.canRetry).toBe(false);
+        expect(yield* (yield* tokens.workerRetryGuard(worker)).canRetry).toBe(true);
 
         // An archived session is not revived by a later Attempt.
         yield* revokeMcpBindings(
@@ -275,6 +280,13 @@ test("a Navigator start rebinds the caller, completion leaves it, and its releas
         expect(after?._tag).toBe("Plain");
         expect(after).toMatchObject({ sessionId: session, workspaceId });
         expect(after?.constellationId).not.toBe(started);
+
+        if (after === null) throw new Error("Navigator token was revoked instead of rebound");
+
+        const tools = constellationTools(after, fakeCommands().commands).map((tool) => tool.name);
+
+        expect(tools).toContain("notify");
+        expect(tools).not.toContain("message_user");
 
         // A replayed release leaves the fresh Plain binding alone.
         yield* revokeMcpBindings(released);

@@ -3,15 +3,25 @@
  * front for the Usage index's `PlanLimitSink`, which persists them and sends
  * them on `usage.watch`: it keeps the newest reading per window and drops repeats.
  */
-import type { PlanLimit } from "@polaris/protocol";
+import {
+  namedPlanEvidence,
+  type PlanEvidence,
+  type PlanLimit,
+  planLimitKey,
+  withPlanEvidence,
+} from "@polaris/protocol";
 import { Context, Effect, Layer, Queue } from "effect";
-import { PlanLimitSink } from "../../services.ts";
+import { type PlanLimitObservation, PlanLimitSink } from "../../services.ts";
 
 export class PlanLimitReporter extends Context.Service<
   PlanLimitReporter,
   {
     /** Synchronous, for SDK callbacks and notification handlers. */
-    readonly report: (limits: ReadonlyArray<PlanLimit>) => void;
+    readonly report: (
+      limits: ReadonlyArray<PlanLimit>,
+      noFiveHour?: PlanLimitObservation,
+      plan?: PlanEvidence
+    ) => void;
   }
 >()("polaris/daemon/harness/PlanLimitReporter") {
   /** Drops every report: for a registry run without the Usage index (scripts, tests). */
@@ -26,26 +36,43 @@ export class PlanLimitReporter extends Context.Service<
     Effect.gen(function* () {
       const sink = yield* PlanLimitSink;
       const known = new Map<string, PlanLimit>();
-      const pending = yield* Queue.unbounded<PlanLimit>();
+      const pending = yield* Queue.unbounded<Effect.Effect<void>>();
 
       // Blocked on the queue while nothing is reported: no wakeups when idle.
-      yield* Effect.forkScoped(
-        Effect.forever(Effect.flatMap(Queue.take(pending), (limit) => sink.report(limit)))
-      );
+      yield* Effect.forkScoped(Effect.forever(Effect.flatten(Queue.take(pending))));
 
       return PlanLimitReporter.of({
-        report: (limits) => {
-          for (const limit of mergeLimits(known, limits)) Queue.offerUnsafe(pending, limit);
+        report: (limits, noFiveHour, plan) => {
+          const evidence =
+            plan === undefined ? limits.flatMap((limit) => namedPlanEvidence(limit) ?? []) : [plan];
+
+          if (noFiveHour !== undefined) forgetFiveHour(known, noFiveHour);
+          const changed = mergeLimits(known, limits);
+
+          if (changed.length > 0 || evidence.length > 0 || noFiveHour !== undefined)
+            Queue.offerUnsafe(pending, sink.reportSnapshot(changed, noFiveHour, evidence));
         },
       });
     })
   );
 }
 
+const forgetFiveHour = (known: Map<string, PlanLimit>, reading: PlanLimitObservation) => {
+  const at = Date.parse(reading.observedAt);
+
+  for (const [key, limit] of known) {
+    if (
+      limit.provider === reading.provider &&
+      limit.account === reading.account &&
+      limit.kind === "five-hour" &&
+      Date.parse(limit.observedAt) <= at
+    )
+      known.delete(key);
+  }
+};
+
 /** A value that only confirms the last one is re-announced at most this often (ms). */
 export const REANNOUNCE_AFTER_MS = 60_000;
-
-const keyOf = (limit: PlanLimit) => JSON.stringify([limit.harness, limit.kind, limit.scope]);
 
 const sameValue = (a: PlanLimit, b: PlanLimit) =>
   a.usedPercent === b.usedPercent &&
@@ -62,14 +89,23 @@ export const mergeLimits = (
   const changed: Array<PlanLimit> = [];
 
   for (const limit of limits) {
-    const key = keyOf(limit);
+    const key = planLimitKey(limit);
     const previous = known.get(key);
     const at = Date.parse(limit.observedAt);
 
     if (previous !== undefined) {
       const before = Date.parse(previous.observedAt);
 
-      if (at < before) continue;
+      if (at < before) {
+        const merged = withPlanEvidence(previous, limit);
+
+        if (merged !== previous) {
+          known.set(key, merged);
+          changed.push(limit);
+        }
+
+        continue;
+      }
 
       if (sameValue(previous, limit) && at - before < REANNOUNCE_AFTER_MS) continue;
     }

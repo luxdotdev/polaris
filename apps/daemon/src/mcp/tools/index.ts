@@ -25,6 +25,7 @@ import { requestTools } from "./requests.ts";
 import { exposureTool } from "../../exposure/tool.ts";
 import { requestSecretTool } from "./secret.ts";
 import { vulnerabilityTools } from "./vulnerabilities.ts";
+import { usageSnapshotTools } from "./usageSnapshot.ts";
 import {
   toolFactory,
   rejection,
@@ -32,6 +33,7 @@ import {
   type BoundTool,
   type ConstellationCommands,
   type LeadStarted,
+  type McpToolResult,
   type StartTarget,
   latestAttemptsOnly,
   READ_ONLY,
@@ -97,8 +99,45 @@ const visualizationsFor = (commands: ConstellationCommands) => {
 export interface CatalogOptions {
   /** False when the Visuals setting was `off` as the session opened: no `visualize`. */
   readonly visualize?: boolean;
+  /** Offer the Lead definitions to a Plain session whose Harness caches its first HTTP listing. */
+  readonly preloadLead?: boolean;
   readonly liveMemoryBinding?: LiveMemoryBinding;
 }
+
+const startFirst = () =>
+  errorResult(
+    rejection(
+      "E-START-FIRST",
+      "Start a Constellation first",
+      "Call plan with start { name } and operations []. To lead it yourself, set start.settings.navigator to false."
+    )
+  );
+
+const plainPlanResult = (result: McpToolResult) =>
+  result.structuredContent?.graph === null &&
+  result.structuredContent.revision === 0 &&
+  result.structuredContent.findings?.some((finding) => finding.code === "E-NOT-FOUND")
+    ? startFirst()
+    : result;
+
+const plainLeadTools = (
+  tools: ReadonlyArray<BoundTool>,
+  preload: boolean
+): ReadonlyArray<BoundTool> =>
+  tools.flatMap((tool): ReadonlyArray<BoundTool> => {
+    if (tool.name === "plan")
+      return [{ ...tool, call: (...args) => tool.call(...args).then(plainPlanResult) }];
+
+    if (!preload) return [];
+
+    return [
+      {
+        ...tool,
+        description: `Available after a plan start that makes you Lead. ${tool.description}`,
+        call: () => Promise.resolve(startFirst()),
+      },
+    ];
+  });
 
 /** A closed Lead binding starts its `next` Constellation; any other starts its own id. */
 /** Where `plan` starts: a Lead's next id and Workspace come from the graph it led. */
@@ -221,36 +260,13 @@ export const constellationTools = (
         leadLogbookTools(binding, commands, define, submit)
       ),
       readWorkerTool(binding, commands, resolve, sessions),
+      ...usageSnapshotTools(commands),
     ];
   };
 
   const catalog = McpBinding.match(binding, {
-    // Only plan until a start rebinds this session as Lead (`McpTokens.advanceLeads`).
     Plain: (bound) =>
-      lead()
-        .filter((tool) => bound.sessionToolsOnly !== true && tool.name === "plan")
-        .map((tool): BoundTool => ({
-          ...tool,
-          call: (input) =>
-            tool.call(input).then((result) => {
-              if (
-                result.structuredContent?.graph !== null ||
-                result.structuredContent.revision !== 0 ||
-                !result.structuredContent.findings?.some(
-                  (finding) => finding.code === "E-NOT-FOUND"
-                )
-              )
-                return result;
-
-              return errorResult(
-                rejection(
-                  "E-START-FIRST",
-                  "Start a Constellation first",
-                  "Call plan with start { name } and operations []."
-                )
-              );
-            }),
-        })),
+      bound.sessionToolsOnly === true ? [] : plainLeadTools(lead(), options.preloadLead === true),
     Lead: lead,
     Navigator: (bound) =>
       navigatorTools(
@@ -261,8 +277,8 @@ export const constellationTools = (
         navigatorHooksFor(commands)
       ),
     Inspector: (bound) => inspectorTools(bound, commands, idsFor(commands)),
-    Worker: (bound) =>
-      workerTools(
+    Worker: (bound) => [
+      ...workerTools(
         bound,
         define,
         submit,
@@ -283,6 +299,8 @@ export const constellationTools = (
             .pipe(Effect.map((result) => result.constellation?.openQuestions ?? [])),
         }
       ),
+      ...usageSnapshotTools(commands),
+    ],
   });
 
   return [
@@ -302,7 +320,7 @@ export const constellationTools = (
       ? []
       : [profileTool(binding.sessionId, sessions, idsFor(commands))]),
     ...vulnerabilityTools({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions),
-    ...(options.visualize === false
+    ...(options.visualize === false || McpBinding.isAnyOf(["Navigator"])(binding)
       ? []
       : [visualizeTool(binding.sessionId, visualizationsFor(commands))]),
   ];

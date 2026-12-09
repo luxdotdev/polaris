@@ -21,6 +21,8 @@ type ItemCompleted = Extract<DomainEvent, { readonly _tag: "TurnItemCompleted" }
 
 /** The reply text a completed item gives its Turn: the Turn's own assistant message's. */
 export const replyText = (event: ItemCompleted): string | null =>
-  event.subagentId === null && Predicate.isTagged(event.item, "AssistantMessage")
+  event.subagentId === null &&
+  Predicate.isTagged(event.item, "AssistantMessage") &&
+  event.item.folded !== true
     ? event.item.text
     : null;

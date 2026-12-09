@@ -8,11 +8,11 @@ import {
   type Attachment,
   Compaction,
   DomainEvent,
-  harnessTriggered,
   NotFound,
   type SessionId,
   Subagent,
   type TurnId,
+  TurnItem,
   Worktree,
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
@@ -27,12 +27,18 @@ import {
   ConstellationLiveness,
   type ConstellationLivenessService,
 } from "../constellation/liveness.ts";
+import {
+  foldNavigatorReply,
+  hasNavigatorChannel,
+  isWatchOutput,
+} from "../constellation/navigator/channel.ts";
 import { CommitIdentities } from "../coAuthors/identities.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
-import { UsageIndex } from "../usage/service.ts";
-import { isWorker, usageLimitOf } from "./limits.ts";
+import { emptyQuota, readQuota, UsageIndex } from "../usage/service.ts";
+import { Availability } from "../harness/availability/Availability.ts";
+import { namesUsageLimit, usageLimitOf, usableLimitHint } from "./limits.ts";
 import { worktreeIdFor } from "./decider.ts";
 import { contextChanged, contextUsageOf } from "./context.ts";
 import { withForkContext } from "./fork.ts";
@@ -54,7 +60,9 @@ import {
 } from "./supervisor.turns.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { PairingBook, queueAccess } from "./queueAccess.ts";
+import { resetSeatAtLimit } from "../constellation/liveness/resume.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
+import { nativeTurnStarted } from "./supervisor.native.ts";
 import { HarnessTurnAliases } from "./supervisor.aliases.ts";
 import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
@@ -81,7 +89,10 @@ const make = (
   policy: Option.Option<ApprovalPolicy["Service"]>,
   attachments: ConstellationHarnessService,
   liveness: ConstellationLivenessService,
-  usage: Option.Option<UsageIndex["Service"]>,
+  limitSources: {
+    usage: Option.Option<UsageIndex["Service"]>;
+    availability: Option.Option<Availability["Service"]>;
+  },
   secrets: SecretRequests["Service"],
   shares: Option.Option<ShareBook["Service"]>,
   pairings: Option.Option<PairingBook["Service"]>,
@@ -234,28 +245,40 @@ const make = (
   const endsTurn = HarnessEvent.$is("TurnEnded");
   const endsSubagent = HarnessEvent.$is("SubagentEnded");
 
+  const publishDelta = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    event: HarnessEventOf<"ItemDelta">
+  ) {
+    // Drivers can emit text deltas before they identify their item (including assistant prose).
+    if (event.field === "text") {
+      const model = yield* store.model;
+
+      if (
+        hasNavigatorChannel(model, sessionId) ||
+        (yield* isWatchOutput(store, model, sessionId, event.turnId))
+      )
+        return;
+    }
+
+    yield* store.publishEphemeral(
+      LiveItem.Delta({
+        sessionId,
+        turnId: event.turnId,
+        itemId: event.itemId,
+        field: event.field,
+        text: redactText(event.text),
+        subagentId: event.subagentId ?? null,
+      })
+    );
+  });
+
   const onHarnessEvent = (
     sessionId: SessionId,
     entry: EventSource,
     event: HarnessEvent
   ): Effect.Effect<void, ServiceError> =>
-    // Deltas are most of what a Harness emits: publish them without the rest.
     isDelta(event)
-      ? Effect.suspend(() =>
-          entry.stopping
-            ? Effect.void
-            : store.publishEphemeral(
-                LiveItem.Delta({
-                  sessionId,
-                  turnId: event.turnId,
-                  itemId: event.itemId,
-                  field: event.field,
-                  // Only a secret whole within one delta; the completed item is redacted in full.
-                  text: redactText(event.text),
-                  subagentId: event.subagentId ?? null,
-                })
-              )
-        )
+      ? Effect.suspend(() => (entry.stopping ? Effect.void : publishDelta(sessionId, event)))
       : recorded(sessionId, entry, (at) => onHarnessRecord(sessionId, entry, event, at));
 
   const observed = (sessionId: SessionId, entry: EventSource, event: HarnessEvent) => {
@@ -304,41 +327,10 @@ const make = (
                 }),
               ]
         ),
-      TurnStarted: (e) =>
-        Effect.gen(function* () {
-          const result = yield* rt.signal(sessionId, {
-            type: "harness.turnStarted",
-            turnId: e.turnId,
-            prompt: e.prompt ?? "",
-            trigger: e.trigger ?? null,
-            at,
-          });
-
-          const record = "model" in result ? result.model.sessions.get(sessionId) : undefined;
-          const working = record?.turns.find((turn) => turn.status === "working");
-          // A user command committed before this queued native start: correlate the merged run.
-
-          if (harnessTriggered(e.trigger) && working !== undefined && working.id !== e.turnId) {
-            turnAliases.set(entry, e.turnId, working.id);
-          }
-
-          yield* rt.cancelIdle(sessionId);
-        }),
+      TurnStarted: (e) => nativeTurnStarted(rt, turnAliases, sessionId, entry, e, at),
       ItemDelta: () => Effect.void, // handled by onHarnessEvent
       ItemUpdated: (e) => onItemUpdated(sessionId, e),
-      ItemCompleted: (e) =>
-        Effect.suspend(() => {
-          progress.get(sessionId)?.delete(e.item.id);
-
-          return rt.recordFor(sessionId, () => [
-            DomainEvent.cases.TurnItemCompleted.make({
-              sessionId,
-              turnId: e.turnId,
-              item: redact(patchBudgets.take(`${sessionId}:${e.turnId}`, e.item)),
-              subagentId: e.subagentId ?? null,
-            }),
-          ]);
-        }),
+      ItemCompleted: (e) => onItemCompleted(sessionId, e),
       ApprovalRequested: (e) =>
         answeredByPolicy(sessionId, entry, e).pipe(
           Effect.flatMap((answered) =>
@@ -431,33 +423,83 @@ const make = (
       Exited: (e) => onExited(sessionId, entry, e.error, at),
     }).pipe(Effect.asVoid);
 
-  const onItemUpdated = (sessionId: SessionId, event: HarnessEventOf<"ItemUpdated">) =>
-    Effect.suspend(() => {
-      const items = progress.get(sessionId) ?? new Map<string, Progress>();
-      const subagentId = event.subagentId ?? null;
-      const item = redact(event.item);
-      items.set(item.id, { turnId: event.turnId, item, subagentId });
-      progress.set(sessionId, items);
+  const onItemUpdated = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    event: HarnessEventOf<"ItemUpdated">
+  ) {
+    const items = progress.get(sessionId) ?? new Map<string, Progress>();
+    const subagentId = event.subagentId ?? null;
+    const model = yield* store.model;
 
-      return store.publishEphemeral(
-        LiveItem.ItemProgress({ sessionId, turnId: event.turnId, item, subagentId })
-      );
-    });
+    const fromWatch =
+      TurnItem.guards.AssistantMessage(event.item) &&
+      (yield* isWatchOutput(store, model, sessionId, event.turnId));
 
-  /** A plain session's failed Turn at a usage limit; a worker's stays failed for the Lead. */
+    const item = foldNavigatorReply(redact(event.item), model, sessionId, fromWatch);
+    items.set(item.id, { turnId: event.turnId, item, subagentId });
+    progress.set(sessionId, items);
+
+    yield* store.publishEphemeral(
+      LiveItem.ItemProgress({ sessionId, turnId: event.turnId, item, subagentId })
+    );
+  });
+
+  const onItemCompleted = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    event: HarnessEventOf<"ItemCompleted">
+  ) {
+    progress.get(sessionId)?.delete(event.item.id);
+
+    const fromWatch =
+      TurnItem.guards.AssistantMessage(event.item) &&
+      (yield* isWatchOutput(store, yield* store.model, sessionId, event.turnId));
+
+    yield* rt.recordFor(sessionId, (_record, model) => [
+      DomainEvent.cases.TurnItemCompleted.make({
+        sessionId,
+        turnId: event.turnId,
+        item: foldNavigatorReply(
+          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, event.item)),
+          model,
+          sessionId,
+          fromWatch
+        ),
+        subagentId: event.subagentId ?? null,
+      }),
+    ]);
+  });
+
+  /** All seats go through the Session machine when a Plan Limit interrupts a Turn. */
   const limitOf = (sessionId: SessionId, event: HarnessEventOf<"TurnEnded">, at: string) =>
     Effect.gen(function* () {
-      if (event.status !== "failed") return null;
+      if (event.status !== "failed" || (event.limit === undefined && !namesUsageLimit(event.error)))
+        return null;
       const model = yield* store.model;
       const record = model.sessions.get(sessionId);
 
-      if (record === undefined || isWorker(model, sessionId)) return null;
+      if (record === undefined) return null;
+
+      const hint = usableLimitHint(event.limit, Date.parse(at));
+
+      if (hint !== null) return hint;
+      const { usage, availability } = limitSources;
+
+      const connectedProviders =
+        record.session.harness === "fx" && Option.isSome(availability)
+          ? ((yield* availability.value.get("cache-only")).harnesses.find(
+              (row) => row.harness === "fx"
+            )?.connectedProviders ?? null)
+          : null;
+
+      const snapshot = Option.isSome(usage) ? yield* readQuota(usage.value) : emptyQuota;
 
       return usageLimitOf({
         error: event.error,
         hint: event.limit,
         harness: record.session.harness,
-        limits: Option.isSome(usage) ? yield* usage.value.planLimits : [],
+        model: record.session.model,
+        connectedProviders,
+        ...snapshot,
         now: at,
       });
     });
@@ -490,17 +532,32 @@ const make = (
       patchBudgets.end(`${sessionId}:${event.turnId}`);
       const after = yield* rt.capture(sessionId, event.turnId, "after");
 
-      const ended = yield* rt.signal(sessionId, {
-        type: "harness.turnEnded",
-        turnId: event.turnId,
-        status: event.status,
-        error: redactNullable(event.error),
-        checkpoint: after,
-        limit: yield* limitOf(sessionId, event, at),
-        barred: yield* queueAccess(store, shares, pairings, sessionId),
-        errorRecorded:
-          event.status === "failed" && (yield* harnessRecordedError(store, event.turnId)),
-        at,
+      const limit = yield* limitOf(sessionId, event, at);
+      const barred = yield* queueAccess(store, shares, pairings, sessionId);
+
+      const errorRecorded =
+        event.status === "failed" && (yield* harnessRecordedError(store, event.turnId));
+
+      const ended = yield* rt.signalWith(sessionId, (record, model) => {
+        const turn = record?.turns.find((candidate) => candidate.id === event.turnId);
+
+        return {
+          type: "harness.turnEnded",
+          turnId: event.turnId,
+          status: event.status,
+          error: redactNullable(event.error),
+          checkpoint: after,
+          limit:
+            limit === null || turn === undefined
+              ? null
+              : {
+                  ...limit,
+                  resetSeat: resetSeatAtLimit(model, turn),
+                },
+          barred,
+          errorRecorded,
+          at,
+        };
       });
 
       yield* runQueued(sessionId, ended);
@@ -726,7 +783,10 @@ export class Supervisor extends Context.Service<
         yield* Effect.serviceOption(ApprovalPolicy),
         yield* ConstellationHarness,
         yield* ConstellationLiveness,
-        yield* Effect.serviceOption(UsageIndex),
+        {
+          usage: yield* Effect.serviceOption(UsageIndex),
+          availability: yield* Effect.serviceOption(Availability),
+        },
         yield* SecretRequests,
         yield* Effect.serviceOption(ShareBook),
         yield* Effect.serviceOption(PairingBook),

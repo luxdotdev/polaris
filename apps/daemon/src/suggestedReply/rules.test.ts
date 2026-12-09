@@ -38,7 +38,10 @@ describe("suggestionDue", () => {
 });
 
 const limit = (harness: "claude" | "codex", status: "ok" | "warning" | "reached") =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind: "five-hour",
     scope: null,
@@ -99,4 +102,14 @@ test("a Claude Code session gets the fallback while Claude Code sends none of it
   const due = suggestionDue(record(agentSession({ harness: "claude" }), [turn(0), turn(1)]));
 
   expect(due?.index).toBe(1);
+});
+
+test("an unverified login does not suppress Suggested Replies", () => {
+  const reached = limit("codex", "reached");
+
+  for (const row of [
+    PlanLimit.make({ ...reached, source: "codexbar" }),
+    PlanLimit.make({ ...reached, account: "unverified-account" }),
+  ])
+    expect(atPlanLimit("codex", [row])).toBe(false);
 });

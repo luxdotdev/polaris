@@ -18,7 +18,7 @@ import {
 } from "@polaris/ui";
 import { acceleratorLabel } from "../../../../shared/chord.ts";
 import { copyEntry } from "../../../shell/menu/index.ts";
-import type { TaskRow } from "../model/index.ts";
+import type { Allowed, TaskRow } from "../model/index.ts";
 import { RAIL_KEYS } from "../model/keys.ts";
 
 export interface MenuActions {
@@ -30,13 +30,20 @@ export interface MenuActions {
   readonly onMessageLead: (row: TaskRow, authority: MessageAuthority) => void;
 }
 
-export const menuEntries = (row: TaskRow, on: MenuActions): ReadonlyArray<MenuEntryInput> => {
+const LEAD: Allowed = { lead: true, message: true };
+
+/** A Navigator's menu (ADR 0124) has no verdicts: it reads, and messages the Lead while it runs. */
+export const menuEntries = (
+  row: TaskRow,
+  on: MenuActions,
+  allowed: Allowed = LEAD
+): ReadonlyArray<MenuEntryInput> => {
   const id = row.task.id;
   const review = row.projection.state === "review";
 
   const focus: MenuEntry = {
     kind: "item",
-    label: `Focus ${id}`,
+    label: allowed.lead ? `Focus ${id}` : `Open ${id}'s logbook`,
     shortcut: acceleratorLabel(RAIL_KEYS.focus),
     onSelect: () => on.onFocus(row),
   };
@@ -65,6 +72,10 @@ export const menuEntries = (row: TaskRow, on: MenuActions): ReadonlyArray<MenuEn
   };
 
   const copy = copyEntry("Copy task ID", id);
+
+  // Review holds the verdicts, so a Navigator never opens it.
+  if (!allowed.lead)
+    return allowed.message ? [focus, MENU_SEPARATOR_ENTRY, message, copy] : [focus, copy];
 
   if (!review) return [focus, open, MENU_SEPARATOR_ENTRY, message, copy];
 
@@ -101,9 +112,11 @@ export const RowMenu = ({
   on,
   open,
   onOpenChange,
+  allowed,
 }: {
   readonly row: TaskRow;
   readonly on: MenuActions;
+  readonly allowed?: Allowed;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) => (
@@ -117,7 +130,7 @@ export const RowMenu = ({
       />
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="min-w-56">
-      <DropdownMenuEntries entries={menuEntries(row, on)} />
+      <DropdownMenuEntries entries={menuEntries(row, on, allowed)} />
     </DropdownMenuContent>
   </DropdownMenu>
 );
@@ -125,11 +138,13 @@ export const RowMenu = ({
 export const RowContextMenu = ({
   row,
   on,
+  allowed,
 }: {
   readonly row: TaskRow;
   readonly on: MenuActions;
+  readonly allowed?: Allowed;
 }) => (
   <ContextMenuContent className="min-w-56" data-testid="task-context-menu">
-    <ContextMenuEntries entries={menuEntries(row, on)} />
+    <ContextMenuEntries entries={menuEntries(row, on, allowed)} />
   </ContextMenuContent>
 );

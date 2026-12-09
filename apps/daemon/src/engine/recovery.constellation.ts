@@ -1,6 +1,6 @@
-import { ConstellationEvent, type DomainEvent, type SessionId } from "@polaris/protocol";
-import { Effect } from "effect";
-import type { ReadModel, SessionRecord } from "../store/model.ts";
+import { ConstellationEvent, DomainEvent, watchTriggered, type SessionId } from "@polaris/protocol";
+import { Effect, Predicate } from "effect";
+import { patchTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
 import type { EngineRuntime } from "./runtime.ts";
 import type { StoppedFor } from "./session.events.ts";
 import { decideSession } from "./session.ts";
@@ -49,6 +49,19 @@ const interruptionEvents = (
   });
 };
 
+const markWatch = (event: DomainEvent): DomainEvent => {
+  if (
+    !Predicate.isTagged(event, "TurnEnded") ||
+    !watchTriggered(event.turn.trigger) ||
+    event.turn.interruptRequestedAt != null
+  )
+    return event;
+
+  return DomainEvent.cases.TurnEnded.make({
+    turn: patchTurn(event.turn, { finalWatchInterrupted: true }),
+  });
+};
+
 export const recoverSession = Effect.fnUntraced(function* (
   rt: Pick<EngineRuntime["Service"], "store">,
   sessionId: SessionId,
@@ -70,9 +83,14 @@ export const recoverSession = Effect.fnUntraced(function* (
         at,
       }).events;
 
-      return Effect.succeed(
-        events.length === 0 ? [] : [...events, ...interruptionEvents(model, record, at)]
-      );
+      if (events.length === 0) return Effect.succeed([]);
+
+      const recovered =
+        stoppedFor !== "harness-restart" && record.pending.size === 0
+          ? events.map(markWatch)
+          : events;
+
+      return Effect.succeed([...recovered, ...interruptionEvents(model, record, at)]);
     },
   });
 });

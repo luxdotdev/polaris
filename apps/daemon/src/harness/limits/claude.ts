@@ -5,8 +5,12 @@
  * messages during Turns (0–1 fractions, epoch-second resets). Callers decode
  * both with the schemas here, so an SDK change degrades to "no value".
  */
-import { PlanLimit, type PlanLimitStatus } from "@polaris/protocol";
+import { PlanEvidence, PlanLimit, type PlanLimitStatus } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
+import type { PlanLimitObservation } from "../../services.ts";
+import { isoFromEpochSeconds } from "./resetEpoch.ts";
+
+export { isoFromEpochSeconds } from "./resetEpoch.ts";
 
 const FIVE_HOURS = 300;
 
@@ -77,17 +81,12 @@ export const ClaudeRateLimitEvent = Schema.Struct({
 
 export type ClaudeRateLimitEvent = typeof ClaudeRateLimitEvent.Type;
 
-/** What one reading remembers for the next: the plan, and the overage-included Model's name. */
 export interface ClaudeLimitContext {
-  plan: string | null;
   /** `seven_day_overage_included` events don't name their Model; `get_usage` does. */
   overageIncluded: string | null;
 }
 
-export const emptyClaudeLimitContext = (): ClaudeLimitContext => ({
-  plan: null,
-  overageIncluded: null,
-});
+export const emptyClaudeLimitContext = (): ClaudeLimitContext => ({ overageIncluded: null });
 
 interface Window {
   readonly kind: string;
@@ -127,11 +126,6 @@ const SEVERITY_STATUS = new Map<string, PlanLimitStatus>([
 
 const clamp = (percent: number) => Math.min(100, Math.max(0, percent));
 
-export const isoFromEpochSeconds = (seconds: number | null | undefined): string | null =>
-  Predicate.isNotNullish(seconds) && Number.isFinite(seconds) && seconds > 0
-    ? new Date(seconds * 1000).toISOString()
-    : null;
-
 /** To the second: `get_usage` and the events report one reset with sub-second jitter. */
 const isoFromString = (value: string | null | undefined): string | null => {
   if (!value) return null;
@@ -149,7 +143,10 @@ interface Reading {
 }
 
 const toLimit = (reading: Reading, observedAt: string, plan: string | null) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: reading.window.kind,
     scope: reading.window.scope,
@@ -218,7 +215,6 @@ export const fromUsageResponse = (
 ): ReadonlyArray<PlanLimit> => {
   const limits = response.rate_limits;
 
-  context.plan = response.subscription_type ?? context.plan;
   context.overageIncluded = limits?.model_scoped?.[0]?.display_name ?? context.overageIncluded;
 
   if (response.rate_limits_available === false || !limits) return [];
@@ -226,7 +222,47 @@ export const fromUsageResponse = (
   const readings =
     limits.limits && limits.limits.length > 0 ? fromRows(limits.limits) : fromNamed(limits);
 
-  return readings.map((reading) => toLimit(reading, observedAt, context.plan));
+  return readings.map((reading) =>
+    toLimit(reading, observedAt, response.subscription_type ?? null)
+  );
+};
+
+/** Only `get_usage`, not a single-window event, can establish that a window went away. */
+export const claudeUsageSnapshot = (
+  response: ClaudeUsageResponse,
+  observedAt: string,
+  context: ClaudeLimitContext
+) => {
+  const limits = fromUsageResponse(response, observedAt, context);
+  const available = response.rate_limits;
+
+  const reportedFiveHour =
+    available?.five_hour != null ||
+    (available?.limits?.some((row) => row.kind === "session") ?? false);
+
+  const complete =
+    response.rate_limits_available !== false &&
+    available != null &&
+    (limits.length > 0 || available.five_hour === null);
+
+  const plan =
+    response.subscription_type == null
+      ? undefined
+      : PlanEvidence.make({
+          provider: "claude",
+          account: null,
+          plan: response.subscription_type,
+          observedAt,
+        });
+
+  const ultra = plan?.plan === "ultra";
+
+  const noFiveHour: PlanLimitObservation | undefined =
+    ultra || (complete && !reportedFiveHour)
+      ? { provider: "claude", account: null, source: "harness", observedAt }
+      : undefined;
+
+  return { limits, noFiveHour, plan };
 };
 
 const eventWindow = (name: string, context: ClaudeLimitContext): Window | undefined => {
@@ -273,7 +309,7 @@ export const fromRateLimitEvent = (
       toLimit(
         { window, usedPercent, status, resetsAt: isoFromEpochSeconds(w.resetsAt) },
         observedAt,
-        context.plan
+        null
       ),
     ];
   });

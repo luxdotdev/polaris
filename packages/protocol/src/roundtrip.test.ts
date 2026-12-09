@@ -394,7 +394,10 @@ const cases: ReadonlyArray<Case> = [
     "PlanLimitChanged",
     UsageStreamItem,
     UsageStreamItem.cases.PlanLimitChanged.make({
-      limit: new PlanLimit({
+      limit: PlanLimit.make({
+        provider: "claude",
+        account: null,
+        source: "harness",
         harness: "claude",
         kind: "five-hour",
         scope: null,

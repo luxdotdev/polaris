@@ -1,7 +1,15 @@
+import { checkedProse, promoteLateEnds } from "./leadTurns.ts";
 import type { ReplayContext, ReplayResourceEvent } from "./index.ts";
 import { Match, Predicate } from "effect";
 import type { Turn } from "../../../protocol/src/domain.ts";
+import type { DomainEvent } from "../../../protocol/src/events.ts";
+import type { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
+import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/domain.ts";
+import {
+  isLeadKickoffAction,
+  isWatchNews,
+} from "../../../../apps/daemon/src/constellation/delivery/watchContent.ts";
 
 /** Quint strings have no escape syntax; encode arbitrary text injectively as UTF-16 hex. */
 export const quintText = (text: string): string =>
@@ -30,6 +38,12 @@ export class ReplayIds {
   }
 }
 
+interface LateLeadEnd {
+  readonly endedAt: string;
+  readonly sessionId: string;
+  readonly inputs: ReadonlySet<string>;
+}
+
 export class ReplayGroup {
   readonly tasks = new ReplayIds();
   readonly sessions = new ReplayIds();
@@ -50,16 +64,42 @@ export class ReplayGroup {
   readonly workers = new Map<string, string>();
   readonly workerHosts = new Map<string, string>();
   readonly remoteTurns = new Set<string>();
-  readonly blockRevisions = new Map<string, number>();
-  readonly messages = new Map<string, { revision: number; attemptId: string | null }>();
+  readonly blocks = new Map<string, { revision: number; on: Set<string> }>();
+  readonly messages = new Map<
+    string,
+    { revision: number; attemptId: string | null; answer: boolean }
+  >();
   readonly batches: Array<Array<string>> = [];
   readonly capacity = 1;
-  /** Navigator (ADR 0124): Lead Turns that ended, questions by Attempt and id, Watch Turns begun. */
+  /** Navigator (ADR 0124): Lead Turns that ended and questions by Attempt and id. */
   readonly turns = new ReplayIds();
+  readonly watchPrompts = new ReplayIds();
   readonly questions = new Map<string, string>();
-  readonly watchTurns = new Set<string>();
+  readonly endedLeadTurns = new Set<string>();
+  readonly navigatorInputs = new Set<string>();
+  readonly inFlightLeadInputs = new Set<string>();
+  readonly lateLeadEnds = new Map<string, LateLeadEnd>();
+  readonly proseCandidates = new Map<
+    string,
+    { endedAt: string; ifReadable: "ceiling" | "rider" | null }
+  >();
+  readonly filedLeadQuestions = new Set<string>();
+  kickoff: { turnId: string; ownAction: boolean } | null = null;
+  readonly replyStarts = new Set<string>();
+  readonly replyTurns = new Set<string>();
+  newsRevision = 0;
+  coveredNewsRevision = 0;
+  watchPreparation: {
+    revision: number;
+    snapshotRevision: number;
+    signals: ReadonlyArray<number>;
+  } | null = null;
+  readonly recoveredSignals = new Set<number>();
   lead: string | null = null;
   navigator: string | null = null;
+  navigatorTurn: string | null = null;
+  lastWatch: { readonly id: number; readonly sessionId: string } | null = null;
+  finalWatch: { readonly id: string; readonly sessionId: string } | null = null;
   isGraph = false;
   started = false;
 
@@ -111,21 +151,19 @@ export class ReplayGroup {
 const questionKey = (attemptId: string, questionId: string) =>
   JSON.stringify([attemptId, questionId]);
 
-export const watchTurnKey = (turnId: string, sessionId: string) =>
-  JSON.stringify([turnId, sessionId]);
-
 /**
  * A question keeps its addressee in the kind. One to the user is the Navigator's only when the
  * log routed it there (`routedTo`); one that fell back, or older than the field, is the user's.
  */
 const notificationKind = (
   g: ReplayGroup,
-  notification: import("../../../protocol/src/constellation/domain.ts").ConstellationNotification
+  notification: import("../../../protocol/src/constellation/domain.ts").ConstellationNotification,
+  rememberQuestion: boolean
 ) =>
   Match.value(notification.item).pipe(
     Match.tag("Settled", () => "settle"),
     Match.tag("Question", ({ attemptId, question, routedTo }) => {
-      g.questions.set(questionKey(attemptId, question.id), notification.id);
+      if (rememberQuestion) g.questions.set(questionKey(attemptId, question.id), notification.id);
 
       if (question.to !== "user") return "question";
 
@@ -140,16 +178,181 @@ const answered = (
   g: ReplayGroup,
   message: Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>
 ): Array<string> => {
-  if (message.questionId == null || !Predicate.isTagged(message.target, "Worker")) return [];
+  if (message.questionId == null) return [];
 
-  return [
-    `QuestionAnswered({ id: ${g.questionId(message.target.attemptId, message.questionId)}, by: ${JSON.stringify(message.by ?? "user")} })`,
-  ];
+  const source = Predicate.isTagged(message.target, "Worker")
+    ? message.target.attemptId
+    : Predicate.isTagged(message.target, "Lead")
+      ? LEAD_QUESTION_ATTEMPT_ID
+      : null;
+
+  return source === null
+    ? []
+    : [
+        `QuestionAnswered({ id: ${g.questionId(source, message.questionId)}, by: ${JSON.stringify(message.by ?? "user")} })`,
+      ];
 };
 
-/** `turn`: the Watch Turn began on the Navigator, or the watch was steered into its live Turn. */
-const watched = (g: ReplayGroup, e: Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>) =>
-  `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: Set(${e.leadTurnIds.map((id) => g.turns.id(id)).join(", ")}), steered: ${e.steered}, turn: ${e.steered || g.watchTurns.has(watchTurnKey(e.turnId, e.navigatorSessionId))} })`;
+const watchEndState = (turn: Turn) => {
+  if (turn.finalWatchInterrupted === true)
+    return turn.status === "interrupted" && turn.interruptRequestedAt == null
+      ? "interrupted"
+      : "invalid";
+
+  return turn.status === "interrupted" ? "stopped" : turn.status;
+};
+
+export const mapWatchTurn = (
+  g: ReplayGroup,
+  turn: Turn,
+  trigger: typeof TurnTrigger.cases.WatchTurn.Type,
+  host: string,
+  started: boolean,
+  commanded: boolean
+) => {
+  if (host !== g.owner) throw new Error("A Watch Turn was not committed by its owner");
+  const final = trigger.final === true;
+  const key = `{ id: ${g.turns.id(turn.id)}, navigator: ${g.sessions.id(turn.sessionId)}, final: ${final}, turns: ${watchTurns(g, trigger.leadTurnIds)}, since: ${trigger.sinceRevision}, prompt: ${g.watchPrompts.id(turn.prompt)} }`;
+
+  if (started) {
+    g.lastWatch = { id: g.turns.id(turn.id), sessionId: turn.sessionId };
+
+    if (final) g.finalWatch = { id: turn.id, sessionId: turn.sessionId };
+
+    const clean =
+      turn.status === "working" &&
+      turn.endedAt === null &&
+      turn.finalWatchInterrupted !== true &&
+      turn.interruptRequestedAt == null &&
+      turn.interruptUnconfirmedAt == null;
+
+    return g.event(
+      host,
+      `WatchTurnStarted({ key: ${key}, commanded: ${commanded}, clean: ${clean} })`
+    );
+  }
+
+  return g.event(
+    host,
+    `WatchTurnEnded({ key: ${key}, state: ${JSON.stringify(watchEndState(turn))} })`
+  );
+};
+
+export const mapFinalWatchNotify = (
+  g: ReplayGroup,
+  event: Extract<DomainEvent, { _tag: "SessionNotified" }>,
+  host: string
+) => {
+  const watch = g.finalWatch;
+
+  if (
+    watch?.sessionId !== event.sessionId ||
+    event.notification.id !== `navigator-final-notify:${watch.id}`
+  )
+    return null;
+
+  if (host !== g.owner)
+    throw new Error("A final Watch Turn's notify was not committed by its owner");
+
+  return g.event(host, `FinalWatchNotified(${g.turns.id(watch.id)})`);
+};
+
+type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
+
+const watchClock = (event: WatchedEvent) => (event.at === undefined ? -1 : Date.parse(event.at));
+
+const watchTurns = (g: ReplayGroup, ids: ReadonlyArray<string>) =>
+  `Set(${ids.map((id) => g.turns.id(id)).join(", ")})`;
+
+const steerKey = (g: ReplayGroup, e: WatchedEvent, id: number) =>
+  `{ id: ${id}, navigator: ${g.sessions.id(e.navigatorSessionId)}, turn: ${g.turns.id(e.turnId)}, turns: ${watchTurns(g, e.leadTurnIds)} }`;
+
+const preparedSteer = (g: ReplayGroup, e: WatchedEvent) => {
+  const { prefix } = e;
+
+  if (prefix === undefined) throw new Error("A prepared Navigator steer requires a prefix");
+
+  const ends = prefix.turnEnds.map(
+    ({ turnId, endedAt }) => `${g.turns.id(turnId)} -> ${Date.parse(endedAt)}`
+  );
+
+  const questions = prefix.questionKeys.map((key) =>
+    g.notifications.id(g.questions.get(key) ?? key)
+  );
+
+  const signals = new Set(prefix.signalRevisions);
+
+  const proof =
+    g.navigatorTurn === e.turnId &&
+    prefix.snapshotRevision === e.revision - 1 &&
+    signals.size === prefix.signalRevisions.length &&
+    [...signals].every((rev) => rev <= prefix.snapshotRevision) &&
+    new Set(prefix.turnEnds.map(({ turnId }) => turnId)).size === ends.length;
+
+  return `WatchSteerPrepared({ key: ${steerKey(g, e, e.revision)}, ends: Map(${ends.join(", ")}), questions: Set(${questions.join(", ")}), signals: ${signals.size}, at: ${watchClock(e)}, proof: ${proof}, more: ${e.more === true} })`;
+};
+
+const watchPageReceipt = (g: ReplayGroup, e: WatchedEvent) => {
+  const { prefix } = e;
+
+  if (prefix === undefined) {
+    g.recoveredSignals.clear();
+
+    return "{ signals: -1, questions: Set(), recoveredSignals: 0, more: false }";
+  }
+
+  const selected = new Set(prefix.signalRevisions);
+
+  if (
+    selected.size !== prefix.signalRevisions.length ||
+    [...selected].some((id) => id > prefix.snapshotRevision)
+  )
+    throw new Error("Invalid Watch signal coverage");
+
+  const recoveredSignals = [...selected].filter((revision) =>
+    g.recoveredSignals.delete(revision)
+  ).length;
+
+  const questions = prefix.questionKeys.map((key) =>
+    g.notifications.id(g.questions.get(key) ?? key)
+  );
+
+  return `{ signals: ${selected.size}, questions: Set(${questions.join(", ")}), recoveredSignals: ${recoveredSignals}, more: ${e.more === true} }`;
+};
+
+const settledWatchSteer = (g: ReplayGroup, e: WatchedEvent) => {
+  const prepared = g.watchPreparation;
+
+  if (prepared !== null && prepared.revision === e.preparedRevision) {
+    if (e.phase !== "refused") g.coveredNewsRevision = prepared.snapshotRevision;
+
+    if (e.phase === "recovered")
+      for (const revision of prepared.signals) g.recoveredSignals.add(revision);
+    g.watchPreparation = null;
+  }
+
+  return `WatchSteerSettled({ key: ${steerKey(g, e, e.preparedRevision ?? -1)}, outcome: ${JSON.stringify(e.phase ?? "accepted")} })`;
+};
+
+const watched = (g: ReplayGroup, e: WatchedEvent) => {
+  if (e.steered && e.phase === "prepared") {
+    if (e.prefix !== undefined)
+      g.watchPreparation = {
+        revision: e.revision,
+        snapshotRevision: e.prefix.snapshotRevision,
+        signals: e.prefix.signalRevisions,
+      };
+
+    return preparedSteer(g, e);
+  }
+
+  if (e.steered && (e.phase !== undefined || e.preparedRevision !== undefined))
+    return settledWatchSteer(g, e);
+
+  g.coveredNewsRevision = e.revision;
+
+  return `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: ${watchTurns(g, e.leadTurnIds)}, steered: ${e.steered}, watch: ${e.steered ? -1 : g.turns.id(e.turnId)}, at: ${watchClock(e)}, retry: ${e.preparedRevision ?? -1}, page: ${watchPageReceipt(g, e)} })`;
+};
 
 const unblockTurn = (
   g: ReplayGroup,
@@ -174,15 +377,32 @@ const unblockTurn = (
 const unblockFresh = (
   g: ReplayGroup,
   attemptId: string,
-  companions: ReadonlyArray<import("../../../protocol/src/events.ts").DomainEvent>
-) =>
-  companions.some(
+  companions: ReadonlyArray<DomainEvent>,
+  queuedInputId?: string
+) => {
+  const block = g.blocks.get(attemptId);
+
+  if (block === undefined) return false;
+
+  const provesUnblock = (id: string) => {
+    const message = g.messages.get(id);
+
+    return (
+      message?.attemptId === attemptId &&
+      (message.revision > block.revision || (message.answer && block.on.size === 0))
+    );
+  };
+
+  if (queuedInputId !== undefined)
+    return g.workerHosts.get(attemptId) === g.owner && provesUnblock(queuedInputId);
+
+  return companions.some(
     (e) =>
       Predicate.isTagged(e, "WorkerInputDelivered") &&
       e.sessionId === g.workers.get(attemptId) &&
-      g.messages.get(e.id)?.attemptId === attemptId &&
-      (g.messages.get(e.id)?.revision ?? -1) > (g.blockRevisions.get(attemptId) ?? Infinity)
+      provesUnblock(e.id)
   );
+};
 
 const taskDeclaration = (
   g: ReplayGroup,
@@ -258,6 +478,10 @@ export const mapGraphEvent = (
   )
     throw new Error("replay requires an earlier ConstellationStarted");
   g.isGraph = true;
+
+  if (isWatchNews(event)) g.newsRevision = event.revision;
+
+  if (g.kickoff !== null && isLeadKickoffAction(event)) g.kickoff.ownAction = true;
   const records = (kinds: ReadonlyArray<string>) => kinds.map((kind) => g.event(host, kind));
   const record = (kind: string) => records([kind]);
 
@@ -307,17 +531,36 @@ export const mapGraphEvent = (
         ),
       AttemptStale: ({ attemptId }) => record(`AttemptStale(${g.attemptId(attemptId)})`),
       AttemptFresh: ({ attemptId }) => record(`AttemptFresh(${g.attemptId(attemptId)})`),
-      WorkerInputDelivered: ({ id, sessionId }) =>
-        record(
-          `WorkerInputDelivered({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)} })`
-        ),
+      WorkerInputDelivered: (input) => {
+        const { id, sessionId, at, turnId } = input;
+        const delivered = `WorkerInputDelivered({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)} })`;
+
+        if (g.navigator === null || g.lead !== sessionId || !g.navigatorInputs.has(id))
+          return record(delivered);
+        g.inFlightLeadInputs.delete(id);
+        const promoted = promoteLateEnds(g, input);
+
+        if (turnId !== undefined) {
+          g.replyTurns.add(JSON.stringify([sessionId, turnId]));
+
+          return records([delivered, `LeadReplyInput(${g.turns.id(turnId)})`, ...promoted]);
+        }
+
+        g.replyStarts.add(JSON.stringify([sessionId, at]));
+
+        return records([delivered, ...promoted]);
+      },
       TaskDeclared: ({ task }) => records(declared(g, task)),
       TaskEdited: ({ task }) =>
         records([
           `TaskEdited({ task: ${g.tasks.id(task.id)}, deps: Set(${task.deps.map((id) => g.tasks.id(id)).join(", ")}), parent: ${task.parent === null ? -1 : g.tasks.id(task.parent)}, gate: ${task.kind === "gate"} })`,
           ...loopDeclaration(g, task),
         ]),
-      TaskCanceled: ({ taskId }) => record(`TaskCanceled(${g.tasks.id(taskId)})`),
+      TaskCanceled: ({ taskId }) => {
+        for (const block of g.blocks.values()) block.on.delete(taskId);
+
+        return record(`TaskCanceled(${g.tasks.id(taskId)})`);
+      },
       ProposalAccepted: ({ task }) => records(declared(g, task)),
       TaskProposed: () => [],
       ProposalDeclined: () => [],
@@ -352,15 +595,15 @@ export const mapGraphEvent = (
       ClaimApproved: ({ attemptId }) => record(`ClaimApproved(${g.attemptId(attemptId)})`),
       ClaimHandedUp: ({ attemptId }) => record(`ClaimHandedUp(${g.attemptId(attemptId)})`),
       AttemptBlocked: ({ attemptId, on, revision }) => {
-        g.blockRevisions.set(attemptId, revision);
+        g.blocks.set(attemptId, { revision, on: new Set(on) });
 
         return record(
           `AttemptBlocked({ attempt: ${g.attemptId(attemptId)}, on: Set(${on.map((id) => g.tasks.id(id)).join(", ")}) })`
         );
       },
-      AttemptUnblocked: ({ attemptId, cause }) =>
+      AttemptUnblocked: ({ attemptId, cause, queuedInputId }) =>
         record(
-          `AttemptUnblocked({ attempt: ${g.attemptId(attemptId)}, cause: ${JSON.stringify(cause)}, turn: ${unblockTurn(g, attemptId, companions)}, fresh: ${cause === "Accepted" || unblockFresh(g, attemptId, companions)} })`
+          `AttemptUnblocked({ attempt: ${g.attemptId(attemptId)}, cause: ${JSON.stringify(cause)}, turn: ${unblockTurn(g, attemptId, companions)}, fresh: ${cause === "Accepted" || unblockFresh(g, attemptId, companions, queuedInputId)} })`
         ),
       AttemptNudged: ({ attemptId }) => record(`AttemptNudged(${g.attemptId(attemptId)})`),
       AttemptAccepted: ({ attemptId, mergedHead }) =>
@@ -384,10 +627,24 @@ export const mapGraphEvent = (
         );
       },
       GatePromoted: ({ taskId }) => record(`GatePromoted(${g.tasks.id(taskId)})`),
-      NotificationQueued: ({ notification }) =>
-        record(
-          `NotificationQueued({ id: ${g.notifications.id(notification.id)}, kind: ${JSON.stringify(notificationKind(g, notification))} })`
-        ),
+      NotificationQueued: ({ notification, replayedQuestion }) => {
+        const leadTurnId = Predicate.isTagged(notification.item, "Question")
+          ? notification.item.leadTurnId
+          : null;
+
+        const kinds = [
+          `NotificationQueued({ id: ${g.notifications.id(notification.id)}, kind: ${JSON.stringify(notificationKind(g, notification, replayedQuestion !== true))} })`,
+        ];
+
+        if (leadTurnId != null) {
+          g.filedLeadQuestions.add(leadTurnId);
+
+          if (g.proseCandidates.delete(leadTurnId))
+            kinds.push(`LeadProseChecked(${g.turns.id(leadTurnId)})`);
+        }
+
+        return records(kinds);
+      },
       LeadNotified: ({ items, leadSessionId, steered, audit }) => {
         if (new Set(items).size !== items.length)
           throw new Error("LeadNotified repeats a notification ID");
@@ -401,9 +658,36 @@ export const mapGraphEvent = (
           `AttemptRecoveryContinued({ attempt: ${g.attemptId(attemptId)}, interruption: ${g.interruptions.id(interruptionId)} })`
         ),
       OperatorMessageSent: (message) => {
+        if (message.by === "navigator") {
+          g.navigatorInputs.add(message.id);
+
+          if (g.navigator !== null && Predicate.isTagged(message.target, "Lead"))
+            g.inFlightLeadInputs.add(message.id);
+        }
+
+        if (Predicate.isTagged(message.target, "Navigator")) {
+          if (message.detectedQuestion !== undefined) {
+            g.proseCandidates.delete(message.detectedQuestion.turnId);
+
+            return record(`NavigatorProseQuestion(${g.turns.id(message.detectedQuestion.turnId)})`);
+          }
+
+          if (message.navigatorReask === true) {
+            if (message.by != null)
+              throw new Error("A Navigator re-ask note comes from the Daemon");
+
+            return record("NavigatorMessaged");
+          }
+
+          if (message.by !== "lead") throw new Error("Only the Lead sends a Navigator message");
+
+          return record("NavigatorMessaged");
+        }
+
         g.messages.set(message.id, {
           revision: message.revision,
           attemptId: Predicate.isTagged(message.target, "Worker") ? message.target.attemptId : null,
+          answer: message.questionId !== null,
         });
 
         return answered(g, message).map((kind) => g.event(host, kind));
@@ -416,21 +700,30 @@ export const mapGraphEvent = (
         record(
           `MessageRouted({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)}, attempt: ${g.attemptId(route.attemptId)} })`
         ),
-      OperatorMessageResolved: () => [],
+      OperatorMessageResolved: ({ id }) => {
+        g.messages.delete(id);
+
+        return [];
+      },
       PeerMessage: () => [],
-      NavigatorAttached: ({ sessionId }) => {
+      NavigatorAttached: ({ sessionId, revision, kickoffTurnId }) => {
         g.navigator = sessionId;
+        g.kickoff =
+          kickoffTurnId === undefined ? null : { turnId: kickoffTurnId, ownAction: false };
+        g.coveredNewsRevision = revision;
 
         return record(`NavigatorAttached(${g.sessions.id(sessionId)})`);
       },
-      NavigatorReleased: ({ sessionId, reason }) => {
+      NavigatorReleased: ({ sessionId, reason, finalWatch }) => {
         g.navigator = null;
+        g.proseCandidates.clear();
 
         return record(
-          `NavigatorReleased({ session: ${g.sessions.id(sessionId)}, reason: ${JSON.stringify(reason)} })`
+          `NavigatorReleased({ session: ${g.sessions.id(sessionId)}, reason: ${JSON.stringify(reason)}, finalWatch: ${finalWatch === true} })`
         );
       },
       NavigatorWatched: (e) => record(watched(g, e)),
+      LeadProseChecked: ({ ends }) => records(checkedProse(g, ends)),
       QuestionEscalated: ({ attemptId, questionId }) =>
         record(`QuestionEscalated(${g.questionId(attemptId, questionId)})`),
       InspectionStarted: ({ attemptId, inspectionId, head, accept }) => {
@@ -546,14 +839,4 @@ export const mapFirstTurn = (g: ReplayGroup, turn: Turn, host: string): Array<st
     throw new Error("First Turn was not committed by its worker Host and Session");
 
   return [g.event(host, `FirstTurnStarted(${g.attemptId(attempt)})`)];
-};
-
-/** A Lead Turn's end opens or joins the Navigator's window; without a Navigator it is no model event. */
-export const mapLeadTurnEnd = (g: ReplayGroup, turn: Turn, host: string): Array<string> => {
-  if (g.navigator === null || g.lead !== turn.sessionId) return [];
-
-  if (host !== g.owner)
-    throw new Error("A Lead Turn was not committed by the Constellation's owner");
-
-  return [g.event(host, `LeadTurnEnded(${g.turns.id(turn.id)})`)];
 };

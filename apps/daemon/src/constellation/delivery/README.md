@@ -12,7 +12,33 @@ A silent successful worker end receives one nudge, identified by `AttemptNudged`
 
 Handover commits `LeadHandoverRequested` and returns immediately, including a call from the Lead's own Turn. A scoped job waits for the boundary (or interrupts for Hand over now), asks for one summary, then atomically commits `LeadChanged`, the old Session's archive, a fresh Session in the same checkout, and its header Turn. Cancellation and supersession make obsolete completions inert. The header is reconstructed from the log even when the summary fails. Old Lead tokens are revoked and the old Harness is retired; existing worker Attempts are retained.
 
-With a Navigator attached (ADR 0124) the runner holds a second window per Constellation, the Navigator's. It opens when a Lead Turn ends or a Worker asks the user a question that is routed to it (`NotificationQueued` with a Question whose `routedTo` is `"navigator"`, folded into `record.watch.asked` by `store/navigatorWatch.ts`; routing one needs no call into delivery, and one that fell back to the user opens nothing); graph changes alone open nothing. It follows the digest's rule through the same `nextDigest`: 2 seconds after the latest Lead Turn or question, never later than the ceiling, and a blocking question skips the debounce. `watch.ts` is the pure part: `unwatchedLeadTurns`, `pendingUserQuestions`, `watchWindow` and `watchRoute`. On fire, `deliverWatch` (`watchTurn.ts`) commits `NavigatorWatched` with the Session machine's `TurnStarted` for a Turn triggered `WatchTurn { constellationId, leadTurnIds, sinceRevision }`, or with the steer decision into the Navigator's working Turn (`steered: true`). The prompt is the Lead's last assistant message, `statusSince` the revision the Navigator last saw, and the open questions to the user; it is read before the commit, and a commit that finds a newer revision writes nothing and leaves the window due. A Navigator that is not Idle and has no steerable working Turn (Dormant, Failed, Limited, Needs You) holds the window due with no timer; its next Session event delivers one Watch Turn for everything pending, and nothing when nothing is. The loop guard: a Lead Turn started by a Navigator message (`OperatorMessageSent.by: "navigator"`, matched by the delivery's time) with no graph change before it ended opens no window. Past the cap it still joins the window: the next Watch Turn, whatever opens it, lists it in `leadTurnIds`, so each Watch Turn covers every Lead Turn that ended since the last. `NavigatorReleased` clears `record.watch`, so nothing wakes after it. The window is derived from the fold and the Lead's Session record, so a restart re-arms it afresh. Lead digest Turns carry the trigger `ConstellationDigest`; a Client without `constellation.navigator` is sent both triggers as null (`engine/triggerCompat.ts`).
+With a Navigator attached (ADR 0124), ended Lead Turns accumulate in a separate digest. A
+question routed to the Navigator, escalation, direct Lead message or reply, handover, Loop stop or completion wakes
+it; routine news waits until 30 minutes from the first eligible end. An empty end adds nothing
+unless a Navigator input receipt identifies that exact Turn. Status replies on a digest-triggered
+Turn or a kickoff with only the Lead's own graph changes ride the next Watch without arming one.
+A conversational reply or reportable news, including a user plan change, dispatch or Accept, sets the ceiling. Nonblocking signals
+use the short debounce and a blocking question skips it. A due window that cannot start or steer
+a Turn waits for the Navigator's next Session event with no repeating timer. A standalone Watch
+commits `NavigatorWatched` and `TurnStarted` together. A steer first commits its intent and exact
+prefix, then receipts only that prefix after Harness acceptance. Upon ambiguous recovery, routine
+content is not resent and wake-worthy items are shown once more with the original delivery ID.
+After a Daemon interruption, the interrupted Turn itself queues the eligible Watch. Startup
+indexes its ID and subscribes without launching it. Once the Daemon is listening, the normal
+refresh rechecks that it is still the interrupted Turn, commits Continue and launches it with
+a restart marker. Even a cut before Harness launch does not receipt the window again. Completion releases authority immediately and retains a final standalone Watch;
+subsequent Lead Turns are not included, and recovery does not repeat a final notification already
+recorded. The digest, signals and clock derive from persisted events;
+a restart does not move the deadline. The Lead's own send-backs, answers and Logbook notes stay
+in history and are not queued back to the Lead as digest news. Clients without `constellation.navigator` receive both triggers as null
+(`engine/triggerCompat.ts`).
+
+An attached Lead asks the user through `ask`. `proseBackstop.ts` checks the Lead's full Turn
+items for an unfiled question, including replies that never produced a preview or joined the
+routine digest. A detection is tied to its Turn end, wakes the Navigator, and queues a re-ask
+note for the Lead. A negative `LeadProseChecked` receipt retires the candidate. When the preview
+omitted readable text, that receipt restores its routine eligibility from the original Turn end.
+Startup reads only unfinished checks, in bounded batches.
 
 `engineDeliveryLayer` uses the Engine's existing supervisor and serialization. Final Daemon composition must also provide the local/remote worker provisioning hooks, Harness/MCP attachments, Client Host observations and W's relay services. Those boundaries are injected; this module creates no alternate Harness runtime.
 

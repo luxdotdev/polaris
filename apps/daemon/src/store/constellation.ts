@@ -13,6 +13,7 @@ import {
   type MessageRoute,
   PendingOperatorMessage,
   type DomainEvent,
+  LEAD_QUESTION_ATTEMPT_ID,
   liveQuestions,
   OpenQuestion,
   type TaskDefinition,
@@ -28,13 +29,17 @@ import {
   type TaskSources,
 } from "../constellation/taskSources.ts";
 import { initialRecord } from "../constellation/initialRecord.ts";
+import { releasedToUser } from "./releasedQuestions.ts";
 import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
+import { queueLeadNotification } from "../constellation/delivery/leadDigest.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
+import { acceptanceLoop, dispatchLoop } from "../constellation/loop/model.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
 import { reviewSources, settlementSources } from "../constellation/logbookSources.ts";
 import { answerNotificationSources, operatorSources } from "./operatorSources.ts";
 import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
+import { inspectionPatch } from "./inspectionPatch.ts";
 
 /** A wait a worker declared with the `wait` tool, folded with when it arrived (ENG-742). */
 export interface DeclaredWait {
@@ -74,6 +79,7 @@ export interface ConstellationRecord {
     Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>
   >;
   readonly sentMessages: ConstellationRecord["messages"];
+  readonly broadcastAttempts: ReadonlyMap<string, ReadonlyArray<AttemptId>>;
   readonly outcomeSources: ReadonlyMap<AttemptId, ReadonlyArray<SessionId> | undefined>;
   readonly operatorSources: ReadonlyMap<string, ReadonlyArray<SessionId> | undefined>;
   readonly messageTargets: ReadonlyMap<string, ReadonlyArray<SessionId>>;
@@ -127,22 +133,6 @@ export const graphEvent = (event: DomainEvent): ConstellationEvent | null => {
 
   return event;
 };
-
-/** The open questions once the Navigator lets go of the `held` ones: those wait on the user. */
-const releasedToUser = (
-  questions: ReadonlyArray<OpenQuestion>,
-  held: (q: OpenQuestion) => boolean
-) =>
-  questions.map((q) =>
-    q.routedTo === "navigator" && held(q)
-      ? new OpenQuestion({
-          attemptId: q.attemptId,
-          question: q.question,
-          askedAt: q.askedAt,
-          routedTo: "user",
-        })
-      : q
-  );
 
 /** What the switch looked like: C9's structured part, kept with the handover. */
 const handoverOf = (
@@ -220,29 +210,6 @@ const INSPECTION_ROUTES = {
   accepted: "accepted",
   sent_back: "sent_back",
 } as const;
-
-/** The Attempt's Inspection with its outcome, when the event names the one it carries. */
-const inspectionPatch = (
-  record: ConstellationRecord,
-  event: { readonly attemptId: AttemptId; readonly inspectionId: string },
-  outcome: Pick<Inspection, "state" | "reason" | "endedAt"> & { mergeRefusal?: string | null }
-): Partial<typeof Attempt.Type> => {
-  const current = record.graph.attempts.find((a) => a.id === event.attemptId)?.inspection;
-
-  return current == null || current.id !== event.inspectionId
-    ? {}
-    : {
-        inspection: new Inspection({
-          id: current.id,
-          sessionId: current.sessionId,
-          head: current.head,
-          accept: current.accept,
-          startedAt: current.startedAt,
-          mergeRefusal: current.mergeRefusal,
-          ...outcome,
-        }),
-      };
-};
 
 /** The head an in-review Claim had when this Claim amends it. */
 const amendedHead = (record: ConstellationRecord, id: AttemptId) => {
@@ -344,10 +311,17 @@ export const foldConstellation = (
       proposals.delete(e.proposalId);
       next = { ...next, proposals };
     },
-    AttemptStarted: (e) => {
+    AttemptStarted: ({ attempt }) => {
+      const membership = attempt.dispatchedInLoop ?? dispatchLoop(graph, attempt.taskId);
+
+      const started =
+        membership === attempt.dispatchedInLoop
+          ? attempt
+          : new Attempt({ ...attemptData(attempt), dispatchedInLoop: membership });
+
       graph = new Constellation({
         ...graphData(graph),
-        attempts: replace(graph.attempts, e.attempt),
+        attempts: replace(graph.attempts, started),
       });
     },
     AttemptProgressed: (e) => {
@@ -446,6 +420,10 @@ export const foldConstellation = (
         attempts: patchAttempt(next, e, {
           state: "accepted",
           mergedHead: e.mergedHead,
+          acceptedInLoop:
+            e.acceptedInLoop === undefined
+              ? acceptanceLoop(graph.attempts.find((a) => a.id === e.attemptId))
+              : e.acceptedInLoop,
           receipts: e.receipts,
           evidence: e.evidence,
           acceptFindings: e.findings ?? [],
@@ -548,17 +526,13 @@ export const foldConstellation = (
       });
     },
     NotificationQueued: (e) => {
-      graph = new Constellation({
-        ...graphData(graph),
-        pendingNotifications: [...graph.pendingNotifications, e.notification],
-      });
       next = {
-        ...next,
-        notifications: new Map([...next.notifications, [e.notification.id, e.notification]]),
+        ...queueLeadNotification(next, graph, e),
         operatorSources: answerNotificationSources(next, e.notification),
       };
+      graph = next.graph;
 
-      if (Predicate.isTagged(e.notification.item, "Question")) {
+      if (e.replayedQuestion !== true && Predicate.isTagged(e.notification.item, "Question")) {
         const { attemptId, question } = e.notification.item;
         graph = new Constellation({
           ...graphData(graph),
@@ -618,26 +592,38 @@ export const foldConstellation = (
       };
     },
     OperatorMessageSent: (e) => {
-      const recipients = graph.attempts
-        .filter(
-          (a) =>
-            (Predicate.isTagged(e.target, "Worker") && a.id === e.target.attemptId) ||
-            (Predicate.isTagged(e.target, "All") &&
-              (a.state === "working" || a.state === "blocked" || a.state === "review"))
-        )
-        .map((a) => a.sessionId);
+      // Navigator messages are covered by NavigatorWatched, not by worker delivery.
+      if (Predicate.isTagged(e.target, "Navigator")) return;
 
-      next = { ...next, messageTargets: new Map([...next.messageTargets, [e.id, recipients]]) };
+      const recipients = graph.attempts.filter(
+        (a) =>
+          (Predicate.isTagged(e.target, "Worker") && a.id === e.target.attemptId) ||
+          (Predicate.isTagged(e.target, "All") &&
+            (a.state === "working" || a.state === "blocked" || a.state === "review"))
+      );
+
       next = {
         ...next,
+        broadcastAttempts: Predicate.isTagged(e.target, "All")
+          ? new Map([...next.broadcastAttempts, [e.id, recipients.map((a) => a.id)]])
+          : next.broadcastAttempts,
+        messageTargets: new Map([
+          ...next.messageTargets,
+          [e.id, recipients.map((a) => a.sessionId)],
+        ]),
         messages: new Map([...next.messages, [e.id, e]]),
         sentMessages: new Map([...next.sentMessages, [e.id, e]]),
         operatorSources: new Map([...next.operatorSources, [e.id, operatorSources(record, e)]]),
         stamps: stamped(next, stampKey("message", e.id), at),
       };
 
-      if (e.questionId !== null && Predicate.isTagged(e.target, "Worker")) {
-        const { attemptId } = e.target;
+      const attemptId = Predicate.isTagged(e.target, "Worker")
+        ? e.target.attemptId
+        : Predicate.isTagged(e.target, "Lead")
+          ? LEAD_QUESTION_ATTEMPT_ID
+          : undefined;
+
+      if (e.questionId !== null && attemptId !== undefined) {
         const key = questionKey(attemptId, e.questionId);
         const question = next.questions.get(key);
         graph = new Constellation({
@@ -749,6 +735,7 @@ export const foldConstellation = (
         });
     },
     NavigatorWatched: () => {},
+    LeadProseChecked: () => {},
     QuestionEscalated: (e) => {
       const key = questionKey(e.attemptId, e.questionId);
       const question = next.questions.get(key);
@@ -775,7 +762,13 @@ export const foldConstellation = (
     },
   });
 
-  const watch = foldNavigatorWatch(record.watch, event, at, record.graph.leadSessionId, record);
+  const watch = foldNavigatorWatch(
+    record.watch,
+    event,
+    at,
+    record.graph.leadSessionId,
+    record.sentMessages
+  );
 
   if (watch !== next.watch) next = { ...next, watch };
 

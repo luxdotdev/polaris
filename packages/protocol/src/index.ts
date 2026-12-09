@@ -94,6 +94,8 @@ export * from "./hello.ts";
 
 export * from "./notification.ts";
 
+export * from "./notificationPolicy.ts";
+
 export * from "./frame.ts";
 
 export * from "./harnesses.ts";
@@ -105,6 +107,8 @@ export * from "./ids.ts";
 export * from "./inline.ts";
 
 export * from "./commitMessage.ts";
+
+export * from "./gitResults/index.ts";
 
 export * from "./models.ts";
 
@@ -123,6 +127,8 @@ export * from "./slashCommands.ts";
 export * from "./streams.ts";
 
 export * from "./usage.ts";
+
+export * from "./usageMatching.ts";
 
 export * from "./voice.ts";
 

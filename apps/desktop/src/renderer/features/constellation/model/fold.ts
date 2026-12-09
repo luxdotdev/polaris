@@ -8,6 +8,7 @@ import {
   type ConstellationStreamItem,
   type DomainEvent,
   type HostStreamItem,
+  LEAD_QUESTION_ATTEMPT_ID,
   liveQuestions,
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
@@ -366,16 +367,23 @@ const stepFor = (event: Event, at: string): Step =>
             pendingNotifications: c.pendingNotifications.filter((n) => !items.includes(n.id)),
           }))
         ),
-      OperatorMessageSent: ({ id, authority, target, text, questionId }) =>
-        compose(
-          (r) => ({
-            ...r,
-            messages: [...r.messages, { id, authority, target, text, at }],
-          }),
-          questionId == null || !Predicate.isTagged(target, "Worker")
-            ? (r: ConstellationRecord) => r
-            : answered(target.attemptId, questionId)
-        ),
+      OperatorMessageSent: ({ id, authority, target, text, questionId }) => {
+        if (Predicate.isTagged(target, "Navigator")) return (r: ConstellationRecord) => r;
+
+        const queue: Step = (r) => ({
+          ...r,
+          messages: [...r.messages, { id, authority, target, text, at }],
+        });
+
+        const attemptId = Match.value(target).pipe(
+          Match.tags({ Lead: () => LEAD_QUESTION_ATTEMPT_ID, Worker: (t) => t.attemptId }),
+          Match.orElse(() => null)
+        );
+
+        return questionId == null || attemptId === null
+          ? queue
+          : compose(queue, answered(attemptId, questionId));
+      },
       OperatorMessageResolved:
         ({ id }) =>
         (r: ConstellationRecord) => ({
@@ -388,6 +396,7 @@ const stepFor = (event: Event, at: string): Step =>
       NavigatorAttached: () => (r: ConstellationRecord) => r,
       NavigatorReleased: () => releasedToUser(() => true),
       NavigatorWatched: () => (r: ConstellationRecord) => r,
+      LeadProseChecked: () => (r: ConstellationRecord) => r,
       QuestionEscalated: ({ attemptId, questionId }) =>
         releasedToUser((q) => q.attemptId === attemptId && q.question.id === questionId),
       LogbookNoted: () => (r: ConstellationRecord) => r,

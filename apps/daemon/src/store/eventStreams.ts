@@ -60,6 +60,7 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     NavigatorAttached: hostEvent,
     NavigatorReleased: hostEvent,
     NavigatorWatched: hostEvent,
+    LeadProseChecked: hostEvent,
     QuestionEscalated: hostEvent,
     AttemptRecoveryContinued: hostEvent,
     LoopChecked: hostEvent,
@@ -185,7 +186,7 @@ export const reviewOnlyEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
 
 /**
  * A Constellation's contents: served by its own `constellation.subscribe` stream. The Host
- * stream keeps only the events that change its listing (started, state, Lead).
+ * stream keeps events that change its listing (started, state, Lead and Navigator).
  */
 export const constellationOnlyEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
   "TaskDeclared",
@@ -217,8 +218,6 @@ export const constellationOnlyEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
   "InspectionStarted",
   "InspectionRecorded",
   "InspectionEnded",
-  "NavigatorAttached",
-  "NavigatorReleased",
   "NavigatorWatched",
   "QuestionEscalated",
   "AttemptRecoveryContinued",

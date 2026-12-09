@@ -31,6 +31,8 @@ Each scenario run gets a **fresh Daemon** with a throwaway `POLARIS_HOME` (under
 | `--developer-mode off\|on` | `POLARIS_DEVELOPER_MODE` for every Daemon (default `off`, the untraced path; a source Daemon would otherwise count as Developer Mode). `on` records the Daemon's Self-Traces; `--compare` warns when the two sides differ, and `--save-baseline` writes `<machine>[-quick]-developer-mode.json`. |
 | `--client-self-traces` | With `--developer-mode on`: each `sessions` Client also sends 100 Self-Trace Spans a second with `traces.ingestSelf` (`src/selfTraces.ts`), as the Client exporter flushes. |
 
+On macOS and Linux, `POLARIS_BENCH_USAGE_SOURCES=1 bun run bench idle --quick` adds a fake CodexBar CLI to the measured Daemon so its five-minute timer is armed. The idle windows measure between ticks; the Usage source tests exercise the ticks and subprocesses without provider access.
+
 Relative paths are resolved against the repository root. Every invocation also writes `packages/bench/results/<timestamp>/` (git-ignored): `result.json`, `summary.txt`, `comparison.txt` and any profiles.
 
 ## Scenarios

@@ -11,16 +11,19 @@ import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
-import { type LimitData, upsertLimit } from "./model/limits.ts";
+import { applyPlanLimitChange } from "@polaris/protocol";
+import { type LimitData, withoutCodexBar } from "./model/limits.ts";
 import { fetchModels, listingKey, listings, NO_MODELS } from "./listings.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
 interface LiveState {
   readonly reports: Readonly<Record<string, AvailabilityReport>>;
   readonly limits: Readonly<Record<string, ReadonlyArray<LimitData>>>;
+  /** Hosts whose CodexBar switch is confirmed off. */
+  readonly codexBarOff: Readonly<Record<string, boolean>>;
 }
 
-const live = createStore<LiveState>(() => ({ reports: {}, limits: {} }));
+const live = createStore<LiveState>(() => ({ reports: {}, limits: {}, codexBarOff: {} }));
 
 interface Held {
   refs: number;
@@ -102,10 +105,23 @@ const openLimits = (hostKey: string) => (ended: () => void) =>
       end: ended,
       items: (items) =>
         live.setState((s) => ({
-          limits: { ...s.limits, [hostKey]: items.reduce(upsertLimit, s.limits[hostKey] ?? []) },
+          limits: {
+            ...s.limits,
+            [hostKey]: withoutCodexBar(
+              items.reduce(applyPlanLimitChange, s.limits[hostKey] ?? []),
+              s.codexBarOff[hostKey] === true
+            ),
+          },
         })),
     }
   );
+
+/** What the Host confirmed for its CodexBar switch; off drops its CodexBar readings at once. */
+export const setCodexBarOff = (hostKey: string, off: boolean) =>
+  live.setState((s) => ({
+    codexBarOff: { ...s.codexBarOff, [hostKey]: off },
+    limits: { ...s.limits, [hostKey]: withoutCodexBar(s.limits[hostKey] ?? [], off) },
+  }));
 
 const useHostView = (hostKey: string): HostView | undefined =>
   useApp((s) => s.hosts.find((h) => h.key === hostKey));
@@ -168,6 +184,20 @@ export const useAvailabilityReports = (
   return useStore(live, (s) => s.reports) ?? NO_REPORTS;
 };
 
+/** A Harness's `connectedProviders` on a Host (fx), live; null until reported or for others. */
+export const useConnectedProviders = (
+  hostKey: string,
+  harness: string
+): ReadonlyArray<string> | null => {
+  useAvailability(hostKey);
+
+  return useStore(
+    live,
+    (s) =>
+      s.reports[hostKey]?.harnesses.find((h) => h.harness === harness)?.connectedProviders ?? null
+  );
+};
+
 const NO_LIMITS: ReadonlyArray<LimitData> = [];
 
 /** A Host's Plan Limits, live (capability `usage`); empty where the Daemon has none. */
@@ -219,17 +249,22 @@ export const useRunningHarnesses = (): ReadonlySet<string> => {
   return new Set(joined === "" ? [] : joined.split("\u0000"));
 };
 
-/** A Harness's Models on a Host, shared per Host and Harness; `refresh` asks the Harness again. */
-export const useHarnessModels = (hostKey: string, harness: HarnessKind, enabled = true) => {
+/** Cached Models, with `load` on demand or `refresh` to ask the Harness again. */
+export const useHarnessModels = (
+  hostKey: string,
+  harness: HarnessKind,
+  enabled: boolean | "cached" = true
+) => {
   const key = listingKey(hostKey, harness);
   const value = useStore(listings, (s) => s[key]);
 
   useEffect(() => {
-    if (enabled) void fetchModels(hostKey, harness, false);
+    if (enabled === true) void fetchModels(hostKey, harness, false);
   }, [enabled, hostKey, harness]);
 
   return {
     ...(enabled && value !== undefined ? value : NO_MODELS),
+    load: () => void fetchModels(hostKey, harness, false),
     refresh: () => void fetchModels(hostKey, harness, true),
   };
 };

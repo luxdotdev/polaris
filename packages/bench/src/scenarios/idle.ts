@@ -9,6 +9,7 @@
  * lease, renewed once a minute), then with no Client. Neither watches host
  * stats: the Daemon samples them only while a Client does (ENG-565).
  */
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Schedule, Stream } from "effect";
 import { awaitReady, cleanup, connect, createTempDir } from "../daemon.ts";
@@ -21,6 +22,20 @@ import { cpu, type Metric, memory, rss, type Scenario, throughput } from "../typ
 const WORKSPACES = 3;
 
 const SESSIONS = 6;
+
+const idleLimitSources = (root: string) =>
+  Effect.sync(() => {
+    if (process.platform !== "win32" && process.env.POLARIS_BENCH_USAGE_SOURCES === "1") {
+      writeFileSync(join(root, "codexbar"), "#!/bin/sh\nprintf '[]\\n'\n", { mode: 0o700 });
+
+      return {
+        env: { POLARIS_BENCH_PLAN_LIMIT_PATH: root },
+        notes: ["Plan Limit timer armed by a fake CodexBar on PATH; sampling is between ticks"],
+      };
+    }
+
+    return { env: { POLARIS_BENCH_PLAN_LIMIT_PATH: "" }, notes: [] };
+  });
 
 export const idle: Scenario = {
   name: "idle",
@@ -87,8 +102,10 @@ export const idle: Scenario = {
 
       const remoteAgents = yield* idleRemoteAgentsOption;
 
+      const sources = yield* idleLimitSources(root);
+
       // Restart onto the same store: the sessions come back Dormant.
-      const daemon = yield* ctx.launch({ home });
+      const daemon = yield* ctx.launch({ home, env: sources.env });
       yield* awaitReady(daemon);
 
       yield* remoteAgents.on(daemon);
@@ -105,6 +122,7 @@ export const idle: Scenario = {
           ? []
           : [`${liveActivities} Live Activity registered (Relay route off); no work`]),
         ...remoteAgents.notes,
+        ...sources.notes,
       ];
 
       yield* Effect.scoped(

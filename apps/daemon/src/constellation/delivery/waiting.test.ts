@@ -134,7 +134,7 @@ test("a Claude Code worker that ends its Turn on a background command is waiting
         expect(yield* stopped()).toEqual([]);
         const { line, audit } = yield* seen(now);
         expect(line).toStartWith("Worker: waiting on a command");
-        expect(line).toContain("(bench.sh)");
+        expect(line).toContain('("bench.sh")');
         expect(audit).toBeNull();
       }
 
@@ -230,7 +230,7 @@ test("a declared wait holds until the worker's next Turn, and a Claim clears it"
       yield* Effect.promise(() => Bun.sleep(50));
       yield* (yield* ConstellationDelivery).flush();
       expect(w.turns).toHaveLength(0);
-      expect((yield* seen(T0 + 60_000)).line).toStartWith("Worker: waiting on pre-push hook");
+      expect((yield* seen(T0 + 60_000)).line).toStartWith('Worker: waiting on "pre-push hook"');
 
       // The user messages the worker: that Turn clears the wait, so its silent end is nudged.
       yield* turnAt("How is it going?", T0 + 110_000);

@@ -1,12 +1,14 @@
 import {
   type AgentSession,
   type Attachment,
+  type AttemptId,
   DomainEvent,
   harnessTriggered,
   Turn,
   type TurnId,
   type TurnTrigger,
 } from "@polaris/protocol";
+import { resolveTurnOwner } from "../constellation/liveness/turnOwner.ts";
 import { lastTurn, workingTurn, type SessionRecord } from "../store/model.ts";
 import { lastIsAccepted } from "./session.accept.ts";
 
@@ -35,13 +37,29 @@ export const userTurn = (
     endedAt: null,
   });
 
+/** A native start out of Limited belongs to the owner of the quota-stopped Turn. */
+export const canAdoptLimitedTurn = (
+  record: SessionRecord,
+  assigned: AttemptId | null | undefined,
+  pinned: AttemptId | null
+) => {
+  if (assigned === undefined || (assigned !== null && assigned !== pinned)) return false;
+  const prior = lastTurn(record);
+
+  if (prior === undefined) return false;
+  const owner = resolveTurnOwner(prior);
+
+  return owner.kind === "session" || (owner.kind === "attempt" && owner.attemptId === assigned);
+};
+
 /** Turns started by the Harness itself, including background reports and terminal input. */
 export const harnessTurn = (
   record: SessionRecord,
   event: { turnId: TurnId; prompt: string; at: string; trigger: TurnTrigger | null }
 ): DomainEvent | null =>
   (harnessTriggered(event.trigger) &&
-    (record.session.state !== "idle" || workingTurn(record) !== undefined)) ||
+    ((record.session.state !== "idle" && record.session.state !== "limited") ||
+      workingTurn(record) !== undefined)) ||
   record.turns.some((t) => t.id === event.turnId)
     ? null
     : DomainEvent.cases.TurnStarted.make({

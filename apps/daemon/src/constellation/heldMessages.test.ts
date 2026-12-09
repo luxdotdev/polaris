@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import {
   AttemptCause,
   AttemptId,
-  ConstellationEvent,
   ConstellationSettings,
   type DomainEvent,
   MessageTarget,
@@ -100,16 +99,18 @@ const dispatch = (w: World, attempt: ReturnType<typeof draft>) =>
 
 const lose = (w: World) => {
   const attempt = w.current().graph.attempts.findLast((a) => a.taskId === A)!;
-  w.commit([
-    ConstellationEvent.cases.AttemptSettled.make({
-      constellationId: CID,
-      revision: w.current().graph.revision + 1,
-      attemptId: attempt.id,
-      attemptRevision: attempt.revision + 1,
-      outcome: "lost",
-      reason: "10 min silent",
-    }),
-  ]);
+  w.step(
+    decideConstellationJournal(
+      w.current(),
+      {
+        type: "settle",
+        attemptId: attempt.id,
+        outcome: "lost",
+        reason: "10 min silent",
+      },
+      ctx()
+    )
+  );
 };
 
 const message = (record: ConstellationRecord, attemptId: string, text = "Use the v2 feed") =>
@@ -204,20 +205,67 @@ test("a held message survives a restart: the log folded again still holds it, th
   expect(pendingInputs(replayed()).map((i) => i.sessionId)).toEqual([NEXT]);
 });
 
-test("a routed message whose Attempt settles before its ack is never sent again; the late ack resolves it", () => {
+test("a routed message whose Attempt settles expires; a late ack cannot revive it", () => {
   const THIRD = SessionId.make("third-worker");
   const w = workerless();
   w.step(message(w.current(), "a1"));
   retry(w, "a2", NEXT, "a1");
+  const [id] = w.current().messages.keys();
   lose(w);
   retry(w, "a3", THIRD, "a2");
 
   expect(pendingInputs(w.current())).toEqual([]);
-  expect(statusOutline(w.current())).toContain("awaiting its acknowledgement");
-  expect(ack(w.current(), THIRD).rejection?.findings[0]?.code).toBe("E-MESSAGE-TARGET");
+  expect(statusOutline(w.current())).not.toContain("Use the v2 feed");
+  expect(foldDecision(undefined, w.log).messages.size).toBe(0);
 
-  const late = ack(w.current(), NEXT);
-  expect(tags(late.events)).toEqual(["WorkerInputDelivered", "OperatorMessageResolved"]);
+  const late = decideConstellationJournal(
+    w.current(),
+    { type: "inputDelivered", id: id!, sessionId: NEXT, turnEvents: [] },
+    ctx()
+  );
+
+  expect(late.events).toEqual([]);
+});
+
+test("a broadcast expires only the settled recipient, not an original worker still working", () => {
+  const w = workerless();
+  retry(w, "a2", NEXT, "a1");
+  w.step(
+    decideConstellation(
+      w.current(),
+      C.Message.make({
+        constellationId: CID,
+        target: MessageTarget.cases.All.make({}),
+        text: "Keep both routes for now",
+      }),
+      lead
+    )
+  );
+  const [id] = w.current().messages.keys();
+
+  lose(w);
+  retry(w, "a3", NEXT, "a2");
+  expect(pendingInputs(w.current()).map((input) => input.sessionId)).toEqual([OTHER]);
+
+  const receipt = (sessionId: SessionId) =>
+    decideConstellationJournal(
+      w.current(),
+      {
+        type: "inputDelivered",
+        id: id!,
+        sessionId,
+        turnEvents: [],
+      },
+      ctx()
+    );
+
+  expect(receipt(NEXT).events).toEqual([]);
+  const delivered = receipt(OTHER);
+  expect(tags(delivered.events)).toEqual(["WorkerInputDelivered", "OperatorMessageResolved"]);
+  const resolution = delivered.events.find((e) => Predicate.isTagged(e, "OperatorMessageResolved"));
+  expect(resolution?.reason).toContain("the recipient Attempt settled (A)");
+  w.step(delivered);
+  expect(w.current().messages.size).toBe(0);
 });
 
 test("canceling a Task closes its held messages with the reason on its Logbook", () => {
@@ -254,7 +302,7 @@ test("a Task holds at most HELD_PER_TASK messages; the next is refused with the 
 
   retry(w, "a2", NEXT, "a1");
   expect(pendingInputs(w.current()).map((i) => i.text.split("\n").at(-1))).toEqual(
-    Array.from({ length: HELD_PER_TASK }, (_, i) => `Note ${i}`)
+    Array.from({ length: HELD_PER_TASK }, (_, i) => `> Note ${i}`)
   );
 });
 

@@ -2,23 +2,35 @@
 import {
   ConstellationEvent,
   type ConstellationId,
+  DomainEvent,
+  NotificationItem,
+  MessageTarget,
   type SessionId,
-  type Turn,
+  type TurnId,
+  TurnItem,
   TurnTrigger,
 } from "@polaris/protocol";
-import { Effect, Predicate } from "effect";
+import { Clock, Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { GraphDecision } from "../decision.ts";
+import type { ConstellationRecord } from "../../store/constellation.ts";
+import { userQuestionKey } from "../../store/navigatorWatch.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { statusSince } from "../status.ts";
 import { serialInput } from "./boundary.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
-import { journalContext } from "./journal.ts";
-import { withholdTransfer } from "./privateResults.ts";
-import { renderLocalText } from "./renderText.ts";
+import { launchWatch } from "./watchRecovery.ts";
 import { newTurn, startedTurn } from "./turns.ts";
-import { watchPending, watchPrompt, watchRoute } from "./watch.ts";
+import { watchPending, watchRoute, watchWindow } from "./watch.ts";
+import { renderWatchPage, type WatchPage, watchPage } from "./watchPage.ts";
+import { withholdTransfer } from "./privateResults.ts";
+import type { WorkerText } from "../statusPrivacy.ts";
+import {
+  deliverSteer,
+  recoverAmbiguousSteer,
+  recoveryPrefix,
+  refusedSteerHeld,
+} from "./watchSteer.ts";
 
 /** Where the last watch left the log, so the next one reads only the events after it. */
 export interface WatchMark {
@@ -26,20 +38,194 @@ export interface WatchMark {
   readonly sequence: number;
 }
 
-/** The newest ended Lead Turn's final message, as the handover summary reads a Turn's items. */
-const lastMessage = Effect.fnUntraced(function* (turns: ReadonlyArray<Turn>, upTo: number) {
+/** The ended Lead Turn's final message, as the handover summary reads a Turn's items. */
+const lastMessage = (items: ReadonlyArray<TurnItem> | undefined) =>
+  items?.findLast(TurnItem.guards.AssistantMessage)?.text;
+
+const recipient = (record: ConstellationRecord) =>
+  record.graph.navigatorSessionId ?? record.watch?.final?.sessionId;
+
+const redeliveredText = (
+  event: DomainEvent,
+  recovery: NonNullable<ReturnType<typeof recoveryPrefix>>
+) => {
+  if (DomainEvent.guards.OperatorMessageSent(event))
+    return recovery.signalRevisions.has(event.revision);
+
+  if (!DomainEvent.guards.NotificationQueued(event)) return false;
+  const { item } = event.notification;
+
+  return (
+    NotificationItem.guards.Question(item) &&
+    recovery.questionKeys.has(userQuestionKey(item.attemptId, item.question.id))
+  );
+};
+
+const capture = Effect.fnUntraced(function* (
+  id: ConstellationId,
+  navigatorId: SessionId,
+  mark: WatchMark | undefined
+) {
   const store = yield* EventStore;
-  const items = yield* store.readTurnItems({ turnIds: turns.map((t) => t.id), upTo });
+  const effects = yield* ConstellationSessionEffects;
+  const model = yield* store.model;
+  const record = model.constellations.get(id);
 
-  for (const turn of turns.toReversed()) {
-    const said = (items.get(turn.id) ?? []).findLast((item) =>
-      Predicate.isTagged(item, "AssistantMessage")
-    );
+  if (record?.watch == null || recipient(record) !== navigatorId) return null;
+  const state = record.watch;
+  const currentTime = yield* Clock.currentTimeMillis;
+  const deadline = watchWindow(record);
 
-    if (said !== undefined && Predicate.isTagged(said, "AssistantMessage")) return said.text;
-  }
+  if (deadline === null || deadline > currentTime) return null;
+  const pending = watchPending(record);
+  const final = pending.final !== null;
+  const recovery = recoveryPrefix(record);
+  const canSteer = !final && recovery === undefined && (yield* effects.canSteer(navigatorId));
 
-  return "";
+  // A held window leaves the digest unread until a Session event refreshes it.
+  if (watchRoute(model.sessions.get(navigatorId), canSteer, final) === null) return null;
+
+  if (!final && (yield* refusedSteerHeld(navigatorId, state.refusedAfterSequence, model.sequence)))
+    return null;
+
+  const since = state.revision;
+
+  const events = yield* store.readConstellationEvents({
+    constellationId: id,
+    after: mark?.revision === since ? mark.sequence : 0,
+    upTo: model.sequence,
+  });
+
+  const items = yield* store.readTurnItems({ turnIds: pending.turnIds, upTo: model.sequence });
+  const message = (id: TurnId) => lastMessage(items.get(id));
+
+  const changes = events.filter(
+    ({ event }) =>
+      !(
+        DomainEvent.guards.OperatorMessageSent(event) &&
+        MessageTarget.guards.Navigator(event.target)
+      ) &&
+      (recovery === undefined || !redeliveredText(event, recovery))
+  );
+
+  // Rendered again under the writer's privacy check for the Navigator (ENG-1278).
+  const status = (allow?: WorkerText) =>
+    statusSince(record, changes, since, model.sessions, undefined, { workerText: allow });
+
+  return {
+    record,
+    message,
+    mark: { revision: record.graph.revision, sequence: model.sequence },
+    since,
+    pending,
+    final,
+    recovery,
+    canSteer,
+    now: new Date(currentTime).toISOString(),
+    status,
+    matches: (fresh: ConstellationRecord | undefined): fresh is ConstellationRecord =>
+      fresh !== undefined &&
+      recipient(fresh) === navigatorId &&
+      fresh.graph.revision === record.graph.revision &&
+      fresh.watch?.pending === state.pending,
+  };
+});
+
+type WatchSnapshot = NonNullable<Effect.Success<ReturnType<typeof capture>>>;
+
+interface WatchTriggerFields {
+  final?: true;
+  reask?: true;
+}
+
+interface RecoveryReceiptField {
+  preparedRevision?: number;
+  more?: true;
+}
+
+const coversReask = (record: ConstellationRecord, page: WatchPage) =>
+  page.prefix.signalRevisions.some(
+    (revision) => record.watch?.signals.get(revision)?.cause === "Navigator re-ask"
+  );
+
+const startWatch = Effect.fnUntraced(function* (
+  navigatorId: SessionId,
+  snapshot: WatchSnapshot,
+  render: (allow: WorkerText) => WatchPage
+) {
+  const store = yield* EventStore;
+  const { record, matches, since, final, canSteer, recovery, now } = snapshot;
+  const id = record.graph.id;
+
+  const result = yield* store.commit({
+    commandId: null,
+    decide: (current, protect = withholdTransfer) =>
+      Effect.gen(function* () {
+        const fresh = current.constellations.get(id);
+        const session = current.sessions.get(navigatorId);
+
+        if (
+          !matches(fresh) ||
+          session === undefined ||
+          watchRoute(session, canSteer, final) !== "turn"
+        )
+          return [];
+
+        // The page that reaches the Navigator is the one its authors admitted.
+        const page = yield* renderWatchPage(navigatorId, protect, render);
+        const leadTurnIds = page.prefix.turnEnds.map(({ turnId }) => turnId);
+        const triggerFields: WatchTriggerFields = {};
+        const receiptFields: RecoveryReceiptField = {};
+
+        if (page.final) triggerFields.final = true;
+
+        if (!final && coversReask(record, page)) triggerFields.reask = true;
+
+        if (recovery !== undefined) receiptFields.preparedRevision = recovery.revision;
+
+        if (page.more) receiptFields.more = true;
+
+        const turn = newTurn(
+          session.session,
+          page.prompt,
+          now,
+          undefined,
+          TurnTrigger.cases.WatchTurn.make({
+            constellationId: id,
+            leadTurnIds,
+            sinceRevision: since,
+            ...triggerFields,
+          })
+        );
+
+        const started = decideSession(session, { type: "turn.send", turn });
+
+        return started.rejection === null && startedTurn(started.events) !== undefined
+          ? [
+              ...started.events,
+              ConstellationEvent.cases.NavigatorWatched.make({
+                constellationId: id,
+                revision: fresh.graph.revision + 1,
+                navigatorSessionId: navigatorId,
+                turnId: turn.id,
+                leadTurnIds,
+                steered: false,
+                at: now,
+                prefix: page.prefix,
+                ...receiptFields,
+              }),
+            ]
+          : [];
+      }),
+  });
+
+  if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return null;
+  yield* launchWatch(result, false);
+
+  return {
+    revision: record.graph.revision + 1,
+    sequence: result.envelopes.at(-1)?.sequence ?? 0,
+  } satisfies WatchMark;
 });
 
 const watch = Effect.fn("Constellation.deliverWatch")(function* (
@@ -48,142 +234,60 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
   mark: WatchMark | undefined
 ) {
   const store = yield* EventStore;
-  const effects = yield* ConstellationSessionEffects;
-  const owner = yield* ConstellationOwner;
-  const model = yield* store.model;
-  const record = model.constellations.get(id);
+  const snapshot = yield* capture(id, navigatorId, mark);
 
-  if (
-    record?.watch == null ||
-    record.graph.navigatorSessionId !== navigatorId ||
-    record.graph.hostId !== owner
-  )
+  if (snapshot === null) return null;
+  const { record, matches, canSteer, final, now } = snapshot;
+  const refreshed = yield* store.model;
+  const navigator = refreshed.sessions.get(navigatorId);
+
+  if (!matches(refreshed.constellations.get(id))) return null;
+  const route = watchRoute(navigator, canSteer, final);
+
+  if (route === null) return null;
+  const steered = route === "steer";
+
+  const render = (allow?: WorkerText) =>
+    watchPage(record, { ...snapshot, status: snapshot.status(allow), workerText: allow, steered });
+
+  // Every author admitted: only to route and skip an empty page before the writer renders it.
+  const page = render();
+  const { turnEnds, questionKeys, signalRevisions } = page.prefix;
+
+  if (page.more && turnEnds.length + questionKeys.length + signalRevisions.length === 0)
     return null;
-  const pending = watchPending(record, model.sessions);
-  const { turns } = pending;
-  const canSteer = yield* effects.canSteer(navigatorId);
 
-  // A held window reads nothing: the Navigator's return refreshes it.
-  if (pending.empty || watchRoute(model.sessions.get(navigatorId), canSteer) === null) return null;
+  if (route === "turn") return yield* startWatch(navigatorId, snapshot, render);
 
-  const since = record.watch.revision;
-  const leadTurnIds = turns.map((t) => t.id);
+  if (coversReask(record, page)) return null;
 
-  const events = yield* store.readConstellationEvents({
-    constellationId: id,
-    after: mark?.revision === since ? mark.sequence : 0,
-    upTo: model.sequence,
+  const working =
+    route === "steer" ? navigator?.turns.find((t) => t.status === "working") : undefined;
+
+  if (working === undefined) return null;
+
+  return yield* deliverSteer(record, {
+    navigatorId,
+    turnId: working.id,
+    render,
+    at: now,
+    snapshotSequence: snapshot.mark.sequence,
+    matches,
   });
-
-  const message = turns.length === 0 ? "" : yield* lastMessage(turns, model.sequence);
-  let steerPrompt: string | undefined;
-
-  const result = yield* store.commit({
-    commandId: null,
-    decide: (current, protect = withholdTransfer) =>
-      Effect.gen(function* () {
-        const graph = current.constellations.get(id);
-        const navigator = current.sessions.get(navigatorId);
-        const route = watchRoute(navigator, canSteer);
-
-        // The prompt was read at one revision: anything newer rebuilds it on the next refresh.
-        if (
-          graph === undefined ||
-          navigator === undefined ||
-          route === null ||
-          graph.graph.navigatorSessionId !== navigatorId ||
-          graph.graph.leadSessionId !== record.graph.leadSessionId ||
-          graph.graph.revision !== record.graph.revision ||
-          watchPending(graph, current.sessions).key !== pending.key
-        )
-          return [];
-
-        const prompt = yield* renderLocalText(navigatorId, protect, (allow) =>
-          watchPrompt(graph, {
-            leadTurns: turns.length,
-            lastMessage: message,
-            status: statusSince(graph, events, since, current.sessions, undefined, {
-              workerText: allow,
-            }),
-            workerText: allow,
-            steered: route === "steer",
-          })
-        );
-
-        const now = new Date().toISOString();
-        const d = new GraphDecision(graph, journalContext(graph, now));
-
-        const watched = (turnId: Turn["id"], steered: boolean) =>
-          d.emit(
-            ConstellationEvent.cases.NavigatorWatched.make({
-              ...d.fields(),
-              navigatorSessionId: navigatorId,
-              turnId,
-              leadTurnIds,
-              steered,
-            })
-          );
-
-        const working = navigator.turns.find((t) => t.status === "working");
-
-        if (route === "steer" && working !== undefined) {
-          const session = decideSession(navigator, {
-            type: "turn.steer",
-            canSteer,
-            takesAttachments: true,
-          });
-
-          if (session.rejection !== null) return [];
-          watched(working.id, true);
-
-          steerPrompt = prompt;
-
-          return [...session.events, ...d.events];
-        }
-
-        const turn = newTurn(
-          navigator.session,
-          prompt,
-          now,
-          undefined,
-          TurnTrigger.cases.WatchTurn.make({
-            constellationId: id,
-            leadTurnIds,
-            sinceRevision: graph.watch?.revision ?? since,
-          })
-        );
-
-        const session = decideSession(navigator, { type: "turn.send", turn });
-
-        if (session.rejection !== null || startedTurn(session.events) === undefined) return [];
-        watched(turn.id, false);
-
-        return [...session.events, ...d.events];
-      }),
-  });
-
-  if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return null;
-  const committed = result.envelopes.map((e) => e.event);
-  const turn = startedTurn(committed);
-
-  if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn");
-  else if (steerPrompt !== undefined) yield* effects.steer(navigatorId, steerPrompt);
-
-  const watchedEvent = committed.find((e) => Predicate.isTagged(e, "NavigatorWatched"));
-
-  return {
-    revision: watchedEvent?.revision ?? since,
-    sequence: result.envelopes.at(-1)?.sequence ?? 0,
-  } satisfies WatchMark;
 });
 
 /** The mark of a watch that committed; null while the window holds for the Navigator's return. */
 export const deliverWatch = (id: ConstellationId, mark: WatchMark | undefined) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
-    const navigatorId = (yield* store.model).constellations.get(id)?.graph.navigatorSessionId;
+    const owner = yield* ConstellationOwner;
+    const record = (yield* store.model).constellations.get(id);
+    const navigatorId = record === undefined ? undefined : recipient(record);
 
-    return navigatorId == null
-      ? null
-      : yield* serialInput(navigatorId, watch(id, navigatorId, mark));
+    if (navigatorId == null || record?.graph.hostId !== owner) return null;
+
+    return yield* serialInput(
+      navigatorId,
+      recoverAmbiguousSteer(id).pipe(Effect.andThen(watch(id, navigatorId, mark)))
+    );
   });

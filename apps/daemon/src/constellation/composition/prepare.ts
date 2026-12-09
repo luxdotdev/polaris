@@ -29,6 +29,7 @@ import { exceedsCeiling, fxWorkerModeFinding, workerMode } from "../permissionCe
 import { pairSelection } from "../sweeps/index.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { startupSetupIntent } from "./startupSetup.ts";
+import { integrationBranch } from "../leadCheckout.ts";
 import type { WorkerPreparation } from "../transfers/prepareWorkers.ts";
 
 export const BUILT_IN = { harness: "codex", model: null, effort: null } as const;
@@ -220,10 +221,12 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
   // A Session mid-Turn (the Lead dispatching to itself) sets up at its Turn boundary instead.
   const deferred = sameWorktree(input, existing) || midTurn(model, existing);
 
-  const startupSetup =
-    input.task.kind !== "gate" && deferred ? yield* startupSetupIntent(input) : null;
+  const setupNeeded =
+    input.task.kind !== "gate" || input.worktree.branch === integrationBranch(input.graph.id);
 
-  if (input.task.kind !== "gate" && !deferred) {
+  const startupSetup = setupNeeded && deferred ? yield* startupSetupIntent(input) : null;
+
+  if (setupNeeded && !deferred) {
     const setup = yield* (yield* WorktreeSetupService)
       .run(
         sessionId,

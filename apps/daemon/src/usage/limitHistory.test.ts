@@ -1,8 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { PlanLimit } from "@polaris/protocol";
+import { PlanLimit, planLimitKey } from "@polaris/protocol";
 import {
-  historyKey,
   limitHistory,
   MAX_READINGS,
   type Reading,
@@ -15,7 +14,10 @@ const T0 = Date.parse("2026-09-28T00:00:00Z");
 const HOUR = 3_600_000;
 
 const reading = (kind: string, at: number, used: number, resets: number) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind,
     scope: null,
@@ -30,7 +32,7 @@ const reading = (kind: string, at: number, used: number, resets: number) =>
 describe("plan limit history", () => {
   test("readings older than the retention go on the next write", () => {
     const history = limitHistory(new Database(":memory:"));
-    const key = historyKey({ harness: "claude", kind: "five-hour", scope: null });
+    const key = planLimitKey({ provider: "claude", account: null, kind: "five-hour", scope: null });
 
     history.record(reading("five-hour", T0, 10, T0 + 5 * HOUR));
     history.record(reading("five-hour", T0 + HOUR, 20, T0 + 5 * HOUR));
@@ -41,7 +43,7 @@ describe("plan limit history", () => {
 
   test("a window keeps at most MAX_READINGS", () => {
     const history = limitHistory(new Database(":memory:"));
-    const key = historyKey({ harness: "claude", kind: "five-hour", scope: null });
+    const key = planLimitKey({ provider: "claude", account: null, kind: "five-hour", scope: null });
 
     for (let i = 0; i < MAX_READINGS + 5; i++)
       history.record(reading("five-hour", T0 + i * 1000, i % 100, T0 + 5 * HOUR));
@@ -52,10 +54,43 @@ describe("plan limit history", () => {
     expect(kept[0]?.observed).toBe(T0 + 5 * 1000);
   });
 
+  test("readings at the same time stay separate by account", () => {
+    using db = new Database(":memory:");
+    const history = limitHistory(db);
+    const first = { ...reading("five-hour", T0, 10, T0 + HOUR), account: "hash-a" };
+    const second = { ...first, account: "hash-b", usedPercent: 35 };
+
+    history.record(first);
+    history.record(second);
+
+    expect(history.readings(planLimitKey(first), T0).map((r) => r.used)).toEqual([10]);
+    expect(history.readings(planLimitKey(second), T0).map((r) => r.used)).toEqual([35]);
+  });
+
+  test.each(["codexbar-first", "harness-first"])(
+    "the Harness wins a timestamp tie: %s",
+    (order) => {
+      using db = new Database(":memory:");
+      const history = limitHistory(db);
+      const harness = reading("five-hour", T0, 10, T0 + HOUR);
+      const external = PlanLimit.make({ ...harness, source: "codexbar", usedPercent: 35 });
+      const reports = order === "codexbar-first" ? [external, harness] : [harness, external];
+
+      for (const report of reports) history.record(report);
+
+      expect(history.readings(planLimitKey(harness), T0)).toEqual([
+        { observed: T0, used: 10, resets: T0 + HOUR },
+      ]);
+    }
+  );
+
   test("status-only readings aren't kept", () => {
     const history = limitHistory(new Database(":memory:"));
 
-    const statusOnly = new PlanLimit({
+    const statusOnly = PlanLimit.make({
+      provider: "claude",
+      account: null,
+      source: "harness",
       harness: "claude",
       kind: "weekly",
       scope: null,
@@ -68,7 +103,7 @@ describe("plan limit history", () => {
     });
 
     history.record(statusOnly);
-    expect(history.readings(historyKey(statusOnly), 0)).toEqual([]);
+    expect(history.readings(planLimitKey(statusOnly), 0)).toEqual([]);
   });
 });
 

@@ -54,6 +54,8 @@ export const groups = {
       questionCoalescingMs: "Milliseconds to collect questions before notifying the lead.",
       navigator:
         "Experimental: the session that starts a constellation becomes its navigator and watches the lead; read when a constellation starts.",
+      navigatorLead:
+        "Harness, model and effort for a new lead under a navigator; null chooses a different seat when available.",
     },
   },
   attachments: {
@@ -148,6 +150,13 @@ export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
     }),
   ],
   ["traces.workspaces", traceSchema],
+  [
+    "usage.codexbar",
+    setting(nullable(Schema.Boolean), {
+      description: "Read limits from CodexBar. By default, on when CodexBar is found on this host.",
+      default: null,
+    }),
+  ],
   [
     "sessions.defaults",
     setting(HostSessionDefaults, {

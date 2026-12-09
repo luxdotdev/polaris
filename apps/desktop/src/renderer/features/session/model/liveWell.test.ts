@@ -1,3 +1,4 @@
+import { type RunSummary, summaryText } from "./gitClauses.ts";
 import { describe, expect, test } from "bun:test";
 import { SessionId, Subagent, SubagentId, TurnId, TurnItem } from "@polaris/protocol";
 import { turnWith } from "../../../store/fixtures.testing.ts";
@@ -80,9 +81,9 @@ const rowsOf = (entries: ReadonlyArray<Entry>) =>
       case "item":
         return entry.item.id;
       case "run":
-        return `run:${entry.summary}`;
+        return `run:${summaryText(entry.summary)}`;
       case "well":
-        return `well:${entry.well.summary ?? "-"}:${entry.well.finished.length}+${entry.well.current.map((i) => i.id).join(",")}`;
+        return `well:${entry.well.summary === null ? "-" : summaryText(entry.well.summary)}:${entry.well.finished.length}+${entry.well.current.map((i) => i.id).join(",")}`;
       default:
         return entry.kind;
     }
@@ -101,6 +102,8 @@ const wellOf = (items: ReadonlyArray<ItemView>): LiveWellView => {
 
   return entry.well;
 };
+
+const textOf = (summary: RunSummary | null) => (summary === null ? null : summaryText(summary));
 
 describe("the live Turn well", () => {
   // ENG-1139: "Ran 51 commands ✓" showed while the Turn was still running.
@@ -167,7 +170,7 @@ describe("the live Turn well", () => {
   });
 
   test("with only failed calls the summary still names them", () => {
-    expect(wellOf([failed("f1"), failed("f2"), failed("f3"), failed("f4")]).summary).toBe(
+    expect(textOf(wellOf([failed("f1"), failed("f2"), failed("f3"), failed("f4")]).summary)).toBe(
       "4 calls failed"
     );
   });
@@ -229,7 +232,7 @@ describe("a Subagent's live well", () => {
     expect(rowsOf(subagentCard(subagentView("working"), undefined).entries)).toEqual([
       "well:Ran 2 commands:2+",
     ]);
-    expect(feedWell(subagentView("working"))?.summary).toBe("Ran 2 commands");
+    expect(textOf(feedWell(subagentView("working"))?.summary ?? null)).toBe("Ran 2 commands");
     expect(rowsOf(subagentCard(subagentView("completed"), undefined).entries)).toEqual([
       "run:Ran 2 commands",
     ]);

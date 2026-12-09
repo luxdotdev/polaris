@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { Actor } from "../extensions.ts";
 import { HarnessKind } from "../harnesses.ts";
-import { HostId, SessionId, Timestamp, TurnId, WorkspaceId } from "../ids.ts";
+import { HostId, SessionId, Timestamp, TurnId, VulnerabilityId, WorkspaceId } from "../ids.ts";
 import {
   ModelId,
   optionalArray,
@@ -29,6 +29,9 @@ export type TaskId = typeof TaskId.Type;
 export const AttemptId = Schema.String.pipe(Schema.brand("AttemptId"));
 
 export type AttemptId = typeof AttemptId.Type;
+
+/** The question namespace for the Lead, which has no worker Attempt. */
+export const LEAD_QUESTION_ATTEMPT_ID = AttemptId.make("@lead");
 
 export const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
@@ -176,6 +179,11 @@ export const LoopReading = Schema.TaggedUnion({
   Count: {
     count: Schema.NullOr(Revision),
     breakdown: optionalArray(Schema.Struct({ severity: Severity, count: Revision })),
+    /** Open Lows and open pre-existing records, for the exit report. */
+    remaining: optionalArray(
+      Schema.Struct({ id: VulnerabilityId, severity: Severity, preExisting: Schema.Boolean })
+    ),
+    remainingTotal: Schema.optionalKey(Revision),
     summary: optionalNullable(Schema.String),
   },
   /** `failed` names each failed check as "Task: label". */
@@ -185,13 +193,17 @@ export const LoopReading = Schema.TaggedUnion({
 export type LoopReading = typeof LoopReading.Type;
 
 /**
- * What a reading is of: the Round's accepted Attempts and the checkout head when it was taken.
- * A reading of anything else is stale and never decides the Loop.
+ * What a reading is of: the Round's accepted Attempts and its check's commit, when known.
+ * A reading of a stale Round never decides the Loop.
  */
 export const LoopBasis = Schema.Struct({
   attempts: Schema.Array(AttemptId),
-  /** The Loop's checkout head a command ran at; null where no checkout is read. */
+  /** A Command's checkout head or a Count's accepted review commit; null when neither applies. */
   head: Schema.NullOr(Schema.String),
+  /** A Count's additional accepted changes from Tasks inside the Loop, including earlier Rounds. */
+  acceptedChanges: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ base: Schema.String, head: Schema.String }))
+  ),
 });
 
 export type LoopBasis = typeof LoopBasis.Type;
@@ -478,6 +490,9 @@ export class Inspection extends Schema.Class<Inspection>("ConstellationInspectio
   endedAt: Schema.NullOr(Timestamp),
 }) {}
 
+/** A Loop and the Round that belongs to it, recorded as one pair. */
+export const LoopMembership = Schema.Struct({ taskId: TaskId, round: RoundNumber });
+
 export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   id: AttemptId,
   taskId: TaskId,
@@ -493,6 +508,8 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   workerHarness: Schema.optionalKey(HarnessKind),
   /** The Round of its Task's Loop this Attempt runs in; null outside a Loop. */
   round: optionalNullable(RoundNumber),
+  /** Captured at dispatch so acceptance cannot borrow another Loop's Round. */
+  dispatchedInLoop: optionalNullable(LoopMembership),
   /** Deferred setup policy, used before the durable first-Turn receipt. */
   startupSetup: optionalNullable(
     Schema.Struct({
@@ -503,6 +520,7 @@ export class Attempt extends Schema.Class<Attempt>("ConstellationAttempt")({
   state: AttemptState,
   claim: optionalNullable(Claim),
   mergedHead: optionalNullable(Schema.String),
+  acceptedInLoop: optionalNullable(LoopMembership),
   receipts: optionalArray(CheckReceipt),
   evidence: optionalNullable(EvidenceTier),
   /** What Accept recorded about its merge, e.g. notices it may have left stale (ENG-276). */
@@ -565,6 +583,8 @@ export class ConstellationSettings extends Schema.Class<ConstellationSettings>(
   questionCoalescingMs: Schema.optionalKey(Revision),
   /** Experimental: the session that starts the Constellation becomes its Navigator (ADR 0124). */
   navigator: Schema.optionalKey(Schema.Boolean),
+  /** Override the fresh Lead seat when an existing Session becomes the Navigator (ADR 0130). */
+  navigatorLead: Schema.optionalKey(Schema.NullOr(HarnessSelection)),
 }) {}
 
 export const NotificationItem = Schema.TaggedUnion({
@@ -588,6 +608,8 @@ export const NotificationItem = Schema.TaggedUnion({
     attemptId: AttemptId,
     question: ConstellationQuestion,
     routedTo: optionalNullable(QuestionRoute),
+    /** The Lead Turn that asked this question, when it was asked during a Turn. */
+    leadTurnId: Schema.optionalKey(TurnId),
   },
   Proposal: { attemptId: AttemptId, proposalId: Schema.String },
   /** `actor`: a Teammate who sent it through a Share; null for the owner. */
@@ -664,12 +686,16 @@ export const inspecting = (attempt: {
 
 const LIVE_ATTEMPT: ReadonlySet<string> = new Set(["working", "blocked", "review"]);
 
-/** The open questions whose Attempt is still live: a question closes when its Attempt settles. */
+/** Lead questions have no Attempt; worker questions close when their Attempt settles. */
 export const liveQuestions = <Q extends { readonly attemptId: string }>(
   questions: ReadonlyArray<Q>,
   attempts: ReadonlyArray<{ readonly id: string; readonly state: string }>
 ): ReadonlyArray<Q> =>
-  questions.filter((q) => attempts.some((a) => a.id === q.attemptId && LIVE_ATTEMPT.has(a.state)));
+  questions.filter(
+    (q) =>
+      q.attemptId === LEAD_QUESTION_ATTEMPT_ID ||
+      attempts.some((a) => a.id === q.attemptId && LIVE_ATTEMPT.has(a.state))
+  );
 
 export class TaskProjection extends Schema.Class<TaskProjection>("ConstellationTaskProjection")({
   taskId: TaskId,
@@ -693,6 +719,8 @@ export class ConstellationSummary extends Schema.Class<ConstellationSummary>(
   hostId: HostId,
   leadSessionId: SessionId,
   navigatorSessionId: optionalNullable(SessionId),
+  /** Navigator setting captured at start; absent on older Daemons. */
+  navigatorEnabled: Schema.optionalKey(Schema.Boolean),
   name: Schema.NonEmptyString,
   state: ConstellationState,
   createdAt: Timestamp,
@@ -705,6 +733,7 @@ export const constellationSummaryOf = (c: Constellation): ConstellationSummary =
     hostId: c.hostId,
     leadSessionId: c.leadSessionId,
     navigatorSessionId: c.navigatorSessionId,
+    navigatorEnabled: c.settings.navigator === true,
     name: c.name,
     state: c.state,
     createdAt: c.createdAt,

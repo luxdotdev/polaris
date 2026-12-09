@@ -11,6 +11,7 @@ import {
   Comment,
   type CommentId,
   ConstellationRejected,
+  type ConstellationId,
   DomainEvent,
   EventEnvelope,
   NotFound,
@@ -29,14 +30,14 @@ import {
   type WorkspaceId,
   Worktree,
 } from "@polaris/protocol";
-import { Effect, Predicate, Schema } from "effect";
+import { Array as Arr, Effect, Predicate, Schema } from "effect";
 import type { SqlClient, SqlError } from "effect/sql";
 import { emptyResources, foldResources } from "../resources/model.ts";
 import { asideEventRows, withLoggedAsides } from "./asides.ts";
 import { commentsOf } from "./comments.ts";
 import { queueOf } from "./queuedTurns.ts";
 import { constellationOf } from "./constellation.ts";
-import { project } from "./model.ts";
+import { foldLeadTurn, project } from "./model.ts";
 import { withoutConstellationsOf } from "./removal.ts";
 import { replyText } from "./userTurns.ts";
 import { storeError } from "./errors.ts";
@@ -45,6 +46,7 @@ import { json } from "./json.ts";
 import type { VulnerabilityBooks, VulnerabilityEvent } from "./vulnerabilities.ts";
 import {
   loadVulnerabilityBooks,
+  loadWorktreeGenerations,
   purgeVulnerabilityRows,
   writeVulnerabilityRows,
 } from "./vulnerabilityRows.ts";
@@ -365,6 +367,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   NavigatorAttached: () => () => Effect.void,
   NavigatorReleased: () => () => Effect.void,
   NavigatorWatched: () => () => Effect.void,
+  LeadProseChecked: () => () => Effect.void,
   QuestionEscalated: () => () => Effect.void,
   AttemptRecoveryContinued: () => () => Effect.void,
   LoopChecked: () => () => Effect.void,
@@ -536,13 +539,20 @@ const byId = <A extends { readonly id: K }, K>(items: ReadonlyArray<A>) =>
   new Map(items.map((item) => [item.id, item]));
 
 /** A Constellation event, or a removal that drops the removed Workspace's Constellations. */
-const foldGraphRow = (model: ReadModel, envelope: EventEnvelope): ReadModel =>
-  Predicate.isTagged(envelope.event, "WorkspaceRemoved")
-    ? {
-        ...model,
-        constellations: withoutConstellationsOf(model.constellations, envelope.event.workspaceId),
-      }
+const foldGraphRow = (model: ReadModel, envelope: EventEnvelope): ReadModel => {
+  const { event } = envelope;
+
+  if (DomainEvent.guards.WorkspaceRemoved(event))
+    return {
+      ...model,
+      constellations: withoutConstellationsOf(model.constellations, event.workspaceId),
+    };
+
+  // The Sessions themselves are already loaded: only replay their effect on the Navigator.
+  return DomainEvent.guards.TurnEnded(event) || DomainEvent.guards.TurnStarted(event)
+    ? foldLeadTurn(model, event, envelope.sequence)
     : project(model, envelope);
+};
 
 /** Every Resource event in the log, through `events_type` (migration 0008). */
 export const resourceEventRows = (sql: SqlClient.SqlClient) => sql<EventRow>`
@@ -553,6 +563,51 @@ export const resourceEventRows = (sql: SqlClient.SqlClient) => sql<EventRow>`
 // The WHERE must stay the partial index `events_graph`'s own, or SQLite scans the log.
 export const graphEventRows = (sql: SqlClient.SqlClient) =>
   sql<EventRow>`SELECT sequence, occurred_at, command_id, payload FROM events WHERE constellation_id IS NOT NULL OR event_type = 'WorkspaceRemoved' ORDER BY sequence`;
+
+const outstandingNavigators = (graph: ReadonlyArray<EventEnvelope>) => {
+  const pending = new Map<ConstellationId, "attached" | "final">();
+
+  for (const { event } of graph) {
+    if (DomainEvent.guards.NavigatorAttached(event)) pending.set(event.constellationId, "attached");
+    else if (DomainEvent.guards.NavigatorReleased(event)) {
+      if (event.finalWatch === true) pending.set(event.constellationId, "final");
+      else pending.delete(event.constellationId);
+    } else if (
+      DomainEvent.guards.NavigatorWatched(event) &&
+      !event.steered &&
+      event.more !== true &&
+      pending.get(event.constellationId) === "final"
+    )
+      pending.delete(event.constellationId);
+  }
+
+  return pending;
+};
+
+/** Merge only outstanding Navigators' Lead Turn ends into graph replay. */
+const navigatorLeadTurnRows = (sql: SqlClient.SqlClient, graph: ReadonlyArray<EventEnvelope>) => {
+  const navigated = outstandingNavigators(graph);
+
+  if (navigated.size === 0) return Effect.succeed([]);
+
+  const leads = new Set(
+    graph.flatMap(({ event }) => {
+      if (DomainEvent.guards.ConstellationStarted(event) && navigated.has(event.constellationId))
+        return [event.constellation.leadSessionId];
+
+      return DomainEvent.guards.LeadChanged(event) && navigated.has(event.constellationId)
+        ? [event.to]
+        : [];
+    })
+  );
+
+  return Effect.forEach(
+    Arr.chunksOf([...leads], 500),
+    (ids) => sql<EventRow>`
+    SELECT sequence, occurred_at, command_id, payload FROM events INDEXED BY events_session
+    WHERE session_id IN ${sql.in(ids)} AND event_type IN ('TurnStarted', 'TurnEnded')`
+  ).pipe(Effect.map((chunks) => chunks.flat().map(decodeEventRow)));
+};
 
 /** The latest `WorktreeDetected` of a Worktree, newest first through `events_type`. */
 export const worktreeDetectedRows = (sql: SqlClient.SqlClient, worktreeId: Worktree["id"]) => sql<{
@@ -576,7 +631,13 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
       data: string;
       title_locked: number;
       unseen_since: string | null;
-    }>`SELECT data, title_locked, unseen_since FROM sessions`;
+      reset_seat: string | null;
+    }>`
+      SELECT s.data, s.title_locked, s.unseen_since, CASE WHEN s.state = 'limited' THEN (
+        SELECT json_extract(e.payload, '$.resetSeat') FROM events e
+        WHERE e.session_id = s.id AND e.event_type = 'SessionStateChanged'
+        ORDER BY e.sequence DESC LIMIT 1
+      ) END AS reset_seat FROM sessions s`;
 
     // Only the most recent Turns of each session stay in memory (see RECENT_TURNS).
     const turns = yield* sql<{ data: string }>`
@@ -648,6 +709,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
 
       return {
         session,
+        limitResetSeat: row.reset_seat,
         titleLocked: row.title_locked === 1,
         unseenSince: row.unseen_since ?? undefined,
         turns: turnsBySession.get(session.id) ?? [],
@@ -679,6 +741,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
       sessions: new Map(records.map((record) => [record.session.id, record])),
       reviewCheckouts: byId(checkouts.map((row) => ReviewCheckoutJson.decode(row.data))),
       vulnerabilities: yield* loadVulnerabilityBooks(sql),
+      worktreeGenerations: yield* loadWorktreeGenerations(sql),
     };
 
     if (Predicate.isTagged(limitEvent, "HostSessionStartLimitChanged"))
@@ -687,11 +750,17 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
     model = withLoggedAsides(model, (yield* asideEventRows(sql)).map(decodeEventRow));
 
     // Constellations fold from the log; a later WorkspaceRemoved drops them again.
-    const graphEvents = yield* graphEventRows(sql);
+    const graph = (yield* graphEventRows(sql)).map(decodeEventRow);
+    const leadTurns = yield* navigatorLeadTurnRows(sql, graph);
+
+    const graphEvents =
+      leadTurns.length === 0
+        ? graph
+        : [...graph, ...leadTurns].sort((a, b) => a.sequence - b.sequence);
 
     const cut = model.sequence;
 
-    for (const row of graphEvents) model = foldGraphRow(model, decodeEventRow(row));
+    for (const envelope of graphEvents) model = foldGraphRow(model, envelope);
 
     return { ...model, sequence: cut };
   });

@@ -1,5 +1,5 @@
 /**
- * An agent's Vulnerability tools: Workspace, Harness and Model come from the session, never
+ * An agent's Vulnerability tools: checkout, Harness and Model come from the session, never
  * from arguments, and every book they answer is the one that session may see (ENG-1102).
  */
 import { homedir } from "node:os";
@@ -19,15 +19,13 @@ export const codexSecurityScans = () =>
 export type VulnerabilitySessionTools = ReturnType<typeof sessionVulnerabilityTools>;
 
 export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Service"]) => ({
-  /** The calling session's Workspace book, with the session as its caller. */
+  /** The calling session's checkout book, with the session as its caller. */
   book: Effect.fnUntraced(function* (sessionId: SessionId) {
     const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
 
-    const book = yield* vulnerabilities.book(workspaceId);
-
-    return { caller, book: yield* vulnerabilities.seenBy(sessionId, book) };
+    return { caller, book: yield* vulnerabilities.seenBy(sessionId, workspaceId) };
   }),
-  /** One command from the calling session; answers its Workspace's book after it. */
+  /** One command from the calling session; answers its checkout book after it. */
   run: Effect.fnUntraced(function* (
     sessionId: SessionId,
     commandId: CommandId,
@@ -35,9 +33,9 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
   ) {
     const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
 
-    const book = yield* vulnerabilities.command({ workspaceId, caller, commandId, command });
+    yield* vulnerabilities.command({ workspaceId, caller, commandId, command });
 
-    return yield* vulnerabilities.seenBy(sessionId, book);
+    return yield* vulnerabilities.seenBy(sessionId, workspaceId);
   }),
   /**
    * Import a report from the session's Workspace, its working directory or the Codex Security

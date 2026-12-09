@@ -202,9 +202,9 @@ const Secret = ({ item, now }: ItemProps) => {
 
 const AnswerField = ({ group, item, onDone }: ItemProps & { readonly onDone: () => void }) => {
   const [text, setText] = useState("");
-  const { question, worker } = item;
+  const { question, questionAttemptId } = item;
 
-  if (question === undefined || worker === undefined) return null;
+  if (question === undefined || questionAttemptId === undefined) return null;
 
   const send = async () => {
     const sent = await sendConstellation(
@@ -213,7 +213,7 @@ const AnswerField = ({ group, item, onDone }: ItemProps & { readonly onDone: () 
       {
         constellationId: group.view.constellation.id,
         action: AnswerAction.cases.Question.make({
-          attemptId: worker.attempt.id,
+          attemptId: questionAttemptId,
           questionId: question.id,
           text: text.trim(),
         }),
@@ -275,7 +275,7 @@ const Question = ({ group, item, now }: ItemProps) => {
         <AnswerField group={group} item={item} now={now} onDone={() => setAnswering(false)} />
       ) : (
         <Actions>
-          {item.question === undefined ? (
+          {item.question === undefined || item.questionAttemptId === undefined ? (
             <Button size="xs" onClick={open}>
               Open {who(item)}
             </Button>

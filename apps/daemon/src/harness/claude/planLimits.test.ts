@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type PlanLimit, SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Exit, Schema, Scope, Stream } from "effect";
+import type { PlanLimitObservation } from "../../services.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeClaudeDriver } from "./ClaudeDriver.ts";
 import { FakeClaude, init, rateLimitEvent, result } from "./fakeClaude.ts";
@@ -27,13 +28,20 @@ const until = async (predicate: () => boolean, label: string) => {
 const open = async (options: { readonly reply?: FakeClaude["usageReply"] } = {}) => {
   const fake = new FakeClaude();
   const reported: Array<PlanLimit> = [];
+  const absent: Array<PlanLimitObservation> = [];
 
   if (options.reply !== undefined) fake.usageReply = options.reply;
 
   const driver = makeClaudeDriver({
     query: fake.query,
     claudePath: () => "/opt/bin/claude",
-    planLimits: { report: (limits) => reported.push(...limits) },
+    planLimits: {
+      report: (limits, noFiveHour) => {
+        reported.push(...limits);
+
+        if (noFiveHour !== undefined) absent.push(noFiveHour);
+      },
+    },
   });
 
   const scope = Effect.runSync(Scope.make());
@@ -56,7 +64,7 @@ const open = async (options: { readonly reply?: FakeClaude["usageReply"] } = {})
 
   const close = () => Effect.runPromise(Scope.close(scope, Exit.void));
 
-  return { fake, session, reported, events, close };
+  return { fake, session, reported, absent, events, close };
 };
 
 describe("Claude Plan Limits", () => {
@@ -73,7 +81,26 @@ describe("Claude Plan Limits", () => {
     await close();
   });
 
-  test("reports rate_limit_event messages during a Turn, with the plan get_usage named", async () => {
+  test("a complete Ultra reply tells the reporter there is no five-hour window", async () => {
+    const { reported, absent, close } = await open({
+      reply: {
+        subscription_type: "ultra",
+        rate_limits_available: true,
+        rate_limits: { five_hour: null, seven_day: { utilization: 21 } },
+      },
+    });
+
+    try {
+      await until(() => reported.length > 0, "the Ultra reply");
+      expect(reported).toMatchObject([{ kind: "weekly", plan: "ultra" }]);
+      expect(absent).toMatchObject([{ provider: "claude", account: null, source: "harness" }]);
+      expect(absent[0]?.observedAt).toBe(reported[0]?.observedAt);
+    } finally {
+      await close();
+    }
+  });
+
+  test("reports rate_limit_event measurements without claiming fresh plan evidence", async () => {
     const { fake, session, reported, events, close } = await open({ reply: getUsage });
 
     await until(() => reported.length === 3, "the get_usage limits");
@@ -104,8 +131,8 @@ describe("Claude Plan Limits", () => {
 
     await until(() => events.some(HarnessEvent.$is("TurnEnded")), "the Turn's end");
     expect(reported.slice(3).map((l) => [l.kind, l.usedPercent, l.status, l.plan])).toEqual([
-      ["five-hour", 81, "warning", "max"],
-      ["weekly", 5, "ok", "max"],
+      ["five-hour", 81, "warning", null],
+      ["weekly", 5, "ok", null],
     ]);
     // The reply at open is fresh, so the Turn's end doesn't ask again.
     expect(fake.usageCalls).toBe(1);

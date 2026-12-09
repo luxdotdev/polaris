@@ -8,6 +8,7 @@ import {
   type Task,
 } from "@polaris/protocol";
 import { listed, type VulnerabilityBooks } from "../../store/vulnerabilities.ts";
+import { frameInline } from "../delivery/framing.ts";
 import { pairedOf } from "./declare.ts";
 
 /** The agreements of this Constellation's review Tasks, ranked as the Vulnerabilities view does. */
@@ -39,7 +40,7 @@ const disagreement = (agreement: SweepAgreement, entry: AgreementEntry) =>
     .map((find) => {
       const side = agreement.sides.find((s) => s.worker === find.worker);
 
-      return `${side === undefined ? find.worker : `${side.harness} ${side.model}`}: ${find.severity}`;
+      return `${side === undefined ? find.worker : `${side.harness} ${frameInline(side.model)}`}: ${find.severity}`;
     })
     .join(", ")})`;
 

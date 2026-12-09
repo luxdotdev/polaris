@@ -1,10 +1,10 @@
 /**
  * Usage and Plan Limits (CONTEXT.md). The Daemon reports tokens, and cost only
  * where the Harness reported one; Clients estimate the rest from a price list
- * and label it as an estimate. Both come only from what the Harness exposes or
- * writes on the Host, never from provider credentials (ADR 0001).
+ * and label it as an estimate. Plan Limits can also come from a tool the user
+ * installed; Polaris never reads provider credentials (ADRs 0001 and 0128).
  */
-import { Effect, Schema } from "effect";
+import { Effect, Match, Schema, SchemaGetter, SchemaIssue } from "effect";
 import { Timestamp } from "./domain.ts";
 import { HarnessKind } from "./harnesses.ts";
 import { SessionId } from "./ids.ts";
@@ -81,7 +81,16 @@ export class UsageReport extends Schema.Class<UsageReport>("UsageReport")({
    * `UsageChanged` whose `indexing` is false when it is done; query again then.
    */
   indexing: indexingFlag,
+  /** The Daemon found the user-installed CodexBar CLI on this Host, whether or not it is enabled. */
+  codexbarFound: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    Schema.withConstructorDefault(Effect.succeed(false))
+  ),
 }) {}
+
+/** Unset uses CodexBar if found; only an explicit false disables it. */
+export const codexBarEnabled = (found: boolean, setting: boolean | null | undefined): boolean =>
+  found && setting !== false;
 
 /**
  * A Plan Limit's window as the Harness reports it: `five-hour` and `weekly`
@@ -91,18 +100,36 @@ export const PlanLimitKind = Schema.String;
 
 export type PlanLimitKind = typeof PlanLimitKind.Type;
 
+/** Maps known CodexBar provider ids to Polaris Harnesses, not every provider to a Harness. */
+export const codexBarProviderHarness = (provider: string): HarnessKind | null =>
+  Match.value(provider).pipe(
+    Match.whenOr("codex", "claude", "antigravity", "cursor", "copilot", "opencode", (id) => id),
+    Match.orElse(() => null)
+  );
+
+/** Uses the shared kinds for known lengths; keeps the source's kind for other windows. */
+export const planLimitKindForWindow = (windowMinutes: number | null, fallback: string): string =>
+  Match.value(windowMinutes).pipe(
+    Match.when(300, () => "five-hour"),
+    Match.when(10_080, () => "weekly"),
+    Match.orElse(() => fallback)
+  );
+
 /** `warning` when the Harness says the limit is near, `reached` when it refuses work. */
 export const PlanLimitStatus = Schema.Literals(["ok", "warning", "reached"]);
 
 export type PlanLimitStatus = typeof PlanLimitStatus.Type;
 
-/**
- * The last known value of one Plan Limit window. Its key is (`harness`,
- * `kind`, `scope`). Clients show its age (from `observedAt`) when no Agent
- * Session of that Harness is running to refresh it.
- */
-export class PlanLimit extends Schema.Class<PlanLimit>("PlanLimit")({
-  harness: HarnessKind,
+const PlanLimitSource = Schema.Literals(["harness", "codexbar"]);
+
+const PlanLimitData = Schema.Struct({
+  /** The provider id; for Harness reports it is that Harness's id. */
+  provider: Schema.String,
+  /** Null for a provider without a corresponding Polaris Harness. */
+  harness: Schema.NullOr(HarnessKind),
+  /** Opaque Daemon-side account hash, or null; never an email or organization. */
+  account: Schema.NullOr(Schema.String),
+  source: PlanLimitSource,
   kind: PlanLimitKind,
   /** The Model (or family) the window is limited to, as the Harness names it; null for the whole plan. */
   scope: Schema.NullOr(Schema.String),
@@ -116,15 +143,143 @@ export class PlanLimit extends Schema.Class<PlanLimit>("PlanLimit")({
   observedAt: Timestamp,
   /** The subscription as the Harness names it (`max`, `pro`, `plus`), when reported. */
   plan: Schema.NullOr(Schema.String),
+  /** When the plan was observed, if it came from a different reading than the window. */
+  planObservedAt: Schema.optionalKey(Timestamp),
   /**
    * On the whole-plan weekly window: the median share of it one full 5-hour
    * window used lately, from the Daemon's history of readings; null until it
    * has seen three finished 5-hour windows, and on every other window.
    */
-  weeklyPerSession: addedNullable(Schema.Number).pipe(
+  weeklyPerSession: Schema.NullOr(Schema.Number).pipe(
     Schema.withConstructorDefault(Effect.succeed(null))
   ),
-}) {}
+});
+
+const PlanLimitWire = PlanLimitData.mapFields((fields) => ({
+  ...fields,
+  provider: Schema.optionalKey(Schema.String),
+  account: addedNullable(Schema.String),
+  weeklyPerSession: addedNullable(Schema.Number),
+  source: PlanLimitSource.pipe(Schema.withDecodingDefaultKey(Effect.succeed("harness"))),
+}));
+
+/**
+ * The last known value of one Plan Limit window. Its key is (`provider`,
+ * `account`, `kind`, `scope`). Clients can show its age from `observedAt`.
+ */
+export const PlanLimit = PlanLimitWire.pipe(
+  Schema.decodeTo(PlanLimitData, {
+    decode: SchemaGetter.transformEffect((reading) => {
+      const provider = reading.provider ?? reading.harness;
+
+      return provider === null
+        ? Effect.fail(new SchemaIssue.InvalidValue({ message: "Missing provider" }))
+        : Effect.succeed({ ...reading, provider });
+    }),
+    encode: SchemaGetter.passthroughSubtype<
+      typeof PlanLimitWire.Type,
+      typeof PlanLimitData.Encoded
+    >(),
+  })
+);
+
+export type PlanLimit = typeof PlanLimit.Type;
+
+/** Identity shared by the Usage index, its history, and Clients. */
+export const planLimitKey = (limit: Pick<PlanLimit, "provider" | "account" | "kind" | "scope">) =>
+  JSON.stringify([limit.provider, limit.account, limit.kind, limit.scope]);
+
+/** A known reset at or before `now`; a missing reset is not evidence of capacity. */
+export const planLimitResetPassed = (reset: string | null | undefined, now: number) =>
+  reset != null && Date.parse(reset) <= now;
+
+type PlanReading = Pick<PlanLimit, "provider" | "plan" | "observedAt" | "planObservedAt">;
+
+type WindowReading = PlanReading & Pick<PlanLimit, "kind" | "account">;
+
+/** A named plan observation, independent of the windows measured alongside it. */
+export const PlanEvidence = Schema.Struct({
+  provider: Schema.String,
+  account: Schema.NullOr(Schema.String),
+  plan: Schema.String,
+  observedAt: Timestamp,
+});
+
+export type PlanEvidence = typeof PlanEvidence.Type;
+
+export const planEvidenceAt = (reading: PlanReading) =>
+  reading.planObservedAt ?? reading.observedAt;
+
+export const namedPlanEvidence = (reading: PlanReading & Pick<PlanLimit, "account">) =>
+  reading.plan === null
+    ? undefined
+    : PlanEvidence.make({
+        provider: reading.provider,
+        account: reading.account,
+        plan: reading.plan,
+        observedAt: planEvidenceAt(reading),
+      });
+
+export const newerPlan = (next: PlanReading, previous: PlanReading) => {
+  if (next.plan === null) return false;
+
+  if (previous.plan === null) return true;
+  const delta = Date.parse(planEvidenceAt(next)) - Date.parse(planEvidenceAt(previous));
+
+  return (
+    delta > 0 ||
+    (delta === 0 &&
+      next.provider === "claude" &&
+      next.plan === "ultra" &&
+      previous.plan !== "ultra")
+  );
+};
+
+/** Keep the newest named plan for the same window without changing its observation's age. */
+export const withPlanEvidence = (sample: PlanLimit, other: PlanLimit) =>
+  newerPlan(other, sample)
+    ? PlanLimit.make({ ...sample, plan: other.plan, planObservedAt: planEvidenceAt(other) })
+    : sample;
+
+/** Claude Ultra has no five-hour window. Use the newest named plan for each account (ADR 0130). */
+export const claudePlanWindows = (
+  limits: ReadonlyArray<WindowReading>,
+  evidence: ReadonlyArray<PlanEvidence> = []
+) => {
+  const latest = new Map<string | null, PlanReading>();
+
+  for (const plan of evidence) {
+    if (plan.provider !== "claude") continue;
+    const previous = latest.get(plan.account);
+
+    if (previous === undefined || newerPlan(plan, previous)) latest.set(plan.account, plan);
+  }
+
+  for (const limit of limits) {
+    if (limit.provider !== "claude" || limit.plan === null) continue;
+    const previous = latest.get(limit.account);
+
+    if (previous === undefined || newerPlan(limit, previous)) latest.set(limit.account, limit);
+  }
+
+  const ultraSince = (account: string | null) => {
+    const plan = latest.get(account);
+
+    return plan?.plan === "ultra" ? planEvidenceAt(plan) : null;
+  };
+
+  return {
+    ultraSince,
+    absent: (limit: WindowReading) =>
+      limit.provider === "claude" &&
+      limit.kind === "five-hour" &&
+      ((limit.plan === "ultra" && planEvidenceAt(limit) === limit.observedAt) ||
+        ultraSince(limit.account) !== null),
+  };
+};
+
+export const planLimitWindowAbsent = (limits: ReadonlyArray<WindowReading>) =>
+  claudePlanWindows(limits).absent;
 
 /**
  * What `usage.watch` sends. Live only, not persisted or sequenced: Usage is a
@@ -145,9 +300,34 @@ export const UsageStreamItem = Schema.TaggedUnion({
   },
   /** A Plan Limit's latest value. On subscribe, the Daemon first sends every one it knows. */
   PlanLimitChanged: { limit: PlanLimit },
+  /** Removes an exact window, or all scopes of a kind when an older sender omits scope. */
+  PlanLimitRemoved: {
+    provider: Schema.String,
+    account: Schema.NullOr(Schema.String),
+    kind: PlanLimitKind,
+    scope: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  },
 });
 
 export type UsageStreamItem = typeof UsageStreamItem.Type;
+
+export type PlanLimitChange = Exclude<UsageStreamItem, { readonly _tag: "UsageChanged" }>;
+
+export const applyPlanLimitChange = (limits: ReadonlyArray<PlanLimit>, change: PlanLimitChange) => {
+  if (UsageStreamItem.guards.PlanLimitChanged(change)) {
+    const key = planLimitKey(change.limit);
+
+    return [...limits.filter((limit) => planLimitKey(limit) !== key), change.limit];
+  }
+
+  return limits.filter(
+    (limit) =>
+      limit.provider !== change.provider ||
+      limit.account !== change.account ||
+      limit.kind !== change.kind ||
+      (change.scope !== undefined && limit.scope !== change.scope)
+  );
+};
 
 /** `a` + `b`, kind by kind. */
 export const addTokens = (a: TokenCounts, b: TokenCounts): TokenCounts =>

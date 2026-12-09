@@ -7,6 +7,7 @@
  */
 import { PlanLimit } from "@polaris/protocol";
 import { Option, Predicate, Schema } from "effect";
+import { isoFromEpochSeconds } from "./resetEpoch.ts";
 
 const FIVE_HOURS = 300;
 
@@ -63,11 +64,6 @@ const kindFor = (minutes: number): string => {
   return `${minutes}-minute`;
 };
 
-const isoFromEpochSeconds = (seconds: number | null | undefined): string | null =>
-  Predicate.isNotNullish(seconds) && Number.isFinite(seconds) && seconds > 0
-    ? new Date(seconds * 1000).toISOString()
-    : null;
-
 /** Every window in one snapshot. */
 export const fromSnapshot = (
   snapshot: RateLimitSnapshot,
@@ -88,7 +84,10 @@ export const fromSnapshot = (
     const usedPercent = Math.min(100, Math.max(0, window.usedPercent));
 
     return [
-      new PlanLimit({
+      PlanLimit.make({
+        provider: "codex",
+        account: null,
+        source: "harness",
         harness: "codex",
         kind: kindFor(minutes),
         scope,

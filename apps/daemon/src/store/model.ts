@@ -34,6 +34,7 @@ import {
   type WorkspaceId,
   type Worktree,
   type WorktreeId,
+  watchTriggered,
 } from "@polaris/protocol";
 
 import { emptyResources, foldResources, type ResourcesModel } from "../resources/model.ts";
@@ -49,10 +50,11 @@ import {
   type VulnerabilityBooks,
   type VulnerabilityEvent,
 } from "./vulnerabilities.ts";
+import { foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { markSeen, unseenAfter } from "./unseen.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
-import { patchSession, patchTurn, type SessionPatch } from "./patch.ts";
+import { patchSession, patchTurn, withTurnAttempt, type SessionPatch } from "./patch.ts";
 
 export {
   patchQueuedTurn,
@@ -66,11 +68,15 @@ export interface SessionRecord {
   readonly session: AgentSession;
   /** Set once the user renames the session; Harness title suggestions are then ignored. */
   readonly titleLocked: boolean;
+  /** The seat that owned the Turn entering Limited, retained until the next Session State. */
+  readonly limitResetSeat?: string | null;
   /**
    * The most recent Turns (at most `RECENT_TURNS`), ordered by `index`. The
    * session's `turnCount` counts all of them; older ones are in SQL.
    */
   readonly turns: ReadonlyArray<Turn>;
+  /** A reply item whose text could not produce a preview; only the current Turn matters. */
+  readonly unpreviewedReply?: TurnId | undefined;
   readonly pending: ReadonlyMap<RequestId, ApprovalRequest>;
   /** Subagents still working; ended ones are in SQL (`EventStore.readSubagents`). */
   readonly subagents: ReadonlyMap<SubagentId, Subagent>;
@@ -92,6 +98,14 @@ export interface ReadModel {
   readonly hostResources?: ResourcesModel;
   readonly workspaces: ReadonlyMap<WorkspaceId, Workspace>;
   readonly worktrees: ReadonlyMap<WorktreeId, Worktree>;
+  /** Checkout generations, named by their last WorktreeRemoved sequence. */
+  readonly worktreeGenerations?: ReadonlyMap<
+    WorkspaceId,
+    ReadonlyMap<
+      WorktreeId,
+      ReadonlyArray<{ readonly sequence: number; readonly removedAt: string }>
+    >
+  >;
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
   /** Review Checkouts not yet removed. Risk Summaries and Verdicts are in SQL only (`review.ts`). */
   readonly reviewCheckouts: ReadonlyMap<ReviewCheckoutId, ReviewCheckout>;
@@ -185,6 +199,7 @@ const upsertTurn = (turns: ReadonlyArray<Turn>, turn: Turn): ReadonlyArray<Turn>
 /** The model an event is folded into, and what its envelope says about it. */
 interface Fold {
   readonly model: ReadModel;
+  readonly sequence: number;
   readonly at: string;
   /** The event records a Client's command (it carries a command id). */
   readonly byClient: boolean;
@@ -196,6 +211,7 @@ type Reducer = (fold: Fold) => ReadModel;
 interface RecordChange {
   readonly session?: SessionPatch;
   readonly titleLocked?: boolean;
+  readonly limitResetSeat?: string | null;
   readonly turns?: ReadonlyArray<Turn>;
   readonly pending?: ReadonlyMap<RequestId, ApprovalRequest>;
   readonly subagents?: ReadonlyMap<SubagentId, Subagent>;
@@ -219,6 +235,8 @@ const updateSession = (
     unseenSince: change.unseenSince ?? record.unseenSince,
     session: patchSession(record.session, { ...change.session, updatedAt: fold.at }),
     titleLocked: change.titleLocked ?? record.titleLocked,
+    limitResetSeat:
+      change.limitResetSeat === undefined ? (record.limitResetSeat ?? null) : change.limitResetSeat,
     turns: change.turns ?? record.turns,
     pending: change.pending ?? record.pending,
     subagents: change.subagents ?? record.subagents,
@@ -299,9 +317,13 @@ const recordTurn =
             })
           : null;
 
-      const kept = patchTurn(turn, {
+      const withAttempt = known === undefined ? turn : withTurnAttempt(turn, known.workerAttemptId);
+
+      const kept = patchTurn(withAttempt, {
         userTurnNumber: known?.userTurnNumber ?? opened?.number ?? turn.userTurnNumber,
-        replyPreview: known?.replyPreview ?? turn.replyPreview,
+        replyPreview: watchTriggered(turn.trigger)
+          ? null
+          : (known?.replyPreview ?? turn.replyPreview),
         checkpointAfterCommit: checkpointCommit(turn, known),
         // Who sent it: the TurnStarted's Actor, kept through the Turn's later events.
         actor: known?.actor ?? actor ?? turn.actor,
@@ -322,6 +344,7 @@ const recordTurn =
           suggestedReply: started && known === undefined ? null : r.session.suggestedReply,
         },
         turns: upsertTurn(r.turns, kept),
+        unpreviewedReply: r.unpreviewedReply === turn.id ? turn.id : undefined,
         unseenSince: started ? undefined : unseenAfter(kept, fold.at),
       };
     });
@@ -335,7 +358,20 @@ const recordReply =
     const turn = record?.turns.find((t) => t.id === event.turnId && t.status === "working");
     const preview = text === null || turn === undefined ? null : replyPreview(text);
 
-    if (record === undefined || turn === undefined || preview === null) return model;
+    if (record === undefined || turn === undefined || watchTriggered(turn.trigger)) return model;
+
+    if (preview === null) {
+      if (record.unpreviewedReply === turn.id || turn.replyPreview != null || text?.trim() === "")
+        return model;
+
+      return {
+        ...model,
+        sessions: withMap(model.sessions, event.sessionId, {
+          ...record,
+          unpreviewedReply: turn.id,
+        }),
+      };
+    }
 
     const turns = upsertTurn(record.turns, patchTurn(turn, { replyPreview: preview }));
 
@@ -483,6 +519,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   NavigatorAttached: () => keep,
   NavigatorReleased: () => keep,
   NavigatorWatched: () => keep,
+  LeadProseChecked: () => keep,
   QuestionEscalated: () => keep,
   AttemptRecoveryContinued: () => keep,
   LoopChecked: () => keep,
@@ -510,8 +547,19 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
     ({ worktree }) =>
     ({ model }) => ({ ...model, worktrees: withMap(model.worktrees, worktree.id, worktree) }),
   WorktreeRemoved:
-    ({ worktreeId }) =>
-    ({ model }) => ({ ...model, worktrees: withMap(model.worktrees, worktreeId, undefined) }),
+    ({ workspaceId, worktreeId }) =>
+    ({ model, sequence, at }) => ({
+      ...model,
+      worktrees: withMap(model.worktrees, worktreeId, undefined),
+      worktreeGenerations: withMap(
+        model.worktreeGenerations ?? new Map(),
+        workspaceId,
+        withMap(model.worktreeGenerations?.get(workspaceId) ?? new Map(), worktreeId, [
+          ...(model.worktreeGenerations?.get(workspaceId)?.get(worktreeId) ?? []),
+          { sequence, removedAt: at },
+        ])
+      ),
+    }),
   SessionCreated: (event) =>
     createSession({ ...event, session: patchSession(event.session, { starter: event.starter }) }),
   SessionGrantRemembered: (event) => (fold) => {
@@ -554,7 +602,9 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
         state: event.state,
         lastError: event.state === "failed" ? event.reason : r.session.lastError,
         limitResetsAt: event.state === "limited" ? (event.resetsAt ?? null) : null,
+        fiveHourLimitAt: event.state === "limited" ? event.fiveHourLimitAt : undefined,
       },
+      limitResetSeat: event.state === "limited" ? (event.resetSeat ?? null) : null,
     })),
   SessionRenamed: (event) => (fold) =>
     updateSession(fold, event.sessionId, (r) => ({
@@ -698,6 +748,35 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   VulnerabilitiesMerged: foldVulnerabilityEvent,
 });
 
+type WatchTurnEvent = Extract<DomainEvent, { _tag: "TurnEnded" | "TurnStarted" }>;
+
+export const foldLeadTurn = (
+  model: ReadModel,
+  event: WatchTurnEvent,
+  sequence: number
+): ReadModel => {
+  const { turn } = event;
+  let constellations: Map<ConstellationId, ConstellationRecord> | undefined;
+
+  for (const [id, record] of model.constellations) {
+    if (
+      record.graph.leadSessionId !== turn.sessionId ||
+      record.graph.navigatorSessionId == null ||
+      record.watch === null
+    )
+      continue;
+
+    const watch = DomainEvent.guards.TurnEnded(event)
+      ? foldEndedLeadTurn(record.watch, event, sequence)
+      : foldReopenedLeadTurn(record.watch, turn.id);
+
+    if (watch !== record.watch)
+      (constellations ??= new Map(model.constellations)).set(id, { ...record, watch });
+  }
+
+  return constellations === undefined ? model : { ...model, constellations };
+};
+
 export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel => {
   const graph = graphEvent(envelope.event);
 
@@ -721,10 +800,16 @@ export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel =>
   const next = apply(envelope.event)({
     model,
     at: envelope.occurredAt,
+    sequence: envelope.sequence,
     byClient: envelope.commandId !== null,
   });
 
-  return { ...next, sequence: envelope.sequence };
+  const folded =
+    DomainEvent.guards.TurnEnded(envelope.event) || DomainEvent.guards.TurnStarted(envelope.event)
+      ? foldLeadTurn(next, envelope.event, envelope.sequence)
+      : next;
+
+  return { ...folded, sequence: envelope.sequence };
 };
 
 /**
@@ -743,7 +828,8 @@ export const foldSession = (
     sessions: record === undefined ? new Map() : new Map([[sessionId, record]]),
   };
 
-  for (const event of events) model = apply(event)({ model, at: occurredAt, byClient: false });
+  for (const event of events)
+    model = apply(event)({ model, at: occurredAt, byClient: false, sequence: 0 });
 
   return model.sessions.get(sessionId);
 };

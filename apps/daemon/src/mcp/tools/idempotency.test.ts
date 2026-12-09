@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { ConstellationFinding, ConstellationRejected, SessionId } from "@polaris/protocol";
+import {
+  ConstellationCommand,
+  ConstellationFinding,
+  ConstellationRejected,
+  MessageTarget,
+  SessionId,
+} from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { fakeCommands, leadBinding, workerBinding } from "../testing.ts";
 import { RETRY_WINDOW_MS, idempotency } from "./idempotency.ts";
@@ -129,6 +135,26 @@ test("requestId ids are stable across catalogs and Daemon restarts", async () =>
 
   expect(one.calls[0]?.id).toBe(two.calls[0]?.id ?? "");
 });
+
+test.each(["navigator", "@navigator"])(
+  "the Lead can message %s without resolving a worker",
+  async (to) => {
+    const { commands, calls, references } = fakeCommands();
+    await call(constellationTools(leadBinding, commands), "message", {
+      to,
+      text: "Please review the choice of input format.",
+    });
+
+    expect(references).toEqual([]);
+    expect(calls.map(({ command }) => command)).toEqual([
+      ConstellationCommand.cases.Message.make({
+        constellationId: leadBinding.constellationId,
+        target: MessageTarget.cases.Navigator.make({}),
+        text: "Please review the choice of input format.",
+      }),
+    ]);
+  }
+);
 
 test("a malformed requestId is an input error and commits nothing", async () => {
   const fake = fakeCommands();

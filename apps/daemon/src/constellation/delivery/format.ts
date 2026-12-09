@@ -1,14 +1,30 @@
-import type { Attempt, ConstellationNotification, StallAudit } from "@polaris/protocol";
+import type {
+  Attempt,
+  ConstellationNotification,
+  StallAudit,
+  TaskDefinition,
+} from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { pendingWorkerMessages } from "../heldMessages.ts";
 import { capacityBlocked, failureKindLabel } from "../failureKind.ts";
 import { loopNotificationLine } from "../loop/format.ts";
 import type { SlotSource } from "../slots.ts";
 import { auditLines, dueAudit, nextSlotStall } from "../stall.ts";
-import { proposalDetails } from "../status.ts";
 import { userName } from "../userName.ts";
+import { frameInline as inline, frameText } from "./framing.ts";
 
-const line = (text: string) => text.replace(/\s+/g, " ").trim();
+const proposalDetails = (task: TaskDefinition) => [
+  `  Kind: ${task.kind} · parent: ${task.parent === null ? "none" : inline(task.parent)} · group: ${task.group === null ? "none" : inline(task.group)}`,
+  "  Brief:",
+  frameText(task.brief),
+  `  Dependencies: ${task.deps.map(inline).join(", ") || "none"}`,
+  `  Area: ${task.area.map(inline).join(", ") || "none"}`,
+  "  Criteria:",
+  ...task.criteria.map((criterion) => `    ${inline(criterion)}`),
+];
+
+const line = (text: string) => frameText(text, "folded");
 
 const REASON_LIMIT = 240;
 
@@ -50,6 +66,15 @@ const inspectionNote = (attempt: Attempt | undefined, state: "review" | "accepte
     : ` Its inspector approved: ${said} Polaris could not merge it for you (${line(inspection.mergeRefusal)}); accept it or send it back.`;
 };
 
+const missedDelivery = (record: ConstellationRecord, attempt: Attempt | undefined) => {
+  if (attempt?.state !== "review") return "";
+  const count = pendingWorkerMessages(record, attempt).length;
+
+  return count === 0
+    ? ""
+    : ` ${count} ${count === 1 ? "message was" : "messages were"} not delivered before the Claim. Read status before reviewing.`;
+};
+
 const settledLine = (
   record: ConstellationRecord,
   task: string,
@@ -66,8 +91,10 @@ const settledLine = (
 
   if (i.state === "rejected") return sentBackLine(task, attempt);
 
-  if (i.state === "review" || i.state === "accepted")
-    return `${task}: ${i.state}.${inspectionNote(attempt, i.state)}`;
+  if (i.state === "review")
+    return `${task}: review.${inspectionNote(attempt, "review")}${missedDelivery(record, attempt)}`;
+
+  if (i.state === "accepted") return `${task}: accepted.${inspectionNote(attempt, "accepted")}`;
 
   if (i.state === "lost" && attempt !== undefined && reason !== "") {
     const n = record.graph.attempts.filter((a) => a.taskId === attempt.taskId).indexOf(attempt) + 1;
@@ -108,17 +135,18 @@ export const notificationLine = (record: ConstellationRecord, n: ConstellationNo
       return task === undefined
         ? `${worker(i.attemptId)} proposed ${i.proposalId}; it has been resolved.`
         : [
-            `${worker(i.attemptId)} proposes ${task.id} · ${task.title} (${i.proposalId}).`,
+            `${worker(i.attemptId)} proposes ${inline(task.id)} · ${inline(task.title)} (${inline(i.proposalId)}).`,
             ...proposalDetails(task),
           ].join("\n");
     }),
     Match.tag("OperatorMessage", (i) => {
       const message = record.sentMessages.get(i.messageId);
 
-      const target =
-        message !== undefined && "attemptId" in message.target
-          ? worker(message.target.attemptId)
-          : "the workers";
+      const target = Match.value(message?.target).pipe(
+        Match.tag("Lead", () => "the Lead"),
+        Match.tag("Worker", ({ attemptId }) => worker(attemptId)),
+        Match.orElse(() => "the workers")
+      );
 
       const teller = userName(i.actor);
 
@@ -219,7 +247,7 @@ export const digestPrompt = (
           "This update arrived during your Turn. Fold it into your current work; it is not a new request.",
         ]
       : []),
-    `Polaris · ${record.graph.name} · revision ${record.graph.revision}`,
+    `Polaris · ${inline(record.graph.name)} · revision ${record.graph.revision}`,
     ...lines,
     ...(audit === null ? [] : auditLines(audit, record)),
     "Next: review Claims, answer open questions, then dispatch ready Tasks. Use status for details.",

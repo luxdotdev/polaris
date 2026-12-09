@@ -20,29 +20,28 @@
     ]
   },
   "catalogs": {
-    "hash": "d9dc9a096e625b9e",
+    "hash": "c3f2e776515bf1a3",
     "questions": [
-      "why does my agent only see some polaris tools",
-      "plan tool says E-START-FIRST",
-      "which tools does a worker get vs the lead",
-      "database and trace tools missing from my agent",
-      "how do i get daemon_logs to show up",
-      "can a read-only checker call claim or message",
-      "visualize tool not available in my session",
-      "what tools does a normal chat get without a constellation"
+      "which mcp tools does my agent get",
+      "why can't my subagent see the plan tool",
+      "E-START-FIRST error when calling dispatch",
+      "tools available to the orchestrator vs child sessions",
+      "why is visualize missing from my agent's tools",
+      "how do i get daemon_logs to show up in debug mode",
+      "what can a read-only checker session call",
+      "trace tools not listed for my agent"
     ]
   },
   "all-tools": {
-    "hash": "61b8f710ce863a39",
+    "hash": "0e8b59ed9a87f61a",
     "questions": [
       "list of every polaris mcp tool",
       "which tools run without asking for permission",
-      "does claude code prompt me before running execute",
-      "which tools are safe in plan mode",
-      "can i retry a tool call without doing it twice",
+      "can claude code call tools in plan mode without approval",
       "which tools take an idempotency key",
-      "is send_request read only",
-      "who can use dispatch and review"
+      "is execute destructive",
+      "who can use claim and ask",
+      "table of mcp tools by group"
     ]
   },
   "results-and-errors": {
@@ -558,6 +557,17 @@
       "send a note to all workers",
       "can workers message each other",
       "lead sends message to one worker"
+    ]
+  },
+  "amend_attempt": {
+    "hash": "246784f8adbcb1f3",
+    "questions": [
+      "change instructions for a running worker",
+      "correct a subagent mid-task without waiting",
+      "tell a blocked worker to do something different",
+      "send a fix to a worker before it reports back",
+      "my correction didn't reach the worker before it finished",
+      "how long can a correction to a worker be"
     ]
   },
   "retarget": {

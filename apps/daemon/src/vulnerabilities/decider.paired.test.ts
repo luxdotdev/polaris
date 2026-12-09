@@ -88,6 +88,19 @@ describe("a record only a sibling pair found is not there for the other pair", (
     ]);
   });
 
+  test("blind dedup uses the first report, not a subsequent hidden fingerprint", () => {
+    const s = paired();
+    const original = draft("Parser configuration");
+    const addition = draft("Alternate configuration", "medium", "src/settings.ts");
+
+    s.record(FIRST, original);
+    s.record(FIRST, addition, 1);
+    expect(s.record(SECOND, addition)).toBeNull();
+    expect(s.record(SECOND, original)).toBeNull();
+    expect(s.at(2).credits.map((c) => String(c.sweepId))).toEqual(["S-2"]);
+    expect(s.at(1).credits.map((c) => String(c.sweepId))).toEqual(["S-1", "S-2"]);
+  });
+
   test("it is there again once every pair's Claim is accepted", () => {
     const s = paired();
 

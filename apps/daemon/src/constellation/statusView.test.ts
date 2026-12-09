@@ -63,7 +63,7 @@ test("since with task lists only that Task's changes", () => {
   const text = statusSince(record, events, 4, undefined, undefined, { task: B });
 
   expect(text).toContain("changes since revision 4: 1");
-  expect(text).toContain("B: progress · Feed parsed.");
+  expect(text).toContain('B: progress · "Feed parsed".');
   expect(text).not.toContain("A canceled.");
   expect(statusSince(record, events, 4)).toContain("A canceled.");
 });

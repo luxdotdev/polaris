@@ -25,6 +25,7 @@ import {
 } from "../model/index.ts";
 import { TaskGlyph } from "./glyphs.tsx";
 import { IdLane, LaneSpacer } from "./lane.tsx";
+import { useActsAsLead } from "./viewer.ts";
 import { depthIndent, Rail } from "./rail.tsx";
 
 export interface LoopHandlers {
@@ -296,6 +297,7 @@ export const LoopRowView = ({
   readonly tally: ReactNode;
 }) => {
   const [confirming, setConfirming] = useState(false);
+  const lead = useActsAsLead();
   const { loop: view, task } = row;
 
   const act = (action: LoopAction) =>
@@ -346,7 +348,7 @@ export const LoopRowView = ({
         <Line>
           <Reading reading={view.reading} />
           <span className="flex-1" />
-          {actions && view.actions.length > 0 && !confirming ? (
+          {lead && actions && view.actions.length > 0 && !confirming ? (
             <Actions view={view} onAction={act} />
           ) : view.aside === null ? null : (
             <span className="text-caption text-text-subtle shrink-0 truncate">{view.aside}</span>

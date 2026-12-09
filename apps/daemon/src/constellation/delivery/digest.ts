@@ -6,6 +6,7 @@ import type { ConstellationRecord } from "../../store/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { decideConstellationJournal, type ConstellationJournalInput } from "../journal.ts";
+import { needsLeadQuestionBoundary } from "../leadQuestions.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { dueAudit } from "../stall.ts";
 import { serialInput, startupReceipted } from "./boundary.ts";
@@ -83,7 +84,13 @@ const digest = Effect.fn("Constellation.deliverDigest")(function* (
         const working = record.turns.find((t) => t.status === "working");
         const items = graph.graph.pendingNotifications.map((n) => n.id);
 
-        if (working !== undefined && canSteer && (yield* leadSteerable(store, graph, record))) {
+        // A working Lead whose Harness can steer hears the digest inside its live Turn.
+        if (
+          working !== undefined &&
+          canSteer &&
+          !needsLeadQuestionBoundary(graph.graph.pendingNotifications) &&
+          (yield* leadSteerable(store, graph, record))
+        ) {
           const session = decideSession(record, {
             type: "turn.steer",
             canSteer,

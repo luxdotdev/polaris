@@ -1,5 +1,6 @@
 import { ConstellationFinding } from "@polaris/protocol";
 import { Match, Schema } from "effect";
+import { findingRows } from "../constellation/delivery/framing.ts";
 import type { McpToolResult } from "./tools/shared.ts";
 
 /** Why a binding's tools closed, kept beside it so a late call says which (ENG-1149). */
@@ -97,5 +98,5 @@ export const missingToolFinding = (name: string, available: ReadonlyArray<string
 export const closedResult = (finding: ConstellationFinding): McpToolResult => ({
   isError: true,
   structuredContent: { findings: [finding], graph: null, revision: 0 },
-  content: [{ type: "text", text: `${finding.code}: ${finding.message}\nFix: ${finding.fix}` }],
+  content: [{ type: "text", text: findingRows(finding).join("\n") }],
 });

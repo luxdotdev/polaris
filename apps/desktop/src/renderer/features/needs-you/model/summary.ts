@@ -1,3 +1,4 @@
+import { turnNotifies } from "@polaris/protocol";
 /** The inbox as the main process needs it: the count, who is waiting on what, and who is working. */
 import { harnessHue } from "@polaris/ui";
 import type { HostView } from "../../../../shared/api.ts";
@@ -103,6 +104,9 @@ export const turnsOf = ({
         state,
         reply: entry.session.lastReplyPreview ?? null,
         digestStarted: lead !== undefined && turnId !== null && digestStarted(lead, turnId),
+        quiet:
+          entry.quietTurnEnd === true ||
+          !turnNotifies(entry.quietLead === true, entry.watchTurn === true),
         backgroundTasks: waitingOn(entry.session).length,
         backgroundReportsPending: entry.session.backgroundReportsPending,
         userTurn,

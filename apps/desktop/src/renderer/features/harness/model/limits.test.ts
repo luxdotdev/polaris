@@ -1,19 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { PlanLimit } from "@polaris/protocol";
-import {
-  freshness,
-  limitAge,
-  limitHint,
-  limitLine,
-  limitsFor,
-  shortDuration,
-  upsertLimit,
-} from "./limits.ts";
+import { applyPlanLimitChange, PlanLimit, UsageStreamItem } from "@polaris/protocol";
+import { freshness, limitAge, limitHint, limitLine, limitsFor, shortDuration } from "./limits.ts";
 
 const NOW = Date.parse("2026-09-30T12:00:00.000Z");
 
 const limit = (patch: Partial<PlanLimit> = {}) =>
-  new PlanLimit({
+  PlanLimit.make({
+    provider: "claude",
+    account: null,
+    source: "harness",
     harness: "claude",
     kind: "five-hour",
     scope: null,
@@ -52,6 +47,19 @@ describe("Plan Limits", () => {
     ]);
   });
 
+  test("the picker shows the Harness's own login, and CodexBar's for one account only without it", () => {
+    const other = limit({ source: "codexbar", account: "b", usedPercent: 90 });
+
+    const older = limit({
+      source: "codexbar",
+      account: "c",
+      observedAt: "2026-09-30T10:00:00.000Z",
+    });
+
+    expect(limitsFor([other, limit()], "claude").map((l) => l.source)).toEqual(["harness"]);
+    expect(limitsFor([older, other], "claude").map((l) => l.account)).toEqual(["b"]);
+  });
+
   test("freshness reads live only while a session runs, else how old", () => {
     expect(freshness([limit()], NOW, true)).toBe("live");
     expect(freshness([limit({ observedAt: "2026-09-30T11:20:00.000Z" })], NOW, true)).toBe(
@@ -70,9 +78,11 @@ describe("Plan Limits", () => {
   });
 
   test("the latest value replaces its window", () => {
-    expect(upsertLimit([limit()], limit({ usedPercent: 50 })).map((l) => l.usedPercent)).toEqual([
-      50,
-    ]);
+    const changed = UsageStreamItem.cases.PlanLimitChanged.make({
+      limit: limit({ usedPercent: 50 }),
+    });
+
+    expect(applyPlanLimitChange([limit()], changed).map((l) => l.usedPercent)).toEqual([50]);
     expect(shortDuration(3 * 24 * 3_600_000)).toBe("3d");
   });
 });

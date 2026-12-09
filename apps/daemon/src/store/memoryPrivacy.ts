@@ -203,3 +203,5 @@ export type MemoryPrivacyBoundary = Pick<
   | "bindShares"
   | "recordExposure"
 >;
+
+export type MemoryPrivacyStore = Effect.Success<ReturnType<typeof memoryPrivacyStore>>;

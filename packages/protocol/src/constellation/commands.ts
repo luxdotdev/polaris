@@ -53,6 +53,7 @@ export type WorkerPlacement = typeof WorkerPlacement.Type;
 
 export const MessageTarget = Schema.TaggedUnion({
   Lead: {},
+  Navigator: {},
   Worker: { attemptId: AttemptId },
   All: {},
 });
@@ -166,6 +167,11 @@ export const ConstellationCommand = Schema.TaggedUnion({
     action: ReviewAction,
   },
   Answer: { constellationId: ConstellationId, action: AnswerAction },
+  LeadAsk: {
+    constellationId: ConstellationId,
+    text: Schema.NonEmptyString,
+    blocking: Schema.Boolean,
+  },
   /**
    * The Navigator passes a question addressed to the user up to the user (ADR 0124). The writer
    * is the binding: the attached Navigator. From then on only the user may answer it.
@@ -180,6 +186,8 @@ export const ConstellationCommand = Schema.TaggedUnion({
     target: MessageTarget,
     text: Schema.NonEmptyString,
     authority: Schema.optionalKey(MessageAuthority),
+    /** The current Lead amends one live Attempt at its next Turn boundary. */
+    amend: Schema.optionalKey(Schema.Literal(true)),
   },
   SetState: { constellationId: ConstellationId, action: SetConstellationStateAction },
   /**

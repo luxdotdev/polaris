@@ -384,6 +384,7 @@ const fold = (event: DomainEvent): Fold =>
       NavigatorAttached: () => same,
       NavigatorReleased: () => same,
       NavigatorWatched: () => same,
+      LeadProseChecked: () => same,
       QuestionEscalated: () => same,
       AttemptRecoveryContinued: () => same,
       LoopChecked: () => same,
@@ -662,6 +663,7 @@ export const applySessionItem = (model: SessionModel, item: SessionStreamItem): 
         asides: snapshot.asides,
       }),
       Event: ({ envelope }) => applyEnvelope(model, envelope),
+      SessionAttention: () => model,
       Delta: ({ turnId, itemId, field, text, subagentId }) =>
         onHolder(model, turnId, subagentId, (view) => {
           const live = liveOf(view, itemId);

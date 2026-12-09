@@ -7,14 +7,19 @@ import {
   type ConstellationFinding,
   type HarnessKind,
   type ResourceError,
+  type Task,
   type ConstellationTransferError,
 } from "@polaris/protocol";
-import { Effect, Predicate, Stream } from "effect";
+import { Effect, Match, Predicate, Stream } from "effect";
 import { ServiceError } from "../../services.ts";
+import { frameLine } from "../delivery/framing.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { decideSession } from "../../engine/session.ts";
 import { withSessionInput, withSessionBoundary } from "../../engine/sessionBoundary.ts";
-import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
+import {
+  withWorkerAdmission,
+  withWorkerStartupAdmission,
+} from "../../resources/workerAdmission.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
@@ -26,7 +31,9 @@ import { StartupAbandoned } from "./startupAbandoned.ts";
 import { ConstellationHarness } from "./attachments.ts";
 import { refusal } from "../decision.ts";
 import { fxWorkerModeFinding } from "../permissionCeiling.ts";
+import { startupQuota, type StartupQuota } from "../liveness/startupQuota.ts";
 import { setupInterrupted } from "../../engine/session.setup.ts";
+import type { WorktreeSetupService } from "../setup/index.ts";
 
 export const canStartAttempt = (graph: Constellation, attempt: Attempt) =>
   graph.state !== "completed" &&
@@ -43,7 +50,7 @@ const refuseStartup = Effect.fnUntraced(function* (
   const error = new ServiceError({
     service: "Constellation",
     message: findings
-      .map((finding) => `${finding.code} ${finding.message} ${finding.fix}`)
+      .map((finding) => frameLine(`${finding.code} ${finding.message} ${finding.fix}`))
       .join(" "),
   });
 
@@ -111,13 +118,29 @@ const rerunInterruptedSetup = Effect.fnUntraced(function* (graph: Constellation,
   return Effect.void;
 });
 
+const checkFailedReadiness = Effect.fnUntraced(function* (attempt: Attempt) {
+  const store = yield* EventStore;
+  const session = (yield* store.model).sessions.get(attempt.sessionId)?.session;
+
+  if (session?.state !== "failed") return;
+
+  const error = new ServiceError({
+    service: session.worktreeSetup?.status === "failed" ? "WorktreeSetup" : "Constellation",
+    message:
+      "Worker Session failed before startup. Repair setup or the Harness, stop this Attempt and dispatch again.",
+  });
+
+  yield* recordStartupFailure(attempt, error);
+
+  return yield* error;
+});
+
 const start = Effect.fn("Constellation.startAttempt")(function* (
   graph: Constellation,
   attempt: Attempt,
   guard: StartupGuard = () => Effect.succeed(true)
 ) {
   const store = yield* EventStore;
-  const effects = yield* ConstellationSessionEffects;
   const task = graph.tasks.find((t) => t.id === attempt.taskId);
 
   if (task === undefined) return;
@@ -140,29 +163,43 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
 
   const setupAtBoundary = yield* rerunInterruptedSetup(graph, attempt);
 
-  if (!(yield* waitForDeliveryReady(attempt.sessionId, true))) {
-    if ((yield* store.model).sessions.get(attempt.sessionId)?.session.state === "failed") {
-      const error = new ServiceError({
-        service:
-          (yield* store.model).sessions.get(attempt.sessionId)?.session.worktreeSetup?.status ===
-          "failed"
-            ? "WorktreeSetup"
-            : "Constellation",
-        message:
-          "Worker Session failed before startup. Repair setup or the Harness, stop this Attempt and dispatch again.",
-      });
+  const quota = yield* startupQuota(task);
 
-      yield* recordStartupFailure(attempt, error);
+  while (true) {
+    const result = yield* withWorkerStartupAdmission(
+      store,
+      attempt.sessionId,
+      launch(graph, attempt, task, guard, quota, setupAtBoundary),
+      (result) => result === "quota",
+      (onQuota) =>
+        waitForDeliveryReady(attempt.sessionId, true, quota, onQuota).pipe(
+          Effect.tap((ready) => (ready ? Effect.void : checkFailedReadiness(attempt))),
+          Effect.provideService(EventStore, store)
+        )
+    );
 
-      return yield* error;
-    }
-
-    return;
+    if (result !== "quota") return;
   }
+});
 
+const STARTUP_QUOTA = "Worker startup is waiting for its plan limit";
+
+const launch = Effect.fnUntraced(function* (
+  graph: Constellation,
+  attempt: Attempt,
+  task: Task,
+  guard: StartupGuard,
+  quota: StartupQuota,
+  setupAtBoundary: Effect.Effect<void, ServiceError, WorktreeSetupService | EventStore>
+) {
+  const store = yield* EventStore;
+  const effects = yield* ConstellationSessionEffects;
   const boundary = yield* store.model;
 
   if (!startupAllowed(graph, attempt, boundary) || !(yield* guard(boundary))) return;
+  const before = boundary.sessions.get(attempt.sessionId)?.session;
+
+  if (before !== undefined && (yield* quota.blocker(before)) !== null) return "quota" as const;
 
   yield* requireEndpoint(attempt);
   yield* setupAtBoundary;
@@ -177,10 +214,12 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const feed = yield* store.subscribe({ sessionId: attempt.sessionId });
+          const quotaChanged = yield* quota.watch;
 
           const result = yield* store
             .commit({
               recordRejection: false,
+              internalReceipt: "startup",
               commandId: CommandId.make(`${attempt.id}:start`),
               decide: (current, protect) =>
                 Effect.gen(function* () {
@@ -194,6 +233,12 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                     return yield* new CommandRejected({
                       commandId: CommandId.make(`${attempt.id}:start`),
                       reason: "Worker startup is no longer eligible",
+                    });
+
+                  if ((yield* quota.blocker(record.session)) !== null)
+                    return yield* new CommandRejected({
+                      commandId: CommandId.make(`${attempt.id}:start`),
+                      reason: STARTUP_QUOTA,
                     });
 
                   yield* checkLocalStartupMode(graph, record.session.harness, current);
@@ -238,7 +283,11 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
             })
             .pipe(
               Effect.catchTag("CommandRejected", (error) =>
-                Effect.succeed(error.reason === "Worker startup is queued" ? null : false)
+                Match.value(error.reason).pipe(
+                  Match.when(STARTUP_QUOTA, () => Effect.succeed("quota" as const)),
+                  Match.when("Worker startup is queued", () => Effect.succeed(null)),
+                  Match.orElse(() => Effect.succeed(false as const))
+                )
               ),
               Effect.catchTag("ServiceError", Effect.die),
               Effect.catchTag("ConstellationRejected", (error) =>
@@ -246,8 +295,10 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
               )
             );
 
+          if (result === "quota") return "quota" as const;
+
           if (result === null) {
-            yield* restore(feed.pipe(Stream.take(1), Stream.runDrain));
+            yield* restore(quotaChanged(feed.pipe(Stream.take(1), Stream.runDrain)));
 
             return false;
           }
@@ -272,19 +323,16 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
       )
     );
 
+    if (done === "quota") return done;
+
     if (done) return;
   }
 });
 
 export const startAttempt = (graph: Constellation, attempt: Attempt, guard?: StartupGuard) =>
-  Effect.gen(function* () {
-    const store = yield* EventStore;
-    yield* withWorkerAdmission(
-      store,
-      attempt.sessionId,
-      withSessionBoundary(store, attempt.sessionId, start(graph, attempt, guard))
-    );
-  });
+  Effect.flatMap(EventStore, (store) =>
+    withSessionBoundary(store, attempt.sessionId, start(graph, attempt, guard))
+  );
 
 export const resumeAttempt = Effect.fn("Constellation.resumeAttempt")(function* (attempt: Attempt) {
   const store = yield* EventStore;

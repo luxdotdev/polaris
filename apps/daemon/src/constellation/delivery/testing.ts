@@ -20,6 +20,7 @@ import { TestClock } from "effect/testing";
 import { A, AT, C, CID, HOST, LEAD, WS, draft, task } from "../../engine/constellation.testing.ts";
 import { decideSession, type SessionInput } from "../../engine/session.ts";
 import { registerWorkerAdmission } from "../../resources/workerAdmission.ts";
+import { DaemonListening } from "../../transport/listening.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationOwner } from "../runtime.ts";
@@ -34,6 +35,7 @@ import {
 import { WorktreeSetupService } from "../setup/index.ts";
 import { newTurn } from "./turns.ts";
 import { ConstellationDefaultsPath } from "../defaults.ts";
+import { InspectionCheckouts } from "../inspection/checkout.ts";
 import { inspectionRunnerLayer } from "../inspection/runner.ts";
 import { type BranchStatusService, ConstellationBranchStatus } from "../transfers/branches.ts";
 
@@ -107,11 +109,19 @@ export const finish = Effect.fnUntraced(function* (
   });
 });
 
-export const wait = Effect.fnUntraced(function* (predicate: () => Effect.Effect<boolean>) {
-  for (let i = 0; i < 200; i++) {
+/** Polls until `timeoutMs` passes, measured by the clock: Windows timers sleep ~15 ms, not 5. */
+export const wait = Effect.fnUntraced(function* (
+  predicate: () => Effect.Effect<boolean>,
+  timeoutMs: number = 3_000
+) {
+  const deadline = Date.now() + timeoutMs;
+
+  do {
     if (yield* predicate()) return;
     yield* Effect.promise(() => Bun.sleep(5));
-  }
+  } while (Date.now() < deadline);
+
+  if (yield* predicate()) return;
 
   throw new Error("delivery did not settle");
 });
@@ -119,7 +129,8 @@ export const wait = Effect.fnUntraced(function* (predicate: () => Effect.Effect<
 export const setup = Effect.fnUntraced(function* (
   settings: ConstellationSettings = ConstellationSettings.make({}),
   workerHarness: HarnessKind = "codex",
-  tasks: ReadonlyArray<TaskDefinition> = [task()]
+  tasks: ReadonlyArray<TaskDefinition> = [task()],
+  assignee: SessionId = WORKER
 ) {
   const store = yield* EventStore;
   yield* store.commit({
@@ -159,7 +170,7 @@ export const setup = Effect.fnUntraced(function* (
     CommandId.make("dispatch"),
     C.Dispatch.make({
       constellationId: CID,
-      tasks: [{ taskId: A, worker: WorkerPlacement.cases.Existing.make({ sessionId: WORKER }) }],
+      tasks: [{ taskId: A, worker: WorkerPlacement.cases.Existing.make({ sessionId: assignee }) }],
     })
   );
 });
@@ -180,6 +191,12 @@ export const fakeWorkerAdmission = Effect.fnUntraced(function* (
 
 const inspectionRunner = inspectionRunnerLayer.pipe(
   Layer.provide(
+    Layer.succeed(InspectionCheckouts)({
+      open: () => Effect.succeed("/tmp/fake-inspection-checkout"),
+      release: () => Effect.void,
+    })
+  ),
+  Layer.provide(
     Layer.effect(
       ConstellationDefaultsPath,
       Effect.acquireRelease(
@@ -193,12 +210,19 @@ const inspectionRunner = inspectionRunnerLayer.pipe(
 export const world = (
   file = ":memory:",
   options: {
+    readonly listening?: Effect.Effect<void>;
     readonly canSteer?: boolean;
     /** The Harness has no Turn to take a steer for this Session (ENG-1156). */
     readonly refuseSteer?: (sessionId: SessionId) => boolean;
     readonly onRun?: (turn: Turn) => Effect.Effect<void, never, EventStore>;
+    readonly cutBeforeRun?: (turn: Turn, prompt: string) => boolean;
     readonly attempt?: ReturnType<typeof draft>;
-    readonly remoteSend?: (packet: DeliveryPacket) => Effect.Effect<void>;
+    readonly additionalAttempts?: ReadonlyArray<ReturnType<typeof draft>>;
+    readonly remoteSend?: (packet: DeliveryPacket) => Effect.Effect<void | "expired">;
+    readonly remoteExpire?: (
+      constellationId: typeof CID,
+      attemptId: ReturnType<typeof draft>["id"]
+    ) => Effect.Effect<void>;
     /** Run the real Inspection runner, so a held Claim starts its Inspector. */
     readonly inspections?: boolean;
     /** Which remote workers' claimed heads have reached the Lead's repository (default: none). */
@@ -223,6 +247,7 @@ export const world = (
       return {
         runTurn: (turn: Turn, prompt: string) =>
           Effect.gen(function* () {
+            if (options.cutBeforeRun?.(turn, prompt) === true) return;
             turns.push(turn);
             prompts.push(prompt);
             yield* signal(turn.sessionId, { type: "harness.opened" }).pipe(
@@ -254,7 +279,7 @@ export const world = (
   const runtime = withHandoverPreparation({
     prepare: () =>
       Effect.succeed({
-        attempts: [options.attempt ?? draft()],
+        attempts: [options.attempt ?? draft(), ...(options.additionalAttempts ?? [])],
         newLeadSessionId: null,
         claimProbe: { dirtyPaths: [], branch: "polaris/A", head: "head" },
         recordedChecks: [],
@@ -277,6 +302,7 @@ export const world = (
       )
     ),
     Layer.provideMerge(configured),
+    Layer.provide(Layer.succeed(DaemonListening)(options.listening ?? Effect.void)),
     Layer.provide(Layer.succeed(ConstellationOwner)(HOST)),
     Layer.provide(
       options.branches === undefined
@@ -286,6 +312,7 @@ export const world = (
     Layer.provide(
       Layer.succeed(ConstellationRemoteDelivery)({
         send: options.remoteSend ?? (() => Effect.never),
+        expire: options.remoteExpire ?? (() => Effect.void),
       })
     )
   );

@@ -3,15 +3,16 @@ import { DomainEvent } from "../../../protocol/src/events.ts";
 import { ConstellationEvent, ResourceEvent } from "../../../protocol/src/constellation/events.ts";
 import { watchTriggered } from "../../../protocol/src/turnTrigger.ts";
 import {
+  mapFinalWatchNotify,
+  mapWatchTurn,
   mapFirstTurn,
   mapGraphEvent,
-  mapLeadTurnEnd,
-  watchTurnKey,
   mapResourceEvent,
   quintText,
   ReplayGroup,
   resourceKey,
 } from "./mapping.ts";
+import { mapLeadTurnEnd, mapLeadTurnStart } from "./leadTurns.ts";
 
 // Additive resource events are owned by C1-R; older traces omit them.
 export const ResourceLeaseCanceled = Schema.TaggedStruct("ResourceLeaseCanceled", {
@@ -133,20 +134,6 @@ const recordRemoteTurns = (
   }
 };
 
-/** A Watch Turn that began, in this batch or an earlier one, proves its `NavigatorWatched` started a Turn. */
-const recordWatchTurns = (
-  groups: Map<string, ReplayGroup>,
-  batch: ConstellationTrace["batches"][number]
-) => {
-  for (const event of batch.events) {
-    if (!Predicate.isTagged(event, "TurnStarted") || !watchTriggered(event.turn.trigger)) continue;
-
-    groups
-      .get(`graph:${event.turn.trigger.constellationId}`)
-      ?.watchTurns.add(watchTurnKey(event.turn.id, event.turn.sessionId));
-  }
-};
-
 const attachResource = (
   mapped: Map<ReplayGroup, Array<string>>,
   groups: Map<string, ReplayGroup>,
@@ -168,7 +155,21 @@ const attachFirstTurn = (
 ) => {
   for (const group of groups.values()) {
     if (!group.isGraph) continue;
-    const first = mapFirstTurn(group, turn, host);
+
+    if (group.navigator === turn.sessionId && host === group.owner) group.navigatorTurn = turn.id;
+    const first = [...mapFirstTurn(group, turn, host), ...mapLeadTurnStart(group, turn, host)];
+
+    const watch = group.lastWatch;
+
+    if (
+      watch?.sessionId === turn.sessionId &&
+      host === group.owner &&
+      (!watchTriggered(turn.trigger) ||
+        groups.get(`graph:${turn.trigger.constellationId}`) !== group)
+    ) {
+      first.push(group.event(host, `WatchTurnSuperseded(${watch.id})`));
+      group.lastWatch = null;
+    }
 
     if (first.length === 0) continue;
     const items = mapped.get(group) ?? [];
@@ -180,13 +181,54 @@ const attachFirstTurn = (
 const attachLeadTurn = (
   mapped: Map<ReplayGroup, Array<string>>,
   groups: Map<string, ReplayGroup>,
+  endedEvent: typeof DomainEvent.cases.TurnEnded.Type,
+  host: string
+) => {
+  const { turn } = endedEvent;
+
+  for (const group of groups.values()) {
+    if (
+      group.navigator === turn.sessionId &&
+      host === group.owner &&
+      group.navigatorTurn === turn.id
+    )
+      group.navigatorTurn = null;
+    const ended = group.isGraph ? mapLeadTurnEnd(group, endedEvent, host) : [];
+
+    if (ended.length > 0) mapped.set(group, [...(mapped.get(group) ?? []), ...ended]);
+  }
+};
+
+const attachWatchTurn = (
+  mapped: Map<ReplayGroup, Array<string>>,
+  groups: Map<string, ReplayGroup>,
   turn: import("../../../protocol/src/domain.ts").Turn,
+  host: string,
+  started: boolean,
+  commanded = false
+) => {
+  const { trigger } = turn;
+
+  if (!watchTriggered(trigger)) return;
+  const group = groups.get(`graph:${trigger.constellationId}`);
+
+  if (group === undefined) throw new Error("A Watch Turn requires a started Constellation");
+  const events = mapped.get(group) ?? [];
+
+  events.push(mapWatchTurn(group, turn, trigger, host, started, commanded));
+  mapped.set(group, events);
+};
+
+const attachFinalWatchNotify = (
+  mapped: Map<ReplayGroup, Array<string>>,
+  groups: Map<string, ReplayGroup>,
+  event: Extract<DomainEvent, { _tag: "SessionNotified" }>,
   host: string
 ) => {
   for (const group of groups.values()) {
-    const ended = group.isGraph ? mapLeadTurnEnd(group, turn, host) : [];
+    const notified = mapFinalWatchNotify(group, event, host);
 
-    if (ended.length > 0) mapped.set(group, [...(mapped.get(group) ?? []), ...ended]);
+    if (notified !== null) mapped.set(group, [...(mapped.get(group) ?? []), notified]);
   }
 };
 
@@ -213,8 +255,12 @@ const mapBatchEvents = (
       mapped.set(group, items);
     } else if (DomainEvent.guards.TurnStarted(event)) {
       attachFirstTurn(mapped, groups, event.turn, batch.hostId);
+      attachWatchTurn(mapped, groups, event.turn, batch.hostId, true, batch.context?.commanded);
     } else if (DomainEvent.guards.TurnEnded(event)) {
-      attachLeadTurn(mapped, groups, event.turn, batch.hostId);
+      attachLeadTurn(mapped, groups, event, batch.hostId);
+      attachWatchTurn(mapped, groups, event.turn, batch.hostId, false);
+    } else if (DomainEvent.guards.SessionNotified(event)) {
+      attachFinalWatchNotify(mapped, groups, event, batch.hostId);
     } else if (resourceEvent(event)) {
       attachResource(mapped, groups, event, batch.hostId);
     } else if (removedResourceEvent(event)) {
@@ -245,7 +291,6 @@ export const constellationTraceToQuint = (
 
   for (const batch of trace.batches) {
     recordRemoteTurns(groups, batch);
-    recordWatchTurns(groups, batch);
     const mapped = mapBatchEvents(groups, batch, trace.ownerHostId);
 
     attachOutbox(mapped, groups, batch, trace.ownerHostId);

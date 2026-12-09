@@ -222,8 +222,15 @@ export interface OpenOptions {
   readonly environment?: Readonly<Record<string, string>>;
 }
 
+export interface TurnRetryGuard {
+  readonly canRetry: Effect.Effect<boolean>;
+  readonly awaitCancellation: Effect.Effect<void>;
+}
+
 /** The committed Turn's delivery state while a Harness reconnects. */
 export interface TurnDelivery {
+  /** Capture the Attempt that owns this Turn before sending its first prompt. */
+  readonly retryGuard?: Effect.Effect<TurnRetryGuard | null>;
   readonly canDeliver: Effect.Effect<boolean>;
   /** The mode of the committed Turn, absent once it cannot take a permission answer. */
   readonly permissionMode: Effect.Effect<PermissionMode | null>;

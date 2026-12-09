@@ -4,8 +4,10 @@
  * receives is appended to `FAKE_ACP_LOG` as one JSON line; an `mcp` step's outcome is logged
  * as a `fake/mcp` message. It starts a stdio MCP server it was given the way a Harness does.
  */
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Option, Predicate, Schema } from "effect";
+import { orderedOutput } from "./orderedOutput.ts";
 
 const Json = Schema.Record(Schema.String, Schema.Unknown);
 
@@ -13,7 +15,11 @@ const Permission = Schema.Struct({ toolCall: Json, options: Schema.Array(Json) }
 
 const Step = Schema.Union([
   /** Sends `session/update` with this update. */
-  Schema.Struct({ update: Json }),
+  Schema.Struct({ update: Json, sessionId: Schema.optional(Schema.String) }),
+  /** Sends an agent request without adding a session ID. */
+  Schema.Struct({ request: Schema.Struct({ method: Schema.String, params: Json }) }),
+  /** Appends a model call to the fake fx session journal. */
+  Schema.Struct({ fxModelCall: Json }),
   /** Sends `session/request_permission` and waits for the answer. */
   Schema.Struct({ permission: Permission }),
   /** Waits until the test lets the next prompt step run. */
@@ -23,6 +29,7 @@ const Step = Schema.Union([
     waitForCancel: Schema.Literal(true),
     latePermission: Schema.optional(Permission),
   }),
+  Schema.Struct({ runTrue: Schema.Literal(true) }),
   /** Exits the process. */
   Schema.Struct({ exit: Schema.Int }),
   /** Lists the tools of the MCP server named `server` (default: the first) and calls one. */
@@ -47,11 +54,14 @@ export const Scenario = Schema.Struct({
   /** A file the test creates to let the agent answer session/new. */
   newSessionGate: Schema.optional(Schema.String),
   resumeError: Schema.optional(Schema.Boolean),
-  /** Start a long-lived tool subprocess that inherits the agent's stdout. */
-  spawnTool: Schema.optional(Schema.Boolean),
+  /** Start a TERM-resistant tool, optionally detached or deliberately orphaned. */
+  spawnTool: Schema.optional(Schema.Literals(["grouped", "detached", "orphaned"])),
+  /** A `/bin/sh` script run as a tool child at startup; the agent serves once it exits. */
+  toolShell: Schema.optional(Schema.String),
   /** A JSON-RPC error `session/new` answers with (e.g. auth required). */
   newSessionError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
   sessionId: Schema.optional(Schema.String),
+  fxJournal: Schema.optional(Schema.Boolean),
   /** `modes` and `configOptions` the session starts with. */
   setup: Schema.optional(
     Schema.Struct({
@@ -64,7 +74,11 @@ export const Scenario = Schema.Struct({
   /** One script per `session/prompt`, in order; the last one repeats. */
   prompts: Schema.optional(
     Schema.Array(
-      Schema.Struct({ steps: Schema.Array(Step), stopReason: Schema.optional(Schema.String) })
+      Schema.Struct({
+        steps: Schema.Array(Step),
+        stopReason: Schema.optional(Schema.String),
+        error: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
+      })
     )
   ),
 });
@@ -105,24 +119,32 @@ if (log && scenario.oneSessionPerConnection === true)
     `${JSON.stringify({ method: "fake/spawn", params: { pid: process.pid, argv: process.argv.slice(2) } })}\n`
   );
 
-if (log && scenario.spawnTool)
-  Bun.spawn(
-    [
-      process.execPath,
-      "-e",
-      `import { appendFileSync } from "node:fs";
-         process.on("SIGTERM", () => {});
-         appendFileSync(process.argv[1], JSON.stringify({ method: "fake/tool", params: { pid: process.pid } }) + "\\n");
-         setTimeout(() => {}, 60_000);`,
-      log,
-    ],
-    { stdin: "ignore", stdout: "inherit", stderr: "inherit" }
-  );
+if (log && scenario.spawnTool) {
+  const { startFakeTool } = await import("./fakeTool.ts");
+  await startFakeTool(log, scenario.spawnTool);
+}
+
+if (scenario.toolShell !== undefined)
+  await Bun.spawn(["/bin/sh", "-c", scenario.toolShell], { stdin: "ignore", stdout: "ignore" })
+    .exited;
 
 /** The session the agent serves: its own, or the one a client resumed. */
 let sessionId =
   scenario.sessionId ??
   (scenario.oneSessionPerConnection === true ? `fake-${process.pid}` : "fake-session");
+
+const fxJournalPath = () =>
+  log && scenario.fxJournal
+    ? join(dirname(log), "fx", "sessions", "v2", sessionId, "log.jsonl")
+    : null;
+
+const fxModelCall = (data: typeof Json.Type) => {
+  const path = fxJournalPath();
+
+  if (path === null) return;
+  mkdirSync(dirname(path), { recursive: true });
+  appendFileSync(path, `${JSON.stringify({ type: "model_call", data })}\n`);
+};
 
 let opened = false;
 
@@ -266,8 +288,10 @@ const mcpStep = async (step: {
   if (log) appendFileSync(log, `${JSON.stringify({ method: "fake/mcp", params: outcome })}\n`);
 };
 
+const output = orderedOutput();
+
 const send = (message: Outgoing) => {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  output.send(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 };
 
 let nextId = 1000;
@@ -285,8 +309,8 @@ const request = (method: string, params: typeof Json.Type) =>
     send({ id, method, params });
   });
 
-const update = (value: typeof Json.Type) =>
-  send({ method: "session/update", params: { sessionId, update: value } });
+const update = (value: typeof Json.Type, target = sessionId) =>
+  send({ method: "session/update", params: { sessionId: target, update: value } });
 
 const waitForCancel = () =>
   new Promise<string>((resolve) => {
@@ -299,11 +323,15 @@ const waitForFile = async (path: string) => {
 
 /** Runs one step; a stop reason ends the Turn early. */
 const runStep = async (step: Step): Promise<string | null> => {
-  if ("update" in step) update(step.update);
+  if ("update" in step) update(step.update, step.sessionId);
+  else if ("request" in step) await request(step.request.method, step.request.params);
+  else if ("fxModelCall" in step) fxModelCall(step.fxModelCall);
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });
   else if ("waitForFile" in step) await waitForFile(step.waitForFile);
-  else if ("waitForCancel" in step) {
+  else if ("runTrue" in step) {
+    if ((await Bun.spawn(["/usr/bin/true"]).exited) !== 0) return "cancelled";
+  } else if ("waitForCancel" in step) {
     const stop = await waitForCancel();
 
     if (step.latePermission !== undefined)
@@ -313,7 +341,10 @@ const runStep = async (step: Step): Promise<string | null> => {
   } else if ("mcp" in step) await mcpStep(step.mcp);
   else if ("elicitation" in step)
     await request("elicitation/create", { sessionId, ...step.elicitation });
-  else process.exit(step.exit);
+  else {
+    await output.flushed();
+    process.exit(step.exit);
+  }
 
   return null;
 };
@@ -328,6 +359,7 @@ const prompt = async (id: string | number | undefined) => {
     if (stop !== null) return send({ id, result: { stopReason: stop } });
   }
 
+  if (script?.error !== undefined) return send({ id, error: script.error });
   send({ id, result: { stopReason: script?.stopReason ?? "end_turn" } });
 };
 

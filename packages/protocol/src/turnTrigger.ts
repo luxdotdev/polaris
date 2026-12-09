@@ -24,6 +24,10 @@ export const TurnTrigger = Schema.TaggedUnion({
     constellationId: ConstellationId,
     leadTurnIds: Schema.Array(TurnId),
     sinceRevision: Revision,
+    /** A released Navigator's standalone outcome Turn (ADR 0124). */
+    final: Schema.optionalKey(Schema.Boolean),
+    /** This Watch already gives the Navigator a chance to re-ask in the right channel. */
+    reask: Schema.optionalKey(Schema.Literal(true)),
   },
 });
 
@@ -40,3 +44,8 @@ export const watchTriggered = (
   trigger: TurnTrigger | null | undefined
 ): trigger is typeof TurnTrigger.cases.WatchTurn.Type =>
   trigger != null && TurnTrigger.guards.WatchTurn(trigger);
+
+export const finalWatchTriggered = (
+  trigger: TurnTrigger | null | undefined
+): trigger is typeof TurnTrigger.cases.WatchTurn.Type & { readonly final: true } =>
+  watchTriggered(trigger) && trigger.final === true;

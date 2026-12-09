@@ -12,6 +12,7 @@ import { Effect } from "effect";
 import { AT, CID } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
+import { NAVIGATED_LEAD_QUESTIONS } from "./brief.ts";
 import {
   LEAD,
   NAV,
@@ -85,7 +86,7 @@ test.each([
       if (c.brief === undefined) {
         expect(ran[0]?.prompt).toContain('You are the Lead of the Constellation "Importer".');
         expect(ran[0]?.prompt).toContain(`Your Navigator is the session "${c.title}" (${NAV}).`);
-      } else expect(ran[0]?.prompt).toBe(c.brief);
+      } else expect(ran[0]?.prompt).toBe(`${NAVIGATED_LEAD_QUESTIONS}\n\n${c.brief}`);
 
       await run(
         Effect.gen(function* () {

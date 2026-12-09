@@ -45,7 +45,10 @@ describe("account/rateLimits", () => {
     );
 
     expect(limits).toEqual([
-      new PlanLimit({
+      PlanLimit.make({
+        provider: "codex",
+        account: null,
+        source: "harness",
         harness: "codex",
         kind: "weekly",
         scope: null,
@@ -201,4 +204,12 @@ describe("rollout logs", () => {
   test("nothing when Codex never ran", async () => {
     expect(await Effect.runPromise(latestRolloutLimits("/nonexistent/codex-home"))).toEqual([]);
   });
+});
+
+test("an out-of-range epoch leaves a reached Codex window with an unknown reset", () => {
+  const snapshot = { primary: { usedPercent: 100, resetsAt: Number.MAX_SAFE_INTEGER } };
+
+  expect(fromSnapshot(snapshot, AT)).toMatchObject([
+    { kind: "five-hour", status: "reached", resetsAt: null },
+  ]);
 });

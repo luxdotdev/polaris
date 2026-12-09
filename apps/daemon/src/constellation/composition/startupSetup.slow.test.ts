@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AgentSession,
   Attempt,
   CommandId,
+  Constellation,
+  ConstellationTransferError,
   DomainEvent,
   PreparedWorktree,
   ReviewAction,
@@ -18,7 +21,9 @@ import {
   AT,
   C,
   CID,
+  G,
   HOST,
+  LEAD,
   draft,
   planned,
   task,
@@ -29,7 +34,7 @@ import { HarnessRegistry } from "../../services.ts";
 import { makeFakeDriver } from "../../engine/testing.ts";
 import { WorktreeSetupService } from "../setup/index.ts";
 import { setupFingerprint } from "../setup/inputs.ts";
-import { finish, send, setup, signal, world, wait } from "../delivery/testing.ts";
+import { finish, send, session, setup, signal, world, wait } from "../delivery/testing.ts";
 import { restartForRetry } from "../../mcp/sendback.restart.testing.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationRuntime } from "../runtime.ts";
@@ -39,6 +44,9 @@ import { startAttempt } from "./workers.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { recordSendbackTrace } from "../../mcp/sendback.trace.testing.ts";
 import { prepareSession } from "./prepare.ts";
+import { startIntegration, integrationWorktreePath } from "../leadCheckout.ts";
+import { ConstellationWorktrees } from "../worktrees.ts";
+import { TransferStorage } from "../transfers/storage.ts";
 import { posixTest } from "../../platform/testing.ts";
 
 const shellSetupTest = posixTest(
@@ -65,6 +73,73 @@ const inputAt = (root: string) => ({
   }),
   worktreeSetup: setting,
 });
+
+shellSetupTest(
+  "a Gate sets up the integration checkout and leaves the Lead's checkout alone",
+  async () => {
+    const root = await makeRepo({ ".gitignore": "setup-count\n" });
+
+    try {
+      const branch = await startIntegration(root, CID);
+
+      if (branch === undefined || branch instanceof ConstellationTransferError)
+        throw new Error("could not create the integration checkout");
+
+      const gate = task(G, [], "gate");
+
+      const graph = Constellation.make(
+        Struct.assign(planned([gate]).graph, { leadBranch: branch })
+      );
+
+      const integration = integrationWorktreePath(root, CID);
+
+      const prepared = await world().run(
+        Effect.gen(function* () {
+          const store = yield* EventStore;
+          yield* store.commit({
+            commandId: null,
+            decide: () =>
+              Effect.succeed([
+                DomainEvent.cases.SessionCreated.make({
+                  session: AgentSession.make(Struct.assign(session(LEAD), { cwd: root })),
+                }),
+              ]),
+          });
+          const worktree = yield* (yield* ConstellationWorktrees).gate(graph, root);
+
+          return yield* prepareSession(
+            {
+              ...inputAt(root),
+              graph,
+              task: gate,
+              previous: null,
+              placement: WorkerPlacement.cases.Existing.make({ sessionId: LEAD }),
+              worktree,
+            },
+            HOST
+          );
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ConstellationWorktrees.layer.pipe(Layer.provide(TransferStorage.layer(":memory:"))),
+              Layer.succeed(HarnessRegistry)({
+                get: () => Effect.succeed(makeFakeDriver("codex").driver),
+                all: Effect.succeed([]),
+              })
+            )
+          )
+        )
+      );
+
+      expect(prepared.worktree).toBe(integration);
+      expect(await readFile(join(integration, "setup-count"), "utf8")).toBe("run\n");
+      expect(existsSync(join(root, "setup-count"))).toBe(false);
+    } finally {
+      removeTempDir(`${root}.worktrees`);
+      removeTempDir(root);
+    }
+  }
+);
 
 test("fingerprints cover command and root/nested manifests and ecosystem lockfiles", async () => {
   const root = await makeRepo();

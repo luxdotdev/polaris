@@ -2,10 +2,11 @@
 import { expect, test } from "bun:test";
 import { cpSync } from "node:fs";
 import { join } from "node:path";
-import { CommandId, VulnerabilityRpcs } from "@polaris/protocol";
+import { CommandId, DomainEvent, VulnerabilityRpcs, Worktree, WorktreeId } from "@polaris/protocol";
 import { Effect, Layer, Result } from "effect";
 import { RpcTest } from "effect/rpc";
 import { tempDir } from "../../platform/tempDir.testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
 import { VulnerabilityRpcsLive } from "../rpc.ts";
 import { HOME, layerAt, seed } from "../service.testing.ts";
 import { FIXTURES } from "./import.testing.ts";
@@ -59,4 +60,55 @@ test("the user imports a SARIF report and a Codex Security scan; importing again
   expect(Result.isFailure(seen.missing) ? seen.missing.failure : null).toMatchObject({
     code: "E-IMPORT",
   });
+});
+
+test("a user import writes the selected Worktree's book, not the Workspace root", async () => {
+  const dir = tempDir("polaris-import-worktree-");
+  const path = join(dir, "semgrep.sarif");
+  const worktreeId = WorktreeId.make("wt-feature");
+  cpSync(join(FIXTURES, "semgrep.sarif"), path);
+
+  const { imported, worktree, root } = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* seed;
+        const store = yield* EventStore;
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.WorktreeDetected.make({
+                worktree: new Worktree({
+                  id: worktreeId,
+                  workspaceId: HOME,
+                  path: dir,
+                  branch: "feature",
+                  head: "",
+                  createdBySessionId: null,
+                  isMain: false,
+                }),
+              }),
+            ]),
+        });
+        const rpc = yield* RpcTest.makeClient(VulnerabilityRpcs);
+
+        const imported = yield* rpc["vulnerabilities.import"]({
+          commandId: CommandId.make("import-feature"),
+          workspaceId: HOME,
+          worktreeId,
+          path,
+        });
+
+        const worktree = yield* rpc["vulnerabilities.list"]({ workspaceId: HOME, worktreeId });
+        const root = yield* rpc["vulnerabilities.list"]({ workspaceId: HOME });
+
+        return { imported, worktree, root };
+      })
+    ).pipe(Effect.provide(served()))
+  );
+
+  expect(imported.sweep.worktreeId).toBe(worktreeId);
+  expect(worktree.sweeps.map(({ id }) => String(id))).toEqual(["S-1"]);
+  expect(worktree.vulnerabilities.map(({ id }) => String(id))).toEqual(["V-1", "V-2", "V-3"]);
+  expect(root).toMatchObject({ sweeps: [], vulnerabilities: [] });
 });

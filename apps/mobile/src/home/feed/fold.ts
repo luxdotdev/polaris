@@ -6,7 +6,8 @@ import {
   type AgentSession,
   type ApprovalRequest,
   type ConstellationSummary,
-  constellationSummaryOf,
+  constellationListings,
+  foldConstellationListings,
   type DomainEvent,
   type HostStreamItem,
   type Turn,
@@ -107,16 +108,6 @@ const withWorkspace =
   (workspace: Workspace): Fold =>
   (state) => ({ ...state, workspaces: withEntry(state.workspaces, workspace.id, workspace) });
 
-const onConstellation =
-  (id: string, change: (summary: ConstellationListing) => ConstellationListing): Fold =>
-  (state) => {
-    const summary = state.constellations.get(id);
-
-    return summary === undefined
-      ? state
-      : { ...state, constellations: withEntry(state.constellations, id, change(summary)) };
-  };
-
 const sessionFolds = {
   SessionCreated:
     ({ session }: { readonly session: AgentSession }): Fold =>
@@ -172,24 +163,7 @@ const fold = (event: DomainEvent): Fold =>
           sessions: new Map(
             [...state.sessions].filter(([, entry]) => entry.session.workspaceId !== workspaceId)
           ),
-          constellations: new Map(
-            [...state.constellations].filter(([, c]) => c.workspaceId !== workspaceId)
-          ),
         }),
-      ConstellationStarted:
-        ({ constellation }): Fold =>
-        (state) => ({
-          ...state,
-          constellations: withEntry(
-            state.constellations,
-            constellation.id,
-            constellationSummaryOf(constellation)
-          ),
-        }),
-      ConstellationStateChanged: ({ constellationId, state }) =>
-        onConstellation(constellationId, (summary) => ({ ...summary, state })),
-      LeadChanged: ({ constellationId, to }) =>
-        onConstellation(constellationId, (summary) => ({ ...summary, leadSessionId: to })),
       TurnItemCompleted:
         ({ sessionId, item }): Fold =>
         (state, at) => {
@@ -217,9 +191,7 @@ const fromSnapshot = (snapshot: Extract<HostStreamItem, { _tag: "Snapshot" }>): 
       },
     ])
   ),
-  constellations: new Map(
-    (snapshot.constellations ?? []).map((constellation) => [constellation.id, constellation])
-  ),
+  constellations: constellationListings(snapshot.constellations),
   step: null,
 });
 
@@ -231,7 +203,12 @@ export const applyHostItem = (state: HostFeedState, item: HostStreamItem): HostF
       Event: ({ envelope }) =>
         envelope.sequence <= state.sequence
           ? state
-          : { ...fold(envelope.event)(state, envelope.occurredAt), sequence: envelope.sequence },
+          : {
+              ...fold(envelope.event)(state, envelope.occurredAt),
+              sequence: envelope.sequence,
+              constellations: foldConstellationListings(state.constellations, envelope.event),
+            },
+      SessionAttention: () => state,
       Synchronized: ({ sequence }): HostFeedState => ({ ...state, sequence, synchronized: true }),
     })
   );

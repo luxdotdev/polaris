@@ -1,14 +1,19 @@
+import { progressLine } from "./taskBar.ts";
 import { describe, expect, test } from "bun:test";
 import {
   type ConnectionState,
   ConstellationId,
   type HostStreamItem,
   RequestId,
+  SessionId,
 } from "@polaris/protocol";
 import { applyHostItem, emptyHostFeed } from "../feed/fold.ts";
+import { hostSlice } from "../../live/content.ts";
 import {
   commandApproval,
   constellation,
+  DomainEvent,
+  event,
   minutesAgo,
   question,
   session,
@@ -332,4 +337,68 @@ describe("a navigator (ADR 0124)", () => {
 
     expect(row?.kind === "constellation" ? row.navigator : "absent").toBeNull();
   });
+});
+
+test("Home and Live Activity hide only the navigated Lead's questions; release restores the badge", () => {
+  const lead = session({ id: "lead", state: "needs-you" });
+  const q = question("lead", "q", "Which base?", ["main"]);
+  const approval = commandApproval("lead", "a", "bun test", minutesAgo(1));
+  const graph = constellation("launch", "lead", "w1", "running", "nav");
+  const initial = snapshot({ sessions: [summary(lead, [q])], constellations: [graph] });
+  const withApproval = event(2, DomainEvent.cases.ApprovalRequested.make({ request: approval }));
+
+  const released = event(
+    2,
+    DomainEvent.cases.NavigatorReleased.make({
+      constellationId: graph.id,
+      sessionId: SessionId.make("nav"),
+      revision: 2,
+      reason: "canceled",
+    })
+  );
+
+  const observe = (items: ReadonlyArray<HostStreamItem>) => {
+    const followed = host("Studio", items);
+    const home = buildHome([followed], null);
+
+    const live = hostSlice({
+      hostId: "h",
+      hostAddress: "relay",
+      name: "Studio",
+      feed: followed.followed.state,
+    });
+
+    return [
+      home.sections.needsYou[0]?.approval?.id ?? null,
+      home.needsYou,
+      live.need?.requestId ?? null,
+    ];
+  };
+
+  expect(observe([initial])).toEqual([null, 0, null]);
+  expect(observe([initial, withApproval])).toEqual(["a", 1, "a"]);
+  expect(observe([initial, released])).toEqual(["q", 1, "q"]);
+  const [row] = buildHome([host("Studio", [initial])], null).sections.working;
+
+  expect(row?.kind === "constellation" ? row.lead?.state : null).toBe("needs-you");
+});
+
+test("Home's Constellation row shows the Lead's actual Needs You state without an alert", () => {
+  const lead = session({ id: "lead", state: "needs-you" });
+
+  const initial = snapshot({
+    sessions: [summary(lead, [question("lead", "q", "Which base?", ["main"])])],
+    constellations: [constellation("launch", "lead", "w1", "running", "nav")],
+  });
+
+  const home = buildHome([host("Studio", [initial])], null);
+  const [row] = home.sections.working;
+
+  if (row?.kind !== "constellation") throw new Error("missing Constellation row");
+
+  expect(home.needsYou).toBe(0);
+  expect(home.sections.needsYou).toEqual([]);
+  expect(progressLine({ done: 1, working: 1, total: 3 }, row.lead?.state)).toBe(
+    "lead needs you · 1 of 3 tasks"
+  );
 });

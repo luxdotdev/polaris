@@ -10,7 +10,7 @@ import {
   ClaudeRateLimitEvent,
   ClaudeUsageResponse,
   fromRateLimitEvent,
-  fromUsageResponse,
+  claudeUsageSnapshot,
 } from "../limits/claude.ts";
 import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
 
@@ -19,7 +19,7 @@ export const USAGE_REFRESH_MS = 5 * 60_000;
 
 export interface ClaudePlanLimits {
   readonly sink: PlanLimitReporter["Service"];
-  /** Shared by every session of the driver: the plan and scoped window names `get_usage` taught it. */
+  /** Shared by every session of the driver: the scoped window name `get_usage` taught it. */
   readonly context: ClaudeLimitContext;
 }
 
@@ -50,8 +50,10 @@ export const claudePlanLimitReader = (
         (response) => {
           const usage = decodeUsage(response);
 
-          if (Option.isSome(usage))
-            limits.sink.report(fromUsageResponse(usage.value, at(), limits.context));
+          if (Option.isSome(usage)) {
+            const snapshot = claudeUsageSnapshot(usage.value, at(), limits.context);
+            limits.sink.report(snapshot.limits, snapshot.noFiveHour, snapshot.plan);
+          }
         },
         () => {}
       );

@@ -6,6 +6,7 @@ import {
   type CommandId,
   type VulnerabilityId,
   type WorkspaceId,
+  type WorktreeId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { Rpc } from "effect/rpc";
@@ -42,7 +43,11 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
     /** The user's change, then the record `answer` names as it stands after it. */
     const change = (
       client: Rpc.ServerClient,
-      on: { readonly commandId: CommandId; readonly workspaceId: WorkspaceId },
+      on: {
+        readonly commandId: CommandId;
+        readonly workspaceId: WorkspaceId;
+        readonly worktreeId?: WorktreeId | undefined;
+      },
       command: VulnerabilityCommand,
       answer: VulnerabilityId
     ) =>
@@ -51,6 +56,7 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
 
         const book = yield* vulnerabilities.command({
           workspaceId: on.workspaceId,
+          worktreeId: on.worktreeId,
           caller,
           commandId: on.commandId,
           command,
@@ -60,11 +66,14 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
       }).pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));
 
     return {
-      "vulnerabilities.list": ({ workspaceId }) =>
-        Effect.map(vulnerabilities.book(workspaceId), listOf),
-      "vulnerabilities.read": ({ workspaceId, vulnerabilityId }) =>
-        Effect.flatMap(vulnerabilities.book(workspaceId), (book) => named(book, vulnerabilityId)),
-      "vulnerabilities.watch": ({ workspaceId }) => vulnerabilities.watch(workspaceId),
+      "vulnerabilities.list": ({ workspaceId, worktreeId }) =>
+        Effect.map(vulnerabilities.book(workspaceId, worktreeId), listOf),
+      "vulnerabilities.read": ({ workspaceId, worktreeId, vulnerabilityId }) =>
+        Effect.flatMap(vulnerabilities.book(workspaceId, worktreeId), (book) =>
+          named(book, vulnerabilityId)
+        ),
+      "vulnerabilities.watch": ({ workspaceId, worktreeId }) =>
+        vulnerabilities.watch(workspaceId, worktreeId),
       "vulnerabilities.dismiss": (payload, { client }) =>
         change(
           client,
@@ -89,6 +98,7 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
 
           return yield* vulnerabilities.importReport({
             workspaceId: payload.workspaceId,
+            worktreeId: payload.worktreeId,
             caller,
             commandId: payload.commandId,
             path: payload.path,

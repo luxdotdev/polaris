@@ -3,7 +3,12 @@
  * slice from its feed, as its Daemon would push it, so the app's update and a pushed one draw
  * the same. Pure; the native module seals the slices.
  */
-import { CELESTIAL_PLANETS, harnessEntry } from "@polaris/protocol";
+import {
+  attentionRequests,
+  CELESTIAL_PLANETS,
+  harnessEntry,
+  navigatedLeads,
+} from "@polaris/protocol";
 import {
   commandLine,
   encodeHostSlice,
@@ -54,7 +59,13 @@ export const hostSlice = (host: LiveHost): HostSlice => {
   const users = [...sessions.values()].filter(isUsers);
   const working = users.filter(({ session }) => session.state === "working");
   const starts = working.map(since);
-  const requests = users.flatMap((entry) => entry.pendingApprovals);
+
+  const quiet = navigatedLeads(host.feed.constellations);
+
+  const requests = users.flatMap((entry) =>
+    attentionRequests({ ...entry, quietLead: quiet.has(entry.session.id) })
+  );
+
   const oldest = [...requests].sort((a, b) => seconds(a.openedAt) - seconds(b.openedAt))[0];
 
   const stepLine: LiveLine | null =

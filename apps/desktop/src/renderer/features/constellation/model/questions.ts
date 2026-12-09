@@ -1,8 +1,13 @@
 /**
- * A graph's open worker questions: unanswered, on a live Attempt. The Daemon keeps them in
+ * A graph's open questions: the Lead's and those on live Attempts. The Daemon keeps them in
  * `openQuestions`, apart from the Lead's delivery queue, which each digest empties (ENG-265).
  */
-import { liveQuestions, OpenQuestion, waitsOnUser } from "@polaris/protocol";
+import {
+  LEAD_QUESTION_ATTEMPT_ID,
+  liveQuestions,
+  OpenQuestion,
+  waitsOnUser,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { ConstellationData } from "./types.ts";
 
@@ -34,20 +39,20 @@ export const userQuestions = (c: ConstellationData): ReadonlyArray<OpenQuestionD
     .filter(waitsOnUser)
     .toSorted((a, b) => a.askedAt.localeCompare(b.askedAt));
 
-/** A user question as the Lead chat's card shows it: whose Task asks. */
+/** A user question as the Lead chat's card shows it: who asks. */
 export interface AskedQuestion {
   readonly attemptId: OpenQuestionData["attemptId"];
   readonly question: OpenQuestionData["question"];
   readonly taskId: string;
 }
 
-/**
- * The questions the Lead chat pins above its composer (ENG-345): addressed to the user, open,
- * on a live Attempt, each named by its Task.
- */
+/** Open user questions the Lead chat pins above its composer (ENG-345). */
 export const leadQuestions = (c: ConstellationData): ReadonlyArray<AskedQuestion> =>
   userQuestions(c).flatMap((q) => {
-    const taskId = c.attempts.find((a) => a.id === q.attemptId)?.taskId;
+    const taskId =
+      q.attemptId === LEAD_QUESTION_ATTEMPT_ID
+        ? "the lead"
+        : c.attempts.find((a) => a.id === q.attemptId)?.taskId;
 
     return taskId === undefined ? [] : [{ attemptId: q.attemptId, question: q.question, taskId }];
   });

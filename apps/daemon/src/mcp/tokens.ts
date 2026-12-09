@@ -7,10 +7,11 @@ import {
   type SessionId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Context, Effect, Layer, Option, Predicate, Schema } from "effect";
+import { Context, Effect, Layer, Option, Predicate, PubSub, Schema } from "effect";
 import { McpBinding } from "./binding.ts";
 import { type AttemptRevocation, Revocation, type SessionRevocation } from "./revocation.ts";
 import { EventStore } from "../store/EventStore.ts";
+import type { TurnRetryGuard } from "../harness/HarnessDriver.ts";
 
 export class McpTokenError extends Schema.TaggedError<McpTokenError>()("McpTokenError", {
   message: Schema.String,
@@ -50,11 +51,45 @@ const PortRow = Schema.Struct({ port: Schema.Int });
 
 const decodePortRow = Schema.decodeUnknownOption(PortRow);
 
+const watchWorkerBinding = (
+  authenticate: McpTokens["Service"]["authenticate"],
+  revocations: PubSub.PubSub<void>,
+  token: string
+): Effect.Effect<TurnRetryGuard> =>
+  Effect.gen(function* () {
+    const current = authenticate(token).pipe(Effect.orElseSucceed(() => null));
+    const original = yield* current;
+
+    const canRetry = Effect.map(
+      current,
+      (binding) =>
+        original !== null &&
+        binding !== null &&
+        McpBinding.guards.Worker(original) &&
+        McpBinding.guards.Worker(binding) &&
+        original.attemptId === binding.attemptId &&
+        original.constellationId === binding.constellationId &&
+        original.sessionId === binding.sessionId
+    );
+
+    const awaitCancellation = Effect.scoped(
+      Effect.gen(function* () {
+        const changes = yield* PubSub.subscribe(revocations);
+
+        while (yield* canRetry) yield* PubSub.take(changes);
+      })
+    );
+
+    return { canRetry, awaitCancellation };
+  });
+
 export class McpTokens extends Context.Service<
   McpTokens,
   {
     readonly issue: (binding: McpBinding) => Effect.Effect<string, McpTokenError>;
     readonly authenticate: (token: string) => Effect.Effect<McpBinding | null, McpTokenError>;
+    /** Capture the currently authenticated Worker binding, including after a SendBack rebind. */
+    readonly workerRetryGuard: (token: string) => Effect.Effect<TurnRetryGuard>;
     /** Recheck the local token without yielding at a Shared Memory commit. */
     readonly authenticateNow: (token: string) => McpBinding | null;
     /** Why a known token's binding closed; null for a live or unknown token. */
@@ -144,6 +179,11 @@ export class McpTokens extends Context.Service<
             catch: () => new McpTokenError({ message: "Could not access MCP bindings" }),
           });
 
+        const revocations = yield* PubSub.sliding<void>(1);
+
+        const revoke = (body: () => void) =>
+          run(body).pipe(Effect.andThen(PubSub.publish(revocations, undefined)), Effect.asVoid);
+
         const leadRows = (where: "constellation_id" | "session_id", value: string) =>
           decodeRows(
             db
@@ -178,6 +218,9 @@ export class McpTokens extends Context.Service<
           return Option.isSome(row) ? Option.getOrNull(decodeBinding(row.value.binding)) : null;
         };
 
+        const authenticateRun: McpTokens["Service"]["authenticate"] = (token) =>
+          run(() => authenticate(token));
+
         return McpTokens.of({
           issue: (binding) =>
             run(() => {
@@ -199,7 +242,8 @@ export class McpTokens extends Context.Service<
 
               return token;
             }),
-          authenticate: (token) => run(() => authenticate(token)),
+          authenticate: authenticateRun,
+          workerRetryGuard: (token) => watchWorkerBinding(authenticateRun, revocations, token),
           authenticateNow: (token) => {
             try {
               return authenticate(token);
@@ -248,7 +292,7 @@ export class McpTokens extends Context.Service<
                   );
             }),
           revokeWorkers: (id) =>
-            run(() => {
+            revoke(() => {
               db.query(
                 "UPDATE mcp_bindings SET revoked = 1, reason = 'constellation-archived' WHERE constellation_id = ? AND attempt_id IS NOT NULL"
               ).run(id);
@@ -311,14 +355,14 @@ export class McpTokens extends Context.Service<
                   );
             }),
           revokeSession: (id, reason = "session-archived") =>
-            run(() => {
+            revoke(() => {
               db.query("UPDATE mcp_bindings SET revoked = 1, reason = ? WHERE session_id = ?").run(
                 reason,
                 id
               );
             }),
           revokeAttempt: (id, reason = "settled") =>
-            run(() => {
+            revoke(() => {
               db.query("UPDATE mcp_bindings SET revoked = 1, reason = ? WHERE attempt_id = ?").run(
                 reason,
                 id

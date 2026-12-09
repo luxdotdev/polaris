@@ -1,13 +1,15 @@
 import { DomainEvent, type SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Option, Stream } from "effect";
+import { Effect, Option, Predicate, Stream } from "effect";
 import type { TurnDelivery } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import type { SessionRecord } from "../store/model.ts";
+import type { SessionEffect } from "./session.inputs.ts";
 import { userTurn } from "./session.turns.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 import type { EngineRuntime, SignalResult } from "./runtime.ts";
 import type { TurnToRun } from "./supervisor.ts";
+import { attemptRetryGuard } from "./supervisor.retry.ts";
 
 export const turnDelivery = (
   { store, launchingArgvMode }: EngineRuntime["Service"],
@@ -34,6 +36,13 @@ export const turnDelivery = (
   });
 
   return {
+    retryGuard: Effect.flatMap(current, (record) => {
+      const turn = turnFor(record);
+
+      return turn === undefined
+        ? Effect.succeed(null)
+        : attemptRetryGuard(store, sessionId, turn.startedAt);
+    }),
     canDeliver: Effect.map(permissionMode, (mode) => mode !== null),
     permissionMode,
     selectArgvMode: (mode) => void launchingArgvMode.set(sessionId, { turnId, mode }),
@@ -57,11 +66,14 @@ export const turnDelivery = (
   };
 };
 
+const turnEffect =
+  <T extends "runQueuedTurn" | "waitForTurn">(type: T) =>
+  (effect: SessionEffect): effect is Extract<SessionEffect, { type: T }> =>
+    !Predicate.isString(effect) && effect.type === type;
+
 /** The queued Turn a `harness.turnEnded` signal started, as the supervisor runs it; null without one. */
 export const queuedTurnToRun = (sessionId: SessionId, ended: SignalResult): TurnToRun | null => {
-  const effect = ended.effects.find(
-    (e) => e !== "scheduleIdleStop" && e !== "stopHarness" && e.type === "runQueuedTurn"
-  );
+  const effect = ended.effects.find(turnEffect("runQueuedTurn"));
 
   if (effect === undefined || !("envelopes" in ended)) return null;
 
@@ -140,10 +152,7 @@ const restartUserTurn = (rt: EngineRuntime["Service"], input: TurnToRun, refusal
       refusal,
     }));
 
-    const waiting = result.effects.find(
-      (effect) =>
-        effect !== "scheduleIdleStop" && effect !== "stopHarness" && effect.type === "waitForTurn"
-    );
+    const waiting = result.effects.find(turnEffect("waitForTurn"));
 
     const started =
       "envelopes" in result &&

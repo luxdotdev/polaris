@@ -1,3 +1,4 @@
+import { expireOnSettlement } from "../constellation/heldMessages.ts";
 import { stopLeadGates } from "../constellation/handover/gates.ts";
 import {
   Constellation,
@@ -18,6 +19,7 @@ import { note } from "../constellation/logbook/note.ts";
 import {
   answer,
   ask,
+  leadAsk,
   escalate,
   withQuestionId,
   message,
@@ -25,7 +27,7 @@ import {
 } from "../constellation/messages.ts";
 import { advanceLoops, loopAction } from "../constellation/loop/decide.ts";
 import { finalAccepted } from "../constellation/final.ts";
-import { plan } from "../constellation/plan.ts";
+import { plan, taskRef, validateProposedIds } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import { promote } from "../constellation/promote.ts";
 import { sameSweep } from "../constellation/sweeps/index.ts";
@@ -149,6 +151,36 @@ const progress = (
     );
 };
 
+/** Record a worker's proposal; its ids follow plan's rule (ENG-1293). */
+const propose = (
+  d: GraphDecision,
+  command: Extract<ConstellationCommand, { _tag: "WorkerPropose" }>,
+  attempt: import("@polaris/protocol").Attempt
+) => {
+  validateProposedIds(d, command.task);
+
+  // Only plan declares paired Sweeps, so accepting a swept proposal is always refused.
+  if (command.task.sweep != null)
+    d.reject(
+      "E-SWEEP-PROPOSAL",
+      `Proposed Task ${taskRef(command.task.id)} declares paired Sweeps`,
+      "Propose it without sweep; the Lead declares a review Task with plan."
+    );
+
+  if (d.findings.length > 0) return;
+  const fields = d.fields();
+  const proposalId = `${fields.constellationId}:${fields.revision}:proposal`;
+  d.emit(
+    ConstellationEvent.cases.TaskProposed.make({
+      ...fields,
+      proposalId,
+      by: attempt.id,
+      task: command.task,
+    })
+  );
+  d.notify(NotificationItem.cases.Proposal.make({ attemptId: attempt.id, proposalId }));
+};
+
 const worker = (
   d: GraphDecision,
   command: Extract<ConstellationCommand, { attemptId: string }>
@@ -197,17 +229,7 @@ const worker = (
   } else if (Predicate.isTagged(command, "WorkerProgress")) {
     progress(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerPropose")) {
-    const fields = d.fields();
-    const proposalId = `${fields.constellationId}:${fields.revision}:proposal`;
-    d.emit(
-      ConstellationEvent.cases.TaskProposed.make({
-        ...fields,
-        proposalId,
-        by: attempt.id,
-        task: command.task,
-      })
-    );
-    d.notify(NotificationItem.cases.Proposal.make({ attemptId: attempt.id, proposalId }));
+    propose(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerMessage")) {
     const to = latestAttempt(d.record.graph, command.to);
     const review = sameSweep(d.record.graph, attempt.taskId, command.to);
@@ -451,13 +473,14 @@ export const decideConstellation = (
     Predicate.isTagged(command, "WorkerPropose") ||
     Predicate.isTagged(command, "WorkerMessage");
 
-  // A note and a verdict name their own writers; each checks its binding itself.
+  // Notes, verdicts and Lead questions check their own bindings.
   if (
     !isWorker &&
     !navigatorSteers(command, ctx, started.graph) &&
     !navigatorHandlesQuestion(command, ctx, started.graph) &&
     !Predicate.isTagged(command, "Note") &&
     !Predicate.isTagged(command, "Inspect") &&
+    !Predicate.isTagged(command, "LeadAsk") &&
     ctx.binding.kind !== "user" &&
     ctx.binding.sessionId !== started.graph.leadSessionId
   )
@@ -487,6 +510,7 @@ export const decideConstellation = (
       Dispatch: (c) => dispatch(d, c),
       Review: (c) => review(d, c),
       Answer: (c) => answer(d, c),
+      LeadAsk: (c) => leadAsk(d, c),
       Escalate: (c) => escalate(d, c),
       Message: (c) => message(d, c),
       SetState: (c) => setState(d, c),
@@ -504,6 +528,7 @@ export const decideConstellation = (
 
   if (d.findings.length > 0) return { events: [], rejection: refusal(record, d.findings) };
   settle(d);
+  expireOnSettlement(d);
 
   const resources = Predicate.isTagged(command, "Plan")
     ? command.resources.map((resource) => DomainEvent.cases.ResourceDeclared.make({ resource }))

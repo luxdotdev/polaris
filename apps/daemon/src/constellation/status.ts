@@ -11,10 +11,12 @@ import {
 import { Match } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
+import { frameInline as inline, frameText } from "./delivery/framing.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
 import { loopEventLine, loopStatusLines } from "./loop/format.ts";
 import { loopOf } from "./loop/model.ts";
+import { navigatorDigestLine } from "./navigator/digest.ts";
 import { childTasks, isParent } from "./parents.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { type HostSlots, phaseOf, phaseText, slotLine, workerLine } from "./slots.ts";
@@ -35,14 +37,23 @@ import {
   workerText,
 } from "./statusPrivacy.ts";
 
-export const proposalDetails = (task: TaskDefinition): ReadonlyArray<string> => [
-  `  Kind: ${task.kind} · parent: ${task.parent ?? "none"} · group: ${task.group ?? "none"}`,
+/** Privacy decides first; withheld text is Polaris's own words and stays unquoted (ENG-1293). */
+const shown = (text: string) => (text === PRIVATE_WORKER_TEXT ? text : inline(text));
+
+const shownBlock = (text: string) => (text === PRIVATE_WORKER_TEXT ? text : frameText(text));
+
+const firstLine = (text: string) => text.split("\n", 1)[0]?.trim() ?? "";
+
+const proposalDetails = (task: TaskDefinition): ReadonlyArray<string> => [
+  `  Kind: ${task.kind} · parent: ${task.parent === null ? "none" : inline(task.parent)} · group: ${task.group === null ? "none" : inline(task.group)}`,
   "  Brief:",
-  ...task.brief.split("\n").map((line) => `    ${line}`),
-  `  Dependencies: ${task.deps.join(", ") || "none"}`,
-  `  Area: ${task.area.join(", ") || "none"}`,
+  ...frameText(task.brief)
+    .split("\n")
+    .map((line) => `    ${line}`),
+  `  Dependencies: ${task.deps.map(inline).join(", ") || "none"}`,
+  `  Area: ${task.area.map(inline).join(", ") || "none"}`,
   "  Criteria:",
-  ...task.criteria.map((criterion) => `    ${criterion}`),
+  ...task.criteria.map((criterion) => `    ${inline(criterion)}`),
 ];
 
 const prefix = (glob: string) => glob.split(/[?*[{]/, 1)[0] ?? "";
@@ -83,11 +94,11 @@ const reviewLines = (
   const lines: Array<string> = [];
 
   if (attempt.approvedByUserAt !== null)
-    lines.push(`  Approved by ${userName(attempt.reviewedBy)} · awaiting merge.`);
+    lines.push(`  Approved by ${userName(attempt.reviewedBy, inline)} · awaiting merge.`);
 
   if (attempt.handedUpAt !== null) {
     const reason = handUpReason(record, attempt, allow);
-    lines.push(`  Handed up to the user${reason === null ? "" : `: ${reason}`}`);
+    lines.push(`  Handed up to the user${reason === null ? "" : `: ${shown(reason)}`}`);
   }
 
   if (
@@ -106,7 +117,7 @@ const reviewLines = (
 
   if (attempt.state === "blocked")
     lines.push(
-      `  blocked${attempt.blockedOn.length === 0 ? " awaiting the Lead" : ` by ${attempt.blockedOn.join(", ")}`}: ${workerText(allow, attempt.sessionId, attempt.blockedReason ?? "null")}`
+      `  blocked${attempt.blockedOn.length === 0 ? " awaiting the Lead" : ` by ${attempt.blockedOn.join(", ")}`}: ${shown(workerText(allow, attempt.sessionId, attempt.blockedReason ?? ""))}`
     );
 
   return lines;
@@ -120,7 +131,7 @@ const failureLines = (
   if (attempt.failureKind !== "capacity" && attempt.state !== "failed" && attempt.state !== "lost")
     return [];
   const reason = outcomeReason(record, attempt, attempt.settleReason, allow);
-  const details = reason === null ? "" : `: ${reason.replace(/\s+/g, " ").trim()}`;
+  const details = reason === null ? "" : `: ${shown(reason)}`;
 
   return attempt.failureKind === "capacity"
     ? [`  ${capacityBlocked(attempt.resetsAt)}${details} · not redispatched automatically`]
@@ -142,13 +153,13 @@ const rejectionLines = (
 
   if (previous !== undefined) {
     lines.push(
-      `  Sent back attempt ${previous.id}${previous.rejectedBy === "user" ? ` by ${userName(previous.reviewedBy)}` : ""}${previous.claim === null ? "" : ` · Claim ${previous.claim.head}`}`
+      `  Sent back attempt ${previous.id}${previous.rejectedBy === "user" ? ` by ${userName(previous.reviewedBy, inline)}` : ""}${previous.claim === null ? "" : ` · Claim ${previous.claim.head}`}`
     );
 
     const reason = outcomeReason(record, previous, previous.rejectionReason, allow);
 
     if (reason !== null) {
-      const feedback = reason.trim().split("\n");
+      const feedback = shownBlock(reason.trim()).split("\n");
       lines.push("  Review feedback:", ...feedback.slice(0, 3).map((line) => `    ${line}`));
 
       if (feedback.length > 3) lines.push("    …");
@@ -166,23 +177,24 @@ const attemptLines = (
   host?: HostSlots,
   allow?: WorkerText
 ): ReadonlyArray<string> => {
+  const retries = host?.providerRetries?.get(attempt.id);
   const lines: Array<string> = [];
 
   lines.push(
-    `  ${attempt.id} · attempt revision ${attempt.revision}${attempt.round === null ? "" : ` · round ${attempt.round}`} · ${attempt.sessionId} · ${attempt.branch}${projection.stale ? " · host offline" : ""}`
+    `  ${attempt.id} · attempt revision ${attempt.revision}${attempt.round === null ? "" : ` · round ${attempt.round}`} · ${attempt.sessionId} · ${inline(attempt.branch)}${projection.stale ? " · host offline" : ""}${retries === undefined ? "" : ` · retried ${retries}× after provider error`}`
   );
 
   lines.push(...reviewLines(record, attempt, sessions?.get(attempt.sessionId), host, allow));
   lines.push(...failureLines(record, attempt, allow));
 
   for (const finding of attempt.acceptFindings)
-    lines.push(`  Finding ${finding.code}: ${finding.message}: ${finding.fix}`);
+    lines.push(`  Finding ${finding.code}: ${inline(finding.message)}: ${inline(finding.fix)}`);
 
   lines.push(...inspectionLines(attempt, allow));
 
   if (attempt.claim !== null && attempt.state === "review")
     lines.push(
-      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${workerText(allow, attempt.sessionId, attempt.claim.summary)}`
+      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${shown(workerText(allow, attempt.sessionId, attempt.claim.summary))}`
     );
 
   return lines;
@@ -202,7 +214,7 @@ const taskLines = (
   const loop = loopOf(graph, task.id);
 
   lines.push(
-    `${task.id} · ${sourcedText(view.workerText, record.taskSources.get(task.id)?.get(task.title), task.title)} · ${task.kind}${task.final ? " · final: accepting it completes the Constellation" : ""} · ${projection.state} · task revision ${task.revision}${task.round === null ? "" : ` · round ${task.round}`}${projection.blockedBy.length === 0 ? "" : ` · waiting on ${projection.blockedBy.join(", ")}`}`
+    `${task.id} · ${shown(sourcedText(view.workerText, record.taskSources.get(task.id)?.get(task.title), task.title))} · ${task.kind}${task.final ? " · final: accepting it completes the Constellation" : ""} · ${projection.state} · task revision ${task.revision}${task.round === null ? "" : ` · round ${task.round}`}${projection.blockedBy.length === 0 ? "" : ` · waiting on ${projection.blockedBy.join(", ")}`}`
   );
 
   if (view.held?.tasks.has(task.id) === true)
@@ -239,10 +251,10 @@ const inspectionLines = (attempt: Attempt, allow?: WorkerText): ReadonlyArray<st
       "  Inspection pending: an inspector is reading this Claim; it reaches you with the verdict.",
     ]),
     Match.when("approved", () => [
-      `  Inspector approved: ${inspectionReason(inspection, allow) ?? ""}${inspection.mergeRefusal == null ? "" : ` · not merged: ${workerText(allow, inspection.sessionId, inspection.mergeRefusal)}`}`,
+      `  Inspector approved: ${shown(inspectionReason(inspection, allow) ?? "")}${inspection.mergeRefusal == null ? "" : ` · not merged: ${shown(workerText(allow, inspection.sessionId, inspection.mergeRefusal))}`}`,
     ]),
     Match.when("lost", () => [
-      `  Inspection ended without a verdict: ${inspectionReason(inspection, allow) ?? ""}`,
+      `  Inspection ended without a verdict: ${shown(inspectionReason(inspection, allow) ?? "")}`,
     ]),
     Match.orElse(() => [])
   );
@@ -276,7 +288,7 @@ const treeLines = (
   };
 
   for (const group of groups) {
-    if (group !== null) lines.push(group);
+    if (group !== null) lines.push(`Group: ${inline(group)}`);
 
     for (const root of roots.filter((task) => task.group === group))
       append(root, group === null ? 0 : 1);
@@ -301,9 +313,8 @@ const questionLines = (
     .map(({ attemptId, question }) => {
       const attempt = record.graph.attempts.find((a) => a.id === attemptId);
       const route = `${attempt?.taskId ?? attemptId} · to ${question.to}${question.blocking ? " · blocking" : ""}`;
-      const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-      return `Question ${oneLine(question.id)} · ${route}: ${workerText(allow, attempt?.sessionId, oneLine(question.text))}`;
+      return `Question ${frameText(question.id, "folded")} · ${route}: ${shown(workerText(allow, attempt?.sessionId, question.text))}`;
     });
 
 const proposalLines = (
@@ -314,10 +325,10 @@ const proposalLines = (
   [...record.proposals]
     .filter(([, p]) => inScope(p.by))
     .flatMap(([id, proposal]) => {
-      const label = `Proposal ${id} · ${proposal.task.id} · by ${proposal.by}`;
+      const label = `Proposal ${id} · ${inline(proposal.task.id)} · by ${proposal.by}`;
 
       return allowsWorkerText(allow, attemptSource(record.graph.attempts, proposal.by), true)
-        ? [`${label}: ${proposal.task.title}`, ...proposalDetails(proposal.task)]
+        ? [`${label}: ${inline(proposal.task.title)}`, ...proposalDetails(proposal.task)]
         : [`${label}: ${PRIVATE_WORKER_TEXT}`];
     });
 
@@ -333,8 +344,9 @@ export const statusOutline = (
   const inScope = (attemptId: string) => scope === null || scopedAttempt(record, scope, attemptId);
 
   const lines = [
-    `${graph.name} · ${graph.state} · revision ${graph.revision}`,
+    `${inline(graph.name)} · ${graph.state} · revision ${graph.revision}`,
     `Lead: ${graph.leadSessionId}`,
+    ...navigatorDigestLine(record),
   ];
 
   lines.push(...treeLines(record, scope, sessions, host, view));
@@ -351,7 +363,7 @@ export const statusOutline = (
 
   for (const message of record.messages.values())
     lines.push(
-      `Message ${message.id} · ${message.authority} · ${transitState(record, message.id)}: ${sourcedText(view.workerText, record.operatorSources.get(message.id), message.text)}`
+      `Message ${message.id} · ${message.authority} · ${transitState(record, message.id)}:\n${shownBlock(sourcedText(view.workerText, record.operatorSources.get(message.id), message.text))}`
     );
   lines.push(...areaWarnings(record).map((warning) => `Area: ${warning}`));
 
@@ -363,7 +375,10 @@ export const statusOutline = (
   const slots = host === undefined ? null : slotLine(host, graph.id);
 
   if (slots !== null) lines.push(slots);
-  lines.push(`Lead updates queued: ${graph.pendingNotifications.length}`);
+  lines.push(
+    `Lead updates queued: ${graph.pendingNotifications.length}`,
+    ...navigatorDigestLine(record)
+  );
 
   if (
     graph.tasks.length > 0 &&
@@ -375,7 +390,7 @@ export const statusOutline = (
   return lines.join("\n");
 };
 
-const first = (text: string) => text.split("\n")[0]?.trim() ?? "";
+const first = (text: string) => inline(firstLine(text));
 
 const sentBackBy = (by: "user" | "lead" | "inspector" | null) =>
   Match.value(by).pipe(
@@ -396,29 +411,32 @@ const eventLine = (
   const task = (id: string) => record.graph.attempts.find((a) => a.id === id)?.taskId ?? id;
 
   const from = (id: AttemptId | null, text: string) =>
-    workerText(
-      allow,
-      id === null ? undefined : attemptSource(record.graph.attempts, id),
-      first(text)
+    shown(
+      workerText(
+        allow,
+        id === null ? undefined : attemptSource(record.graph.attempts, id),
+        firstLine(text)
+      )
     );
 
   return ConstellationEvent.match(e, {
     ConstellationStarted: () => "Constellation started.",
     ConstellationStateChanged: (x) => `Constellation ${x.state}.`,
     LeadHandoverRequested: (x) => `Handover requested by ${x.from}.`,
-    LeadHandoverCancelled: (x) => `Handover cancelled: ${x.reason}.`,
+    LeadHandoverCancelled: (x) => `Handover cancelled: ${inline(x.reason)}.`,
     LeadChanged: (x) => `Lead changed to ${x.to}.`,
     LeadTargetChanged: (x) =>
-      `Accepts now merge into ${x.branch}${x.leadCheckout === null ? "" : ` at ${x.leadCheckout}`}.${
+      `Accepts now merge into ${inline(x.branch)}${x.leadCheckout === null ? "" : ` at ${inline(x.leadCheckout)}`}.${
         x.unmerged.length === 0
           ? ""
-          : ` ${x.branch} lacks accepted ${x.unmerged.join(", ")}: merge their branches into it.`
+          : ` ${inline(x.branch)} lacks accepted ${x.unmerged.join(", ")}: merge their branches into it.`
       }`,
     TaskDeclared: (x) =>
-      `${x.task.id} declared · ${sourcedText(allow, x.by === "user" ? [] : [lead()], x.task.title)}.`,
+      `${x.task.id} declared · ${shown(sourcedText(allow, x.by === "user" ? [] : [lead()], x.task.title))}.`,
     TaskEdited: (x) => `${x.task.id} edited · deps ${x.task.deps.join(", ") || "none"}.`,
     TaskCanceled: (x) => `${x.taskId} canceled.`,
-    TaskProposed: (x) => `${task(x.by)} proposed ${x.task.id} · ${from(x.by, x.task.title)}.`,
+    TaskProposed: (x) =>
+      `${task(x.by)} proposed ${inline(x.task.id)} · ${shown(workerText(allow, attemptSource(record.graph.attempts, x.by), x.task.title))}.`,
     ProposalAccepted: (x) => `Proposal accepted: ${x.task.id}.`,
     ProposalDeclined: (x) => {
       const reason = first(x.reason);
@@ -444,14 +462,14 @@ const eventLine = (
     AttemptStale: (x) => `${task(x.attemptId)}: Host offline.`,
     AttemptFresh: (x) => `${task(x.attemptId)}: Host back.`,
     AttemptAccepted: (x) =>
-      `${task(x.attemptId)}: accepted at ${x.mergedHead} (${x.evidence}).${(x.findings ?? []).map((f) => ` ${f.message}: ${f.fix}.`).join("")}`,
+      `${task(x.attemptId)}: accepted at ${x.mergedHead} (${x.evidence}).${(x.findings ?? []).map((f) => ` ${inline(f.message)}: ${inline(f.fix)}.`).join("")}`,
     AttemptRejected: (x) =>
       `${task(x.attemptId)}: sent back${sentBackBy(x.by)} · ${sourcedText(allow, record.outcomeSources.get(x.attemptId), first(x.reason))}.`,
     InspectionStarted: (x) => `${task(x.attemptId)}: inspection started on ${x.head}.`,
     InspectionRecorded: (x) =>
-      `${task(x.attemptId)}: inspector ${x.verdict === "approve" ? "approved" : "sent it back"} · ${workerText(allow, record.inspectors.get(x.inspectionId), first(x.reason))}.`,
+      `${task(x.attemptId)}: inspector ${x.verdict === "approve" ? "approved" : "sent it back"} · ${shown(workerText(allow, record.inspectors.get(x.inspectionId), firstLine(x.reason)))}.`,
     InspectionEnded: (x) =>
-      `${task(x.attemptId)}: inspection ended (${x.cause}) · ${x.cause === "lost" ? workerText(allow, record.inspectors.get(x.inspectionId), x.reason) : x.reason}.`,
+      `${task(x.attemptId)}: inspection ended (${x.cause}) · ${shown(x.cause === "lost" ? workerText(allow, record.inspectors.get(x.inspectionId), x.reason) : x.reason)}.`,
     AttemptSettled: (x) =>
       `${task(x.attemptId)}: ${x.outcome}${x.failureKind === null ? "" : ` · ${failureKindLabel(x.failureKind)}`} · ${sourcedText(allow, record.outcomeSources.get(x.attemptId), first(x.reason))}.`,
     GatePromoted: (x) => `Gate ${x.taskId} is ready: every dependency accepted.`,
@@ -459,12 +477,15 @@ const eventLine = (
     LeadNotified: (x) =>
       `Digest ${x.steered ? "steered into your Turn" : "delivered"} · ${x.items.length} item(s)${x.audit === null ? "" : " · stall audit"}.`,
     OperatorMessageSent: (x) =>
-      `Message ${x.id} to ${Match.value(x.target).pipe(
-        Match.tag("Lead", () => "you"),
-        Match.tag("All", () => "all workers"),
-        Match.tag("Worker", (t) => task(t.attemptId)),
-        Match.exhaustive
-      )} · ${sourcedText(allow, record.operatorSources.get(x.id), first(x.text))}.`,
+      x.navigatorReask === true
+        ? null
+        : `Message ${x.id} to ${Match.value(x.target).pipe(
+            Match.tag("Lead", () => "you"),
+            Match.tag("Navigator", () => "the Navigator"),
+            Match.tag("All", () => "all workers"),
+            Match.tag("Worker", (t) => task(t.attemptId)),
+            Match.exhaustive
+          )} · ${shown(sourcedText(allow, record.operatorSources.get(x.id), firstLine(x.text)))}.`,
     WorkerInputDelivered: () => null,
     OperatorMessageHeld: () => null,
     OperatorMessageRouted: () => null,
@@ -477,8 +498,12 @@ const eventLine = (
         Match.orElse(() => first(x.text))
       )}.`,
     NavigatorAttached: () => null,
+    LeadProseChecked: () => null,
     NavigatorReleased: () => null,
-    NavigatorWatched: () => null,
+    NavigatorWatched: (e) =>
+      e.phase === "recovered"
+        ? `Navigator delivery ${e.constellationId}:${e.preparedRevision} was unconfirmed at restart. Read Lead session history for its original Turns.`
+        : null,
     QuestionEscalated: () => null,
     AttemptRecoveryContinued: (x) => `${task(x.attemptId)}: continued after a Daemon restart.`,
     LoopChecked: loopEventLine,
@@ -542,7 +567,8 @@ export const statusSince = (
   });
 
   return [
-    `${graph.name} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
+    `${inline(graph.name)} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
+    ...navigatorDigestLine(record),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),
     `In review: ${
       graph.attempts

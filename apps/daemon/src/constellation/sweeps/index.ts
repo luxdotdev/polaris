@@ -16,11 +16,11 @@ export {
   sharedWorktree,
 } from "./dispatch.ts";
 
-export { pairSelection, sameSweep, sweepPairingOf } from "./pairing.ts";
+export { pairSelection, sameSweep } from "./pairing.ts";
 
 export { agreementLines, constellationAgreements } from "./status.ts";
 
-export { hiddenSweeps, hidesVulnerability, seenBook, textHeld } from "./seenBook.ts";
+export { seenBook, textHeld } from "./seenBook.ts";
 
 export { loopReadingsHeld, seenLoopEvent, seenLoops } from "./seenLoops.ts";
 

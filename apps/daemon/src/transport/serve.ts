@@ -1,4 +1,5 @@
 import { SessionStartRpcHandlers } from "../mcp/sessions/startRpc.ts";
+import { codexBarSettings } from "../usage/sources/settings.ts";
 import { SettingsRpcHandlers } from "../settings/rpc.ts";
 import { SharedMemoryRpcHandlers } from "../sharedMemory/rpc.ts";
 import { lazySharedMemory } from "./lazySharedMemory.ts";
@@ -93,6 +94,7 @@ import { TracingSkillRpcsLive } from "../traces/skill/index.ts";
 import { paths } from "../paths.ts";
 import { daemonLogger, outputRotation } from "../service/outputLog.ts";
 import { startServer } from "./server.ts";
+import { DaemonListening } from "./listening.ts";
 import { ByteStreamRpcsLive } from "./byteStreams.ts";
 import {
   BrowserHosting,
@@ -134,9 +136,18 @@ const bench = process.env.POLARIS_BENCH_HARNESS === "1";
  * The Usage index and the Plan Limit sink the drivers report to, loaded on
  * first use; `usage.watch` seeds Codex's last Plan Limits from its rollout logs.
  */
-const usageServices = lazyUsage(bench ? {} : { planLimitSeed: latestRolloutLimits() }).pipe(
-  Layer.provide(UsageSessions.layer)
-);
+const usageSourceSettings = codexBarSettings();
+
+const benchLimitPath = process.env.POLARIS_BENCH_PLAN_LIMIT_PATH;
+
+const usageServices = lazyUsage(
+  bench ? {} : { planLimitSeed: latestRolloutLimits() },
+  bench ? benchLimitSources(benchLimitPath) : usageSourceSettings
+).pipe(Layer.provide(UsageSessions.layer));
+
+function benchLimitSources(searchPath: string | undefined) {
+  return searchPath ? { searchPath, ...usageSourceSettings } : undefined;
+}
 
 /** The relay sits under the Engine; the hosting it uses is built with the transport and bound below. */
 const hostingSlot = browserHostingSlot();
@@ -376,6 +387,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "linked-devices.relay-url",
   "shares",
   "shares.contributor",
+  "shares.session-attention",
   "presence",
   "client-settings",
   SHARED_MEMORY_CAPABILITY,
@@ -460,6 +472,9 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "terminal",
   "terminal.binary",
   "usage",
+  "usage.plan-limit-sources",
+  "usage.plan-limit-removals",
+  "usage.plan-limit-window-removals",
   "host.resources",
   "host.stats",
   "host-address",
@@ -510,8 +525,12 @@ export const serveProgram = Effect.scoped(
 
     if (!bench) process.env.PATH = userPath({ env: process.env });
 
+    const listening = yield* Deferred.make<void>();
+
     const server = yield* startServer({
-      handlers: daemonHandlers,
+      handlers: daemonHandlers.pipe(
+        Layer.provide(Layer.succeed(DaemonListening)(Deferred.await(listening)))
+      ),
       authorizeActor: authorizeSessionActor,
       capabilities: daemonCapabilities,
       gateway: { port: yield* configuredGatewayPort(paths().config) },
@@ -528,6 +547,7 @@ export const serveProgram = Effect.scoped(
     reportStartupModules();
 
     yield* Effect.logInfo(`polaris Daemon listening on ${server.socketPath}`);
+    yield* Deferred.succeed(listening, undefined);
 
     if (server.gateway !== null)
       yield* Effect.logInfo(`the gateway listens on ${server.gateway.url}`);

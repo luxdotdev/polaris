@@ -4,6 +4,9 @@ import { planLimitNote } from "./cost.ts";
 
 const limit = (harness: "claude" | "codex", status: PlanLimit["status"]) =>
   PlanLimit.make({
+    provider: harness,
+    account: null,
+    source: "harness",
     harness,
     kind: "five-hour",
     scope: null,
@@ -25,4 +28,14 @@ describe("the Plan Limit note", () => {
       "Claude Code is at a Plan Limit"
     );
   });
+});
+
+test("no Reviewer note for an unverified login", () => {
+  const reached = limit("codex", "reached");
+
+  for (const row of [
+    PlanLimit.make({ ...reached, source: "codexbar" }),
+    PlanLimit.make({ ...reached, account: "unverified-account" }),
+  ])
+    expect(planLimitNote("codex", [row])).toBeNull();
 });

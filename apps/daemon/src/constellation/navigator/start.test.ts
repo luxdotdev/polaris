@@ -96,9 +96,11 @@ describe("plan start with a Navigator", () => {
               (tag) => !tags.has(tag)
             )
           ).toEqual([]);
-          expect(turns.map((t) => [t.id, t.prompt, t.status])).toEqual([
-            [`${LEAD}:brief`, "Build the CSV importer.", "working"],
+          expect(turns.map((t) => [String(t.id), t.status])).toEqual([
+            [`${LEAD}:brief`, "working"],
           ]);
+          expect(turns[0]?.prompt).toContain("Build the CSV importer.");
+          expect(turns[0]?.prompt).toContain("Ask for user decisions with the Polaris ask tool.");
           expect(result.constellation?.leadSessionId).toBe(LEAD);
           expect(result.constellation?.navigatorSessionId).toBe(NAV);
           expect(result.constellation?.leadBranch).toBe("feature/importer");
@@ -125,7 +127,8 @@ describe("plan start with a Navigator", () => {
         starter: Starter.cases.AgentSession.make({ sessionId: NAV }),
         harnessCursor: null,
       });
-      expect(ran.map((t) => [t.sessionId, t.prompt])).toEqual([[LEAD, "Build the CSV importer."]]);
+      expect(ran.map((t) => t.sessionId)).toEqual([LEAD]);
+      expect(ran[0]?.prompt).toContain("Build the CSV importer.");
 
       // A restart re-folds the same graph, and a replayed start neither writes nor runs again.
       await run(
@@ -157,7 +160,7 @@ describe("plan start with a Navigator", () => {
 
       expect(prompt).toContain('You are the Lead of the Constellation "Importer".');
       expect(prompt).toContain(`Your Navigator is the session "Ship the importer" (${NAV}).`);
-      expect(prompt).toContain("asking your Navigator what to build");
+      expect(prompt).toContain("message your Navigator with to: navigator to ask what to build");
     });
   });
 

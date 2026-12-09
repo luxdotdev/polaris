@@ -239,13 +239,13 @@ test("dependencies on nested parents unblock Tasks and promote Gates exactly onc
 test("status groups roots and prints the nested tree while Ready excludes containers", () => {
   const record = planned([
     nested(B, Q),
-    new TaskDefinition({ ...taskData(task(P)), group: "Fixes" }),
+    new TaskDefinition({ ...taskData(task(P)), group: "Fixes\nDeferred" }),
     nested(Q, P),
     nested(A, P),
   ]);
 
   const outline = statusOutline(record);
-  expect(outline).toContain("Fixes\n  P ·");
+  expect(outline).toContain('Group: "Fixes\\nDeferred"\n  P ·');
   expect(outline).toContain("\n    Q ·");
   expect(outline).toContain("\n      B ·");
   expect(outline).toContain("\n    A ·");

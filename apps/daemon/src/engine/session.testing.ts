@@ -8,6 +8,7 @@ import { Schema } from "effect";
  */
 import {
   AgentSession,
+  type AttemptId,
   BackgroundTask,
   ApprovalDecision,
   ApprovalRequest,
@@ -27,7 +28,9 @@ import {
   getShortestPaths,
   type TraversalOptions,
 } from "xstate/graph";
+import { withTurnAttempt } from "../store/patch.ts";
 import { lastTurn, type SessionRecord, workingTurn } from "../store/model.ts";
+import { usageLimitOf } from "./limits.ts";
 import {
   decideSession,
   type SessionInput,
@@ -82,6 +85,7 @@ type StepVariant =
   | { readonly type: "failTurn" }
   /** …the Turn stopped at a usage limit. */
   | { readonly type: "limitTurn" }
+  | { readonly type: "stopAtLimit" }
   | { readonly type: "exit" }
   | { readonly type: "crash" }
   /** The Daemon restarts onto the same store. */
@@ -120,6 +124,12 @@ export interface ModelOptions {
   readonly liveCoAttach: boolean;
   /** The Harness can change Model mid-session; without it, `SetModel` is refused once it has a cursor. */
   readonly switchModel: boolean;
+  /** The raw reset hint reported by the fake Harness; defaults to a future reset. */
+  readonly resetHint?: string;
+  /** The assignment at the first Turn and the eligible pin when the native Turn reports. */
+  readonly nativeWorker?:
+    | { readonly owner: AttemptId; readonly pinned: AttemptId | null }
+    | { readonly owner: null; readonly assigned: AttemptId; readonly pinned: AttemptId | null };
 }
 
 const recordOf = (snapshot: ModelSnapshot): SessionRecord | undefined =>
@@ -252,6 +262,15 @@ const firstPending = (record: SessionRecord | undefined) => {
 /** When the model's usage limit resets. */
 export const RESETS_AT = "2026-01-01T05:00:00.000Z";
 
+export const REJECTED_RESET_HINTS = [
+  ["past", "2025-12-31T23:00:00.000Z"],
+  ["malformed", "not-a-reset"],
+] as const;
+
+export const resetHintOf = (options: ModelOptions) => ({
+  resetsAt: options.resetHint ?? RESETS_AT,
+});
+
 const TURN_ERRORS = { complete: null, fail: "the Turn failed", limit: "usage limit" } as const;
 
 const turnEnded = (c: StepContext, end: keyof typeof TURN_ERRORS): Inputs =>
@@ -264,7 +283,16 @@ const turnEnded = (c: StepContext, end: keyof typeof TURN_ERRORS): Inputs =>
           status: end === "complete" ? "completed" : "failed",
           error: TURN_ERRORS[end],
           checkpoint: null,
-          limit: end === "limit" ? { resetsAt: RESETS_AT } : null,
+          limit:
+            end === "limit"
+              ? usageLimitOf({
+                  error: TURN_ERRORS.limit,
+                  hint: resetHintOf(c.options),
+                  harness: c.options.harness,
+                  limits: [],
+                  now: AT,
+                })
+              : null,
           at: AT,
         },
       ];
@@ -378,11 +406,16 @@ const INPUTS = {
   },
   terminalTurn,
   backgroundTurn: (c) =>
-    c.snapshot.live && stateOfModel(c.snapshot) === "idle"
+    c.snapshot.live && ["idle", "limited"].includes(stateOfModel(c.snapshot))
       ? [
           {
             type: "harness.turnStarted",
             turnId: TurnId.make(`auto${c.n}`),
+            pinnedAttemptId: c.options.nativeWorker?.pinned ?? null,
+            assignedAttemptId:
+              c.options.nativeWorker?.owner === null
+                ? c.options.nativeWorker.assigned
+                : (c.options.nativeWorker?.pinned ?? null),
             prompt: "",
             at: AT,
             trigger: TurnTrigger.cases.BackgroundTasksReported.make({
@@ -398,6 +431,10 @@ const INPUTS = {
   complete: (c) => turnEnded(c, "complete"),
   failTurn: (c) => turnEnded(c, "fail"),
   limitTurn: (c) => turnEnded(c, "limit"),
+  stopAtLimit: (c) =>
+    c.snapshot.live && c.working !== undefined
+      ? [{ type: "turn.interrupt", force: false, at: AT }, ...turnEnded(c, "limit")]
+      : [],
   exit: (c) => exited(c, null),
   crash: (c) => exited(c, "boom"),
   restart: (c) =>
@@ -439,8 +476,23 @@ export const stepModel = (
   let live = snapshot.live;
 
   const run = (input: SessionInput) => {
-    const decision = decideSession(machine.context.record ?? undefined, input);
+    const before = machine.context.record;
+    const decision = decideSession(before ?? undefined, input);
     machine = decision.next;
+    const next = machine.context.record;
+
+    // The store stamps each fresh Turn, including native Turns; Continue retains the first stamp.
+    if (next && next.turns.length > (before?.turns.length ?? 0)) {
+      const owner =
+        input.type === "harness.turnStarted"
+          ? options.nativeWorker?.pinned
+          : options.nativeWorker?.owner;
+
+      machine = snapshotOf({
+        ...next,
+        turns: [...next.turns.slice(0, -1), withTurnAttempt(lastTurn(next)!, owner ?? null)],
+      });
+    }
 
     return decision;
   };
@@ -555,6 +607,7 @@ export interface Observed {
   readonly state: SessionState | "new";
   readonly working: boolean;
   readonly last: Turn["status"] | null;
+  readonly limitResetsAt: string | null;
   readonly pending: number;
   /** Background tasks the session lists. */
   readonly background: number;
@@ -565,6 +618,7 @@ export const observe = (record: SessionRecord | undefined, live: boolean): Obser
   state: record?.session.state ?? "new",
   working: record !== undefined && workingTurn(record) !== undefined,
   last: (record && lastTurn(record)?.status) ?? null,
+  limitResetsAt: record?.session.limitResetsAt ?? null,
   pending: record?.pending.size ?? 0,
   background: record?.session.backgroundTasks.length ?? 0,
   live,

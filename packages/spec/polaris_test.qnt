@@ -4,6 +4,7 @@
  * written out by hand; `safety` must hold after every step of it.
  */
 module polaris_test {
+  import quota_ownership.* from "./quota-ownership"
   import polaris(
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = false,
@@ -158,6 +159,7 @@ module polaris_test {
         answers.get("k1") == [],
         viewOf(log, "s1") == {
           turn: "interrupted",
+          owner: Standalone,
           autonomous: false,
           state: "needs-you",
           pending: Set(),
@@ -215,7 +217,7 @@ module polaris_test {
         safety,
       })
 
-  /** A usage limit: the Turn is Interrupted, the session Limited; a restart leaves it, and Continue resumes it. */
+  /** A limit hold survives restart; the reset timer dispatches the same Continue as a Client (ADR 0130). */
   run aUsageLimitWaitsForContinueTest =
     waitingOnApproval
       .then(harnessReports("s1", HTurnLimited))
@@ -242,6 +244,20 @@ module polaris_test {
         viewOf(log, "s1").state == "working",
         harness == Set("s1"),
         witnessLimitContinued,
+        safety,
+      })
+
+  run aStopWinsTheQuotaRaceTest =
+    waitingOnApproval
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch).then(publishBatch)
+      .then(harnessReports("s1", HTurnLimited))
+      .then(commitBatch).then(publishBatch)
+      .expect(all {
+        viewOf(log, "s1").turn == "interrupted",
+        viewOf(log, "s1").state == "idle",
+        viewOf(log, "s1").stopAsked,
+        not(witnessLimited),
         safety,
       })
 
@@ -617,6 +633,38 @@ module polaris_test {
       .expect(viewOf(log, "s1").turns == 2 and viewOf(log, "s1").state == "working" and safety)
       .then(harnessReports("s1", HTurnEnded)).then(commitBatch).then(publishBatch)
       .expect(viewOf(log, "s1").state == "idle" and safety)
+
+  run aNativeBackgroundReportStartsFromLimitedTest =
+    turnRunning
+      .then(harnessReports("s1", HTurnLimited)).then(commitBatch).then(publishBatch)
+      .then(harnessReports("s1", HTurnStarted)).then(commitBatch).then(publishBatch)
+      .expect(viewOf(log, "s1").turns == 2 and viewOf(log, "s1").state == "working" and safety)
+
+  /** Fold the original TurnStarted stamp as if replaying a worker or legacy log. */
+  pure def heldView(owner: OwnerStamp): SessionView = viewOf([
+    { seq: 1, session: "s1", cmd: "k1", kind: TurnStarted({ continued: false, owner: owner }) },
+    { seq: 2, session: "s1", cmd: "", kind: TurnEnded("interrupted") },
+    { seq: 3, session: "s1", cmd: "", kind: StateChanged("limited") },
+  ], "s1")
+
+  run aHeldAttemptNeedsItsOwnLivePinTest = init.expect(all {
+    nativeStartEvents(heldView(AttemptStamp(1)), 2, Pinned(2)) == [],
+    nativeStartEvents(heldView(AttemptStamp(1)), 2, NoAssignment) == [],
+    nativeStartEvents(heldView(AttemptStamp(1)), 2, Pinned(1)) ==
+      [TurnStarted({ continued: false, owner: AttemptStamp(1) }), StateChanged("working")],
+  })
+  run aNewAssignmentRequiresTheReportingHarnessPinTest = init.expect(all {
+    nativeStartEvents(heldView(Standalone), 2, capacityAtCommit(NoAssignment, Unavailable)) == [],
+    nativeStartEvents(heldView(Standalone), 2, capacityAtCommit(NoAssignment, Pinned(2))) == [],
+    nativeStartEvents(heldView(Standalone), 2, capacityAtCommit(Pinned(1), Pinned(2))) == [],
+    nativeStartEvents(heldView(Standalone), 2, capacityAtCommit(Pinned(2), Pinned(2))) ==
+      [TurnStarted({ continued: false, owner: AttemptStamp(2) }), StateChanged("working")],
+  })
+  run aLegacyTurnStaysUnstampedOnManualContinueTest = init.expect(all {
+    nativeStartEvents(heldView(MissingStamp), 2, NoAssignment) == [],
+    decideClient(heldView(MissingStamp), Continue("s1"), "mac") ==
+      Accept([TurnStarted({ continued: true, owner: MissingStamp }), StateChanged("working")]),
+  })
 
   /** ENG-1131: Stop is recorded once, and the Harness that ends the Turn leaves the session Idle. */
   run aStopIsRecordedAndConfirmedTest =
@@ -997,6 +1045,7 @@ module polaris_finding5_test {
 
 /** Finding 2: Archive accepted with a Turn in flight, as In Terminal and Starting did. */
 module polaris_finding2_test {
+  import quota_ownership.* from "./quota-ownership"
   import polaris(
     HOST_FEED_GAPLESS = false,
     ARCHIVE_IGNORES_TURN = true,
@@ -1033,6 +1082,7 @@ module polaris_finding2_test {
       .expect(all {
         viewOf(log, "s1") == {
           turn: "working",
+          owner: Standalone,
           autonomous: false,
           state: "archived",
           pending: Set("r1"),

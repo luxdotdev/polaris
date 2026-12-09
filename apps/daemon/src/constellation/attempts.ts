@@ -1,3 +1,4 @@
+import { frameInline } from "./delivery/framing.ts";
 import {
   Attempt,
   AttemptCause,
@@ -13,11 +14,13 @@ import type { GraphCommand, RecordedCheck } from "../engine/constellation.inputs
 import { questionKey } from "../store/constellation.ts";
 import { attemptData } from "./data.ts";
 import { finalOpen, refuseFinalWaiting } from "./final.ts";
+import { foreignReceipt, receiptBelongsTo } from "./claimDraft.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
-import { enclosingLoop, loopOf } from "./loop/model.ts";
+import { acceptanceLoop, dispatchLoop, enclosingLoop, loopOf } from "./loop/model.ts";
 import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
+import { questionIdPattern } from "./plan.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
 import {
@@ -146,13 +149,13 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
       ? AttemptCause.cases.Superseded.make({ ref: previous.id })
       : prepared.cause;
 
-  const holder = enclosingLoop(d.record.graph.tasks, taskId);
+  const dispatchedInLoop = dispatchLoop(d.record.graph, taskId);
 
   const draft = new Attempt({
     ...attemptData(prepared),
     cause: cause ?? superseded,
-    // An Attempt inside a Loop runs in that Loop's current Round (ADR 0122).
-    round: holder === undefined ? null : (loopOf(d.record.graph, holder.id)?.round ?? null),
+    round: dispatchedInLoop?.round ?? null,
+    dispatchedInLoop,
     startedAt: d.ctx.now,
   });
 
@@ -171,8 +174,18 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
   if (shared !== null) d.reject(shared.code, shared.message, shared.fix);
 
   if (d.findings.length > 0) return;
+  const binding = d.ctx.binding;
+
+  const author =
+    binding.kind === "user"
+      ? { by: "user" as const }
+      : binding.sessionId === d.record.graph.leadSessionId
+        ? { by: "lead" as const }
+        : {};
+
   d.emit(
     ConstellationEvent.cases.AttemptStarted.make({
+      ...author,
       ...d.fields(),
       attempt: draft,
       actor: d.actor(),
@@ -520,7 +533,9 @@ const accept = (
       ...d.fields(),
       attemptId: attempt.id,
       attemptRevision: attempt.revision + 1,
+      by: d.ctx.binding.kind === "user" ? "user" : "lead",
       mergedHead: action.mergedHead,
+      acceptedInLoop: acceptanceLoop(attempt),
       receipts,
       findings: d.ctx.mergeFindings ?? [],
       ...acceptedEvidence(weighed),
@@ -641,6 +656,13 @@ const claimQuestions = (
   const freshQuestions = [];
 
   for (const question of command.claim.questions) {
+    if (!questionIdPattern.test(question.id))
+      d.reject(
+        "E-QUESTION-ID",
+        `Question id ${frameInline(question.id)} may contain only letters, digits, - and _`,
+        "Give each question an id such as q1."
+      );
+
     const existing = d.record.questions.get(questionKey(attempt.id, question.id));
 
     const sameOpen =
@@ -677,8 +699,12 @@ export const rejectedHead = (
       a.claim?.head === head
   );
 
+/** The first line of a send-back reason, quoted, so no line separator starts a row (ENG-1293). */
+const firstLine = (reason: string) =>
+  frameInline(reason.split(/[\n\r\v\f\u0085\u2028\u2029]/u)[0] ?? "");
+
 export const rejectedHeadMessage = (head: string, rejected: Attempt) =>
-  `Head ${head} was sent back on Attempt ${rejected.id}${rejected.rejectionReason === null ? "" : `: ${rejected.rejectionReason.split("\n")[0]}`}`;
+  `Head ${head} was sent back on Attempt ${rejected.id}${rejected.rejectionReason === null ? "" : `: ${firstLine(rejected.rejectionReason)}`}`;
 
 /** A disposition is a decision that names the head; the worker says why it stands unchanged. */
 export const claimDisposes = (claim: Claim) =>
@@ -686,6 +712,13 @@ export const claimDisposes = (claim: Claim) =>
 
 export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, attempt: Attempt) => {
   validateClaimHead(d, command, attempt);
+
+  if (
+    command.claim.receipts.some(
+      (r) => CheckReceipt.guards.Verified(r) && !receiptBelongsTo(r.item, attempt)
+    )
+  )
+    d.findings.push(foreignReceipt());
 
   if (attempt.state !== "working" && attempt.state !== "review")
     d.reject(

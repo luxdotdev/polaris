@@ -4,9 +4,9 @@
  * its replay dropped) the session, runs each Turn as a `session/prompt`, and
  * translates the agent's updates, permission requests and questions into `HarnessEvent`s.
  */
+import { homedir } from "node:os";
 import {
   type ApprovalDecision,
-  ApprovalDecision as Decision,
   harnessEntry,
   type PermissionMode,
   RequestId,
@@ -34,10 +34,15 @@ import {
   type TurnInput,
 } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
+import { sessionAttachments } from "../../constellation/skills/preamble.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
+import { fxCommandReplay } from "./fxCommandReplay.ts";
+import { fxProviderJournal } from "./fxProviderJournal.ts";
+import { fxPromptRetry, fxRetryItem } from "./fxPromptRetry.ts";
+import type { FxCommandOutput } from "./fxCommandResult.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
@@ -46,6 +51,7 @@ import {
   approvalKind,
   autoAllowed,
   describe,
+  permissionDeclined,
   permissionResponse,
 } from "./permissions.ts";
 import { promptBlocks } from "./prompt.ts";
@@ -142,35 +148,29 @@ const harnessError = (harness: AcpHarness, message: string, cause?: unknown) =>
 export const newSession = (
   conn: AgentConnection,
   harness: AcpHarness,
-  cwd: string,
-  mcpServers: ReadonlyArray<P.McpServer> = []
+  params: P.ClientParams["session/new"]
 ) => {
   const entry = harnessEntry(harness.kind);
   const name = entry?.name ?? harness.kind;
 
-  return conn
-    .call("session/new", {
-      cwd,
-      mcpServers: [...mcpServers],
-    } satisfies P.ClientParams["session/new"])
-    .pipe(
-      Effect.catchTag("AgentRpcError", (e) =>
-        Effect.fail(
-          e.code === P.ErrorCode.authRequired
-            ? harnessError(
-                harness,
-                `${name} isn't signed in on this host. ${entry?.setup.signIn ?? ""}`.trim(),
-                e
-              )
-            : harnessError(harness, `session/new: ${e.message}`, e)
-        )
-      ),
-      Effect.flatMap((result) =>
-        Effect.mapError(decodeNew(result), (e) =>
-          harnessError(harness, `Unexpected session/new response from ${name}`, e)
-        )
+  return conn.call("session/new", params).pipe(
+    Effect.catchTag("AgentRpcError", (e) =>
+      Effect.fail(
+        e.code === P.ErrorCode.authRequired
+          ? harnessError(
+              harness,
+              `${name} isn't signed in on this host. ${entry?.setup.signIn ?? ""}`.trim(),
+              e
+            )
+          : harnessError(harness, `session/new: ${e.message}`, e)
       )
-    );
+    ),
+    Effect.flatMap((result) =>
+      Effect.mapError(decodeNew(result), (e) =>
+        harnessError(harness, `Unexpected session/new response from ${name}`, e)
+      )
+    )
+  );
 };
 
 export const openSession = (
@@ -205,8 +205,13 @@ export const openSession = (
     const pending = new Map<RequestId, PendingApproval>();
     /** The MCP server names this session was handed; set once they are built, before any Turn. */
     let injected: ReadonlySet<string> = new Set();
+    let readFxOutput: FxCommandOutput | undefined;
+    let fxRetry: ReturnType<typeof fxPromptRetry> | undefined;
+    let fxJournal: ReturnType<typeof fxProviderJournal> | undefined;
 
     const translator = newTranslator(options.cwd, {
+      harness: harness.kind,
+      fxOutput: (result) => readFxOutput?.(result) ?? null,
       emit,
       onModeChanged: (modeId) => {
         if (modes !== null) modes = { ...modes, currentModeId: modeId };
@@ -241,8 +246,10 @@ export const openSession = (
         resolve: (decision) => {
           const response = permissionResponse(params.options, decision);
 
-          if (Decision.guards.Deny(decision) || response.outcome.outcome === "cancelled")
+          if (permissionDeclined(params.options, response)) {
+            fxRetry?.deny();
             translator.decline(turnId, params.toolCall.toolCallId);
+          }
 
           return response;
         },
@@ -268,6 +275,12 @@ export const openSession = (
       const turnId = activeTurn;
 
       if (turnId === null) return conn.respond(rpcId, permissionCancelled);
+
+      if (fxRetry?.waiting()) {
+        fxRetry.deny();
+
+        return conn.respond(rpcId, permissionCancelled);
+      }
 
       if (committedPermissionMode === undefined)
         return requestPermission(conn, rpcId, params, turnId, permissionMode);
@@ -321,24 +334,44 @@ export const openSession = (
       Effect.runFork(Effect.ignore(Option.getOrElse(handled, () => refuse(conn, rpcId, method))));
     };
 
-    const route = (conn: AgentConnection, sessionId: string, isReplaying: () => boolean) =>
-      conn.route(sessionId, {
+    const route = (conn: AgentConnection, sessionId: string, isReplaying: () => boolean) => {
+      if (harness.kind === "fx") {
+        const home = harness.configDir(process.env, homedir());
+        readFxOutput = fxCommandReplay(home, sessionId);
+        fxJournal = fxProviderJournal(home, sessionId);
+      }
+
+      return conn.route(sessionId, {
         onUpdate: (raw) => {
           const update = decodeUpdate(raw);
 
           if (Option.isSome(update) && !isReplaying()) translator.update(activeTurn, update.value);
+
           const commands = decodeCommands(raw);
 
           if (Option.isSome(commands))
             config.commands?.record(options.cwd, commands.value, harness.hiddenCommands);
         },
         onRequest: (id, method, params) => onRequest(conn, id, method, params),
+        onCursorTodos: (update) => {
+          if (activeTurn !== null && !isReplaying())
+            translator.updateCursorTodos(activeTurn, update);
+        },
       });
+    };
 
     // --- Start or resume -------------------------------------------------
     // Rebuilt on every open: a resumed session gets its MCP servers and context again.
     const polaris = yield* acpMcpServers(config.bridge, config.toolServers ?? {}, harness, options);
     const mcpServers = [...polaris.mcpServers];
+
+    const sessionParams: P.ClientParams["session/new"] = { cwd: options.cwd, mcpServers };
+
+    if (
+      harness.kind === "fx" &&
+      sessionAttachments(options).some((attachment) => attachment.role === "Worker")
+    )
+      sessionParams._meta = { fx: { profileMcpServers: true } };
 
     injected = new Set(mcpServers.map((server) => server.name));
 
@@ -350,13 +383,13 @@ export const openSession = (
 
         if (cursor === null || (!canResume && !canLoad)) {
           if (requireResume) return yield* fail(`${name} cannot resume this session after restart`);
-          const session = yield* newSession(conn, harness, options.cwd, mcpServers);
+          const session = yield* newSession(conn, harness, sessionParams);
           yield* route(conn, session.sessionId, () => false);
 
           return session;
         }
 
-        const params = { sessionId: cursor, cwd: options.cwd, mcpServers };
+        const params = { sessionId: cursor, ...sessionParams };
         let replaying = !canResume;
         yield* route(conn, cursor, () => replaying);
 
@@ -390,6 +423,7 @@ export const openSession = (
     const finish = (error: string | null) => {
       if (finished) return;
       finished = true;
+      fxRetry?.stop();
       emit(HarnessEvent.Exited({ error }));
       Queue.endUnsafe(events);
     };
@@ -401,6 +435,7 @@ export const openSession = (
 
     const signalShutdown = Effect.suspend(() => {
       shuttingDown = true;
+      fxRetry?.stop();
 
       return stopProcess;
     });
@@ -603,43 +638,83 @@ export const openSession = (
         yield* withdraw(agent.conn, (approval) => approval.turnId === turnId);
         translator.endTurn(turnId);
         activeTurn = null;
+        fxRetry = undefined;
         emit(HarnessEvent.TurnEnded({ turnId, ...end }));
       });
 
     let preamble: P.PromptBlock[] = [{ type: "text", text: polaris.context }];
 
+    const workerGuards = sessionAttachments(options).flatMap((attachment) =>
+      attachment.workerRetryGuard === undefined ? [] : [attachment.workerRetryGuard]
+    );
+
+    const prompt = (
+      turnId: TurnId,
+      blocks: ReadonlyArray<P.PromptBlock>,
+      canDeliver: Effect.Effect<boolean>,
+      delivery: TurnDelivery | undefined
+    ) => {
+      const { conn, sessionId } = agent;
+
+      if (fxRetry === undefined || fxJournal === undefined)
+        return conn
+          .request("session/prompt", { sessionId, prompt: [...blocks] })
+          .pipe(Effect.map(Option.some));
+
+      return fxRetry
+        .run(blocks, {
+          journal: fxJournal,
+          prompt: (content) => conn.call("session/prompt", { sessionId, prompt: [...content] }),
+          canDeliver,
+          awaitStop: delivery?.awaitStop ?? Effect.never,
+          guards: Effect.gen(function* () {
+            const attempt = yield* delivery?.retryGuard ?? Effect.succeed(null);
+            const bindings = yield* Effect.all(workerGuards);
+
+            return attempt === null ? bindings : [...bindings, attempt];
+          }),
+          noPendingApprovals: () => pending.size === 0,
+          onRetry: (count) => {
+            translator.endTurn(turnId);
+            emit(HarnessEvent.ItemCompleted({ turnId, item: fxRetryItem(turnId, count) }));
+          },
+        })
+        .pipe(
+          Effect.catchTag("AgentRpcError", (error) =>
+            Effect.fail(fail(`session/prompt: ${error.message} (code ${error.code})`, error))
+          )
+        );
+    };
+
+    const interrupted: TurnEnd = { status: "interrupted", error: null };
+
     const runPrompt = (
       input: TurnInput,
       blocks: ReadonlyArray<P.PromptBlock>,
-      canDeliver: Effect.Effect<boolean>
+      canDeliver: Effect.Effect<boolean>,
+      delivery: TurnDelivery | undefined
     ) =>
-      Effect.flatMap(canDeliver, (ready) => {
-        if (!ready || shuttingDown)
-          return endTurn(input.turnId, { status: "interrupted", error: null });
+      Effect.gen(function* () {
+        if (!(yield* canDeliver) || shuttingDown || fxRetry?.isStopped())
+          return yield* endTurn(input.turnId, interrupted);
 
         const context = preamble;
         preamble = [];
         emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
 
-        return agent.conn
-          .request("session/prompt", {
-            sessionId: agent.sessionId,
-            prompt: [...context, ...blocks],
-          } satisfies P.ClientParams["session/prompt"])
-          .pipe(
-            Effect.map((result) =>
-              Option.match(decodePrompt(result), {
-                onNone: () => turnEnd(name, "end_turn"),
-                onSome: ({ stopReason }) => turnEnd(name, stopReason),
-              })
-            ),
-            Effect.catch((e) => Effect.succeed({ status: "failed" as const, error: e.message })),
-            Effect.flatMap((end) =>
-              Effect.flatMap(canDeliver, (ready) =>
-                endTurn(input.turnId, ready ? end : { status: "interrupted", error: null })
-              )
-            )
-          );
+        const end = yield* prompt(input.turnId, [...context, ...blocks], canDeliver, delivery).pipe(
+          Effect.map((result) =>
+            Option.match(result, {
+              onNone: () => interrupted,
+              onSome: (payload) =>
+                turnEnd(name, Option.getOrNull(decodePrompt(payload))?.stopReason ?? "end_turn"),
+            })
+          ),
+          Effect.catch((e) => Effect.succeed({ status: "failed" as const, error: e.message }))
+        );
+
+        const ready = (yield* canDeliver) && !fxRetry?.isStopped();
+        yield* endTurn(input.turnId, ready ? end : interrupted);
       });
 
     const sendTurn = (input: TurnInput, delivery?: TurnDelivery) =>
@@ -665,16 +740,19 @@ export const openSession = (
           const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
           committedPermissionMode = delivery?.permissionMode;
           activeTurn = input.turnId;
+          fxRetry = harness.kind === "fx" ? fxPromptRetry() : undefined;
 
           // Check for a committed Stop and write the prompt before reacting to session/cancel.
-          yield* Effect.forkIn(runPrompt(input, blocks, canDeliver), scope, {
+          yield* Effect.forkIn(runPrompt(input, blocks, canDeliver, delivery), scope, {
             startImmediately: true,
           });
         })
       );
 
     const interrupt = Effect.suspend(() =>
-      activeTurn === null ? Effect.void : cancel(agent.conn, agent.sessionId, activeTurn)
+      activeTurn === null || fxRetry?.stop()
+        ? Effect.void
+        : cancel(agent.conn, agent.sessionId, activeTurn)
     );
 
     const respond = (requestId: RequestId, decision: ApprovalDecision) =>

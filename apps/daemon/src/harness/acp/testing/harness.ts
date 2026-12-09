@@ -2,11 +2,11 @@
  * Test helpers: the fake agent as a Harness binary running one scenario, the
  * messages it received, and a session's events as they arrive.
  */
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Schema, Stream } from "effect";
-import type { HarnessEvent, HarnessSession } from "../../HarnessDriver.ts";
+import { HarnessEvent, type HarnessSession } from "../../HarnessDriver.ts";
 import type { Scenario } from "./fakeAgent.ts";
 
 const Received = Schema.Struct({
@@ -39,6 +39,7 @@ export const fakeBinary = (scenario: Scenario): FakeBinary => {
   const log = join(dir, "received.jsonl");
   const agent = join(import.meta.dir, "fakeAgent.ts");
 
+  if (scenario.fxJournal) mkdirSync(join(dir, "fx"));
   writeFileSync(scenarioPath, JSON.stringify(scenario));
   writeFileSync(log, "");
   const binary = process.platform === "win32" ? windowsBinary(dir) : join(dir, "copilot");
@@ -84,6 +85,13 @@ export interface Collected {
   readonly waitFor: (tag: HarnessEvent["_tag"], count?: number) => Promise<HarnessEvent>;
 }
 
+/** An event's tag, with the error a Turn or the agent ended with. */
+const describeEvent = (event: HarnessEvent): string =>
+  (HarnessEvent.$is("TurnEnded")(event) || HarnessEvent.$is("Exited")(event)) &&
+  event.error !== null
+    ? `${event._tag}: ${event.error}`
+    : event._tag;
+
 /** Drains a session's events into an array as they arrive. */
 export const collect = (session: HarnessSession): Collected => {
   const events: Array<HarnessEvent> = [];
@@ -94,6 +102,13 @@ export const collect = (session: HarnessSession): Collected => {
       Effect.sync(() => {
         events.push(event);
 
+        // Names an agent's unexpected end (exit code, signal, stderr tail) next to a CI failure.
+        if (HarnessEvent.$is("Exited")(event) && event.error !== null)
+          console.error(`fake agent exited: ${event.error}`);
+
+        if (HarnessEvent.$is("TurnEnded")(event) && event.error !== null)
+          console.error(`Turn ${event.turnId} ended ${event.status}: ${event.error}`);
+
         for (const wake of waiters.splice(0)) wake();
       })
     )
@@ -102,7 +117,7 @@ export const collect = (session: HarnessSession): Collected => {
   const waitFor = (tag: HarnessEvent["_tag"], count = 1): Promise<HarnessEvent> =>
     new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        reject(new Error(`no ${tag} in ${JSON.stringify(events.map((e) => e._tag))}`));
+        reject(new Error(`no ${tag} in ${JSON.stringify(events.map(describeEvent))}`));
       }, 5_000);
 
       const check = () => {

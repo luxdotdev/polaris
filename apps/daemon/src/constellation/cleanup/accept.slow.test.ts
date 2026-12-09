@@ -7,6 +7,7 @@ import {
   AttemptId,
   CommandId,
   ConstellationSettings,
+  ConstellationTransferError,
   DomainEvent,
   PlanOperation,
   type PreparedWorktree,
@@ -15,10 +16,12 @@ import {
   TaskDefinition,
   TaskId,
   Workspace,
+  Worktree,
   WorktreeRequest,
 } from "@polaris/protocol";
 import { Effect, Layer, Struct } from "effect";
 import { AT, C, CID, draft, HOST, LEAD, report, WS } from "../../engine/constellation.testing.ts";
+import { worktreeIdFor } from "../../engine/decider.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import {
@@ -27,6 +30,7 @@ import {
   type ConstellationRuntimeService,
 } from "../runtime.ts";
 import { Constellations } from "../service.ts";
+import { leadCheckout } from "../leadCheckout.ts";
 import { withWorktreePreparation } from "../transfers/preparation.ts";
 import { TransferStorage } from "../transfers/storage.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
@@ -245,15 +249,37 @@ test("accepting the final Task merges, completes, and removes its worktree; the 
   await run(
     Effect.gen(function* () {
       const { graphs, placed } = yield* start([finalA]);
+      const store = yield* EventStore;
+      const worktreeId = worktreeIdFor(placed.worktree);
+      yield* store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.succeed([
+            DomainEvent.cases.WorktreeDetected.make({
+              worktree: new Worktree({
+                id: worktreeId,
+                workspaceId: WS,
+                path: placed.worktree,
+                branch: placed.branch,
+                head: placed.base,
+                createdBySessionId: WORKER,
+                isMain: false,
+              }),
+            }),
+          ]),
+      });
       const result = yield* settle(graphs, A, workerA(placed), work(placed));
+      expect((yield* store.model).worktrees.has(worktreeId)).toBe(false);
 
       expect(result.constellation?.state).toBe("completed");
       expect(result.summary).toContain(
-        `Worktree cleanup: removed 1, kept 0 (branches kept).\n- removed A ${tree}`
+        `Worktree cleanup: removed 1, kept 0 (branches kept).\n- removed A ${JSON.stringify(tree)}`
       );
       expect(existsSync(tree)).toBe(false);
       expect(branchExists(lead, placed.branch)).toBe(true);
-      expect((yield* graphs.status(user, CID, false)).summary).toContain(`- removed A ${tree}`);
+      expect((yield* graphs.status(user, CID, false)).summary).toContain(
+        `- removed A ${JSON.stringify(tree)}`
+      );
     })
   );
 });
@@ -271,13 +297,18 @@ test("accepting the Gate removes the worktree of the Task it merges, not before"
       expect(acceptedA.summary).not.toContain("Worktree cleanup");
       expect(existsSync(tree)).toBe(true);
 
-      const mainHead = git(lead, "rev-parse", "HEAD");
-      const gate = { id: "g1", session: LEAD, worktree: lead, branch: "main", base: mainHead };
-      const acceptedG = yield* settle(graphs, G, gate, mainHead);
+      const worktree = yield* Effect.promise(() => leadCheckout(acceptedA.constellation!, lead));
 
-      expect(acceptedG.summary).toContain(`- removed A ${tree}`);
+      if (worktree instanceof ConstellationTransferError) throw worktree;
+
+      const head = git(worktree, "rev-parse", "HEAD");
+      const branch = git(worktree, "branch", "--show-current");
+      const gate = { id: "g1", session: LEAD, worktree, branch, base: head };
+      const acceptedG = yield* settle(graphs, G, gate, head);
+
+      expect(acceptedG.summary).toContain(`- removed A ${JSON.stringify(tree)}`);
       expect(existsSync(tree)).toBe(false);
-      expect(existsSync(join(lead, "a.txt"))).toBe(true);
+      expect(existsSync(join(worktree, "a.txt"))).toBe(true);
     })
   );
 });
@@ -295,7 +326,7 @@ test("a removal that fails leaves the completion committed and lists the worktre
       const result = yield* settle(graphs, A, workerA(placed), head);
 
       expect(result.constellation?.state).toBe("completed");
-      expect(result.summary).toContain(`- kept A ${tree}: The removal failed:`);
+      expect(result.summary).toContain(`- kept A ${JSON.stringify(tree)}: "The removal failed:`);
       expect((yield* graphs.status(user, CID, true)).constellation?.state).toBe("completed");
       // git deletes what it can first; on Windows the read-only attribute blocks only the rmdir.
       expect(existsSync(join(tree, "cache"))).toBe(true);

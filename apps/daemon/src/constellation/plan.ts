@@ -11,6 +11,7 @@ import { validateFinal } from "./final.ts";
 import { declaredTaskData, patchedTaskData, taskData } from "./data.ts";
 import { stampRounds, validateLoops } from "./loop/plan.ts";
 import { GraphDecision } from "./decision.ts";
+import { frameInline } from "./delivery/framing.ts";
 import { cancelBlockTarget } from "./blocked.ts";
 import { latestAttempt } from "./projections.ts";
 import { cancelSubtrees, effectiveDeps, validateParents } from "./parents.ts";
@@ -43,10 +44,41 @@ const validateWaitCycles = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
   }
 };
 
+/** A Task id as a refusal shows it: bare when valid, quoted when a proposal or legacy record carries any other text. */
+export const taskRef = (id: string) => (taskIdPattern.test(id) ? id : frameInline(id));
+
+/** A question id names the question in refusals and answers, so it follows the Task id rule. */
+export const questionIdPattern = taskIdPattern;
+
+/** A question id as a refusal shows it: bare when valid, quoted when a legacy record holds other text. */
+export const questionRef = (id: string) => (questionIdPattern.test(id) ? id : frameInline(id));
+
 /** A new Task id names worktree and branch path components, so dispatch could not use any other (ENG-741). */
 export const validateTaskId = (d: GraphDecision, id: string, fix: string) => {
   if (!taskIdPattern.test(id))
-    d.reject("E-TASK-ID", `Task id ${id} may contain only letters, digits, - and _`, fix);
+    d.reject(
+      "E-TASK-ID",
+      `Task id ${frameInline(id)} may contain only letters, digits, - and _`,
+      fix
+    );
+};
+
+const suggestedId = (id: string) => id.replace(/[^A-Za-z0-9_-]+/g, "-");
+
+/** A proposal's id, deps and parent follow plan's rule, refused when the worker proposes (ENG-1293). */
+type TaskDefinitionIds = {
+  readonly id: string;
+  readonly deps?: ReadonlyArray<string> | undefined;
+  readonly parent?: string | null | undefined;
+};
+
+export const validateProposedIds = (d: GraphDecision, task: TaskDefinitionIds) => {
+  for (const id of [task.id, ...(task.deps ?? []), ...(task.parent == null ? [] : [task.parent])])
+    validateTaskId(
+      d,
+      id,
+      "Propose again with an id, deps and parent made of letters, digits, - and _ only."
+    );
 };
 
 /** Validate the resulting graph, so forward references and removing a dependency in the same batch work. */
@@ -61,24 +93,26 @@ export const validateGraph = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
     if (task.kind === "gate" && task.inspect !== null)
       d.reject(
         "E-INSPECT-GATE",
-        `Gate ${task.id} cannot be marked for Inspection`,
-        `Remove inspect from ${task.id}; the Lead carries a Gate itself.`
+        `Gate ${taskRef(task.id)} cannot be marked for Inspection`,
+        `Remove inspect from ${taskRef(task.id)}; the Lead carries a Gate itself.`
       );
 
     for (const dep of effectiveDeps(tasks, task.id)) {
       const dependency = byId.get(dep);
 
+      const [id, ref] = [taskRef(task.id), taskRef(dep)];
+
       if (dependency === undefined)
         d.reject(
           "E-DEP-UNKNOWN",
-          `${task.id} depends on unknown Task ${dep}`,
-          `Add ${dep} or remove it from ${task.id}'s dependencies.`
+          `${id} depends on unknown Task ${ref}`,
+          `Add ${ref} or remove it from ${id}'s dependencies.`
         );
       else if (dependency.canceled)
         d.reject(
           "E-CANCEL-DEPENDENTS",
-          `${dep} is canceled but ${task.id} depends on it`,
-          `Remove ${dep} from ${task.id}, or cancel ${task.id} in the same batch.`
+          `${ref} is canceled but ${id} depends on it`,
+          `Remove ${ref} from ${id}, or cancel ${id} in the same batch.`
         );
     }
   }
@@ -101,8 +135,6 @@ const declare = (d: GraphDecision, candidate: Map<TaskId, Task>, task: Task) => 
     else candidate.set(worker.id, worker);
   }
 };
-
-const suggestedId = (id: string) => id.replace(/[^A-Za-z0-9_-]+/g, "-");
 
 /** A Navigator never edits the graph: its start carries a brief, and the new Lead plans (ADR 0124). */
 const refuseNavigatorGraph = (d: GraphDecision, command: GraphCommand<"Plan">) => {
@@ -146,7 +178,7 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
     const current = candidate.get(id);
     PlanOperation.match(op, {
       Add: ({ task }) => {
-        validateTaskId(d, id, `Declare ${id} with an id such as ${suggestedId(id)}.`);
+        validateTaskId(d, id, `Declare ${frameInline(id)} with an id such as ${suggestedId(id)}.`);
 
         if (current !== undefined)
           d.reject(
@@ -245,8 +277,8 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
           d.emit(
             ConstellationEvent.cases.TaskDeclared.make({
               ...d.fields(),
-              task: declarations.get(declared.id) ?? declared,
               by,
+              task: declarations.get(declared.id) ?? declared,
             })
           );
       },
@@ -255,7 +287,7 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
         const task = declarations.get(taskId);
 
         if (task === undefined) return;
-        d.emit(ConstellationEvent.cases.TaskEdited.make({ ...d.fields(), task, by }));
+        d.emit(ConstellationEvent.cases.TaskEdited.make({ ...d.fields(), by, task }));
         const worker = latestAttempt(d.record.graph, taskId);
 
         if (worker?.state === "working" && old?.brief !== task.brief) {

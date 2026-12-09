@@ -6,6 +6,7 @@ import { profileAttach } from "./profileAttachScene.ts";
  */
 import {
   Capability,
+  ContextUsage,
   HARNESS_CATALOGUE,
   type HarnessStatus,
   HostId,
@@ -14,7 +15,7 @@ import {
   Workspace,
   WorkspaceId,
   Worktree,
-  type SessionId,
+  SessionId,
 } from "@polaris/protocol";
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand/vanilla";
@@ -74,6 +75,7 @@ import {
 import { pickTab } from "../output/front/index.ts";
 import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
+import { todosAntigravity, todosLong } from "./todosScene.ts";
 import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
 import { showOutput } from "../output/actions.ts";
 import { dataApproval } from "./dataApprovalScene.ts";
@@ -85,7 +87,7 @@ import { recordBanner } from "../banners.ts";
 import { isSteerRecallScene, previewDispatch, STEER_RECALL_SCENES } from "./steerRecallScene.ts";
 import { isSecurityScene, SECURITY_SCENES, securityModels } from "./securityScene.ts";
 import { WORST_SCENES, worstState } from "./worstScene.ts";
-import { isUsage, LIMITS, usageLimits } from "./usageScene.ts";
+import { isUsage, LIMITS, LOW_USAGE_SCENES, lowUsageLimits, usageLimits } from "./usageScene.ts";
 import { SITE_SCENES, sitePatch, type SiteScene, siteState } from "./siteScene.ts";
 import {
   WORST_CONVERSATION_SCENES,
@@ -170,6 +172,27 @@ const windowsWorktree = new Worktree({
   isMain: true,
 });
 
+/** The planning session at rest, before its todo list; its context at 95% on `low-usage-context`. */
+const lowUsage = (scene: (typeof LOW_USAGE_SCENES)[number]): SessionModel => {
+  const full = scene === "low-usage-context";
+  const m = planning();
+  const s = m.session;
+
+  if (s === null) return m;
+
+  const contextUsage = full
+    ? new ContextUsage({ usedTokens: 190_000, windowTokens: 200_000 })
+    : s.contextUsage;
+
+  const id = SessionId.make(`s-${scene}`);
+
+  return {
+    ...m,
+    turns: m.turns.slice(0, -1),
+    session: { ...s, id, title: "Session rows v3", state: "idle", contextUsage },
+  };
+};
+
 const SCENES = {
   session: planning,
   items: itemsScene,
@@ -205,6 +228,11 @@ const SCENES = {
   "traces-output": tracesOutput,
   shared,
   "shared-recall": sharedRecall,
+  "todos-antigravity": () => todosAntigravity(),
+  "todos-long": todosLong,
+  "low-usage": () => lowUsage("low-usage"),
+  "low-usage-context": () => lowUsage("low-usage-context"),
+  "low-usage-status": () => lowUsage("low-usage-status"),
 } as const;
 
 const SCENE_NAMES = [
@@ -241,6 +269,9 @@ const SCENE_NAMES = [
   "traces-output",
   "shared",
   "shared-recall",
+  "todos-antigravity",
+  "todos-long",
+  ...LOW_USAGE_SCENES,
   "new",
   "new-docs",
   "new-docs-kept",
@@ -374,7 +405,10 @@ const feed = (scene: Scene, kind: SubscriptionKind): ReadonlyArray<unknown> => {
 
   if (kind === "traces.watch") return [fixtureSnapshot("traces")];
 
-  return kind === "plan-limits" ? LIMITS : [];
+  if (kind !== "plan-limits") return [];
+  const limits = scene.startsWith("low-usage") ? lowUsageLimits(scene) : LIMITS;
+
+  return limits.map((limit) => UsageStreamItem.cases.PlanLimitChanged.make({ limit }));
 };
 
 /** The scene's Turn patch: a site scene's own, else the planning session's. */

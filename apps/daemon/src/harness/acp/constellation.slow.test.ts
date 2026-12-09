@@ -401,6 +401,9 @@ test.each([
           "--permission-mode",
           argvMode,
         ]);
+        expect(sent(fake.received(), "session/new")?._meta).toEqual({
+          fx: { profileMcpServers: true },
+        });
         const outcome = decodeOutcome(sent(fake.received(), "fake/mcp"));
         expect(outcome.list.result.tools.map(({ name }) => name)).toEqual(WORKER_TOOL_NAMES);
         expect(outcome.call.result.content[0]?.text).toStartWith("Claim recorded for review:");

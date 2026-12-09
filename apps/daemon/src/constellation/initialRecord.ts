@@ -12,6 +12,7 @@ export const initialRecord = (graph: Constellation): ConstellationRecord => ({
   questions: new Map(),
   messages: new Map(),
   sentMessages: new Map(),
+  broadcastAttempts: new Map(),
   outcomeSources: new Map(),
   operatorSources: new Map(),
   messageTargets: new Map(),

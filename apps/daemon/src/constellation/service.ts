@@ -1,4 +1,6 @@
+import { taskRef } from "./plan.ts";
 import {
+  type Attempt,
   type Capability,
   type CommandId,
   ConstellationCommand,
@@ -6,7 +8,6 @@ import {
   ConstellationResult,
   ConstellationProposal,
   type ConstellationRejected,
-  ConstellationSettings,
   type CheckReceipt,
   type Sequence,
   type SessionId,
@@ -22,11 +23,10 @@ import type {
 } from "../engine/constellation.inputs.ts";
 import { type ConstellationRecord, graphEvent, stampKey } from "../store/constellation.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { eventCapability, type ReadModel } from "../store/model.ts";
-import { getDefaults, navigatorOnStart } from "./defaults.ts";
+import { eventCapability, type ReadModel, workingTurn } from "../store/model.ts";
 import { resolveHeads } from "./heads.ts";
 import { IDLE_NEXT } from "./nextStep.ts";
-import { constellationRoleFinding, finding, refusal } from "./decision.ts";
+import { finding, refusal } from "./decision.ts";
 import { checkPlacedWorkerModes } from "./permissionCeiling.ts";
 import { navigatorStateOf } from "./messages.ts";
 import { ConstellationBranchStatus } from "./transfers/branches.ts";
@@ -37,6 +37,7 @@ import { emptyResources } from "../resources/model.ts";
 import { HostResources } from "../resources/service.ts";
 import { type HostSlots } from "./slots.ts";
 import { statusOutline, statusSince } from "./status.ts";
+import { statusRetries } from "./statusRetries.ts";
 import { projectRejection, projectStatus, withWorkerText } from "./statusPrivacy.ts";
 import { ignoredTierNotes } from "./serviceTier.ts";
 import { selfDispatchNotes } from "./selfDispatch.ts";
@@ -76,6 +77,10 @@ import {
   runLeadBrief,
   withNavigatorRelease,
 } from "./navigator/index.ts";
+
+import { Availability } from "../harness/availability/Availability.ts";
+import { HarnessRegistry } from "../services.ts";
+import { navigatorStartSettings, validateStarter } from "./navigator/startCheck.ts";
 
 export const canRead = (binding: ConstellationBinding, record: ConstellationRecord) =>
   binding.kind === "user" ||
@@ -158,7 +163,7 @@ const references = (command: ConstellationCommand): ReadonlyArray<CheckReceipt> 
   if (Predicate.isTagged(command, "Review") && Predicate.isTagged(command.action, "Accept"))
     return command.action.receipts;
 
-  return Predicate.isTagged(command, "WorkerClaim") ? command.claim.receipts : [];
+  return [];
 };
 
 const occupied = (model: ReadModel, id: ConstellationId) =>
@@ -203,6 +208,13 @@ const make = Effect.gen(function* () {
   const runtime = yield* ConstellationRuntime;
   const liveness = yield* ConstellationLiveness;
   const branches = yield* ConstellationBranchStatus;
+
+  // MCP commands run outside this Layer. Keep the services, not a snapshot of their data.
+  const seatServices = {
+    availability: Option.getOrUndefined(yield* Effect.serviceOption(Availability)),
+    registry: Option.getOrUndefined(yield* Effect.serviceOption(HarnessRegistry)),
+  };
+
   // Absent only where no Harness runs Turns; the Lead's first Turn is then committed, not run.
   const sessionEffects = yield* Effect.serviceOption(ConstellationSessionEffects);
   // Absent where no worktrees are placed: no worktree cleanup runs, so none is reported.
@@ -256,7 +268,11 @@ const make = Effect.gen(function* () {
 
     if (task !== undefined && !record.graph.tasks.some((t) => t.id === task))
       return yield* refusal(record, [
-        finding("E-TASK-UNKNOWN", `Task ${task} does not exist`, "Read status for the Task ids."),
+        finding(
+          "E-TASK-UNKNOWN",
+          `Task ${taskRef(task)} does not exist`,
+          "Read status for the Task ids."
+        ),
       ]);
     const observed = yield* liveness.read(record);
 
@@ -274,6 +290,9 @@ const make = Effect.gen(function* () {
       sessions: model.sessions,
       now: Date.now(),
       liveness: observed,
+      providerRetries: yield* statusRetries(store, model, record, hostId, view).pipe(
+        Effect.orElseSucceed(() => new Map())
+      ),
       agreements: constellationAgreements(model.vulnerabilities, record.graph).filter(
         (agreement) => !visibility.hidesAgreement(id, agreement.taskId)
       ),
@@ -465,6 +484,67 @@ const make = Effect.gen(function* () {
 
     const input = yield* resolveHeads(before, hostId, given);
 
+    const { defaults, navigatorOn, navigatorLead } = yield* navigatorStartSettings(
+      seatServices,
+      before,
+      binding,
+      input
+    );
+
+    const decide = (
+      model: ReadModel,
+      prepared: VerdictPreparation,
+      recorded: ReadonlyArray<RecordedCheck>
+    ) => {
+      const record = model.constellations.get(input.constellationId);
+
+      const resourceHolders = [...(model.hostResources?.resources.values() ?? [])].map(
+        (resource) => ({
+          hostId: resource.hostId,
+          name: resource.name,
+          holders: [...(model.hostResources?.leases.values() ?? [])].filter(
+            (lease) => lease.resource === resource.name
+          ).length,
+        })
+      );
+
+      const askingLead =
+        Predicate.isTagged(input, "LeadAsk") && record !== undefined
+          ? model.sessions.get(record.graph.leadSessionId)
+          : undefined;
+
+      const ctx: ConstellationContext = {
+        ...prepared,
+        binding,
+        hostId,
+        now: new Date().toISOString(),
+        recordedChecks: recorded,
+        resourceHolders,
+        defaults,
+        occupiedSessions: occupied(model, input.constellationId),
+        offlineSessionIds: new Set(),
+        navigatorState: navigatorStateOf(model.sessions, record?.graph),
+        leadTurnId: askingLead === undefined ? undefined : workingTurn(askingLead)?.id,
+        commanded: true,
+      };
+
+      return record === undefined && navigatorStarts(input, navigatorOn)
+        ? decideNavigatorStart(model, input, ctx, navigatorLead)
+        : withNavigatorRelease(record, decideConstellation(record, input, ctx));
+    };
+
+    // Validate a new graph before preparing its integration worktree outside the store batch.
+    if (
+      Predicate.isTagged(input, "Plan") &&
+      input.start !== undefined &&
+      !before.constellations.has(input.constellationId)
+    ) {
+      yield* validateStarter(before, binding, input);
+      const preflight = decide(before, nothingPrepared, []);
+
+      if (preflight.rejection !== null) return yield* preflight.rejection;
+    }
+
     const prepared: VerdictPreparation = Predicate.isTagged(input, "Inspect")
       ? yield* prepareVerdict(
           runtime,
@@ -480,19 +560,6 @@ const make = Effect.gen(function* () {
         ? nothingPrepared
         : yield* runtime.prepare(binding, input, before, commandId);
 
-    const defaults =
-      Predicate.isTagged(input, "Plan") &&
-      input.start !== undefined &&
-      input.start.settings === undefined
-        ? yield* getDefaults
-        : ConstellationSettings.make({});
-
-    // The start's own settings decide; left unsaid, the Host's toggle does (ADR 0124).
-    const navigatorOn =
-      Predicate.isTagged(input, "Plan") && input.start !== undefined
-        ? (input.start.settings?.navigator ?? (yield* navigatorOnStart))
-        : false;
-
     const navigatorStart = navigatorStarts(input, navigatorOn) ? input : null;
     let admitStart: ReturnType<typeof admitNavigatorStart>;
 
@@ -505,29 +572,13 @@ const make = Effect.gen(function* () {
           function* (model: ReadModel) {
             const record = model.constellations.get(input.constellationId);
 
-            if (Predicate.isTagged(input, "Plan") && input.start !== undefined) {
-              const lead = model.sessions.get(input.start.leadSessionId);
+            yield* validateStarter(model, binding, input);
 
-              if (
-                !model.workspaces.has(input.start.workspaceId) ||
-                lead?.session.workspaceId !== input.start.workspaceId ||
-                lead.session.state === "archived" ||
-                (binding.kind === "session" && binding.sessionId !== input.start.leadSessionId)
-              )
-                return yield* refusal(record, [
-                  finding(
-                    "E-LEAD",
-                    "Start requires a live lead in the registered workspace",
-                    "Omit start.workspaceId: plan starts in your own Workspace, led by your session."
-                  ),
-                ]);
+            // Derive admission from the same title snapshot as the generated brief.
+            if (navigatorStart !== null) {
+              const lead = model.sessions.get(navigatorStart.start.leadSessionId);
 
-              const unsupported = constellationRoleFinding(lead.session.harness, "Lead");
-
-              if (unsupported !== null) return yield* refusal(record, [unsupported]);
-
-              // Derive admission from the same title snapshot as the generated brief.
-              if (navigatorStart !== null)
+              if (lead !== undefined)
                 admitStart = admitNavigatorStart(binding, navigatorStart, lead.session.title);
             }
 
@@ -545,34 +596,7 @@ const make = Effect.gen(function* () {
               ...(yield* checksOf(model, [...references(input), ...claimReceipts])),
             ];
 
-            const resourceHolders = [...(model.hostResources?.resources.values() ?? [])].map(
-              (resource) => ({
-                hostId: resource.hostId,
-                name: resource.name,
-                holders: [...(model.hostResources?.leases.values() ?? [])].filter(
-                  (lease) => lease.resource === resource.name
-                ).length,
-              })
-            );
-
-            const ctx: ConstellationContext = {
-              ...prepared,
-              binding,
-              hostId,
-              now: new Date().toISOString(),
-              recordedChecks: recorded,
-              resourceHolders,
-              defaults,
-              occupiedSessions: occupied(model, input.constellationId),
-              offlineSessionIds: new Set(),
-              navigatorState: navigatorStateOf(model.sessions, record?.graph),
-              commanded: true,
-            };
-
-            const decision =
-              record === undefined && navigatorStart !== null
-                ? decideNavigatorStart(model, navigatorStart, ctx)
-                : withNavigatorRelease(record, decideConstellation(record, input, ctx));
+            const decision = decide(model, prepared, recorded);
 
             if (decision.rejection !== null) return yield* decision.rejection;
 
@@ -792,9 +816,11 @@ const make = Effect.gen(function* () {
      */
     /** What a worker's claim may leave out: a receipt's item in its own session, its commits. */
     claimDraft: {
-      receipt: (binding: ConstellationBinding, match: ReceiptMatch) =>
-        binding.kind === "session"
-          ? receiptItem(store, hostId, binding.sessionId, match)
+      receipt: (binding: ConstellationBinding, match: ReceiptMatch, attempt: Attempt) =>
+        binding.kind === "session" &&
+        binding.sessionId === attempt.sessionId &&
+        hostId === attempt.hostId
+          ? receiptItem(store, hostId, binding.sessionId, match, attempt.worktree)
           : Effect.fail(
               refusal(undefined, [
                 finding("E-AUTHORITY", "Only a worker's session claims", "Claim as the worker."),

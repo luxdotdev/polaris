@@ -1,28 +1,37 @@
-/** A Workspace's Vulnerabilities as a pair's worker may see them while its review Task runs (ENG-1102). */
+/** A Workspace's Vulnerabilities as a pair's worker may see them (ADR 0129). */
 import {
-  highestSeverity,
-  type SessionId,
-  Sweep,
+  DomainEvent,
+  type Sweep,
   type SweepId,
   type TaskId,
-  Vulnerability,
+  type Vulnerability,
   VulnerabilityEvidence,
   type VulnerabilityId,
-  VulnerabilityLink,
+  type SweepPairing,
+  type SessionId,
+  reopensFixed,
 } from "@polaris/protocol";
-import { resolveVulnerability, type VulnerabilityBook } from "../../store/vulnerabilities.ts";
+import { Match } from "effect";
+import {
+  emptyBook,
+  foldVulnerabilityEvent,
+  patchSweep,
+  patchVulnerability,
+  resolveVulnerability,
+  type VulnerabilityBook,
+  type VulnerabilityEvent,
+} from "../../store/vulnerabilities.ts";
 import type { PairingVisibility } from "./visibility.ts";
 
-/** The sibling pairs' Sweeps in the book, each with the review Task that hides it. */
-export const hiddenSweeps = (
+const hiddenSweeps = (
   visibility: PairingVisibility,
-  book: VulnerabilityBook
+  sweeps: VulnerabilityBook["sweeps"]
 ): ReadonlyMap<SweepId, TaskId> => {
   const hidden = new Map<SweepId, TaskId>();
 
   if (visibility.sides.length === 0) return hidden;
 
-  for (const sweep of book.sweeps.values()) {
+  for (const sweep of sweeps.values()) {
     const review = visibility.hidingSweep(sweep);
 
     if (review !== null) hidden.set(sweep.id, review);
@@ -31,152 +40,187 @@ export const hiddenSweeps = (
   return hidden;
 };
 
-const creditedOnlyBy = (v: Vulnerability, hidden: ReadonlyMap<SweepId, TaskId>) =>
-  v.credits.length > 0 && v.credits.every((credit) => hidden.has(credit.sweepId));
-
-/**
- * Only the caller's sibling pairs found this record, so the caller may not see it. One a Sweep
- * from before the review, another session's or the caller's own also found stays visible.
- */
-export const hidesVulnerability = (
-  visibility: PairingVisibility,
-  book: VulnerabilityBook,
-  v: Vulnerability
-): boolean => creditedOnlyBy(v, hiddenSweeps(visibility, book));
-
 const HELD_TITLE = "Text held until ";
 
-/** A record of the seen book whose text another pair wrote, so it is not shown yet. */
 export const textHeld = (v: Pick<Vulnerability, "title">): boolean =>
   v.title.startsWith(HELD_TITLE);
 
-const held = (review: TaskId) =>
-  `Held until ${review} settles: more than one Sweep recorded this flaw, and another pair of ${review} wrote its text.`;
+/** Keep the id so an independent find can credit it, without the sibling's draft. */
+const heldDraft = (v: Vulnerability, review: TaskId) => {
+  const held = `Held until ${review} settles: more than one Sweep recorded this flaw, and another pair of ${review} wrote its text.`;
 
-type Text = Pick<
-  Vulnerability,
-  "title" | "description" | "attackScenario" | "suggestedFix" | "cwe" | "evidence"
->;
+  return patchVulnerability(v, {
+    title: `${HELD_TITLE}${review} settles`,
+    description: held,
+    attackScenario: held,
+    suggestedFix: null,
+    cwe: null,
+    evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
+    locations: [],
+    fingerprints: [],
+    links: [],
+    credits: [],
+    preExisting: false,
+  });
+};
 
-/** The text another pair wrote first stays theirs until the review settles, whoever else found the flaw. */
-const textOf = (v: Vulnerability, writtenBy: TaskId | undefined): Text =>
-  writtenBy === undefined
-    ? {
-        title: v.title,
-        description: v.description,
-        attackScenario: v.attackScenario,
-        suggestedFix: v.suggestedFix,
-        cwe: v.cwe,
-        evidence: v.evidence,
-      }
-    : {
-        title: `${HELD_TITLE}${writtenBy} settles`,
-        description: held(writtenBy),
-        attackScenario: held(writtenBy),
-        suggestedFix: null,
-        cwe: null,
-        evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
-      };
+interface Projection {
+  readonly visibility: PairingVisibility;
+  readonly hidden: ReadonlyMap<SweepId, TaskId>;
+  readonly published: ReadonlySet<SweepId>;
+  readonly ids: ReadonlySet<VulnerabilityId>;
+  readonly sweeps: ReadonlySet<SweepId>;
+  readonly ownCurrent: ReadonlySet<SweepId>;
+}
 
-/** A record the caller may see, without what only its sibling pairs added to it. */
-const seenVulnerability = (
-  v: Vulnerability,
-  hidden: ReadonlyMap<SweepId, TaskId>,
-  siblings: ReadonlySet<SessionId>
-): Vulnerability => {
-  const credits = v.credits.filter((credit) => !hidden.has(credit.sweepId));
-  const first = v.credits[0];
-  const text = textOf(v, first === undefined ? undefined : hidden.get(first.sweepId));
-  // A sibling's Sweep no longer finding it is that pair's result: the caller re-checks it as Open.
-  const fixedBySibling = v.fixedBy !== null && hidden.has(v.fixedBy);
+const hidesWrite = (
+  view: Projection,
+  pairing: SweepPairing | null | undefined,
+  sessionId: SessionId | null,
+  at: string
+) =>
+  pairing === undefined
+    ? sessionId !== null && view.visibility.hidesLegacyContribution(sessionId, at)
+    : pairing !== null && view.visibility.hidesContributionBy(pairing);
 
-  return new Vulnerability({
-    id: v.id,
-    workspaceId: v.workspaceId,
-    title: text.title,
-    severity: highestSeverity(credits) ?? v.severity,
-    locations: v.locations,
-    description: text.description,
-    attackScenario: text.attackScenario,
-    suggestedFix: text.suggestedFix,
-    evidence: text.evidence,
-    cwe: text.cwe,
-    status: fixedBySibling ? "open" : v.status,
-    dismissal: v.dismissal,
-    proposedDismissal:
-      v.proposedDismissal !== null && siblings.has(v.proposedDismissal.sessionId)
-        ? null
-        : v.proposedDismissal,
-    fingerprints: v.fingerprints,
-    credits,
-    fixes: v.fixes.filter((fix) => !siblings.has(fix.sessionId)),
-    fixedBy: fixedBySibling ? null : v.fixedBy,
-    links: v.links.filter(
-      (link) => !VulnerabilityLink.guards.Session(link) || !siblings.has(link.sessionId)
-    ),
-    mergedInto: v.mergedInto,
-    merged: v.merged,
-    recordedAt: v.recordedAt,
-    updatedAt: v.updatedAt,
+const updatePairing = (
+  e: Extract<VulnerabilityEvent, { readonly _tag: "VulnerabilityUpdated" }>
+) => {
+  if (e.pairing !== undefined) return e.pairing;
+  const legacy = e.fix?.pairing;
+
+  return legacy?.round === undefined ? undefined : legacy;
+};
+
+const hasPublishedCredit = (v: Vulnerability | undefined, published: ReadonlySet<SweepId>) =>
+  v?.credits.some((credit) => published.has(credit.sweepId)) === true;
+
+interface Entry {
+  readonly event: VulnerabilityEvent;
+  readonly occurredAt: string;
+}
+
+// Filter the inputs to the fold, before merging fields, taking the last value or applying caps.
+const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredAt }: Entry) => {
+  const apply = (visible: VulnerabilityEvent) => foldVulnerabilityEvent(book, visible, occurredAt);
+
+  return Match.valueTags(event, {
+    SweepStarted: (e) => (view.sweeps.has(e.sweep.id) ? apply(e) : book),
+    SweepFinished: (e) =>
+      foldVulnerabilityEvent(book, e, occurredAt, view.ownCurrent.has(e.sweepId)),
+    VulnerabilityRecorded: ({ vulnerability: v }) => {
+      if (!view.ids.has(v.id)) return book;
+      const first = v.credits[0];
+      const author = first === undefined ? undefined : view.hidden.get(first.sweepId);
+
+      return apply(
+        DomainEvent.cases.VulnerabilityRecorded.make({
+          vulnerability: author === undefined ? v : heldDraft(v, author),
+        })
+      );
+    },
+    VulnerabilityFound: (e) => {
+      const visible = resolveVulnerability(book, e.vulnerabilityId);
+
+      if (visible === undefined || view.hidden.has(e.sweepId)) return book;
+      const reopens = reopensFixed(visible, e.sweepId);
+
+      return apply(
+        reopens === e.reopens ? e : DomainEvent.cases.VulnerabilityFound.make({ ...e, reopens })
+      );
+    },
+    VulnerabilityUpdated: (e) =>
+      hidesWrite(view, updatePairing(e), e.sessionId, e.fix?.at ?? occurredAt) ? book : apply(e),
+    VulnerabilityDismissalProposed: (e) =>
+      hidesWrite(view, e.pairing, e.proposal.sessionId, occurredAt) ? book : apply(e),
+    VulnerabilityFixed: (e) => {
+      const record = resolveVulnerability(book, e.vulnerabilityId);
+
+      return view.hidden.has(e.sweepId) && !hasPublishedCredit(record, view.published)
+        ? book
+        : apply(e);
+    },
+    VulnerabilityDismissed: apply,
+    VulnerabilityReopened: apply,
+    VulnerabilitiesMerged: (e) =>
+      hidesWrite(view, e.pairing, e.sessionId, occurredAt) ? book : apply(e),
   });
 };
 
 const seenSweep = (sweep: Sweep, shown: ReadonlySet<VulnerabilityId>): Sweep => {
   const kept = (ids: ReadonlyArray<VulnerabilityId>) => ids.filter((id) => shown.has(id));
 
-  return new Sweep({
-    id: sweep.id,
-    workspaceId: sweep.workspaceId,
-    sessionId: sweep.sessionId,
-    harness: sweep.harness,
-    model: sweep.model,
-    source: sweep.source,
-    scope: sweep.scope,
-    coverage: sweep.coverage,
+  return patchSweep(sweep, {
     found: kept(sweep.found),
     noLongerFound: kept(sweep.noLongerFound),
     fixed: kept(sweep.fixed),
-    startedAt: sweep.startedAt,
-    endedAt: sweep.endedAt,
-    pairing: sweep.pairing,
   });
 };
 
-/**
- * The book as the caller may see it: no sibling pair's Sweep, no record only sibling pairs
- * found, and on the records left no credit, Severity, fix, link or proposal of theirs.
- */
+const ownCurrentSweep = (visibility: PairingVisibility, sweep: Sweep) => {
+  const { pairing } = sweep;
+
+  return (
+    pairing != null &&
+    !visibility.publishedSweep(sweep) &&
+    visibility.sides.some(
+      (side) =>
+        side.constellationId === pairing.constellationId &&
+        side.review === pairing.taskId &&
+        side.own.has(pairing.worker)
+    )
+  );
+};
+
+const recordIds = (book: VulnerabilityBook) =>
+  new Set([...book.vulnerabilities.values()].flatMap((v) => [v.id, ...v.merged]));
+
+/** Replay visible contributions, then apply the checkout's record and Sweep membership. */
 export const seenBook = (
   visibility: PairingVisibility,
-  book: VulnerabilityBook
+  book: VulnerabilityBook,
+  workspaceSweeps: VulnerabilityBook["sweeps"],
+  events: ReadonlyArray<Entry>
 ): VulnerabilityBook => {
-  const hidden = hiddenSweeps(visibility, book);
+  if (visibility.sides.length === 0) return book;
+  const hidden = hiddenSweeps(visibility, workspaceSweeps);
 
-  if (hidden.size === 0) return book;
+  const view = {
+    visibility,
+    hidden,
+    published: new Set(
+      [...workspaceSweeps.values()].flatMap((sweep) =>
+        visibility.publishedSweep(sweep) ? [sweep.id] : []
+      )
+    ),
+    ids: recordIds(book),
+    sweeps: new Set([...book.sweeps.keys()].filter((id) => !hidden.has(id))),
+    ownCurrent: new Set(
+      [...book.sweeps.values()].flatMap((sweep) =>
+        ownCurrentSweep(visibility, sweep) ? [sweep.id] : []
+      )
+    ),
+  };
 
-  const siblings = new Set(
-    [...hidden.keys()].flatMap((id) => {
-      const session = book.sweeps.get(id)?.sessionId;
-
-      return session == null ? [] : [session];
-    })
-  );
-
+  const projected = events.reduce((next, e) => readEvent(view, next, e), emptyBook);
   const vulnerabilities = new Map<VulnerabilityId, Vulnerability>();
 
-  for (const [id, v] of book.vulnerabilities) {
-    // A merged-away record follows the one it was merged into.
-    const standing = resolveVulnerability(book, id) ?? v;
+  for (const [id, v] of projected.vulnerabilities) {
+    const stored = book.vulnerabilities.get(id);
+    const inScope = v.credits.some((credit) => view.sweeps.has(credit.sweepId));
+    const withoutCredits = v.credits.length === 0 && stored?.credits.length === 0 && !textHeld(v);
 
-    if (!creditedOnlyBy(standing, hidden))
-      vulnerabilities.set(id, seenVulnerability(v, hidden, siblings));
+    if (inScope || withoutCredits)
+      vulnerabilities.set(
+        id,
+        v.fixedBy !== null && hidden.has(v.fixedBy) ? patchVulnerability(v, { fixedBy: null }) : v
+      );
   }
 
   const shown = new Set(vulnerabilities.keys());
   const sweeps = new Map<SweepId, Sweep>();
 
-  for (const [id, sweep] of book.sweeps)
-    if (!hidden.has(id)) sweeps.set(id, seenSweep(sweep, shown));
+  for (const [id, sweep] of projected.sweeps) sweeps.set(id, seenSweep(sweep, shown));
 
   return { vulnerabilities, sweeps };
 };
