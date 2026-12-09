@@ -10,6 +10,7 @@ import { HarnessEvent } from "../HarnessDriver.ts";
 import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
 import type { AcpKind } from "./harnesses.ts";
 import * as P from "./protocol.ts";
+import { type CursorTodoUpdate, cursorTodoList, isCursorTodoCall } from "./cursorTodos.ts";
 import { isStepsCall, stepEntries } from "./steps.ts";
 
 type ToolItemStatus = "running" | "completed" | "failed" | "declined";
@@ -25,6 +26,11 @@ interface TextSegment {
 interface ToolCallState {
   fields: P.ToolCallFields;
   declined: boolean;
+}
+
+interface TrackedToolCall extends ToolCallState {
+  readonly announcement: P.ToolCallFields | undefined;
+  readonly cursorTodo: boolean;
 }
 
 interface CommandSource {
@@ -198,6 +204,8 @@ const merge = (
 export interface Translator {
   /** Applies one decoded update; Turn items are dropped while no Turn is open. */
   readonly update: (turnId: TurnId | null, update: P.SessionUpdate) => void;
+  /** Applies Cursor's out-of-band to-do update for an announced tool call in this Turn. */
+  readonly updateCursorTodos: (turnId: TurnId, update: CursorTodoUpdate) => void;
   /** Records a tool call the agent asks permission for (it may not have been announced). */
   readonly toolCall: (turnId: TurnId, fields: P.ToolCallFields) => void;
   /** Fields received through session/update for this tool call. */
@@ -217,11 +225,9 @@ export const newTranslator = (
   let segments = 0;
   let errors = 0;
   let plan: ReadonlyArray<P.PlanEntry> | null = null;
+  const applyCursorTodos = hooks.harness === "cursor" ? cursorTodoList() : null;
 
-  const toolCalls = new Map<
-    string,
-    ToolCallState & { announcement: P.ToolCallFields | undefined }
-  >();
+  const toolCalls = new Map<string, TrackedToolCall>();
 
   const closeSegment = (turnId: TurnId) => {
     if (segment === null) return;
@@ -268,7 +274,9 @@ export const newTranslator = (
     hooks.emit(ItemUpdated({ turnId, item: planItem(`${turnId}:plan`, plan) }));
   };
 
-  const emitToolCall = (turnId: TurnId, state: ToolCallState) => {
+  const emitToolCall = (turnId: TurnId, state: TrackedToolCall) => {
+    if (state.cursorTodo) return;
+
     // agy's to-do tool is the Turn's plan, not a tool row.
     if (isStepsCall(state.fields)) {
       const entries = stepEntries(state.fields);
@@ -295,6 +303,8 @@ export const newTranslator = (
       fields: merge(previous?.fields, fields),
       announcement: announced ? merge(previous?.announcement, fields) : previous?.announcement,
       declined: previous?.declined ?? false,
+      cursorTodo:
+        previous?.cursorTodo === true || (applyCursorTodos !== null && isCursorTodoCall(fields)),
     };
 
     toolCalls.set(fields.toolCallId, state);
@@ -351,6 +361,17 @@ export const newTranslator = (
         default:
           if (turnId !== null) turnUpdate(turnId, update);
       }
+    },
+    updateCursorTodos: (turnId, update) => {
+      const call = toolCalls.get(update.toolCallId);
+
+      if (
+        applyCursorTodos !== null &&
+        call?.cursorTodo &&
+        !call.declined &&
+        call.announcement !== undefined
+      )
+        setPlan(turnId, applyCursorTodos(update));
     },
     toolCall: (turnId, fields) => {
       if (!toolCalls.has(fields.toolCallId)) applyToolCall(turnId, fields, false);

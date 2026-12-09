@@ -14,7 +14,9 @@ const Permission = Schema.Struct({ toolCall: Json, options: Schema.Array(Json) }
 
 const Step = Schema.Union([
   /** Sends `session/update` with this update. */
-  Schema.Struct({ update: Json }),
+  Schema.Struct({ update: Json, sessionId: Schema.optional(Schema.String) }),
+  /** Sends an agent request without adding a session ID. */
+  Schema.Struct({ request: Schema.Struct({ method: Schema.String, params: Json }) }),
   /** Appends a model call to the fake fx session journal. */
   Schema.Struct({ fxModelCall: Json }),
   /** Sends `session/request_permission` and waits for the answer. */
@@ -304,8 +306,8 @@ const request = (method: string, params: typeof Json.Type) =>
     send({ id, method, params });
   });
 
-const update = (value: typeof Json.Type) =>
-  send({ method: "session/update", params: { sessionId, update: value } });
+const update = (value: typeof Json.Type, target = sessionId) =>
+  send({ method: "session/update", params: { sessionId: target, update: value } });
 
 const waitForCancel = () =>
   new Promise<string>((resolve) => {
@@ -318,7 +320,8 @@ const waitForFile = async (path: string) => {
 
 /** Runs one step; a stop reason ends the Turn early. */
 const runStep = async (step: Step): Promise<string | null> => {
-  if ("update" in step) update(step.update);
+  if ("update" in step) update(step.update, step.sessionId);
+  else if ("request" in step) await request(step.request.method, step.request.params);
   else if ("fxModelCall" in step) fxModelCall(step.fxModelCall);
   else if ("permission" in step)
     await request("session/request_permission", { sessionId, ...step.permission });

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { Deferred, Effect } from "effect";
 import { OwnedProcessTree, running, stopPosixTree } from "../../platform/reaper/tree.ts";
-import { spawnAgent } from "./AgentConnection.ts";
+import { spawnAgent, type SessionRoute } from "./AgentConnection.ts";
+import { cursorTodoCall, cursorTodoSteps, cursorTodosRequest } from "./testing/cursor.ts";
+import { fakeBinary } from "./testing/harness.ts";
 
 const startUnresponsiveAgent = () => {
   const child = Bun.spawn(
@@ -89,6 +91,80 @@ test.each(["Stop", "unexpected exit"])(
     }
   }
 );
+
+test("Cursor's unscoped to-do requests reach only the owner of an unambiguous tool call", async () => {
+  const todos = [{ id: "one", content: "Check the result", status: "pending" }];
+  const unknown = cursorTodosRequest("unknown", todos, false);
+
+  const fake = fakeBinary({
+    prompts: [
+      {
+        steps: [
+          ...cursorTodoSteps("owned-by-b", todos, false, "b"),
+          ...cursorTodoSteps("owned-by-closed", todos, false, "closed"),
+          ...cursorTodoSteps("owned-by-a", todos, false, "a"),
+          cursorTodoCall("ambiguous", todos, "a"),
+          ...cursorTodoSteps("ambiguous", todos, false, "b"),
+          {
+            request: { ...unknown.request, params: { ...unknown.request.params, sessionId: "a" } },
+          },
+        ],
+      },
+      {
+        steps: [
+          cursorTodosRequest("owned-by-closed", todos, false),
+          ...cursorTodoSteps("owned-by-closed", todos, false, "b"),
+        ],
+      },
+    ],
+  });
+
+  const delivered: Array<[string, string]> = [];
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const conn = yield* spawnAgent({
+            harness: "cursor",
+            argv: [fake.binary],
+            clientVersion: "0.0.0",
+          });
+
+          const route = (sessionId: string): SessionRoute => ({
+            onUpdate: () => {},
+            onRequest: (id, method) => {
+              delivered.push([sessionId, method]);
+              Effect.runSync(conn.respond(id, { action: "cancel" }));
+            },
+            onCursorTodos: ({ toolCallId }) => {
+              delivered.push([sessionId, toolCallId]);
+            },
+          });
+
+          const prompt = conn.request("session/prompt", { sessionId: "a", prompt: [] });
+          yield* conn.route("a", route("a"));
+          yield* conn.route("b", route("b"));
+          yield* Effect.scoped(conn.route("closed", route("closed")).pipe(Effect.andThen(prompt)));
+          yield* prompt;
+        })
+      ).pipe(Effect.timeout("2 seconds"))
+    );
+    expect(delivered).toEqual([
+      ["b", "owned-by-b"],
+      ["closed", "owned-by-closed"],
+      ["a", "owned-by-a"],
+    ]);
+    expect(
+      fake
+        .received()
+        .filter((frame) => Number(frame.id) >= 1000)
+        .map((frame) => frame.result)
+    ).toEqual([{}, {}, {}, {}, {}, {}, {}]);
+  } finally {
+    fake.remove();
+  }
+});
 
 test("a confirmed ACP exit drains buffered updates before closing", async () => {
   const { child, finishOutput } = startUnresponsiveAgent();

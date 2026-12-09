@@ -1,9 +1,8 @@
 /**
  * One ACP agent process and its JSON-RPC connection (newline-delimited JSON on
  * stdio). A process can serve one or more Agent Sessions:
- * `session/update` notifications and the agent's requests that name a session
- * (`session/request_permission`, `elicitation/create`) are routed to it; anything
- * else the agent asks is refused.
+ * `session/update` and session-scoped requests route by session ID. Cursor's
+ * to-do extension routes by the tool call's owner instead.
  */
 import { harnessProcesses } from "../processIdentity.ts";
 import { appendFileSync } from "node:fs";
@@ -13,11 +12,13 @@ import * as P from "./protocol.ts";
 import { stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
 import { spawnAgentProcess } from "./agentProcess.ts";
+import { CURSOR_UPDATE_TODOS, type CursorTodoUpdate, decodeCursorTodos } from "./cursorTodos.ts";
 
 /** What a session receives from the agent. */
 export interface SessionRoute {
   readonly onUpdate: (update: P.RpcPayload) => void;
   readonly onRequest: (id: P.RpcId, method: string, params: P.RpcPayload) => void;
+  readonly onCursorTodos?: (update: CursorTodoUpdate) => void;
 }
 
 export interface AgentConnection {
@@ -78,7 +79,7 @@ interface OutgoingMessage {
   readonly id?: P.RpcId;
   readonly method?: string;
   readonly params?: P.ClientParams[keyof P.ClientParams];
-  readonly result?: P.ClientResponse;
+  readonly result?: P.ClientResponse | Record<string, never>;
   readonly error?: { readonly code: number; readonly message: string };
 }
 
@@ -87,6 +88,10 @@ const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(P.RpcMess
 const decodeNotification = Schema.decodeUnknownOption(P.SessionNotification);
 
 const decodeSessionScoped = Schema.decodeUnknownOption(Schema.Struct({ sessionId: Schema.String }));
+
+const decodeToolCall = Schema.decodeUnknownOption(
+  Schema.Struct({ sessionUpdate: Schema.Literal("tool_call"), toolCallId: Schema.String })
+);
 
 const isAgentRpcError = Predicate.isTagged("AgentRpcError");
 
@@ -149,6 +154,8 @@ export const spawnAgent = (
     >();
 
     const routes = new Map<string, SessionRoute>();
+    // Keep ownership until disconnect: a late request must not retarget a reused ID.
+    const cursorToolOwners = options.harness === "cursor" ? new Map<string, string | null>() : null;
     let nextId = 1;
     let stopping = false;
 
@@ -163,6 +170,7 @@ export const spawnAgent = (
       for (const deferred of pending.values())
         Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
       pending.clear();
+      cursorToolOwners?.clear();
       Deferred.doneUnsafe(closed, Effect.succeed(reason));
     };
 
@@ -246,7 +254,33 @@ export const spawnAgent = (
         });
       });
 
+    const updateCursorTodos = (
+      id: P.RpcId,
+      params: P.RpcPayload,
+      owners: ReadonlyMap<string, string | null>
+    ) => {
+      const update = decodeCursorTodos(params);
+
+      if (Option.isNone(update))
+        return writeRaw({
+          id,
+          error: { code: P.ErrorCode.invalidParams, message: "Invalid Cursor to-do update" },
+        });
+
+      const owner = owners.get(update.value.toolCallId);
+
+      if (owner != null) routes.get(owner)?.onCursorTodos?.(update.value);
+
+      return writeRaw({ id, result: {} });
+    };
+
     const onRequest = (id: P.RpcId, method: string, params: P.RpcPayload) => {
+      if (cursorToolOwners !== null && method === CURSOR_UPDATE_TODOS) {
+        Effect.runFork(Effect.ignore(updateCursorTodos(id, params, cursorToolOwners)));
+
+        return;
+      }
+
       const scoped = decodeSessionScoped(params);
       const route = Option.isSome(scoped) ? routes.get(scoped.value.sessionId) : undefined;
 
@@ -259,6 +293,28 @@ export const spawnAgent = (
       );
     };
 
+    const onNotification = (params: P.RpcPayload) => {
+      const notification = decodeNotification(params);
+
+      if (Option.isNone(notification)) return;
+      const { sessionId, update } = notification.value;
+
+      if (cursorToolOwners !== null) {
+        const call = decodeToolCall(update);
+
+        if (Option.isSome(call)) {
+          const { toolCallId } = call.value;
+          const owner = cursorToolOwners.get(toolCallId);
+          cursorToolOwners.set(
+            toolCallId,
+            owner === undefined || owner === sessionId ? sessionId : null
+          );
+        }
+      }
+
+      routes.get(sessionId)?.onUpdate(update);
+    };
+
     const onLine = (raw: string) => {
       if (Deferred.isDoneUnsafe(closed)) return;
       trace("in", raw);
@@ -267,17 +323,7 @@ export const spawnAgent = (
       if (Option.isNone(message)) return;
       const { id, method, params, result, error } = message.value;
 
-      if (method === "session/update") {
-        const notification = decodeNotification(params);
-
-        if (Option.isSome(notification)) {
-          const { sessionId, update } = notification.value;
-
-          routes.get(sessionId)?.onUpdate(update);
-        }
-
-        return;
-      }
+      if (method === "session/update") return onNotification(params);
 
       if (method !== undefined) {
         if (id !== undefined && id !== null) onRequest(id, method, params);

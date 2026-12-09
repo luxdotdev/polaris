@@ -353,6 +353,10 @@ export const openSession = (
             config.commands?.record(options.cwd, commands.value, harness.hiddenCommands);
         },
         onRequest: (id, method, params) => onRequest(conn, id, method, params),
+        onCursorTodos: (update) => {
+          if (activeTurn !== null && !isReplaying())
+            translator.updateCursorTodos(activeTurn, update);
+        },
       });
     };
 
