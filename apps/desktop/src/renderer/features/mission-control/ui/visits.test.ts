@@ -5,7 +5,7 @@ import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
 import { Commands } from "../../../commands.ts";
 import type { HostModel } from "../../../store/hostModel.ts";
 import { INTENTIONAL_VISIT_MS } from "../model/frecency.ts";
-import { createVisitTracker, type ViewedSession } from "./visits.ts";
+import { createVisitTracker, noteRecent, type ViewedSession, viewedSession } from "./visits.ts";
 
 const withUnseen = (model: HostModel, id: string, since: string): HostModel => {
   const entry = model.sessions.get(id);
@@ -118,5 +118,56 @@ describe("a visit marks an Unseen session seen", () => {
     ["a Host not in the store", on("gone", "unseen")],
   ])("a visit to %s sends nothing", (_, viewed) => {
     expect(visit([[viewed, INTENTIONAL_VISIT_MS * 2]])).toEqual([]);
+  });
+});
+
+describe("only the session on screen is in view", () => {
+  const onScreen = {
+    hostKey: "current",
+    sessionId: SessionId.make("unseen"),
+    pane: "session",
+    settings: null,
+    mode: "orchestrate",
+    shared: null,
+  } as const;
+
+  test("the selected session in Orchestrate's session pane is in view", () => {
+    expect(viewedSession(onScreen)).toEqual(on("current", "unseen"));
+  });
+
+  test.each([
+    ["Edit", { mode: "edit" }],
+    ["Review", { mode: "review" }],
+    ["Settings", { settings: { section: "appearance", adding: false } }],
+    ["New session", { pane: "new-session" }],
+  ] as const)("a session still selected behind %s is not in view", (_, route) => {
+    expect(viewedSession({ ...onScreen, ...route })).toBeNull();
+  });
+
+  test("a session shared with you is in view in its place", () => {
+    const shared = on("friend", "theirs");
+
+    expect(viewedSession({ ...onScreen, sessionId: null, shared })).toEqual(shared);
+  });
+});
+
+describe("visits survive unusable storage", () => {
+  test("a visit is noted when localStorage throws on read and write", () => {
+    const refusing = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+
+    Object.defineProperty(globalThis, "localStorage", { value: refusing, configurable: true });
+
+    try {
+      expect(() => noteRecent("session:current:unseen", 1, true)).not.toThrow();
+    } finally {
+      Reflect.deleteProperty(globalThis, "localStorage");
+    }
   });
 });

@@ -26,7 +26,13 @@ import { Preview } from "./preview.tsx";
 import { parsePrompt, Prompt, promptKeyDown } from "./prompt.tsx";
 import { resultRows, type Row, sectionRows, stepFocus } from "./rows.ts";
 import { statusParts } from "./status.ts";
-import { noteRecent, useDocumentHidden, useVisits, useVisitTracker } from "./visits.ts";
+import {
+  noteRecent,
+  useDocumentHidden,
+  useVisits,
+  useVisitTracker,
+  viewedSession,
+} from "./visits.ts";
 
 const useItems = () => {
   const hosts = useApp((s) => s.hosts);
@@ -203,12 +209,8 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
   );
 };
 
-/** The session in view, for the dwell timer: nothing while Mission Control is open. */
-const useViewed = () => {
-  const { hostKey, sessionId } = useSelection();
-
-  return hostKey === null || sessionId === null ? null : { hostKey, sessionId };
-};
+/** The session on screen, for the dwell timer: none in Edit, Review, Settings or New session. */
+const useViewed = () => viewedSession(useSelection());
 
 /**
  * Rendered only while open: a closing dialog must not linger through its fade-out as Radix's

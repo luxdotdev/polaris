@@ -6,7 +6,7 @@ import type { Command, SessionId } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { useEffect, useSyncExternalStore } from "react";
 import { Commands } from "../../../commands.ts";
-import { recentKey } from "../../../routes/selection.ts";
+import { recentKey, type Selection } from "../../../routes/selection.ts";
 import { useConnection } from "../../../shell/hooks.ts";
 import type { AppState, AppStore } from "../../../store/store.ts";
 import { dispatch } from "../../session/dispatch.ts";
@@ -38,12 +38,28 @@ const RecentJson = Schema.fromJsonString(Schema.Array(Schema.String));
 
 const storage = (): Storage | null => (typeof localStorage === "undefined" ? null : localStorage);
 
+/** Storage can be missing or unreadable; visits then last for this session only. */
+const read = (key: string): string | null => {
+  try {
+    return storage()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const write = (key: string, value: string) => {
+  try {
+    storage()?.setItem(key, value);
+  } catch {
+    // Storage can be unavailable or full; the visits in memory still count.
+  }
+};
+
 const load = (): Visits => {
-  const store = storage();
-  const recent = store?.getItem(RECENT_KEY) ?? null;
+  const recent = read(RECENT_KEY);
 
   return {
-    log: decodeVisitLog(store?.getItem(LOG_KEY) ?? null),
+    log: decodeVisitLog(read(LOG_KEY)),
     recent:
       recent === null
         ? []
@@ -63,8 +79,8 @@ const current = (): Visits => {
 
 const save = (next: Visits) => {
   visits = next;
-  storage()?.setItem(LOG_KEY, encodeVisitLog(next.log));
-  storage()?.setItem(RECENT_KEY, JSON.stringify(next.recent));
+  write(LOG_KEY, encodeVisitLog(next.log));
+  write(RECENT_KEY, JSON.stringify(next.recent));
 
   for (const listener of listeners) listener();
 };
@@ -91,6 +107,24 @@ export interface ViewedSession {
   readonly hostKey: string;
   readonly sessionId: SessionId;
 }
+
+/**
+ * The session actually on screen, as routes/navigation.ts's `shown` reads it: none in Settings,
+ * Review, Edit, the other views or New session; a session shared with you when one is open.
+ */
+export const viewedSession = (
+  selection: Pick<Selection, "hostKey" | "sessionId" | "pane" | "settings" | "mode" | "shared">
+): ViewedSession | null => {
+  const { hostKey, sessionId, pane, settings, mode, shared } = selection;
+
+  if (settings !== null || mode !== "orchestrate") return null;
+
+  if (shared !== null) return shared;
+
+  return pane === "session" && hostKey !== null && sessionId !== null
+    ? { hostKey, sessionId }
+    : null;
+};
 
 type SeenState = Pick<AppState, "hosts" | "sharedHosts" | "hostModels">;
 
