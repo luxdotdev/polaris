@@ -189,7 +189,7 @@ const HARNESS_VERSIONS: Readonly<Record<TelemetryHarness, string>> = {
   copilot: "1.0.89",
   cursor: "2026.12.01",
   fx: "0.0.18",
-  custom: "1.0.0",
+  custom: "",
 };
 
 interface HostProfile {

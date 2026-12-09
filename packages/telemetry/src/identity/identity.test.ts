@@ -7,6 +7,7 @@ import {
   InstallationId,
   type InstallationKeyPair,
   installationIdOf,
+  sign,
   signEnvelope,
   toInstallationIdentityPublic,
   verifyEnvelope,
@@ -37,6 +38,20 @@ const report = {
   environment: { os: "linux", arch: "arm64", performanceClass: "low", harnesses: [] },
   idleWakeups: 1,
 } satisfies TelemetryReport;
+
+const canonicalHeartbeat = (heartbeat: typeof report): string =>
+  JSON.stringify({
+    appVersion: heartbeat.appVersion,
+    channel: heartbeat.channel,
+    environment: { arch: "arm64", harnesses: [], os: "linux", performanceClass: "low" },
+    hour: heartbeat.hour,
+    idleWakeups: heartbeat.idleWakeups,
+    installationId: heartbeat.installationId,
+    kind: heartbeat.kind,
+    origin: heartbeat.origin,
+    processKind: heartbeat.processKind,
+    schemaVersion: heartbeat.schemaVersion,
+  });
 
 const signed = await signEnvelope(report, identity);
 
@@ -94,28 +109,23 @@ describe("hybrid signed Telemetry Report", () => {
     expect(verifyEnvelope({ ...signed, report: { ...report, extra: true } })).toBe(false);
   });
 
-  test("rejects a Report for another Installation ID at sign and verify", async () => {
+  test("rejects signing a Report for another Installation ID", async () => {
     const other = { ...report, installationId: InstallationId.make("0".repeat(32)) };
 
     await Promise.resolve(
       expect(signEnvelope(other, identity)).rejects.toThrow("does not match signing keys")
     );
-    expect(verifyEnvelope({ ...signed, report: other })).toBe(false);
+  });
+
+  test("rejects a Report claiming another Installation ID even with both valid signatures", async () => {
+    const other = { ...report, installationId: InstallationId.make("0".repeat(32)) };
+    const signatures = await sign(new TextEncoder().encode(canonicalHeartbeat(other)), identity);
+
+    expect(verifyEnvelope({ ...signed, report: other, signatures })).toBe(false);
   });
 
   test("accepts the v1 signing message but not the same bytes signed in another context", () => {
-    const canonical = JSON.stringify({
-      appVersion: "1.0.0",
-      channel: "stable",
-      environment: { arch: "arm64", harnesses: [], os: "linux", performanceClass: "low" },
-      hour: "2026-12-09T10:00:00Z",
-      idleWakeups: 1,
-      installationId: identity.installationId,
-      kind: "heartbeat",
-      origin: "live",
-      processKind: "daemon",
-      schemaVersion: 1,
-    });
+    const canonical = canonicalHeartbeat(report);
 
     const detached = (context: string) => {
       const bytes = new TextEncoder().encode(`${context}\0${identity.installationId}${canonical}`);
