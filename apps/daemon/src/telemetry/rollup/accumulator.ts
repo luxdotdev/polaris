@@ -19,6 +19,7 @@ import {
   normalizeTelemetryModel,
   ONBOARDING_MILESTONES,
   recordHistogramSample,
+  TELEMETRY_MAX_USAGE_ENTRIES,
   TELEMETRY_SCHEMA_VERSION,
   toUtcHour,
   type AgentUsageEntry,
@@ -45,8 +46,6 @@ import {
   summarizeTurnReplies,
 } from "./classify.ts";
 import type { ReplyTimingInput, ReportMetadata, RollupOptions } from "./types.ts";
-
-const MAX_USAGE_ENTRIES = 256;
 
 interface SessionTrack {
   readonly harness: string;
@@ -187,11 +186,11 @@ const buildUsageEntries = (bucket: HourAcc): ReadonlyArray<AgentUsageEntry> => {
     entries.push(buildUsageEntry(acc, bucket.overlays.get(key)));
   }
 
-  if (entries.length <= MAX_USAGE_ENTRIES) return entries.toSorted(compareUsageEntries);
+  if (entries.length <= TELEMETRY_MAX_USAGE_ENTRIES) return entries.toSorted(compareUsageEntries);
 
   return entries
     .toSorted((a, b) => b.turns - a.turns || compareUsageEntries(a, b))
-    .slice(0, MAX_USAGE_ENTRIES)
+    .slice(0, TELEMETRY_MAX_USAGE_ENTRIES)
     .toSorted(compareUsageEntries);
 };
 

@@ -129,7 +129,7 @@ export const telemetryAnswer = (scene: string, method: string, hostKey: string |
         ids: [
           {
             processKind: "daemon",
-            installationId: TelemetryInstallationId.make((IDS.get(hostKey) ?? "0000").repeat(16)),
+            installationId: TelemetryInstallationId.make((IDS.get(hostKey) ?? "0000").repeat(8)),
             createdAt: "2026-12-01T00:00:00.000Z",
           },
         ],

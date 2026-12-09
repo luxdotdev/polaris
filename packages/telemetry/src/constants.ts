@@ -25,6 +25,9 @@ export const TELEMETRY_QUEUE_MAX_BYTES = 1_048_576;
 /** Maximum serialized size accepted for a single signed Telemetry Report envelope. */
 export const TELEMETRY_MAX_REPORT_BYTES = 65_536;
 
+/** Usage detail limit that leaves room for the v1 signed envelope at maximum field widths. */
+export const TELEMETRY_MAX_USAGE_ENTRIES = 56;
+
 /** Public /stats privacy floor: buckets used by fewer Hosts fold into "Other" (ADR 0142). */
 export const TELEMETRY_MIN_PUBLIC_HOSTS = 25;
 

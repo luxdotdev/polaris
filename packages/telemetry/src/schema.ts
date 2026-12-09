@@ -5,7 +5,7 @@
  */
 import { TelemetryInstallationId, TelemetryProcessKind } from "@polaris/protocol";
 import { Schema } from "effect";
-import { TELEMETRY_SCHEMA_VERSION } from "./constants.ts";
+import { TELEMETRY_MAX_USAGE_ENTRIES, TELEMETRY_SCHEMA_VERSION } from "./constants.ts";
 import { TelemetryChannel, type TelemetryTier } from "./consent.ts";
 import {
   CpuHistogram,
@@ -508,8 +508,7 @@ export const HourlyTelemetryReport = Schema.Struct({
     tier: "usageMetrics",
   }),
   histograms: TelemetryHistograms,
-  // Keeps the full signed envelope within TELEMETRY_MAX_REPORT_BYTES (wireBudget.test.ts).
-  usage: Schema.Array(AgentUsageEntry).check(Schema.isMaxLength(56)),
+  usage: Schema.Array(AgentUsageEntry).check(Schema.isMaxLength(TELEMETRY_MAX_USAGE_ENTRIES)),
   features: Schema.Array(FeatureCounter).check(Schema.isMaxLength(FEATURE_KEYS.length)),
   onboarding: metricField(
     Schema.Array(OnboardingMilestone).check(Schema.isMaxLength(ONBOARDING_MILESTONES.length)),

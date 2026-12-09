@@ -16,7 +16,13 @@ import {
   Worktree,
   WorktreeId,
 } from "@polaris/protocol";
-import { bucketIndex, HISTOGRAM_SPECS } from "@polaris/telemetry";
+import {
+  bucketIndex,
+  decodeTelemetryReport,
+  HISTOGRAM_SPECS,
+  histogramSampleCount,
+  TELEMETRY_MODEL_CATALOGUE,
+} from "@polaris/telemetry";
 import { foldEvents, replyStatsFromTimings } from "./index.ts";
 import {
   assertSchemaAndPlausible,
@@ -28,6 +34,39 @@ import {
 } from "./rollup.testing.ts";
 
 describe("telemetry rollup fold", () => {
+  test("keeps the most-used dimensions when an hour would exceed the Report limit", () => {
+    const env = makeEnvBuilder();
+    const popular = "claude-opus-5-5";
+    const others = TELEMETRY_MODEL_CATALOGUE.filter((model) => model !== popular).slice(0, 56);
+
+    const events = [...others, popular, popular].flatMap((model, index) => {
+      const sessionId = `s-${index}`;
+      const endedAt = "2026-12-09T10:06:00.000Z";
+
+      return [
+        env(
+          "2026-12-09T10:05:00.000Z",
+          DomainEvent.cases.SessionCreated.make({ session: makeSession(sessionId, { model }) })
+        ),
+        env(
+          endedAt,
+          DomainEvent.cases.TurnEnded.make({
+            turn: makeTurn(sessionId, `t-${index}`, { model, endedAt, status: "completed" }),
+          })
+        ),
+      ];
+    });
+
+    const [report] = foldEvents(events, META);
+
+    if (report?.histograms.turnDurationMs === undefined) throw new Error("Missing Turn durations");
+
+    expect(report.usage).toHaveLength(56);
+    expect(report.usage.find((entry) => entry.model === popular)?.turns).toBe(2);
+    expect(histogramSampleCount(report.histograms.turnDurationMs)).toBe(58);
+    expect(decodeTelemetryReport(report)).toEqual(report);
+  });
+
   test("computes TTFT from ReplyStats and tokens/sec over active generation time only", () => {
     const env = makeEnvBuilder();
     const sid = "s-gen-time";
@@ -218,7 +257,7 @@ describe("telemetry rollup fold", () => {
     );
   });
 
-  test("folds unknown Models and Harnesses to custom while preserving catalogue Models and priority fast variants", () => {
+  test("folds unknown Models and Harnesses to custom and keeps priority Turns under their catalogue Models", () => {
     const env = makeEnvBuilder();
 
     const events: Array<EventEnvelope> = [
@@ -346,7 +385,7 @@ describe("telemetry rollup fold", () => {
 
     expect(byKey.get("opencode|custom")).toBe(2);
     expect(byKey.get("claude|claude-opus-4-6")).toBe(1);
-    expect(byKey.get("codex|gpt-6.2-sol-fast")).toBe(1);
+    expect(byKey.get("codex|gpt-6.2-sol")).toBe(1);
     expect(byKey.get("codex|gpt-5.4")).toBe(1);
     expect(byKey.get("custom|custom")).toBe(1);
   });
