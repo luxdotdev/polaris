@@ -9,6 +9,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { paired } from "./quota.testing.ts";
 import {
   fixture,
+  fixtureWith,
   type Fixture,
   openTurn,
   ownerCommand,
@@ -77,10 +78,36 @@ test("a shared reset limits concurrent Harness handoffs and drains the remaining
   );
 });
 
-test("an automatic Continue cancels its local Harness handoff at the deadline", () => {
+const handoff = () => {
   const entered = Deferred.makeUnsafe<void>();
   const canceled = Deferred.makeUnsafe<void>();
   const reply = Deferred.makeUnsafe<void>();
+
+  const beforeSend = ({ prompt }: { prompt: string }) =>
+    prompt === CONTINUE_PROMPT
+      ? Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(reply)),
+          Effect.onInterrupt(() => Deferred.succeed(canceled, undefined))
+        )
+      : Effect.void;
+
+  const expectCanceledAtDeadline = (f: Fixture) =>
+    Effect.gen(function* () {
+      yield* f.clock.adjust(RESET_MS);
+      yield* Deferred.await(entered);
+      yield* f.clock.adjust("119999 millis");
+      expect(yield* Deferred.isDone(canceled)).toBe(false);
+      yield* f.clock.adjust("1 millis");
+      yield* waitUntil(() => Deferred.isDoneUnsafe(canceled), 2000, "handoff canceled");
+      yield* Deferred.succeed(reply, undefined);
+      expect(continues(f)).toHaveLength(0);
+    });
+
+  return { beforeSend, expectCanceledAtDeadline };
+};
+
+test("an automatic Continue cancels its local Harness handoff at the deadline", () => {
+  const { beforeSend, expectCanceledAtDeadline } = handoff();
 
   return run(
     (f) =>
@@ -90,23 +117,36 @@ test("an automatic Continue cancels its local Harness handoff at the deadline", 
         const turnId = yield* openTurn(f, LEAD);
         yield* f.holdLimit(LEAD, turnId);
         yield* reconcile;
-        yield* f.clock.adjust(RESET_MS);
-        yield* Deferred.await(entered);
-        yield* f.clock.adjust("119999 millis");
-        expect(yield* Deferred.isDone(canceled)).toBe(false);
-        yield* f.clock.adjust("1 millis");
-        yield* Deferred.await(canceled);
-        yield* Deferred.succeed(reply, undefined);
-        expect(continues(f)).toHaveLength(0);
+        yield* expectCanceledAtDeadline(f);
       }),
     undefined,
-    ({ prompt }) =>
-      prompt === CONTINUE_PROMPT
-        ? Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(reply)),
-            Effect.onInterrupt(() => Deferred.succeed(canceled, undefined))
-          )
-        : Effect.void
+    beforeSend
+  );
+});
+
+// After a restart only the caller's refresh arms the timer; its deadline still runs on the Engine's clock.
+test("a reset timer armed by a caller's refresh keeps the handoff deadline on the Engine's clock", () => {
+  const { beforeSend, expectCanceledAtDeadline } = handoff();
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* fixtureWith(undefined, beforeSend);
+        const first = yield* Scope.fork(yield* Scope.Scope);
+
+        yield* Effect.gen(function* () {
+          yield* seed(LEAD);
+          yield* plan(paired);
+          yield* f.holdLimit(LEAD, yield* openTurn(f, LEAD));
+        }).pipe(Effect.provide(yield* Scope.provide(f.build, first)));
+
+        yield* Scope.close(first, Exit.void);
+        yield* Effect.gen(function* () {
+          yield* reconcile;
+          yield* expectCanceledAtDeadline(f);
+        }).pipe(Effect.provide(yield* f.build));
+      })
+    )
   );
 });
 
