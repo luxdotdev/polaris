@@ -19,6 +19,7 @@
     "lib",
     "scripts",
     "next.config.ts",
+    "proxy.ts",
     "instrumentation-client.ts",
     ".next/types/**/*.ts"
   ],

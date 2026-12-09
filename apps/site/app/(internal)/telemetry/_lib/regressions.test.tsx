@@ -31,7 +31,7 @@ const twoChannels = (
     nightly({
       ...report,
       channel: "nightly",
-      installationId: TelemetryInstallationId.make(`${report.installationId.slice(0, 60)}ffff`),
+      installationId: TelemetryInstallationId.make(`${report.installationId.slice(0, 28)}ffff`),
     }),
   ]);
 

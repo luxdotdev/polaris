@@ -33,7 +33,6 @@ export interface ShellProps {
   /** Page-specific params kept when a filter changes. */
   readonly extra?: Readonly<Record<string, string>>;
   readonly source: "axiom" | "fixtures";
-  readonly login: string;
   /** Regressions compares both channels, so it has no channel filter. */
   readonly channelFilter?: boolean;
   readonly children: ReactNode;
@@ -44,7 +43,6 @@ export function Shell({
   filters,
   extra = {},
   source,
-  login,
   channelFilter = true,
   children,
 }: ShellProps) {
@@ -68,7 +66,6 @@ export function Shell({
               </span>
             ) : null}
           </div>
-          <span className="text-caption text-text-subtle">Signed in as {login}</span>
         </header>
         <nav aria-label="Dashboards" className="border-hairline flex flex-wrap gap-1 border-b pb-2">
           {DASHBOARDS.map((dashboard) => (

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
-import { requireAdmin } from "./_lib/guard";
-import { dashboardMetadata } from "./_lib/page";
+import { requireAdmin } from "../../../../lib/telemetry/adminSession";
+import { dashboardMetadata } from "../_lib/page";
 
 export const generateMetadata = dashboardMetadata("Dashboards");
 

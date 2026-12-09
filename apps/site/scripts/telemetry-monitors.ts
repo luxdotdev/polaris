@@ -1,9 +1,9 @@
 /**
  * Upserts the regression monitors in Axiom by name:
- * `AXIOM_ADMIN_TOKEN=… TELEMETRY_AXIOM_DATASET=… AXIOM_NOTIFIER_IDS=a,b bun monitor.apply.ts [--dry-run]`.
+ * `AXIOM_ADMIN_TOKEN=… TELEMETRY_AXIOM_DATASET=… AXIOM_NOTIFIER_IDS=a,b bun apps/site/scripts/telemetry-monitors.ts [--dry-run]`.
  */
 import { Option, Schema } from "effect";
-import { regressionMonitors, type AxiomMonitor } from "./monitor";
+import { regressionMonitors, type AxiomMonitor } from "../app/(internal)/telemetry/_lib/monitor";
 
 const API = "https://api.axiom.co/v2/monitors";
 

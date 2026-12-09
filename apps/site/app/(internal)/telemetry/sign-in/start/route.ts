@@ -1,9 +1,6 @@
-import { startSignIn } from "../../_lib/signIn";
+import { defaultSignInDeps, startSignIn } from "../../../../../lib/telemetry/adminSession";
 
-export async function POST(): Promise<Response> {
-  const started = await startSignIn(process.env, fetch);
+export const runtime = "nodejs";
 
-  if (started === null) return Response.json({ error: "unavailable" }, { status: 502 });
-
-  return Response.json(started, { headers: { "Cache-Control": "no-store" } });
-}
+export const POST = (request: Request): Promise<Response> =>
+  startSignIn(request, defaultSignInDeps());

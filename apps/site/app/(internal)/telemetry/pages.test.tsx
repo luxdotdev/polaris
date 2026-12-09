@@ -14,23 +14,25 @@ void mock.module("next/headers", () => ({
   }),
 }));
 
-const { default: LatencyPage } = await import("./latency/page");
+const { issueSession } = await import("../../../lib/telemetry/adminSession");
 
-const { default: BudgetsPage } = await import("./budgets/page");
+const { default: LatencyPage } = await import("./(dashboards)/latency/page");
 
-const { default: TokensPage } = await import("./tokens/page");
+const { default: BudgetsPage } = await import("./(dashboards)/budgets/page");
 
-const { default: AdoptionPage } = await import("./adoption/page");
+const { default: TokensPage } = await import("./(dashboards)/tokens/page");
 
-const { default: OnboardingPage } = await import("./onboarding/page");
+const { default: AdoptionPage } = await import("./(dashboards)/adoption/page");
 
-const { default: CrashesPage } = await import("./crashes/page");
+const { default: OnboardingPage } = await import("./(dashboards)/onboarding/page");
 
-const { default: RegressionsPage } = await import("./regressions/page");
+const { default: CrashesPage } = await import("./(dashboards)/crashes/page");
 
-const { default: TelemetryIndex } = await import("./page");
+const { default: RegressionsPage } = await import("./(dashboards)/regressions/page");
 
-const { generateMetadata: latencyMetadata } = await import("./latency/page");
+const { default: TelemetryIndex } = await import("./(dashboards)/page");
+
+const { generateMetadata: latencyMetadata } = await import("./(dashboards)/latency/page");
 
 type Page = (props: { searchParams: Promise<Record<string, string>> }) => Promise<ReactElement>;
 
@@ -48,27 +50,21 @@ const realFetch = globalThis.fetch;
 
 const savedEnv = { ...process.env };
 
-/** Polaris Cloud's `/v1/me`: the "admin-token" session is person p_admin, "member-token" p_member. */
-const accountServer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-  const auth = new Headers(init?.headers).get("Authorization");
+const SECRET = "test-secret-0123456789abcdefghijklmnopqrstuv";
 
-  const url = input instanceof Request ? input.url : input.toString();
+const sessionFor = (personId: string) => issueSession(new TextEncoder().encode(SECRET), personId);
 
-  if (!url.endsWith("/v1/me")) return new Response(null, { status: 404 });
-
-  if (auth === "Bearer admin-token") return Response.json({ personId: "p_admin", login: "admin" });
-
-  if (auth === "Bearer member-token")
-    return Response.json({ personId: "p_member", login: "member" });
-
-  return new Response(null, { status: 401 });
+/** Pages never reach Polaris Cloud per request: any fetch fails the render. */
+const noNetwork = async (): Promise<Response> => {
+  throw new Error("a dashboard request reached the network");
 };
 
 beforeEach(() => {
   process.env.TELEMETRY_ADMIN_PERSON_IDS = "p_admin";
+  process.env.TELEMETRY_ADMIN_SESSION_SECRET = SECRET;
   delete process.env.TELEMETRY_DEV_ADMIN;
   delete process.env.TELEMETRY_AXIOM_QUERY_TOKEN;
-  globalThis.fetch = Object.assign(accountServer, { preconnect: realFetch.preconnect });
+  globalThis.fetch = Object.assign(noNetwork, { preconnect: realFetch.preconnect });
   sessionCookie = undefined;
 });
 
@@ -98,10 +94,10 @@ describe("the admin gate", () => {
     async (_, page) => {
       expect(await digestOf(render(page))).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
 
-      sessionCookie = "member-token";
+      sessionCookie = sessionFor("p_member");
       expect(await digestOf(render(page))).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
 
-      sessionCookie = "admin-token";
+      sessionCookie = sessionFor("p_admin");
       expect(await digestOf(render(page))).toBe("rendered");
     }
   );
@@ -109,7 +105,7 @@ describe("the admin gate", () => {
   test("a page's title is gated too, so a 404 never names the dashboard", async () => {
     expect(await digestOf(latencyMetadata())).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
 
-    sessionCookie = "admin-token";
+    sessionCookie = sessionFor("p_admin");
     expect((await latencyMetadata()).title).toBe("Latency · Product telemetry");
   });
 
@@ -118,14 +114,14 @@ describe("the admin gate", () => {
 
     expect(await digestOf(index())).toContain("NEXT_HTTP_ERROR_FALLBACK;404");
 
-    sessionCookie = "admin-token";
+    sessionCookie = sessionFor("p_admin");
     expect(await digestOf(index())).toContain("/telemetry/latency");
   });
 });
 
 describe("pages on the seeded fixtures", () => {
   beforeEach(() => {
-    sessionCookie = "admin-token";
+    sessionCookie = sessionFor("p_admin");
   });
 
   test("every page shows its own metric family and the origin filter", async () => {
@@ -188,7 +184,7 @@ describe("pages on the seeded fixtures", () => {
 
 describe("without a source", () => {
   test("production with no Axiom token says what to set rather than showing fixtures", async () => {
-    sessionCookie = "admin-token";
+    sessionCookie = sessionFor("p_admin");
     process.env = { ...process.env, NODE_ENV: "production" };
 
     expect(await render(LatencyPage)).toContain("TELEMETRY_AXIOM_QUERY_TOKEN");

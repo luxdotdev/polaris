@@ -1,10 +1,10 @@
 import { LatencyDimension } from "@polaris/telemetry/query";
 import { Option, Schema } from "effect";
-import { LatencyView } from "../_components/views/latency";
-import { NotConfigured, Shell } from "../_components/shell";
-import { hrefWith, param, type SearchParams } from "../_lib/filters";
-import { dashboard, dashboardMetadata } from "../_lib/page";
-import { latencyView } from "../_lib/views";
+import { LatencyView } from "../../_components/views/latency";
+import { NotConfigured, Shell } from "../../_components/shell";
+import { hrefWith, param, type SearchParams } from "../../_lib/filters";
+import { dashboard, dashboardMetadata } from "../../_lib/page";
+import { latencyView } from "../../_lib/views";
 
 export const generateMetadata = dashboardMetadata("Latency");
 
@@ -15,7 +15,7 @@ export default async function LatencyPage({
 }: {
   readonly searchParams: Promise<SearchParams>;
 }) {
-  const { admin, params, filters, query, sources } = await dashboard(searchParams);
+  const { params, filters, query, sources } = await dashboard(searchParams);
 
   if (sources === null) return <NotConfigured />;
 
@@ -23,13 +23,7 @@ export default async function LatencyPage({
   const rows = await latencyView(sources, query, by);
 
   return (
-    <Shell
-      active="latency"
-      filters={filters}
-      extra={{ by }}
-      source={sources.kind}
-      login={admin.login}
-    >
+    <Shell active="latency" filters={filters} extra={{ by }} source={sources.kind}>
       <LatencyView
         rows={rows}
         by={by}

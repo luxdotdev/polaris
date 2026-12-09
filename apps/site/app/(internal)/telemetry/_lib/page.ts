@@ -1,8 +1,7 @@
 /** What every dashboard page does first: the admin gate, then filters and the data source. */
 import type { Metadata } from "next";
-import type { Admin } from "./admin";
+import { requireAdmin, type Admin } from "../../../../lib/telemetry/adminSession";
 import { parseFilters, toQueryFilter, type DashboardFilters, type SearchParams } from "./filters";
-import { requireAdmin } from "./guard";
 import { sourcesFromEnv, type Sources } from "./sources";
 import type { TelemetryQueryFilter } from "@polaris/telemetry/query";
 

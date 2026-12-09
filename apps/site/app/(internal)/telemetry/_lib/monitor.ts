@@ -1,5 +1,5 @@
 /**
- * The Axiom monitors for a >10% Nightly regression, as code (ENG-1389). `monitor.apply.ts` upserts
+ * The Axiom monitors for a >10% Nightly regression, as code (ENG-1389). `apps/site/scripts/telemetry-monitors.ts` upserts
  * them through Axiom's `/v2/monitors`; the Regressions page shows the same APL and threshold.
  */
 import { REGRESSION_THRESHOLD_PCT } from "./stats";

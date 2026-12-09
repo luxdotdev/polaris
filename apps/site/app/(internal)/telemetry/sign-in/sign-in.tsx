@@ -6,7 +6,6 @@ import { useEffect, useState } from "react";
 const decodeStarted = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
-      deviceCode: Schema.String,
       userCode: Schema.String,
       verificationUri: Schema.String,
       interval: Schema.Number,
@@ -20,7 +19,6 @@ type State =
       readonly step: "waiting";
       readonly code: string;
       readonly uri: string;
-      readonly deviceCode: string;
       readonly interval: number;
     }
   | { readonly step: "failed"; readonly message: string };
@@ -35,12 +33,11 @@ export function SignIn() {
     const timer = setInterval(async () => {
       const response = await fetch("/telemetry/sign-in/poll", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceCode: state.deviceCode }),
       });
 
       if (response.status === 204) window.location.assign("/telemetry/latency");
-      else if (response.status !== 202) setState({ step: "failed", message: "Not found." });
+      else if (response.status !== 202)
+        setState({ step: "failed", message: "That sign-in didn't work. Start again." });
     }, state.interval * 1000);
 
     return () => clearInterval(timer);
@@ -50,7 +47,7 @@ export function SignIn() {
     const response = await fetch("/telemetry/sign-in/start", { method: "POST" });
 
     if (!response.ok) {
-      setState({ step: "failed", message: "Polaris Cloud didn't answer. Try again." });
+      setState({ step: "failed", message: "Sign-in isn't available right now. Try again later." });
 
       return;
     }
@@ -61,7 +58,6 @@ export function SignIn() {
       step: "waiting",
       code: body.userCode,
       uri: body.verificationUri,
-      deviceCode: body.deviceCode,
       interval: body.interval,
     });
     window.open(body.verificationUri, "_blank", "noopener");

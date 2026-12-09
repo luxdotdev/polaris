@@ -13,7 +13,7 @@ import {
   type TelemetryFetcher,
   type TelemetryQuerySource,
 } from "@polaris/telemetry/query";
-import type { AdminEnv } from "./admin";
+import type { AdminEnv } from "../../../../lib/telemetry/adminSession";
 
 export interface Sources {
   readonly kind: "axiom" | "fixtures";

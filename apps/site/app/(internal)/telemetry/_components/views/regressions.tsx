@@ -71,7 +71,7 @@ export function RegressionsView({
       </Panel>
       <Panel
         title="Axiom monitors"
-        caption={`Defined in code (_lib/monitor.ts) and applied with monitor.apply.ts. Each runs hourly over the last 24 hours of live Reports, an hour late, and alerts when any column is above ${REGRESSION_THRESHOLD_PCT} on two runs in a row. A metric with fewer than ${MIN_SAMPLES} samples on either channel is left out.`}
+        caption={`Defined in code (_lib/monitor.ts) and applied with scripts/telemetry-monitors.ts. Each runs hourly over the last 24 hours of live Reports, an hour late, and alerts when any column is above ${REGRESSION_THRESHOLD_PCT} on two runs in a row. A metric with fewer than ${MIN_SAMPLES} samples on either channel is left out.`}
       >
         {monitors.map((monitor) => (
           <div key={monitor.name} className="flex flex-col gap-1.5">

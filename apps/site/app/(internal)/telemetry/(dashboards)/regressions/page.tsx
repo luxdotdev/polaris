@@ -1,9 +1,9 @@
-import { RegressionsView } from "../_components/views/regressions";
-import { NotConfigured, Shell } from "../_components/shell";
-import type { SearchParams } from "../_lib/filters";
-import { regressionMonitors } from "../_lib/monitor";
-import { dashboard, dashboardMetadata } from "../_lib/page";
-import { regressionsView } from "../_lib/views";
+import { RegressionsView } from "../../_components/views/regressions";
+import { NotConfigured, Shell } from "../../_components/shell";
+import type { SearchParams } from "../../_lib/filters";
+import { regressionMonitors } from "../../_lib/monitor";
+import { dashboard, dashboardMetadata } from "../../_lib/page";
+import { regressionsView } from "../../_lib/views";
 
 export const generateMetadata = dashboardMetadata("Regressions");
 
@@ -12,7 +12,7 @@ export default async function RegressionsPage({
 }: {
   readonly searchParams: Promise<SearchParams>;
 }) {
-  const { admin, filters, query, sources } = await dashboard(searchParams);
+  const { filters, query, sources } = await dashboard(searchParams);
 
   if (sources === null) return <NotConfigured />;
 
@@ -23,7 +23,7 @@ export default async function RegressionsPage({
       active="regressions"
       filters={filters}
       source={sources.kind}
-      login={admin.login}
+
       channelFilter={false}
     >
       <RegressionsView
