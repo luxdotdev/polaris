@@ -1,5 +1,6 @@
 import type { ConstellationId } from "@polaris/protocol";
 import { Context, Effect, Layer } from "effect";
+import { frameInline } from "../delivery/framing.ts";
 
 /** One worktree a cleanup looked at: removed, or kept with the reason. */
 export interface CleanupResult {
@@ -22,8 +23,11 @@ export const cleanupText = (results: ReadonlyArray<CleanupResult>): string => {
 
   return [
     `Worktree cleanup: removed ${removed.length}, kept ${kept.length} (branches kept).`,
-    ...removed.map((r) => `- removed ${r.taskId} ${r.worktree}`),
-    ...kept.map((r) => `- kept ${r.taskId} ${r.worktree}: ${r.reason ?? "unknown"}`),
+    ...removed.map((r) => `- removed ${r.taskId} ${frameInline(r.worktree)}`),
+    ...kept.map(
+      (r) =>
+        `- kept ${r.taskId} ${frameInline(r.worktree)}: ${r.reason === null ? "unknown" : frameInline(r.reason)}`
+    ),
   ].join("\n");
 };
 

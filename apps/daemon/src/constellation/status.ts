@@ -10,7 +10,7 @@ import {
 import { Match } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
-import { frameText } from "./delivery/framing.ts";
+import { frameInline as inline, frameText } from "./delivery/framing.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
 import { loopEventLine, loopStatusLines } from "./loop/format.ts";
@@ -30,8 +30,6 @@ import {
   type StatusScope,
   type StatusView,
 } from "./statusView.ts";
-
-const inline = (text: string) => frameText(text, "inline");
 
 const proposalDetails = (task: TaskDefinition): ReadonlyArray<string> => [
   `  Kind: ${task.kind} · parent: ${task.parent === null ? "none" : inline(task.parent)} · group: ${task.group === null ? "none" : inline(task.group)}`,
@@ -82,9 +80,7 @@ const reviewLines = (
   const lines: Array<string> = [];
 
   if (attempt.approvedByUserAt !== null)
-    lines.push(
-      `  Approved by ${frameText(userName(attempt.reviewedBy), "folded")} · awaiting merge.`
-    );
+    lines.push(`  Approved by ${userName(attempt.reviewedBy, inline)} · awaiting merge.`);
 
   if (attempt.handedUpAt !== null)
     lines.push(
@@ -131,7 +127,7 @@ const rejectionLines = (record: ConstellationRecord, task: Task): ReadonlyArray<
 
   if (previous !== undefined) {
     lines.push(
-      `  Sent back attempt ${previous.id}${previous.rejectedBy === "user" ? ` by ${frameText(userName(previous.reviewedBy), "folded")}` : ""}${previous.claim === null ? "" : ` · Claim ${previous.claim.head}`}`
+      `  Sent back attempt ${previous.id}${previous.rejectedBy === "user" ? ` by ${userName(previous.reviewedBy, inline)}` : ""}${previous.claim === null ? "" : ` · Claim ${previous.claim.head}`}`
     );
 
     if (previous.rejectionReason !== null) {

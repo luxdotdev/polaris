@@ -8,6 +8,7 @@ import {
 } from "@polaris/protocol";
 import { Match } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { frameInline } from "../delivery/framing.ts";
 import type { LoopEvent } from "./fold.ts";
 import { loopOf } from "./model.ts";
 
@@ -15,10 +16,10 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const title = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
-/** The exit condition in its own words: "until `bun run lint` passes". */
+/** The exit condition in words, with the Command quoted. */
 export const conditionText = (until: ExitCondition) =>
   ExitCondition.match(until, {
-    Command: ({ command }) => `until \`${command}\` passes`,
+    Command: ({ command }) => `until ${frameInline(command)} passes`,
     Count: ({ of, atMost }) =>
       atMost === 0
         ? `until no open vulnerability ≥ ${title(of.severity)}`
@@ -46,12 +47,13 @@ const was = (previous: LoopReading | null | undefined) => {
 export const readingText = (reading: LoopReading, previous?: LoopReading | null) =>
   LoopReading.match(reading, {
     Command: ({ exitCode, summary }) => {
-      if (exitCode === null) return `not run: ${summary}`;
+      if (exitCode === null) return `not run: ${frameInline(summary)}`;
 
-      return `${summary === "" ? `exit ${exitCode}` : summary}${was(previous)}`;
+      return `${summary === "" ? `exit ${exitCode}` : frameInline(summary)}${was(previous)}`;
     },
     Count: ({ count, breakdown, summary }) => {
-      if (count === null) return `not counted: ${summary ?? "no reading"}`;
+      if (count === null)
+        return `not counted: ${summary == null ? "no reading" : frameInline(summary)}`;
       const parts = breakdown.filter((b) => b.count > 0).map((b) => `${b.count} ${b.severity}`);
 
       return `${count} open${parts.length === 0 ? "" : ` (${parts.join(", ")})`}${was(previous)}`;
@@ -61,7 +63,7 @@ export const readingText = (reading: LoopReading, previous?: LoopReading | null)
 
       if (failed.length === 0) return `${plural(checks, "check")} passed`;
 
-      return `${failed.length} of ${plural(checks, "check")} failed (${failed.join(", ")})${was(previous)}`;
+      return `${failed.length} of ${plural(checks, "check")} failed (${failed.map(frameInline).join(", ")})${was(previous)}`;
     },
   });
 
@@ -125,7 +127,7 @@ export const loopStatusLines = (loop: Loop, held = false): ReadonlyArray<string>
 
   if (loop.handedUpAt !== null)
     lines.push(
-      `  Handed up to the user${loop.handedUpReason === null ? "" : `: ${loop.handedUpReason}`}`
+      `  Handed up to the user${loop.handedUpReason === null ? "" : `: ${frameInline(loop.handedUpReason)}`}`
     );
 
   return lines;

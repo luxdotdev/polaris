@@ -176,7 +176,7 @@ test("while load holds the cap back, status names the slots granted, the configu
   });
 
   expect(text).toContain(
-    "Host slots: 2/3 held (cap 12 held back by load 87 on 12 cores) · Release flow/X2 40m stalled"
+    'Host slots: 2/3 held (cap 12 held back by load 87 on 12 cores) · "Release flow"/X2 40m stalled'
   );
 });
 
@@ -187,7 +187,7 @@ test("status reads a slot holder with no Turn as stalled, as the Desktop App doe
   expect(text).toContain("  Worker: stalled 12m · holds a slot, no Turn yet");
   expect(text).toContain("  Worker: waiting for a slot 10m (1 of 1)");
   expect(text).toContain(
-    "Host slots: 2/2 held · Release flow/X2 40m stalled · A 12m stalled · waiting: B 10m"
+    'Host slots: 2/2 held · "Release flow"/X2 40m stalled · A 12m stalled · waiting: B 10m'
   );
   expect(statusSince(build, [], build.graph.revision, sessions, host)).toContain(
     "Not working: A (stalled 12m), B (waiting for a slot 10m)"
@@ -245,7 +245,7 @@ test("a slot still held for an ended Attempt names the holder with its outcome",
     ]),
   };
 
-  expect(statusOutline(build, sessions, stale)).toContain("Release flow/X2 (lost) 40m no Turn");
+  expect(statusOutline(build, sessions, stale)).toContain('"Release flow"/X2 (lost) 40m no Turn');
 });
 
 test("a worker on another Host reads no slot from this Host's fold", () => {

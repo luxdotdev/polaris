@@ -109,7 +109,7 @@ describe("the Loop a pair's worker reads", () => {
       })
     );
 
-    expect(leads.summary).toContain(`Round 1 read: 1 of 1 check failed (SR-2: ${FAILED})`);
+    expect(leads.summary).toContain(`Round 1 read: 1 of 1 check failed ("SR-2: ${FAILED}")`);
     expect(readings(loopOf(leads.constellation!, L))).toEqual(FULL);
 
     expect(mine.summary).toContain(
@@ -144,7 +144,7 @@ describe("the Loop a pair's worker reads", () => {
     );
 
     expect(leads.map((line) => line.split(" · L: ")[1])).toEqual([
-      `round 1 checked · 1 of 1 check failed (SR-2: ${FAILED}).`,
+      `round 1 checked · 1 of 1 check failed ("SR-2: ${FAILED}").`,
       "round 2 started.",
     ]);
     expect(mine.map((line) => line.split(" · L: ")[1])).toEqual(["round 2 started."]);
