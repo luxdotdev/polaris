@@ -92,13 +92,15 @@ export const attachCompletion = (
     term.onCursorMove(completion.changed),
     term.onScroll(completion.changed),
     term.onResize(completion.changed),
+    term.onKey(completion.noteKeystroke),
     term.onData(completion.noteInput),
     term.onBinary(completion.noteInput),
     term.parser.registerOscHandler(SHELL_PROMPT_OSC, (data) => {
       const payload = nonce === undefined ? data : authenticateShellPayload(data, nonce);
       const mark = payload === null ? null : parsePromptMark(payload);
 
-      if (mark !== null && mark !== "commandEnd") completion.promptBoundary(mark);
+      if (mark !== null && mark !== "commandEnd")
+        completion.promptBoundary(mark, nonce !== undefined);
 
       return false;
     }),

@@ -522,11 +522,25 @@ describe("lazy specs", () => {
 });
 
 describe("Host generators", () => {
+  test("background output at a signed prompt cannot start a Host generator", async () => {
+    const h = harness({ generators: true });
+    h.completion.promptBoundary("inputStart", true);
+    h.show("git checkout m");
+    h.advance(GENERATOR_DEBOUNCE_MS);
+    await Bun.sleep(0);
+    expect(h.generated).toEqual([]);
+  });
+
   test("run only after typing pauses, and a keystroke cancels the pending run", async () => {
     const h = harness({ generators: true });
 
+    h.completion.promptBoundary("inputStart", true);
+    h.completion.noteKeystroke();
+    h.completion.noteInput("git checkout m");
     h.show("git checkout m");
     h.advance(GENERATOR_DEBOUNCE_MS - 1);
+    h.completion.noteKeystroke();
+    h.completion.noteInput("a");
     h.show("git checkout ma");
     h.advance(GENERATOR_DEBOUNCE_MS - 1);
     expect(h.generated).toEqual([]);
@@ -540,9 +554,36 @@ describe("Host generators", () => {
     expect(h.names()).toContain("main");
   });
 
+  test("a keystroke added to a background line cannot authorize that line", async () => {
+    const h = harness({ generators: true });
+    h.completion.promptBoundary("inputStart", true);
+    h.draw("git checkout ");
+    h.completion.noteKeystroke();
+    h.completion.noteInput("m");
+    h.show("git checkout m");
+    h.advance(GENERATOR_DEBOUNCE_MS);
+    await Bun.sleep(0);
+    expect(h.generated).toEqual([]);
+  });
+
+  test("a change after debounce but before spec resolution does not reach the Host", async () => {
+    const h = harness({ generators: true });
+    h.completion.promptBoundary("inputStart", true);
+    h.completion.noteKeystroke();
+    h.completion.noteInput("git checkout m");
+    h.show("git checkout m");
+    h.advance(GENERATOR_DEBOUNCE_MS);
+    h.draw("git checkout ma");
+    await Bun.sleep(0);
+    expect(h.generated).toEqual([]);
+  });
+
   test("don't run while the cwd is unknown, after a command; spec matches still show", async () => {
     const h = harness({ generators: true, cwd: null });
 
+    h.completion.promptBoundary("inputStart", true);
+    h.completion.noteKeystroke();
+    h.completion.noteInput("git checkout m");
     h.show("git checkout m");
     h.advance(GENERATOR_DEBOUNCE_MS * 2);
     await Bun.sleep(0);

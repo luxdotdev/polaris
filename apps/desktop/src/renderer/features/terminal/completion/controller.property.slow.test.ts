@@ -267,3 +267,124 @@ test("completion edits only the observed shell word and never leaks a swallowed 
     { numRuns: 2_000, seed }
   );
 }, 30_000);
+
+const generatorRegistry = createSpecRegistry({});
+
+generatorRegistry.register("probe", {
+  name: "probe",
+  args: { name: "item", generators: { script: ["list-items"], splitOn: "\n" } },
+});
+
+function generatorTerminal() {
+  let shell: Caret = { line: "", cursor: 0 };
+  let visible = shell;
+  let starts = 0;
+  const timers = new Set<() => void>();
+
+  const popup = createCompletion({
+    terminalId: "generator-property",
+    registry: generatorRegistry,
+    canStartPrompt: () => true,
+    reading: () => ({ ...visible, anchor: { row: 0, col: visible.cursor }, atPrompt: true }),
+    frame: (fn) => fn(),
+    setTimer: (fn) => {
+      timers.add(fn);
+
+      return () => {
+        timers.delete(fn);
+      };
+    },
+    write: () => {
+      throw new Error("unexpected accept");
+    },
+  });
+
+  popup.configure({
+    cwd: () => "/work",
+    runGenerator: async () => {
+      starts++;
+
+      return { stdout: "item\n", exitCode: 0, truncated: false, cached: false };
+    },
+  });
+  popup.setEnabled(true);
+
+  function boundary() {
+    popup.promptBoundary("commandStart", true);
+    popup.promptBoundary("promptStart", true);
+    shell = { line: "", cursor: 0 };
+    visible = shell;
+    popup.promptBoundary("inputStart", true);
+    popup.changed();
+  }
+
+  function input(bytes: string, keyboard: boolean) {
+    for (const char of bytes) {
+      if (keyboard) popup.noteKeystroke();
+      popup.noteInput(char);
+      shell = apply(shell, char);
+      visible = shell;
+      popup.changed();
+    }
+  }
+
+  function background(text: string, frame: boolean) {
+    visible = { line: text, cursor: Array.from(text).length };
+
+    if (frame) popup.changed();
+  }
+
+  async function runTimers() {
+    for (const timer of timers) {
+      timers.delete(timer);
+      timer();
+    }
+
+    // Drain complete()'s async spec lookup and generator pipeline, not just the debounce callback.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    return starts;
+  }
+
+  return { boundary, input, background, runTimers, frame: popup.changed, dispose: popup.dispose };
+}
+
+const outputFrames = fc.array(
+  fc.record({
+    suffix: fc.string({ unit: fc.constantFrom("c", "k", "h", "🍒"), minLength: 1, maxLength: 8 }),
+    beforeFrame: fc.boolean(),
+  }),
+  { minLength: 1, maxLength: 6 }
+);
+
+test("Host generators only start for an echoed user line, never for background output", async () => {
+  const seed = Number(process.env.POLARIS_PBT_SEED ?? Date.now() % 2_147_483_647);
+  console.info(`Generator property: 2000 runs; POLARIS_PBT_SEED=${seed}`);
+  await fc.assert(
+    fc.asyncProperty(outputFrames, async (outputs) => {
+      const t = generatorTerminal();
+      t.boundary();
+      t.input("probe item", true);
+      expect(await t.runTimers()).toBe(1);
+
+      for (const phase of ["output-only", "typed"]) {
+        t.boundary();
+
+        if (phase === "typed") t.input("probe i", true);
+
+        for (const { suffix, beforeFrame } of outputs) {
+          t.background(`probe ${suffix}`, !beforeFrame);
+          expect(await t.runTimers()).toBe(1);
+          t.frame();
+          expect(await t.runTimers()).toBe(1);
+        }
+      }
+
+      t.boundary();
+      t.input("probe item", false);
+      expect(await t.runTimers()).toBe(1);
+      t.dispose();
+    }),
+    { numRuns: 2_000, seed }
+  );
+}, 30_000);

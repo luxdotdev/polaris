@@ -180,7 +180,9 @@ const flow = async (page: Page, name: string, first: boolean) => {
 
   // After `cd`, the new folder's files come from Shell Integration's own report of the cwd.
   await page.keyboard.type("cd nested\n");
-  await until("back at a prompt", async () => (await lastRow(page, id)).endsWith("%"));
+  await until("the new prompt after cd", async () =>
+    (await lastRow(page, id)).endsWith("nested %")
+  );
   await page.keyboard.type("cat no");
   await until("notes.txt offered", async () => (await options(page)).join().includes("notes.txt"));
   assert.ok(!(await options(page)).join().includes("readme.md"), "no file from the opening folder");

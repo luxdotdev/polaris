@@ -172,6 +172,8 @@ export const createCompletion = (deps: CompletionDeps) => {
   /** Input sent to the shell that the line doesn't show yet, oldest first, from `echoBase`. */
   let pending: Array<string> = [];
   let echoBase: Caret = emptyCaret;
+  // A signed input start establishes an empty line. Only verified echoes may extend that lineage.
+  let origin: "unknown" | "signedPrompt" | "userInput" = "unknown";
   let betweenPrompts = false;
   let disposed = false;
   let suspended = false;
@@ -226,14 +228,22 @@ export const createCompletion = (deps: CompletionDeps) => {
     const runGenerator = config.runGenerator;
     const cwd = config.cwd();
 
-    if (runGenerator === null || cwd === null) return;
+    const authorized = () => ticket === generation && origin === "userInput" && fresh();
+
+    if (runGenerator === null || cwd === null || !authorized()) return;
     const controller = new AbortController();
 
     inFlight = controller;
     void complete(current.text, current.cursor, {
       cwd,
       terminalId: deps.terminalId,
-      runGenerator,
+      runGenerator: (request) => {
+        // Specs may load, retry or queue work after the debounce; check at the actual Host call.
+        if (!authorized() || config.runGenerator !== runGenerator || controller.signal.aborted)
+          return Promise.reject(new DOMException("Completion is no longer current", "AbortError"));
+
+        return runGenerator(request);
+      },
       registry,
       signal: controller.signal,
       maxSuggestions: MAX_SUGGESTIONS,
@@ -268,6 +278,7 @@ export const createCompletion = (deps: CompletionDeps) => {
 
   const observe = (caret: Caret) => {
     if (pending.length === 0) {
+      if (!sameCaret(echoBase, caret)) origin = "unknown";
       echoBase = caret;
 
       return true;
@@ -276,7 +287,12 @@ export const createCompletion = (deps: CompletionDeps) => {
     if (sameCaret(echoBase, caret)) return true;
     const confirmed = confirmedPrefix(echoBase, caret, pending);
 
-    if (confirmed === 0) return false;
+    if (confirmed === 0) {
+      origin = "unknown";
+
+      return false;
+    }
+
     pending = pending.slice(confirmed);
     echoBase = caret;
 
@@ -301,7 +317,12 @@ export const createCompletion = (deps: CompletionDeps) => {
     if (view.open && view.keys !== insertKeysOf(keyState(view))) publish({ ...view });
   };
 
-  const promptBoundary = (kind: "commandStart" | "promptStart" | "inputStart") => {
+  const promptBoundary = (
+    kind: "commandStart" | "promptStart" | "inputStart",
+    authenticated = false
+  ) => {
+    origin = authenticated && kind === "inputStart" ? "signedPrompt" : "unknown";
+
     if (!betweenPrompts) {
       const enter = pending.findIndex(isEnter);
       // Bytes typed ahead after Enter belong to the next prompt, not the one that just ran.
@@ -506,6 +527,9 @@ export const createCompletion = (deps: CompletionDeps) => {
     accept,
     /** The user typed or pasted `data`: the line on screen lags until the shell echoes it. */
     noteInput: sendInput,
+    noteKeystroke: () => {
+      if (origin === "signedPrompt") origin = "userInput";
+    },
     configure: (next: CompletionConfig) => {
       config = next;
     },

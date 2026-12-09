@@ -46,10 +46,12 @@ let inFlight: Promise<void> | null = null;
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
-const typed = () =>
+const typed = (terminalId?: string) =>
   sent.flatMap(({ method, input }) =>
-    // SAFETY: the runtime sends `terminal.input` with its bytes in `data`.
-    method === "terminal.input" ? [new TextDecoder().decode(input.data as Uint8Array)] : []
+    method === "terminal.input" && (terminalId === undefined || terminalId === input.terminalId)
+      ? // SAFETY: the runtime sends `terminal.input` with its bytes in `data`.
+        [new TextDecoder().decode(input.data as Uint8Array)]
+      : []
   );
 
 const sentOf = (method: string) => sent.flatMap((s) => (s.method === method ? [s.input] : []));
@@ -95,9 +97,9 @@ const shellPrompt = (line: string, authenticated: boolean) => {
 
 const mountCompletion = (id: string) => {
   configureCompletion("host", id, { canGenerate: true, openedIn: "/fixture" });
-  mount("host", id);
+  const { container } = mount("host", id);
 
-  return latestFeed(id);
+  return { container, feed: latestFeed(id) };
 };
 
 const dropped: IpcError = { code: "NotConnected", message: "The Host disconnected." };
@@ -113,15 +115,20 @@ const mount = (hostKey: string, terminalId: string, hostName = () => "fixture.lo
   return { container, unmount: mountTerminal(container, hostKey, terminalId, hostName) };
 };
 
-const press = (container: HTMLElement, init: KeyboardEventInit) => {
+const press = (container: HTMLElement, init: KeyboardEventInit, event = "keydown") => {
   const input = container.querySelector("textarea");
 
   if (input === null) throw new Error("the terminal has no input");
-  input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  input.dispatchEvent(new KeyboardEvent(event, { bubbles: true, cancelable: true, ...init }));
 };
 
 const type = (container: HTMLElement, text: string) => {
-  for (const key of text) press(container, { key, keyCode: key.toUpperCase().charCodeAt(0) });
+  for (const key of text) {
+    press(container, { key, keyCode: key.toUpperCase().charCodeAt(0) });
+
+    // xterm reads Space on keypress; happy-dom does not synthesize it from keydown.
+    if (key === " ") press(container, { key, keyCode: 32, charCode: 32 }, "keypress");
+  }
 };
 
 beforeEach(() => {
@@ -215,7 +222,7 @@ describe("attaching", () => {
 
 describe("Shell Integration", () => {
   test("attach metadata enables Host generators; older Daemons can drive static suggestions only", async () => {
-    const legacy = mountCompletion("t-legacy");
+    const { container: legacyContainer, feed: legacy } = mountCompletion("t-legacy");
     output(legacy, shellPrompt("git che", false));
     await until(
       () =>
@@ -224,6 +231,7 @@ describe("Shell Integration", () => {
           .items.some((item) => item.name === "checkout") === true,
       "static checkout suggestion"
     );
+    type(legacyContainer, "ckout feat");
     output(legacy, "ckout feat");
     await until(
       () => screen("t-legacy")?.includes("git checkout feat") === true,
@@ -231,7 +239,7 @@ describe("Shell Integration", () => {
     );
 
     // The legacy line is parsed and queued for completion before this positive control.
-    mount("host", "t-nonce");
+    const { container } = mount("host", "t-nonce");
     const authenticated = latestFeed("t-nonce");
     output(
       authenticated,
@@ -240,6 +248,11 @@ describe("Shell Integration", () => {
     );
     await until(() => screen("t-nonce")?.includes("$") === true, "prompt before popup placement");
     configureCompletion("host", "t-nonce", { canGenerate: true, openedIn: "/fixture" });
+    type(container, "git checkout feat");
+    await until(
+      () => typed("t-nonce").join("") === "git checkout feat",
+      "typed command at the PTY"
+    );
     output(authenticated, "git checkout feat");
     await until(
       () =>
