@@ -130,7 +130,7 @@ const MODEL_PROFILES: ReadonlyArray<ModelProfile> = [
   { harness: "codex", model: "gpt-6.2-sol", medianTps: 112, medianTtftMs: 520, weight: 26 },
   {
     harness: "antigravity",
-    model: "gemini-4-neon-high",
+    model: "gemini-4-neon",
     medianTps: 145,
     medianTtftMs: 410,
     weight: 18,
@@ -140,7 +140,7 @@ const MODEL_PROFILES: ReadonlyArray<ModelProfile> = [
   { harness: "claude", model: "claude-fable-5-1", medianTps: 56, medianTtftMs: 1_150, weight: 4 },
   {
     harness: "opencode",
-    model: "deepseek-reasoner",
+    model: "deepseek-v4-pro",
     medianTps: 72,
     medianTtftMs: 1_300,
     weight: 2,

@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { HARNESS_CATALOGUE, TelemetryInstallationId } from "@polaris/protocol";
-import { Predicate, type SchemaAST } from "effect";
+import {
+  CATALOGUE_MODELS,
+  HARNESS_CATALOGUE,
+  MODEL_CATALOGUE,
+  TelemetryInstallationId,
+} from "@polaris/protocol";
+import { Predicate, Schema, type SchemaAST } from "effect";
 import { TELEMETRY_INGEST_URL, TELEMETRY_PROFILE_UPLOAD_PATH } from "./constants.ts";
 import {
   bucketIndex,
@@ -12,9 +17,13 @@ import {
 } from "./histograms.ts";
 import { formatMetricsMarkdown, metricsTable, NEVER_COLLECTED } from "./metricsTable.ts";
 import {
+  isKnownTelemetryModel,
   normalizeTelemetryHarness,
   normalizeTelemetryModel,
   TELEMETRY_HARNESSES,
+  TELEMETRY_MODEL_CATALOGUE,
+  TELEMETRY_MODELS,
+  TelemetryModel,
 } from "./models.ts";
 import {
   decodeTelemetryReport,
@@ -91,18 +100,69 @@ describe("constants and catalogues", () => {
     expect(normalizeTelemetryHarness(null)).toBe("custom");
   });
 
-  test("normalizes known Models and folds unknown Models to custom", () => {
-    expect(normalizeTelemetryModel("claude-opus-5-5")).toBe("claude-opus-5-5");
-    expect(normalizeTelemetryModel("anthropic/claude-opus-5-5[1m]")).toBe("claude-opus-5-5");
-    expect(normalizeTelemetryModel("claude-opus-4-6-20260205")).toBe("claude-opus-4-6");
-    expect(normalizeTelemetryModel("claude-opus-5.5")).toBe("claude-opus-5-5");
-    expect(normalizeTelemetryModel("openai/gpt-6.2-sol")).toBe("gpt-6.2-sol");
-    expect(normalizeTelemetryModel("gemini-4-neon-medium")).toBe("gemini-4-neon-medium");
+  test("derives TelemetryModel literals from shared MODEL_CATALOGUE plus custom", () => {
+    expect(TELEMETRY_MODEL_CATALOGUE).toEqual(CATALOGUE_MODELS);
+    expect(TELEMETRY_MODELS).toEqual([...CATALOGUE_MODELS, "custom"]);
 
-    expect(normalizeTelemetryModel("my-private-fine-tune-v3")).toBe("custom");
-    expect(normalizeTelemetryModel("corp/secret-internal-model")).toBe("custom");
-    expect(normalizeTelemetryModel("")).toBe("custom");
-    expect(normalizeTelemetryModel(null)).toBe("custom");
+    const decodeModel = Schema.decodeUnknownSync(TelemetryModel);
+
+    for (const models of Object.values(MODEL_CATALOGUE)) {
+      for (const id of models) {
+        expect(isKnownTelemetryModel(id)).toBe(true);
+        expect(decodeModel(id)).toBe(id);
+        expect(normalizeTelemetryModel(id)).toBe(id);
+      }
+    }
+
+    expect(isKnownTelemetryModel("custom")).toBe(false);
+    expect(isKnownTelemetryModel("gemini-4-neon-medium")).toBe(false);
+    expect(decodeModel("custom")).toBe("custom");
+    expect(() => decodeModel("gemini-4-neon-medium")).toThrow();
+    expect(() => decodeModel("my-private-fine-tune-v3")).toThrow();
+  });
+
+  test.each([
+    ["claude-opus-5-5", "claude-opus-5-5"],
+    ["claude-opus-5-5[1m]", "claude-opus-5-5"],
+    ["anthropic/claude-opus-5-5[1m]", "claude-opus-5-5"],
+    ["Anthropic/Claude-Opus-5-5[1M]", "claude-opus-5-5"],
+    ["openrouter/anthropic/claude-opus-5-5", "claude-opus-5-5"],
+    ["google-vertex-anthropic/claude-opus-5-5@20261001", "claude-opus-5-5"],
+    ["anthropic/claude-opus-4-8@default", "claude-opus-4-8"],
+    ["claude-opus-4-6-20260205", "claude-opus-4-6"],
+    ["anthropic/claude-opus-4-6-20260205[1m]", "claude-opus-4-6"],
+    ["claude-opus-5.5", "claude-opus-5-5"],
+    ["claude-opus-5.5-high", "claude-opus-5-5"],
+    ["claude-sonnet-4-6[thinking=true,context=200k,effort=medium]", "claude-sonnet-4-6"],
+    ["openai/gpt-6.2-sol", "gpt-6.2-sol"],
+    ["gpt-5.4-2026-03-01", "gpt-5.4"],
+    ["gpt-5.1-codex-max", "gpt-5.1-codex-max"],
+    ["daybreak-blue", "gpt-daybreak-blue-latest"],
+    ["daybreak-red-latest", "gpt-daybreak-red-latest"],
+    ["gemini-4-neon-low", "gemini-4-neon"],
+    ["gemini-4-neon-medium", "gemini-4-neon"],
+    ["gemini-4-neon-high", "gemini-4-neon"],
+    ["gemini-4-neon-xhigh", "gemini-4-neon"],
+    ["GEMINI-4-NEON-MEDIUM", "gemini-4-neon"],
+    ["openrouter/google/gemini-4-neon-medium", "gemini-4-neon"],
+    ["gemini-4-carbon-high", "gemini-4-carbon"],
+    ["gemini-4-hydrogen-medium", "gemini-4-hydrogen"],
+    ["gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-neon"],
+    ["composer-2.5[fast=true]", "composer-2.5"],
+    ["auto-smart[optimize_for=balanced]", "auto-smart"],
+    ["claude-opus-5-5-fast", "claude-opus-5-5"],
+    ["claude-opus-5-5[1m]-fast", "claude-opus-5-5"],
+    ["gpt-6.2-sol-fast", "gpt-6.2-sol"],
+    ["gemini-4-neon-high-fast", "gemini-4-neon"],
+    ["my-private-fine-tune-v3", "custom"],
+    ["corp/secret-internal-model", "custom"],
+    ["my-private-model-fast", "custom"],
+    ["", "custom"],
+    ["   ", "custom"],
+    [null, "custom"],
+    [undefined, "custom"],
+  ] as const)("normalizeTelemetryModel(%j) → %j", (input, expected) => {
+    expect(normalizeTelemetryModel(input)).toBe(expected);
   });
 });
 
