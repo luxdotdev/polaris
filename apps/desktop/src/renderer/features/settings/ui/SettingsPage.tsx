@@ -29,7 +29,8 @@ import { type ReactNode, useEffect } from "react";
 import { slots } from "../../../app/slots.tsx";
 import type { SettingsRoute, SettingsSection } from "../../../routes/selection.ts";
 import { useShellActions } from "../../../shell/hooks.ts";
-import { SECTION_GROUPS, sectionInfo } from "../model/sections.ts";
+import { PLACES, settingsNav } from "../../mission-control/places/index.ts";
+import { sectionInfo } from "../model/sections.ts";
 import { useSettings } from "../store.ts";
 import { AttachmentsPage } from "../../attachments/index.ts";
 import { DevicesPage } from "../../devices/index.ts";
@@ -148,6 +149,9 @@ const NavItem = ({
   </button>
 );
 
+/** The nav reads the registry of places (ADR 0141), so it lists exactly what Mission Control finds. */
+const NAV = settingsNav(PLACES);
+
 const SettingsNav = ({ current }: { readonly current: SettingsSection }) => {
   const { openSettings, closeSettings } = useShellActions();
   const version = useSettings((s) => s.version);
@@ -169,7 +173,7 @@ const SettingsNav = ({ current }: { readonly current: SettingsSection }) => {
       </div>
       {/* As the sidebar's list: it fades out above the horizon, so no row sits on its moon. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-96px),transparent_calc(100%-40px))] pb-20">
-        {SECTION_GROUPS.map((group) => (
+        {NAV.groups.map((group) => (
           <div key={group.title} className="pb-panel flex flex-col">
             <h2 className="text-caption text-text-subtle px-row-x pb-1.5">{group.title}</h2>
             {group.sections.map((section) => (
@@ -182,6 +186,16 @@ const SettingsNav = ({ current }: { readonly current: SettingsSection }) => {
             ))}
           </div>
         ))}
+        {NAV.foot
+          .filter((section) => section !== "about")
+          .map((section) => (
+            <NavItem
+              key={section}
+              section={section}
+              selected={section === current}
+              onSelect={() => openSettings(section)}
+            />
+          ))}
       </div>
       <button
         type="button"
