@@ -37,6 +37,16 @@ const SCROLLBACK_LINES = 3000;
 
 const RESIZE_DEBOUNCE_MS = 60;
 
+interface TerminalState {
+  readonly hostKey: string;
+  readonly terminalId: string;
+  /** One FIFO across all xterm instances attached to this terminal; null once forgotten. */
+  pending: Array<Uint8Array> | null;
+  sending: boolean;
+  readonly heldKeys: Set<string>;
+  readonly recovery: PromptRecovery;
+}
+
 interface Instance {
   readonly hostKey: string;
   readonly terminalId: string;
@@ -53,15 +63,10 @@ interface Instance {
   unsubscribe: (() => void) | null;
   /** The feed ended with the connection; reattach once the Host is back. */
   dropped: boolean;
-  /** Input waiting for the request in flight, so keystrokes reach the PTY in order. */
-  pending: Array<Uint8Array>;
-  sending: boolean;
   resizeTimer: ReturnType<typeof setTimeout> | null;
   /** Stops its prompt reader. */
   stopPromptReader: (() => void) | null;
-  /** Keys taken by Command Completion stay held when a reconnect replaces its controller. */
-  readonly heldKeys: Set<string>;
-  readonly recovery: PromptRecovery;
+  readonly state: TerminalState;
   readonly hostName: () => string | null;
   /** Its Command Completion: the popup's keys, and the stop. */
   completion: ReturnType<typeof attachCompletion> | null;
@@ -70,6 +75,36 @@ interface Instance {
 const instances = new Map<string, Instance>();
 
 const keyOf = (hostKey: string, terminalId: string) => `${hostKey}\u0000${terminalId}`;
+
+/** A hidden terminal can outlive its xterm; its input history must survive that eviction. */
+const terminalStates = new Map<string, TerminalState>();
+
+const terminalStateOf = (hostKey: string, terminalId: string) => {
+  const key = keyOf(hostKey, terminalId);
+  const existing = terminalStates.get(key);
+
+  if (existing !== undefined) return existing;
+
+  const state: TerminalState = {
+    hostKey,
+    terminalId,
+    pending: [],
+    sending: false,
+    heldKeys: new Set<string>(),
+    recovery: createPromptRecovery(),
+  };
+
+  terminalStates.set(key, state);
+
+  return state;
+};
+
+const forgetTerminal = (key: string) => {
+  const state = terminalStates.get(key);
+
+  if (state !== undefined) state.pending = null;
+  terminalStates.delete(key);
+};
 
 const encoder = new TextEncoder();
 
@@ -85,28 +120,29 @@ const concat = (chunks: ReadonlyArray<Uint8Array>) => {
   return out;
 };
 
-const flushInput = (inst: Instance) => {
-  if (inst.sending || inst.pending.length === 0) return;
-  const data = concat(inst.pending);
+const flushInput = (state: TerminalState) => {
+  if (state.sending || state.pending === null || state.pending.length === 0) return;
+  const data = concat(state.pending);
 
-  inst.pending = [];
-  inst.sending = true;
+  state.pending = [];
+  state.sending = true;
   void polaris()
     .request("terminal.input", {
-      hostKey: inst.hostKey,
+      hostKey: state.hostKey,
       // SAFETY: terminal ids come from `terminal.open` answers, persisted as strings.
-      terminalId: inst.terminalId as TerminalId,
+      terminalId: state.terminalId as TerminalId,
       data,
     })
     .finally(() => {
-      inst.sending = false;
-      flushInput(inst);
+      state.sending = false;
+      flushInput(state);
     });
 };
 
-const send = (inst: Instance, data: Uint8Array) => {
-  inst.pending.push(data);
-  flushInput(inst);
+const send = (state: TerminalState, data: Uint8Array) => {
+  if (state.pending === null) return;
+  state.pending.push(data);
+  flushInput(state);
 };
 
 const attach = (inst: Instance) => {
@@ -118,6 +154,7 @@ const attach = (inst: Instance) => {
   let nonce: string | undefined;
   let firstOutput = true;
   let replayParsed = false;
+  let live = true;
   inst.stopPromptReader = registerPromptReader(
     inst.hostKey,
     inst.terminalId,
@@ -128,25 +165,25 @@ const attach = (inst: Instance) => {
     inst.hostKey,
     inst.terminalId,
     inst.term,
-    (text) => send(inst, encoder.encode(text)),
+    (text) => send(inst.state, encoder.encode(text)),
     {
-      heldKeys: inst.heldKeys,
-      recovery: inst.recovery,
+      heldKeys: inst.state.heldKeys,
+      recovery: inst.state.recovery,
       hostName: inst.hostName,
-      canStartPrompt: () =>
-        !inst.dropped &&
-        replayParsed &&
-        (!inst.recovery.suspended() || (!inst.sending && inst.pending.length === 0)),
+      canStartPrompt: () => live && replayParsed,
     }
   );
 
   if (reattaching) inst.completion.suspend();
-  inst.unsubscribe = polaris().subscribe(
+
+  const unsubscribe = polaris().subscribe(
     "terminal",
     // SAFETY: as in flushInput.
     { hostKey: inst.hostKey, terminalId: inst.terminalId as TerminalId },
     {
       items: (items) => {
+        if (!live) return;
+
         for (const item of items) {
           if (Predicate.isTagged(item, "Output")) {
             if (firstOutput) {
@@ -158,23 +195,36 @@ const attach = (inst: Instance) => {
                 replayParsed = true;
               });
             } else inst.term.write(item.data);
-          } else applyStatus(inst.terminalId, { kind: "exited", code: item.code });
+          } else {
+            forgetTerminal(keyOf(inst.hostKey, inst.terminalId));
+            applyStatus(inst.terminalId, { kind: "exited", code: item.code });
+          }
         }
       },
       end: (error) => {
+        if (!live) return;
+        live = false;
         inst.unsubscribe = null;
 
-        if (error === null) return;
+        if (error === null || error.code === "NotFound") {
+          forgetTerminal(keyOf(inst.hostKey, inst.terminalId));
 
-        if (error.code === "NotFound")
-          applyStatus(inst.terminalId, { kind: "exited", code: null, lost: true });
-        else {
+          if (error !== null)
+            applyStatus(inst.terminalId, { kind: "exited", code: null, lost: true });
+        } else {
           inst.dropped = true;
           inst.completion?.suspend();
         }
       },
     }
   );
+
+  if (live)
+    inst.unsubscribe = () => {
+      live = false;
+      unsubscribe();
+    };
+  else unsubscribe();
 };
 
 const resize = (inst: Instance, cols: number, rows: number) => {
@@ -252,12 +302,9 @@ const create = (hostKey: string, terminalId: string, hostName: () => string | nu
     lastUsed: performance.now(),
     unsubscribe: null,
     dropped: false,
-    pending: [],
-    sending: false,
     resizeTimer: null,
     stopPromptReader: null,
-    heldKeys: new Set(),
-    recovery: createPromptRecovery(),
+    state: terminalStateOf(hostKey, terminalId),
     hostName,
     completion: null,
   };
@@ -284,10 +331,10 @@ const create = (hostKey: string, terminalId: string, hostName: () => string | nu
 
     return false;
   });
-  term.onData((data) => send(inst, encoder.encode(data)));
+  term.onData((data) => send(inst.state, encoder.encode(data)));
   term.onBinary((data) =>
     send(
-      inst,
+      inst.state,
       Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff)
     )
   );
@@ -331,7 +378,10 @@ const evict = () => {
     .filter((i) => !i.mounted)
     .sort((a, b) => b.lastUsed - a.lastUsed);
 
-  for (const inst of hidden.slice(KEPT)) dispose(inst);
+  for (const inst of hidden.slice(KEPT)) {
+    inst.completion?.suspend();
+    dispose(inst);
+  }
 };
 
 /** Fits the terminal to its container; call when the container's size changes. */
@@ -377,7 +427,9 @@ export const focusTerminal = (hostKey: string, terminalId: string) =>
 
 /** Forgets a terminal the user closed (or that was replaced by a reopen). */
 export const disposeTerminal = (hostKey: string, terminalId: string) => {
-  const inst = instances.get(keyOf(hostKey, terminalId));
+  const key = keyOf(hostKey, terminalId);
+  const inst = instances.get(key);
+  forgetTerminal(key);
 
   if (inst !== undefined) dispose(inst);
 };

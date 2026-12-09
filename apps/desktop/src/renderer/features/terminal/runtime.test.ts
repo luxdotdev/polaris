@@ -359,26 +359,197 @@ describe("reattaching", () => {
     expect(feedsOf("t-drop")).toHaveLength(2);
   });
 
-  test("acknowledged pre-drop typeahead must not authorize edits on partial live echo", async () => {
-    const id = "t-partial-typeahead";
-    const { container } = mount("host", id);
-    const first = latestFeed(id);
-    output(first, `${shellPrompt("sleep 1", true)}\r\n${commandStart}running`, nonce);
-    await until(() => screen(id)?.includes("running") === true, "running command");
-    type(container, "git chek");
-    await until(() => typed(id).join("") === "git chek", "typeahead reaches Host");
-    await new Promise(requestAnimationFrame);
-    first.listener.end?.(dropped);
-    reattachDropped("host");
-    const feed = latestFeed(id);
-    output(feed, "replayed output\r\n", nonce);
-    await until(() => screen(id)?.includes("replayed output") === true, "replayed output");
-    output(feed, shellPrompt("git che", true));
-    await until(() => screen(id)?.includes("git che") === true, "partial live echo");
-    await new Promise(requestAnimationFrame);
-    press(container, { key: "Tab", keyCode: 9 });
-    expect(typed(id).join("")).toBe("git chek\t");
+  const nextFrame = () => new Promise(requestAnimationFrame);
+
+  async function parsedOutput(id: string, text: string) {
+    await until(() => screen(id)?.includes(text) === true, text);
+    await nextFrame();
+  }
+
+  const cycle = (label: string) => `\r\n${commandStart}${label}\r\n${shellPrompt("", true)}`;
+
+  for (const delivery of ["drained live", "replay only", "live before reply"] as const) {
+    test(`fresh submitted commands recover after ${delivery}`, async () => {
+      const id = "t-proof-" + delivery;
+      const { container } = mount("host", id);
+      const first = latestFeed(id);
+      output(first, shellPrompt("git che", true), nonce);
+      await until(() => completionOf("host", id)?.view().open === true, "initial completion");
+
+      const submit = async (text: string) => {
+        const before = typed(id).join("");
+        type(container, text);
+        press(container, { key: "Enter", keyCode: 13 });
+        await until(() => typed(id).join("") === before + text + "\r", text + " delivered to Host");
+      };
+
+      if (delivery === "replay only") await submit("a");
+      first.listener.end?.(dropped);
+      reattachDropped("host");
+      const next = latestFeed(id);
+      output(
+        next,
+        "old scrollback" + (delivery === "replay only" ? cycle("first done") : "\r\n"),
+        nonce
+      );
+      await parsedOutput(id, "old scrollback");
+
+      if (delivery === "live before reply") {
+        type(container, "a");
+        await until(() => typed(id).join("") === "a", "command reaches Host");
+        await nextFrame();
+        let finish = () => {};
+
+        inFlight = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        press(container, { key: "Enter", keyCode: 13 });
+        expect(typed(id).join("")).toBe("a\r");
+        output(next, cycle("first done"));
+        await parsedOutput(id, "first done");
+        inFlight = null;
+        finish();
+        await nextFrame();
+      } else if (delivery === "drained live") {
+        await submit("a");
+        await nextFrame();
+        output(next, cycle("first done"));
+        await parsedOutput(id, "first done");
+      }
+
+      for (const text of ["b", "c", "d"]) {
+        await submit(text);
+        await nextFrame();
+        output(next, cycle(text + " done"));
+        await parsedOutput(id, text + " done");
+      }
+
+      const before = typed(id).join("");
+      type(container, "git che");
+      await until(
+        () => typed(id).join("") === before + "git che",
+        "fresh typing delivered to Host"
+      );
+      output(next, "git che");
+      await parsedOutput(id, "git che");
+      const taken = completionOf("host", id)?.accept(0);
+      expect({ accepted: taken, bytes: typed(id).join("").slice(before.length) }).toEqual({
+        accepted: true,
+        bytes: "git che\x7f\x7f\x7fcheckout ",
+      });
+    });
+  }
+
+  const evictHidden = (id: string) => {
+    for (let i = 0; i < 4; i++) mount("host", `evict-fill-${i}`).unmount();
+    expect(screen(id)).toBeNull();
+  };
+
+  test("the input FIFO survives eviction while a request is in flight", async () => {
+    const id = "t-evicted-input";
+    let finish = () => {};
+
+    inFlight = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const original = mount("host", id);
+    type(original.container, "ab");
+    original.unmount();
+    evictHidden(id);
+    const replacement = mount("host", id);
+    type(replacement.container, "c");
+    expect(typed(id)).toEqual(["a"]);
+    inFlight = null;
+    finish();
+    await until(() => typed(id).join("") === "abc", "the ordered input after eviction");
   });
+
+  test.each(["end", "exit"])(
+    "a late %s from the evicted feed cannot forget the replacement's recovery",
+    async (event) => {
+      const id = "t-stale-feed";
+      const original = mount("host", id);
+      const stale = latestFeed(id);
+      original.unmount();
+      evictHidden(id);
+      const replacement = mount("host", id);
+
+      if (event === "end") stale.listener.end?.(null);
+      else stale.listener.items([TerminalOutput.Exit({ code: 0 })]);
+      replacement.unmount();
+      evictHidden(id);
+      mount("host", id);
+      output(latestFeed(id), shellPrompt("git che", true), nonce);
+      await parsedOutput(id, "git che");
+      expect(completionOf("host", id)?.view().open).toBe(false);
+    }
+  );
+
+  test("eviction keeps held keys and suspends completion; closing the evicted terminal forgets both", async () => {
+    const id = "t-evicted-key";
+    const open = () => completionOf("host", id)?.view().open === true;
+    const original = mount("host", id);
+    output(latestFeed(id), shellPrompt("git che", true), nonce);
+    await until(open, "initial completion");
+    const escape = { key: "Escape", keyCode: 27 };
+    press(original.container, escape);
+    original.unmount();
+    evictHidden(id);
+
+    const replacement = mount("host", id);
+    output(latestFeed(id), shellPrompt("git che", true), nonce);
+    await parsedOutput(id, "git che");
+    expect(open()).toBe(false);
+    press(replacement.container, { ...escape, repeat: true });
+    expect(typed(id)).toEqual([]);
+    replacement.unmount();
+    evictHidden(id);
+    disposeTerminal("host", id);
+
+    const fresh = mount("host", id);
+    output(latestFeed(id), shellPrompt("git che", true), nonce);
+    await until(open, "completion after explicit close");
+    output(latestFeed(id), `\r\n${commandStart}running`);
+    await parsedOutput(id, "running");
+    press(fresh.container, { ...escape, repeat: true });
+    expect(typed(id)).toEqual(["\x1b"]);
+  });
+
+  test.each([false, true])(
+    "drop and reattach cannot edit partial pre-drop typeahead (evicted: %s)",
+    async (evict) => {
+      const id = "t-evicted-recovery";
+      const original = mount("host", id);
+      const first = latestFeed(id);
+      output(first, shellPrompt("git che", true), nonce);
+      await until(() => completionOf("host", id)?.view().open === true, "initial completion");
+      output(first, `\r\n${commandStart}running`);
+      await parsedOutput(id, "running");
+      type(original.container, "git chek");
+      await until(() => typed(id).join("") === "git chek", "typeahead reaches Host");
+      await nextFrame();
+      first.listener.end?.(dropped);
+      let replacement = original;
+
+      if (evict) {
+        original.unmount();
+
+        evictHidden(id);
+        replacement = mount("host", id);
+      } else {
+        reattachDropped("host");
+      }
+
+      const next = latestFeed(id);
+      expect(feedsOf(id)).toHaveLength(2);
+      output(next, "replayed running command\r\n", nonce);
+      await parsedOutput(id, "replayed running command");
+      output(next, shellPrompt("git che", true));
+      await parsedOutput(id, "git che");
+      press(replacement.container, { key: "Tab", keyCode: 9 });
+      expect(typed(id).join("")).toBe("git chek\t");
+    }
+  );
 
   test("replayed prompts and live prompts before input drains cannot reenable completion", async () => {
     const id = "t-replay-barrier";

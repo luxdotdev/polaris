@@ -70,7 +70,7 @@ A Host generator requires a cwd from an authenticated OSC 7 in the startup or po
 prompt window. An authenticated `133;C` clears both the previous cwd and any pending report.
 With an older Daemon that provides no nonce, prompt marks can still drive built-in spec matches,
 but cwd reports are ignored and no Host generator can run. Accepting a spec match only inserts
-text; it does not execute the line.
+text; it does not execute the line. Acceptance stays suspended while a fresh echo could be mistaken for outstanding input.
 
 ## Consequences
 

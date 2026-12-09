@@ -412,6 +412,20 @@ describe("keys (ADR 0143)", () => {
     expect(h.key("Tab").taken).toBe(false);
   });
 
+  test("a delayed redraw of the old screen cannot witness a fresh key after suspension", () => {
+    const h = harness();
+    h.show("git che");
+    h.completion.noteInput("k");
+    h.completion.suspend();
+    h.completion.promptBoundary("inputStart", true);
+    h.show("git ch");
+    h.completion.noteKeystroke();
+    h.completion.noteInput("e");
+    h.show("git che");
+    expect(h.key("Tab").taken).toBe(false);
+    expect(h.written).toEqual([]);
+  });
+
   test("a whole command between paints invalidates the old prompt and its pending input", () => {
     const h = harness();
 

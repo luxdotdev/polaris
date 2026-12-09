@@ -1,8 +1,21 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { PolarisApi } from "../../../shared/api.ts";
 import { connectSettings, setCommandCompletion, settingsStore } from "./store.ts";
 
 type Answer = { ok: true; value: null } | { ok: false; error: { message: string } };
+
+let previous: boolean;
+
+let disconnect: (() => void) | undefined;
+
+beforeEach(() => {
+  previous = settingsStore.getState().commandCompletion;
+});
+
+afterEach(() => {
+  disconnect?.();
+  settingsStore.setState({ commandCompletion: previous });
+});
 
 const connect = () => {
   settingsStore.setState({ commandCompletion: true });
@@ -22,7 +35,7 @@ const connect = () => {
     onAppEvent: () => () => {},
   };
 
-  connectSettings(api);
+  disconnect = connectSettings(api);
 
   return answers;
 };

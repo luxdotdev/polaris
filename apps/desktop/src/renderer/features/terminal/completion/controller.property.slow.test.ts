@@ -304,20 +304,25 @@ test("completion edits only the observed shell word and never leaks a swallowed 
 
 function generatorTerminal(word = "item") {
   const generatorRegistry = createSpecRegistry({});
-  generatorRegistry.register("probe", {
-    name: "probe",
-    args: {
-      name: "item",
-      suggestions: [word],
-      generators: { script: ["list-items"], splitOn: "\n" },
-    },
-  });
+
+  for (const name of ["probe", "zeta"])
+    generatorRegistry.register(name, {
+      name,
+      args: {
+        name: "item",
+        suggestions: [word],
+        generators: { script: ["list-items"], splitOn: "\n" },
+      },
+    });
   let shell: Caret = { line: "", cursor: 0 };
   let visible = shell;
   let starts = 0;
+  let expectedAfter: Caret | null = null;
+  let wrote = false;
   const timers = new Set<() => void>();
 
   let replayParsed = true;
+  let inputReplyPending = false;
   let prompt = true;
   const heldKeys = new Set<string>();
   const recovery = createPromptRecovery();
@@ -328,7 +333,7 @@ function generatorTerminal(word = "item") {
       registry: generatorRegistry,
       heldKeys,
       recovery,
-      canStartPrompt: () => replayParsed,
+      canStartPrompt: () => replayParsed && !inputReplyPending,
       reading: () => ({
         ...visible,
         anchor: prompt ? { row: 0, col: visible.cursor } : null,
@@ -343,6 +348,14 @@ function generatorTerminal(word = "item") {
         };
       },
       write: (bytes) => {
+        if (expectedAfter !== null) {
+          shell = apply(shell, bytes);
+          expect(shell).toEqual(expectedAfter);
+          wrote = true;
+
+          return;
+        }
+
         throw new Error(
           `Completion wrote ${JSON.stringify(bytes)} for ${JSON.stringify(visible)} while the shell held ${JSON.stringify(shell)}`
         );
@@ -412,7 +425,18 @@ function generatorTerminal(word = "item") {
     return starts;
   }
 
-  function reattach(typeahead: string, trace: ReconnectTrace) {
+  // An evicted Instance mounts afresh; only the Terminal's recovery state and held keys survive.
+  function replace(evicted: boolean) {
+    popup.dispose();
+    replayParsed = false;
+    prompt = false;
+    visible = { line: "", cursor: 0 };
+    popup = attach();
+
+    if (!evicted) popup.suspend();
+  }
+
+  function reattach(typeahead: string, trace: Replacement) {
     const { timing, replayCycles, earlyCycle } = trace;
     const bytes = earlyCycle ? `old\r${typeahead}` : typeahead;
     popup.promptBoundary("commandStart", true);
@@ -422,10 +446,7 @@ function generatorTerminal(word = "item") {
     popup.suspend();
 
     if (timing === "duringDrop") send(bytes, true);
-    popup.dispose();
-    replayParsed = false;
-    popup = attach();
-    popup.suspend();
+    replace(trace.evicted);
 
     if (timing === "duringReplay") send(bytes, true);
 
@@ -445,6 +466,41 @@ function generatorTerminal(word = "item") {
     popup.promptBoundary("promptStart", true);
     popup.promptBoundary("inputStart", true);
     popup.changed();
+  }
+
+  function missedSubmission(delivery: string, evicted: boolean, old: string, livePrompt: boolean) {
+    if (delivery === "replay only") send(`${old}\r`, true);
+    popup.suspend();
+    replace(evicted);
+
+    if (delivery !== "replay only") {
+      replayParsed = true;
+      send(`${old}\r`, true);
+    }
+
+    // Withhold eligibility until the reply, as on a feed that could not attest that C when parsed.
+    inputReplyPending = delivery === "before reply";
+    popupMark("commandStart");
+    popupMark("promptStart");
+    popupMark("inputStart");
+    background("", true);
+    inputReplyPending = false;
+    replayParsed = true;
+
+    if (livePrompt) {
+      // A later live prompt does not contain a second copy of the missing C.
+      popupMark("promptStart");
+      popupMark("inputStart");
+      background("", true);
+    }
+  }
+
+  function acceptFresh() {
+    expectedAfter = intended(shell, word);
+    const index = popup.view().items.findIndex((item) => item.name === word);
+    expect(popup.accept(index)).toBe(true);
+    expect(wrote).toBe(true);
+    expectedAfter = null;
   }
 
   function popupMark(kind: "commandStart" | "promptStart" | "inputStart") {
@@ -481,6 +537,8 @@ function generatorTerminal(word = "item") {
     background,
     runTimers,
     reattach,
+    missedSubmission,
+    acceptFresh,
     tryStale,
     frame: () => popup.changed(),
     dispose: () => popup.dispose(),
@@ -527,16 +585,21 @@ test("Host generators only start for an echoed user line, never for background o
   );
 }, 30_000);
 
-const reconnectTrace = fc.record({
-  tail: fc.array(fc.constantFrom("c", "k", "h", "e", "🍒"), { minLength: 1, maxLength: 6 }),
+const replacement = fc.record({
   timing: fc.constantFrom("beforeDrop", "duringDrop", "duringReplay"),
   earlyCycle: fc.boolean(),
+  evicted: fc.boolean(),
   replayCycles: fc.integer({ min: 0, max: 3 }),
+});
+
+type Replacement = typeof replacement extends fc.Arbitrary<infer T> ? T : never;
+
+const reconnectTrace = fc.record({
+  replacement,
+  tail: fc.array(fc.constantFrom("c", "k", "h", "e", "🍒"), { minLength: 1, maxLength: 6 }),
   newTyping: fc.boolean(),
   key: fc.constantFrom("click", "Tab", "Enter"),
 });
-
-type ReconnectTrace = typeof reconnectTrace extends fc.Arbitrary<infer T> ? T : never;
 
 test("replay and a partial live redraw cannot authorize edits or generators over typeahead", async () => {
   const seed = Number(process.env.POLARIS_PBT_SEED ?? Date.now() % 2_147_483_647);
@@ -548,7 +611,7 @@ test("replay and a partial live redraw cannot authorize edits or generators over
 
       try {
         t.submit();
-        t.reattach(`probe i${tail.join("")}`, trace);
+        t.reattach(`probe i${tail.join("")}`, trace.replacement);
 
         // Even a matching post-reattach keystroke can appear to be echoed by delayed pre-drop bytes.
         if (newTyping) t.send("probe i", true);
@@ -565,7 +628,7 @@ test("replay and a partial live redraw cannot authorize edits or generators over
         expect(await t.runTimers()).toBe(0);
         t.tryStale(key);
         t.submit();
-        t.input("probe i", true);
+        t.input("zeta i", true);
         expect(await t.runTimers()).toBe(1);
       } finally {
         t.dispose();
@@ -628,8 +691,92 @@ test("signed marks after an interrupt cannot discard typeahead the shell has not
 
         t.tryStale(trace.key);
         t.submit();
-        t.input("probe i", true);
+        t.input("zeta i", true);
         expect(await t.runTimers()).toBe(1);
+      } finally {
+        t.dispose();
+      }
+    }),
+    { seed, numRuns: 2_000 }
+  );
+}, 30_000);
+
+const progressTrace = fc.record({
+  delivery: fc.constantFrom("replay only", "before reply", "drained live"),
+  livePrompt: fc.boolean(),
+  evicted: fc.boolean(),
+  old: fc.string({ unit: fc.constantFrom("a", "b", "c"), minLength: 1, maxLength: 12 }),
+  more: fc.array(fc.constantFrom("aa", "cab", "bc"), { maxLength: 4 }),
+});
+
+test("a distinguishable fresh echo restores progress even when the earlier signed C was missed", async () => {
+  const seed = Number(process.env.POLARIS_PBT_SEED ?? Date.now() % 2_147_483_647);
+  console.info(`FIFO progress property: 2000 runs; POLARIS_PBT_SEED=${seed}`);
+  await fc.assert(
+    fc.asyncProperty(progressTrace, async ({ delivery, evicted, old, more, livePrompt }) => {
+      const t = generatorTerminal();
+
+      try {
+        t.submit();
+        t.missedSubmission(delivery, evicted, old, livePrompt);
+
+        for (const command of more) {
+          t.send(command, true);
+          t.submit();
+        }
+
+        t.send("z", true);
+        expect(await t.runTimers()).toBe(0);
+        t.background("z", true);
+        t.input("eta i", true);
+        expect(await t.runTimers()).toBe(1);
+        t.acceptFresh();
+      } finally {
+        t.dispose();
+      }
+    }),
+    { seed, numRuns: 2_000 }
+  );
+}, 30_000);
+
+const delayedEcho = fc.record({
+  prefix: fc.constantFrom("c", "k", "h", "🍒"),
+  hidden: fc.string({ unit: fc.constantFrom("x", "m", "k"), minLength: 1, maxLength: 6 }),
+  accept: fc.constantFrom("click", "Tab", "Enter"),
+  reconnect: replacement,
+});
+
+test("identical delayed bytes cannot unlock; a distinct echo or a proven submission can", async () => {
+  const seed = Number(process.env.POLARIS_PBT_SEED ?? Date.now() % 2_147_483_647);
+  console.info(`Delayed echo property: 2000 runs; POLARIS_PBT_SEED=${seed}`);
+  await fc.assert(
+    fc.asyncProperty(delayedEcho, async ({ prefix, hidden, accept, reconnect }) => {
+      const old = `probe i${prefix}${hidden}`;
+      const t = generatorTerminal(`i${prefix}${hidden}${prefix}z-done`);
+
+      try {
+        t.submit();
+        t.reattach(old, reconnect);
+        t.background("probe i", true);
+        t.send(prefix, true);
+        // The older echo is indistinguishable from the new key; the shell actually holds old + prefix.
+        t.background(`probe i${prefix}`, true);
+        expect(await t.runTimers()).toBe(0);
+        t.tryStale(accept);
+
+        if (accept === "click") {
+          t.background(old + prefix, true);
+          t.input("z", true);
+          expect(await t.runTimers()).toBe(0);
+        } else {
+          if (accept === "Tab") t.send("\t", true);
+          t.submit();
+          // Every byte here also occurred in the old line: only the signed submission can prove progress.
+          t.input("probe i", true);
+          expect(await t.runTimers()).toBe(1);
+        }
+
+        t.acceptFresh();
       } finally {
         t.dispose();
       }

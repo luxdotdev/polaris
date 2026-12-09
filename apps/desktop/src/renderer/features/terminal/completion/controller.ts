@@ -176,6 +176,8 @@ export const createCompletion = (deps: CompletionDeps) => {
   let echoBase: Caret = emptyCaret;
   // A signed input start establishes an empty line. Only verified echoes may extend that lineage.
   let origin: "unknown" | "signedPrompt" | "userInput" = "unknown";
+  let signedInput = false;
+  let keyboard = false;
   let betweenPrompts = false;
   let disposed = false;
   const recovery = deps.recovery ?? createPromptRecovery();
@@ -296,23 +298,50 @@ export const createCompletion = (deps: CompletionDeps) => {
     }
 
     pending = pending.slice(confirmed);
+
+    if (!pending.length) recovery.confirmed();
     echoBase = caret;
 
     return true;
   };
 
-  const sendInput = (data: string) => {
-    recovery.sent(data);
+  function confirmRecovery(caret: Caret) {
+    const proof = recovery.observe(caret);
 
-    if (recovery.suspended()) return;
+    if (proof === null) return;
+    echoBase = caret;
+    pending = [];
+
+    if (!proof.fromEmpty) origin = "unknown";
+  }
+
+  const sendInput = (data: string) => {
     const current = deps.reading();
 
-    if (current.atPrompt) {
-      // Never credit a future keystroke with a redraw that already existed when it was sent.
-      if (!observe({ text: current.line, cursor: utf16Index(current.line, current.cursor) }))
-        pending.push(opaque);
-    } else if (pending.length === 0) pending.push(opaque);
+    const caret = current.atPrompt
+      ? { text: current.line, cursor: utf16Index(current.line, current.cursor) }
+      : null;
 
+    const witness = keyboard && signedInput && (deps.canStartPrompt?.() ?? true) ? caret : null;
+    keyboard = false;
+
+    if (caret !== null && recovery.suspended()) confirmRecovery(caret);
+
+    if (recovery.suspended()) {
+      recovery.sent(data, witness);
+
+      return;
+    }
+
+    if (caret !== null) {
+      // Never credit a future keystroke with a redraw that already existed when it was sent.
+      if (!observe(caret)) pending.push(opaque);
+    } else if (pending.length === 0) pending.push(opaque);
+    recovery.sent(data, null);
+    recordPending(data);
+  };
+
+  function recordPending(data: string) {
     if (pending.length + data.length > MAX_PENDING) {
       // Large pastes and full-screen programs must not grow an unbounded echo history.
       pending = pending.some(isEnter) || /[\r\n]/u.test(data) ? [opaque, "\r", opaque] : [opaque];
@@ -320,23 +349,25 @@ export const createCompletion = (deps: CompletionDeps) => {
     else for (const char of data) pending.push(char);
 
     if (view.open && view.keys !== insertKeysOf(keyState(view))) publish({ ...view });
-  };
+  }
 
   const promptBoundary = (
     kind: "commandStart" | "promptStart" | "inputStart",
     authenticated = false
   ) => {
-    origin = authenticated && kind === "inputStart" ? "signedPrompt" : "unknown";
+    signedInput = authenticated && kind === "inputStart";
+    keyboard = false;
+    origin = signedInput ? "signedPrompt" : "unknown";
 
     if (pending.length > 0) {
       // A mark is not an echo. Transfer the uncertainty to the Terminal's submission ledger.
-      recovery.suspend();
+      recovery.suspend(echoBase.text);
       pending = [];
     }
 
     betweenPrompts = kind !== "inputStart";
 
-    if (authenticated && (deps.canStartPrompt?.() ?? true)) recovery.mark(kind);
+    recovery.mark(kind, authenticated && (deps.canStartPrompt?.() ?? true));
     echoBase = emptyCaret;
     line = null;
     dismissed = null;
@@ -347,6 +378,9 @@ export const createCompletion = (deps: CompletionDeps) => {
   const recompute = () => {
     if (disposed) return;
     const reading = deps.reading();
+
+    if (recovery.suspended() && reading.atPrompt && !betweenPrompts)
+      confirmRecovery({ text: reading.line, cursor: utf16Index(reading.line, reading.cursor) });
 
     if (recovery.suspended() || betweenPrompts || !reading.atPrompt || reading.anchor === null) {
       line = null;
@@ -522,7 +556,8 @@ export const createCompletion = (deps: CompletionDeps) => {
     changed,
     promptBoundary,
     suspend: () => {
-      recovery.suspend();
+      signedInput = keyboard = false;
+      recovery.suspend(echoBase.text);
       line = null;
       generation++;
       close();
@@ -533,6 +568,8 @@ export const createCompletion = (deps: CompletionDeps) => {
     /** The user typed or pasted `data`: the line on screen lags until the shell echoes it. */
     noteInput: sendInput,
     noteKeystroke: () => {
+      keyboard = true;
+
       if (origin === "signedPrompt") origin = "userInput";
     },
     configure: (next: CompletionConfig) => {
