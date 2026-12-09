@@ -32,6 +32,11 @@ const E = DomainEvent.cases;
 
 const H = HostStreamItem.cases;
 
+/** A Host that announced Unseen (ADR 0140). */
+const UNSEEN = ["session.unseen"] as const;
+
+const AT = "2026-12-08T10:00:00.000Z";
+
 const event = (sequence: number, e: DomainEvent) =>
   H.Event.make({ envelope: envelope(sequence, e) });
 
@@ -111,7 +116,8 @@ describe("host model", () => {
       cloned([
         snapshot,
         event(4, E.TurnEnded.make({ turn: turnWith({ status: "completed", endedAt }) })),
-      ])
+      ]),
+      UNSEEN
     );
 
     const entry = unseen.sessions.get(sessionId)!;
@@ -120,11 +126,51 @@ describe("host model", () => {
 
     const seen = applyHostItems(
       unseen,
-      cloned([event(5, E.SessionSeenChanged.make({ sessionId, unseenSince: null }))])
+      cloned([event(5, E.SessionSeenChanged.make({ sessionId, unseenSince: null }))]),
+      UNSEEN
     );
 
     expect(seen.sessions.get(sessionId)?.unseenSince).toBeNull();
     expect(seen.sessions.get(sessionId)?.session.updatedAt).toBe(entry.session.updatedAt);
+  });
+
+  test("on a Host without session.unseen a Turn ending never makes a session Unseen", () => {
+    const model = applyHostItems(
+      emptyHostModel,
+      cloned([
+        snapshot,
+        event(4, E.TurnEnded.make({ turn: turnWith({ status: "completed", endedAt: AT }) })),
+      ]),
+      []
+    );
+
+    // An older Daemon can't take MarkSessionSeen, so nothing could clear it.
+    expect(model.sessions.get(sessionId)?.unseenSince).toBeNull();
+  });
+
+  test("an idle compaction's Turn leaves Unseen as it was", () => {
+    const fields = { id: TurnId.make("t-compact"), index: 1, idleCompaction: true };
+
+    const compaction = (from: ReadonlyArray<HostStreamItem>) =>
+      applyHostItems(
+        emptyHostModel,
+        cloned([
+          ...from,
+          event(6, E.TurnStarted.make({ turn: turnWith(fields) })),
+          event(7, E.TurnEnded.make({ turn: turnWith({ ...fields, status: "completed" }) })),
+        ]),
+        UNSEEN
+      ).sessions.get(sessionId)?.unseenSince;
+
+    const ended = event(
+      4,
+      E.TurnEnded.make({ turn: turnWith({ status: "completed", endedAt: AT }) })
+    );
+
+    const seen = event(5, E.SessionSeenChanged.make({ sessionId, unseenSince: null }));
+
+    expect(compaction([snapshot, ended])).toBe(AT);
+    expect(compaction([snapshot, ended, seen])).toBeNull();
   });
 
   test("a Snapshot carries Unseen from the Daemon", () => {

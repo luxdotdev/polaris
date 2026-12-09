@@ -3,12 +3,18 @@ import { join } from "node:path";
 import {
   type Capability,
   Command,
+  DomainEvent,
+  type HostStreamItem,
+  Sequence,
   SessionId,
   SessionPlacement,
+  type SessionStreamItem,
   type SessionSummary,
+  TurnId,
 } from "@polaris/protocol";
-import { Effect, type Layer, Predicate, Stream } from "effect";
+import { Effect, Fiber, type Layer, Predicate, Stream } from "effect";
 import { EventStore } from "../store/EventStore.ts";
+import { foldSession, patchTurn } from "../store/model.ts";
 import { Engine } from "./Engine.ts";
 import {
   cid,
@@ -80,6 +86,17 @@ const snapshotSummary = (capabilities: ReadonlyArray<Capability>) =>
         ? first.sessions.find((summary) => summary.session.id === s)
         : undefined;
     })
+  );
+
+const rename = dispatch(Command.cases.RenameSession.make({ sessionId: s, title: "Renamed" }));
+
+/** The event tags a feed carries up to the rename every test ends on. */
+const tagsUntilRenamed = <E>(feed: Stream.Stream<HostStreamItem | SessionStreamItem, E>) =>
+  feed.pipe(
+    Stream.map((item) => (Predicate.isTagged(item, "Event") ? item.envelope.event._tag : null)),
+    Stream.takeUntil((tag) => tag === "SessionRenamed"),
+    Stream.runCollect,
+    Effect.timeout("5 seconds")
   );
 
 describe("Unseen (ADR 0140)", () => {
@@ -157,5 +174,83 @@ describe("Unseen (ADR 0140)", () => {
     const outcome = await run(layerAt(join(tempDir(), "state.sqlite")), Effect.result(markSeen));
 
     expect(outcome._tag).toBe("Failure");
+  });
+
+  test("a Client without session.unseen is never sent SessionSeenChanged, live or replayed", async () => {
+    const [live, replayed] = await run(
+      layerAt(join(tempDir(), "state.sqlite")),
+      Effect.gen(function* () {
+        yield* finishedSession;
+        const from = Sequence.make((yield* storeModel).sequence);
+        const engine = yield* Engine;
+
+        const host = (after: Sequence | null, capabilities: ReadonlyArray<Capability>) =>
+          tagsUntilRenamed(engine.subscribeHost(after, { capabilities }));
+
+        const session = (after: Sequence | null, capabilities: ReadonlyArray<Capability>) =>
+          tagsUntilRenamed(
+            engine.subscribeSession({
+              sessionId: s,
+              afterSequence: after,
+              turnLimit: null,
+              capabilities,
+            })
+          );
+
+        const feeds = (after: Sequence | null) =>
+          Effect.all(
+            {
+              newHost: host(after, ["session.unseen"]),
+              newSession: session(after, ["session.unseen"]),
+              oldHost: host(after, []),
+              oldSession: session(after, []),
+            },
+            { concurrency: "unbounded" }
+          );
+
+        const watching = yield* Effect.forkChild(feeds(from));
+        yield* Effect.sleep("50 millis");
+        yield* markSeen;
+        yield* rename;
+
+        return [yield* Fiber.join(watching), yield* feeds(from)] as const;
+      })
+    );
+
+    for (const { newHost, newSession, oldHost, oldSession } of [live, replayed]) {
+      expect(newHost).toContain("SessionSeenChanged");
+      expect(newSession).toContain("SessionSeenChanged");
+      expect(oldHost).not.toContain("SessionSeenChanged");
+      expect(oldSession).not.toContain("SessionSeenChanged");
+      expect(oldHost).toContain("SessionRenamed");
+    }
+  });
+
+  test("an idle compaction's Turn leaves Unseen as it was, Unseen or seen", async () => {
+    const idle = await run(layerAt(join(tempDir(), "state.sqlite")), finishedSession);
+    const record = idle.sessions.get(s)!;
+    const last = record.turns.at(-1)!;
+    const later = "2030-01-01T00:00:00.000Z";
+
+    const compaction = patchTurn(last, {
+      id: TurnId.make("t-compact"),
+      index: last.index + 1,
+      idleCompaction: true,
+      status: "working",
+      startedAt: later,
+      endedAt: null,
+    });
+
+    const compacted = [
+      DomainEvent.cases.TurnStarted.make({ turn: compaction }),
+      DomainEvent.cases.TurnEnded.make({
+        turn: patchTurn(compaction, { status: "completed", endedAt: later }),
+      }),
+    ];
+
+    const seen = DomainEvent.cases.SessionSeenChanged.make({ sessionId: s, unseenSince: null });
+
+    expect(foldSession(s, record, compacted, later)?.unseenSince).toBe(record.unseenSince);
+    expect(foldSession(s, record, [seen, ...compacted], later)?.unseenSince).toBeUndefined();
   });
 });

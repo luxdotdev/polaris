@@ -9,10 +9,10 @@ import {
   EventEnvelope,
   HostStreamItem,
   SessionStreamItem,
-  SessionSummary,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { patchSession } from "../store/model.ts";
+import { withSession } from "./summary.ts";
 
 const asSupervised = (session: AgentSession): AgentSession =>
   session.permissionMode === "plan"
@@ -61,12 +61,7 @@ const hostItem = (item: HostStreamItem): HostStreamItem => {
     ...item,
     sessions: item.sessions.map((summary) =>
       summary.session.permissionMode === "plan"
-        ? new SessionSummary({
-            session: asSupervised(summary.session),
-            pendingApprovals: summary.pendingApprovals,
-            lastTurnPreview: summary.lastTurnPreview,
-            subagents: summary.subagents,
-          })
+        ? withSession(summary, asSupervised(summary.session))
         : summary
     ),
   });
