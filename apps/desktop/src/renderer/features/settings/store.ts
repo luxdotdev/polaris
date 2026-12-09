@@ -6,7 +6,7 @@ import { useEffect } from "react";
  */
 import type { KeybindingOverridesValue } from "../../../shared/keybindingResolution.ts";
 import { setKeybindingOverrides } from "../../../shared/keybindingResolution.ts";
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import { KeybindingOverrides } from "../../../shared/keybindingOverrides.ts";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -33,6 +33,8 @@ export interface SettingsState {
   readonly version: string;
   /** Polaris Dev: Developer Mode comes from its leases and the switch is locked on. */
   readonly developmentBuild: boolean;
+  /** Settings → Terminal: Command Completion at Terminals' shell prompts. */
+  readonly commandCompletion: boolean;
 }
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -55,6 +57,7 @@ export const settingsStore = createStore<SettingsState>(() => ({
   sessions: DEFAULT_SESSION_PREFS,
   version: "",
   developmentBuild: false,
+  commandCompletion: true,
 }));
 
 let bridge: PolarisApi | null = null;
@@ -103,6 +106,7 @@ export const connectSettings = (api: PolarisApi) => {
       sessions: v.sessions,
       version: v.version,
       developmentBuild: v.developmentBuild,
+      commandCompletion: v.commandCompletion,
     });
   });
 
@@ -127,6 +131,13 @@ export const connectSettings = (api: PolarisApi) => {
     }
 
     if (event.kind === "sessions") settingsStore.setState({ sessions: event.sessions });
+
+    if (
+      event.kind === "client-settings-changed" &&
+      event.key === COMMAND_COMPLETION_KEY &&
+      Predicate.isBoolean(event.value)
+    )
+      settingsStore.setState({ commandCompletion: event.value });
   });
 };
 
@@ -152,6 +163,27 @@ export const setKeybindings = async (value: KeybindingOverridesValue): Promise<s
   } catch (error) {
     return error instanceof Error ? error.message : "Couldn’t save shortcuts.";
   }
+};
+
+const COMMAND_COMPLETION_KEY = "commandCompletionEnabled";
+
+/** Shown at once, then saved as the `commandCompletionEnabled` Client Setting; an error, or null. */
+export const setCommandCompletion = async (enabled: boolean): Promise<string | null> => {
+  const before = settingsStore.getState().commandCompletion;
+
+  settingsStore.setState({ commandCompletion: enabled });
+
+  if (bridge === null) return "Settings are not connected.";
+
+  const result = await bridge.request("clientSettings.set", {
+    key: COMMAND_COMPLETION_KEY,
+    value: enabled,
+  });
+
+  if (result.ok) return null;
+  settingsStore.setState({ commandCompletion: before });
+
+  return result.error.message;
 };
 
 /** Shown at once, then saved as the `views` Client Setting; an error message, or null. */

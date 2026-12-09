@@ -495,6 +495,14 @@ export interface RequestOutputs
   "terminal.input": null;
   "terminal.resize": null;
   "terminal.close": null;
+  "terminal.completionGenerate": {
+    readonly stdout: string;
+    readonly exitCode: number;
+    readonly truncated: boolean;
+    readonly cached: boolean;
+  };
+  "terminal.shellIntegration": boolean | null;
+  "terminal.setShellIntegration": null;
   "attachments.stage": Attachment;
   "attachments.settings": {
     readonly settings: Plain<AttachmentSettings>;

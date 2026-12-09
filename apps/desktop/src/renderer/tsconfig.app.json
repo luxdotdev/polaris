@@ -5,7 +5,7 @@
     "types": ["vite/client"],
     "jsx": "react-jsx"
   },
-  "include": [".", "../shared"],
+  "include": [".", "../shared", "../../../../packages/command-completion/src/vendored.d.ts"],
   "exclude": [
     "**/*.test.ts",
     "**/*.test.tsx",

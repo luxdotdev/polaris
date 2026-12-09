@@ -23,6 +23,7 @@ import {
   PixelPolarisIcon,
   PlugIcon,
   ServerIcon,
+  TerminalIcon,
   UsersIcon,
 } from "@polaris/ui";
 import { type ReactNode, useEffect } from "react";
@@ -50,6 +51,7 @@ import { HarnessesPage } from "./HarnessesPage.tsx";
 import { ReviewerPage } from "./ReviewerPage.tsx";
 import { SessionsPage } from "./SessionsPage.tsx";
 import { EditorPage } from "./EditorPage.tsx";
+import { TerminalPage } from "./TerminalPage.tsx";
 import { TracesPage, WaterfallGlyph } from "./TracesPage.tsx";
 import { UsagePage } from "./UsagePage.tsx";
 import { VoicePage } from "./VoicePage.tsx";
@@ -92,6 +94,7 @@ const ICONS: Readonly<Record<SettingsSection, ReactNode>> = {
   sessions: <BranchIcon />,
   workspaces: <FolderIcon />,
   editor: <CommandIcon />,
+  terminal: <TerminalIcon />,
   traces: <WaterfallGlyph />,
   harnesses: <GridIcon />,
   memory: <FolderIcon />,
@@ -286,6 +289,8 @@ const Page = ({ route }: { readonly route: SettingsRoute }) => {
       return <WorkspacesPage />;
     case "editor":
       return <EditorPage />;
+    case "terminal":
+      return <TerminalPage />;
     case "traces":
       return <TracesPage />;
     case "memory":

@@ -273,6 +273,7 @@ describe("requests", () => {
         sessions: DEFAULT_SESSION_PREFS,
         version: "0.1.0",
         developmentBuild: false,
+        commandCompletion: true,
         welcomeSeen: false,
         hosts: [{ alias: "studio", label: "studio", colour: null, forwardAgent: false }],
       })
