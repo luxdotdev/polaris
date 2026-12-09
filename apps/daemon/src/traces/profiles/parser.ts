@@ -76,7 +76,7 @@ export const parseProfile = (
     throw invalidProfile();
   const parents = profileParents(cpu.nodes);
   validateDepths(cpu.nodes, parents);
-  const { functions, functionOf } = profileFunctions(cpu.nodes, checkout);
+  const { functions, functionOf, anonymousFunctions } = profileFunctions(cpu.nodes, checkout);
 
   const durationMs = (cpu.endTime - cpu.startTime) / 1000;
   const { samples, timeDeltas } = chronologicalSamples(cpu);
@@ -92,6 +92,14 @@ export const parseProfile = (
 
     if (elapsed + ms > durationMs + 1) throw invalidProfile();
     const time = Math.min(ms, Math.max(0, durationMs - elapsed));
+
+    if (stack.length === 0) {
+      active = [];
+      elapsed += time;
+
+      return time;
+    }
+
     functions[stack.at(-1)!]!.selfMs += time;
 
     for (const f of new Set(stack)) functions[f]!.totalMs += time;
@@ -117,10 +125,34 @@ export const parseProfile = (
     while (i + 1 < samples.length && samples[i + 1] === sample && idleOf(timeDeltas[i + 1]!) === 0)
       micros += timeDeltas[++i]!;
 
-    const time = add(stackFor(sample, parents, functionOf), micros);
-    stackWeights.set(sample, (stackWeights.get(sample) ?? 0) + time);
+    const stack = stackFor(sample, parents, functionOf);
+    const time = add(stack, micros);
+
+    if (stack.length > 0) stackWeights.set(sample, (stackWeights.get(sample) ?? 0) + time);
   }
 
+  nameAnonymousFunctions(stackWeights, parents, functionOf, functions, anonymousFunctions);
+
+  return finalizeProfile(
+    durationMs,
+    cpu.startTime,
+    functions,
+    nodes,
+    stackWeights,
+    parents,
+    functionOf
+  );
+};
+
+const finalizeProfile = (
+  durationMs: number,
+  clockStartMicros: number,
+  functions: ReadonlyArray<MutableFunction>,
+  nodes: MutableNode[],
+  stackWeights: ReadonlyMap<number, number>,
+  parents: Map<number, number>,
+  functionOf: Map<number, number>
+) => {
   const order = functions
     .map((_, i) => i)
     .sort(
@@ -143,7 +175,7 @@ export const parseProfile = (
 
   return {
     durationMs,
-    clockStartMicros: cpu.startTime,
+    clockStartMicros,
     hotFunctions,
     hotPath,
     nodes,
@@ -290,11 +322,83 @@ const profileParents = (cpuNodes: ReadonlyArray<typeof CpuNode.Type>) => {
   return parents;
 };
 
+const DROPPED_FRAME = -1;
+
+const AMBIGUOUS_LOCATION = -1;
+
+const SYNTHETIC_FRAMES = new Set([
+  "(root)",
+  "(idle)",
+  "(program)",
+  "(garbage collector)",
+  "(module)",
+  "(anonymous)",
+]);
+
+const isAnonymousName = (name: string) => name === "" || name === "(anonymous)";
+
+const isNamedCaller = (fn: MutableFunction) =>
+  !SYNTHETIC_FRAMES.has(fn.name) && !(fn.name === "anonymous" && fn.file === null);
+
+type AnonymousNode = {
+  readonly id: number;
+  readonly file: string | null;
+  readonly line: number | null;
+};
+
+const registerFunction = (
+  functions: MutableFunction[],
+  indices: Map<string, number>,
+  name: string,
+  file: string | null,
+  line: number | null
+) => {
+  const key = JSON.stringify([name, file, line]);
+  let index = indices.get(key);
+
+  if (index === undefined) {
+    index = functions.length;
+    indices.set(key, index);
+    functions.push({ name, file, line, selfMs: 0, totalMs: 0 });
+  }
+
+  return index;
+};
+
+const recordNamedLocation = (
+  namedAtLocation: Map<string, number>,
+  file: string | null,
+  line: number | null,
+  name: string,
+  index: number
+) => {
+  if (file === null || line === null || SYNTHETIC_FRAMES.has(name)) return;
+  const key = JSON.stringify([file, line]);
+  const existing = namedAtLocation.get(key);
+
+  if (existing === undefined) namedAtLocation.set(key, index);
+  else if (existing !== index) namedAtLocation.set(key, AMBIGUOUS_LOCATION);
+};
+
+const mergeLocation = (
+  namedAtLocation: ReadonlyMap<string, number>,
+  file: string | null,
+  line: number | null
+) => {
+  if (file === null || line === null) return undefined;
+  const index = namedAtLocation.get(JSON.stringify([file, line]));
+
+  return index === AMBIGUOUS_LOCATION ? undefined : index;
+};
+
 const profileFunctions = (cpuNodes: ReadonlyArray<typeof CpuNode.Type>, checkout: string) => {
   const functions: MutableFunction[] = [];
   const indices = new Map<string, number>();
   const functionOf = new Map<number, number>();
   const files = new Map<string, string | null>();
+  const namedAtLocation = new Map<string, number>();
+  const anonymousNodes: AnonymousNode[] = [];
+  const anonymousFunctions = new Set<number>();
 
   for (const node of cpuNodes) {
     const frame = node.callFrame;
@@ -302,25 +406,159 @@ const profileFunctions = (cpuNodes: ReadonlyArray<typeof CpuNode.Type>, checkout
     if (!files.has(frame.url)) files.set(frame.url, location(frame.url, checkout));
     const file = files.get(frame.url)!;
     const line = file === null || frame.lineNumber < 0 ? null : frame.lineNumber + 1;
-    const key = JSON.stringify([redactText(frame.functionName), file, line]);
-    let index = indices.get(key);
+    const rawName = redactText(frame.functionName);
 
-    if (index === undefined) {
-      index = functions.length;
-      indices.set(key, index);
-      functions.push({
-        name: redactText(frame.functionName) || "(anonymous)",
-        file,
-        line,
-        selfMs: 0,
-        totalMs: 0,
-      });
+    if (rawName === "(root)" && file === null) {
+      functionOf.set(node.id, DROPPED_FRAME);
+      continue;
     }
 
+    if (isAnonymousName(rawName)) {
+      anonymousNodes.push({ id: node.id, file, line });
+      continue;
+    }
+
+    const index = registerFunction(functions, indices, rawName, file, line);
+    recordNamedLocation(namedAtLocation, file, line, rawName, index);
     functionOf.set(node.id, index);
   }
 
-  return { functions, functionOf };
+  for (const node of anonymousNodes) {
+    const merged = mergeLocation(namedAtLocation, node.file, node.line);
+
+    if (merged !== undefined) {
+      functionOf.set(node.id, merged);
+      continue;
+    }
+
+    const index = registerFunction(functions, indices, "(anonymous)", node.file, node.line);
+    anonymousFunctions.add(index);
+    functionOf.set(node.id, index);
+  }
+
+  return { functions, functionOf, anonymousFunctions };
+};
+
+const addCallerWeight = (
+  callerWeights: Map<number, Map<string, number>>,
+  fnIndex: number,
+  caller: string,
+  weight: number
+) => {
+  let weights = callerWeights.get(fnIndex);
+
+  if (weights === undefined) {
+    weights = new Map();
+    callerWeights.set(fnIndex, weights);
+  }
+
+  weights.set(caller, (weights.get(caller) ?? 0) + weight);
+};
+
+const collectStackInto = (
+  id: number,
+  parents: Map<number, number>,
+  functionOf: Map<number, number>,
+  out: number[]
+) => {
+  out.length = 0;
+  let current: number | undefined = id;
+
+  while (current !== undefined) {
+    const fn = functionOf.get(current)!;
+
+    if (fn !== DROPPED_FRAME) out.push(fn);
+    current = parents.get(current);
+  }
+};
+
+const recordStackCallers = (
+  leafId: number,
+  weight: number,
+  parents: Map<number, number>,
+  functionOf: Map<number, number>,
+  functions: ReadonlyArray<MutableFunction>,
+  anonymousFunctions: ReadonlySet<number>,
+  callerWeights: Map<number, Map<string, number>>,
+  path: number[],
+  seen: Set<number>
+) => {
+  collectStackInto(leafId, parents, functionOf, path);
+  seen.clear();
+  let lastFileNamed: string | null = null;
+  let lastAnyNamed: string | null = null;
+
+  for (let i = path.length - 1; i >= 0; i--) {
+    const fnIndex = path[i]!;
+
+    if (anonymousFunctions.has(fnIndex)) {
+      const caller = lastFileNamed ?? lastAnyNamed;
+
+      if (caller !== null && !seen.has(fnIndex)) {
+        seen.add(fnIndex);
+        addCallerWeight(callerWeights, fnIndex, caller, weight);
+      }
+
+      continue;
+    }
+
+    const fn = functions[fnIndex]!;
+
+    if (!isNamedCaller(fn)) continue;
+    lastAnyNamed = fn.name;
+
+    if (fn.file !== null) lastFileNamed = fn.name;
+  }
+};
+
+const bestCallerName = (weights: ReadonlyMap<string, number>) => {
+  let bestName: string | null = null;
+  let bestWeight = -1;
+
+  for (const [name, weight] of weights) {
+    const beats =
+      weight > bestWeight || (weight === bestWeight && (bestName === null || name < bestName));
+
+    if (beats) {
+      bestWeight = weight;
+      bestName = name;
+    }
+  }
+
+  return bestName;
+};
+
+const nameAnonymousFunctions = (
+  stackWeights: ReadonlyMap<number, number>,
+  parents: Map<number, number>,
+  functionOf: Map<number, number>,
+  functions: ReadonlyArray<MutableFunction>,
+  anonymousFunctions: ReadonlySet<number>
+) => {
+  if (anonymousFunctions.size === 0) return;
+  const callerWeights = new Map<number, Map<string, number>>();
+  const path: number[] = [];
+  const seen = new Set<number>();
+
+  for (const [leafId, weight] of stackWeights) {
+    recordStackCallers(
+      leafId,
+      weight,
+      parents,
+      functionOf,
+      functions,
+      anonymousFunctions,
+      callerWeights,
+      path,
+      seen
+    );
+  }
+
+  for (const [fnIndex, weights] of callerWeights) {
+    const caller = bestCallerName(weights);
+
+    if (caller !== null) functions[fnIndex]!.name = `(anonymous in ${caller})`;
+  }
 };
 
 const validateDepths = (
@@ -359,12 +597,7 @@ const recordDepths = (path: number[], depths: Map<number, number>, ancestorDepth
 const stackFor = (id: number, parents: Map<number, number>, functionOf: Map<number, number>) => {
   if (!functionOf.has(id)) throw invalidProfile();
   const stack: number[] = [];
-  let current: number | undefined = id;
-
-  while (current !== undefined) {
-    stack.push(functionOf.get(current)!);
-    current = parents.get(current);
-  }
+  collectStackInto(id, parents, functionOf, stack);
 
   return stack.reverse();
 };
