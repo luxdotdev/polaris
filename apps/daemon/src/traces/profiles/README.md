@@ -42,6 +42,17 @@ copy for every node; only the current sampled stack is materialised. Consecutive
 samples of the same stack coalesce, and existing frame durations update in place.
 Bun samples only while JavaScript runs, so a gap over 10 median intervals (and at least 10 ms)
 is idle: beyond one interval it goes to a root `(idle)` frame, not the next sample (ADR 0143).
+The synthetic `(root)` frame is dropped from stacks so its children become roots; `(idle)`,
+`(program)` and `(garbage collector)` stay. Function names are normalised solely from the
+profile's own frames (never by reading source files): an anonymous frame (`""` or `"(anonymous)"`)
+whose `file:line` matches a single named function merges into that function (eliminating Bun's
+async-resume duplicates while keeping distinct named functions on the same line separate);
+remaining anonymous frames are named `(anonymous in <caller>)` using the nearest non-synthetic
+named ancestor in each sampled stack (preferring file-backed callers over native wrappers) and
+selecting the highest inclusive sample weight across callers (lexicographical tie-break).
+Runtime frames with `node:` files keep separate entries per line with their 1-based line in
+`ProfileFunction.line`; `bun:`, `builtin:` and `native:` pseudo-files remain unresolved (`file: null`,
+`line: null`).
 Weights produce self and inclusive time; recursive
 appearances count inclusive time once per sample. Adjacent matching stack frames
 merge into chronological nodes. Functions sort by total time then self time; nodes
