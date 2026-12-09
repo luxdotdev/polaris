@@ -3,9 +3,8 @@
  * Streams events in bounded keyset batches through the same pure rollup fold as live collection,
  * without ever opening the live store's write path.
  */
-import { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { constants, Database } from "bun:sqlite";
+import { existsSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
   CommandId,
@@ -81,29 +80,28 @@ const PRE_WINDOW_TYPES_SQL = sqlStringList([
 const RELEVANT_TURN_ITEM_SQL = `(event_type != 'TurnItemCompleted' OR instr(payload, '"stats":{') > 0 OR instr(payload, '"visualize"') > 0 OR instr(payload, '"computerUse":{') > 0)`;
 
 const openReadOnlyDb = (dbPath: string): Database => {
-  const db = new Database(dbPath, { readonly: true });
+  const path = realpathSync.native(dbPath);
+  const hasWal = existsSync(`${path}-wal`);
+  const hasShm = existsSync(`${path}-shm`);
+
+  if (hasWal !== hasShm) {
+    throw new Error(
+      "Incomplete SQLite WAL sidecars; retry with a running Daemon or a clean backup"
+    );
+  }
+
+  // A plain read-only open can create sidecars. Immutable mode is only safe for a checkpointed copy.
+  const filename = hasWal ? path : `${pathToFileURL(path).href}?mode=ro&immutable=1`;
+  const flags = constants.SQLITE_OPEN_READONLY | (hasWal ? 0 : constants.SQLITE_OPEN_URI);
+  const db = new Database(filename, flags);
 
   try {
     db.run("PRAGMA query_only = ON");
     db.run("PRAGMA busy_timeout = 5000");
-    // Probe header readability so WAL-mode snapshots without -wal/-shm trigger the fallback here.
-    db.query("SELECT 1 FROM sqlite_master LIMIT 1").get();
 
     return db;
   } catch (error) {
     db.close();
-
-    // WAL-mode backups and cleanly closed DBs lack -shm; mode=ro cannot create -shm without immutable=1.
-    if (!existsSync(`${dbPath}-wal`) && !existsSync(`${dbPath}-shm`)) {
-      const uri = `${pathToFileURL(resolve(dbPath)).href}?mode=ro&immutable=1`;
-      const immutableDb = new Database(uri, { readonly: true });
-
-      immutableDb.run("PRAGMA query_only = ON");
-      immutableDb.run("PRAGMA busy_timeout = 5000");
-
-      return immutableDb;
-    }
-
     throw error;
   }
 };

@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkPlausible, decodeTelemetryReport } from "@polaris/telemetry/report";
 import type { TelemetryFetch } from "@polaris/telemetry/send";
@@ -322,7 +322,7 @@ describe("telemetry seed dry-run, read-only access, and DO_NOT_TRACK", () => {
   });
 
   test("reads WAL-mode snapshots lacking -wal/-shm sidecars strictly read-only without creating sidecar files", async () => {
-    const root = tempDir();
+    const root = tempDir("polaris-test-#%-");
     const stateDbPath = join(root, "state.sqlite");
     const usageDbPath = join(root, "usage.sqlite");
     createSeedFixture({ stateDbPath, usageDbPath });
@@ -367,6 +367,41 @@ describe("telemetry seed dry-run, read-only access, and DO_NOT_TRACK", () => {
       chmodSync(usageDbPath, 0o644);
     }
   });
+
+  test.each(["wal", "shm"])(
+    "refuses an orphaned -%s without creating the missing sidecar",
+    async (sidecar) => {
+      const root = tempDir();
+      const stateDbPath = join(root, "state.sqlite");
+      createSeedFixture({ stateDbPath, usageDbPath: join(root, "usage.sqlite") });
+
+      const missing = `${stateDbPath}-${sidecar === "wal" ? "shm" : "wal"}`;
+      rmSync(missing, { force: true });
+      writeFileSync(`${stateDbPath}-${sidecar}`, "", { flag: "a" });
+
+      let outcome: unknown;
+
+      try {
+        outcome = await seedTelemetry({
+          sinceHour: "2026-12-07T00:00:00Z",
+          dryRun: true,
+          home: root,
+          version: "0.14.0",
+          env: {},
+          now: () => NOW_MS,
+        });
+      } catch (error) {
+        outcome = error;
+      }
+
+      expect(outcome).toBeInstanceOf(Error);
+      expect(outcome).toHaveProperty(
+        "message",
+        expect.stringContaining("Incomplete SQLite WAL sidecars")
+      );
+      expect(existsSync(missing)).toBe(false);
+    }
+  );
 
   test("honors DO_NOT_TRACK, POLARIS_TELEMETRY=0/no, and CI via resolveConsent without reading databases or sending", async () => {
     const root = tempDir();

@@ -509,10 +509,13 @@ describe("live DaemonTelemetrySource collector", () => {
     );
   });
 
-  test("keeps @noble crypto and the rollup accumulator unloaded at startup, while idle, and during held queuing", () => {
-    const dir = tempDir();
+  test.each(["native", "Windows"])(
+    "keeps @noble crypto and the rollup accumulator unloaded at startup, while idle, and during held queuing (%s cache paths)",
+    (cachePaths) => {
+      const dir = tempDir();
 
-    const script = `
+      const script = String.raw`
+      const { win32 } = await import("node:path");
       const { Effect, Layer } = await import("effect");
       const { EventStore } = await import("./src/store/EventStore.ts");
       const { daemonTelemetrySourceLayer } = await import("./src/telemetry/collector.ts");
@@ -520,7 +523,10 @@ describe("live DaemonTelemetrySource collector", () => {
       const { resolveConsent } = await import("@polaris/telemetry/consent");
 
       const loaded = () => {
-        const keys = Object.keys(require.cache);
+        const cachePaths = ${JSON.stringify(cachePaths)};
+        const paths = Object.keys(require.cache);
+        const probePaths = cachePaths === "Windows" ? paths.map((path) => win32.normalize(path)) : paths;
+        const keys = probePaths.map((path) => path.replaceAll("\\", "/"));
         return {
           noble: keys.filter((k) => k.includes("@noble")).length,
           rollupAcc: keys.some((k) => k.endsWith("/telemetry/rollup/accumulator.ts")),
@@ -574,34 +580,35 @@ describe("live DaemonTelemetrySource collector", () => {
       console.log(JSON.stringify({ afterImports, afterIdleRpcs, afterHeldTick, queued: delivery.status().queuedReports }));
     `;
 
-    const proc = Bun.spawnSync(["bun", "-e", script], {
-      cwd: join(import.meta.dir, "../.."),
-      stderr: "pipe",
-      stdout: "pipe",
-    });
+      const proc = Bun.spawnSync(["bun", "-e", script], {
+        cwd: join(import.meta.dir, "../.."),
+        stderr: "pipe",
+        stdout: "pipe",
+      });
 
-    expect(proc.exitCode).toBe(0);
+      expect(proc.exitCode).toBe(0);
 
-    const LoadSnapshot = Schema.Struct({
-      noble: Schema.Number,
-      rollupAcc: Schema.Boolean,
-      delivery: Schema.Boolean,
-    });
+      const LoadSnapshot = Schema.Struct({
+        noble: Schema.Number,
+        rollupAcc: Schema.Boolean,
+        delivery: Schema.Boolean,
+      });
 
-    const ProbeOutput = Schema.fromJsonString(
-      Schema.Struct({
-        afterImports: LoadSnapshot,
-        afterIdleRpcs: LoadSnapshot,
-        afterHeldTick: LoadSnapshot,
-        queued: Schema.Number,
-      })
-    );
+      const ProbeOutput = Schema.fromJsonString(
+        Schema.Struct({
+          afterImports: LoadSnapshot,
+          afterIdleRpcs: LoadSnapshot,
+          afterHeldTick: LoadSnapshot,
+          queued: Schema.Number,
+        })
+      );
 
-    const out = Schema.decodeUnknownSync(ProbeOutput)(proc.stdout.toString().trim());
+      const out = Schema.decodeUnknownSync(ProbeOutput)(proc.stdout.toString().trim());
 
-    expect(out.afterImports).toEqual({ noble: 0, rollupAcc: false, delivery: false });
-    expect(out.afterIdleRpcs).toEqual({ noble: 0, rollupAcc: false, delivery: false });
-    expect(out.afterHeldTick).toEqual({ noble: 0, rollupAcc: false, delivery: true });
-    expect(out.queued).toBe(1);
-  });
+      expect(out.afterImports).toEqual({ noble: 0, rollupAcc: false, delivery: false });
+      expect(out.afterIdleRpcs).toEqual({ noble: 0, rollupAcc: false, delivery: false });
+      expect(out.afterHeldTick).toEqual({ noble: 0, rollupAcc: false, delivery: true });
+      expect(out.queued).toBe(1);
+    }
+  );
 });
