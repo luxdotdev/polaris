@@ -105,18 +105,20 @@ const typed = (from: Caret, input: string): Caret | null => {
   return { text: before + from.text.slice(from.cursor), cursor: before.length };
 };
 
-/**
- * How many of `inputs`, oldest first, the line `next` shows (ADR 0143, Keys): typing must
- * read exactly as echoed; any other key counts as shown once the line changes.
- */
-const shownInputs = (base: Caret, next: Caret, inputs: ReadonlyArray<string>, moved: boolean) => {
+/** How many of `inputs` past the first `from` lead from `base` to `next`; 0 when none do. */
+const typedThrough = (
+  base: Caret,
+  next: Caret,
+  inputs: ReadonlyArray<string>,
+  from: number
+): number => {
   let state = base;
   let shown = 0;
 
-  for (const [index, input] of inputs.entries()) {
-    const after = typed(state, input);
+  for (let index = from; index < inputs.length; index++) {
+    const after = typed(state, inputs[index] ?? "");
 
-    if (after === null) return index === 0 && moved ? 1 : shown;
+    if (after === null) break;
     state = after;
 
     if (state.text === next.text && state.cursor === next.cursor) shown = index + 1;
@@ -156,6 +158,8 @@ export const createCompletion = (deps: CompletionDeps) => {
   /** Input sent to the shell that the line doesn't show yet, oldest first, from `echoBase`. */
   let pending: Array<string> = [];
   let echoBase: Line | null = null;
+  /** How many of the oldest `pending` sent before a control key's echo `echoBase` may show. */
+  let maybeShown = 0;
   let framePending = false;
   let cancelTimer: (() => void) | null = null;
   let inFlight: AbortController | null = null;
@@ -250,6 +254,7 @@ export const createCompletion = (deps: CompletionDeps) => {
   const forgetInput = () => {
     pending = [];
     echoBase = null;
+    maybeShown = 0;
   };
 
   const sendInput = (data: string) => {
@@ -261,13 +266,29 @@ export const createCompletion = (deps: CompletionDeps) => {
     if (view.open && view.keys !== insertKeysOf(keyState(view))) publish({ ...view });
   };
 
+  /**
+   * Typing must read exactly as echoed (ADR 0143, Keys). Any other key counts as shown once
+   * the line changes; the keys sent before that change may then be shown already, or not.
+   */
   const acknowledge = (next: Line, moved: boolean) => {
     if (echoBase === null || pending.length === 0) return;
-    const shown = shownInputs(echoBase, next, pending, moved);
 
-    if (shown === 0) return;
-    pending = pending.slice(shown);
+    for (let assumed = 0; assumed <= Math.min(maybeShown, pending.length - 1); assumed++) {
+      const shown = typedThrough(echoBase, next, pending, assumed);
+
+      if (shown > 0) {
+        pending = pending.slice(shown);
+        echoBase = next;
+        maybeShown = 0;
+
+        return;
+      }
+    }
+
+    if (!moved || typed(echoBase, pending[0] ?? "") !== null) return;
+    pending = pending.slice(1);
     echoBase = next;
+    maybeShown = pending.length;
   };
 
   const recompute = () => {

@@ -410,6 +410,21 @@ describe("keys (ADR 0143)", () => {
     expect(h.written).toHaveLength(2);
   });
 
+  test("a control key echoed in the same frame as the next keystroke doesn't wedge the popup", () => {
+    const h = harness();
+
+    h.show("git checkoutX");
+    h.completion.noteInput("\u0015");
+    h.completion.noteInput("g");
+    h.show("g");
+
+    for (const char of "it che") h.completion.noteInput(char);
+    h.show("git che");
+
+    expect(h.key("Tab").taken).toBe(true);
+    expect(h.written).toEqual([`${BACKSPACE.repeat(3)}checkout `]);
+  });
+
   test("a key the shell never echoes is forgotten when the command runs", () => {
     const h = harness();
 
