@@ -20,17 +20,9 @@ interface Write {
   reservation: Reservation;
   row: Schema.Json;
   released: () => Promise<boolean>;
-  validateReleasePayload?: () => Promise<Response | null>;
 }
 
-export async function writeOnce({
-  store,
-  ingest,
-  reservation,
-  row,
-  released,
-  validateReleasePayload,
-}: Write) {
+export async function writeOnce({ store, ingest, reservation, row, released }: Write) {
   const replay = await store.replay(reservation);
 
   if (replay === "committed") return accepted();
@@ -46,9 +38,6 @@ export async function writeOnce({
     );
   }
 
-  const invalid = await validateReleasePayload?.();
-
-  if (invalid != null) return invalid;
   const state = await store.reserve(reservation);
 
   if (state === "committed") return accepted();

@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { diagnosticSourceMap, diagnosticSources } from "./diagnosticsSources.ts";
+import { diagnosticSources } from "./diagnosticsSources.ts";
 
-test("diagnostics maps keep only shipped, checked-in sources from the product and workspace packages", () => {
+test("diagnostics lists keep only shipped, checked-in sources from the product and workspace packages", () => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "polaris-diagnostics-sources-")));
   const root = join(scratch, "repository");
   const product = "apps/desktop/src/main/telemetry/nested/Crash.ts";
@@ -27,7 +27,7 @@ test("diagnostics maps keep only shipped, checked-in sources from the product an
 
     symlinkSync(outside, join(root, viaSymlink));
 
-    const map = diagnosticSourceMap(
+    const sources = diagnosticSources(
       JSON.stringify({
         sources: [
           "../../src/main/telemetry/nested/Crash.ts",
@@ -47,13 +47,7 @@ test("diagnostics maps keep only shipped, checked-in sources from the product an
       }
     );
 
-    expect(map).toEqual({
-      version: 3,
-      sources: [product, shared, "", "", "", "", ""],
-      names: [""],
-      mappings: "AAAAA",
-    });
-    expect(diagnosticSources([{ map }])).toEqual([product, shared]);
+    expect(sources).toEqual([product, shared]);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

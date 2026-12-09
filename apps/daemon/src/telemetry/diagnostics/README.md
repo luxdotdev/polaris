@@ -8,8 +8,8 @@ Scrubbed crash reports and opt-in CPU Profiles for the Daemon (ADR 0142, ENG-138
   frames. With no verified boundary, no frames are sent. The Daemon build embeds a source manifest
   derived from its emitted sourcemaps, excluding untracked files and dependencies outside the
   checkout. Only exact locations from the manifest keep a package-relative file, position and
-  identifier. A source run without the manifest treats every frame as opaque. The receiver validates
-  named frames against the manifest published with that Release (maximum 64 frames per Report).
+  identifier. A source run without the embedded list treats every frame as opaque. Ingest validates
+  frame shape (maximum 64 frames per Report).
 - Native crash signals record `tag: "crash-native-signal"` with empty `frames: []`. No minidumps.
 - `createCrashSender` queues scrubbed reports privately in `telemetry/crashes.json` (mode 0600,
   7-day / 1 MiB cap, oldest dropped first), purges immediately when `crashReports` turns off, and

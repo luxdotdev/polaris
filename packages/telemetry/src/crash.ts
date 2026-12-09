@@ -1,11 +1,6 @@
 import { Predicate, Schema } from "effect";
 import { TelemetryChannel } from "./consent.ts";
-import {
-  CrashPackage,
-  crashLocationKey,
-  isCrashSourceFile,
-  type CrashLocation,
-} from "./crashSources.ts";
+import { CrashPackage, isCrashFile, type CrashLocation } from "./crashSources.ts";
 import type { CrashStack } from "./crashStack.ts";
 
 import { InstallationIdentityPublic, ReportSignatures } from "./identity/wire.ts";
@@ -20,10 +15,10 @@ const Position = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000
 
 const identifier = /^[A-Za-z_$][A-Za-z0-9_$]{0,119}$/;
 
-const sanitizeFunctionName = (raw: string): string => {
+const sanitizeFunctionName = (raw: string): string | null => {
   const name = raw.replace(/^(?:async |new |get |set )+/, "");
 
-  return identifier.test(name) ? name : "<anonymous>";
+  return identifier.test(name) ? name : null;
 };
 
 export const EXTERNAL_CRASH_FRAME = Object.freeze({
@@ -48,23 +43,12 @@ export const CrashFrame = Schema.Struct({
       );
     }
 
-    return (
-      isCrashSourceFile(frame.file) && (frame.fn === "<anonymous>" || identifier.test(frame.fn))
-    );
+    return isCrashFile(frame.file) && identifier.test(frame.fn);
   })
 );
 
-/** Enforces membership against a trusted build manifest after decoding the wire shape. */
-export const crashFrameFor = (files: ReadonlySet<string>) =>
-  CrashFrame.check(
-    Schema.makeFilter((frame) => frame.package === "external" || files.has(crashLocationKey(frame)))
-  );
-
-export const sanitizeProfileFunction = (name: string): string => {
-  const cleaned = sanitizeFunctionName(name);
-
-  return cleaned === "<anonymous>" ? "(anonymous)" : cleaned;
-};
+export const sanitizeProfileFunction = (name: string): string =>
+  sanitizeFunctionName(name) ?? "(anonymous)";
 
 const frameLines = ({ stack, message, name }: CrashStack): ReadonlyArray<string> => {
   const errorName = name ?? /^[A-Za-z_$][A-Za-z0-9_$]*(?=: |\r?\n|$)/.exec(stack)?.[0];
@@ -106,10 +90,9 @@ const scrubFrame = (body: string, locate: ResolveCrashPosition): typeof CrashFra
 
   if (mapped === null) return EXTERNAL_CRASH_FRAME;
 
-  return {
-    ...mapped,
-    fn: sanitizeFunctionName(open < 0 ? "" : body.slice(0, open)),
-  };
+  const fn = open < 0 ? "anonymous" : sanitizeFunctionName(body.slice(0, open));
+
+  return fn === null ? EXTERNAL_CRASH_FRAME : { ...mapped, fn };
 };
 
 export const MAX_CRASH_FRAMES = 64;

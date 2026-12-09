@@ -7,7 +7,6 @@ import {
   ProfileId,
   type CrashReport,
   crashSigningBytes,
-  crashSourceMembership,
   profileSigningBytes,
   sign,
 } from "@polaris/telemetry";
@@ -580,7 +579,6 @@ redisTest(
       store,
       admit: store.admit,
       released: async () => true,
-      sources: async () => crashSourceMembership(["apps/daemon/src/engine/session.ts"]),
       now: () => time,
       ingest: async (dataset, row) => {
         if (writes.length !== 1) return ingest(dataset, row);

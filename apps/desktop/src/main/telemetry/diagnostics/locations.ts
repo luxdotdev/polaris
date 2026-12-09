@@ -1,73 +1,48 @@
-import { readFileSync } from "node:fs";
-import { SourceMap } from "node:module";
 import { fileURLToPath } from "node:url";
-import { crashSourceLocation, type ResolveCrashPosition } from "@polaris/telemetry";
-import { Schema } from "effect";
+import {
+  crashSourceLocation,
+  type CrashLocation,
+  type ResolveCrashPosition,
+} from "@polaris/telemetry";
 
-const decodeMap = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      version: Schema.Literal(3),
-      sources: Schema.Array(Schema.String),
-      names: Schema.Array(Schema.String),
-      mappings: Schema.String,
-    })
-  )
-);
+declare const POLARIS_DESKTOP_CRASH_SOURCES: ReadonlyArray<string>;
 
-const loadMap = (bundle: URL): SourceMap | null => {
+const embeddedSources = (): ReadonlyArray<string> => {
   try {
-    const map = decodeMap(readFileSync(new URL(`${bundle.href}.diagnostics.json`), "utf8"));
-
-    return new SourceMap({
-      ...map,
-      file: "",
-      sourceRoot: "",
-      sourcesContent: [],
-      sources: [...map.sources],
-      names: [...map.names],
-    });
+    return POLARIS_DESKTOP_CRASH_SOURCES;
   } catch {
-    return null;
+    return [];
   }
 };
 
-/** Resolve only the main and preload URLs anchored to the installed main module. */
-export const desktopLocationResolver = (main: URL): ResolveCrashPosition => {
-  let resolved: ReadonlyMap<string, SourceMap> | undefined;
+const bundleFiles = new Set(["out/main/index.js", "out/preload/index.cjs"]);
 
-  const read = () => {
-    const maps = new Map<string, SourceMap>();
+/** Build exact location keys relative to the running app, not relative to a reported frame. */
+export const desktopLocationResolver = (
+  main: URL,
+  sources = embeddedSources()
+): ResolveCrashPosition => {
+  const files = new Map<string, CrashLocation>();
 
-    if (!main.pathname.endsWith("/out/main/index.js")) return maps;
+  if (main.pathname.endsWith("/out/main/index.js")) {
+    const root = new URL("../../", main);
 
-    for (const bundle of [main, new URL("../preload/index.cjs", main)]) {
-      const map = loadMap(bundle);
+    for (const path of sources) {
+      const source = bundleFiles.has(path)
+        ? { package: "@polaris/desktop" as const, file: path }
+        : crashSourceLocation(path);
 
-      if (map === null) continue;
-      maps.set(bundle.href, map);
-      maps.set(fileURLToPath(bundle), map);
+      if (source === null) continue;
+      const url = new URL(path.startsWith("apps/desktop/") ? source.file : path, root);
+
+      files.set(url.href, source);
+      files.set(fileURLToPath(url), source);
     }
+  }
 
-    return maps;
-  };
+  return (location, position) => {
+    const source = files.get(location);
 
-  return (location, { line, column }) => {
-    if (line < 1 || column < 1) return null;
-    const map = (resolved ??= read()).get(location);
-
-    if (map === undefined) return null;
-    const entry = map.findEntry(line - 1, column - 1);
-
-    if (!("originalSource" in entry) || entry.generatedLine !== line - 1) return null;
-    const source = crashSourceLocation(entry.originalSource);
-
-    return source === null
-      ? null
-      : {
-          ...source,
-          line: entry.originalLine + 1,
-          column: entry.originalColumn + 1,
-        };
+    return source === undefined ? null : { ...source, ...position };
   };
 };

@@ -1,60 +1,61 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { scrubCrashStack, EXTERNAL_CRASH_FRAME } from "@polaris/telemetry";
+import { EXTERNAL_CRASH_FRAME, scrubCrashStack } from "@polaris/telemetry";
 import { desktopLocationResolver } from "./locations.ts";
 
-const writeMap = (bundle: string, shipped: string, mappings: string) => {
-  mkdirSync(dirname(bundle), { recursive: true });
-  writeFileSync(
-    `${bundle}.diagnostics.json`,
-    JSON.stringify({
-      version: 3,
-      sources: [shipped, ""],
-      names: [],
-      mappings,
-    })
-  );
-};
+const root = new URL("file:///installed/Polaris/Resources/app.asar/");
 
-test("Desktop resolves only mapped product code in the installed main and preload bundles", () => {
-  const root = mkdtempSync(join(tmpdir(), "polaris-desktop-diagnostics-"));
-  const main = join(root, "out/main/index.js");
-  const preload = join(root, "out/preload/index.cjs");
-  const url = pathToFileURL(main);
-  const mainSource = "apps/desktop/src/main/telemetry/diagnostics/locations.ts";
-  const shared = "packages/client/src/connection.ts";
+const main = new URL("out/main/index.js", root);
 
-  try {
-    // Generated line 1 maps to original line 3; line 2 maps into an external source slot.
-    writeMap(main, mainSource, "AAEA;ACFA");
-    writeMap(preload, shared, "AAAA");
+const preload = new URL("out/preload/index.cjs", root);
 
-    const stack = [
-      "Error: Demo",
-      `    at handleCrash (${url.href}:1:1)`,
-      `    at ExternalSymbol (${url.href}:2:1)`,
-      `    at connect (${preload}:1:1)`,
-      "    at PrivateSymbol (/Users/example/Resources/app.asar/out/main/index.js:1:1)",
-    ].join("\n");
+const deep = new URL("src/main/telemetry/diagnostics/locations.ts", root);
 
-    const frames = scrubCrashStack({ message: "Demo", stack }, desktopLocationResolver(url));
+const shipped = [
+  "out/main/index.js",
+  "out/preload/index.cjs",
+  "apps/desktop/src/main/telemetry/diagnostics/locations.ts",
+];
 
-    expect(frames).toEqual([
-      {
-        package: "@polaris/desktop",
-        file: "src/main/telemetry/diagnostics/locations.ts",
-        line: 3,
-        column: 1,
-        fn: "handleCrash",
-      },
-      EXTERNAL_CRASH_FRAME,
-      { package: "@polaris/client", file: "src/connection.ts", line: 1, column: 1, fn: "connect" },
-      EXTERNAL_CRASH_FRAME,
-    ]);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+test("Desktop retains exact shipped bundle and source locations without a runtime sourcemap", () => {
+  const message = `Demo\n    at MessageOnly (${deep.href}:100:1)`;
+
+  const stack = [
+    `Error: ${message}`,
+    `    at handleCrash (${main.href}:11:2)`,
+    `    at readBridge (${preload.href}:22:3)`,
+    `    at lookup (${deep.href}:33:4)`,
+    "    at PrivateSymbol (/Users/example/Resources/app.asar/out/main/index.js:1:1)",
+    `    at Unlisted (${new URL("src/main/Unlisted.ts", root).href}:1:1)`,
+    `    at Object.notAnIdentifier (${deep.href}:33:4)`,
+  ].join("\n");
+
+  const frames = scrubCrashStack({ message, stack }, desktopLocationResolver(main, shipped));
+
+  expect(frames).toEqual([
+    {
+      package: "@polaris/desktop",
+      file: "out/main/index.js",
+      line: 11,
+      column: 2,
+      fn: "handleCrash",
+    },
+    {
+      package: "@polaris/desktop",
+      file: "out/preload/index.cjs",
+      line: 22,
+      column: 3,
+      fn: "readBridge",
+    },
+    {
+      package: "@polaris/desktop",
+      file: "src/main/telemetry/diagnostics/locations.ts",
+      line: 33,
+      column: 4,
+      fn: "lookup",
+    },
+    EXTERNAL_CRASH_FRAME,
+    EXTERNAL_CRASH_FRAME,
+    EXTERNAL_CRASH_FRAME,
+  ]);
+  expect(desktopLocationResolver(main, [])(main.href, { line: 1, column: 1 })).toBeNull();
 });

@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildSourceMaps, diagnosticSources, trackedSources } from "./diagnosticsSources.ts";
+import { bundleDiagnosticSources, trackedSources } from "./diagnosticsSources.ts";
 
 /** Bun.build options every Daemon build shares, beside its entrypoints, target and defines. */
 export const DAEMON_BUILD_OPTIONS = {
@@ -59,8 +59,8 @@ export const buildDaemonWithDiagnostics = async (
 ) => {
   let sources: ReadonlyArray<string> = [];
 
-  const collect = async (maps: ReadonlyArray<Bun.BuildArtifact>) =>
-    diagnosticSources(await buildSourceMaps(maps, { root, app: "daemon", checkedIn }, "root"));
+  const collect = (maps: ReadonlyArray<Bun.BuildArtifact>) =>
+    bundleDiagnosticSources(maps, { root, app: "daemon", checkedIn }, "root");
 
   const scratch = mkdtempSync(join(tmpdir(), "polaris-diagnostics-discovery-"));
 

@@ -17,7 +17,6 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { packager } from "@electron/packager";
 import { Schema } from "effect";
-import { writeReleaseCrashSources } from "./packaging/diagnostics.ts";
 import { APP_DIR, buildMain, buildRenderer, OUT_DIR, REPO_ROOT } from "./lib/build.ts";
 import {
   assertReleaseVersions,
@@ -112,8 +111,8 @@ if (!existsSync(join(ICONS, windows ? "Polaris.ico" : "Polaris.icns")))
 
 await buildRenderer();
 
-// A fresh main, so no earlier build's chunk or native module ships.
-rmSync(join(OUT_DIR, "main"), { recursive: true, force: true });
+// Only this build’s main and preload artifacts ship.
+for (const dir of ["main", "preload"]) rmSync(join(OUT_DIR, dir), { recursive: true, force: true });
 
 await buildMain({ minify: true });
 
@@ -146,11 +145,8 @@ verifyDaemonManifest(DAEMON_DIST, release ? pkg.version : undefined);
 if (!windows) signDaemonBuilds(DAEMON_DIST, signing, ENTITLEMENTS);
 
 // The release job uploads these after signing; Hosts download them (docs/adr/0043).
-if (release && !windows) {
+if (release && !windows)
   for (const asset of writeDaemonArchives(DAEMON_DIST)) console.log(`daemon archive ${asset}`);
-}
-
-if (release) await writeReleaseCrashSources(DAEMON_DIST, OUT_DIR, windows);
 
 // Windows reuses the macOS job's dist, whose manifest already names every archive.
 if (release && windows) verifyDownloadable(DAEMON_DIST);

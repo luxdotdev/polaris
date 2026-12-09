@@ -33,11 +33,17 @@ export interface CrashLocation {
   readonly file: string;
 }
 
-const sourceFile =
-  /^src\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.[cm]?[jt]sx?$/;
+const crashFile = /^(?:src|out)\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
-export const isCrashSourceFile = (file: string): boolean =>
-  file.length <= 240 && sourceFile.test(file) && !file.split("/").includes("node_modules");
+const forbiddenSegments = new Set(["home", "user", "users", "node_modules"]);
+
+export const isCrashFile = (file: string): boolean =>
+  file.length <= 240 &&
+  crashFile.test(file) &&
+  !file
+    .toLowerCase()
+    .split("/")
+    .some((part) => forbiddenSegments.has(part));
 
 const decodePackage = Schema.decodeUnknownOption(CrashPackage);
 
@@ -45,35 +51,8 @@ export const crashSourceLocation = (repoPath: string): CrashLocation | null => {
   const match = /^(?:apps\/(daemon|desktop)|packages\/([a-z0-9-]+))\/(src\/.+)$/.exec(repoPath);
   const file = match?.[3];
 
-  if (file === undefined || !isCrashSourceFile(file)) return null;
+  if (file === undefined || !isCrashFile(file)) return null;
   const pkg = decodePackage(`@polaris/${match?.[1] ?? match?.[2]}`);
 
   return Option.isNone(pkg) ? null : { package: pkg.value, file };
 };
-
-export const crashLocationKey = ({ package: pkg, file }: CrashLocation): string => `${pkg}/${file}`;
-
-export const crashSourceMembership = (sources: ReadonlyArray<string>): ReadonlySet<string> => {
-  const files = new Set<string>();
-
-  for (const path of sources) {
-    const location = crashSourceLocation(path);
-
-    if (location !== null) files.add(crashLocationKey(location));
-  }
-
-  return files;
-};
-
-const CrashSource = Schema.String.check(
-  Schema.makeFilter((path) => crashSourceLocation(path) !== null)
-);
-
-export const ReleasedCrashSources = Schema.Struct({
-  daemon: Schema.Array(CrashSource).check(Schema.isMaxLength(10_000)),
-  client: Schema.Array(CrashSource).check(Schema.isMaxLength(10_000)),
-});
-
-export const CRASH_SOURCES_ASSET = "polaris-diagnostics-sources.json";
-
-export const WINDOWS_CRASH_SOURCES_ASSET = "polaris-diagnostics-sources-windows.json";

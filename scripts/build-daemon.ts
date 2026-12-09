@@ -473,7 +473,7 @@ const build = async (
   const instrumentation = await instrumentationPlugin();
   const libraries = darwin ? bundleLibrariesPlugin() : null;
 
-  const { result, sources } = await buildDaemonWithDiagnostics(root, {
+  const { result } = await buildDaemonWithDiagnostics(root, {
     ...DAEMON_BUILD_OPTIONS,
     entrypoints: [
       join(daemonDir, "src", "main.ts"),
@@ -498,7 +498,6 @@ const build = async (
 
   if (!result.success) throw new Error(result.logs.map((log) => log.message).join("\n"));
   instrumentation.assertEmbedded();
-  writeFileSync(join(outDir, "diagnostics-sources.json"), JSON.stringify(sources));
 
   // Before the bundle is signed: its signature seals them.
   if (libraries !== null) placeBundleLibraries(join(outDir, DAEMON_BUNDLE), libraries.sources);

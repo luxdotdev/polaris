@@ -8,13 +8,9 @@ const decodeBundleMap = Schema.decodeUnknownSync(
     Schema.Struct({
       sources: Schema.Array(Schema.String),
       sourceRoot: Schema.optionalKey(Schema.String),
-      mappings: Schema.String,
-      names: Schema.Array(Schema.String),
     })
   )
 );
-
-export const diagnosticsMapName = (bundle: string) => `${bundle}.diagnostics.json`;
 
 export const trackedSources = (root: string) => {
   const git = Bun.spawnSync(
@@ -52,48 +48,36 @@ const publicSource = (source: string, { root, sourceBase, checkedIn, app }: Bund
   }
 };
 
-/** Preserve source indexes (including external slots) so generated coordinates remain valid. */
-export const diagnosticSourceMap = (raw: string, options: BundleSourceRoot) => {
+export const diagnosticSources = (raw: string, options: BundleSourceRoot) => {
   const map = decodeBundleMap(raw);
 
   if (map.sourceRoot !== undefined && map.sourceRoot !== "") {
     throw new Error("Unexpected sourceRoot in Polaris bundle sourcemap");
   }
 
-  return {
-    version: 3,
-    sources: map.sources.map((source) => publicSource(source, options)),
-    names: map.names.map(() => ""),
-    mappings: map.mappings,
-  };
+  return map.sources.map((source) => publicSource(source, options)).filter(Boolean);
 };
 
-export const buildSourceMaps = async (
+export const bundleDiagnosticSources = async (
   outputs: ReadonlyArray<Bun.BuildArtifact>,
   options: Omit<BundleSourceRoot, "sourceBase">,
   base: "root" | "map"
-) => {
+): Promise<ReadonlyArray<string>> => {
   const maps = outputs.filter(({ kind }) => kind === "sourcemap");
 
-  if (maps.length === 0) throw new Error(`No sourcemaps emitted for ${options.app} Diagnostics`);
-
-  return Promise.all(
-    maps.map(async (map) => ({
-      path: map.path,
-      map: diagnosticSourceMap(await map.text(), {
+  const lists = await Promise.all(
+    maps.map(async (map) =>
+      diagnosticSources(await map.text(), {
         ...options,
         sourceBase: base === "root" ? options.root : dirname(map.path),
-      }),
-    }))
+      })
+    )
   );
-};
 
-export const diagnosticSources = (
-  maps: ReadonlyArray<{ readonly map: { readonly sources: ReadonlyArray<string> } }>
-) => {
-  const sources = [...new Set(maps.flatMap(({ map }) => map.sources).filter(Boolean))].sort();
+  const sources = [...new Set(lists.flat())].sort();
 
-  if (sources.length === 0) throw new Error("The Diagnostics source manifest is empty");
+  if (sources.length === 0)
+    throw new Error(`No shipped sources found for ${options.app} Diagnostics`);
 
   return sources;
 };
