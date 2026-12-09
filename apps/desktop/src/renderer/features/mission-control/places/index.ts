@@ -90,7 +90,7 @@ const reviewTabPlaces = (): ReadonlyArray<Place> =>
     id: `review.${tab}`,
     kind: "review-tab",
     name: TAB_LABELS[tab],
-    aliases: ["review", tab],
+    aliases: uniq(["review", tab], TAB_LABELS[tab]),
     target: { kind: "review-tab", tab },
     visible: (context) => context.visibleViews.includes("review"),
     group: null,
@@ -125,6 +125,9 @@ export const placeById = (registry: PlaceRegistry, id: PlaceId): Place | null =>
 
 export const placesOfKind = (registry: PlaceRegistry, kind: PlaceKind): ReadonlyArray<Place> =>
   registry.places.filter((p) => p.kind === kind);
+
+/** A deep link's message when its target has no place: this version can't open it. */
+export const NO_PLACE_FOR_LINK = "This link opens nothing in this version";
 
 /** The place a deep link opens; null when no place matches. */
 export const placeForDeepLink = (registry: PlaceRegistry, link: DeepLink): Place | null =>
