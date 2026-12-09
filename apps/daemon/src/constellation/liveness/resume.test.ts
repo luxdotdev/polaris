@@ -42,7 +42,7 @@ const gate = { task: task(G, [], "gate"), attempt: draft(G, "gate", LEAD) };
 
 const pair = { task: paired, attempt: worker };
 
-const mountAttempt = Effect.fnUntraced(function* (f: Fixture) {
+const mountAdmission = Effect.fnUntraced(function* (f: Fixture) {
   const store = yield* EventStore;
 
   const layer = yield* Layer.build(
@@ -55,10 +55,11 @@ const mountAttempt = Effect.fnUntraced(function* (f: Fixture) {
     }).pipe(Layer.provide(Layer.succeed(EventStore)(store)))
   );
 
-  yield* Effect.provide(ConstellationRuntime, layer).pipe(
-    Effect.flatMap((runtime) => runtime.resumeWorking())
-  );
+  return yield* Effect.provide(ConstellationRuntime, layer);
 });
+
+const mountAttempt = (f: Fixture) =>
+  mountAdmission(f).pipe(Effect.flatMap((runtime) => runtime.resumeWorking()));
 
 const startAttempt = Effect.fnUntraced(function* (f: Fixture, seat: typeof pair = pair) {
   yield* seed(seat.attempt.sessionId);
@@ -209,20 +210,121 @@ test("Pause also withholds the worker Continue that already joined the Host FIFO
     })
   ));
 
-test("a Limited worker waiting for reset handoff does not reserve a Host FIFO slot", () => {
+const holdLead = Effect.fnUntraced(function* (f: Fixture, name: string, resetsAt?: string) {
+  const id = SessionId.make(name);
+  yield* seed(id);
+  yield* plan(paired, id, ConstellationId.make(name));
+  const turnId = yield* openTurn(f, id);
+  yield* f.holdLimit(id, turnId, resetsAt);
+
+  return { id, turnId };
+});
+
+const resetAfterWorkers = new Date(RESET_MS + 1_000).toISOString();
+
+const setupLaterLeads = (f: Fixture) =>
+  Effect.forEach(["first-lead", "second-lead"], (name) => holdLead(f, name, resetAfterWorkers));
+
+const holdTwoWorkers = Effect.fnUntraced(function* (f: Fixture) {
+  const admission = yield* mountAdmission(f);
+
+  for (const name of ["first-worker", "second-worker"]) {
+    const id = SessionId.make(name);
+    const constellationId = ConstellationId.make(name);
+    const attempt = draft(worker.taskId, name, id);
+    yield* seed(id);
+    yield* plan(paired, LEAD, constellationId);
+    yield* assign(attempt, constellationId);
+    yield* admission.resumeWorking();
+    yield* waitUntil(() => f.held() === 1);
+    yield* f.holdLimit(id, yield* openTurn(f, id, attempt));
+    yield* waitUntil(() => f.held() === 0);
+  }
+});
+
+test("a Lead reset can hand off while both worker resets wait for the occupied Host slot", () =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* holdTwoWorkers(f);
+      const lead = yield* holdLead(f, "later-lead", resetAfterWorkers);
+      const returnSlot = yield* f.borrow;
+      yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+      yield* f.clock.adjust(RESET_MS);
+      yield* waitUntil(() => f.requests() === 4, 500, "both workers joined the Host FIFO");
+      yield* f.clock.adjust(1_000);
+      yield* assertResumed(f, lead.id, lead.turnId);
+      const store = yield* EventStore;
+      const model = yield* store.model;
+      expect(model.sessions.get(SessionId.make("first-worker"))?.session.state).toBe("limited");
+      expect(model.sessions.get(SessionId.make("second-worker"))?.session.state).toBe("limited");
+      yield* returnSlot;
+    })
+  ));
+
+const blockHandoffs = () => {
   const release = Deferred.makeUnsafe<void>();
-  let handoffs = 0;
+  let count = 0;
+
+  return {
+    count: () => count,
+    release: Deferred.succeed(release, undefined),
+    beforeSend: ({ prompt }: { prompt: string }) =>
+      prompt !== CONTINUE_PROMPT
+        ? Effect.void
+        : Effect.sync(() => {
+            count++;
+          }).pipe(Effect.andThen(Deferred.await(release))),
+  };
+};
+
+test("a worker yields its newly granted slot when the handoff limit fills while queued", () => {
+  const handoffs = blockHandoffs();
+
+  return run(
+    (f) =>
+      Effect.gen(function* () {
+        yield* setupLaterLeads(f);
+        yield* startAttempt(f);
+        const id = worker.sessionId;
+        const turnId = yield* openTurn(f, id, worker);
+        yield* f.holdLimit(id, turnId);
+        yield* waitUntil(() => f.held() === 0);
+        const returnSlot = yield* f.borrow;
+        yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+        yield* f.clock.adjust(RESET_MS);
+        yield* waitUntil(() => f.requests() === 2);
+        yield* f.clock.adjust(1_000);
+        yield* waitUntil(() => handoffs.count() === 2);
+
+        yield* returnSlot;
+        yield* waitUntil(
+          () => f.grants() === 2 && f.held() === 0,
+          500,
+          "the queued worker received and yielded the slot"
+        );
+        yield* Effect.scoped(
+          f.acquire().pipe(
+            Effect.timeout("500 millis"),
+            Effect.tap(() => assertNotResumed(f, id, turnId))
+          )
+        );
+        expect(handoffs.count()).toBe(2);
+        yield* handoffs.release;
+        yield* assertResumed(f, id, turnId);
+      }),
+    undefined,
+    handoffs.beforeSend
+  );
+});
+
+test("a Limited worker waiting for reset handoff does not reserve a Host FIFO slot", () => {
+  const handoffs = blockHandoffs();
   const laterReset = RESET_MS + 1_000;
 
   return run(
     (f) =>
       Effect.gen(function* () {
-        for (const name of ["first-lead", "second-lead"]) {
-          const id = SessionId.make(name);
-          yield* seed(id);
-          yield* plan(paired, id, ConstellationId.make(name));
-          yield* f.holdLimit(id, yield* openTurn(f, id));
-        }
+        for (const name of ["first-lead", "second-lead"]) yield* holdLead(f, name);
 
         yield* startAttempt(f);
         const id = worker.sessionId;
@@ -231,7 +333,7 @@ test("a Limited worker waiting for reset handoff does not reserve a Host FIFO sl
         yield* waitUntil(() => f.held() === 0);
         yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
         yield* f.clock.adjust(RESET_MS);
-        yield* waitUntil(() => handoffs === 2);
+        yield* waitUntil(() => handoffs.count() === 2);
 
         yield* f.clock.adjust(laterReset - RESET_MS);
         yield* setState(SetConstellationStateAction.cases.Pause.make({}));
@@ -242,19 +344,14 @@ test("a Limited worker waiting for reset handoff does not reserve a Host FIFO sl
           )
         );
         expect(f.requests()).toBe(2);
-        expect(handoffs).toBe(2);
+        expect(handoffs.count()).toBe(2);
 
-        yield* Deferred.succeed(release, undefined);
+        yield* handoffs.release;
         yield* setState(SetConstellationStateAction.cases.Resume.make({}));
         yield* assertResumed(f, id, turnId);
       }),
     undefined,
-    ({ prompt }) =>
-      prompt !== CONTINUE_PROMPT
-        ? Effect.void
-        : Effect.sync(() => {
-            handoffs++;
-          }).pipe(Effect.andThen(Deferred.await(release)))
+    handoffs.beforeSend
   );
 });
 

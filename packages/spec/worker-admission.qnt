@@ -6,7 +6,7 @@ module worker_admission {
     unblocks: int, bindings: bool, bStarted: bool, registered: bool,
     active: bool, replacement: bool, userPending: bool, userTurns: int,
     deferred: bool, inputGate: bool, steerAnswered: bool, acks: int, startup: bool, briefStarted: bool,
-    failed: bool, refusals: int, abandoned: bool,
+    failed: bool, refusals: int, abandoned: bool, handoffFull: bool,
     limited: bool, paused: bool, resetPending: bool, resumedFromLimit: bool, nativeStopped: bool, retiredForeground: bool,
     stamp: OwnerStamp, attempt: int, optedIn: bool, coordinator: bool, nativePins: Set[NativeCapacity],
   }
@@ -17,7 +17,7 @@ module worker_admission {
     unblocks: 0, bindings: true, bStarted: false, registered: true,
     active: true, replacement: false, userPending: false, userTurns: 0,
     deferred: false, inputGate: false, steerAnswered: false, acks: 0, startup: false, briefStarted: false,
-    failed: false, refusals: 0, abandoned: false,
+    failed: false, refusals: 0, abandoned: false, handoffFull: false,
     limited: false, paused: false, resetPending: false, resumedFromLimit: false, nativeStopped: false, retiredForeground: false,
     stamp: AttemptStamp(0), attempt: 0, optedIn: false, coordinator: false, nativePins: Set(),
   }
@@ -90,20 +90,26 @@ module worker_admission {
     not(slots.pending),
     slots' = { ...slots, holders: slots.holders.exclude(Set(0)) },
   }
+  pure def withdrawReset(s: Admission): Admission =
+    { ...s, resetPending: false, pending: false, inputGate: false,
+      queue: s.queue.select(id => id != 0),
+      holders: if (s.foreground or s.background or s.reporting) s.holders else s.holders.exclude(Set(0)) }
   action pauseConstellation = all {
     not(slots.paused),
-    slots' = if (slots.resetPending)
-      { ...slots, paused: true, resetPending: false, pending: false, inputGate: false,
-        queue: slots.queue.select(id => id != 0),
-        holders: if (slots.foreground or slots.background or slots.reporting) slots.holders else slots.holders.exclude(Set(0)) }
-    else { ...slots, paused: true },
+    slots' = if (slots.resetPending) { ...withdrawReset(slots), paused: true } else { ...slots, paused: true },
+  }
+  action fillResetHandoffs = all { not(slots.handoffFull), slots' = { ...slots, handoffFull: true } }
+  action drainResetHandoffs = all { slots.handoffFull, slots' = { ...slots, handoffFull: false } }
+  action yieldResetAdmission = all {
+    slots.resetPending, slots.inputGate, slots.holders.contains(0), slots.handoffFull,
+    slots' = withdrawReset(slots),
   }
   action resumeConstellation = all { slots.paused, slots' = { ...slots, paused: false } }
   val canReset = not(slots.paused and (slots.active or slots.coordinator)) and resetEligible(slots.stamp, current, slots.optedIn, slots.coordinator)
 
   // The reset time is an input from the clock, not a graph transition.
   action resetDue = all {
-    slots.limited, not(slots.pending),
+    slots.limited, not(slots.pending), not(slots.handoffFull),
     slots' = if (not(canReset)) slots
       else if (not(slots.active))
       { ...slots, limited: false, foreground: true, resumedFromLimit: true }
@@ -112,7 +118,7 @@ module worker_admission {
   }
   action applyReset = all {
     slots.active, slots.registered, slots.limited, slots.resetPending, not(slots.blocked),
-    slots.inputGate, slots.holders.contains(0), canReset,
+    slots.inputGate, slots.holders.contains(0), canReset, not(slots.handoffFull),
     slots' = { ...slots, limited: false, foreground: true, resetPending: false, pending: false,
       inputGate: false, resumedFromLimit: true },
   }
@@ -237,7 +243,7 @@ module worker_admission {
     steer, applyUser, stop, sendBack, pendingBrief, startBrief, startupFailed, refuseFailedInput,
     startupAbandoned, releaseAbandoned, assignmentEnded, ordinaryUserInput,
     limit, lateQuota, releaseLimited, resetDue, applyReset, registerReplacement, optIn, takeCoordinatorSeat,
-    pauseConstellation, resumeConstellation,
+    pauseConstellation, resumeConstellation, fillResetHandoffs, drainResetHandoffs, yieldResetAdmission,
   }
   val safety = all {
     slots.holders.size() <= 1,
@@ -274,6 +280,11 @@ module worker_admission_test {
   run pauseReleasesResetAdmissionTest = init.then(limit).then(resetDue).then(takeInputGate)
     .then(pauseConstellation).then(grant)
     .expect(slots.limited and not(slots.inputGate) and slots.holders == Set(1) and safety)
+  run resetYieldsHostSlotWhenHandoffsFillTest = init.then(limit).then(resetDue).then(takeInputGate)
+    .then(fillResetHandoffs).then(yieldResetAdmission).then(grant)
+    .expect(slots.limited and not(slots.pending) and slots.holders == Set(1) and safety)
+    .then(drainResetHandoffs).then(resetDue).then(claimB).then(grant).then(takeInputGate).then(applyReset)
+    .expect(slots.resumedFromLimit and safety)
   run pausedCoordinatorCannotUseOptInTest = init.then(stop).then(ordinaryUserInput).then(limit)
     .then(optIn).then(takeCoordinatorSeat).then(pauseConstellation).then(resetDue)
     .expect(slots.limited and not(slots.foreground) and safety)

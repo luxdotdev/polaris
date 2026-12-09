@@ -76,15 +76,18 @@ export const plan = Effect.fnUntraced(function* (
   yield* store.commit({ commandId: null, decide: () => Effect.succeed(planned.events) });
 });
 
-export const assign = Effect.fnUntraced(function* (attempt: Attempt) {
+export const assign = Effect.fnUntraced(function* (
+  attempt: Attempt,
+  constellationId: ConstellationId = CID
+) {
   const store = yield* EventStore;
   yield* store.commit({
     commandId: null,
     decide: (model) => {
       const decision = decideConstellation(
-        model.constellations.get(CID),
+        model.constellations.get(constellationId),
         C.Dispatch.make({
-          constellationId: CID,
+          constellationId,
           tasks: [
             {
               taskId: attempt.taskId,
@@ -153,6 +156,7 @@ const makeFixture = Effect.fnUntraced(function* (wrapStore?: WrapStore, beforeSe
   const slots = yield* Semaphore.make(1);
   let armed = false;
   let held = 0;
+  let grants = 0;
   let requests = 0;
 
   const timed = {
@@ -203,6 +207,7 @@ const makeFixture = Effect.fnUntraced(function* (wrapStore?: WrapStore, beforeSe
           Effect.tap(() =>
             Effect.sync(() => {
               held++;
+              grants++;
             })
           )
         ),
@@ -238,6 +243,7 @@ const makeFixture = Effect.fnUntraced(function* (wrapStore?: WrapStore, beforeSe
     holdLimit,
     armed: () => armed,
     held: () => held,
+    grants: () => grants,
     requests: () => requests,
     borrow: Effect.gen(function* () {
       const scope = yield* Scope.fork(yield* Scope.Scope);

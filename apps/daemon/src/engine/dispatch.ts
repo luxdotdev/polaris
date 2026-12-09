@@ -313,7 +313,7 @@ const make = Effect.gen(function* () {
       );
     });
 
-  // Take the permit before joining worker admission; keep it through the Harness handoff.
+  // The limit covers active automatic Continues through the Harness handoff.
   const resetStarts = yield* Semaphore.make(2);
 
   const ownsReset = (
@@ -497,19 +497,26 @@ const make = Effect.gen(function* () {
 
     if (!Command.isAnyOf(TURN_COMMANDS)(command)) return committed;
 
-    return withWorkerAdmission(store, command.sessionId, committed).pipe(
+    return admitTurn(input.commandId, command.sessionId, committed);
+  };
+
+  const admitTurn = <A, E, R>(
+    commandId: CommandId,
+    sessionId: SessionId,
+    effect: Effect.Effect<A, E, R>
+  ) =>
+    withWorkerAdmission(store, sessionId, effect).pipe(
       Effect.flatMap((result) =>
         result === undefined
           ? Effect.fail(
               new CommandRejected({
-                commandId: input.commandId,
+                commandId,
                 reason: "Worker admission closed while input was queued",
               })
             )
           : Effect.succeed(result)
       )
     );
-  };
 
   const dispatch: Dispatch = (input) => {
     if (isResetReceipt(input.commandId))
@@ -524,22 +531,39 @@ const make = Effect.gen(function* () {
           .pipe(Effect.flatMap(() => dispatchAuthorized(input)));
   };
 
-  const dispatchReset = ({ commandId, sessionId, key, onSubmit }: ResetContinue) =>
-    resetStarts.withPermit(
-      Effect.gen(function* () {
-        const model = yield* store.model;
+  const waitForResetPermit = resetStarts.withPermit(Effect.void);
 
-        if (resumeDue(model, sessionId, resetAdmissionOf(store, sessionId))?.key !== key)
-          return yield* refuseReset(commandId);
+  const dispatchReset = Effect.fnUntraced(function* ({
+    commandId,
+    sessionId,
+    key,
+    onSubmit,
+  }: ResetContinue) {
+    const submit = commitCommand({
+      commandId,
+      command: Command.cases.Continue.make({ sessionId }),
+      deviceLabel: "Polaris (resume at reset)",
+      reset: { key, onSubmit },
+    });
 
-        return yield* dispatchAuthorized({
-          commandId,
-          command: Command.cases.Continue.make({ sessionId }),
-          deviceLabel: "Polaris (resume at reset)",
-          reset: { key, onSubmit },
-        });
-      })
+    const attempt = admitTurn(
+      commandId,
+      sessionId,
+      withSessionInput(store, sessionId, resetStarts.withPermitsIfAvailable(1)(submit))
     );
+
+    while (true) {
+      // Never wait for the permit with admission pinned or for admission with a permit held.
+      yield* waitForResetPermit;
+      const model = yield* store.model;
+
+      if (resumeDue(model, sessionId, resetAdmissionOf(store, sessionId))?.key !== key)
+        return yield* refuseReset(commandId);
+      const result = yield* attempt;
+
+      if (Option.isSome(result)) return result.value;
+    }
+  });
 
   return Dispatcher.of({ dispatch, dispatchReset });
 });
