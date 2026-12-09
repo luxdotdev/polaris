@@ -15,7 +15,7 @@ import { hostMenu, LongPressMenu, useMenuActions } from "../menus/index.ts";
 import { useRelay } from "../relay/RelayProvider.tsx";
 import { Chevron } from "../settings/icons.tsx";
 import { themedStyles, useTheme } from "../theme/index.ts";
-import { ACCESSIBILITY_SCALE, CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { ACCESSIBILITY_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { DevSegments } from "../home/ui/DevDataToggle.tsx";
 import {
   chooseDevHosts,
@@ -36,6 +36,7 @@ import {
   unlinkNote,
 } from "./model.ts";
 import { StateDot, stateLineColour } from "./StateDot.tsx";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 /** Re-renders each second while a Host reconnects, so "42s" counts. */
 const useTicking = (active: boolean) => {
@@ -143,14 +144,12 @@ const Section = ({
 
   return (
     <>
-      <Text
+      <SectionHeader
         style={[styles.kicker, first ? null : styles.laterKicker]}
-        accessibilityRole="header"
         accessibilityLabel={`${section.title}, ${section.rows.length}`}
-        maxFontSizeMultiplier={CHROME_TEXT_SCALE}
       >
-        {`${section.title} · ${section.rows.length}`.toUpperCase()}
-      </Text>
+        {`${section.title} · ${section.rows.length}`}
+      </SectionHeader>
       <View style={styles.panel}>
         {section.rows.map((row, index) => (
           <LongPressMenu
@@ -328,16 +327,7 @@ const useStyles = themedStyles((colours) => ({
   title: { ...mobileType.largeTitle, fontWeight: "600", lineHeight: 41, color: colours.textStrong },
   summary: { ...mobileType.footnote, color: colours.textSubtle, fontVariant: ["tabular-nums"] },
   sections: { paddingHorizontal: 10, gap: 10 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    color: colours.textSubtle,
-    paddingHorizontal: 8,
-    paddingTop: 6,
-  },
+  kicker: { paddingHorizontal: 8, paddingTop: 6 },
   laterKicker: { paddingTop: 10 },
   panel: {
     backgroundColor: colours.panel,

@@ -169,7 +169,7 @@ const Shown = ({ at, workspaceId }: { at: RequestsSessionKey; workspaceId: strin
         testId="requests-unsupported"
         icon={<PixelAlertIcon size={24} className="text-text-strong" />}
         title={unavailable}
-        fact="Update the daemon in Settings → Hosts to send requests from this checkout"
+        fact="Upgrade the daemon in Settings → Hosts to send requests from this checkout"
       />
     );
 

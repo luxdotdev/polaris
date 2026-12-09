@@ -14,6 +14,7 @@ import {
   type SessionState,
   type TurnId,
   Task,
+  type TaskDefinition,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type { ConstellationContext, GraphCommand } from "../engine/constellation.inputs.ts";
@@ -364,6 +365,48 @@ export const escalate = (d: GraphDecision, command: GraphCommand<"Escalate">) =>
     );
 };
 
+/** An accepted proposal declares its Task, when the graph still takes it. */
+const acceptProposal = (d: GraphDecision, proposalId: string, proposed: TaskDefinition) => {
+  const drafted = new Task({ ...taskData(proposed), revision: 0, canceled: false });
+
+  const task = new Task({
+    ...taskData(proposed),
+    round: fixRound(d.record.graph, [...d.record.graph.tasks, drafted], drafted.id),
+    revision: 0,
+    canceled: false,
+  });
+
+  validateTaskId(
+    d,
+    task.id,
+    "Decline the proposal and propose a Task id of letters, digits, - and _."
+  );
+
+  if (task.sweep !== null)
+    d.reject(
+      "E-SWEEP-PROPOSAL",
+      `Proposed Task ${taskRef(task.id)} declares paired Sweeps`,
+      "Decline the proposal and declare the review Task with plan, which declares its worker Tasks."
+    );
+
+  if (d.record.graph.tasks.some((t) => t.id === task.id))
+    d.reject(
+      "E-TASK-EXISTS",
+      `Task ${taskRef(task.id)} already exists`,
+      "Decline the proposal and propose a fresh Task id."
+    );
+  validateGraph(d, [...d.record.graph.tasks, task]);
+
+  if (d.findings.length === 0)
+    d.emit(
+      ConstellationEvent.cases.ProposalAccepted.make({
+        ...d.fields(),
+        proposalId,
+        task,
+      })
+    );
+};
+
 export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
   if (Predicate.isTagged(command.action, "Proposal")) {
     const proposal = d.record.proposals.get(command.action.proposalId);
@@ -384,50 +427,14 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
           ...d.fields(),
           proposalId: command.action.proposalId,
           reason: command.action.reason,
+          authorSessionId: d.ctx.binding.kind === "session" ? d.ctx.binding.sessionId : null,
         })
       );
 
       return;
     }
 
-    const drafted = new Task({ ...taskData(proposal.task), revision: 0, canceled: false });
-
-    const task = new Task({
-      ...taskData(proposal.task),
-      round: fixRound(d.record.graph, [...d.record.graph.tasks, drafted], drafted.id),
-      revision: 0,
-      canceled: false,
-    });
-
-    validateTaskId(
-      d,
-      task.id,
-      "Decline the proposal and propose a Task id of letters, digits, - and _."
-    );
-
-    if (task.sweep !== null)
-      d.reject(
-        "E-SWEEP-PROPOSAL",
-        `Proposed Task ${taskRef(task.id)} declares paired Sweeps`,
-        "Decline the proposal and declare the review Task with plan, which declares its worker Tasks."
-      );
-
-    if (d.record.graph.tasks.some((t) => t.id === task.id))
-      d.reject(
-        "E-TASK-EXISTS",
-        `Task ${taskRef(task.id)} already exists`,
-        "Decline the proposal and propose a fresh Task id."
-      );
-    validateGraph(d, [...d.record.graph.tasks, task]);
-
-    if (d.findings.length === 0)
-      d.emit(
-        ConstellationEvent.cases.ProposalAccepted.make({
-          ...d.fields(),
-          proposalId: command.action.proposalId,
-          task,
-        })
-      );
+    acceptProposal(d, command.action.proposalId, proposal.task);
 
     return;
   }

@@ -115,10 +115,15 @@ export const buildQueue = (items: ReadonlyArray<QueueItem>): Queue => {
 /** One lane under the hero: the turns waiting behind it, or the clean ones. */
 export interface QueueLane {
   readonly kind: "waiting" | "clean";
-  /** "waiting · 3", as its head reads. */
+  /** "Waiting · 3", as its head reads. */
   readonly label: string;
   readonly data: ReadonlyArray<QueueItem>;
 }
+
+const LANE_LABEL: Readonly<Record<QueueLane["kind"], string>> = {
+  waiting: "Waiting",
+  clean: "Clean",
+};
 
 /** The lanes under the hero, in order; a lane with no turns is left out. */
 export const queueLanes = (queue: Queue): ReadonlyArray<QueueLane> =>
@@ -128,7 +133,7 @@ export const queueLanes = (queue: Queue): ReadonlyArray<QueueLane> =>
   ].flatMap((lane) =>
     lane.data.length === 0
       ? []
-      : [{ ...lane, label: `${lane.kind} · ${grouped(lane.data.length)}` }]
+      : [{ ...lane, label: `${LANE_LABEL[lane.kind]} · ${grouped(lane.data.length)}` }]
   );
 
 /** "1 critical · 4 turns to review": the Critical part is the header's tinted half. */
@@ -137,9 +142,9 @@ export const queueSummary = (queue: Queue) => ({
   rest: `${counted(queue.total, "turn")} to review`,
 });
 
-/** "needs review · 1 of 4"; the kicker is set in capitals. */
+/** "Needs review · 1 of 4", the hero's section header. */
 export const heroKicker = (index: number, count: number): string =>
-  count > 1 ? `needs review · ${index + 1} of ${count}` : "needs review";
+  count > 1 ? `Needs review · ${index + 1} of ${count}` : "Needs review";
 
 const filesLabel = (turn: QueueTurn | null): string | null =>
   turn?.files == null ? null : counted(turn.files.count, "file");

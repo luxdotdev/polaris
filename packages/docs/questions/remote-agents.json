@@ -1,39 +1,39 @@
 {
   "": {
-    "hash": "91f797ab7988d584",
+    "hash": "f9bc2503396341e4",
     "questions": [
-      "use claude on my phone to run code on my mac",
-      "let a cloud agent work on my computer",
+      "let claude on the web run tasks on my machine",
+      "use executor to start work on my server",
+      "cloud agent delegate coding to my computer",
+      "connect chatgpt or claude.ai to my polaris",
       "what is the polaris gateway",
-      "can claude.ai start a coding session on my machine",
-      "control polaris from chatgpt or claude web",
-      "remote mcp server for polaris",
-      "does the gateway see my data"
+      "can a cloud agent reach my local machine",
+      "remote mcp for polaris"
     ]
   },
   "what-a-remote-agent-can-do": {
-    "hash": "dd4a25b91418c097",
+    "hash": "c4e70d613a9908c9",
     "questions": [
-      "what can claude do with my machines from the cloud",
-      "can a cloud agent start a coding session on my mac",
-      "let chatgpt or claude.ai kick off work on my linux box",
-      "can the external agent approve permission prompts for me",
-      "why does my session say from claude in the header",
-      "can a remote agent see my files or run terminal commands",
-      "check progress of a session from another ai chat",
-      "give a session claude started a follow-up task"
+      "can a cloud agent approve commands",
+      "what tools does a remote agent get",
+      "can claude.ai read my files or secrets on the host",
+      "session says from claude in the header",
+      "remote agent can't message my other sessions",
+      "how long does the agent wait for a session to finish",
+      "read one file's diff from a remote agent"
     ]
   },
   "turn-remote-agents-on-for-a-host": {
-    "hash": "9b058d346f346170",
+    "hash": "cbf3ea4d1d4b221a",
     "questions": [
-      "enable claude access to my mac",
-      "where is the remote agents switch",
-      "do i need a polaris cloud account for claude connector",
-      "stuck on connecting after turning on remote agents",
-      "does polaris cloud store my prompts",
-      "sign in with github to allow cloud agents",
-      "keep my traffic off polaris servers"
+      "enable remote agents on a host",
+      "sign in to polaris cloud",
+      "does polaris cloud see my prompts",
+      "is my code sent to polaris servers",
+      "remote agents stuck on connecting",
+      "what permission mode do cloud started sessions use",
+      "keep agent traffic off polaris cloud",
+      "remote agents toggle missing"
     ]
   },
   "what-remote-agents-may-do": {
@@ -72,26 +72,29 @@
     ]
   },
   "signing-in-and-tokens": {
-    "hash": "5ced80599aab9c41",
+    "hash": "47c8af3cfd6202c7",
     "questions": [
-      "how long does claude stay connected",
-      "why does the connect page show a different address",
-      "agent asks me to sign in again after a month",
-      "token expiry for remote agents",
+      "how do i connect claude to polaris from the cloud",
+      "consent page shows a weird app name is it safe",
+      "how long does a cloud agent stay logged in",
+      "why does my cloud agent keep asking me to log in again",
+      "agent had to sign in again after a month",
       "can claude see sessions executor started",
-      "is the agent name on the consent page trustworthy"
+      "does a connected agent get a refresh token",
+      "why can't my agent send messages to my other sessions"
     ]
   },
   "revoke-an-agent-or-turn-remote-agents-off": {
-    "hash": "e8cdf2280317358e",
+    "hash": "d7e2da5a4a14d630",
     "questions": [
-      "disconnect claude from my machines",
-      "remove a connected agent",
-      "revoked agent still working",
-      "turn off cloud agent access right away",
-      "revoke agent from the browser",
-      "what happens to sessions claude started after i revoke it",
-      "cant revoke agent wrong account"
+      "how do i stop claude from accessing my machine",
+      "remove a connected cloud agent",
+      "disconnect an agent from the browser without the desktop app",
+      "agent still works right after i revoked it",
+      "what happens to sessions the agent started after i cut it off",
+      "block all cloud agents on one computer",
+      "says revoked can't renew its access what does that mean",
+      "can't revoke agent button not working wrong account"
     ]
   },
   "when-a-host-is-offline": {

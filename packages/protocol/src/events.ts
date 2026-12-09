@@ -47,6 +47,7 @@ import {
 import { Actor } from "./extensions.ts";
 import { WorktreeSetupRun } from "./worktreeSetup.ts";
 import { SuggestedReply } from "./suggestedReply.ts";
+import { SessionSeenChangedFields } from "./unseen.ts";
 import { notificationEventFields } from "./notification.ts";
 import { vulnerabilityEventFields } from "./vulnerabilities.ts";
 import {
@@ -110,6 +111,8 @@ export const DomainEvent = Schema.TaggedUnion({
   SessionRenamed: { sessionId: SessionId, title: Schema.String },
   /** `PinSession`: when it was pinned, or null when unpinned (capability `session.pin`). */
   SessionPinned: { sessionId: SessionId, pinnedAt: Schema.NullOr(Timestamp) },
+  /** `MarkSessionSeen`: Unseen cleared (capability `session.unseen`, ADR 0140). */
+  SessionSeenChanged: SessionSeenChangedFields,
   /** `SetResumeAtReset` (capability `session.limited`). */
   SessionResumeAtResetChanged: { sessionId: SessionId, resumeAtReset: Schema.Boolean },
   SessionCursorUpdated: { sessionId: SessionId, harnessCursor: Schema.String },

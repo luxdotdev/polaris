@@ -53,13 +53,15 @@
     ]
   },
   "review-a-claim-yourself": {
-    "hash": "4619526683379031",
+    "hash": "10ee2097f7af10e1",
     "questions": [
-      "approve a worker's work myself",
-      "reject worker's result with a reason",
+      "approve a worker's finished task myself",
+      "reject a worker's work and make it try again",
+      "merge a worker branch without waiting for the lead",
       "difference between approve and accept",
-      "merge a task manually",
-      "send work back to worker"
+      "lead asked me to decide on a task",
+      "which commit gets merged if the branch moved",
+      "send work back with a reason"
     ]
   },
   "when-a-task-does-not-finish-attempt-states": {

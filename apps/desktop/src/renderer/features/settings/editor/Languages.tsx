@@ -159,7 +159,7 @@ export const LanguagesCard = ({
     <SettingsWell>
       <SettingsToggleRow
         title="Download language tools automatically"
-        caption="Fetches a pinned server the first time you open a file; toolchains stay yours"
+        caption="Installs language servers the first time you open a file"
         checked={download.checked}
         disabled={download.disabled}
         onCheckedChange={download.onChange}

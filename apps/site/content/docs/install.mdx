@@ -2,7 +2,7 @@ Installing Polaris takes a few minutes. You do not set up a server or create an 
 
 Polaris does not bring its own coding agent. It drives the harnesses that you already use, such as Claude Code or Codex, with their own sign-ins.
 
-Polaris runs on macOS. The Windows Desktop App is experimental, and it runs agents only on remote hosts.
+Polaris runs on macOS. The Windows Desktop App is experimental: Windows x64 runs a local daemon on the PC, while Windows on Arm has no daemon build yet and runs agents in WSL 2 or on remote hosts over SSH.
 
 ## What you need
 
@@ -56,7 +56,7 @@ On the local Mac, Polaris also shows the card <Ui>Let agents use apps on this Ma
 
 The Windows Desktop App has builds for x64 and arm64. The installer is unsigned, so Windows SmartScreen shows a warning when you open it.
 
-The Windows Desktop App does not run agents on the PC itself. To run agents, add a Mac or a Linux machine as a remote host. A WSL 2 distribution on the PC can also be a host.
+On a Windows x64 PC, the Desktop App runs a local daemon on the PC itself. Windows on Arm has no daemon build yet, so agents run in a WSL 2 distribution or on a remote host over SSH (Mac, Linux, or Windows x64). On any Windows PC, you can also add WSL 2 distributions or remote machines as hosts.
 
 ## Next steps
 

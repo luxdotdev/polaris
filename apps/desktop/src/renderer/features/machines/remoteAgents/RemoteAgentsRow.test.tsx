@@ -113,14 +113,14 @@ describe("the remote agents row in each state", () => {
     expect(switchOf(html)).toContain('disabled=""');
   });
 
-  test("on, each agent the account can revoke has Revoke; a revoked one says when it's cut off", () => {
+  test("on, each agent the account can revoke has Revoke; a revoked one says it can't renew its access", () => {
     const html = render({ view: on });
 
     expect(html).toContain("Claude");
     expect(html).toContain("2 agent sessions · last used 3h ago");
     expect(html.match(/>Revoke</g)).toHaveLength(1);
     expect(html).toContain("Cursor");
-    expect(html).toContain("Revoked · cut off within 15 minutes");
+    expect(html).toContain("Revoked · can&#x27;t renew its access");
   });
 
   test("on with the route's account signed out here, agents can't be revoked from here", () => {

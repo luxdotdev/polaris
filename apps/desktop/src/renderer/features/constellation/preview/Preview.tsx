@@ -45,6 +45,7 @@ import {
 } from "./loops.ts";
 import { largeRecord } from "./large.ts";
 import { NAVIGATOR, navigatedLead, navigatorModel, navigatorSession } from "./navigator.ts";
+import { fixtureRecord, fixtureSessions } from "../../mission-control/constellation/fixture.ts";
 import { worstRecords } from "./worst.ts";
 import { b8Model, setupRecord, setupSessions } from "./setup.ts";
 import { statsFixture } from "./stats.ts";
@@ -153,6 +154,7 @@ const SCENES = [
   "navigator-logbook",
   "navigator-ended",
   "lead-aside",
+  "mission-control",
 ] as const;
 
 type Scene = (typeof SCENES)[number];
@@ -178,6 +180,7 @@ const FIXED: Partial<Record<Scene, () => ConstellationRecord>> = {
   "navigator-logbook": navigatedRecord,
   // Released at completion: only who started the Lead still names the Navigator.
   "navigator-ended": () => c1Record({ state: "completed", attempts: completedAttempts() }),
+  "mission-control": () => fixtureRecord(),
 };
 
 /** The Loop scenes fold group A, as Paper L1–L5 draw it. */
@@ -327,6 +330,7 @@ const UI: Readonly<Record<Scene, Partial<LeadUi> & { readonly tab?: LeadTab }>> 
   "navigator-logbook": { tab: "logbook", selected: "task:B1" },
   "navigator-ended": {},
   "lead-aside": {},
+  "mission-control": {},
 };
 
 const LEADS = new Map<Scene, () => SessionModel>([
@@ -345,6 +349,7 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
     ...(scene === "startup" ? workerSessions.map(withStartupSetups) : workerSessions),
     ...setupSessions,
     ...(scene.startsWith("loop-") ? loopSessions : []),
+    ...(scene === "mission-control" ? fixtureWorkers() : []),
   ];
 
   const lead = (LEADS.get(scene) ?? leadModel)();
@@ -370,7 +375,7 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
           worktrees: [worktree],
           sessions: sessions.map((session) => ({
             session,
-            pendingApprovals: [],
+            pendingApprovals: scene === "mission-control" ? fixtureApprovals(session.id) : [],
             lastTurnPreview: null,
             subagents: [],
           })),
@@ -388,6 +393,12 @@ const stateFor = (record: ConstellationRecord, scene: Scene): AppState => {
     },
   };
 };
+
+/** Mission Control's 120-Task fixture (ENG-1359): its workers' sessions, D1's approval included. */
+const fixtureWorkers = () =>
+  [...fixtureSessions().values()].flatMap((e) => (e.session.id === LEAD ? [] : [e.session]));
+
+const fixtureApprovals = (id: string) => fixtureSessions().get(id)?.pendingApprovals ?? [];
 
 const constellationsOf = (records: ReadonlyArray<ConstellationRecord>) => ({
   listed: new Map(

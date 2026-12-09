@@ -18,10 +18,10 @@ export interface Keychain {
   readonly delete: (key: string) => Promise<void>;
 }
 
-const refused = (cause: unknown) =>
+const refused = () =>
   new AccountsError({
     reason: "storage",
-    message: `the Keychain refused: ${cause instanceof Error ? cause.message : String(cause)}`,
+    message: "Couldn't access your account on this iPhone. Unlock it and try again.",
   });
 
 const attempt = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });

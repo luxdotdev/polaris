@@ -8,9 +8,12 @@ import { Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { type WatchSteerPrefix, userQuestionKey } from "../../store/navigatorWatch.ts";
+import { userQuestionKey } from "../../store/navigatorWatch.ts";
+import type { WorkerText } from "../statusPrivacy.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
+import { withholdTransfer } from "./privateResults.ts";
 import { watchRoute } from "./watch.ts";
+import { renderWatchPage, type WatchPage } from "./watchPage.ts";
 import type { WatchMark } from "./watchTurn.ts";
 
 /** The receipt itself, or a later graph event, cannot wake a refused steer. */
@@ -29,9 +32,8 @@ export const refusedSteerHeld = Effect.fnUntraced(function* (
 interface SteerInput {
   readonly navigatorId: SessionId;
   readonly turnId: TurnId;
-  readonly prefix: WatchSteerPrefix;
-  readonly more: boolean;
-  readonly text: string;
+  /** The page as its authors admit it for this recipient; rendered inside the writer. */
+  readonly render: (allow: WorkerText) => WatchPage;
   readonly at: string;
   readonly snapshotSequence: number;
   readonly matches: (record: ConstellationRecord | undefined) => record is ConstellationRecord;
@@ -47,57 +49,62 @@ interface PageFields {
 
 const prepare = Effect.fnUntraced(function* (record: ConstellationRecord, input: SteerInput) {
   const store = yield* EventStore;
-  const { navigatorId, turnId, prefix, at, matches } = input;
-  const page: PageFields = {};
-
-  if (input.more) page.more = true;
+  const { navigatorId, turnId, at, matches } = input;
+  let text: string | undefined;
 
   const result = yield* store.commit({
     commandId: null,
-    decide: (model) => {
-      const fresh = model.constellations.get(record.graph.id);
-      const session = model.sessions.get(navigatorId);
-      const working = session?.turns.find((turn) => turn.status === "working");
+    decide: (model, protect = withholdTransfer) =>
+      Effect.gen(function* () {
+        const fresh = model.constellations.get(record.graph.id);
+        const session = model.sessions.get(navigatorId);
+        const working = session?.turns.find((turn) => turn.status === "working");
 
-      if (
-        !matches(fresh) ||
-        fresh.watch?.steer !== null ||
-        session === undefined ||
-        working?.id !== turnId ||
-        watchRoute(session, true) !== "steer"
-      )
-        return Effect.succeed([]);
+        if (
+          !matches(fresh) ||
+          fresh.watch?.steer !== null ||
+          session === undefined ||
+          working?.id !== turnId ||
+          watchRoute(session, true) !== "steer"
+        )
+          return [];
 
-      const decision = decideSession(session, {
-        type: "turn.steer",
-        canSteer: true,
-        takesAttachments: true,
-      });
+        const decision = decideSession(session, {
+          type: "turn.steer",
+          canSteer: true,
+          takesAttachments: true,
+        });
 
-      return Effect.succeed(
-        decision.rejection === null
-          ? [
-              watched.make({
-                constellationId: fresh.graph.id,
-                revision: fresh.graph.revision + 1,
-                navigatorSessionId: navigatorId,
-                turnId,
-                leadTurnIds: prefix.turnEnds.map(({ turnId }) => turnId),
-                steered: true,
-                at,
-                phase: "prepared",
-                prefix,
-                ...page,
-              }),
-            ]
-          : []
-      );
-    },
+        if (decision.rejection !== null) return [];
+        // The steered page is the one its authors admitted for the Navigator (ENG-1278).
+        const page = yield* renderWatchPage(navigatorId, protect, input.render);
+        const fields: PageFields = {};
+
+        if (page.more) fields.more = true;
+        text = page.prompt;
+
+        return [
+          watched.make({
+            constellationId: fresh.graph.id,
+            revision: fresh.graph.revision + 1,
+            navigatorSessionId: navigatorId,
+            turnId,
+            leadTurnIds: page.prefix.turnEnds.map(({ turnId }) => turnId),
+            steered: true,
+            at,
+            phase: "prepared",
+            prefix: page.prefix,
+            ...fields,
+          }),
+        ];
+      }),
   });
 
-  return Predicate.isTagged(result, "Committed")
+  const intent = Predicate.isTagged(result, "Committed")
     ? result.envelopes.map(({ event }) => event).find(ConstellationEvent.guards.NavigatorWatched)
     : undefined;
+
+  return intent === undefined || text === undefined ? undefined : { intent, text };
 });
 
 interface SteerReceiptDetails {
@@ -188,17 +195,18 @@ export const deliverSteer = Effect.fnUntraced(function* (
   input: SteerInput
 ) {
   const effects = yield* ConstellationSessionEffects;
-  const intent = yield* prepare(record, input);
+  const prepared = yield* prepare(record, input);
 
-  if (intent === undefined) return null;
+  if (prepared === undefined) return null;
+  const { intent } = prepared;
 
-  const text = `Navigator delivery ${deliveryId(intent.constellationId, intent.revision)}.\n\n${input.text}`;
+  const text = `Navigator delivery ${deliveryId(intent.constellationId, intent.revision)}.\n\n${prepared.text}`;
   const accepted = yield* effects.steer(input.navigatorId, text, input.turnId);
   const receipt = yield* settle(intent, accepted ? undefined : "refused");
 
   return accepted && Predicate.isTagged(receipt, "Committed") && receipt.envelopes.length > 0
     ? ({
-        revision: input.prefix.snapshotRevision,
+        revision: record.graph.revision,
         sequence: input.snapshotSequence,
       } satisfies WatchMark)
     : null;

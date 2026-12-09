@@ -89,6 +89,7 @@ export const SendFailure = ({ at, workspaceId, send, source, onSendAgain }: Send
       </p>
       <ApprovalWell
         className="mx-0"
+        outlined
         testId="requests-send-failure-sent"
         rows={[
           ["Sent", `${send.method} ${send.url}`],

@@ -20,6 +20,7 @@ import {
 import { Struct } from "effect";
 import {
   A,
+  AT,
   C,
   CID,
   LEAD,
@@ -28,6 +29,7 @@ import {
   ctx,
   dispatched,
   draft,
+  foldDecision,
   report,
 } from "../engine/constellation.testing.ts";
 import { reviewFeedback } from "./composition/feedback.ts";
@@ -263,6 +265,110 @@ test("status since a revision lists only later graph events, one line each, then
   expect(text).not.toContain("Constellation running.");
   expect(text).toContain("In review: A");
   expect(statusSince(record, events, 99)).toContain("Nothing changed.");
+});
+
+test("a historical proposal decline uses the Lead at the event, not the successor", () => {
+  const record = claimed();
+  const successor = SessionId.make("successor");
+  const reason = "Use the compact layout";
+
+  const events = [
+    DomainEvent.cases.ProposalDeclined.make({
+      constellationId: CID,
+      revision: record.graph.revision + 1,
+      proposalId: "layout",
+      reason,
+    }),
+    DomainEvent.cases.LeadChanged.make({
+      constellationId: CID,
+      revision: record.graph.revision + 2,
+      from: record.graph.leadSessionId,
+      to: successor,
+      summary: "",
+    }),
+  ];
+
+  const current = foldDecision(record, events);
+
+  const envelopes = events.map(
+    (event, index) =>
+      new EventEnvelope({
+        event,
+        sequence: Sequence.make(index + 1),
+        occurredAt: AT,
+        commandId: null,
+      })
+  );
+
+  const status = (allowed: SessionId) =>
+    statusSince(current, envelopes, record.graph.revision, undefined, undefined, {
+      workerText: (source) => source === allowed,
+    });
+
+  expect(status(successor)).toContain("Proposal declined:");
+  expect(status(successor)).not.toContain(reason);
+  expect(status(record.graph.leadSessionId)).toContain(reason);
+});
+
+test("incremental status attributes each verdict on an amended Claim to its original Inspector", () => {
+  const record = claimed();
+  const attempt = record.graph.attempts[0]!;
+  const first = SessionId.make("inspector-one");
+  const second = SessionId.make("inspector-two");
+
+  const events = [first, second].flatMap((sessionId, index) => {
+    const revision = record.graph.revision + index * 2 + 1;
+
+    const fields = {
+      constellationId: CID,
+      attemptId: attempt.id,
+      inspectionId: String(index),
+
+      at: AT,
+    };
+
+    return [
+      DomainEvent.cases.InspectionStarted.make({
+        ...fields,
+        head: "head",
+        accept: false,
+        sessionId,
+        revision,
+        attemptRevision: revision,
+      }),
+      DomainEvent.cases.InspectionRecorded.make({
+        ...fields,
+        verdict: "approve",
+        route: "lead",
+        reason: `Routine assessment ${index}`,
+        revision: revision + 1,
+        attemptRevision: revision + 1,
+      }),
+    ];
+  });
+
+  const current = foldDecision(record, events);
+
+  const envelopes = events.map(
+    (event, index) =>
+      new EventEnvelope({
+        event,
+
+        sequence: Sequence.make(index + 1),
+        occurredAt: AT,
+        commandId: null,
+      })
+  );
+
+  const status = statusSince(current, envelopes, record.graph.revision, undefined, undefined, {
+    workerText: (source) => source === second,
+  });
+
+  expect(status).not.toContain("Routine assessment 0");
+  expect(status).toContain("Routine assessment 1");
+  expect(
+    statusOutline(current, undefined, undefined, { workerText: (source) => source === first })
+  ).not.toContain("Routine assessment 1");
 });
 
 test("a send-back names the user when the user sent it, in status, the Lead update and the next brief", () => {

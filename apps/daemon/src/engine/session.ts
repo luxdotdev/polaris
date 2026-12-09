@@ -28,6 +28,7 @@ import { type Context, type Enqueue, HANDLED, need, reject, settle } from "./ses
 import { DomainEvent, type SessionState, type Turn } from "@polaris/protocol";
 import { Predicate, Result } from "effect";
 import { createMachine, isUnhandled, transition, types } from "xstate";
+import { isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { lastTurn, patchTurn, type SessionRecord, workingTurn } from "../store/model.ts";
 import {
   eventSchemas,
@@ -295,7 +296,11 @@ const approvalRequested = (
   enq: Enqueue,
   enter?: "needs-you"
 ) => {
-  if (workingTurn(record)?.id !== event.request.turnId) return HANDLED;
+  const turn = workingTurn(record);
+
+  if (turn?.id !== event.request.turnId) return HANDLED;
+
+  if (isMemoryDecision(event.request.id) && turn.interruptRequestedAt != null) return HANDLED;
 
   if (!canRequestDataApproval(record, event)) return HANDLED;
 

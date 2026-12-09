@@ -1,12 +1,13 @@
 {
   "": {
-    "hash": "8fc3d38066f63aaa",
+    "hash": "bf850831db1e4ffa",
     "questions": [
-      "does my agent keep running if i close my laptop",
-      "where do the agents actually run",
+      "do agents keep running when i close my laptop",
       "what happens if i lose wifi mid task",
-      "is the app required for agents to keep working",
-      "architecture overview"
+      "can i quit the app while the agent works",
+      "where do my agents actually run",
+      "what is a daemon in polaris",
+      "agents still working after laptop sleep"
     ]
   },
   "the-parts-of-polaris": {
@@ -33,18 +34,19 @@
     ]
   },
   "why-no-message-is-lost-or-repeated": {
-    "hash": "dff5bb91776ae9f6",
+    "hash": "f5f09443edddb40c",
     "questions": [
-      "will i miss messages after reconnecting",
-      "how does sync work after a dropped connection",
-      "duplicate messages after reconnect",
-      "where is the chat history stored",
-      "what happens to my prompt when i hit send",
-      "event log sequence numbers"
+      "will i miss messages if my connection drops",
+      "phone and laptop show the same conversation",
+      "app reconnected what did i miss",
+      "can a prompt get sent twice",
+      "messages out of order between devices",
+      "older messages missing after reopening the app",
+      "what happens to my prompt after i hit send"
     ]
   },
   "what-keeps-running-when-you-close-the-app-or-the-laptop": {
-    "hash": "6eb9ff96c026a869",
+    "hash": "a68b832b5ca93b9c",
     "questions": [
       "agent stopped when i closed the lid",
       "does quitting the app stop my agents",

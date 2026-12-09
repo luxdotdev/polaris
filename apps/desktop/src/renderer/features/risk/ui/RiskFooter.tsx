@@ -1,9 +1,9 @@
 /**
  * The Risk Summary card's foot (Paper X-G): the slim composer to ask the Reviewer, the
- * Walkthrough entry (not while chatting), and the footer bar: a mono status line, the
+ * Walkthrough entry (not while chatting), and the footer bar: a status caption, the
  * Reviewer's cost line (ENG-229) and its one action, choosing or changing the Reviewer.
  */
-import { Button, harnessHue, Kicker, EditorIcon } from "@polaris/ui";
+import { Button, harnessHue, EditorIcon } from "@polaris/ui";
 import { useStore } from "zustand";
 import { useShellActions } from "../../../shell/hooks.ts";
 import { modelLabel, useHarnessModels } from "../../harness/index.ts";
@@ -70,6 +70,31 @@ const WalkthroughEntry = ({
   );
 };
 
+/** The footer's status line over the Reviewer's cost line, both sentence-case captions. */
+export const StatusLines = ({
+  status,
+  cost,
+}: {
+  readonly status: string;
+  /** Null while the Reviewer is still running. */
+  readonly cost: string | null;
+}) => (
+  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+    <p
+      className="text-caption text-text-default tabular truncate"
+      data-testid="risk-status"
+      title={status}
+    >
+      {status}
+    </p>
+    {cost === null ? null : (
+      <p className="text-caption text-text-subtle truncate" data-testid="risk-cost" title={cost}>
+        {cost}
+      </p>
+    )}
+  </div>
+);
+
 const FooterBar = ({
   subjectKey,
   hostKey,
@@ -90,20 +115,7 @@ const FooterBar = ({
       className="border-hairline bg-ground/40 mt-3 flex min-h-14 shrink-0 items-center gap-2.5 border-t py-2 pr-2.5 pl-4"
       data-testid="risk-footer"
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <Kicker className="truncate" data-testid="risk-status" title={status}>
-          {status}
-        </Kicker>
-        {summary.status !== "running" && (
-          <p
-            className="text-caption text-text-subtle truncate"
-            data-testid="risk-cost"
-            title={cost}
-          >
-            {cost}
-          </p>
-        )}
-      </div>
+      <StatusLines status={status} cost={summary.status === "running" ? null : cost} />
       <Button
         size="xs"
         variant="ghost"

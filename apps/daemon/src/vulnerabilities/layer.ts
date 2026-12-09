@@ -205,7 +205,7 @@ export const VulnerabilitiesLive = Layer.effect(
 
       const result = yield* store.commit<VulnerabilityRefused | NotFound>({
         commandId: request.commandId,
-        decide: (model, staged) =>
+        decide: (model, _protect, staged) =>
           Effect.gen(function* () {
             const { checkout, all, scoped } = yield* target(model);
             const paired = pairedSweeps(model.constellations, sessionId);

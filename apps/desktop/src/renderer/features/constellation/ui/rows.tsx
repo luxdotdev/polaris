@@ -288,10 +288,12 @@ const TaskView = ({
   row,
   on,
   step,
+  actions,
 }: {
   readonly row: TaskRow;
   readonly on: RowHandlers;
   readonly step: number;
+  readonly actions: boolean;
 }) => (
   <div
     className="min-h-tree-row flex w-full items-stretch pr-3 pl-3 @max-[26rem]:pr-1.5"
@@ -331,7 +333,7 @@ const TaskView = ({
             )}
             <Blocks ids={row.blocks} />
           </div>
-          <RowActions row={row} on={on} />
+          {actions ? <RowActions row={row} on={on} /> : null}
         </div>
       )}
       {row.overlap === null ? null : (
@@ -372,7 +374,10 @@ const TallyText = ({ tally }: { readonly tally: Tally }) => {
     parts.push(<span key="wt">{tally.waiting} waiting</span>);
 
   return (
-    <span className="text-body text-text-subtle flex min-w-[7.5rem] shrink items-center justify-end gap-1.5 overflow-hidden whitespace-nowrap @max-[26rem]:min-w-20">
+    <span
+      data-testid="group-tally"
+      className="text-body text-text-subtle flex min-w-[7.5rem] shrink items-center justify-end gap-1.5 overflow-hidden whitespace-nowrap @max-[26rem]:min-w-20"
+    >
       {parts.flatMap((p, n) => (n === 0 ? [p] : [<span key={`s${n}`}>·</span>, p]))}
       {tally.done > 0 ? <span className="text-accepted-text pl-1">{tally.done} done</span> : null}
     </span>
@@ -513,18 +518,21 @@ export const RowView = ({
   on,
   large,
   step,
+  actions = true,
 }: {
   readonly row: RailRow;
   readonly on: RowHandlers;
   readonly large: boolean;
   /** The view's rail step (`railStep` of its deepest row). */
   readonly step: number;
+  /** Retry, Start, Claim, a Loop's and a proposal's buttons; Mission Control's drill-in has none. */
+  readonly actions?: boolean;
 }) => {
   const lead = useActsAsLead();
 
   switch (row.kind) {
     case "task":
-      return <TaskView row={row} on={on} step={step} />;
+      return <TaskView row={row} on={on} step={step} actions={actions} />;
     case "parent":
       return row.loop === null ? (
         <ParentView row={row} on={on} step={step} />
@@ -534,6 +542,7 @@ export const RowView = ({
           on={on}
           step={step}
           tally={<TallyText tally={row.tally} />}
+          actions={actions}
         />
       );
     case "group":
@@ -568,7 +577,7 @@ export const RowView = ({
               <span className="text-body text-text-subtle shrink-0">proposed by {row.by}</span>
             )}
           </span>
-          {lead ? (
+          {lead && actions ? (
             <span className="flex shrink-0 items-center gap-1.5">
               <Button size="xs" onClick={() => on.onProposal(row.proposal.proposalId, true)}>
                 Accept

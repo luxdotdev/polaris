@@ -11,6 +11,7 @@ import { chosen, claimKey, type Unsent, unsentFor } from "../constellation/unsen
 import { haptics } from "../motion/index.ts";
 import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { themedStyles, useTheme } from "../theme/index.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 import type { ClaimPane as Pane } from "./span.ts";
 
 const EDGE = "#ffffff1f";
@@ -124,7 +125,7 @@ const Actions = ({ row, verdicts }: { readonly row: TaskRow; readonly verdicts: 
           minimumFontScale={0.8}
           style={styles.acceptLabel}
         >
-          Accept
+          Accept…
         </Text>
       </Pressable>
     </View>
@@ -179,7 +180,7 @@ export const ClaimPane = ({ pane, row, verdicts, onChoose, width }: ClaimPanePro
   if (pane === null || row === null)
     return (
       <View style={[styles.pane, styles.empty]}>
-        <Text style={styles.emptyText}>Tap a star, and its task shows here.</Text>
+        <Text style={styles.emptyText}>Select a task to view its claim.</Text>
       </View>
     );
 
@@ -192,9 +193,13 @@ export const ClaimPane = ({ pane, row, verdicts, onChoose, width }: ClaimPanePro
         contentContainerStyle={[styles.content, narrow ? styles.narrowSides : null]}
       >
         <View style={[styles.head, narrow ? styles.narrowHead : null]}>
-          <Text maxFontSizeMultiplier={CONTROL_TEXT_SCALE} style={styles.kicker} numberOfLines={1}>
+          <SectionHeader
+            maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
+            style={styles.kicker}
+            numberOfLines={1}
+          >
             {pane.kicker}
-          </Text>
+          </SectionHeader>
           <Pill pill={pane.pill} />
         </View>
         <Text
@@ -248,15 +253,7 @@ const useStyles = themedStyles((c) => ({
   empty: { justifyContent: "center", padding: 40 },
   emptyText: { ...mobileType.callout, color: c.textFaint, textAlign: "center" },
   head: { flexDirection: "row", alignItems: "center", gap: 8 },
-  kicker: {
-    ...mono(11, 14),
-    flexGrow: 1,
-    flexShrink: 1,
-    fontWeight: mobileWeight.medium,
-    letterSpacing: 0.88,
-    textTransform: "uppercase",
-    color: c.textSubtle,
-  },
+  kicker: { flexGrow: 1, flexShrink: 1 },
   pill: {
     flexShrink: 0,
     flexDirection: "row",

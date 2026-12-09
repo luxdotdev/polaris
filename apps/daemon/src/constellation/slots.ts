@@ -128,7 +128,15 @@ export const age = (since: string, now: number): string => {
 };
 
 /** The phase in a few words; an age only when the Host's clock was read. */
-export const phaseText = (phase: WorkerPhase, now: number | null): string => {
+type WaitText = (text: string) => string;
+
+const verbatim: WaitText = (text) => text;
+
+export const phaseText = (
+  phase: WorkerPhase,
+  now: number | null,
+  text: WaitText = verbatim
+): string => {
   const aged = (text: string, since: string) =>
     now === null ? text : `${text} ${age(since, now)}`;
 
@@ -146,7 +154,10 @@ export const phaseText = (phase: WorkerPhase, now: number | null): string => {
     case "working":
       return "Turn running";
     case "waiting-on-background":
-      return aged(`waiting on ${waitingOnText(phase.waiting)}`, phase.waiting.since);
+      return aged(
+        `waiting on ${phase.waiting.tasks.length === 0 && phase.waiting.on !== null ? frameInline(text(phase.waiting.on)) : waitingOnText(phase.waiting)}`,
+        phase.waiting.since
+      );
     case "idle":
       return "idle";
     case "unknown":
@@ -178,12 +189,16 @@ const heldFor = (attempt: Attempt, host: SlotSource | undefined) => {
 };
 
 /** What it waits on, by name, and who ends the wait: its Harness, or the time it gave. */
-const waitDetail = (waiting: PhaseWaiting, host: SlotSource | undefined) => {
+const waitDetail = (waiting: PhaseWaiting, host: SlotSource | undefined, text: WaitText) => {
   const named = waiting.tasks.map((t) => t.description).filter((d) => d !== "");
-  const what = named.length === 0 ? "" : ` (${named.map(frameInline).join("; ")})`;
+
+  const what =
+    named.length === 0 ? "" : ` (${named.map((name) => frameInline(text(name))).join("; ")})`;
 
   const declared =
-    waiting.on !== null && waiting.tasks.length > 0 ? ` · said: ${frameInline(waiting.on)}` : "";
+    waiting.on !== null && waiting.tasks.length > 0
+      ? ` · said: ${frameInline(text(waiting.on))}`
+      : "";
 
   const ends =
     host === undefined
@@ -198,12 +213,13 @@ export const workerLine = (
   record: ConstellationRecord,
   attempt: Attempt,
   session: SessionRecord,
-  host?: SlotSource
+  host?: SlotSource,
+  text: WaitText = verbatim
 ): string => {
   if (limitHeld(session))
     return `Worker: usage limit${session.session.limitResetsAt == null ? " · reset time unknown" : ` · resets at ${session.session.limitResetsAt}`}`;
   const phase = phaseOf(record, attempt, session, host);
-  const head = `Worker: ${phaseText(phase, host?.now ?? null)}`;
+  const head = `Worker: ${phaseText(phase, host?.now ?? null, text)}`;
 
   switch (phase.kind) {
     case "waiting-for-slot":
@@ -211,7 +227,7 @@ export const workerLine = (
     case "stalled":
       return `${head} · holds a slot, no Turn yet`;
     case "waiting-on-background":
-      return `${head}${waitDetail(phase.waiting, host)}`;
+      return `${head}${waitDetail(phase.waiting, host, text)}`;
     case "idle":
       return `${head}${lastTurn(attempt, session)}${heldFor(attempt, host)}`;
     default:

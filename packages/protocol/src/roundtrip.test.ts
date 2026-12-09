@@ -191,6 +191,7 @@ const sessionEvents: ReadonlyArray<DomainEvent> = [
   }),
   DomainEvent.cases.SessionPinned.make({ sessionId: s, pinnedAt: "2026-10-12T04:00:00.000Z" }),
   DomainEvent.cases.SessionPinned.make({ sessionId: s, pinnedAt: null }),
+  DomainEvent.cases.SessionSeenChanged.make({ sessionId: s, unseenSince: null }),
   DomainEvent.cases.ApprovalWithdrawn.make({
     sessionId: s,
     requestId: RequestId.make("r"),
@@ -294,6 +295,7 @@ const resourceEvents: ReadonlyArray<DomainEvent> = [
 ];
 
 const reviewCommands: ReadonlyArray<Command> = [
+  Command.cases.MarkSessionSeen.make({ sessionId: s }),
   Command.cases.RunShellCommand.make({ sessionId: s, command: "git status" }),
   Command.cases.SendFeedback.make({ sessionId: s, feedback, attachments: [] }),
   Command.cases.AcceptTurns.make({ sessionId: s, throughTurnId: t, revertLaterTurns: false }),

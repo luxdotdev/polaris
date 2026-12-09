@@ -188,9 +188,7 @@ const WorkersStartOn = () => {
       title="Workers start on"
       aside="By the kind of task · the lead's choice comes first"
       status={saved === "" ? undefined : <span data-testid="defaults-sync">{saved}</span>}
-      action={
-        <SettingsButton onClick={() => openSettings("usage")}>Spend in Usage…</SettingsButton>
-      }
+      action={<SettingsButton onClick={() => openSettings("usage")}>Open usage</SettingsButton>}
       data-testid="constellation-defaults"
       className="@container/workers"
     >

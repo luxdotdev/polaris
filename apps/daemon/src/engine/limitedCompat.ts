@@ -9,11 +9,11 @@ import {
   EventEnvelope,
   type HostStreamItem,
   SessionStreamItem,
-  SessionSummary,
   HostStreamItem as HostItem,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { patchSession } from "../store/model.ts";
+import { withSession } from "./summary.ts";
 
 const USAGE_LIMIT = "Usage limit";
 
@@ -52,15 +52,7 @@ const hostItem = (item: HostStreamItem): HostStreamItem => {
 
   return HostItem.cases.Snapshot.make({
     ...item,
-    sessions: item.sessions.map(
-      (summary) =>
-        new SessionSummary({
-          session: asFailed(summary.session),
-          pendingApprovals: summary.pendingApprovals,
-          lastTurnPreview: summary.lastTurnPreview,
-          subagents: summary.subagents,
-        })
-    ),
+    sessions: item.sessions.map((summary) => withSession(summary, asFailed(summary.session))),
   });
 };
 

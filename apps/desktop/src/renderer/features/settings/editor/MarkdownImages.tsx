@@ -115,7 +115,7 @@ export const MarkdownImages = ({
   <SettingsCard
     aria-label="External images in Markdown previews"
     title="External images in Markdown previews"
-    aside="Per workspace · scripts never run"
+    aside="Per workspace"
   >
     {workspaces.length === 0 ? (
       <SettingsEmpty>No workspaces on this host yet.</SettingsEmpty>

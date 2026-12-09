@@ -119,7 +119,7 @@ export interface ShellActions {
   /** The ⌘O dialog, on `hostKey` (the selected Host when omitted). */
   readonly openFolder: (hostKey?: string | null) => void;
   readonly closeFolder: () => void;
-  /** Closes the shell's overlay (jump menu, palette, shortcut help, ⌘O); true when one was open. */
+  /** Closes the shell's overlay (Mission Control, palette, shortcut help, ⌘O); true when one was open. */
   readonly closeOverlay: () => boolean;
   readonly startNewSession: () => void;
   /** New session on another Host or Workspace: its first Workspace, or its home, when none is given. */
@@ -253,7 +253,7 @@ export const createNavigation = ({
   };
 
   const startNewSessionIn = (hostKey: string, workspaceId: WorkspaceId | null = null) => {
-    // A hidden Workspace counts: ⌘N in one open from the jump menu starts there.
+    // A hidden Workspace counts: ⌘N in one open from Mission Control starts there.
     const shown = isRegistered(app.getState().hostModels, hostKey, workspaceId);
 
     set({

@@ -62,7 +62,7 @@ const sectionOf = (views: ReadonlyArray<HostView>, key: string) =>
   sessionSections(views, browsing).find((s) => s.rows.some((row) => row.key === key))?.title;
 
 describe("a session that asks for approval", () => {
-  test("leads under Needs You and in Pending Approvals, then moves to Idle once approved", async () => {
+  test("leads under Needs you and in Pending Approvals, then moves to Idle once approved", async () => {
     const workspaceId = await daemon.registerWorkspace();
     const polaris = await client(await daemon.pair("Raycast", ["read", "approve", "start"]));
 
@@ -78,7 +78,7 @@ describe("a session that asks for approval", () => {
       approvalRows(views, null).some((row) => row.session.key === key)
     );
 
-    expect(sectionOf(asking, key)).toBe("Needs You");
+    expect(sectionOf(asking, key)).toBe("Needs you");
 
     const [row] = approvalRows(asking, daemon.hostId);
 

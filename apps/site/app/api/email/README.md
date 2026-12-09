@@ -19,8 +19,8 @@ does not persist or log those inputs or the verdict.
 ## One reply for every address
 
 Every syntax-valid submission, including the honeypot, gets the same `202` with the
-same headers and body (`{ "message": "Check your inbox for the Mac download. Not
-there? Download it on your Mac at polaris.lux.dev." }`), sent before any limit,
+same headers and body (`{ "message": "Open the email on your Mac to download Polaris.
+If it hasn't arrived, go to polaris.lux.dev on your Mac." }`), sent before any limit,
 validation or send runs. Admission, validation and delivery then run in the background
 (`after()` via `withWideEvent`'s `background`), so neither status, body nor response
 time says whether the address was valid, uncertain, rate limited, in its cooldown,

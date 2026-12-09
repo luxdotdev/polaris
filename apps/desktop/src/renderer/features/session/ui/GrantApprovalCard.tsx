@@ -57,12 +57,12 @@ export const GrantApprovalCard = ({
         Deny
       </SettingsButton>
     </div>
-    <p className="text-caption text-text-faint">
+    <p className="text-caption text-text-subtle">
       {theirs
         ? "Only the owner can grant session authority."
         : request.grant?.rememberable
-          ? "This allows the action on this host. Workspace choices apply to every session in this workspace."
-          : "An action outside the starter chain needs approval each time."}
+          ? "Applies on this host."
+          : "This action can only be allowed once."}
     </p>
   </div>
 );

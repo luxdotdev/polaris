@@ -27,8 +27,15 @@ import type { PollTiming } from "./devices.ts";
 import type { SharePresence } from "./presence.ts";
 import type { Fetch } from "./statement.ts";
 
+interface SharePublication {
+  readonly serialize: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** Only run under `serialize`, immediately before publishing or renewing a Share. */
+  readonly check: (target: ShareTarget) => Effect.Effect<void, ShareRefused>;
+}
+
 /** What the Host knows of a Share's target: the Engine's sessions and Constellations. */
 export interface ShareTargets {
+  readonly publication?: SharePublication;
   /**
    * What a session touches, where it runs, whether it is a Worker's and whether it is a Lead
    * under a Navigator; null when unknown.

@@ -52,6 +52,7 @@ import {
 } from "./vulnerabilities.ts";
 import { foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
+import { markSeen, unseenAfter } from "./unseen.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
 import { patchSession, patchTurn, withTurnAttempt, type SessionPatch } from "./patch.ts";
 
@@ -85,6 +86,8 @@ export interface SessionRecord {
   readonly asides?: ReadonlyArray<Aside>;
   /** Its queued Turns in arrival order (`queuedTurns.ts`); absent when it has none. */
   readonly queue?: ReadonlyArray<QueuedTurn>;
+  /** Unseen (ADR 0140): when its latest Turn ended, until a Client marks it seen; absent when seen. */
+  readonly unseenSince?: string | undefined;
 }
 
 export interface ReadModel {
@@ -212,6 +215,7 @@ interface RecordChange {
   readonly turns?: ReadonlyArray<Turn>;
   readonly pending?: ReadonlyMap<RequestId, ApprovalRequest>;
   readonly subagents?: ReadonlyMap<SubagentId, Subagent>;
+  readonly unseenSince?: string | undefined;
 }
 
 /** Apply `f`'s change to a session's record; every change also sets `updatedAt`. */
@@ -228,6 +232,7 @@ const updateSession = (
 
   const next: SessionRecord = {
     ...record,
+    unseenSince: change.unseenSince ?? record.unseenSince,
     session: patchSession(record.session, { ...change.session, updatedAt: fold.at }),
     titleLocked: change.titleLocked ?? record.titleLocked,
     limitResetSeat:
@@ -340,6 +345,7 @@ const recordTurn =
         },
         turns: upsertTurn(r.turns, kept),
         unpreviewedReply: r.unpreviewedReply === turn.id ? turn.id : undefined,
+        unseenSince: started ? undefined : unseenAfter(kept, fold.at),
       };
     });
 
@@ -608,6 +614,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
     })),
   SessionPinned: (event) => (fold) =>
     updateSession(fold, event.sessionId, () => ({ session: { pinnedAt: event.pinnedAt } })),
+  SessionSeenChanged: (event) => (fold) => markSeen(fold.model, event.sessionId, event.unseenSince),
   SessionResumeAtResetChanged: (event) => (fold) =>
     updateSession(fold, event.sessionId, () => ({
       session: { resumeAtReset: event.resumeAtReset },

@@ -231,7 +231,7 @@ export const OpenToAnswer = ({ onOpen }: { readonly onOpen: () => void }) => {
   return (
     <View style={styles.block}>
       <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.ask}>
-        Waiting for your reply
+        Needs your reply
       </Text>
       <View style={styles.buttons}>
         <Button label="Open the agent session" kind="outlined" disabled={false} onPress={onOpen} />

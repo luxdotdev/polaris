@@ -1,5 +1,5 @@
 /**
- * Go to symbol in workspace (⌘T): the jump menu's card, asking the open file's language
+ * Go to symbol in workspace (⌘T): the dialog card, asking the open file's language
  * servers as you type. ↵ opens the symbol.
  */
 import {

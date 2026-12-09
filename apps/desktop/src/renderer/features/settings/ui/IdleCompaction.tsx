@@ -45,7 +45,7 @@ const Timeline = () => (
 /** The summary the conversation shows for an idle compaction (conversation.idleCompaction). */
 const ConversationLine = () => (
   <div className="px-panel flex flex-col gap-1.5 py-[calc(var(--spacing-gap)+4px)]">
-    <Kicker>In the conversation</Kicker>
+    <Kicker>Preview</Kicker>
     <div className="text-caption text-text-default flex items-center gap-3">
       <span className="bg-hairline h-px flex-1" />
       Compacted while idle, before the prompt cache expired

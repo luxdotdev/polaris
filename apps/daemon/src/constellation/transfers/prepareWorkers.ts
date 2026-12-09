@@ -16,6 +16,7 @@ import {
 import { Effect, Option, Predicate } from "effect";
 import type { ReadModel } from "../../store/model.ts";
 import { ConstellationWorktrees, gitOperation } from "../worktrees.ts";
+import type { LocalBranch } from "../worktreeBranch.ts";
 import { isParent } from "../parents.ts";
 import { workerMode } from "../permissionCeiling.ts";
 import { latestAttempt, projectTask } from "../projections.ts";
@@ -41,6 +42,7 @@ export interface WorkerPreparation {
 }
 
 export interface WorkerPreparationHooks<R> {
+  readonly localBranchPrivacy?: LocalBranch["privacy"];
   readonly defaultWorker: (graph: Constellation, task: TaskDefinition) => WorkerPlacement;
   /** L allocates/restores the Session and supplies selection/cause; this never submits a Turn. */
   readonly prepareSession: (
@@ -180,7 +182,16 @@ const prepareLocal = Effect.fnUntraced(function* <R>(
         branch: Predicate.isTagged(placement, "New")
           ? (placement.branch ?? previous?.branch ?? null)
           : null,
-      })
+      }),
+      hooks.localBranchPrivacy === undefined
+        ? undefined
+        : {
+            privacy: hooks.localBranchPrivacy,
+            titleSources: input.model.constellations
+              .get(input.graph.id)
+              ?.taskSources.get(input.task.id)
+              ?.get(input.task.title),
+          }
     )
     .pipe(Effect.mapError(transferFailure(input)));
 

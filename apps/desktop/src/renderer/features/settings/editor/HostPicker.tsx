@@ -1,4 +1,4 @@
-/** The Languages card's host picker (SR-02): the Host's colour, its name and a chevron; only connected Hosts can be picked. */
+/** The Settings Host picker (SR-02): the Host's colour, name and connection state. */
 import {
   ChevronDownIcon,
   DropdownMenu,
@@ -23,10 +23,12 @@ export const HostPicker = ({
   hosts,
   value,
   onChange,
+  includeOffline = false,
 }: {
   readonly hosts: ReadonlyArray<HostView>;
   readonly value: string | null;
   readonly onChange: (hostKey: string) => void;
+  readonly includeOffline?: boolean;
 }) => {
   const current = hosts.find((h) => h.key === value);
 
@@ -43,7 +45,11 @@ export const HostPicker = ({
       <DropdownMenuContent align="end">
         <DropdownMenuRadioGroup value={value ?? ""} onValueChange={onChange}>
           {hosts.map((host) => (
-            <DropdownMenuRadioItem key={host.key} value={host.key} disabled={!pickable(host)}>
+            <DropdownMenuRadioItem
+              key={host.key}
+              value={host.key}
+              disabled={!includeOffline && !pickable(host)}
+            >
               <span className="flex-1">{host.label}</span>
               {!pickable(host) && (
                 <span className="text-caption text-text-subtle">

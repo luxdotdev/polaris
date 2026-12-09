@@ -1,22 +1,24 @@
 {
   "": {
-    "hash": "7897648165e8925b",
+    "hash": "dcf16f6efff3e5d5",
     "questions": [
-      "run agents on my linux server",
-      "keep agents working when my laptop is closed",
-      "connect polaris to a remote machine over ssh",
-      "use a cloud vm for agents",
-      "can i add another mac as a machine"
+      "run agents on a linux server",
+      "add a server over ssh",
+      "use a cloud vm for my agents",
+      "keep agents running when laptop sleeps",
+      "connect another mac to polaris",
+      "remote machine sessions in the sidebar"
     ]
   },
   "when-to-add-a-remote-host": {
-    "hash": "7d02b3a1a457121c",
+    "hash": "45de80e9e85359ee",
     "questions": [
-      "why would i run agents on a separate server",
-      "my mac gets slow with several agents building",
+      "should i use a server or my mac",
+      "my mac gets slow with many agents",
+      "run agents overnight",
       "agents need a gpu on another machine",
-      "run agents on linux since that's what we deploy to",
-      "do agents keep going while i travel"
+      "agents pause when my laptop sleeps",
+      "test on linux instead of mac"
     ]
   },
   "what-you-need-before-you-add-a-host": {
@@ -42,26 +44,26 @@
     ]
   },
   "what-the-install-does-on-the-host": {
-    "hash": "85c2c4e52e8af5ce",
+    "hash": "115a69104ec1a02f",
     "questions": [
-      "does the install need root or sudo",
-      "daemon stops when i log out of linux",
-      "enable linger command",
-      "does it start again after the server reboots",
-      "how is the downloaded build verified",
-      "server has no internet access during install",
-      "systemd user service for polaris"
+      "does remote setup need root or sudo",
+      "linux server stops running after i log out",
+      "loginctl enable-linger",
+      "will the background process start back up after reboot",
+      "remote box has no internet to download release",
+      "how does polaris verify the binary over ssh",
+      "what systemd or launchd service gets created"
     ]
   },
   "windows-wsl-and-windows-hosts": {
-    "hash": "c17d0f5a5bf296d2",
+    "hash": "3845d703d9b872cc",
     "questions": [
-      "does polaris work on windows",
-      "use wsl as a machine",
-      "windows arm support",
-      "windows firewall blocks ssh connection",
-      "wsl 1 not working",
-      "connect to a windows pc over ssh"
+      "can i use a windows pc as a remote server over ssh",
+      "does wsl 1 work",
+      "add a wsl 2 ubuntu distro",
+      "windows firewall blocking ssh stuck unreachable",
+      "how to run agents on windows arm",
+      "is windows support stable yet"
     ]
   },
   "upgrades-after-the-first-install": {

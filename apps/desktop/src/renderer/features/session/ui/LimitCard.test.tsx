@@ -15,13 +15,13 @@ const RESETS_AT = new Date(2026, 9, 12, 14, 0).toISOString();
 describe("LimitCard", () => {
   test("says when Polaris will continue only while Resume at reset is on", () => {
     expect(limitBody("Claude Code", { resetsAt: RESETS_AT, resumeAtReset: false })).toBe(
-      "Claude Code stopped at your plan's limit. Continue picks this Turn up where it stopped."
+      "Claude Code hit your plan limit."
     );
-    expect(limitBody("Claude Code", { resetsAt: RESETS_AT, resumeAtReset: true })).toStartWith(
-      "Polaris continues this Turn at 14:00."
+    expect(limitBody("Claude Code", { resetsAt: RESETS_AT, resumeAtReset: true })).toBe(
+      "Resumes automatically at 14:00, or continue now."
     );
-    expect(limitBody("Codex", { resetsAt: null, resumeAtReset: true })).toContain(
-      "didn't say when it resets"
+    expect(limitBody("Codex", { resetsAt: null, resumeAtReset: true })).toBe(
+      "Codex hit your plan limit (reset time unknown)."
     );
   });
 

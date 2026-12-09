@@ -336,16 +336,16 @@ const headline = (
 
       return {
         title: "Model server found",
-        why: `${found.model} is running on ${found.machine}. Tab completion stays off until you turn it on.`,
+        why: `${found.model} is running on ${found.machine}.`,
       };
     }),
     Match.when("off", () => ({
       title: "Tab completion is off",
-      why: "It's off for every host. Nothing is sent to a model server.",
+      why: "Off on all hosts.",
     })),
     Match.when("off-host", () => ({
       title: `Off for ${host}`,
-      why: "It's set to Off for this host; other hosts keep their own setting.",
+      why: "Other hosts keep their own setting.",
     })),
     Match.when("finding", () => ({
       title: "Finding a model server…",
@@ -438,7 +438,7 @@ const modelChoices = (input: CardInput): ReadonlyArray<ModelChoice> | null => {
       return {
         id: model,
         label: modelName(model),
-        note: enabled ? null : "can't prompt yet",
+        note: enabled ? null : "unsupported format",
         enabled,
       };
     }),

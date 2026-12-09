@@ -29,8 +29,8 @@ const PLACEHOLDER: Readonly<Record<Verdict, string>> = {
 const SEND: Readonly<Record<Verdict, string>> = { accept: "Accept", "send-back": "Send back" };
 
 const HINT: Readonly<Record<Verdict, string>> = {
-  accept: "Approves the claim and tells the lead to merge it.",
-  "send-back": "Tells the lead to send it back with your answer.",
+  accept: "Lead merges the claim",
+  "send-back": "Starts another attempt",
 };
 
 const MARK: Readonly<Record<Check["result"], string>> = { passed: "✓", failed: "✗", reported: "·" };
@@ -63,25 +63,22 @@ const Choose = ({ onChoose }: { readonly onChoose: (verdict: Verdict) => void })
   const { colours } = useTheme();
 
   return (
-    <>
-      <View style={styles.buttons}>
-        <Pressable
-          accessibilityRole="button"
-          style={[styles.button, styles.primary]}
-          onPress={() => onChoose("accept")}
-        >
-          <Text style={[styles.label, { color: colours.ground }]}>Accept</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          style={[styles.button, styles.secondary]}
-          onPress={() => onChoose("send-back")}
-        >
-          <Text style={[styles.label, { color: colours.textDefault }]}>Send back</Text>
-        </Pressable>
-      </View>
-      <Text style={styles.caption}>Either one asks for your answer, then tells the lead.</Text>
-    </>
+    <View style={styles.buttons}>
+      <Pressable
+        accessibilityRole="button"
+        style={[styles.button, styles.primary]}
+        onPress={() => onChoose("accept")}
+      >
+        <Text style={[styles.label, { color: colours.ground }]}>Accept…</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        style={[styles.button, styles.secondary]}
+        onPress={() => onChoose("send-back")}
+      >
+        <Text style={[styles.label, { color: colours.textDefault }]}>Send back…</Text>
+      </Pressable>
+    </View>
   );
 };
 

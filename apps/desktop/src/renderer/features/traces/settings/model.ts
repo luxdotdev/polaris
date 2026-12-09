@@ -150,19 +150,20 @@ export const forwardCaption = (settings: WorkspaceTracesSettings): string => {
     : "Forwarding is off. Turn it on to send a copy to this collector.";
 };
 
+const INSTRUMENT_CAPTIONS: Readonly<Record<WorkspaceTracesSettings["autoInstrument"], string>> = {
+  off: "Commands agents run here get OpenTelemetry only if the app sets it up.",
+  node: "Node commands agents run here get OpenTelemetry without code changes.",
+  deno: "Deno commands agents run here export through Deno's built-in OpenTelemetry.",
+};
+
 /** Requested mode beside what actually happens; a skip reason wins. */
 export const instrumentCaption = (settings: WorkspaceTracesSettings): string => {
   if (settings.autoInstrumentSkipReason !== null)
     return `Skipped: ${settings.autoInstrumentSkipReason}`;
 
-  switch (settings.autoInstrument) {
-    case "off":
-      return "Commands agents run here get OpenTelemetry only if the app sets it up. Bun is never instrumented automatically.";
-    case "node":
-      return "Node commands agents run here get OpenTelemetry without code changes. Bun is never instrumented automatically.";
-    case "deno":
-      return "Deno commands agents run here export through Deno's built-in OpenTelemetry. Bun is never instrumented automatically.";
-  }
+  const base = INSTRUMENT_CAPTIONS[settings.autoInstrument];
+
+  return settings.autoInstrument === "off" ? base : `${base} Bun isn't instrumented automatically.`;
 };
 
 /**

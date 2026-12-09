@@ -48,7 +48,7 @@ export const mobileType = {
   subhead: sans(14, 18, mobileWeight.regular),
   /** Second lines and ages. */
   footnote: sans(13, 18, mobileWeight.regular),
-  /** Section headers (needs you, working, recent). */
+  /** Section headers, in sentence case ("Needs you", "Working · 3"); mono caps are for data labels. */
   section: sans(13, 16, mobileWeight.medium),
   /** Tab bar labels. */
   tab: sans(11, 14, mobileWeight.medium),

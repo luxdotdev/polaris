@@ -12,6 +12,7 @@ import { bylineOf, sendsTurns } from "./model.ts";
 import { mayChangeQueued, pausedLine } from "./queue.ts";
 import { Avatar } from "./RowParts.tsx";
 import type { SharedThread } from "./useSharedThread.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 const Action = ({ label, onPress }: { readonly label: string; readonly onPress: () => void }) => {
   const styles = useStyles();
@@ -86,9 +87,9 @@ export const QueuedTurns = ({ shared }: { readonly shared: SharedThread }) => {
   return (
     <View style={styles.queue}>
       <View style={styles.head}>
-        <Text style={styles.kicker} maxFontSizeMultiplier={CHROME_TEXT_SCALE}>
-          {paused ? pausedLine(turns.length) : "QUEUED"}
-        </Text>
+        <SectionHeader style={styles.kicker}>
+          {paused ? pausedLine(turns.length) : "Queued"}
+        </SectionHeader>
         {paused && sendsTurns(shared.viewer) ? (
           <Action label="Resume" onPress={() => void shared.resumeQueue()} />
         ) : null}
@@ -109,7 +110,7 @@ const useStyles = themedStyles((c) => ({
     gap: 2,
   },
   head: { flexDirection: "row", alignItems: "center", minHeight: 28, gap: 8 },
-  kicker: { ...mobileType.footnote, color: c.textSubtle, flex: 1, letterSpacing: 0.6 },
+  kicker: { flex: 1 },
   row: { flexDirection: "row", alignItems: "center", minHeight: 36, gap: 8 },
   author: { ...mobileType.callout, color: c.textStrong, fontWeight: "500", flexShrink: 0 },
   prompt: { ...mobileType.callout, color: c.textSubtle, flex: 1 },

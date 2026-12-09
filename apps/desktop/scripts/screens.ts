@@ -193,7 +193,7 @@ if (only === null || only === "bars") {
   await close(rig);
 }
 
-// AR-0: the K jump menu over artboard 5: open with no query (Recent, Needs you, Actions),
+// Mission Control (MC4) over artboard 5: open with no query (Recent, Needs you, Actions),
 // typed "po", "working", and a query that matches nothing; then help.
 if (only === null || only === "jump") {
   const rig = await launch("dark");

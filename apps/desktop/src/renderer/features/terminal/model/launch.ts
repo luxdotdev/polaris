@@ -21,15 +21,15 @@ export const argvOf = (launch: Launch): ReadonlyArray<string> => {
   return pairs.length === 0 ? launch.argv : ["env", ...pairs, "--", ...launch.argv];
 };
 
-const UNKNOWN_END = "This terminal ended. The daemon restarted or the process was stopped";
+const UNKNOWN_END = "This terminal ended. Polaris restarted or the process was stopped";
 
 /** Why a lost terminal ended, when the Host's Daemon says it replaced one that stopped. */
 const lostLine = (stop: DaemonStop | undefined) => {
   if (stop === undefined) return UNKNOWN_END;
 
   return stop.reason === DAEMON_STOP_UPGRADE
-    ? `This terminal ended when the daemon was upgraded from ${stop.fromVersion}`
-    : "This terminal ended when the daemon restarted";
+    ? `This terminal ended when Polaris was upgraded from ${stop.fromVersion}`
+    : "This terminal ended when Polaris restarted";
 };
 
 /** The line under an ended terminal; `stop` is the Host's `HostInfo.previousStop`. */

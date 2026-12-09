@@ -47,7 +47,12 @@ test("a disputed record shows each sweep's Severity and that it ranks by the hig
 
   const credits = await screen.findByTestId("vulnerability-credits");
 
-  expect(within(credits).getByText("Found by both · 2 sweeps, 2 models")).toBeTruthy();
+  // ENG-1283 Q1-A: a short "Found by" label in mono caps; who found it as a sentence-case caption.
+  const foundBy = within(credits).getByTestId("vulnerability-found-by");
+
+  expect(within(credits).getByRole("heading").textContent).toBe("Found by");
+  expect(foundBy.textContent).toBe("Both sweeps · 2 models");
+  expect(foundBy.className).not.toMatch(/uppercase|font-mono/);
   expect(within(credits).getByTestId("vulnerability-disagreement").textContent).toBe(
     "The sweeps disagree: S2 rated it High, S5 rated it Critical. It shows the highest, Critical."
   );

@@ -18,20 +18,15 @@ import {
   type AttemptId,
   type CommandId,
   type Constellation,
-  type CommandRejected,
   type ConstellationId,
-  type ConstellationRejected,
   type DomainEvent,
   EventEnvelope,
-  type NotFound,
-  type NotGranted,
   Sequence,
   SessionId,
   SubagentDetail,
   type Turn,
   TurnId,
   type TurnItem,
-  type VulnerabilityRefused,
   type Worktree,
   type WorkspaceId,
   VULNERABILITY_EVENT_TAGS,
@@ -40,7 +35,6 @@ import {
   Cause,
   Clock,
   Context,
-  Data,
   Deferred,
   Effect,
   Exit,
@@ -57,11 +51,18 @@ import type { ServiceError } from "../services.ts";
 import { StartupGraphIndex, startupSessions } from "./startupSessions.ts";
 import { type EphemeralItem, type InFlight, LiveHub, LiveItem } from "./hub.ts";
 import { MigrationsLayer } from "./migrations.ts";
+import {
+  memoryPrivacyStore,
+  type MemoryPrivacyBoundary,
+  type MemoryPrivacyStore,
+} from "./memoryPrivacy.ts";
+import { commitFences, unprotectedTransfer } from "./commitFences.ts";
+import { CommitResult, type CommitOptions, type Rejection } from "./commitOptions.ts";
 import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn } from "./model.ts";
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
-import { reservedReceiptNamespace, type ReceiptNamespace } from "./receiptNamespace.ts";
+import { reservedReceiptNamespace } from "./receiptNamespace.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import {
   decodeEventRow,
@@ -79,6 +80,10 @@ import {
 } from "./projection.ts";
 
 export { type EphemeralItem, LiveItem } from "./hub.ts";
+
+export { CommitResult, type CommitOptions, type Rejection } from "./commitOptions.ts";
+
+export type { ProtectTransfer } from "./commitFences.ts";
 
 // Bun 1.3's `db.query` cache drops statements past 20 unfinalized, so `close()` keeps the
 // database open and locked until they're collected; collect them once it closes (ENG-356).
@@ -100,51 +105,11 @@ export const StoreConfig = Context.Reference<StoreSettings>("polaris/daemon/stor
   defaultValue: () => ({ subscriberCapacity: 4096 }),
 });
 
-export type CommitResult =
-  | {
-      readonly _tag: "Committed";
-      readonly envelopes: ReadonlyArray<EventEnvelope>;
-      /** Sequence of the last event written; null when the command produced none. */
-      readonly sequence: Sequence | null;
-      readonly model: ReadModel;
-    }
-  | {
-      /** The command id already has a receipt; nothing was written. */
-      readonly _tag: "Duplicate";
-      readonly sequence: Sequence | null;
-    };
-
-/** Constructors and matchers for `CommitResult`. */
-export const CommitResult = Data.taggedEnum<CommitResult>();
-
-export type Rejection =
-  | CommandRejected
-  | NotFound
-  | NotGranted
-  | ConstellationRejected
-  | VulnerabilityRefused;
-
-export interface CommitOptions<E extends Rejection> {
-  /** Internal queued inputs retry a busy Session; successful receipts still deduplicate by commandId. */
-  readonly recordRejection?: boolean;
-  /** Idempotency key; null for commits that do not need a command receipt. */
-  readonly commandId: CommandId | null;
-  /** Daemon-generated commands must name the namespace of a reserved receipt. */
-  readonly internalReceipt?: ReceiptNamespace | undefined;
-  /** When requested, decide and any fresh Turn it starts share one assignment read. */
-  readonly readTurnAssignment?: SessionId | undefined;
-  /** Under the commit lock, staged events are already folded into model but not yet in SQL. */
-  readonly decide: (
-    model: ReadModel,
-    staged?: ReadonlyArray<EventEnvelope>,
-    assigned?: AttemptId | null
-  ) => Effect.Effect<ReadonlyArray<DomainEvent>, E | ServiceError>;
-}
-
 export class EventStore extends Context.Service<
   EventStore,
   {
     readonly model: Effect.Effect<ReadModel>;
+    readonly memoryPrivacy: MemoryPrivacyBoundary;
     readonly hasStartupGraphs?: (sessionId: SessionId) => boolean;
     /** Current worker assignment on a remote owner's mirror, read when committing a fresh Turn. */
     readonly setTurnAttemptSource?: (source: TurnAttemptSource) => () => void;
@@ -256,12 +221,17 @@ export class EventStore extends Context.Service<
       const startupIndex = new StartupGraphIndex(loaded);
       let mirror: TurnAttemptSource | undefined;
 
+      const memoryPrivacy = yield* memoryPrivacyStore(sql, Ref.get(modelRef)).pipe(
+        Effect.mapError(storeError("load shared memory fences"))
+      );
+
       const commit = yield* groupCommit({
         sql,
         modelRef,
         hub,
         startupIndex,
         attemptOf: (id, model) => mirror?.(id, model) ?? null,
+        memoryPrivacy,
       });
 
       const readEvents = (options: {
@@ -417,6 +387,7 @@ export class EventStore extends Context.Service<
 
       return EventStore.of({
         model: Ref.get(modelRef),
+        memoryPrivacy,
         hasStartupGraphs: (sessionId) => startupIndex.sessions.has(sessionId),
         setTurnAttemptSource: (source) => {
           mirror = source;
@@ -519,23 +490,32 @@ interface CommitTarget {
   readonly hub: LiveHub;
   readonly startupIndex: StartupGraphIndex;
   readonly attemptOf: TurnAttemptSource;
+  readonly memoryPrivacy: MemoryPrivacyStore;
 }
 
 /** One batch in progress: the model so far, and what it will write and publish. */
 interface Batch {
   readonly now: string;
   next: ReadModel;
-  starts?: Map<SessionId, ConstellationId>;
+  starts?: Map<SessionId, ConstellationId> | undefined;
   readonly writes: Array<Effect.Effect<unknown, SqlError.SqlError>>;
   readonly published: Array<EventEnvelope>;
   /** Receipts written earlier in this batch, not yet visible in SQL. */
   readonly receipts: Map<CommandId, Receipt>;
+  readonly fences: Set<SessionId>;
 }
 
 const sequenceOf = (value: number | null) => (value === null ? null : Sequence.make(value));
 
 /** The store's `commit`: queued commits are decided in order and written one batch at a time. */
-const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarget) =>
+const groupCommit = ({
+  sql,
+  modelRef,
+  hub,
+  startupIndex,
+  attemptOf,
+  memoryPrivacy,
+}: CommitTarget) =>
   Effect.gen(function* () {
     let queued: Array<Pending> = [];
     /** A drain is scheduled or running; later commits queue for it. */
@@ -595,14 +575,23 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
     const currentAssignment = (batch: Batch, id: SessionId, model: ReadModel) =>
       startupIndex.currentAttempt(model, id, batch.starts?.get(id)) ?? attemptOf(id, model);
 
-    const committed = (
+    const { inheritFence, deliveryFences, protectInBatch, validateDelivery } =
+      commitFences(memoryPrivacy);
+
+    const committed = Effect.fnUntraced(function* (
       batch: Batch,
-      commandId: CommandId | null,
+      { commandId, admitDelivery }: CommitOptions<Rejection>,
       events: ReadonlyArray<DomainEvent>,
+      transfers: ReadonlySet<SessionId> | undefined,
       checkedSession: SessionId | undefined,
       checkedAttempt: AttemptId | null | undefined
-    ): Outcome => {
+    ): Effect.fn.Return<Outcome> {
       const envelopes: Array<EventEnvelope> = [];
+      const writeStart = batch.writes.length;
+      const publishStart = batch.published.length;
+      const fences = deliveryFences(batch, transfers);
+      const startsBefore = batch.starts === undefined ? undefined : new Map(batch.starts);
+      let next = batch.next;
 
       const decidedAgainst = batch.next;
 
@@ -613,62 +602,102 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
 
       for (const event of events) {
         const envelope = new EventEnvelope({
-          sequence: Sequence.make(batch.next.sequence + 1),
+          sequence: Sequence.make(next.sequence + 1),
           occurredAt: batch.now,
           commandId,
-          event: bindTurnAttempt(batch.next, event, current),
+          event: bindTurnAttempt(next, event, current),
         });
 
         if (Predicate.isTagged(event, "AttemptStarted")) {
           (batch.starts ??= new Map()).set(event.attempt.sessionId, event.constellationId);
         }
 
-        const after = project(batch.next, envelope);
+        const after = project(next, envelope);
         batch.writes.push(
           writeEvent(sql, envelope),
-          writeProjection(sql, { before: batch.next, after }, envelope)
+          writeProjection(sql, { before: next, after }, envelope)
         );
+
+        inheritFence(batch, fences, event, next);
+
         envelopes.push(envelope);
         batch.published.push(envelope);
-        batch.next = after;
+        next = after;
       }
 
+      if (admitDelivery !== undefined || fences !== undefined) {
+        const admitted = yield* Effect.exit(validateDelivery(batch, next, fences, admitDelivery));
+
+        if (Exit.isFailure(admitted)) {
+          batch.writes.length = writeStart;
+          batch.published.length = publishStart;
+          batch.starts = startsBefore;
+
+          return Exit.failCause(admitted.cause);
+        }
+      }
+
+      if (fences !== undefined) for (const id of fences) batch.fences.add(id);
+      batch.next = next;
       const sequence = envelopes.at(-1)?.sequence ?? null;
 
       if (commandId !== null) writeReceipt(batch, commandId, { sequence, rejection: null });
 
-      return Exit.succeed(CommitResult.Committed({ envelopes, sequence, model: batch.next }));
-    };
+      return Exit.succeed(CommitResult.Committed({ envelopes, sequence, model: next }));
+    });
+
+    /** A refused authorization, a reserved id or an earlier receipt answers without deciding. */
+    const answeredEarlier = (batch: Batch, options: CommitOptions<Rejection>) =>
+      Effect.gen(function* () {
+        const { commandId, authorize } = options;
+
+        if (authorize !== undefined) {
+          const admitted = yield* Effect.exit(authorize);
+
+          if (Exit.isFailure(admitted)) return Exit.failCause<Rejection>(admitted.cause);
+        }
+
+        if (commandId === null) return undefined;
+        const reserved = reservedReceiptNamespace(commandId);
+
+        if (reserved !== undefined && options.internalReceipt !== reserved)
+          return Exit.fail(storeError("commit command with a reserved id")(commandId));
+        const receipt = yield* findReceipt(batch, commandId);
+
+        if (receipt === undefined) return undefined;
+
+        return receipt.rejection === null
+          ? Exit.succeed(CommitResult.Duplicate({ sequence: sequenceOf(receipt.sequence) }))
+          : Exit.fail(receipt.rejection);
+      });
 
     /** Decide one command against the batch's model so far. */
     const decideOne = (batch: Batch, options: CommitOptions<Rejection>) =>
       Effect.gen(function* () {
         const { commandId } = options;
+        const earlier = yield* answeredEarlier(batch, options);
 
-        if (commandId !== null) {
-          const reserved = reservedReceiptNamespace(commandId);
-
-          if (reserved !== undefined && options.internalReceipt !== reserved)
-            return Exit.fail(storeError("commit command with a reserved id")(commandId));
-          const receipt = yield* findReceipt(batch, commandId);
-
-          if (receipt !== undefined) {
-            return receipt.rejection === null
-              ? Exit.succeed(CommitResult.Duplicate({ sequence: sequenceOf(receipt.sequence) }))
-              : Exit.fail(receipt.rejection);
-          }
-        }
+        if (earlier !== undefined) return earlier;
 
         const session = options.readTurnAssignment;
 
         const assigned =
           session === undefined ? undefined : currentAssignment(batch, session, batch.next);
 
-        const decided = yield* Effect.exit(options.decide(batch.next, batch.published, assigned));
+        const transfers = memoryPrivacy.hasExposures() ? new Set<SessionId>() : undefined;
+
+        const protectTransfer =
+          transfers === undefined
+            ? unprotectedTransfer
+            : protectInBatch(batch, batch.next, transfers);
+
+        const decided = yield* Effect.exit(
+          options.decide(batch.next, protectTransfer, batch.published, assigned)
+        );
 
         return Exit.isFailure(decided)
           ? rejected(batch, options.recordRejection === false ? null : commandId, decided.cause)
-          : committed(batch, commandId, decided.value, session, assigned);
+          : yield* committed(batch, options, decided.value, transfers, session, assigned);
       });
 
     const runBatch = (pending: ReadonlyArray<Pending>) =>
@@ -679,6 +708,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
           writes: [],
           published: [],
           receipts: new Map(),
+          fences: new Set(),
         };
 
         const outcomes: Array<Outcome> = [];
@@ -692,6 +722,8 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
         }
 
         yield* Ref.update(modelRef, () => {
+          memoryPrivacy.committed(batch.fences);
+
           for (const envelope of batch.published) startupIndex.committed(envelope.event);
 
           return batch.next;
@@ -705,7 +737,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
         }
 
         return outcomes;
-      });
+      }).pipe(memoryPrivacy.serialize);
 
     const settle = (batch: ReadonlyArray<Pending>, outcomes: ReadonlyArray<Outcome>) => {
       for (let i = 0; i < batch.length; i++) Deferred.doneUnsafe(batch[i]!.deferred, outcomes[i]!);
@@ -735,6 +767,23 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
         }
       }).pipe(Effect.uninterruptible);
 
+    const writeTaken = Effect.fnUntraced(function* (taken: ReadonlyArray<Pending>) {
+      let begin = 0;
+
+      // Privacy admission reads committed projections and membership history, not staged events.
+      for (let i = 0; i < taken.length; i++) {
+        const pending = taken[i]!;
+
+        if (pending.options.authorize === undefined) continue;
+
+        if (begin < i) yield* writeBatch(taken.slice(begin, i));
+        yield* writeBatch([pending]);
+        begin = i + 1;
+      }
+
+      if (begin < taken.length) yield* writeBatch(begin === 0 ? taken : taken.slice(begin));
+    });
+
     /** Schedules the drain; the caller has just seen that none is scheduled or running. */
     const schedule = (): void => {
       writing = true;
@@ -747,7 +796,7 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
       while (queued.length > 0) {
         const taken = queued;
         queued = [];
-        yield* writeBatch(taken);
+        yield* writeTaken(taken);
       }
     }).pipe(
       Effect.ensuring(

@@ -6,22 +6,33 @@ import {
   type Attempt,
   CheckReceipt,
   type Claim,
+  type Constellation,
   type Inspection,
-  LogbookEntry,
+  type LogbookEntry,
+  type SessionId,
   type Task,
 } from "@polaris/protocol";
-import { Predicate } from "effect";
+import { Effect, Predicate } from "effect";
+import type { AssignmentClaim } from "../../harness/constellation/worker.ts";
+import type { EventStore, ProtectTransfer } from "../../store/EventStore.ts";
+import { admitAttributedText } from "../../store/attributedText.ts";
+import type { ConstellationRecord } from "../../store/constellation.ts";
+import { claimForStartup } from "../composition/startupPrompt.ts";
+import { PRIVATE_RESULT_WITHHELD, withholdTransfer } from "../delivery/privateResults.ts";
+import { readLogbook } from "../logbook/read.ts";
+import { logbookEntrySources } from "../logbookSources.ts";
+import { projectTaskText } from "../taskText.ts";
 import { LOGBOOK_END, LOGBOOK_FRAME, logbookBlock } from "../delivery/logbook.ts";
 
-export interface InspectorBrief {
+interface InspectorBrief {
   readonly task: Task;
   readonly attempt: Attempt;
-  readonly claim: Claim;
+  readonly claim: AssignmentClaim;
   readonly inspection: Inspection;
   readonly checkout: string;
   /** `git diff base...head`, already cut to size; null when this Host can't read it. */
   readonly diff: string | null;
-  readonly logbook: ReadonlyArray<LogbookEntry>;
+  readonly logbook: ReadonlyArray<string>;
 }
 
 const list = (title: string, items: ReadonlyArray<string>) =>
@@ -34,8 +45,14 @@ const receipt = (r: CheckReceipt) =>
       `${v.label} (reported${v.exitCode == null ? "" : `, exit ${v.exitCode}`}): ${v.text}`,
   });
 
-const claimLines = (claim: Claim) => [
+const claimLines = (claim: AssignmentClaim) => [
   `Branch ${claim.branch} at ${claim.head}`,
+  ...("detailsWithheld" in claim
+    ? [PRIVATE_RESULT_WITHHELD, ...list("Commits", claim.commits)]
+    : claimDetails(claim)),
+];
+
+const claimDetails = (claim: Claim) => [
   `Summary: ${claim.summary}`,
   ...list("Commits", claim.commits),
   ...list("Checks", claim.receipts.map(receipt)),
@@ -52,13 +69,8 @@ const claimLines = (claim: Claim) => [
   ),
 ];
 
-/** The Logbook as the first-Turn digest frames it: quoted history. The brief is given above. */
-export const logbookLines = (entries: ReadonlyArray<LogbookEntry>) =>
-  entries.flatMap((entry) => (Predicate.isTagged(entry, "Brief") ? [] : [logbookBlock(entry)]));
-
-export const inspectorBrief = (input: InspectorBrief) => {
-  const { task, attempt, claim, inspection } = input;
-  const logbook = logbookLines(input.logbook);
+const inspectorBrief = (input: InspectorBrief) => {
+  const { task, attempt, claim, inspection, logbook } = input;
 
   return [
     `Polaris inspection · ${task.id} · ${task.title}`,
@@ -88,3 +100,57 @@ export const inspectorBrief = (input: InspectorBrief) => {
     .filter((part) => part !== "")
     .join("\n\n");
 };
+
+/** Read the immutable Logbook rows before entering the Turn writer. */
+export const prepareInspectorBrief = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  graph: Constellation,
+  attempt: Attempt,
+  claim: Claim,
+  inspection: Inspection,
+  checkout: string,
+  diff: string | null
+) {
+  const sources = new Map<LogbookEntry["id"], ReadonlyArray<SessionId> | undefined>();
+
+  const entries = yield* readLogbook(
+    store,
+    { kind: "user" },
+    { constellationId: graph.id, taskId: attempt.taskId },
+    (before, { event }, rows) => {
+      for (const row of rows)
+        if (row.taskId === attempt.taskId && !Predicate.isTagged(row, "Brief"))
+          sources.set(row.id, logbookEntrySources(before, event, row));
+    }
+  ).pipe(
+    Effect.map((page) => page.entries.filter((entry) => !Predicate.isTagged(entry, "Brief"))),
+    Effect.catchTag("ConstellationRejected", () => Effect.succeed([]))
+  );
+
+  return Effect.fnUntraced(function* (
+    record: ConstellationRecord,
+    task: Task,
+    protect: ProtectTransfer = withholdTransfer
+  ) {
+    const admit = (ids: ReadonlyArray<SessionId> | undefined, nonempty = true) =>
+      admitAttributedText(ids, inspection.sessionId, protect, nonempty);
+
+    const logbook = yield* Effect.forEach(entries, (row) =>
+      Effect.gen(function* () {
+        return (yield* admit(sources.get(row.id), row.text.trim() !== ""))
+          ? logbookBlock(row)
+          : `${logbookBlock(row, 0)}\n    > ${PRIVATE_RESULT_WITHHELD}`;
+      })
+    );
+
+    return inspectorBrief({
+      task: yield* projectTaskText(record, task, inspection.sessionId, protect),
+      claim: yield* claimForStartup(record.graph, attempt, claim, admit),
+      attempt,
+      inspection,
+      checkout,
+      diff,
+      logbook,
+    });
+  });
+});

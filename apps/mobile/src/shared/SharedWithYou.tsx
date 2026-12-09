@@ -3,7 +3,7 @@
  * with Open and Decline, then the sessions others shared, grouped by owner with their role and
  * "Host offline". Nothing shows until something is shared (rule/solo-is-unchanged).
  */
-import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
+import { mobileType } from "@polaris/ui/tokens";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { HostConnection } from "../runtime/hostConnection.ts";
@@ -12,6 +12,7 @@ import { themedStyles } from "../theme/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { type InviteRow, inviteRows, type SharedRow, sharedGroups } from "./invites.ts";
 import { useShared } from "./SharedProvider.tsx";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 const InviteCard = ({
   row,
@@ -162,13 +163,7 @@ export const SharedWithYou = ({
 
   return (
     <View style={styles.section}>
-      <Text
-        style={styles.kicker}
-        accessibilityRole="header"
-        maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-      >
-        Shared with you
-      </Text>
+      <SectionHeader style={styles.kicker}>Shared with you</SectionHeader>
       {invites.map((row) => (
         <InviteCard key={row.key} row={row} onOpen={onOpen} />
       ))}
@@ -188,17 +183,7 @@ export const SharedWithYou = ({
 
 const useStyles = themedStyles((c) => ({
   section: { gap: 6, paddingTop: 16 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: mobileWeight.medium,
-    letterSpacing: 0.88,
-    textTransform: "uppercase",
-    color: c.textSubtle,
-    paddingHorizontal: 8,
-    paddingBottom: 2,
-  },
+  kicker: { paddingHorizontal: 8, paddingBottom: 2 },
   group: { gap: 6 },
   owner: { ...mobileType.section, color: c.textDefault, paddingHorizontal: 8, paddingTop: 6 },
   well: {

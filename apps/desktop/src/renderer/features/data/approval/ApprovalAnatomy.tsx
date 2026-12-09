@@ -6,20 +6,23 @@
 import { Button, cn, LockIcon } from "@polaris/ui";
 import { type ReactNode, type Ref, useId } from "react";
 
-/** Label and value rows in a well; also what a failed Send shows it sent. */
+/** Label and value rows in a well; flat in the card, outlined where a failed Send shows it alone. */
 export const ApprovalWell = ({
   rows,
   testId,
   className = "mx-3.5",
+  outlined = false,
 }: {
   readonly rows: ReadonlyArray<readonly [label: string, value: string]>;
   readonly testId: string;
   readonly className?: string;
+  readonly outlined?: boolean;
 }) => (
   <dl
     data-testid={testId}
     className={cn(
-      "border-hairline bg-well gap-gap flex flex-col rounded-[12px] border px-3.5 py-3",
+      "bg-well gap-gap flex flex-col rounded-[12px] px-3.5 py-3",
+      outlined && "border-hairline border",
       className
     )}
   >
@@ -139,7 +142,10 @@ export const ApprovalFrame = ({
     </div>
     {children}
     <div className="border-hairline gap-gap flex items-center border-t py-3 pr-3.5 pl-[18px]">
-      <span className="text-text-subtle min-w-0 flex-1 truncate font-mono text-[11px] leading-[14px] tracking-[0.06em] uppercase">
+      <span
+        className="text-caption text-text-subtle min-w-0 flex-1 truncate"
+        data-testid={`${testId}-remembered`}
+      >
         {remembered}
       </span>
       {settled === null ? (

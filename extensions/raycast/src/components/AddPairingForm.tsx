@@ -44,7 +44,7 @@ export const AddPairingForm = (props: { readonly onAdded: () => void }) => {
         </ActionPanel>
       }
     >
-      <Form.Description text="In Polaris, open Settings → Extensions, pair Raycast, and copy the pairing string it shows once." />
+      <Form.Description text="In Polaris, open Settings → Extensions, pair Raycast, and copy the pairing string." />
       <Form.TextArea
         id="pairing"
         title="Pairing string"
@@ -52,7 +52,7 @@ export const AddPairingForm = (props: { readonly onAdded: () => void }) => {
         {...(error === undefined ? {} : { error: error })}
         onChange={() => setError(undefined)}
       />
-      <Form.Description text="The pairing string is a secret. Raycast keeps it on this Mac." />
+      <Form.Description text="Stored locally on this Mac." />
     </Form>
   );
 };

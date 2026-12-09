@@ -137,6 +137,7 @@ const make = Effect.gen(function* () {
         turnId: turn.id,
         prompt: turn.prompt,
         attachments: turn.attachments,
+        fresh: true,
       });
     }).pipe(
       // A crash while starting must not leave the session Starting: it Fails, saying why.
@@ -475,6 +476,7 @@ const make = Effect.gen(function* () {
       SetWorkspaceHidden: (command) => recheckMissing(command.workspaceId, committed.result.model),
       RenameSession: () => Effect.void,
       PinSession: () => Effect.void,
+      MarkSessionSeen: () => Effect.void,
       // LimitResume follows the committed event and schedules the Continue.
       SetResumeAtReset: () => Effect.void,
       SendFeedback: (command) => runStartedTurn(command.sessionId, committed.result.envelopes),

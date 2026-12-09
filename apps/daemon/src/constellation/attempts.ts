@@ -678,7 +678,11 @@ const claimQuestions = (
 };
 
 /** An earlier sent-back Attempt on the same Task whose Claim had this head. */
-export const rejectedHead = (graph: Constellation, attempt: Attempt, head: string) =>
+export const rejectedHead = (
+  graph: Pick<Constellation, "attempts">,
+  attempt: Attempt,
+  head: string
+) =>
   graph.attempts.find(
     (a) =>
       a.taskId === attempt.taskId &&
@@ -687,13 +691,16 @@ export const rejectedHead = (graph: Constellation, attempt: Attempt, head: strin
       a.claim?.head === head
   );
 
-/** A disposition is a decision that names the head; the worker says why it stands unchanged. */
-export const claimDisposes = (claim: Claim) =>
-  claim.decisions.some((decision) => decision.includes(claim.head));
-
 /** The first line of a send-back reason, quoted, so no line separator starts a row (ENG-1293). */
 const firstLine = (reason: string) =>
   frameInline(reason.split(/[\n\r\v\f\u0085\u2028\u2029]/u)[0] ?? "");
+
+export const rejectedHeadMessage = (head: string, rejected: Attempt) =>
+  `Head ${head} was sent back on Attempt ${rejected.id}${rejected.rejectionReason === null ? "" : `: ${firstLine(rejected.rejectionReason)}`}`;
+
+/** A disposition is a decision that names the head; the worker says why it stands unchanged. */
+export const claimDisposes = (claim: Claim) =>
+  claim.decisions.some((decision) => decision.includes(claim.head));
 
 export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, attempt: Attempt) => {
   validateClaimHead(d, command, attempt);
@@ -735,7 +742,7 @@ export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, at
   if (rejected !== undefined && !claimDisposes(command.claim))
     d.reject(
       "E-CLAIM-REJECTED-HEAD",
-      `Head ${command.claim.head} was sent back on Attempt ${rejected.id}${rejected.rejectionReason === null ? "" : `: ${firstLine(rejected.rejectionReason)}`}`,
+      rejectedHeadMessage(command.claim.head, rejected),
       "Commit the fix and claim the new head, or add a decision naming this head and why it stands."
     );
 

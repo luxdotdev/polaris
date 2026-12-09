@@ -13,10 +13,9 @@ export const NoServices = ({ workspace }: { readonly workspace: string }) => (
     <div className="ring-hairline rounded-panel flex max-w-[440px] flex-col gap-4 p-5 ring-1 ring-inset">
       <h2 className="text-body text-text-strong font-medium">No services found in {workspace}</h2>
       <p className="text-caption text-text-default">
-        Polaris reads routes from the code of the frameworks it recognises. Nothing in this checkout
-        uses one of them, so there is nothing to map or probe yet.
+        No recognised web framework was found in this checkout.
       </p>
-      <div className="bg-well ring-hairline rounded-row flex flex-col gap-2 px-3 py-2.5 ring-1 ring-inset">
+      <div className="bg-well rounded-row flex flex-col gap-2 px-3 py-2.5">
         <Kicker>Recognised frameworks</Kicker>
         <p className="text-code-inline text-text-default font-mono">
           {RECOGNISED.map((f) => FRAMEWORKS[f]).join(" · ")}
@@ -25,10 +24,7 @@ export const NoServices = ({ workspace }: { readonly workspace: string }) => (
           A Dockerfile that exposes a port is a service too, with no routes until it uses one.
         </p>
       </div>
-      <p className="text-caption text-text-subtle">
-        The map refreshes whenever the code changes. Nothing is sent while mapping: routes come from
-        the code, and probes run only when you or an agent start them.
-      </p>
+      <p className="text-caption text-text-subtle">The map refreshes when the code changes.</p>
     </div>
   </div>
 );

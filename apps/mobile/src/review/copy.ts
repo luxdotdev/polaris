@@ -28,20 +28,51 @@ export const VERDICT_REASONS: ReadonlyArray<{
 /** `withTurn` false at accessibility sizes: Accept drops the number, which the header names. */
 export const acceptLabel = (state: AcceptState, turnNumber: number, withTurn = true): string => {
   switch (state.kind) {
-    case "checking":
-      return "Accept waits for the risk summary";
-    case "unchecked":
-      return "Accept needs a risk summary";
-    case "working":
-      return `Turn ${turnNumber} is still working`;
     case "accepted":
       return `Turn ${turnNumber} accepted`;
     case "sending":
       return "Accepting…";
+    case "checking":
+    case "unchecked":
+    case "working":
     case "ready":
     case "paused":
       return withTurn ? `Accept turn ${turnNumber}` : "Accept";
   }
+};
+
+/** Brief reason Accept is disabled, shown above the pill; null when Accept isn't waiting. */
+export const acceptStatus = (state: AcceptState): string | null => {
+  switch (state.kind) {
+    case "checking":
+      return "Reading risk summary…";
+    case "unchecked":
+      return "No risk summary";
+    case "working":
+      return "Turn still working";
+    case "accepted":
+    case "sending":
+    case "ready":
+    case "paused":
+      return null;
+  }
+};
+
+export interface ActionBarBanner {
+  readonly text: string;
+  readonly tone: "error" | "status";
+}
+
+/** What shows above the pill: a submission failure takes priority over Accept's disabled status. */
+export const actionBarBanner = (
+  notice: string | null,
+  accept: AcceptState
+): ActionBarBanner | null => {
+  if (notice !== null) return { text: notice, tone: "error" };
+
+  const status = acceptStatus(accept);
+
+  return status === null ? null : { text: status, tone: "status" };
 };
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;

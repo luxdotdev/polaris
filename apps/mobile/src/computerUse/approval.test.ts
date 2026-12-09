@@ -50,7 +50,9 @@ describe("a computer use approval on the phone (CU4)", () => {
 
     expect(shown.title).toBe("Take mouse and keyboard?");
     expect(shown.answers.map((a) => a.reply.kind)).toEqual(["approve", "deny"]);
-    expect(shown.takeOver).toContain("Touch the mouse or keyboard on Mac Studio to take over");
+    expect(shown.takeOver).toBe(
+      "Move the mouse or press a key on Mac Studio to pause Claude Code and take over."
+    );
   });
 
   test("without an app on the request, it still names one and shows the title", () => {

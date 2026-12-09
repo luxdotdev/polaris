@@ -120,12 +120,12 @@ export const effortFor = (model: ModelData, chosen: string | null): string | nul
 };
 
 /** Said beside the efforts when the Harness gave no default and Polaris picked one. */
-export const effortNote = (harnessName: string, model: ModelData): string | null => {
+export const effortNote = (_harnessName: string, model: ModelData): string | null => {
   const picked = defaultEffort(model);
 
   if (model.defaultEffort !== null || picked === null) return null;
 
-  return `${harnessName} doesn't say ${model.name}'s default effort; Polaris sends ${picked}.`;
+  return `Defaults to ${picked}.`;
 };
 
 export const choose = (model: ModelData, chosen: string | null = null): ModelChoice => ({
@@ -231,7 +231,7 @@ export interface ChangeContext {
 export const modelChange = (ctx: ChangeContext): ModelChange => {
   if (ctx.switchesModel && ctx.canSetModel) {
     return ctx.turnInFlight
-      ? { kind: "blocked", reason: "Switch Model once this turn ends" }
+      ? { kind: "blocked", reason: "Switch model once this turn ends" }
       : { kind: "set" };
   }
 

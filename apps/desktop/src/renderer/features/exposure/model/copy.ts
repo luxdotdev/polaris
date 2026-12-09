@@ -50,8 +50,8 @@ const OUTCOME: Readonly<Record<ProbeOutcome, string>> = {
   "not-found": "not found",
   error: "an error",
   unreachable: "no answer",
-  "awaiting-approval": "waiting on an Origin Approval",
-  denied: "the Origin Approval was refused",
+  "awaiting-approval": "waiting on an origin approval",
+  denied: "the origin approval was refused",
   skipped: "not sent",
 };
 

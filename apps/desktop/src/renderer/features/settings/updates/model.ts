@@ -98,7 +98,7 @@ const downloadingCaption = (view: AppUpdateView, version: string | null) => {
 
   if (view.skipped != null) return `The newest release; ${view.skipped} is skipped`;
 
-  return "In the background · nothing to do yet";
+  return "Downloading in the background";
 };
 
 const downloading = (view: AppUpdateView): AppUpdateRow => {
@@ -129,7 +129,7 @@ const NEXT_NIGHTLY = "the next build lands after 07:00 UTC";
 const waitingRow = (core: string) =>
   checkRow(
     `Waiting for Stable ${core}`,
-    "Polaris never downgrades: this nightly stays until a Stable release is newer"
+    "Stays on this nightly until a newer stable release ships"
   );
 
 /** Idle or current: up to date, or waiting on Stable, or why it can't check (Paper U1, U2). */
@@ -194,7 +194,7 @@ export const appUpdateRow = (view: AppUpdateView, now: number = Date.now()): App
 
       return {
         title: "Couldn't check for updates",
-        caption: `polaris.lux.dev didn't answer · ${view.automatic ? "tries again in 6 hours" : "check again when you're ready"}`,
+        caption: `polaris.lux.dev didn't answer · ${view.automatic ? "tries again in 6 hours" : "try again later"}`,
         action: "check",
         actionLabel: "Try again",
         ...QUIET,

@@ -72,7 +72,7 @@ const boundedSelection = (registry: Registry, harness: HarnessKind, navigator: A
     Effect.orElseSucceed(() => null)
   );
 
-interface SeatServices {
+export interface SeatServices {
   readonly availability: Availability["Service"] | undefined;
   readonly registry: Registry | undefined;
 }

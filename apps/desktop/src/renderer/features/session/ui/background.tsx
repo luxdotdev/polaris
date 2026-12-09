@@ -101,7 +101,7 @@ export const Waiting = ({ waiting, harness, onOpenSubagent }: WaitingProps) => {
         >
           {subagents.length === 0 ? null : (
             <>
-              <RosterKicker parts={["Subagents", `${subagents.length} running`]} />
+              <RosterKicker parts={["Subagents", `${subagents.length} working`]} />
               <div className="max-h-72 overflow-y-auto">
                 <SubagentRows rows={subagents} harness={harness} onOpen={openOne} />
               </div>

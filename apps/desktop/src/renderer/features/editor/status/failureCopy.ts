@@ -20,7 +20,7 @@ export const failureReason = (reason: P.LanguageError["reason"] | "unknown", hos
     Match.when("install-failed", () => "Language tools couldn't be downloaded or checked."),
     Match.when("not-installed", () => "Language tools haven't been downloaded yet."),
     Match.when("missing-prerequisite", () => "A tool needed by this language is missing."),
-    Match.when("awaiting-trust", () => "Trust this Workspace to run its language tools."),
+    Match.when("awaiting-trust", () => "Trust this workspace to run its language tools."),
     Match.whenOr(
       "not-owner",
       "stale-generation",
@@ -29,16 +29,19 @@ export const failureReason = (reason: P.LanguageError["reason"] | "unknown", hos
       () => "The language tools changed while this request was running. Try again."
     ),
     Match.when("queue-full", () => "Language tools are busy. Try again in a moment."),
-    Match.when("process-limit", () => `Every language-server slot on ${host} is in active use.`),
+    Match.when("process-limit", () => `Too many language servers are running on ${host}.`),
     Match.when("process-retiring", () => `A language server on ${host} is still stopping.`),
     Match.whenOr(
       "unsupported-platform",
       "unsupported-capability",
       "method-not-found",
       "not-offered",
-      () => "These language tools aren't available on this Host."
+      () => "These language tools aren't available on this host."
     ),
-    Match.when("recovery-required", () => "Language tools need recovery before they can run."),
+    Match.when(
+      "recovery-required",
+      () => "Language tools stopped unexpectedly. Restart to continue."
+    ),
     Match.when("audit-required", () => "This language tool needs approval before it can run."),
     Match.when("too-large", () => "This request exceeds the language tools' size limit."),
     Match.when("format-failed", () => "The formatter couldn't format this file."),

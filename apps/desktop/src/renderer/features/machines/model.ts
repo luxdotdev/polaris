@@ -106,7 +106,7 @@ const connectionCard = (machine: MachineView): CardModel | null => {
       return card(
         failure.reason,
         `${label} refused the key`,
-        "Polaris never answers password or 2FA prompts. Load a key into ssh-agent, then retry.",
+        "Load an SSH key into ssh-agent, then retry. Interactive password and 2FA prompts aren't supported.",
         detail,
         RETRY,
         { label: "Open in terminal", action: "open-ssh" }
@@ -253,7 +253,7 @@ const problemCard = (label: string, problem: Problem): CardModel => {
   if (problem.kind === "host-setup") {
     return card(
       "host-setup",
-      `${label} needs a little setup first`,
+      `${label} needs setup first`,
       `${problem.message} An administrator can install them; then retry.`,
       problem.command,
       { label: "Retry", action: "check" },
@@ -275,7 +275,7 @@ const problemCard = (label: string, problem: Problem): CardModel => {
     return card(
       "install-failed",
       `Installing on ${label} didn't finish`,
-      "Nothing half-installed is left running. Try again, or check the host.",
+      "Try again, or check the host.",
       problem.message,
       { label: "Try again", action: "check" }
     );
@@ -301,13 +301,10 @@ export const installCard = (machine: MachineView): CardModel | null => {
         null
       );
     case "dismissed":
-      return card(
-        "not-installed",
-        `Polaris isn't installed on ${label}`,
-        "Nothing was copied. Install whenever you're ready.",
-        null,
-        { label: "Install", action: "check" }
-      );
+      return card("not-installed", `Polaris isn't installed on ${label}`, "Not installed.", null, {
+        label: "Install",
+        action: "check",
+      });
     case "blocked":
       return install.problem === null ? null : problemCard(label, install.problem);
     case "ready": {

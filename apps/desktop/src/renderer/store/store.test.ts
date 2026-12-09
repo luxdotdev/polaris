@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { DomainEvent, HostStreamItem, SessionStreamItem } from "@polaris/protocol";
+import { DomainEvent, HostStreamItem, SessionStreamItem, SessionSummary } from "@polaris/protocol";
 import type { CachedHost, HostView } from "../../shared/api.ts";
-import { envelope, seq, session, sessionId, workspace } from "./fixtures.testing.ts";
+import { envelope, seq, session, sessionId, turnWith, workspace } from "./fixtures.testing.ts";
 import { emptyHostModel, type HostModel } from "./hostModel.ts";
 import { cacheWrites, initialState, reduceUpdates, sessionKey } from "./store.ts";
 
@@ -27,6 +27,45 @@ const host: HostView = {
 };
 
 describe("store updates", () => {
+  test("a Turn ending makes a session Unseen only on a Host that announced session.unseen", () => {
+    const endedAt = "2026-12-08T10:00:00.000Z";
+
+    const unseenOn = (capabilities: HostView["status"]["capabilities"]) =>
+      reduceUpdates(initialState, [
+        { kind: "hosts", hosts: [{ ...host, status: { ...host.status, capabilities } }] },
+        {
+          kind: "host",
+          hostKey: host.key,
+          item: HostStreamItem.cases.Snapshot.make({
+            sequence: seq(1),
+            workspaces: [workspace],
+            worktrees: [],
+            sessions: [
+              new SessionSummary({
+                session,
+                pendingApprovals: [],
+                lastTurnPreview: null,
+                subagents: [],
+              }),
+            ],
+          }),
+        },
+        {
+          kind: "host",
+          hostKey: host.key,
+          item: HostStreamItem.cases.Event.make({
+            envelope: envelope(
+              2,
+              DomainEvent.cases.TurnEnded.make({ turn: turnWith({ status: "completed", endedAt }) })
+            ),
+          }),
+        },
+      ]).hostModels[host.key]?.sessions.get(sessionId)?.unseenSince;
+
+    expect(unseenOn(["session.unseen"])).toBe(endedAt);
+    expect(unseenOn([])).toBeNull();
+  });
+
   test("Hosts shared with you stay out of your Hosts, and their feeds still fold", () => {
     const shared: HostView = { ...host, key: "shared:abc", label: "Lucas's Mac", shared: true };
 

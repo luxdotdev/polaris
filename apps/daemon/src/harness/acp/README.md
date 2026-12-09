@@ -69,6 +69,7 @@ On POSIX, captured identities are checked before signalling, and a short SIGTERM
 - **Start**: `session/new { cwd, mcpServers }`. An agent that answers `-32000` (auth required) isn't signed in: `open` fails with "\<Harness\> isn't signed in on this host." plus the catalogue's sign-in line. The session id is the cursor (`CursorAssigned`).
 - **Resume**: `session/resume` when the agent declares `sessionCapabilities.resume`, else `session/load` (declared by `loadSession`), whose history replay is dropped: the engine already has it. An agent that declares neither starts a new session, with a new cursor.
 - **Polaris tools**: see "MCP servers" below. The first Turn after start or resume carries the Polaris context block (`polarisInstructions`), with each attachment's instructions.
+- **Shared Memory**: use `recall` when available. fx 0.0.18 joins both text and embedded resources into the authored prompt, so Polaris does not automatically send a startup brief over ACP.
 - **Close**: `session/close` when declared. The process stops when its last session closes.
 
 ## MCP servers

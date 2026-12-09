@@ -1,11 +1,13 @@
 {
   "": {
-    "hash": "dc11e80664e9b4c3",
+    "hash": "9fa03e1eaa435e71",
     "questions": [
-      "start agent from my phone",
-      "use polaris on iphone to give agent work",
-      "talk to agent by voice on mobile",
-      "send screenshot to agent from phone"
+      "start a new agent from my phone",
+      "talk to an agent by voice on iphone",
+      "send a screenshot to the agent",
+      "attach a file from my phone",
+      "message an agent that's already working from mobile",
+      "dictate a prompt on mobile"
     ]
   },
   "start-an-agent-session": {
@@ -40,13 +42,15 @@
     ]
   },
   "if-no-harness-is-ready": {
-    "hash": "71e694e426cbef20",
+    "hash": "77df3fa6d0d462af",
     "questions": [
-      "claude code needs sign in on phone",
-      "codex too old error on mobile",
+      "can't start an agent on the phone needs sign-in",
+      "claude code needs sign-in on server",
+      "codex version too old error on mobile",
       "opencode not installed",
-      "no agent available to start",
-      "check again after installing harness"
+      "no agents available to pick in the composer",
+      "where do i fix agent setup for the phone",
+      "check again after installing claude code"
     ]
   },
   "drafts": {

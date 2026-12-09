@@ -79,6 +79,37 @@ try {
       await shot(page, `states-${theme}-${density}`);
     }
 
+  // ENG-1306: Allow an app… on a remote Host: the typed id, then a refused app's warning.
+  for (const theme of ["dark", "light"]) {
+    await appearance(page, theme, "balanced");
+    await open(page, "states");
+    await page.getByText("Allow an app…").last().click();
+    const typing = page.getByTestId("computer-use-allow-typing");
+
+    await typing.waitFor({ timeout: 5000 });
+    await typing.getByLabel("App id").fill("org.kde.konsole");
+    await typing.scrollIntoViewIfNeeded();
+    await page
+      .getByTestId("computer-use-card")
+      .filter({ has: typing })
+      .screenshot({ path: join(out, `allow-typing-${theme}.png`) });
+    await typing.getByText("Next").click();
+    await page.getByTestId("computer-use-allow-app").waitFor({ timeout: 5000 });
+    await page
+      .getByTestId("computer-use-card")
+      .filter({ has: page.getByTestId("computer-use-allow-app") })
+      .screenshot({ path: join(out, `allow-refused-${theme}.png`) });
+    console.log(`screens: allow-*-${theme}.png`);
+  }
+
+  for (const theme of ["light", "dark"]) {
+    await appearance(page, theme, "balanced");
+    await open(page, "onboarding");
+    await page
+      .getByTestId("computer-use-onboarding")
+      .screenshot({ path: join(out, `onboarding-card-${theme}.png`) });
+  }
+
   await appearance(page, "dark", "balanced");
   await open(page, "onboarding");
   await shot(page, "onboarding-1-off");

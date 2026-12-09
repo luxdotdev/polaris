@@ -185,7 +185,7 @@ The assignment arrives with the brief, so there's no `get_assignment`.
 ## 4. A worker's life (ENG-238)
 
 **Worktree:**
-- `dispatch` creates `<repo>.worktrees/<constellation>/<taskId>` on `polaris/<constellation>/<taskId>-<slug>`. The prefix is a Constellation setting.
+- `dispatch` creates `<repo>.worktrees/<constellation>/<taskId>` on `polaris/<constellation>/<taskId>-<slug>`. The prefix is a Constellation setting. A new local branch uses `task` as the slug when an attributed title source is fenced at placement reservation. Explicit and existing branches keep their names.
 - It's made from a base the Lead picks (default: the Lead's current branch head), or the Lead names an existing worktree or branch.
 - Send-backs keep the worktree. It's removed after the merging Gate is accepted, or on archive, and never while it holds unmerged changes.
 

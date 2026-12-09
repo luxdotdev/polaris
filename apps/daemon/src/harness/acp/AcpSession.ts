@@ -642,7 +642,7 @@ export const openSession = (
         emit(HarnessEvent.TurnEnded({ turnId, ...end }));
       });
 
-    let preamblePending = true;
+    let preamble: P.PromptBlock[] = [{ type: "text", text: polaris.context }];
 
     const workerGuards = sessionAttachments(options).flatMap((attachment) =>
       attachment.workerRetryGuard === undefined ? [] : [attachment.workerRetryGuard]
@@ -698,8 +698,8 @@ export const openSession = (
         if (!(yield* canDeliver) || shuttingDown || fxRetry?.isStopped())
           return yield* endTurn(input.turnId, interrupted);
 
-        const context = preamblePending ? [{ type: "text" as const, text: polaris.context }] : [];
-        preamblePending = false;
+        const context = preamble;
+        preamble = [];
         emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
 
         const end = yield* prompt(input.turnId, [...context, ...blocks], canDeliver, delivery).pipe(

@@ -15,11 +15,12 @@ module polaris_test {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = true,
     FEED_DEFECT = "fails",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
-    REQUESTS = Set("r1", "r2"),
-    REQUEST_SESSION = Map("r1" -> "s1", "r2" -> "s1"),
+    REQUESTS = Set("r1", "r2", "memory"),
+    REQUEST_SESSION = Map("r1" -> "s1", "r2" -> "s1", "memory" -> "s1"),
     CAPACITY = 2,
     MAX_LOG = 20,
     MAX_CRASHES = 2,
@@ -101,6 +102,37 @@ module polaris_test {
       .then(publishBatch)
       .expect(viewOf(log, "s1").state == "needs-you" and safety)
 
+  // `memory` abstracts a Daemon-owned question; `mac` abstracts live enrolled owner authority.
+  pure val memoryDecision = Respond({ session: "s1", req: "memory" })
+
+  action waitingOnMemory = turnRunning
+    .then(harnessReports("s1", HRequest("memory")))
+    .then(commitBatch).then(publishBatch)
+
+  run memoryApprovalRequiresEnrolledOwnerTest = waitingOnMemory
+    .then(clientSends("phone", "k2", memoryDecision))
+    .then(commitBatch).then(publishBatch)
+    .expect(answers.get("k2") == [Rejected] and viewOf(log, "s1").pending == Set("memory"))
+    .then(clientSends("mac", "k3", memoryDecision))
+    .then(commitBatch).then(publishBatch)
+    .expect(viewOf(log, "s1").pending == Set() and safety)
+
+  run stopWinsBeforeMemoryApprovalOpensTest = turnRunning
+    .then(clientSends("mac", "k2", Interrupt("s1")))
+    .then(harnessReports("s1", HRequest("memory")))
+    .then(commitBatch).then(publishBatch)
+    .expect(viewOf(log, "s1").pending == Set() and viewOf(log, "s1").stopAsked and safety)
+
+  run stopWinsBeforeMemoryApprovalTest = waitingOnMemory
+    .then(clientSends("mac", "k2", Interrupt("s1")))
+    .then(commitBatch).then(publishBatch)
+    .then(clientSends("mac", "k3", memoryDecision))
+    .then(commitBatch).then(publishBatch)
+    .expect(answers.get("k3") == [Rejected] and viewOf(log, "s1").stopAsked)
+    .then(harnessReports("s1", HExpire("memory")))
+    .then(commitBatch).then(publishBatch)
+    .expect(viewOf(log, "s1").pending == Set() and safety)
+
   run groupCommitDecidesInOrderTest =
     init
       .then(clientSends("mac", "k1", SendTurn("s1")))
@@ -138,6 +170,8 @@ module polaris_test {
           removed: false,
           stopAsked: false,
           stuck: false,
+          // Recovery ended the Turn, so it is Unseen too (ADR 0140).
+          unseen: true,
         },
         harness == Set(),
         safety,
@@ -462,6 +496,48 @@ module polaris_test {
       .then(harnessReports("s1", HTurnEnded))
       .then(commitBatch)
       .then(publishBatch)
+
+  /** Unseen (ADR 0140): a Turn ending leaves the session Unseen until any Client sees it. */
+  run unseenUntilSeenTest =
+    turnCompleted
+      .expect(all { viewOf(log, "s1").unseen, witnessUnseenIdle, not(viewOf(log, "s2").unseen), safety })
+      .then(clientSends("phone", "k2", MarkSeen("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all {
+        answers.get("k2") == [Ok(log.length())],
+        log[log.length() - 1].kind == SeenChanged,
+        // Every Client hears it on the host stream, and the Session State is untouched.
+        inStream(log[log.length() - 1], HOST),
+        viewOf(log, "s1").state == "idle",
+        not(viewOf(log, "s1").unseen),
+        safety,
+      })
+      // Seen on one device is seen everywhere: the other's mark commits nothing.
+      .then(clientSends("mac", "k3", MarkSeen("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all { answers.get("k3") == [Ok(0)], witnessSeenNoop, safety })
+      .then(crash)
+      .then(restart)
+      .expect(all { not(viewOf(log, "s1").unseen), safety })
+      .then(clientSends("mac", "k4", SendTurn("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(reactorRuns("s1"))
+      .expect(not(viewOf(log, "s1").unseen))
+      .then(harnessReports("s1", HTurnFailed))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all { viewOf(log, "s1").unseen, witnessUnseenAgain, safety })
+
+  /** A session no Turn has ended in is not Unseen: seeing it is accepted and commits nothing. */
+  run seeingANewSessionCommitsNothingTest =
+    init
+      .then(clientSends("mac", "k1", MarkSeen("s2")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .expect(all { answers.get("k1") == [Ok(0)], log.length() == 0, safety })
 
   run acceptTurnsTest =
     turnRunning
@@ -886,6 +962,7 @@ module polaris_finding1_test {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -937,6 +1014,7 @@ module polaris_finding5_test {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "freezes",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -978,6 +1056,7 @@ module polaris_finding2_test {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1014,6 +1093,7 @@ module polaris_finding2_test {
           removed: false,
           stopAsked: false,
           stuck: false,
+          unseen: false,
         },
         not(archivedIsClosed),
       })
@@ -1031,6 +1111,7 @@ module polaris_finding3_test {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1082,6 +1163,7 @@ module polaris_finding4_test {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1108,4 +1190,34 @@ module polaris_finding4_test {
       .expect(all { viewOf(log, "s1").turn == "working", not(acceptedNeverInFlight) })
 
 
+}
+
+/** The `unseen_recommits_mutant`: seeing a seen session commits again, which `safety` refuses. */
+module polaris_unseen_recommits_test {
+  import polaris(
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = true,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "recommits",
+    CLIENTS = Set("mac", "phone"),
+    SESSION_LIST = ["s1"],
+    CMD_IDS = Set("k1"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 10,
+    MAX_CRASHES = 1,
+  ).* from "./polaris"
+
+  run seenTwiceTest =
+    init
+      .then(clientSends("mac", "k1", MarkSeen("s1")))
+      .then(commitBatch)
+      .expect(all { log[0].kind == SeenChanged, not(seenOnlyClearsUnseen) })
 }

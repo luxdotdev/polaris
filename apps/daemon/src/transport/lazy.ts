@@ -15,6 +15,8 @@ import { Engine } from "../engine/Engine.ts";
 import { HostResources } from "../resources/service.ts";
 import { BlobChannel } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
+import type { SharedMemoryEligibility } from "../sharedMemory/eligibility.ts";
+import type { SharedMemory } from "../sharedMemory/service.ts";
 import { CurrentLanguageConnection } from "./currentLanguageConnection.ts";
 import { LanguageConnectionLifetime } from "./languageConnectionLifetime.ts";
 import { ConnectionActor } from "./actor.ts";
@@ -102,7 +104,10 @@ export const lazyRpcLayer = <
 /** Shared single-flight first-use composition; recovery activates it before requests are served. */
 export const lazyConstellationHandlers = Layer.fromBuild((memoMap, scope) =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<ConstellationBase>();
+    const context = yield* Effect.context<
+      ConstellationBase | SharedMemory | SharedMemoryEligibility
+    >();
+
     const store = yield* EventStore;
     const root = paths().root;
 

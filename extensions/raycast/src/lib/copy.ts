@@ -87,7 +87,7 @@ const notGranted = (error: NotGranted): Failure =>
 
 const mismatch = (error: ProtocolMismatch): Failure =>
   error.update === "polaris"
-    ? { title: "Polaris is too old for Raycast", message: "Update Polaris on that host." }
+    ? { title: "Polaris is too old for Raycast", message: "Upgrade Polaris on that host." }
     : { title: "Raycast's Polaris extension is too old", message: "Update the extension." };
 
 const rejected = (error: ExtensionTokenRejected): Failure => ({

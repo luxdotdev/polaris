@@ -28,7 +28,9 @@ const status = (cell: Cell, shown: number) => {
 
   if (shown < length) parts.push(`first ${formatSize(shown, "characters")} shown`);
 
-  return parts.join(" · ");
+  const line = parts.join(" · ");
+
+  return line.charAt(0).toUpperCase() + line.slice(1);
 };
 
 export const CellInspector = ({
@@ -97,7 +99,10 @@ export const CellInspector = ({
         </pre>
       </div>
       <footer className="border-hairline flex min-h-9 shrink-0 items-center gap-2 border-t px-4 py-1.5">
-        <span className="text-text-subtle min-w-0 flex-1 truncate font-mono text-[11px] leading-[14px] tracking-[0.06em] uppercase">
+        <span
+          className="text-caption text-text-subtle tabular min-w-0 flex-1 truncate"
+          data-testid="cell-inspector-status"
+        >
           {status(cell, shown.length < text.length ? shown.length : text.length)}
         </span>
         {cell.raw === null ? null : (

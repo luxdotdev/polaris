@@ -78,8 +78,7 @@ export const KeepUpToDate = ({ checked, onChange }: KeepUpToDateProps) => {
           Keep daemons up to date
         </label>
         <span className="text-caption text-text-subtle">
-          Upgrades a host's daemon when it connects, with working agent sessions kept. Never
-          installs on a host you haven't approved.
+          Upgrades a host's daemon when it connects, with working agent sessions kept.
         </span>
       </div>
       <Switch id={id} checked={checked} onCheckedChange={onChange} />

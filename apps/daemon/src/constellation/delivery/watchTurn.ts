@@ -22,7 +22,9 @@ import { ConstellationSessionEffects } from "./inputs.ts";
 import { launchWatch } from "./watchRecovery.ts";
 import { newTurn, startedTurn } from "./turns.ts";
 import { watchPending, watchRoute, watchWindow } from "./watch.ts";
-import { watchPage } from "./watchPage.ts";
+import { renderWatchPage, type WatchPage, watchPage } from "./watchPage.ts";
+import { withholdTransfer } from "./privateResults.ts";
+import type { WorkerText } from "../statusPrivacy.ts";
 import {
   deliverSteer,
   recoverAmbiguousSteer,
@@ -106,7 +108,9 @@ const capture = Effect.fnUntraced(function* (
       (recovery === undefined || !redeliveredText(event, recovery))
   );
 
-  const status = statusSince(record, changes, since, model.sessions);
+  // Rendered again under the writer's privacy check for the Navigator (ENG-1278).
+  const status = (allow?: WorkerText) =>
+    statusSince(record, changes, since, model.sessions, undefined, { workerText: allow });
 
   return {
     record,
@@ -139,7 +143,7 @@ interface RecoveryReceiptField {
   more?: true;
 }
 
-const coversReask = (record: ConstellationRecord, page: ReturnType<typeof watchPage>) =>
+const coversReask = (record: ConstellationRecord, page: WatchPage) =>
   page.prefix.signalRevisions.some(
     (revision) => record.watch?.signals.get(revision)?.cause === "Navigator re-ask"
   );
@@ -147,54 +151,56 @@ const coversReask = (record: ConstellationRecord, page: ReturnType<typeof watchP
 const startWatch = Effect.fnUntraced(function* (
   navigatorId: SessionId,
   snapshot: WatchSnapshot,
-  page: ReturnType<typeof watchPage>
+  render: (allow: WorkerText) => WatchPage
 ) {
   const store = yield* EventStore;
   const { record, matches, since, final, canSteer, recovery, now } = snapshot;
   const id = record.graph.id;
-  const leadTurnIds = page.prefix.turnEnds.map(({ turnId }) => turnId);
-
-  const triggerFields: WatchTriggerFields = {};
-  const receiptFields: RecoveryReceiptField = {};
-
-  if (page.final) triggerFields.final = true;
-
-  if (!final && coversReask(record, page)) triggerFields.reask = true;
-
-  if (recovery !== undefined) receiptFields.preparedRevision = recovery.revision;
-
-  if (page.more) receiptFields.more = true;
 
   const result = yield* store.commit({
     commandId: null,
-    decide: (current) => {
-      const fresh = current.constellations.get(id);
-      const session = current.sessions.get(navigatorId);
+    decide: (current, protect = withholdTransfer) =>
+      Effect.gen(function* () {
+        const fresh = current.constellations.get(id);
+        const session = current.sessions.get(navigatorId);
 
-      if (
-        !matches(fresh) ||
-        session === undefined ||
-        watchRoute(session, canSteer, final) !== "turn"
-      )
-        return Effect.succeed([]);
+        if (
+          !matches(fresh) ||
+          session === undefined ||
+          watchRoute(session, canSteer, final) !== "turn"
+        )
+          return [];
 
-      const turn = newTurn(
-        session.session,
-        page.prompt,
-        now,
-        undefined,
-        TurnTrigger.cases.WatchTurn.make({
-          constellationId: id,
-          leadTurnIds,
-          sinceRevision: since,
-          ...triggerFields,
-        })
-      );
+        // The page that reaches the Navigator is the one its authors admitted.
+        const page = yield* renderWatchPage(navigatorId, protect, render);
+        const leadTurnIds = page.prefix.turnEnds.map(({ turnId }) => turnId);
+        const triggerFields: WatchTriggerFields = {};
+        const receiptFields: RecoveryReceiptField = {};
 
-      const started = decideSession(session, { type: "turn.send", turn });
+        if (page.final) triggerFields.final = true;
 
-      return Effect.succeed(
-        started.rejection === null && startedTurn(started.events) !== undefined
+        if (!final && coversReask(record, page)) triggerFields.reask = true;
+
+        if (recovery !== undefined) receiptFields.preparedRevision = recovery.revision;
+
+        if (page.more) receiptFields.more = true;
+
+        const turn = newTurn(
+          session.session,
+          page.prompt,
+          now,
+          undefined,
+          TurnTrigger.cases.WatchTurn.make({
+            constellationId: id,
+            leadTurnIds,
+            sinceRevision: since,
+            ...triggerFields,
+          })
+        );
+
+        const started = decideSession(session, { type: "turn.send", turn });
+
+        return started.rejection === null && startedTurn(started.events) !== undefined
           ? [
               ...started.events,
               ConstellationEvent.cases.NavigatorWatched.make({
@@ -209,9 +215,8 @@ const startWatch = Effect.fnUntraced(function* (
                 ...receiptFields,
               }),
             ]
-          : []
-      );
-    },
+          : [];
+      }),
   });
 
   if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return null;
@@ -240,13 +245,19 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
   const route = watchRoute(navigator, canSteer, final);
 
   if (route === null) return null;
-  const page = watchPage(record, { ...snapshot, steered: route === "steer" });
+  const steered = route === "steer";
+
+  const render = (allow?: WorkerText) =>
+    watchPage(record, { ...snapshot, status: snapshot.status(allow), workerText: allow, steered });
+
+  // Every author admitted: only to route and skip an empty page before the writer renders it.
+  const page = render();
   const { turnEnds, questionKeys, signalRevisions } = page.prefix;
 
   if (page.more && turnEnds.length + questionKeys.length + signalRevisions.length === 0)
     return null;
 
-  if (route === "turn") return yield* startWatch(navigatorId, snapshot, page);
+  if (route === "turn") return yield* startWatch(navigatorId, snapshot, render);
 
   if (coversReask(record, page)) return null;
 
@@ -258,9 +269,7 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
   return yield* deliverSteer(record, {
     navigatorId,
     turnId: working.id,
-    prefix: page.prefix,
-    more: page.more,
-    text: page.prompt,
+    render,
     at: now,
     snapshotSequence: snapshot.mark.sequence,
     matches,

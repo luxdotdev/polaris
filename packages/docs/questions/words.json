@@ -30,14 +30,14 @@
     ]
   },
   "limited-vs-failed": {
-    "hash": "d29c784135104813",
+    "hash": "331888eea876253a",
     "questions": [
-      "agent stopped at usage limit, is that an error",
-      "session hit my plan limit what do i do",
-      "rate limited vs crashed session",
-      "how to continue after the limit resets",
-      "auto resume when my quota comes back",
-      "session errored out vs paused for credits"
+      "out of credits vs error",
+      "session rate limited what to do",
+      "agent crashed how to retry",
+      "continue after the limit resets",
+      "is my session broken or just throttled",
+      "difference between stopped by quota and failed"
     ]
   },
   "approve-vs-accept-on-a-claim": {
@@ -134,12 +134,15 @@
     ]
   },
   "loop-vs-round-vs-attempt": {
-    "hash": "1669ce1a68ac0e8a",
+    "hash": "7f39dcece2e8e4ac",
     "questions": [
-      "how is one retry different from a whole repeated pass?",
-      "does each round create new attempts?",
-      "can the lead stop repeated work before its limit?",
-      "what checks can end a repeating group of tasks?"
+      "difference between a round and an attempt",
+      "what is a loop in a constellation",
+      "iteration vs retry",
+      "how does a loop decide to stop",
+      "raise the max number of rounds",
+      "end a loop early",
+      "does a constellation repeat tasks"
     ]
   },
   "view-preset-vs-custom-views": {

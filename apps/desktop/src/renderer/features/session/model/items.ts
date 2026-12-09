@@ -2,7 +2,14 @@
  * Turn items as the conversation shows them: one shape for a completed
  * `TurnItem` and for an item still streaming (its `ItemProgress` and deltas).
  */
-import type { Attachment, FilePatch, ReplyStats, ToolKind, TurnItem } from "@polaris/protocol";
+import type {
+  Attachment,
+  FilePatch,
+  ReplyStats,
+  SharedMemoryToolOutcome,
+  ToolKind,
+  TurnItem,
+} from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import { countNewlines, type LiveItem } from "../../../store/sessionModel.ts";
 import { type DesktopCall, desktopCallOf } from "./computerUse/index.ts";
@@ -13,18 +20,19 @@ import {
   type VisualizationView,
   visualizationView,
 } from "./polarisTools/index.ts";
-import { polarisTool } from "./runs.ts";
 import {
   isPlumbing,
   kindOf,
   type McpName,
   mcpName,
+  polarisTool,
   mcpSubject,
   skillName,
   type ToolResult,
   toolResult,
   toolSearchSubject,
 } from "./toolCalls/index.ts";
+import { fxMemoryCall, memoryOutcomeOf } from "./toolCalls/sharedMemory.ts";
 
 export type ItemStatus = "running" | "completed" | "failed" | "declined";
 
@@ -111,6 +119,8 @@ export type ItemView =
       readonly toolKind: ToolKind | null;
       /** The MCP server and tool, in words; null for any other tool. */
       readonly mcp: McpName | null;
+      /** Undefined for other tools; null for a Shared Memory call without a confirmed outcome. */
+      readonly memory: SharedMemoryToolOutcome | null | undefined;
       /** A computer use call (`polaris_desktop`): its tool, app and window; null for any other. */
       readonly desktop: DesktopCall | null;
       /** A Claude Code tool the registry phrases (`nativeTools`); null for any other. */
@@ -259,7 +269,26 @@ const toolCallSummary = (item: ToolCallItem, max = SUMMARY_MAX) => {
   return toolSummary(item.input, max);
 };
 
-const toolView = (i: ToolCallItem, live: boolean): ItemView => {
+/** A Polaris tool's row; a confirmed fx Memory call reads as the call it carries, raw kept. */
+const polarisViewOf = (i: ToolCallItem, fx: ToolCallItem | null) => {
+  const view = polarisToolView(fx ?? i);
+
+  return view === null || fx === null
+    ? view
+    : {
+        ...view,
+        raw: {
+          ...view.raw,
+          name: i.name,
+          output: Predicate.isString(i.output) ? i.output : view.raw.output,
+        },
+      };
+};
+
+const toolView = (recorded: ToolCallItem, live: boolean): ItemView => {
+  const memory = memoryOutcomeOf(recorded, live);
+  const fx = memory == null ? null : fxMemoryCall(recorded);
+  const i = fx ?? recorded;
   const mcp = mcpName(i.mcp, i.name);
   const native = mcp === null ? nativeCall(i.name, i.input) : null;
   const subject = native === null ? null : nativeSummary(native);
@@ -273,17 +302,18 @@ const toolView = (i: ToolCallItem, live: boolean): ItemView => {
     full: subject ?? (mcp === null ? toolCallSummary(i, FULL_MAX) : toolSummary(i.input, FULL_MAX)),
     file: toolFile(i.input),
     polaris: polarisTool(i.name) !== null,
-    view: polarisToolView(i),
+    view: polarisViewOf(recorded, fx),
     visualization: visualizationView(i),
     toolKind: kindOf(i.kind, mcp),
     mcp,
+    memory,
     desktop: desktopCallOf(i),
     native,
     skill: i.kind === "skill" ? skillName(i.input) : null,
     plumbing: isPlumbing(i.name),
-    result: i.status === "running" ? null : toolResult(i.output),
+    result: i.status === "running" ? null : toolResult(recorded.output),
     input: i.input,
-    output: i.output,
+    output: recorded.output,
     status: i.status,
   };
 };

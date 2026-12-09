@@ -128,7 +128,7 @@ describe("keyboard", () => {
     expect(calls).toEqual(["next", "previous"]);
   });
 
-  test("K and ⌘K open the jump menu; bare K never fires while typing, ⌘K does", () => {
+  test("K and ⌘K open Mission Control; bare K never fires while typing, ⌘K does", () => {
     const { calls, context } = setup();
 
     handleKey(key("KeyK"), context);

@@ -55,7 +55,7 @@ export const shortcutSections = (platform: KeyPlatform): ReadonlyArray<Section> 
     rows: [
       ...fromKeymap("Go", platform),
       {
-        title: "Workspace or machine 1–10",
+        title: "Workspace or host 1–10",
         keys: digitModifiersFor(platform).map((m) => digitRange(m, platform)),
       },
       { title: "Between session rows", keys: ["↑", "↓"] },
@@ -85,7 +85,7 @@ export const ShortcutHelp = () => {
   const open = useNav((s) => s.helpOpen);
   const { setHelpOpen } = useShellActions();
 
-  // Only while open, like the jump menu: no lingering layer to take the next Escape.
+  // Only while open, like Mission Control: no lingering layer to take the next Escape.
   if (!open) return null;
 
   return (

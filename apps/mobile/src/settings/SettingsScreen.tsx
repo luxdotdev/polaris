@@ -3,7 +3,7 @@
  * Notifications holds the switch for when a constellation needs you, for every host, and opens
  * iOS Settings; each host's own switch is on its details sheet (ENG-561).
  */
-import { mobileFont, mobileType } from "@polaris/ui/tokens";
+import { mobileType } from "@polaris/ui/tokens";
 import {
   ActionSheetIOS,
   Linking,
@@ -43,6 +43,7 @@ import { ACCESSIBILITY_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { InboxBadge } from "../inbox/index.ts";
 import { usePolarisAccounts } from "../accounts/index.ts";
 import { PolarisAccountsPanel } from "./PolarisAccounts.tsx";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 const Row = ({
   Glyph,
@@ -194,14 +195,7 @@ export const SettingsScreen = ({
       </View>
       <View style={styles.panels}>
         <View style={[styles.panel, styles.appearance, panel]}>
-          <Text
-            style={[styles.kicker, { color: colours.textSubtle }]}
-            accessibilityRole="header"
-            accessibilityLabel="Appearance"
-            maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-          >
-            APPEARANCE
-          </Text>
+          <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>Appearance</SectionHeader>
           <View style={styles.cards} accessibilityRole="radiogroup">
             {THEME_CARDS.map((card) => (
               <ThemeCard key={card.name} {...card} />
@@ -250,13 +244,6 @@ const styles = StyleSheet.create({
   panel: { borderRadius: 22, borderWidth: 1 },
   appearance: { gap: 12, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 16 },
   links: { paddingHorizontal: 12, paddingVertical: 2 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-  },
   cards: { flexDirection: "row", gap: 12 },
   row: {
     flexDirection: "row",

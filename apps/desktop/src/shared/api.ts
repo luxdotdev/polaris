@@ -1,6 +1,9 @@
 import type { SettingsView } from "./settingsView.ts";
+import type { InstallFlowView } from "./installFlowView.ts";
 
 export type { SettingsView } from "./settingsView.ts";
+
+export type { InstallFlowView, InstallStepView } from "./installFlowView.ts";
 
 import type { CommandInstallView } from "./commandInstall.ts";
 /**
@@ -93,6 +96,7 @@ import type { VoiceRequestOutputs } from "./voiceContract.ts";
 import type { SessionRequestOutputs } from "./sessionContract.ts";
 import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
+import type { MemoryRequestOutputs } from "./memoryContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
 import type { ExposureRequestOutputs, ExposureSubscriptionItems } from "./exposureContract.ts";
 import type {
@@ -274,48 +278,6 @@ export interface WslDistrosView {
   readonly detail: string | null;
 }
 
-/** The install flow's step (`src/main/machines/installFlow.ts`). */
-export type InstallStepView =
-  | "idle"
-  | "checking"
-  | "approval"
-  | "dismissed"
-  | "installing"
-  | "ready"
-  | "blocked";
-
-export interface InstallFlowView {
-  readonly step: InstallStepView;
-  /** Checking or installing: what is happening now, for the progress line. */
-  readonly activity: string | null;
-  readonly offer: {
-    readonly platform: string;
-    readonly version: string;
-    readonly sha256: string;
-    readonly sizeBytes: number | null;
-  } | null;
-  readonly outcome: {
-    readonly kind: "current" | "newer" | "installed" | "upgraded";
-    readonly version: string;
-    readonly from: string | null;
-    readonly notes: ReadonlyArray<string>;
-    readonly adminCommand: string | null;
-  } | null;
-  readonly problem: {
-    readonly kind:
-      | "unsupported"
-      | "missing-build"
-      | "host-setup"
-      | "ssh"
-      | "failed"
-      | "task-conflict";
-    readonly message: string;
-    readonly command: string | null;
-    /** `task-conflict`: the Windows sign-in task, and the Polaris home it runs (null: not Polaris'). */
-    readonly conflict?: { readonly task: string; readonly otherHome: string | null };
-  } | null;
-}
-
 /** One machine in Settings: the local Host or a remote one by alias. */
 export interface MachineView {
   /** Null until update facts have loaded; updates never perform a first install. */
@@ -444,6 +406,7 @@ export interface RequestOutputs
     DiagnosticsRequestOutputs,
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
+    MemoryRequestOutputs,
     VulnerabilitiesRequestOutputs,
     ExposureRequestOutputs,
     VoiceRequestOutputs,

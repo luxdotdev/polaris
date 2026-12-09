@@ -172,7 +172,7 @@ const make = Effect.gen(function* () {
     const committed = store.commit({
       commandId: null,
       readTurnAssignment: options?.readTurnAssignment ? sessionId : undefined,
-      decide: (model, _staged, assigned) => {
+      decide: (model, _protect, _staged, assigned) => {
         const record = model.sessions.get(sessionId);
 
         return Effect.succeed(f(record, model, assigned));

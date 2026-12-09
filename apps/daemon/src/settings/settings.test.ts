@@ -1,13 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describeSetting, setting, SettingsRpcs, ReviewerSettings } from "@polaris/protocol";
+import {
+  describeSetting,
+  setting,
+  SettingsRpcs,
+  ReviewerSettings,
+  SHARED_MEMORY_ENABLED_KEY,
+  NotGranted,
+} from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { RpcTest } from "effect/rpc";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
 import { hostSettings, readGroup, writeGroup } from "./index.ts";
 import { checkRegistry } from "./registry.ts";
-import { settingsRpcHandlersAt } from "./rpc.ts";
+import { settingsAccessAt, settingsRpcHandlersAt } from "./rpc.ts";
+import { userActor } from "../transport/actor.ts";
 
 const roots: string[] = [];
 
@@ -51,6 +59,23 @@ test("CodexBar auto-detection is the default and can be disabled on this Host", 
   expect(() => store.set("usage.codexbar", "false")).toThrow();
   store.set("usage.codexbar", null);
   expect(hostSettings(path).get("usage.codexbar").value).toBeNull();
+});
+
+test("shared memory defaults off and only an enrolled Desktop App can opt in", async () => {
+  const { path, store } = fixture();
+  const key = SHARED_MEMORY_ENABLED_KEY;
+  const access = await Effect.runPromise(settingsAccessAt(() => path));
+
+  expect(store.get(key)).toMatchObject({ value: false, overridden: false, userOnly: true });
+
+  const refusal = await Effect.runPromise(
+    Effect.flip(access.set({ key, value: true }, userActor, false))
+  );
+
+  expect(refusal).toBeInstanceOf(NotGranted);
+  expect(store.get(key).value).toBe(false);
+  await Effect.runPromise(access.set({ key, value: true }, userActor, true));
+  expect(hostSettings(path).get(key)).toMatchObject({ value: true, overridden: true });
 });
 
 test("all old files migrate once, including partial files, overrides and unknown fields", () => {

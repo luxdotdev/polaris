@@ -9,7 +9,7 @@ import {
   type RiskFinding,
   type VerdictReason,
 } from "@polaris/protocol";
-import { mobileFont, mobileType } from "@polaris/ui/tokens";
+import { mobileType } from "@polaris/ui/tokens";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { counted, grouped } from "../home/model/format.ts";
@@ -27,6 +27,7 @@ import type { ThreadFocus } from "../thread/Row.tsx";
 import { contextOf, type OtherFile, type TurnContext } from "./context.ts";
 import { contextRows, summaryOf, type TurnFiles } from "./contextRows.ts";
 import { useSessionContext, useTurnFiles } from "./useSessionContext.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 export interface ContextPaneProps {
   readonly hostId: string;
@@ -89,7 +90,7 @@ const Also = ({
 
   return (
     <View style={styles.also}>
-      <Text style={styles.alsoTitle}>Also in turn {context.turnNumber}</Text>
+      <SectionHeader style={styles.alsoTitle}>Also in turn {context.turnNumber}</SectionHeader>
       {context.also.slice(0, ALSO_LIMIT).map((file) => {
         const diff = counts.find((f) => f.diff.name === file.path);
 
@@ -265,7 +266,7 @@ export const ContextView = ({
     return (
       <View style={styles.pane}>
         <Text style={styles.empty}>
-          {connecting ? "Connecting…" : "Tap a step, file or finding and it shows here."}
+          {connecting ? "Connecting…" : "Tap a tool call, file or finding to inspect it."}
         </Text>
       </View>
     );
@@ -329,16 +330,7 @@ const useStyles = themedStyles((colours) => ({
     borderColor: colours.hairline,
     backgroundColor: colours.well,
   },
-  alsoTitle: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    textTransform: "uppercase",
-    color: colours.textSubtle,
-    paddingBottom: 8,
-  },
+  alsoTitle: { paddingBottom: 8 },
   alsoRow: {
     flexDirection: "row",
     alignItems: "center",

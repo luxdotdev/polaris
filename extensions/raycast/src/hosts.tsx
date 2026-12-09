@@ -102,7 +102,18 @@ const usePairings = () => {
 const routeName = (stored: StoredPairing) => {
   const { url } = stored.pairing;
 
-  return url === null ? "This Mac, over the Daemon's socket" : (URL.parse(url)?.host ?? url);
+  return url === null ? "This Mac (local)" : (URL.parse(url)?.host ?? url);
+};
+
+const connectionAccessory = (
+  connection: ReturnType<typeof connectionState> | null,
+  failure: ReturnType<typeof describeFailure> | null
+): ReadonlyArray<List.Item.Accessory> => {
+  if (connection === null) return [{ text: "Connecting…" }];
+
+  if (connection === "connected") return [];
+
+  return [{ tag: CONNECTION_LABEL[connection], tooltip: failure?.message ?? null }];
 };
 
 const PairingItem = (props: {
@@ -139,9 +150,7 @@ const PairingItem = (props: {
         ...(state?.info == null
           ? []
           : [{ text: `Polaris ${state.info.daemonVersion}`, tooltip: state.info.hostname }]),
-        connection === null
-          ? { text: "Connecting…" }
-          : { tag: CONNECTION_LABEL[connection], tooltip: failure?.message ?? null },
+        ...connectionAccessory(connection, failure),
       ]}
       actions={
         <ActionPanel>

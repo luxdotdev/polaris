@@ -25,7 +25,7 @@ export interface MachineBarProps extends Omit<HTMLAttributes<HTMLElement>, "onSe
   readonly machines: readonly Machine[];
   readonly selected?: string;
   readonly onSelect?: (id: string) => void;
-  /** Shows "Add machine" (or the given label) at the end. */
+  /** Shows "Add host" (or the given label) at the end. */
   readonly onAdd?: () => void;
   readonly addLabel?: string;
 }
@@ -39,7 +39,7 @@ export function MachineBar({
   selected,
   onSelect,
   onAdd,
-  addLabel = "Add machine",
+  addLabel = "Add host",
   className,
   ...props
 }: MachineBarProps) {

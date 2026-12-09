@@ -1,8 +1,8 @@
 import { TurnFlow } from "../../components/docs/diagrams/turn-flow";
 
-You can quit the Desktop App, put your laptop to sleep, or lose Wi-Fi in the middle of a turn. An agent on a server keeps working through all of it. When you come back, the conversation shows where the agent is now, not where you left it.
+You can quit the Desktop App, put your laptop to sleep, or lose Wi-Fi in the middle of a turn. An agent on a remote host keeps working through all of it. When you come back, the conversation shows what the agent did while you were away.
 
-This works because agents run on hosts, not in the app. Each host runs a daemon, and the daemon keeps the agent sessions on that host alive. The Desktop App and the Mobile App only show the agent sessions and send your messages. As a result, an agent on a server that stays on keeps working when you close your laptop.
+This works because agents run on hosts. Each host runs a daemon, and the daemon keeps the agent sessions on that host alive. The Desktop App and the Mobile App only show the agent sessions and send your messages. As a result, an agent on a remote host that stays on keeps working when you close your laptop.
 
 ## The parts of Polaris
 
@@ -32,16 +32,16 @@ A remote agent, such as Claude on the web, is not a client: it reaches the hosts
 
 ## Why no message is lost or repeated
 
-A client never stores your agent sessions. Each daemon keeps a log of every event on its host, and each event has a sequence number. A client reads events from that log and remembers the last sequence number that it saw. If the connection drops, the client asks for every event after that number when it reconnects. As a result, no event is lost, and no event arrives twice.
+The host keeps the full record of each agent session. The apps only show it, so every app you connect sees the same conversation, in the same order. When an app reconnects, it picks up from the last thing it showed you.
 
-One turn travels this path:
+One turn goes like this:
 
-1. You type a prompt in the Desktop App. The app sends it as a command to the daemon on the host where the agent session runs.
-2. The daemon checks the command against the session's state. It writes the new turn to its event log, and only then answers the app.
-3. The daemon gives the turn to the harness. Each finished item, such as a command, an edit, or a message, goes into the log with its own sequence number.
-4. Every connected client receives the same events in the same order.
-5. If your laptop loses the network, the agent keeps working on the host, and the daemon keeps logging events.
-6. When the Desktop App reconnects, it asks for every event after the last number it saw. The daemon sends the missed events, then continues live. If you quit the app instead, it loads a fresh snapshot of the session when it opens again.
+1. You type a prompt in the Desktop App and send it to the host where the agent session runs.
+2. The host checks that the agent session can take the prompt, saves the turn, and only then confirms it to the app.
+3. The harness works. Each command, edit and message appears in the conversation as soon as it finishes.
+4. Every app connected to the host, such as the Mobile App, shows the same items in the same order.
+5. If your laptop loses the network, the agent keeps working on the host. The host saves each finished item of the conversation.
+6. When the Desktop App reconnects, it shows what you missed, then follows the turn live again. If you quit the app instead, it opens the session at its latest turns, and loads older turns as you scroll up.
 
 <TurnFlow />
 
@@ -62,7 +62,7 @@ If a daemon restarts during a turn, the turn ends as interrupted. Polaris does n
 - An agent session that was in a turn goes to Needs You. You decide whether to continue it.
 - The other live agent sessions go to Dormant. Each one resumes when you send its next prompt.
 
-<Callout kind="tip" title="Keep long work on a server">
+<Callout kind="tip" title="Keep long work on a remote host">
   If an agent must work overnight, run it on a remote host that stays on. Your laptop can sleep, and the Mobile App still notifies you when the agent needs you.
 </Callout>
 

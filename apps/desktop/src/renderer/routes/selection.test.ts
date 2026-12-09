@@ -133,7 +133,7 @@ describe("a hidden Workspace", () => {
     expect(hidden(nav, "machines").workspaceId).toEqual(WorkspaceId.make("h"));
   });
 
-  test("opens with its session when that session is chosen (the inbox, the jump menu)", () => {
+  test("opens with its session when that session is chosen (the inbox, Mission Control)", () => {
     const s = hidden({ hostKey: "home", sessionId: SessionId.make("h1") }, "workspaces");
 
     expect([s.workspaceId, s.sessionId]).toEqual([WorkspaceId.make("h"), SessionId.make("h1")]);

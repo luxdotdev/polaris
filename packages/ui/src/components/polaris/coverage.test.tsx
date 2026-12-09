@@ -55,6 +55,10 @@ describe("HostStateCard", () => {
       />
     );
 
+    expect(
+      container.querySelector("[data-slot=host-state-card]")?.getAttribute("data-reason")
+    ).toBe("host-key-unknown");
+    expect(container.textContent).not.toContain("host-key-unknown");
     expect(container.querySelectorAll("[data-variant=primary]").length).toBe(1);
     expect(container.querySelector("[data-slot=code-well]")?.textContent).toBe("ssh linux-vm");
   });
@@ -287,7 +291,7 @@ describe("MachineBar", () => {
     expect(getByRole("button", { name: /Linux VM/ }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(getByRole("button", { name: /MacBook Pro/ }));
     expect(onSelect).toHaveBeenCalledWith("mbp");
-    fireEvent.click(getByRole("button", { name: /Add machine/ }));
+    fireEvent.click(getByRole("button", { name: /Add host/ }));
     expect(onAdd).toHaveBeenCalledTimes(1);
   });
 });

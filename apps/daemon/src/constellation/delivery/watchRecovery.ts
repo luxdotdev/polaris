@@ -45,7 +45,12 @@ export const launchWatch = Effect.fnUntraced(function* (commit: CommitResult, re
     ? `Navigator Watch Turn ${turn.id}: redelivered after a Daemon restart; ignore any work already done, and finish anything still outstanding.\n\n${turn.prompt}`
     : turn.prompt;
 
-  yield* (yield* ConstellationSessionEffects).runTurn(turn, prompt);
+  // A redelivered Watch Turn continues; it attaches no fresh startup context (ENG-1278).
+  yield* (yield* ConstellationSessionEffects).runTurn(
+    turn,
+    prompt,
+    restart ? "continue" : "new-turn"
+  );
 });
 
 export const resumeQueuedWatch = (sessionId: SessionId, turnId: TurnId) =>

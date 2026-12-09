@@ -1,4 +1,6 @@
-import type { TurnId } from "@polaris/protocol";
+import type { SessionId, TurnId } from "@polaris/protocol";
+import { Effect } from "effect";
+import type { ProtectTransfer } from "../../store/EventStore.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import {
   userQuestionKey,
@@ -9,6 +11,8 @@ import { frameText } from "./framing.ts";
 import { watchPending, watchPrompt, watchQuestion, watchSignalText } from "./watch.ts";
 import { watchMessageExcerpt } from "./watchContent.ts";
 import type { recoveryPrefix } from "./watchSteer.ts";
+import type { WorkerText } from "../statusPrivacy.ts";
+import { renderLocalText } from "./renderText.ts";
 
 /** JSON-encoded UTF-8, leaving headroom for the Turn envelope, receipts and Harness framing. */
 export const WATCH_PROMPT_BYTES = 128 * 1024;
@@ -66,6 +70,8 @@ interface PageInput {
   readonly message: (id: TurnId) => string | undefined;
   readonly status: string;
   readonly steered: boolean;
+  /** The privacy check renderLocalText hands the page; absent reads every author. */
+  readonly workerText?: WorkerText | undefined;
 }
 
 const oversizedQuestionExcerpt = (text: string) =>
@@ -75,12 +81,12 @@ const questionItems = (record: ConstellationRecord, input: PageInput, budget: Pa
   const items = input.pending.questions.map((question) => {
     const key = userQuestionKey(question.attemptId, question.question.id);
     const recovered = input.recovery?.questionKeys.has(key) === true;
-    const whole = watchQuestion(record, question, recovered);
+    const whole = watchQuestion(record, question, recovered, undefined, input.workerText);
 
     // Shorten only questions that cannot fit even on a page of their own.
     const text =
       entryBytes(whole, key) > budget.capacity
-        ? watchQuestion(record, question, recovered, oversizedQuestionExcerpt)
+        ? watchQuestion(record, question, recovered, oversizedQuestionExcerpt, input.workerText)
         : whole;
 
     return { key, recovered, text };
@@ -149,7 +155,7 @@ const contextQuestions = (record: ConstellationRecord, input: PageInput, budget:
   );
 
   return budget.take(
-    context.map((q) => watchQuestion(record, q, false, watchMessageExcerpt)),
+    context.map((q) => watchQuestion(record, q, false, watchMessageExcerpt, input.workerText)),
     (text) => entryBytes(text)
   );
 };
@@ -248,3 +254,22 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
 
   return { prefix, prompt: render(clipStatus(status, bytesLeft)), more, final };
 };
+
+export type WatchPage = ReturnType<typeof watchPage>;
+
+/** Render the page under the writer's privacy check; the last render is the one admitted. */
+export const renderWatchPage = Effect.fnUntraced(function* (
+  recipient: SessionId,
+  protect: ProtectTransfer,
+  render: (allow: WorkerText) => WatchPage
+) {
+  let page: WatchPage | undefined;
+
+  yield* renderLocalText(recipient, protect, (allow) => {
+    page = render(allow);
+
+    return page.prompt;
+  });
+
+  return page ?? render(() => false);
+});

@@ -28,8 +28,8 @@ const OUTCOME_WORDS = {
   "not-found": "wasn't found",
   error: "answered with an error",
   unreachable: "didn't answer",
-  "awaiting-approval": "waits on an Origin Approval",
-  denied: "wasn't allowed by its Origin Approval",
+  "awaiting-approval": "waits on an origin approval",
+  denied: "wasn't allowed by its origin approval",
   skipped: "wasn't sent",
 } as const;
 
@@ -120,10 +120,7 @@ const VulnerabilityCard = ({ props }: { readonly props: DetailProps }) => {
     <section className="flex flex-col gap-2.5" data-testid="exposure-vulnerability">
       <Kicker>Vulnerability</Kicker>
       {v === null ? (
-        <p className="text-caption text-text-subtle">
-          None linked. A route that differs from the code is worth a look, but not every one is a
-          flaw.
-        </p>
+        <p className="text-caption text-text-subtle">No linked vulnerability.</p>
       ) : (
         <div className="ring-hairline rounded-row flex flex-col gap-1.5 px-3 py-2.5 ring-1 ring-inset">
           <div className="flex min-w-0 items-center gap-2">

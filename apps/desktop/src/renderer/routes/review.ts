@@ -1,7 +1,7 @@
 /**
  * What Review shows: the pull request list with no subject open, or one subject. The PR
- * list, Needs You's Reviews group, the jump menu and review-request notifications open a
- * pull request with `openPull`; ⌘↵ in the jump menu opens an Agent Session's Turns with
+ * list, Needs You's Reviews group, Mission Control and review-request notifications open a
+ * pull request with `openPull`; ⌘↵ in Mission Control opens an Agent Session's Turns with
  * `openSessionReview`. The Review view (`PullReview` slot) reads `useReviewSubject`.
  */
 import type { SessionId, TurnId } from "@polaris/protocol";

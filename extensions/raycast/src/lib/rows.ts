@@ -22,7 +22,7 @@ export interface SessionRow {
 }
 
 export interface SessionSection {
-  readonly title: "Needs You" | "Working" | "Idle" | "Archived";
+  readonly title: "Needs you" | "Working" | "Idle" | "Archived";
   readonly rows: ReadonlyArray<SessionRow>;
 }
 
@@ -58,7 +58,7 @@ const rowOf = (view: HostView, entry: SessionEntry, pinned: ReadonlySet<string>)
 const sectionOf = (entry: SessionEntry): SessionSection["title"] => {
   const { state } = entry.session;
 
-  if (sessionNeedsYou(entry)) return "Needs You";
+  if (sessionNeedsYou(entry)) return "Needs you";
 
   if (state === "working" || state === "starting") return "Working";
 
@@ -68,7 +68,7 @@ const sectionOf = (entry: SessionEntry): SessionSection["title"] => {
 const byRecency = (a: SessionRow, b: SessionRow) =>
   Number(b.pinned) - Number(a.pinned) || b.lastTurnAt.localeCompare(a.lastTurnAt);
 
-const ORDER: ReadonlyArray<SessionSection["title"]> = ["Needs You", "Working", "Idle", "Archived"];
+const ORDER: ReadonlyArray<SessionSection["title"]> = ["Needs you", "Working", "Idle", "Archived"];
 
 export const sessionSections = (
   views: ReadonlyArray<HostView>,

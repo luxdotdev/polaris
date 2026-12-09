@@ -188,6 +188,8 @@ then `structuredContent.pending` is always `false`.
 
 ### `session`
 
+Sessions fenced by private Shared Memory are not listed in `hosts` or available through `session` or `delegate {session, prompt}`. Owner access in Polaris is unchanged.
+
 Description, as served: *Read an agent session on one of the user's hosts: its state, what it
 changed (each file's +/- lines and a unified diff since it started, cut to fit) and the end of
 its transcript. With file, one changed file's whole diff. With wait (up to 45 seconds) the call

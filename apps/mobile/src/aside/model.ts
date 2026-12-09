@@ -80,7 +80,7 @@ export const clearedLine = (aside: Aside): string => {
 
 /** Why the last ask, stop or clear failed, as the sheet says it. */
 export const failureLine = (failure: AsideFailure, host: string): string => {
-  if (failure.unsupported) return `The daemon on ${host} doesn't answer asides yet`;
+  if (failure.unsupported) return `Polaris on ${host} needs an upgrade to answer asides`;
 
   if (failure.refused === "no-transcript") return "Nothing to answer from yet: no turn has run";
 

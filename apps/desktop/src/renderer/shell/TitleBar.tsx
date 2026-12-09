@@ -14,7 +14,7 @@ import { isWindows } from "../../shared/platform.ts";
 import { useRequestedCount } from "../features/pulls/store.ts";
 import { NeedsYouPopover, useNeedsYouCount } from "../features/needs-you/index.ts";
 import { useTracesUnavailable } from "../features/traces/index.ts";
-import { jumpCopy } from "../features/jump/copy.ts";
+import { MISSION_CONTROL_COPY } from "../features/mission-control/index.ts";
 import { useSelection, useShellActions } from "./hooks.ts";
 import { preloadEditor } from "../features/editor/preload.ts";
 import { modeWarmup } from "../app/warmModes.ts";
@@ -30,7 +30,7 @@ const reachForModes = () => {
  * The title bar (DESIGN.md, Titlebar; Chrome redesign): on the ground with no fill. On macOS
  * the lockup after the traffic lights; on Windows the lockup as the app menu, with the native
  * caption buttons over the right end. Then the mode pill tabs (⌘1–6), the offline indicator,
- * the jump pill (K) and, outside Review, New session (⌘N) in Starlight. While Settings is open
+ * Mission Control's field (K) and, outside Review, New session (⌘N) in Starlight. While Settings is open
  * no mode is selected; picking one leaves Settings for it. The switch holds the views Settings →
  * Views shows; a hidden view opened elsewhere sits dashed at its end until the user leaves it.
  */
@@ -125,7 +125,7 @@ export const TitleBar = () => {
         className="app-no-drag bg-panel text-body text-text-faint flex h-[34px] w-[300px] shrink-0 cursor-default items-center gap-2.5 rounded-full pr-1.5 pl-3.5"
       >
         <SearchIcon size={14} />
-        <span className="flex-1 truncate text-left">{jumpCopy(mode).placeholder}</span>
+        <span className="flex-1 truncate text-left">{MISSION_CONTROL_COPY.field}</span>
         <Kbd>K</Kbd>
       </button>
       {/* Review has no New session (Paper R1); ⌘N still starts one. */}

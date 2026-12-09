@@ -36,9 +36,8 @@ import { WorktreeSetupService } from "../setup/index.ts";
 import { newTurn } from "./turns.ts";
 import { ConstellationDefaultsPath } from "../defaults.ts";
 import { InspectionCheckouts } from "../inspection/checkout.ts";
-import { InspectorLogbookReader, inspectionRunnerLayer } from "../inspection/runner.ts";
+import { inspectionRunnerLayer } from "../inspection/runner.ts";
 import { type BranchStatusService, ConstellationBranchStatus } from "../transfers/branches.ts";
-import { readLogbook } from "../logbook/index.ts";
 
 export const WORKER = SessionId.make("worker");
 
@@ -182,27 +181,12 @@ export const fakeWorkerAdmission = Effect.fnUntraced(function* (
   );
 });
 
-/** The runner as the Daemon composes it, reading the Logbook from the same store. */
 const inspectionRunner = inspectionRunnerLayer.pipe(
   Layer.provide(
     Layer.succeed(InspectionCheckouts)({
       open: () => Effect.succeed("/tmp/fake-inspection-checkout"),
       release: () => Effect.void,
     })
-  ),
-  Layer.provide(
-    Layer.effect(
-      InspectorLogbookReader,
-      Effect.gen(function* () {
-        const store = yield* EventStore;
-
-        return (constellationId, taskId) =>
-          readLogbook(store, { kind: "user" }, { constellationId, taskId }).pipe(
-            Effect.map((page) => page.entries),
-            Effect.orDie
-          );
-      })
-    )
   ),
   Layer.provide(
     Layer.effect(

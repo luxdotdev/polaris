@@ -2,6 +2,7 @@
 import {
   CommandRejected,
   ExtensionTokenRejected,
+  type GrantKind,
   HostUnreachable,
   InvalidPairing,
   NotFound,
@@ -10,13 +11,23 @@ import {
   VoiceError,
 } from "@polaris/sdk";
 
+const GRANT_LABEL: Readonly<Record<GrantKind, string>> = {
+  read: "read",
+  comment: "comment",
+  approve: "approve",
+  turn: "send turns",
+  start: "start agent sessions",
+  voice: "voice",
+  settings: "change settings",
+};
+
 export const describeError = (cause: unknown, hostName: string): string => {
   const error = cause;
 
   if (error instanceof NotGranted)
     return error.needed === null
       ? "Extensions can't do that"
-      : `Not allowed: pair again with the ${error.needed} grant`;
+      : `Not allowed: pair again with the ${GRANT_LABEL[error.needed]} grant`;
 
   if (error instanceof ExtensionTokenRejected)
     return error.reason === "revoked"

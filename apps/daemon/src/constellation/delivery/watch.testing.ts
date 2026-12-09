@@ -3,6 +3,7 @@ import {
   ConstellationSettings,
   DomainEvent,
   SessionId,
+  TurnItem,
   Workspace,
 } from "@polaris/protocol";
 import { Clock, Effect } from "effect";
@@ -11,7 +12,7 @@ import { AT, C, CID, WS } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { navigatorLeadId } from "../navigator/index.ts";
 import { Constellations } from "../service.ts";
-import { session, WORKER } from "./testing.ts";
+import { finish, send, session, WORKER } from "./testing.ts";
 
 export const NAV = SessionId.make("navigator");
 
@@ -61,4 +62,43 @@ export const navigated = Effect.gen(function* () {
       operations: [],
     })
   );
+});
+
+export const user = { kind: "user" as const };
+
+export const leadSays = Effect.fnUntraced(function* (text: string) {
+  const store = yield* EventStore;
+  const turn = (yield* store.model).sessions.get(LEAD)!.turns.find((t) => t.status === "working")!;
+  yield* store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.TurnItemCompleted.make({
+          sessionId: LEAD,
+          turnId: turn.id,
+          subagentId: null,
+          item: TurnItem.cases.AssistantMessage.make({ id: crypto.randomUUID(), text }),
+        }),
+      ]),
+  });
+
+  return turn.id;
+});
+
+/** The Lead's working Turn says `text` and ends. */
+export const leadEnds = Effect.fnUntraced(function* (text: string) {
+  const id = yield* leadSays(text);
+  yield* finish(LEAD, "completed", yield* clock);
+
+  return id;
+});
+
+export const leadTurn = Effect.fnUntraced(function* (text: string) {
+  yield* send(LEAD, "Continue");
+
+  return yield* leadEnds(text);
+});
+
+export const record = Effect.gen(function* () {
+  return (yield* (yield* EventStore).model).constellations.get(CID)!;
 });

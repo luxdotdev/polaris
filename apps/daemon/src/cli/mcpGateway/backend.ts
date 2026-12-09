@@ -14,8 +14,8 @@ export interface ToolInfo {
 
 export interface Backend {
   readonly name: string;
-  /** The backend's tools; rejects with the reason it can't be reached. */
-  readonly tools: () => Promise<ReadonlyArray<ToolInfo>>;
+  /** The backend's tools, refreshed if none of the cached tools match. */
+  readonly tools: (matches: (tool: ToolInfo) => boolean) => Promise<ReadonlyArray<ToolInfo>>;
   /** A `tools/call` result as the backend sent it. */
   readonly call: (tool: string, args: JsonObject, signal: AbortSignal) => Promise<Json>;
   readonly close: () => void;
@@ -75,10 +75,44 @@ const listTools = async (conn: Connection, signal: AbortSignal) => {
 
 const reasonOf = (error: Error) => error.message || "it failed to start";
 
+interface Listing {
+  readonly tools: ReadonlyArray<ToolInfo>;
+  readonly revision: number;
+}
+
+interface PendingListing {
+  readonly revision: number;
+  readonly result: Promise<ReadonlyArray<ToolInfo>>;
+}
+
+interface ToolCache {
+  revision: number;
+  listing: Listing | null;
+  pending: PendingListing | null;
+}
+
 interface Ready {
   readonly conn: Connection;
-  readonly tools: ReadonlyArray<ToolInfo>;
+  readonly cache: ToolCache;
 }
+
+const refresh = ({ conn, cache }: Ready, signal: AbortSignal) => {
+  const revision = cache.revision;
+
+  const result = listTools(conn, signal)
+    .then((tools) => {
+      cache.listing = { tools, revision };
+
+      return tools;
+    })
+    .finally(() => {
+      cache.pending = null;
+    });
+
+  cache.pending = { revision, result };
+
+  return result;
+};
 
 export const lazyBackend = (
   spec: BackendSpec,
@@ -86,7 +120,7 @@ export const lazyBackend = (
   options: BackendOptions = DEFAULT_BACKEND_OPTIONS
 ): Backend => {
   let ready: Promise<Ready> | null = null;
-  let live: Connection | null = null;
+  let live: Ready | null = null;
   let failed: { readonly reason: string; readonly at: number } | null = null;
 
   const fail = (reason: string) => {
@@ -95,11 +129,20 @@ export const lazyBackend = (
   };
 
   const start = async (): Promise<Ready> => {
-    const conn = connect(spec, (reason) => {
-      if (live === conn) fail(reason);
-    });
+    const cache: ToolCache = { revision: 0, listing: null, pending: null };
 
-    live = conn;
+    const conn = connect(
+      spec,
+      (reason) => {
+        if (live?.conn === conn) fail(reason);
+      },
+      () => {
+        cache.revision++;
+      }
+    );
+
+    const state = { conn, cache };
+    live = state;
     const timeout = AbortSignal.timeout(options.startTimeoutMs);
 
     try {
@@ -114,7 +157,9 @@ export const lazyBackend = (
       );
       conn.notify("notifications/initialized");
 
-      return { conn, tools: await listTools(conn, timeout) };
+      await refresh(state, timeout);
+
+      return state;
     } catch (error) {
       conn.close();
       throw timeout.aborted ? new CallError("it took too long to start") : error;
@@ -138,11 +183,36 @@ export const lazyBackend = (
     return ready;
   };
 
+  const tools: Backend["tools"] = async (matches) => {
+    const previous = live?.cache.listing;
+    const state = await get();
+    const { cache } = state;
+    const { listing, revision, pending } = cache;
+
+    // A list fetched during this lookup already counts as its refresh.
+    if (
+      listing !== null &&
+      listing.revision === revision &&
+      (listing !== previous || listing.tools.some(matches))
+    )
+      return listing.tools;
+
+    if (pending !== null && pending.revision < revision) {
+      // Neither a result nor an error from the older listing answers this lookup.
+      await pending.result.catch(() => {});
+      const updated = cache.listing;
+
+      if (updated !== null && updated.revision >= revision) return updated.tools;
+    }
+
+    return cache.pending?.result ?? refresh(state, AbortSignal.timeout(options.startTimeoutMs));
+  };
+
   return {
     name: spec.name,
-    tools: async () => (await get()).tools,
+    tools,
     call: async (tool, args, signal) =>
       (await get()).conn.request("tools/call", { name: tool, arguments: args }, signal),
-    close: () => live?.close(),
+    close: () => live?.conn.close(),
   };
 };

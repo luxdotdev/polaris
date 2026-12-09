@@ -138,6 +138,8 @@ export * from "./wire.ts";
 
 export * from "./constellation/index.ts";
 
+export * from "./unseen.ts";
+
 export * from "./resources.ts";
 
 export * from "./files.ts";
@@ -175,6 +177,12 @@ export * from "./vulnerabilityToolView.ts";
 export * from "./schemaDiff.ts";
 
 export * from "./settings.ts";
+
+export * from "./sharedMemory.ts";
+
+export * from "./sharedMemoryToolOutcome.ts";
+
+export * from "./sharedMemoryRpcs.ts";
 
 export * from "./commandAnnotations.ts";
 

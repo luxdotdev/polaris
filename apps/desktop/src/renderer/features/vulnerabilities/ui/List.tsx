@@ -83,8 +83,8 @@ const WaitingDetail = ({ v }: { readonly v: Vulnerability }) => {
 
   return (
     <span className="min-w-0 truncate">
-      Still open · fixed on {fix === undefined ? "" : runnerLabel(fix.harness, fix.model)}; a sweep
-      on another model confirms it
+      Still open · fixed on {fix === undefined ? "" : runnerLabel(fix.harness, fix.model)} ·
+      awaiting confirmation
     </span>
   );
 };
@@ -175,8 +175,8 @@ export const VulnerabilityList = ({
           </p>
         ),
         "waiting-heading": () => (
-          <div className="px-2.5 pt-3 pb-1" aria-label="Fix recorded, waiting">
-            <Kicker>Fix recorded · waiting for another model</Kicker>
+          <div className="px-2.5 pt-3 pb-1" aria-label="Awaiting confirmation">
+            <Kicker>Awaiting confirmation</Kicker>
           </div>
         ),
         hidden: ({ text }) => (

@@ -33,8 +33,8 @@ export const developerModeSwitch = (
     checked: enabled,
     locked: false,
     caption: enabled
-      ? "On for all your hosts · Polaris records its own traces and shows its daemon sources"
-      : "Off · for building Polaris itself: its own traces and daemon sources",
+      ? "Polaris records its own traces and shows its daemon sources on all hosts"
+      : "For building Polaris itself: records its own traces and shows its daemon sources",
   };
 };
 
@@ -59,7 +59,7 @@ const workspaceName = (
 const factOf = (names: ReadonlyMap<string, string>, mode: Plain<DeveloperMode>) => {
   const name = workspaceName(names, mode);
 
-  if (name === null) return "No polaris workspace found";
+  if (name === null) return "No Polaris workspace found";
 
   return mode.polarisWorkspaceSource === "override"
     ? `${name} · chosen`

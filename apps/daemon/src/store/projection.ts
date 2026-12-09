@@ -173,6 +173,7 @@ const upsertSession = (sql: SqlClient.SqlClient, record: SessionRecord | undefin
         workspace_id: record.session.workspaceId,
         state: record.session.state,
         title_locked: record.titleLocked ? 1 : 0,
+        unseen_since: record.unseenSince ?? null,
         data: SessionJson.encode(record.session),
       })}`;
 
@@ -192,7 +193,8 @@ const sameSessionRow = (before: SessionRecord | undefined, after: SessionRecord 
   before !== undefined &&
   after !== undefined &&
   before.session === after.session &&
-  before.titleLocked === after.titleLocked;
+  before.titleLocked === after.titleLocked &&
+  before.unseenSince === after.unseenSince;
 
 /** A session event rewrites its session's row when the fold changed it; `also` is what else it changes. */
 const sessionRow =
@@ -418,6 +420,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   SessionStateChanged: (event) => sessionRow(event.sessionId),
   SessionRenamed: (event) => sessionRow(event.sessionId),
   SessionPinned: (event) => sessionRow(event.sessionId),
+  SessionSeenChanged: (event) => sessionRow(event.sessionId),
   SessionResumeAtResetChanged: (event) => sessionRow(event.sessionId),
   SessionCursorUpdated: (event) => sessionRow(event.sessionId),
   SessionPermissionModeChanged: (event) => sessionRow(event.sessionId),
@@ -624,8 +627,13 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
     const workspaces = yield* sql<{ data: string }>`SELECT data FROM workspaces`;
     const worktrees = yield* sql<{ data: string }>`SELECT data FROM worktrees`;
 
-    const sessions = yield* sql<{ data: string; title_locked: number; reset_seat: string | null }>`
-      SELECT s.data, s.title_locked, CASE WHEN s.state = 'limited' THEN (
+    const sessions = yield* sql<{
+      data: string;
+      title_locked: number;
+      unseen_since: string | null;
+      reset_seat: string | null;
+    }>`
+      SELECT s.data, s.title_locked, s.unseen_since, CASE WHEN s.state = 'limited' THEN (
         SELECT json_extract(e.payload, '$.resetSeat') FROM events e
         WHERE e.session_id = s.id AND e.event_type = 'SessionStateChanged'
         ORDER BY e.sequence DESC LIMIT 1
@@ -703,6 +711,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
         session,
         limitResetSeat: row.reset_seat,
         titleLocked: row.title_locked === 1,
+        unseenSince: row.unseen_since ?? undefined,
         turns: turnsBySession.get(session.id) ?? [],
         pending: pendingBySession.get(session.id) ?? new Map(),
         subagents: subagentsBySession.get(session.id) ?? new Map(),

@@ -4,25 +4,23 @@ import { Button, cn, Kicker, type SessionState, StateIcon } from "@polaris/ui";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { InstrumentFigure, TickMeter, WellBody } from "./instrument";
 
-type LogRow = { readonly seq: number; readonly name: string; readonly detail: string };
+type LogRow = { readonly id: number; readonly name: string; readonly detail: string };
 
-/** The daemon's log for one agent session on devbox, turn 3's end then turn 4. */
+/** The conversation saved on devbox: turn 3's end, then turn 4. */
 const LOG: readonly LogRow[] = [
-  { seq: 1038, name: "TurnEnded", detail: "turn 3 · completed" },
-  { seq: 1039, name: "SessionStateChanged", detail: "idle" },
-  { seq: 1040, name: "TurnStarted", detail: "turn 4 · “Fix the flaky login test”" },
-  { seq: 1041, name: "SessionStateChanged", detail: "working" },
-  { seq: 1042, name: "TurnItemCompleted", detail: "command · bun test auth" },
-  { seq: 1043, name: "TurnItemCompleted", detail: "file change · src/auth.test.ts" },
-  { seq: 1044, name: "TurnItemCompleted", detail: "command · bun test auth" },
-  { seq: 1045, name: "TurnItemCompleted", detail: "message · “The test waited on a real timer…”" },
-  { seq: 1046, name: "TurnEnded", detail: "turn 4 · completed" },
-  { seq: 1047, name: "SessionStateChanged", detail: "idle" },
+  { id: 1, name: "Turn 3", detail: "finished" },
+  { id: 2, name: "Your message", detail: "“Fix the flaky login test”" },
+  { id: 3, name: "Command", detail: "bun test auth" },
+  { id: 4, name: "File change", detail: "src/auth.test.ts" },
+  { id: 5, name: "Command", detail: "bun test auth" },
+  { id: 6, name: "Message", detail: "“The test waited on a real timer…”" },
+  { id: 7, name: "Turn 4", detail: "finished" },
 ];
 
-const FIRST_SEQ = 1038;
+/** Items saved before turn 3 ended, shown as a count. */
+const EARLIER = 46;
 
-/** Rows the log well shows at once; older ones fold into a count. */
+/** Rows the well shows at once; older ones fold into a count. */
 const WINDOW = 5;
 
 /** Which link carries something in a step, and which way. */
@@ -33,9 +31,9 @@ type Step = {
   readonly title: string;
   readonly text: string;
   readonly hop: Hop;
-  /** How many LOG rows exist by the end of the step. */
+  /** How many LOG rows are saved by the end of the step. */
   readonly logged: number;
-  /** Rows to mark: new in this step, or replayed. */
+  /** Rows to mark: new in this step, or caught up. */
   readonly marked: readonly number[];
   readonly mark: "new" | "replayed";
   readonly delta: boolean;
@@ -48,89 +46,89 @@ const steps: readonly Step[] = [
   {
     name: "Send",
     title: "You send a message",
-    text: "You type a prompt in the Desktop App. The app sends it as a command to the daemon on devbox, the host where this agent session runs.",
+    text: "You type a prompt in the Desktop App. The app sends it to devbox, the host where this agent session runs.",
     hop: "send",
-    logged: 2,
+    logged: 1,
     marked: [],
     mark: "new",
     delta: false,
-    desktop: { seen: 1039, link: "connected" },
-    phone: 1039,
+    desktop: { seen: 1, link: "connected" },
+    phone: 1,
     state: "idle",
   },
   {
-    name: "Commit",
-    title: "The daemon commits the turn",
-    text: "The daemon checks the command against the session's state. It writes the new turn to its event log in one transaction, and each event gets the next sequence number. Only then does it answer the app.",
+    name: "Save",
+    title: "The host saves the turn",
+    text: "The daemon on devbox checks that the agent session can take the prompt, and saves the turn. Only then does it confirm the message to the app.",
     hop: "answer",
-    logged: 4,
-    marked: [1040, 1041],
+    logged: 2,
+    marked: [2],
     mark: "new",
     delta: false,
-    desktop: { seen: 1039, link: "connected" },
-    phone: 1039,
+    desktop: { seen: 2, link: "connected" },
+    phone: 1,
     state: "working",
   },
   {
     name: "Run",
-    title: "The harness works and reports",
-    text: "The daemon hands the turn to Claude Code. Text the agent is still writing goes out live and is never logged. Each finished item, such as a command, an edit or a message, is logged with its own sequence number.",
+    title: "The harness works",
+    text: "The daemon hands the turn to Claude Code. Text the agent is still writing shows live. Each finished item, such as a command, an edit or a message, is saved on the host.",
     hop: "report",
-    logged: 6,
-    marked: [1042, 1043],
+    logged: 4,
+    marked: [3, 4],
     mark: "new",
     delta: true,
-    desktop: { seen: 1039, link: "connected" },
-    phone: 1039,
+    desktop: { seen: 2, link: "connected" },
+    phone: 1,
     state: "working",
   },
   {
-    name: "Stream",
-    title: "Every client gets the same events",
-    text: "Each connected client follows the session's stream: the Desktop App over SSH, the Mobile App through the relay. Both get the same events in the same order, and each remembers the last sequence number it saw.",
+    name: "Show",
+    title: "Every app shows the same items",
+    text: "The Desktop App, over SSH, and the Mobile App, through the relay, show the same items in the same order.",
     hop: "fan-out",
-    logged: 6,
+    logged: 4,
     marked: [],
     mark: "new",
     delta: false,
-    desktop: { seen: 1043, link: "connected" },
-    phone: 1043,
+    desktop: { seen: 4, link: "connected" },
+    phone: 4,
     state: "working",
   },
   {
     name: "Drop",
     title: "The laptop loses the network",
-    text: "The agent runs on devbox, not in the app, so it keeps working. It finishes the turn, and the daemon logs every event as before. The Mobile App is still connected and sees them live.",
+    text: "The agent runs on devbox, so it keeps working and finishes the turn. The daemon saves each item as before. The Mobile App is still connected and shows them live.",
     hop: null,
-    logged: 10,
-    marked: [1044, 1045, 1046, 1047],
+    logged: 7,
+    marked: [5, 6, 7],
     mark: "new",
     delta: false,
-    desktop: { seen: 1043, link: "reconnecting" },
-    phone: 1047,
+    desktop: { seen: 4, link: "reconnecting" },
+    phone: 7,
     state: "idle",
   },
   {
-    name: "Resume",
-    title: "The app resumes where it stopped",
-    text: "The Desktop App reconnects and asks for every event after #1043. The daemon replays #1044 to #1047 from its log, then sends new events live. Nothing is missed and nothing arrives twice. If you quit the app instead, it starts from a fresh snapshot of the session.",
+    name: "Catch up",
+    title: "The app catches up",
+    text: "The Desktop App reconnects and gets the three items it missed, then follows the session live again. Nothing is missed, and nothing shows twice. If you quit the app instead, it opens the session at its latest turns.",
     hop: "replay",
-    logged: 10,
-    marked: [1044, 1045, 1046, 1047],
+    logged: 7,
+    marked: [5, 6, 7],
     mark: "replayed",
     delta: false,
-    desktop: { seen: 1047, link: "connected" },
-    phone: 1047,
+    desktop: { seen: 7, link: "connected" },
+    phone: 7,
     state: "idle",
   },
 ];
 
 /** What runs over the client link in each step, read top to bottom. */
 const CLIENT_LINK: Readonly<Record<Exclude<Hop, null | "report">, string>> = {
-  send: "↓ your message, as a command",
-  answer: "↑ answer: committed",
-  "fan-out": "↑ the same events, in order",
-  replay: "↑ every event after #1043, then live",
+  send: "↓ your message",
+  answer: "↑ saved",
+  "fan-out": "↑ the same items, in order",
+  replay: "↑ the 3 missed items, then live",
 };
 
 /** The link between two stations: a mono line, lit when the step's hop runs over it. */
@@ -177,6 +175,13 @@ function Station({
 
 const CLIENT_HOPS: readonly Hop[] = ["send", "answer", "fan-out", "replay"];
 
+/** What an app has shown, against what the host saved. */
+function caughtUp(seen: number, logged: number, link: Step["desktop"]["link"]): string {
+  if (seen >= logged) return "up to date";
+
+  return link === "reconnecting" ? `${logged - seen} missed` : `${logged - seen} on the way`;
+}
+
 /** Clients, the daemon and the harness, top to bottom, with the step's hop lit. */
 function Stations({ step }: { readonly step: Step }) {
   const clientSide = CLIENT_HOPS.includes(step.hop);
@@ -187,13 +192,13 @@ function Stations({ step }: { readonly step: Step }) {
     <div className="flex flex-col p-2">
       <Station
         name="Desktop App"
-        facts={[step.desktop.link, `seen #${step.desktop.seen}`]}
+        facts={[step.desktop.link, caughtUp(step.desktop.seen, step.logged, step.desktop.link)]}
         on={clientSide}
         mark={dot}
       />
       <Station
         name="Mobile App"
-        facts={["connected", `seen #${step.phone}`]}
+        facts={["connected", caughtUp(step.phone, step.logged, "connected")]}
         on={step.hop === "fan-out"}
         mark={dot}
       />
@@ -201,13 +206,13 @@ function Stations({ step }: { readonly step: Step }) {
         lit={clientSide}
         label={
           step.hop === null || step.hop === "report"
-            ? "↕ commands and events"
+            ? "↕ messages and items"
             : CLIENT_LINK[step.hop]
         }
       />
       <Station
         name="Daemon"
-        facts={["devbox", `log #${LOG[step.logged - 1]?.seq ?? 0}`]}
+        facts={["devbox", `${EARLIER + step.logged} items saved`]}
         on={step.hop !== null && step.hop !== "send"}
         mark={dot}
       />
@@ -237,18 +242,10 @@ function LogRowView({
   return (
     <li
       className={cn(
-        "grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-2 rounded-[8px] px-2 py-1.5 transition-colors duration-200",
+        "flex rounded-[8px] px-2 py-1.5 transition-colors duration-200",
         marked && "bg-fill-selected"
       )}
     >
-      <span
-        className={cn(
-          "tabular font-mono text-[12px] leading-[18px]",
-          marked ? "text-text-strong" : "text-text-subtle"
-        )}
-      >
-        #{row.seq}
-      </span>
       <span className="flex min-w-0 flex-col">
         <span className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2">
           <span
@@ -259,7 +256,7 @@ function LogRowView({
           >
             {row.name}
           </span>
-          {marked && mark === "replayed" ? <Kicker className="shrink-0">replayed</Kicker> : null}
+          {marked && mark === "replayed" ? <Kicker className="shrink-0">caught up</Kicker> : null}
         </span>
         <span className="text-caption text-text-subtle">{row.detail}</span>
       </span>
@@ -267,33 +264,34 @@ function LogRowView({
   );
 }
 
-/** The daemon's event log: the last rows, and live text that never enters it. */
-function EventLog({ step }: { readonly step: Step }) {
+/** The conversation saved on the host: the last rows, and text still being written. */
+function SavedItems({ step }: { readonly step: Step }) {
   const shown = LOG.slice(Math.max(0, step.logged - WINDOW), step.logged);
   const earlier = step.logged - shown.length;
 
   return (
     <div className="flex flex-col gap-1 p-2">
       <div className="flex items-center justify-between gap-2 px-2 pt-1">
-        <Kicker parts={["event log", "devbox"]} />
-        <span className="text-caption text-text-subtle">{`${FIRST_SEQ - 1 + earlier} earlier events`}</span>
+        <Kicker parts={["saved on", "devbox"]} />
+        <span className="text-caption text-text-subtle">{`${EARLIER + earlier} earlier items`}</span>
       </div>
       <ul className="flex min-h-[17rem] flex-col">
         {shown.map((row) => (
           <LogRowView
-            key={row.seq}
+            key={row.id}
             row={row}
-            marked={step.marked.includes(row.seq)}
+            marked={step.marked.includes(row.id)}
             mark={step.mark}
           />
         ))}
         {step.delta ? (
-          <li className="border-hairline mt-1 grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-2 rounded-[8px] border border-dashed px-2 py-1.5">
-            <span className="text-text-subtle font-mono text-[12px] leading-[18px]">live</span>
+          <li className="border-hairline mt-1 flex rounded-[8px] border border-dashed px-2 py-1.5">
             <span className="flex min-w-0 flex-col">
-              <span className="text-text-default font-mono text-[12px] leading-[18px]">Delta</span>
+              <span className="text-text-default font-mono text-[12px] leading-[18px]">
+                Writing…
+              </span>
               <span className="text-caption text-text-subtle">
-                text still being written · sent live, not logged
+                shown live · saved when the message is finished
               </span>
             </span>
           </li>
@@ -324,7 +322,7 @@ export function TurnFlow() {
       onKeyDown={onKey}
     >
       <InstrumentFigure
-        label="How a turn travels from a client to the daemon, the harness and back"
+        label="How a turn travels from the app to the host, the harness and back"
         header={{
           mark: <StateIcon state={step.state} harness="claude" />,
           title: "Fix the flaky login test",
@@ -333,7 +331,7 @@ export function TurnFlow() {
         wells={[
           <div key="flow" className="divide-hairline divide-y">
             <Stations step={step} />
-            <EventLog step={step} />
+            <SavedItems step={step} />
           </div>,
           <WellBody key="text">
             <div className="flex items-center justify-between gap-3">
@@ -354,7 +352,7 @@ export function TurnFlow() {
           </WellBody>,
         ]}
         footer={{
-          status: `log at #${LOG[step.logged - 1]?.seq ?? 0} · desktop ${step.desktop.link}`,
+          status: `${EARLIER + step.logged} items saved · desktop ${step.desktop.link}`,
           action: (
             <span className="flex gap-1.5">
               <Button

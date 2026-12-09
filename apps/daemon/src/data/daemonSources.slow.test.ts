@@ -9,6 +9,7 @@ import { developerMode, makeTestDeveloperMode } from "../traces/self/testing.ts"
 import { fileSecrets } from "../secrets/index.ts";
 import { sweepingEvents } from "../constellation/sweeps/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { privacyRecords } from "../sharedMemory/crossSession.testing.ts";
 import { DataSourceAccess } from "./access.ts";
 import { daemonSources } from "./daemonSources.ts";
 import { DataQueries, DataSources } from "./index.ts";
@@ -193,6 +194,30 @@ test("agents query a Daemon Source while Developer Mode is on, and lose it when 
       );
 
       expect(gone).toMatchObject({ code: "E-DATA-UNKNOWN-SOURCE" });
+    })
+  ));
+
+test("private fences restrict the state source for agents without restricting owner or other sources", () =>
+  withDaemon(({ queries, set }) =>
+    Effect.gen(function* () {
+      yield* set(on);
+      const { expose } = privacyRecords(yield* EventStore);
+      yield* expose(sessionId);
+      const source = "Daemon · state";
+      const sql = "SELECT body FROM events";
+
+      expect(yield* Effect.flip(queries.query({ ...agent, source, sql }))).toMatchObject({
+        code: "E-DATA-DENIED",
+      });
+      expect(
+        yield* Effect.flip(
+          queries.describe({ ...agent, tool: "describe", source, table: "events", sample: 1 })
+        )
+      ).toMatchObject({ code: "E-DATA-DENIED" });
+      expect((yield* queries.query({ sessionId, source, sql })).rows).toEqual([["first"]]);
+      expect((yield* queries.query({ ...agent, source: "Daemon · usage", sql })).rows).toEqual([
+        ["first"],
+      ]);
     })
   ));
 

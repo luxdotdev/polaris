@@ -2,8 +2,8 @@
  * Schema of the Daemon's SQLite database (`~/.polaris/state.sqlite`).
  *
  * `events` is the source of truth: a global, gapless `sequence` per Host.
- * Every other table is a projection of it (or a command receipt), written in
- * the same transaction as the events that change it.
+ * Projections and command receipts commit with their events. Durable local metadata
+ * such as read positions and private memory fences is not a projection.
  *
  * Projection rows keep the encoded domain object as JSON next to the columns
  * we filter on, so the read model loads without re-deriving it from events.
@@ -274,6 +274,20 @@ const vulnerabilities = Effect.gen(function* () {
   `;
 });
 
+const privateMemory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE IF NOT EXISTS private_memory_exposures (session_id TEXT PRIMARY KEY) WITHOUT ROWID`;
+});
+
+/** Unseen (ADR 0140): sessions logged before it start seen. Safe to run again. */
+const unseen = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const columns = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('sessions')`;
+
+  if (columns.some((column) => column.name === "unseen_since")) return;
+  yield* sql`ALTER TABLE sessions ADD COLUMN unseen_since TEXT`;
+});
+
 export const migrations = SqliteMigrator.fromRecord({
   "0001_event_store": init,
   "0002_subagents": subagents,
@@ -289,6 +303,8 @@ export const migrations = SqliteMigrator.fromRecord({
   "0010_comments": comments,
   "0011_queued_turns": queuedTurns,
   "0012_vulnerabilities": vulnerabilities,
+  "0013_private_memory": privateMemory,
+  "0014_unseen": unseen,
 });
 
 export const MigrationsLayer = SqliteMigrator.layer({ loader: migrations });

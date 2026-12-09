@@ -84,7 +84,7 @@ export const closeSubagent = (hostKey: string, sessionId: string) =>
 
 const STATUS = {
   working: "working",
-  completed: "done",
+  completed: "finished",
   failed: "failed",
   interrupted: "stopped",
 } as const;

@@ -1,46 +1,103 @@
-import type { SessionId } from "@polaris/protocol";
+import { type AttemptId, type ConstellationNotification, type SessionId } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { notificationLine } from "../delivery/format.ts";
+import { notificationSources, notificationState } from "../delivery/privateResults.ts";
 import { operatorRecipients } from "../heldMessages.ts";
+import { hasClaimText } from "../claimText.ts";
 import { statusOutline } from "../status.ts";
+import {
+  allowsSources,
+  attemptSource,
+  claimMetadata,
+  withheldQuestion,
+  sourcedText,
+  workerText,
+  type WorkerText,
+} from "../statusPrivacy.ts";
+
+const queuedLine = (
+  record: ConstellationRecord,
+  notice: ConstellationNotification,
+  allow: WorkerText
+) => {
+  const { id, item } = notice;
+
+  const line = notificationLine(record, notice);
+  const state = notificationState(record, item);
+
+  return `${id}: ${allowsSources(allow, notificationSources(record, notice), line !== state) ? line : state}`;
+};
+
+const gateLines = (record: ConstellationRecord, allow: WorkerText) =>
+  record.graph.attempts.flatMap((a) => {
+    if (
+      a.sessionId !== record.graph.leadSessionId ||
+      !(a.state === "working" || a.state === "blocked" || a.state === "review") ||
+      !record.graph.tasks.some((t) => t.id === a.taskId && t.kind === "gate")
+    )
+      return [];
+    const receipts = a.claim?.receipts ?? a.receipts;
+
+    return [
+      `Gate ${a.taskId} was in progress at handover: re-run it. Recorded receipts: ${JSON.stringify(allow(a.sessionId, receipts.length > 0) ? receipts : [])}`,
+    ];
+  });
 
 /** This structured header comes from the folded log even when the old Harness cannot summarize. */
 export const handoverHeader = (
   record: ConstellationRecord,
   to: SessionId,
   summary: string,
-  sessions: ReadonlyMap<SessionId, SessionRecord>
-) =>
-  [
-    `Polaris handover · ${record.graph.name} · revision ${record.graph.revision}`,
-    `You are the new Lead (${to}), replacing ${record.graph.leadSessionId}. Existing workers continue their Attempts.`,
-    statusOutline(record, sessions),
-    ...record.graph.attempts.flatMap((a) =>
-      a.sessionId === record.graph.leadSessionId &&
-      (a.state === "working" || a.state === "blocked" || a.state === "review") &&
-      record.graph.tasks.some((t) => t.id === a.taskId && t.kind === "gate")
-        ? [
-            `Gate ${a.taskId} was in progress at handover: re-run it. Recorded receipts: ${JSON.stringify(a.claim?.receipts ?? a.receipts)}`,
-          ]
+  sessions: ReadonlyMap<SessionId, SessionRecord>,
+  allow: WorkerText = (_, hasText) => !hasText
+) => {
+  const { graph } = record;
+  const source = (id: AttemptId) => attemptSource(graph.attempts, id);
+
+  return [
+    `Polaris handover · ${graph.name} · revision ${graph.revision}`,
+    `You are the new Lead (${to}), replacing ${graph.leadSessionId}. Existing workers continue their Attempts.`,
+    statusOutline(record, sessions, undefined, { workerText: allow }),
+    ...gateLines(record, allow),
+    "Claims awaiting review:",
+    ...graph.attempts.flatMap((a) => {
+      if (a.state !== "review") return [];
+
+      const claim =
+        a.claim === null || allow(a.sessionId, hasClaimText(a.claim))
+          ? a.claim
+          : claimMetadata(a.claim);
+
+      return [`${a.taskId} · ${a.id}: ${JSON.stringify(claim)}`];
+    }),
+    ...graph.attempts.flatMap((a) =>
+      a.state === "accepted" && a.mergedHead != null
+        ? [`${a.taskId} · ${a.id}: accepted ${a.mergedHead}`]
         : []
     ),
-    "Claims awaiting review:",
-    ...record.graph.attempts.flatMap((a) =>
-      a.state === "review" ? [`${a.taskId} · ${a.id}: ${JSON.stringify(a.claim)}`] : []
-    ),
     "Open questions:",
-    ...record.graph.openQuestions.map((q) => `${q.attemptId}: ${JSON.stringify(q.question)}`),
+    ...graph.openQuestions.map(
+      ({ attemptId, question }) =>
+        `${attemptId}: ${JSON.stringify(allow(source(attemptId), question.text !== "") ? question : withheldQuestion(question))}`
+    ),
     "Queued digest items (still queued):",
-    ...record.graph.pendingNotifications.map((n) => `${n.id}: ${notificationLine(record, n)}`),
+    ...graph.pendingNotifications.map((n) => queuedLine(record, n, allow)),
     "Every message in transit:",
     ...[...record.messages.values()].map((m) =>
-      JSON.stringify({ ...m, recipients: operatorRecipients(record, m) })
+      JSON.stringify({
+        ...m,
+        text: sourcedText(allow, record.operatorSources.get(m.id), m.text),
+        recipients: operatorRecipients(record, m),
+      })
     ),
-    ...[...record.peers].map(([id, m]) => JSON.stringify({ id, ...m })),
-    `Settings: ${JSON.stringify(record.graph.settings)}`,
+    ...[...record.peers].map(([id, m]) =>
+      JSON.stringify({ id, ...m, text: workerText(allow, source(m.from), m.text) })
+    ),
+    `Settings: ${JSON.stringify(graph.settings)}`,
     summary === ""
       ? "The previous Lead could not provide a summary. Continue from the recorded facts above."
       : `Previous Lead's summary:\n${summary}`,
     "Next: read status, review pending Claims and answer open questions. Resume oversight without restarting existing workers.",
   ].join("\n");
+};

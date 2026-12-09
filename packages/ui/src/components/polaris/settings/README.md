@@ -25,9 +25,9 @@ Spacing comes only from the density tokens (`gap`, `panel`, `section`), so every
 
 ## Cards
 
-**`SettingsCard`** is HS-D's instrument card. It takes `title`, an optional `aside` (a summary string or one control), an optional `status` (the footer's mono line), and an optional `action` (one `SettingsButton`). Its children are one or two wells.
+**`SettingsCard`** is HS-D's instrument card. It takes `title`, an optional `aside` (a summary string or one control), an optional `status` (the footer's sentence-case caption; mono caps are for 1–3 word labels only), and an optional `action` (one `SettingsButton`). Its children are one or two wells.
 
-**`SettingsWell`** is an inset well. Its rows get hairline dividers; pass `rows={false}` when the well holds free content such as instruments.
+**`SettingsWell`** is an inset well. Its rows get hairline dividers; pass `rows={false}` when the well holds free content such as instruments. It is flat inside a bordered card; pass `outlined` for a well that stands alone (on a shadow-only card or a bare panel), which keeps a hairline perimeter.
 
 ```tsx
 <SettingsCard title="While sessions run" aside="4 of 5 on"
@@ -64,7 +64,7 @@ Every row takes `title` and `caption` (one line each), plus `nested` (indents it
   options={[{ value: "default", label: "Branch only from the default branch", short: "Branch from default" }, …]} />
 ```
 
-**`SettingsHostRow`** takes `name`, `colour` (the host's own colour), `fact` (one mono line) and `offline`, with the control as its children. The lanes are fixed: the colour square, a 160px name, the fact, then the control. An offline host dims to 55% and shows a dashed "Not connected" where its control would be.
+**`SettingsHostRow`** takes `name`, `colour` (the host's own colour), `fact` (one mono line) and `offline`, with the control as its children. The lanes are fixed: the colour square, a 160px name, the fact, then the control. An offline host dims to 55% and shows a dashed "Offline" where its control would be.
 
 ```tsx
 <SettingsHostRow name="Mac Studio" colour={host.colour} fact="macOS arm64" offline={!connected}>

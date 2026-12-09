@@ -148,7 +148,7 @@ export interface RosterRow {
 }
 
 const ENDED: Record<Exclude<Subagent["status"], "working">, string> = {
-  completed: "done",
+  completed: "finished",
   failed: "failed",
   interrupted: "stopped",
 };

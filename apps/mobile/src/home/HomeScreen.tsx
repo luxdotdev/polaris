@@ -2,7 +2,7 @@
  * Home (Paper MX-C): every Host's agent sessions, needs you as a raised hero card with a pager,
  * then working and recent rows as wells on the ground, over the horizon.
  */
-import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
+import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import {
   type ComponentRef,
   type ReactNode,
@@ -60,6 +60,7 @@ import { NeedsYouCard, titleOf } from "./ui/NeedsYouCard.tsx";
 import { ConstellationListRow, SessionRow } from "./ui/rows.tsx";
 import { useInbox } from "../inbox/index.ts";
 import { CHROME_TEXT_SCALE } from "../theme/textScale.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 export interface HomeActions {
   readonly openSession: (hostId: string, sessionId: string) => void;
@@ -80,15 +81,6 @@ const useStyles = themedStyles((c) => ({
   screen: { flex: 1 },
   list: { flex: 1 },
   content: { paddingHorizontal: 10 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: mobileWeight.medium,
-    letterSpacing: 0.88,
-    textTransform: "uppercase",
-    color: c.textSubtle,
-  },
   sectionHead: { paddingTop: 16, paddingBottom: 8, paddingHorizontal: 8 },
   gap: { height: 6 },
   navigated: { gap: 6 },
@@ -108,7 +100,7 @@ const useStyles = themedStyles((c) => ({
     shadowOffset: { width: 0, height: 16 },
   },
   heroHead: { flexDirection: "row", alignItems: "center", gap: 7 },
-  heroKicker: { flex: 1, color: c.needsYouText },
+  heroKicker: { flex: 1 },
   dots: { flexDirection: "row", alignItems: "center", gap: 5 },
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: c.textFaint, opacity: 0.6 },
   dotActive: { width: 14, backgroundColor: c.needsYou, opacity: 1 },
@@ -119,8 +111,6 @@ const useStyles = themedStyles((c) => ({
     paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: 14,
-    borderWidth: 1,
-    borderColor: c.hairline,
     backgroundColor: c.wellRaised,
   },
   nextUpTitle: {
@@ -253,6 +243,7 @@ const NeedsYouHero = ({
   readonly actions: HeroActions;
 }) => {
   const styles = useStyles();
+  const { colours } = useTheme();
   const reduced = useReducedMotion();
   const pager = useRef<ComponentRef<typeof Animated.ScrollView>>(null);
   const [width, setWidth] = useState(0);
@@ -283,13 +274,9 @@ const NeedsYouHero = ({
     <View style={styles.hero}>
       <View style={styles.heroHead}>
         <NeedsYouStar size={10} />
-        <Text
-          maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-          style={[styles.kicker, styles.heroKicker]}
-          accessibilityRole="header"
-        >
+        <SectionHeader color={colours.needsYouText} style={styles.heroKicker}>
           {heroKicker(index, rows.length)}
-        </Text>
+        </SectionHeader>
         <PageDots count={rows.length} index={index} />
       </View>
       <Animated.View
@@ -435,13 +422,7 @@ const SectionHead = ({ section }: { readonly section: HomeSection }) => {
 
   return (
     <View style={styles.sectionHead}>
-      <Text
-        maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-        style={styles.kicker}
-        accessibilityRole="header"
-      >
-        {section.label}
-      </Text>
+      <SectionHeader>{section.label}</SectionHeader>
     </View>
   );
 };

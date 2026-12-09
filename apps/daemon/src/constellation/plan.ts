@@ -146,6 +146,7 @@ const refuseNavigatorGraph = (d: GraphDecision, command: GraphCommand<"Plan">) =
 
 export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
   refuseNavigatorGraph(d, command);
+  const by = d.ctx.binding.kind === "user" ? "user" : "lead";
   const candidate = new Map(d.record.graph.tasks.map((task) => [task.id, task]));
   const changed = new Set<TaskId>();
   const added = new Set<TaskId>();
@@ -260,8 +261,6 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
 
   if (d.findings.length > 0) return;
 
-  const by = d.ctx.binding.kind === "user" ? "user" : "lead";
-
   for (const op of command.operations)
     PlanOperation.match(op, {
       Add: ({ task }) => {
@@ -294,6 +293,8 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
               target: MessageTarget.cases.Worker.make({ attemptId: worker.id }),
               authority: "conversation",
               text: task.brief,
+              by,
+              actor: d.actor(),
               questionId: null,
             })
           );

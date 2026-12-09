@@ -2,6 +2,7 @@
 import { LEAD_QUESTION_ATTEMPT_ID } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { questionKey } from "../../store/constellation.ts";
+import { attemptSource, workerText, type WorkerText } from "../statusPrivacy.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { type NavigatorSignal, userQuestionKey } from "../../store/navigatorWatch.ts";
 import { DIGEST_CEILING_MS, DIGEST_DEBOUNCE_MS } from "./format.ts";
@@ -131,7 +132,8 @@ export const watchQuestion = (
   record: ConstellationRecord,
   q: ConstellationRecord["graph"]["openQuestions"][number],
   recovered = false,
-  excerpt?: (text: string) => string
+  excerpt?: (text: string) => string,
+  allow?: WorkerText
 ) => {
   const task =
     q.attemptId === LEAD_QUESTION_ATTEMPT_ID
@@ -145,7 +147,14 @@ export const watchQuestion = (
 
   const label = frameText(watchMessageExcerpt(task), "folded");
   const id = frameText(watchMessageExcerpt(q.question.id), "folded");
-  const text = frameText(q.question.text, "folded");
+
+  const source =
+    q.attemptId === LEAD_QUESTION_ATTEMPT_ID
+      ? record.graph.leadSessionId
+      : attemptSource(record.graph.attempts, q.attemptId);
+
+  // Privacy first, then framing: a withheld question reads as the withheld notice (ENG-1278).
+  const text = frameText(workerText(allow, source, q.question.text), "folded");
   const shortened = excerpt?.(text);
 
   const body =
@@ -192,6 +201,7 @@ export const watchPrompt = (
     readonly questionLines?: ReadonlyArray<string>;
     readonly replyLines?: ReadonlyArray<string>;
     readonly signalLines?: ReadonlyArray<string>;
+    readonly workerText?: WorkerText | undefined;
   }
 ) => {
   const message = input.lastMessage.trim();
@@ -208,7 +218,7 @@ export const watchPrompt = (
     input.questionLines ??
     record.graph.openQuestions
       .filter((q) => q.question.to === "user")
-      .map((q) => watchQuestion(record, q));
+      .map((q) => watchQuestion(record, q, false, undefined, input.workerText));
 
   const name = frameText(watchMessageExcerpt(record.graph.name), "inline");
 

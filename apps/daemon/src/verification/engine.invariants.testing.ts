@@ -253,6 +253,7 @@ const checkReadModel = (model: ReadModel, log: ReadonlyArray<AEvent>) => {
     const last = record.turns.at(-1);
 
     if (last !== undefined) expect(view.turns.get(last.id)).toBe(last.status);
+    expect({ s, unseen: record.unseenSince !== undefined }).toEqual({ s, unseen: view.unseen });
   }
 };
 

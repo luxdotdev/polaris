@@ -188,8 +188,14 @@ const Found = ({
 
   return (
     <section className="flex flex-col gap-1" aria-label="Found">
-      <Kicker>
-        Found · {found.length} · as {sweepLabel(sweep.id)} rated them
+      <Kicker
+        trailing={
+          <span className="text-caption text-text-subtle shrink-0">
+            As {sweepLabel(sweep.id)} rated them
+          </span>
+        }
+      >
+        Found · {found.length}
       </Kicker>
       <ul className="flex flex-col">
         {found.slice(0, FOUND_SHOWN).map(({ vulnerability: v, severity }) => (

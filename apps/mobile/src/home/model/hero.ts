@@ -33,14 +33,14 @@ const waitWord = (row: SessionRow): string =>
   row.approval === null
     ? "waiting"
     : Match.value(row.approval.kind).pipe(
-        Match.when("grant", () => "session authority"),
+        Match.when("grant", () => "extra access"),
         Match.when("question", () => "asks"),
         Match.when("command", () => "command"),
         Match.when("file-change", () => "files"),
         Match.when("tool", () => "tool"),
         Match.when("secret", () => "secret"),
         Match.when("app", () => "app"),
-        Match.when("headed-input", () => "headed input"),
+        Match.when("headed-input", () => "mouse and keyboard"),
         Match.when("computer-use", () => "computer use"),
         Match.exhaustive
       );

@@ -74,7 +74,11 @@ export class Engine extends Context.Service<
   Engine,
   {
     /** Internal committed-Turn adapter for atomic Constellation journal batches. */
-    readonly runCommittedTurn: (turn: Turn, prompt: string) => Effect.Effect<void>;
+    readonly runCommittedTurn: (
+      turn: Turn,
+      prompt: string,
+      origin?: "new-turn" | "continue"
+    ) => Effect.Effect<void>;
     readonly canSteerSession: (sessionId: SessionId) => Effect.Effect<boolean>;
     /** True when the live Harness took the steer into the current (or specified) Turn. */
     readonly steerCommittedInput: (
@@ -255,7 +259,7 @@ const make = Effect.gen(function* () {
   return Engine.of({
     refreshLimitResumes: limitResume.refresh,
     recoveredTurns,
-    runCommittedTurn: (turn, prompt) =>
+    runCommittedTurn: (turn, prompt, origin) =>
       runtime
         .serially(turn.sessionId)(
           supervisor.runTurn({
@@ -263,6 +267,7 @@ const make = Effect.gen(function* () {
             turnId: turn.id,
             prompt,
             attachments: turn.attachments,
+            fresh: origin === "new-turn" && turn.index === 0,
           })
         )
         .pipe(

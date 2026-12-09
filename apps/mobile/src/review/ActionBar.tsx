@@ -11,7 +11,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { themedStyles, useTheme } from "../theme/index.ts";
 import { ACCESSIBILITY_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { AcceptChip, canAccept } from "./accept/index.ts";
-import { acceptLabel } from "./copy.ts";
+import { acceptLabel, actionBarBanner } from "./copy.ts";
 import type { AcceptState } from "./model.ts";
 
 export interface ActionBarProps {
@@ -86,13 +86,17 @@ export const ActionBar = (props: ActionBarProps) => {
   const [replying, setReplying] = useState(false);
   const enabled = canAccept(props.accept);
   const large = useWindowDimensions().fontScale >= ACCESSIBILITY_SCALE;
+  const banner = actionBarBanner(props.notice, props.accept);
 
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(props.bottomInset, 12) }]}>
       <Fade ground={colours.ground} />
-      {props.notice === null ? null : (
-        <Text maxFontSizeMultiplier={CONTROL_TEXT_SCALE} style={styles.notice}>
-          {props.notice}
+      {banner === null ? null : (
+        <Text
+          maxFontSizeMultiplier={CONTROL_TEXT_SCALE}
+          style={banner.tone === "error" ? styles.notice : styles.status}
+        >
+          {banner.text}
         </Text>
       )}
       {replying ? (
@@ -150,6 +154,7 @@ const useStyles = themedStyles((colours) => ({
     paddingHorizontal: 12,
   },
   notice: { ...mobileType.footnote, color: colours.failedText, paddingHorizontal: 8 },
+  status: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 8 },
   pill: {
     flexDirection: "row",
     gap: 8,

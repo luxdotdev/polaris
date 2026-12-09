@@ -103,7 +103,7 @@ export const listen = (
     push: (pcm) => {
       if (feed.push(pcm)) return;
       cancel();
-      callbacks.failed(new Error("Audio couldn't keep up. Retry your reply."));
+      callbacks.failed(new Error("Audio dropped. Try speaking again."));
     },
     stop: stopMicrophone,
     cancel,

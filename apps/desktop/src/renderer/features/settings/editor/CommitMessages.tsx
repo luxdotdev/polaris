@@ -21,8 +21,8 @@ export const EXAMPLE_COMMIT: CommitPreview = {
 /** The preview's message and its kicker: the real commit when there is one, else the example. */
 export const commitPreview = (lastCommit: CommitPreview | null) =>
   lastCommit === null
-    ? { kicker: "A draft looks like", message: EXAMPLE_COMMIT }
-    : { kicker: "Like your last commit", message: lastCommit };
+    ? { kicker: "Example", message: EXAMPLE_COMMIT }
+    : { kicker: "Last commit", message: lastCommit };
 
 /** A git checkout on a Host whose Daemon answers `git.log`. */
 export interface CommitSource {
@@ -69,12 +69,7 @@ export const CommitMessagesCard = ({
   const preview = commitPreview(lastCommit);
 
   return (
-    <SettingsCard
-      title="Commit messages"
-      aside="Drafted from staged changes"
-      status="A small model keeps it quick"
-      className="h-full"
-    >
+    <SettingsCard title="Commit messages" aside="Drafted from staged changes" className="h-full">
       <SettingsWell className="flex-1">
         <div
           data-testid="commit-preview"

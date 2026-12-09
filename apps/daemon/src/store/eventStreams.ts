@@ -93,6 +93,7 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     SessionStateChanged: bySessionId,
     SessionRenamed: bySessionId,
     SessionPinned: bySessionId,
+    SessionSeenChanged: bySessionId,
     SessionResumeAtResetChanged: bySessionId,
     SessionCursorUpdated: bySessionId,
     SessionPermissionModeChanged: bySessionId,

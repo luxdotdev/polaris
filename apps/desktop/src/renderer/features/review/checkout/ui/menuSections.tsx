@@ -165,10 +165,7 @@ export const Blocked = ({
 
 export const Fetching = ({ title }: { readonly title: string }) => (
   <Section testId="checkout-menu-fetching">
-    <Heading
-      title={title}
-      fact="Fetches use the host’s own git credentials, not your GitHub sign-in in Polaris."
-    />
+    <Heading title={title} />
   </Section>
 );
 

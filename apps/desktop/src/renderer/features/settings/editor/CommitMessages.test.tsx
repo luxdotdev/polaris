@@ -13,14 +13,14 @@ const preview = (lastCommit: Parameters<typeof CommitMessagesCard>[0]["lastCommi
 test("with no commit to read, the preview shows the example draft", () => {
   const text = preview(null);
 
-  expect(text).toContain("A draft looks like");
+  expect(text).toContain("Example");
   expect(text).toContain("fix(daemon): a cancel reaches queued requests");
 });
 
 test("the workspace's last commit replaces the example", () => {
   const text = preview({ subject: "feat(ui): the Settings kit", body: "Cards and wells." });
 
-  expect(text).toContain("Like your last commit");
+  expect(text).toContain("Last commit");
   expect(text).toContain("feat(ui): the Settings kit");
   expect(text).toContain("Cards and wells.");
   expect(text).not.toContain("a cancel reaches queued requests");

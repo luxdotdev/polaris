@@ -54,7 +54,7 @@ export const refusalText = (
 ): string =>
   Match.value(error.code).pipe(
     Match.when("AsideRefused", () => refusedText(error.message)),
-    Match.when("Unsupported", () => `The daemon on ${hostLabel} can't answer asides · update it`),
+    Match.when("Unsupported", () => `Polaris on ${hostLabel} can't answer asides · upgrade it`),
     Match.when("NotFound", () => `This session isn't on ${hostLabel} anymore`),
     Match.orElse(() => error.message)
   );

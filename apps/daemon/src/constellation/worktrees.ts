@@ -13,6 +13,12 @@ import { finishingGit } from "../git/interrupt.ts";
 import { gitStatus } from "../git/status.ts";
 import { mergedInto } from "../git/constellationBundles.ts";
 import { listWorktrees, removeRegisteredWorktree, samePath } from "../git/WorktreeTracker.ts";
+import {
+  worktreeComponent,
+  placementBranch,
+  reserveGeneratedBranch,
+  type LocalBranch,
+} from "./worktreeBranch.ts";
 import { mergeClaim, type MergeOutcome } from "./merge.ts";
 import {
   foreignCheckout,
@@ -45,22 +51,6 @@ export const gitOperation = <A>(f: () => Promise<A>) =>
         : transferError("E-GIT", cause instanceof Error ? cause.message : String(cause), true),
   });
 
-const component = (name: string) => {
-  if (!/^[a-zA-Z0-9_-]+$/.test(name))
-    throw new Error(
-      `${name} is not a single path component: Constellation and Task IDs may contain only letters, digits, - and _`
-    );
-
-  return name;
-};
-
-const slug = (title: string) =>
-  title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 40) || "task";
-
 const repairBranch = (branch: string, head: string) => {
   const name = /^[A-Za-z0-9/_.-]+$/.test(branch) ? branch : shellQuote(branch);
 
@@ -74,11 +64,11 @@ const reservedIntegration = (root: string, path: string) => {
 };
 
 const taskDirectory = (id: string) =>
-  id.toLowerCase() === "integration" ? `@${id}-task` : component(id);
+  id.toLowerCase() === "integration" ? `@${id}-task` : worktreeComponent(id);
 
 const requestPath = (request: WorktreeRequest) =>
   request.worktree === null
-    ? `${resolve(request.repoPath)}.worktrees/${component(request.constellationId)}/${taskDirectory(request.task.id)}`
+    ? `${resolve(request.repoPath)}.worktrees/${worktreeComponent(request.constellationId)}/${taskDirectory(request.task.id)}`
     : resolve(request.repoPath, request.worktree);
 
 const otherTask = (request: WorktreeRequest, prior: string) => {
@@ -87,7 +77,7 @@ const otherTask = (request: WorktreeRequest, prior: string) => {
   return old.constellationId !== request.constellationId || old.task.id !== request.task.id;
 };
 
-const calculate = async (request: WorktreeRequest): Promise<PreparedWorktree> => {
+const calculate = async (request: WorktreeRequest, hideTitle = false) => {
   const repoPath = resolve(request.repoPath);
   const leadPath = request.leadPath === null ? repoPath : resolve(request.leadPath);
 
@@ -134,10 +124,7 @@ const calculate = async (request: WorktreeRequest): Promise<PreparedWorktree> =>
       fix: "Omit the worker's worktree to have Polaris create a separate one.",
     });
 
-  const branch =
-    request.branch ??
-    registered?.branch ??
-    `${request.branchPrefix.replace(/\/$/, "")}/${component(request.constellationId)}/${component(request.task.id)}-${slug(request.task.title)}`;
+  const branch = placementBranch(request, registered?.branch, hideTitle);
 
   await gitText(repoPath, ["check-ref-format", "--branch", branch]);
 
@@ -152,7 +139,7 @@ const calculate = async (request: WorktreeRequest): Promise<PreparedWorktree> =>
   if (registered === undefined && existsSync(worktree))
     throw new Error("The worktree path already holds an unregistered directory");
 
-  return PreparedWorktree.make({
+  const prepared = PreparedWorktree.make({
     repoPath,
     worktree,
     branch,
@@ -161,6 +148,8 @@ const calculate = async (request: WorktreeRequest): Promise<PreparedWorktree> =>
     managedBranch:
       request.branch === null && (await resolveCommit(repoPath, `refs/heads/${branch}`)) === null,
   });
+
+  return { prepared, generated: registered === undefined && prepared.managedBranch };
 };
 
 const cleanAtBase = (status: Awaited<ReturnType<typeof gitStatus>>, branch: string, base: string) =>
@@ -228,13 +217,49 @@ const ensure = async (prepared: PreparedWorktree, explicitBase: boolean) => {
   if (explicitBase && existing !== null) await alignToBase(prepared);
 };
 
+const reservePlacement = Effect.fnUntraced(function* (
+  storage: TransferStorage["Service"],
+  key: string,
+  encoded: string,
+  calculated: PreparedWorktree
+) {
+  // A removed placement's record ends with it: a new one starts its own (V-9).
+  const previous = (yield* storage.placements).find(
+    (p) =>
+      !p.removed &&
+      samePath(p.prepared.worktree, calculated.worktree) &&
+      p.prepared.branch === calculated.branch
+  );
+
+  const prepared =
+    previous === undefined
+      ? calculated
+      : PreparedWorktree.make({
+          repoPath: calculated.repoPath,
+          worktree: calculated.worktree,
+          branch: calculated.branch,
+          base: calculated.base,
+          managed: previous.prepared.managed,
+          managedBranch: previous.prepared.managedBranch,
+        });
+
+  yield* storage.put(
+    "placements",
+    key,
+    encodePlacement({ request: encoded, prepared, removed: false })
+  );
+
+  return prepared;
+});
+
 export type { CleanupResult } from "./cleanup/reports.ts";
 
 export class ConstellationWorktrees extends Context.Service<
   ConstellationWorktrees,
   {
     readonly prepare: (
-      request: WorktreeRequest
+      request: WorktreeRequest,
+      local?: LocalBranch
     ) => Effect.Effect<PreparedWorktree, ConstellationTransferError>;
     /** A Gate runs in the checkout holding the lead branch (`leadCheckout.ts`). */
     readonly gate: (
@@ -277,7 +302,7 @@ export class ConstellationWorktrees extends Context.Service<
       const serial = yield* Semaphore.make(1);
 
       return ConstellationWorktrees.of({
-        prepare: (request) =>
+        prepare: (request, local) =>
           serial.withPermits(1)(
             Effect.gen(function* () {
               const encoded = requestJson(request);
@@ -317,33 +342,22 @@ export class ConstellationWorktrees extends Context.Service<
                   fix: "Dispatch this Task with its own worktree and branch at the requested base.",
                 });
 
-              const calculated = yield* gitOperation(() => calculate(request));
-
-              // A removed placement's record ends with it: a new one starts its own (V-9).
-              const previous = placements.find(
-                (p) =>
-                  !p.removed &&
-                  samePath(p.prepared.worktree, calculated.worktree) &&
-                  p.prepared.branch === calculated.branch
+              const { prepared: ordinary, generated } = yield* gitOperation(() =>
+                calculate(request)
               );
 
-              const prepared =
-                previous === undefined
-                  ? calculated
-                  : PreparedWorktree.make({
-                      repoPath: calculated.repoPath,
-                      worktree: calculated.worktree,
-                      branch: calculated.branch,
-                      base: calculated.base,
-                      managed: previous.prepared.managed,
-                      managedBranch: previous.prepared.managedBranch,
-                    });
+              const reserve = (p: PreparedWorktree) =>
+                reservePlacement(storage, request.key, encoded, p);
 
-              yield* storage.put(
-                "placements",
-                request.key,
-                encodePlacement({ request: encoded, prepared, removed: false })
-              );
+              const prepared = yield* local !== undefined && generated
+                ? reserveGeneratedBranch(
+                    local,
+                    ordinary,
+                    gitOperation(async () => (await calculate(request, true)).prepared),
+                    reserve
+                  )
+                : reserve(ordinary);
+
               yield* gitOperation(() => ensure(prepared, request.exactBase ?? false));
 
               return prepared;

@@ -1,6 +1,8 @@
 import { SessionStartRpcHandlers } from "../mcp/sessions/startRpc.ts";
 import { codexBarSettings } from "../usage/sources/settings.ts";
 import { SettingsRpcHandlers } from "../settings/rpc.ts";
+import { SharedMemoryRpcHandlers } from "../sharedMemory/rpc.ts";
+import { lazySharedMemory } from "./lazySharedMemory.ts";
 import { ClientSettings, ClientSettingsRpcHandlers } from "../clientSettings/index.ts";
 import { SuggestedReplyPreference } from "../engine/suggestedReplyPreference.ts";
 import { lazySuggestedReplies } from "../suggestedReply/lazy.ts";
@@ -34,7 +36,7 @@ import { supportsTrash } from "../files/trash.ts";
 import { hostPlatform } from "../platform/index.ts";
 import { simulatorCapable } from "../simulator/service.ts";
 import { lazySimulator, SimulatorRpcHandlers } from "./lazySimulator.ts";
-import { type Capability, HARNESS_CATALOGUE } from "@polaris/protocol";
+import { type Capability, HARNESS_CATALOGUE, SHARED_MEMORY_CAPABILITY } from "@polaris/protocol";
 import { selfTraceLogger } from "@polaris/client/selfTraces/logger";
 import { Deferred, Effect, Layer, Logger } from "effect";
 import { AttachmentRpcsLive } from "../attachments/AttachmentRpcs.ts";
@@ -81,6 +83,7 @@ import { releaseMemory, releaseWhenQuiet } from "../memory/index.ts";
 import { userPath } from "../service/userPath.ts";
 import { takeHandoff } from "../service/upgrade.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { liveSharedMemoryEligibility } from "../sharedMemory/sessionEligibility.ts";
 import { TerminalRpcsLive } from "../terminal/TerminalRpcs.ts";
 import { TerminalsDaemonLive } from "../terminal/Terminals.ts";
 import { UsageRpcsLive } from "../usage/UsageRpcs.ts";
@@ -247,6 +250,8 @@ export const engineServices = Layer.mergeAll(
   Layer.provideMerge(CommitIdentitiesLive),
   // A queued Turn's Extension is checked against the Pairings as it would start (ENG-941).
   Layer.provideMerge(PairingBook.layer),
+  Layer.provideMerge(liveSharedMemoryEligibility),
+  Layer.provideMerge(lazySharedMemory),
   Layer.provideMerge(EventStore.layerLive)
 );
 
@@ -291,6 +296,7 @@ export const daemonHandlers = Layer.mergeAll(
   SessionStartRpcHandlers,
   VisualsRpcHandlers,
   SettingsRpcHandlers,
+  SharedMemoryRpcHandlers,
   DeveloperModeRpcHandlers,
   InspectionRpcHandlers,
   ClientSettingsRpcHandlers,
@@ -384,6 +390,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "shares.session-attention",
   "presence",
   "client-settings",
+  SHARED_MEMORY_CAPABILITY,
   "voice",
   ...HARNESS_CATALOGUE.map((harness) => harness.capability),
   "harness.availability",
@@ -416,6 +423,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.grants",
   "session.start",
   "session.pin",
+  "session.unseen",
   "session.review-subject",
   "session.background-reports",
   "session.checkpoint-commit",

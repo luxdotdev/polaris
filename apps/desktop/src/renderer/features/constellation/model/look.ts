@@ -130,7 +130,7 @@ const attentionOf = (
   return phase?.kind === "stalled" ? { kind: "stalled", since: phase.since } : null;
 };
 
-const ATTENTION_WORD: Readonly<Record<Attention["kind"], string>> = {
+export const ATTENTION_WORD: Readonly<Record<Attention["kind"], string>> = {
   approval: "needs you",
   question: "asks you",
   handed: "handed to you",
@@ -145,7 +145,7 @@ const attentionWord = (attention: Attention, now: number) =>
     ? `${ATTENTION_WORD.stalled} · ${span(attention.since, now)}`
     : ATTENTION_WORD[attention.kind];
 
-const STATE_WORD: Readonly<Record<TaskState, string>> = {
+export const STATE_WORD: Readonly<Record<TaskState, string>> = {
   waiting: "waiting",
   ready: "ready",
   working: "working",

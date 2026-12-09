@@ -51,6 +51,8 @@ import { remoteAgentsHandlers } from "../remoteAgents/ipc.ts";
 import type { PickedApp } from "../../shared/computerUseContract.ts";
 import { computerUseHandlers } from "./computerUse.ts";
 import { linkedDevicesHandlers } from "./linkedDevices.ts";
+import { MemoryRequestInputs } from "../../shared/memoryContract.ts";
+import { memoryHandlers } from "./memory.ts";
 import { userAccessHandlers } from "./userAccess.ts";
 import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
 import { exposureHandlers } from "./exposure.ts";
@@ -323,6 +325,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...computerUseHandlers,
   ...linkedDevicesHandlers,
   ...userAccessHandlers,
+  ...memoryHandlers,
   ...vulnerabilitiesHandlers,
   ...exposureHandlers,
   ...voiceHandlers,
@@ -743,7 +746,12 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
 export const requestRunner = <M extends RequestMethod>(handlers: Handlers, method: M) =>
   flow(
     Schema.decodeUnknownEffect(RequestInputs[method]),
-    Effect.mapError((error): IpcError => ({ code: "InvalidInput", message: error.message })),
+    Effect.mapError((error): IpcError => ({
+      code: "InvalidInput",
+      message: Object.hasOwn(MemoryRequestInputs, method)
+        ? "Invalid shared memory request."
+        : error.message,
+    })),
     Effect.flatMap((input) => handlers[method](input))
   );
 

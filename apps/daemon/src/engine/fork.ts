@@ -10,9 +10,11 @@
  * the user sees keeps their own prompt; only the Harness gets the preamble.
  * The history itself comes from the builder the Aside shares (`aside/builder.ts`).
  */
-import type { TurnItem } from "@polaris/protocol";
-import { Predicate } from "effect";
+import { DomainEvent, type AgentSession, type SessionId, type TurnItem } from "@polaris/protocol";
+import { Effect, Predicate } from "effect";
 import { clip, fitNewest, omittedNote, turnBlock } from "../aside/builder.ts";
+import { ServiceError } from "../services.ts";
+import type { EventStore } from "../store/EventStore.ts";
 
 /** Characters of earlier conversation to include, at most. */
 export const FORK_CONTEXT_BUDGET = 24_000;
@@ -77,3 +79,62 @@ export const forkPreamble = (options: {
     options.prompt,
   ].join("\n");
 };
+
+const noCheckpoint = () =>
+  new ServiceError({
+    service: "store",
+    message: "Could not read the Fork’s fixed conversation checkpoint.",
+  });
+
+/** Bound both the Turns and their items by the Fork's committed creation, not its later first open. */
+export const withForkContext = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  session: AgentSession,
+  parentId: SessionId,
+  prompt: string
+) {
+  const model = yield* store.model;
+
+  const [created] = yield* store.readEvents({
+    sessionId: session.id,
+    after: 0,
+    upTo: model.sequence,
+    eventTypes: ["SessionCreated"],
+  });
+
+  if (created === undefined || !Predicate.isTagged(created.event, "SessionCreated"))
+    return yield* noCheckpoint();
+  const fork = created.event.session;
+  const parent = model.sessions.get(parentId);
+
+  const checkpoint = yield* store.readEvents({
+    sessionId: parentId,
+    after: 0,
+    upTo: created.sequence - 1,
+    eventTypes: ["TurnStarted"],
+  });
+
+  const turns = new Map(
+    checkpoint
+      .map(({ event }) => event)
+      .filter(DomainEvent.isAnyOf(["TurnStarted"]))
+      .map(({ turn }) => [turn.id, turn])
+  );
+
+  const forkPoint = fork.forkedFromTurnId === null ? undefined : turns.get(fork.forkedFromTurnId);
+
+  if (forkPoint === undefined) return yield* noCheckpoint();
+  const included = [...turns.values()].filter((turn) => turn.index <= forkPoint.index);
+
+  const items = yield* store.readTurnItems({
+    turnIds: included.map((turn) => turn.id),
+    upTo: created.sequence - 1,
+  });
+
+  return forkPreamble({
+    parentTitle: fork.title.startsWith("Fork of ") ? fork.title.slice("Fork of ".length) : parentId,
+    ownWorktree: fork.worktreeId !== null && fork.worktreeId !== parent?.session.worktreeId,
+    turns: included.map((turn) => ({ prompt: turn.prompt, reply: finalReply(items.get(turn.id)) })),
+    prompt,
+  });
+});

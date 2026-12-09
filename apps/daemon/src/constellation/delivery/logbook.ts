@@ -81,8 +81,11 @@ export interface DigestCap {
 
 export const DIGEST_CAP: DigestCap = { entries: 20, chars: 4000, line: 600 };
 
-const clip = (text: string, chars: number) =>
-  text.length <= chars ? text : `${text.slice(0, Math.max(0, chars - 1))}…`;
+const clip = (text: string, chars: number) => {
+  if (chars <= 0) return "";
+
+  return text.length <= chars ? text : `${text.slice(0, chars - 1)}…`;
+};
 
 const QUOTE = "    > ";
 
@@ -108,11 +111,15 @@ export const logbookBlock = (entry: LogbookEntry, chars: number = DIGEST_CAP.lin
 
 /** An entry as a header line and its body quoted on the next, the body cut to `chars`. */
 const block = (entry: LogbookEntry, chars: number) => {
+  const label = header(entry);
   const body = flat(parts(entry).body);
   const cut = clip(body, chars);
 
   return {
-    text: body === "" ? header(entry) : `${header(entry)}\n${QUOTE}${cut}`,
+    entry,
+    label,
+    text: cut === "" ? label : `${label}\n${QUOTE}${cut}`,
+    hasBody: cut !== "" && !(chars === 1 && cut !== body),
     clipped: cut !== body,
   };
 };
@@ -130,15 +137,8 @@ const pointer = (task: string, since: number, dropped: number, clipped: number) 
   return `${what}; logbook_read { task: ${task}, since: ${since} } has them in full.`;
 };
 
-/**
- * The entries since the previous Attempt started, framed as a record. The newest win within the
- * cap, which budgets the whole string; a pointer to `logbook_read` follows any cut or drop.
- */
-export const attemptDigest = (
-  page: LogbookPage,
-  previous: Attempt,
-  cap: DigestCap = DIGEST_CAP
-): string => {
+/** Select the newest entries that fit the digest cap before admitting any of their text. */
+const digestParts = (page: LogbookPage, previous: Attempt, cap: DigestCap) => {
   const boundary = page.attempts.find((a) => a.attemptId === previous.id);
 
   if (boundary === undefined) return DIGEST_UNAVAILABLE;
@@ -158,7 +158,7 @@ export const attemptDigest = (
     3;
 
   const budget = cap.chars - fixed;
-  const kept: Array<string> = [];
+  const kept: Array<ReturnType<typeof block>> = [];
   let used = 0;
   let clipped = 0;
 
@@ -171,7 +171,7 @@ export const attemptDigest = (
       shown = block(entry, Math.max(0, budget - 1 - header(entry).length - 1 - QUOTE.length));
 
     if (used + shown.text.length + 1 > budget) break;
-    kept.push(shown.text);
+    kept.push(shown);
     used += shown.text.length + 1;
 
     if (shown.clipped) clipped += 1;
@@ -179,18 +179,33 @@ export const attemptDigest = (
 
   const dropped = entries.length - kept.length;
 
-  return [
+  return {
     top,
-    ...kept.toReversed(),
-    ...(dropped === 0 && clipped === 0 ? [] : [pointer(task, since, dropped, clipped)]),
-    LOGBOOK_END,
-  ].join("\n");
+    rows: kept.toReversed(),
+    tail:
+      dropped === 0 && clipped === 0
+        ? [LOGBOOK_END]
+        : [pointer(task, since, dropped, clipped), LOGBOOK_END],
+  };
 };
 
-/** The digest for `attempt`'s first Turn, read as its own worker; empty for a first Attempt. */
+export const attemptDigest = (
+  page: LogbookPage,
+  previous: Attempt,
+  cap: DigestCap = DIGEST_CAP
+) => {
+  const digest = digestParts(page, previous, cap);
+
+  return Predicate.isString(digest)
+    ? digest
+    : [digest.top, ...digest.rows.map((row) => row.text), ...digest.tail].join("\n");
+};
+
+/** Read as its own Worker, keeping attribution for the bounded first-Turn digest. */
 export const firstTurnDigest = Effect.fn("Constellation.firstTurnDigest")(function* (
   graph: Pick<Constellation, "id" | "attempts">,
-  attempt: Attempt
+  attempt: Attempt,
+  observe?: Parameters<typeof readLogbook>[3]
 ) {
   if (!("ref" in attempt.cause)) return "";
   const ref = attempt.cause.ref;
@@ -203,9 +218,10 @@ export const firstTurnDigest = Effect.fn("Constellation.firstTurnDigest")(functi
   return yield* readLogbook(
     store,
     { kind: "session", sessionId: attempt.sessionId },
-    { constellationId: graph.id, taskId: attempt.taskId }
+    { constellationId: graph.id, taskId: attempt.taskId },
+    observe
   ).pipe(
-    Effect.map((page) => attemptDigest(page, previous)),
+    Effect.map((page) => digestParts(page, previous, DIGEST_CAP)),
     // A worker on another Host has no Logbook to read yet (ENG-1029).
     Effect.catchTag("ConstellationRejected", (error) =>
       Effect.logWarning("The first Turn's Logbook digest could not be read", {

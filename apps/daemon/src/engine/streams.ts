@@ -94,13 +94,19 @@ const summaryOf = (
   subagents: boolean,
   workers: ReturnType<typeof workerSessions>,
   capabilities: ReadonlyArray<Capability>
-) =>
-  new SessionSummary({
+) => {
+  const fields = {
     session: markedWorker(record.session, workers),
     pendingApprovals: pendingFor(record, capabilities),
     lastTurnPreview: lastTurn(record)?.prompt.slice(0, 140) ?? null,
     subagents: subagents ? [...record.subagents.values()] : [],
-  });
+  };
+
+  // Only a Client that gets `SessionSeenChanged` can keep Unseen current.
+  if (!capabilities.includes("session.unseen")) return new SessionSummary(fields);
+
+  return new SessionSummary({ ...fields, unseenSince: record.unseenSince ?? null });
+};
 
 /** Whether a Client that didn't announce `session.subagents` may see this item. */
 const withoutSubagents = (item: LiveItem): boolean =>

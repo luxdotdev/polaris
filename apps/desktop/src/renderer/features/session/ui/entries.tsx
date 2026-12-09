@@ -59,6 +59,7 @@ const Run = ({ entry, ctx }: { entry: Extract<Entry, { kind: "run" }>; ctx: Cont
           type="button"
           aria-expanded={open}
           aria-label={summaryText(entry.summary)}
+          title={entry.memory === true ? summaryText(entry.summary) : undefined}
           onClick={toggle}
           className="focus-visible:outline-starlight absolute inset-0 cursor-default rounded-[4px] focus-visible:outline-2"
         />

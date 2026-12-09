@@ -40,6 +40,7 @@ import { SuggestedReplyRpcs } from "./suggestedReply.ts";
 import { VisualsRpcs } from "./visuals.ts";
 import { InspectionRpcs } from "./inspection.ts";
 import { DeveloperModeRpcs } from "./developerMode.ts";
+import { SharedMemoryRpcs } from "./sharedMemoryRpcs.ts";
 import { SelfTraceRpcs } from "./selfTraces.ts";
 import { ContinuityRpcs } from "./continuity.ts";
 import { ClientSettingsRpcs } from "./clientSettings.ts";
@@ -168,6 +169,11 @@ export class SessionSummary extends Schema.Class<SessionSummary>("SessionSummary
   lastTurnPreview: Schema.NullOr(Schema.String),
   /** Subagents still working, for Clients that announced `session.subagents`. */
   subagents: addedArray(Subagent),
+  /**
+   * Unseen (ADR 0140): when the Turn that made it Unseen ended; null once seen on any Client.
+   * Older Daemons leave it out.
+   */
+  unseenSince: Schema.optionalKey(Schema.NullOr(Timestamp)),
 }) {}
 
 const SessionAttentionFields = {
@@ -774,7 +780,14 @@ export const DaemonRpcDefinitions = RpcGroup.make(
   .merge(SecretRpcs, TerminalRpcs, DataRpcs, TracesRpcs, TracesSettingsRpcs, SettingsRpcs)
   .merge(ProfilesRpcs, TraceCompareRpcs, TracingSkillRpcs, DiagnosticsRpcs, RemoteAgentRouteRpcs)
   .merge(BrowserStackRpcs, DeveloperModeRpcs, SelfTraceRpcs, SimulatorRpcs, RequestsRpcs)
-  .merge(ComputerUseRpcs, UserAccessRpcs, ShareRpcs, ExposureRpcs, VulnerabilityRpcs);
+  .merge(
+    ComputerUseRpcs,
+    UserAccessRpcs,
+    ShareRpcs,
+    ExposureRpcs,
+    VulnerabilityRpcs,
+    SharedMemoryRpcs
+  );
 
 // A const, not a class: inferring `RpcGroup.Rpcs` from a class over the gated group is
 // too deep for the linter's single-program checker (TS2589), which types every Client as `any`.

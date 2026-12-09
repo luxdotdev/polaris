@@ -32,7 +32,7 @@ test("the stats sheet reads as MX-AB: cost, its split by role, and the counted t
 
   expect(view.headline).toBe("$4.82");
   // Parents and canceled tasks aren't counted: 8 tasks, 2 children and a gate.
-  expect(view.subline).toBe("11 tasks · 1h 12m since the plan · 2.4M tokens");
+  expect(view.subline).toBe("11 tasks · 1h 12m since start · 2.4M tokens");
   expect(view.roles.map((r) => r.label)).toEqual(["Lead $1.10", "Workers $3.72"]);
   expect(view.roles[0]?.share).toBeCloseTo(1.1 / 4.82);
 });
@@ -79,7 +79,7 @@ test("a cost a Harness didn't report in full is not shown as money: the sheet co
 
   expect(view.measure).toBe("tokens");
   expect(view.headline).toBe("2.4M");
-  expect(view.subline).toBe("11 tasks · 1h 12m since the plan");
+  expect(view.subline).toBe("11 tasks · 1h 12m since start");
   expect(view.roles.map((r) => r.label)).toEqual(["Lead 600k", "Workers 1.8M"]);
 });
 

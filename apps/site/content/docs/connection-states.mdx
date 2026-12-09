@@ -1,6 +1,6 @@
-You open your laptop on a train. For a few seconds, each remote host reads Reconnecting and shows its last known state, dimmed. Then the Desktop App catches up on everything that the agents did while the laptop slept. You do nothing. This page covers the cases where a host needs you.
+Every host has a connection state. The connection state tells you whether the Desktop App can reach the daemon on that host right now. A host is a machine that runs a Polaris daemon, and the daemon runs the agent sessions. Losing the Desktop App's connection doesn't by itself stop the agents on a host whose daemon is still running.
 
-Every host has a connection state. The connection state tells you whether the Desktop App can reach the daemon on that host right now. A host is a machine that runs a Polaris daemon, and the daemon runs the agent sessions. Agents do not depend on the connection state: they keep working while the Desktop App reconnects.
+When your laptop wakes, each remote host reads Reconnecting for a few seconds and shows its last known state, dimmed. Then the Desktop App catches up on everything the agents did while the laptop slept, without anything from you. This page covers the cases where a host does need you.
 
 <Figure caption="The four connection states. Connected and Reconnecting need nothing from you. Needs Attention shows a reason and a fix. Offline shows when Polaris last saw the host.">
   <ConnectionStates />
@@ -27,7 +27,7 @@ The agent sessions on the host do not stop. Their turns finish, and their approv
 
 ## Needs Attention: problems that only you can fix
 
-Needs Attention means that Polaris cannot connect or install without you. The host shows a card with the reason and the fix. Polaris shows the card inline on the host, never as a dialog.
+Needs Attention means that Polaris cannot connect or install without you. The host shows a card with the reason and the fix. The card sits inline on the host.
 
 | Reason | What it means | What the card offers |
 | --- | --- | --- |

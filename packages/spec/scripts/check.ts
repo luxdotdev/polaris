@@ -16,9 +16,11 @@ import { join } from "node:path";
 import {
   CONSTELLATION_WITNESSES,
   FINDINGS,
+  MUTANTS,
   REMOVAL_WITNESSES,
   REVIEW_WITNESSES,
   STOP_WITNESSES,
+  UNSEEN_WITNESSES,
   WITNESSES,
 } from "./expectations/index.ts";
 
@@ -93,6 +95,8 @@ const run = (label: string, argv: ReadonlyArray<string>, expectFailure = false) 
 run("typecheck polaris.qnt", ["typecheck", "polaris.qnt"]);
 
 run("Fork permission-mode scenarios", ["test", "polaris.qnt", "--main=fork_permission_mode"]);
+
+run("Shared Memory privacy scenarios", ["test", "polaris.qnt", "--main=shared_memory_privacy"]);
 
 run("Argv permission-mode scenarios", ["test", "polaris.qnt", "--main=argv_permission_mode"]);
 
@@ -761,6 +765,8 @@ simulateWitnessed("removal", REMOVAL_WITNESSES);
 
 simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
 
+simulateWitnessed("unseen", UNSEEN_WITNESSES);
+
 for (const { step, witnesses } of CONSTELLATION_WITNESSES)
   simulateWitnessed("current_constellations", witnesses, "constellations.qnt", step);
 
@@ -776,6 +782,20 @@ for (const finding of FINDINGS) {
   run(
     `simulate ${finding.main}: ${finding.invariant} is violated (${finding.what})`,
     simulate(finding.main, [finding.invariant]),
+    true
+  );
+}
+
+run("scenario tests (Unseen recommits mutant)", [
+  "test",
+  "polaris_test.qnt",
+  "--main=polaris_unseen_recommits_test",
+]);
+
+for (const mutant of MUTANTS) {
+  run(
+    `simulate ${mutant.main}: ${mutant.invariant} is violated (${mutant.what})`,
+    simulate(mutant.main, [mutant.invariant]),
     true
   );
 }

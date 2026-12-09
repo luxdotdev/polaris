@@ -217,12 +217,13 @@ export const ReadinessCard = ({
   readonly refresh: (hostKey: string) => void;
 }) => {
   const [signingIn, setSigningIn] = useState<SignIn | null>(null);
+  const kinds = signInKinds(hosts);
 
   return (
     <SettingsCard
       title="Readiness"
       aside={readiness(groups)}
-      status={[...signInKinds(hosts), "Polaris never reads your keys"].join(" · ")}
+      status={kinds.length === 0 ? undefined : kinds.join(" · ")}
     >
       <Matrix
         groups={groups}
@@ -305,9 +306,7 @@ const Defaults = ({
 
   return (
     <SettingsWell>
-      <Kicker className="px-panel text-text-subtle pt-2.5 pb-1">
-        New sessions on {hostLabel} start with
-      </Kicker>
+      <Kicker className="px-panel text-text-subtle pt-2.5 pb-1">Defaults · {hostLabel}</Kicker>
       <SettingsSelectRow
         title="Model"
         value={current.model ?? DEFAULT}
@@ -366,9 +365,11 @@ const HarnessCard = ({
           <Mark kind={group.kind} size={24} />
           <span className="flex min-w-0 flex-col">
             <span className="truncate">{group.name}</span>
-            <span className="text-caption text-text-subtle font-normal whitespace-normal">
-              {group.caption}
-            </span>
+            {group.caption === "" ? null : (
+              <span className="text-caption text-text-subtle font-normal whitespace-normal">
+                {group.caption}
+              </span>
+            )}
           </span>
         </span>
       }
@@ -400,7 +401,7 @@ const HarnessCard = ({
 
 /** Harnesses on no host yet: one row each, with its setup guide. */
 const NotInstalledCard = ({ groups }: { readonly groups: ReadonlyArray<HarnessGroup> }) => (
-  <SettingsCard title="Not on any host" aside="Polaris never installs a harness">
+  <SettingsCard title="Not on any host" aside="Install on a host to use">
     <SettingsWell>
       {groups.map((group) => {
         const guide = guideOf(group);

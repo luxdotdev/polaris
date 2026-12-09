@@ -22,7 +22,7 @@ import {
   foldDecision,
   LEAD,
 } from "../../engine/constellation.testing.ts";
-import { digestPrompt, digestWindow, steeredDigestPrompt } from "./format.ts";
+import { digestPrompt, digestWindow } from "./format.ts";
 
 test("the Lead digest names the Lead as the recipient of a message sent to it", () => {
   const record = apply(
@@ -117,17 +117,7 @@ test.each([{ by: "lead" }, { by: "user" }] as const)(
 
     const prompt = digestPrompt(sentBack);
 
-    const steered = steeredDigestPrompt(
-      sentBack,
-      ConstellationEvent.cases.LeadNotified.make({
-        constellationId: CID,
-        revision: sentBack.graph.revision + 1,
-        leadSessionId: LEAD,
-        turnId: TurnId.make("working"),
-        steered: true,
-        items: sentBack.graph.pendingNotifications.map((n) => n.id),
-      })
-    );
+    const steered = digestPrompt(sentBack, null, undefined, true);
 
     if (by === "lead") {
       expect(digestWindow(sentBack)).toBeNull();

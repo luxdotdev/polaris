@@ -12,7 +12,6 @@ import {
   type ConstellationId,
   type Inspection,
   inspecting,
-  type LogbookEntry,
   type SessionId,
 } from "@polaris/protocol";
 import { Clock, Context, Effect, Layer, Predicate, Scope, Struct } from "effect";
@@ -31,23 +30,11 @@ import { commitJournal } from "../delivery/journal.ts";
 import { newTurn, startedTurn } from "../delivery/turns.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationBranchStatus } from "../transfers/branches.ts";
-import { inspectorBrief } from "./brief.ts";
+import { prepareInspectorBrief } from "./brief.ts";
 import { InspectionCheckouts } from "./checkout.ts";
 import { claimDiff } from "./diff.ts";
 import { fenced } from "./fence.ts";
 import { remoteHeadDeadline } from "./wake.ts";
-
-/** The Task's Logbook as the Inspector is given it; the Daemon reads it, never the Inspector. */
-export type InspectorLogbook = (
-  constellationId: ConstellationId,
-  taskId: Attempt["taskId"]
-) => Effect.Effect<ReadonlyArray<LogbookEntry>>;
-
-/** Where the runner reads a Logbook; the composition supplies the service's own read. */
-export class InspectorLogbookReader extends Context.Reference<InspectorLogbook>(
-  "polaris/daemon/constellation/InspectorLogbook",
-  { defaultValue: () => () => Effect.succeed([]) }
-) {}
 
 export interface InspectionRunnerService {
   /** Bring one Constellation's Inspectors in line with its folded Inspections. */
@@ -114,7 +101,6 @@ const inspectorSession = Effect.fnUntraced(function* (
 });
 
 const make = Effect.gen(function* () {
-  const logbook = yield* InspectorLogbookReader;
   const branches = yield* ConstellationBranchStatus;
   const checkouts = yield* InspectionCheckouts;
   const store = yield* EventStore;
@@ -194,14 +180,19 @@ const make = Effect.gen(function* () {
         ),
     });
 
-    const prompt = inspectorBrief({
-      task,
+    const render = yield* prepareInspectorBrief(
+      store,
+      graph,
       attempt,
       claim,
       inspection,
-      checkout: cwd,
-      diff: yield* claimDiff(session.cwd, attempt.base, claim.head),
-      logbook: yield* logbook(graph.id, attempt.taskId),
+      cwd,
+      yield* claimDiff(session.cwd, attempt.base, claim.head)
+    );
+
+    const refused = new CommandRejected({
+      commandId: startId(inspection),
+      reason: "The Inspection cannot start a Turn",
     });
 
     const result = yield* store
@@ -209,31 +200,37 @@ const make = Effect.gen(function* () {
         recordRejection: false,
         internalReceipt: "startup",
         commandId: startId(inspection),
-        decide: (current) => {
-          const record = current.sessions.get(session.id);
+        decide: (current, protect) =>
+          Effect.gen(function* () {
+            const record = current.sessions.get(session.id);
+            const constellation = current.constellations.get(graph.id);
+            const currentTask = constellation?.graph.tasks.find((t) => t.id === task.id);
 
-          const decision =
-            record === undefined || !held(current, graph.id, attempt.id, inspection.id)
-              ? null
-              : decideSession(record, {
-                  type: "turn.send",
-                  turn: newTurn(
-                    record.session,
-                    prompt,
-                    new Date().toISOString(),
-                    `${inspection.id}:start`
-                  ),
-                });
+            if (
+              record === undefined ||
+              constellation === undefined ||
+              currentTask === undefined ||
+              !held(current, graph.id, attempt.id, inspection.id)
+            )
+              return yield* refused;
 
-          return decision === null || decision.rejection !== null
-            ? Effect.fail(
-                new CommandRejected({
-                  commandId: startId(inspection),
-                  reason: "The Inspection is over",
-                })
-              )
-            : Effect.succeed(decision.events);
-        },
+            const prompt = yield* render(constellation, currentTask, protect);
+
+            const decision = decideSession(record, {
+              type: "turn.send",
+              turn: newTurn(
+                record.session,
+                prompt,
+                new Date().toISOString(),
+                `${inspection.id}:start`
+              ),
+            });
+
+            if (decision.rejection !== null || startedTurn(decision.events) === undefined)
+              return yield* refused;
+
+            return decision.events;
+          }),
       })
       .pipe(Effect.catchTag("CommandRejected", () => Effect.succeed(null)));
 
@@ -247,7 +244,7 @@ const make = Effect.gen(function* () {
       ? startedTurn(result.envelopes.map((e) => e.event))
       : undefined;
 
-    if (turn !== undefined) yield* effects.runTurn(turn, prompt);
+    if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt);
 
     return null;
   });
@@ -392,5 +389,5 @@ const make = Effect.gen(function* () {
   } satisfies InspectionRunnerService;
 });
 
-/** The runner over the store, the session effects and the composed Logbook reader. */
+/** The runner over the store, the session effects and the attributed Logbook. */
 export const inspectionRunnerLayer = Layer.effect(InspectionRunner, make);

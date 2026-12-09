@@ -72,7 +72,7 @@ describe("About Update states", () => {
   });
 
   test.each([
-    [{}, "In the background · nothing to do yet"],
+    [{}, "Downloading in the background"],
     [{ skipped: "0.12.0" }, "The newest release; 0.12.0 is skipped"],
     [{ replaces: "0.12.1", readyVersion: "0.12.1" }, "0.12.2 came out, so it replaces 0.12.1"],
     [{ replaces: "0.12.1", skipped: "0.12.0" }, "0.12.2 came out, so it replaces 0.12.1"],
@@ -201,7 +201,7 @@ describe("Channel rows (Paper U2)", () => {
           )
         ).toMatchObject({
           title: "Waiting for Stable 0.12.0",
-          caption: "Polaris never downgrades: this nightly stays until a Stable release is newer",
+          caption: "Stays on this nightly until a newer stable release ships",
           action: "check",
           actionLabel: "Check now",
         });

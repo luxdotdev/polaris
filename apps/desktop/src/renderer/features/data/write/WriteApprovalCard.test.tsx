@@ -345,6 +345,8 @@ test("a write the Daemon couldn't preview looks riskier: its own kicker, the war
   expect(screen.getByTestId("data-write-unpreviewed").textContent).toBe(
     "Not previewed: this table has triggersPolaris can't show which rows this changes."
   );
+  // ENG-1283 Q1-A: the reason is a sentence, so it reads as a caption, not mono caps.
+  expect(screen.getByTestId("data-write-kicker").className).not.toMatch(/uppercase|font-mono/);
   expect(screen.getByTestId("data-write-run").dataset.variant).toBe("secondary");
 });
 

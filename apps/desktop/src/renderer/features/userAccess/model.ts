@@ -17,7 +17,7 @@ export const requestTitle = (request: UserAccessRequestView, host: string) =>
 
 /** The code that ties the request to the app that made it, first; then what allowing gives. */
 export const requestBody = (request: UserAccessRequestView, host: string) =>
-  `Only if it shows ${request.code}. It can then approve, send turns and start agent sessions on ${host}.`;
+  `Only if it shows ${request.code}. Allowing grants user access on ${host}.`;
 
 export interface Notice {
   readonly title: string;
@@ -33,13 +33,13 @@ export const noticeOf = (state: UserAccessView | undefined, host: string): Notic
   if (state.standing === "waiting")
     return {
       title: `This desktop app is waiting to be allowed on ${host}`,
-      body: `Until then it only reads there: it can't approve, send turns, start agent sessions or change anything. Allow it from a desktop app that already uses ${host}; it shows the same code.`,
+      body: `Read-only until allowed. Allow it from a desktop app that already uses ${host}; it shows the same code.`,
       code: state.code,
     };
 
   return {
     title: `This desktop app isn't allowed on ${host}`,
-    body: `It only reads there: it can't approve, send turns, start agent sessions or change anything. Reconnect to ${host} to ask again.`,
+    body: `Read-only on ${host}. Reconnect to ${host} to ask again.`,
     code: null,
   };
 };
@@ -61,8 +61,8 @@ export const onlyAppCaption = (app: EnrolledAppView, now: number) =>
 /** What revoking does, said before it happens. */
 export const revokeConsequence = (app: EnrolledAppView, host: string) =>
   app.self
-    ? `This desktop app stops approving, sending turns and starting agent sessions on ${host} now. Another one has to allow it again.`
-    : `${app.label} stops approving, sending turns and starting agent sessions on ${host} now. It can ask again.`;
+    ? `This desktop app loses user access on ${host} now. Another desktop app has to allow it again.`
+    : `${app.label} loses user access on ${host} now. It can ask again.`;
 
 /** "2 allowed", "2 allowed · 1 asking". */
 export const cardAside = (state: UserAccessView) => {

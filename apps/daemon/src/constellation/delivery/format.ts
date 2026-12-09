@@ -1,6 +1,5 @@
 import type {
   Attempt,
-  ConstellationEvent,
   ConstellationNotification,
   StallAudit,
   TaskDefinition,
@@ -234,34 +233,22 @@ export const digestWindow = (
   };
 };
 
-const digestBody = (
+export const digestPrompt = (
   record: ConstellationRecord,
-  items: ReadonlyArray<ConstellationNotification>,
-  audit: StallAudit | null
-) => [
-  `Polaris · ${inline(record.graph.name)} · revision ${record.graph.revision}`,
-  ...items.map((n) => notificationLine(record, n)),
-  ...(audit === null ? [] : auditLines(audit, record)),
-  "Next: review Claims, answer open questions, then dispatch ready Tasks. Use status for details.",
-];
-
-export const digestPrompt = (record: ConstellationRecord, audit: StallAudit | null = null) =>
-  digestBody(record, record.graph.pendingNotifications, audit).join("\n");
-
-/** The same digest, worded for a Lead that hears it mid-Turn. */
-export const steeredDigestPrompt = (
-  record: ConstellationRecord,
-  notified: Extract<ConstellationEvent, { _tag: "LeadNotified" }>
+  audit: StallAudit | null = null,
+  lines: ReadonlyArray<string> = record.graph.pendingNotifications.map((n) =>
+    notificationLine(record, n)
+  ),
+  steered = false
 ) =>
   [
-    "This update arrived during your Turn. Fold it into your current work; it is not a new request.",
-    ...digestBody(
-      record,
-      notified.items.flatMap((id) => {
-        const n = record.notifications.get(id);
-
-        return n === undefined ? [] : [n];
-      }),
-      notified.audit
-    ),
+    ...(steered
+      ? [
+          "This update arrived during your Turn. Fold it into your current work; it is not a new request.",
+        ]
+      : []),
+    `Polaris · ${inline(record.graph.name)} · revision ${record.graph.revision}`,
+    ...lines,
+    ...(audit === null ? [] : auditLines(audit, record)),
+    "Next: review Claims, answer open questions, then dispatch ready Tasks. Use status for details.",
   ].join("\n");

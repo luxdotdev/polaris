@@ -13,7 +13,12 @@ import {
   TurnId,
 } from "@polaris/protocol";
 import { Effect, Option, Predicate, Schema } from "effect";
-import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
+import type {
+  ConstellationBinding,
+  ConstellationContext,
+} from "../../engine/constellation.inputs.ts";
+import { admitAttributedText } from "../../store/attributedText.ts";
+import type { ProtectTransfer } from "../../store/EventStore.ts";
 import type { ConstellationDecision } from "../../engine/constellation.ts";
 import { decideSession } from "../../engine/session.ts";
 import { pickCelestial } from "../../store/celestial.ts";
@@ -197,16 +202,48 @@ export const decideNavigatorStart = (
   };
 };
 
-const leadRefused = (): ConstellationDecision => ({
-  events: [],
-  rejection: refusal(undefined, [
+const leadRefusal = () =>
+  refusal(undefined, [
     finding(
       "E-LEAD",
       "The Navigator's Lead session could not be started",
       "Start the Constellation again from a live session in this workspace."
     ),
-  ]),
-});
+  ]);
+
+const leadRefused = (): ConstellationDecision => ({ events: [], rejection: leadRefusal() });
+
+/** Admit command-authored text and the stored title that only the default brief copies. */
+export const admitNavigatorStart = (
+  binding: ConstellationBinding,
+  command: NavigatorStart,
+  navigatorTitle: string
+) => {
+  const { name, brief, leadSessionId } = command.start;
+  const hasCommandText = name.trim() !== "" || (brief?.trim() ?? "") !== "";
+
+  const commandAuthor =
+    binding.kind === "session" && hasCommandText ? binding.sessionId : undefined;
+
+  const titleSource =
+    brief === undefined && navigatorTitle.trim() !== "" ? leadSessionId : undefined;
+
+  // A session Start's authenticated caller is the Navigator, so both sources name the same session.
+  const source = commandAuthor ?? titleSource;
+
+  if (source === undefined) return undefined;
+
+  return Effect.fnUntraced(function* (protect: ProtectTransfer) {
+    const admitted = yield* admitAttributedText(
+      [source],
+      navigatorLeadId(command.constellationId),
+      protect,
+      true
+    );
+
+    if (!admitted) return yield* leadRefusal();
+  });
+};
 
 /** Run the new Lead's first Turn once its commit is durable; a replayed command starts nothing. */
 export const runLeadBrief = (

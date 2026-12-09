@@ -2,6 +2,8 @@
  * Fakes for engine tests: a scriptable Harness driver and in-memory
  * Checkpoints, WorktreeTracker and AttachmentStore. Not used in production.
  */
+import type { SharedMemoryEligibility } from "../sharedMemory/eligibility.ts";
+import type { SharedMemory } from "../sharedMemory/service.ts";
 import { SuggestedReplyPreference } from "./suggestedReplyPreference.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -450,6 +452,7 @@ export const engineLayer = (options: {
   readonly subscriberCapacity?: number;
   /** Wrap the real store for controlled disappearance or stream closure tests. */
   readonly wrapStore?: (store: EventStore["Service"]) => EventStore["Service"];
+  readonly sharedMemory?: Layer.Layer<SharedMemory | SharedMemoryEligibility, never, EventStore>;
   /** Default: `pendingReviewCheckoutGit`. */
   readonly reviewCheckoutGit?: Layer.Layer<ReviewCheckoutGit>;
   /** Default: the fake, which writes no refs; `CheckpointsLive` snapshots real repositories. */
@@ -505,6 +508,7 @@ export const engineLayer = (options: {
   );
 
   return Engine.layer.pipe(
+    Layer.provide(options.sharedMemory ?? Layer.empty),
     Layer.provideMerge(store),
     Layer.provide(options.checkpoints ?? Layer.empty),
     Layer.provide(

@@ -349,7 +349,7 @@ try {
   const rows = await page.getByRole("switch", { name: / language tools$/ }).count();
   console.log(`Settings rows: ${rows}; rows the catalog implies: ${groups}`);
   assert.equal(rows, groups, "Settings lists the Host's offered Language Integrations");
-  await page.getByText(/^Ready · uses each project's TypeScript/).waitFor({ timeout: 30_000 });
+  await page.getByText(/^Ready · uses each workspace's TypeScript/).waitFor({ timeout: 30_000 });
   await page.getByText("TypeScript and JavaScript").first().click();
   await page.getByText("TypeScript 6 and older").waitFor({ timeout: 5_000 });
   await everyLook(page, "settings");

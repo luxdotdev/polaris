@@ -21,7 +21,7 @@ export const RemoteAgentsRequestInputs = {
   /** Off on the Host first, so every Remote Agent is cut at once; then unregisters. */
   "remoteAgents.disable": Schema.Struct(OnHost),
   "remoteAgents.setGrant": Schema.Struct({ ...OnHost, ...GrantChoice }),
-  /** Removes one Remote Agent on the Account Server: cut off on every Host within 15 minutes. */
+  /** Removes one Remote Agent on the Account Server: its token works until it expires, plus a short clock allowance. */
   "remoteAgents.revoke": Schema.Struct({
     ...OnHost,
     agentId: Schema.String.check(Schema.isMinLength(1)),

@@ -70,7 +70,7 @@ test("a transcript lists the latest Turns with replies, commands and their outpu
       yield* finish(WORKER);
       yield* send(WORKER, "Now the tests");
 
-      return yield* sessionTools(store).transcript(WORKER, { turns: 2, since: null });
+      return yield* sessionTools(store).transcript(WORKER, WORKER, { turns: 2, since: null });
     })
   );
 
@@ -96,9 +96,9 @@ test("since pages back; turns bounds the count; an unknown session is null", asy
       const tools = sessionTools(store);
 
       return [
-        yield* tools.transcript(WORKER, { turns: 1, since: 2 }),
-        yield* tools.transcript(WORKER, { turns: 1, since: null }),
-        yield* tools.transcript(SessionId.make("nobody"), { turns: 1, since: null }),
+        yield* tools.transcript(WORKER, WORKER, { turns: 1, since: 2 }),
+        yield* tools.transcript(WORKER, WORKER, { turns: 1, since: null }),
+        yield* tools.transcript(WORKER, SessionId.make("nobody"), { turns: 1, since: null }),
       ] as const;
     })
   );
@@ -130,7 +130,9 @@ test("a long transcript stays within its budget, newest Turn first to keep", asy
         yield* finish(WORKER);
       }
 
-      return (yield* sessionTools(store).transcript(WORKER, { turns: 3, since: null })) ?? "";
+      return (
+        (yield* sessionTools(store).transcript(WORKER, WORKER, { turns: 3, since: null })) ?? ""
+      );
     })
   );
 

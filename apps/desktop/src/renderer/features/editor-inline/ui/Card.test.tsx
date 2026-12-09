@@ -118,8 +118,8 @@ test("Antigravity can be picked in the inline card, and ↵ opens the prompt as 
   });
 
   expect(cards.getState()[ID]?.harness).toBe("antigravity");
-  expect(screen.getByTestId("inline-notice").textContent).toStartWith(
-    "Antigravity CLI can't edit inline."
+  expect(screen.getByTestId("inline-notice").textContent).toBe(
+    "Antigravity CLI doesn't support inline edits."
   );
 
   act(() => {

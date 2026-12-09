@@ -153,7 +153,7 @@ const AgentRow = ({
       className={IN_LANE}
       action="Revoke"
       actionVariant="secondary"
-      consequence={`${agent.name} is cut off on every host within 15 minutes. Its agent sessions keep running and stay yours.`}
+      consequence={`${agent.name} can't renew its access. The access token it already holds keeps working until it expires. Its agent sessions keep running and stay yours.`}
       confirm={`Revoke ${agent.name}`}
       onConfirm={() => onRevoke(id)}
     />

@@ -111,7 +111,7 @@ describe("SettingsRow", () => {
 });
 
 describe("SettingsHostRow", () => {
-  test("an offline host shows 'Not connected' in place of its control", () => {
+  test("an offline host shows 'Offline' in place of its control", () => {
     render(
       <SettingsHostRow
         name="Raspberry Pi 4"
@@ -124,7 +124,7 @@ describe("SettingsHostRow", () => {
     );
 
     expect(screen.queryByRole("button", { name: "After 7 days" })).toBeNull();
-    expect(screen.getByText("Not connected")).not.toBeNull();
+    expect(screen.getByText("Offline")).not.toBeNull();
   });
 });
 

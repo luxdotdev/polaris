@@ -4,7 +4,6 @@
  * and session machine inputs.
  */
 import {
-  type AgentSession,
   ApprovalRequest,
   type Attachment,
   Compaction,
@@ -42,7 +41,10 @@ import { Availability } from "../harness/availability/Availability.ts";
 import { namesUsageLimit, usageLimitOf, usableLimitHint } from "./limits.ts";
 import { worktreeIdFor } from "./decider.ts";
 import { contextChanged, contextUsageOf } from "./context.ts";
-import { finalReply, forkPreamble } from "./fork.ts";
+import { withForkContext } from "./fork.ts";
+import { SharedMemoryEligibility } from "../sharedMemory/eligibility.ts";
+import { SharedMemory } from "../sharedMemory/service.ts";
+import { sharedMemoryAtStartup } from "../sharedMemory/startup.ts";
 import {
   EngineRuntime,
   type EventSource,
@@ -77,6 +79,7 @@ export interface TurnToRun {
   readonly prompt: string;
   readonly attachments: ReadonlyArray<Attachment>;
   readonly steerExisting?: boolean;
+  readonly fresh?: boolean;
   /** The user's shell command the Turn runs before the Harness reads it (`RunShellCommand`). */
   readonly shellCommand?: string | null;
 }
@@ -92,7 +95,9 @@ const make = (
   },
   secrets: SecretRequests["Service"],
   shares: Option.Option<ShareBook["Service"]>,
-  pairings: Option.Option<PairingBook["Service"]>
+  pairings: Option.Option<PairingBook["Service"]>,
+  memory: SharedMemory["Service"] | undefined,
+  eligibility: SharedMemoryEligibility["Service"] | undefined
 ): Supervisor["Service"] => {
   const { store, live, progress } = rt;
   const patchBudgets = new TurnPatchBudgets();
@@ -140,7 +145,7 @@ const make = (
       return true;
     });
 
-  const openHarness = (sessionId: SessionId, delivery?: TurnDelivery) =>
+  const openHarness = (sessionId: SessionId, delivery?: TurnDelivery, startupTurn?: TurnId) =>
     Effect.gen(function* () {
       const existing = live.get(sessionId);
 
@@ -171,21 +176,36 @@ const make = (
             : "plain"
       );
 
+      const startup =
+        startupTurn !== undefined && delivery !== undefined
+          ? yield* sharedMemoryAtStartup({
+              turnId: startupTurn,
+              canDeliver: delivery.canDeliver,
+              readOnly,
+              session: record.session,
+              memory,
+              eligibility,
+              canAttach: driver.canAttachSharedMemory,
+            })
+          : undefined;
+
       const scope = yield* Scope.make();
 
+      const options = {
+        sessionId,
+        ...attachment,
+        cwd: record.session.cwd,
+        permissionMode: record.session.permissionMode,
+        model: record.session.model,
+        effort: record.session.effort,
+        serviceTier: record.session.serviceTier,
+        resumeCursor: record.session.harnessCursor,
+        delivery,
+        readOnly,
+      };
+
       const session = yield* driver
-        .open({
-          sessionId,
-          ...attachment,
-          cwd: record.session.cwd,
-          permissionMode: record.session.permissionMode,
-          model: record.session.model,
-          effort: record.session.effort,
-          serviceTier: record.session.serviceTier,
-          resumeCursor: record.session.harnessCursor,
-          delivery,
-          readOnly,
-        })
+        .open(startup === undefined ? options : { ...options, sharedMemoryStartup: startup })
         .pipe(
           Scope.provide(scope),
           Effect.onError(() => Scope.close(scope, Exit.void))
@@ -617,8 +637,9 @@ const make = (
           const basePrompt =
             session !== undefined &&
             session.parentSessionId !== null &&
+            session.forkedFromTurnId !== null &&
             session.harnessCursor === null
-              ? yield* withForkContext(session, session.parentSessionId, prompt)
+              ? yield* withForkContext(store, session, session.parentSessionId, prompt)
               : prompt;
 
           // Co-author trailers load once the Host has had a Share; until then nobody is credited.
@@ -647,7 +668,7 @@ const make = (
           );
 
           const entry = yield* timedStart(
-            openHarness(sessionId, delivery),
+            openHarness(sessionId, delivery, input.fresh === true ? turnId : undefined),
             session?.harness ?? "harness",
             rt.config.harnessStartTimeout ?? DEFAULT_HARNESS_START_TIMEOUT,
             shortHostName(),
@@ -658,6 +679,7 @@ const make = (
 
           const turnInput = {
             turnId,
+            admitsStartupMemory: input.fresh === true,
             prompt: promptInput,
             attachments,
             model: turn.model,
@@ -733,33 +755,6 @@ const make = (
       ]);
     });
 
-  /** A Fork's Harness starts fresh: prefix its first Turn with the parent's conversation (fork.ts). */
-  const withForkContext = (session: AgentSession, parentId: SessionId, prompt: string) =>
-    Effect.gen(function* () {
-      const model = yield* store.model;
-      const parent = model.sessions.get(parentId);
-      const turns = yield* store.readTurns({ sessionId: parentId, beforeIndex: null, limit: null });
-      const at = turns.findIndex((t) => t.id === session.forkedFromTurnId);
-      const included = at === -1 ? turns : turns.slice(0, at + 1);
-
-      const items = yield* store.readTurnItems({
-        turnIds: included.map((t) => t.id),
-        upTo: model.sequence,
-      });
-
-      return forkPreamble({
-        parentTitle: parent?.session.title ?? parentId,
-        ownWorktree:
-          session.worktreeId !== null && session.worktreeId !== parent?.session.worktreeId,
-        turns: included.map((t) => ({ prompt: t.prompt, reply: finalReply(items.get(t.id)) })),
-        prompt,
-      });
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.as(Effect.logWarning(`fork context for ${session.id}: ${error.message}`), prompt)
-      )
-    );
-
   return { openHarness, onHarnessEvent: observed, runTurn };
 };
 
@@ -794,7 +789,9 @@ export class Supervisor extends Context.Service<
         },
         yield* SecretRequests,
         yield* Effect.serviceOption(ShareBook),
-        yield* Effect.serviceOption(PairingBook)
+        yield* Effect.serviceOption(PairingBook),
+        Option.getOrUndefined(yield* Effect.serviceOption(SharedMemory)),
+        Option.getOrUndefined(yield* Effect.serviceOption(SharedMemoryEligibility))
       );
     })
   );

@@ -106,8 +106,8 @@ export const sessionTool = <S extends Schema.Decoder<unknown>>(
 
 const notHere = rejection(
   "E-NOT-HERE",
-  "This worker's session isn't on the Lead's Host",
-  "read_worker reads workers on the Lead's Host for now; ask the worker with message instead."
+  "This worker's Turns aren't available to this agent session on this Host",
+  "Read an available worker or ask the user to open its session in the Desktop App."
 );
 
 /** Lead-only: cross-session reading stays with the Lead (owner decision on K1). */
@@ -149,7 +149,10 @@ export const readWorkerTool = (
       if (attempt === undefined) return yield* notHere;
 
       const transcript = yield* sessions
-        .transcript(attempt.sessionId, { turns: input.turns ?? 2, since: input.since ?? null })
+        .transcript(binding.sessionId, attempt.sessionId, {
+          turns: input.turns ?? 2,
+          since: input.since ?? null,
+        })
         .pipe(
           Effect.mapError(() =>
             rejection("E-READ", "The worker's Turns couldn't be read", "Try again shortly.")

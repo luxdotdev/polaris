@@ -115,7 +115,7 @@ test("a fresh Turn is stamped with the mirror assignment its commit admitted", (
       yield* store.commit({
         commandId: null,
         readTurnAssignment: worker.id,
-        decide: (_, _staged, assigned) => {
+        decide: (_, _protect, _staged, assigned) => {
           if (assigned !== attempt.id) return Effect.succeed([]);
           // A newer mirror must not replace the owner between the admission decision and its stamp.
           current = replacement;
