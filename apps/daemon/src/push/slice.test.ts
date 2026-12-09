@@ -3,10 +3,14 @@ import {
   AgentSession,
   ApprovalRequest,
   ApprovalDecision,
+  ConstellationId,
+  ConstellationSummary,
   DomainEvent,
+  HostId,
   HostStreamItem,
   RequestId,
   Sequence,
+  SessionId,
   SessionSummary,
   TurnId,
   TurnItem,
@@ -26,11 +30,15 @@ const sessionWith = (fields: Partial<typeof encoded>) =>
 
 const reviewer = sessionWith({ id: "s-review", origin: "reviewer" });
 
-const snapshotWith = (approvals: ReadonlyArray<ApprovalRequest> = [approval("r0")]) =>
+const snapshotWith = (
+  approvals: ReadonlyArray<ApprovalRequest> = [approval("r0")],
+  constellations: ReadonlyArray<ConstellationSummary> = []
+) =>
   HostStreamItem.cases.Snapshot.make({
     sequence: Sequence.make(1),
     workspaces: [],
     worktrees: [],
+    constellations,
     sessions: [
       new SessionSummary({
         session: sessionWith({ currentUserTurn: { turnId: "t1", number: 1, startedAt: STARTED } }),
@@ -198,4 +206,42 @@ test("P9-10: attach Live Activity opens the app instead of offering Always here"
   ]);
 
   expect(renderSlice(state, host).need?.kind).toBe("question");
+});
+
+test("Live Activity skips the navigated Lead's question alert but keeps its approval", () => {
+  const nav = SessionId.make("nav");
+
+  const graph = new ConstellationSummary({
+    id: ConstellationId.make("graph"),
+    hostId: HostId.make(host.hostId),
+    workspaceId: session.workspaceId,
+    leadSessionId: session.id,
+    navigatorSessionId: nav,
+    navigatorEnabled: true,
+    name: "Launch",
+    state: "running",
+    createdAt: STARTED,
+  });
+
+  const attached = fold([snapshotWith([approval("q", "question")], [graph])]);
+  const pending = sliceItem(attached, approvalRequested("approval"));
+
+  const released = sliceItem(
+    attached,
+    event(
+      DomainEvent.cases.NavigatorReleased.make({
+        constellationId: graph.id,
+        revision: 2,
+        sessionId: nav,
+        reason: "canceled",
+      })
+    )
+  );
+
+  expect(renderSlice(attached, host).needs).toBe(0);
+  expect(opensNeed(new Set(), attached)).toBe(false);
+  expect(renderSlice(pending, host).need?.requestId).toBe("approval");
+  expect(opensNeed(new Set(), pending)).toBe(true);
+  expect(renderSlice(released, host).need?.requestId).toBe("q");
+  expect(opensNeed(new Set(), released)).toBe(true);
 });

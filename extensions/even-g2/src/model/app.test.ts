@@ -1,3 +1,13 @@
+import {
+  ConstellationId,
+  ConstellationSummary,
+  HostId,
+  HostStreamItem,
+  Sequence,
+  SessionId,
+  SessionSummary,
+} from "@polaris/protocol";
+import { applyHostItem, emptyHostState, hostView } from "../../../../packages/sdk/src/hostView.ts";
 import { describe, expect, test } from "bun:test";
 import type { HostView } from "@polaris/sdk";
 import { type AppState, initialState, type Input, onHosts, onInput, onTranscript } from "./app.ts";
@@ -408,3 +418,77 @@ test.each([null, "original"])(
     });
   }
 );
+
+test("a Lead Approval opens with its own prompt and actions, not the Navigator's older question", () => {
+  const lead = session("lead", "needs-you");
+
+  const q = approval("q", "lead", {
+    kind: "question",
+    title: "Which base?",
+    options: ["main", "dev"],
+  });
+
+  const a = approval("a", "lead", { title: "Run cargo build", opened: 1 });
+  const hostInfo = { hostId: "h1", hostName: "Studio" };
+
+  const attached = new ConstellationSummary({
+    id: ConstellationId.make("launch"),
+    workspaceId: lead.workspaceId,
+    hostId: HostId.make("h1"),
+    leadSessionId: lead.id,
+    navigatorSessionId: SessionId.make("nav"),
+    navigatorEnabled: true,
+    name: "Launch",
+    state: "running",
+    createdAt: lead.createdAt,
+  });
+
+  const view = (pendingApprovals: ReadonlyArray<typeof q>, quiet = true) =>
+    hostView(
+      applyHostItem(
+        emptyHostState,
+        HostStreamItem.cases.Snapshot.make({
+          sequence: Sequence.make(1),
+          workspaces: [],
+          worktrees: [],
+          constellations: quiet ? [attached] : [],
+          sessions: [
+            new SessionSummary({
+              session: lead,
+              pendingApprovals,
+              lastTurnPreview: null,
+              subagents: [],
+            }),
+          ],
+        })
+      ),
+      hostInfo,
+      true
+    );
+
+  const before = onHosts(initialState(true), [view([q])]);
+  const state = onHosts(before, [view([q, a])]);
+
+  expect(state.screen.kind).toBe("session");
+  expect({
+    body: layout(state)
+      .texts[0]?.content.split("\n")
+      .find((line) => /^(Approval|Question):/u.test(line)),
+    action: press(state, click(), click()).acts[0],
+    voice: press(state, { kind: "long-press" }).state.screen,
+    onlyQuestion: press(press(before, click()).state, click()).state.screen,
+  }).toMatchObject({
+    body: "Approval: Run cargo build",
+    action: { action: { kind: "allow", requestId: "a" } },
+    voice: { kind: "voice", voice: { requestId: null } },
+    onlyQuestion: { kind: "menu", items: [{ label: "Interrupt" }] },
+  });
+
+  const beforeAttach = onHosts(initialState(true), [view([q], false)]);
+  const openMenu = press(beforeAttach, click(), click()).state;
+  const attachedWhileOpen = onHosts(openMenu, [view([q])]);
+
+  expect(openMenu.screen.kind).toBe("menu");
+  expect(press(attachedWhileOpen, click()).acts).toEqual([]);
+  expect(attachedWhileOpen.screen.kind).toBe("session");
+});

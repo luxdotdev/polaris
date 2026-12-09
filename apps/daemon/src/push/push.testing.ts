@@ -96,7 +96,8 @@ export const event = (domain: DomainEvent): HostStreamItem =>
 export const turn = (
   id: string,
   replyPreview: string | null = null,
-  status: Turn["status"] = replyPreview === null ? "working" : "completed"
+  status: Turn["status"] = replyPreview === null ? "working" : "completed",
+  trigger: Turn["trigger"] = null
 ) =>
   new Turn({
     id: TurnId.make(id),
@@ -104,6 +105,7 @@ export const turn = (
     index: 0,
     prompt: "go",
     replyPreview,
+    trigger,
     attachments: [],
     model: null,
     effort: null,

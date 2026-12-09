@@ -1,3 +1,4 @@
+import { attentionRequests } from "@polaris/protocol";
 /**
  * Constellation items in the Needs You inbox (spec §5; DESIGN.md, Constellation (DAG) → Needs
  * you; Paper C5): grouped under each Lead, in the decided priority order. Pure, so it is tested.
@@ -101,7 +102,7 @@ const requestItems = (
   key: string,
   lead: boolean
 ): Array<ConstellationItem> => {
-  const pending = [...(base.entry?.pendingApprovals ?? [])].sort((a, b) =>
+  const pending = [...(base.entry === null ? [] : attentionRequests(base.entry))].sort((a, b) =>
     a.openedAt.localeCompare(b.openedAt)
   );
 

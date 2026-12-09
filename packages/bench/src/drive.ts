@@ -270,6 +270,7 @@ const itemHandler = (ctx: WatchContext) => {
     // Live-only progress: not measured here.
     ItemProgress: () => Effect.void,
     AsideDelta: () => Effect.void,
+    SessionAttention: () => Effect.void,
   });
 };
 

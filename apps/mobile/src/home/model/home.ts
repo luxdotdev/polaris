@@ -2,7 +2,14 @@
  * Home (Paper H4) as data: the summary, the workspace chips and the sections ranked needs you,
  * working, recent, built from every Host's followed feed. Pure, so every state is testable.
  */
-import { type ApprovalRequest, type ConnectionState, isWorkerSession } from "@polaris/protocol";
+import {
+  type ApprovalRequest,
+  attentionRequests,
+  type ConnectionState,
+  isWorkerSession,
+  navigatedLeads,
+  sessionNeedsYou,
+} from "@polaris/protocol";
 import type { FollowedHost } from "../feed/follow.ts";
 import type { ConstellationListing, Session, SessionEntry } from "../feed/fold.ts";
 import { counted, harnessName, shortHostName } from "./format.ts";
@@ -143,11 +150,14 @@ interface Placed {
   readonly host: HomeHost;
   readonly entry: SessionEntry;
   readonly workspaceName: string;
+  readonly quietLead: boolean;
 }
 
 const placedSessions = (hosts: ReadonlyArray<HomeHost>): ReadonlyArray<Placed> =>
-  hosts.flatMap((host) =>
-    [...host.followed.state.sessions.values()].flatMap((entry) =>
+  hosts.flatMap((host) => {
+    const quiet = navigatedLeads(host.followed.state.constellations);
+
+    return [...host.followed.state.sessions.values()].flatMap((entry) =>
       isListed(entry.session)
         ? [
             {
@@ -155,14 +165,15 @@ const placedSessions = (hosts: ReadonlyArray<HomeHost>): ReadonlyArray<Placed> =
               entry,
               workspaceName:
                 host.followed.state.workspaces.get(entry.session.workspaceId)?.name ?? "",
+              quietLead: quiet.has(entry.session.id),
             },
           ]
         : []
-    )
-  );
+    );
+  });
 
-const sessionRow = ({ host, entry, workspaceName }: Placed): SessionRow => {
-  const approval = entry.pendingApprovals[0] ?? null;
+const sessionRow = ({ host, entry, workspaceName, quietLead }: Placed): SessionRow => {
+  const approval = attentionRequests({ ...entry, quietLead })[0] ?? null;
 
   return {
     kind: "session",
@@ -179,7 +190,7 @@ const sessionRow = ({ host, entry, workspaceName }: Placed): SessionRow => {
 };
 
 const needsYou = (placed: Placed) =>
-  placed.entry.pendingApprovals.length > 0 || placed.entry.session.state === "needs-you";
+  sessionNeedsYou({ ...placed.entry, quietLead: placed.quietLead });
 
 /** A running Constellation's Navigator, when this Host lists it; a finished one's is a plain row. */
 const navigatorOf = (

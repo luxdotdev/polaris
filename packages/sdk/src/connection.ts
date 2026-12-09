@@ -56,6 +56,8 @@ export interface Live {
 /** What the SDK understands beyond the base protocol. */
 export const SDK_CAPABILITIES: ReadonlyArray<Capability> = [
   "host.any-platform",
+  "constellation",
+  "constellation.navigator",
   "session.limited",
   "session.plan-mode",
   "session.user-turns",

@@ -229,8 +229,12 @@ export const ConstellationListRow = ({
           <Top title={row.constellation.name} since={row.since} now={now} />
           <View style={styles.progress}>
             <TaskBar progress={progress ?? UNKNOWN_PROGRESS} harness={harness} />
-            <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.meta} numberOfLines={1}>
-              {progressLine(progress)}
+            <Text
+              maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+              style={[styles.meta, styles.progressLabel]}
+              numberOfLines={1}
+            >
+              {progressLine(progress, row.lead?.state)}
             </Text>
           </View>
         </View>
@@ -283,6 +287,7 @@ const useStyles = themedStyles((colours) => ({
   leadFailed: { color: colours.failedText, fontWeight: "500" },
   leadDefault: { color: colours.textDefault },
   progress: { flexDirection: "row", alignItems: "center", gap: 8, height: 18 },
+  progressLabel: { flexShrink: 1 },
   bar: { flexDirection: "row", gap: 3 },
   segment: { width: 14, height: 4, borderRadius: 1 },
 }));

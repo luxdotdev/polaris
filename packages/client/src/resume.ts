@@ -311,12 +311,14 @@ const afterSequenceOf = (sequence: number | null) =>
 const markHost = HostStreamItem.match<SequenceMark>({
   Snapshot: (item) => ({ kind: "snapshot", sequence: item.sequence }),
   Event: (item) => ({ kind: "event", sequence: item.envelope.sequence }),
+  SessionAttention: (item) => ({ kind: "event", sequence: item.sequence }),
   Synchronized: (item) => ({ kind: "synchronized", sequence: item.sequence }),
 });
 
 const markSession = SessionStreamItem.match<SequenceMark>({
   Snapshot: (item) => ({ kind: "snapshot", sequence: item.sequence }),
   Event: (item) => ({ kind: "event", sequence: item.envelope.sequence }),
+  SessionAttention: (item) => ({ kind: "event", sequence: item.sequence }),
   Synchronized: (item) => ({ kind: "synchronized", sequence: item.sequence }),
   Delta: () => ({ kind: "ephemeral" }),
   ItemProgress: () => ({ kind: "ephemeral" }),

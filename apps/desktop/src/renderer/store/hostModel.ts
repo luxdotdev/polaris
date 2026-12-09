@@ -3,7 +3,15 @@
  * Sessions (with pending approvals), folded from the host feed exactly as the
  * Daemon folds its log (`apps/daemon/src/store/model.ts`). A Snapshot resets it.
  */
-import { harnessTriggered, watchTriggered } from "@polaris/protocol";
+import {
+  type ConstellationListings,
+  constellationListings,
+  foldConstellationListings,
+  harnessTriggered,
+  navigatedLeads,
+  turnNotifies,
+  watchTriggered,
+} from "@polaris/protocol";
 import type {
   CurrentUserTurn,
   HostResource,
@@ -56,6 +64,9 @@ export interface BackgroundFailure {
 export interface SessionEntry {
   readonly session: SessionData;
   readonly pendingApprovals: ReadonlyArray<ApprovalRequest>;
+  readonly quietLead?: boolean;
+  /** The most recent Turn ended without a generic banner (ADR 0124). */
+  readonly quietTurnEnd?: boolean;
   /** The latest resolutions this Client saw live, newest last; not in snapshots. */
   readonly resolved?: ReadonlyArray<ResolvedApproval>;
   readonly lastTurnPreview: string | null;
@@ -84,6 +95,7 @@ export interface HostModel {
   readonly workspaces: ReadonlyMap<string, Workspace>;
   readonly worktrees: ReadonlyMap<string, Worktree>;
   readonly sessions: ReadonlyMap<string, SessionEntry>;
+  readonly listings: ConstellationListings;
   /** Review Checkouts on this Host, by id. */
   readonly reviewCheckouts: ReadonlyMap<string, ReviewCheckout>;
   /** Resources, leases and the queue on this Host (C1-R). */
@@ -98,6 +110,7 @@ export const emptyHostModel: HostModel = {
   workspaces: new Map(),
   worktrees: new Map(),
   sessions: new Map(),
+  listings: constellationListings(),
   reviewCheckouts: new Map(),
   resources: resourcesFromSnapshot(),
 };
@@ -114,6 +127,7 @@ const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undef
 const entryOf = (summary: SessionEntry): SessionEntry => ({
   session: summary.session,
   pendingApprovals: summary.pendingApprovals,
+  quietLead: summary.quietLead ?? false,
   lastTurnPreview: summary.lastTurnPreview,
   subagents: summary.subagents,
 });
@@ -184,6 +198,7 @@ const onCompactionTurn = (turn: TurnFacts) =>
     ...entry,
     lastTurnId: turn.id,
     watchTurn: false,
+    quietTurnEnd: false,
     session: {
       ...entry.session,
       turnCount: Math.max(entry.session.turnCount, turn.index + 1),
@@ -197,6 +212,7 @@ const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean) =>
     lastTurnPreview: turn.prompt.slice(0, 140),
     lastTurnId: turn.id,
     watchTurn: watchTriggered(turn.trigger),
+    quietTurnEnd: ended && !turnNotifies(entry.quietLead === true, watchTriggered(turn.trigger)),
     userTurn: !harnessTriggered(turn.trigger)
       ? { id: turn.id, startedAt: turn.startedAt, prompt: turn.prompt.slice(0, 140) }
       : entry.userTurn,
@@ -491,11 +507,31 @@ const fold = (event: DomainEvent): Fold =>
     })
   );
 
+const applyListings = (model: HostModel, listings: ConstellationListings): HostModel => {
+  const quiet = navigatedLeads(listings);
+  const sessions = new Map(model.sessions);
+
+  for (const [id, entry] of sessions) {
+    const quietLead = quiet.has(id);
+
+    if ((entry.quietLead ?? false) !== quietLead) sessions.set(id, { ...entry, quietLead });
+  }
+
+  return { ...model, listings, sessions };
+};
+
 export const applyEnvelope = (model: HostModel, envelope: EventEnvelope): HostModel => {
   // Resumed feeds never repeat a sequence; this guards a replayed cache.
   if (envelope.sequence <= model.sequence) return model;
 
-  return { ...fold(envelope.event)(model, envelope.occurredAt), sequence: envelope.sequence };
+  const folded = {
+    ...fold(envelope.event)(model, envelope.occurredAt),
+    sequence: envelope.sequence,
+  };
+
+  const listings = foldConstellationListings(model.listings, envelope.event);
+
+  return listings === model.listings ? folded : applyListings(folded, listings);
 };
 
 export interface HostSnapshot {
@@ -503,28 +539,52 @@ export interface HostSnapshot {
   readonly workspaces: ReadonlyArray<Workspace>;
   readonly worktrees: ReadonlyArray<Worktree>;
   readonly sessions: ReadonlyArray<SessionEntry>;
+  readonly constellations?: Parameters<typeof constellationListings>[0];
   readonly reviewCheckouts?: ReadonlyArray<ReviewCheckout>;
   readonly resources?: ReadonlyArray<HostResource>;
   readonly resourceLeases?: ReadonlyArray<ResourceLease>;
 }
 
+const withSnapshotListings = (snapshot: HostSnapshot, model: HostModel) =>
+  snapshot.constellations === undefined
+    ? model
+    : applyListings(model, constellationListings(snapshot.constellations));
+
+const applySessionAttention = (
+  model: HostModel,
+  { sessionId, quietLead, sequence }: Extract<HostStreamItem, { _tag: "SessionAttention" }>
+): HostModel => {
+  const entry = model.sessions.get(sessionId);
+
+  if (entry === undefined || sequence <= model.sequence) return model;
+
+  return {
+    ...model,
+    sequence,
+    sessions: withEntry(model.sessions, sessionId, { ...entry, quietLead }),
+  };
+};
+
 /** A Snapshot resets the model; so does a cached one, marked `fromCache` by its caller. */
-export const modelFromSnapshot = (snapshot: HostSnapshot): HostModel => ({
-  sequence: snapshot.sequence,
-  synchronized: false,
-  fromCache: false,
-  workspaces: new Map(snapshot.workspaces.map((w) => [w.id, w])),
-  worktrees: new Map(snapshot.worktrees.map((w) => [w.id, w])),
-  sessions: new Map(snapshot.sessions.map((s) => [s.session.id, entryOf(s)])),
-  reviewCheckouts: new Map((snapshot.reviewCheckouts ?? []).map((c) => [c.id, c])),
-  resources: resourcesFromSnapshot(snapshot.resources, snapshot.resourceLeases),
-});
+export const modelFromSnapshot = (snapshot: HostSnapshot): HostModel =>
+  withSnapshotListings(snapshot, {
+    sequence: snapshot.sequence,
+    synchronized: false,
+    fromCache: false,
+    workspaces: new Map(snapshot.workspaces.map((w) => [w.id, w])),
+    worktrees: new Map(snapshot.worktrees.map((w) => [w.id, w])),
+    sessions: new Map(snapshot.sessions.map((s) => [s.session.id, entryOf(s)])),
+    reviewCheckouts: new Map((snapshot.reviewCheckouts ?? []).map((c) => [c.id, c])),
+    resources: resourcesFromSnapshot(snapshot.resources, snapshot.resourceLeases),
+    listings: constellationListings(),
+  });
 
 export const applyHostItem = (model: HostModel, item: HostStreamItem): HostModel =>
   Match.value(item).pipe(
     Match.tagsExhaustive({
       Snapshot: (snapshot) => modelFromSnapshot(snapshot),
       Event: ({ envelope }) => applyEnvelope(model, envelope),
+      SessionAttention: (item) => applySessionAttention(model, item),
       Synchronized: (): HostModel => ({ ...model, synchronized: true }),
     })
   );

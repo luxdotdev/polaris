@@ -3,7 +3,7 @@
  * approval or a question, oldest first; then "Also waiting on you" (Failed, In Terminal, an
  * Interrupted Turn after a restart); and answers another device gave. Pure, so it is tested.
  */
-import type { ApprovalRequest } from "@polaris/protocol";
+import { type ApprovalRequest, attentionRequests } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import { needsYou } from "../../../routes/topBar.ts";
 import type { HostModel, ResolvedApproval, SessionEntry } from "../../../store/hostModel.ts";
@@ -143,7 +143,7 @@ const collectHost = ({ host, model, input, into }: HostInput) => {
 
     const key = inboxKey(host.key, entry.session.id);
 
-    const requests = [...new Map(entry.pendingApprovals.map((r) => [r.id, r])).values()].sort(
+    const requests = [...new Map(attentionRequests(entry).map((r) => [r.id, r])).values()].sort(
       byOpened
     );
 

@@ -1,3 +1,4 @@
+import { sessionNeedsYou } from "@polaris/protocol";
 /**
  * The adaptive top bar (ENG-177): every Workspace on every Host as a chip
  * while there are at most 10, the machine bar from 11, and nothing at all in
@@ -60,8 +61,7 @@ export interface Summary {
   readonly sessions: number;
 }
 
-export const needsYou = (entry: SessionEntry) =>
-  entry.session.state === "needs-you" || entry.pendingApprovals.length > 0;
+export const needsYou = sessionNeedsYou;
 
 type Identified = Pick<AgentSession, "cwd" | "title"> & {
   readonly origin?: AgentSession["origin"];

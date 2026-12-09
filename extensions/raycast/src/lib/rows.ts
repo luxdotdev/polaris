@@ -1,3 +1,4 @@
+import { attentionRequests, sessionNeedsYou } from "@polaris/sdk";
 /**
  * What the commands list, from every Host's view: Agent Sessions in sections
  * by what they need from the user, approvals oldest first, and Workspaces.
@@ -57,7 +58,7 @@ const rowOf = (view: HostView, entry: SessionEntry, pinned: ReadonlySet<string>)
 const sectionOf = (entry: SessionEntry): SessionSection["title"] => {
   const { state } = entry.session;
 
-  if (state === "needs-you" || entry.pendingApprovals.length > 0) return "Needs You";
+  if (sessionNeedsYou(entry)) return "Needs You";
 
   if (state === "working" || state === "starting") return "Working";
 
@@ -100,7 +101,7 @@ export const approvalRows = (
   shown(views, host)
     .flatMap((view) =>
       view.sessions.flatMap((entry) =>
-        entry.pendingApprovals.map((approval) => ({
+        attentionRequests(entry).map((approval) => ({
           key: `${sessionKey(view.hostId, entry.session.id)}/${approval.id}`,
           approval,
           session: rowOf(view, entry, new Set()),

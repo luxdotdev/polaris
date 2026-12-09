@@ -2,6 +2,7 @@
  * A constellation row's seven-segment bar (Paper H4): done tasks lit, working ones faint, the
  * rest dark, scaled to seven whatever the task count.
  */
+import type { SessionState } from "@polaris/protocol";
 import type { TaskBar } from "../../constellation/model.ts";
 
 export type Segment = "done" | "working" | "rest";
@@ -32,11 +33,30 @@ export const sevenSegments = ({
   );
 };
 
-/** "3 of 7 tasks · lead", or just "lead" before the graph has loaded. */
-export const progressLine = (progress: ConstellationProgress | null): string =>
-  progress === null
-    ? "lead"
-    : `${progress.done} of ${progress.total} ${progress.total === 1 ? "task" : "tasks"} · lead`;
+const leadStateText: Record<SessionState, string> = {
+  starting: "starting",
+  working: "working",
+  "needs-you": "needs you",
+  idle: "idle",
+  dormant: "dormant",
+  limited: "at its usage limit",
+  failed: "failed",
+  archived: "archived",
+  "in-terminal": "in the terminal",
+};
+
+/** The Lead's actual state, independent of which requests count toward the Needs You badge. */
+export const progressLine = (
+  progress: ConstellationProgress | null,
+  state?: SessionState
+): string => {
+  const lead = state === undefined ? "lead" : `lead ${leadStateText[state]}`;
+
+  if (progress === null) return lead;
+  const tasks = `${progress.done} of ${progress.total} ${progress.total === 1 ? "task" : "tasks"}`;
+
+  return state === undefined ? `${tasks} · ${lead}` : `${lead} · ${tasks}`;
+};
 
 /** Home's seven segments light by done and working; review and failed tasks count in the total. */
 export const progressOf = (bar: TaskBar): ConstellationProgress => ({

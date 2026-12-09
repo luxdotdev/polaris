@@ -7,6 +7,7 @@ import { AsideAnswering } from "../aside/answering.ts";
 import { asidesOf } from "../store/asides.ts";
 import { commentsOf } from "../store/comments.ts";
 import { queueOf } from "../store/queuedTurns.ts";
+import { sharedAttention, sharedAttentionSource } from "../shares/sessionAttention.ts";
 import { approvalCapability } from "../store/eventCapability.ts";
 import {
   type Capability,
@@ -49,6 +50,8 @@ export interface SessionSubscription {
   readonly subagents?: boolean;
   /** What the Client announced: events that need another capability are left out. Default none. */
   readonly capabilities?: ReadonlyArray<Capability>;
+  /** A Share may read its own attention flag, not a Constellation listing. */
+  readonly sharedAttention?: boolean;
 }
 
 export interface TurnPageRequest {
@@ -221,7 +224,8 @@ const make = (
     cut: Sequence,
     turnLimit: number | null,
     withSubagents: boolean,
-    capabilities: ReadonlyArray<Capability>
+    capabilities: ReadonlyArray<Capability>,
+    quietLead?: boolean
   ) =>
     Effect.gen(function* () {
       const total = record.session.turnCount;
@@ -237,7 +241,7 @@ const make = (
             })
           : [];
 
-      const snapshot = {
+      const fields = {
         sequence: cut,
         session: record.session,
         turns: newestWithin(yield* turnDetails([...older, ...recent], cut, withSubagents)),
@@ -245,6 +249,8 @@ const make = (
         comments: capabilities.includes("session.comments") ? [...commentsOf(record).values()] : [],
         queuedTurns: capabilities.includes("session.queued-turns") ? [...queueOf(record)] : [],
       };
+
+      const snapshot = quietLead === undefined ? fields : { ...fields, quietLead };
 
       // An answering entry's answer is empty here: its text so far follows `Synchronized`.
       return SessionStreamItem.cases.Snapshot.make(
@@ -318,6 +324,54 @@ const make = (
       return Result.succeed(ephemeral);
     };
 
+  const liveSharedItem = (
+    cut: Sequence,
+    sessionId: SessionId,
+    attention: ReturnType<typeof sharedAttention>
+  ) => {
+    const sessionItem = liveSessionItem(cut);
+
+    return (item: LiveItem): Result.Result<SessionStreamItem, void> => {
+      if (item.sessionId === sessionId) return sessionItem(item);
+
+      if (!Predicate.isTagged(item, "Event") || item.envelope.sequence <= cut)
+        return Result.failVoid;
+      const change = attention.advance(item.envelope);
+
+      return change === null ? Result.failVoid : Result.succeed(change);
+    };
+  };
+
+  const sessionSubscription = (
+    options: SessionSubscription,
+    capabilities: ReadonlyArray<Capability>
+  ) => {
+    const { sessionId, sharedAttention: shared } = options;
+
+    const filter = sessionFilter(
+      options.liveItems === true,
+      options.subagents === true,
+      capabilities
+    );
+
+    if (shared === true)
+      return store.subscribe({ filter: sharedAttentionSource(sessionId, filter) });
+
+    return store.subscribe(filter === undefined ? { sessionId } : { sessionId, filter });
+  };
+
+  const pendingProgress = (sessionId: SessionId, withSubagents: boolean) => {
+    const items: Array<SessionStreamItem> = [];
+
+    for (const { turnId, item, subagentId } of rt.progress.get(sessionId)?.values() ?? []) {
+      if (subagentId === null || withSubagents) {
+        items.push(SessionStreamItem.cases.ItemProgress.make({ turnId, item, subagentId }));
+      }
+    }
+
+    return items;
+  };
+
   const subscribeSession = (
     options: SessionSubscription
   ): Stream.Stream<SessionStreamItem, NotFound> =>
@@ -327,11 +381,7 @@ const make = (
         const withProgress = options.liveItems === true;
         const withSubagents = options.subagents === true;
         const capabilities = options.capabilities ?? [];
-        const filter = sessionFilter(withProgress, withSubagents, capabilities);
-
-        const subscription = yield* store.subscribe(
-          filter === undefined ? { sessionId } : { sessionId, filter }
-        );
+        const subscription = yield* sessionSubscription(options, capabilities);
 
         const model = yield* store.model;
         const record = model.sessions.get(sessionId);
@@ -343,9 +393,20 @@ const make = (
         const cut = Sequence.make(model.sequence);
         const head: Array<SessionStreamItem> = [];
 
-        if (afterSequence === null || afterSequence > cut) {
+        const attention =
+          options.sharedAttention === true ? sharedAttention(model, sessionId) : null;
+
+        // Use a fresh cut on Shares so replay never applies today's flag to past Turns.
+        if (attention !== null || afterSequence === null || afterSequence > cut) {
           head.push(
-            yield* sessionSnapshot(record, cut, options.turnLimit, withSubagents, capabilities)
+            yield* sessionSnapshot(
+              record,
+              cut,
+              options.turnLimit,
+              withSubagents,
+              capabilities,
+              attention?.quietLead
+            )
           );
         } else {
           const events = yield* store
@@ -359,13 +420,7 @@ const make = (
         head.push(SessionStreamItem.cases.Synchronized.make({ sequence: cut }));
 
         // Items still running, so a Client that subscribes mid-Turn sees them at once.
-        if (withProgress) {
-          for (const { turnId, item, subagentId } of rt.progress.get(sessionId)?.values() ?? []) {
-            if (subagentId === null || withSubagents) {
-              head.push(SessionStreamItem.cases.ItemProgress.make({ turnId, item, subagentId }));
-            }
-          }
-        }
+        if (withProgress) head.push(...pendingProgress(sessionId, withSubagents));
 
         // The whole answer so far at offset 0; a live piece the Client then gets again lands
         // on the same characters (`applyAsideDelta`), so nothing doubles.
@@ -376,7 +431,11 @@ const make = (
         if (answering !== undefined && answering.text !== "")
           head.push(SessionStreamItem.cases.AsideDelta.make({ ...answering, offset: 0 }));
 
-        const liveItems = subscription.pipe(Stream.filterMap(liveSessionItem(cut)));
+        const liveItems = subscription.pipe(
+          Stream.filterMap(
+            attention === null ? liveSessionItem(cut) : liveSharedItem(cut, sessionId, attention)
+          )
+        );
 
         return Stream.concat(Stream.fromIterable(head), liveItems);
       })

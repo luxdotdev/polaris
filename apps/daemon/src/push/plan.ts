@@ -7,6 +7,14 @@
 import {
   type AgentSession,
   type ApprovalRequest,
+  type ConstellationListings,
+  constellationListings,
+  foldConstellationListings,
+  navigatedLeads,
+  requestNotifies,
+  sessionNeedsYou,
+  turnNotifies,
+  watchTriggered,
   type DomainEvent,
   harnessEntry,
   type HostStreamItem,
@@ -46,6 +54,8 @@ interface Tracked {
 export interface PlanState {
   readonly synchronized: boolean;
   readonly sessions: ReadonlyMap<string, Tracked>;
+  readonly listings: ConstellationListings;
+  readonly quietLeads: ReadonlySet<string>;
   /** Lead Turns Polaris started for a digest (`markDigestTurn`): their ends aren't the user's news. */
   readonly digestTurns: ReadonlySet<string>;
 }
@@ -53,6 +63,8 @@ export interface PlanState {
 export const emptyPlan: PlanState = {
   synchronized: false,
   sessions: new Map(),
+  listings: constellationListings(),
+  quietLeads: new Set(),
   digestTurns: new Set(),
 };
 
@@ -69,6 +81,7 @@ export interface Need {
   readonly requestId: string | null;
   /** A session waiting on Continue: handled once it leaves Needs You (`restoredNeeds`). */
   readonly continues?: boolean;
+  readonly question?: boolean;
 }
 
 /** A push, and whether it is automatic: devices that turned those off don't get it. */
@@ -211,7 +224,8 @@ const withTasks =
 /** A Turn ended; a digest's, a worker's or an idle compaction's ends quietly (the Desktop App's `turnsOf`). */
 const endTurn = (state: PlanState, turn: Turn, now: number): PlanState => {
   const quiet =
-    state.digestTurns.has(turn.id) ||
+    !turnNotifies(state.quietLeads.has(turn.sessionId), watchTriggered(turn.trigger)) ||
+    (state.digestTurns.has(turn.id) && turn.status === "completed") ||
     state.sessions.get(turn.sessionId)?.worker === true ||
     turn.idleCompaction === true;
 
@@ -262,13 +276,16 @@ const applyEvent = (state: PlanState, event: DomainEvent, context: PlanContext):
         return {
           state,
           send:
-            session === undefined || !state.synchronized
+            session === undefined ||
+            !state.synchronized ||
+            !requestNotifies(state.quietLeads.has(request.sessionId), request.kind)
               ? []
               : [
                   {
                     ...push(needsYou(session, request, context), {
                       sessionId: request.sessionId,
                       requestId: request.id,
+                      question: request.kind === "question",
                     }),
                     ownerOnly: request.kind === "secret",
                   },
@@ -328,31 +345,41 @@ export const CONTINUE_BODY = "Waiting for you to continue";
  * request, so each user's session the Snapshot shows Needs You waits on Continue.
  */
 export const restoredNeeds = (item: HostStreamItem, context: PlanContext): ReadonlyArray<Push> =>
-  Predicate.isTagged(item, "Snapshot")
-    ? item.sessions.flatMap(({ session }): ReadonlyArray<Push> => {
-        if (session.state !== "needs-you" || isWorkerSession(session)) return [];
-        const shown = tracked(session);
+  Predicate.isTagged(item, "Snapshot") ? restoredSnapshot(item, context) : [];
 
-        return [
-          push(
-            {
-              v: 1,
-              kind: "needs-you",
-              hostId: context.hostId,
-              hostName: context.hostName,
-              sessionId: session.id,
-              requestId: null,
-              category: null,
-              title: cut(`${shown.harness} needs you`, 120),
-              subtitle: cut(`${context.hostName} · ${shown.title}`, 160),
-              body: CONTINUE_BODY,
-              at: new Date(context.now).toISOString(),
-            },
-            { sessionId: session.id, requestId: null, continues: true }
-          ),
-        ];
-      })
-    : [];
+const restoredSnapshot = (
+  item: Extract<HostStreamItem, { readonly _tag: "Snapshot" }>,
+  context: PlanContext
+) => {
+  const quiet = navigatedLeads(constellationListings(item.constellations));
+
+  return item.sessions.flatMap(({ session, pendingApprovals }): ReadonlyArray<Push> => {
+    if (session.state !== "needs-you" || isWorkerSession(session)) return [];
+
+    if (!sessionNeedsYou({ session, pendingApprovals, quietLead: quiet.has(session.id) }))
+      return [];
+    const shown = tracked(session);
+
+    return [
+      push(
+        {
+          v: 1,
+          kind: "needs-you",
+          hostId: context.hostId,
+          hostName: context.hostName,
+          sessionId: session.id,
+          requestId: null,
+          category: null,
+          title: cut(`${shown.harness} needs you`, 120),
+          subtitle: cut(`${context.hostName} · ${shown.title}`, 160),
+          body: CONTINUE_BODY,
+          at: new Date(context.now).toISOString(),
+        },
+        { sessionId: session.id, requestId: null, continues: true }
+      ),
+    ];
+  });
+};
 
 /**
  * Turn `turnId` is a Lead Turn Polaris started for a digest. The Host stream never carries
@@ -367,16 +394,32 @@ export const markDigestTurn = (state: PlanState, turnId: string): PlanState => (
 export const planItem = (state: PlanState, item: HostStreamItem, context: PlanContext): Planned =>
   Match.value(item).pipe(
     Match.tagsExhaustive({
-      Snapshot: (snapshot): Planned => ({
-        state: {
-          ...state,
-          synchronized: false,
-          sessions: new Map(snapshot.sessions.map((s) => [s.session.id, tracked(s.session)])),
-        },
-        send: [],
-      }),
+      Snapshot: (snapshot): Planned => {
+        const listings = constellationListings(snapshot.constellations);
+
+        return {
+          state: {
+            ...state,
+            synchronized: false,
+            sessions: new Map(snapshot.sessions.map((s) => [s.session.id, tracked(s.session)])),
+            listings,
+            quietLeads: navigatedLeads(listings),
+          },
+          send: [],
+        };
+      },
+      SessionAttention: (): Planned => ({ state, send: [] }),
       Synchronized: (): Planned => ({ state: { ...state, synchronized: true }, send: [] }),
-      Event: ({ envelope }) => applyEvent(state, envelope.event, context),
+      Event: ({ envelope }) => {
+        const listings = foldConstellationListings(state.listings, envelope.event);
+
+        const next =
+          listings === state.listings
+            ? state
+            : { ...state, listings, quietLeads: navigatedLeads(listings) };
+
+        return applyEvent(next, envelope.event, context);
+      },
     })
   );
 
@@ -393,7 +436,7 @@ export const planSettled = (state: PlanState, context: PlanContext): Planned => 
     if (context.now - settledAt < SETTLE_MS) continue;
     sessions.set(sessionId, { ...session, ended: null });
 
-    if (state.synchronized)
+    if (state.synchronized && turnNotifies(state.quietLeads.has(sessionId), false))
       send.push(
         push(turnEnded(sessionId, session, session.ended, context), {
           sessionId,
@@ -418,3 +461,8 @@ export const nextSettle = (state: PlanState): number | null => {
 
   return next;
 };
+
+/** A question held for Desktop presence may now belong to a Navigator. */
+export const pushStillNotifies = (state: PlanState, push: Push) =>
+  push.need.question !== true ||
+  requestNotifies(state.quietLeads.has(push.need.sessionId), "question");

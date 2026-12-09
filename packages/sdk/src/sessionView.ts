@@ -174,6 +174,7 @@ export const applySessionItem = (
           : appendDelta({ turnId, itemId, field, text })(state),
       ItemProgress: () => state,
       AsideDelta: () => state,
+      SessionAttention: () => state,
       Synchronized: ({ sequence }) =>
         state === null ? null : { ...state, sequence, synchronized: true },
     })
