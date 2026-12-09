@@ -67,6 +67,7 @@ const questionItems = (record: ConstellationRecord, input: PageInput, budget: Pa
     return { key, recovered, text: watchQuestion(record, question, recovered) };
   });
 
+  // Leave a question owed if its full text cannot fit on this page.
   return budget.take(items, ({ key, text }) => entryBytes(text, key));
 };
 

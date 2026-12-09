@@ -144,7 +144,7 @@ export const watchQuestion = (
   const id = q.question.id.replace(/\s+/g, " ").trim();
   const text = q.question.text.replace(/\s+/g, " ").trim();
 
-  return `${watchMessageExcerpt(task)} asks (questionId ${watchMessageExcerpt(id)}${q.question.blocking ? ", blocking" : ""}${escalated ? ", escalated: only the user answers" : ""}): ${watchMessageExcerpt(text)}`;
+  return `${watchMessageExcerpt(task)} asks (questionId ${watchMessageExcerpt(id)}${q.question.blocking ? ", blocking" : ""}${escalated ? ", escalated: only the user answers" : ""}): ${text}`;
 };
 
 /** What a Watch Turn says: the Lead's last message, what changed, and what waits on the user. */

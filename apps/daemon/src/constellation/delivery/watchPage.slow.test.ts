@@ -19,7 +19,66 @@ import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
 import { finish, send, signal, world } from "./testing.ts";
 import { advance, kickoff, lead, message, now, user, watches } from "./watchReview.testing.ts";
+import { pendingUserQuestions } from "./watch.ts";
 import { deliverWatch } from "./watchTurn.ts";
+
+const ask = (id: string, text: string) =>
+  Effect.flatMap(Constellations, (graphs) =>
+    graphs.command(
+      lead,
+      commandId(id),
+      C.LeadAsk.make({ constellationId: CID, text, blocking: true })
+    )
+  );
+
+test("a typed Lead question keeps its middle when the full text fits the Watch", async () => {
+  const w = world();
+  const decision = "Should we enable the irreversible migration?";
+  const question = `Here is the rollout context: ${"a".repeat(2100)} ${decision} ${"b".repeat(2100)} Keep the answer scoped to today.`;
+
+  await w.run(
+    Effect.gen(function* () {
+      yield* kickoff;
+      yield* ask("long-question", question);
+      yield* (yield* ConstellationDelivery).start();
+      yield* advance(0);
+      expect(watches(w)).toHaveLength(1);
+      expect(watches(w)[0]?.prompt).toContain(decision);
+      expect(watches(w)[0]?.prompt).toContain(question);
+    })
+  );
+});
+
+test("a typed question that does not fit stays pending until a Watch renders it whole", async () => {
+  const w = world(":memory:", { canSteer: false });
+  const first = `${"a".repeat(70_000)} Is the first migration ready?`;
+  const second = `${"b".repeat(70_000)} Is the second migration ready?`;
+
+  await w.run(
+    Effect.gen(function* () {
+      yield* kickoff;
+      yield* ask("first-question", first);
+      yield* ask("second-question", second);
+      const store = yield* EventStore;
+      yield* (yield* ConstellationDelivery).start();
+      yield* advance(0);
+      const record = (yield* store.model).constellations.get(CID);
+
+      if (record === undefined) throw new Error("Missing Constellation");
+
+      expect(pendingUserQuestions(record).map(({ question }) => question.id)).toEqual(["q2"]);
+      expect(watches(w)[0]?.prompt.includes(first)).toBe(true);
+      expect(watches(w)[0]?.prompt.includes(second)).toBe(false);
+      yield* finish(NAV, "completed", yield* now);
+      yield* advance(0);
+      expect(watches(w)).toHaveLength(2);
+      expect(watches(w)[1]?.prompt.includes(second)).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify(watches(w)[1]?.prompt))).toBeLessThanOrEqual(
+        128 * 1024
+      );
+    })
+  );
+});
 
 test("a Watch receipts only the bounded page of signals it renders", async () => {
   const w = world(":memory:", { canSteer: false });
