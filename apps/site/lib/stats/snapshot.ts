@@ -8,7 +8,7 @@ import {
   type DayWindow,
   type HostDay,
   shiftDay,
-  type StatsRecordSource,
+  type StatsSource,
   type StatsRecords,
 } from "./records";
 import { averagePreference, averageReach, namedOnly } from "./reach";
@@ -68,9 +68,9 @@ const rangeStats = (
     headline: headline(current, previous),
     modelShare,
     arrivals: {
-      all: arrivals(modelShare.all, window.first),
-      interactive: arrivals(modelShare.interactive, window.first),
-      constellations: arrivals(modelShare.constellations, window.first),
+      all: arrivals(modelShare.all, window),
+      interactive: arrivals(modelShare.interactive, window),
+      constellations: arrivals(modelShare.constellations, window),
     },
     reach: namedOnly(averageReach(current.usage, days, modelGroup, floor)),
     preference: averagePreference(current.usage, days, modelGroup, floor),
@@ -81,7 +81,7 @@ const rangeStats = (
   };
 };
 
-const modelsOf = (ranges: ReadonlyArray<RangeStats>): Record<string, ModelInfo> => {
+export const modelsOf = (ranges: ReadonlyArray<RangeStats>): Record<string, ModelInfo> => {
   const keys = new Set<string>();
 
   for (const stats of ranges) {
@@ -102,11 +102,13 @@ const modelsOf = (ranges: ReadonlyArray<RangeStats>): Record<string, ModelInfo> 
  * `source` must already hold only Reports of `options.origin`.
  */
 export const buildSnapshot = async (
-  source: StatsRecordSource,
+  source: StatsSource,
   table: PriceTable,
   options: StatsOptions = PUBLIC_STATS,
   now: Date = new Date()
 ): Promise<StatsSnapshot> => {
+  if ("snapshot" in source) return source.snapshot(table, options, now);
+
   const through = await source.latestDay();
   const longest = Math.max(...RANGES);
   const all = await source.records({ first: shiftDay(through, 1 - 2 * longest), last: through });

@@ -34,6 +34,8 @@ export interface AplQueryRequest {
   readonly apl: string;
   readonly startTime?: string;
   readonly endTime?: string;
+  /** Reject at this cap rather than treating possibly truncated aggregates as complete. */
+  readonly rowLimit?: number;
 }
 
 const AxiomTabularField = Schema.Struct({
@@ -48,6 +50,11 @@ const AxiomTabularTable = Schema.Struct({
 });
 
 const AxiomTabularResponse = Schema.Struct({
+  status: Schema.Struct({
+    isPartial: Schema.Boolean,
+    isEstimate: Schema.optionalKey(Schema.Boolean),
+    continuationToken: Schema.optionalKey(Schema.String),
+  }),
   tables: Schema.Array(AxiomTabularTable),
 });
 
@@ -107,6 +114,48 @@ export const whereClauses = (filter: TelemetryQueryFilter): string => {
   return `| where ${clauses.join(" and ")}`;
 };
 
+const completeRows = (
+  { status, tables }: typeof AxiomTabularResponse.Type,
+  limit: number
+): ReadonlyArray<Record<string, Schema.Json>> => {
+  if (status.isPartial || status.isEstimate || status.continuationToken) {
+    throw new TelemetryQueryError({ reason: "decode-error", message: "Axiom result is not final" });
+  }
+
+  if (tables.length > 1) {
+    throw new TelemetryQueryError({
+      reason: "decode-error",
+      message: "Axiom returned multiple tables",
+    });
+  }
+
+  const table = tables[0];
+
+  if (table === undefined) return [];
+  const count = table.columns[0]?.length ?? 0;
+  const distinctFields = new Set(table.fields.map(({ name }) => name));
+
+  if (
+    table.columns.length !== table.fields.length ||
+    distinctFields.size !== table.fields.length ||
+    table.columns.some(({ length }) => length !== count)
+  ) {
+    throw new TelemetryQueryError({
+      reason: "decode-error",
+      message: "Axiom returned misaligned columns",
+    });
+  }
+
+  if (count >= limit) {
+    throw new TelemetryQueryError({
+      reason: "decode-error",
+      message: "Axiom reached the result cap",
+    });
+  }
+
+  return tabularToRows(table);
+};
+
 const tabularToRows = (
   table: typeof AxiomTabularTable.Type
 ): ReadonlyArray<Record<string, Schema.Json>> => {
@@ -149,7 +198,8 @@ export const queryApl = async <A>(
   rowSchema: Schema.Codec<A>
 ): Promise<ReadonlyArray<A>> => {
   const domain = config.domain ?? DEFAULT_AXIOM_API_DOMAIN;
-  const url = `https://${domain}/v1/datasets/_apl?format=tabular`;
+  const path = domain.endsWith(".edge.axiom.co") ? "/v1/query/_apl" : "/v1/datasets/_apl";
+  const url = `https://${domain}${path}?format=tabular`;
 
   const headers: AxiomRequestHeaders = {
     Authorization: `Bearer ${config.token}`,
@@ -207,11 +257,8 @@ export const queryApl = async <A>(
     });
   }
 
-  const firstTable = tabular.value.tables[0];
-
-  if (firstTable === undefined) return [];
-  const decodeRows = Schema.decodeUnknownOption(Schema.Array(rowSchema));
-  const decoded = decodeRows(tabularToRows(firstTable));
+  const rows = completeRows(tabular.value, request.rowLimit ?? 1_000);
+  const decoded = Schema.decodeUnknownOption(Schema.Array(rowSchema))(rows);
 
   if (Option.isNone(decoded)) {
     throw new TelemetryQueryError({

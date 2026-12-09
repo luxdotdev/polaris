@@ -1,9 +1,31 @@
 /** Daily totals per group (Model or lab), each group past the floor on that day (ENG-1390). */
 import { eligibleGroup, floorFold, hostsBy, PUBLIC_FLOOR } from "./floor";
 import { labOf } from "./labs";
+import { MODEL_ARRIVAL_DAYS } from "./model-arrivals";
 import { modelKey, OTHER } from "./names";
-import type { HostDayUsage } from "./records";
+import type { DayWindow, HostDay, HostDayUsage } from "./records";
 import type { Arrival, Scope, ShareRow } from "./types";
+
+/** Labels a row using only its UTC day's distinct eligible Hosts in the group. */
+export const dailyGroupOf = <T extends HostDay>(
+  rows: ReadonlyArray<T>,
+  groupOf: (row: T) => string,
+  floor: number = PUBLIC_FLOOR
+): ((row: T) => string) => {
+  const eligible = (row: T) => eligibleGroup(row, groupOf(row));
+  const keyOf = (row: T, group: string) => `${row.day}|${group}`;
+
+  const fold = floorFold(
+    hostsBy(rows, (row) => keyOf(row, eligible(row))),
+    floor
+  );
+
+  return (row) => {
+    const group = eligible(row);
+
+    return fold(group, keyOf(row, group));
+  };
+};
 
 export type SpendOf = (row: HostDayUsage) => number | null;
 
@@ -27,16 +49,11 @@ export const dailyShare = (
   spendOf: SpendOf,
   floor: number = PUBLIC_FLOOR
 ): ReadonlyArray<ShareRow> => {
-  const fold = floorFold(
-    hostsBy(rows, (row) => `${row.day}|${groupOf(row)}`),
-    floor
-  );
-
+  const dailyGroup = dailyGroupOf(rows, groupOf, floor);
   const acc = new Map<string, MutableShare>();
 
   for (const row of rows) {
-    const raw = groupOf(row);
-    const group = fold(raw, `${row.day}|${raw}`);
+    const group = dailyGroup(row);
     const key = `${row.day}|${group}`;
     const share = acc.get(key) ?? { day: row.day, group, outputTokens: 0, turns: 0, spendUsd: 0 };
 
@@ -58,22 +75,20 @@ export const labGroup = (row: HostDayUsage): string =>
 
 export const harnessGroup = (row: HostDayUsage): string => eligibleGroup(row, row.harness);
 
-/** Models that show on a later day of the range but not on its first. */
+/** Release dates in this window, restricted to the scope's already-published Model series. */
 export const arrivals = (
   rows: ReadonlyArray<ShareRow>,
-  firstDay: string
+  { first, last }: DayWindow
 ): ReadonlyArray<Arrival> => {
-  const present = new Set(rows.flatMap((row) => (row.day === firstDay ? [row.group] : [])));
-  const firstSeen = new Map<string, string>();
+  const groups = new Set<string>();
 
   for (const row of rows) {
-    if (row.group === OTHER || present.has(row.group)) continue;
-    const seen = firstSeen.get(row.group);
-
-    if (seen === undefined || row.day < seen) firstSeen.set(row.group, row.day);
+    if (row.day >= first && row.day <= last) groups.add(row.group);
   }
 
-  return [...firstSeen]
-    .map(([group, day]) => ({ day, group }))
-    .sort((a, b) => a.day.localeCompare(b.day));
+  return Object.entries(MODEL_ARRIVAL_DAYS)
+    .flatMap(([group, day]) =>
+      groups.has(group) && day >= first && day <= last ? [{ group, day }] : []
+    )
+    .sort((a, b) => a.day.localeCompare(b.day) || a.group.localeCompare(b.group));
 };

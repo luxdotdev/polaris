@@ -27,4 +27,10 @@ bun run --cwd apps/site build
 
 **Vercel:** root directory `apps/site`, framework Next.js, build command `bun run build`, with "Include files outside the root directory" on (the default for monorepos), since the site reads `packages/ui` and `design/assets`.
 
+## Product telemetry queries
+
+Public `/stats` and the internal telemetry views use the server-only `TELEMETRY_AXIOM_QUERY_TOKEN` (a query token, separate from the ingest token) and `TELEMETRY_AXIOM_DATASET` (the Reports dataset). Grant the query token read access to both the Reports dataset and `telemetry-crashes`. Override the crash dataset with `TELEMETRY_AXIOM_CRASH_DATASET` if needed. For an Axiom edge deployment, set `AXIOM_QUERY_DOMAIN` to its host, for example `us-east-1.aws.edge.axiom.co`. Set `AXIOM_ORG_ID` if the query token requires it.
+
+Public stats use labelled sample data only in development and tests without query credentials. In production, a missing or failing source leaves `/stats` without figures and its `/stats/data/` exports report `available: false`.
+
 `next dev` writes the `AGENTS.md` here (Next's agent rules); keep it committed.

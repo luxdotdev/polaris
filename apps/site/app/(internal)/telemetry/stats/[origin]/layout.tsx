@@ -1,3 +1,4 @@
+import type { Viewport } from "next";
 import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "../../../../../lib/telemetry/adminSession";
@@ -13,6 +14,8 @@ import {
   publicStatus,
 } from "../_lib/preview";
 import "../../../../stats/stats.css";
+
+export const viewport: Viewport = { colorScheme: "dark", themeColor: "#151618" };
 
 /** The public views, dark as on /stats, under the dashboards' tabs; downloads stay admin-only. */
 export default async function PreviewLayout({
