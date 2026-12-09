@@ -45,11 +45,11 @@ export const sessionProfileTools = (
         );
 
   const checkSelf = Effect.fnUntraced(function* (id: SessionId, workspaceId: WorkspaceId) {
-    if (!(yield* selfReadable(workspaceId))) return yield* selfOff();
-
     const alone = yield* held(id);
 
     if (alone !== null) return yield* new ProfileRefusal({ code: "E-SWEEP-INDEPENDENT", ...alone });
+
+    if (!(yield* selfReadable(workspaceId))) return yield* selfOff();
   });
 
   const selfGate = Effect.fnUntraced(function* (id: SessionId) {
@@ -65,13 +65,14 @@ export const sessionProfileTools = (
     selfGate: (id) => Effect.asVoid(selfGate(id)),
     self: Effect.fnUntraced(function* (id, seconds) {
       const ctx = yield* selfGate(id);
-      const recorded = yield* profiles.self(id, seconds);
-      yield* checkSelf(id, ctx.workspaceId);
 
-      return recorded;
+      return yield* profiles.self(id, seconds, {
+        beforeFinish: checkSelf(id, ctx.workspaceId),
+      });
     }),
     restart: profiles.restart,
-    get: profiles.get,
+    get: (id, profileId) =>
+      profiles.get(id, profileId, { authorizeSelf: Effect.asVoid(selfGate(id)) }),
     overlapping: (id, profile) =>
       Effect.gen(function* () {
         const ctx = yield* sessions.session(id);

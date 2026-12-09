@@ -24,6 +24,19 @@ declare const self: Worker;
 
 export const MAX_ARTIFACT = 64 * 1024 * 1024;
 
+const SELF_MARKER = "self.marker";
+
+const isSelfRecording = (recording: string): boolean => {
+  try {
+    lstatSync(join(recording, SELF_MARKER));
+
+    return true;
+  } catch (cause) {
+    if (Schema.is(FileFailure)(cause) && cause.code === "ENOENT") return false;
+    throw storageError();
+  }
+};
+
 let changed = false;
 
 const FileFailure = Schema.Struct({ code: Schema.String });
@@ -114,19 +127,17 @@ const profilesAt = (directory: string) =>
     if (!/^[0-9a-f-]{36}$/.test(id)) return [];
 
     try {
-      if (
-        !lstatSync(join(directory, id)).isDirectory() ||
-        lstatSync(join(directory, id)).isSymbolicLink()
-      )
-        return [];
+      const dir = join(directory, id);
+
+      if (!lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) return [];
 
       const profile = Schema.decodeUnknownSync(Schema.fromJsonString(Profile))(
-        read(join(directory, id, "profile.json"))
+        read(join(dir, "profile.json"))
       );
 
       if (profile.id !== id) return [];
 
-      return [{ profile, bytes: diskSize(join(directory, id)) }];
+      return [{ profile, bytes: diskSize(dir), self: isSelfRecording(dir) }];
     } catch {
       return [];
     }
@@ -239,11 +250,17 @@ const run = (job: ProfileJob): ProfileReply => {
   prune(directory, job);
 
   if (job.operation === "list") {
-    return {
-      profiles: profilesAt(directory)
-        .map(({ profile }) => recover(directory, profile, job))
-        .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || a.id.localeCompare(b.id)),
-    };
+    const visible = profilesAt(directory).filter(
+      (entry) => !entry.self || job.includeSelf === true
+    );
+
+    const profiles = visible
+      .map(({ profile }) => recover(directory, profile, job))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || a.id.localeCompare(b.id));
+
+    const selfIds = visible.filter((entry) => entry.self).map((entry) => entry.profile.id);
+
+    return selfIds.length > 0 ? { profiles, selfIds } : { profiles };
   }
 
   if (!/^[0-9a-f-]{36}$/.test(job.id)) throw notFound();
@@ -261,6 +278,8 @@ const run = (job: ProfileJob): ProfileReply => {
     privateDirectory(recording);
 
     try {
+      if (job.self === true)
+        writeFileSync(join(recording, SELF_MARKER), "", { mode: 0o600, flag: "wx" });
       write(join(recording, "profile.json"), job.profile);
     } catch (error) {
       rmSync(recording, { recursive: true, force: true });
@@ -286,6 +305,10 @@ const readRecording = (recording: string, directory: string, job: ProfileJob): P
       return { profile: finished };
     }
 
+    const self = isSelfRecording(recording);
+
+    if (self && job.includeSelf !== true) return { selfRefused: true };
+
     profile = recover(directory, profile, job);
 
     if (profile.status !== "completed")
@@ -294,13 +317,16 @@ const readRecording = (recording: string, directory: string, job: ProfileJob): P
         hotFunctions: [],
         hotPath: [],
         nodes: [],
+        ...(self ? { self: true } : undefined),
       };
 
     const detailPath = join(recording, "detail.json");
 
     if (!readdirSync(recording).includes("detail.json")) complete(recording, profile, job.checkout);
 
-    return Schema.decodeUnknownSync(Schema.fromJsonString(ProfileDetail))(read(detailPath));
+    const detail = Schema.decodeUnknownSync(Schema.fromJsonString(ProfileDetail))(read(detailPath));
+
+    return self ? { ...detail, self: true } : detail;
   } catch (cause) {
     if (cause instanceof ProfileError) throw cause;
 

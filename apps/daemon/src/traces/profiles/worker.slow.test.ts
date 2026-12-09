@@ -179,3 +179,23 @@ for (const operation of ["get", "list"] as const)
         "hotFunctions" in detail && detail.hotFunctions.find((f) => f.name === "leaf")?.selfMs
       ).toBe(5);
     }));
+
+test("V-118/V-120: self-marked recordings are omitted from list and refused on get unless includeSelf is true", () =>
+  withWorker(async ({ job, profile, directory }) => {
+    await job("start", profile.id, profile, { self: true });
+    await writeFile(join(directory, "self.cpuprofile"), JSON.stringify(sampled()));
+    const completed = await job("complete");
+    expect("profile" in completed && completed.profile.status).toBe("completed");
+    expect(await readdir(directory)).toContain("self.marker");
+
+    expect(await job("list")).toEqual({ profiles: [] });
+    expect(await job("get")).toEqual({ selfRefused: true });
+
+    const listed = await job("list", profile.id, undefined, { includeSelf: true });
+    expect("profiles" in listed && listed.profiles.map((p) => p.id)).toEqual([profile.id]);
+    expect("selfIds" in listed && listed.selfIds).toEqual([profile.id]);
+
+    const detail = await job("get", profile.id, undefined, { includeSelf: true });
+    expect("hotFunctions" in detail && detail.self).toBe(true);
+    expect("hotFunctions" in detail && detail.profile.id).toBe(profile.id);
+  }));

@@ -21,10 +21,11 @@ export class ProfileRefusal extends Schema.TaggedError<ProfileRefusal>()("Profil
   fix: Schema.String,
 }) {}
 
-export interface ProfileSessionTools extends Pick<
-  Profiles["Service"],
-  "capture" | "restart" | "get"
-> {
+export interface ProfileSessionTools extends Pick<Profiles["Service"], "capture" | "restart"> {
+  readonly get: (
+    sessionId: SessionId,
+    id: ProfileId
+  ) => Effect.Effect<ProfileDetail, ProfileError | ProfileRefusal>;
   readonly attach?: Profiles["Service"]["attach"];
   readonly self?: (
     sessionId: SessionId,
@@ -55,8 +56,7 @@ export const ProfileInput = Schema.Struct({
   ),
   self: Schema.optionalKey(
     Schema.Literal(true).annotate({
-      description:
-        "Profile this running Daemon in-process without restarting it; requires Developer Mode on in the Polaris Workspace.",
+      description: "Profile this running Daemon in-process.",
     })
   ),
   seconds: Schema.optionalKey(
