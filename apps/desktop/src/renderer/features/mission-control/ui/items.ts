@@ -91,6 +91,10 @@ const hostItem = (host: HostView): PlaceItem => ({
   hostKey: host.key,
 });
 
+/** A worker, or a Task's session whose worktree setup ran before any Attempt held it (ENG-586). */
+const isTaskSession = (entry: SessionEntry) =>
+  isWorkerSession(entry.session) || entry.session.worktreeSetup != null;
+
 const hostRows = (
   host: HostView,
   model: HostModel,
@@ -104,7 +108,7 @@ const hostRows = (
     .filter((entry) => {
       const id = String(entry.session.id);
 
-      return !isWorkerSession(entry.session) && !workers.has(id) && !leading.has(id);
+      return !isTaskSession(entry) && !workers.has(id) && !leading.has(id);
     })
     .map((entry) => sessionItem(host, model, entry));
 

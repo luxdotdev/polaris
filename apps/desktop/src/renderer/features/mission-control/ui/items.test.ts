@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { SessionId } from "@polaris/protocol";
+import {
+  AgentSession,
+  ConstellationId,
+  SessionId,
+  TaskId,
+  WorktreeSetupRun,
+} from "@polaris/protocol";
+import type { HostModel } from "../../../store/hostModel.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
 import type { MissionItem } from "../model/types.ts";
 import { missionItems } from "./items.ts";
@@ -15,15 +22,40 @@ const models = {
         { id: "s1", state: "needs-you", title: "Migrate invoices" },
         { id: "w1", state: "working", title: "Ledger backfill", worker: true },
         { id: "s2", state: "failed", title: "Nightly export" },
+        { id: "b4", state: "failed", title: "B4 · Streamable-HTTP endpoint" },
       ],
     },
   ]),
   studio: hostModel([{ id: "webapp", sessions: [{ id: "s3", state: "working" }] }]),
 };
 
+/** B4's worktree setup failed before its first Attempt: unmarked, and in no graph's attempts. */
+const setupFailed = (model: HostModel, id: string): HostModel => {
+  const entry = model.sessions.get(id);
+
+  if (entry === undefined) throw new Error(`no session ${id}`);
+
+  const worktreeSetup = new WorktreeSetupRun({
+    id: `${id}:setup:1`,
+    constellationId: ConstellationId.make("c1"),
+    taskId: TaskId.make("B4"),
+    command: "bun install",
+    cwd: entry.session.cwd,
+    status: "failed",
+    output: "",
+    exitCode: 1,
+    startedAt: entry.session.createdAt,
+    endedAt: entry.session.createdAt,
+  });
+
+  const session = new AgentSession({ ...entry.session, worktreeSetup });
+
+  return { ...model, sessions: new Map([...model.sessions, [id, { ...entry, session }]]) };
+};
+
 const items = missionItems({
   hosts,
-  models,
+  models: { ...models, local: setupFailed(models.local, "b4") },
   constellations: {},
   visibleViews: ["orchestrate"],
   hostKey: "local",
@@ -40,6 +72,10 @@ const byTitle = (title: string): MissionItem => {
 describe("Mission Control rows from the store", () => {
   test("a Constellation worker is never its own row (ENG-586)", () => {
     expect(items.map((i) => i.title)).not.toContain("Ledger backfill");
+  });
+
+  test("a Task's session whose setup failed before any Attempt is not its own row", () => {
+    expect(items.map((i) => i.title)).not.toContain("B4 · Streamable-HTTP endpoint");
   });
 
   test("sessions say why they need the user", () => {

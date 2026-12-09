@@ -147,6 +147,21 @@ const shoot = async (name: string) => {
   step(`saved ${name}.png`);
 };
 
+/** The Lead row shows its star Celestial and its handed-up worker; B4, a worker, has no row. */
+const checkRows = async (theme: string) => {
+  const rows = page.getByTestId("mission-control-row");
+  const lead = rows.filter({ hasText: "Constellations v1" });
+  const body = await lead.locator('[data-slot="celestial"]').getAttribute("data-body");
+  const titles = await rows.allInnerTexts();
+
+  if (body === null || !body.startsWith("star-")) throw new Error(`Lead Celestial is ${body}`);
+
+  if (titles.some((t) => t.includes("B4 ·"))) throw new Error("B4, a worker, has its own row");
+  step(`${theme}: Lead Celestial ${body}; ${titles.length} rows, none for B4`);
+  await page.getByTestId("mission-control").screenshot({ path: join(out, `mc-${theme}-lead.png`) });
+  step(`saved mc-${theme}-lead.png`);
+};
+
 try {
   for (const theme of ["dark", "light"]) {
     for (const density of ["calm", "balanced", "compact"]) {
@@ -154,6 +169,10 @@ try {
       await openCard();
       await shoot(`mc-${theme}-${density}`);
     }
+
+    await appearance(page, theme, "calm");
+    await openCard();
+    await checkRows(theme);
 
     await appearance(page, theme, "calm");
     await openCard();
