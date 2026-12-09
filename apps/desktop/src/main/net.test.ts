@@ -71,6 +71,8 @@ test("GitHub sign-in goes through Electron's net.fetch, past Chromium's HTTP cac
 
 test("prices are fetched through Electron's net.fetch", () => {
   const seen = throughElectron(`
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(userData + "/prices.json", JSON.stringify({ fetchedAt: "2000-01-01T00:00:00.000Z", models: {} }));
     const { openPrices } = await import(${here("./prices.ts")});
     await openPrices(userData).table();
   `);
