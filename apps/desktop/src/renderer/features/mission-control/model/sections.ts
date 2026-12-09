@@ -1,8 +1,16 @@
 /**
- * The empty query's fixed sections and the stable-rows merge (ADR 0141). Owned by S (ENG-1357);
- * stubs until S fills them.
+ * The empty query's fixed sections and the stable-rows merge (ADR 0141). Each row shows in the
+ * first section that takes it, so ids stay unique across the list.
  */
-import type { MissionItem, Section } from "./types.ts";
+import {
+  FINISHED_WINDOW_MS,
+  type MissionItem,
+  SECTION_CAPS,
+  SECTION_IDS,
+  type Section,
+  type SectionId,
+  type SessionItem,
+} from "./types.ts";
 
 /** Everything the sections are built from, already turned into rows. */
 export interface SectionInput {
@@ -13,17 +21,138 @@ export interface SectionInput {
   readonly frecency: ReadonlyMap<string, number>;
   /** Epoch ms, for Finished's 12-hour window. */
   readonly now: number;
+  /** Constellation workers' session ids (`lead.ts`): never their own rows, nor counted. */
+  readonly workers: ReadonlySet<string>;
 }
 
+const time = (iso: string | null) => (iso === null ? Number.NaN : Date.parse(iso));
+
+const newestFirst =
+  (pick: (item: SessionItem) => string | null) => (a: SessionItem, b: SessionItem) =>
+    (time(pick(b)) || 0) - (time(pick(a)) || 0);
+
+export const isNeedsYou = (item: MissionItem): boolean => {
+  if (item.kind === "lead") return item.needsYou.length > 0;
+
+  return item.kind === "session" && (item.needsYou !== null || item.state === "needs-you");
+};
+
+/** Unseen, and its Turn ended less than 12 hours ago. */
+export const isFinished = (item: SessionItem, now: number): boolean => {
+  const since = time(item.unseenSince);
+
+  return !Number.isNaN(since) && now - since < FINISHED_WINDOW_MS;
+};
+
+export const isWorking = (item: SessionItem): boolean =>
+  item.state === "working" || item.state === "starting";
+
+const sessions = (items: ReadonlyArray<MissionItem>) =>
+  items.filter((i): i is SessionItem => i.kind === "session");
+
+/** Each section's candidates in order, before dedupe and caps. */
+const candidates = (input: SectionInput, rows: ReadonlyArray<MissionItem>) => {
+  const byId = new Map(rows.map((i) => [i.id, i]));
+
+  return {
+    needsYou: [
+      ...rows.filter((i) => i.kind === "lead" && isNeedsYou(i)),
+      ...sessions(rows)
+        .filter(isNeedsYou)
+        .toSorted(newestFirst((i) => i.updatedAt)),
+    ],
+    finished: sessions(rows)
+      .filter((i) => isFinished(i, input.now))
+      .toSorted(newestFirst((i) => i.unseenSince)),
+    recent: input.recent.flatMap((id) => byId.get(id) ?? []),
+    frequent: rows
+      .filter((i) => (input.frecency.get(i.id) ?? 0) > 0)
+      .toSorted((a, b) => (input.frecency.get(b.id) ?? 0) - (input.frecency.get(a.id) ?? 0)),
+    working: sessions(rows)
+      .filter(isWorking)
+      .toSorted(newestFirst((i) => i.updatedAt)),
+  } satisfies Record<SectionId, ReadonlyArray<MissionItem>>;
+};
+
+const isRow = (workers: ReadonlySet<string>) => (item: MissionItem) =>
+  (item.kind === "session" || item.kind === "lead" || item.kind === "place") &&
+  !(item.kind === "session" && workers.has(item.sessionId));
+
 /** Needs you · Finished · Recent · Frequent · Working, capped, empty ones left out. */
-export const buildSections = (_input: SectionInput): ReadonlyArray<Section> => [];
+export const buildSections = (input: SectionInput): ReadonlyArray<Section> => {
+  const rows = input.items.filter(isRow(input.workers));
+  const lists = candidates(input, rows);
+  const taken = new Set<string>();
+
+  return SECTION_IDS.flatMap((id): Array<Section> => {
+    const fresh = lists[id].filter((item, at, all) => {
+      const first = all.findIndex((other) => other.id === item.id) === at;
+
+      return first && !taken.has(item.id);
+    });
+
+    for (const item of fresh) taken.add(item.id);
+    const cap = SECTION_CAPS[id];
+
+    return fresh.length === 0
+      ? []
+      : [{ id, items: fresh.slice(0, cap), overflow: Math.max(0, fresh.length - cap) }];
+  });
+};
 
 /**
  * Merges late results into what is shown: the focused row and every row still present keep
- * their place; only rows that left are replaced.
+ * their place; only rows that left are replaced. The focused row stays even if it left, so the
+ * row under the user's Enter never vanishes. Rows still present carry `next`'s copy.
  */
 export const stableMerge = (
   shown: ReadonlyArray<MissionItem>,
-  _next: ReadonlyArray<MissionItem>,
-  _focusedId: string | null
-): ReadonlyArray<MissionItem> => shown;
+  next: ReadonlyArray<MissionItem>,
+  focusedId: string | null
+): ReadonlyArray<MissionItem> => {
+  const nextById = new Map(next.map((i) => [i.id, i]));
+
+  const slots = shown.map((item) => nextById.get(item.id) ?? (item.id === focusedId ? item : null));
+
+  const kept = new Set(slots.flatMap((s) => (s === null ? [] : [s.id])));
+  const arrivals = next.filter((i) => !kept.has(i.id));
+  let a = 0;
+
+  const filled = slots.flatMap((slot) => {
+    if (slot !== null) return [slot];
+    const arrival = arrivals[a];
+
+    if (arrival === undefined) return [];
+    a += 1;
+
+    return [arrival];
+  });
+
+  return [...filled, ...arrivals.slice(a)];
+};
+
+/** `stableMerge` section by section; a focused row that moved section stays where it was. */
+export const stableMergeSections = (
+  shown: ReadonlyArray<Section>,
+  next: ReadonlyArray<Section>,
+  focusedId: string | null
+): ReadonlyArray<Section> => {
+  const home = shown.find((s) => s.items.some((i) => i.id === focusedId))?.id ?? null;
+
+  return SECTION_IDS.flatMap((id): Array<Section> => {
+    const before = shown.find((s) => s.id === id)?.items ?? [];
+    const after = next.find((s) => s.id === id);
+    const keep = home === id ? focusedId : null;
+
+    const incoming = (after?.items ?? []).filter(
+      (i) => home === null || i.id !== focusedId || keep !== null
+    );
+
+    const items = stableMerge(before, incoming, keep).slice(
+      0,
+      Math.max(SECTION_CAPS[id], incoming.length)
+    );
+
+    return items.length === 0 ? [] : [{ id, items, overflow: after?.overflow ?? 0 }];
+  });
+};
