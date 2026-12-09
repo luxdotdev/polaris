@@ -10,6 +10,7 @@ import {
   ReviewCheckoutId,
   ReviewSubject,
   TerminalAttach,
+  TerminalCompletionError,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Layer, Stream } from "effect";
@@ -116,16 +117,18 @@ const envIn = (checkout: string, cwds: ReadonlyArray<string>) =>
     )
   );
 
-test("completion keeps the stricter environment of the Terminal and generator cwd", async () => {
+test("completion keeps the Terminal’s opening policy and rejects cwd outside its start directory", async () => {
   Object.assign(process.env, AMBIENT);
   const root = tempDir("polaris-completion-env-");
   cleanup.push(root);
   const checkout = join(root, "review");
   mkdirSync(checkout);
-  const linked = join(root, "review-link");
-  symlinkSync(checkout, linked, "junction");
+  const nested = join(checkout, "nested");
+  mkdirSync(nested);
+  const escape = join(checkout, "escape");
+  symlinkSync(root, escape, "junction");
 
-  const [repositoryOutside, userInside, userOutside] = await Effect.runPromise(
+  const [repositoryInside, userInside, rejectedParent, rejectedLink] = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const store = yield* EventStore;
@@ -153,25 +156,27 @@ test("completion keeps the stricter environment of the Terminal and generator cw
           process.execPath,
           "--no-env-file",
           "-e",
-          "console.log(JSON.stringify(process.env))",
+          `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify([...Object.keys(AMBIENT), "TERM"])}.map(key => [key, process.env[key]]))))`,
         ];
 
         return yield* Effect.all([
-          client["terminal.completionGenerate"]({ ...repo, cwd: root, script }),
-          client["terminal.completionGenerate"]({ ...user, cwd: linked, script }),
-          client["terminal.completionGenerate"]({ ...user, cwd: root, script }),
+          client["terminal.completionGenerate"]({ ...repo, cwd: nested, script }),
+          client["terminal.completionGenerate"]({ ...user, cwd: nested, script }),
+          Effect.flip(client["terminal.completionGenerate"]({ ...repo, cwd: root, script })),
+          Effect.flip(client["terminal.completionGenerate"]({ ...repo, cwd: escape, script })),
         ]);
       }).pipe(Effect.provide(terminalLayer))
     )
   );
 
   for (const value of Object.values(AMBIENT)) {
-    expect(repositoryOutside.stdout).not.toContain(value);
-    expect(userInside.stdout).not.toContain(value);
-    expect(userOutside.stdout).toContain(value);
+    expect(repositoryInside.stdout).not.toContain(value);
+    expect(userInside.stdout).toContain(value);
   }
 
-  expect(repositoryOutside.stdout).toContain('"TERM":"xterm-256color"');
+  expect(rejectedParent).toBeInstanceOf(TerminalCompletionError);
+  expect(rejectedLink).toBeInstanceOf(TerminalCompletionError);
+  expect(repositoryInside.stdout).toContain('"TERM":"xterm-256color"');
   expect(userInside.stdout).toContain('"TERM":"xterm-256color"');
 });
 

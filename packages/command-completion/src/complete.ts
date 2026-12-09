@@ -1,4 +1,8 @@
-import { createExecuteCommand, runActiveGenerators } from "./generators.ts";
+import {
+  createExecuteCommand,
+  createGuardedRunGenerator,
+  runActiveGenerators,
+} from "./generators.ts";
 import { rankSuggestions } from "./rank.ts";
 import { defaultRegistry } from "./registry.ts";
 import { resolveSpecAsync, resolveSpecSync } from "./resolver.ts";
@@ -16,7 +20,9 @@ export const completeSync = (
 ): ReadonlyArray<Suggestion> => {
   const tokenized = tokenize(line, cursor);
 
-  if (tokenized.command === null || tokenized.atCommandPosition) return [];
+  if (tokenized.command === null || tokenized.atCommandPosition || tokenized.atRedirectOperand) {
+    return [];
+  }
 
   const registry = ctx.registry ?? defaultRegistry;
   const spec = ctx.spec ?? registry.getCached(tokenized.command);
@@ -42,15 +48,22 @@ export const complete = async (
 
   const tokenized = tokenize(line, cursor);
 
-  if (tokenized.command === null || tokenized.atCommandPosition) return [];
+  if (tokenized.command === null || tokenized.atCommandPosition || tokenized.atRedirectOperand) {
+    return [];
+  }
 
   const registry = ctx.registry ?? defaultRegistry;
   const spec = await registry.load(tokenized.command);
 
   if (spec === null || ctx.signal?.aborted) return [];
 
+  const guardedRunGenerator =
+    ctx.runGenerator !== undefined
+      ? createGuardedRunGenerator(ctx.runGenerator, ctx.signal)
+      : undefined;
+
   const executeCommand =
-    ctx.runGenerator !== undefined ? createExecuteCommand(ctx, ctx.runGenerator) : null;
+    guardedRunGenerator !== undefined ? createExecuteCommand(ctx, guardedRunGenerator) : null;
 
   const resolved = await resolveSpecAsync(spec, tokenized, registry, executeCommand);
 
@@ -60,7 +73,8 @@ export const complete = async (
     resolved.activeArgs,
     resolved.tokens,
     resolved.parentSubcommand,
-    ctx
+    ctx,
+    guardedRunGenerator
   );
 
   if (ctx.signal?.aborted) return [];

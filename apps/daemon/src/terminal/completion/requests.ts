@@ -1,15 +1,17 @@
 import { TerminalCompletionError, type TerminalId } from "@polaris/protocol";
-import { interrupted } from "./command.ts";
+import { abortError, interrupted, notRetired } from "./errors.ts";
 
 const PER_TERMINAL = 2;
 
 const PER_HOST = 16;
 
-export const failed = () => new TerminalCompletionError({ message: "Generator could not be run" });
+export type Retirement<A> =
+  | { readonly retired: true; readonly result: A }
+  | { readonly retired: false; readonly whenRetired?: Promise<boolean> };
 
 interface Work<A> {
   readonly signal: AbortSignal;
-  readonly run: (signal: AbortSignal) => Promise<A>;
+  readonly run: (signal: AbortSignal) => Promise<Retirement<A>>;
   readonly finish: (result: A | TerminalCompletionError) => void;
 }
 
@@ -17,30 +19,69 @@ interface Work<A> {
 class Slot<A> {
   private active: AbortController | undefined;
   private pending: Work<A> | undefined;
+  private unconfirmed = false;
 
   submit(run: Work<A>["run"], signal: AbortSignal) {
-    this.cancel();
+    if (signal.aborted) return Promise.resolve(abortError(signal));
+
+    if (this.unconfirmed) return Promise.resolve(notRetired());
+    this.active?.abort();
+    this.pending?.finish(interrupted());
     const answer = Promise.withResolvers<A | TerminalCompletionError>();
-    this.pending = { run, signal, finish: answer.resolve };
+
+    const cancelPending = () => {
+      if (this.pending !== work) return;
+      this.pending = undefined;
+      work.finish(abortError(signal));
+    };
+
+    const work: Work<A> = {
+      run,
+      signal,
+      finish: (result) => {
+        signal.removeEventListener("abort", cancelPending);
+        answer.resolve(result);
+      },
+    };
+
+    this.pending = work;
+    signal.addEventListener("abort", cancelPending, { once: true });
 
     return answer.promise;
   }
 
-  cancel() {
-    this.active?.abort();
-    this.pending?.finish(interrupted());
+  private quarantine(
+    work: Work<A>,
+    whenRetired: Promise<boolean> | undefined,
+    retired: () => void
+  ) {
+    this.unconfirmed = true;
+    const error = notRetired();
+    work.finish(error);
+    this.pending?.finish(error);
     this.pending = undefined;
+    void whenRetired?.then((confirmed) => {
+      if (confirmed) retired();
+    });
   }
 
   async drain(retired: () => void) {
     while (this.pending !== undefined) {
       const work = this.pending;
       this.pending = undefined;
-      this.active = new AbortController();
-      const signal = AbortSignal.any([work.signal, this.active.signal]);
-      const result = signal.aborted ? interrupted() : await work.run(signal).catch(failed);
+      const active = new AbortController();
+      this.active = active;
+      const signal = AbortSignal.any([work.signal, active.signal]);
+      const outcome = await work.run(signal).catch((): Retirement<A> => ({ retired: false }));
       this.active = undefined;
-      work.finish(signal.aborted ? interrupted() : result);
+
+      if (!outcome.retired) {
+        this.quarantine(work, outcome.whenRetired, retired);
+
+        return;
+      }
+
+      work.finish(signal.aborted ? abortError(signal) : outcome.result);
     }
 
     retired();
@@ -54,6 +95,8 @@ export class GeneratorRequests<A> {
   run(id: TerminalId, key: string, run: Work<A>["run"], signal: AbortSignal) {
     const slots = this.terminals.get(id) ?? new Map<string, Slot<A>>();
     const existing = slots.get(key);
+
+    if (signal.aborted) return Promise.resolve(abortError(signal));
 
     if (existing !== undefined) return existing.submit(run, signal);
 
@@ -75,9 +118,5 @@ export class GeneratorRequests<A> {
     });
 
     return result;
-  }
-
-  close(id: TerminalId) {
-    for (const slot of this.terminals.get(id)?.values() ?? []) slot.cancel();
   }
 }

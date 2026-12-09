@@ -102,7 +102,11 @@ const program = Effect.gen(function* () {
     resize: ({ id, cols, rows }) =>
       terminals.resize(id, cols, rows).pipe(Effect.as("ok"), Effect.orDie),
     read: ({ id }) => read(id),
-    environment: ({ id }) => terminals.completionEnvironment(id).pipe(Effect.orDie),
+    environment: ({ id }) =>
+      terminals.completionContext(id).pipe(
+        Effect.map((context) => context.environment),
+        Effect.orDie
+      ),
     list: () => terminals.list,
   });
 

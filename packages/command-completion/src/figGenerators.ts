@@ -1,4 +1,4 @@
-// Portions adapted from @fig/autocomplete-generators@2.4.0 (MIT)
+// Portions adapted from withfig/autocomplete-tools@52e96b6 (MIT)
 
 import { Predicate } from "effect";
 import type {

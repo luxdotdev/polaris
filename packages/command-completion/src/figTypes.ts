@@ -1,6 +1,6 @@
-// Portions adapted from @withfig/autocomplete-types@1.31.0 (MIT)
+// Portions adapted from withfig/autocomplete-tools@18e5c67 (MIT)
 
-/** Type definitions matching `@withfig/autocomplete-types@1.31.0` without global namespaces. */
+/** Type definitions matching `@withfig/autocomplete-types@1.31.0` (`18e5c67`) without global namespaces. */
 
 export type FigTemplateString = "filepaths" | "folders" | "history" | "help";
 

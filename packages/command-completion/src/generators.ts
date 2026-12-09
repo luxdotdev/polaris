@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import { getCurrentInsertedDirectory, sortFilesAlphabetically } from "./figGenerators.ts";
 import type {
   FigExecuteCommandFunction,
@@ -15,7 +15,151 @@ import type {
 } from "./figTypes.ts";
 import type { RawCandidate } from "./rank.ts";
 import { type ActiveArgTarget, normalizeArray, normalizeNames } from "./resolver.ts";
-import type { CompletionContext, GeneratorRequest, RunGenerator, SuggestionKind } from "./types.ts";
+import { formatPathInsertValue, resolveRawPrefixSlice } from "./shellQuote.ts";
+import type {
+  CompletionContext,
+  GeneratorRequest,
+  QuoteKind,
+  RunGenerator,
+  SuggestionKind,
+} from "./types.ts";
+
+/** Matches the Daemon's `PER_TERMINAL = 2` generator concurrency cap. */
+export const MAX_CONCURRENT_GENERATORS = 2;
+
+const MAX_TOO_MANY_RETRIES = 3;
+
+const RETRY_BASE_DELAY_MS = 25;
+
+const TOO_MANY_GENERATORS_RE = /too many/i;
+
+const ErrorWithMessage = Schema.Struct({ message: Schema.String });
+
+const decodeErrorMessage = Schema.decodeUnknownOption(
+  Schema.Union([Schema.String, ErrorWithMessage])
+);
+
+const isTooManyMessage = (parsed: string | { readonly message: string } | undefined): boolean => {
+  if (parsed === undefined) return false;
+
+  const text = Predicate.isString(parsed) ? parsed : parsed.message;
+
+  return TOO_MANY_GENERATORS_RE.test(text);
+};
+
+const waitWithSignal = (ms: number, signal?: AbortSignal): Promise<boolean> => {
+  if (signal?.aborted) return Promise.resolve(false);
+
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+};
+
+class ConcurrencyLimiter {
+  private active = 0;
+  private readonly queue: Array<() => void> = [];
+
+  constructor(private readonly limit: number) {}
+
+  async acquire(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
+
+    if (this.active < this.limit) {
+      this.active += 1;
+
+      return true;
+    }
+
+    return new Promise<boolean>((resolve) => {
+      const onAbort = () => {
+        const idx = this.queue.indexOf(grant);
+
+        if (idx >= 0) this.queue.splice(idx, 1);
+
+        resolve(false);
+      };
+
+      const grant = () => {
+        signal?.removeEventListener("abort", onAbort);
+
+        if (signal?.aborted) {
+          this.release();
+          resolve(false);
+
+          return;
+        }
+
+        resolve(true);
+      };
+
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.queue.push(grant);
+    });
+  }
+
+  release(): void {
+    const next = this.queue.shift();
+
+    if (next !== undefined) {
+      next();
+
+      return;
+    }
+
+    this.active = Math.max(0, this.active - 1);
+  }
+}
+
+/**
+ * Wrap a `RunGenerator` callback so in-flight calls stay within the Daemon's
+ * per-Terminal concurrency limit and transient "too many" rejections retry.
+ */
+export const createGuardedRunGenerator = (
+  runGenerator: RunGenerator,
+  signal?: AbortSignal,
+  concurrency: number = MAX_CONCURRENT_GENERATORS
+): RunGenerator => {
+  const limiter = new ConcurrencyLimiter(Math.max(1, concurrency));
+
+  return async (request) => {
+    for (let attempt = 0; ; attempt += 1) {
+      const acquired = await limiter.acquire(signal);
+
+      if (!acquired) throw new Error("Completion aborted");
+
+      try {
+        return await runGenerator(request);
+      } catch (error) {
+        const decoded = decodeErrorMessage(error);
+
+        const retryable =
+          error instanceof Error
+            ? TOO_MANY_GENERATORS_RE.test(error.message)
+            : Option.isSome(decoded) && isTooManyMessage(decoded.value);
+
+        if (!retryable || attempt >= MAX_TOO_MANY_RETRIES) {
+          throw error;
+        }
+      } finally {
+        limiter.release();
+      }
+
+      const waited = await waitWithSignal(RETRY_BASE_DELAY_MS * 2 ** attempt, signal);
+
+      if (!waited) throw new Error("Completion aborted");
+    }
+  };
+};
 
 interface MutableGeneratorRequest {
   terminalId?: string;
@@ -109,19 +253,53 @@ interface QuerySlice {
   readonly query: string;
   readonly replaceStart: number;
   readonly replaceEnd: number;
+  readonly activeQuote: QuoteKind;
 }
+
+interface MutableRawSliceInput {
+  rawPrefix: string;
+  rawSuffix?: string;
+  tokenStart: number;
+  tokenEnd: number;
+  decodedPrefixLength: number;
+  initialQuote?: QuoteKind;
+  preserveQuotes: boolean;
+}
+
+const buildQuerySlice = (
+  target: ActiveArgTarget,
+  nextQuery: string,
+  preserveQuotes: boolean
+): QuerySlice => {
+  const decodedPrefixLength = Math.max(0, target.query.length - nextQuery.length);
+
+  const sliceInput: MutableRawSliceInput = {
+    rawPrefix: target.rawPrefix ?? target.query,
+    tokenStart: target.replaceStart,
+    tokenEnd: target.replaceEnd,
+    decodedPrefixLength,
+    preserveQuotes,
+  };
+
+  if (target.rawSuffix !== undefined) sliceInput.rawSuffix = target.rawSuffix;
+
+  if (target.initialQuote !== undefined) sliceInput.initialQuote = target.initialQuote;
+
+  const resolved = resolveRawPrefixSlice(sliceInput);
+
+  return {
+    query: nextQuery,
+    replaceStart: resolved.replaceStart,
+    replaceEnd: resolved.replaceEnd,
+    activeQuote: resolved.activeQuote,
+  };
+};
 
 const applyQueryTerm = (
   target: ActiveArgTarget,
   getQueryTerm: FigQueryTerm | undefined
 ): QuerySlice => {
-  if (getQueryTerm === undefined) {
-    return {
-      query: target.query,
-      replaceStart: target.replaceStart,
-      replaceEnd: target.replaceEnd,
-    };
-  }
+  if (getQueryTerm === undefined) return buildQuerySlice(target, target.query, false);
 
   const nextQuery = Predicate.isString(getQueryTerm)
     ? (() => {
@@ -131,13 +309,7 @@ const applyQueryTerm = (
       })()
     : getQueryTerm(target.query);
 
-  const prefixLen = Math.max(0, target.query.length - nextQuery.length);
-
-  return {
-    query: nextQuery,
-    replaceStart: target.replaceStart + prefixLen,
-    replaceEnd: target.replaceEnd,
-  };
+  return buildQuerySlice(target, nextQuery, false);
 };
 
 interface MutableRawCandidate {
@@ -163,10 +335,14 @@ const buildCandidate = (
   target: ActiveArgTarget,
   slice: QuerySlice
 ): RawCandidate => {
+  const isPathKind = kind === "file" || kind === "folder";
+  const rawInsert = item.insertValue ?? name;
+  const insertValue = isPathKind ? formatPathInsertValue(rawInsert, slice.activeQuote) : rawInsert;
+
   const candidate: MutableRawCandidate = {
     name,
     displayName: item.displayName ?? name,
-    insertValue: item.insertValue ?? name,
+    insertValue,
     kind,
     priority: item.priority ?? 50,
     replaceStart: slice.replaceStart,
@@ -193,6 +369,7 @@ const toRawCandidates = (
   fallbackKind: SuggestionKind
 ): Array<RawCandidate> => {
   const out: Array<RawCandidate> = [];
+  let pathSlice: QuerySlice | null = null;
 
   for (const item of suggestions) {
     if (item === null || item === undefined) continue;
@@ -200,8 +377,13 @@ const toRawCandidates = (
     const kind: SuggestionKind =
       item.type === undefined || item.type === "mixin" ? fallbackKind : item.type;
 
+    const effectiveSlice =
+      kind === "file" || kind === "folder"
+        ? (pathSlice ??= buildQuerySlice(target, slice.query, true))
+        : slice;
+
     for (const name of normalizeNames(item.name)) {
-      out.push(buildCandidate(item, name, kind, target, slice));
+      out.push(buildCandidate(item, name, kind, target, effectiveSlice));
     }
   }
 
@@ -236,20 +418,9 @@ const createGeneratorContext = (
 
 const computePathSlice = (target: ActiveArgTarget): QuerySlice => {
   const slashIndex = target.query.lastIndexOf("/");
+  const nextQuery = slashIndex < 0 ? target.query : target.query.slice(slashIndex + 1);
 
-  if (slashIndex < 0) {
-    return {
-      query: target.query,
-      replaceStart: target.replaceStart,
-      replaceEnd: target.replaceEnd,
-    };
-  }
-
-  return {
-    query: target.query.slice(slashIndex + 1),
-    replaceStart: target.replaceStart + slashIndex + 1,
-    replaceEnd: target.replaceEnd,
-  };
+  return buildQuerySlice(target, nextQuery, true);
 };
 
 const templateEntryPriority = (name: string): number => {
@@ -354,6 +525,7 @@ const runHelpTemplate = (
     query: target.query,
     replaceStart: target.replaceStart,
     replaceEnd: target.replaceEnd,
+    activeQuote: null,
   };
 
   const items: Array<FigSuggestion> = [];
@@ -493,18 +665,25 @@ export const runActiveGenerators = async (
   targets: ReadonlyArray<ActiveArgTarget>,
   tokens: ReadonlyArray<string>,
   parentSubcommand: FigSubcommand | null,
-  ctx: CompletionContext
+  ctx: CompletionContext,
+  guardedRunGenerator?: RunGenerator
 ): Promise<ReadonlyArray<RawCandidate>> => {
   if (targets.length === 0 || ctx.signal?.aborted) return [];
 
+  const runGenerator =
+    guardedRunGenerator ??
+    (ctx.runGenerator !== undefined
+      ? createGuardedRunGenerator(ctx.runGenerator, ctx.signal)
+      : undefined);
+
   const executeCommand =
-    ctx.runGenerator !== undefined ? createExecuteCommand(ctx, ctx.runGenerator) : null;
+    runGenerator !== undefined ? createExecuteCommand(ctx, runGenerator) : null;
 
   const jobs: Array<Promise<Array<RawCandidate>>> = [];
 
   for (const target of targets) {
     if (target.arg.template !== undefined) {
-      jobs.push(runTemplates(target.arg.template, target, parentSubcommand, ctx, ctx.runGenerator));
+      jobs.push(runTemplates(target.arg.template, target, parentSubcommand, ctx, runGenerator));
     }
 
     for (const generator of normalizeArray(target.arg.generators)) {
@@ -515,7 +694,7 @@ export const runActiveGenerators = async (
           target,
           parentSubcommand,
           ctx,
-          ctx.runGenerator,
+          runGenerator,
           executeCommand
         )
       );

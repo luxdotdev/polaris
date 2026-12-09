@@ -79,7 +79,7 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
   Effect.gen(function* () {
     const terminals = yield* Terminals;
     const store = yield* EventStore;
-    const completion = terminalCompletion(terminals, store);
+    const completion = terminalCompletion(terminals);
 
     return TerminalRpcs.of({
       "terminal.open": (payload) =>
@@ -94,10 +94,7 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
       "terminal.input": ({ terminalId, data }) => terminals.input(terminalId, data),
       "terminal.completionGenerate": completion.generate,
       "terminal.resize": ({ terminalId, cols, rows }) => terminals.resize(terminalId, cols, rows),
-      "terminal.close": ({ terminalId }) =>
-        terminals
-          .close(terminalId)
-          .pipe(Effect.tap(() => Effect.sync(() => completion.close(terminalId)))),
+      "terminal.close": ({ terminalId }) => terminals.close(terminalId),
     });
   })
 );

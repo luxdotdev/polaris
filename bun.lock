@@ -131,6 +131,7 @@
         "@pierre/words": "0.2.2",
         "@polaris/bench": "workspace:*",
         "@polaris/client": "workspace:*",
+        "@polaris/command-completion": "workspace:*",
         "@polaris/docs": "workspace:*",
         "@polaris/predict": "workspace:*",
         "@polaris/protocol": "workspace:*",
@@ -340,6 +341,13 @@
       },
       "devDependencies": {
         "@polaris/accounts": "workspace:*",
+      },
+    },
+    "packages/command-completion": {
+      "name": "@polaris/command-completion",
+      "version": "0.0.0",
+      "dependencies": {
+        "effect": "4.0.0-rc.118",
       },
     },
     "packages/docs": {
@@ -1496,6 +1504,8 @@
     "@polaris/bench": ["@polaris/bench@workspace:packages/bench"],
 
     "@polaris/client": ["@polaris/client@workspace:packages/client"],
+
+    "@polaris/command-completion": ["@polaris/command-completion@workspace:packages/command-completion"],
 
     "@polaris/daemon": ["@polaris/daemon@workspace:apps/daemon"],
 

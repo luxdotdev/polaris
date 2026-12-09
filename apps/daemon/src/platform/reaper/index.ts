@@ -15,11 +15,13 @@ interface OwnedOptions<In extends Stdio, Err extends Stdio> {
   readonly stdout: "pipe";
   readonly stderr: Err;
   readonly windowsVerbatimArguments?: boolean;
+  readonly reportLaunch?: boolean;
 }
 
 interface OwnedProcess<In extends Stdio, Err extends Stdio> {
   readonly child: Bun.Subprocess<In, "pipe", Err>;
   readonly retire: () => Promise<boolean | void>;
+  readonly whenRetired?: () => Promise<boolean>;
 }
 
 type GatedChild = Pick<Bun.Subprocess, "pid" | "exited" | "send" | "kill">;
@@ -47,10 +49,10 @@ export const startWindowsProcess = (
 
 const spawnSupervised = <In extends Stdio, Err extends Stdio>(
   argv: ReadonlyArray<string>,
-  { windowsVerbatimArguments, ...options }: OwnedOptions<In, Err>
+  { windowsVerbatimArguments, reportLaunch, ...options }: OwnedOptions<In, Err>
 ): OwnedProcess<In, Err> => {
   const darwin = process.platform === "darwin";
-  const message = startMessage(childEnv(options.env), windowsVerbatimArguments);
+  const message = startMessage(childEnv(options.env), windowsVerbatimArguments, reportLaunch);
   const args = [options.cwd ?? process.cwd(), ...argv];
   let stopping = false;
 
@@ -76,11 +78,18 @@ const spawnSupervised = <In extends Stdio, Err extends Stdio>(
 
   if (process.platform === "win32") return { child, retire: startWindowsProcess(child, message) };
 
+  const whenRetired = () =>
+    child.exited.then(
+      () => child.signalCode === null,
+      () => false
+    );
+
   if (darwin) {
     const retire = posixSupervisorRetirement(child);
 
     return {
       child,
+      whenRetired,
       retire: () => {
         stopping = true;
 
@@ -96,7 +105,7 @@ const spawnSupervised = <In extends Stdio, Err extends Stdio>(
     throw error;
   }
 
-  return { child, retire: posixSupervisorRetirement(child) };
+  return { child, retire: posixSupervisorRetirement(child), whenRetired };
 };
 
 /** Owns one CLI invocation; retirement must also be awaited after a successful exit. */

@@ -17,6 +17,7 @@ import { writeClipboard } from "../clipboard.ts";
 import { clipboardKey } from "./clipboardKeys.ts";
 import { type LinkHint, linkHinter, linkToOpen } from "./links.ts";
 import { loaded } from "./loaded.ts";
+import { attachCompletion } from "./completion/index.ts";
 import { registerPromptReader } from "./prompt/index.ts";
 import { applyStatus } from "./store.ts";
 import { terminalTheme } from "./theme.ts";
@@ -57,6 +58,8 @@ interface Instance {
   resizeTimer: ReturnType<typeof setTimeout> | null;
   /** Stops its prompt reader. */
   readonly stopPromptReader: () => void;
+  /** Its Command Completion: the popup's keys, and the stop. */
+  completion: ReturnType<typeof attachCompletion> | null;
 }
 
 const instances = new Map<string, Instance>();
@@ -207,12 +210,19 @@ const create = (hostKey: string, terminalId: string): Instance => {
     sending: false,
     resizeTimer: null,
     stopPromptReader: registerPromptReader(hostKey, terminalId, term),
+    completion: null,
   };
+
+  inst.completion = attachCompletion(hostKey, terminalId, term, (text) =>
+    send(inst, encoder.encode(text))
+  );
 
   const platform = clientPlatform();
 
   // Windows: copy and paste keys of their own; false keeps them from the shell.
   term.attachCustomKeyEventHandler((event) => {
+    if (inst.completion?.handleKey(event) === true) return false;
+
     const action = clipboardKey(event, platform);
 
     if (action === null) return true;
@@ -265,6 +275,7 @@ const dispose = (inst: Instance) => {
   hints.clear(keyOf(inst.hostKey, inst.terminalId));
 
   if (inst.resizeTimer !== null) clearTimeout(inst.resizeTimer);
+  inst.completion?.dispose();
   inst.stopPromptReader();
   inst.term.dispose();
   instances.delete(keyOf(inst.hostKey, inst.terminalId));

@@ -217,4 +217,192 @@ describe("generators and templates", () => {
 
     expect(aborted).toEqual([]);
   });
+
+  test("quotes/escapes path insertions and computes raw offsets for quoted and escaped paths", async () => {
+    const apply = (
+      line: string,
+      item: { replaceStart: number; replaceEnd: number; insertValue: string }
+    ) => `${line.slice(0, item.replaceStart)}${item.insertValue}${line.slice(item.replaceEnd)}`;
+
+    const unquotedLine = "cd My";
+
+    const unquoted = await complete(unquotedLine, unquotedLine.length, {
+      cwd: "/workspace",
+      runGenerator: async () => okResult("My Docs/\nOther/\n"),
+    });
+
+    const myDocs = unquoted.find((s) => s.name === "My Docs/");
+
+    expect(myDocs).toBeDefined();
+    expect(apply(unquotedLine, myDocs!)).toBe("cd My\\ Docs/");
+
+    const doubleQuotedSlash = 'cd "foo bar/ne';
+
+    const dqResults = await complete(doubleQuotedSlash, doubleQuotedSlash.length, {
+      cwd: "/workspace",
+      runGenerator: async () => okResult("next/\nnew dir/\n"),
+    });
+
+    const nextDir = dqResults.find((s) => s.name === "next/");
+    const newDir = dqResults.find((s) => s.name === "new dir/");
+
+    expect(apply(doubleQuotedSlash, nextDir!)).toBe('cd "foo bar/next/');
+    expect(apply(doubleQuotedSlash, newDir!)).toBe('cd "foo bar/new dir/');
+
+    const midClosedQuote = 'cd "foo bar/next"';
+
+    const midResults = await complete(midClosedQuote, 14, {
+      cwd: "/workspace",
+      runGenerator: async () => okResult("next/\n"),
+    });
+
+    expect(
+      apply(
+        midClosedQuote,
+        midResults.find((s) => s.name === "next/")!
+      )
+    ).toBe('cd "foo bar/next/"');
+
+    const openDoubleQuote = 'cd "My';
+
+    const openDqResults = await complete(openDoubleQuote, openDoubleQuote.length, {
+      cwd: "/workspace",
+      runGenerator: async () => okResult("My Docs/\n"),
+    });
+
+    expect(
+      apply(
+        openDoubleQuote,
+        openDqResults.find((s) => s.name === "My Docs/")!
+      )
+    ).toBe('cd "My Docs/');
+
+    const singleQuoted = "cd 'foo bar/it";
+
+    const sqResults = await complete(singleQuoted, singleQuoted.length, {
+      cwd: "/workspace",
+      runGenerator: async () => okResult("it's dir/\n"),
+    });
+
+    expect(
+      apply(
+        singleQuoted,
+        sqResults.find((s) => s.name === "it's dir/")!
+      )
+    ).toBe("cd 'foo bar/it'\\''s dir/");
+
+    const escapedSlash = "cd foo\\ bar/ne";
+
+    const escResults = await complete(escapedSlash, escapedSlash.length, {
+      cwd: "/workspace",
+      runGenerator: async () => okResult("new dir/\n"),
+    });
+
+    expect(
+      apply(
+        escapedSlash,
+        escResults.find((s) => s.name === "new dir/")!
+      )
+    ).toBe("cd foo\\ bar/new\\ dir/");
+
+    // Also verify filepath template (`ls`) raw offsets and quoting.
+    const lsQuoted = 'ls "foo bar/ne';
+
+    const lsQuotedResults = await complete(lsQuoted, lsQuoted.length, {
+      cwd: "/workspace",
+      runGenerator: async () => okResult("next file.txt\n"),
+    });
+
+    expect(
+      apply(
+        lsQuoted,
+        lsQuotedResults.find((s) => s.name === "next file.txt")!
+      )
+    ).toBe('ls "foo bar/next file.txt');
+
+    const lsUnquoted = "ls My";
+
+    const lsUnquotedResults = await complete(lsUnquoted, lsUnquoted.length, {
+      cwd: "/workspace",
+      runGenerator: async () => okResult("My File (1).txt\n"),
+    });
+
+    expect(
+      apply(
+        lsUnquoted,
+        lsUnquotedResults.find((s) => s.name === "My File (1).txt")!
+      )
+    ).toBe("ls My\\ File\\ \\(1\\).txt");
+  });
+
+  test("bounds concurrent generators to the Daemon per-Terminal cap and retries transient 'too many' errors", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let rejectedByCap = 0;
+
+    const results = await complete("git checkout ", 13, {
+      cwd: "/workspace",
+      terminalId: "term-cap",
+      runGenerator: async (request) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+
+        if (inFlight > 2) {
+          rejectedByCap += 1;
+          inFlight -= 1;
+          throw new Error("Too many generators are running");
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        inFlight -= 1;
+
+        const cmd = Array.isArray(request.script) ? request.script.join(" ") : request.script;
+
+        if (cmd.includes("branch")) return okResult("* main\n  feat/bounded\n");
+
+        if (cmd.includes("tag")) return okResult("v1.0.0\n");
+
+        return okResult("README.md\nsrc/\n");
+      },
+    });
+
+    expect(maxInFlight).toBeLessThanOrEqual(2);
+    expect(rejectedByCap).toBe(0);
+
+    const names = results.map((s) => s.name);
+
+    expect(names).toContain("feat/bounded");
+    expect(names).toContain("v1.0.0");
+    expect(names).toContain("README.md");
+
+    // Transient 'too many' rejections from external load are retried until they succeed.
+    let attempts = 0;
+
+    const retrySpec: FigSubcommand = {
+      name: "busy",
+      args: {
+        generators: {
+          script: ["list-items"],
+        },
+      },
+    };
+
+    const registry = createSpecRegistry({});
+    registry.register("busy", retrySpec);
+
+    const retried = await complete("busy ", 5, {
+      cwd: "/workspace",
+      registry,
+      runGenerator: async () => {
+        attempts += 1;
+
+        if (attempts <= 2) throw new Error("Too many generators are running");
+
+        return okResult("recovered-item\n");
+      },
+    });
+
+    expect(attempts).toBe(3);
+    expect(retried.map((s) => s.name)).toEqual(["recovered-item"]);
+  });
 });
