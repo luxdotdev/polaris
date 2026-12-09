@@ -187,14 +187,29 @@ test("a normal Muse Turn refreshes limits when the previous read is five minutes
     )
   ));
 
-test("Muse classifies a 1 MiB non-quota diagnostic in under 50 ms", () =>
+test("a genuine 429 Subscription quota exhausted error starts a refresh", () =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const { limits, starts } = yield* reader();
         yield* limits.open("session");
-        const prefix = "API error 429: ";
-        const diagnostic = prefix + "x".repeat(1024 * 1024 - prefix.length);
+        yield* limits.afterTurn(
+          "genuine",
+          "API error 429: retry later. Subscription quota exhausted"
+        );
+        expect(starts).toEqual(["session", "genuine"]);
+      }).pipe(Effect.provide(TestClock.layer()))
+    )
+  ));
+
+test("Muse classifies a 1 MiB repeated 'API error 429 ' diagnostic without a quota marker in under 50 ms", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { limits, starts } = yield* reader();
+        yield* limits.open("session");
+        const unit = "API error 429 ";
+        const diagnostic = unit.repeat(Math.ceil((1024 * 1024) / unit.length));
         const start = performance.now();
         yield* limits.afterTurn("not-quota", diagnostic);
         expect(performance.now() - start).toBeLessThan(50);
