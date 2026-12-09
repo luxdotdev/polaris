@@ -36,6 +36,7 @@ Measured on this Mac (Claude Code 2.1.284 with SDK 0.3.283, Max plan; codex-cli 
 - **`get_usage`** answers in about 1 s with no Turn needed. `rate_limits.limits[]` holds the server's rows (`session`, `weekly_all`, `weekly_scoped` with a Model name, each with `percent` 0–100 and a `severity`); they are read first, classified on `kind`. Older CLIs send only the named windows (`five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, `model_scoped[]`), read as the fallback. `rate_limits_available: false` (API key, Bedrock, Vertex) means no Plan Limits. A `warning` or `critical` severity is `warning`; 100 % is `reached`.
 - **`rate_limit_event`** names one window (`rateLimitType`) with its `status` (`allowed` → ok, `allowed_warning` → warning, `rejected` → reached). Utilization is a **0–1 fraction** (`0.16` is 16 %), resets are epoch seconds, and current CLIs add `unifiedWindows` with every window's utilization. `seven_day_overage_included` carries no Model name; it takes the first `model_scoped` name `get_usage` gave, and is dropped until one has. `overage` is spend, not a Plan Limit, and is ignored.
 - **Codex** `primary`/`secondary` are positions, not durations: the kind comes from `windowDurationMins` (300 → `five-hour`, 10080 → `weekly`, ≥ 28 days → `monthly`). Without one, paid plans are five-hour/weekly and free/go monthly. Pro Lite has a weekly window only. Limit ids other than `codex` (a Model's own quota) are scoped limits named by `limitName`. `account/rateLimits/updated` is sparse: a null field keeps the last read's value.
+- Only `get_usage` reports the subscription name. A `rate_limit_event` updates the window without asserting a plan; the Usage index keeps the newest named plan evidence at its original observation time (ADR 0130).
 - Resets from `get_usage` jitter below a second between calls, so Claude resets are rounded to the second.
 
 ## Keeping values current, and their age
@@ -60,3 +61,5 @@ Measured on this Mac (Claude Code 2.1.284 with SDK 0.3.283, Max plan; codex-cli 
 
 - **No statusline while In Terminal** (decided: the user's own statusline is never overridden). A `statusLine` in our `--settings` would keep Claude's limits fresh while the TUI owns the session, but it replaces the user's, and chaining to theirs means reading their settings file, which may hold an `apiKeyHelper` or keys in `env`. A Claude session In Terminal leaves the last value, with its age.
 - **Stale windows.** A window whose `resetsAt` has passed is still shown as last seen; Clients should read it as reset.
+
+Named plan observations travel with the callback even when its window measurements are unchanged. The Usage index persists the latest name and observation time independently of those windows (ADR 0130).

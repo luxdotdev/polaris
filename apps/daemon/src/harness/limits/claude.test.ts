@@ -21,7 +21,9 @@ const event = Schema.decodeUnknownSync(ClaudeRateLimitEvent);
 const AT = "2026-09-29T05:06:37.000Z";
 
 const claude = (
-  fields: Pick<PlanLimit, "kind" | "scope" | "windowMinutes" | "usedPercent" | "resetsAt">
+  fields: Pick<PlanLimit, "kind" | "scope" | "windowMinutes" | "usedPercent" | "resetsAt"> & {
+    readonly plan?: string | null;
+  }
 ) =>
   PlanLimit.make({
     provider: "claude",
@@ -66,7 +68,7 @@ describe("get_usage", () => {
         resetsAt: "2026-10-06T03:00:00.000Z",
       }),
     ]);
-    expect(context).toEqual({ plan: "max", overageIncluded: "Fable" });
+    expect(context.overageIncluded).toBe("Fable");
   });
 
   test("falls back to the named windows when the CLI sends no rows", () => {
@@ -102,11 +104,14 @@ describe("get_usage", () => {
     ]);
   });
 
-  test("Ultra's complete SDK reply has only a weekly limit and marks five hours absent", () => {
+  test("Ultra's weekly SDK result establishes absence despite an unmeasured five-hour object", () => {
     const reply = usage({
       subscription_type: "ultra",
       rate_limits_available: true,
-      rate_limits: { seven_day: { utilization: 33, resets_at: "2026-10-06T03:00:00Z" } },
+      rate_limits: {
+        five_hour: { utilization: null, resets_at: null },
+        seven_day: { utilization: 33, resets_at: "2026-10-06T03:00:00Z" },
+      },
     });
 
     const snapshot = claudeUsageSnapshot(reply, AT, emptyClaudeLimitContext());
@@ -130,6 +135,7 @@ describe("get_usage", () => {
     expect(claudeUsageSnapshot(reply, AT, emptyClaudeLimitContext())).toEqual({
       limits: [],
       noFiveHour: undefined,
+      plan: undefined,
     });
   });
 });
@@ -137,7 +143,7 @@ describe("get_usage", () => {
 describe("rate_limit_event", () => {
   test("reads every window of a real event, converting fractions to percent", () => {
     const context = emptyClaudeLimitContext();
-    context.plan = "max";
+    fromUsageResponse(usage(JSON.parse(fixture("claude-get-usage.json"))), AT, context);
 
     const message = event(JSON.parse(fixture("claude-rate-limit-event.json")));
 
@@ -148,6 +154,7 @@ describe("rate_limit_event", () => {
         windowMinutes: 300,
         usedPercent: 16,
         resetsAt: "2026-09-29T08:50:00.000Z",
+        plan: null,
       }),
       claude({
         kind: "weekly",
@@ -155,6 +162,7 @@ describe("rate_limit_event", () => {
         windowMinutes: 10080,
         usedPercent: 4,
         resetsAt: "2026-10-06T03:00:00.000Z",
+        plan: null,
       }),
     ]);
   });

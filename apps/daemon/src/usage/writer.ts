@@ -153,6 +153,9 @@ export const writerOver = (db: Database) => {
     meta: db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?"),
     deleteMeta: db.query("DELETE FROM meta WHERE key = ?"),
     putMeta: db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)"),
+    planEvidence: db.query<{ value: string }, []>(
+      "SELECT value FROM meta WHERE key LIKE 'plan-evidence:%'"
+    ),
     planLimits: db.query<{ value: string }, []>("SELECT value FROM plan_limits"),
     noFiveHour: db.query<{ value: string }, []>(
       "SELECT value FROM meta WHERE key LIKE 'plan-limit-no-five-hour:%'"
@@ -289,6 +292,7 @@ export const writerOver = (db: Database) => {
     putMeta: (key: string, value: string) => statements.putMeta.run(key, value),
     planLimits: () =>
       Arr.getSomes(statements.planLimits.all().map(({ value }) => decodePlanLimit(value))),
+    planEvidence: () => statements.planEvidence.all().map((row) => row.value),
     noFiveHour: () => statements.noFiveHour.all().map((row) => row.value),
     deletePlanLimit: (key: string) => statements.deletePlanLimit.run(key),
     putPlanLimit: (limit: PlanLimit) =>

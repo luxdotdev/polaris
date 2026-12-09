@@ -143,6 +143,8 @@ const PlanLimitData = Schema.Struct({
   observedAt: Timestamp,
   /** The subscription as the Harness names it (`max`, `pro`, `plus`), when reported. */
   plan: Schema.NullOr(Schema.String),
+  /** When the plan was observed, if it came from a different reading than the window. */
+  planObservedAt: Schema.optionalKey(Timestamp),
   /**
    * On the whole-plan weekly window: the median share of it one full 5-hour
    * window used lately, from the Daemon's history of readings; null until it
@@ -186,6 +188,98 @@ export type PlanLimit = typeof PlanLimit.Type;
 /** Identity shared by the Usage index, its history, and Clients. */
 export const planLimitKey = (limit: Pick<PlanLimit, "provider" | "account" | "kind" | "scope">) =>
   JSON.stringify([limit.provider, limit.account, limit.kind, limit.scope]);
+
+/** A known reset at or before `now`; a missing reset is not evidence of capacity. */
+export const planLimitResetPassed = (reset: string | null | undefined, now: number) =>
+  reset != null && Date.parse(reset) <= now;
+
+type PlanReading = Pick<PlanLimit, "provider" | "plan" | "observedAt" | "planObservedAt">;
+
+type WindowReading = PlanReading & Pick<PlanLimit, "kind" | "account">;
+
+/** A named plan observation, independent of the windows measured alongside it. */
+export const PlanEvidence = Schema.Struct({
+  provider: Schema.String,
+  account: Schema.NullOr(Schema.String),
+  plan: Schema.String,
+  observedAt: Timestamp,
+});
+
+export type PlanEvidence = typeof PlanEvidence.Type;
+
+export const planEvidenceAt = (reading: PlanReading) =>
+  reading.planObservedAt ?? reading.observedAt;
+
+export const namedPlanEvidence = (reading: PlanReading & Pick<PlanLimit, "account">) =>
+  reading.plan === null
+    ? undefined
+    : PlanEvidence.make({
+        provider: reading.provider,
+        account: reading.account,
+        plan: reading.plan,
+        observedAt: planEvidenceAt(reading),
+      });
+
+export const newerPlan = (next: PlanReading, previous: PlanReading) => {
+  if (next.plan === null) return false;
+
+  if (previous.plan === null) return true;
+  const delta = Date.parse(planEvidenceAt(next)) - Date.parse(planEvidenceAt(previous));
+
+  return (
+    delta > 0 ||
+    (delta === 0 &&
+      next.provider === "claude" &&
+      next.plan === "ultra" &&
+      previous.plan !== "ultra")
+  );
+};
+
+/** Keep the newest named plan for the same window without changing its observation's age. */
+export const withPlanEvidence = (sample: PlanLimit, other: PlanLimit) =>
+  newerPlan(other, sample)
+    ? PlanLimit.make({ ...sample, plan: other.plan, planObservedAt: planEvidenceAt(other) })
+    : sample;
+
+/** Claude Ultra has no five-hour window. Use the newest named plan for each account (ADR 0130). */
+export const claudePlanWindows = (
+  limits: ReadonlyArray<WindowReading>,
+  evidence: ReadonlyArray<PlanEvidence> = []
+) => {
+  const latest = new Map<string | null, PlanReading>();
+
+  for (const plan of evidence) {
+    if (plan.provider !== "claude") continue;
+    const previous = latest.get(plan.account);
+
+    if (previous === undefined || newerPlan(plan, previous)) latest.set(plan.account, plan);
+  }
+
+  for (const limit of limits) {
+    if (limit.provider !== "claude" || limit.plan === null) continue;
+    const previous = latest.get(limit.account);
+
+    if (previous === undefined || newerPlan(limit, previous)) latest.set(limit.account, limit);
+  }
+
+  const ultraSince = (account: string | null) => {
+    const plan = latest.get(account);
+
+    return plan?.plan === "ultra" ? planEvidenceAt(plan) : null;
+  };
+
+  return {
+    ultraSince,
+    absent: (limit: WindowReading) =>
+      limit.provider === "claude" &&
+      limit.kind === "five-hour" &&
+      ((limit.plan === "ultra" && planEvidenceAt(limit) === limit.observedAt) ||
+        ultraSince(limit.account) !== null),
+  };
+};
+
+export const planLimitWindowAbsent = (limits: ReadonlyArray<WindowReading>) =>
+  claudePlanWindows(limits).absent;
 
 /**
  * What `usage.watch` sends. Live only, not persisted or sequenced: Usage is a

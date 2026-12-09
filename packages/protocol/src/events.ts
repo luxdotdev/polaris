@@ -104,6 +104,8 @@ export const DomainEvent = Schema.TaggedUnion({
     resetsAt: optionalNullable(Timestamp),
     /** The seat at the quota stop, or null for a plain Agent Session. */
     resetSeat: optionalNullable(Schema.String),
+    /** Only set when the hold was inferred entirely from Claude five-hour windows. */
+    fiveHourLimitAt: Schema.optionalKey(Timestamp),
   },
   SessionRenamed: { sessionId: SessionId, title: Schema.String },
   /** `PinSession`: when it was pinned, or null when unpinned (capability `session.pin`). */

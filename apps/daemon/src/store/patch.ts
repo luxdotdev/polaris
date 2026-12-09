@@ -43,6 +43,7 @@ export const patchSession = (session: AgentSession, patch: SessionPatch): AgentS
     worker: session.worker,
     pinnedAt: session.pinnedAt,
     limitResetsAt: session.limitResetsAt,
+    fiveHourLimitAt: session.fiveHourLimitAt,
     resumeAtReset: session.resumeAtReset,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,

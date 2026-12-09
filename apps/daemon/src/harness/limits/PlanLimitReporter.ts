@@ -3,7 +3,13 @@
  * front for the Usage index's `PlanLimitSink`, which persists them and sends
  * them on `usage.watch`: it keeps the newest reading per window and drops repeats.
  */
-import { type PlanLimit, planLimitKey } from "@polaris/protocol";
+import {
+  namedPlanEvidence,
+  type PlanEvidence,
+  type PlanLimit,
+  planLimitKey,
+  withPlanEvidence,
+} from "@polaris/protocol";
 import { Context, Effect, Layer, Queue } from "effect";
 import { type PlanLimitObservation, PlanLimitSink } from "../../services.ts";
 
@@ -11,7 +17,11 @@ export class PlanLimitReporter extends Context.Service<
   PlanLimitReporter,
   {
     /** Synchronous, for SDK callbacks and notification handlers. */
-    readonly report: (limits: ReadonlyArray<PlanLimit>, noFiveHour?: PlanLimitObservation) => void;
+    readonly report: (
+      limits: ReadonlyArray<PlanLimit>,
+      noFiveHour?: PlanLimitObservation,
+      plan?: PlanEvidence
+    ) => void;
   }
 >()("polaris/daemon/harness/PlanLimitReporter") {
   /** Drops every report: for a registry run without the Usage index (scripts, tests). */
@@ -32,14 +42,15 @@ export class PlanLimitReporter extends Context.Service<
       yield* Effect.forkScoped(Effect.forever(Effect.flatten(Queue.take(pending))));
 
       return PlanLimitReporter.of({
-        report: (limits, noFiveHour) => {
-          if (noFiveHour !== undefined) {
-            forgetFiveHour(known, noFiveHour);
-            Queue.offerUnsafe(pending, sink.noFiveHour(noFiveHour));
-          }
+        report: (limits, noFiveHour, plan) => {
+          const evidence =
+            plan === undefined ? limits.flatMap((limit) => namedPlanEvidence(limit) ?? []) : [plan];
 
-          for (const limit of mergeLimits(known, limits))
-            Queue.offerUnsafe(pending, sink.report(limit));
+          if (noFiveHour !== undefined) forgetFiveHour(known, noFiveHour);
+          const changed = mergeLimits(known, limits);
+
+          if (changed.length > 0 || evidence.length > 0 || noFiveHour !== undefined)
+            Queue.offerUnsafe(pending, sink.reportSnapshot(changed, noFiveHour, evidence));
         },
       });
     })
@@ -85,7 +96,16 @@ export const mergeLimits = (
     if (previous !== undefined) {
       const before = Date.parse(previous.observedAt);
 
-      if (at < before) continue;
+      if (at < before) {
+        const merged = withPlanEvidence(previous, limit);
+
+        if (merged !== previous) {
+          known.set(key, merged);
+          changed.push(limit);
+        }
+
+        continue;
+      }
 
       if (sameValue(previous, limit) && at - before < REANNOUNCE_AFTER_MS) continue;
     }
