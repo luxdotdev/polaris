@@ -70,7 +70,7 @@ const dir = mkdtempSync(join(tmpdir(), "polaris-cost-compare-"));
 
 const db = openUsageDb(join(dir, "usage.sqlite"));
 
-await indexLogs(writerOver(db), discoverLogs(process.env, ["claude", "codex"]));
+await indexLogs(writerOver(db), await discoverLogs(process.env, ["claude", "codex"]));
 
 const buckets = queryBuckets(db, {
   from: 0,

@@ -78,7 +78,7 @@ const db = openUsageDb(dbPath);
 
 const writer = writerOver(db);
 
-const files = discoverLogs(process.env, ["claude", "codex"]);
+const files = await discoverLogs(process.env, ["claude", "codex"]);
 
 await indexLogs(writer, files);
 

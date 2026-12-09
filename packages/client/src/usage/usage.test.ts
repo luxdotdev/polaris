@@ -130,6 +130,32 @@ describe("price lists", () => {
     expect(vendor?.longContext?.above).toBe(200_000);
   });
 
+  test("Meta's LiteLLM model key wins over models.dev resellers", () => {
+    const prices = buildPriceTable(
+      JSON.stringify({
+        "meta/muse-spark-1.3": { input_cost_per_token: 1.25 * M, output_cost_per_token: 4.25 * M },
+        "vertex_ai/meta/muse-spark-1.3": {
+          input_cost_per_token: 1.688 * M,
+          output_cost_per_token: 5.738 * M,
+        },
+        "kyma/muse-spark-1.3": {
+          input_cost_per_token: 1.688 * M,
+          output_cost_per_token: 5.738 * M,
+        },
+      }),
+      JSON.stringify({
+        aihubmix: {
+          models: { "muse-spark-1.3": { cost: { input: 1.375, output: 4.675 } } },
+        },
+      }),
+      "2026-09-01T00:00:00.000Z"
+    );
+
+    const price = resolvePrice(prices, "muse-spark-1.3");
+
+    expect(price && [price.rates.input * 1e6, price.rates.output * 1e6]).toEqual([1.25, 4.25]);
+  });
+
   test("rates a list leaves out follow ccusage: writes 1.25×, reads 0.1×, one-hour writes 2× input", () => {
     const price = table.models["gpt-5.5"];
 

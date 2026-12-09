@@ -5,6 +5,7 @@
  */
 import { basename, dirname, join, relative, sep } from "node:path";
 import { Schema } from "effect";
+import { hasValidCounts } from "./counts.ts";
 import type { UsageWriter } from "./writer.ts";
 
 /** Lines without this can't carry usage; the rest are never decoded. It comes late in a line. */
@@ -235,6 +236,7 @@ export const shouldReplace = (
 
 /** Adds one entry to the index, applying the dedup rules against what it already holds. */
 export const recordClaudeEntry = (writer: UsageWriter, entry: ClaudeEntry): void => {
+  if (!hasValidCounts(entry)) return;
   const key = exactKey(entry);
 
   if (key === null) {

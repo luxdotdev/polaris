@@ -173,32 +173,32 @@ const bareVendorId = (id: string): string | null => {
 /**
  * LiteLLM's entries by Model id. Bare ids win; first-party single-segment
  * vendor keys (`gemini/…`, `xai/…`) fill gaps when LiteLLM omits the bare id,
- * while reseller/cloud prefixes (`bedrock/…`, `openrouter/…`) are left out.
+ * Meta's own `meta/…` keys win over a bare id, and reseller/cloud prefixes
+ * (`bedrock/…`, `openrouter/…`) are left out.
  */
 export const parseLiteLlm = (json: string): Map<string, ModelPrice> => {
   const entries = Option.getOrElse(decodeLiteLlm(json), () => ({}));
   const models = new Map<string, ModelPrice>();
-  const vendorFallbacks: Array<readonly [string, unknown]> = [];
+  const vendorFallbacks: Array<readonly [string, ModelPrice]> = [];
+  const metaOverrides: Array<readonly [string, ModelPrice]> = [];
 
   for (const [id, value] of Object.entries(entries)) {
-    if (!id.includes("/")) {
-      const price = Option.flatMapNullishOr(decodeLiteLlmEntry(value), fromLiteLlmEntry);
-
-      if (Option.isSome(price)) models.set(id, price.value);
-      continue;
-    }
-
-    const bare = bareVendorId(id);
-
-    if (bare !== null) vendorFallbacks.push([bare, value]);
-  }
-
-  for (const [bare, value] of vendorFallbacks) {
-    if (models.has(bare)) continue;
     const price = Option.flatMapNullishOr(decodeLiteLlmEntry(value), fromLiteLlmEntry);
 
-    if (Option.isSome(price)) models.set(bare, price.value);
+    if (Option.isNone(price)) continue;
+
+    if (!id.includes("/")) models.set(id, price.value);
+    else if (id.startsWith("meta/")) metaOverrides.push([id.slice("meta/".length), price.value]);
+    else {
+      const bare = bareVendorId(id);
+
+      if (bare !== null) vendorFallbacks.push([bare, price.value]);
+    }
   }
+
+  for (const [bare, price] of vendorFallbacks) if (!models.has(bare)) models.set(bare, price);
+
+  for (const [modelId, price] of metaOverrides) models.set(modelId, price);
 
   return models;
 };
@@ -286,6 +286,7 @@ const VENDORS = [
   "anthropic",
   "openai",
   "google",
+  "meta",
   "xai",
   "deepseek",
   "mistral",

@@ -46,6 +46,7 @@ import type { FxCommandOutput } from "./fxCommandResult.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
+import type { museLimitReader } from "./museLimits.ts";
 import { musePreApprovalServers } from "./museMcp.ts";
 import { requireMuseCursor, requireMuseWorkspace } from "./museTrust.ts";
 import {
@@ -85,6 +86,7 @@ export interface SessionConfig {
   readonly bridge: BridgeFiles;
   /** The Daemon's own MCP servers a session that isn't read-only gets. */
   readonly toolServers?: ToolServers;
+  readonly limits?: ReturnType<typeof museLimitReader> | undefined;
 }
 
 /** A permission request or a question the agent waits on. */
@@ -685,6 +687,7 @@ export const openSession = (
     if (!modeOnArgv)
       yield* harness.requireMode ? applyPermissionMode : Effect.ignore(applyPermissionMode);
     yield* applyModel(options.model, options.effort);
+    yield* config.limits?.open(agent.path) ?? Effect.void;
 
     // --- Turns -------------------------------------------------------------
     const endTurn = (turnId: TurnId, end: TurnEnd) =>
@@ -695,6 +698,7 @@ export const openSession = (
         activeTurn = null;
         fxRetry = undefined;
         emit(HarnessEvent.TurnEnded({ turnId, ...end }));
+        yield* config.limits?.afterTurn(agent.path, end.error) ?? Effect.void;
       });
 
     let preamble: P.PromptBlock[] = [{ type: "text", text: polaris.context }];
