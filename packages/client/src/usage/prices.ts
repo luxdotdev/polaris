@@ -3,6 +3,12 @@
  * LiteLLM's `model_prices_and_context_window.json` first, models.dev for
  * Models LiteLLM lacks. Rates are USD per token.
  */
+import {
+  type CatalogueModelId,
+  canonicalModelId,
+  MODEL_CATALOGUE,
+  MODEL_ID_ALIASES,
+} from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { fastMultiplier } from "./fast-multipliers.ts";
 
@@ -142,19 +148,56 @@ const fromLiteLlmEntry = (e: LiteLlmEntry): ModelPrice | null => {
   });
 };
 
+/** First-party LiteLLM vendor prefixes used when LiteLLM omits a bare Model id (e.g. `gemini/gemini-4-neon`). */
+const LITELLM_VENDORS: ReadonlyArray<string> = [
+  "anthropic",
+  "openai",
+  "gemini",
+  "xai",
+  "deepseek",
+  "mistral",
+  "moonshot",
+  "zai",
+];
+
+const LITELLM_VENDOR_SET: ReadonlySet<string> = new Set(LITELLM_VENDORS);
+
+const bareVendorId = (id: string): string | null => {
+  const slash = id.indexOf("/");
+
+  if (slash === -1 || id.indexOf("/", slash + 1) !== -1) return null;
+
+  return LITELLM_VENDOR_SET.has(id.slice(0, slash)) ? id.slice(slash + 1) : null;
+};
+
 /**
- * LiteLLM's entries by Model id. Provider-prefixed keys (`bedrock/…`,
- * `openrouter/…`) are left out: a Harness names a Model the way its vendor does.
+ * LiteLLM's entries by Model id. Bare ids win; first-party single-segment
+ * vendor keys (`gemini/…`, `xai/…`) fill gaps when LiteLLM omits the bare id,
+ * while reseller/cloud prefixes (`bedrock/…`, `openrouter/…`) are left out.
  */
 export const parseLiteLlm = (json: string): Map<string, ModelPrice> => {
   const entries = Option.getOrElse(decodeLiteLlm(json), () => ({}));
   const models = new Map<string, ModelPrice>();
+  const vendorFallbacks: Array<readonly [string, unknown]> = [];
 
   for (const [id, value] of Object.entries(entries)) {
-    if (id.includes("/")) continue;
+    if (!id.includes("/")) {
+      const price = Option.flatMapNullishOr(decodeLiteLlmEntry(value), fromLiteLlmEntry);
+
+      if (Option.isSome(price)) models.set(id, price.value);
+      continue;
+    }
+
+    const bare = bareVendorId(id);
+
+    if (bare !== null) vendorFallbacks.push([bare, value]);
+  }
+
+  for (const [bare, value] of vendorFallbacks) {
+    if (models.has(bare)) continue;
     const price = Option.flatMapNullishOr(decodeLiteLlmEntry(value), fromLiteLlmEntry);
 
-    if (Option.isSome(price)) models.set(id, price.value);
+    if (Option.isSome(price)) models.set(bare, price.value);
   }
 
   return models;
@@ -319,14 +362,44 @@ const scale = (r: Rates, by: number) =>
     cacheWrite1h: r.cacheWrite1h * by,
   });
 
-const lookup = (table: PriceTable, id: string): ModelPrice | null => {
+/** Polaris/Harness Model ids mapped to their upstream LiteLLM / models.dev price key. */
+export const MODEL_PRICE_ALIASES = {
+  ...MODEL_ID_ALIASES,
+} as const satisfies Readonly<Record<string, string>>;
+
+const PRICE_ALIAS_MAP: ReadonlyMap<string, string> = new Map(Object.entries(MODEL_PRICE_ALIASES));
+
+/**
+ * Models in `MODEL_CATALOGUE` that genuinely have no public API price in
+ * LiteLLM or models.dev; never guessed or aliased onto another Model's rates.
+ */
+export const UNPRICED_CATALOGUE_MODELS: Readonly<Partial<Record<CatalogueModelId, string>>> = {
+  "gemini-pro-orchestrator": "Antigravity orchestrator meta-model; no public API price",
+  "gemini-pro-orchestrator-neon": "Antigravity orchestrator meta-model; no public API price",
+  "gemini-pro-orchestrator-argon": "Antigravity orchestrator meta-model; no public API price",
+  "composer-2.5": "Cursor proprietary model; no public API price",
+  "auto-smart": "Cursor automatic model router; no public API price",
+};
+
+const lookupKey = (table: PriceTable, id: string): ModelPrice | null => {
   const direct = table.models[id];
 
   if (direct) return direct;
-  // `anthropic/claude-…` as a multi-provider Harness names it.
-  const slash = id.indexOf("/");
+  const alias = PRICE_ALIAS_MAP.get(id);
 
-  return slash === -1 ? null : (table.models[id.slice(slash + 1)] ?? null);
+  return alias ? (table.models[alias] ?? null) : null;
+};
+
+const lookup = (table: PriceTable, id: string): ModelPrice | null => {
+  const canonical = canonicalModelId(id);
+
+  if (canonical !== "") {
+    const normalized = lookupKey(table, canonical);
+
+    if (normalized) return normalized;
+  }
+
+  return canonical === id ? null : lookupKey(table, id);
 };
 
 /**
@@ -337,9 +410,10 @@ export const resolvePrice = (table: PriceTable, model: string): ResolvedPrice | 
   const exact = lookup(table, model);
 
   if (exact) return { rates: exact.base, longContext: exact.longContext };
+  const canonical = canonicalModelId(model);
 
-  if (!model.endsWith("-fast")) return null;
-  const baseId = model.slice(0, -"-fast".length);
+  if (!canonical.endsWith("-fast")) return null;
+  const baseId = canonical.slice(0, -"-fast".length);
   const base = lookup(table, baseId);
 
   if (!base) return null;
@@ -356,4 +430,36 @@ export const resolvePrice = (table: PriceTable, model: string): ResolvedPrice | 
   };
 
   return { rates: fast, longContext };
+};
+
+/** Outcome of auditing every Model in `MODEL_CATALOGUE` against a `PriceTable`. */
+export interface CataloguePriceAudit {
+  readonly missing: ReadonlyArray<CatalogueModelId>;
+  readonly newlyPriced: ReadonlyArray<CatalogueModelId>;
+}
+
+/**
+ * Checks every Model in `MODEL_CATALOGUE` against `table`: reports priced
+ * Models that lost their price (`missing`) and allowlisted Models that now
+ * resolve (`newlyPriced`).
+ */
+export const auditCataloguePrices = (table: PriceTable): CataloguePriceAudit => {
+  const missing: Array<CatalogueModelId> = [];
+  const newlyPriced: Array<CatalogueModelId> = [];
+  const seen = new Set<CatalogueModelId>();
+
+  for (const models of Object.values(MODEL_CATALOGUE)) {
+    for (const model of models) {
+      if (seen.has(model)) continue;
+      seen.add(model);
+      const priced = resolvePrice(table, model) !== null;
+      const allowlisted = Object.hasOwn(UNPRICED_CATALOGUE_MODELS, model);
+
+      if (!priced && !allowlisted) missing.push(model);
+
+      if (priced && allowlisted) newlyPriced.push(model);
+    }
+  }
+
+  return { missing, newlyPriced };
 };
