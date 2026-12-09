@@ -10,7 +10,12 @@ import type { SettingHost } from "./source.ts";
 
 mockNative();
 
-void mock.module("../../home/feed/useFollowedHosts.ts", () => ({ useFollowedHosts: () => [] }));
+const realFollowedHosts = await import("../../home/feed/useFollowedHosts.ts");
+
+void mock.module("../../home/feed/useFollowedHosts.ts", () => ({
+  ...realFollowedHosts,
+  useFollowedHosts: () => [],
+}));
 
 void mock.module("./useProductTelemetry.ts", () => ({ useTelemetrySetting: () => null }));
 
