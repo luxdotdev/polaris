@@ -33,12 +33,16 @@ export const teammateHostItems = () => {
   const hostSnapshot = (item: SessionSnapshot): ReadonlyArray<HostStreamItem> => {
     const at = next();
 
-    const summary = new SessionSummary({
+    const fields = {
       session: item.session,
       pendingApprovals: item.pendingApprovals,
       lastTurnPreview: null,
       subagents: [],
-    });
+    };
+
+    const summary = new SessionSummary(
+      item.quietLead === undefined ? fields : { ...fields, quietLead: item.quietLead }
+    );
 
     snapshotted = true;
 
@@ -58,12 +62,16 @@ export const teammateHostItems = () => {
       envelope: new EventEnvelope({ sequence: next(), occurredAt, commandId, event }),
     });
 
+  const attention = (sessionId: SessionId, quietLead: boolean) =>
+    HostStreamItem.cases.SessionAttention.make({ sequence: next(), sessionId, quietLead });
+
   /** SessionCreated replaces the session's entry; its pending approvals follow it. */
   const sessionReset = (item: SessionSnapshot): ReadonlyArray<HostStreamItem> => {
     const at = item.session.updatedAt;
 
     return [
       event(DomainEvent.cases.SessionCreated.make({ session: item.session }), at, null),
+      ...(item.quietLead === undefined ? [] : [attention(item.session.id, item.quietLead)]),
       ...item.pendingApprovals.map((request) =>
         event(DomainEvent.cases.ApprovalRequested.make({ request }), at, null)
       ),
@@ -73,6 +81,9 @@ export const teammateHostItems = () => {
   const fold = (item: SessionStreamItem): ReadonlyArray<HostStreamItem> => {
     if (Predicate.isTagged(item, "Snapshot"))
       return snapshotted ? sessionReset(item) : hostSnapshot(item);
+
+    if (Predicate.isTagged(item, "SessionAttention"))
+      return [attention(item.sessionId, item.quietLead)];
 
     return Predicate.isTagged(item, "Event")
       ? [event(item.envelope.event, item.envelope.occurredAt, item.envelope.commandId)]

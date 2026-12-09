@@ -1,3 +1,4 @@
+import { progressLine } from "./taskBar.ts";
 import { describe, expect, test } from "bun:test";
 import {
   type ConnectionState,
@@ -380,4 +381,24 @@ test("Home and Live Activity hide only the navigated Lead's questions; release r
   const [row] = buildHome([host("Studio", [initial])], null).sections.working;
 
   expect(row?.kind === "constellation" ? row.lead?.state : null).toBe("needs-you");
+});
+
+test("Home's Constellation row shows the Lead's actual Needs You state without an alert", () => {
+  const lead = session({ id: "lead", state: "needs-you" });
+
+  const initial = snapshot({
+    sessions: [summary(lead, [question("lead", "q", "Which base?", ["main"])])],
+    constellations: [constellation("launch", "lead", "w1", "running", "nav")],
+  });
+
+  const home = buildHome([host("Studio", [initial])], null);
+  const [row] = home.sections.working;
+
+  if (row?.kind !== "constellation") throw new Error("missing Constellation row");
+
+  expect(home.needsYou).toBe(0);
+  expect(home.sections.needsYou).toEqual([]);
+  expect(progressLine({ done: 1, working: 1, total: 3 }, row.lead?.state)).toBe(
+    "lead needs you · 1 of 3 tasks"
+  );
 });

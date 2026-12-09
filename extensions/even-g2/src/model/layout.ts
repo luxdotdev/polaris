@@ -1,4 +1,4 @@
-import { sessionNeedsYou } from "@polaris/sdk";
+import { attentionRequests, sessionNeedsYou } from "@polaris/sdk";
 /** What the glasses show for each screen. */
 import type { ApprovalRequest, HostView } from "@polaris/sdk";
 import { type AppState, type Voice, VOICE_CHOICES } from "./app.ts";
@@ -131,14 +131,15 @@ const approvalLine = (approval: ApprovalRequest): string => {
 };
 
 const sessionBody = (row: SessionRow) => {
-  const { session, pendingApprovals, lastTurnPreview } = row.entry;
-  const approval = pendingApprovals[0];
+  const { session, lastTurnPreview } = row.entry;
+  const requests = attentionRequests(row.entry);
+  const approval = requests[0];
 
   if (approval !== undefined)
     return [
       approvalLine(approval),
       ...(approval.detail === null ? [] : [approval.detail]),
-      ...(pendingApprovals.length > 1 ? [`and ${pendingApprovals.length - 1} more`] : []),
+      ...(requests.length > 1 ? [`and ${requests.length - 1} more`] : []),
     ].join("\n");
 
   if (session.state === "failed" && session.lastError !== null)

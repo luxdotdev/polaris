@@ -209,6 +209,7 @@ export const sessionFeed = (
   { sessionId, afterSequence, turnLimit }: typeof SubscribeSession.payloadSchema.Type
 ) => {
   const capabilities = feedCapabilities(client);
+  const teammate = teammateOf(client) !== null;
 
   const compat = composeCompat(
     composeCompat(
@@ -225,18 +226,18 @@ export const sessionFeed = (
     liveItems: announced(client.annotations, "session.live-items"),
     subagents: announced(client.annotations, "session.subagents"),
     capabilities,
+    sharedAttention: teammate && capabilities.includes("shares.session-attention"),
   });
 
   // Only a Teammate's feed is filtered; the filter loads with the first of them.
-  const shown =
-    teammateOf(client) === null
-      ? items
-      : Stream.unwrap(
-          Effect.map(
-            Effect.promise(() => import("../shares/feeds.ts")),
-            (feeds) => feeds.teammateSessionFeed(items)
-          )
-        );
+  const shown = !teammate
+    ? items
+    : Stream.unwrap(
+        Effect.map(
+          Effect.promise(() => import("../shares/feeds.ts")),
+          (feeds) => feeds.teammateSessionFeed(items)
+        )
+      );
 
   return compat === null ? shown : Stream.map(shown, compat);
 };

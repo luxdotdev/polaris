@@ -156,6 +156,7 @@ const markHost = (item: HostStreamItem): SequenceMark =>
   HostStreamItem.match<SequenceMark>(item, {
     Event: (event) => ({ kind: "event", sequence: event.envelope.sequence }),
     Snapshot: (snapshot) => ({ kind: "snapshot", sequence: snapshot.sequence }),
+    SessionAttention: (change) => ({ kind: "event", sequence: change.sequence }),
     Synchronized: (synced) => ({ kind: "synchronized", sequence: synced.sequence }),
   });
 
@@ -163,6 +164,7 @@ const markSession = (item: SessionStreamItem): SequenceMark =>
   SessionStreamItem.match<SequenceMark>(item, {
     Snapshot: (snapshot) => ({ kind: "snapshot", sequence: snapshot.sequence }),
     Event: (event) => ({ kind: "event", sequence: event.envelope.sequence }),
+    SessionAttention: (change) => ({ kind: "event", sequence: change.sequence }),
     Synchronized: (synced) => ({ kind: "synchronized", sequence: synced.sequence }),
     Delta: () => ({ kind: "ephemeral" }),
     ItemProgress: () => ({ kind: "ephemeral" }),

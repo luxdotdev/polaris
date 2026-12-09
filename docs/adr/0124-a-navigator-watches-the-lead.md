@@ -107,6 +107,13 @@ from one coalesced wake when it returns.
 - `notificationPolicy.ts` reads the attachment and the start setting. The Host snapshot lists
   both, and the Host feed carries `NavigatorAttached` and `NavigatorReleased` in order behind
   `constellation.navigator`. A Daemon without the snapshot flag keeps the previous behavior.
+  Teammates cannot subscribe to that Host feed. `shares.session-attention` gives them only a
+  `quietLead` flag scoped to the Agent Session they can already read, in its Snapshot and in
+  sequenced changes. The Daemon folds the same graph facts in order; a reconnect takes a fresh
+  Snapshot so it never applies today's flag to past Turns. It does not disclose the Navigator
+  or the graph through that feed. Even G2 uses the SDK's attention selector for auto-open, the
+  prompt, the action menu and voice answers. Mobile Home's Constellation row shows the Lead's
+  actual Session State separately from its Needs You badge.
 - The pending digest folds Lead `TurnEnded`, `TurnStarted` (Continue), and `NavigatorWatched`
   in log order. It does not depend on
   the bounded Session snapshot. Startup merges only navigated Leads' Turn facts into the graph

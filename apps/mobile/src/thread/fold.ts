@@ -266,6 +266,7 @@ export const applySessionItem = (
         state === null || subagentId !== null ? state : progress(turnId, item)(state),
       AsideDelta: (delta) =>
         state === null ? null : { ...state, asides: appendAsideDelta(state.asides, delta) },
+      SessionAttention: () => state,
       Synchronized: ({ sequence }) =>
         state === null ? null : { ...state, sequence, synchronized: true },
     })

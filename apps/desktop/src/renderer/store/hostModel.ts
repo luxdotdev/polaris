@@ -545,28 +545,46 @@ export interface HostSnapshot {
   readonly resourceLeases?: ReadonlyArray<ResourceLease>;
 }
 
+const withSnapshotListings = (snapshot: HostSnapshot, model: HostModel) =>
+  snapshot.constellations === undefined
+    ? model
+    : applyListings(model, constellationListings(snapshot.constellations));
+
+const applySessionAttention = (
+  model: HostModel,
+  { sessionId, quietLead, sequence }: Extract<HostStreamItem, { _tag: "SessionAttention" }>
+): HostModel => {
+  const entry = model.sessions.get(sessionId);
+
+  if (entry === undefined || sequence <= model.sequence) return model;
+
+  return {
+    ...model,
+    sequence,
+    sessions: withEntry(model.sessions, sessionId, { ...entry, quietLead }),
+  };
+};
+
 /** A Snapshot resets the model; so does a cached one, marked `fromCache` by its caller. */
 export const modelFromSnapshot = (snapshot: HostSnapshot): HostModel =>
-  applyListings(
-    {
-      sequence: snapshot.sequence,
-      synchronized: false,
-      fromCache: false,
-      workspaces: new Map(snapshot.workspaces.map((w) => [w.id, w])),
-      worktrees: new Map(snapshot.worktrees.map((w) => [w.id, w])),
-      sessions: new Map(snapshot.sessions.map((s) => [s.session.id, entryOf(s)])),
-      reviewCheckouts: new Map((snapshot.reviewCheckouts ?? []).map((c) => [c.id, c])),
-      resources: resourcesFromSnapshot(snapshot.resources, snapshot.resourceLeases),
-      listings: constellationListings(),
-    },
-    constellationListings(snapshot.constellations)
-  );
+  withSnapshotListings(snapshot, {
+    sequence: snapshot.sequence,
+    synchronized: false,
+    fromCache: false,
+    workspaces: new Map(snapshot.workspaces.map((w) => [w.id, w])),
+    worktrees: new Map(snapshot.worktrees.map((w) => [w.id, w])),
+    sessions: new Map(snapshot.sessions.map((s) => [s.session.id, entryOf(s)])),
+    reviewCheckouts: new Map((snapshot.reviewCheckouts ?? []).map((c) => [c.id, c])),
+    resources: resourcesFromSnapshot(snapshot.resources, snapshot.resourceLeases),
+    listings: constellationListings(),
+  });
 
 export const applyHostItem = (model: HostModel, item: HostStreamItem): HostModel =>
   Match.value(item).pipe(
     Match.tagsExhaustive({
       Snapshot: (snapshot) => modelFromSnapshot(snapshot),
       Event: ({ envelope }) => applyEnvelope(model, envelope),
+      SessionAttention: (item) => applySessionAttention(model, item),
       Synchronized: (): HostModel => ({ ...model, synchronized: true }),
     })
   );

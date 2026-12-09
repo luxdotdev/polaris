@@ -92,6 +92,8 @@ export const Capability = Schema.Literals([
    * Lead, registers its devices for Needs You (`devices.registerPush`), and `shares.mute`.
    */
   "shares.contributor",
+  /** A shared session stream carries just its Lead notification eligibility. */
+  "shares.session-attention",
   /**
    * Remote Agents (ADR 0124): `remoteAgents.*`, and the `RemoteAgentRpcs` group a Polaris
    * Gateway calls over the relay. Advertised only when the Daemon serves them.

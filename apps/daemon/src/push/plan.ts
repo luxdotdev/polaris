@@ -408,6 +408,7 @@ export const planItem = (state: PlanState, item: HostStreamItem, context: PlanCo
           send: [],
         };
       },
+      SessionAttention: (): Planned => ({ state, send: [] }),
       Synchronized: (): Planned => ({ state: { ...state, synchronized: true }, send: [] }),
       Event: ({ envelope }) => {
         const listings = foldConstellationListings(state.listings, envelope.event);

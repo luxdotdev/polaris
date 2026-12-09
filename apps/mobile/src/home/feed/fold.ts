@@ -208,6 +208,7 @@ export const applyHostItem = (state: HostFeedState, item: HostStreamItem): HostF
               sequence: envelope.sequence,
               constellations: foldConstellationListings(state.constellations, envelope.event),
             },
+      SessionAttention: () => state,
       Synchronized: ({ sequence }): HostFeedState => ({ ...state, sequence, synchronized: true }),
     })
   );

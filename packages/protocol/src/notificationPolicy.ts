@@ -12,7 +12,7 @@ export const constellationListings = (
   summaries: ReadonlyArray<Listing> = []
 ): ConstellationListings => new Map(summaries.map((summary) => [summary.id, summary]));
 
-const changesListing = DomainEvent.isAnyOf([
+export const changesConstellationListing = DomainEvent.isAnyOf([
   "ConstellationStarted",
   "ConstellationStateChanged",
   "LeadChanged",
@@ -26,7 +26,7 @@ export const foldConstellationListings = (
   listings: ConstellationListings,
   event: DomainEvent
 ): ConstellationListings => {
-  if (!changesListing(event)) return listings;
+  if (!changesConstellationListing(event)) return listings;
   const put = (id: string, listing: Listing) => new Map(listings).set(id, listing);
 
   const patch = (id: string, fields: Partial<Listing>) => {

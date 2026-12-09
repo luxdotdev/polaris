@@ -166,6 +166,7 @@ const markSession = SessionStreamItem.match<SequenceMark>({
   Delta: () => ({ kind: "ephemeral" }),
   ItemProgress: () => ({ kind: "ephemeral" }),
   AsideDelta: () => ({ kind: "ephemeral" }),
+  SessionAttention: (item) => ({ kind: "event", sequence: item.sequence }),
 });
 
 /** A reopened watch starts with a fresh Snapshot, which replaces everything. */
@@ -197,6 +198,7 @@ const readWorkspaces = (client: ThreadClient) =>
           HostStreamItem.match(item, {
             Snapshot: (snap): ReadonlyArray<Workspace> => snap.workspaces,
             Event: (): ReadonlyArray<Workspace> => [],
+            SessionAttention: (): ReadonlyArray<Workspace> => [],
             Synchronized: (): ReadonlyArray<Workspace> => [],
           }),
       })

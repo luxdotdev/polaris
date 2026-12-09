@@ -381,6 +381,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "linked-devices.relay-url",
   "shares",
   "shares.contributor",
+  "shares.session-attention",
   "presence",
   "client-settings",
   "voice",

@@ -182,6 +182,7 @@ export const sliceItem = (state: SliceState, item: HostStreamItem): SliceState =
           ),
         };
       },
+      SessionAttention: () => state,
       Synchronized: (): SliceState => ({ ...state, synchronized: true }),
       Event: ({ envelope }) => {
         const listings = foldConstellationListings(state.listings, envelope.event);

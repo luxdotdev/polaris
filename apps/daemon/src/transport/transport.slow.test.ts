@@ -270,6 +270,7 @@ const isBlob = FileContent.isAnyOf(["Blob"]);
 const sequenceOf = HostStreamItem.match({
   Snapshot: (item) => item.sequence,
   Event: (item) => item.envelope.sequence,
+  SessionAttention: (item) => item.sequence,
   Synchronized: (item) => item.sequence,
 });
 

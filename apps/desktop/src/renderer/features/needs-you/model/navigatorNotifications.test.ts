@@ -1,3 +1,5 @@
+import { teammateHostItems } from "../../../../main/sharing/teammateFeed.ts";
+import { emptyNotificationState, planNotifications } from "../../../../main/notifications/plan.ts";
 import { expect, test } from "bun:test";
 import {
   ConstellationId,
@@ -5,10 +7,16 @@ import {
   DomainEvent,
   HostId,
   SessionId,
+  SessionStreamItem,
   TurnId,
 } from "@polaris/protocol";
 import { at, envelope, turnWith, workspaceId } from "../../../store/fixtures.testing.ts";
-import { applyEnvelope, modelFromSnapshot } from "../../../store/hostModel.ts";
+import {
+  applyEnvelope,
+  applyHostItems,
+  emptyHostModel,
+  modelFromSnapshot,
+} from "../../../store/hostModel.ts";
 import { host, hostModel, request, sessionWith } from "./inbox.testing.ts";
 import { buildInbox } from "./inbox.ts";
 import { toSummary, turnsOf } from "./summary.ts";
@@ -156,4 +164,90 @@ test("a navigated Lead's ended Turn never banners, even if released during the s
   expect(settles(boot(next), finish(next, 7, "next")).map((notice) => notice.body)).toEqual([
     "next",
   ]);
+});
+
+test("a shared Lead's live question cannot banner to a Teammate while Approvals still do", () => {
+  const banners = (quietLead: boolean) => {
+    const shared = teammateHostItems();
+    const session = sessionWith(lead, { state: "working" });
+
+    const snapshot = SessionStreamItem.cases.Snapshot.make({
+      sequence: envelope(1, released).sequence,
+      session,
+      turns: [],
+      pendingApprovals: [],
+      quietLead,
+    });
+
+    const model = applyHostItems(emptyHostModel, shared.fold(snapshot));
+
+    const add = (id: string, kind: "question" | "command", sequence: number) =>
+      shared.fold(
+        SessionStreamItem.cases.Event.make({
+          envelope: envelope(
+            sequence,
+            DomainEvent.cases.ApprovalRequested.make({ request: request(id, lead, at, kind) })
+          ),
+        })
+      );
+
+    const questions = applyHostItems(model, add("q", "question", 2));
+
+    const notify = (model: ReturnType<typeof applyHostItems>) =>
+      planNotifications({
+        state: emptyNotificationState,
+        summary: summary(model),
+        windowFocused: false,
+      }).show.map(({ request, reply, actions }) => [request.requestId, reply, actions]);
+
+    return [notify(questions), notify(applyHostItems(questions, add("a", "command", 3)))];
+  };
+
+  expect(banners(true)).toEqual([[], [["a", false, true]]]);
+  expect(banners(false)[0]).toEqual([["q", true, false]]);
+});
+
+test("live Share attention changes close a question banner and release restores it", () => {
+  const shared = teammateHostItems();
+  const q = request("q", lead, at, "question");
+
+  const model = applyHostItems(
+    emptyHostModel,
+    shared.fold(
+      SessionStreamItem.cases.Snapshot.make({
+        sequence: envelope(1, released).sequence,
+        session: sessionWith(lead, { state: "needs-you" }),
+        turns: [],
+        pendingApprovals: [q],
+        quietLead: false,
+      })
+    )
+  );
+
+  const update = (model: ReturnType<typeof applyHostItems>, sequence: number, quietLead: boolean) =>
+    applyHostItems(
+      model,
+      shared.fold(
+        SessionStreamItem.cases.SessionAttention.make({
+          sequence: envelope(sequence, released).sequence,
+          sessionId: lead,
+          quietLead,
+        })
+      )
+    );
+
+  const notify = (model: ReturnType<typeof applyHostItems>, state = emptyNotificationState) =>
+    planNotifications({ state, summary: summary(model), windowFocused: false });
+
+  const before = notify(model);
+  const attached = update(model, 2, true);
+  const quiet = notify(attached, before.state);
+
+  expect(before.show.map((notice) => notice.request.requestId)).toEqual([q.id]);
+  expect(quiet.show).toEqual([]);
+  expect(quiet.close).toEqual(before.show.map((notice) => notice.key));
+  expect(attached.sessions.get(lead)?.session.state).toBe("needs-you");
+  expect(
+    notify(update(attached, 3, false), quiet.state).show.map((notice) => notice.request.requestId)
+  ).toEqual([q.id]);
 });
