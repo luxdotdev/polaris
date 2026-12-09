@@ -2,13 +2,7 @@
  * The Lead preview's GROUPS: one line per group with its bar and tally, a Loop as its own line,
  * ranked by what needs attention; the rest fold into one line.
  */
-import {
-  type LoopReading,
-  SEVERITY_RANK,
-  type Severity,
-  type TaskId,
-  type TaskState,
-} from "@polaris/protocol";
+import { type LoopReading, SEVERITY_RANK, type Severity, type TaskId } from "@polaris/protocol";
 import { Predicate } from "effect";
 import type {
   ConstellationData,
@@ -18,7 +12,13 @@ import type {
 } from "../../constellation/model/index.ts";
 import { loopState } from "../../constellation/model/loop/project.ts";
 import { ancestors, rootGroup } from "../../constellation/model/tree.ts";
-import { GROUPS_CAP, type GroupsLine, type GroupsOverflow, type LoopLine } from "../model/types.ts";
+import {
+  GROUPS_CAP,
+  type GroupSegment,
+  type GroupsLine,
+  type GroupsOverflow,
+  type LoopLine,
+} from "../model/types.ts";
 
 /** Where the tab's large layout puts roots without a group. */
 const GATES = "Gates";
@@ -128,10 +128,17 @@ const byAttention = (a: Bin, b: Bin) => {
   return at === -1 ? 0 : (right[at] ?? 0) - (left[at] ?? 0);
 };
 
-const segmentsOf = (rows: ReadonlyArray<TaskRow>) => {
-  const out: Partial<Record<TaskState, number>> = {};
+const segmentOf = (row: TaskRow): GroupSegment => {
+  if (row.look.bucket === "needs-you" || row.look.bucket === "blocked") return row.look.bucket;
 
-  for (const row of rows) out[row.projection.state] = (out[row.projection.state] ?? 0) + 1;
+  return row.projection.state;
+};
+
+/** One count per segment; each Task counts once, so the counts sum to the line's total. */
+export const segmentsOf = (rows: ReadonlyArray<TaskRow>) => {
+  const out: Partial<Record<GroupSegment, number>> = {};
+
+  for (const row of rows) out[segmentOf(row)] = (out[segmentOf(row)] ?? 0) + 1;
 
   return out;
 };

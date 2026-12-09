@@ -3,7 +3,7 @@
  * a Lead and workers, and one graph in every state (B4's worktree setup failed before its first
  * Attempt). Run between Daemons on a temporary home.
  *
- *   bun apps/daemon/src/engine/constellation.uiFixture.ts <home> <workspace path> [--handed-up]
+ *   bun apps/daemon/src/engine/constellation.uiFixture.ts <home> <workspace path> [--handed-up] [--large]
  */
 import { join } from "node:path";
 import {
@@ -84,11 +84,27 @@ const task = (
     canceled: false,
   });
 
-/** `handedUp` hands B1's Claim up to the user, for Mission Control's nested worker rows. */
+/** Five more groups of 22 Tasks after G1 (110 in all): the first accepted, a few working. */
+const LARGE_GROUPS = ["C · Ledger", "D · Reporting", "E · Transport", "F · Desktop", "H · Docs"];
+
+const largeTasks = () =>
+  LARGE_GROUPS.flatMap((group, g) =>
+    Array.from({ length: 22 }, (_, n) => {
+      const id = `${group[0]}${n + 1}`;
+
+      return { id, task: task(id, `${group.slice(4)} step ${n + 1}`, group, ["G1"]), g, n };
+    })
+  );
+
+/**
+ * `handedUp` hands B1's Claim up to the user, for Mission Control's nested worker rows; `large`
+ * adds 110 Tasks, for the Lead preview at scale (ENG-1360).
+ */
 export const seedUiConstellation = Effect.fnUntraced(function* (
   home: string,
   path: string,
-  handedUp = false
+  handedUp = false,
+  large = false
 ) {
   const store = yield* EventStore;
   const { hostId } = yield* loadHostInfo(home);
@@ -134,6 +150,7 @@ export const seedUiConstellation = Effect.fnUntraced(function* (
     task("B3", "Constellation tab", B, ["G1"]),
     task("B4", "Streamable-HTTP endpoint", B, ["G1"]),
     task("G2", "Spec and tools merged", B, ["B1", "B2", "B3", "B4"], "gate"),
+    ...(large ? largeTasks().map((t) => t.task) : []),
   ];
 
   const attempt = (taskId: string, sessionId: SessionId, minutes: number) =>
@@ -290,6 +307,18 @@ export const seedUiConstellation = Effect.fnUntraced(function* (
     })
   );
 
+  // Group g has 12 - 2g accepted Tasks, then g + 1 working; the rest wait.
+  for (const t of large ? largeTasks() : []) {
+    const done = 12 - 2 * t.g;
+    const worker = t.n % 2 === 0 ? workers.B2.id : workers.B3.id;
+
+    if (t.n < done) accept(t.id, worker, 50 - t.n);
+    else if (t.n <= done + t.g)
+      events.push(
+        E.AttemptStarted.make({ ...graph, revision: next(), attempt: attempt(t.id, worker, 20) })
+      );
+  }
+
   const setup = (status: "running" | "failed") =>
     new WorktreeSetupRun({
       id: "ui-B4:setup:1",
@@ -321,15 +350,18 @@ export const seedUiConstellation = Effect.fnUntraced(function* (
 });
 
 if (import.meta.main) {
-  const [home, path, flag] = process.argv.slice(2);
+  const [home, path, ...flags] = process.argv.slice(2);
 
   if (home === undefined || path === undefined) throw new Error("supply <home> <workspace path>");
 
   console.log(
     await Effect.runPromise(
-      seedUiConstellation(home, path, flag === "--handed-up").pipe(
-        Effect.provide(EventStore.layerSqlite(join(home, "state.sqlite")))
-      )
+      seedUiConstellation(
+        home,
+        path,
+        flags.includes("--handed-up"),
+        flags.includes("--large")
+      ).pipe(Effect.provide(EventStore.layerSqlite(join(home, "state.sqlite"))))
     )
   );
 }

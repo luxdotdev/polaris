@@ -22,7 +22,7 @@ import { MISSION_CONTROL_COPY } from "./copy.ts";
 import { missionItems } from "./items.ts";
 import { List } from "./list.tsx";
 import { openItem } from "./open.ts";
-import { Preview } from "./preview.tsx";
+import { Preview, runPreviewPrimary } from "./preview.tsx";
 import { parsePrompt, Prompt, promptKeyDown } from "./prompt.tsx";
 import { resultRows, type Row, sectionRows, stepFocus } from "./rows.ts";
 import { statusParts } from "./status.ts";
@@ -154,6 +154,9 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
       if (id !== null) dispatchFocus({ type: "key", id });
     } else if (event.key === "Enter" && focused !== null) {
       event.preventDefault();
+
+      // ⌘↵ runs the preview's Answer or Approve when it shows one.
+      if (modKey(event) && runPreviewPrimary()) return;
       open(focused, modKey(event));
     }
   };
@@ -200,7 +203,11 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
             className="hidden min-w-0 flex-1 flex-col overflow-y-auto @[840px]:flex"
             data-testid="mission-control-preview"
           >
-            <Preview item={focused?.item ?? null} onClose={onClose} />
+            <Preview
+              item={focused?.item ?? null}
+              worker={focused?.worker ?? null}
+              onClose={onClose}
+            />
           </div>
         </div>
       </div>
