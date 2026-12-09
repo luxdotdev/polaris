@@ -1,12 +1,15 @@
 /** The frame every dashboard shares: the page tabs, the filters and the data source. */
+import { PERFORMANCE_CLASSES } from "@polaris/telemetry";
 import type { ReactNode } from "react";
 import {
   CHANNEL_CHOICES,
+  filterParams,
   hrefWith,
   ORIGIN_CHOICES,
   RANGE_CHOICES,
   type DashboardFilters,
 } from "../_lib/filters";
+import { performanceClassName } from "./labels";
 import { Segments } from "./ui";
 
 export const DASHBOARDS = [
@@ -58,6 +61,8 @@ export function Shell({
   const link = (changes: Readonly<Record<string, string>>) =>
     hrefWith(path, filters, extra, changes);
 
+  const { appVersion: _appVersion, ...retained } = { ...filterParams(filters), ...extra };
+
   return (
     <ShellFrame active={active} filters={filters} source={source}>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
@@ -87,6 +92,51 @@ export function Shell({
             }))}
           />
         ) : null}
+        <Segments
+          label="Performance class"
+          options={[
+            {
+              label: "All",
+              href: link({ performanceClass: "" }),
+              active: filters.performanceClass === null,
+            },
+            ...PERFORMANCE_CLASSES.map((performanceClass) => ({
+              label: performanceClassName(performanceClass),
+              href: link({ performanceClass }),
+              active: filters.performanceClass === performanceClass,
+            })),
+          ]}
+        />
+        <form action={path} method="get" className="flex items-center gap-2">
+          {Object.entries(retained)
+            .filter(([, value]) => value !== "")
+            .map(([name, value]) => (
+              <input key={name} type="hidden" name={name} value={value} />
+            ))}
+          <label className="text-caption text-text-subtle flex items-center gap-2">
+            App version
+            <input
+              name="appVersion"
+              defaultValue={filters.appVersion ?? ""}
+              maxLength={64}
+              placeholder="All versions"
+              autoComplete="off"
+              spellCheck={false}
+              className="rounded-control bg-surface-sunken text-text-strong w-36 px-2 py-1"
+            />
+          </label>
+          <button
+            type="submit"
+            className="rounded-control bg-raised-control text-caption px-2 py-1"
+          >
+            Apply
+          </button>
+          {filters.appVersion === null ? null : (
+            <a href={link({ appVersion: "" })} className="text-caption text-text-subtle underline">
+              Clear version
+            </a>
+          )}
+        </form>
       </div>
       <main className="flex flex-col gap-2">{children}</main>
     </ShellFrame>

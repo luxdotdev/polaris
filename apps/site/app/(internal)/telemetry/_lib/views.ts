@@ -3,14 +3,14 @@
  * the tests check against the seeded fixtures.
  */
 import {
-  ERROR_TAGS,
+  SESSION_START_KINDS,
   FEATURE_KEYS,
   HISTOGRAM_SPECS,
   mergeHistograms,
-  type ErrorTag,
   type FeatureKey,
   type HistogramName,
   type OnboardingMilestone,
+  type SessionStartKind,
 } from "@polaris/telemetry";
 import type {
   BudgetHistogramsRow,
@@ -21,6 +21,7 @@ import type {
 import type { Sources } from "./sources";
 import { histogramMean, isRegression, quantile, regressionPct } from "./stats";
 import { REGRESSION_METRICS, type RegressionMetric } from "./regressions";
+import { crashRatesByChannel, readCrashData, type CrashData } from "./crashes";
 
 export interface Spread {
   readonly p50: number | null;
@@ -179,6 +180,10 @@ export interface ShareView {
   readonly days: ReadonlyArray<string>;
   readonly series: ReadonlyArray<ShareSeries>;
   readonly total: number;
+  readonly bySessionStart: ReadonlyArray<{
+    readonly kind: SessionStartKind;
+    readonly total: number;
+  }>;
 }
 
 /** The top Models by the measure, each its own series; the rest fold into Other. */
@@ -187,9 +192,14 @@ export const SHARE_TOP_MODELS = 8;
 export async function shareView(
   sources: Sources,
   filter: TelemetryQueryFilter,
-  measure: ShareMeasure
+  measure: ShareMeasure,
+  sessionStart: SessionStartKind | null = null
 ): Promise<ShareView> {
-  const rows = await sources.query.dailyModelShare(filter);
+  const allRows = await sources.query.dailyModelShare(filter);
+
+  const rows =
+    sessionStart === null ? allRows : allRows.filter((row) => row.sessionStart === sessionStart);
+
   const days = [...new Set(rows.map((row) => row.day))].sort();
   const dayIndex = new Map(days.map((day, i) => [day, i]));
   const byModel = new Map<string, { harness: string; values: Array<number> }>();
@@ -221,6 +231,10 @@ export async function shareView(
   return {
     days,
     total,
+    bySessionStart: SESSION_START_KINDS.map((kind) => ({
+      kind,
+      total: sum(allRows.filter((row) => row.sessionStart === kind).map((row) => row[measure])),
+    })),
     series: series.map((entry) => ({
       ...entry,
       total: sum(entry.values),
@@ -301,76 +315,16 @@ export async function funnelView(
   });
 }
 
-export const isCrashTag = (tag: ErrorTag): boolean => tag.startsWith("crash-");
-
-export interface CrashTagRow {
-  readonly tag: ErrorTag;
-  readonly crash: boolean;
-  readonly totalCount: number;
-  readonly affectedHosts: number;
-  /** Occurrences per 100 reporting Hosts on each channel. */
-  readonly per100: Readonly<Record<string, number>>;
-}
-
-export interface CrashesView {
-  readonly hostsByChannel: Readonly<Record<string, number>>;
-  readonly tags: ReadonlyArray<CrashTagRow>;
-  readonly daily: ReadonlyArray<{
-    readonly day: string;
-    readonly crashes: number;
-    readonly errors: number;
-  }>;
-}
-
-export async function crashesView(
-  sources: Sources,
-  filter: TelemetryQueryFilter
-): Promise<CrashesView> {
-  const [byChannel, byDay, hosts] = await Promise.all([
+export async function crashesView(sources: Sources, filter: TelemetryQueryFilter) {
+  const [crashData, errors] = await Promise.all([
+    readCrashData(sources, filter, true),
     sources.internal.errorsBy(filter, "channel"),
-    sources.internal.errorsBy(filter, "day"),
-    sources.internal.reportingHostsBy(filter, "channel"),
   ]);
 
-  const hostsByChannel = Object.fromEntries(hosts.map((row) => [row.bucket, row.activeHosts]));
-
-  const tags = ERROR_TAGS.flatMap((tag): ReadonlyArray<CrashTagRow> => {
-    const rows = byChannel.filter((row) => row.tag === tag);
-
-    if (rows.length === 0) return [];
-
-    const per100 = Object.fromEntries(
-      rows.map((row) => {
-        const channelHosts = hostsByChannel[row.bucket] ?? 0;
-
-        return [row.bucket, channelHosts === 0 ? 0 : (row.totalCount / channelHosts) * 100];
-      })
-    );
-
-    return [
-      {
-        tag,
-        crash: isCrashTag(tag),
-        totalCount: rows.reduce((sum, row) => sum + row.totalCount, 0),
-        affectedHosts: rows.reduce((sum, row) => sum + row.affectedHosts, 0),
-        per100,
-      },
-    ];
-  }).sort((a, b) => Number(b.crash) - Number(a.crash) || b.totalCount - a.totalCount);
-
-  const days = [...new Set(byDay.map((row) => row.bucket))].sort();
-
-  const daily = days.map((day) => {
-    const rows = byDay.filter((row) => row.bucket === day);
-
-    const count = (crash: boolean) =>
-      rows.filter((row) => isCrashTag(row.tag) === crash).reduce((s, r) => s + r.totalCount, 0);
-
-    return { day, crashes: count(true), errors: count(false) };
-  });
-
-  return { hostsByChannel, tags, daily };
+  return { crashData, errors };
 }
+
+export type CrashesView = Awaited<ReturnType<typeof crashesView>>;
 
 export interface RegressionRow {
   readonly metric: RegressionMetric;
@@ -384,6 +338,8 @@ export interface RegressionRow {
 
 export interface RegressionsView {
   readonly rows: ReadonlyArray<RegressionRow>;
+  readonly crashStatus: CrashData["status"];
+  readonly crashRange: number;
   readonly crashRate: {
     readonly stable: number | null;
     readonly nightly: number | null;
@@ -419,11 +375,10 @@ export async function regressionsView(
 ): Promise<RegressionsView> {
   const { channel: _ignored, ...bothChannels } = filter;
 
-  const [latency, budgets, errors, hosts] = await Promise.all([
+  const [latency, budgets, crashes] = await Promise.all([
     sources.internal.latencyBy(bothChannels, "channel"),
     sources.internal.budgetsBy(bothChannels, "channel"),
-    sources.internal.errorsBy(bothChannels, "channel"),
-    sources.internal.reportingHostsBy(bothChannels, "channel"),
+    readCrashData(sources, bothChannels, false),
   ]);
 
   const latencyBy = new Map(latency.map((row) => [row.bucket, row]));
@@ -447,25 +402,21 @@ export async function regressionsView(
     };
   });
 
-  const rate = (channel: string): number | null => {
-    const channelHosts = hosts.find((row) => row.bucket === channel)?.activeHosts ?? 0;
-
-    const crashes = errors
-      .filter((row) => row.bucket === channel && isCrashTag(row.tag))
-      .reduce((sum, row) => sum + row.totalCount, 0);
-
-    return channelHosts === 0 ? null : (crashes / channelHosts) * 100;
-  };
-
-  const stableRate = rate("stable");
-  const nightlyRate = rate("nightly");
+  const rates = crashRatesByChannel(crashes);
+  const stableRate = rates.stable.rate;
+  const nightlyRate = rates.nightly.rate;
 
   return {
     rows,
+    crashStatus: crashes.status,
+    crashRange: crashes.rangeDays,
     crashRate: {
       stable: stableRate,
       nightly: nightlyRate,
-      pct: regressionPct(stableRate, nightlyRate, "higher"),
+      pct:
+        stableRate === null || stableRate === 0 || nightlyRate === null
+          ? null
+          : ((nightlyRate - stableRate) / stableRate) * 100,
     },
   };
 }

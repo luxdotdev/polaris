@@ -1,4 +1,5 @@
 import type { AxiomMonitor } from "../../_lib/monitor";
+import { crashAvailability, crashRateDefinition } from "../../_lib/crashes";
 import { MIN_SAMPLES } from "../../_lib/regressions";
 import { isRegression, REGRESSION_THRESHOLD_PCT } from "../../_lib/stats";
 import type { RegressionRow, RegressionsView as RegressionsData } from "../../_lib/views";
@@ -64,10 +65,20 @@ export function RegressionsView({
           rows={data.rows}
           rowKey={(row) => row.metric.name}
         />
-        <p className="text-caption text-text-subtle">
-          Crashes per 100 installations: Stable {fmtRate(data.crashRate.stable)}, Nightly{" "}
-          {fmtRate(data.crashRate.nightly)}, Nightly worse by <Delta pct={data.crashRate.pct} />.
-        </p>
+        <div className="text-caption text-text-subtle">
+          {data.crashStatus === "available" ? (
+            <>
+              <p>
+                Crashes per 100 installations: Stable {fmtRate(data.crashRate.stable)}, Nightly{" "}
+                {fmtRate(data.crashRate.nightly)}, Nightly worse by{" "}
+                <Delta pct={data.crashRate.pct} />.
+              </p>
+              <p>{crashRateDefinition(data.crashRange)}</p>
+            </>
+          ) : (
+            <p>{crashAvailability(data.crashStatus)}</p>
+          )}
+        </div>
       </Panel>
       <Panel
         title="Axiom monitors"

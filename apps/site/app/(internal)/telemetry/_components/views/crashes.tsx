@@ -1,73 +1,101 @@
-import type { CrashesView as CrashesData, CrashTagRow } from "../../_lib/views";
+import {
+  CRASH_CHANNELS,
+  crashAvailability,
+  crashRateDefinition,
+  crashRatesByChannel,
+} from "../../_lib/crashes";
+import type { CrashesView as CrashesData } from "../../_lib/views";
 import { fmtInt } from "../format";
 import { channelName } from "../labels";
-import { Bar, Panel, Stat, Stats, Table, type Column } from "../ui";
-
-const CHANNELS = ["stable", "nightly"] as const;
-
-const columns = (data: CrashesData): ReadonlyArray<Column<CrashTagRow>> => [
-  { label: "Tag", cell: (row) => <span className="font-mono">{row.tag}</span> },
-  { label: "Count", numeric: true, cell: (row) => fmtInt(row.totalCount) },
-  { label: "Installations affected", numeric: true, cell: (row) => fmtInt(row.affectedHosts) },
-  ...CHANNELS.flatMap((channel) =>
-    (data.hostsByChannel[channel] ?? 0) > 0
-      ? [
-          {
-            label: `${channelName(channel)} per 100 installations`,
-            numeric: true,
-            cell: (row: CrashTagRow) => (row.per100[channel] ?? 0).toFixed(1),
-          },
-        ]
-      : []
-  ),
-];
+import { Bar, Panel, Stat, Stats, Table } from "../ui";
 
 export function CrashesView({ data }: { readonly data: CrashesData }) {
-  const crashes = data.tags.filter((row) => row.crash);
-  const errors = data.tags.filter((row) => !row.crash);
-  const maxDay = Math.max(1, ...data.daily.map((day) => day.crashes));
-  const totalCrashes = crashes.reduce((sum, row) => sum + row.totalCount, 0);
+  const { crashData, errors } = data;
+  const unavailable = crashAvailability(crashData.status);
+  const totals = crashRatesByChannel(crashData);
+  const dailyTotals = new Map<string, number>();
+
+  for (const row of crashData.byDay) {
+    dailyTotals.set(row.bucket, (dailyTotals.get(row.bucket) ?? 0) + row.totalCount);
+  }
+
+  const daily = [...dailyTotals].sort(([a], [b]) => a.localeCompare(b));
+  const max = Math.max(1, ...daily.map(([, reports]) => reports));
 
   return (
     <>
-      <Panel
-        title="Crashes by tag"
-        caption="Uncaught exceptions, unhandled rejections and native signals. Never a message or a stack here: stacks stay in Axiom for 30 days."
-      >
-        <Stats>
-          <Stat label="Crashes" value={fmtInt(totalCrashes)} />
-          {CHANNELS.map((channel) => (
-            <Stat
-              key={channel}
-              label={`${channelName(channel)} installations reporting`}
-              value={fmtInt(data.hostsByChannel[channel] ?? 0)}
+      <Panel title="Crashes by tag" caption={crashRateDefinition(crashData.rangeDays)}>
+        {unavailable === null ? (
+          <>
+            <Stats>
+              <Stat
+                label="Crash reports"
+                value={fmtInt(totals.stable.reports + totals.nightly.reports)}
+              />
+              {CRASH_CHANNELS.filter(
+                (channel) => totals[channel].installations > 0 || totals[channel].reports > 0
+              ).map((channel) => (
+                <Stat
+                  key={channel}
+                  label={`${channelName(channel)} crashes per 100 installations`}
+                  value={totals[channel].rate?.toFixed(1) ?? "—"}
+                  sub={`${fmtInt(totals[channel].installations)} installations reporting`}
+                />
+              ))}
+            </Stats>
+            <Table
+              columns={[
+                { label: "Tag", cell: (row) => <span className="font-mono">{row.tag}</span> },
+                { label: "Channel", cell: (row) => channelName(row.bucket) },
+                { label: "Crash reports", numeric: true, cell: (row) => fmtInt(row.totalCount) },
+                {
+                  label: "Installations affected",
+                  numeric: true,
+                  cell: (row) => fmtInt(row.affectedHosts),
+                },
+              ]}
+              rows={crashData.byChannel}
+              rowKey={(row) => `${row.bucket}:${row.tag}`}
+              empty="No crash reports match these filters."
             />
-          ))}
-        </Stats>
-        <Table
-          columns={columns(data)}
-          rows={crashes}
-          rowKey={(row) => row.tag}
-          empty="No crashes in this range."
-        />
+          </>
+        ) : (
+          <p className="text-body text-text-subtle">{unavailable}</p>
+        )}
       </Panel>
-      <Panel title="Crashes by day">
+      {unavailable === null ? (
+        <Panel title="Crashes by day">
+          <Table
+            columns={[
+              { label: "Day", cell: ([day]) => day },
+              { label: "Crash reports", numeric: true, cell: ([, reports]) => fmtInt(reports) },
+              { label: "Relative count", cell: ([, reports]) => <Bar share={reports / max} /> },
+            ]}
+            rows={daily}
+            rowKey={([day]) => day}
+            empty="No crash reports match these filters."
+          />
+        </Panel>
+      ) : null}
+      <Panel
+        title="Hourly error tags"
+        caption="Counters from hourly reports, shown separately. A crash can appear in both sources."
+      >
         <Table
           columns={[
-            { label: "Day", cell: (day) => day.day },
-            { label: "Crashes", numeric: true, cell: (day) => fmtInt(day.crashes) },
-            { label: "Other errors", numeric: true, cell: (day) => fmtInt(day.errors) },
-            { label: "", cell: (day) => <Bar share={day.crashes / maxDay} /> },
+            { label: "Tag", cell: (row) => <span className="font-mono">{row.tag}</span> },
+            { label: "Channel", cell: (row) => channelName(row.bucket) },
+            { label: "Count", numeric: true, cell: (row) => fmtInt(row.totalCount) },
+            {
+              label: "Installations affected",
+              numeric: true,
+              cell: (row) => fmtInt(row.affectedHosts),
+            },
           ]}
-          rows={data.daily}
-          rowKey={(day) => day.day}
+          rows={errors}
+          rowKey={(row) => `${row.bucket}:${row.tag}`}
+          empty="No hourly errors match these filters."
         />
-      </Panel>
-      <Panel
-        title="Other error tags"
-        caption="Failures that didn't crash a process, by the same closed tags."
-      >
-        <Table columns={columns(data)} rows={errors} rowKey={(row) => row.tag} />
       </Panel>
     </>
   );

@@ -1,6 +1,7 @@
+import type { SessionStartKind } from "@polaris/telemetry";
 import type { ShareMeasure, ShareSeries, ShareView } from "../../_lib/views";
 import { fmtCompact, fmtInt, fmtShare } from "../format";
-import { harnessColor, harnessName } from "../labels";
+import { harnessColor, harnessName, SESSION_START_LABELS } from "../labels";
 import { Bar, Panel, Segments, Table } from "../ui";
 
 export const MEASURE_LABELS: Readonly<Record<ShareMeasure, string>> = {
@@ -75,20 +76,30 @@ function StackedBars({ view }: { readonly view: ShareView }) {
   );
 }
 
-export function TokensView({
-  view,
-  measure,
-  measureHref,
-}: {
+interface TokensProps {
   readonly view: ShareView;
   readonly measure: ShareMeasure;
   readonly measureHref: (measure: ShareMeasure) => string;
-}) {
+  readonly sessionStart: SessionStartKind | null;
+  readonly sessionStartHref: (option: SessionStartKind | null) => string;
+}
+
+export function TokensView(props: TokensProps) {
+  return (
+    <>
+      <ModelShare {...props} />
+      <SessionStarts {...props} />
+    </>
+  );
+}
+
+function ModelShare({ view, measure, measureHref, sessionStart }: TokensProps) {
   const colors = seriesColors(view.series);
+  const scope = sessionStart === null ? "" : ` · ${SESSION_START_LABELS[sessionStart]}`;
 
   return (
     <Panel
-      title={`Model share by ${MEASURE_LABELS[measure].toLowerCase()}`}
+      title={`Model share by ${MEASURE_LABELS[measure].toLowerCase()}${scope}`}
       caption={`${fmtCompact(view.total)} ${MEASURE_LABELS[measure].toLowerCase()} across ${view.days.length} days; the top Models by this measure, the rest as Other.`}
       action={
         <Segments
@@ -143,6 +154,49 @@ export function TokensView({
         ]}
         rows={view.series}
         rowKey={(entry) => entry.model}
+      />
+    </Panel>
+  );
+}
+
+function SessionStarts({ view, measure, sessionStart, sessionStartHref }: TokensProps) {
+  const all = view.bySessionStart.reduce((sum, row) => sum + row.total, 0);
+
+  return (
+    <Panel
+      title="Model usage by session start"
+      caption="Select how the agent session started to see its daily model share."
+      action={
+        sessionStart === null ? null : (
+          <a className="text-caption underline" href={sessionStartHref(null)}>
+            Show all session starts
+          </a>
+        )
+      }
+    >
+      <Table
+        columns={[
+          {
+            label: "Session start",
+            cell: (row) => (
+              <a
+                href={sessionStartHref(row.kind)}
+                aria-current={row.kind === sessionStart ? "true" : undefined}
+                className="underline"
+              >
+                {SESSION_START_LABELS[row.kind]}
+              </a>
+            ),
+          },
+          { label: MEASURE_LABELS[measure], numeric: true, cell: (row) => fmtInt(row.total) },
+          {
+            label: "Share",
+            numeric: true,
+            cell: (row) => fmtShare(all === 0 ? 0 : row.total / all),
+          },
+        ]}
+        rows={all === 0 ? [] : view.bySessionStart}
+        rowKey={(row) => row.kind}
       />
     </Panel>
   );
