@@ -7,10 +7,11 @@ import {
   type TelemetryStatus,
 } from "@polaris/protocol";
 import type { HourlyTelemetryReport, ProfileId } from "@polaris/telemetry/report";
-import type {
-  ResolvedConsent,
-  TelemetryBuildContext,
-  TelemetryEnv,
+import {
+  resolveConsent,
+  type ResolvedConsent,
+  type TelemetryBuildContext,
+  type TelemetryEnv,
 } from "@polaris/telemetry/consent";
 import { Clock, Context, Effect, Layer, Option, Schedule } from "effect";
 import { consentActivity } from "../diagnostics/activity.ts";
@@ -344,17 +345,28 @@ export const daemonTelemetryWithDiagnostics = (
   );
 
 export const DaemonTelemetryLive = Layer.unwrap(
-  Effect.sync(() =>
-    daemonTelemetryWithDiagnostics({
+  Effect.gen(function* () {
+    const env = {
+      CI: process.env.CI,
+      DO_NOT_TRACK: process.env.DO_NOT_TRACK,
+      POLARIS_TELEMETRY: process.env.POLARIS_TELEMETRY,
+    };
+
+    const build = daemonTelemetryBuild();
+
+    const telemetry = daemonTelemetryWithDiagnostics({
       queuePath: join(polarisHome(), "telemetry", "reports.json"),
       settingsPath: hostSettingsPath(),
-      env: {
-        CI: process.env.CI,
-        DO_NOT_TRACK: process.env.DO_NOT_TRACK,
-        POLARIS_TELEMETRY: process.env.POLARIS_TELEMETRY,
-      },
-      build: daemonTelemetryBuild(),
+      env,
+      build,
       version: VERSION,
-    })
-  )
+    });
+
+    if (resolveConsent(null, env, build).lockedOff) return telemetry;
+
+    // A Host Setting can arm collection synchronously, including while the notice is held.
+    const { DaemonTelemetrySourceLive } = yield* Effect.promise(() => import("../collector.ts"));
+
+    return telemetry.pipe(Layer.provide(DaemonTelemetrySourceLive));
+  })
 );

@@ -510,23 +510,37 @@ describe("live DaemonTelemetrySource collector", () => {
   });
 
   test.each(["native", "Windows"])(
-    "keeps @noble crypto and the rollup accumulator unloaded at startup, while idle, and during held queuing (%s cache paths)",
+    "defers the collector while locked off, and keeps crypto and rollups out of idle and held queuing (%s cache paths)",
     (cachePaths) => {
       const dir = tempDir();
 
       const script = String.raw`
       const { win32 } = await import("node:path");
+      await import("./src/transport/serve.ts");
       const { Effect, Layer } = await import("effect");
       const { EventStore } = await import("./src/store/EventStore.ts");
-      const { daemonTelemetrySourceLayer } = await import("./src/telemetry/collector.ts");
-      const { DaemonTelemetry, daemonTelemetryLayer } = await import("./src/telemetry/send/index.ts");
+      const { DaemonTelemetry, DaemonTelemetryLive, daemonTelemetryLayer } = await import("./src/telemetry/send/index.ts");
       const { resolveConsent } = await import("@polaris/telemetry/consent");
-
-      const loaded = () => {
+      const cacheKeys = () => {
         const cachePaths = ${JSON.stringify(cachePaths)};
         const paths = Object.keys(require.cache);
         const probePaths = cachePaths === "Windows" ? paths.map((path) => win32.normalize(path)) : paths;
-        const keys = probePaths.map((path) => path.replaceAll("\\", "/"));
+        return probePaths.map((path) => path.replaceAll("\\", "/"));
+      };
+      const collectorLoaded = () => cacheKeys().some((k) => k.endsWith("/telemetry/collector.ts"));
+
+      const afterLockedOff = await Effect.runPromise(
+        Effect.gen(function* () {
+          const telemetry = yield* DaemonTelemetry;
+          const { state, reason, lockedOff } = yield* telemetry.status;
+          return { state, reason, lockedOff, collector: collectorLoaded() };
+        }).pipe(Effect.provide(DaemonTelemetryLive.pipe(Layer.provide(EventStore.layerSqlite(":memory:")))))
+      );
+      const { daemonTelemetrySourceLayer } = await import("./src/telemetry/collector.ts");
+      const collectorAfterImport = collectorLoaded();
+
+      const loaded = () => {
+        const keys = cacheKeys();
         return {
           noble: keys.filter((k) => k.includes("@noble")).length,
           rollupAcc: keys.some((k) => k.endsWith("/telemetry/rollup/accumulator.ts")),
@@ -577,11 +591,12 @@ describe("live DaemonTelemetrySource collector", () => {
       });
       const afterHeldTick = loaded();
 
-      console.log(JSON.stringify({ afterImports, afterIdleRpcs, afterHeldTick, queued: delivery.status().queuedReports }));
+      console.log(JSON.stringify({ afterLockedOff, collectorAfterImport, afterImports, afterIdleRpcs, afterHeldTick, queued: delivery.status().queuedReports }));
     `;
 
       const proc = Bun.spawnSync(["bun", "-e", script], {
         cwd: join(import.meta.dir, "../.."),
+        env: { ...process.env, POLARIS_HOME: dir, DO_NOT_TRACK: "", POLARIS_TELEMETRY: "0" },
         stderr: "pipe",
         stdout: "pipe",
       });
@@ -596,6 +611,13 @@ describe("live DaemonTelemetrySource collector", () => {
 
       const ProbeOutput = Schema.fromJsonString(
         Schema.Struct({
+          afterLockedOff: Schema.Struct({
+            state: Schema.String,
+            reason: Schema.NullOr(Schema.String),
+            lockedOff: Schema.Boolean,
+            collector: Schema.Boolean,
+          }),
+          collectorAfterImport: Schema.Boolean,
           afterImports: LoadSnapshot,
           afterIdleRpcs: LoadSnapshot,
           afterHeldTick: LoadSnapshot,
@@ -605,6 +627,13 @@ describe("live DaemonTelemetrySource collector", () => {
 
       const out = Schema.decodeUnknownSync(ProbeOutput)(proc.stdout.toString().trim());
 
+      expect(out.afterLockedOff).toEqual({
+        state: "off",
+        reason: "env-disabled",
+        lockedOff: true,
+        collector: false,
+      });
+      expect(out.collectorAfterImport).toBe(true);
       expect(out.afterImports).toEqual({ noble: 0, rollupAcc: false, delivery: false });
       expect(out.afterIdleRpcs).toEqual({ noble: 0, rollupAcc: false, delivery: false });
       expect(out.afterHeldTick).toEqual({ noble: 0, rollupAcc: false, delivery: true });
