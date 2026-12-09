@@ -12,7 +12,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { hostTelemetryConsent } from "../consent/index.ts";
 import { consentActivity } from "./activity.ts";
 import type { CrashQueue } from "./crashQueue.ts";
-import { monitorFatalErrors, type ProcessErrorTarget } from "./fatal.ts";
+import type { ProcessErrorTarget } from "./fatal.ts";
 import type {
   DaemonDiagnosticsController,
   DaemonDiagnosticsOptions,
@@ -129,11 +129,15 @@ const makeLazyController = (
     }
 
     if (detachMonitor !== undefined) return;
-    // A fatal error can end the process immediately after the listener returns.
-    const files = queue ?? (await crashFiles());
 
-    const { buildCrashReport, classifyCrashTag, currentPerformanceClass } = (writer ??=
-      await import("./scrub.ts"));
+    // A fatal error can end the process immediately after the listener returns.
+    const [files, scrub, { monitorFatalErrors }] = await Promise.all([
+      queue ?? crashFiles(),
+      writer ?? import("./scrub.ts"),
+      import("./fatal.ts"),
+    ]);
+
+    const { buildCrashReport, classifyCrashTag, currentPerformanceClass } = (writer ??= scrub);
 
     if (monitorEnabled()) {
       purgeCrashes();
@@ -264,7 +268,7 @@ const makeLazyController = (
         return await rotate();
       } finally {
         resetting = false;
-        void syncMonitor().catch(ignoreDiagnosticsError);
+        await syncMonitor().catch(ignoreDiagnosticsError);
       }
     },
     stop: () => {
