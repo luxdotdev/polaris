@@ -6,7 +6,7 @@ const notRegistered = Schema.decodeUnknownOption(
 
 export type DeliveryResult =
   | { readonly outcome: "accepted" | "discard" | "not-registered" }
-  | { readonly outcome: "retry"; readonly retryAfterMs: number };
+  | { readonly outcome: "retry" | "rate-limited"; readonly retryAfterMs: number };
 
 const retryAfter = (value: string | null, now: number) => {
   if (value === null) return 0;
@@ -75,7 +75,10 @@ export const postTelemetry = async (
 
     if (permanentFailure.has(response.status)) return { outcome: "discard" };
 
-    return { outcome: "retry", retryAfterMs: retryAfter(response.headers.get("retry-after"), now) };
+    return {
+      outcome: response.status === 429 ? "rate-limited" : "retry",
+      retryAfterMs: retryAfter(response.headers.get("retry-after"), now),
+    };
   } catch {
     return { outcome: "retry", retryAfterMs: 0 };
   } finally {

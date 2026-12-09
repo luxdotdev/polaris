@@ -42,15 +42,6 @@ export const crashesRoute = ({ admit, store, ingest, released, now = Date.now }:
       );
     }
 
-    if (!(await released(report))) {
-      return rejected(
-        422,
-        "unreleased_version",
-        "The version and channel are not in the release feed.",
-        "Send crash Reports only from a published Release."
-      );
-    }
-
     const { installationId } = identity;
     const digest = sha256(bytes);
     const reportId = sha256(`${installationId}:${digest}`);
@@ -62,5 +53,11 @@ export const crashesRoute = ({ admit, store, ingest, released, now = Date.now }:
       ttlSeconds: ttlForHour(report.hour, maxAge, time),
     } as const;
 
-    return writeOnce({ store, ingest, reservation, row: { ...report, installationId, reportId } });
+    return writeOnce({
+      store,
+      ingest,
+      reservation,
+      released: () => released(report),
+      row: { ...report, installationId, reportId },
+    });
   });

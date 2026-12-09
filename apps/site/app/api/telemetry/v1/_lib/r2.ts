@@ -9,9 +9,9 @@ interface R2Config {
   secretAccessKey: string;
 }
 
-export function r2Presign(config: R2Config, now = Date.now): Presign {
-  return async ({ id, installationId, byteLength, sha256Hex, expiresAtUnixSeconds }) => {
-    const date = new Date(now());
+export function r2Presign(config: R2Config): Presign {
+  return async ({ id, installationId, byteLength, sha256Hex, expiresAtUnixSeconds }, signedAt) => {
+    const date = new Date(signedAt);
     const ttl = expiresAtUnixSeconds - Math.floor(date.getTime() / 1_000);
 
     if (ttl < 1 || ttl > PROFILE_MAX_TTL_SECONDS) throw new Error("Invalid CPU Profile expiry");

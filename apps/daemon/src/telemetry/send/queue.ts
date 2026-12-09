@@ -30,7 +30,7 @@ const empty: QueueState = { reports: [], last: null, lastSentHour: null, lastPro
 const expired = (report: TelemetryReport, now: number) =>
   Date.parse(report.hour) <= now - TELEMETRY_QUEUE_MAX_AGE_MS;
 
-const keyOf = (report: TelemetryReport) =>
+export const queuedReportKey = (report: TelemetryReport) =>
   `${report.installationId}/${report.origin}/${report.hour}`;
 
 const newer = (a: typeof UtcHour.Type, b: typeof UtcHour.Type | null) =>
@@ -98,7 +98,8 @@ export const reportQueue = (path: string) => {
       )
         return false;
 
-      if (state.reports.some((queued) => keyOf(queued) === keyOf(report))) return false;
+      if (state.reports.some((queued) => queuedReportKey(queued) === queuedReportKey(report)))
+        return false;
 
       const last =
         state.last === null || report.hour >= state.last.report.hour
@@ -121,13 +122,14 @@ export const reportQueue = (path: string) => {
     },
     settle: (report: TelemetryReport, sentAt: string | null, now: number) => {
       const state = load();
-      const wasLast = state.last !== null && keyOf(state.last.report) === keyOf(report);
+      const key = queuedReportKey(report);
+      const wasLast = state.last !== null && queuedReportKey(state.last.report) === key;
       const last = wasLast && sentAt !== null ? { report, sentAt } : state.last;
       persist(
         fit(
           {
             ...state,
-            reports: state.reports.filter((queued) => keyOf(queued) !== keyOf(report)),
+            reports: state.reports.filter((queued) => queuedReportKey(queued) !== key),
             last,
             lastSentHour:
               sentAt === null ? state.lastSentHour : newer(report.hour, state.lastSentHour),

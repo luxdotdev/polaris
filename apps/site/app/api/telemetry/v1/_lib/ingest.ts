@@ -12,9 +12,25 @@ interface Write {
   ingest: Ingest;
   reservation: Reservation;
   row: Schema.Json;
+  released: () => Promise<boolean>;
 }
 
-export async function writeOnce({ store, ingest, reservation, row }: Write) {
+export async function writeOnce({ store, ingest, reservation, row, released }: Write) {
+  const replay = await store.replay(reservation);
+
+  if (replay === "committed") return accepted();
+
+  if (replay === "pending") return unavailable();
+
+  if (!(await released())) {
+    return rejected(
+      422,
+      "unreleased_version",
+      "The version and channel do not match a published Release.",
+      "Send only from a published Release."
+    );
+  }
+
   const state = await store.reserve(reservation);
 
   if (state === "committed") return accepted();

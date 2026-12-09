@@ -73,6 +73,13 @@ export function fakeStore() {
 
       return true;
     },
+    replay: async ({ dataset, reportId, digest }) => {
+      const existing = rows.get(`${dataset}/${reportId}`);
+
+      if (existing?.digest !== digest) return null;
+
+      return existing.committed ? "committed" : "pending";
+    },
     reserve: async ({ dataset, reportId, digest }) => {
       const key = `${dataset}/${reportId}`;
       const existing = rows.get(key);

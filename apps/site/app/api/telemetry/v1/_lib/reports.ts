@@ -88,21 +88,13 @@ export const reportsRoute = ({
       );
     }
 
-    if (!(await released(report))) {
-      return rejected(
-        422,
-        "unreleased_version",
-        "The version and channel are not in the release feed.",
-        "Send Reports only from a published Release."
-      );
-    }
-
     const reservation = reservationOf(report, time);
 
     return writeOnce({
       store,
       ingest,
       reservation,
+      released: () => released(report),
       row: { ...report, reportId: reservation.reportId },
     });
   });

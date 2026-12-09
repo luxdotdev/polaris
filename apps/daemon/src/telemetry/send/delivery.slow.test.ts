@@ -209,6 +209,44 @@ test("holds the persisted heartbeat, then registers and sends a verified envelop
   }
 }, 20_000);
 
+test("an ambiguous Report backs off on its own while later hours still drain", async () => {
+  const replies = Array.from(
+    { length: 2 },
+    () => new Response(null, { status: 503, headers: { "retry-after": "7200" } })
+  );
+
+  const server = ingest(replies);
+  let now = start;
+
+  const delivery = createDelivery(
+    { ...server, queuePath: join(tempDir(), "reports.json"), now: () => now },
+    resolveConsent(dismissed, {}, build)
+  );
+
+  const first = toUtcHour(start - HOUR_MS);
+  const seen = () => server.received.map(({ report }) => report.hour);
+
+  try {
+    await delivery.tick(activeSource);
+    expect(seen()).toEqual([first]);
+    const anotherHour = toUtcHour(start);
+
+    now += HOUR_MS;
+    replies.splice(0, 0, new Response(null, { status: 204 }));
+    await delivery.tick(activeSource);
+    expect(seen()).toEqual([first, anotherHour]);
+    expect(delivery.status()).toMatchObject({ queuedReports: 1, lastReportHour: anotherHour });
+
+    now += HOUR_MS;
+    await delivery.tick(activeSource);
+    expect(seen()).toEqual([first, anotherHour, first, toUtcHour(now - HOUR_MS)]);
+    expect(delivery.status()).toMatchObject({ queuedReports: 1 });
+    expect(server.received[2]?.report).toEqual(server.received[0]?.report);
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
 test("backs off, re-registers if ingest lost the ID, and discards the queue on opt-out", async () => {
   const replies: Array<Response> = [
     new Response(null, { status: 429, headers: { "retry-after": "7200" } }),

@@ -5,6 +5,7 @@ import { unavailable } from "./http";
 import { registerRoute } from "./identity";
 import { profilesRoute } from "./profiles";
 import { r2Presign } from "./r2";
+import { releaseRefreshRoute } from "./release-refresh";
 import { createReleasedVersions } from "./releases";
 import { reportsRoute } from "./reports";
 import { upstashTelemetry } from "./store";
@@ -27,15 +28,32 @@ function getR2(env: Env) {
   return { accountId, bucket, accessKeyId, secretAccessKey };
 }
 
-export function createTelemetryRoutes(env: Env, fetcher: Fetcher = fetch, now = Date.now) {
+function getStore(env: Env, fetcher: Fetcher, now: () => number) {
   const url = (env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL)?.trim();
   const token = (env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN)?.trim();
 
-  if (env.TELEMETRY_INGEST_ENABLED !== "1" || !url?.startsWith("https://") || !token) {
+  if (!url?.startsWith("https://") || !token) return null;
+
+  return upstashTelemetry({ url, token, vercel: env.VERCEL === "1", now, fetcher });
+}
+
+export function createTelemetryReleaseRefresh(env: Env, fetcher: Fetcher = fetch, now = Date.now) {
+  const store = getStore(env, fetcher, now);
+
+  const releases =
+    store &&
+    createReleasedVersions(store.releaseHistory, { fetcher, token: env.GITHUB_TOKEN?.trim(), now });
+
+  return releaseRefreshRoute(env.CRON_SECRET?.trim(), releases?.refresh ?? (async () => false));
+}
+
+export function createTelemetryRoutes(env: Env, fetcher: Fetcher = fetch, now = Date.now) {
+  const store = getStore(env, fetcher, now);
+
+  if (env.TELEMETRY_INGEST_ENABLED !== "1" || !store) {
     return { register: disabled, reports: disabled, profiles: disabled, crashes: disabled };
   }
 
-  const store = upstashTelemetry({ url, token, vercel: env.VERCEL === "1", now, fetcher });
   const { admit } = store;
   const axiomToken = env.TELEMETRY_AXIOM_INGEST_TOKEN?.trim();
   const region = env.TELEMETRY_AXIOM_REGION ?? "us-east-1";
@@ -54,7 +72,11 @@ export function createTelemetryRoutes(env: Env, fetcher: Fetcher = fetch, now = 
           admit,
           store,
           ingest: axiomIngest(axiomToken, region, fetcher),
-          released: createReleasedVersions(fetcher, now),
+          released: createReleasedVersions(store.releaseHistory, {
+            fetcher,
+            token: env.GITHUB_TOKEN?.trim(),
+            now,
+          }).has,
           now,
         }
       : null;
@@ -63,7 +85,7 @@ export function createTelemetryRoutes(env: Env, fetcher: Fetcher = fetch, now = 
     register: registerRoute(admit, store),
     reports: axiom ? reportsRoute({ ...axiom, seedIds }) : disabled,
     crashes: axiom ? crashesRoute(axiom) : disabled,
-    profiles: r2 ? profilesRoute({ admit, store, presign: r2Presign(r2, now), now }) : disabled,
+    profiles: r2 ? profilesRoute({ admit, store, presign: r2Presign(r2), now }) : disabled,
   };
 }
 

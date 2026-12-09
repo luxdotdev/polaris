@@ -14,13 +14,25 @@ import { signEnvelope, toInstallationIdentityPublic } from "@polaris/telemetry/i
 import { telemetryTiersReduced } from "../consent/index.ts";
 import { identityFiles } from "./identity.ts";
 import { postTelemetry } from "./http.ts";
-import { reportQueue } from "./queue.ts";
+import { queuedReportKey, reportQueue } from "./queue.ts";
 
 export const HOUR_MS = 60 * 60 * 1000;
 
 const DAY_MS = 24 * HOUR_MS;
 
 const MAX_PER_TICK = 12;
+
+interface Backoff {
+  readonly failures: number;
+  readonly until: number;
+}
+
+const nextBackoff = (prior: Backoff | undefined, delay: number, now: number): Backoff => {
+  const failures = Math.min((prior?.failures ?? 0) + 1, 6);
+  const interval = Math.min(DAY_MS, HOUR_MS * 2 ** (failures - 1));
+
+  return { failures, until: now + Math.min(7 * DAY_MS, Math.max(delay, interval)) };
+};
 
 export type ReportDraft =
   | Omit<HourlyTelemetryReport, "installationId">
@@ -59,15 +71,15 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   let controller: AbortController | undefined;
   let resetPending: ReturnType<typeof identity.reset> | undefined;
   let needsPurge = !initial.tiers.usageMetrics;
-  let failures = 0;
-  let retryAt = 0;
+  let sharedBackoff: Backoff | undefined;
+  const reportBackoffs = new Map<string, Backoff>();
 
   const purge = () => {
     if (!needsPurge) return;
     queue.clear();
     needsPurge = false;
-    failures = 0;
-    retryAt = 0;
+    sharedBackoff = undefined;
+    reportBackoffs.clear();
   };
 
   const updateConsent = (next: ResolvedConsent) => {
@@ -81,10 +93,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   };
 
   const backoff = (delay: number) => {
-    failures = Math.min(failures + 1, 6);
-    retryAt =
-      now() +
-      Math.min(7 * DAY_MS, Math.max(delay, Math.min(DAY_MS, HOUR_MS * 2 ** (failures - 1))));
+    sharedBackoff = nextBackoff(sharedBackoff, delay, now());
   };
 
   const register = async (
@@ -109,9 +118,16 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
       return true;
     }
 
-    backoff(result.outcome === "retry" ? result.retryAfterMs : DAY_MS);
+    backoff("retryAfterMs" in result ? result.retryAfterMs : DAY_MS);
 
     return false;
+  };
+
+  const settle = (report: TelemetryReport, accepted: boolean) => {
+    const time = now();
+
+    queue.settle(report, accepted ? new Date(time).toISOString() : null, time);
+    reportBackoffs.delete(queuedReportKey(report));
   };
 
   const sendOne = async (
@@ -125,7 +141,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     if (signal.aborted) return false;
 
     if (Buffer.byteLength(body) > TELEMETRY_MAX_REPORT_BYTES) {
-      queue.settle(report, null, now());
+      settle(report, false);
 
       return true;
     }
@@ -143,13 +159,12 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
 
     switch (result.outcome) {
       case "accepted":
-        queue.settle(permitted, new Date(now()).toISOString(), now());
-        failures = 0;
-        retryAt = 0;
+        settle(permitted, true);
+        sharedBackoff = undefined;
 
         return true;
       case "discard":
-        queue.settle(report, null, now());
+        settle(report, false);
 
         return true;
       case "not-registered":
@@ -157,17 +172,41 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
         backoff(0);
 
         return false;
-      case "retry":
+      case "rate-limited":
         backoff(result.retryAfterMs);
 
         return false;
+      case "retry": {
+        const key = queuedReportKey(report);
+
+        reportBackoffs.set(key, nextBackoff(reportBackoffs.get(key), result.retryAfterMs, now()));
+
+        return true;
+      }
     }
   };
 
-  const flush = async (signal: AbortSignal) => {
-    const pending = queue.read(now()).reports.slice(0, MAX_PER_TICK);
+  const dueReports = (at: number) => {
+    const reports = queue.read(at).reports;
 
-    if (pending.length === 0 || signal.aborted || !consent.send || now() < retryAt) return;
+    if (reportBackoffs.size === 0) return reports.slice(0, MAX_PER_TICK);
+    const keys = new Set(reports.map(queuedReportKey));
+
+    for (const key of reportBackoffs.keys()) {
+      if (!keys.has(key)) reportBackoffs.delete(key);
+    }
+
+    return reports
+      .filter((report) => (reportBackoffs.get(queuedReportKey(report))?.until ?? 0) <= at)
+      .slice(0, MAX_PER_TICK);
+  };
+
+  const flush = async (signal: AbortSignal) => {
+    const at = now();
+    const pending = dueReports(at);
+
+    if (pending.length === 0 || signal.aborted || !consent.send || at < (sharedBackoff?.until ?? 0))
+      return;
     const keys = await identity.getOrCreate();
 
     if (signal.aborted || !(await register(keys, signal))) return;
@@ -175,7 +214,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     for (const report of pending) {
       if (signal.aborted) break;
 
-      if (report.installationId !== keys.installationId) queue.settle(report, null, now());
+      if (report.installationId !== keys.installationId) settle(report, false);
       else if (!(await sendOne(report, keys, signal))) break;
     }
   };

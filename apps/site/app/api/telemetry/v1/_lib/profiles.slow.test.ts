@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { ProfileId, profileSigningBytes, sign } from "@polaris/telemetry";
+import { Schema } from "effect";
 import { profilesRoute, type Presign } from "./profiles";
+import { r2Presign } from "./r2";
 import { corrupt, fakeStore, identity, IP, NOW, registration, request } from "./test-fixtures";
 
 const upload = {
@@ -128,6 +130,55 @@ test("one Profile per UTC day, retries reuse its key, and its URL does not cross
 
   expect((await post(request(two))).status).toBe(200);
   expect(called.map((put) => put.id)).toEqual([one.profileId, one.profileId, two.profileId]);
+});
+
+test("at 23:59:59 UTC a real signed PUT must wait, without consuming either day’s slot", async () => {
+  const midnight = Date.parse("2026-12-10T00:00:00Z");
+  let time = midnight - 2_000;
+  const now = () => time;
+  const { store, keys } = fakeStore();
+
+  keys.set(registration.installationId, registration.publicKeys);
+
+  const presign = r2Presign({
+    accountId: "c".repeat(32),
+    bucket: "telemetry-profiles",
+    accessKeyId: "test-key",
+    secretAccessKey: "test-secret",
+  });
+
+  const admit = async () => true;
+  const post = profilesRoute({ admit, store, presign, now });
+  const first = { ...upload, expiresAtUnixSeconds: midnight / 1_000 + 90 };
+  const one = { ...first, signatures: await sign(profileSigningBytes(first), identity) };
+  const next = { ...first, profileId: ProfileId.make("b".repeat(32)) };
+  const two = { ...next, signatures: await sign(profileSigningBytes(next), identity) };
+  const urlOf = Schema.decodeUnknownSync(Schema.Struct({ url: Schema.String }));
+  const before = await post(request(one));
+
+  expect(before.status).toBe(200);
+  expect(new URL(urlOf(await before.json()).url).searchParams.get("X-Amz-Expires")).toBe("1");
+  time = midnight - 1_000;
+  const ending = await post(request(two));
+
+  expect(ending.status).toBe(429);
+  expect(ending.headers.get("retry-after")).toBe("1");
+  expect(await ending.json()).toMatchObject({ code: "profile_day_ending" });
+
+  time = midnight;
+  const after = await post(request(two));
+
+  expect(after.status).toBe(200);
+  expect(new URL(urlOf(await after.json()).url).searchParams.get("X-Amz-Expires")).toBe("90");
+
+  const fresh = fakeStore();
+  fresh.keys.set(registration.installationId, registration.publicKeys);
+  const freshPost = profilesRoute({ admit, store: fresh.store, now, presign });
+  time = midnight - 1_000;
+  expect((await freshPost(request(one))).status).toBe(429);
+  expect(await fresh.store.claimProfileDay(identity.installationId, "2026-12-09", "another")).toBe(
+    true
+  );
 });
 
 test("only registered and admitted installations receive URLs", async () => {

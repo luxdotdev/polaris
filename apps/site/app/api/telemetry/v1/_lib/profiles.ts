@@ -6,6 +6,7 @@ import {
   type InstallationId,
   type ProfileId,
 } from "@polaris/telemetry";
+import { apiError } from "../../../../../lib/api-error";
 import { decodeBody, guarded, rejected, type Admission } from "./http";
 import { authenticateDetached } from "./identity";
 import { sha256 } from "./ingest";
@@ -20,7 +21,8 @@ export interface ProfilePut {
 }
 
 export type Presign = (
-  put: ProfilePut
+  put: ProfilePut,
+  signedAt: number
 ) => Promise<{ url: string; headers: Record<string, string> }>;
 
 interface Profiles {
@@ -29,6 +31,23 @@ interface Profiles {
   presign: Presign;
   now?: () => number;
 }
+
+const invalidExpiry = () =>
+  rejected(
+    422,
+    "invalid_profile_expiry",
+    "The CPU Profile upload expiry is outside the allowed window.",
+    "Sign an expiry during the next 120 seconds."
+  );
+
+const dayEnding = () =>
+  apiError({
+    status: 429,
+    code: "profile_day_ending",
+    error: "The UTC day is ending; there is no time left to upload a CPU Profile.",
+    fix: "Retry after the number of seconds in Retry-After.",
+    headers: { "Retry-After": "1" },
+  });
 
 export const profilesRoute = ({ admit, store, presign, now = Date.now }: Profiles) =>
   guarded(admit, "profiles", async (request) => {
@@ -48,17 +67,9 @@ export const profilesRoute = ({ admit, store, presign, now = Date.now }: Profile
       );
     }
 
-    const time = now();
-    const ttl = expiresAtUnixSeconds - Math.floor(time / 1_000);
+    const ttl = expiresAtUnixSeconds - Math.floor(now() / 1_000);
 
-    if (ttl < 1 || ttl > PROFILE_MAX_TTL_SECONDS) {
-      return rejected(
-        422,
-        "invalid_profile_expiry",
-        "The CPU Profile upload expiry is outside the allowed window.",
-        "Sign an expiry during the next 120 seconds."
-      );
-    }
+    if (ttl < 1 || ttl > PROFILE_MAX_TTL_SECONDS) return invalidExpiry();
 
     const authentication = await authenticateDetached(
       store,
@@ -68,6 +79,15 @@ export const profilesRoute = ({ admit, store, presign, now = Date.now }: Profile
     );
 
     if (authentication) return authentication;
+    const time = now();
+    const seconds = Math.floor(time / 1_000);
+    const endOfDay = (Math.floor(seconds / 86_400) + 1) * 86_400 - 1;
+    const expiry = Math.min(expiresAtUnixSeconds, endOfDay);
+
+    if (expiresAtUnixSeconds <= seconds) return invalidExpiry();
+
+    if (expiry <= seconds) return dayEnding();
+
     const { installationId } = identity;
     const day = new Date(time).toISOString().slice(0, 10);
     const digest = sha256(JSON.stringify([profileId, byteLength, sha256Hex]));
@@ -81,15 +101,16 @@ export const profilesRoute = ({ admit, store, presign, now = Date.now }: Profile
       );
     }
 
-    const endOfDay = (Math.floor(time / 86_400_000) + 1) * 86_400 - 1;
+    const signedAt = now();
 
-    const put = await presign({
-      id: profileId,
-      installationId,
-      byteLength,
-      sha256Hex,
-      expiresAtUnixSeconds: Math.min(expiresAtUnixSeconds, endOfDay),
-    });
+    if (Math.floor(signedAt / 1_000) >= expiry) {
+      return expiry === endOfDay ? dayEnding() : invalidExpiry();
+    }
+
+    const put = await presign(
+      { id: profileId, installationId, byteLength, sha256Hex, expiresAtUnixSeconds: expiry },
+      signedAt
+    );
 
     return Response.json(put, { headers: { "Cache-Control": "no-store" } });
   });

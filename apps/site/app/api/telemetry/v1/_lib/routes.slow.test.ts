@@ -226,6 +226,61 @@ test("shared reservation admits one same-hour Report, rejects changes, and permi
   expect(writes).toHaveLength(3);
 });
 
+test("a confirmed replay does not need the release feed", async () => {
+  const { keys, reports, writes } = setup();
+
+  keys.set(registration.installationId, registration.publicKeys);
+  expect((await reportsRoute(reports)(request(signed))).status).toBe(204);
+
+  const handler = reportsRoute({
+    ...reports,
+    released: async () => {
+      throw new Error("GitHub unavailable");
+    },
+  });
+
+  expect((await handler(request(signed))).status).toBe(204);
+  expect(writes).toHaveLength(1);
+});
+
+test.each(["ingest", "reserve"] as const)(
+  "a lost %s response keeps the exact row pending but another hour can write",
+  async (lost) => {
+    const { keys, reports, writes } = setup();
+    const original = reports.store;
+    let calls = 0;
+
+    keys.set(registration.installationId, registration.publicKeys);
+
+    const handler = reportsRoute({
+      ...reports,
+      store: {
+        ...original,
+        reserve: async (reservation) => {
+          const state = await original.reserve(reservation);
+
+          if (lost === "reserve" && calls++ === 0) throw new Error("Redis response lost");
+
+          return state;
+        },
+      },
+      ingest: async (...args) => {
+        if (lost === "ingest" && calls++ === 0) return "unknown";
+
+        return reports.ingest(...args);
+      },
+    });
+
+    expect((await handler(request(signed))).status).toBe(503);
+    expect((await handler(request(signed))).status).toBe(503);
+    expect(writes).toHaveLength(0);
+    const otherHour = await signReport({ hour: "2026-12-09T11:00:00Z" });
+
+    expect((await handler(request(otherHour))).status).toBe(204);
+    expectOnlyAxiomRow(writes, "telemetry-reports", otherHour.report);
+  }
+);
+
 test.each(["refused", "unknown"] as const)(
   "handles %s writes without falsely acknowledging a Report",
   async (failure) => {

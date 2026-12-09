@@ -2,11 +2,9 @@ import type { Fetcher } from "./http";
 import { expect, test } from "bun:test";
 import { InstallationId, ProfileId } from "@polaris/telemetry";
 import { Schema } from "effect";
-import { RELEASES_API } from "../../../update/_lib/releases";
 import { axiomIngest } from "./axiom";
 import { guarded } from "./http";
 import { r2Presign } from "./r2";
-import { createReleasedVersions } from "./releases";
 import { createTelemetryRoutes } from "./runtime";
 import { upstashTelemetry } from "./store";
 import { corrupt, registration } from "./test-fixtures";
@@ -126,31 +124,6 @@ test("Upstash registration is atomic across independent route instances", async 
   expect(await two.getKeys(id)).toEqual(first);
 });
 
-test("release versions come from the update feed and must match the published channel", async () => {
-  const urls: string[] = [];
-  const live = { draft: false, prerelease: false, published_at: "2026-11-30T00:01:00Z" };
-
-  const released = createReleasedVersions(async (url) => {
-    urls.push(String(url));
-
-    return Response.json([
-      { ...live, tag_name: "v2.0.0" },
-      { ...live, tag_name: "v1.9.0" },
-      { ...live, tag_name: "v3.0.0", draft: true, published_at: null },
-      { ...live, tag_name: "v2.1.0-nightly.20261209", prerelease: true },
-      { ...live, tag_name: "v4.0.0", published_at: "2027-01-01T00:01:00Z" },
-    ]);
-  }, now);
-
-  expect(await released({ channel: "stable", appVersion: "2.0.0" })).toBe(true);
-  expect(await released({ channel: "stable", appVersion: "1.9.0" })).toBe(true);
-  expect(await released({ channel: "nightly", appVersion: "2.1.0-nightly.20261209" })).toBe(true);
-  expect(await released({ channel: "stable", appVersion: "2.1.0-nightly.20261209" })).toBe(false);
-  expect(await released({ channel: "stable", appVersion: "3.0.0" })).toBe(false);
-  expect(await released({ channel: "stable", appVersion: "4.0.0" })).toBe(false);
-  expect(urls).toEqual([RELEASES_API]);
-});
-
 test.each([
   [200, { ingested: 1, failed: 0 }, "confirmed"],
   [200, { ingested: 0, failed: 1 }, "refused"],
@@ -189,15 +162,12 @@ test.each([
 test("the real R2 presigner binds object, expiry, content length, content type and create-only semantics", async () => {
   const accountId = "c".repeat(32);
 
-  const presign = r2Presign(
-    {
-      accountId,
-      bucket: "telemetry-profiles",
-      accessKeyId: "test-key",
-      secretAccessKey: "test-secret",
-    },
-    now
-  );
+  const presign = r2Presign({
+    accountId,
+    bucket: "telemetry-profiles",
+    accessKeyId: "test-key",
+    secretAccessKey: "test-secret",
+  });
 
   const installationId = InstallationId.make("d".repeat(32));
   const id = ProfileId.make("e".repeat(32));
@@ -210,9 +180,9 @@ test("the real R2 presigner binds object, expiry, content length, content type a
     expiresAtUnixSeconds: now() / 1_000 + 37,
   };
 
-  const result = await presign(put);
+  const result = await presign(put, now());
   const url = new URL(result.url);
-  const other = new URL((await presign({ ...put, byteLength: 1_251 })).url);
+  const other = new URL((await presign({ ...put, byteLength: 1_251 }, now())).url);
 
   expect(url.origin).toBe(`https://${accountId}.r2.cloudflarestorage.com`);
   expect(url.pathname).toBe(`/telemetry-profiles/${installationId}/${id}`);

@@ -17,9 +17,18 @@ export interface Reservation {
 export interface TelemetryStore {
   getKeys(id: InstallationId): Promise<InstallationPublicKeys | null>;
   register(id: InstallationId, keys: InstallationPublicKeys): Promise<boolean>;
+  replay(reservation: Reservation): Promise<"pending" | "committed" | null>;
   reserve(reservation: Reservation): Promise<"new" | "pending" | "committed" | "conflict">;
   finish(reservation: Reservation, confirmed: boolean): Promise<void>;
   claimProfileDay(id: InstallationId, day: string, digest: string): Promise<boolean>;
+}
+
+export interface ReleaseHistory {
+  has(version: string): Promise<boolean>;
+  startRefresh(): Promise<boolean>;
+  remember(versions: ReadonlyArray<string>): Promise<void>;
+  finishRefresh(): Promise<void>;
+  isFresh(): Promise<boolean>;
 }
 
 const decodeKeys = Schema.decodeUnknownSync(Schema.fromJsonString(InstallationPublicKeys), {
@@ -29,6 +38,12 @@ const decodeKeys = Schema.decodeUnknownSync(Schema.fromJsonString(InstallationPu
 const Result = Schema.Literals(["new", "pending", "committed", "conflict"]);
 
 const keyPrefix = "polaris:product-telemetry:v1";
+
+const publishedVersionsKey = `${keyPrefix}:release-history:versions`;
+
+const releaseRefreshKey = `${keyPrefix}:release-history:refresh`;
+
+const releaseRefreshSeconds = 300;
 
 const identityKey = (id: InstallationId) => `${keyPrefix}:identity:${id}`;
 
@@ -72,6 +87,8 @@ const getResult = resultOf(Schema.NullOr(Schema.String));
 
 const stateResult = resultOf(Result);
 
+const integerResult = resultOf(Schema.Int);
+
 const flagResult = resultOf(Schema.Literals([0, 1]));
 
 const sourceLimits = { register: 60, reports: 240, profiles: 15, crashes: 60 } as const;
@@ -90,7 +107,7 @@ export function upstashTelemetry({
   vercel,
   now = Date.now,
   fetcher = fetch,
-}: StoreConfig): TelemetryStore & { admit: Admission } {
+}: StoreConfig): TelemetryStore & { admit: Admission; releaseHistory: ReleaseHistory } {
   const run = async (command: ReadonlyArray<string | number>) => {
     const response = await fetcher(url, {
       method: "POST",
@@ -107,6 +124,22 @@ export function upstashTelemetry({
   };
 
   return {
+    releaseHistory: {
+      has: async (version) =>
+        flagResult(await run(["SISMEMBER", publishedVersionsKey, version])).result === 1,
+      startRefresh: async () =>
+        setResult(
+          await run(["SET", releaseRefreshKey, "refreshing", "NX", "EX", releaseRefreshSeconds])
+        ).result === "OK",
+      remember: async (versions) => {
+        if (versions.length > 0)
+          integerResult(await run(["SADD", publishedVersionsKey, ...versions]));
+      },
+      finishRefresh: async () => {
+        setResult(await run(["SET", releaseRefreshKey, "fresh", "EX", releaseRefreshSeconds]));
+      },
+      isFresh: async () => getResult(await run(["GET", releaseRefreshKey])).result === "fresh",
+    },
     getKeys: async (id) => {
       const { result } = getResult(await run(["GET", identityKey(id)]));
 
@@ -116,6 +149,15 @@ export function upstashTelemetry({
       const { result } = setResult(await run(["SET", identityKey(id), JSON.stringify(keys), "NX"]));
 
       return result === "OK";
+    },
+    replay: async (r) => {
+      const { result } = getResult(await run(["GET", reportKey(r)]));
+
+      if (result === `c:${r.digest}`) return "committed";
+
+      if (result === `p:${r.digest}`) return "pending";
+
+      return null;
     },
     reserve: async (r) =>
       stateResult(await run(["EVAL", RESERVE, 1, reportKey(r), r.digest, r.ttlSeconds])).result,
