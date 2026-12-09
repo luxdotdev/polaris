@@ -1,4 +1,5 @@
 /** The card's header (rocket, banner, status line) and its key-hint footer. */
+import { shortcutLabel } from "../../../../shared/chord.ts";
 import { cn } from "@polaris/ui";
 import { Fragment } from "react";
 import { MISSION_CONTROL_COPY } from "./copy.ts";
@@ -26,11 +27,11 @@ export const Header = ({ status }: { readonly status: ReadonlyArray<StatusPart> 
 );
 
 /** Keys on the left, prefixes on the right; P labels what it adds here. */
-export const KEY_HINTS: ReadonlyArray<readonly [key: string, label: string]> = [
+export const keyHints = (): ReadonlyArray<readonly [key: string, label: string]> => [
   ["↑↓", "move"],
   ["↵", "open"],
   ["tab", "look inside"],
-  ["⌘1–9", "jump to row"],
+  [`${shortcutLabel("CmdOrCtrl+1")}–9`, "jump to row"],
 ];
 
 export const PREFIX_HINTS: ReadonlyArray<readonly [key: string, label: string]> = [
@@ -47,7 +48,7 @@ const Hint = ({ hint }: { readonly hint: readonly [string, string] }) => (
 );
 
 export const Footer = ({
-  keys = KEY_HINTS,
+  keys = keyHints(),
   prefixes = PREFIX_HINTS,
 }: {
   readonly keys?: ReadonlyArray<readonly [string, string]>;

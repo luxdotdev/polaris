@@ -2,6 +2,7 @@
  * One Task in the preview (MC4-C2): its Claim with checks, then Approve / Send back / Open in
  * Review through the tab's own review commands; a worker's approval or question is answered here.
  */
+import { shortcutLabel } from "../../../../../shared/chord.ts";
 import { useMemo, useState } from "react";
 import { openSessionReview } from "../../../../routes/review.ts";
 import { useApp, useShellActions } from "../../../../shell/hooks.ts";
@@ -175,7 +176,13 @@ const Loaded = ({
       ) : (
         <Actions>
           {canApprove ? (
-            <Action primary label="Approve" keys="⌘↵" onClick={approve} testId="task-approve" />
+            <Action
+              primary
+              label="Approve"
+              keys={shortcutLabel("CmdOrCtrl+Enter")}
+              onClick={approve}
+              testId="task-approve"
+            />
           ) : null}
           {review ? (
             <Action

@@ -2,6 +2,7 @@
  * A session in the preview: where it is and what it's doing, and its first request answered in
  * place with the Needs You card (an approval, a question or a Secret Request, each by its kind).
  */
+import { shortcutLabel } from "../../../../../shared/chord.ts";
 import type { SessionId } from "@polaris/protocol";
 import { Celestial, harnessHue, sessionCelestial } from "@polaris/ui";
 import { age, sessionStateLabel } from "../../../../shell/copy.ts";
@@ -116,7 +117,7 @@ export const SessionPreviewPane = ({
       {waiting === null ? null : <WaitingCard item={waiting} onClose={onClose} />}
       <Actions>
         <Action primary={waiting === null} label="Open" keys="↵" onClick={open} />
-        <Action label="Open in Review" keys="⌘↵" onClick={review} />
+        <Action label="Open in Review" keys={shortcutLabel("CmdOrCtrl+Enter")} onClick={review} />
       </Actions>
     </div>
   );

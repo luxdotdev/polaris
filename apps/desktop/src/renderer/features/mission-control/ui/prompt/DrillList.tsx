@@ -19,7 +19,7 @@ import { type RowHandlers, RowView } from "../../../constellation/ui/rows.tsx";
 import { ProgressStrip } from "../../../constellation/ui/strip.tsx";
 import { acceptedLine } from "../../constellation/index.ts";
 import { Footer } from "../chrome.tsx";
-import { DRILL_COPY, DRILL_KEY_HINTS } from "./copy.ts";
+import { DRILL_COPY, drillKeyHints } from "./copy.ts";
 import { type DrillRow, isDrillRow } from "./drill.ts";
 import type { DrillView } from "./hooks.ts";
 import { numberOf } from "./keys.ts";
@@ -186,4 +186,4 @@ export const DrillGone = () => (
 const NO_PREFIXES: ReadonlyArray<readonly [string, string]> = [];
 
 /** The footer inside a Lead: the drill-in's keys, no prefixes (they don't apply there). */
-export const DrillFooter = () => <Footer keys={DRILL_KEY_HINTS} prefixes={NO_PREFIXES} />;
+export const DrillFooter = () => <Footer keys={drillKeyHints()} prefixes={NO_PREFIXES} />;

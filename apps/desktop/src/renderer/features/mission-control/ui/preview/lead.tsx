@@ -2,6 +2,7 @@
  * The Lead preview (MC4-C1): progress strip and counts, IN PLAY (at most four), GROUPS (at most
  * three) and the pending question with Answer / Open lead / Tasks. It never draws the whole tree.
  */
+import { shortcutLabel } from "../../../../../shared/chord.ts";
 import { Celestial, harnessHue, sessionCelestial } from "@polaris/ui";
 import { useMemo } from "react";
 import { age, plural } from "../../../../shell/copy.ts";
@@ -231,7 +232,7 @@ export const LeadPreviewPane = (props: LeadPreviewProps) => {
             <Action
               primary
               label={`Answer ${question.taskId}`}
-              keys="⌘↵"
+              keys={shortcutLabel("CmdOrCtrl+Enter")}
               onClick={actions.answer}
               testId="lead-preview-answer"
             />

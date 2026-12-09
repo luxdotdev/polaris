@@ -1,5 +1,5 @@
 /** `?`: every key and prefix Mission Control takes, labelled (DESIGN.md, Mission Control: Footer). */
-import { ALL_KEYS } from "./copy.ts";
+import { allKeys } from "./copy.ts";
 import { PREFIXES } from "./prefix.ts";
 
 const Line = ({ keys, label }: { readonly keys: string; readonly label: string }) => (
@@ -22,7 +22,7 @@ export const KeysList = () => (
     data-testid="mission-control-keys"
   >
     <Heading>Keys</Heading>
-    {ALL_KEYS.map(([keys, label]) => (
+    {allKeys().map(([keys, label]) => (
       <Line key={keys} keys={keys} label={label} />
     ))}
     <Heading>Prefixes</Heading>
