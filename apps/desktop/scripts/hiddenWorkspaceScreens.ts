@@ -2,7 +2,7 @@
 /**
  * Screenshots of hiding a Workspace (docs/adr/0037) from real Daemons: two local Daemons
  * on the bench Harness stand in for this Mac and a Mac Studio. The chip's menu, the toast,
- * a hidden chip that needs you, the Host's menu, the palette, the jump menu and the machine bar.
+ * a hidden chip that needs you, the Host's menu, the palette, Mission Control and the machine bar.
  *
  *   node scripts/hiddenWorkspaceScreens.ts <out dir> [--build]
  */

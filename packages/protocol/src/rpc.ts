@@ -168,6 +168,11 @@ export class SessionSummary extends Schema.Class<SessionSummary>("SessionSummary
   lastTurnPreview: Schema.NullOr(Schema.String),
   /** Subagents still working, for Clients that announced `session.subagents`. */
   subagents: addedArray(Subagent),
+  /**
+   * Unseen (ADR 0140): when the Turn that made it Unseen ended; null once seen on any Client.
+   * Older Daemons leave it out.
+   */
+  unseenSince: Schema.optionalKey(Schema.NullOr(Timestamp)),
 }) {}
 
 export const HostStreamItem = Schema.TaggedUnion({

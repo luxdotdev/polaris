@@ -53,7 +53,7 @@ const OPENERS = {
     await page.getByTestId("needs-you-inbox").locator("li").last().scrollIntoViewIfNeeded();
   },
   jump: async (page: Page) => {
-    await page.getByText("Jump to a session or workspace").click();
+    await page.getByText("Go anywhere", { exact: true }).click();
     await page.keyboard.type("zzqx nothing matches this");
   },
   toasts: (page: Page) => page.evaluate<void>("window.__showToasts()"),

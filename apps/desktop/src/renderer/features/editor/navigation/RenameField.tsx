@@ -1,5 +1,5 @@
 /**
- * Rename (F2): a one-line field anchored under the symbol, styled like the jump menu's input.
+ * Rename (F2): a one-line field anchored under the symbol, styled like the dialog card's input.
  * ↵ asks the language server; a single answer goes straight to edit acceptance.
  */
 import { cn, REVEAL_MOTION } from "@polaris/ui";

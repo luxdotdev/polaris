@@ -5,6 +5,7 @@
  */
 import { harnessTriggered, watchTriggered } from "@polaris/protocol";
 import type {
+  Capability,
   CurrentUserTurn,
   HostResource,
   ResourceEvent,
@@ -73,6 +74,8 @@ export interface SessionEntry {
   readonly lastQueueDrop?: QueueDrop;
   /** Subagents still working in this session. */
   readonly subagents: ReadonlyArray<Subagent>;
+  /** Unseen (ADR 0140): when its latest Turn ended, null once seen on any Client. */
+  readonly unseenSince?: string | null;
 }
 
 export interface HostModel {
@@ -116,6 +119,7 @@ const entryOf = (summary: SessionEntry): SessionEntry => ({
   pendingApprovals: summary.pendingApprovals,
   lastTurnPreview: summary.lastTurnPreview,
   subagents: summary.subagents,
+  unseenSince: summary.unseenSince ?? null,
 });
 
 type SessionChange = (entry: SessionEntry) => SessionEntry;
@@ -216,6 +220,31 @@ const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean) =>
 const onTurn = (turn: TurnFacts, ended: boolean) =>
   turn.idleCompaction === true ? onCompactionTurn(turn) : onUserOrHarnessTurn(turn, ended);
 
+/** Seen or Unseen alone, as the Daemon folds it: `updatedAt` stays, so no list reorders. */
+const withUnseen =
+  (sessionId: string, unseenSince: string | null): Fold =>
+  (model) => {
+    const entry = model.sessions.get(sessionId);
+
+    if (entry === undefined) return model;
+
+    return { ...model, sessions: withEntry(model.sessions, sessionId, { ...entry, unseenSince }) };
+  };
+
+/**
+ * A Turn ending leaves its session Unseen since it ended (the Daemon's `unseenAfter`), on a Host
+ * that announced `session.unseen`: an older one could never clear it.
+ */
+const onTurnEnded =
+  (turn: TurnFacts & Pick<Turn, "endedAt">, tracksUnseen: boolean): Fold =>
+  (model, at) => {
+    const next = onTurn(turn, true)(model, at);
+
+    return turn.idleCompaction === true || !tracksUnseen
+      ? next
+      : withUnseen(turn.sessionId, turn.endedAt ?? at)(next, at);
+  };
+
 const removeWorkspace =
   (workspaceId: string): Fold =>
   (model) => ({
@@ -244,7 +273,7 @@ const withCheckout =
     reviewCheckouts: withEntry(model.reviewCheckouts, checkoutId, checkout),
   });
 
-const fold = (event: DomainEvent): Fold =>
+const fold = (event: DomainEvent, tracksUnseen: boolean): Fold =>
   Match.value(event).pipe(
     Match.tagsExhaustive({
       // Constellation events are projected in their own view.
@@ -365,6 +394,7 @@ const fold = (event: DomainEvent): Fold =>
         ),
       SessionRenamed: ({ sessionId, title }) => onSession(sessionId, patch({ title })),
       SessionPinned: ({ sessionId, pinnedAt }) => onSession(sessionId, patch({ pinnedAt })),
+      SessionSeenChanged: ({ sessionId, unseenSince }) => withUnseen(sessionId, unseenSince),
       SessionResumeAtResetChanged: ({ sessionId, resumeAtReset }) =>
         onSession(sessionId, patch({ resumeAtReset })),
       SessionCursorUpdated: ({ sessionId, harnessCursor }) =>
@@ -401,7 +431,7 @@ const fold = (event: DomainEvent): Fold =>
           lastBackgroundFailure: { itemId, reason },
         })),
       TurnStarted: ({ turn }) => onTurn(turn, false),
-      TurnEnded: ({ turn }) => onTurn(turn, true),
+      TurnEnded: ({ turn }) => onTurnEnded(turn, tracksUnseen),
       InterruptRequested: () => unchanged,
       InterruptUnconfirmed: () => unchanged,
       TurnItemCompleted: () => unchanged,
@@ -491,11 +521,22 @@ const fold = (event: DomainEvent): Fold =>
     })
   );
 
-export const applyEnvelope = (model: HostModel, envelope: EventEnvelope): HostModel => {
+/** What the Host announced; the fold leaves out what an older Daemon can't keep current. */
+export type HostCapabilities = ReadonlyArray<Capability>;
+
+export const applyEnvelope = (
+  model: HostModel,
+  envelope: EventEnvelope,
+  capabilities: HostCapabilities = []
+): HostModel => {
   // Resumed feeds never repeat a sequence; this guards a replayed cache.
   if (envelope.sequence <= model.sequence) return model;
+  const tracksUnseen = capabilities.includes("session.unseen");
 
-  return { ...fold(envelope.event)(model, envelope.occurredAt), sequence: envelope.sequence };
+  return {
+    ...fold(envelope.event, tracksUnseen)(model, envelope.occurredAt),
+    sequence: envelope.sequence,
+  };
 };
 
 export interface HostSnapshot {
@@ -520,17 +561,24 @@ export const modelFromSnapshot = (snapshot: HostSnapshot): HostModel => ({
   resources: resourcesFromSnapshot(snapshot.resources, snapshot.resourceLeases),
 });
 
-export const applyHostItem = (model: HostModel, item: HostStreamItem): HostModel =>
+export const applyHostItem = (
+  model: HostModel,
+  item: HostStreamItem,
+  capabilities: HostCapabilities = []
+): HostModel =>
   Match.value(item).pipe(
     Match.tagsExhaustive({
       Snapshot: (snapshot) => modelFromSnapshot(snapshot),
-      Event: ({ envelope }) => applyEnvelope(model, envelope),
+      Event: ({ envelope }) => applyEnvelope(model, envelope, capabilities),
       Synchronized: (): HostModel => ({ ...model, synchronized: true }),
     })
   );
 
-export const applyHostItems = (model: HostModel, items: ReadonlyArray<HostStreamItem>) =>
-  items.reduce(applyHostItem, model);
+export const applyHostItems = (
+  model: HostModel,
+  items: ReadonlyArray<HostStreamItem>,
+  capabilities: HostCapabilities = []
+) => items.reduce((next, item) => applyHostItem(next, item, capabilities), model);
 
 /** Sessions of a Workspace, most recently updated first; archived ones left out. */
 export const sessionsOf = (model: HostModel, workspaceId: string): ReadonlyArray<SessionEntry> =>

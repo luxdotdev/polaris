@@ -402,6 +402,7 @@ export const DEVICE_COMMANDS = {
   RespondToApproval: "device",
   RenameSession: "device",
   PinSession: "device",
+  MarkSessionSeen: "device",
   SetResumeAtReset: "local",
   SetPermissionMode: "device",
   SetSessionStartLimit: "local",

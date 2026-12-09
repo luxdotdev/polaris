@@ -55,6 +55,7 @@ const TCommand = Schema.Union([
   }),
   SessionCommand("ArchiveSession"),
   SessionCommand("UnarchiveSession"),
+  SessionCommand("MarkSessionSeen"),
   Schema.TaggedStruct("Interrupt", {
     sessionId: Schema.String,
     force: Schema.optional(Schema.Boolean),
@@ -181,6 +182,7 @@ const specCommand = (
     Match.tag("RespondToApproval", (c) => `Respond({ session: ${q(s)}, req: ${q(c.requestId)} })`),
     Match.tag("ArchiveSession", () => `Archive(${q(s)})`),
     Match.tag("UnarchiveSession", () => `Unarchive(${q(s)})`),
+    Match.tag("MarkSessionSeen", () => `MarkSeen(${q(s)})`),
     Match.tag("Interrupt", (c) => `${c.force === true ? "ForceStop" : "Interrupt"}(${q(s)})`),
     Match.tag(
       "AcceptTurns",
@@ -330,6 +332,8 @@ class Replayer {
         return out("InterruptRequested");
       case "InterruptUnconfirmed":
         return out("InterruptUnconfirmed");
+      case "SessionSeenChanged":
+        return out("SeenChanged");
       case "TurnItemCompleted":
         return out("ItemCompleted");
       case "SessionStateChanged": {
@@ -693,6 +697,7 @@ module ${name} {
     WORKSPACE_REMOVAL = true,
     INTERRUPTS = true,
     FEED_DEFECT = "none",
+    UNSEEN = "on",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set(${[...cmdIds].map(q).join(", ")}),

@@ -411,6 +411,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.grants",
   "session.start",
   "session.pin",
+  "session.unseen",
   "session.review-subject",
   "session.background-reports",
   "session.checkpoint-commit",

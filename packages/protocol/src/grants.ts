@@ -43,6 +43,7 @@ export const COMMAND_GRANTS = {
   RespondToApproval: "approve",
   RenameSession: "client",
   PinSession: "client",
+  MarkSessionSeen: "client",
   SetResumeAtReset: "client",
   SetPermissionMode: "client",
   SetSessionStartLimit: "client",

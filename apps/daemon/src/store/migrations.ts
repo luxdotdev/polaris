@@ -279,6 +279,15 @@ const privateMemory = Effect.gen(function* () {
   yield* sql`CREATE TABLE IF NOT EXISTS private_memory_exposures (session_id TEXT PRIMARY KEY) WITHOUT ROWID`;
 });
 
+/** Unseen (ADR 0140): sessions logged before it start seen. Safe to run again. */
+const unseen = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const columns = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('sessions')`;
+
+  if (columns.some((column) => column.name === "unseen_since")) return;
+  yield* sql`ALTER TABLE sessions ADD COLUMN unseen_since TEXT`;
+});
+
 export const migrations = SqliteMigrator.fromRecord({
   "0001_event_store": init,
   "0002_subagents": subagents,
@@ -295,6 +304,7 @@ export const migrations = SqliteMigrator.fromRecord({
   "0011_queued_turns": queuedTurns,
   "0012_vulnerabilities": vulnerabilities,
   "0013_private_memory": privateMemory,
+  "0014_unseen": unseen,
 });
 
 export const MigrationsLayer = SqliteMigrator.layer({ loader: migrations });

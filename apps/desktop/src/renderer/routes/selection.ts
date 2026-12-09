@@ -46,29 +46,6 @@ export type SettingsSection =
   | "github"
   | "about";
 
-export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = [
-  "account",
-  "appearance",
-  "views",
-  "keyboard",
-  "sessions",
-  "workspaces",
-  "editor",
-  "traces",
-  "harnesses",
-  "memory",
-  "constellations",
-  "usage",
-  "hosts",
-  "attachments",
-  "extensions",
-  "devices",
-  "voice",
-  "reviewer",
-  "github",
-  "about",
-];
-
 /** The ⌘O dialog (DESIGN.md, Open folder): which Host it opens on; null for the selected one. */
 export interface FolderRoute {
   readonly hostKey: string | null;
@@ -97,7 +74,7 @@ export interface NavState {
   readonly folder: FolderRoute | null;
   readonly settings: SettingsRoute | null;
   readonly topBar: TopBarMode;
-  /** Sessions and Workspaces opened lately, newest first (`recentKey`), for the jump menu. */
+  /** Sessions and Workspaces opened lately, newest first (`recentKey`), for Mission Control. */
   readonly recent: ReadonlyArray<string>;
   /** The session last open in each Workspace (`workspaceKey`), restored on switching back. */
   readonly lastSession: Readonly<Record<string, SessionId>>;

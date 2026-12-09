@@ -11,7 +11,7 @@ import { NewSessionPage, OutputRail } from "../features/session/index.ts";
 import { ConstellationIntent, ConstellationOutput } from "../features/constellation/index.ts";
 import { WorkspaceStage } from "../features/empty/index.ts";
 import { SessionList, type SessionListProps } from "../features/sessions/index.ts";
-import { JumpMenu } from "../features/jump/index.ts";
+import { MissionControl } from "../features/mission-control/index.ts";
 import { OpenFolderDialog } from "../features/open-folder/index.ts";
 import {
   HarnessTerminal,
@@ -34,7 +34,7 @@ export interface WorkspaceSlotProps {
   readonly workspaceId: WorkspaceId;
 }
 
-export interface JumpMenuProps {
+export interface MissionControlProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }
@@ -73,8 +73,8 @@ export interface ShellSlots {
   readonly SessionList: ComponentType<SessionListProps>;
   /** The sidebar's "Needs you" view, across every Host. */
   readonly NeedsYouInbox: ComponentType;
-  /** The K jump menu; the shell owns its open state (`useShellActions().openJump`). */
-  readonly JumpMenu: ComponentType<JumpMenuProps>;
+  /** Mission Control (⌘K); the shell owns its open state (`useShellActions().openJump`). */
+  readonly MissionControl: ComponentType<MissionControlProps>;
   /** The ⌘O dialog (a folder on any Host); it reads its open state from navigation (`folder`). */
   readonly OpenFolder: ComponentType;
   /** The Needs You hover card around a waiting session's row or its Workspace chip. */
@@ -114,8 +114,8 @@ export const slots: ShellSlots = {
   get NeedsYouInbox() {
     return NeedsYouInbox;
   },
-  get JumpMenu() {
-    return JumpMenu;
+  get MissionControl() {
+    return MissionControl;
   },
   get OpenFolder() {
     return OpenFolderDialog;

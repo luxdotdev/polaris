@@ -8,6 +8,7 @@ import { Schema } from "effect";
 import { ApprovalDecision, PermissionMode, SessionOrigin } from "./domain.ts";
 import { HarnessKind } from "./harnesses.ts";
 import { CommentAnchor } from "./comments.ts";
+import { MarkSessionSeenFields } from "./unseen.ts";
 import {
   AttachmentId,
   CommandId,
@@ -167,6 +168,8 @@ export const Command = Schema.TaggedUnion({
   RenameSession: { sessionId: SessionId, title: Schema.String },
   /** Pin the session to the top of the list, or unpin it (capability `session.pin`). */
   PinSession: { sessionId: SessionId, pinned: Schema.Boolean },
+  /** The user looked at the session on a Client: it is no longer Unseen (capability `session.unseen`). */
+  MarkSessionSeen: MarkSessionSeenFields,
   /** Continue the session on its own when its usage limit resets (capability `session.limited`). */
   SetResumeAtReset: { sessionId: SessionId, resumeAtReset: Schema.Boolean },
   SetPermissionMode: { sessionId: SessionId, permissionMode: PermissionMode },

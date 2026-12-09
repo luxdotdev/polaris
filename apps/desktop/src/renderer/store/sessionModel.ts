@@ -486,6 +486,8 @@ const fold = (event: DomainEvent): Fold =>
           patchSession(m, { title }),
       SessionNotified: () => same,
       SessionBackgroundCommandFailed: () => same,
+      // Unseen is a Host feed's concern (`hostModel.ts`); an open session has nothing to show.
+      SessionSeenChanged: () => same,
       SessionPinned:
         ({ pinnedAt }): Fold =>
         (m) =>

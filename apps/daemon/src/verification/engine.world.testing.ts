@@ -70,6 +70,7 @@ const ANNOUNCED: ReadonlyArray<Capability> = [
   "session.accept",
   "review.checkouts",
   "session.interrupt-requested",
+  "session.unseen",
 ];
 
 export const reached = {
