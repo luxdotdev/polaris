@@ -7,6 +7,7 @@ import {
   type CountSource,
   ExitCondition,
   type Loop,
+  type LoopBasis,
   type LoopCheckProcess,
   LoopReading,
   type PermissionMode,
@@ -29,9 +30,9 @@ export const LOOP_CHECK_TIMEOUT_MS = 10 * 60_000;
  */
 const UNASKED: ReadonlySet<PermissionMode> = new Set(["auto", "full-access"]);
 
-export interface CountReading {
-  /** The accepted review's Claim head, not the live checkout's HEAD. */
-  readonly head: string | null;
+type CountBasis = Pick<LoopBasis, "head" | "acceptedChanges">;
+
+export interface CountReading extends CountBasis {
   readonly count: number;
   readonly breakdown: ReadonlyArray<{ readonly severity: Severity; readonly count: number }>;
   readonly remaining: ReadonlyArray<{
@@ -53,7 +54,7 @@ export const countOpen = (
     readonly preExisting?: boolean | undefined;
   }>,
   of: CountSource,
-  head: string | null = null
+  basis: CountBasis = { head: null }
 ): CountReading => {
   const standing = vulnerabilities.filter((v) => v.status === "open");
 
@@ -69,7 +70,7 @@ export const countOpen = (
   );
 
   return {
-    head,
+    ...basis,
     count: open.length,
     remaining: remaining.slice(0, VIEW_MAX_ENTRIES),
     remainingTotal: remaining.length,
@@ -248,17 +249,17 @@ export const readCount = Effect.fnUntraced(function* (
 
   if (counted === null)
     return {
-      head: null,
+      basis: { head: null },
       reading: LoopReading.cases.Count.make({
         count: null,
         breakdown: [],
         summary: "this host has no vulnerability store",
       }),
     };
-  const { head, ...result } = counted;
+  const { head, acceptedChanges, ...result } = counted;
 
   return {
-    head,
+    basis: acceptedChanges === undefined ? { head } : { head, acceptedChanges },
     reading: LoopReading.cases.Count.make({
       ...result,
       breakdown: [...result.breakdown],

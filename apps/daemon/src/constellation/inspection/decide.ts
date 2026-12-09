@@ -14,6 +14,7 @@ import {
 import type { GraphCommand, RecordedCheck } from "../../engine/constellation.inputs.ts";
 import { acceptedEvidence, currentAttempt, startAttempt, weighReceipts } from "../attempts.ts";
 import type { GraphDecision } from "../decision.ts";
+import { acceptanceLoop } from "../loop/model.ts";
 
 const refreshed = (d: GraphDecision, attempt: Attempt) =>
   d.record.graph.attempts.find((a) => a.id === attempt.id) ?? attempt;
@@ -232,6 +233,7 @@ export const inspect = (d: GraphDecision, command: GraphCommand<"Inspect">) => {
     ConstellationEvent.cases.AttemptAccepted.make({
       ...fields(d, recorded),
       mergedHead: inspection.head,
+      acceptedInLoop: acceptanceLoop(recorded),
       receipts: [...(attempt.claim?.receipts ?? [])],
       findings: d.ctx.mergeFindings ?? [],
       ...acceptedEvidence(granted.weighed),
