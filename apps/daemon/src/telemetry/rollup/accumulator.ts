@@ -3,6 +3,7 @@
  * One state machine folds both live committed events and historic `state.sqlite` replays.
  */
 import type {
+  AgentSession,
   DomainEvent,
   EventEnvelope,
   ReplyStats,
@@ -34,7 +35,7 @@ import {
   type TelemetryHarness,
   type TelemetryModel,
   type UtcHour,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/report";
 import { Match, Predicate } from "effect";
 import {
   classifyErrorTag,
@@ -268,6 +269,10 @@ const materializeHour = (
 
 /** Incremental accumulator shared by live collection and historic `state.sqlite` replay. */
 export interface RollupAccumulator {
+  /** Seeds a pre-existing session's metadata without emitting milestones or feature counters. */
+  readonly seedSession: (session: AgentSession, sessionStart?: SessionStartKind) => void;
+  /** Seeds a pre-existing sweep task so subsequent `AttemptStarted` marks its session `loop-sweep`. */
+  readonly seedSweepTask: (constellationId: string, taskId: string) => void;
   /** Applies one committed `EventEnvelope` in sequence order. */
   readonly step: (envelope: EventEnvelope) => void;
   /** Records raw model-call timing (`requestedAt`, `startedAt`, `endedAt`, `outputTokens`) for an in-flight Turn. */
@@ -721,7 +726,23 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
     return out;
   };
 
+  const seedSession = (session: AgentSession, sessionStart?: SessionStartKind): void => {
+    if (sessions.has(session.id)) return;
+    sessions.set(session.id, {
+      harness: session.harness,
+      model: session.model,
+      serviceTier: session.serviceTier,
+      sessionStart: sessionStart ?? classifySessionStart(session, null, session.starter),
+    });
+  };
+
+  const seedSweepTask = (constellationId: string, taskId: string): void => {
+    sweepTasks.add(`${constellationId}:${taskId}`);
+  };
+
   return {
+    seedSession,
+    seedSweepTask,
     step: applyEvent,
     stepReplyTiming: (timing) => {
       recordReplyStats(timing.turnId, timing.itemId, replyStatsFromTimings(timing));

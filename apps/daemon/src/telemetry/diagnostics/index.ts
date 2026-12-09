@@ -9,16 +9,10 @@ import type {
   ProfileId,
   ResolvedConsent,
   TelemetryBuildContext,
-  TelemetryEnv,
   UtcHour,
 } from "@polaris/telemetry";
-import { Clock, Context, Effect, Layer, Option, Schedule, Schema } from "effect";
-import { polarisHome } from "../../paths.ts";
-import { VERSION } from "../../service/platform.ts";
-import { hostSettingsPath } from "../../settings/index.ts";
-import { daemonTelemetryBuild, hostTelemetryConsent } from "../consent/index.ts";
+import { Option, Schema } from "effect";
 import { identityFiles } from "../send/identity.ts";
-import { firstTelemetryDelay } from "../send/index.ts";
 import {
   createCrashSender,
   type CrashIdentityProvider,
@@ -353,80 +347,9 @@ export const installProcessCrashHooks = (
   };
 };
 
-export class DaemonDiagnostics extends Context.Service<
+export {
   DaemonDiagnostics,
-  DaemonDiagnosticsController
->()("polaris/daemon/DaemonDiagnostics") {}
-
-const HOUR_MS = 3_600_000;
-
-const JITTER_LIMIT_MS = 5 * 60_000;
-
-export interface DaemonDiagnosticsLayerOptions extends Omit<
-  DaemonDiagnosticsOptions,
-  "now" | "channel"
-> {
-  readonly settingsPath: string;
-  readonly env: TelemetryEnv;
-  readonly build: TelemetryBuildContext;
-  readonly processTarget?: ProcessErrorTarget;
-  readonly jitterMs?: number;
-}
-
-export const daemonDiagnosticsLayer = (options: DaemonDiagnosticsLayerOptions) =>
-  Layer.effect(
-    DaemonDiagnostics,
-    Effect.gen(function* () {
-      const clock = yield* Clock.Clock;
-      const now = () => clock.currentTimeMillisUnsafe();
-      const settings = hostTelemetryConsent(options.settingsPath, options.env, options.build);
-
-      const controller = createDaemonDiagnostics(
-        { ...options, channel: options.build.channel, now },
-        settings.current()
-      );
-
-      const detachHooks = installProcessCrashHooks(controller, options.processTarget ?? process);
-      const unsubscribe = settings.subscribe(controller.updateConsent);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          detachHooks();
-          unsubscribe();
-          controller.stop();
-        })
-      );
-
-      if (!settings.current().lockedOff) {
-        const flush = Effect.tryPromise({
-          try: () => controller.flushCrashes(),
-          catch: () => undefined,
-        }).pipe(Effect.ignore);
-
-        const jitter = options.jitterMs ?? Math.floor(Math.random() * JITTER_LIMIT_MS);
-
-        yield* Effect.gen(function* () {
-          if (controller.pendingCrashCount() > 0) yield* flush;
-          yield* Effect.sleep(firstTelemetryDelay(now(), jitter));
-          yield* Effect.repeat(flush, Schedule.spaced(HOUR_MS));
-        }).pipe(Effect.forkScoped);
-      }
-
-      return DaemonDiagnostics.of(controller);
-    })
-  );
-
-export const DaemonDiagnosticsLive = Layer.unwrap(
-  Effect.sync(() =>
-    daemonDiagnosticsLayer({
-      telemetryDir: join(polarisHome(), "telemetry"),
-      settingsPath: hostSettingsPath(),
-      env: {
-        CI: process.env.CI,
-        DO_NOT_TRACK: process.env.DO_NOT_TRACK,
-        POLARIS_TELEMETRY: process.env.POLARIS_TELEMETRY,
-      },
-      build: daemonTelemetryBuild(),
-      version: VERSION,
-    })
-  )
-);
+  DaemonDiagnosticsLive,
+  daemonDiagnosticsLayer,
+  type DaemonDiagnosticsLayerOptions,
+} from "./lazy.ts";

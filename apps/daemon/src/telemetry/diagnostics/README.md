@@ -30,9 +30,10 @@ Scrubbed crash reports and opt-in CPU Profiles for the Daemon (ADR 0142, ENG-138
 
 ## Wiring
 
-`DaemonDiagnosticsLive` is mounted in `apps/daemon/src/transport/serve.ts` alongside
-`DaemonTelemetryLive` (attaching process crash hooks and flushing queued crashes on the hourly
-schedule when telemetry is not locked off). Remaining collector seams:
+`DaemonDiagnosticsLive` (exported from `lazy.ts`, re-exported from `index.ts`) is mounted in
+`apps/daemon/src/transport/serve.ts` alongside `DaemonTelemetryLive` (attaching process crash hooks
+and flushing queued crashes on the hourly schedule when telemetry is not locked off, without loading
+`@noble/*` or `node:inspector` until a crash or opt-in profile capture runs). Remaining collector seams:
 
 - Call `diagnostics.takeUploadedProfileId(hour)` when building an hourly `HourlyReportDraft`.
 - Call `diagnostics.reportBudgetBreach({ metric, observedMs })` on Turn latency budget breaches.

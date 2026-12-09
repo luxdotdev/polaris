@@ -7,6 +7,7 @@ import {
   toUtcHour,
   type CrashReport,
 } from "@polaris/telemetry";
+import { Schema } from "effect";
 import { tempDir } from "../../platform/tempDir.testing.ts";
 import { crashQueue } from "./crashQueue.ts";
 import { profileDayStore } from "./profileBudget.ts";
@@ -93,4 +94,103 @@ test("profileDayStore enforces one capture per UTC day across restarts and reset
 
   reopened.reset();
   expect(existsSync(path)).toBe(false);
+});
+
+test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at startup or while idle/off", () => {
+  const root = tempDir();
+
+  const script = `
+    const { EventEmitter } = await import("node:events");
+    const { Effect } = await import("effect");
+    const { PRODUCT_TELEMETRY_SETTING_KEY } = await import("@polaris/protocol");
+    const { hostSettings } = await import("./src/settings/index.ts");
+    const { DaemonDiagnostics, daemonDiagnosticsLayer } = await import("./src/telemetry/diagnostics/lazy.ts");
+
+    const loaded = () => {
+      const keys = Object.keys(require.cache);
+      return {
+        noble: keys.filter((k) => k.includes("@noble")).length,
+        inspector: keys.some((k) => k.includes("inspector")),
+        runtime: keys.some((k) => k.endsWith("/telemetry/diagnostics/index.ts")),
+      };
+    };
+
+    const afterImports = loaded();
+
+    const run = async (name, crashReports, isDevelopment) => {
+      const settingsPath = ${JSON.stringify(root)} + "/" + name + "-settings.json";
+      hostSettings(settingsPath).set(PRODUCT_TELEMETRY_SETTING_KEY, {
+        explicit: true,
+        usageMetrics: crashReports,
+        crashReports,
+        cpuProfiles: false,
+        noticeDismissedAt: "2026-12-09T12:00:00Z",
+      });
+      const layer = daemonDiagnosticsLayer({
+        telemetryDir: ${JSON.stringify(root)} + "/" + name + "-telemetry",
+        settingsPath,
+        env: {},
+        build: { channel: "stable", isDevelopment },
+        version: "0.14.0",
+        processTarget: new EventEmitter(),
+        jitterMs: 60_000,
+      });
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const diag = yield* DaemonDiagnostics;
+            yield* Effect.promise(() => diag.flushCrashes());
+            const breach = yield* Effect.promise(() =>
+              diag.reportBudgetBreach({ metric: "turn-latency", observedMs: 9_000 })
+            );
+            if (breach.status !== "skipped" || breach.reason !== "tier-off") {
+              throw new Error("unexpected breach: " + JSON.stringify(breach));
+            }
+            diag.pendingCrashCount();
+            diag.takeUploadedProfileId();
+          }).pipe(Effect.provide(layer))
+        )
+      );
+      return loaded();
+    };
+
+    const afterOff = await run("off", false, false);
+    const afterDev = await run("dev", true, true);
+    const afterIdleEnabled = await run("idle", true, false);
+
+    console.log(JSON.stringify({ afterImports, afterOff, afterDev, afterIdleEnabled }));
+  `;
+
+  const proc = Bun.spawnSync(["bun", "-e", script], {
+    cwd: join(import.meta.dir, "../../.."),
+    stderr: "pipe",
+    stdout: "pipe",
+  });
+
+  if (proc.exitCode !== 0) {
+    throw new Error(`lazy probe failed: ${proc.stderr.toString()}`);
+  }
+
+  const Snapshot = Schema.Struct({
+    noble: Schema.Number,
+    inspector: Schema.Boolean,
+    runtime: Schema.Boolean,
+  });
+
+  const Probe = Schema.fromJsonString(
+    Schema.Struct({
+      afterImports: Snapshot,
+      afterOff: Snapshot,
+      afterDev: Snapshot,
+      afterIdleEnabled: Snapshot,
+    })
+  );
+
+  const out = Schema.decodeUnknownSync(Probe)(proc.stdout.toString().trim());
+  const clean = { noble: 0, inspector: false, runtime: false };
+
+  expect(out.afterImports).toEqual(clean);
+  expect(out.afterOff).toEqual(clean);
+  expect(out.afterDev).toEqual(clean);
+  expect(out.afterIdleEnabled).toEqual(clean);
 });

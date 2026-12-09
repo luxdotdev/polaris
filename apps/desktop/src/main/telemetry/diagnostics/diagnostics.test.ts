@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS } from "@polaris/protocol";
 import { CrashReport } from "@polaris/telemetry";
 import { Schema } from "effect";
@@ -271,4 +274,114 @@ test("isDesktopBudgetExceeded enforces workspace-switch, frame-budget and turn-l
       DEFAULT_DESKTOP_PROFILE_BUDGETS
     )
   ).toBe(true);
+});
+
+test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspector at startup or while idle/off", () => {
+  const root = mkdtempSync(join(tmpdir(), "polaris-desktop-lazy-"));
+
+  try {
+    const script = `
+      const { EventEmitter } = await import("node:events");
+      const { Tracer } = await import("effect");
+      const { startDesktopDiagnostics } = await import("./src/main/telemetry/diagnostics/electron.ts");
+
+      const loaded = () => {
+        const keys = Object.keys(require.cache);
+        return {
+          noble: keys.filter((k) => k.includes("@noble")).length,
+          inspector: keys.some((k) => k.includes("inspector")),
+          runtime: keys.some((k) => k.endsWith("/telemetry/diagnostics/index.ts")),
+        };
+      };
+
+      const afterImports = loaded();
+
+      const run = async (name, crashReports, dev) => {
+        const appEvents = new EventEmitter();
+        const fakeApp = {
+          isPackaged: !dev,
+          getVersion: () => "0.14.0",
+          getPath: () => ${JSON.stringify(root)} + "/" + name + "-logs",
+          once: (ev, fn) => {
+            appEvents.once(ev, fn);
+            return fakeApp;
+          },
+        };
+        const wired = startDesktopDiagnostics({
+          app: fakeApp,
+          userData: ${JSON.stringify(root)} + "/" + name,
+          dev,
+          settings: {
+            appUpdateChannel: "stable",
+            productTelemetry: {
+              explicit: true,
+              usageMetrics: crashReports,
+              crashReports,
+              cpuProfiles: false,
+              noticeDismissedAt: "2026-12-09T12:00:00Z",
+            },
+          },
+          env: {},
+          tracer: Tracer.nativeTracer,
+          request: async () => {
+            throw new Error("should not fetch while idle");
+          },
+          processTarget: new EventEmitter(),
+        });
+        await wired.diagnostics.flushCrashes();
+        const breach = await wired.diagnostics.reportBudgetBreach({
+          metric: "workspace-switch",
+          observedMs: 250,
+        });
+        if (breach.status !== "skipped" || breach.reason !== "tier-off") {
+          throw new Error("unexpected breach: " + JSON.stringify(breach));
+        }
+        wired.diagnostics.pendingCrashCount();
+        wired.diagnostics.takeUploadedProfileId();
+        appEvents.emit("will-quit");
+        return loaded();
+      };
+
+      const afterOff = await run("off", false, false);
+      const afterDev = await run("dev", true, true);
+      const afterIdleEnabled = await run("idle", true, false);
+
+      console.log(JSON.stringify({ afterImports, afterOff, afterDev, afterIdleEnabled }));
+    `;
+
+    const proc = Bun.spawnSync(["bun", "-e", script], {
+      cwd: join(import.meta.dir, "../../../.."),
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+
+    if (proc.exitCode !== 0) {
+      throw new Error(`desktop lazy probe failed: ${proc.stderr.toString()}`);
+    }
+
+    const Snapshot = Schema.Struct({
+      noble: Schema.Number,
+      inspector: Schema.Boolean,
+      runtime: Schema.Boolean,
+    });
+
+    const Probe = Schema.fromJsonString(
+      Schema.Struct({
+        afterImports: Snapshot,
+        afterOff: Snapshot,
+        afterDev: Snapshot,
+        afterIdleEnabled: Snapshot,
+      })
+    );
+
+    const out = Schema.decodeUnknownSync(Probe)(proc.stdout.toString().trim());
+    const clean = { noble: 0, inspector: false, runtime: false };
+
+    expect(out.afterImports).toEqual(clean);
+    expect(out.afterOff).toEqual(clean);
+    expect(out.afterDev).toEqual(clean);
+    expect(out.afterIdleEnabled).toEqual(clean);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
