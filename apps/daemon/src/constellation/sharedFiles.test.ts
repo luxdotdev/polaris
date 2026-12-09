@@ -80,6 +80,6 @@ test("an Accept records its merge's stale-notices finding on the Task, shown in 
 
   expect(accepted.graph.attempts.at(-1)!.acceptFindings).toEqual([staleNotices]);
   expect(statusOutline(accepted)).toContain(
-    "  Finding NOTICES-STALE: Notices may be stale: run `bun run licenses` on the lead branch"
+    '  Finding NOTICES-STALE: "Notices may be stale": "run `bun run licenses` on the lead branch"'
   );
 });

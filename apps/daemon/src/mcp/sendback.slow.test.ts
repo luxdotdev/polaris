@@ -90,7 +90,7 @@ for (const fresh of [false, true])
 
                 expect(text).toContain(`Claim ${previous.claim!.head}`);
 
-                expect(text).toContain("  Review feedback:\n    Fix the missing cleanup.");
+                expect(text).toContain("  Review feedback:\n    > Fix the missing cleanup.");
 
                 expect(text).toContain("    …");
 

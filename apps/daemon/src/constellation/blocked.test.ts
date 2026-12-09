@@ -119,7 +119,7 @@ test("block persists metadata, projects blockers and queues a Lead digest", () =
     state: "blocked",
     blockedBy: [B],
   });
-  expect(statusOutline(record)).toContain("blocked by B: Waiting for the feed");
+  expect(statusOutline(record)).toContain('blocked by B: "Waiting for the feed"');
   expect(digestPrompt(record)).toContain("A: blocked by B: Waiting for the feed");
   expect(digestWindow(record)).toMatchObject({ debounceMs: 2000, ceilingMs: 20000 });
   expect(pendingInputs(blocked([]))).toEqual([]);

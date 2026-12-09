@@ -302,7 +302,7 @@ describe("the graph a pair's worker reads", () => {
   test("its sibling's Claim, question and the agreement are not in its status", () => {
     const text = statusFor(claimed(), TWO);
 
-    expect(text).toContain("SR-1 · Security review · codex daybreak-blue · task · review");
+    expect(text).toContain('SR-1 · "Security review · codex daybreak-blue" · task · review');
     expect(text).toContain("Another pair of SR: its work is held from you until SR settles.");
     expect(text).toContain("Agreement: held from SR's pairs until it settles.");
     expect(text).not.toContain("tenant id");
