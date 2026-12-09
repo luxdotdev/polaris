@@ -586,11 +586,9 @@ const make = Effect.gen(function* () {
 
       if (hostId !== owner || navigatorSessionId == null) continue;
 
-      const turn = sessions
-        .get(navigatorSessionId)
-        ?.turns.findLast((candidate) => candidate.status === "completed");
-
-      if (turn !== undefined) yield* inspectNavigator(record, turn);
+      // The Session keeps only recent Turns; each re-ask has its own durable receipt.
+      for (const turn of sessions.get(navigatorSessionId)?.turns ?? [])
+        if (turn.status === "completed") yield* inspectNavigator(record, turn);
     }
   });
 
