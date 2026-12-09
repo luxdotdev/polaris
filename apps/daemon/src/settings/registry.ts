@@ -11,6 +11,8 @@ import {
   SHARED_MEMORY_ENABLED_KEY,
   SharedMemoryEnabled,
   KNOWN_HARNESS_KINDS,
+  PRODUCT_TELEMETRY_SETTING_KEY,
+  ProductTelemetrySetting,
   ReviewerSettings,
   SuggestedReplySettings,
   IdleCompactionSettings,
@@ -140,6 +142,7 @@ const traceSchema = setting(Schema.Record(Schema.String, WorkspaceTracesSettings
 export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
   ...entries,
   [SHARED_MEMORY_ENABLED_KEY, SharedMemoryEnabled],
+  [PRODUCT_TELEMETRY_SETTING_KEY, ProductTelemetrySetting],
   [
     "sessions.startLimit",
     setting(SessionStartLimit, {
