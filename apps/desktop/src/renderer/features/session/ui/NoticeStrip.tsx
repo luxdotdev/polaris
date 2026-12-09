@@ -20,7 +20,7 @@ import {
   PopoverTrigger,
   WorkingStrip,
 } from "@polaris/ui";
-import { type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { capacityReset } from "../../constellation/model/failure.ts";
 import { FanOutRow } from "../../constellation/ui/fanout.tsx";
 import { approvalNotice, type Notice, stripLayout } from "../model/notices.ts";
@@ -180,23 +180,57 @@ const ForceStop = ({ props }: { readonly props: NoticeStripProps }) => {
 /** The to-do in progress and "· 2 of 3"; the count stays as the item truncates. */
 const TodoLabel = ({ list }: { readonly list: TodoList }) => (
   <>
-    <span title={list.label} className="min-w-0 truncate">
-      {list.label}
-    </span>
+    <span className="min-w-0 truncate">{list.label}</span>
     <span className="text-caption text-text-subtle tabular shrink-0 pl-1 font-normal">
       · {list.count}
     </span>
   </>
 );
 
-/** The checklist, opened from its line above the composer, as wide as the line. */
+const LINE = 40;
+
+/** How far a key scrolls a list `page` tall; arrows by a line, Page keys by a page less a line. */
+const scrollStep = (key: string, page: number): number | null => {
+  switch (key) {
+    case "ArrowDown":
+      return LINE;
+    case "ArrowUp":
+      return -LINE;
+    case "PageDown":
+    case " ":
+      return Math.max(LINE, page - LINE);
+    case "PageUp":
+      return -Math.max(LINE, page - LINE);
+    case "Home":
+      return -Infinity;
+    case "End":
+      return Infinity;
+    default:
+      return null;
+  }
+};
+
+/** Scrolls the focused checklist itself, so its last item is reachable without a wheel. */
+const scrollByKey = (event: KeyboardEvent<HTMLDivElement>) => {
+  const list = event.currentTarget;
+  const step = scrollStep(event.key, list.clientHeight);
+
+  if (step === null) return;
+  event.preventDefault();
+  const end = Math.max(0, list.scrollHeight - list.clientHeight);
+
+  list.scrollTop = Math.min(end, Math.max(0, list.scrollTop + step));
+};
+
+/** The checklist, opened from its line above the composer, as wide as the line; focus moves in. */
 const Checklist = ({ list, harness }: { readonly list: TodoList; readonly harness: Harness }) => (
   <PopoverContent
     side="top"
     align="start"
     sideOffset={8}
+    aria-label={`To-do list, ${list.count}`}
     className="w-(--radix-popover-trigger-width) p-1.5"
-    onOpenAutoFocus={(e) => e.preventDefault()}
+    onKeyDown={scrollByKey}
     data-testid="todo-list"
   >
     {list.steps.map((step, n) => (
@@ -212,6 +246,7 @@ const ListToggle = ({ list, open }: { readonly list: TodoList; readonly open: bo
       <button
         type="button"
         aria-label={`To-do list, ${list.count}: ${list.label}`}
+        title={list.label}
         data-testid="todo-toggle"
         className="peer absolute inset-0 cursor-default focus-visible:-outline-offset-2"
       />

@@ -8,8 +8,28 @@ import { ago, model, session, turn, view } from "./fixtures.ts";
 
 const I = TurnItem.cases;
 
-export const todosAntigravity = (): SessionModel => {
-  const s = session("s-todos", {
+type Step = { text: string; status: "completed" | "in-progress" | "pending"; detail: null };
+
+const SHORT: ReadonlyArray<Step> = [
+  { text: "Read the upload client", status: "completed", detail: null },
+  { text: "Add a retry with backoff", status: "in-progress", detail: null },
+  { text: "Run the upload tests", status: "pending", detail: null },
+];
+
+/** `todos-long`: forty steps, more than the room above the composer, for its keyboard path. */
+const LONG: ReadonlyArray<Step> = Array.from({ length: 40 }, (_, n) => ({
+  text: `Retry step ${n + 1}: cover the slow-network upload case ${n + 1}`,
+  status: n < 20 ? "completed" : n === 20 ? "in-progress" : "pending",
+  detail: null,
+}));
+
+export const todosLong = (): SessionModel => todosAntigravity(LONG, "s-todos-long");
+
+export const todosAntigravity = (
+  steps: ReadonlyArray<Step> = SHORT,
+  id = "s-todos"
+): SessionModel => {
+  const s = session(id, {
     harness: "antigravity",
     model: "gemini-4-neon-medium",
     effort: null,
@@ -21,11 +41,7 @@ export const todosAntigravity = (): SessionModel => {
 
   const plan = I.Plan.make({
     id: `${t.id}:plan`,
-    steps: [
-      { text: "Read the upload client", status: "completed", detail: null },
-      { text: "Add a retry with backoff", status: "in-progress", detail: null },
-      { text: "Run the upload tests", status: "pending", detail: null },
-    ],
+    steps: [...steps],
     explanation: null,
   });
 

@@ -89,6 +89,8 @@ const SHOT_SCENES = new Map([
   ["fan-out-plan", "fan-out"],
   ["constellation-menu", "fan-out"],
   ["todos-antigravity-open", "todos-antigravity"],
+  ["todos-long-keys", "todos-long"],
+  ["todos-long-escaped", "todos-long"],
 ]);
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -355,7 +357,67 @@ const openTodos = async (page: Page) => {
   await page.waitForTimeout(300);
 };
 
+/** ↵ on the working line, then PageDown to the checklist's last item, as a keyboard user would. */
+const keyTodos = async (page: Page) => {
+  await page.getByTestId("todo-toggle").focus();
+  await page.keyboard.press("Enter");
+  const list = page.getByTestId("todo-list");
+
+  await list.waitFor();
+  await page.waitForTimeout(300);
+
+  for (let n = 0; n < 6; n += 1) await page.keyboard.press("PageDown");
+
+  const at = await page.evaluate<{
+    focused: boolean;
+    scrollTop: number;
+    end: number;
+    viewport: number;
+    content: number;
+  }>(`(() => {
+    const el = document.querySelector('[data-testid="todo-list"]');
+
+    return {
+      focused: el.contains(document.activeElement),
+      scrollTop: el.scrollTop,
+      end: el.scrollHeight - el.clientHeight,
+      viewport: el.clientHeight,
+      content: el.scrollHeight,
+    };
+  })()`);
+
+  if (!at.focused || at.end <= 0 || at.scrollTop < at.end)
+    throw new Error(`checklist keyboard path: ${JSON.stringify(at)}`);
+  console.log(`screens: checklist keyboard ${JSON.stringify(at)}`);
+};
+
+/** Escape from the checklist: it closes, focus is back on its line, and the Turn keeps running. */
+const escapeTodos = async (page: Page) => {
+  await keyTodos(page);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("todo-list").waitFor({ state: "detached" });
+
+  const back = await page
+    .waitForFunction(
+      `document.activeElement === document.querySelector('[data-testid="todo-toggle"]')`,
+      undefined,
+      { timeout: 2000 }
+    )
+    .then(
+      () => true,
+      () => false
+    );
+
+  const working = await page.getByTestId("notice-todo").getByText("Stop").isVisible();
+
+  if (!back || !working)
+    throw new Error(`checklist escape: focus back ${back}, working ${working}`);
+  console.log("screens: checklist escape returns focus to its line; Stop still shown");
+};
+
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["todos-long-keys", keyTodos],
+  ["todos-long-escaped", escapeTodos],
   ["todos-antigravity-open", openTodos],
   ["low-usage-expanded", expandNotices],
   ["jump", scrollAway],
