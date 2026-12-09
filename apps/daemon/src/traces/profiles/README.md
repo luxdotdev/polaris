@@ -38,10 +38,11 @@ negative deltas; these become cumulative timestamps, sorted with their sample ID
 in place, before weights are calculated. Timestamps outside the capture remain invalid.
 Both ordered and out-of-order maximum-size profiles retain the 700 MiB RSS gate,
 including sampled stacks with alternating named and anonymous frames.
-Validation keeps parent/depth maps, never a stack copy for every node. Aggregation reuses the
-current stack and flame prefix buffers and marks seen functions by sample number to avoid
-allocating per-stack sets. Consecutive samples of the same stack coalesce, and existing frame
-durations update in place.
+Validation checks the large JSON arrays in place. Node IDs map to dense indices during
+validation, leaving typed arrays for parents, depths, function indices and sample weights.
+Aggregation no longer needs the input string, raw nodes or ID lookup. It reuses the current
+stack and flame prefix buffers and marks seen functions by sample number. Consecutive
+samples of the same stack coalesce, and existing frame durations update in place.
 Bun samples only while JavaScript runs, so a gap over 10 median intervals (and at least 10 ms)
 is idle: beyond one interval it goes to a root `(idle)` frame, not the next sample (ADR 0143).
 The synthetic `(root)` frame is dropped from stacks so its children become roots; `(idle)`,
@@ -57,6 +58,9 @@ callback that produces both shapes at the same position from a resumed body.
 Remaining anonymous frames are named `(anonymous in <caller>)` using the nearest non-synthetic
 named ancestor in each sampled stack (preferring file-backed callers over native wrappers) and
 selecting the highest inclusive sample weight across callers (lexicographical tie-break).
+Naming walks the graph once to link eligible anonymous ancestors, then uses those links
+instead of rebuilding sampled stacks. Caller totals use a single slot per function until
+more than one caller name contributes.
 Without such a caller, a root callback can borrow the name of the sole named function on its
 source line as a label hint; its time stays separate. Native anonymous frames keep
 `(anonymous)` unless one caller accounts for at least half their inclusive time, including samples
@@ -73,7 +77,8 @@ artifacts remain in their original format. Bun epoch and Node monotonic profile 
 inside the measured launch interval, with the launch timestamp as fallback.
 
 The private tree is `profiles/<sha256(canonical checkout)>/<random id>/` under
-POLARIS_HOME. Metadata, raw artifact and cached detail stay together. Reads resolve
+POLARIS_HOME. Metadata, raw artifact and cached detail stay together. The worker writes
+large detail tables in JSON chunks and renames the complete cache into place. Reads resolve
 ids in that checkout, never a returned path. Missing detail caches rebuild from the
 raw artifact. Symlink/hardlink/oversized artifacts are refused before read or chmod. Retention
 prunes on access/completion: seven days, 200 MiB per checkout including artifacts and

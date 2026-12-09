@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { Profile, ProfileDetail, ProfileError, Timestamp } from "@polaris/protocol";
-import { parseProfile, invalidProfile } from "./parser.ts";
+import { parseProfileFrom, invalidProfile } from "./parser.ts";
 import { ProfileChanged, ProfileJob, type ProfileReply } from "./workerProtocol.ts";
 
 declare const self: Worker;
@@ -81,17 +81,51 @@ const read = (path: string): string => {
   }
 };
 
-const write = (path: string, value: Profile | ProfileDetail) => {
+const writeTemporary = (path: string, write: (temporary: string) => void) => {
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
 
   try {
-    writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+    write(temporary);
     renameSync(temporary, path);
     changed = true;
   } finally {
     rmSync(temporary, { force: true });
   }
 };
+
+const write = (path: string, value: Profile) =>
+  writeTemporary(path, (temporary) =>
+    writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" })
+  );
+
+const DETAIL_CHUNK_ROWS = 256;
+
+const writeArray = (fd: number, rows: ProfileDetail["hotFunctions"] | ProfileDetail["nodes"]) => {
+  writeFileSync(fd, "[");
+
+  for (let i = 0; i < rows.length; i += DETAIL_CHUNK_ROWS) {
+    const chunk = JSON.stringify(rows.slice(i, i + DETAIL_CHUNK_ROWS)).slice(1, -1);
+
+    writeFileSync(fd, i === 0 ? chunk : `,${chunk}`);
+  }
+
+  writeFileSync(fd, "]");
+};
+
+const writeDetail = (path: string, detail: ProfileDetail) =>
+  writeTemporary(path, (temporary) => {
+    const fd = openSync(temporary, "wx", 0o600);
+
+    try {
+      writeFileSync(fd, `{"profile":${JSON.stringify(detail.profile)},"hotFunctions":`);
+      writeArray(fd, detail.hotFunctions);
+      writeFileSync(fd, `,"hotPath":${JSON.stringify(detail.hotPath)},"nodes":`);
+      writeArray(fd, detail.nodes);
+      writeFileSync(fd, "}");
+    } finally {
+      closeSync(fd);
+    }
+  });
 
 const privateDirectory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -193,7 +227,7 @@ const complete = (directory: string, profile: Profile, checkout: string): Profil
 
   try {
     if (main === undefined) throw invalidProfile();
-    const parsed = parseProfile(read(path), checkout);
+    const parsed = parseProfileFrom(() => read(path), checkout);
     const { durationMs, clockStartMicros, ...data } = parsed;
     const epochOffsetMs = Date.now() - Number(process.hrtime.bigint()) / 1_000_000;
     const clockStart = clockStartMicros / 1000 + (clockStartMicros > 1e15 ? 0 : epochOffsetMs);
@@ -217,7 +251,7 @@ const complete = (directory: string, profile: Profile, checkout: string): Profil
       status: "completed",
     });
 
-    write(join(directory, "detail.json"), { profile: completed, ...data });
+    writeDetail(join(directory, "detail.json"), { profile: completed, ...data });
     write(join(directory, "profile.json"), completed);
 
     for (const artifact of artifacts)
