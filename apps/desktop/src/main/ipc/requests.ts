@@ -59,7 +59,8 @@ import { linkedDevicesHandlers } from "./linkedDevices.ts";
 import { MemoryRequestInputs } from "../../shared/memoryContract.ts";
 import { memoryHandlers } from "./memory.ts";
 import { userAccessHandlers } from "./userAccess.ts";
-import { telemetryHandlers } from "./telemetry.ts";
+import { clientTelemetryHandlers, telemetryHandlers } from "./telemetry.ts";
+import type { ClientTelemetry } from "../telemetry/index.ts";
 import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
 import { exposureHandlers } from "./exposure.ts";
 import { voiceHandlers } from "./voice.ts";
@@ -140,6 +141,8 @@ export interface RequestContext {
   readonly browser?: Browsers;
   /** Whether Self-Traces are on (ADR 0095); off when absent. */
   readonly selfTracesEnabled?: () => boolean;
+  /** This app's own Telemetry Reports (`main/telemetry`); absent in tests that don't need it. */
+  readonly clientTelemetry?: ClientTelemetry;
 }
 
 export type Handler<M extends RequestMethod> = (
@@ -333,6 +336,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...linkedDevicesHandlers,
   ...userAccessHandlers,
   ...telemetryHandlers,
+  ...clientTelemetryHandlers(ctx.clientTelemetry),
   ...memoryHandlers,
   ...vulnerabilitiesHandlers,
   ...exposureHandlers,

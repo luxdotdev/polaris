@@ -4,6 +4,9 @@ const notRegistered = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ code: Schema.Literal("not_registered") }))
 );
 
+/** `fetch`, or a narrower one such as Electron's `net.fetch` behind the system proxy. */
+export type TelemetryFetch = (url: string, init: RequestInit) => Promise<Response>;
+
 export type DeliveryResult =
   | { readonly outcome: "accepted" | "discard" | "not-registered" }
   | { readonly outcome: "retry"; readonly retryAfterMs: number };
@@ -44,7 +47,7 @@ const decodeChunk = Schema.decodeUnknownSync(Schema.Uint8Array);
 const permanentFailure = new Set([400, 401, 403, 409, 413, 422]);
 
 export const postTelemetry = async (
-  request: typeof fetch,
+  request: TelemetryFetch,
   url: string,
   body: string,
   signal: AbortSignal,

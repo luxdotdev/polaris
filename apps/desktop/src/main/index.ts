@@ -131,6 +131,7 @@ import { revealAppPath, updatePlatform, windowsAppId } from "./updates/platform.
 import { handleSquirrelStartup } from "./updates/squirrel.ts";
 import { frameDocuments, isFrameUrl } from "./frames.ts";
 import { readBundle } from "./pickApp.ts";
+import { startClientTelemetry } from "./telemetry/electron.ts";
 
 if (await handleSquirrelStartup(process.platform, process.argv, process.execPath)) app.exit(0);
 
@@ -643,9 +644,7 @@ const start = async () => {
       Promise.reject(new Error("host addresses aren't set up")),
   });
 
-  const cache = openSnapshotCache(app.getPath("userData"));
-
-  snapshotCache = cache;
+  const cache = (snapshotCache = openSnapshotCache(app.getPath("userData")));
   ipc = registerIpc({
     runtime,
     trusted,
@@ -658,6 +657,7 @@ const start = async () => {
         dismiss: () => saveSettings({ commandInstallDismissed: true }),
       }),
       selfTracesEnabled: selfTraces.enabled,
+      clientTelemetry: startClientTelemetry({ secureStorage, settings: () => settings }),
       browser: browsers,
       updates: currentUpdates,
       restartToUpdate,
@@ -742,11 +742,8 @@ const start = async () => {
   watchWindowCrashes(win.webContents, recordCrash);
 
   // The renderer holds Hosts for the cache up to 30 s; leaving the window writes them now.
-  const flushCache = () => {
-    const event: AppEvent = { kind: "cache-flush", id: 0 };
-
-    win.webContents.send(CHANNELS.app, event);
-  };
+  const flushCache = () =>
+    win.webContents.send(CHANNELS.app, { kind: "cache-flush", id: 0 } satisfies AppEvent);
 
   win.on("blur", flushCache);
   win.on("hide", flushCache);

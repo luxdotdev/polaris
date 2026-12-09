@@ -84,6 +84,8 @@ export interface TelemetryHost {
   readonly name: string;
   readonly colour: string;
   readonly telemetry: HostTelemetry;
+  /** This Desktop App's own row rather than a Host's ("This Mac · app"). */
+  readonly app?: boolean;
 }
 
 const ENVIRONMENT: Partial<Record<TelemetryOffReason, string>> = {
@@ -276,8 +278,15 @@ export interface IdRow {
   readonly offline: boolean;
 }
 
+const APP = " · app";
+
 const idRowsOf = (host: TelemetryHost): ReadonlyArray<IdRow> => {
-  const base = { name: host.name, colour: host.colour, offline: false };
+  const base = {
+    name: host.app ? `${host.name}${APP}` : host.name,
+    colour: host.colour,
+    offline: false,
+  };
+
   const t = host.telemetry;
 
   if (t.kind === "offline") return [{ ...base, key: host.key, fact: "", offline: true }];
@@ -295,7 +304,7 @@ const idRowsOf = (host: TelemetryHost): ReadonlyArray<IdRow> => {
   return t.ids.map((entry) => ({
     ...base,
     key: `${host.key}:${entry.processKind}`,
-    name: entry.processKind === "client" ? `${host.name} · app` : host.name,
+    name: entry.processKind === "client" ? `${host.name}${APP}` : host.name,
     fact: shortId(entry.installationId),
   }));
 };

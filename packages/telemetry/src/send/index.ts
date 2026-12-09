@@ -12,7 +12,7 @@ export {
 
 export { readPrivateFile, replacePrivateFile } from "./files.ts";
 
-export { type DeliveryResult, postTelemetry } from "./http.ts";
+export { type DeliveryResult, postTelemetry, type TelemetryFetch } from "./http.ts";
 
 export {
   identityFiles,

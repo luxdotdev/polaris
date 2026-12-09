@@ -14,7 +14,7 @@ import type {
   TelemetryReport,
 } from "../schema.ts";
 import type { SenderIdentity } from "./identity.ts";
-import { postTelemetry } from "./http.ts";
+import { postTelemetry, type TelemetryFetch } from "./http.ts";
 import { reportQueue } from "./queue.ts";
 
 export const HOUR_MS = 60 * 60 * 1000;
@@ -36,7 +36,7 @@ export interface DeliveryOptions {
   /** The Installation ID this process signs with (ADR 0142: one per Client and per Daemon). */
   readonly identity: SenderIdentity;
   readonly now: () => number;
-  readonly request?: typeof fetch;
+  readonly request?: TelemetryFetch;
   readonly reportUrl?: string;
   readonly registrationUrl?: string;
 }

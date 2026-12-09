@@ -19,7 +19,7 @@ import { writeClipboard } from "../../clipboard.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { saveProductTelemetry, useSettings } from "../store.ts";
 import { useUpdates } from "../updates/store.ts";
-import { resetInstallationIds, useTelemetryHosts } from "./data.ts";
+import { resetInstallationIds, useClientTelemetry, useTelemetryHosts } from "./data.ts";
 import { hourLabel, hourRange } from "./format.ts";
 import {
   effectiveTiers,
@@ -159,6 +159,17 @@ const LastReport = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> })
   );
 };
 
+/** "1 host", "2 hosts and this app", "this app". */
+const resetScope = (targets: ReadonlyArray<TelemetryHost>) => {
+  const hosts = targets.filter((t) => t.app !== true).length;
+  const app = targets.length > hosts;
+  const counted = hosts === 1 ? "1 host" : `${hosts} hosts`;
+
+  if (hosts === 0) return "this app";
+
+  return app ? `${counted} and this app` : counted;
+};
+
 const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) => {
   const rows = idRows(hosts);
   const targets = resettable(hosts);
@@ -177,7 +188,7 @@ const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHos
   };
 
   const status = asking
-    ? `New IDs on ${targets.length === 1 ? "1 host" : `${targets.length} hosts`}; earlier reports can’t be linked to them.`
+    ? `New IDs on ${resetScope(targets)}; earlier reports can’t be linked to them.`
     : (problem ?? "Linked to no account or to each other");
 
   return (
@@ -250,6 +261,7 @@ const useReleaseOnOpen = () => {
 export const TelemetryPage = () => {
   const info = sectionInfo("telemetry");
   const hosts = useTelemetryHosts();
+  const withApp = [...hosts, useClientTelemetry()];
   const settings = useSettings((s) => s.productTelemetry);
   const tiers = effectiveTiers(settings, useChannel());
 
@@ -286,8 +298,8 @@ export const TelemetryPage = () => {
       </SettingsCard>
       <WhatsSent />
       <SettingsGrid>
-        <LastReport hosts={hosts} />
-        <InstallationIds hosts={hosts} />
+        <LastReport hosts={withApp} />
+        <InstallationIds hosts={withApp} />
       </SettingsGrid>
       <NeverSent />
     </SettingsPage>

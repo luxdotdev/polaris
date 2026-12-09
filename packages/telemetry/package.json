@@ -8,9 +8,13 @@
     ".": "./src/index.ts",
     "./consent": "./src/consent.ts",
     "./fixtures": "./src/fixtures.ts",
+    "./histograms": "./src/histograms.ts",
     "./identity": "./src/identity/index.ts",
+    "./performanceClass": "./src/performanceClass.ts",
     "./query": "./src/query/index.ts",
-    "./send": "./src/send/index.ts"
+    "./schema": "./src/schema.ts",
+    "./send": "./src/send/index.ts",
+    "./send/files": "./src/send/files.ts"
   },
   "scripts": {
     "typecheck": "bun check -p .",
