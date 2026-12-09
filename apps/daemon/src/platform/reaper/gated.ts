@@ -1,9 +1,15 @@
-import { writeSync } from "node:fs";
+import { realpathSync, writeSync } from "node:fs";
 import * as Option from "effect/Option";
 import { childEnv } from "../../service/childEnv.ts";
 import { executableOf } from "../executable.ts";
 import { DARWIN_OWNER_READY } from "./launchArgs.ts";
-import { decodeControl, type ProcessStart, PROCESS_STARTED, STOP_PROCESS } from "./messages.ts";
+import {
+  decodeControl,
+  INVALID_GENERATOR_CWD,
+  type ProcessStart,
+  PROCESS_STARTED,
+  STOP_PROCESS,
+} from "./messages.ts";
 import type { Child } from "./tree.ts";
 
 interface Invocation {
@@ -12,7 +18,21 @@ interface Invocation {
   readonly args: ReadonlyArray<string>;
 }
 
+interface SpawnDirectory {
+  cwd?: string;
+}
+
 type Cleanup = (child: Child) => () => Promise<void | boolean>;
+
+const verifyCwd = (cwd: string, expected: string) => {
+  try {
+    process.chdir(cwd);
+
+    if (realpathSync.native(".") === expected) return;
+  } catch {}
+
+  throw new Error(INVALID_GENERATOR_CWD);
+};
 
 const launch = async (
   { cwd, program, args }: Invocation,
@@ -22,9 +42,15 @@ const launch = async (
   setup?: Cleanup
 ): Promise<number> => {
   if (stopped.aborted) return 0;
+  const expected = start.expectedCanonicalCwd;
+  const directory: SpawnDirectory = {};
+
+  // The generator inherits the directory we checked; do not pass its path back to spawn.
+  if (expected === undefined) directory.cwd = cwd;
+  else verifyCwd(cwd, expected);
 
   const child = Bun.spawn([executableOf(program), ...args], {
-    cwd,
+    ...directory,
     env: childEnv(start.env),
     windowsVerbatimArguments: start.windowsVerbatimArguments ?? false,
     detached,

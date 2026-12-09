@@ -5,10 +5,11 @@ import { pathOf } from "../../platform/executable.ts";
 import { encodePowershell, envValue, shellCommand, system32 } from "../../platform/processes.ts";
 import { collectWithRetirement } from "../../platform/reaper/command.ts";
 import { spawnOwnedProcess } from "../../platform/reaper/index.ts";
-import { PROCESS_STARTED } from "../../platform/reaper/messages.ts";
+import { INVALID_GENERATOR_CWD, PROCESS_STARTED } from "../../platform/reaper/messages.ts";
 import { childEnv, repositoryEnv } from "../../service/childEnv.ts";
 import { loginShell, programIn, windowsShell } from "../shell.ts";
 import type { TerminalEnvironment } from "../Terminals.ts";
+import { invalidDirectory } from "./directories.ts";
 import { abortError, failed } from "./errors.ts";
 import type { Retirement } from "./requests.ts";
 
@@ -98,6 +99,7 @@ const startGenerator = (script: Request["script"], cwd: string, mode: TerminalEn
       stdout: "pipe",
       stderr: "pipe",
       reportLaunch: true,
+      expectedCanonicalCwd: cwd,
       windowsVerbatimArguments:
         "windowsVerbatimArguments" in execution && execution.windowsVerbatimArguments === true,
     });
@@ -129,7 +131,11 @@ export const runGenerator = async (
           new Response(owned.child.stderr).text(),
         ]);
 
-        return status === PROCESS_STARTED ? { ...output, exitCode } : launchFailed();
+        if (status === PROCESS_STARTED) return { ...output, exitCode };
+
+        if (status === `${INVALID_GENERATOR_CWD}\n`) return invalidDirectory();
+
+        return launchFailed();
       },
       () => abortError(signal)
     );

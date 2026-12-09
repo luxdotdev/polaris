@@ -2,9 +2,10 @@ import { realpath, stat } from "node:fs/promises";
 import { TerminalCompletionError, type TerminalId } from "@polaris/protocol";
 import { Effect } from "effect";
 import { isWithin } from "../../files/fs.ts";
+import { INVALID_GENERATOR_CWD } from "../../platform/reaper/messages.ts";
 
 export const invalidDirectory = () =>
-  new TerminalCompletionError({ message: "Invalid generator cwd" });
+  new TerminalCompletionError({ message: INVALID_GENERATOR_CWD });
 
 export const resolveGeneratorDirectory = async (
   root: string,
