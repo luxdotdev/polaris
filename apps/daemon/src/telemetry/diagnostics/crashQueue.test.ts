@@ -96,10 +96,13 @@ test("profileDayStore enforces one capture per UTC day across restarts and reset
   expect(existsSync(path)).toBe(false);
 });
 
-test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at startup or while idle/off", () => {
-  const root = tempDir();
+test.each(["native", "Windows"])(
+  "lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at startup or while idle/off (%s cache paths)",
+  (cachePaths) => {
+    const root = tempDir();
 
-  const script = `
+    const script = String.raw`
+    const { win32 } = await import("node:path");
     const { EventEmitter } = await import("node:events");
     const { Effect } = await import("effect");
     const { PRODUCT_TELEMETRY_SETTING_KEY } = await import("@polaris/protocol");
@@ -107,7 +110,10 @@ test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at s
     const { DaemonDiagnostics, daemonDiagnosticsLayer } = await import("./src/telemetry/diagnostics/lazy.ts");
 
     const loaded = () => {
-      const keys = Object.keys(require.cache);
+      const cachePaths = ${JSON.stringify(cachePaths)};
+      const paths = Object.keys(require.cache);
+      const probePaths = cachePaths === "Windows" ? paths.map((path) => win32.normalize(path)) : paths;
+      const keys = probePaths.map((path) => path.replaceAll("\\", "/"));
       return {
         noble: keys.filter((k) => k.includes("@noble")).length,
         inspector: keys.some((k) => k.includes("inspector")),
@@ -163,47 +169,48 @@ test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at s
     console.log(JSON.stringify({ afterImports, afterOff, afterDev, afterHeld, afterIdleEnabled }));
   `;
 
-  const proc = Bun.spawnSync(["bun", "-e", script], {
-    cwd: join(import.meta.dir, "../../.."),
-    stderr: "pipe",
-    stdout: "pipe",
-  });
+    const proc = Bun.spawnSync(["bun", "-e", script], {
+      cwd: join(import.meta.dir, "../../.."),
+      stderr: "pipe",
+      stdout: "pipe",
+    });
 
-  if (proc.exitCode !== 0) {
-    throw new Error(`lazy probe failed: ${proc.stderr.toString()}`);
+    if (proc.exitCode !== 0) {
+      throw new Error(`lazy probe failed: ${proc.stderr.toString()}`);
+    }
+
+    const Snapshot = Schema.Struct({
+      noble: Schema.Number,
+      inspector: Schema.Boolean,
+      runtime: Schema.Boolean,
+      fatalMonitor: Schema.Boolean,
+      crashStack: Schema.Boolean,
+    });
+
+    const Probe = Schema.fromJsonString(
+      Schema.Struct({
+        afterImports: Snapshot,
+        afterOff: Snapshot,
+        afterDev: Snapshot,
+        afterHeld: Snapshot,
+        afterIdleEnabled: Snapshot,
+      })
+    );
+
+    const out = Schema.decodeUnknownSync(Probe)(proc.stdout.toString().trim());
+
+    const clean = {
+      noble: 0,
+      inspector: false,
+      runtime: false,
+      fatalMonitor: false,
+      crashStack: false,
+    };
+
+    expect(out.afterImports).toEqual(clean);
+    expect(out.afterOff).toEqual(clean);
+    expect(out.afterDev).toEqual(clean);
+    expect(out.afterHeld).toEqual(clean);
+    expect(out.afterIdleEnabled).toEqual({ ...clean, fatalMonitor: true, crashStack: true });
   }
-
-  const Snapshot = Schema.Struct({
-    noble: Schema.Number,
-    inspector: Schema.Boolean,
-    runtime: Schema.Boolean,
-    fatalMonitor: Schema.Boolean,
-    crashStack: Schema.Boolean,
-  });
-
-  const Probe = Schema.fromJsonString(
-    Schema.Struct({
-      afterImports: Snapshot,
-      afterOff: Snapshot,
-      afterDev: Snapshot,
-      afterHeld: Snapshot,
-      afterIdleEnabled: Snapshot,
-    })
-  );
-
-  const out = Schema.decodeUnknownSync(Probe)(proc.stdout.toString().trim());
-
-  const clean = {
-    noble: 0,
-    inspector: false,
-    runtime: false,
-    fatalMonitor: false,
-    crashStack: false,
-  };
-
-  expect(out.afterImports).toEqual(clean);
-  expect(out.afterOff).toEqual(clean);
-  expect(out.afterDev).toEqual(clean);
-  expect(out.afterHeld).toEqual(clean);
-  expect(out.afterIdleEnabled).toEqual({ ...clean, fatalMonitor: true, crashStack: true });
-});
+);

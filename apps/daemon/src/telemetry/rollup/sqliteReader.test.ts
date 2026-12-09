@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { chmodSync } from "node:fs";
+import { chmodSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentSession,
@@ -204,7 +204,9 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
 
           yield* waitUntilFolded;
 
-          // Replay concurrently while EventStore is STILL OPEN in WAL mode, with batchSize=2.
+          // The open EventStore has both sidecars and pages written after the WAL header.
+          expect(existsSync(`${stateDbPath}-shm`)).toBe(true);
+          expect(statSync(`${stateDbPath}-wal`).size).toBeGreaterThan(32);
           const liveReports = liveAcc.buildReports(META);
           const historicReports = foldStateSqlite(stateDbPath, META, { batchSize: 2 });
 
