@@ -33,6 +33,7 @@ export type SettingsSection =
   | "workspaces"
   | "editor"
   | "traces"
+  | "telemetry"
   | "memory"
   | "harnesses"
   | "constellations"

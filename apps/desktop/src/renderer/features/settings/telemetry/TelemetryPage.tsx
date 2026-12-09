@@ -1,0 +1,295 @@
+/**
+ * Settings → General → Product telemetry (ENG-1384; Paper T1/T1L; DESIGN.md, Product telemetry):
+ * where reports go, the three tiers for every Host, the last report, Installation IDs, and what is
+ * never sent. Opening it releases the notice's hold (ADR 0142).
+ */
+import {
+  SettingsButton,
+  SettingsCard,
+  SettingsGrid,
+  SettingsHostRow,
+  SettingsPage,
+  SettingsToggleRow,
+  SettingsWell,
+  ServerIcon,
+} from "@polaris/ui";
+import { useEffect, useRef, useState } from "react";
+import { polaris } from "../../bridge.ts";
+import { writeClipboard } from "../../clipboard.ts";
+import { sectionInfo } from "../model/sections.ts";
+import { saveProductTelemetry, useSettings } from "../store.ts";
+import { useUpdates } from "../updates/store.ts";
+import { resetInstallationIds, useTelemetryHosts } from "./data.ts";
+import { hourLabel, hourRange } from "./format.ts";
+import {
+  effectiveTiers,
+  hostNode,
+  idRows,
+  latestReport,
+  releaseHold,
+  resettable,
+  setTier,
+  type TelemetryHost,
+  type TelemetryTier,
+  tiersAside,
+  whereAside,
+  whereStatus,
+} from "./model.ts";
+import { WhereItGoes } from "./WhereItGoes.tsx";
+
+/** The docs table generated from the Report schema (ADR 0142, Schema only). */
+export const EVERY_METRIC_URL = "https://polaris.lux.dev/docs/telemetry#every-metric";
+
+const TIERS: ReadonlyArray<{
+  readonly tier: TelemetryTier;
+  readonly title: string;
+  readonly caption: string;
+}> = [
+  {
+    tier: "usageMetrics",
+    title: "Usage metrics",
+    caption:
+      "Which views and models you use, how fast turns stream, how much memory Polaris takes.",
+  },
+  {
+    tier: "crashReports",
+    title: "Crash reports",
+    caption: "Where Polaris’s own code failed, with paths and messages removed.",
+  },
+  {
+    tier: "cpuProfiles",
+    title: "CPU profiles",
+    caption:
+      "At most one a day, when Polaris runs slower than its budget. Off on Stable, on for Nightly.",
+  },
+];
+
+const NEVER_SENT = [
+  "Prompts, replies and tool output",
+  "Repo, branch, workspace and host names",
+  "Code, diffs and file contents",
+  "Error messages (only the kind of error)",
+  "File paths and URLs",
+  "Your account, email or IP address",
+];
+
+const useChannel = () => useUpdates((s) => s.view?.channel ?? "stable");
+
+const WhatsSent = () => {
+  const settings = useSettings((s) => s.productTelemetry);
+  const channel = useChannel();
+  const tiers = effectiveTiers(settings, channel);
+
+  return (
+    <SettingsCard
+      title="What’s sent"
+      aside={tiersAside(settings, channel)}
+      status="Applies to every host you connect. DO_NOT_TRACK or POLARIS_TELEMETRY=0 on a host turns all three off there."
+      action={
+        <SettingsButton
+          onClick={() => void polaris().request("shell.openExternal", { url: EVERY_METRIC_URL })}
+        >
+          Every metric
+        </SettingsButton>
+      }
+    >
+      <SettingsWell>
+        {TIERS.map(({ tier, title, caption }) => (
+          <SettingsToggleRow
+            key={tier}
+            title={title}
+            caption={caption}
+            checked={tiers[tier]}
+            onCheckedChange={(on) =>
+              void saveProductTelemetry((s) => setTier(s, channel, tier, on))
+            }
+          />
+        ))}
+      </SettingsWell>
+    </SettingsCard>
+  );
+};
+
+const LastReport = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) => {
+  const picked = latestReport(hosts);
+  const json = picked === null ? null : JSON.stringify(picked.report.report, null, 2);
+  const [copied, setCopied] = useState(false);
+
+  const status =
+    picked === null
+      ? "Nothing has left any host yet"
+      : picked.report.sentAt === null
+        ? `Queued on ${picked.host.name}, not sent yet`
+        : `Exactly what left ${picked.host.name}`;
+
+  return (
+    <SettingsCard
+      id="telemetry-last-report"
+      tabIndex={-1}
+      title="Last report"
+      aside={picked === null ? undefined : `${picked.host.name} · ${hourRange(picked.report.hour)}`}
+      status={copied ? "Copied" : status}
+      action={
+        json === null ? undefined : (
+          <SettingsButton onClick={() => void writeClipboard(json).then((ok) => setCopied(ok))}>
+            Copy
+          </SettingsButton>
+        )
+      }
+      className="outline-none"
+    >
+      {json === null ? (
+        <SettingsWell className="px-panel flex-1 justify-center py-6" rows={false}>
+          <p className="text-body text-text-default">No report yet</p>
+          <p className="text-caption text-text-subtle">
+            Each host rolls up its first hour and sends it once the hour ends.
+          </p>
+        </SettingsWell>
+      ) : (
+        <SettingsWell rows={false} className="flex-1">
+          <pre
+            data-testid="telemetry-report-json"
+            className="text-text-subtle px-panel py-panel max-h-[240px] overflow-auto font-mono text-[11px] leading-[18px] select-text"
+          >
+            {json}
+          </pre>
+        </SettingsWell>
+      )}
+    </SettingsCard>
+  );
+};
+
+const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) => {
+  const rows = idRows(hosts);
+  const targets = resettable(hosts);
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (asking) cancel.current?.focus();
+  }, [asking]);
+
+  const reset = async () => {
+    setAsking(false);
+    const failed = await resetInstallationIds(targets);
+    setProblem(failed.length === 0 ? null : `Couldn’t reset ${failed.join("; ")}`);
+  };
+
+  const status = asking
+    ? `New IDs on ${targets.length === 1 ? "1 host" : `${targets.length} hosts`}; earlier reports can’t be linked to them.`
+    : (problem ?? "Linked to no account or to each other");
+
+  return (
+    <SettingsCard
+      title="Installation IDs"
+      aside="Random · one per install"
+      status={status}
+      onKeyDown={(event) => {
+        if (asking && event.key === "Escape") {
+          event.stopPropagation();
+          setAsking(false);
+        }
+      }}
+      action={
+        asking ? (
+          <span className="flex items-center gap-2" data-slot="settings-confirm-row" data-asking="">
+            <SettingsButton ref={cancel} variant="ghost" onClick={() => setAsking(false)}>
+              Cancel
+            </SettingsButton>
+            <SettingsButton variant="danger" onClick={() => void reset()}>
+              Reset IDs
+            </SettingsButton>
+          </span>
+        ) : (
+          <SettingsButton disabled={targets.length === 0} onClick={() => setAsking(true)}>
+            Reset IDs
+          </SettingsButton>
+        )
+      }
+    >
+      <SettingsWell className="flex-1">
+        {rows.map((row) => (
+          <SettingsHostRow
+            key={row.key}
+            name={row.name}
+            colour={row.colour}
+            fact={row.fact}
+            offline={row.offline}
+          />
+        ))}
+      </SettingsWell>
+    </SettingsCard>
+  );
+};
+
+const NeverSent = () => (
+  <SettingsCard title="Never sent" aside="The schema has no field for any of these">
+    <SettingsWell rows={false} className="@container">
+      <ul className="px-panel grid grid-cols-1 gap-x-6 gap-y-2.5 py-[calc(var(--spacing-panel)+2px)] @[36rem]:grid-cols-2">
+        {NEVER_SENT.map((item) => (
+          <li key={item} className="text-body text-text-default">
+            {item}
+          </li>
+        ))}
+      </ul>
+    </SettingsWell>
+  </SettingsCard>
+);
+
+/** Opening the page counts as having seen what's sent: the notice's hold is released. */
+const useReleaseOnOpen = () => {
+  const held = useSettings((s) => s.productTelemetry.noticeDismissedAt === null);
+  const loaded = useSettings((s) => s.version !== "");
+
+  useEffect(() => {
+    if (loaded && held) void saveProductTelemetry((s) => releaseHold(s, new Date().toISOString()));
+  }, [loaded, held]);
+};
+
+export const TelemetryPage = () => {
+  const info = sectionInfo("telemetry");
+  const hosts = useTelemetryHosts();
+  const settings = useSettings((s) => s.productTelemetry);
+  const tiers = effectiveTiers(settings, useChannel());
+
+  useReleaseOnOpen();
+
+  return (
+    <SettingsPage
+      title={info.title}
+      blurb={info.blurb}
+      scope="All your hosts"
+      scopeIcon={<ServerIcon size={12} />}
+    >
+      <SettingsCard
+        title="Where it goes"
+        aside={whereAside(hosts, hourLabel)}
+        status={whereStatus(hosts, tiers)}
+        action={
+          <SettingsButton
+            onClick={() => {
+              const card = document.getElementById("telemetry-last-report");
+              card?.scrollIntoView({ block: "center" });
+              card?.focus();
+            }}
+          >
+            View last report
+          </SettingsButton>
+        }
+      >
+        <WhereItGoes
+          hosts={hosts.map((h) => hostNode(h, hourLabel))}
+          reports={tiers.usageMetrics || tiers.crashReports}
+          profiles={tiers.cpuProfiles}
+        />
+      </SettingsCard>
+      <WhatsSent />
+      <SettingsGrid>
+        <LastReport hosts={hosts} />
+        <InstallationIds hosts={hosts} />
+      </SettingsGrid>
+      <NeverSent />
+    </SettingsPage>
+  );
+};
