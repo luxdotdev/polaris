@@ -7,7 +7,11 @@ import {
   type TurnId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { isWatchNews, leadTurnContent } from "../constellation/delivery/watchContent.ts";
+import {
+  isLeadKickoffAction,
+  isWatchNews,
+  leadTurnContent,
+} from "../constellation/delivery/watchContent.ts";
 
 type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
 
@@ -31,6 +35,11 @@ export interface NavigatorWatch {
   readonly refusedAfterSequence: number | null;
   /** Ended Lead Turns not covered yet, even after they leave the Session snapshot. */
   readonly pending: ReadonlyMap<TurnId, PendingLeadTurn>;
+  /** Empty ends held apart from deliverable content until an exact reply receipt. */
+  readonly lateReplies: ReadonlyMap<TurnId, LateReply>;
+  /** Text the prose detector must still inspect even though the digest discarded its end. */
+  readonly proseCandidates: ReadonlyMap<TurnId, string>;
+  readonly kickoff: { readonly turnId: TurnId; readonly ownAction: boolean } | null;
   /** Exact Lead Turns that took a Navigator input, or their start times on older receipts. */
   readonly replyInputs: ReadonlySet<string>;
   /** Navigator inputs to the Lead whose receipt may still land after a Turn ends. */
@@ -57,6 +66,12 @@ interface PendingLeadTurn {
   readonly endedAt: string;
   readonly reply: boolean;
   readonly ceiling: boolean;
+}
+
+interface LateReply {
+  readonly endedAt: string;
+  readonly sessionId: SessionId;
+  readonly inputs: ReadonlySet<string>;
 }
 
 const replyStartKey = (sessionId: SessionId, at: string) => JSON.stringify([sessionId, at]);
@@ -114,25 +129,62 @@ export const foldEndedLeadTurn = (
     watch.replyInputs.has(replyTurnKey(sessionId, id)) ||
     watch.replyInputs.has(replyStartKey(sessionId, startedAt));
 
-  const content = leadTurnContent(event, watch.newsRevision > watch.coveredNewsRevision);
+  const kickoff = watch.kickoff?.turnId === id ? watch.kickoff : null;
 
-  if (content === "empty" && !reply && watch.inFlightInputs.size === 0) return watch;
+  const content = leadTurnContent(
+    event,
+    watch.newsRevision > watch.coveredNewsRevision,
+    kickoff?.ownAction
+  );
+
+  const proseCandidates =
+    event.replyWithoutPreview === true && !watch.filed.has(id)
+      ? new Map(watch.proseCandidates).set(id, endedAt)
+      : watch.proseCandidates;
+
+  const next =
+    kickoff === null && proseCandidates === watch.proseCandidates
+      ? watch
+      : { ...watch, kickoff: kickoff === null ? watch.kickoff : null, proseCandidates };
+
+  if (content !== "empty" || reply)
+    return {
+      ...next,
+      pending: new Map(next.pending).set(id, { endedAt, reply, ceiling: content === "ceiling" }),
+    };
+
+  if (next.inFlightInputs.size === 0) return next;
 
   return {
-    ...watch,
-    pending: new Map(watch.pending).set(id, { endedAt, reply, ceiling: content === "ceiling" }),
+    ...next,
+    lateReplies: new Map(next.lateReplies).set(id, {
+      endedAt,
+      sessionId,
+      inputs: next.inFlightInputs,
+    }),
   };
 };
 
 /** Continue reopens the same Turn ID: only its next end can join the digest. */
 export const foldReopenedLeadTurn = (watch: NavigatorWatch, id: TurnId): NavigatorWatch => {
-  if (!watch.pending.has(id) && !watch.watched.has(id)) return watch;
+  if (
+    !watch.pending.has(id) &&
+    !watch.watched.has(id) &&
+    !watch.lateReplies.has(id) &&
+    !watch.proseCandidates.has(id)
+  )
+    return watch;
   const pending = new Map(watch.pending);
   const watched = new Set(watch.watched);
   pending.delete(id);
   watched.delete(id);
 
-  return { ...watch, pending, watched };
+  const lateReplies = new Map(watch.lateReplies);
+  const proseCandidates = new Map(watch.proseCandidates);
+  lateReplies.delete(id);
+  proseCandidates.delete(id);
+
+  return { ...watch, pending, watched, lateReplies, proseCandidates };
 };
 
 export const userQuestionKey = (attemptId: string, questionId: string) =>
@@ -261,18 +313,51 @@ const foldReplyInput = (
   { id, sessionId, at, turnId }: Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>
 ): NavigatorWatch => {
   const key = turnId === undefined ? replyStartKey(sessionId, at) : replyTurnKey(sessionId, turnId);
-  const ended = turnId === undefined ? undefined : watch.pending.get(turnId);
   const inFlightInputs = new Set(watch.inFlightInputs);
   inFlightInputs.delete(id);
+  const lateReplies = new Map(watch.lateReplies);
+  const pending = new Map(watch.pending);
+  const ended = turnId === undefined ? undefined : pending.get(turnId);
+
+  if (ended !== undefined && turnId !== undefined && !ended.reply)
+    pending.set(turnId, { ...ended, reply: true });
+
+  for (const [candidateId, candidate] of lateReplies) {
+    if (candidate.sessionId === sessionId && candidate.inputs.has(id) && candidateId === turnId) {
+      pending.set(candidateId, { endedAt: candidate.endedAt, ceiling: false, reply: true });
+      lateReplies.delete(candidateId);
+    } else if (![...candidate.inputs].some((input) => inFlightInputs.has(input)))
+      lateReplies.delete(candidateId);
+  }
 
   return {
     ...watch,
     inFlightInputs,
     replyInputs: new Set([...watch.replyInputs, key]),
-    pending:
-      ended === undefined || turnId === undefined
-        ? watch.pending
-        : new Map(watch.pending).set(turnId, { ...ended, reply: true }),
+    pending,
+    lateReplies,
+  };
+};
+
+const foldFiledQuestion = (
+  watch: NavigatorWatch,
+  { notification: { item } }: Extract<ConstellationEvent, { _tag: "NotificationQueued" }>,
+  at: string
+): NavigatorWatch => {
+  if (!Predicate.isTagged(item, "Question")) return watch;
+
+  const proseCandidates = new Map(watch.proseCandidates);
+
+  if (item.leadTurnId != null) proseCandidates.delete(item.leadTurnId);
+
+  return {
+    ...watch,
+    proseCandidates,
+    filed: item.leadTurnId == null ? watch.filed : new Set([...watch.filed, item.leadTurnId]),
+    asked:
+      item.routedTo === "navigator"
+        ? new Map(watch.asked).set(userQuestionKey(item.attemptId, item.question.id), at)
+        : watch.asked,
   };
 };
 
@@ -283,20 +368,7 @@ const foldActiveWatch = (
   lead: SessionId,
   sent: ReadonlyMap<string, OperatorMessage>
 ): NavigatorWatch => {
-  if (Predicate.isTagged(event, "NotificationQueued")) {
-    const { item } = event.notification;
-
-    if (!Predicate.isTagged(item, "Question")) return watch;
-
-    return {
-      ...watch,
-      filed: item.leadTurnId == null ? watch.filed : new Set([...watch.filed, item.leadTurnId]),
-      asked:
-        item.routedTo === "navigator"
-          ? new Map(watch.asked).set(userQuestionKey(item.attemptId, item.question.id), at)
-          : watch.asked,
-    };
-  }
+  if (Predicate.isTagged(event, "NotificationQueued")) return foldFiledQuestion(watch, event, at);
 
   if (
     Predicate.isTagged(event, "WorkerInputDelivered") &&
@@ -305,9 +377,13 @@ const foldActiveWatch = (
   )
     return foldReplyInput(watch, event);
 
-  if (Predicate.isTagged(event, "OperatorMessageSent") && event.detectedQuestion !== undefined)
+  if (Predicate.isTagged(event, "OperatorMessageSent") && event.detectedQuestion !== undefined) {
+    const proseCandidates = new Map(watch.proseCandidates);
+    proseCandidates.delete(event.detectedQuestion.turnId);
+
     return {
       ...watch,
+      proseCandidates,
       detected: new Set([...watch.detected, detectedQuestionKey(event.detectedQuestion)]),
       signals: new Map(watch.signals).set(event.revision, {
         cause: "apparent user question",
@@ -316,6 +392,7 @@ const foldActiveWatch = (
         immediate: true,
       }),
     };
+  }
 
   if (
     Predicate.isTagged(event, "OperatorMessageSent") &&
@@ -341,6 +418,12 @@ export const foldNavigatorWatch = (
   if (Predicate.isTagged(event, "NavigatorAttached"))
     return {
       pending: new Map(),
+      lateReplies: new Map(),
+      proseCandidates: new Map(),
+      kickoff:
+        event.kickoffTurnId === undefined
+          ? null
+          : { turnId: event.kickoffTurnId, ownAction: false },
       replyInputs: new Set(),
       inFlightInputs: new Set(),
       newsRevision: event.revision,
@@ -370,5 +453,12 @@ export const foldNavigatorWatch = (
 
   const latest = isWatchNews(event) ? { ...watch, newsRevision: event.revision } : watch;
 
-  return foldActiveWatch(latest, event, at, lead, sent);
+  const kickoff = latest.kickoff;
+
+  const next =
+    kickoff !== null && !kickoff.ownAction && isLeadKickoffAction(event)
+      ? { ...latest, kickoff: { ...kickoff, ownAction: true } }
+      : latest;
+
+  return foldActiveWatch(next, event, at, lead, sent);
 };

@@ -3,41 +3,42 @@ import {
   Attempt,
   AttemptCause,
   AttemptId,
-  Constellation,
-  ConstellationId,
   ConstellationNotification,
   ConstellationQuestion,
-  ConstellationSettings,
   NotificationItem,
   Task,
   TaskId,
 } from "../../../protocol/src/constellation/domain.ts";
 import { MessageTarget } from "../../../protocol/src/constellation/commands.ts";
-import { Turn } from "../../../protocol/src/domain.ts";
 import { DomainEvent } from "../../../protocol/src/events.ts";
-import { HostId, SessionId, TurnId, WorkspaceId } from "../../../protocol/src/ids.ts";
+import { SessionId, TurnId } from "../../../protocol/src/ids.ts";
 import { SessionNotification } from "../../../protocol/src/notification.ts";
 import { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import { decodeConstellationTrace, type ConstellationTrace } from "./index.ts";
 import { expectVerdicts } from "./harness.testing.ts";
 
-const host = HostId.make("lead-host");
-
-const lead = SessionId.make("lead");
-
-const navigator = SessionId.make("navigator");
+import {
+  attached,
+  batch,
+  ceiling,
+  constellationId,
+  direct,
+  graph,
+  host,
+  lead,
+  navigator,
+  started,
+  time,
+  trace,
+  turn,
+  watch,
+} from "./navigator.testing.ts";
 
 const worker = SessionId.make("worker");
-
-const constellationId = ConstellationId.make("graph");
 
 const attemptId = AttemptId.make("attempt");
 
 const E = DomainEvent.cases;
-
-const time = "2026-10-01T00:00:00Z";
-
-const graph = { constellationId, revision: 1 };
 
 const task = new Task({
   id: TaskId.make("A"),
@@ -48,29 +49,6 @@ const task = new Task({
   revision: 1,
   canceled: false,
 });
-
-const attached = E.NavigatorAttached.make({ ...graph, sessionId: navigator });
-
-const started = [
-  E.ConstellationStarted.make({
-    ...graph,
-    constellation: new Constellation({
-      id: constellationId,
-      workspaceId: WorkspaceId.make("workspace"),
-      hostId: host,
-      leadSessionId: lead,
-      name: "Graph",
-      state: "planning",
-      revision: 0,
-      settings: new ConstellationSettings({ navigator: true }),
-      tasks: [],
-      attempts: [],
-      pendingNotifications: [],
-      createdAt: time,
-      updatedAt: time,
-    }),
-  }),
-];
 
 const running = [
   E.TaskDeclared.make({ ...graph, task }),
@@ -100,85 +78,10 @@ const began = E.AttemptStarted.make({
   }),
 });
 
-const turn = (
-  id: string,
-  sessionId: SessionId,
-  trigger: TurnTrigger | null = null,
-  endedAt: string | null = null,
-  overrides: Partial<
-    Pick<
-      Turn,
-      "status" | "finalWatchInterrupted" | "interruptRequestedAt" | "prompt" | "replyPreview"
-    >
-  > = {}
-) =>
-  new Turn({
-    id: TurnId.make(id),
-    sessionId,
-    index: 1,
-    prompt: "",
-    trigger,
-    attachments: [],
-    model: null,
-    effort: null,
-    status: endedAt === null ? "working" : "completed",
-    checkpointBefore: null,
-    checkpointAfter: null,
-    startedAt: time,
-    endedAt,
-    ...overrides,
-  });
-
 const leadTurnEnded = (id: string) =>
   E.TurnEnded.make({
     turn: turn(id, lead, null, time),
   });
-
-const ceiling = new Date(Date.parse(time) + 30 * 60_000).toISOString();
-
-/** A Watch Turn as it is committed: the Turn begins on the Navigator with the event that records it. */
-const watch = (
-  id: string,
-  leadTurns: ReadonlyArray<string>,
-  begins = true,
-  at = ceiling,
-  final = false,
-  retry?: number
-) => {
-  const leadTurnIds = leadTurns.map((t) => TurnId.make(t));
-
-  const receipt = {
-    ...graph,
-    navigatorSessionId: navigator,
-    turnId: TurnId.make(id),
-    leadTurnIds,
-    steered: false,
-    at,
-  };
-
-  const recorded = E.NavigatorWatched.make(
-    retry === undefined ? receipt : { ...receipt, preparedRevision: retry }
-  );
-
-  const triggerFields = { constellationId, leadTurnIds, sinceRevision: 1 };
-
-  const trigger = TurnTrigger.cases.WatchTurn.make(
-    final ? { ...triggerFields, final } : triggerFields
-  );
-
-  return begins
-    ? [E.TurnStarted.make({ turn: turn(id, navigator, trigger) }), recorded]
-    : [recorded];
-};
-
-const direct = E.OperatorMessageSent.make({
-  ...graph,
-  id: "direct",
-  authority: "conversation",
-  target: MessageTarget.cases.Navigator.make({}),
-  text: "Check the input format.",
-  by: "lead",
-});
 
 const completed = E.ConstellationStateChanged.make({ ...graph, state: "completed" });
 
@@ -217,14 +120,6 @@ const answer = (by: "user" | "lead" | "navigator") =>
   });
 
 const escalated = E.QuestionEscalated.make({ ...graph, attemptId, questionId: "q1" });
-
-const batch = (events: ReadonlyArray<DomainEvent>) => ({ hostId: host, events });
-
-const trace = (batches: ConstellationTrace["batches"]): ConstellationTrace => ({
-  version: 1,
-  ownerHostId: host,
-  batches,
-});
 
 const navigated = [batch([...started, attached]), batch(running)];
 

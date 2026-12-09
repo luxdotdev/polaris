@@ -10,6 +10,7 @@ import {
   type HarnessSelection,
   SessionId,
   Starter,
+  TurnId,
 } from "@polaris/protocol";
 import { Effect, Option, Predicate, Schema } from "effect";
 import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
@@ -137,8 +138,13 @@ export const decideNavigatorStart = (
 
   const d = new GraphDecision(record, ctx);
   d.events.push(started);
+  const kickoffTurnId = TurnId.make(`${leadId}:brief`);
   d.emit(
-    ConstellationEvent.cases.NavigatorAttached.make({ ...d.fields(), sessionId: navigator.id })
+    ConstellationEvent.cases.NavigatorAttached.make({
+      ...d.fields(),
+      sessionId: navigator.id,
+      kickoffTurnId,
+    })
   );
   plan(d, command);
 
@@ -173,7 +179,7 @@ export const decideNavigatorStart = (
       ? defaultLeadBrief(command.start.name, navigator)
       : `${NAVIGATED_LEAD_QUESTIONS}\n\n${command.start.brief}`,
     ctx.now,
-    `${leadId}:brief`
+    kickoffTurnId
   );
 
   const first = decideSession(fresh, { type: "turn.send", turn });

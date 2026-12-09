@@ -14,8 +14,10 @@ Handover commits `LeadHandoverRequested` and returns immediately, including a ca
 
 With a Navigator attached (ADR 0124), ended Lead Turns accumulate in a separate digest. A
 question routed to the Navigator, escalation, direct Lead message or reply, handover, Loop stop or completion wakes
-it; routine news waits until 30 minutes from the first eligible end. An empty end adds nothing;
-a digest-triggered status reply without news rides the next Watch but does not arm one. Nonblocking signals
+it; routine news waits until 30 minutes from the first eligible end. An empty end adds nothing
+unless a Navigator input receipt identifies that exact Turn. Status replies on a digest-triggered
+Turn or a kickoff with only the Lead's own graph changes ride the next Watch without arming one.
+A conversational reply or reportable news, including a user plan change or Accept, sets the ceiling. Nonblocking signals
 use the short debounce and a blocking question skips it. A due window that cannot start or steer
 a Turn waits for the Navigator's next Session event with no repeating timer. A standalone Watch
 commits `NavigatorWatched` and `TurnStarted` together. A steer first commits its intent and exact
@@ -31,6 +33,7 @@ a restart does not move the deadline. The Lead's own send-backs, answers and Log
 in history and are not queued back to the Lead as digest news. Clients without `constellation.navigator` receive both triggers as null
 (`engine/triggerCompat.ts`).
 
-An attached Lead asks the user through `ask`. `proseBackstop.ts` checks pending Lead replies
-for an unfiled question. A detection is recorded with its Turn end, wakes the Navigator, and
-queues a re-ask note for the Lead. Startup rechecks unwatched ends if interrupted before detection.
+An attached Lead asks the user through `ask`. `proseBackstop.ts` checks the Lead's full Turn
+items for an unfiled question, including replies that never produced a preview or joined the
+routine digest. A detection is tied to its Turn end, wakes the Navigator, and queues a re-ask
+note for the Lead. Startup rechecks candidates if interrupted before detection.

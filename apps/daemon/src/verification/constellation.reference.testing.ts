@@ -118,7 +118,12 @@ export interface Reference {
   navigatorInputs: Set<string>;
   leadReceipts: Delivery[];
   /** Lead Turn ends not yet watched, and which ones are direct replies. */
-  unwatched: Map<TurnId, { endedAt: string; reply: boolean }>;
+  unwatched: Map<TurnId, { endedAt: string; reply: boolean; ceiling: boolean }>;
+  deferredEnds: Map<TurnId, { sessionId: string; endedAt: string; inputs: string[] }>;
+  outstandingInputs: Set<string>;
+  kickoffId: TurnId | undefined;
+  kickoffChangedByLead: boolean;
+  externalUpdate: boolean;
   watched: Set<string>;
   /** Questions to the user asked under a Navigator and not yet covered by a Watch Turn. */
   routed: Set<string>;
@@ -144,6 +149,11 @@ export const emptyReference = (): Reference => ({
   navigatorInputs: new Set(),
   leadReceipts: [],
   unwatched: new Map(),
+  deferredEnds: new Map(),
+  outstandingInputs: new Set(),
+  kickoffId: undefined,
+  kickoffChangedByLead: false,
+  externalUpdate: false,
   watched: new Set(),
   routed: new Set(),
   questions: new Map(),
@@ -252,6 +262,7 @@ const watch = (ref: Reference, navigator: string, turns: ReadonlyArray<TurnId>) 
   ref.routed.clear();
   ref.finalNavigator = null;
   ref.navigatorSignal = false;
+  ref.externalUpdate = false;
 
   for (const turn of turns) {
     if (!ref.unwatched.delete(turn)) throw new Error("reference: Lead Turn watched twice");
@@ -290,27 +301,47 @@ const answer = (
   question.answeredBy = by;
 };
 
+const endLeadTurn = (ref: Reference, event: Extract<DomainEvent, { _tag: "TurnEnded" }>) => {
+  const { id, sessionId, startedAt, endedAt, status, replyPreview, trigger, idleCompaction } =
+    event.turn;
+
+  if (sessionId !== ref.lead || endedAt === null || ref.watched.has(id) || ref.unwatched.has(id))
+    return;
+
+  const reply = ref.leadReceipts.some(
+    (receipt) =>
+      receipt.sessionId === sessionId &&
+      (receipt.turnId === undefined ? receipt.at === startedAt : receipt.turnId === id)
+  );
+
+  const ownKickoff = ref.kickoffId === id && ref.kickoffChangedByLead;
+
+  const significant =
+    event.replyPreviewKnown !== true || status !== "completed" || ref.externalUpdate;
+
+  const conversational = !ownKickoff && trigger == null && idleCompaction !== true;
+
+  if (ref.kickoffId === id) ref.kickoffId = undefined;
+
+  if (significant || reply || replyPreview != null)
+    ref.unwatched.set(id, {
+      endedAt,
+      reply,
+      ceiling: significant || (replyPreview != null && conversational),
+    });
+  else if (ref.outstandingInputs.size > 0)
+    ref.deferredEnds.set(id, { sessionId, endedAt, inputs: [...ref.outstandingInputs] });
+};
+
 /** A still-open Lead Turn cannot join the digest, even if Continue reused its ID. */
 const leadTurn = (ref: Reference, domain: DomainEvent) => {
   if (ref.navigator === null) return;
 
-  if (Predicate.isTagged(domain, "TurnEnded")) {
-    const { id, sessionId, startedAt, endedAt } = domain.turn;
-
-    if (sessionId !== ref.lead || endedAt === null || ref.watched.has(id) || ref.unwatched.has(id))
-      return;
-
-    const reply = ref.leadReceipts.some(
-      (receipt) =>
-        receipt.sessionId === sessionId &&
-        (receipt.turnId === undefined ? receipt.at === startedAt : receipt.turnId === id)
-    );
-
-    ref.unwatched.set(id, { endedAt, reply });
-  }
+  if (Predicate.isTagged(domain, "TurnEnded")) endLeadTurn(ref, domain);
 
   if (Predicate.isTagged(domain, "TurnStarted") && domain.turn.sessionId === ref.lead) {
     ref.unwatched.delete(domain.turn.id);
+    ref.deferredEnds.delete(domain.turn.id);
     ref.watched.delete(domain.turn.id);
   }
 };
@@ -319,8 +350,18 @@ const recordLeadReceipt = (ref: Reference, event: Delivery) => {
   if (ref.navigator === null || event.sessionId !== ref.lead || !ref.navigatorInputs.has(event.id))
     return;
   ref.leadReceipts.push(event);
+  ref.outstandingInputs.delete(event.id);
 
-  // Only an exact receipt can correlate an end already folded.
+  for (const [id, end] of ref.deferredEnds) {
+    const matches =
+      event.sessionId === end.sessionId && end.inputs.includes(event.id) && event.turnId === id;
+
+    if (matches) ref.unwatched.set(id, { endedAt: end.endedAt, reply: true, ceiling: false });
+
+    if (matches || end.inputs.every((input) => !ref.outstandingInputs.has(input)))
+      ref.deferredEnds.delete(id);
+  }
+
   const end = event.turnId === undefined ? undefined : ref.unwatched.get(event.turnId);
 
   if (end !== undefined) end.reply = true;
@@ -407,6 +448,47 @@ const leadDecisionNotice = (ref: Reference, item: import("@polaris/protocol").No
   );
 };
 
+const trackNavigatorNews = (ref: Reference, event: ConstellationEvent) => {
+  if (ref.navigator === null) return;
+
+  const from = ConstellationEvent.matchOrElse(
+    event,
+    {
+      TaskDeclared: ({ by }) => by,
+      TaskEdited: ({ by }) => by,
+      AttemptAccepted: ({ by }) => by,
+      AttemptRejected: ({ by }) => (by === "lead" ? "lead" : "user"),
+      OperatorMessageSent: ({ by, target }) =>
+        by === "navigator" && !Predicate.isTagged(target, "Lead") ? "user" : by,
+      LogbookNoted: ({ author }) => (author === "lead" ? "lead" : "user"),
+      NotificationQueued: ({ notification }) =>
+        Predicate.isTagged(notification.item, "Question") ? "user" : null,
+    },
+    () => null
+  );
+
+  if (from === "lead") ref.kickoffChangedByLead = true;
+
+  if (
+    from === "user" ||
+    Predicate.isTagged(event, "AttemptClaimed") ||
+    Predicate.isTagged(event, "ClaimApproved") ||
+    Predicate.isTagged(event, "AttemptBlocked") ||
+    Predicate.isTagged(event, "AttemptFresh") ||
+    Predicate.isTagged(event, "AttemptInterrupted") ||
+    Predicate.isTagged(event, "AttemptProgressed") ||
+    Predicate.isTagged(event, "AttemptSettled") ||
+    Predicate.isTagged(event, "AttemptStale") ||
+    Predicate.isTagged(event, "ConstellationStateChanged") ||
+    Predicate.isTagged(event, "InspectionRecorded") ||
+    Predicate.isTagged(event, "LoopRoundStarted") ||
+    Predicate.isTagged(event, "LoopExited") ||
+    Predicate.isTagged(event, "PeerMessage") ||
+    Predicate.isTagged(event, "TaskProposed")
+  )
+    ref.externalUpdate = true;
+};
+
 /** Independent abstract fold: it retains only the state checked by the model properties. */
 export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>) => {
   for (const domain of events) {
@@ -416,6 +498,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
 
     if (event === null) continue;
     ref.revision = event.revision;
+    trackNavigatorNews(ref, event);
     ConstellationEvent.match(event, {
       ConstellationStarted: (e) => {
         ref.state = e.constellation.state;
@@ -556,7 +639,11 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         }
       },
       OperatorMessageSent: (e) => {
-        if (e.by === "navigator") ref.navigatorInputs.add(e.id);
+        if (e.by === "navigator") {
+          ref.navigatorInputs.add(e.id);
+
+          if (Predicate.isTagged(e.target, "Lead")) ref.outstandingInputs.add(e.id);
+        }
 
         if (Predicate.isTagged(e.target, "Navigator")) {
           if (ref.navigator === null || (e.by !== "lead" && e.detectedQuestion === undefined))
@@ -576,7 +663,10 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       OperatorMessageRouted: () => {},
       OperatorMessageResolved: () => {},
       PeerMessage: () => {},
-      NavigatorAttached: (e) => attachNavigator(ref, e.sessionId),
+      NavigatorAttached: (e) => {
+        attachNavigator(ref, e.sessionId);
+        ref.kickoffId = e.kickoffTurnId;
+      },
       NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId, e.reason, e.finalWatch === true),
       NavigatorWatched: (e) => {
         if (e.phase === undefined) watch(ref, e.navigatorSessionId, e.leadTurnIds);

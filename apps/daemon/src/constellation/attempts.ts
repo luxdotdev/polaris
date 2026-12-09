@@ -521,6 +521,7 @@ const accept = (
       ...d.fields(),
       attemptId: attempt.id,
       attemptRevision: attempt.revision + 1,
+      by: d.ctx.binding.kind === "user" ? "user" : "lead",
       mergedHead: action.mergedHead,
       acceptedInLoop: acceptanceLoop(attempt),
       receipts,

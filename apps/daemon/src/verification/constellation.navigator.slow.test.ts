@@ -491,7 +491,9 @@ const watch = Effect.fnUntraced(function* (sim: Sim, expire: boolean) {
   const how = route(sim, final);
 
   const dueLead = [...sim.ref.unwatched.values()].some(
-    ({ endedAt, reply }) => now - Date.parse(endedAt) >= (reply ? 2000 : 30 * 60_000)
+    ({ endedAt, reply, ceiling }) =>
+      (reply && now - Date.parse(endedAt) >= 2000) ||
+      (ceiling && now - Date.parse(endedAt) >= 30 * 60_000)
   );
 
   const expected =
@@ -861,7 +863,7 @@ test("a typed question wakes the Navigator, and restart retries the same Watch T
 });
 
 test("a working Navigator that can be steered hears the window inside its Turn", async () => {
-  const sim = await play([5, 4, 8, 18, 8], { canSteer: true });
+  const sim = await play([5, 4, 18, 4, 18, 8], { canSteer: true });
 
   expect(watches(sim).map((e) => e.steered)).toEqual([true]);
 });

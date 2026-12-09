@@ -1,0 +1,114 @@
+import { setDefaultTimeout, test } from "bun:test";
+import { MessageTarget } from "../../../protocol/src/constellation/commands.ts";
+import { DomainEvent } from "../../../protocol/src/events.ts";
+import { TurnId } from "../../../protocol/src/ids.ts";
+import { expectVerdicts } from "./harness.testing.ts";
+import {
+  attached,
+  batch,
+  direct,
+  graph,
+  lead,
+  started,
+  time,
+  trace,
+  turn,
+  watch,
+} from "./navigator.testing.ts";
+
+const E = DomainEvent.cases;
+
+setDefaultTimeout(600_000);
+
+test("previewless apparent questions wake without admitting a routine digest end", async () => {
+  const ended = E.TurnEnded.make({
+    replyPreviewKnown: true,
+    replyWithoutPreview: true,
+    turn: turn("question", lead, null, time),
+  });
+
+  const detected = E.OperatorMessageSent.make({
+    ...graph,
+    id: "detected",
+    authority: "conversation",
+    target: MessageTarget.cases.Navigator.make({}),
+    text: "Which option do you want?",
+    detectedQuestion: { turnId: ended.turn.id, endedAt: time },
+  });
+
+  const start = batch([...started, attached]);
+
+  await expectVerdicts([
+    [
+      "candidate alone is not eligible",
+      trace([start, batch([ended]), batch(watch("early", []))]),
+      false,
+    ],
+    [
+      "detected question wakes",
+      trace([
+        start,
+        batch([ended]),
+        batch([detected]),
+        batch(watch("question-watch", [], true, time)),
+      ]),
+      true,
+    ],
+  ]);
+});
+
+test("late Navigator receipts only promote the matching empty Lead end", async () => {
+  const empty = E.TurnEnded.make({
+    replyPreviewKnown: true,
+    turn: turn("empty", lead, null, time),
+  });
+
+  const input = E.OperatorMessageSent.make({
+    ...graph,
+    id: "nav-input",
+    authority: "conversation",
+    target: MessageTarget.cases.Lead.make({}),
+    text: "Check this alternative.",
+    by: "navigator",
+  });
+
+  const fields = { ...graph, id: input.id, sessionId: lead, at: time };
+
+  const receipt = (turnId: string) =>
+    E.WorkerInputDelivered.make({ ...fields, turnId: TurnId.make(turnId) });
+
+  const queued = [batch([...started, attached]), batch([input]), batch([empty])];
+
+  await expectVerdicts([
+    [
+      "an unrelated end cannot join before a receipt",
+      trace([...queued, batch([direct]), batch(watch("early", ["empty"], true, time))]),
+      false,
+    ],
+    [
+      "an unrelated receipt leaves the digest empty",
+      trace([
+        ...queued,
+        batch([receipt("other")]),
+        batch([direct]),
+        batch(watch("other", [], true, time)),
+      ]),
+      true,
+    ],
+    [
+      "a legacy receipt cannot retroactively promote an empty end",
+      trace([
+        ...queued,
+        batch([E.WorkerInputDelivered.make(fields)]),
+        batch([direct]),
+        batch(watch("legacy", [], true, time)),
+      ]),
+      true,
+    ],
+    [
+      "an exact receipt promotes and wakes",
+      trace([...queued, batch([receipt("empty")]), batch(watch("reply", ["empty"], true, time))]),
+      true,
+    ],
+  ]);
+});

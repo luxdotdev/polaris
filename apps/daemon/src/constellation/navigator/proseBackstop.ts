@@ -19,10 +19,12 @@ const unfiled = (record: ConstellationRecord | undefined, turnId: TurnId) => {
     record.watch.filed.has(turnId)
   )
     return null;
-  const turn = record.watch.pending.get(turnId);
 
-  if (turn === undefined) return null;
-  const detected = { turnId, endedAt: turn.endedAt };
+  const endedAt =
+    record.watch.proseCandidates.get(turnId) ?? record.watch.pending.get(turnId)?.endedAt;
+
+  if (endedAt === undefined) return null;
+  const detected = { turnId, endedAt };
 
   return record.watch.detected.has(detectedQuestionKey(detected)) ? null : detected;
 };
@@ -74,7 +76,7 @@ export const detectLeadQuestion = Effect.fnUntraced(function* (
           authority: "conversation",
           target: MessageTarget.cases.Navigator.make({}),
           text:
-            reply.length <= 4_000 ? reply : `${reply.slice(0, 2_000)}…\n\n${reply.slice(-2_000)}`,
+            reply.length <= 4_000 ? reply : `${reply.slice(0, 1_997)}…\n\n${reply.slice(-2_000)}`,
           detectedQuestion: detected,
         })
       );

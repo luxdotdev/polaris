@@ -55,7 +55,11 @@ const task = { ...graph, taskId: TaskId, taskRevision: Revision };
 
 const loop = { ...graph, taskId: TaskId, round: RoundNumber, at: Timestamp };
 
-const loopActor = { by: Schema.Literals(["user", "lead"]), actor: optionalNullable(Actor) };
+const role = Schema.Literals(["user", "lead"]);
+
+const loopActor = { by: role, actor: optionalNullable(Actor) };
+
+const planAuthor = { by: Schema.optionalKey(role) };
 
 /** Field sets shared with DomainEvent so persisted and streamed events use one codec. */
 export const constellationEventFields = {
@@ -87,8 +91,8 @@ export const constellationEventFields = {
     leadCheckout: optionalNullable(Schema.NonEmptyString),
     unmerged: Schema.Array(TaskId),
   },
-  TaskDeclared: { ...graph, task: Schema.suspend(() => Task) },
-  TaskEdited: { ...graph, task: Schema.suspend(() => Task) },
+  TaskDeclared: { ...graph, ...planAuthor, task: Schema.suspend(() => Task) },
+  TaskEdited: { ...graph, ...planAuthor, task: Schema.suspend(() => Task) },
   TaskCanceled: task,
   TaskProposed: {
     ...graph,
@@ -139,6 +143,7 @@ export const constellationEventFields = {
   AttemptFresh: { ...graph, attemptId: AttemptId, at: Timestamp },
   AttemptAccepted: {
     ...attempt,
+    by: Schema.optionalKey(role),
     mergedHead: Schema.String,
     /** Before this stamp, replay recovers membership from the Attempt's dispatch. */
     acceptedInLoop: Schema.optionalKey(Schema.NullOr(LoopMembership)),
@@ -263,7 +268,7 @@ export const constellationEventFields = {
     actor: optionalNullable(Actor),
   },
   /** A session became the Constellation's Navigator (ADR 0124). */
-  NavigatorAttached: { ...graph, sessionId: SessionId },
+  NavigatorAttached: { ...graph, sessionId: SessionId, kickoffTurnId: Schema.optionalKey(TurnId) },
   /** The Navigator became a plain session again. */
   NavigatorReleased: {
     ...graph,

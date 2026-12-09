@@ -6,6 +6,7 @@ import type { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
 import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/domain.ts";
 import {
+  isLeadKickoffAction,
   isWatchNews,
   leadTurnContent,
 } from "../../../../apps/daemon/src/constellation/delivery/watchContent.ts";
@@ -35,6 +36,12 @@ export class ReplayIds {
 
     return `Set(${(ids.length === 0 ? [0] : ids).join(", ")})`;
   }
+}
+
+interface LateLeadEnd {
+  readonly endedAt: string;
+  readonly sessionId: string;
+  readonly inputs: ReadonlySet<string>;
 }
 
 export class ReplayGroup {
@@ -68,6 +75,9 @@ export class ReplayGroup {
   readonly endedLeadTurns = new Set<string>();
   readonly navigatorInputs = new Set<string>();
   readonly inFlightLeadInputs = new Set<string>();
+  readonly lateLeadEnds = new Map<string, LateLeadEnd>();
+  readonly proseCandidates = new Set<string>();
+  kickoff: { turnId: string; ownAction: boolean } | null = null;
   readonly replyStarts = new Set<string>();
   readonly replyTurns = new Set<string>();
   newsRevision = 0;
@@ -402,6 +412,8 @@ export const mapGraphEvent = (
   g.isGraph = true;
 
   if (isWatchNews(event)) g.newsRevision = event.revision;
+
+  if (g.kickoff !== null && isLeadKickoffAction(event)) g.kickoff.ownAction = true;
   const records = (kinds: ReadonlyArray<string>) => kinds.map((kind) => g.event(host, kind));
   const record = (kind: string) => records([kind]);
 
@@ -451,22 +463,24 @@ export const mapGraphEvent = (
         ),
       AttemptStale: ({ attemptId }) => record(`AttemptStale(${g.attemptId(attemptId)})`),
       AttemptFresh: ({ attemptId }) => record(`AttemptFresh(${g.attemptId(attemptId)})`),
-      WorkerInputDelivered: ({ id, sessionId, at, turnId }) => {
+      WorkerInputDelivered: (input) => {
+        const { id, sessionId, at, turnId } = input;
         const delivered = `WorkerInputDelivered({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)} })`;
 
         if (g.navigator === null || g.lead !== sessionId || !g.navigatorInputs.has(id))
           return record(delivered);
         g.inFlightLeadInputs.delete(id);
+        const promoted = promoteLateEnds(g, input);
 
         if (turnId !== undefined) {
           g.replyTurns.add(JSON.stringify([sessionId, turnId]));
 
-          return records([delivered, `LeadReplyInput(${g.turns.id(turnId)})`]);
+          return records([delivered, `LeadReplyInput(${g.turns.id(turnId)})`, ...promoted]);
         }
 
         g.replyStarts.add(JSON.stringify([sessionId, at]));
 
-        return record(delivered);
+        return records([delivered, ...promoted]);
       },
       TaskDeclared: ({ task }) => records(declared(g, task)),
       TaskEdited: ({ task }) =>
@@ -566,8 +580,11 @@ export const mapGraphEvent = (
         }
 
         if (Predicate.isTagged(message.target, "Navigator")) {
-          if (message.detectedQuestion !== undefined)
+          if (message.detectedQuestion !== undefined) {
+            g.proseCandidates.delete(message.detectedQuestion.turnId);
+
             return record(`NavigatorProseQuestion(${g.turns.id(message.detectedQuestion.turnId)})`);
+          }
 
           if (message.by !== "lead") throw new Error("Only the Lead sends a Navigator message");
 
@@ -591,8 +608,10 @@ export const mapGraphEvent = (
         ),
       OperatorMessageResolved: () => [],
       PeerMessage: () => [],
-      NavigatorAttached: ({ sessionId, revision }) => {
+      NavigatorAttached: ({ sessionId, revision, kickoffTurnId }) => {
         g.navigator = sessionId;
+        g.kickoff =
+          kickoffTurnId === undefined ? null : { turnId: kickoffTurnId, ownAction: false };
         g.coveredNewsRevision = revision;
 
         return record(`NavigatorAttached(${g.sessions.id(sessionId)})`);
@@ -722,6 +741,36 @@ export const mapFirstTurn = (g: ReplayGroup, turn: Turn, host: string): Array<st
   return [g.event(host, `FirstTurnStarted(${g.attemptId(attempt)})`)];
 };
 
+const leadEnd = (g: ReplayGroup, id: string, endedAt: string, reply: boolean, ceiling: boolean) => {
+  g.endedLeadTurns.add(id);
+
+  return `LeadTurnEnded({ id: ${g.turns.id(id)}, at: ${Date.parse(endedAt)}, reply: ${reply}, ceiling: ${ceiling} })`;
+};
+
+const promoteLateEnds = (
+  g: ReplayGroup,
+  {
+    id,
+    sessionId,
+    turnId,
+  }: Pick<
+    Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>,
+    "id" | "sessionId" | "turnId"
+  >
+) => {
+  const promoted: string[] = [];
+
+  for (const [candidateId, candidate] of g.lateLeadEnds) {
+    if (candidate.sessionId === sessionId && candidate.inputs.has(id) && candidateId === turnId) {
+      promoted.push(leadEnd(g, candidateId, candidate.endedAt, true, false));
+      g.lateLeadEnds.delete(candidateId);
+    } else if (![...candidate.inputs].some((input) => g.inFlightLeadInputs.has(input)))
+      g.lateLeadEnds.delete(candidateId);
+  }
+
+  return promoted;
+};
+
 /** A Lead Turn joins the digest. */
 export const mapLeadTurnEnd = (
   g: ReplayGroup,
@@ -739,23 +788,45 @@ export const mapLeadTurnEnd = (
     g.replyStarts.has(JSON.stringify([turn.sessionId, turn.startedAt])) ||
     g.replyTurns.has(JSON.stringify([turn.sessionId, turn.id]));
 
-  const content = leadTurnContent(event, g.newsRevision > g.coveredNewsRevision);
+  const kickoff = g.kickoff?.turnId === turn.id ? g.kickoff : null;
 
-  if (content === "empty" && !reply && g.inFlightLeadInputs.size === 0) return [];
-  g.endedLeadTurns.add(turn.id);
+  const content = leadTurnContent(
+    event,
+    g.newsRevision > g.coveredNewsRevision,
+    kickoff?.ownAction
+  );
 
-  return [
-    g.event(
-      host,
-      `LeadTurnEnded({ id: ${g.turns.id(turn.id)}, at: ${Date.parse(turn.endedAt)}, reply: ${reply}, ceiling: ${content === "ceiling"} })`
-    ),
-  ];
+  if (kickoff !== null) g.kickoff = null;
+
+  const candidate = event.replyWithoutPreview === true;
+  const events = candidate ? [g.event(host, `LeadProseCandidate(${g.turns.id(turn.id)})`)] : [];
+
+  if (candidate) g.proseCandidates.add(turn.id);
+
+  if (content !== "empty" || reply)
+    return [
+      ...events,
+      g.event(host, leadEnd(g, turn.id, turn.endedAt, reply, content === "ceiling")),
+    ];
+
+  if (g.inFlightLeadInputs.size > 0)
+    g.lateLeadEnds.set(turn.id, {
+      sessionId: turn.sessionId,
+      endedAt: turn.endedAt,
+      inputs: new Set(g.inFlightLeadInputs),
+    });
+
+  return events;
 };
 
 /** A resumed Lead Turn reuses its ID, so the previous end stops being pending. */
 export const mapLeadTurnStart = (g: ReplayGroup, turn: Turn, host: string): Array<string> => {
-  if (g.navigator === null || g.lead !== turn.sessionId || !g.endedLeadTurns.delete(turn.id))
-    return [];
+  if (g.navigator === null || g.lead !== turn.sessionId) return [];
+  g.lateLeadEnds.delete(turn.id);
+  const ended = g.endedLeadTurns.delete(turn.id);
+  const candidate = g.proseCandidates.delete(turn.id);
+
+  if (!ended && !candidate) return [];
 
   if (host !== g.owner)
     throw new Error("A Lead Turn was not committed by the Constellation's owner");

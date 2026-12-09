@@ -73,6 +73,8 @@ export interface SessionRecord {
    * session's `turnCount` counts all of them; older ones are in SQL.
    */
   readonly turns: ReadonlyArray<Turn>;
+  /** A reply item whose text could not produce a preview; only the current Turn matters. */
+  readonly unpreviewedReply?: TurnId | undefined;
   readonly pending: ReadonlyMap<RequestId, ApprovalRequest>;
   /** Subagents still working; ended ones are in SQL (`EventStore.readSubagents`). */
   readonly subagents: ReadonlyMap<SubagentId, Subagent>;
@@ -334,6 +336,7 @@ const recordTurn =
           suggestedReply: started && known === undefined ? null : r.session.suggestedReply,
         },
         turns: upsertTurn(r.turns, kept),
+        unpreviewedReply: r.unpreviewedReply === turn.id ? turn.id : undefined,
       };
     });
 
@@ -346,7 +349,20 @@ const recordReply =
     const turn = record?.turns.find((t) => t.id === event.turnId && t.status === "working");
     const preview = text === null || turn === undefined ? null : replyPreview(text);
 
-    if (record === undefined || turn === undefined || preview === null) return model;
+    if (record === undefined || turn === undefined) return model;
+
+    if (preview === null) {
+      if (record.unpreviewedReply === turn.id || turn.replyPreview != null || text?.trim() === "")
+        return model;
+
+      return {
+        ...model,
+        sessions: withMap(model.sessions, event.sessionId, {
+          ...record,
+          unpreviewedReply: turn.id,
+        }),
+      };
+    }
 
     const turns = upsertTurn(record.turns, patchTurn(turn, { replyPreview: preview }));
 

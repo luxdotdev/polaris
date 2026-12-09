@@ -511,6 +511,11 @@ module constellations_test {
     .then(messageNavigator).then(watch).then(launchWatch)
     .expect(view.watches == 1 and view.watched == Set(2) and safety)
     .then(watchCeiling).expect(view.watches == 1 and safety)
+  run previewlessProseQuestionDoesNotNeedADigestEndTest = navigated
+    .then(commit(OWNER, [LeadProseCandidate(1)]))
+    .then(watchCeiling).expect(view.watches == 0 and view.unwatched == Set() and safety)
+    .then(restart).then(daemonReady).then(commit(OWNER, [NavigatorProseQuestion(1)]))
+    .then(watch).then(launchWatch).expect(view.watches == 1 and view.watched == Set() and safety)
   run continuedLeadTurnJoinsOnlyAfterItEndsAgainTest = navigated.then(leadTurnEnd(1)).then(leadTurnReopen(1))
     .then(messageNavigator).then(watch).then(launchWatch).expect(view.watches == 1 and view.watched == Set() and safety)
     .then(leadTurnEndAt(1, 10)).then(watchCeiling).expect(view.watches == 1 and safety)

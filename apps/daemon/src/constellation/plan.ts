@@ -234,6 +234,8 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
 
   if (d.findings.length > 0) return;
 
+  const by = d.ctx.binding.kind === "user" ? "user" : "lead";
+
   for (const op of command.operations)
     PlanOperation.match(op, {
       Add: ({ task }) => {
@@ -244,6 +246,7 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
           d.emit(
             ConstellationEvent.cases.TaskDeclared.make({
               ...d.fields(),
+              by,
               task: declarations.get(declared.id) ?? declared,
             })
           );
@@ -253,7 +256,7 @@ export const plan = (d: GraphDecision, command: GraphCommand<"Plan">) => {
         const task = declarations.get(taskId);
 
         if (task === undefined) return;
-        d.emit(ConstellationEvent.cases.TaskEdited.make({ ...d.fields(), task }));
+        d.emit(ConstellationEvent.cases.TaskEdited.make({ ...d.fields(), by, task }));
         const worker = latestAttempt(d.record.graph, taskId);
 
         if (worker?.state === "working" && old?.brief !== task.brief) {

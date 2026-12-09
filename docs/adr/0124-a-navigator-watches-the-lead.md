@@ -29,8 +29,10 @@ and the changes since the previous watch. If no signal arrives, the first pendin
 30-minute ceiling. New Turns cannot move it, and a Daemon restart preserves it.
 
 A Lead Turn without a reply, reportable graph changes or input from the Navigator does not
-join the digest. A digest-triggered status reply without reportable changes joins the next
-Watch Turn but does not set the ceiling. The Lead's own plans, dispatches, send-backs, answers,
+join the digest. A queued Navigator input does not change that: only a receipt identifying
+that exact Turn can make the end a reply. Digest-triggered status replies and kickoff status
+replies that only follow the Lead's own graph actions ride the next Watch without setting the
+ceiling. Conversational replies, user plan additions and edits, and user Accepts still set it. The Lead's own plans, dispatches, send-backs, answers,
 messages to workers and Logbook notes are not standalone news. They remain in history; a
 send-back or answer by the Lead is not queued back to that Lead. A direct message to the
 Navigator is a separate signal, not a routine status reply (ENG-1294).
@@ -48,6 +50,8 @@ These signals can wake the Navigator before the ceiling:
 With a Navigator attached, the Lead asks for user decisions through `ask`, never by putting
 lettered or numbered choices in its Turn text. If it ends a Turn with an apparent question and
 filed none on that Turn, the Daemon wakes the Navigator and sends the Lead a short re-ask note.
+The check reads the Turn's items, not the bounded reply preview. A reply omitted from that
+preview can still be checked after a restart, independently of the routine digest.
 The check is conservative about losing questions: an occasional unnecessary wake is acceptable.
 A plain Lead keeps its existing way of asking the user. Watch Turns while attached reach the user
 only through `message_user`:

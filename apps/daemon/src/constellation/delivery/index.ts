@@ -441,7 +441,10 @@ const make = Effect.gen(function* () {
     record: ConstellationRecord,
     turnId: import("@polaris/protocol").TurnId
   ) {
-    if (record.graph.hostId === owner && record.watch?.pending.has(turnId))
+    if (
+      record.graph.hostId === owner &&
+      (record.watch?.pending.has(turnId) || record.watch?.proseCandidates.has(turnId))
+    )
       yield* detectLeadQuestion(record.graph.id, turnId).pipe(
         Effect.provideService(EventStore, store),
         Effect.catchCause((cause) =>
@@ -511,9 +514,15 @@ const make = Effect.gen(function* () {
 
           for (const e of suffix) yield* committed(e.event);
         } else {
-          for (const record of (yield* store.model).constellations.values())
-            for (const turnId of record.watch?.pending.keys() ?? [])
+          for (const record of (yield* store.model).constellations.values()) {
+            if (record.watch === null) continue;
+
+            for (const turnId of new Set([
+              ...record.watch.pending.keys(),
+              ...record.watch.proseCandidates.keys(),
+            ]))
               yield* inspectLead(record, turnId);
+          }
         }
 
         sequence = cut;

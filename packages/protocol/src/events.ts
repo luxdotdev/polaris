@@ -173,6 +173,8 @@ export const DomainEvent = Schema.TaggedUnion({
     turn: Turn,
     /** The Daemon observed the reply preview; older ends defaulted a missing preview to null. */
     replyPreviewKnown: Schema.optionalKey(Schema.Literal(true)),
+    /** An own AssistantMessage existed even though none produced a preview. */
+    replyWithoutPreview: Schema.optionalKey(Schema.Literal(true)),
   },
 
   /** A Harness spawned a Subagent in a Turn (capability `session.subagents`). */

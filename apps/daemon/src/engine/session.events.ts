@@ -91,8 +91,17 @@ const asFolded = (event: DomainEvent, record: SessionRecord | undefined): Domain
     event,
     {
       TurnStarted: ({ turn }) => DomainEvent.cases.TurnStarted.make({ turn: folded(turn) }),
-      TurnEnded: (ended) =>
-        DomainEvent.cases.TurnEnded.make({ ...ended, turn: folded(ended.turn) }),
+      TurnEnded: (ended) => {
+        const turn = folded(ended.turn);
+
+        const fields = { ...ended, turn };
+
+        return DomainEvent.cases.TurnEnded.make(
+          turn.replyPreview == null && record?.unpreviewedReply === turn.id
+            ? { ...fields, replyWithoutPreview: true }
+            : fields
+        );
+      },
     },
     () => event
   );
