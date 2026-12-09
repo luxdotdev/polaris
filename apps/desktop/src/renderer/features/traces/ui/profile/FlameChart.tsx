@@ -6,7 +6,6 @@
  */
 import type { ProfileDetail } from "@polaris/protocol";
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
-import { useThemeType } from "../../../diffs/useThemeType.ts";
 import {
   type FlameLayout,
   type FlameWindow,
@@ -18,12 +17,20 @@ import {
   zoomed,
 } from "../../model/profile/flame.ts";
 import type { MsRange } from "../../model/profile/overlap.ts";
-import { drawFlame, LEVEL, MARK_STRIP, type Palette, paletteOf } from "./flameDraw.ts";
+import { drawFlame, FRAME, FRAME_GAP, MARK_STRIP, type Palette } from "./flameDraw.ts";
 
-/** Levels shown at once; deeper stacks scroll. */
+/** Levels shown at once when docked; deeper stacks scroll. */
 export const FLAME_ROWS = 6;
 
-const HEIGHT = MARK_STRIP + FLAME_ROWS * LEVEL - 2;
+/** The docked chart's height for a frame height; the hot functions beside it share it. */
+export const flameHeight = (rowHeight: number, rows = FLAME_ROWS) =>
+  MARK_STRIP + rows * (rowHeight + FRAME_GAP) - FRAME_GAP;
+
+export const FLAME_HEIGHT = flameHeight(FRAME);
+
+/** How many levels fit in `height` px. */
+const rowsIn = (height: number, rowHeight: number) =>
+  Math.max(1, Math.floor((height - MARK_STRIP + FRAME_GAP) / (rowHeight + FRAME_GAP)));
 
 const DRAG_PX = 3;
 
@@ -46,6 +53,11 @@ export interface FlameChartProps {
   readonly onFrame: (node: number | null) => void;
   readonly onOpen: (node: number) => void;
   readonly onWindow: (window: FlameWindow | null) => void;
+  readonly palette: Palette;
+  /** The frame height for the density. */
+  readonly rowHeight: number;
+  /** Fill the height it is given (the Profile owns the main area) instead of six levels. */
+  readonly fill?: boolean;
 }
 
 type Drag = { readonly x: number; readonly start: FlameWindow; moved: boolean };
@@ -53,28 +65,23 @@ type Drag = { readonly x: number; readonly start: FlameWindow; moved: boolean };
 /** Paints on the next animation frame whatever the latest props are; one paint per frame. */
 const usePaint = (
   canvas: React.RefObject<HTMLCanvasElement | null>,
-  probe: React.RefObject<HTMLSpanElement | null>,
   props: FlameChartProps,
-  top: number
+  top: number,
+  rows: number
 ) => {
-  // The System theme follows macOS, so the resolved colours change without the setting.
-  const theme = useThemeType();
-  const palette = useRef<Palette | null>(null);
-  const latest = useRef({ props, top });
+  const latest = useRef({ props, top, rows });
   const pending = useRef<number | null>(null);
 
-  latest.current = { props, top };
+  latest.current = { props, top, rows };
 
   const paint = useRef(() => {
     pending.current = null;
     const element = canvas.current;
-    const hidden = probe.current;
 
-    if (element === null || hidden === null) return;
-    palette.current ??= paletteOf(hidden);
-    const { props: p, top: t } = latest.current;
+    if (element === null) return;
+    const { props: p, top: t, rows: r } = latest.current;
     const started = performance.now();
-    const drawn = drawFlame(element, palette.current, { ...p, top: t, rows: FLAME_ROWS });
+    const drawn = drawFlame(element, p.palette, { ...p, top: t, rows: r });
 
     element.dataset["drawMs"] = (performance.now() - started).toFixed(2);
     element.dataset["drawn"] = String(drawn);
@@ -83,10 +90,6 @@ const usePaint = (
   const schedule = () => {
     pending.current ??= requestAnimationFrame(paint.current);
   };
-
-  useEffect(() => {
-    palette.current = null;
-  }, [theme]);
 
   useEffect(schedule);
 
@@ -107,6 +110,25 @@ const usePaint = (
   }, [canvas]);
 };
 
+/** The levels that fit: six when docked, as many as the given height holds when filling. */
+const useRows = (box: React.RefObject<HTMLDivElement | null>, fill: boolean, rowHeight: number) => {
+  const [height, setHeight] = useState(0);
+
+  useEffect(() => {
+    const element = box.current;
+
+    if (!fill || element === null) return undefined;
+    // A ResizeObserver reports the first size as soon as it observes.
+    const observer = new ResizeObserver(() => setHeight(element.clientHeight));
+
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, [box, fill]);
+
+  return fill && height > 0 ? rowsIn(height, rowHeight) : FLAME_ROWS;
+};
+
 const msAt = (element: HTMLElement, clientX: number, window: FlameWindow) => {
   const rect = element.getBoundingClientRect();
 
@@ -115,20 +137,22 @@ const msAt = (element: HTMLElement, clientX: number, window: FlameWindow) => {
   );
 };
 
-const levelAt = (element: HTMLElement, clientY: number, top: number) => {
+const levelAt = (element: HTMLElement, clientY: number, top: number, rowHeight: number) => {
   const y = clientY - element.getBoundingClientRect().top - MARK_STRIP;
+  const level = rowHeight + FRAME_GAP;
 
-  return y < 0 || y % LEVEL >= LEVEL - 2 ? null : top + Math.floor(y / LEVEL);
+  return y < 0 || y % level >= rowHeight ? null : top + Math.floor(y / level);
 };
 
 const useWheel = (
   box: React.RefObject<HTMLDivElement | null>,
   props: FlameChartProps,
+  rows: number,
   setTop: (change: (top: number) => number) => void
 ) => {
-  const latest = useRef(props);
+  const latest = useRef({ props, rows });
 
-  latest.current = props;
+  latest.current = { props, rows };
 
   useEffect(() => {
     const element = box.current;
@@ -136,7 +160,8 @@ const useWheel = (
     if (element === null) return undefined;
 
     const onWheel = (event: WheelEvent) => {
-      const { window, layout, total, onWindow } = latest.current;
+      const { props: p, rows: shown } = latest.current;
+      const { window, layout, total, onWindow } = p;
 
       event.preventDefault();
 
@@ -150,7 +175,7 @@ const useWheel = (
 
         onWindow(panned(window, ms, total));
       } else {
-        const most = Math.max(0, layout.levels - FLAME_ROWS);
+        const most = Math.max(0, layout.levels - shown);
 
         setTop((top) => Math.min(most, Math.max(0, top + Math.sign(event.deltaY))));
       }
@@ -210,26 +235,27 @@ const onKey = (event: KeyboardEvent<HTMLDivElement>, props: FlameChartProps) => 
 
 export const FlameChart = (props: FlameChartProps) => {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const probe = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [top, setTop] = useState(0);
-  const { layout, window, total, frame, onFrame, onOpen, onWindow } = props;
+  const { layout, window, total, frame, onFrame, onOpen, onWindow, rowHeight } = props;
+  const fill = props.fill === true;
+  const rows = useRows(box, fill, rowHeight);
 
-  usePaint(canvas, probe, props, top);
-  useWheel(box, props, setTop);
+  usePaint(canvas, props, top, rows);
+  useWheel(box, props, rows, setTop);
 
   // A selected frame below or above the shown levels scrolls into view.
   useEffect(() => {
     if (frame === null) return;
     const level = layout.depth[layout.positionOf[frame] ?? 0] ?? 0;
 
-    setTop((t) => (level < t ? level : level >= t + FLAME_ROWS ? level - FLAME_ROWS + 1 : t));
-  }, [frame, layout]);
+    setTop((t) => (level < t ? level : level >= t + rows ? level - rows + 1 : t));
+  }, [frame, layout, rows]);
 
   const hit = (event: { clientX: number; clientY: number }) => {
     const element = box.current;
-    const level = element === null ? null : levelAt(element, event.clientY, top);
+    const level = element === null ? null : levelAt(element, event.clientY, top, rowHeight);
 
     return element === null || level === null
       ? null
@@ -281,10 +307,9 @@ export const FlameChart = (props: FlameChartProps) => {
       onPointerUp={onPointerUp}
       onDoubleClick={onDoubleClick}
       onKeyDown={(event) => onKey(event, props)}
-      className="focus-visible:ring-starlight rounded-control relative min-w-0 flex-1 cursor-default touch-none outline-none focus-visible:ring-2"
-      style={{ height: HEIGHT }}
+      className={`focus-visible:ring-starlight rounded-control relative min-w-0 flex-1 cursor-default touch-none outline-none focus-visible:ring-2 ${fill ? "min-h-0" : ""}`}
+      style={fill ? undefined : { height: flameHeight(rowHeight) }}
     >
-      <span ref={probe} aria-hidden className="invisible absolute font-mono" />
       <canvas ref={canvas} className="pointer-events-none absolute inset-0 size-full" />
     </div>
   );

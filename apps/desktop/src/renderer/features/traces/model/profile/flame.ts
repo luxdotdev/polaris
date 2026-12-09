@@ -214,6 +214,9 @@ export const frameMove = (
   return sibling === undefined ? null : (layout.order[sibling] ?? null);
 };
 
+/** The shortest range the chart's zoom and the scrubber's handles both leave, in ms. */
+export const MIN_RANGE_MS = 0.01;
+
 /** Zooms `window` by `factor` (< 1 zooms in) around `ms`, kept inside [0, total]. */
 export const zoomed = (
   window: FlameWindow,
@@ -221,7 +224,7 @@ export const zoomed = (
   ms: number,
   total: number
 ): FlameWindow => {
-  const length = Math.min(total, Math.max(0.01, (window.to - window.from) * factor));
+  const length = Math.min(total, Math.max(MIN_RANGE_MS, (window.to - window.from) * factor));
   const share = (ms - window.from) / Math.max(window.to - window.from, 1e-9);
   const from = Math.max(0, Math.min(total - length, ms - share * length));
 
@@ -230,7 +233,7 @@ export const zoomed = (
 
 /** Moves `window` by `ms`, kept inside [0, total]. */
 export const panned = (window: FlameWindow, ms: number, total: number): FlameWindow => {
-  const length = window.to - window.from;
+  const length = Math.min(total, window.to - window.from);
   const from = Math.max(0, Math.min(total - length, window.from + ms));
 
   return { from, to: from + length };

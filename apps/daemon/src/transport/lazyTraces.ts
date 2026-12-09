@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Scope, Stream } from "effect";
+import { Context, Effect, Layer, Option, Scope, Stream } from "effect";
 import {
   TraceAvailability,
   TraceCompareRpcs,
@@ -33,6 +33,8 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
   Layer.fromBuild((memoMap, scope) =>
     Effect.gen(function* () {
       const context = yield* Effect.context<EventStore | ApprovalPolicy>();
+      // Self-profiles follow Developer Mode; the lazy build sees only what is handed to it here.
+      const developerMode = yield* Effect.serviceOption(DeveloperModeState);
 
       let availability: TraceAvailability = TraceAvailability.cases.Unavailable.make({
         code: "starting",
@@ -81,6 +83,9 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
 
           const result = yield* Layer.buildWithMemoMap(Profiles.layer, memoMap, scope).pipe(
             Effect.provide(Context.merge(context, built)),
+            Option.isSome(developerMode)
+              ? Effect.provideService(DeveloperModeState, developerMode.value)
+              : (effect) => effect,
             Effect.orDie
           );
 
@@ -173,6 +178,7 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
           Profiles.of({
             attachUser: (...args) => Effect.flatMap(profiles, (s) => s.attachUser(...args)),
             attach: (...args) => Effect.flatMap(profiles, (s) => s.attach(...args)),
+            self: (...args) => Effect.flatMap(profiles, (s) => s.self(...args)),
             record: (...args) => Effect.flatMap(profiles, (s) => s.record(...args)),
             capture: (...args) => Effect.flatMap(profiles, (s) => s.capture(...args)),
             restart: (...args) => Effect.flatMap(profiles, (s) => s.restart(...args)),

@@ -63,3 +63,28 @@ test("Restart with profiling names the process it stops and waits for the Host t
 
   expect(screen.getByTestId("profiles-restart").hasAttribute("disabled")).toBe(true);
 });
+
+const noProfiles = (): ProfilesApi => ({
+  ...fixtureProfilesApi(),
+  watch: (_at, on) => {
+    on.next({ profiles: [] });
+
+    return () => undefined;
+  },
+});
+
+test("without a trace to restart, the sidebar explains why only until a recording is listed", async () => {
+  mountProfiles({ scene: "empty", profiles: noProfiles() });
+  await openProfilesTab();
+
+  expect((await screen.findByTestId("profiles-no-target")).textContent).toBe(
+    "Restart with profiling needs a trace from the running service"
+  );
+
+  cleanup();
+  mountProfiles({ scene: "empty" });
+  await openProfilesTab();
+  await screen.findAllByTestId("profiles-row");
+
+  expect(screen.queryByTestId("profiles-no-target")).toBeNull();
+});
