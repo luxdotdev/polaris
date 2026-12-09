@@ -2,7 +2,7 @@
  * One Terminal's prompt reader: OSC handlers feed the reducer, and a reading
  * combines its state with the buffer and the shell's buffer report.
  */
-import { SHELL_BUFFER_OSC, SHELL_PROMPT_OSC } from "@polaris/protocol";
+import { authenticateShellPayload, SHELL_BUFFER_OSC, SHELL_PROMPT_OSC } from "@polaris/protocol";
 import type { IDisposable, IMarker, Terminal } from "@xterm/xterm";
 import { parseBufferReport, parsePromptMark } from "./parse.ts";
 import { readBufferLine } from "./read.ts";
@@ -80,7 +80,10 @@ const same = (a: PromptReading, b: PromptReading) =>
   a.anchor?.col === b.anchor?.col &&
   a.anchor?.row === b.anchor?.row;
 
-export const attachPromptReader = (term: Terminal): PromptReader => {
+export const attachPromptReader = (
+  term: Terminal,
+  nonce: () => string | undefined
+): PromptReader => {
   let state: PromptState<InputStart> = initialPromptState;
   let cached = notAtPrompt;
   let dirty = false;
@@ -102,8 +105,15 @@ export const attachPromptReader = (term: Terminal): PromptReader => {
     changed();
   };
 
+  const promptPayload = (data: string) => {
+    const expected = nonce();
+
+    return expected === undefined ? data : authenticateShellPayload(data, expected);
+  };
+
   const onMark = (data: string) => {
-    const kind = parsePromptMark(data);
+    const payload = promptPayload(data);
+    const kind = payload === null ? null : parsePromptMark(payload);
 
     if (kind === null) return false;
 
@@ -131,7 +141,8 @@ export const attachPromptReader = (term: Terminal): PromptReader => {
   };
 
   const onReport = (data: string) => {
-    const report = parseBufferReport(data);
+    const payload = authenticateShellPayload(data, nonce());
+    const report = payload === null ? null : parseBufferReport(payload);
 
     if (report !== null) dispatch({ kind: "report", report });
 

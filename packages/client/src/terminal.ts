@@ -9,7 +9,7 @@ import type { RpcClientError } from "effect/rpc/RpcClientError";
 import type { ClientBlobs, DaemonClient } from "./rpc.ts";
 
 export type TerminalOutput = Data.TaggedEnum<{
-  Output: { readonly data: Uint8Array };
+  Output: { readonly data: Uint8Array; readonly shellIntegrationNonce?: string };
   Exit: { readonly code: number | null };
 }>;
 
@@ -35,12 +35,20 @@ export const attachTerminal = (
   // Sequential: `Exit` is handled only after the output blob has ended, even
   // when its JSON frame overtook the blob's last chunks.
   return connection.client["terminal.attachBinary"]({ terminalId }).pipe(
-    Stream.flatMap((item) =>
-      Predicate.isTagged(item, "Exit")
-        ? Stream.succeed<TerminalOutput>(item)
-        : connection.blobs
-            .takeStream(item.blobId, { idleTimeout: false })
-            .pipe(Stream.map((data): TerminalOutput => TerminalOutput.Output({ data })))
-    )
+    Stream.flatMap((item) => {
+      if (Predicate.isTagged(item, "Exit")) return Stream.succeed<TerminalOutput>(item);
+      let nonce = item.shellIntegrationNonce;
+
+      return connection.blobs.takeStream(item.blobId, { idleTimeout: false }).pipe(
+        Stream.map((data) => {
+          const shellIntegrationNonce = nonce;
+          nonce = undefined;
+
+          return TerminalOutput.Output(
+            shellIntegrationNonce === undefined ? { data } : { data, shellIntegrationNonce }
+          );
+        })
+      );
+    })
   );
 };

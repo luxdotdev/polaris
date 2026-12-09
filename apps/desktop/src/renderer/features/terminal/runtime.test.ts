@@ -9,6 +9,7 @@ import type {
 } from "../../../shared/api.ts";
 import { setClientPlatform } from "../../../shared/platform.ts";
 import { standInBridge } from "../bridge.ts";
+import { completionOf, configureCompletion } from "./completion/index.ts";
 import { loaded } from "./loaded.ts";
 import {
   disposeTerminal,
@@ -74,8 +75,30 @@ const until = async (done: () => boolean, label: string) => {
 
 const screen = (terminalId: string) => window.__polarisTerminal?.text(terminalId) ?? null;
 
-const output = (feed: Feed, text: string) =>
-  feed.listener.items([TerminalOutput.Output({ data: bytes(text) })]);
+const output = (feed: Feed, text: string, shellIntegrationNonce?: string) => {
+  const data = bytes(text);
+  feed.listener.items([
+    TerminalOutput.Output(
+      shellIntegrationNonce === undefined ? { data } : { data, shellIntegrationNonce }
+    ),
+  ]);
+};
+
+const nonce = "0123456789abcdef0123456789abcdef";
+
+const shellPrompt = (line: string, authenticated: boolean) => {
+  const suffix = authenticated ? `;polaris-nonce=${nonce}` : "";
+  const osc = (type: number, data: string) => `\x1b]${type};${data}${suffix}\x07`;
+
+  return `${osc(7, "file:///fixture/subdir")}${osc(133, "A")}$ ${osc(133, "B")}${line}`;
+};
+
+const mountCompletion = (id: string) => {
+  configureCompletion("host", id, { canGenerate: true, openedIn: "/fixture", hostName: null });
+  mount("host", id);
+
+  return latestFeed(id);
+};
 
 const dropped: IpcError = { code: "NotConnected", message: "The Host disconnected." };
 
@@ -187,6 +210,41 @@ describe("attaching", () => {
 
     expect(latestFeed("t-gone").closed).toBe(true);
     expect(screen("t-gone")).toBeNull();
+  });
+});
+
+describe("Shell Integration", () => {
+  test("attach metadata enables Host generators; older Daemons can drive static suggestions only", async () => {
+    const legacy = mountCompletion("t-legacy");
+    output(legacy, shellPrompt("git che", false));
+    await until(
+      () =>
+        completionOf("host", "t-legacy")
+          ?.view()
+          .items.some((item) => item.name === "checkout") === true,
+      "static checkout suggestion"
+    );
+    output(legacy, "ckout feat");
+    await until(
+      () => screen("t-legacy")?.includes("git checkout feat") === true,
+      "legacy input echo"
+    );
+
+    // The legacy line is parsed and queued for completion before this positive control.
+    const authenticated = mountCompletion("t-nonce");
+    output(authenticated, shellPrompt("git checkout feat", true), nonce);
+    await until(
+      () =>
+        sentOf("terminal.completionGenerate").some((request) => request.terminalId === "t-nonce"),
+      "authenticated Host generator"
+    );
+    const generators = sentOf("terminal.completionGenerate");
+    expect(generators[0]).toMatchObject({
+      hostKey: "host",
+      terminalId: "t-nonce",
+      cwd: "/fixture/subdir",
+    });
+    expect(generators.every((request) => request.terminalId === "t-nonce")).toBe(true);
   });
 });
 

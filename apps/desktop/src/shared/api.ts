@@ -491,7 +491,7 @@ export interface RequestOutputs
   "usage.query": UsageQueryView;
   "usage.codexbar": boolean | null;
   "usage.setCodexbar": null;
-  "terminal.open": { readonly terminalId: TerminalId };
+  "terminal.open": { readonly terminalId: TerminalId; readonly shellIntegrationNonce?: string };
   "terminal.input": null;
   "terminal.resize": null;
   "terminal.close": null;
@@ -577,7 +577,7 @@ export type RequestOutput<M extends RequestMethod> = RequestOutputs[M];
 // ── Subscriptions ───────────────────────────────────────────────────────────
 
 export type TerminalItem =
-  | { readonly _tag: "Output"; readonly data: Uint8Array }
+  | { readonly _tag: "Output"; readonly data: Uint8Array; readonly shellIntegrationNonce?: string }
   | { readonly _tag: "Exit"; readonly code: number | null };
 
 export interface SubscriptionItems

@@ -4,6 +4,11 @@ import { Rpc, RpcGroup } from "effect/rpc";
 import { NotFound, Unsupported } from "./errors.ts";
 import { FileError } from "./files.ts";
 import { BlobId, TerminalId } from "./ids.ts";
+import { SHELL_NONCE_PATTERN } from "./shellIntegration.ts";
+
+export const ShellIntegrationNonce = Schema.String.check(Schema.isPattern(SHELL_NONCE_PATTERN));
+
+const shellIntegration = { shellIntegrationNonce: Schema.optionalKey(ShellIntegrationNonce) };
 
 export const TerminalOpen = Rpc.make("terminal.open", {
   payload: {
@@ -13,15 +18,15 @@ export const TerminalOpen = Rpc.make("terminal.open", {
     /** Command to run instead of the login shell, e.g. a Harness TUI for "Open in terminal". */
     argv: Schema.NullOr(Schema.Array(Schema.String)),
   },
-  success: Schema.Struct({ terminalId: TerminalId }),
+  success: Schema.Struct({ terminalId: TerminalId, ...shellIntegration }),
   error: FileError,
 });
 
-/** Output bytes, base64 in JSON. Replays recent scrollback first on attach. */
+/** Output bytes, base64 in JSON. The first Output carries Shell Integration metadata when known. */
 export const TerminalAttach = Rpc.make("terminal.attach", {
   payload: { terminalId: TerminalId },
   success: Schema.TaggedUnion({
-    Output: { data: Schema.Uint8ArrayFromBase64 },
+    Output: { data: Schema.Uint8ArrayFromBase64, ...shellIntegration },
     Exit: { code: Schema.NullOr(Schema.Int) },
   }),
   error: NotFound,
@@ -40,7 +45,7 @@ export const TerminalAttach = Rpc.make("terminal.attach", {
 export const TerminalAttachBinary = Rpc.make("terminal.attachBinary", {
   payload: { terminalId: TerminalId },
   success: Schema.TaggedUnion({
-    Output: { blobId: BlobId },
+    Output: { blobId: BlobId, ...shellIntegration },
     Exit: { code: Schema.NullOr(Schema.Int) },
   }),
   error: NotFound,

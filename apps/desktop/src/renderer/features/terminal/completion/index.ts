@@ -20,6 +20,7 @@ interface Entry {
   readonly completion: Completion;
   readonly term: Terminal;
   readonly cwd: CwdTracker;
+  readonly nonce: () => string | undefined;
 }
 
 const entries = new Map<string, Entry>();
@@ -55,6 +56,7 @@ export const attachCompletion = (
   write: (text: string) => void
 ) => {
   const key = keyOf(hostKey, terminalId);
+  let nonce: string | undefined;
 
   const completion = createCompletion({
     terminalId,
@@ -71,7 +73,12 @@ export const attachCompletion = (
   const entry: Entry = {
     completion,
     term,
-    cwd: trackCwd(term, () => placements.get(key)?.hostName ?? null),
+    cwd: trackCwd(
+      term,
+      () => placements.get(key)?.hostName ?? null,
+      () => nonce
+    ),
+    nonce: () => nonce,
   };
 
   completion.setEnabled(settingsStore.getState().commandCompletion);
@@ -93,6 +100,11 @@ export const attachCompletion = (
 
   return {
     handleKey: completion.handleKey,
+    setShellIntegrationNonce: (value: string) => {
+      if (nonce === value) return;
+      nonce = value;
+      applyPlacement(hostKey, terminalId, entry);
+    },
     dispose: () => {
       for (const subscription of subscriptions) subscription.dispose();
       completion.dispose();
@@ -121,15 +133,16 @@ const applyPlacement = (hostKey: string, terminalId: string, entry: Entry) => {
 
   if (placement === undefined) return;
   entry.completion.configure({
-    runGenerator: placement.canGenerate ? hostGenerator(hostKey, terminalId) : null,
-    cwd: () => entry.cwd.current(placement.openedIn),
+    runGenerator:
+      placement.canGenerate && entry.nonce() !== undefined
+        ? hostGenerator(hostKey, terminalId)
+        : null,
+    cwd: entry.cwd.current,
   });
 };
 
 /**
- * Points a Terminal's completion at its Host: generators only with the capability,
- * in the cwd the shell last reported, else the one the Terminal opened in, and none
- * after a command until the shell reports where it is.
+ * Points Command Completion at its Host and requires authenticated Shell Integration (ADR 0143).
  */
 export const configureCompletion = (hostKey: string, terminalId: string, placement: Placement) => {
   placements.set(keyOf(hostKey, terminalId), placement);

@@ -2,11 +2,9 @@
  * The working directory a Terminal's shell reports (OSC 7, ADR 0143). Output is
  * untrusted, so a report counts only where Shell Integration sends one (V-159).
  */
-import { SHELL_PROMPT_OSC } from "@polaris/protocol";
+import { authenticateShellPayload, SHELL_CWD_OSC, SHELL_PROMPT_OSC } from "@polaris/protocol";
 import type { Terminal } from "@xterm/xterm";
 import { parsePromptMark } from "../prompt/parse.ts";
-
-const OSC_CWD = 7;
 
 export interface Osc7 {
   readonly host: string;
@@ -39,8 +37,8 @@ export const hostMatches = (host: string, hostName: string | null) =>
   (hostName !== null && hostName !== "" && shortName(host) === shortName(hostName));
 
 export interface CwdTracker {
-  /** The shell's directory: its last report, else `openedIn` before any command; null if unknown. */
-  readonly current: (openedIn: string) => string | null;
+  /** The shell’s authenticated directory, or null until it reports. */
+  readonly current: () => string | null;
   readonly dispose: () => void;
 }
 
@@ -49,14 +47,18 @@ export interface CwdTracker {
  * the next prompt (133;A/B); the report applies when that prompt starts. Anything else,
  * including a report a program prints before the shell's own 133;D, is ignored.
  */
-export const trackCwd = (term: Terminal, hostName: () => string | null): CwdTracker => {
-  /** Null before any command, so the Terminal's opening folder. */
-  let known: { readonly path: string | null } | null = null;
+export const trackCwd = (
+  term: Terminal,
+  hostName: () => string | null,
+  nonce: () => string | undefined
+): CwdTracker => {
+  let known: string | null = null;
   let pending: string | null = null;
   let betweenPrompts = true;
 
   const onReport = (data: string) => {
-    const report = parseOsc7(data);
+    const payload = authenticateShellPayload(data, nonce());
+    const report = payload === null ? null : parseOsc7(payload);
 
     if (
       betweenPrompts &&
@@ -70,7 +72,8 @@ export const trackCwd = (term: Terminal, hostName: () => string | null): CwdTrac
   };
 
   const onMark = (data: string) => {
-    const mark = parsePromptMark(data);
+    const payload = authenticateShellPayload(data, nonce());
+    const mark = payload === null ? null : parsePromptMark(payload);
 
     if (mark === "commandEnd") {
       betweenPrompts = true;
@@ -78,9 +81,9 @@ export const trackCwd = (term: Terminal, hostName: () => string | null): CwdTrac
     } else if (mark === "commandStart") {
       betweenPrompts = false;
       pending = null;
-      known = { path: null };
+      known = null;
     } else if (mark !== null) {
-      if (betweenPrompts && pending !== null) known = { path: pending };
+      if (betweenPrompts && pending !== null) known = pending;
       betweenPrompts = false;
       pending = null;
     }
@@ -89,12 +92,12 @@ export const trackCwd = (term: Terminal, hostName: () => string | null): CwdTrac
   };
 
   const subscriptions = [
-    term.parser.registerOscHandler(OSC_CWD, onReport),
+    term.parser.registerOscHandler(SHELL_CWD_OSC, onReport),
     term.parser.registerOscHandler(SHELL_PROMPT_OSC, onMark),
   ];
 
   return {
-    current: (openedIn) => (known === null ? openedIn : known.path),
+    current: () => known,
     dispose: () => {
       for (const subscription of subscriptions) subscription.dispose();
     },

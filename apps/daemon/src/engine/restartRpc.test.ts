@@ -62,6 +62,7 @@ const fakeTerminals = (list: ReadonlyArray<TerminalInfo>) =>
     Terminals.of({
       open: () => Effect.die("unused"),
       attach: () => Stream.die("unused"),
+      shellIntegration: () => Effect.die("unused"),
       input: () => Effect.die("unused"),
       completionContext: () => Effect.die("unused"),
       resize: () => Effect.die("unused"),

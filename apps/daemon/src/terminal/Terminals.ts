@@ -10,17 +10,9 @@ import { childEnv, repositoryEnv } from "../service/childEnv.ts";
 import { TraceRuntime } from "../traces/runtimeService.ts";
 import { traceEndpointEnvironment } from "../traces/environment.ts";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-  writeSync,
-} from "node:fs";
+import { existsSync, rmSync, writeSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { FileError, NotFound, TerminalAttach, TerminalId } from "@polaris/protocol";
 import { Context, Effect, Layer, Option, Predicate, Queue, Schema, Stream } from "effect";
 import { resolveHostPath, toFsFailure } from "../files/fs.ts";
@@ -29,10 +21,19 @@ import * as libc from "../service/libc.ts";
 import { registerHandoffContributor, takeHandoff } from "../service/upgrade.ts";
 import { executableOf } from "../platform/executable.ts";
 import { killTree, killTreeSync } from "../platform/processes.ts";
+import {
+  decodeHanded,
+  decodeRecords,
+  readJson,
+  writeJsonAtomic,
+  type HandedTerminal,
+  type TerminalRecord,
+} from "./records.ts";
 import { Scrollback } from "./scrollback.ts";
 import { defaultShellArgv, programIn } from "./shell.ts";
 import {
   prepareShellIntegration,
+  removeFishNonceFile,
   shellIntegrationEnabled,
   shellLaunch,
 } from "./shellIntegration.ts";
@@ -85,6 +86,8 @@ interface Live {
   readonly info: Omit<TerminalInfo, "exit" | "endedBy">;
   readonly environment: TerminalEnvironment;
   readonly completionLifetime: AbortController;
+  readonly shellIntegrationNonce?: string;
+  readonly fishNonceFile: string | undefined;
   pty: Pty | null;
   /** The PTY master fd, when known; what an upgrade hands over. */
   masterFd: number | null;
@@ -120,6 +123,11 @@ const pendingOutput = (): PendingOutput => ({
 /** Whose environment a terminal starts with: the user's, or the allowlist for repository code. */
 export type TerminalEnvironment = "user" | "repository";
 
+type ShellIntegration = { readonly shellIntegrationNonce?: string };
+
+const shellIntegrationOf = ({ shellIntegrationNonce }: ShellIntegration): ShellIntegration =>
+  shellIntegrationNonce === undefined ? {} : { shellIntegrationNonce };
+
 interface OpenOptions {
   readonly cwd: string;
   readonly cols: number;
@@ -138,6 +146,7 @@ export class Terminals extends Context.Service<
     readonly open: (options: OpenOptions) => Effect.Effect<TerminalId, FileError>;
     /** Scrollback first, then live output; ends after `Exit`. */
     readonly attach: (id: TerminalId) => Stream.Stream<TerminalItem, NotFound>;
+    readonly shellIntegration: (id: TerminalId) => Effect.Effect<ShellIntegration, NotFound>;
     readonly input: (id: TerminalId, data: Uint8Array) => Effect.Effect<void, NotFound>;
     readonly completionContext: (id: TerminalId) => Effect.Effect<
       {
@@ -183,57 +192,6 @@ const openGate = (fd: number | null | undefined) => {
 
 const clampSize = (n: number, fallback: number) =>
   Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 10_000) : fallback;
-
-// ── Persistence ────────────────────────────────────────────────────────────
-
-/** A terminal as recorded on disk (`terminals.json`), so the next Daemon knows it ended. */
-const TerminalRecord = Schema.Struct({
-  id: TerminalId,
-  cwd: Schema.String,
-  argv: Schema.Array(Schema.String),
-  pid: Schema.Int,
-});
-
-/** A terminal handed across an execve upgrade (`terminals-handoff.json`). */
-const HandedTerminal = Schema.Struct({
-  ...TerminalRecord.fields,
-  environment: Schema.optionalKey(Schema.Literals(["user", "repository"])),
-  cols: Schema.Int,
-  rows: Schema.Int,
-  slave: Schema.NullOr(Schema.String),
-  exit: Schema.NullOr(Schema.Struct({ code: Schema.NullOr(Schema.Int) })),
-  endedBy: Schema.NullOr(Schema.Literals(["exit", "daemon-restart"])),
-  /** Base64 of the scrollback. */
-  scrollback: Schema.String,
-});
-
-const decodeRecords = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Array(TerminalRecord))
-);
-
-const decodeHanded = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Array(HandedTerminal))
-);
-
-type TerminalRecord = typeof TerminalRecord.Type;
-
-type HandedTerminal = typeof HandedTerminal.Type;
-
-const readJson = <A>(path: string, decode: (raw: string) => Option.Option<A>): A | null => {
-  try {
-    return Option.getOrNull(decode(readFileSync(path, "utf8")));
-  } catch {
-    return null;
-  }
-};
-
-/** Handed terminals are records too, so both files go through here. */
-const writeJsonAtomic = (path: string, value: ReadonlyArray<TerminalRecord>) => {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
-  renameSync(temporary, path);
-};
 
 const handoffName = (id: string) => `terminal:${id}`;
 
@@ -372,6 +330,8 @@ const liveFromHanded = (record: HandedTerminal): Live => {
     info: { id: record.id, cwd: record.cwd, argv: record.argv, pid: record.pid },
     // An older Daemon did not record the Terminal’s original policy.
     environment: record.environment ?? "repository",
+    ...shellIntegrationOf(record),
+    fishNonceFile: record.fishNonceFile,
     completionLifetime: new AbortController(),
     pty: null,
     masterFd: null,
@@ -390,6 +350,7 @@ const liveFromHanded = (record: HandedTerminal): Live => {
 const endedLive = (record: TerminalRecord): Live => ({
   info: { id: record.id, cwd: record.cwd, argv: record.argv, pid: record.pid },
   environment: "repository",
+  fishNonceFile: undefined,
   completionLifetime: new AbortController(),
   pty: null,
   masterFd: null,
@@ -492,6 +453,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       if (live.exit !== null) return;
       live.completionLifetime.abort();
       flush(live);
+      removeFishNonceFile(live.fishNonceFile);
       live.exit = { code };
       live.endedBy = endedBy;
       broadcast(live, TerminalItem.cases.Exit.make({ code }));
@@ -613,6 +575,8 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
               ...live.info,
               argv: [...live.info.argv],
               environment: live.environment,
+              ...shellIntegrationOf(live),
+              fishNonceFile: live.fishNonceFile,
               cols: live.cols,
               rows: live.rows,
               slave: live.slave,
@@ -633,6 +597,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
         for (const live of terminals.values()) {
           if (live.pending.timer !== null) clearTimeout(live.pending.timer);
           kill(live);
+          removeFishNonceFile(live.fishNonceFile);
         }
 
         terminals.clear();
@@ -685,6 +650,8 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
             .pipe(Effect.orElseSucceed(() => ({})))
         : {};
 
+      let fishNonceFile: string | undefined;
+
       const spawned = yield* Effect.try({
         try: () => {
           // Synchronous from here to findMaster: no other fd can appear in between.
@@ -713,6 +680,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
           );
 
           const { command } = launch;
+          fishNonceFile = launch.fishNonceFile;
           const before = handoffFile === null || windows ? null : openFdsOrNull();
 
           const proc = Bun.spawn(gateSpawns ? [...SPAWN_GATE, ...command] : command, {
@@ -739,20 +707,25 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
 
           if (gateSpawns) openGate(proc.stdio[3]);
 
-          return { proc, master };
+          return { proc, master, shellIntegration: shellIntegrationOf(launch) };
         },
-        catch: (cause) =>
-          new FileError({
+        catch: (cause) => {
+          removeFishNonceFile(fishNonceFile);
+
+          return new FileError({
             path: argv[0] ?? cwd,
             code: toFsFailure(cwd, cause).code,
             message: cause instanceof Error ? cause.message : String(cause),
-          }),
+          });
+        },
       });
 
       const terminal = spawned.proc.terminal!;
 
       const live: Live = {
         info: { id, cwd, argv, pid: spawned.proc.pid },
+        ...spawned.shellIntegration,
+        fishNonceFile,
         environment,
         completionLifetime: new AbortController(),
         pty: {
@@ -797,8 +770,11 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
           // Synchronous: no output can slip between the replay and the subscription.
           const replay = live.scrollback.snapshot();
 
-          if (replay.byteLength > 0)
-            Queue.offerUnsafe(queue, TerminalItem.cases.Output.make({ data: replay }));
+          if (replay.byteLength > 0 || live.shellIntegrationNonce !== undefined)
+            Queue.offerUnsafe(
+              queue,
+              TerminalItem.cases.Output.make({ data: replay, ...shellIntegrationOf(live) })
+            );
 
           if (live.exit !== null) {
             Queue.offerUnsafe(queue, TerminalItem.cases.Exit.make({ code: live.exit.code }));
@@ -821,6 +797,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
     return Terminals.of({
       open,
       attach,
+      shellIntegration: (id) => Effect.map(lookup(id), shellIntegrationOf),
       input: (id, data) =>
         Effect.flatMap(lookup(id), (live) => Effect.sync(() => live.pty?.write(data))),
       completionContext: (id) =>

@@ -11,11 +11,12 @@ const ESC = "\u001B";
 
 const BEL = "\u0007";
 
-const mark = (m: string) => `${ESC}]133;${m}${BEL}`;
+const mark = (m: string) => `${ESC}]133;${m};polaris-nonce=${nonce}${BEL}`;
 
 const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
-const report = (cursor: number, text: string) => `${ESC}]6973;buffer;${cursor};${b64(text)}${BEL}`;
+const report = (cursor: number, text: string) =>
+  `${ESC}]6973;buffer;${cursor};${b64(text)};polaris-nonce=${nonce}${BEL}`;
 
 const left = (n: number) => `${ESC}[${n}D`;
 
@@ -27,11 +28,16 @@ const stops: Array<() => void> = [];
 
 let next = 0;
 
-const terminal = (cols = 40, rows = 6) => {
+const nonce = "0123456789abcdef0123456789abcdef";
+
+const terminal = (cols = 40, rows = 6, expected: string | null = nonce) => {
   const term = new Terminal({ cols, rows, allowProposedApi: true, scrollback: 100 });
   const id = `t${next++}`;
 
-  stops.push(registerPromptReader("host", id, term), () => term.dispose());
+  stops.push(
+    registerPromptReader("host", id, term, () => expected ?? undefined),
+    () => term.dispose()
+  );
 
   return {
     term,
@@ -198,6 +204,12 @@ describe("the prompt reader", () => {
   });
 });
 
+const recordedMarks = (raw: string) =>
+  raw.replace(
+    new RegExp(`(${ESC}\\](?:133|6973);[^${BEL}]*)${BEL}`, "g"),
+    `$1;polaris-nonce=${nonce}${BEL}`
+  );
+
 describe.each([
   ["zsh", zsh],
   ["bash", bash],
@@ -206,7 +218,7 @@ describe.each([
   const open = async () => {
     const t = terminal(recording.cols, recording.rows);
 
-    await t.write(recording.prompt);
+    await t.write(recordedMarks(recording.prompt));
 
     return t;
   };
@@ -220,11 +232,11 @@ describe.each([
       cursor: 0,
       anchor: { col: 2, row: 1 },
     });
-    await t.write(recording.edit.typed);
+    await t.write(recordedMarks(recording.edit.typed));
     expect(t.reading()).toMatchObject({ line: "git stus", cursor: 8 });
-    await t.write(recording.edit.left);
+    await t.write(recordedMarks(recording.edit.left));
     expect(t.reading()).toMatchObject({ line: "git stus", cursor: 6 });
-    await t.write(recording.edit.insert);
+    await t.write(recordedMarks(recording.edit.insert));
     expect(t.reading()).toEqual({
       atPrompt: true,
       line: "git status",
@@ -240,27 +252,27 @@ describe.each([
     const t = await open();
     const line = "git commit -m 'a message long enough to wrap twice'";
 
-    await t.write(recording.wrap.typed);
+    await t.write(recordedMarks(recording.wrap.typed));
     expect(t.reading()).toMatchObject({
       atPrompt: true,
       line,
       cursor: line.length,
       anchor: { row: 3 },
     });
-    await t.write(recording.wrap.home);
+    await t.write(recordedMarks(recording.wrap.home));
     expect(t.reading()).toMatchObject({ atPrompt: true, line, cursor: 0 });
-    await t.write(recording.wrap.right);
+    await t.write(recordedMarks(recording.wrap.right));
     expect(t.reading()).toEqual({ atPrompt: true, line, cursor: 3, anchor: { col: 5, row: 1 } });
   });
 
   test("a quote continuation needs a fresh multi-line buffer report", async () => {
     const t = await open();
 
-    await t.write(recording.quote.typed);
+    await t.write(recordedMarks(recording.quote.typed));
     expect(t.reading()).toMatchObject({ atPrompt: true, line: 'echo "a', cursor: 7 });
-    await t.write(recording.quote.enter);
+    await t.write(recordedMarks(recording.quote.enter));
     expect(t.reading().atPrompt).toBe(false);
-    await t.write(recording.quote.continue);
+    await t.write(recordedMarks(recording.quote.continue));
 
     if (shell === "fish")
       expect(t.reading()).toMatchObject({ atPrompt: true, line: 'echo "a\nb', cursor: 9 });
@@ -271,8 +283,8 @@ describe.each([
 test("recorded Fish Ctrl-W reads the visible edit without a new report", async () => {
   const t = terminal(fish.cols, fish.rows);
 
-  await t.write(fish.prompt);
-  await t.write(fish.erase.typed);
+  await t.write(recordedMarks(fish.prompt));
+  await t.write(recordedMarks(fish.erase.typed));
   expect(t.reading()).toMatchObject({ atPrompt: true, line: "echo test", cursor: 9 });
   await t.write(fish.erase.word);
   expect(t.reading()).toEqual({
@@ -303,4 +315,23 @@ describe("buffer reports", () => {
   ])("%s is dropped", (_, data) => {
     expect(parseBufferReport(data)).toBeNull();
   });
+});
+
+test("does not read unauthenticated marks or buffer reports", async () => {
+  const t = terminal();
+  const bare = (m: string) => `${ESC}]133;${m}${BEL}`;
+  const signed = (m: string) => bare(`${m};polaris-nonce=${nonce}`);
+  await t.write(`${bare("A")}$ ${bare("B")}ls`);
+  expect(t.reading().atPrompt).toBe(false);
+  await t.write(`\r\n${signed("A")}$ ${signed("B")}echo "a\r\nquote> b`);
+  await t.write(`${ESC}]6973;buffer;9;${b64('echo "a\nb')}${BEL}`);
+  expect(t.reading().atPrompt).toBe(false);
+  await t.write(`${ESC}]6973;buffer;9;${b64('echo "a\nb')};polaris-nonce=${nonce}${BEL}`);
+  expect(t.reading()).toMatchObject({ atPrompt: true, line: 'echo "a\nb' });
+});
+
+test("an older Daemon can still supply prompt input for static matches", async () => {
+  const t = terminal(40, 6, null);
+  await t.write(`${ESC}]133;A${BEL}$ ${ESC}]133;B${BEL}git ch`);
+  expect(t.reading()).toMatchObject({ atPrompt: true, line: "git ch" });
 });
