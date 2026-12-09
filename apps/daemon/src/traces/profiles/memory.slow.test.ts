@@ -38,7 +38,11 @@ test.each([false, true])(
 
       const nodes = Array.from({ length: 200_000 }, (_, i) => ({
         id: i,
-        callFrame: { functionName: `f${i}`, url: "", lineNumber: 0 },
+        callFrame: {
+          functionName: i % 2 === 0 ? `f${i}` : "",
+          url: "file:///checkout/memory.ts",
+          lineNumber: i,
+        },
         children:
           i < 254 ? [i + 1] : i === 254 ? Array.from({ length: 199_745 }, (_, j) => j + 255) : [],
       }));
@@ -47,7 +51,9 @@ test.each([false, true])(
         startTime: 0,
         endTime: 2_000_000,
         nodes,
-        samples: Array(2_000_000).fill(199_999),
+        samples: Array.from({ length: 2_000_000 }, (_, i) =>
+          Math.min(255 + Math.floor(i / 10), 199_999)
+        ),
         timeDeltas: outOfOrder
           ? Array.from({ length: 2_000_000 }, (_, i) => (i % 2 === 0 ? 3 : -1))
           : Array(2_000_000).fill(1),

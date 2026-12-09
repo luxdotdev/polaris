@@ -36,20 +36,31 @@ The worker validates CPU graph ids, parents, cycles/depth, finite sample deltas
 and timing bounds. Node can emit samples out of timestamp order on Windows, including
 negative deltas; these become cumulative timestamps, sorted with their sample IDs
 in place, before weights are calculated. Timestamps outside the capture remain invalid.
-Both ordered and out-of-order maximum-size profiles retain the 700 MiB RSS gate.
-Validation keeps parent/depth maps, never a stack
-copy for every node; only the current sampled stack is materialised. Consecutive
-samples of the same stack coalesce, and existing frame durations update in place.
+Both ordered and out-of-order maximum-size profiles retain the 700 MiB RSS gate,
+including sampled stacks with alternating named and anonymous frames.
+Validation keeps parent/depth maps, never a stack copy for every node. Aggregation reuses the
+current stack and flame prefix buffers and marks seen functions by sample number to avoid
+allocating per-stack sets. Consecutive samples of the same stack coalesce, and existing frame
+durations update in place.
 Bun samples only while JavaScript runs, so a gap over 10 median intervals (and at least 10 ms)
 is idle: beyond one interval it goes to a root `(idle)` frame, not the next sample (ADR 0143).
 The synthetic `(root)` frame is dropped from stacks so its children become roots; `(idle)`,
 `(program)` and `(garbage collector)` stay. Function names are normalised solely from the
-profile's own frames (never by reading source files): an anonymous frame (`""` or `"(anonymous)"`)
-whose `file:line` matches a single named function merges into that function (eliminating Bun's
-async-resume duplicates while keeping distinct named functions on the same line separate);
-remaining anonymous frames are named `(anonymous in <caller>)` using the nearest non-synthetic
+profile's own frames (never by reading source files). Bun can report an async body both as the
+sole direct child of a named wrapper and again at the root after `await`. Merge an anonymous
+body (`""` or `"(anonymous)"`) only when both copies have the same URL, line and column, and
+that position is after the sole named function on the line. A same-line timer or `.then`
+callback at the root is not enough. This is a heuristic: an unsampled wrapper, a body on a
+different line or missing columns prevent the merge, and the graph cannot distinguish a
+callback that produces both shapes at the same position from a resumed body.
+
+Remaining anonymous frames are named `(anonymous in <caller>)` using the nearest non-synthetic
 named ancestor in each sampled stack (preferring file-backed callers over native wrappers) and
 selecting the highest inclusive sample weight across callers (lexicographical tie-break).
+Without such a caller, a root callback can borrow the name of the sole named function on its
+source line as a label hint; its time stays separate. Native anonymous frames keep
+`(anonymous)` unless one caller accounts for at least half their inclusive time, including samples
+with no caller in the denominator.
 Runtime frames with `node:` files keep separate entries per line with their 1-based line in
 `ProfileFunction.line`; `bun:`, `builtin:` and `native:` pseudo-files remain unresolved (`file: null`,
 `line: null`).

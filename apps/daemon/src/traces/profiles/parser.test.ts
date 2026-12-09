@@ -61,6 +61,13 @@ for (const reversed of [false, true])
     expect(() => parseProfile(profile(257), "/checkout")).toThrow();
   });
 
+test("equal-weight hot paths break ties by sample node ID, not sample order", () => {
+  const cpu = { ...sampled(), samples: [4, 3], timeDeltas: [5000, 5000] };
+  const { hotFunctions, hotPath } = parseProfile(JSON.stringify(cpu), "/checkout");
+
+  expect(hotPath.map((i) => hotFunctions[i]!.name)).toEqual(["other"]);
+});
+
 test("malformed sample ids, negative time, cycles, duplicate parents and out-of-window durations are refused", () => {
   const invalid = [
     { ...sampled(), samples: [123, 4, 2, 3] },
@@ -175,42 +182,76 @@ test("steady samples, even long runs of one blocking call, keep all their time",
   expect(parsed.hotFunctions.find((f) => f.name === "other")?.selfMs).toBe(1000);
 });
 
-test("anonymous frames at a named function's file:line merge into it without double-counting recursion", () => {
-  const receiver = pathToFileURL(resolve("/checkout/src/receiver.ts")).href;
-
-  const cpu = {
-    startTime: 0,
-    endTime: 10_000,
-    nodes: [
-      { id: 1, callFrame: { functionName: "(root)", url: "", lineNumber: -1 }, children: [2, 4] },
-      // Resumed async frame appears before the named wrapper to verify node-order independence.
-      {
-        id: 2,
-        callFrame: { functionName: "(anonymous)", url: receiver, lineNumber: 61 },
-        children: [3],
-      },
-      { id: 3, callFrame: { functionName: "work", url: receiver, lineNumber: 80 } },
-      { id: 4, callFrame: { functionName: "bind", url: receiver, lineNumber: 61 }, children: [5] },
-      { id: 5, callFrame: { functionName: "", url: receiver, lineNumber: 61 }, children: [6] },
-      { id: 6, callFrame: { functionName: "work", url: receiver, lineNumber: 80 } },
+test.each([
+  { columns: "match", rootColumn: 25, rows: [{ name: "bind", selfMs: 3, totalMs: 10 }] },
+  {
+    columns: "differ",
+    rootColumn: 29,
+    rows: [
+      { name: "(anonymous in bind)", selfMs: 3, totalMs: 10 },
+      { name: "bind", selfMs: 0, totalMs: 6 },
     ],
-    samples: [3, 6, 5],
-    timeDeltas: [4000, 3000, 3000],
-  };
+  },
+  {
+    columns: "missing at the root",
+    rootColumn: undefined,
+    rows: [
+      { name: "(anonymous in bind)", selfMs: 3, totalMs: 10 },
+      { name: "bind", selfMs: 0, totalMs: 6 },
+    ],
+  },
+])(
+  "the anonymous body only merges when the root column matches: $columns",
+  ({ rootColumn, rows }) => {
+    const receiver = pathToFileURL(resolve("/checkout/src/receiver.ts")).href;
 
-  const parsed = parseProfile(JSON.stringify(cpu), "/checkout");
+    const cpu = {
+      startTime: 0,
+      endTime: 10_000,
+      nodes: [
+        { id: 1, callFrame: { functionName: "(root)", url: "", lineNumber: -1 }, children: [2, 4] },
+        // Resumed async frame appears before the named wrapper to verify node-order independence.
+        {
+          id: 2,
+          callFrame: {
+            functionName: "(anonymous)",
+            url: receiver,
+            lineNumber: 61,
+            columnNumber: rootColumn,
+          },
+          children: [3],
+        },
+        { id: 3, callFrame: { functionName: "work", url: receiver, lineNumber: 80 } },
+        {
+          id: 4,
+          callFrame: { functionName: "bind", url: receiver, lineNumber: 61, columnNumber: 13 },
+          children: [5],
+        },
+        {
+          id: 5,
+          callFrame: { functionName: "", url: receiver, lineNumber: 61, columnNumber: 25 },
+          children: [6],
+        },
+        { id: 6, callFrame: { functionName: "work", url: receiver, lineNumber: 80 } },
+      ],
+      samples: [3, 6, 5],
+      timeDeltas: [4000, 3000, 3000],
+    };
 
-  expect(parsed.hotFunctions.filter((f) => f.line === 62)).toEqual([
-    { name: "bind", file: join("src", "receiver.ts"), line: 62, selfMs: 3, totalMs: 10 },
-  ]);
-  expect(parsed.hotFunctions.find((f) => f.name === "work")).toEqual({
-    name: "work",
-    file: join("src", "receiver.ts"),
-    line: 81,
-    selfMs: 7,
-    totalMs: 7,
-  });
-});
+    const parsed = parseProfile(JSON.stringify(cpu), "/checkout");
+
+    expect(parsed.hotFunctions.filter((f) => f.line === 62)).toEqual(
+      rows.map((row) => ({ ...row, file: join("src", "receiver.ts"), line: 62 }))
+    );
+    expect(parsed.hotFunctions.find((f) => f.name === "work")).toEqual({
+      name: "work",
+      file: join("src", "receiver.ts"),
+      line: 81,
+      selfMs: 7,
+      totalMs: 7,
+    });
+  }
+);
 
 test("two named functions on one line stay separate and do not absorb an anonymous frame on that line", () => {
   const file = pathToFileURL(resolve("/checkout/src/minified.ts")).href;
@@ -272,8 +313,17 @@ test("remaining anonymous frames take their nearest named caller by sample weigh
       },
       { id: 12, callFrame: { functionName: "", url: receiver, lineNumber: 50 } },
       // Nested anonymous frames under a merged async-resume frame both inherit bind.
-      { id: 13, callFrame: { functionName: "bind", url: receiver, lineNumber: 61 } },
-      { id: 15, callFrame: { functionName: "", url: receiver, lineNumber: 61 }, children: [16] },
+      {
+        id: 13,
+        callFrame: { functionName: "bind", url: receiver, lineNumber: 61, columnNumber: 13 },
+        children: [14],
+      },
+      { id: 14, callFrame: { functionName: "", url: receiver, lineNumber: 61, columnNumber: 25 } },
+      {
+        id: 15,
+        callFrame: { functionName: "", url: receiver, lineNumber: 61, columnNumber: 25 },
+        children: [16],
+      },
       { id: 16, callFrame: { functionName: "", url: receiver, lineNumber: 70 }, children: [17] },
       { id: 17, callFrame: { functionName: "", url: receiver, lineNumber: 75 } },
       // Root-level anonymous callback under (module) has no named function caller and stays (anonymous).
@@ -357,13 +407,108 @@ test("runtime frames in node: modules keep separate entries per line and expose 
   ]);
 });
 
-test("real Bun CPU profile merges async-resume frames, names callbacks from callers, drops (root) and keeps node: lines", async () => {
-  const dir = newTempDir("profile-bun-real-", { short: true });
+const rawBunProfile = (dir: string, source: string) => {
   const script = join(dir, "sample.ts");
+  writeFileSync(script, source);
+
+  const run = Bun.spawnSync([process.execPath, "--cpu-prof", `--cpu-prof-dir=${dir}`, script], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  expect(run.exitCode).toBe(0);
+  const artifact = readdirSync(dir).find((name) => name.endsWith(".cpuprofile"));
+  expect(artifact).toMatch(/\.cpuprofile$/);
+
+  return readFileSync(join(dir, artifact!), "utf8");
+};
+
+test.each(["setTimeout", ".then"])(
+  "real Bun profile keeps a standalone %s callback off the same-line named function's totals and hot path",
+  async (kind) => {
+    const dir = newTempDir("profile-bun-deferred-", { short: true });
+
+    const schedule =
+      kind === "setTimeout"
+        ? "function schedule() { burn(40); setTimeout(() => { burn(140); }, 1); }"
+        : "function schedule() { burn(40); return Promise.resolve().then(() => { burn(140); }); }";
+
+    try {
+      const raw = rawBunProfile(
+        dir,
+        [
+          "function burn(ms) { const end = performance.now() + ms; while (performance.now() < end) {} }",
+          schedule,
+          "await schedule();",
+        ].join("\n")
+      );
+
+      const { hotFunctions, hotPath } = parseProfile(raw, dir);
+      const named = hotFunctions.find((f) => f.name === "schedule");
+      const callback = hotFunctions.find((f) => f.name === "(anonymous in schedule)");
+
+      expect(named).toMatchObject({ file: "sample.ts", line: 2 });
+      expect(callback).toMatchObject({ file: "sample.ts", line: 2 });
+      expect(named!.totalMs).toBeGreaterThan(0);
+      expect(callback!.totalMs).toBeGreaterThan(named!.totalMs);
+      expect(hotPath.map((i) => hotFunctions[i]!.name)).toEqual([
+        "(anonymous in schedule)",
+        "burn",
+      ]);
+    } finally {
+      await removeTempDirSettled(dir);
+    }
+  }
+);
+
+test.each([
+  { deltas: [4000, 3000, 2000, 1000], expected: "(anonymous)" },
+  { deltas: [5000, 2000, 2000, 1000], expected: "(anonymous in alpha)" },
+])(
+  "native anonymous frames only take a caller with at least half the inclusive weight: $expected",
+  ({ deltas, expected }) => {
+    const native = (id: number, functionName: string, children?: number[]) => ({
+      id,
+      callFrame: { functionName, url: "", lineNumber: -1 },
+      children,
+    });
+
+    const parsed = parseProfile(
+      JSON.stringify({
+        startTime: 0,
+        endTime: 10_000,
+        nodes: [
+          native(1, "(root)", [2, 4, 6, 8]),
+          native(2, "alpha", [3]),
+          native(3, ""),
+          native(4, "beta", [5]),
+          native(5, ""),
+          native(6, "gamma", [7]),
+          native(7, ""),
+          native(8, ""),
+        ],
+        samples: [3, 5, 7, 8],
+        timeDeltas: deltas,
+      }),
+      "/checkout"
+    );
+
+    expect(parsed.hotFunctions[0]).toEqual({
+      name: expected,
+      file: null,
+      line: null,
+      selfMs: 10,
+      totalMs: 10,
+    });
+  }
+);
+
+test("real Bun CPU profile merges the resumed body but not the timer on the same line, and keeps node: lines", async () => {
+  const dir = newTempDir("profile-bun-real-", { short: true });
 
   try {
-    writeFileSync(
-      script,
+    const raw = rawBunProfile(
+      dir,
       [
         'import { spawnSync } from "node:child_process";',
         "const burn = (ms: number) => {",
@@ -376,7 +521,7 @@ test("real Bun CPU profile merges async-resume frames, names callbacks from call
         "  new Promise<number>((resolve) => {",
         "    resolve(burn(25));",
         "  });",
-        "const bind = async () => {",
+        "const bind = async () => { setTimeout(() => { burn(50); }, 1);",
         "  let sum = burn(25);",
         "  await Promise.resolve();",
         "  sum += burn(25);",
@@ -392,16 +537,6 @@ test("real Bun CPU profile merges async-resume frames, names callbacks from call
         "",
       ].join("\n")
     );
-
-    const run = Bun.spawnSync([process.execPath, "--cpu-prof", `--cpu-prof-dir=${dir}`, script], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-
-    expect(run.exitCode).toBe(0);
-    const artifact = readdirSync(dir).find((name) => name.endsWith(".cpuprofile"));
-    expect(artifact).toMatch(/\.cpuprofile$/);
-    const raw = readFileSync(join(dir, artifact!), "utf8");
 
     const RawProfile = Schema.Struct({
       nodes: Schema.Array(
@@ -425,7 +560,13 @@ test("real Bun CPU profile merges async-resume frames, names callbacks from call
 
     expect(parsed.hotFunctions.find((f) => f.name === "(root)")).toBeUndefined();
     const bindFrames = parsed.hotFunctions.filter((f) => f.file === "sample.ts" && f.line === 12);
-    expect(bindFrames.map((f) => f.name)).toEqual(["bind"]);
+    expect(bindFrames.map((f) => f.name)).toEqual(["bind", "(anonymous in bind)"]);
+
+    const resumed = parsed.nodes.find(
+      (n) => n.parent === null && parsed.hotFunctions[n.functionIndex]?.name === "bind"
+    );
+
+    expect(resumed?.durationMs).toBeGreaterThan(0);
     expect(parsed.hotFunctions.some((f) => f.name === "(anonymous in bind)")).toBe(true);
     expect(parsed.hotFunctions.some((f) => f.name === "(anonymous in command)")).toBe(true);
 
