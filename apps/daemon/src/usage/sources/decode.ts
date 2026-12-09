@@ -7,7 +7,14 @@ import {
 import { Array as Arr, Option, Schema } from "effect";
 import type { PlanLimitObservation } from "../../services.ts";
 import { accountIdentity, Identity } from "./identity.ts";
-import { AGY_GROUPS, CODEXBAR_PROVIDERS, EXTRA_TITLES, EXTRA_WINDOWS, PLANS } from "./labels.ts";
+import {
+  AGY_GROUPS,
+  canonicalPlanName,
+  CODEXBAR_PROVIDERS,
+  EXTRA_TITLES,
+  EXTRA_WINDOWS,
+  PLANS,
+} from "./labels.ts";
 
 export const MAX_CODEXBAR_ACCOUNTS = 64;
 
@@ -215,7 +222,7 @@ const codexBarProvider = (
   const updated = iso(usage.updatedAt) ?? polledAt;
   const observedAt = Date.parse(updated) > Date.parse(polledAt) ? polledAt : updated;
   const labelPlan = label(usage.loginMethod, PLANS);
-  const plan = provider === "claude" && labelPlan === "Claude Max 20x" ? "ultra" : labelPlan;
+  const plan = labelPlan === null ? null : canonicalPlanName(provider, labelPlan);
   const source = "codexbar";
 
   const extras = (usage.extraRateWindows ?? []).map((rawExtra) => decodeExtra(rawExtra));

@@ -8,9 +8,11 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { PlanEvidence, PlanLimit } from "@polaris/protocol";
 import { Deferred, Effect, Layer, Stream } from "effect";
 import { claudeConstellationOptions } from "../../harness/claude/constellation.ts";
+import { fromSnapshot } from "../../harness/limits/codex.ts";
 import { attachConstellation } from "../../harness/constellation/attachment.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { emptyQuota, type QuotaSnapshot, UsageIndex } from "../../usage/service.ts";
+import { codexBarSnapshots } from "../../usage/sources/decode.ts";
 import { sourceSessions } from "../../usage/sources/testing.ts";
 import { UsageIndexLive } from "../../usage/UsageIndex.ts";
 import { McpBinding } from "../binding.ts";
@@ -200,6 +202,186 @@ test("reads per-account cached windows and X4F named-plan evidence without inven
   });
   expect(JSON.stringify(result.content)).toContain(
     `weekly / Fable (10080 min): 88% used; resetsAt ${reset}; fetchedAt ${latest}`
+  );
+});
+
+test.each(["Ultra", "ultra", "Claude Max 20x"])(
+  "CodexBar Claude %s decodes and reports only the weekly windows through MCP",
+  async (loginMethod) => {
+    const measurement = (windowMinutes: number, usedPercent: number) => ({
+      windowMinutes,
+      usedPercent,
+      resetsAt: reset,
+    });
+
+    const payload = [
+      {
+        provider: "claude",
+        usage: {
+          loginMethod,
+          accountEmail: "cw@example.test",
+          primary: measurement(300, 10),
+          secondary: measurement(10_080, 45),
+          extraRateWindows: [
+            {
+              id: "claude-weekly-scoped-fable",
+              title: "Fable only",
+              window: measurement(10_080, 70),
+            },
+          ],
+        },
+      },
+    ];
+
+    const reading = codexBarSnapshots(JSON.stringify(payload), latest)?.accounts[0];
+
+    if (reading === undefined) throw new Error("Missing CodexBar reading");
+    const result = await callWithSnapshot({ limits: reading.limits, plans: [] });
+    expect(result.structuredContent).toMatchObject({
+      accounts: [
+        {
+          provider: "claude",
+          account: reading.account,
+          plan: "ultra",
+          fetchedAt: latest,
+          windows: [
+            { kind: "weekly", scope: null, usedPercent: 45, resetsAt: reset },
+            { kind: "weekly", scope: "Fable", usedPercent: 70, resetsAt: reset },
+          ],
+        },
+      ],
+    });
+    expect(reading.noFiveHour).toMatchObject({ provider: "claude", observedAt: latest });
+  }
+);
+
+test("cached Claude Ultra evidence suppresses older Max readings without waiting for CodexBar", async () => {
+  const result = await callWithSnapshot({
+    limits: [limit({ kind: "five-hour", windowMinutes: 300 }), limit({})],
+    plans: [
+      PlanEvidence.make({
+        provider: "claude",
+        account: ultraAccount,
+        plan: "Ultra",
+        observedAt: latest,
+      }),
+    ],
+  });
+
+  expect(result.structuredContent).toMatchObject({
+    accounts: [
+      {
+        provider: "claude",
+        account: ultraAccount,
+        plan: "ultra",
+        windows: [{ kind: "weekly" }],
+      },
+    ],
+  });
+});
+
+test("credential-shaped values in native labels never become routing data", async () => {
+  const plan = "sk-ant-fixture-owned-plan";
+  const scope = "eyJhbGciOiJIUzI1NiJ9.fixture-signature.fixture";
+  const kind = "ghp_fixturewindowlabel";
+  const account = "native.user@example.test";
+  const provider = "ghp_fixturesyntheticprovider";
+  const invalidTime = "raw_cli_timestamp_fixture";
+
+  const result = await callWithSnapshot({
+    limits: [
+      limit({
+        source: "harness",
+        account,
+        plan,
+        scope,
+        kind,
+        observedAt: invalidTime,
+        resetsAt: invalidTime,
+      }),
+      limit({ source: "harness", provider }),
+    ],
+    plans: [],
+  });
+
+  const wire = JSON.stringify(result);
+
+  for (const value of [plan, scope, kind, account, provider, invalidTime])
+    expect(wire).not.toContain(value);
+  expect(result.structuredContent).toMatchObject({
+    accounts: [
+      {
+        provider: "claude",
+        account: null,
+        plan: null,
+        fetchedAt: null,
+        windows: [
+          {
+            kind: "weekly",
+            scope: "unrecognized model",
+            usedPercent: 25,
+            fetchedAt: null,
+            resetsAt: null,
+          },
+        ],
+      },
+    ],
+  });
+});
+
+test("public native plan and model names still identify a scoped Codex window", async () => {
+  const result = await callWithSnapshot({
+    limits: fromSnapshot(
+      {
+        limitId: "spark",
+        limitName: "GPT-5.3 Spark",
+        planType: "prolite",
+        primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: Date.parse(reset) / 1000 },
+      },
+      latest
+    ),
+    plans: [],
+  });
+
+  expect(result.structuredContent).toMatchObject({
+    accounts: [
+      {
+        provider: "codex",
+        account: null,
+        plan: "prolite",
+        windows: [{ kind: "five-hour", scope: "GPT-5.3 Spark", usedPercent: 12, resetsAt: reset }],
+      },
+    ],
+  });
+});
+
+test("a forbidden argument gets an actionable empty-input fix without echoing its value", async () => {
+  await Effect.runPromise(
+    withMcp(
+      () =>
+        testUsage(() => {
+          throw new Error("Invalid input cannot read the cache");
+        }),
+      (origin) =>
+        Effect.gen(function* () {
+          const client = yield* connect(origin, leadBinding);
+
+          const result = yield* Effect.promise(() =>
+            client.callTool({
+              name: NAME,
+              arguments: { verbose: true, token: "fake-invalid-input-token" },
+            })
+          );
+
+          expect(result.isError).toBe(true);
+          expect(result.content).toEqual([
+            {
+              type: "text",
+              text: "E-INPUT: usage_snapshot takes no input fields.\nFix: Remove all fields and call usage_snapshot with {}.",
+            },
+          ]);
+        })
+    )
   );
 });
 

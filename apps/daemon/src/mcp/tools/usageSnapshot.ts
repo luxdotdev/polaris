@@ -2,16 +2,30 @@ import {
   claudePlanWindows,
   namedPlanEvidence,
   newerPlan,
-  scrubCredentials,
   type PlanEvidence,
   type PlanLimit,
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
 import { accountKey } from "../../usage/sources/cache.ts";
+import { canonicalPlanName } from "../../usage/sources/labels.ts";
 import { UsageIndex, type QuotaSnapshot } from "../../usage/service.ts";
-import { sessionTool, text } from "./session.ts";
-import { READ_ONLY, TEXT_CAP, type BoundTool, type ConstellationCommands } from "./shared.ts";
-import { inline } from "./traceFormat.ts";
+import { text } from "./session.ts";
+import {
+  errorResult,
+  jsonSchema,
+  READ_ONLY,
+  rejection,
+  TEXT_CAP,
+  type BoundTool,
+  type ConstellationCommands,
+} from "./shared.ts";
+import {
+  knownProvider,
+  publicAccount,
+  publicPlan,
+  publicWindow,
+  snapshotTimestamp,
+} from "./usageSnapshotFields.ts";
 
 const snapshots = new WeakMap<ConstellationCommands, Effect.Effect<QuotaSnapshot>>();
 
@@ -23,21 +37,9 @@ export const attachUsageSnapshot = (commands: ConstellationCommands) =>
       snapshots.set(commands, usage.value.cachedQuota);
   });
 
-const label = (value: string) => inline(scrubCredentials(value)).slice(0, 128);
-
-const windowView = (limit: PlanLimit) => ({
-  kind: label(limit.kind),
-  scope: limit.scope === null ? null : label(limit.scope),
-  windowMinutes: limit.windowMinutes,
-  usedPercent: limit.usedPercent,
-  status: limit.status,
-  resetsAt: limit.resetsAt,
-  fetchedAt: limit.observedAt,
-});
-
 type Identity = Pick<PlanLimit, "provider" | "account">;
 
-type Window = ReturnType<typeof windowView>;
+type Window = ReturnType<typeof publicWindow>;
 
 interface Group extends Identity {
   windows: Array<Window>;
@@ -45,8 +47,25 @@ interface Group extends Identity {
   plan: PlanEvidence | undefined;
 }
 
-const groupSnapshot = ({ limits, plans }: QuotaSnapshot) => {
+const canonicalReading = <A extends Pick<PlanLimit, "provider" | "plan">>(reading: A) => {
+  if (reading.plan === null) return reading;
+  const plan = canonicalPlanName(reading.provider, reading.plan);
+
+  return plan === reading.plan ? reading : { ...reading, plan };
+};
+
+// A cache created by an older Daemon can still have the pre-canonical spelling.
+const canonicalSnapshot = ({ limits, plans }: QuotaSnapshot): QuotaSnapshot => ({
+  limits: limits.map(canonicalReading),
+  plans: plans.map(canonicalReading),
+});
+
+const newestTimestamp = (previous: string | null, next: string | null) =>
+  next !== null && (previous === null || next > previous) ? next : previous;
+
+const groupSnapshot = (snapshot: QuotaSnapshot) => {
   const groups = new Map<string, Group>();
+  const { limits, plans } = canonicalSnapshot(snapshot);
   const { absent } = claudePlanWindows(limits, plans);
 
   const group = ({ provider, account }: Identity) => {
@@ -75,24 +94,26 @@ const groupSnapshot = ({ limits, plans }: QuotaSnapshot) => {
 
     if (absent(limit)) continue;
     const entry = group(limit);
-    const window = windowView(limit);
+    const window = publicWindow(limit);
     entry.windows.push(window);
 
-    if (
-      entry.latestWindow === null ||
-      Date.parse(window.fetchedAt) > Date.parse(entry.latestWindow)
-    )
-      entry.latestWindow = window.fetchedAt;
+    entry.latestWindow = newestTimestamp(entry.latestWindow, window.fetchedAt);
   }
 
-  // Only the routing fields cross the MCP boundary, not the cache's objects.
-  return [...groups.values()].map(({ provider, account, latestWindow, plan, windows }) => ({
-    provider: label(provider),
-    account: account === null ? null : label(account),
-    plan: plan === undefined ? null : label(plan.plan),
-    fetchedAt: latestWindow ?? plan?.observedAt ?? null,
-    windows,
-  }));
+  return [...groups.values()].flatMap(({ provider, account, latestWindow, plan, windows }) =>
+    knownProvider(provider)
+      ? [
+          {
+            provider,
+            account: publicAccount(account),
+            plan: publicPlan(plan?.plan),
+            fetchedAt:
+              windows.length === 0 ? snapshotTimestamp(plan?.observedAt ?? null) : latestWindow,
+            windows,
+          },
+        ]
+      : []
+  );
 };
 
 const windowLine = (window: Window) => {
@@ -101,12 +122,12 @@ const windowLine = (window: Window) => {
 
   const usage =
     window.usedPercent === null
-      ? `usage unknown (${window.status})`
+      ? `usage unknown (${window.status ?? "no status"})`
       : `${window.usedPercent}% used`;
 
   const reset = window.resetsAt ?? "unknown";
 
-  return `  ${window.kind}${scope}${duration}: ${usage}; resetsAt ${reset}; fetchedAt ${window.fetchedAt}`;
+  return `  ${window.kind}${scope}${duration}: ${usage}; resetsAt ${reset}; fetchedAt ${window.fetchedAt ?? "unknown"}`;
 };
 
 const cap = (lines: ReadonlyArray<string>) => {
@@ -133,18 +154,40 @@ const snapshotResult = (snapshot: QuotaSnapshot) => {
   return { ...text([cap([intro, ...lines])]), structuredContent: { accounts } };
 };
 
+const NoFields = Schema.Record(Schema.String, Schema.Never);
+
+const readNoFields = Schema.is(NoFields);
+
+const inputSchema = jsonSchema(NoFields);
+
+const invalidInput = () =>
+  errorResult(
+    rejection(
+      "E-INPUT",
+      "usage_snapshot takes no input fields.",
+      "Remove all fields and call usage_snapshot with {}."
+    )
+  );
+
 export const usageSnapshotTools = (commands: ConstellationCommands): ReadonlyArray<BoundTool> => {
   const cache = snapshots.get(commands);
 
   if (cache === undefined) return [];
 
   return [
-    sessionTool(
-      "usage_snapshot",
-      "Check this Host’s last cached Plan Limits for model routing: usage, resets and reading times by provider, account and window. For quota tie-breaks use weekly (10,080 min): Codex’s shared window for Sol, Astra and Daybreak; Claude’s overall window plus its Fable-only window for Fable; Antigravity’s Gemini weekly window for Gemini seats. Compare usage with the share of the window elapsed at fetchedAt. Claude Ultra has no five-hour window. May be empty or stale; never refreshes sources.",
-      Schema.Record(Schema.String, Schema.Never),
-      () => Effect.map(cache, snapshotResult),
-      { annotations: READ_ONLY }
-    ),
+    {
+      name: "usage_snapshot",
+      description:
+        "Check this Host’s last cached Plan Limits for model routing: usage, resets and reading times by provider, account and window. For quota tie-breaks use weekly (10,080 min): Codex’s shared window for Sol, Astra and Daybreak; Claude’s overall window plus its Fable-only window for Fable; Antigravity’s Gemini weekly window for Gemini seats. Compare usage with the share of the window elapsed at fetchedAt. Claude Ultra has no five-hour window. May be empty or stale; never refreshes sources.",
+      inputSchema,
+      annotations: READ_ONLY,
+      call: (input, signal) =>
+        readNoFields(input)
+          ? Effect.runPromise(
+              Effect.map(cache, snapshotResult),
+              signal === undefined ? undefined : { signal }
+            )
+          : Promise.resolve(invalidInput()),
+    },
   ];
 };
