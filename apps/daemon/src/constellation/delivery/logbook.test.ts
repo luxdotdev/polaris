@@ -57,6 +57,8 @@ const sentBack = (notes: ReadonlyArray<string>) => {
     ctx({ binding: lead })
   );
 
+  s.deliverPending(WORKER);
+
   for (const text of notes) s.note(A, text, as(WORKER));
   s.claim(A, "head-1");
   s.run(

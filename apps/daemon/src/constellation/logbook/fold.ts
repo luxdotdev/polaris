@@ -19,8 +19,10 @@ import { Predicate } from "effect";
 import {
   type ConstellationRecord,
   foldConstellation,
+  inputDeliveryKey,
   questionKey,
 } from "../../store/constellation.ts";
+import { workerMessageAttempts } from "../heldMessages.ts";
 import { activeAttempt, latestAttempt } from "../projections.ts";
 
 /** One committed Constellation event, as the store's envelope carries it. */
@@ -135,13 +137,16 @@ const operatorMessage = (
 ): ReadonlyArray<LogbookEntry> => {
   const author = operatorAuthor(step, e);
 
-  const message = (taskId: TaskId, attemptId: AttemptId) =>
-    E.Message.make({
+  const message = (taskId: TaskId, attemptId: AttemptId) => {
+    const data = {
       ...base(step, taskId, attemptId, author, e.text, e.actor),
-      channel: "operator",
+      channel: "operator" as const,
       peer: null,
       outgoing: false,
-    });
+    };
+
+    return E.Message.make(e.amend === true ? { ...data, amend: true } : data);
+  };
 
   return MessageTarget.match(e.target, {
     Lead: () => none,
@@ -252,7 +257,7 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
           total: e.total,
         })
       ),
-    NotificationQueued: (e) => question(step, e),
+    NotificationQueued: (e) => (e.replayedQuestion === true ? none : question(step, e)),
     OperatorMessageSent: (e) => operatorMessage(step, e),
     PeerMessage: (e) => peerMessage(step, e),
     AttemptClaimed: (e) => claim(step, e),
@@ -293,14 +298,27 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
           resetsAt: e.resetsAt,
         })
       ),
-    // A held message closed undelivered says why on its Task's Logbook.
     OperatorMessageResolved: (e) => {
+      if (e.reason === null) return none;
       const held = step.before.holds.get(e.id);
+      const message = step.before.messages.get(e.id);
+      const reason = e.reason;
 
-      if (e.reason == null || held === undefined) return none;
-      const taskId = MessageHold.match(held.hold, { NextAttempt: (h) => h.taskId });
+      const note = (taskId: TaskId, attemptId: AttemptId | null) =>
+        E.Note.make({ ...base(step, taskId, attemptId, "polaris", reason), noteId: e.id });
 
-      return [E.Note.make({ ...base(step, taskId, null, "polaris", e.reason), noteId: e.id })];
+      if (held?.route === null)
+        return [note(MessageHold.match(held.hold, { NextAttempt: (h) => h.taskId }), null)];
+
+      return message === undefined
+        ? none
+        : workerMessageAttempts(step.before, message)
+            .filter(
+              (a) =>
+                !activeAttempt(a) &&
+                !step.before.inputDeliveries.has(inputDeliveryKey(e.id, a.sessionId))
+            )
+            .map((a) => note(a.taskId, a.id));
     },
     LogbookNoted: (e) => [
       E.Note.make({

@@ -61,6 +61,7 @@ export interface ConstellationRecord {
     Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>
   >;
   readonly sentMessages: ConstellationRecord["messages"];
+  readonly broadcastAttempts: ReadonlyMap<string, ReadonlyArray<AttemptId>>;
   readonly messageTargets: ReadonlyMap<string, ReadonlyArray<SessionId>>;
   /** Held operator messages by id, with the route each got once its recipient started. */
   readonly holds: ReadonlyMap<string, MessageHoldState>;
@@ -243,6 +244,7 @@ const started = (graph: Constellation): ConstellationRecord => ({
   questions: new Map(),
   messages: new Map(),
   sentMessages: new Map(),
+  broadcastAttempts: new Map(),
   messageTargets: new Map(),
   holds: new Map(),
   handoverRequest: null,
@@ -548,7 +550,7 @@ export const foldConstellation = (
         notifications: new Map([...next.notifications, [e.notification.id, e.notification]]),
       };
 
-      if (Predicate.isTagged(e.notification.item, "Question")) {
+      if (e.replayedQuestion !== true && Predicate.isTagged(e.notification.item, "Question")) {
         const { attemptId, question } = e.notification.item;
         graph = new Constellation({
           ...graphData(graph),
@@ -611,18 +613,22 @@ export const foldConstellation = (
       // Navigator messages are covered by NavigatorWatched, not by worker delivery.
       if (Predicate.isTagged(e.target, "Navigator")) return;
 
-      const recipients = graph.attempts
-        .filter(
-          (a) =>
-            (Predicate.isTagged(e.target, "Worker") && a.id === e.target.attemptId) ||
-            (Predicate.isTagged(e.target, "All") &&
-              (a.state === "working" || a.state === "blocked" || a.state === "review"))
-        )
-        .map((a) => a.sessionId);
+      const recipients = graph.attempts.filter(
+        (a) =>
+          (Predicate.isTagged(e.target, "Worker") && a.id === e.target.attemptId) ||
+          (Predicate.isTagged(e.target, "All") &&
+            (a.state === "working" || a.state === "blocked" || a.state === "review"))
+      );
 
-      next = { ...next, messageTargets: new Map([...next.messageTargets, [e.id, recipients]]) };
       next = {
         ...next,
+        broadcastAttempts: Predicate.isTagged(e.target, "All")
+          ? new Map([...next.broadcastAttempts, [e.id, recipients.map((a) => a.id)]])
+          : next.broadcastAttempts,
+        messageTargets: new Map([
+          ...next.messageTargets,
+          [e.id, recipients.map((a) => a.sessionId)],
+        ]),
         messages: new Map([...next.messages, [e.id, e]]),
         sentMessages: new Map([...next.sentMessages, [e.id, e]]),
         stamps: stamped(next, stampKey("message", e.id), at),

@@ -202,7 +202,12 @@ export const constellationEventFields = {
     resetsAt: optionalNullable(Timestamp),
   },
   GatePromoted: task,
-  NotificationQueued: { ...graph, notification: Schema.suspend(() => ConstellationNotification) },
+  NotificationQueued: {
+    ...graph,
+    notification: Schema.suspend(() => ConstellationNotification),
+    /** A restart requeues an open Lead question without asking it again. */
+    replayedQuestion: Schema.optionalKey(Schema.Literal(true)),
+  },
   /** `steered` lands the digest in the Lead's working Turn; otherwise `turnId` is a new Turn. */
   LeadNotified: {
     ...graph,
@@ -225,13 +230,14 @@ export const constellationEventFields = {
     by: optionalNullable(Schema.Literals(["user", "lead", "navigator"])),
     /** The Daemon identified an unfiled user question in this ended Lead Turn. */
     detectedQuestion: Schema.optionalKey(Schema.Struct({ turnId: TurnId, endedAt: Timestamp })),
+    amend: Schema.optionalKey(Schema.Literal(true)),
   },
   WorkerInputDelivered: {
     ...graph,
     id: Schema.String,
     sessionId: SessionId,
     at: Timestamp,
-    /** The local Lead Turn that took the input, including steers to a working Turn. */
+    /** The local Turn that took the input, including steers to a working Turn. */
     turnId: Schema.optionalKey(TurnId),
   },
   /** An operator message no live recipient can hear yet; `hold` says what releases it. */

@@ -224,7 +224,11 @@ export const world = (
     readonly onRun?: (turn: Turn) => Effect.Effect<void, never, EventStore>;
     readonly cutBeforeRun?: (turn: Turn, prompt: string) => boolean;
     readonly attempt?: ReturnType<typeof draft>;
-    readonly remoteSend?: (packet: DeliveryPacket) => Effect.Effect<void>;
+    readonly remoteSend?: (packet: DeliveryPacket) => Effect.Effect<void | "expired">;
+    readonly remoteExpire?: (
+      constellationId: typeof CID,
+      attemptId: ReturnType<typeof draft>["id"]
+    ) => Effect.Effect<void>;
     /** Run the real Inspection runner, so a held Claim starts its Inspector. */
     readonly inspections?: boolean;
     /** Which remote workers' claimed heads have reached the Lead's repository (default: none). */
@@ -314,6 +318,7 @@ export const world = (
     Layer.provide(
       Layer.succeed(ConstellationRemoteDelivery)({
         send: options.remoteSend ?? (() => Effect.never),
+        expire: options.remoteExpire ?? (() => Effect.void),
       })
     )
   );

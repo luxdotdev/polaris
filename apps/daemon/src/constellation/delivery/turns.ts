@@ -166,10 +166,14 @@ const deliveryEvents = Effect.fnUntraced(function* (
 
   const working = record.turns.some((t) => t.status === "working");
 
-  const unblock = Predicate.isTagged(packet.input, "Turn") && packet.input.cause === "unblock";
+  const boundary =
+    Predicate.isTagged(packet.input, "Turn") &&
+    (packet.input.cause === "unblock" ||
+      packet.input.cause === "boundary" ||
+      packet.input.cause === "answer");
 
   if (
-    (working && unblock) ||
+    (working && boundary) ||
     (steerOnly && (!working || !canSteer || !(yield* startupReceipted(store, packet.attemptId))))
   )
     return yield* new CommandRejected({
@@ -269,7 +273,8 @@ const applyDelivery = Effect.fn("Constellation.applyWorkerDelivery")(function* (
           store,
           packet.sessionId,
           serialInput(packet.sessionId, Effect.uninterruptible(commitDelivery(packet, validate))),
-          Predicate.isTagged(packet.input, "Turn") && packet.input.cause === "unblock"
+          Predicate.isTagged(packet.input, "Turn") &&
+            (packet.input.cause === "unblock" || packet.input.cause === "answer")
         );
 
         if (result === undefined)

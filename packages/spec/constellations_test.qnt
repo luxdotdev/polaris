@@ -938,6 +938,8 @@ module constellations_property_test {
   run detectsSessionReuseRaceTest = working
     .then(commit(OWNER, [AttemptStarted({ task: 1, session: 1, ref: -1, mergeBase: "" })]))
     .expect(not(oneActiveAttemptPerSession))
+  run freshLeadQuestionRedeliveryTest = working.then(ask(0, 100)).then(deliver)
+    .then(ask(0, 101)).then(deliver).expect(exactlyOnceDelivery)
   run detectsRepeatedNotificationTest = claimed.then(deliver)
     .then(commit(OWNER, [LeadNotified({ ids: Set(10), lead: 0, steered: false, audit: Set(), slots: Set() })]))
     .expect(not(exactlyOnceDelivery))

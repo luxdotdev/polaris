@@ -1,8 +1,13 @@
-import { ConstellationEvent, type DomainEvent, type SessionId } from "@polaris/protocol";
+import {
+  ConstellationEvent,
+  type DomainEvent,
+  type SessionId,
+  type Attempt,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
 import { inputDeliveryKey } from "../store/constellation.ts";
 import { acceptedBlockInput, unblocksAttempt } from "./blocked.ts";
-import { operatorRecipients } from "./heldMessages.ts";
+import { expiredMessageReason, operatorRecipients, workerMessageAttempts } from "./heldMessages.ts";
 import { activeAttempt } from "./projections.ts";
 import { stopLeadGates } from "./handover/gates.ts";
 import type { GraphDecision } from "./decision.ts";
@@ -24,11 +29,97 @@ export const messageRecipients = (d: GraphDecision, id: string): ReadonlyArray<S
   return operatorRecipients(d.record, message);
 };
 
-export const inputDelivered = (
-  d: GraphDecision,
-  input: Extract<ConstellationJournalInput, { type: "inputDelivered" }>
-) => {
-  if (d.record.inputDeliveries.has(inputDeliveryKey(input.id, input.sessionId))) return [];
+type InputDelivery = Extract<ConstellationJournalInput, { type: "inputDelivered" }>;
+
+const unblockForInput = (d: GraphDecision, input: InputDelivery, attempt: Attempt) => {
+  const acceptance = acceptedBlockInput(d.record, attempt)?.id === input.id;
+  const leadMessage = unblocksAttempt(d.record, attempt, input.id);
+
+  if (!acceptance && !leadMessage) {
+    d.reject(
+      "E-UNBLOCK-INPUT",
+      "This input does not address the blocked Attempt after its block",
+      "Send a new Lead message to this worker after the Attempt blocked."
+    );
+
+    return false;
+  }
+
+  if (
+    attempt.hostId === d.record.graph.hostId &&
+    !input.turnEvents.some(
+      (e) => Predicate.isTagged(e, "TurnStarted") && e.turn.sessionId === attempt.sessionId
+    )
+  ) {
+    d.reject(
+      "E-UNBLOCK-TURN",
+      "Unblocking requires the worker's TurnStarted",
+      "Commit the unblock marker and Turn atomically."
+    );
+
+    return false;
+  }
+
+  d.emit(
+    ConstellationEvent.cases.AttemptUnblocked.make({
+      ...d.fields(),
+      attemptId: attempt.id,
+      attemptRevision: attempt.revision + 1,
+      cause: acceptance ? "Accepted" : "Lead",
+      at: d.ctx.now,
+    })
+  );
+
+  return true;
+};
+
+const recordReceipt = (d: GraphDecision, input: InputDelivery) => {
+  const { id, sessionId, turnId } = input;
+  const receipt = { ...d.fields(), id, sessionId, at: d.ctx.now };
+
+  d.emit(
+    ConstellationEvent.cases.WorkerInputDelivered.make(
+      turnId === undefined ? receipt : { ...receipt, turnId }
+    )
+  );
+};
+
+const closeDelivered = (d: GraphDecision, id: string, recipients: ReadonlyArray<SessionId>) => {
+  const message = d.record.messages.get(id);
+
+  if (message === undefined) return;
+  const reason = expiredMessageReason(d.record, message);
+
+  if (
+    reason !== null ||
+    recipients.every((s) => d.record.inputDeliveries.has(inputDeliveryKey(id, s)))
+  )
+    d.emit(ConstellationEvent.cases.OperatorMessageResolved.make({ ...d.fields(), id, reason }));
+};
+
+const obsolete = (d: GraphDecision, { id, sessionId }: InputDelivery) => {
+  if (d.record.inputDeliveries.has(inputDeliveryKey(id, sessionId))) return true;
+  const pending = d.record.messages.get(id);
+
+  // A late acknowledgement from an expired transmission cannot revive the message.
+  if (pending === undefined) {
+    const peer = d.record.peers.get(id);
+
+    return peer !== undefined
+      ? d.record.graph.attempts.some(
+          (a) => a.id === peer.to && a.sessionId === sessionId && !activeAttempt(a)
+        )
+      : (d.record.messageTargets.get(id) ?? []).includes(sessionId) &&
+          d.record.sentMessages.has(id);
+  }
+
+  return workerMessageAttempts(d.record, pending).some(
+    (a) => a.sessionId === sessionId && !activeAttempt(a)
+  );
+};
+
+export const inputDelivered = (d: GraphDecision, input: InputDelivery) => {
+  if (obsolete(d, input)) return [];
   const recipients = messageRecipients(d, input.id);
 
   if (!recipients.includes(input.sessionId)) {
@@ -45,60 +136,12 @@ export const inputDelivered = (
     (a) => a.sessionId === input.sessionId && a.state === "blocked"
   );
 
-  if (attempt !== undefined) {
-    const acceptance = acceptedBlockInput(d.record, attempt)?.id === input.id;
-    const leadMessage = unblocksAttempt(d.record, attempt, input.id);
+  const localSteer = input.turnId !== undefined && input.turnEvents.length === 0;
 
-    if (!acceptance && !leadMessage) {
-      d.reject(
-        "E-UNBLOCK-INPUT",
-        "This input does not address the blocked Attempt after its block",
-        "Send a new Lead message to this worker after the Attempt blocked."
-      );
+  if (attempt !== undefined && !localSteer && !unblockForInput(d, input, attempt)) return [];
 
-      return [];
-    }
-
-    if (
-      attempt.hostId === d.record.graph.hostId &&
-      !input.turnEvents.some(
-        (e) => Predicate.isTagged(e, "TurnStarted") && e.turn.sessionId === attempt.sessionId
-      )
-    ) {
-      d.reject(
-        "E-UNBLOCK-TURN",
-        "Unblocking requires the worker's TurnStarted",
-        "Commit the unblock marker and Turn atomically."
-      );
-
-      return [];
-    }
-
-    d.emit(
-      ConstellationEvent.cases.AttemptUnblocked.make({
-        ...d.fields(),
-        attemptId: attempt.id,
-        attemptRevision: attempt.revision + 1,
-        cause: acceptance ? "Accepted" : "Lead",
-        at: d.ctx.now,
-      })
-    );
-  }
-
-  const { id, sessionId, turnId } = input;
-  const receipt = { ...d.fields(), id, sessionId, at: d.ctx.now };
-
-  d.emit(
-    ConstellationEvent.cases.WorkerInputDelivered.make(
-      turnId === undefined ? receipt : { ...receipt, turnId }
-    )
-  );
-
-  if (
-    d.record.messages.has(input.id) &&
-    recipients.every((id) => d.record.inputDeliveries.has(inputDeliveryKey(input.id, id)))
-  )
-    d.emit(ConstellationEvent.cases.OperatorMessageResolved.make({ ...d.fields(), id: input.id }));
+  recordReceipt(d, input);
+  closeDelivered(d, input.id, recipients);
 
   return input.turnEvents;
 };

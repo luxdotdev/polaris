@@ -252,6 +252,8 @@ const remoteDelivery = Layer.effect(
 
     return {
       send: (packet) => deliveries.send(RemoteDeliveryPacket.make(packet)).pipe(Effect.orDie),
+      expire: (constellationId, attemptId) =>
+        deliveries.expire(constellationId, attemptId).pipe(Effect.orDie),
     };
   })
 );

@@ -42,7 +42,8 @@ export class ConstellationSessionEffects extends Context.Service<
 >()("polaris/daemon/constellation/SessionEffects") {}
 
 export class ConstellationRemoteDelivery extends Context.Reference<{
-  readonly send: (packet: DeliveryPacket) => Effect.Effect<void>;
+  readonly send: (packet: DeliveryPacket) => Effect.Effect<void | "expired">;
+  readonly expire?: (constellationId: ConstellationId, attemptId: AttemptId) => Effect.Effect<void>;
 }>("polaris/daemon/constellation/RemoteDelivery", {
   defaultValue: () => ({ send: () => Effect.never }),
 }) {}
