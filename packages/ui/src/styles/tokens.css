@@ -106,7 +106,7 @@
   --color-harness-cursor-text: light-dark(#6e47cc, #b394f5);
   --color-harness-fx-text: light-dark(#000000, #ffffff);
   --color-harness-copilot-text: light-dark(#526b0e, #b8d94c);
-  --color-harness-muse-text: light-dark(#0757d9, #4c8dff);
+  --color-harness-muse-text: light-dark(#0757d9, #8aa5e3);
 
   /* Diffs and git status. */
   --color-diff-added: #3fb950;

@@ -63,7 +63,7 @@ export const moonlit = {
   harnessCursorText: "#b394f5",
   harnessFxText: "#ffffff",
   harnessCopilotText: "#b8d94c",
-  harnessMuseText: "#4c8dff",
+  harnessMuseText: "#8aa5e3",
   diffAdded: "#3fb950",
   dataLabelBlue: "#6e9be8",
   diffRemoved: "#f85149",
