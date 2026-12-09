@@ -55,6 +55,13 @@ export interface Palette {
   readonly font: string;
 }
 
+/** Whether a resolved `rgb(r, g, b)` is a dark ground, which takes the stronger mixes. */
+const isDark = (rgb: string) => {
+  const [r = 0, g = 0, b = 0] = (rgb.match(/[\d.]+/g) ?? []).map(Number);
+
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+};
+
 /** CSS colours (custom properties, light-dark()) resolved to what the canvas can paint. */
 export const paletteOf = (probe: HTMLElement): Palette => {
   const resolve = (colour: string) => {
@@ -63,10 +70,10 @@ export const paletteOf = (probe: HTMLElement): Palette => {
     return getComputedStyle(probe).color;
   };
 
+  const dark = isDark(resolve("var(--color-panel)"));
+
   const shades = (origin: Origin) =>
-    MIX[origin].map(([light, dark]) =>
-      resolve(`light-dark(${mixed(origin, light)}, ${mixed(origin, dark)})`)
-    );
+    MIX[origin].map(([light, darkMix]) => resolve(mixed(origin, dark ? darkMix : light)));
 
   return {
     fills: {
