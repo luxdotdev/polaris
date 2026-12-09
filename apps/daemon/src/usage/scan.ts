@@ -69,8 +69,9 @@ let shared = Buffer.allocUnsafe(CHUNK_BYTES);
 const matchingLines = (
   buffer: Buffer,
   end: number,
+  baseOffset: number,
   markers: ReadonlyArray<Buffer>,
-  onLine: (line: string) => boolean
+  onLine: (line: string, offset: number) => boolean
 ): boolean => {
   let cursor = 0;
 
@@ -87,7 +88,7 @@ const matchingLines = (
     const start = buffer.lastIndexOf(NEWLINE, hit) + 1;
     const stop = buffer.indexOf(NEWLINE, hit);
 
-    if (onLine(decoder.decode(buffer.subarray(start, stop)))) return false;
+    if (onLine(decoder.decode(buffer.subarray(start, stop)), baseOffset + start)) return false;
     cursor = stop + 1;
   }
 
@@ -139,16 +140,15 @@ class Scan {
 }
 
 /**
- * Calls `onLine` for each matching line in `[offset, size)` of `path`; it
- * returns true to stop early. A last line without its newline yet is left for
- * the next pass.
+ * Calls `onLine` with each matching line and its byte offset in `path`;
+ * it returns true to stop early. A line without a newline is left for the next pass.
  */
 export const scanLines = async (
   path: string,
   offset: number,
   size: number,
   options: ScanOptions,
-  onLine: (line: string) => boolean
+  onLine: (line: string, offset: number) => boolean
 ): Promise<ScanResult> => {
   const scan = new Scan(
     options.markers.map((marker) => Buffer.from(marker)),
@@ -183,7 +183,7 @@ export const scanLines = async (
       const end = view.lastIndexOf(NEWLINE) + 1;
 
       if (end > 0) {
-        if (!matchingLines(view, end, scan.needles, onLine))
+        if (!matchingLines(view, end, bufferStart + from, scan.needles, onLine))
           return { offset: consumed, stopped: true };
         consumed = bufferStart + from + end;
       }

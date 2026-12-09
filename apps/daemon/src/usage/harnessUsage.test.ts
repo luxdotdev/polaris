@@ -84,6 +84,109 @@ test("fx counts batched deltas and compaction with call Models and links nested 
   ]);
 });
 
+const fxRows = (db: Database) =>
+  db.query("SELECT model, ts, input, output FROM usage ORDER BY ts, id").all();
+
+const fxUsage = (ts: number, input_tokens: number, output_tokens: number) => ({
+  kind: "set",
+  key: "usage",
+  ts,
+  value: { input_tokens, output_tokens },
+});
+
+test.each([true, false])(
+  "fx counts distinct batched calls with identical item clocks and counts (has seq: %s)",
+  async (sequenced) => {
+    const host = newHost();
+    const native = "sess";
+    const log = fxLog(join(host.home, ".fx"), native);
+    const start = 1796119200000;
+    const second = sequenced ? start + 1_000 : start;
+    const ts = start + 1_001;
+
+    const call = {
+      kind: "item",
+      type: "model_call",
+      ts,
+      data: {
+        model: "first",
+        at_ms: null,
+        generation_id: null,
+        input_tokens: 100,
+        output_tokens: 20,
+      },
+    };
+
+    host.append(
+      log,
+      { kind: "session_created", id: native },
+      fxUsage(start, 100, 20),
+      fxUsage(second, 200, 40)
+    );
+
+    using db = openUsageDb(":memory:");
+    const idx = index(db, "fx", host.env, native);
+    await idx.pass();
+    expect(fxRows(db)).toEqual([]);
+
+    host.append(
+      log,
+      { ...call, seq: sequenced ? 4 : undefined },
+      { ...call, seq: sequenced ? 5 : undefined }
+    );
+    await idx.pass();
+    expect(fxRows(db)).toEqual([
+      { model: "first", ts: start, input: 100, output: 20 },
+      { model: "first", ts: second, input: 100, output: 20 },
+    ]);
+  }
+);
+
+test("fx replays of the same sequence without at_ms leave new usage available", async () => {
+  const host = newHost();
+  const native = "sess";
+  const log = fxLog(join(host.home, ".fx"), native);
+  const start = 1796119200000;
+  const second = start + 1_000;
+
+  const first = {
+    kind: "item",
+    type: "model_call",
+    seq: 3,
+    ts: start,
+    data: {
+      model: "first",
+      at_ms: null,
+      generation_id: null,
+      input_tokens: 100,
+      output_tokens: 20,
+    },
+  };
+
+  host.append(
+    log,
+    { kind: "session_created", id: native },
+    fxUsage(start, 100, 20),
+    first,
+    fxUsage(second, 200, 40)
+  );
+
+  using db = openUsageDb(":memory:");
+  const idx = index(db, "fx", host.env, native);
+  await idx.pass();
+  host.append(
+    log,
+    { ...first, ts: second },
+    { ...first, ts: second, seq: 5, data: { ...first.data, model: "second" } }
+  );
+  await idx.pass();
+
+  expect(fxRows(db)).toEqual([
+    { model: "first", ts: start, input: 100, output: 20 },
+    { model: "second", ts: second, input: 100, output: 20 },
+  ]);
+});
+
 test.each(["present", "null"])(
   "fx replays do not consume an identical saved pending delta (generation ID: %s)",
   async (generation) => {
@@ -395,4 +498,63 @@ test("OpenCode publishes valid buckets and keeps indexing after out-of-range mes
   add("after", valid + 1_000, valid + 1_000);
   await idx.pass();
   expect(idx.changes().map((b) => b.model)).toEqual(["after", "before"]);
+});
+
+test("OpenCode link publication is safe after rebuilding a v3 cache with a malformed hour", async () => {
+  const host = newHost();
+  const OPENCODE_DB = join(host.root, "messages.db");
+  const path = join(host.root, "usage.sqlite");
+  const valid = 1796119200000;
+  const invalid = Number.MAX_SAFE_INTEGER;
+  const native = "session";
+
+  {
+    using old = openUsageDb(path);
+    old.run("UPDATE meta SET value = '3' WHERE key = 'schema'");
+    old.run(
+      `INSERT INTO usage (harness, native, ts, hour, model, input, cache_read, cache_write, output, reasoning)
+       VALUES ('opencode', ?, ?, ?, 'test', 0, 0, 0, 1, 0)`,
+      [native, invalid, Math.floor(invalid / 3_600_000) * 3_600_000]
+    );
+  }
+
+  using source = new Database(OPENCODE_DB);
+  source.run(`CREATE TABLE session_message (
+    id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT
+  )`);
+  const insert = source.query("INSERT INTO session_message VALUES (?, ?, 'assistant', ?, ?, ?, ?)");
+  const data = JSON.stringify({ model: { id: "test" }, tokens: { output: 1 } });
+  insert.run("invalid", native, 1, invalid, invalid, data);
+  insert.run("first", native, 2, valid, valid, data);
+
+  using db = openUsageDb(path);
+  const writer = writerOver(db);
+
+  const runner = inProcessRunner({
+    db,
+    writer,
+    env: { ...host.env, OPENCODE_DB },
+    gcEveryBytes: Infinity,
+  });
+
+  const pass = () =>
+    runner.run({ op: "pass", harnesses: ["opencode"], links: [], backfill: false });
+
+  await pass();
+  expect(runner.takeChanges().map((b) => b.tokens.output)).toEqual([1]);
+
+  insert.run("second", native, 3, valid + 1_000, valid + 1_000, data);
+  await pass();
+  expect(runner.takeChanges().map((b) => b.tokens.output)).toEqual([2]);
+
+  await runner.run({ op: "link", links: [{ harness: "opencode", native, sessionId }] });
+  expect(runner.takeChanges().map((b) => [b.sessionId, b.hour, b.tokens.output])).toContainEqual([
+    sessionId,
+    "2026-12-01T10:00:00.000Z",
+    2,
+  ]);
+  expect(db.query("SELECT ts FROM usage ORDER BY ts").all()).toEqual([
+    { ts: valid },
+    { ts: valid + 1_000 },
+  ]);
 });
