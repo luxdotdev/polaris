@@ -15,11 +15,29 @@ import { idempotency, RequestId, type Idempotency } from "./idempotency.ts";
 import { duration, inline, TRACE_CAP } from "./traceFormat.ts";
 import { profileMetadata, profileSummary } from "./profileSummary.ts";
 
-export interface ProfileSessionTools extends Pick<
-  Profiles["Service"],
-  "capture" | "restart" | "get"
-> {
+export class ProfileRefusal extends Schema.TaggedError<ProfileRefusal>()("ProfileRefusal", {
+  code: Schema.Literals(["E-DEVELOPER-MODE", "E-SWEEP-INDEPENDENT"]),
+  message: Schema.String,
+  fix: Schema.String,
+}) {}
+
+export interface ProfileRead {
+  readonly detail: ProfileDetail;
+  /** Durable Daemon-side self-profile origin (`self.marker`), not wire fields. */
+  readonly self: boolean;
+}
+
+export interface ProfileSessionTools extends Pick<Profiles["Service"], "capture" | "restart"> {
+  readonly get: (
+    sessionId: SessionId,
+    id: ProfileId
+  ) => Effect.Effect<ProfileRead, ProfileError | ProfileRefusal>;
   readonly attach?: Profiles["Service"]["attach"];
+  readonly self?: (
+    sessionId: SessionId,
+    seconds?: number
+  ) => Effect.Effect<Profile, ProfileError | ProfileRefusal>;
+  readonly selfGate?: (sessionId: SessionId) => Effect.Effect<void, ProfileError | ProfileRefusal>;
   readonly overlapping: (
     session: SessionId,
     profile: Profile
@@ -42,9 +60,14 @@ export const ProfileInput = Schema.Struct({
         "The pid of a registered Node process to attach to; the user approves first. It can miss loops optimised before it, so prefer process or command for those.",
     })
   ),
+  self: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description: "Profile this running Daemon in-process.",
+    })
+  ),
   seconds: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 })).annotate({
-      description: "With attach: seconds to record, 1 to 30, default 5.",
+      description: "With attach or self: seconds to record, 1 to 30, default 5.",
     })
   ),
   process: Schema.optionalKey(
@@ -101,7 +124,7 @@ export const profileView = (
   overlap: { traces: ReadonlyArray<TraceSummary>; total: number }
 ): string => {
   const { profile, hotFunctions, hotPath } = detail;
-  const header = `${profile.status} · ${profile.runtime} · ${duration(profile.durationMs)} · profile ${profile.id} · pid ${profile.pid}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\nArtifact: ${inline(profile.path ?? "none")}\nLabels over 256 characters are clipped; open the full recording in Traces (⌘5) for full details.${profile.origin === "attach" ? `\n${LATE_ATTACH_LIMIT}` : ""}`;
+  const header = `${profile.status} · ${profile.runtime} · ${duration(profile.durationMs)} · profile ${profile.id} · pid ${profile.pid}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\nArtifact: ${inline(profile.path ?? "none")}\nLabels over 256 characters are clipped; open the full recording in Traces (⌘5) for full details.${profile.origin === "attach" && profile.runtime === "node" ? `\n${LATE_ATTACH_LIMIT}` : ""}`;
 
   const location = (f: ProfileDetail["hotFunctions"][number]) =>
     `${inline(f.name).slice(0, 256)}${f.file === null ? "" : `  ${inline(f.file).slice(0, 256)}${f.line === null ? "" : `:${f.line}`}`}`;
@@ -153,20 +176,39 @@ export const profileView = (
 type ProfileInput = Omit<typeof ProfileInput.Type, "requestId">;
 
 const validSelector = (value: ProfileInput) =>
-  [value.command, value.process, value.attach, value.id].filter((v) => v !== undefined).length ===
-    1 &&
+  [value.command, value.process, value.attach, value.self, value.id].filter((v) => v !== undefined)
+    .length === 1 &&
   (value.waitSeconds === undefined || value.command !== undefined) &&
-  (value.seconds === undefined || value.attach !== undefined);
+  (value.seconds === undefined || value.attach !== undefined || value.self !== undefined);
+
+const selfUnavailable = () =>
+  new ProfileError({
+    code: "E-PROFILE-UNAVAILABLE",
+    message: "Daemon self-profiling is unavailable.",
+    fix: "Check Traces (⌘5) on the host and retry.",
+  });
+
+const verifySelf = (profiles: ProfileSessionTools, sessionId: SessionId) =>
+  profiles.selfGate === undefined ? Effect.fail(selfUnavailable()) : profiles.selfGate(sessionId);
 
 const recordingFor = Effect.fnUntraced(function* (
   profiles: ProfileSessionTools,
   sessionId: SessionId,
   value: ProfileInput
-): Effect.fn.Return<{ profile: Profile; retained?: ProfileDetail }, ProfileError> {
+): Effect.fn.Return<
+  { profile: Profile; retained?: ProfileRead; self: boolean },
+  ProfileError | ProfileRefusal
+> {
   if (value.id !== undefined) {
     const retained = yield* profiles.get(sessionId, value.id);
 
-    return { profile: retained.profile, retained };
+    return { profile: retained.detail.profile, retained, self: retained.self };
+  }
+
+  if (value.self === true) {
+    if (!profiles.self) return yield* selfUnavailable();
+
+    return { profile: yield* profiles.self(sessionId, value.seconds), self: true };
   }
 
   if (value.attach !== undefined) {
@@ -177,13 +219,19 @@ const recordingFor = Effect.fnUntraced(function* (
         fix: "Use Restart with profiling instead.",
       });
 
-    return { profile: yield* profiles.attach(sessionId, value.attach, value.seconds) };
+    return {
+      profile: yield* profiles.attach(sessionId, value.attach, value.seconds),
+      self: false,
+    };
   }
 
   if (value.process !== undefined)
-    return { profile: yield* profiles.restart(sessionId, value.process) };
+    return { profile: yield* profiles.restart(sessionId, value.process), self: false };
 
-  return { profile: yield* profiles.capture(sessionId, value.command!, value.waitSeconds) };
+  return {
+    profile: yield* profiles.capture(sessionId, value.command!, value.waitSeconds),
+    self: false,
+  };
 });
 
 /**
@@ -192,6 +240,55 @@ const recordingFor = Effect.fnUntraced(function* (
  */
 const launched = () => true;
 
+const incompleteProfileResult = (profile: Profile): McpToolResult => ({
+  content: [
+    {
+      type: "text",
+      text: `${profile.status} · ${profile.runtime} · profile ${profile.id} · pid ${profile.pid}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\n${profile.status === "recording" ? `Still recording pid ${profile.pid}; the artifact finalizes when it exits. Call profile {"id": "${profile.id}"} after the command exits.` : "No valid artifact was produced. Run a shorter Node or Bun command and retry."}`,
+    },
+  ],
+  structuredContent: { profile: profileMetadata(profile) },
+});
+
+const executeProfile = Effect.fnUntraced(function* (
+  profiles: ProfileSessionTools,
+  sessionId: SessionId,
+  ids: Idempotency,
+  requestId: typeof RequestId.Type | undefined,
+  value: ProfileInput
+): Effect.fn.Return<McpToolResult, ProfileError | ProfileRefusal> {
+  if (value.self === true) yield* verifySelf(profiles, sessionId);
+  const record = recordingFor(profiles, sessionId, value);
+
+  // A retry with the same requestId joins or returns the first recording; reads need no key.
+  const {
+    profile,
+    retained,
+    self: recordedSelf,
+  } = requestId === undefined || value.id !== undefined
+    ? yield* record
+    : yield* ids.once(ids.begin(sessionId, "profile", requestId, value).id, record, launched);
+
+  if (profile.status !== "completed") {
+    if (recordedSelf) yield* verifySelf(profiles, sessionId);
+
+    return incompleteProfileResult(profile);
+  }
+
+  const loaded = retained ?? (yield* profiles.get(sessionId, profile.id));
+  const isSelf = recordedSelf || loaded.self;
+  const overlap = yield* profiles.overlapping(sessionId, profile);
+
+  const result: McpToolResult = {
+    content: [{ type: "text", text: profileView(loaded.detail, overlap) }],
+    structuredContent: profileSummary(loaded.detail, overlap),
+  };
+
+  if (isSelf) yield* verifySelf(profiles, sessionId);
+
+  return result;
+});
+
 export const profileTool = (
   sessionId: SessionId,
   sessions: SessionTools,
@@ -199,7 +296,7 @@ export const profileTool = (
 ): BoundTool => ({
   name: "profile",
   description:
-    "Profile CPU time: run a Node or Bun command, restart a process Polaris launched, attach to a registered Node process, or read a recording by id. Give exactly one of command, process, attach or id. Returns hot functions, the hot path and overlapping traces once the recording completes. Unregistered processes are refused.",
+    "Profile CPU time: run a Node or Bun command, restart a process Polaris launched, attach to a registered Node process, read a recording by id, or, with Developer Mode on in the Polaris Workspace, profile this Daemon itself. Give exactly one of command, process, attach, self or id. Returns hot functions, the hot path and overlapping traces once the recording completes. Unregistered processes are refused.",
   inputSchema: jsonSchema(ProfileInput),
   annotations: { readOnlyHint: false },
   call: (input, signal) =>
@@ -211,7 +308,7 @@ export const profileTool = (
           return failure(
             "E-INPUT",
             decoded.failure.message,
-            `${decoded.failure.fix} Use exactly one of command, process, attach or id.`
+            `${decoded.failure.fix} Use exactly one of command, process, attach, self or id.`
           );
         const { requestId, ...value } = decoded.success;
 
@@ -219,7 +316,7 @@ export const profileTool = (
           return failure(
             "E-INPUT",
             "Invalid profile selector.",
-            "Use exactly one of command, process, attach or id; waitSeconds applies only to command and seconds only to attach."
+            "Use exactly one of command, process, attach, self or id; waitSeconds applies only to command and seconds only to attach or self."
           );
 
         if (sessions.profiles === undefined)
@@ -228,38 +325,13 @@ export const profileTool = (
             "Profiles isn't connected on this host.",
             "Check Traces (⌘5) on the host and retry."
           );
-        const profiles = sessions.profiles;
-        const record = recordingFor(profiles, sessionId, value);
 
-        // A retry with the same requestId joins or returns the first recording; reads need no key.
-        const { profile, retained } =
-          requestId === undefined || value.id !== undefined
-            ? yield* record
-            : yield* ids.once(
-                ids.begin(sessionId, "profile", requestId, value).id,
-                record,
-                launched
-              );
-
-        if (profile.status !== "completed")
-          return {
-            content: [
-              {
-                type: "text",
-                text: `${profile.status} · ${profile.runtime} · profile ${profile.id} · pid ${profile.pid}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\n${profile.status === "recording" ? `Still recording pid ${profile.pid}; the artifact finalizes when it exits. Call profile {"id": "${profile.id}"} after the command exits.` : "No valid artifact was produced. Run a shorter Node or Bun command and retry."}`,
-              },
-            ],
-            structuredContent: { profile: profileMetadata(profile) },
-          } satisfies McpToolResult;
-        const detail = retained ?? (yield* profiles.get(sessionId, profile.id));
-        const overlap = yield* profiles.overlapping(sessionId, profile);
-
-        return {
-          content: [{ type: "text", text: profileView(detail, overlap) }],
-          structuredContent: profileSummary(detail, overlap),
-        } satisfies McpToolResult;
+        return yield* executeProfile(sessions.profiles, sessionId, ids, requestId, value);
       }).pipe(
-        Effect.catchTag("ProfileError", (e) => Effect.succeed(failure(e.code, e.message, e.fix)))
+        Effect.catchTags({
+          ProfileError: (e) => Effect.succeed(failure(e.code, e.message, e.fix)),
+          ProfileRefusal: (e) => Effect.succeed(failure(e.code, e.message, e.fix)),
+        })
       ),
       { signal }
     ),

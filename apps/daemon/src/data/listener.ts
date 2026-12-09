@@ -14,25 +14,35 @@ export interface Owner {
 /** What the owner lookup needs: a TCP port on loopback, or a Unix socket path. */
 export type ListenerAddress = Pick<DataConnection, "hostname" | "port" | "path">;
 
+const emptyPath = () => "";
+
+const ignoreStatError = () => undefined;
+
+const fallbackRemote = (): "remote" => "remote";
+
 /** Settles within `limit` ms even when the child never exits (lsof stuck in state U). */
 export const command = (file: string, args: string[], limit = 1000) =>
-  new Promise<string>((resolve) => {
+  new Promise<string>(function runListenerCommand(resolve) {
+    function onCommandExit(error: Error | null, stdout: string) {
+      clearTimeout(timer);
+      resolve(error ? "" : stdout);
+    }
+
     const child = execFile(
       file,
       args,
       { maxBuffer: 1024 * 1024, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" } },
-      (error, stdout) => {
-        clearTimeout(timer);
-        resolve(error ? "" : stdout);
-      }
+      onCommandExit
     );
 
-    const timer = setTimeout(() => {
+    function killTimedOutCommand() {
       child.kill("SIGKILL");
       child.stdout?.destroy();
       child.stderr?.destroy();
       resolve("");
-    }, limit);
+    }
+
+    const timer = setTimeout(killTimedOutCommand, limit);
   });
 
 const socketPath = (connection: ListenerAddress) =>
@@ -140,7 +150,7 @@ export const composePublished = async (
 
     if (!directory || !labels["com.docker.compose.service"]) continue;
 
-    if ((await realpath(directory).catch(() => "")) !== checkout) continue;
+    if ((await realpath(directory).catch(emptyPath)) !== checkout) continue;
 
     if (!/(?:^|\/)(?:postgres|mysql|mariadb)(?::|@|$)/.test(container.Config.Image)) continue;
     const ports = Object.values(container.NetworkSettings.Ports).flatMap((value) => value ?? []);
@@ -160,7 +170,7 @@ export const composePublished = async (
 
 const composeOwner = async (checkout: string, connection: DataConnection) => {
   for (const docker of ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/usr/bin/docker"]) {
-    if (!(await stat(docker).catch(() => undefined))?.isFile()) continue;
+    if (!(await stat(docker).catch(ignoreStatError))?.isFile()) continue;
 
     const ids = (
       await command(docker, ["ps", "--filter", `publish=${connection.port}`, "--format", "{{.ID}}"])
@@ -189,11 +199,13 @@ export const localityProbe = (checkout: string) => {
 
     if (cached) return cached;
 
-    const probe = (async (): Promise<"local" | "remote"> => {
+    async function probeLocality(): Promise<"local" | "remote"> {
       const owners = await listenerOwners(connection);
 
       return verifiedLocality(owners, () => composeOwner(checkout, connection));
-    })().catch(() => "remote" as const);
+    }
+
+    const probe = probeLocality().catch(fallbackRemote);
 
     cache.set(key, probe);
 

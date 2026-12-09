@@ -479,6 +479,7 @@ export class ProfileError extends Schema.TaggedError<ProfileError>()("ProfileErr
     "E-PROFILE-NOT-FOUND",
     "E-PROFILE-INVALID",
     "E-PROFILE-UNAVAILABLE",
+    "E-PROFILE-BUSY",
     "E-PROFILE-PROCESS-NOT-OWNED",
     "E-PROFILE-RESTART-REFUSED",
     "E-PROFILE-ATTACH-REFUSED",

@@ -92,4 +92,8 @@ export const moonlit = {
   syntaxFunction: "#f4f5f7",
   syntaxComment: "#6e7280",
   syntaxPunctuation: "#9a9ca4",
+  flameOwn: "#d9c9a3",
+  flameDependency: "#a3afcb",
+  flameRuntime: "#9a9ca4",
+  flameIdle: "#6e7280",
 } as const satisfies Record<MidnightColour, string>;

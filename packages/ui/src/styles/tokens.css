@@ -148,6 +148,12 @@
   --color-syntax-comment: light-dark(#a4a6ac, #6e7280);
   --color-syntax-punctuation: light-dark(#74767d, #9a9ca4);
 
+  /* Flame chart frames by where their code lives: the syntax hues, drawn at a set lightness. */
+  --color-flame-own: light-dark(#86652e, #d9c9a3);
+  --color-flame-dependency: light-dark(#4a5a80, #a3afcb);
+  --color-flame-runtime: light-dark(#74767d, #9a9ca4);
+  --color-flame-idle: light-dark(#a4a6ac, #6e7280);
+
   /* Type: SF Pro and SF Mono on macOS, Segoe UI and Cascadia Mono on Windows; Geist Pixel is
      the wordmark only. */
   --font-sans:

@@ -36,12 +36,38 @@ The worker validates CPU graph ids, parents, cycles/depth, finite sample deltas
 and timing bounds. Node can emit samples out of timestamp order on Windows, including
 negative deltas; these become cumulative timestamps, sorted with their sample IDs
 in place, before weights are calculated. Timestamps outside the capture remain invalid.
-Both ordered and out-of-order maximum-size profiles retain the 700 MiB RSS gate.
-Validation keeps parent/depth maps, never a stack
-copy for every node; only the current sampled stack is materialised. Consecutive
+Both ordered and out-of-order maximum-size profiles retain the 700 MiB RSS gate,
+including sampled stacks with alternating named and anonymous frames.
+Validation checks the large JSON arrays in place. Node IDs map to dense indices during
+validation, leaving typed arrays for parents, depths, function indices and sample weights.
+Aggregation no longer needs the input string, raw nodes or ID lookup. It reuses the current
+stack and flame prefix buffers and marks seen functions by sample number. Consecutive
 samples of the same stack coalesce, and existing frame durations update in place.
 Bun samples only while JavaScript runs, so a gap over 10 median intervals (and at least 10 ms)
 is idle: beyond one interval it goes to a root `(idle)` frame, not the next sample (ADR 0143).
+The synthetic `(root)` frame is dropped from stacks so its children become roots; `(idle)`,
+`(program)` and `(garbage collector)` stay. Function names are normalised solely from the
+profile's own frames (never by reading source files). Bun can report an async body both as the
+sole direct child of a named wrapper and again at the root after `await`. Merge an anonymous
+body (`""` or `"(anonymous)"`) only when both copies have the same URL, line and column, and
+that position is after the sole named function on the line. A same-line timer or `.then`
+callback at the root is not enough. This is a heuristic: an unsampled wrapper, a body on a
+different line or missing columns prevent the merge, and the graph cannot distinguish a
+callback that produces both shapes at the same position from a resumed body.
+
+Remaining anonymous frames are named `(anonymous in <caller>)` using the nearest non-synthetic
+named ancestor in each sampled stack (preferring file-backed callers over native wrappers) and
+selecting the highest inclusive sample weight across callers (lexicographical tie-break).
+Naming walks the graph once to link eligible anonymous ancestors, then uses those links
+instead of rebuilding sampled stacks. Caller totals use a single slot per function until
+more than one caller name contributes.
+Without such a caller, a root callback can borrow the name of the sole named function on its
+source line as a label hint; its time stays separate. Native anonymous frames keep
+`(anonymous)` unless one caller accounts for at least half their inclusive time, including samples
+with no caller in the denominator.
+Runtime frames with `node:` files keep separate entries per line with their 1-based line in
+`ProfileFunction.line`; `bun:`, `builtin:` and `native:` pseudo-files remain unresolved (`file: null`,
+`line: null`).
 Weights produce self and inclusive time; recursive
 appearances count inclusive time once per sample. Adjacent matching stack frames
 merge into chronological nodes. Functions sort by total time then self time; nodes
@@ -51,7 +77,8 @@ artifacts remain in their original format. Bun epoch and Node monotonic profile 
 inside the measured launch interval, with the launch timestamp as fallback.
 
 The private tree is `profiles/<sha256(canonical checkout)>/<random id>/` under
-POLARIS_HOME. Metadata, raw artifact and cached detail stay together. Reads resolve
+POLARIS_HOME. Metadata, raw artifact and cached detail stay together. The worker writes
+large detail tables in JSON chunks and renames the complete cache into place. Reads resolve
 ids in that checkout, never a returned path. Missing detail caches rebuild from the
 raw artifact. Symlink/hardlink/oversized artifacts are refused before read or chmod. Retention
 prunes on access/completion: seven days, 200 MiB per checkout including artifacts and
@@ -131,3 +158,35 @@ may delay completion, in which case capture fails cleanly without network exposu
 Artifacts use Profiles.record, its parser worker, checkout storage, retention and
 origin: attach. No registration grants restart or signal authority. Startup cost:
 `bun --no-env-file --config=./scripts/daemon-dev.toml apps/daemon/src/main.ts lease bench -- bun apps/daemon/src/traces/attach/startup.ts`.
+
+## Daemon self-profiling (ENG-1394)
+
+`Profiles.self(sessionId, seconds = 5, options?)` records the running Daemon in-process for
+1–30 seconds using `node:inspector`'s `Session` (`Profiler.enable` / `Profiler.start`
+/ `Profiler.stop`), without restarting it or opening a network port. It acquires a
+single-flight slot (`E-PROFILE-BUSY` if another self-profile is already recording),
+opens a `Profiles.record(sessionId, { pid: process.pid, command: "polaris daemon",
+runtime: "bun", service: DAEMON_SERVICE, self: true })` scope, writes `self.cpuprofile`
+(`0o600`, `flag: "wx"`) into `recording.directory`, and returns `recording.finish`.
+Every inspector post (`Profiler.enable`, `Profiler.start`, `Profiler.stop`,
+`Profiler.disable`) has a 5-second timeout; on timeout or interruption, the `Session`
+is disconnected, the partial recording is discarded, and the single-flight and
+recording slots are released.
+
+Self-profiles keep `origin: "attach"` for wire compatibility with older Clients
+(`Profile.origin` is a strict union) and are marked Daemon-side with a private
+`self.marker` file in the recording directory written before `profile.json`. The V8
+`LATE_ATTACH_LIMIT` caveat in MCP `profile` output is shown only when `runtime === "node"`.
+
+Self-profiles are gated on every read as well as at capture: `Profiles.list` and
+`Profiles.watch` omit them (and `watch` re-emits when `DeveloperModeState.effective`
+changes) and `Profiles.get` refuses them unless Developer Mode is effective. In the
+Polaris MCP (`mcp/sessions/profiles.ts`, wired in `mcp/http.ts`), both `profile`
+`{ self: true, seconds? }` and reading a self-profile by `profile { id }` reuse one
+gate: paired Sweeps holding Polaris's own traces are refused first
+(`E-SWEEP-INDEPENDENT`), then `DeveloperModeState` must be effective and the caller's
+`workspaceId` must match `polarisWorkspaceId` (`E-DEVELOPER-MODE`). During capture,
+turning Developer Mode off or failing `beforeFinish` stops the profiler early and
+rechecks before writing `self.cpuprofile` / `recording.finish`, discarding the
+recording on refusal.
+

@@ -17,12 +17,25 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { Profile, ProfileDetail, ProfileError, Timestamp } from "@polaris/protocol";
-import { parseProfile, invalidProfile } from "./parser.ts";
+import { parseProfileFrom, invalidProfile } from "./parser.ts";
 import { ProfileChanged, ProfileJob, type ProfileReply } from "./workerProtocol.ts";
 
 declare const self: Worker;
 
 export const MAX_ARTIFACT = 64 * 1024 * 1024;
+
+const SELF_MARKER = "self.marker";
+
+const isSelfRecording = (recording: string): boolean => {
+  try {
+    lstatSync(join(recording, SELF_MARKER));
+
+    return true;
+  } catch (cause) {
+    if (Schema.is(FileFailure)(cause) && cause.code === "ENOENT") return false;
+    throw storageError();
+  }
+};
 
 let changed = false;
 
@@ -68,17 +81,51 @@ const read = (path: string): string => {
   }
 };
 
-const write = (path: string, value: Profile | ProfileDetail) => {
+const writeTemporary = (path: string, write: (temporary: string) => void) => {
   const temporary = `${path}.${crypto.randomUUID()}.tmp`;
 
   try {
-    writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+    write(temporary);
     renameSync(temporary, path);
     changed = true;
   } finally {
     rmSync(temporary, { force: true });
   }
 };
+
+const write = (path: string, value: Profile) =>
+  writeTemporary(path, (temporary) =>
+    writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: "wx" })
+  );
+
+const DETAIL_CHUNK_ROWS = 256;
+
+const writeArray = (fd: number, rows: ProfileDetail["hotFunctions"] | ProfileDetail["nodes"]) => {
+  writeFileSync(fd, "[");
+
+  for (let i = 0; i < rows.length; i += DETAIL_CHUNK_ROWS) {
+    const chunk = JSON.stringify(rows.slice(i, i + DETAIL_CHUNK_ROWS)).slice(1, -1);
+
+    writeFileSync(fd, i === 0 ? chunk : `,${chunk}`);
+  }
+
+  writeFileSync(fd, "]");
+};
+
+const writeDetail = (path: string, detail: ProfileDetail) =>
+  writeTemporary(path, (temporary) => {
+    const fd = openSync(temporary, "wx", 0o600);
+
+    try {
+      writeFileSync(fd, `{"profile":${JSON.stringify(detail.profile)},"hotFunctions":`);
+      writeArray(fd, detail.hotFunctions);
+      writeFileSync(fd, `,"hotPath":${JSON.stringify(detail.hotPath)},"nodes":`);
+      writeArray(fd, detail.nodes);
+      writeFileSync(fd, "}");
+    } finally {
+      closeSync(fd);
+    }
+  });
 
 const privateDirectory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -114,19 +161,17 @@ const profilesAt = (directory: string) =>
     if (!/^[0-9a-f-]{36}$/.test(id)) return [];
 
     try {
-      if (
-        !lstatSync(join(directory, id)).isDirectory() ||
-        lstatSync(join(directory, id)).isSymbolicLink()
-      )
-        return [];
+      const dir = join(directory, id);
+
+      if (!lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) return [];
 
       const profile = Schema.decodeUnknownSync(Schema.fromJsonString(Profile))(
-        read(join(directory, id, "profile.json"))
+        read(join(dir, "profile.json"))
       );
 
       if (profile.id !== id) return [];
 
-      return [{ profile, bytes: diskSize(join(directory, id)) }];
+      return [{ profile, bytes: diskSize(dir), self: isSelfRecording(dir) }];
     } catch {
       return [];
     }
@@ -182,7 +227,7 @@ const complete = (directory: string, profile: Profile, checkout: string): Profil
 
   try {
     if (main === undefined) throw invalidProfile();
-    const parsed = parseProfile(read(path), checkout);
+    const parsed = parseProfileFrom(() => read(path), checkout);
     const { durationMs, clockStartMicros, ...data } = parsed;
     const epochOffsetMs = Date.now() - Number(process.hrtime.bigint()) / 1_000_000;
     const clockStart = clockStartMicros / 1000 + (clockStartMicros > 1e15 ? 0 : epochOffsetMs);
@@ -206,7 +251,7 @@ const complete = (directory: string, profile: Profile, checkout: string): Profil
       status: "completed",
     });
 
-    write(join(directory, "detail.json"), { profile: completed, ...data });
+    writeDetail(join(directory, "detail.json"), { profile: completed, ...data });
     write(join(directory, "profile.json"), completed);
 
     for (const artifact of artifacts)
@@ -239,11 +284,17 @@ const run = (job: ProfileJob): ProfileReply => {
   prune(directory, job);
 
   if (job.operation === "list") {
-    return {
-      profiles: profilesAt(directory)
-        .map(({ profile }) => recover(directory, profile, job))
-        .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || a.id.localeCompare(b.id)),
-    };
+    const visible = profilesAt(directory).filter(
+      (entry) => !entry.self || job.includeSelf === true
+    );
+
+    const profiles = visible
+      .map(({ profile }) => recover(directory, profile, job))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || a.id.localeCompare(b.id));
+
+    const selfIds = visible.filter((entry) => entry.self).map((entry) => entry.profile.id);
+
+    return selfIds.length > 0 ? { profiles, selfIds } : { profiles };
   }
 
   if (!/^[0-9a-f-]{36}$/.test(job.id)) throw notFound();
@@ -261,6 +312,8 @@ const run = (job: ProfileJob): ProfileReply => {
     privateDirectory(recording);
 
     try {
+      if (job.self === true)
+        writeFileSync(join(recording, SELF_MARKER), "", { mode: 0o600, flag: "wx" });
       write(join(recording, "profile.json"), job.profile);
     } catch (error) {
       rmSync(recording, { recursive: true, force: true });
@@ -286,6 +339,10 @@ const readRecording = (recording: string, directory: string, job: ProfileJob): P
       return { profile: finished };
     }
 
+    const self = isSelfRecording(recording);
+
+    if (self && job.includeSelf !== true) return { selfRefused: true };
+
     profile = recover(directory, profile, job);
 
     if (profile.status !== "completed")
@@ -294,13 +351,16 @@ const readRecording = (recording: string, directory: string, job: ProfileJob): P
         hotFunctions: [],
         hotPath: [],
         nodes: [],
+        ...(self ? { self: true } : undefined),
       };
 
     const detailPath = join(recording, "detail.json");
 
     if (!readdirSync(recording).includes("detail.json")) complete(recording, profile, job.checkout);
 
-    return Schema.decodeUnknownSync(Schema.fromJsonString(ProfileDetail))(read(detailPath));
+    const detail = Schema.decodeUnknownSync(Schema.fromJsonString(ProfileDetail))(read(detailPath));
+
+    return self ? { ...detail, self: true } : detail;
   } catch (cause) {
     if (cause instanceof ProfileError) throw cause;
 
