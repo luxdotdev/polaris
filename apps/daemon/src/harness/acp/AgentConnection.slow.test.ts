@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Deferred, Effect } from "effect";
+import { Deferred, Effect, Exit, Fiber } from "effect";
 import { OwnedProcessTree, running, stopPosixTree } from "../../platform/reaper/tree.ts";
 import { spawnAgent, type SessionRoute } from "./AgentConnection.ts";
 import { spawnAgentProcess } from "./agentProcess.ts";
@@ -211,50 +211,194 @@ test("a confirmed ACP exit drains buffered updates before closing", async () => 
   }
 });
 
-test("a prompt refused by a starved stdin socket (ENOBUFS) still reaches the agent, once and in order", async () => {
-  const fake = fakeBinary({});
-  let refusals = 2;
+type Stdin = ReturnType<typeof spawnAgentProcess>["child"]["stdin"];
 
-  // Bun's FileSink.write throws a socket's ENOBUFS synchronously, as macOS CI runners return it.
-  const starved = (argv: ReadonlyArray<string>, dedicated: boolean) => {
+const enobufs = () =>
+  Object.assign(new Error("ENOBUFS: no buffer space available, write"), { code: "ENOBUFS" });
+
+interface WrappedState {
+  writes: number;
+  exited?: Promise<number>;
+}
+
+/** Spawns the agent with its stdin's write and end wrapped; counts writes. */
+const wrappedStdin = (wrap: {
+  readonly write?: (line: string, stdin: Stdin) => ReturnType<Stdin["write"]>;
+  readonly end?: (stdin: Stdin) => ReturnType<Stdin["end"]>;
+}) => {
+  const state: WrappedState = { writes: 0 };
+
+  const spawn = (argv: ReadonlyArray<string>, dedicated: boolean) => {
     const spawned = spawnAgentProcess(argv, dedicated);
     const { stdin } = spawned.child;
+    state.exited = spawned.child.exited;
 
     const write = (line: string) => {
-      if (line.includes("session/prompt") && refusals-- > 0)
-        throw Object.assign(new Error("ENOBUFS: no buffer space available, write"), {
-          code: "ENOBUFS",
-        });
+      state.writes++;
 
-      return stdin.write(line);
+      return wrap.write?.(line, stdin) ?? stdin.write(line);
     };
 
     // SAFETY: AgentConnection only calls write, flush and end on the agent's stdin.
-    const proxied = { write, flush: () => stdin.flush(), end: () => stdin.end() } as typeof stdin;
+    const proxied = {
+      write,
+      flush: () => stdin.flush(),
+      end: () => (wrap.end === undefined ? stdin.end() : wrap.end(stdin)),
+    } as Stdin;
+
     Object.defineProperty(spawned.child, "stdin", { value: proxied });
 
     return spawned;
   };
 
+  return { spawn, state };
+};
+
+const unhandledRejections = async <A>(run: () => Promise<A>) => {
+  let reasons = 0;
+  const listener = () => void reasons++;
+  process.on("unhandledRejection", listener);
+
   try {
-    const methods = await Effect.runPromise(
+    const value = await run();
+    await Bun.sleep(20);
+
+    return { value, reasons };
+  } finally {
+    process.off("unhandledRejection", listener);
+  }
+};
+
+test.each(["thrown", "rejected, as for a 16 KiB line"])(
+  "concurrent requests behind a prompt refused by a starved socket (ENOBUFS %s) arrive whole and in order",
+  async (how) => {
+    const fake = fakeBinary({});
+    let refusals = 2;
+    const text = "x".repeat(20_000);
+
+    const { spawn } = wrappedStdin({
+      write: (line, stdin) => {
+        if (!line.includes("session/prompt") || refusals-- <= 0) return stdin.write(line);
+
+        if (how === "thrown") throw enobufs();
+
+        return Promise.reject(enobufs());
+      },
+    });
+
+    try {
+      const { value: received, reasons } = await unhandledRejections(() =>
+        Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const conn = yield* spawnAgent(
+                { harness: "copilot", argv: [fake.binary], clientVersion: "0.0.0" },
+                spawn
+              );
+
+              yield* conn.request("session/new", { cwd: fake.dir, mcpServers: [] });
+              yield* Effect.all(
+                [
+                  conn.request("session/prompt", {
+                    sessionId: "fake-session",
+                    prompt: [{ type: "text", text }],
+                  }),
+                  conn.request("session/set_mode", { sessionId: "fake-session", modeId: "a" }),
+                  conn.request("session/set_mode", { sessionId: "fake-session", modeId: "b" }),
+                ],
+                { concurrency: "unbounded" }
+              );
+
+              return fake.received();
+            })
+          ).pipe(Effect.timeout("5 seconds"))
+        )
+      );
+
+      expect(received.map((m) => m.method)).toEqual([
+        "initialize",
+        "session/new",
+        "session/prompt",
+        "session/set_mode",
+        "session/set_mode",
+      ]);
+      expect(JSON.stringify(received[2])).toContain(text);
+      expect(reasons).toBe(0);
+    } finally {
+      fake.remove();
+    }
+  }
+);
+
+test("Stop with lines queued behind a starved socket sends nothing more and leaves no retry timer", async () => {
+  const fake = fakeBinary({});
+
+  const { spawn, state } = wrappedStdin({
+    write: (line, stdin) => {
+      if (line.includes("session/prompt")) throw enobufs();
+
+      return stdin.write(line);
+    },
+  });
+
+  try {
+    const outcome = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const conn = yield* spawnAgent(
             { harness: "copilot", argv: [fake.binary], clientVersion: "0.0.0" },
-            starved
+            spawn
           );
 
-          yield* conn.request("session/new", { cwd: fake.dir, mcpServers: [] });
-          yield* conn.request("session/prompt", { sessionId: "fake-session", prompt: [] });
-          yield* conn.request("session/set_mode", { sessionId: "fake-session", modeId: "x" });
+          const prompt = { sessionId: "fake-session", prompt: [] };
+          const first = yield* Effect.forkChild(conn.request("session/prompt", prompt));
+          yield* Effect.forkChild(conn.request("session/prompt", prompt));
+          yield* Effect.sleep("20 millis");
+          yield* conn.stop;
+          const writes = state.writes;
+          yield* Effect.sleep("50 millis");
 
-          return fake.methods();
+          return { first: yield* Fiber.await(first), writes, after: state.writes };
         })
       ).pipe(Effect.timeout("5 seconds"))
     );
 
-    expect(methods).toEqual(["initialize", "session/new", "session/prompt", "session/set_mode"]);
+    expect(outcome.after).toBe(outcome.writes);
+    expect(Exit.isFailure(outcome.first)).toBe(true);
+  } finally {
+    fake.remove();
+  }
+});
+
+test("Stop still stops the agent when ending its stdin throws EPIPE", async () => {
+  const fake = fakeBinary({});
+
+  const { spawn, state } = wrappedStdin({
+    end: () => {
+      throw Object.assign(new Error("EPIPE: broken pipe"), { code: "EPIPE" });
+    },
+  });
+
+  try {
+    const exit = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const conn = yield* spawnAgent(
+            { harness: "copilot", argv: [fake.binary], clientVersion: "0.0.0" },
+            spawn
+          );
+
+          const stopped = yield* Effect.exit(conn.stop);
+          const exited = state.exited;
+
+          if (exited !== undefined) yield* Effect.promise(() => exited);
+
+          return stopped;
+        })
+      ).pipe(Effect.timeout("5 seconds"))
+    );
+
+    expect(Exit.isSuccess(exit)).toBe(true);
   } finally {
     fake.remove();
   }

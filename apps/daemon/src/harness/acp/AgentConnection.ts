@@ -6,6 +6,7 @@
  */
 import { harnessProcesses } from "../processIdentity.ts";
 import { appendFileSync } from "node:fs";
+import type { FileSink } from "bun";
 import { Deferred, Effect, Option, Predicate, Schema, type Scope } from "effect";
 import { HarnessError } from "../HarnessDriver.ts";
 import * as P from "./protocol.ts";
@@ -116,6 +117,17 @@ const trimmedLines = async (
   }
 };
 
+/** Ends the agent's stdin; a dead agent's EPIPE, thrown or rejected, is ignored. */
+const endInput = (stdin: Pick<FileSink, "end">) => {
+  try {
+    const ended = stdin.end();
+
+    if (ended instanceof Promise) ended.then(undefined, () => {});
+  } catch {
+    // The agent is being stopped anyway; stopChild must still run.
+  }
+};
+
 /** The last lines the agent wrote to stderr, for the error when it exits. */
 const stderrTail = (stream: ReadableStream<Uint8Array>) => {
   const lines: Array<string> = [];
@@ -167,6 +179,7 @@ export const spawnAgent = (
 
     const finish = (reason: string | null) => {
       if (Deferred.isDoneUnsafe(closed)) return;
+      input.close();
 
       for (const deferred of pending.values())
         Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
@@ -195,12 +208,30 @@ export const spawnAgent = (
         )
       );
 
+    const writeFailure = (cause: unknown) =>
+      `Failed to write to ${options.harness}: ${cause instanceof Error ? cause.message : String(cause)}`;
+
+    const input = agentInput({
+      send: (line) => {
+        const written = agent.child.stdin.write(line);
+
+        // A Promise holds the line's unsent tail; a flush now could wipe it (CIF7R).
+        return written instanceof Promise ? written : agent.child.stdin.flush();
+      },
+      onFailure: (cause) => {
+        if (stopping) return;
+        finish(writeFailure(cause));
+        Effect.runSync(stop(agent));
+      },
+    });
+
     const stop = (agent: Process) =>
       Effect.sync(() => {
         if (stopping) return;
         stopping = true;
         void retire(agent);
-        void agent.child.stdin.end();
+        input.close();
+        endInput(agent.child.stdin);
 
         if (agent.retire === undefined && agent.child.exitCode === null) stopChild(agent.child);
       });
@@ -238,21 +269,6 @@ export const spawnAgent = (
     if (options.dedicated) void proc.exited.then(() => retire(agent));
 
     if (options.onSpawn !== undefined) yield* options.onSpawn(stop(agent));
-
-    const writeFailure = (cause: unknown) =>
-      `Failed to write to ${options.harness}: ${cause instanceof Error ? cause.message : String(cause)}`;
-
-    const input = agentInput({
-      write: (line) => {
-        void proc.stdin.write(line);
-        void proc.stdin.flush();
-      },
-      onFailure: (cause) => {
-        if (stopping) return;
-        finish(writeFailure(cause));
-        Effect.runSync(stop(agent));
-      },
-    });
 
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
