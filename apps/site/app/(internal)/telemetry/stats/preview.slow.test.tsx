@@ -1,5 +1,6 @@
 import {
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -15,6 +16,29 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 // Building fixture snapshots takes seconds each.
 setDefaultTimeout(60_000);
+
+// Each snapshot build regenerates the fixtures; generate each distinct set once for the file.
+const realFixtures = { ...(await import("@polaris/telemetry/fixtures")) };
+
+const generated = new Map<string, ReturnType<typeof realFixtures.generateTelemetryFixtures>>();
+
+void mock.module("@polaris/telemetry/fixtures", () => ({
+  ...realFixtures,
+  generateTelemetryFixtures: (
+    ...args: Parameters<typeof realFixtures.generateTelemetryFixtures>
+  ) => {
+    const key = JSON.stringify(args);
+    const hit = generated.get(key);
+
+    if (hit !== undefined) return hit;
+
+    const fresh = realFixtures.generateTelemetryFixtures(...args);
+
+    generated.set(key, fresh);
+
+    return fresh;
+  },
+}));
 
 let sessionCookie: string | undefined;
 
@@ -72,6 +96,12 @@ if (generation === undefined) throw new Error("Test admin store is missing");
 
 const sessionFor = (personId: string) =>
   issueSession(new TextEncoder().encode(SECRET), personId, generation);
+
+// The first build generates the fixtures; do it here, with its own budget, not in a test's.
+beforeAll(async () => {
+  Object.assign(process.env, { NODE_ENV: "test" });
+  await previewSnapshot("both");
+}, 120_000);
 
 beforeEach(() => {
   Object.assign(process.env, { NODE_ENV: "test" });
