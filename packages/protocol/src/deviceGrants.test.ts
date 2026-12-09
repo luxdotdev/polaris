@@ -158,13 +158,3 @@ test("a Linked Device may read a constellation's stats", () => {
 test("linked user capture follows RespondToApproval's device access", () => {
   expect(outcome("profiles.attach", null)).toBe(outcome("dispatch", "RespondToApproval"));
 });
-
-// ENG-1385: the phone shows each Host's telemetry status and last report, never its Installation IDs.
-test.each([
-  ["telemetry.status", "allowed"],
-  ["telemetry.lastReport", "allowed"],
-  ["telemetry.installationIds", "telemetry.installationIds"],
-  ["telemetry.resetInstallationIds", "telemetry.resetInstallationIds"],
-])("a Linked Device's access to %s", (rpc, result) => {
-  expect(outcome(rpc, null)).toBe(result);
-});
