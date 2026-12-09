@@ -51,19 +51,39 @@ export const lengthLabel = (profile: Profile): string =>
     ? formatDuration(profile.durationMs)
     : "–";
 
-const RUNTIME_FILE = /^(node|bun):/;
+/** Runtime code: Node's and Bun's built-ins (`node:`, `internal:fs/binding`, older `internal/…`) and wasm. */
+export const RUNTIME_FILE = /^(?:(?:node|bun|builtin|native|internal|wasm):|internal\/)/;
+
+/** A relative path that climbs out of the checkout. */
+export const ESCAPES_CHECKOUT = /^\.\.(?:[\\/]|$)/;
 
 const FILE_URL = /^file:\/\//;
+
+const DRIVE = /^\/?([A-Za-z]:)[\\/]/;
+
+/** A path with `/` separators and an upper-case drive letter, and `file://` dropped. */
+const normalised = (path: string) =>
+  path
+    .replace(FILE_URL, "")
+    .replace(DRIVE, (_, drive: string) => `${drive.toUpperCase()}/`)
+    .replaceAll("\\", "/");
+
+/** Windows paths compare case-insensitively, as its file systems do. */
+const windowsPath = (path: string) => /^(?:[A-Za-z]:|\/\/)/.test(path);
 
 /** A function's file relative to the checkout when inside it; null for a native frame. */
 export const functionPath = (fn: ProfileFunction, checkout: string | null): string | null => {
   if (fn.file === null || fn.file === "") return null;
-  const plain = fn.file.replace(FILE_URL, "");
 
-  if (checkout === null || !plain.startsWith("/")) return plain;
-  const root = checkout.endsWith("/") ? checkout : `${checkout}/`;
+  if (RUNTIME_FILE.test(fn.file)) return fn.file;
+  const plain = normalised(fn.file);
 
-  return plain.startsWith(root) ? plain.slice(root.length) : plain;
+  if (checkout === null || !(plain.startsWith("/") || windowsPath(plain))) return plain;
+  const base = normalised(checkout);
+  const root = base.endsWith("/") ? base : `${base}/`;
+  const fold = windowsPath(root) ? (path: string) => path.toLowerCase() : (path: string) => path;
+
+  return fold(plain).startsWith(fold(root)) ? plain.slice(root.length) : plain;
 };
 
 /** Whether the Editor can open it: a file in the checkout, not the runtime's or a dependency's. */
@@ -73,6 +93,8 @@ export const opensInEditor = (fn: ProfileFunction, checkout: string | null): boo
   return (
     path !== null &&
     !path.startsWith("/") &&
+    !windowsPath(path) &&
+    !ESCAPES_CHECKOUT.test(path) &&
     !RUNTIME_FILE.test(path) &&
     !path.includes("node_modules/")
   );

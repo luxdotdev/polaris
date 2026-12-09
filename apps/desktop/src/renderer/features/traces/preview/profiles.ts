@@ -43,6 +43,7 @@ const PLACES = {
   writeHead: { file: "node:_http_server", line: 340 },
   "JSON.parse": { file: null, line: null },
   "(garbage collector)": { file: null, line: null },
+  "(idle)": { file: null, line: null },
   "test overdue totals": {
     file: `file://${FIXTURE_CHECKOUT.checkout}/test/overdue.test.ts`,
     line: 12,
@@ -196,6 +197,9 @@ const ledgerCalls = (): ReadonlyArray<CallSpec> => {
     calls.push(request(at), { fn: "writeHead", at: at + 824, ms: 24 });
     calls.push({ fn: "(garbage collector)", at: at + 852, ms: 18 });
   }
+
+  // The Daemon's root for the wait after the last request (ADR 0143).
+  calls.push({ fn: "(idle)", at: 14 * LEDGER_CYCLE, ms: LEDGER_MS - 14 * LEDGER_CYCLE });
 
   return calls;
 };

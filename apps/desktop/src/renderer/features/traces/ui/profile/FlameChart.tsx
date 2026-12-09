@@ -87,6 +87,21 @@ const usePaint = (
 
   useEffect(() => {
     palette.current = null;
+    schedule();
+
+    // The root's theme attributes land after the setting the hook reads, and Moonlit ↔ Midnight
+    // changes no theme type: repaint when they change.
+    const observer = new MutationObserver(() => {
+      palette.current = null;
+      schedule();
+    });
+
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-theme-dark"],
+    });
+
+    return () => observer.disconnect();
   }, [theme]);
 
   useEffect(schedule);

@@ -131,3 +131,26 @@ may delay completion, in which case capture fails cleanly without network exposu
 Artifacts use Profiles.record, its parser worker, checkout storage, retention and
 origin: attach. No registration grants restart or signal authority. Startup cost:
 `bun --no-env-file --config=./scripts/daemon-dev.toml apps/daemon/src/main.ts lease bench -- bun apps/daemon/src/traces/attach/startup.ts`.
+
+## Daemon self-profiling (ENG-1394)
+
+`Profiles.self(sessionId, seconds = 5)` records the running Daemon in-process for
+1–30 seconds using `node:inspector`'s `Session` (`Profiler.enable` / `Profiler.start`
+/ `Profiler.stop`), without restarting it or opening a network port. It acquires a
+single-flight slot (`E-PROFILE-BUSY` if another self-profile is already recording),
+opens a `Profiles.record(sessionId, { pid: process.pid, command: "polaris daemon",
+runtime: "bun", service: DAEMON_SERVICE })` scope, writes `self.cpuprofile`
+(`0o600`, `flag: "wx"`) into `recording.directory`, and returns `recording.finish`.
+Interruption stops the profiler, disables it, disconnects the `Session`, discards
+the partial recording, and releases the slot.
+
+Self-profiles keep `origin: "attach"` for wire compatibility with older Clients
+(`Profile.origin` is a strict union). The V8 `LATE_ATTACH_LIMIT` caveat in MCP
+`profile` output is shown only when `runtime === "node"`.
+
+In the Polaris MCP (`mcp/sessions/profiles.ts`, wired in `mcp/http.ts`), `profile`
+`{ self: true, seconds? }` is gated at call time (and rechecked after capture) by
+the Self-Traces rule: `DeveloperModeState` must be effective and the caller's
+`workspaceId` must match `polarisWorkspaceId` (`E-DEVELOPER-MODE`), and paired
+Sweeps holding Polaris's own traces are refused (`E-SWEEP-INDEPENDENT`).
+
