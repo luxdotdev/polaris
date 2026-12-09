@@ -335,7 +335,7 @@ test("the socket peer sets the source limit when the Vercel source header is mis
   const { instance } = setup();
   const vercel = { ...env, VERCEL: "1" };
 
-  for (let i = 1; i <= 10; i++) {
+  for (let i = 1; i <= 3; i++) {
     expect(
       (await start(ADDRESS, instance({ env: vercel }), { "x-forwarded-for": `198.51.100.${i}` }))
         .status
@@ -343,7 +343,7 @@ test("the socket peer sets the source limit when the Vercel source header is mis
   }
 
   expect(
-    (await start(ADDRESS, instance({ env: vercel }), { "x-forwarded-for": "198.51.100.11" })).status
+    (await start(ADDRESS, instance({ env: vercel }), { "x-forwarded-for": "198.51.100.4" })).status
   ).toBe(429);
   expect((await start("192.0.2.10", instance({ env: vercel }))).status).toBe(303);
   expect(
@@ -351,11 +351,39 @@ test("the socket peer sets the source limit when the Vercel source header is mis
   ).toBe(404);
 });
 
-test("the deployment-wide start limit is shared across instances and sources", async () => {
+test("addresses in one IPv6 /64 share a source budget", async () => {
+  const { instance } = setup();
+
+  for (let i = 1; i <= 3; i++) {
+    expect((await start(`2001:db8:1:2::${i}`, instance())).status).toBe(303);
+  }
+
+  expect((await start("2001:db8:1:2::4", instance())).status).toBe(429);
+  expect((await start("2001:db8:1:3::1", instance())).status).toBe(303);
+});
+
+test.each([
+  ["IPv6 /48", (i: number) => `2001:db8:1:${i.toString(16)}::1`],
+  ["IPv4 /24", (i: number) => `198.51.100.${i}`],
+])("one %s can spend only a share of the deployment-wide start budget", async (_, address) => {
+  const { instance } = setup();
+  const vercel = { ...env, VERCEL: "1" };
+
+  const from = (ip: string) =>
+    start(undefined, instance({ env: vercel }), { "x-vercel-forwarded-for": ip });
+
+  for (let i = 1; i <= 12; i++) {
+    expect((await from(address(i))).status).toBe(i <= 10 ? 303 : 429);
+  }
+
+  expect((await from("2001:db8:2::1")).status).toBe(303);
+});
+
+test("the deployment-wide start limit is shared across instances and networks", async () => {
   const { instance } = setup();
 
   for (let i = 1; i <= 100; i++) {
-    expect((await start(`198.51.100.${i}`, instance())).status).toBe(303);
+    expect((await start(`2001:db8:${i.toString(16)}::1`, instance())).status).toBe(303);
   }
 
   expect((await start("198.51.100.101", instance())).status).toBe(429);
