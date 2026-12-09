@@ -120,7 +120,7 @@ const Handle = ({
       aria-valuemin={0}
       aria-valuemax={props.total}
       aria-valuenow={at}
-      aria-valuetext={timeLabel(at, props.total)}
+      aria-valuetext={timeLabel(at, props.total, props.window.to - props.window.from)}
       onKeyDown={(event) => onKey(event, grip)}
       className={cn(
         "bg-text-strong focus-visible:ring-starlight absolute top-0 bottom-0 z-[1] flex cursor-ew-resize items-center justify-center outline-none focus-visible:ring-2",
@@ -276,9 +276,11 @@ export const Minimap = (props: MinimapProps) => {
         />
         <Handle grip="end" x={endX} width={handle} props={props} onKey={onKey} />
         {shown === "start" ? (
-          <HandleTime x={left}>{timeLabel(window.from, total)}</HandleTime>
+          <HandleTime x={left}>{timeLabel(window.from, total, window.to - window.from)}</HandleTime>
         ) : null}
-        {shown === "end" ? <HandleTime x={right}>{timeLabel(window.to, total)}</HandleTime> : null}
+        {shown === "end" ? (
+          <HandleTime x={right}>{timeLabel(window.to, total, window.to - window.from)}</HandleTime>
+        ) : null}
       </div>
       <Axis total={total} width={width} />
     </div>

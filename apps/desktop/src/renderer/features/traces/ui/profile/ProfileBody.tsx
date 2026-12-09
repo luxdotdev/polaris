@@ -18,6 +18,7 @@ import { selectFrame, setFlameWindow, useProfileSelection } from "../../model/pr
 import type { TracesSessionKey } from "../../model/session.ts";
 import { FlameChart, flameHeight } from "./FlameChart.tsx";
 import { FRAMES, type Palette } from "./flameDraw.ts";
+import { FlameRuler } from "./FlameRuler.tsx";
 import { type HotBy, HotFunctions } from "./HotFunctions.tsx";
 import { Minimap } from "./Minimap.tsx";
 import type { ProfilePlace } from "./placement.ts";
@@ -77,7 +78,16 @@ export const ProfileBody = ({
   const origins = originsOf(detail.hotFunctions, checkout);
   const bands = useMemo(() => minimapBands(layout, origins, total), [layout, origins, total]);
   const stats = useMemo(() => rangeStats(detail, layout, settled), [detail, layout, settled]);
-  const times = useMemo(() => originTimes(stats, origins), [stats, origins]);
+
+  const legend = useMemo(
+    () => ({
+      window: stats.window,
+      durationMs: stats.durationMs,
+      times: originTimes(stats, origins),
+    }),
+    [stats, origins]
+  );
+
   const docked = place === "docked";
   const onWindow = (next: FlameWindow | null) => setFlameWindow(key, next ?? whole);
 
@@ -86,7 +96,7 @@ export const ProfileBody = ({
       <RangeRow
         window={shown}
         total={total}
-        times={times}
+        legend={legend}
         palette={palette}
         mark={docked ? mark : null}
         docked={docked}
@@ -103,25 +113,29 @@ export const ProfileBody = ({
         onWindow={onWindow}
       />
       <div className={`px-panel pb-panel flex gap-6 pt-3 ${docked ? "" : "min-h-0 flex-1"}`}>
-        <FlameChart
-          detail={detail}
-          layout={layout}
-          window={shown}
-          total={total}
-          frame={frame}
-          mark={mark}
-          checkout={checkout}
-          palette={palette}
-          rowHeight={rowHeight}
-          fill={!docked}
-          onFrame={(node) => selectFrame(key, node)}
-          onOpen={(node) => {
-            const fn = detail.hotFunctions[layout.functionOf[node] ?? -1];
+        <div className={docked ? "flex min-w-0 flex-1" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
+          {/* Paper P1 rules the main area's chart; docked (P2), the minimap's axis is enough. */}
+          {docked ? null : <FlameRuler window={shown} total={total} />}
+          <FlameChart
+            detail={detail}
+            layout={layout}
+            window={shown}
+            total={total}
+            frame={frame}
+            mark={mark}
+            checkout={checkout}
+            palette={palette}
+            rowHeight={rowHeight}
+            fill={!docked}
+            onFrame={(node) => selectFrame(key, node)}
+            onOpen={(node) => {
+              const fn = detail.hotFunctions[layout.functionOf[node] ?? -1];
 
-            if (fn !== undefined && opensInEditor(fn, checkout)) onOpen(fn);
-          }}
-          onWindow={onWindow}
-        />
+              if (fn !== undefined && opensInEditor(fn, checkout)) onOpen(fn);
+            }}
+            onWindow={onWindow}
+          />
+        </div>
         <HotFunctions
           detail={detail}
           stats={stats}

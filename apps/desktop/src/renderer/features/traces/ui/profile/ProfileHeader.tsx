@@ -7,7 +7,7 @@
 import type { Profile, ProfileFunction, TraceDetail } from "@polaris/protocol";
 import { CloseIcon, cn, IconButton } from "@polaris/ui";
 import { Match } from "effect";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
 import { menuShortcut } from "../../../../shell/menu/index.ts";
 import { formatDuration } from "../../model/format.ts";
@@ -115,6 +115,34 @@ const FramePill = ({
     </span>
   );
 
+/** Set when the size toggle had focus as it moved the panel; the remounted header takes it back. */
+let refocusSize = false;
+
+/** Maximize or Dock: the panel remounts in its new place, with focus on the counterpart toggle. */
+const SizeToggle = ({ maximized, onMaximize }: Pick<HeaderProps, "maximized" | "onMaximize">) => {
+  const slot = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    if (!refocusSize) return;
+    refocusSize = false;
+    slot.current?.querySelector("button")?.focus();
+  }, []);
+
+  return (
+    <span ref={slot} className="contents">
+      <IconButton
+        size="sm"
+        label={maximized ? "Dock the profile under the trace" : "Maximize the profile"}
+        icon={<SizeIcon out={!maximized} />}
+        onClick={(event) => {
+          refocusSize = event.currentTarget === document.activeElement;
+          onMaximize(!maximized);
+        }}
+      />
+    </span>
+  );
+};
+
 export const ProfileHeader = (props: HeaderProps) => {
   const { profile, trace, place, maximized, onAdd, onMaximize, onBack, onClose } = props;
   const main = place === "main";
@@ -157,14 +185,7 @@ export const ProfileHeader = (props: HeaderProps) => {
           Add to agent session
         </Pill>
       )}
-      {shares ? (
-        <IconButton
-          size="sm"
-          label={maximized ? "Dock the profile under the trace" : "Maximize the profile"}
-          icon={<SizeIcon out={!maximized} />}
-          onClick={() => onMaximize(!maximized)}
-        />
-      ) : null}
+      {shares ? <SizeToggle maximized={maximized} onMaximize={onMaximize} /> : null}
       <IconButton
         size="sm"
         label="Close profile"
