@@ -32,6 +32,11 @@ const config: NextConfig = {
   typescript: { ignoreBuildErrors: true },
   rewrites: async () => ({
     beforeFiles: [
+      // These handlers need the Node socket peer, which App Router Requests do not expose.
+      {
+        source: "/telemetry/sign-in/:action(start|callback)",
+        destination: "/api/_telemetry-sign-in/:action",
+      },
       { source: "/index.md", destination: "/md" },
       { source: "/docs.md", destination: "/md/docs" },
       { source: "/docs/:slug([a-z0-9-]+)\\.md", destination: "/md/docs/:slug" },

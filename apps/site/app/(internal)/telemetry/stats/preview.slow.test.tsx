@@ -55,9 +55,19 @@ const SECRET = "test-secret-0123456789abcdefghijklmnopqrstuv";
 
 const savedEnv = { ...process.env };
 
-const sessionFor = (personId: string) => issueSession(new TextEncoder().encode(SECRET), personId);
+const { adminStore } = await import("../../../../lib/telemetry/adminStore");
+
+const generation = await adminStore({ NODE_ENV: "test" })?.generationForSignIn();
+
+if (generation === undefined) throw new Error("Test admin store is missing");
+
+const sessionFor = (personId: string) =>
+  issueSession(new TextEncoder().encode(SECRET), personId, generation);
 
 beforeEach(() => {
+  Object.assign(process.env, { NODE_ENV: "test" });
+
+  for (const name of ["KV_REST_API_URL", "UPSTASH_REDIS_REST_URL"]) delete process.env[name];
   process.env.TELEMETRY_ADMIN_PERSON_IDS = "p_admin";
   process.env.TELEMETRY_ADMIN_SESSION_SECRET = SECRET;
   delete process.env.TELEMETRY_DEV_ADMIN;

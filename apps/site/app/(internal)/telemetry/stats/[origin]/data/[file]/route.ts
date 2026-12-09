@@ -21,7 +21,7 @@ export async function GET(
   { params }: { params: Promise<{ origin: string; file: string }> }
 ) {
   const session = (await cookies()).get(SESSION_COOKIE)?.value;
-  const admin = devAdmin(process.env) ?? readSession(session, process.env);
+  const admin = devAdmin(process.env) ?? (await readSession(session, process.env));
   const { origin: rawOrigin, file } = await params;
   const origin = parseOrigin(rawOrigin);
   const entry = findExport(file);

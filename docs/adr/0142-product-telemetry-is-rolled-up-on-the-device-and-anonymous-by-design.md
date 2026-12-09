@@ -46,6 +46,10 @@ own route, which drops the IP address.**
 - **Ingest.** A route on polaris.lux.dev validates the schema and plausibility bounds, accepts only
   released versions, rate-limits per IP and then drops the IP before writing to Axiom. CPU Profiles
   go to Cloudflare R2 and expire after 30 days; Axiom keeps a pointer to each.
+- **Admin dashboards.** Admins sign in through Polaris Cloud with an authorization-code redirect,
+  S256 PKCE and browser-bound state. The site checks the person ID against its allowlist, discards
+  the Account Server token and issues its own signed session. Production uses shared Redis for
+  sign-in budgets and the session generation; signing out rotates it for every dashboard session.
 - **Retention.** Raw Reports 90 days, then aggregates. Crash stacks 30 days. Public statistics are
   daily, and a Model or bucket used by fewer than 25 Hosts in a day is shown as "Other".
 
