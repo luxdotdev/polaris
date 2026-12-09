@@ -22,6 +22,8 @@ export interface Link {
   readonly joint: Joint;
   /** False for commands that print nothing worth attributing (`cd`, `git add`, a quiet step). */
   readonly prints: boolean;
+  /** True for `tail`, `head`, `tee` or `cat` with no file: a pipe stage that passes its input on. */
+  readonly passThrough: boolean;
 }
 
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
@@ -222,6 +224,19 @@ const printsOf = (words: ReadonlyArray<Word>, step: GitStep | null): boolean => 
   return !SILENT.has(program) && !["sleep", "mkdir", "touch", "wait"].includes(program);
 };
 
+const FILTERS = new Set(["tail", "head", "tee", "cat"]);
+
+/** Options of `tail` and `head` that take the next word as their value. */
+const VALUED = new Set(["-n", "-c", "--lines", "--bytes"]);
+
+const passThroughOf = (words: ReadonlyArray<Word>): boolean => {
+  if (!FILTERS.has(basename(words[0]?.text ?? ""))) return false;
+
+  const args = words.slice(1);
+
+  return args.every((word, i) => word.text.startsWith("-") || VALUED.has(args[i - 1]?.text ?? ""));
+};
+
 /** `set -e`, `set -eu`, `set -o errexit`: a failure from here on ends the script. */
 const errexit = (words: ReadonlyArray<Word>) =>
   words[0]?.text === "set" &&
@@ -240,6 +255,7 @@ export const gitFlow = (command: string): ReadonlyArray<Link> => {
         step,
         joint: stopOnFailure && joint === "next" ? "and" : joint,
         prints: muted !== true && printsOf(words, step),
+        passThrough: passThroughOf(words),
       };
 
       if (errexit(words)) stopOnFailure = true;

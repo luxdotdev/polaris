@@ -66,8 +66,9 @@ const missing = (piped: boolean, cursor: number): Outcome => ({
 
 const unknown = (cursor: number): Outcome => ({ result: null, status: "unknown", cursor });
 
+/** Commands that print, counting a pipe stage unless it only passes its input through. */
 const printers = (links: ReadonlyArray<Link>) =>
-  links.filter((link) => link.prints && link.joint !== "pipe");
+  links.filter((link) => link.prints && !(link.joint === "pipe" && link.passThrough));
 
 const commitOutcome = (context: Context, cursor: number, piped: boolean): Outcome => {
   const found = commitAt(context.lines, cursor);
@@ -164,7 +165,7 @@ const ghHeaderRepository = (found: PrLine, cursor: number) => {
   return [{ ...header.repository, host: header.repository.host ?? found.repository.host }];
 };
 
-/** What gh alone printing says about its PR: its header, or a URL that is the only one. */
+/** What gh alone printing says about its PR: its header, and that its only URL is the PR. */
 interface GhAlone {
   readonly header: ReadonlyArray<Repository>;
   readonly bare: boolean;
@@ -199,8 +200,8 @@ const ownedByGh = (context: Context, index: number, found: PrLine, cursor: numbe
 };
 
 /**
- * A PR shows only when its URL is gh's own output and the host and owner/name are corroborated
- * by `--repo`, a push's `To` target or, when gh alone prints, its header or its only PR URL.
+ * A PR shows only when its URL is the output's only one, is gh's own, and its host and owner/name
+ * are corroborated by `--repo`, a push's `To` target or, when gh alone prints, gh itself.
  */
 const prOutcome = (
   context: Context,
@@ -212,12 +213,10 @@ const prOutcome = (
 
   if (found === null) return missing(piped, cursor);
 
-  const alone = otherPrinters(context, index).length === 0;
+  if (prUrlCount(context.lines) > 1) return unknown(cursor);
 
-  const gh: GhAlone = {
-    header: alone ? ghHeaderRepository(found, cursor) : [],
-    bare: alone && prUrlCount(context.lines) === 1,
-  };
+  const alone = otherPrinters(context, index).length === 0;
+  const gh: GhAlone = { header: alone ? ghHeaderRepository(found, cursor) : [], bare: alone };
 
   if (!ownedByGh(context, index, found, cursor) || !corroborated(context, step.repo, found, gh))
     return unknown(cursor);

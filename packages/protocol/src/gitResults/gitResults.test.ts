@@ -334,6 +334,25 @@ const provenance: ReadonlyArray<Case> = [
       "https://github.com/acme/billing-api/pull/122\nhttps://github.com/acme/billing-api/pull/123\n",
     results: [],
   },
+  ...["--repo", "-R"].map((flag) => ({
+    name: `gh ${flag} naming the repository, two PR URLs in its output, isn't shown`,
+    command: `gh pr create ${flag} acme/billing-api --fill`,
+    output:
+      "https://github.com/acme/billing-api/pull/122\nhttps://github.com/acme/billing-api/pull/123\n",
+    results: [],
+  })),
+  {
+    name: "gh piped into a command that isn't a plain filter isn't gh alone",
+    command: "gh pr create --fill 2>&1 | sed 's/^/> /'",
+    output: "https://github.com/acme/billing-api/pull/123\n",
+    results: [],
+  },
+  {
+    name: "gh piped through tail is still gh alone",
+    command: "gh pr create --fill 2>&1 | tail -n 1",
+    output: "https://github.com/acme/billing-api/pull/123\n",
+    results: [opened(null, 123)],
+  },
   {
     name: "gh's header and URL agree, but --repo names another repository",
     command: "gh pr create -R acme/ledger --fill",
