@@ -1,7 +1,8 @@
 /**
  * Traces (⌘5; DESIGN.md, Traces): Data's shell with no assistant panel. The Workspace bar, the
  * sidebar on the ground over the horizon, and one panel holding the trace bar, the waterfall or
- * Table with the span panel beside it, the open Profile and the drawer under them, and the status bar. Each slot is
+ * Table with the span panel beside it, the open Profile docked under them or in their place (it
+ * owns the main area when no open trace overlaps it), the drawer, and the status bar. Each slot is
  * its own file (slots.ts) so its owner replaces it alone.
  */
 import type { SessionId } from "@polaris/protocol";
@@ -17,6 +18,7 @@ import { useState } from "react";
 import { type SetupState, setupState } from "../model/setup.ts";
 import { useTracesSelection } from "../model/store.ts";
 import { TracesDrawer } from "./Drawer.tsx";
+import { useProfilePlace } from "./profile/placement.ts";
 import { ProfilePanel } from "./profile/ProfilePanel.tsx";
 import { TracesSidebar } from "./Sidebar.tsx";
 import type { TracesSlotProps } from "./slots.ts";
@@ -96,6 +98,8 @@ const Workbench = ({ slot: given }: { slot: Omit<TracesSlotProps, "traceId" | "s
   const { receiver } = checkout;
   // The service map brings its own panel; the span panel waits for Waterfall or Table.
   const map = useMainView(slot.at) === "map";
+  // An open Profile no trace overlaps owns the main area; the trace stays mounted under it, hidden.
+  const profileMain = useProfilePlace(slot.at, props.traceId) === "main";
 
   return (
     <div className="flex min-h-0 flex-1 gap-1.5 pr-1.5 pb-1.5" data-testid="traces-mode">
@@ -106,23 +110,25 @@ const Workbench = ({ slot: given }: { slot: Omit<TracesSlotProps, "traceId" | "s
       <section className="border-hairline bg-panel shadow-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border">
         {setup === null ? (
           <>
-            <TraceBar {...props} />
-            <WorkingStrip {...props} />
-            <div className="flex min-h-0 flex-1">
-              <div className="flex min-w-0 flex-1 flex-col">
-                <TraceMain {...props} />
+            <div className={profileMain ? "hidden" : "contents"} data-testid="traces-trace">
+              <TraceBar {...props} />
+              <WorkingStrip {...props} />
+              <div className="flex min-h-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <TraceMain {...props} />
+                </div>
+                {map ? null : <SpanPanel {...props} />}
               </div>
-              {map ? null : <SpanPanel {...props} />}
             </div>
-            <ProfilePanel {...props} />
+            <ProfilePanel {...props} place="main" />
+            <ProfilePanel {...props} place="docked" />
             <TracesDrawer {...props} />
           </>
+        ) : profileMain ? (
+          // A Profile needs no trace: a whole-command recording takes the setup's place.
+          <ProfilePanel {...props} place="main" />
         ) : (
-          <>
-            <SetupAt state={setup} at={slot.at} workspaceId={slot.workspaceId} />
-            {/* A Profile needs no trace: a whole-command recording opens under the setup. */}
-            <ProfilePanel {...props} />
-          </>
+          <SetupAt state={setup} at={slot.at} workspaceId={slot.workspaceId} />
         )}
         <TracesStatusBar {...props} receiver={receiver} />
       </section>

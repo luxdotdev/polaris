@@ -389,7 +389,7 @@ test("finding 18: Output reads the first five failing traces, the rest when aske
   expect(fake.gets).toHaveLength(8);
 });
 
-test("a Profile listed in a checkout with no traces opens under the setup page", async () => {
+test("a Profile listed in a checkout with no traces takes the setup page's place until closed", async () => {
   mountTraces(scripted(() => []).api);
   await screen.findByTestId("traces-setup-empty");
   fireEvent.click(screen.getByRole("radio", { name: /Profiles/ }));
@@ -401,7 +401,10 @@ test("a Profile listed in a checkout with no traces opens under the setup page",
   const panel = await screen.findByTestId("profile-panel");
 
   expect(within(panel).getByTestId("profile-header").textContent).toContain("bun test");
-  // The recording reads into its flame chart; the setup page stays above it.
+  // With no trace open, the Profile owns the main area (Paper P1).
   await within(panel).findByTestId("flame-chart");
-  expect(screen.queryByTestId("traces-setup-empty")).not.toBeNull();
+  expect(panel.dataset["place"]).toBe("main");
+  expect(screen.queryByTestId("traces-setup-empty")).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", { name: "Close profile" }));
+  expect(await screen.findByTestId("traces-setup-empty")).not.toBeNull();
 });
