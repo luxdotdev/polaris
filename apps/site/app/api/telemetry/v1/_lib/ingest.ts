@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import type { Schema } from "effect";
 import type { Ingest } from "./axiom";
-import { accepted, rejected, unavailable } from "./http";
+import {
+  accepted,
+  notRegistered,
+  rateLimited,
+  rejected,
+  secondsUntilTomorrow,
+  unavailable,
+} from "./http";
 import type { Reservation, TelemetryStore } from "./store";
 
 export const sha256 = (value: string | Uint8Array) =>
@@ -36,6 +43,12 @@ export async function writeOnce({ store, ingest, reservation, row, released }: W
   if (state === "committed") return accepted();
 
   if (state === "pending") return unavailable();
+
+  if (state === "not_registered") return notRegistered();
+
+  if (state === "limited") return rateLimited();
+
+  if (state === "daily_limit") return rateLimited(secondsUntilTomorrow(reservation.receivedAt));
 
   if (state === "conflict") {
     return rejected(

@@ -96,6 +96,17 @@ export async function decodeBody<A>(
   }
 }
 
+export const rateLimited = (seconds = 60) =>
+  apiError({
+    status: 429,
+    code: "rate_limited",
+    error: "Too many Product Telemetry requests.",
+    fix: "Retry after the number of seconds in Retry-After.",
+    headers: { "Retry-After": String(seconds) },
+  });
+
+export const secondsUntilTomorrow = (time: number) => 86_400 - (Math.floor(time / 1_000) % 86_400);
+
 export type Admission = (
   headers: Headers,
   route: "register" | "reports" | "profiles" | "crashes"
@@ -110,13 +121,7 @@ export function guarded(
     try {
       if (await admit(request.headers, route)) return await handle(request);
 
-      return apiError({
-        status: 429,
-        code: "rate_limited",
-        error: "Too many Product Telemetry requests.",
-        fix: "Retry after the number of seconds in Retry-After.",
-        headers: { "Retry-After": "60" },
-      });
+      return rateLimited();
     } catch {
       return unavailable();
     }

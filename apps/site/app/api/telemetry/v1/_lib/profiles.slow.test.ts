@@ -176,9 +176,38 @@ test("at 23:59:59 UTC a real signed PUT must wait, without consuming either dayâ
   const freshPost = profilesRoute({ admit, store: fresh.store, now, presign });
   time = midnight - 1_000;
   expect((await freshPost(request(one))).status).toBe(429);
-  expect(await fresh.store.claimProfileDay(identity.installationId, "2026-12-09", "another")).toBe(
-    true
-  );
+  expect(
+    await fresh.store.claimProfileDay({
+      installationId: identity.installationId,
+      receivedAt: time,
+      registeredAt: NOW - 8 * 86_400_000,
+      expiresAt: midnight,
+      digest: "another",
+    })
+  ).toBe("allowed");
+});
+
+test("a CPU Profile needs seven full days of registration age", async () => {
+  let time = NOW - 7 * 86_400_000;
+  const now = () => time;
+  const { store } = fakeStore(now);
+  const { installationId, publicKeys } = registration;
+
+  const post = profilesRoute({
+    store,
+    now,
+    admit: async () => true,
+    presign: async () => ({ url: "https://r2.test", headers: {} }),
+  });
+
+  expect(await store.register(installationId, publicKeys, new Headers())).toBe("new");
+  time = NOW - 1;
+  const early = await post(request(signed));
+
+  expect(early.status).toBe(403);
+  expect(await early.json()).toMatchObject({ code: "profile_registration_too_recent" });
+  time = NOW;
+  expect((await post(request(signed))).status).toBe(200);
 });
 
 test("only registered and admitted installations receive URLs", async () => {

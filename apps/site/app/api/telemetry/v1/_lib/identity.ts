@@ -1,6 +1,5 @@
 import {
   InstallationIdentityPublic,
-  installationIdOf,
   verifyIdentity,
   verifySignatures,
   type InstallationPublicKeys,
@@ -12,6 +11,9 @@ import {
   decodeBody,
   guarded,
   notRegistered,
+  rateLimited,
+  secondsUntilTomorrow,
+  unavailable,
   rejected,
   type Admission,
 } from "./http";
@@ -20,12 +22,12 @@ import type { TelemetryStore } from "./store";
 export const sameKeys = (a: InstallationPublicKeys, b: InstallationPublicKeys) =>
   a.ed25519 === b.ed25519 && a.mlDsa44 === b.mlDsa44;
 
-function matchesId(identity: InstallationIdentityPublic) {
-  try {
-    return installationIdOf(identity.publicKeys) === identity.installationId;
-  } catch {
-    return false;
-  }
+export async function registrationFor(store: TelemetryStore, identity: InstallationIdentityPublic) {
+  const pinned = await store.getRegistration(identity.installationId);
+
+  if (!pinned) return notRegistered();
+
+  return sameKeys(pinned.publicKeys, identity.publicKeys) ? pinned : badSignature();
 }
 
 export async function authenticateDetached(
@@ -34,25 +36,19 @@ export async function authenticateDetached(
   bytes: Uint8Array,
   signatures: ReportSignatures
 ) {
-  const pinned = await store.getRegistration(identity.installationId);
+  if (!verifyIdentity(identity) || !verifySignatures(bytes, identity, signatures))
+    return badSignature();
 
-  if (!pinned) return notRegistered();
-
-  if (!sameKeys(pinned.publicKeys, identity.publicKeys)) return badSignature();
-  const registered = { ...identity, publicKeys: pinned.publicKeys };
-
-  return verifyIdentity(registered) && verifySignatures(bytes, registered, signatures)
-    ? null
-    : badSignature();
+  return registrationFor(store, identity);
 }
 
-export const registerRoute = (admit: Admission, store: TelemetryStore) =>
+export const registerRoute = (admit: Admission, store: TelemetryStore, now = Date.now) =>
   guarded(admit, "register", async (request) => {
     const identity = await decodeBody(request, 4_096, InstallationIdentityPublic);
 
     if (identity instanceof Response) return identity;
 
-    if (!matchesId(identity) || !verifyIdentity(identity)) {
+    if (!verifyIdentity(identity)) {
       return rejected(
         400,
         "invalid_identity",
@@ -63,10 +59,18 @@ export const registerRoute = (admit: Admission, store: TelemetryStore) =>
 
     const { installationId, publicKeys } = identity;
 
-    if (await store.register(installationId, publicKeys)) return accepted();
+    const result = await store.register(installationId, publicKeys, request.headers);
+
+    if (result === "new") return accepted();
+
+    if (result === "limited") return rateLimited(secondsUntilTomorrow(now()));
+
+    if (result === "capacity") return unavailable();
     const pinned = await store.getRegistration(installationId);
 
-    return pinned && sameKeys(pinned.publicKeys, publicKeys)
+    if (!pinned) return unavailable();
+
+    return sameKeys(pinned.publicKeys, publicKeys)
       ? accepted()
       : rejected(
           409,

@@ -7,8 +7,8 @@ import {
   type TelemetryReport,
 } from "@polaris/telemetry";
 import type { Ingest } from "./axiom";
-import { badSignature, decodeBody, guarded, notRegistered, rejected, type Admission } from "./http";
-import { sameKeys } from "./identity";
+import { badSignature, decodeBody, guarded, rejected, type Admission } from "./http";
+import { registrationFor } from "./identity";
 import { sha256, ttlForHour, writeOnce } from "./ingest";
 import type { TelemetryStore } from "./store";
 
@@ -21,32 +21,31 @@ interface Reports {
   now?: () => number;
 }
 
-function reservationOf(report: TelemetryReport, now: number) {
+function reservationOf(
+  report: TelemetryReport,
+  registeredAt: number,
+  receivedAt: number,
+  seedAllowed: boolean
+) {
   const { installationId, hour, processKind } = report;
-  const age = PLAUSIBILITY_BOUNDS.maxSeedAgeMs;
+  const age = seedAllowed ? PLAUSIBILITY_BOUNDS.maxSeedAgeMs : PLAUSIBILITY_BOUNDS.maxLiveAgeMs;
 
   return {
     dataset: "telemetry-reports",
     reportId: sha256(JSON.stringify([installationId, hour, processKind])),
     digest: sha256(JSON.stringify(report)),
-    ttlSeconds: ttlForHour(hour, age, now),
+    ttlSeconds: ttlForHour(hour, age, receivedAt),
+    installationId,
+    registeredAt,
+    receivedAt,
+    renewRegistration: report.origin === "live",
   } as const;
 }
 
 async function verifyReport(envelope: SignedTelemetryEnvelope, store: TelemetryStore) {
-  const { identity, report } = envelope;
+  if (!verifyEnvelope(envelope)) return badSignature();
 
-  if (report.installationId !== identity.installationId) return badSignature();
-  const pinned = await store.getRegistration(identity.installationId);
-
-  if (!pinned) return notRegistered();
-
-  if (!sameKeys(identity.publicKeys, pinned.publicKeys)) return badSignature();
-
-  if (!verifyEnvelope({ ...envelope, identity: { ...identity, publicKeys: pinned.publicKeys } }))
-    return badSignature();
-
-  return pinned;
+  return registrationFor(store, envelope.identity);
 }
 
 export const reportsRoute = ({
@@ -88,10 +87,10 @@ export const reportsRoute = ({
       );
     }
 
-    const reservation = reservationOf(report, time);
+    const reservation = reservationOf(report, pin.registeredAt, time, seedAllowed);
 
     const activity =
-      report.processKind === "daemon" && report.origin === "live" && pin.registrationDay !== null
+      report.processKind === "daemon" && report.origin === "live"
         ? {
             registrationDay: pin.registrationDay,
             receivedDay: new Date(time).toISOString().slice(0, 10),

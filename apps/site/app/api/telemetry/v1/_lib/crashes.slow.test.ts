@@ -101,6 +101,9 @@ test.each([
   { ...crash, frames: [{ ...frame, file: "/Users/private.ts" }] },
   { ...crash, frames: [{ ...frame, file: "src/../private.ts" }] },
   { ...crash, frames: [{ ...frame, fn: "user full name" }] },
+  { ...crash, frames: [{ ...frame, file: "s".repeat(201) }] },
+  { ...crash, frames: [{ ...frame, fn: "f".repeat(121) }] },
+  { ...crash, frames: [{ ...frame, file: "src/a:b.ts" }] },
   { ...crash, frames: [{ ...frame, package: "external" }] },
   { ...crash, frames: Array.from({ length: 65 }, () => frame) },
 ])("rejects a crash stack outside the scrubbed schema (fixture %#)", async (report) => {
@@ -122,6 +125,24 @@ test.each(["ed25519", "mlDsa44"] as const)(
     expect(writes).toHaveLength(0);
   }
 );
+
+test("invalid detached signatures do not reveal whether the Installation ID is registered", async () => {
+  const pinned = setup();
+  const absent = setup({ registered: false });
+
+  const wrong = {
+    ...envelope,
+    signatures: { ...envelope.signatures, ed25519: corrupt(envelope.signatures.ed25519) },
+  };
+
+  const responses = await Promise.all([pinned.post(request(wrong)), absent.post(request(wrong))]);
+
+  expect(responses.map(({ status }) => status)).toEqual([401, 401]);
+  const [one, two] = await Promise.all(responses.map((response) => response.text()));
+
+  expect(one).toBe(two);
+  expect(one).toContain('"code":"bad_signature"');
+});
 
 test("a detached crash signature cannot be reused from a Telemetry Report or after changing frames", async () => {
   const { post, writes } = setup();

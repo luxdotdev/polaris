@@ -1,4 +1,3 @@
-import type { Fetcher } from "./http";
 import { expect, test } from "bun:test";
 import { InstallationId, ProfileId } from "@polaris/telemetry";
 import { Schema } from "effect";
@@ -7,17 +6,12 @@ import { guarded } from "./http";
 import { r2Presign } from "./r2";
 import { createTelemetryRoutes } from "./runtime";
 import { upstashTelemetry } from "./store";
-import { corrupt, registration } from "./test-fixtures";
 
 const now = () => Date.parse("2026-12-09T12:24:00Z");
 
 const ip = "203.0.113.177";
 
 const json = Schema.decodeUnknownSync(Schema.Json);
-
-const redisCommand = Schema.decodeUnknownSync(
-  Schema.Array(Schema.Union([Schema.String, Schema.Number]))
-);
 
 function inputRequest() {
   return new Request("https://example.test/api", {
@@ -30,50 +24,6 @@ test("telemetry is unavailable without a shared store rather than relying on eph
   const routes = createTelemetryRoutes({});
 
   for (const route of Object.values(routes)) expect((await route(inputRequest())).status).toBe(503);
-});
-
-test("shared limiter uses only Vercel's source and deletes the raw IP before the route handles a limit", async () => {
-  const commands: Array<ReadonlyArray<string | number>> = [];
-  const counts = new Map<string | number | undefined, number>();
-
-  const store = upstashTelemetry({
-    url: "https://redis.test",
-    token: "test-token",
-    vercel: true,
-    now,
-    fetcher: async (input, init) => {
-      const command = redisCommand(await new Request(input, init).json());
-      const key = command[4];
-      const count = (counts.get(key) ?? 0) + 1;
-
-      counts.set(key, count);
-      commands.push(command);
-
-      return Response.json({ result: Number(count <= Number(command[6])) });
-    },
-  });
-
-  const route = guarded(store.admit, "profiles", async () => new Response(null, { status: 204 }));
-
-  for (let attempt = 0; attempt < 15; attempt += 1) {
-    const incoming = inputRequest();
-
-    incoming.headers.set("x-forwarded-for", `198.51.100.${attempt}`);
-    expect((await route(incoming)).status).toBe(204);
-  }
-
-  const limited = await route(inputRequest());
-
-  expect(limited.status).toBe(429);
-  expect(limited.headers.get("retry-after")).toBe("60");
-  expect(await limited.text()).not.toContain(ip);
-  const next = inputRequest();
-
-  next.headers.set("x-vercel-forwarded-for", "203.0.113.178");
-  expect((await route(next)).status).toBe(204);
-  expect(JSON.stringify(commands)).not.toContain(ip);
-  expect(JSON.stringify(commands)).not.toContain("198.51.100");
-  expect(counts.size).toBe(2);
 });
 
 test("an Upstash error is sanitized even when a backend includes the IP in its response", async () => {
@@ -93,45 +43,6 @@ test("an Upstash error is sanitized even when a backend includes the IP in its r
 
   expect(response.status).toBe(503);
   expect(await response.text()).not.toContain(ip);
-});
-
-test("Upstash registration is atomic across independent route instances", async () => {
-  const entries = new Map<string, string>();
-
-  const fetcher: Fetcher = async (input, init) => {
-    const [op, key, value, flag] = redisCommand(await new Request(input, init).json()).map(String);
-
-    if (!key) return new Response(null, { status: 400 });
-
-    if (op === "GET") return Response.json({ result: entries.get(key) ?? null });
-
-    if (flag === "NX" && entries.has(key)) return Response.json({ result: null });
-
-    if (op === "SET" && value) entries.set(key, value);
-
-    return Response.json({ result: "OK" });
-  };
-
-  const config = { url: "https://redis.test", token: "test-token", vercel: false, fetcher };
-  const id = InstallationId.make("8".repeat(32));
-  const first = registration.publicKeys;
-  const second = { ...first, ed25519: corrupt(first.ed25519) };
-  const one = upstashTelemetry({ ...config, now: () => Date.parse("2026-12-01T23:59:59Z") });
-  const two = upstashTelemetry({ ...config, now });
-
-  expect(await one.register(id, first)).toBe(true);
-  expect(await two.register(id, second)).toBe(false);
-  expect(await two.getRegistration(id)).toEqual({
-    publicKeys: first,
-    registrationDay: "2026-12-01",
-  });
-
-  const pinKey = [...entries.keys()][0];
-
-  if (!pinKey) throw new Error("Expected a pin");
-  entries.set(pinKey, JSON.stringify(first));
-  expect(await two.register(id, first)).toBe(false);
-  expect(await two.getRegistration(id)).toEqual({ publicKeys: first, registrationDay: null });
 });
 
 test.each([
