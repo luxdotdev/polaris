@@ -40,6 +40,8 @@ Both ordered and out-of-order maximum-size profiles retain the 700 MiB RSS gate.
 Validation keeps parent/depth maps, never a stack
 copy for every node; only the current sampled stack is materialised. Consecutive
 samples of the same stack coalesce, and existing frame durations update in place.
+Bun samples only while JavaScript runs, so a gap over 10 median intervals (and at least 10 ms)
+is idle: beyond one interval it goes to a root `(idle)` frame, not the next sample (ADR 0143).
 Weights produce self and inclusive time; recursive
 appearances count inclusive time once per sample. Adjacent matching stack frames
 merge into chronological nodes. Functions sort by total time then self time; nodes

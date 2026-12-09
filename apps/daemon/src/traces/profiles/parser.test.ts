@@ -141,3 +141,39 @@ test("Bun runtime pseudo-files remain unresolved instead of becoming clickable p
     selfMs: 5,
   });
 });
+
+test("a long gap between Bun samples counts as idle, not as the next frame's time", () => {
+  const cpu = sampled();
+  // Ten 1 ms samples in caller, a 1.5 s wait, then one leaf sample carrying the whole gap.
+  const busy = Array.from({ length: 10 }, () => 1000);
+  cpu.endTime = cpu.startTime + 1_511_000;
+  cpu.samples = [...busy.map(() => 2), 4];
+  cpu.timeDeltas = [...busy, 1_501_000];
+
+  const parsed = parseProfile(JSON.stringify(cpu), "/checkout");
+  const fn = (name: string) => parsed.hotFunctions.find((f) => f.name === name);
+
+  expect(fn("(idle)")).toMatchObject({ selfMs: 1500, totalMs: 1500 });
+  expect(fn("leaf")).toMatchObject({ selfMs: 1, totalMs: 1 });
+  expect(fn("caller")).toMatchObject({ selfMs: 10, totalMs: 11 });
+  // The idle stretch sits on the wall clock between the two: 10 ms in, 1.5 s long.
+  const idle = parsed.hotFunctions.indexOf(fn("(idle)")!);
+  expect(parsed.nodes.find((n) => n.functionIndex === idle)).toMatchObject({
+    parent: null,
+    startMs: 10,
+    durationMs: 1500,
+  });
+});
+
+test("steady samples, even long runs of one blocking call, keep all their time", () => {
+  const cpu = sampled();
+  const blocking = Array.from({ length: 800 }, () => 1250);
+  cpu.endTime = cpu.startTime + 1_000_000;
+  cpu.samples = blocking.map(() => 3);
+  cpu.timeDeltas = blocking;
+
+  const parsed = parseProfile(JSON.stringify(cpu), "/checkout");
+
+  expect(parsed.hotFunctions.find((f) => f.name === "(idle)")).toBeUndefined();
+  expect(parsed.hotFunctions.find((f) => f.name === "other")?.selfMs).toBe(1000);
+});
