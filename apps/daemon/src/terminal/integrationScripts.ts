@@ -1,6 +1,7 @@
 import {
   SHELL_BUFFER_KIND,
   SHELL_BUFFER_OSC,
+  SHELL_CWD_OSC,
   SHELL_PROMPT_MARKS,
   SHELL_PROMPT_OSC,
 } from "@polaris/protocol";
@@ -22,6 +23,26 @@ const report = String.raw`\033]${SHELL_BUFFER_OSC};${SHELL_BUFFER_KIND};%s;%s\00
 // Escape TypeScript's ${ in templates using the literal below, not a shell escape.
 const expand = "${";
 
+const cwd = String.raw`\033]${SHELL_CWD_OSC};file://%s\007`;
+
+const printCwd = String.raw`_polaris_cwd() {
+  [[ ${expand}PWD-} == /* ]] || return 0
+  local LC_ALL=C 2>/dev/null || return 0
+  local raw="$1$PWD" host_bytes=${expand}#1} i byte hex escaped=''
+  for ((i=0; i < ${expand}#raw}; i++)); do
+    byte=${expand}raw:$i:1}
+    if [[ $byte == [a-zA-Z0-9._~-] || ( $byte == / && $i -ge $host_bytes ) ]]; then
+      escaped+=$byte
+    else
+      # Bash 3.2 sign-extends non-ASCII bytes; take only the low byte.
+      builtin printf -v hex '%02X' "'$byte" || return 0
+      escaped+=%${expand}hex: -2}
+    fi
+  done
+  builtin printf '${cwd}' "$escaped"
+}
+`;
+
 const zsh = String.raw`# ADR 0143: redirect only .zshenv; zsh must find the remaining rc files itself.
 if [[ -v POLARIS_ZSH_ZDOTDIR ]]; then
   export ZDOTDIR=$POLARIS_ZSH_ZDOTDIR
@@ -35,6 +56,7 @@ fi
 
 if [[ ! -o rcs || ! -o interactive ]]; then return 0; fi
 
+${printCwd}
 _polaris_wrap_prompt() {
   local left=$'%{${a}\007%}' right=$'%{${b}\007%}'
   [[ -o promptpercent && ${expand}(t)PROMPT} != *readonly* ]] || return 1
@@ -58,6 +80,7 @@ _polaris_precmd() {
     unset _polaris_running
   fi
   unset _polaris_last_buffer _polaris_last_cursor
+  _polaris_cwd "${expand}HOST-}"
   _polaris_wrap_prompt || :
 }
 _polaris_redraw() {
@@ -111,6 +134,7 @@ unset _polaris_profile
 # Bash already attempted to load the empty launch HISTFILE before the first prompt.
 if [[ -n ${expand}HISTFILE-} && -r $HISTFILE ]]; then builtin history -r "$HISTFILE"; fi
 
+${printCwd}
 _polaris_preexec() {
   _polaris_running=1
   builtin printf '${c}\007'
@@ -138,6 +162,7 @@ _polaris_prompt() {
   PS1=${expand}PS1-}
   PS1=$left${expand}PS1#"$left"}
   PS1=${expand}PS1%"$right"}$right
+  _polaris_cwd "${expand}HOSTNAME-}"
   _polaris_armed=1
 }
 
@@ -185,7 +210,12 @@ unset _polaris_entry _polaris_bootstrapping
 
 const fish = String.raw`# ADR 0143
 function _polaris_fish_a --on-event fish_prompt
-    printf '${a}\007'
+    if builtin string match --quiet '/*' -- "$PWD"
+        set -l host (builtin string escape --style=url -- "$hostname" | builtin string replace --all -- / %2F)
+        set -l path (builtin string escape --style=url -- "$PWD")
+        builtin printf '${cwd}' "$host$path"
+    end
+    builtin printf '${a}\007'
 end
 
 function _polaris_fish_c --on-event fish_preexec

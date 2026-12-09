@@ -4,6 +4,13 @@ export const OSC_PREFIX = "\u001B]";
 export const OSC_BEL = "\u0007";
 
 /**
+ * `ESC ] 7 ; file://<hostname><absolute path> BEL`, sent at the shell prompt.
+ * Only ASCII unreserved bytes (letters, digits, `-._~`) and path separators (`/`)
+ * are literal. All other bytes are encoded as `%HH`. Reports are untrusted terminal output.
+ */
+export const SHELL_CWD_OSC = 7;
+
+/**
  * `ESC ] 133 ; <mark> BEL` (D can append `;<exit code>` before BEL).
  * A begins the prompt, B ends it and begins editable input, C begins command
  * execution, and D ends it. The exit code, when present, is decimal.

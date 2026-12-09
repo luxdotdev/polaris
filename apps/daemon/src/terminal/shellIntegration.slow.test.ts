@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { Effect, Stream } from "effect";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
@@ -126,6 +127,66 @@ const interact = Effect.fnUntraced(function* (
     length: () => output.length,
   };
 });
+
+const userCwd = "file://fixture.example/user%20cwd";
+
+const checkCwdReport = (program: string) =>
+  withShell(program, (terminals, root) =>
+    Effect.gen(function* () {
+      const name = "dir é🙂%#?~_.-\x07\x1b\\\nend";
+      mkdirSync(join(root, name));
+      const fixtureReport = `printf '\\033]7;${userCwd.replaceAll("%", "%%")}\\007'`;
+
+      if (program === zsh) {
+        writeFileSync(
+          join(root, "custom zsh/next/.zshrc"),
+          `precmd() { ${fixtureReport}; }; PROMPT='fixture> '\n`
+        );
+      } else if (program === fish) {
+        writeFileSync(
+          join(root, "home/fish/config.fish"),
+          `function fixture_cwd --on-event fish_prompt\n  ${fixtureReport}\nend\nfunction fish_prompt; printf 'fixture> '; end\n`
+        );
+      } else {
+        writeFileSync(
+          join(root, "home/.bashrc"),
+          `PROMPT_COMMAND="${fixtureReport}"; PS1='fixture> '\n`
+        );
+      }
+
+      const pty = yield* interact(terminals, realpathSync(root));
+      const prompt = yield* pty.waitFor(mark("B"));
+      expect(prompt).toContain(`\x1b]7;${userCwd}\x07`);
+      const start = pty.length();
+      yield* pty.send(`cd -- "$(printf 'dir é🙂%%#?~_.-\\007\\033\\134\\012end')"\r`);
+      const afterCd = yield* pty.waitFor(mark("B"), start);
+
+      const parent = encodeURI(realpathSync(root)).replace(
+        /[!'()*#$&+,;:=?@]/g,
+        (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+      );
+
+      const expected = `\x1b]7;file://${hostname()}${parent}/dir%20%C3%A9%F0%9F%99%82%25%23%3F~_.-%07%1B%5C%0Aend\x07`;
+      expect(afterCd.split(mark("A"), 1)[0]).toContain(expected);
+      expect(afterCd).toContain(`\x1b]7;${userCwd}\x07`);
+      const next = pty.length();
+      yield* pty.send("true\r");
+      const sameCwd = yield* pty.waitFor(mark("B"), next);
+      expect(sameCwd.split(mark("A"), 1)[0]).toContain(expected);
+    })
+  );
+
+for (const [name, program] of [
+  ["zsh", zsh],
+  ["bash", bash],
+  ["fish", fish],
+  ["system bash", process.platform === "darwin" && bash !== "/bin/bash" ? "/bin/bash" : null],
+] as const) {
+  test.skipIf(process.platform === "win32" || !program)(
+    `${name} reports the encoded cwd at every prompt without replacing the user's OSC 7`,
+    () => checkCwdReport(program!)
+  );
+}
 
 const command = `printf 'VALUE=<%s>\\n' "$FROM_RC"`;
 
