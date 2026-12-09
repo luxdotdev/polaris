@@ -38,7 +38,10 @@ const CLOUD_ISSUER = "https://auth.polaris.lux.dev";
 
 const WINDOW_MS = 15 * 60 * 1000;
 
-const LIMITS = { start: { source: 10, total: 100 }, callback: { source: 20, total: 200 } };
+const LIMITS = {
+  start: { source: 3, network: 10, total: 100 },
+  callback: { source: 6, network: 20, total: 200 },
+};
 
 type Action = keyof typeof LIMITS;
 
@@ -87,16 +90,23 @@ async function rateStatus(
 
   if (source === undefined) return 404;
 
-  const digest = createHmac("sha256", secret).update(`limit.${source.host}`).digest("hex");
+  const digest = (value: string) =>
+    createHmac("sha256", secret).update(`limit.${value}`).digest("hex");
+
   const prefix = `polaris:telemetry:pkce:${action}:${Math.floor(deps.now() / WINDOW_MS)}`;
   const limits = LIMITS[action];
 
-  try {
-    if ((await store.limits.increment(`${prefix}:${digest}`, WINDOW_MS)).count > limits.source)
-      return 429;
+  const counters = [
+    { key: `${prefix}:${digest(source.host)}`, budget: limits.source },
+    { key: `${prefix}:network:${digest(source.network)}`, budget: limits.network },
+    { key: `${prefix}:total`, budget: limits.total },
+  ];
 
-    if ((await store.limits.increment(`${prefix}:total`, WINDOW_MS)).count > limits.total)
-      return 429;
+  try {
+    // A refused source spends no network budget; a refused network spends no shared budget.
+    for (const { key, budget } of counters) {
+      if ((await store.limits.increment(key, WINDOW_MS)).count > budget) return 429;
+    }
 
     return null;
   } catch {
