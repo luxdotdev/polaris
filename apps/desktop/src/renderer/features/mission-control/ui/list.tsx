@@ -5,6 +5,7 @@
 import type { SessionId } from "@polaris/protocol";
 import { Celestial, cn, sessionCelestial } from "@polaris/ui";
 import type { ReactNode } from "react";
+import { modKey } from "../../../../shared/chord.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { matchSpans } from "../model/ranking.ts";
 import { type MissionItem, type Section, SECTION_LABELS } from "../model/types.ts";
@@ -97,7 +98,7 @@ interface RowProps {
   readonly query: string;
   readonly now: number;
   readonly onHover: (id: string) => void;
-  readonly onOpen: (row: Row) => void;
+  readonly onOpen: (row: Row, review: boolean) => void;
 }
 
 const RowView = ({ row, focused, number, query, now, onHover, onOpen }: RowProps) => {
@@ -120,10 +121,10 @@ const RowView = ({ row, focused, number, query, now, onHover, onOpen }: RowProps
       onMouseDown={(event) => {
         event.preventDefault();
 
-        if (event.button === 0) onOpen(row);
+        if (event.button === 0) onOpen(row, modKey(event));
       }}
       className={cn(
-        "h-row mx-1.5 flex shrink-0 cursor-default items-center gap-2.5 rounded-[7px] pr-4 pl-3.5",
+        "h-row gap-gap rounded-row px-row-x flex shrink-0 cursor-default items-center",
         focused && "bg-fill-selected"
       )}
     >
@@ -153,7 +154,7 @@ const RowView = ({ row, focused, number, query, now, onHover, onOpen }: RowProps
           <Title text={title} query={query} />
         </span>
         {detail === "" ? null : (
-          <span className="text-text-subtle shrink-0 truncate font-mono text-[11px] leading-[14px]">
+          <span className="text-text-subtle max-w-[140px] min-w-0 shrink truncate font-mono text-[11px] leading-[14px]">
             {detail}
           </span>
         )}
@@ -170,7 +171,7 @@ const RowView = ({ row, focused, number, query, now, onHover, onOpen }: RowProps
 };
 
 const Label = ({ children }: { readonly children: ReactNode }) => (
-  <div className="text-text-subtle px-5 pt-2.5 pb-1 font-mono text-[11px] leading-[14px] tracking-[0.06em] whitespace-nowrap uppercase">
+  <div className="text-text-subtle px-row-x pt-2.5 pb-1 font-mono text-[11px] leading-[14px] tracking-[0.06em] whitespace-nowrap uppercase">
     {children}
   </div>
 );
@@ -182,7 +183,8 @@ export interface ListProps {
   readonly query: string;
   readonly now: number;
   readonly onHover: (id: string) => void;
-  readonly onOpen: (row: Row) => void;
+  /** `review` when ⌘ is held: open it in Review, as ⌘↵ does. */
+  readonly onOpen: (row: Row, review: boolean) => void;
   readonly onPointerMove: () => void;
   readonly onScroll: () => void;
   readonly empty: string;
@@ -218,7 +220,7 @@ export const List = ({
 
   const body =
     rows.length === 0 ? (
-      <div className="text-caption text-text-subtle px-5 py-3">{empty}</div>
+      <div className="text-caption text-text-subtle px-row-x py-3">{empty}</div>
     ) : sections === null ? (
       rows.map(view)
     ) : (
@@ -245,7 +247,8 @@ export const List = ({
       aria-label="Places"
       onPointerMove={onPointerMove}
       onScroll={onScroll}
-      className="flex min-h-0 flex-col overflow-y-auto pt-1.5 pb-2.5"
+      // The rows' fill insets by row-x, so their content starts on the panel edge with the prompt.
+      className="flex min-h-0 flex-col overflow-y-auto px-[calc(var(--spacing-panel)-var(--spacing-row-x))] pt-1.5 pb-2.5"
     >
       {body}
     </div>

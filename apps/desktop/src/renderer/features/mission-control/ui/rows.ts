@@ -1,4 +1,5 @@
 /** The list's rows in key order: each item, and under a Lead its needs-you workers (ENG-586). */
+import { stableMerge, stableMergeSections } from "../model/sections.ts";
 import type { MissionItem, NeedsYouWorker, Section, SectionId } from "../model/types.ts";
 
 export interface Row {
@@ -29,6 +30,9 @@ const domIdOf = (id: string) => {
   return dom;
 };
 
+const workerRowId = (item: MissionItem, worker: NeedsYouWorker) =>
+  `${item.id}\u0000${worker.taskId}`;
+
 const rowsOf = (item: MissionItem, section: SectionId | null): ReadonlyArray<Row> => {
   const own: Row = { id: item.id, domId: domIdOf(item.id), item, section };
 
@@ -37,12 +41,47 @@ const rowsOf = (item: MissionItem, section: SectionId | null): ReadonlyArray<Row
   return [
     own,
     ...item.needsYou.map((worker): Row => {
-      const id = `${item.id}\u0000${worker.taskId}`;
+      const id = workerRowId(item, worker);
 
       return { id, domId: domIdOf(id), item, worker, section };
     }),
   ];
 };
+
+/** The item a focus id belongs to: a nested worker row's is its Lead (item ids hold NULs too). */
+export const focusedItemId = (
+  items: ReadonlyArray<MissionItem>,
+  focusedId: string | null
+): string | null => {
+  const owner = items.find(
+    (item) =>
+      item.kind === "lead" &&
+      item.needsYou.some((worker) => workerRowId(item, worker) === focusedId)
+  );
+
+  return owner?.id ?? focusedId;
+};
+
+/** Stable rows pin the focused row's item, so a focused worker keeps its Lead in place. */
+export const mergeShownSections = (
+  shown: ReadonlyArray<Section>,
+  next: ReadonlyArray<Section>,
+  focusedId: string | null
+): ReadonlyArray<Section> =>
+  stableMergeSections(
+    shown,
+    next,
+    focusedItemId(
+      shown.flatMap((s) => s.items),
+      focusedId
+    )
+  );
+
+export const mergeShownResults = (
+  shown: ReadonlyArray<MissionItem>,
+  next: ReadonlyArray<MissionItem>,
+  focusedId: string | null
+): ReadonlyArray<MissionItem> => stableMerge(shown, next, focusedItemId(shown, focusedId));
 
 export const sectionRows = (sections: ReadonlyArray<Section>): ReadonlyArray<Row> =>
   sections.flatMap((section) => section.items.flatMap((item) => rowsOf(item, section.id)));

@@ -13,7 +13,7 @@ node scripts/samePrompt.ts [--build] [--screenshots <dir>]   # two sessions, sam
 node scripts/budgets.ts [--json <path>] [--markdown <path>]   # the M1 budgets (memory, Workspace switch, frames); CI runs it under Xvfb
 bun run bench desktop-idle          # memory and CPU of the built app, settled (packages/bench)
 node scripts/screens.ts <dir>       # screenshots against Paper 11U-0 / MX-0, from four seeded local Daemons
-node scripts/hiddenWorkspaceScreens.ts <dir> [--build]   # hiding a Workspace and showing it again (menus, toast, palette, jump menu), two seeded local Daemons
+node scripts/hiddenWorkspaceScreens.ts <dir> [--build]   # hiding a Workspace and showing it again (menus, toast, palette, Mission Control), two seeded local Daemons
 node scripts/sessionScreens.ts --out <dir> [--frames]   # the shell with the session view on fixtures (#preview/<scene>), every theme and density
 node scripts/githubSignInErrorScreens.ts <dir>   # Add account when GitHub can't be reached and with an untrusted certificate, both themes
 node scripts/reviewWithoutGitHubScreens.ts --out <dir>   # Review signed out and with GitHub unreachable, on a real Daemon and the GitHub fake
@@ -125,7 +125,7 @@ The renderer is split into the **shell** (owned by the app shell: layout, select
 | `src/renderer/app/` | The root (`App.tsx`), providers, and `slots.tsx`: the one place features are wired in. |
 | `src/renderer/shell/` | Title bar, Workspace bar / machine bar, sidebar (session rows, groups, "Needs you elsewhere"), the columns. |
 | `src/renderer/routes/` | Navigation state (mode, Host, Workspace, session, sidebar view, pane), persisted per window; keyboard; the Workspace-switch timer. |
-| `src/renderer/features/<name>/` | Features (session view, jump menu, inbox, new session…), each exporting the component for its slot. |
+| `src/renderer/features/<name>/` | Features (session view, Mission Control, inbox, new session…), each exporting the component for its slot. |
 
 **Slots** (`src/renderer/app/slots.tsx`; each has a placeholder default until its feature lands):
 
@@ -136,7 +136,7 @@ The renderer is split into the **shell** (owned by the app shell: layout, select
 | `NewSession` | `{ hostKey, workspaceId, onStarted(sessionId), onCancel() }` | Spans Intent + Output while starting a session ("New session", ⌘N, the sidebar +). |
 | `NoSession` | `{ hostKey, workspaceId }` | Spans Intent + Output when nothing is selected (`features/empty`'s `WorkspaceStage`). |
 | `NeedsYouInbox` | none | The sidebar's "Needs you" view (the Sessions / Needs you switch). |
-| `JumpMenu` | `{ open, onOpenChange }` | The K jump menu; the shell owns `open` (K, ⌘K, the title bar's jump field). |
+| `MissionControl` | `{ open, onOpenChange }` | Mission Control (⌘K); the shell owns `open` (K, ⌘K, the title bar's Go anywhere field). |
 | `OpenFolder` | none | The ⌘O dialog (`features/open-folder`); open while navigation's `folder` is set (`openFolder(hostKey?)`). |
 | `NeedsYouHover` | `{ hostKey, sessionId?, workspaceId?, children }` | Wraps a session row, or a Workspace chip, that needs you with its hover card. |
 | `SettingsHosts` | `{ adding }` | Settings → Hosts (Paper S4), for features/machines; centres its own 680px column. |
@@ -154,12 +154,12 @@ Settings adds `settings.open` (⌘,, shown in the app menu as Settings…) and `
 
 **Top bar** (`routes/topBar.ts`, ENG-177): the Workspace bar (every shown Workspace on every Host as a chip, ⌃1…⌃9, ⌃0) up to 10 Workspaces; the machine bar (⌃N per machine, the sidebar then groups that machine's sessions by Workspace, three per group then "N more") from 11, back only at 9 (hysteresis); hidden in machine mode with a single machine. Hidden Workspaces (CONTEXT.md: hidden when idle) are left out.
 
-**Keyboard and commands.** Every shortcut is one row in `src/shared/keymap.ts` (id, title, accelerators, menu). The renderer's registry (`routes/commands.ts`) runs commands by id; the shell registers its handlers in `shell/commands.ts`, and a feature can take a command over while mounted with `useCommands().register({ "session.interrupt": { run, enabled } })` (the latest registration wins until removed). The native menu (View, Go, Session, Help) is built from the same table: its accelerators are shown but not registered, so key presses reach the renderer, the one handler, and a menu click sends `{ kind: "command", id }`. `routes/keyboard.ts` adds ⌃1…⌃0 / ⌥1…⌥0 (Workspace chips or machines). Bare keys (K, ?) never fire while typing. The shell's overlays (jump menu, shortcut help) are one at a time, render only while open, and Escape closes them from state in the window capture phase: Radix's layer stack is stale while one dialog fades out and the next registers, so a fast Esc could otherwise go to the closing dialog and leave the new one open. `shared/keymap.test.ts` checks for duplicate chords, reserved macOS/Electron chords (⌘Q, ⌘W, ⌘H, ⌘M, ⌘,, ⌘⇧3/4/5, ⌘⇧/ …) and the ⌃/⌥ digits.
+**Keyboard and commands.** Every shortcut is one row in `src/shared/keymap.ts` (id, title, accelerators, menu). The renderer's registry (`routes/commands.ts`) runs commands by id; the shell registers its handlers in `shell/commands.ts`, and a feature can take a command over while mounted with `useCommands().register({ "session.interrupt": { run, enabled } })` (the latest registration wins until removed). The native menu (View, Go, Session, Help) is built from the same table: its accelerators are shown but not registered, so key presses reach the renderer, the one handler, and a menu click sends `{ kind: "command", id }`. `routes/keyboard.ts` adds ⌃1…⌃0 / ⌥1…⌥0 (Workspace chips or machines). Bare keys (K, ?) never fire while typing. The shell's overlays (Mission Control, shortcut help) are one at a time, render only while open, and Escape closes them from state in the window capture phase: Radix's layer stack is stale while one dialog fades out and the next registers, so a fast Esc could otherwise go to the closing dialog and leave the new one open. `shared/keymap.test.ts` checks for duplicate chords, reserved macOS/Electron chords (⌘Q, ⌘W, ⌘H, ⌘M, ⌘,, ⌘⇧3/4/5, ⌘⇧/ …) and the ⌃/⌥ digits.
 
 | Keys | Command |
 |---|---|
 | ⌘1 / ⌘2 / ⌘3 | Orchestrate / Review / Edit |
-| ⌘K, K | Jump menu |
+| ⌘K, K | Mission Control |
 | ⌃1…⌃0, ⌥1…⌥0 | Workspace chip (Workspace bar) or machine (machine bar) |
 | ⌥⌘↓ / ⌥⌘↑ | Next / previous session in the sidebar |
 | ↑ / ↓ on a session row | Move between rows; ↵ opens |
@@ -173,7 +173,7 @@ Settings adds `settings.open` (⌘,, shown in the app menu as Settings…) and `
 | ⇧⌘A / ⇧⌘D | Approve / deny the selected session's oldest pending approval |
 | ⌘/, ? | Keyboard shortcuts |
 
-**Jump menu** (`features/jump/`, Paper AR-0): across every Host, Agent Sessions (title, Workspace, Host, state, Harness), Workspaces, Worktrees, machines and actions (new session, open in terminal, archive, views, theme, shortcuts). With no query: Recent, Needs you, Actions; with one: Sessions (Needs You first), Workspaces, Worktrees, Machines, Actions, ranked by `ranking.ts` (prefix > word start > scattered letters, which count only in titles and for 3+ letters). ↵ opens, ⌘↵ opens in Review. Results follow live state.
+**Mission Control** (`features/mission-control/`, DESIGN.md Mission Control, ADRs 0140–0141): the ⌘K card across every Host: Agent Sessions (workers nest under their Lead), each Constellation's Lead, Workspaces (hidden ones found by "hidden"), Hosts (Offline ones too) and the registry's places (views, Settings sections). With no query: sections Needs you, Finished, Recent, Frequent, Working; with one, ranked by `model/ranking.ts`. Prefixes `@` host, `#` workspace, `>` commands, `?` keys; Tab drills into a Lead's Tasks. ↵ (or a click) opens, ⌘↵ (or ⌘-click) opens in Review or runs the preview's primary action; ⌘1–9 jump to a row. Rows stay put while focused as results update. The Command Palette's ranking lives in `features/palette/model/ranking.ts`.
 
 **Workspace switch timing** (`routes/switchTimer.ts`): input event → second animation frame after it, kept in `window.__polaris.switchTimes()`; the smoke test switches 40 times and fails over 100 ms at p95.
 

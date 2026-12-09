@@ -33,8 +33,24 @@ export const WORKSPACE_PLACE = "workspace";
 
 export const HOST_PLACE = "host";
 
+/** A hidden Workspace's alias and its meta lane's word (DESIGN.md, Workspaces: hidden). */
+export const HIDDEN_ALIAS = "hidden";
+
+/** A pending request says which it is: a question, a Secret Request, or an approval. */
+const requestReason = (entry: SessionEntry): NeedsYouReason | null => {
+  const [request] = entry.pendingApprovals;
+
+  if (request === undefined) return null;
+
+  if (request.kind === "question") return "question";
+
+  return request.kind === "secret" ? "secret" : "approval";
+};
+
 const reasonOf = (entry: SessionEntry): NeedsYouReason | null => {
-  if (entry.pendingApprovals.length > 0) return "approval";
+  const request = requestReason(entry);
+
+  if (request !== null) return request;
 
   if (entry.session.state === "needs-you") return "question";
 
@@ -72,13 +88,14 @@ const sessionItem = (host: HostView, model: HostModel, entry: SessionEntry): Ses
   };
 };
 
+/** A hidden Workspace is found by "hidden" too, and says so in its detail lane. */
 const workspaceItems = (host: HostView, model: HostModel): ReadonlyArray<PlaceItem> =>
   [...model.workspaces.values()].map((workspace) => ({
     kind: "place",
     id: recentKey("workspace", host.key, workspace.id),
     placeId: `${WORKSPACE_PLACE}:${workspace.id}`,
     title: workspace.name,
-    aliases: [host.label, "workspace"],
+    aliases: workspace.hidden ? [host.label, "workspace", HIDDEN_ALIAS] : [host.label, "workspace"],
     hostKey: host.key,
   }));
 
@@ -124,7 +141,8 @@ export const missionItems = (sources: ItemSources): ReadonlyArray<MissionItem> =
   const hosts = sources.hosts.flatMap((host) => {
     const model = sources.models[host.key];
 
-    if (model === undefined) return [];
+    // Offline or not yet loaded: no sessions to list, but the Host stays reachable.
+    if (model === undefined) return [hostItem(host)];
 
     return hostRows(host, model, sources.constellations[host.key] ?? [], workers);
   });

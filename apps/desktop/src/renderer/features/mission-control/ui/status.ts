@@ -1,4 +1,5 @@
 /** The header's status line: "3 NEED YOU · 1 FINISHED · 2 CONSTELLATIONS · 2 HOSTS". */
+import { isWorking } from "../model/sections.ts";
 import { FINISHED_WINDOW_MS, type MissionItem } from "../model/types.ts";
 
 export interface StatusPart {
@@ -15,12 +16,7 @@ const finished = (item: MissionItem, now: number) =>
   item.unseenSince !== null &&
   now - Date.parse(item.unseenSince) < FINISHED_WINDOW_MS;
 
-/** Needs You counts sessions and each Lead's nested workers; Working leaves workers out. */
-export const statusParts = (
-  items: ReadonlyArray<MissionItem>,
-  connectedHosts: number,
-  now: number
-): ReadonlyArray<StatusPart> => {
+const tally = (items: ReadonlyArray<MissionItem>, now: number) => {
   let need = 0;
   let done = 0;
   let working = 0;
@@ -32,25 +28,31 @@ export const statusParts = (
       need += item.needsYou.length;
     } else if (item.kind === "session") {
       if (item.needsYou !== null) need += 1;
-      else if (item.state === "working") working += 1;
+      else if (isWorking(item)) working += 1;
 
       if (finished(item, now)) done += 1;
     }
   }
 
-  const parts: Array<StatusPart> = [];
+  return { need, done, working, leads };
+};
 
-  if (need > 0) parts.push({ text: count(need, "needs you", "need you"), needsYou: true });
+/** Needs You counts sessions and each Lead's nested workers; Working leaves workers out. */
+export const statusParts = (
+  items: ReadonlyArray<MissionItem>,
+  connectedHosts: number,
+  now: number
+): ReadonlyArray<StatusPart> => {
+  const { need, done, working, leads } = tally(items, now);
 
-  if (done > 0) parts.push({ text: `${done} finished`, needsYou: false });
+  const parts: ReadonlyArray<StatusPart | null> = [
+    need > 0 ? { text: count(need, "needs you", "need you"), needsYou: true } : null,
+    done > 0 ? { text: `${done} finished`, needsYou: false } : null,
+    working > 0 ? { text: `${working} working`, needsYou: false } : null,
+    leads > 0 ? { text: count(leads, "constellation", "constellations"), needsYou: false } : null,
+    connectedHosts > 0 ? { text: count(connectedHosts, "host", "hosts"), needsYou: false } : null,
+  ];
 
-  if (working > 0) parts.push({ text: `${working} working`, needsYou: false });
-
-  if (leads > 0) {
-    parts.push({ text: count(leads, "constellation", "constellations"), needsYou: false });
-  }
-
-  parts.push({ text: count(connectedHosts, "host", "hosts"), needsYou: false });
-
-  return parts;
+  // Each part is hidden at zero (DESIGN.md, Mission Control).
+  return parts.filter((part) => part !== null);
 };

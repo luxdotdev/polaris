@@ -367,7 +367,10 @@ const TallyText = ({ tally }: { readonly tally: Tally }) => {
     parts.push(<span key="wt">{tally.waiting} waiting</span>);
 
   return (
-    <span className="text-body text-text-subtle flex min-w-[7.5rem] shrink items-center justify-end gap-1.5 overflow-hidden whitespace-nowrap @max-[26rem]:min-w-20">
+    <span
+      data-testid="group-tally"
+      className="text-body text-text-subtle flex min-w-[7.5rem] shrink items-center justify-end gap-1.5 overflow-hidden whitespace-nowrap @max-[26rem]:min-w-20"
+    >
       {parts.flatMap((p, n) => (n === 0 ? [p] : [<span key={`s${n}`}>·</span>, p]))}
       {tally.done > 0 ? <span className="text-accepted-text pl-1">{tally.done} done</span> : null}
     </span>

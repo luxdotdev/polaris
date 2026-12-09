@@ -53,7 +53,13 @@ export interface Section {
 // ── Items ───────────────────────────────────────────────────────────────────
 
 /** Why a session or a worker needs the user. */
-export type NeedsYouReason = "approval" | "question" | "handed-up" | "failed" | "limited";
+export type NeedsYouReason =
+  | "approval"
+  | "question"
+  | "secret"
+  | "handed-up"
+  | "failed"
+  | "limited";
 
 /** A Constellation worker shown under its Lead: only one that needs the user (ENG-586). */
 export interface NeedsYouWorker {

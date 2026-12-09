@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { ConstellationId, SessionId, TaskId } from "@polaris/protocol";
 import type { LeadItem } from "../model/types.ts";
-import { sectionRows, stepFocus } from "./rows.ts";
+import type { MissionItem } from "../model/types.ts";
+import { mergeShownSections, sectionRows, stepFocus } from "./rows.ts";
 
 const lead: LeadItem = {
   kind: "lead",
@@ -49,5 +50,27 @@ describe("the list's rows", () => {
     expect(stepFocus(rows, first, 1)).toBe(second);
     expect(stepFocus(rows, third, 1)).toBe(third);
     expect(stepFocus(rows, "gone", 1)).toBe(first);
+  });
+});
+
+describe("stable rows under a focused worker", () => {
+  const place = (id: string): MissionItem => ({
+    kind: "place",
+    id,
+    placeId: id,
+    title: id,
+    aliases: [],
+    hostKey: null,
+  });
+
+  test("a focused nested worker keeps its Lead in place when an update drops the Lead", () => {
+    const shown = [{ id: "needsYou" as const, items: [lead, place("a")], overflow: 0 }];
+    const next = [{ id: "needsYou" as const, items: [place("b"), place("a")], overflow: 0 }];
+    const workerRow = rows[1]?.id ?? "";
+
+    const merged = mergeShownSections(shown, next, workerRow);
+
+    expect(sectionRows(merged).map((r) => r.id)).toContain(workerRow);
+    expect(merged[0]?.items[0]?.id).toBe(lead.id);
   });
 });

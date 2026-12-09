@@ -1,7 +1,7 @@
 /** Mission Control's words: plain, glossary terms lowercase (DESIGN.md, Mission Control: Copy). */
 import { age, plural, sessionStateLabel } from "../../../shell/copy.ts";
 import type { MissionItem, NeedsYouReason, NeedsYouWorker } from "../model/types.ts";
-import { HOST_PLACE, WORKSPACE_PLACE } from "./items.ts";
+import { HIDDEN_ALIAS, HOST_PLACE, WORKSPACE_PLACE } from "./items.ts";
 
 export const MISSION_CONTROL_COPY = {
   title: "Mission Control",
@@ -15,6 +15,7 @@ export const MISSION_CONTROL_COPY = {
 const REASON: Readonly<Record<NeedsYouReason, string>> = {
   approval: "approval",
   question: "question",
+  secret: "secret request",
   "handed-up": "handed to you",
   failed: "failed",
   limited: "usage limit",
@@ -57,6 +58,7 @@ export const rowMeta = (item: MissionItem, now: number): string => {
     case "lead":
       return `${item.accepted}/${item.total} accepted`;
     case "place":
+      return item.aliases.includes(HIDDEN_ALIAS) ? HIDDEN_ALIAS : "";
     case "action":
     case "dead-end":
       return "";

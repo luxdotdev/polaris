@@ -42,6 +42,14 @@ describe("the status line", () => {
     expect(text([session("old", { unseenSince: "2026-12-08T23:59:00Z" })], 1)).toBe("1 host");
   });
 
+  test("a starting session counts as working, as in the Working section", () => {
+    expect(text([session("s", { state: "starting" })], 1)).toBe("1 working · 1 host");
+  });
+
+  test("no connected Host: the hosts part is left out like any zero", () => {
+    expect(text([session("d", { state: "working" })], 0)).toBe("1 working");
+  });
+
   test("only the needs-you part is in its signal colour", () => {
     const parts = statusParts([session("a", { needsYou: "failed" })], 1, NOW);
 

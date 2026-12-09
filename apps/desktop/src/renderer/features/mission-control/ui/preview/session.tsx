@@ -41,6 +41,7 @@ export const WaitingCard = ({ item }: { readonly item: WaitingSession }) => (
 const KICKER: Readonly<Record<NonNullable<SessionItem["needsYou"]>, string>> = {
   approval: "session · approval",
   question: "session · asks you",
+  secret: "session · secret request",
   "handed-up": "session · handed to you",
   failed: "session · failed",
   limited: "session · usage limit",

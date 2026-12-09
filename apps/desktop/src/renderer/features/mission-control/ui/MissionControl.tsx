@@ -14,7 +14,7 @@ import { frecencyScores } from "../model/frecency.ts";
 import { INITIAL_FOCUS, nextFocus } from "../model/focus.ts";
 import { workerSessionIds } from "../model/lead.ts";
 import { rankQuery } from "../model/ranking.ts";
-import { buildSections, stableMerge, stableMergeSections } from "../model/sections.ts";
+import { buildSections } from "../model/sections.ts";
 import type { MissionItem, Section } from "../model/types.ts";
 import { Footer, Header } from "./chrome.tsx";
 import { MISSION_CONTROL_COPY } from "./copy.ts";
@@ -37,7 +37,13 @@ import {
   useControl,
   useModHeld,
 } from "./prompt/index.ts";
-import { resultRows, type Row, sectionRows } from "./rows.ts";
+import {
+  mergeShownResults,
+  mergeShownSections,
+  resultRows,
+  type Row,
+  sectionRows,
+} from "./rows.ts";
 import { statusParts } from "./status.ts";
 import {
   noteRecent,
@@ -134,13 +140,13 @@ const Card = ({ onClose, onEscape }: CardProps) => {
 
   const sections = useStable(
     nextSections,
-    (shown, next) => stableMergeSections(shown, next, focus.focusedId),
+    (shown, next) => mergeShownSections(shown, next, focus.focusedId),
     key
   );
 
   const results = useStable<ReadonlyArray<MissionItem>>(
     nextResults,
-    (shown, next) => stableMerge(shown, next, focus.focusedId),
+    (shown, next) => mergeShownResults(shown, next, focus.focusedId),
     key
   );
 
@@ -224,7 +230,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
         query={text}
         now={now}
         numberOf={numbered ? (id) => numberOf(control.focusIds, id) : () => null}
-        onOpen={(row) => open(row, false)}
+        onOpen={open}
         empty={
           scope === "host" || scope === "workspace"
             ? scopeEmpty(scope, text)
@@ -237,7 +243,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
 
   return (
     <div
-      className="@container flex min-h-0 flex-col"
+      className="@container flex min-h-0 flex-1 flex-col"
       data-mission-control
       data-paused={hidden ? "" : undefined}
     >
@@ -253,7 +259,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
           inputRef={inputRef}
           activeId={activeDomId}
         />
-        <div className="flex h-[428px] min-h-0">
+        <div className="flex h-[428px] min-h-[120px] shrink">
           <div className="@[840px]:border-hairline flex min-w-0 flex-1 flex-col @[840px]:w-[440px] @[840px]:flex-none @[840px]:border-r">
             {list()}
           </div>
@@ -302,7 +308,8 @@ export const MissionControl = ({ open, onOpenChange }: MissionControlProps) => {
       <DialogContent
         placement="top"
         data-testid="mission-control"
-        className="top-[84px] w-[1040px] max-w-[calc(100%-48px)] rounded-[14px]"
+        // The card never runs past the window: the list body gives up height first.
+        className="top-[84px] max-h-[calc(100dvh-108px)] w-[1040px] max-w-[calc(100%-48px)] rounded-[14px]"
         onEscapeKeyDown={(event) => {
           if (escape.current?.(event.isComposing) === true) event.preventDefault();
         }}

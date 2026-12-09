@@ -6,7 +6,7 @@ import { FlightLane } from "./rocket.tsx";
 import type { StatusPart } from "./status.ts";
 
 export const Header = ({ status }: { readonly status: ReadonlyArray<StatusPart> }) => (
-  <div className="flex shrink-0 items-center gap-3 pt-3 pr-5 pb-[11px] pl-[18px]">
+  <div className="px-panel flex shrink-0 items-center gap-3 pt-3 pb-[11px]">
     <FlightLane />
     <span className="mc-banner shrink-0" role="img" aria-label={MISSION_CONTROL_COPY.title} />
     <span className="min-w-0 flex-1" />
@@ -21,7 +21,7 @@ export const Header = ({ status }: { readonly status: ReadonlyArray<StatusPart> 
         </Fragment>
       ))}
     </span>
-    <span className="text-text-faint shrink-0 pl-2 font-mono text-[11px] leading-[14px]">ESC</span>
+    <span className="text-text-subtle shrink-0 pl-2 font-mono text-[11px] leading-[14px]">ESC</span>
   </div>
 );
 
@@ -51,7 +51,7 @@ export const Footer = ({
 }: {
   readonly keys?: ReadonlyArray<readonly [string, string]>;
 }) => (
-  <div className="text-text-subtle flex shrink-0 items-center gap-4 overflow-hidden px-5 py-2.5 font-mono text-[11px] leading-[14px]">
+  <div className="text-text-subtle px-panel flex shrink-0 items-center gap-4 overflow-hidden py-2.5 font-mono text-[11px] leading-[14px]">
     {keys.map((hint) => (
       <Hint key={hint[0]} hint={hint} />
     ))}

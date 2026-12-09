@@ -9,7 +9,7 @@
 }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
+  :root:not([data-theme]) {
     --mc-banner: url("../../../../../../../design/assets/mission-control/banner-light.svg");
     --mc-stars: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" shape-rendering="crispEdges"><rect x="3" y="5" width="1" height="1" fill="%23a4a6ac"/><rect x="21" y="2" width="1" height="1" fill="%23a4a6ac"/><rect x="12" y="17" width="2" height="2" fill="%234f82e8"/><rect x="27" y="23" width="1" height="1" fill="%23a4a6ac"/><rect x="6" y="28" width="1" height="1" fill="%23a4a6ac"/></svg>');
   }
