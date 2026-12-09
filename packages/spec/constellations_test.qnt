@@ -647,6 +647,16 @@ module constellations_test {
     .then(answer(1, 3)).then(escalate(1, 3)).expect(unanswered(view, 1) and view.escalated == Set() and safety)
     .then(navigatorAvailability(false)).expect(routedTo(view, askKind(view, 1), 1) == "navigator")
     .then(answer(1, 3)).expect(view.answers.get(1) == "navigator" and safety)
+  action oneSignalPage(id: int): bool = commitWatchStart(id, [
+    WatchTurnStarted({ key: watchKey(view, id), commanded: false, clean: true }),
+    NavigatorWatched({ navigator: watchRecipient(view), turns: Set(), steered: false, watch: id, at: 0,
+      retry: -1, page: { signals: 1, questions: Set(), recoveredSignals: 0, more: true } }),
+  ])
+  run aPageLeavesUnrenderedSignalsOwedTest = navigated.then(messageNavigator).then(messageNavigator)
+    .then(oneSignalPage(90)).then(launchWatch)
+    .expect(view.watches == 1 and view.navSignal == 1 and safety)
+    .then(endWatch("completed")).then(watch).then(launchWatch)
+    .expect(view.watches == 2 and view.navSignal == 0 and safety)
   run routedQuestionAloneArmsTheWindowTest = asked.expect(view.routed == Set(1) and view.unwatched == Set())
     .then(watch).expect(view.watches == 1 and view.routed == Set() and witnessQuestionWake and safety)
     .then(watch).expect(view.watches == 1 and safety)
@@ -1091,7 +1101,7 @@ module constellations_property_test {
   run detectsWatchTurnAfterReleaseTest = navigated.then(leadTurnEnd(1)).then(setState("completed")).then(watch)
     .then(commit(OWNER, forgedWatch(view, log.length(), Set(1)))).expect(not(watchTurnsValid) and not(safety))
   run detectsWatchThatStartedNoTurnTest = navigated.then(leadTurnEnd(1))
-    .then(commit(OWNER, [NavigatorWatched({ navigator: 3, turns: Set(1), steered: false, watch: 8, at: DIGEST_CEILING, retry: -1 })])).expect(not(watchTurnsValid))
+    .then(commit(OWNER, [NavigatorWatched({ navigator: 3, turns: Set(1), steered: false, watch: 8, at: DIGEST_CEILING, retry: -1, page: wholeWatch })])).expect(not(watchTurnsValid))
   run detectsSteerReceiptWithNoMatchingIntentTest = navigated.then(leadTurnEnd(1))
     .then(prepareWatchSteer(4, 9, DIGEST_CEILING))
     .then(commit(OWNER, [WatchSteerSettled({ key: { id: 5, navigator: 3, turn: 9, turns: Set(1) }, outcome: "accepted" })]))

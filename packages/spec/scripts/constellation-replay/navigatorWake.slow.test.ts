@@ -19,6 +19,10 @@ import {
 
 const E = DomainEvent.cases;
 
+interface PageFields {
+  more?: true;
+}
+
 setDefaultTimeout(600_000);
 
 test("previewless apparent questions wake without admitting a routine digest end", async () => {
@@ -168,6 +172,45 @@ test("only a checked, readable previewless end gives a routine Watch its origina
       "checked reply wakes at the original ceiling without the empty end",
       trace([...queued, batch([checked]), batch(watch("on-time", ["reply"], true, ceiling))]),
       true,
+    ],
+  ]);
+});
+
+test("a page preserves unreceipted signals for the next Watch", async () => {
+  const firstSignal = E.OperatorMessageSent.make({ ...direct, id: "signal-a", revision: 2 });
+  const secondSignal = E.OperatorMessageSent.make({ ...direct, id: "signal-b", revision: 3 });
+
+  const page = (id: string, snapshotRevision: number, signalRevisions: number[], more: boolean) =>
+    batch(
+      watch(id, [], true, time).map((event) => {
+        if (!DomainEvent.guards.NavigatorWatched(event)) return event;
+
+        const fields: PageFields = {};
+
+        if (more) fields.more = true;
+
+        return E.NavigatorWatched.make({
+          ...event,
+          ...fields,
+          revision: snapshotRevision + 1,
+          prefix: { snapshotRevision, turnEnds: [], questionKeys: [], signalRevisions },
+        });
+      })
+    );
+
+  const queued = [batch([...started, attached]), batch([firstSignal, secondSignal])];
+  const first = page("first-page", 3, [2], true);
+
+  await expectVerdicts([
+    [
+      "remaining signal survives first receipt",
+      trace([...queued, first, page("second-page", 4, [3], false)]),
+      true,
+    ],
+    [
+      "receipt cannot erase unrendered remainder",
+      trace([...queued, page("only-page", 3, [2], false)]),
+      false,
     ],
   ]);
 });

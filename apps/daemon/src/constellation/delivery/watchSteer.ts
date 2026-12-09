@@ -1,17 +1,14 @@
 import {
-  Constellation,
   ConstellationEvent,
   type ConstellationId,
-  LEAD_QUESTION_ATTEMPT_ID,
   type SessionId,
   type TurnId,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { decideSession } from "../../engine/session.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { questionKey, type ConstellationRecord } from "../../store/constellation.ts";
+import type { ConstellationRecord } from "../../store/constellation.ts";
 import { type WatchSteerPrefix, userQuestionKey } from "../../store/navigatorWatch.ts";
-import { graphData } from "../data.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
 import { watchRoute } from "./watch.ts";
 import type { WatchMark } from "./watchTurn.ts";
@@ -33,6 +30,7 @@ interface SteerInput {
   readonly navigatorId: SessionId;
   readonly turnId: TurnId;
   readonly prefix: WatchSteerPrefix;
+  readonly more: boolean;
   readonly text: string;
   readonly at: string;
   readonly snapshotSequence: number;
@@ -43,9 +41,16 @@ type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
 
 const watched = ConstellationEvent.cases.NavigatorWatched;
 
+interface PageFields {
+  more?: true;
+}
+
 const prepare = Effect.fnUntraced(function* (record: ConstellationRecord, input: SteerInput) {
   const store = yield* EventStore;
   const { navigatorId, turnId, prefix, at, matches } = input;
+  const page: PageFields = {};
+
+  if (input.more) page.more = true;
 
   const result = yield* store.commit({
     commandId: null,
@@ -82,6 +87,7 @@ const prepare = Effect.fnUntraced(function* (record: ConstellationRecord, input:
                 at,
                 phase: "prepared",
                 prefix,
+                ...page,
               }),
             ]
           : []
@@ -148,18 +154,6 @@ export const recoverAmbiguousSteer = Effect.fnUntraced(function* (id: Constellat
   if (intent !== undefined) yield* settle(intent, "recovered");
 });
 
-const describeQuestion = (
-  record: ConstellationRecord,
-  { attemptId, question }: ConstellationRecord["graph"]["openQuestions"][number]
-) => ({
-  question,
-  task:
-    attemptId === LEAD_QUESTION_ATTEMPT_ID
-      ? "@lead"
-      : (record.graph.attempts.find(({ id }) => id === attemptId)?.taskId ?? attemptId),
-  escalated: record.questions.get(questionKey(attemptId, question.id))?.escalated === true,
-});
-
 export const recoveryPrefix = (record: ConstellationRecord) => {
   const watch = record.watch;
   const recovery = watch?.recoveredSteer;
@@ -170,62 +164,24 @@ export const recoveryPrefix = (record: ConstellationRecord) => {
     [...recovery.turns].flatMap(([id, ended]) => (watch.pending.get(id) === ended ? [id] : []))
   );
 
-  const signalRevisions = new Set(recovery.signalRevisions);
-  const signals = [...watch.signals].filter(([revision]) => signalRevisions.has(revision));
+  const signalRevisions = new Set(
+    recovery.signalRevisions.filter((revision) => watch.signals.has(revision))
+  );
+
   const keys = new Set(recovery.questionKeys);
 
-  const inRecovery = ({ attemptId, question }: (typeof record.graph.openQuestions)[number]) =>
-    keys.has(userQuestionKey(attemptId, question.id));
+  const questionKeys = new Set(
+    record.graph.openQuestions.flatMap(({ attemptId, question }) => {
+      const key = userQuestionKey(attemptId, question.id);
 
-  const questions = record.graph.openQuestions.filter(inRecovery);
+      return keys.has(key) && watch.asked.has(key) ? [key] : [];
+    })
+  );
 
-  if (turnIds.size === 0 && signals.length === 0 && questions.length === 0) return undefined;
+  if (turnIds.size === 0 && signalRevisions.size === 0 && questionKeys.size === 0) return undefined;
 
-  return {
-    revision: recovery.revision,
-    turnIds,
-    signalRevisions,
-    signals: signals.map(([, signal]) => signal),
-    questionKeys: keys,
-    questions: questions.map((question) => describeQuestion(record, question)),
-    remainingSignals: [...watch.signals].flatMap(([revision, signal]) =>
-      signalRevisions.has(revision) ? [] : [signal]
-    ),
-    remainingRecord: {
-      ...record,
-      graph: new Constellation({
-        ...graphData(record.graph),
-        openQuestions: record.graph.openQuestions.filter((question) => !inRecovery(question)),
-      }),
-    },
-  };
+  return { revision: recovery.revision, turnIds, signalRevisions, questionKeys };
 };
-
-const showText = (text: string) => (text.length <= 4000 ? text : `${text.slice(0, 4000)}…`);
-
-export const recoveredWatchPrompt = (
-  id: ConstellationId,
-  recovery: NonNullable<ReturnType<typeof recoveryPrefix>>,
-  lastMessage: (id: TurnId) => string | undefined,
-  suffix: string
-) =>
-  [
-    `Navigator delivery ${deliveryId(id, recovery.revision)}: redelivered after a Daemon restart; ignore if already seen.`,
-    ...recovery.signals.map(({ cause, text }) =>
-      text === undefined ? `- ${cause}` : `- ${cause}: ${showText(text)}`
-    ),
-    ...recovery.questions.map(
-      ({ question, task, escalated }) =>
-        `- ${task} asks (questionId ${question.id}${question.blocking ? ", blocking" : ""}${escalated ? ", escalated: only the user answers" : ""}): ${showText(question.text)}`
-    ),
-    ...[...recovery.turnIds].map(
-      (turn) =>
-        `- Lead reply (${turn}): ${showText(lastMessage(turn) ?? "The Lead ended without a message.")}`
-    ),
-    "",
-    "New items and current status (not covered by the restart marker):",
-    suffix,
-  ].join("\n");
 
 export const deliverSteer = Effect.fnUntraced(function* (
   record: ConstellationRecord,

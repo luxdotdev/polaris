@@ -1,0 +1,10 @@
+{"v":1,"seq":1,"ts":1796119216100,"kind":"session_created","id":"fxChld000001","workspace":"/workspace/example-app","role":"child","host":"child","parent":"fxSess000001","crc":"00000101"}
+{"v":1,"seq":2,"ts":1796119216110,"kind":"set","key":"prefs","value":{"provider":"codex","model":"gpt-6.2-sol","effort":"medium","fast_mode":false},"crc":"00000102"}
+{"v":1,"seq":3,"ts":1796119216120,"kind":"turn_started","turn":1,"crc":"00000103"}
+{"v":1,"seq":4,"ts":1796119218000,"kind":"set","key":"usage","value":{"input_tokens":6000,"output_tokens":100,"cache_read_tokens":0,"cache_write_tokens":0,"reasoning_tokens":20},"crc":"00000104"}
+{"v":1,"seq":5,"ts":1796119222000,"kind":"set","key":"usage","value":{"input_tokens":14000,"output_tokens":250,"cache_read_tokens":5800,"cache_write_tokens":0,"reasoning_tokens":60},"crc":"00000105"}
+{"v":1,"seq":6,"ts":1796119224000,"kind":"item","turn":1,"type":"assistant","data":{"text":"Child complete."},"crc":"00000106"}
+{"v":1,"seq":7,"ts":1796119224010,"kind":"item","turn":1,"type":"model_call","data":{"at_ms":1796119218000,"elapsed_ms":1500,"purpose":"turn","outcome":"completed","provider":"codex","model":"gpt-6.2-sol","served_by":null,"generation_id":"resp_synth_fx_child_0001","finish":"tool_calls","failure":null,"retry_after_s":null,"input_tokens":6000,"output_tokens":100,"after_tool_step_count":0,"after_steering_count":0},"crc":"00000107"}
+{"v":1,"seq":8,"ts":1796119224010,"kind":"item","turn":1,"type":"model_call","data":{"at_ms":1796119222000,"elapsed_ms":1900,"purpose":"turn","outcome":"completed","provider":"codex","model":"gpt-6.2-sol","served_by":null,"generation_id":"resp_synth_fx_child_0002","finish":"stop","failure":null,"retry_after_s":null,"input_tokens":8000,"output_tokens":150,"after_tool_step_count":1,"after_steering_count":0},"crc":"00000108"}
+{"v":1,"seq":9,"ts":1796119224020,"kind":"turn_committed","turn":1,"crc":"00000109"}
+{"v":1,"seq":10,"ts":1796119224500,"kind":"closed","crc":"0000010a"}

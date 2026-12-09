@@ -89,7 +89,12 @@ export class ReplayGroup {
   readonly replyTurns = new Set<string>();
   newsRevision = 0;
   coveredNewsRevision = 0;
-  watchPreparation: { revision: number; snapshotRevision: number } | null = null;
+  watchPreparation: {
+    revision: number;
+    snapshotRevision: number;
+    signals: ReadonlyArray<number>;
+  } | null = null;
+  readonly recoveredSignals = new Set<number>();
   lead: string | null = null;
   navigator: string | null = null;
   navigatorTurn: string | null = null;
@@ -284,31 +289,69 @@ const preparedSteer = (g: ReplayGroup, e: WatchedEvent) => {
     [...signals].every((rev) => rev <= prefix.snapshotRevision) &&
     new Set(prefix.turnEnds.map(({ turnId }) => turnId)).size === ends.length;
 
-  return `WatchSteerPrepared({ key: ${steerKey(g, e, e.revision)}, ends: Map(${ends.join(", ")}), questions: Set(${questions.join(", ")}), signals: ${signals.size}, at: ${watchClock(e)}, proof: ${proof} })`;
+  return `WatchSteerPrepared({ key: ${steerKey(g, e, e.revision)}, ends: Map(${ends.join(", ")}), questions: Set(${questions.join(", ")}), signals: ${signals.size}, at: ${watchClock(e)}, proof: ${proof}, more: ${e.more === true} })`;
+};
+
+const watchPageReceipt = (g: ReplayGroup, e: WatchedEvent) => {
+  const { prefix } = e;
+
+  if (prefix === undefined) {
+    g.recoveredSignals.clear();
+
+    return "{ signals: -1, questions: Set(), recoveredSignals: 0, more: false }";
+  }
+
+  const selected = new Set(prefix.signalRevisions);
+
+  if (
+    selected.size !== prefix.signalRevisions.length ||
+    [...selected].some((id) => id > prefix.snapshotRevision)
+  )
+    throw new Error("Invalid Watch signal coverage");
+
+  const recoveredSignals = [...selected].filter((revision) =>
+    g.recoveredSignals.delete(revision)
+  ).length;
+
+  const questions = prefix.questionKeys.map((key) =>
+    g.notifications.id(g.questions.get(key) ?? key)
+  );
+
+  return `{ signals: ${selected.size}, questions: Set(${questions.join(", ")}), recoveredSignals: ${recoveredSignals}, more: ${e.more === true} }`;
+};
+
+const settledWatchSteer = (g: ReplayGroup, e: WatchedEvent) => {
+  const prepared = g.watchPreparation;
+
+  if (prepared !== null && prepared.revision === e.preparedRevision) {
+    if (e.phase !== "refused") g.coveredNewsRevision = prepared.snapshotRevision;
+
+    if (e.phase === "recovered")
+      for (const revision of prepared.signals) g.recoveredSignals.add(revision);
+    g.watchPreparation = null;
+  }
+
+  return `WatchSteerSettled({ key: ${steerKey(g, e, e.preparedRevision ?? -1)}, outcome: ${JSON.stringify(e.phase ?? "accepted")} })`;
 };
 
 const watched = (g: ReplayGroup, e: WatchedEvent) => {
   if (e.steered && e.phase === "prepared") {
     if (e.prefix !== undefined)
-      g.watchPreparation = { revision: e.revision, snapshotRevision: e.prefix.snapshotRevision };
+      g.watchPreparation = {
+        revision: e.revision,
+        snapshotRevision: e.prefix.snapshotRevision,
+        signals: e.prefix.signalRevisions,
+      };
 
     return preparedSteer(g, e);
   }
 
-  if (e.steered && (e.phase !== undefined || e.preparedRevision !== undefined)) {
-    const prepared = g.watchPreparation;
-
-    if (prepared !== null && prepared.revision === e.preparedRevision) {
-      if (e.phase !== "refused") g.coveredNewsRevision = prepared.snapshotRevision;
-      g.watchPreparation = null;
-    }
-
-    return `WatchSteerSettled({ key: ${steerKey(g, e, e.preparedRevision ?? -1)}, outcome: ${JSON.stringify(e.phase ?? "accepted")} })`;
-  }
+  if (e.steered && (e.phase !== undefined || e.preparedRevision !== undefined))
+    return settledWatchSteer(g, e);
 
   g.coveredNewsRevision = e.revision;
 
-  return `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: ${watchTurns(g, e.leadTurnIds)}, steered: ${e.steered}, watch: ${e.steered ? -1 : g.turns.id(e.turnId)}, at: ${watchClock(e)}, retry: ${e.preparedRevision ?? -1} })`;
+  return `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: ${watchTurns(g, e.leadTurnIds)}, steered: ${e.steered}, watch: ${e.steered ? -1 : g.turns.id(e.turnId)}, at: ${watchClock(e)}, retry: ${e.preparedRevision ?? -1}, page: ${watchPageReceipt(g, e)} })`;
 };
 
 const unblockTurn = (

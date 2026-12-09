@@ -498,7 +498,8 @@ const watch = Effect.fnUntraced(function* (sim: Sim, expire: boolean) {
 
   const expected =
     how !== null &&
-    (final || (attached && (dueLead || due.questions.length > 0 || sim.ref.navigatorSignal)));
+    (final ||
+      (attached && (dueLead || due.questions.length > 0 || sim.ref.navigatorSignals.size > 0)));
 
   const [ran, steers] = [sim.w.ran.length, sim.w.steers.length];
   const lastSaid = sim.said.get(due.turns.at(-1) ?? "");

@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
-import { DomainEvent, TurnItem, watchTriggered } from "@polaris/protocol";
+import { DomainEvent, MessageTarget, TurnItem, watchTriggered } from "@polaris/protocol";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { CID } from "../../engine/constellation.testing.ts";
+import { C, CID } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
 import { finish, send, wait, world } from "./testing.ts";
-import { clock, NAV, navigated } from "./watch.testing.ts";
+import { clock, commandId, LEAD, NAV, navigated } from "./watch.testing.ts";
 
 const say = Effect.fnUntraced(function* (texts: ReadonlyArray<string>) {
   const store = yield* EventStore;
@@ -115,6 +116,51 @@ test("startup recovers a re-ask when the Navigator ended before delivery could i
       expect(
         w.turns.find((turn) => turn.sessionId === NAV && watchTriggered(turn.trigger))?.prompt
       ).toContain("Re-ask the user with `message_user`");
+    })
+  );
+});
+
+test("a Watch is corrective only on the page that actually delivers the re-ask", async () => {
+  const w = world(":memory:", { canSteer: false });
+  const reask = "Re-ask the user with `message_user`";
+
+  await w.run(
+    Effect.gen(function* () {
+      yield* navigated;
+      yield* send(NAV, "Check the work.");
+      const graphs = yield* Constellations;
+
+      for (let index = 0; index < 60; index++)
+        yield* graphs.command(
+          { kind: "session", sessionId: LEAD },
+          commandId(),
+          C.Message.make({
+            constellationId: CID,
+            target: MessageTarget.cases.Navigator.make({}),
+            text: `Follow-up ${index}: ${"x".repeat(3_950)}`,
+          })
+        );
+
+      yield* say(choices);
+      const delivery = yield* ConstellationDelivery;
+      yield* delivery.start();
+
+      const pages = () =>
+        w.turns.filter((turn) => turn.sessionId === NAV && watchTriggered(turn.trigger));
+
+      yield* wait(() => Effect.succeed(pages().length === 1));
+      const [first] = pages();
+
+      expect(first?.prompt).toContain("Follow-up 0:");
+      expect(first?.prompt).not.toContain(reask);
+      expect(first?.trigger).not.toHaveProperty("reask", true);
+      yield* finish(NAV, "completed", yield* clock);
+      yield* wait(() => Effect.succeed(pages().length === 2));
+      const second = pages()[1];
+
+      expect(second?.prompt).toContain("Follow-up 59:");
+      expect(second?.prompt).toContain(reask);
+      expect(second?.trigger).toHaveProperty("reask", true);
     })
   );
 });

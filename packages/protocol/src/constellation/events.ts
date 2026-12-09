@@ -316,7 +316,7 @@ export const constellationEventFields = {
     phase: Schema.optionalKey(Schema.Literals(["prepared", "refused", "recovered"])),
     /** The steer preparation that this settles, or the recovery that a Watch Turn redelivers. */
     preparedRevision: Schema.optionalKey(Revision),
-    /** Only the exact digest read before preparation is eligible for steer coverage. */
+    /** Only the rendered page is eligible for coverage; older standalone receipts omit this. */
     prefix: Schema.optionalKey(
       Schema.Struct({
         snapshotRevision: Revision,
@@ -325,6 +325,8 @@ export const constellationEventFields = {
         signalRevisions: Schema.Array(Revision),
       })
     ),
+    /** Another page is still owed, including before the final Watch after release. */
+    more: Schema.optionalKey(Schema.Literal(true)),
     /** After refusal, hold until another event on the recipient Session. */
     refusedAfterSequence: Schema.optionalKey(Revision),
   },
