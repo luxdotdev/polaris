@@ -47,7 +47,7 @@ describe("a Loop in the Lead preview ranks and counts by its own state", () => {
     const record = fixtureRecord({ attempts: roundDone, loops: [fixtureLoop(loop)] });
     const summary = leadSummary(record, NO_SESSIONS);
 
-    expect(summary.groups.map((g) => g.name)).toEqual(shown);
+    expect(summary.groups.map((g) => g.name)).toEqual([...shown]);
     expect(groupsOverflowLine(summary.groupsOverflow)).toBe(rest);
   });
 
