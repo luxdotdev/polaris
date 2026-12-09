@@ -27,7 +27,7 @@ import {
 } from "../constellation/messages.ts";
 import { advanceLoops, loopAction } from "../constellation/loop/decide.ts";
 import { finalAccepted } from "../constellation/final.ts";
-import { plan } from "../constellation/plan.ts";
+import { plan, validateProposedIds } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import { promote } from "../constellation/promote.ts";
 import { sameSweep } from "../constellation/sweeps/index.ts";
@@ -151,6 +151,28 @@ const progress = (
     );
 };
 
+/** Record a worker's proposal; its ids follow plan's rule (ENG-1293). */
+const propose = (
+  d: GraphDecision,
+  command: Extract<ConstellationCommand, { _tag: "WorkerPropose" }>,
+  attempt: import("@polaris/protocol").Attempt
+) => {
+  validateProposedIds(d, command.task);
+
+  if (d.findings.length > 0) return;
+  const fields = d.fields();
+  const proposalId = `${fields.constellationId}:${fields.revision}:proposal`;
+  d.emit(
+    ConstellationEvent.cases.TaskProposed.make({
+      ...fields,
+      proposalId,
+      by: attempt.id,
+      task: command.task,
+    })
+  );
+  d.notify(NotificationItem.cases.Proposal.make({ attemptId: attempt.id, proposalId }));
+};
+
 const worker = (
   d: GraphDecision,
   command: Extract<ConstellationCommand, { attemptId: string }>
@@ -199,17 +221,7 @@ const worker = (
   } else if (Predicate.isTagged(command, "WorkerProgress")) {
     progress(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerPropose")) {
-    const fields = d.fields();
-    const proposalId = `${fields.constellationId}:${fields.revision}:proposal`;
-    d.emit(
-      ConstellationEvent.cases.TaskProposed.make({
-        ...fields,
-        proposalId,
-        by: attempt.id,
-        task: command.task,
-      })
-    );
-    d.notify(NotificationItem.cases.Proposal.make({ attemptId: attempt.id, proposalId }));
+    propose(d, command, attempt);
   } else if (Predicate.isTagged(command, "WorkerMessage")) {
     const to = latestAttempt(d.record.graph, command.to);
     const review = sameSweep(d.record.graph, attempt.taskId, command.to);

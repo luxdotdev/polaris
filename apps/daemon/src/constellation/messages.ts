@@ -26,7 +26,7 @@ import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
 import { HELD_PER_TASK, holdForNextAttempt, liveWorkers, waitingFor } from "./heldMessages.ts";
 import { fixRound } from "./loop/plan.ts";
-import { validateGraph, validateTaskId } from "./plan.ts";
+import { taskRef, validateGraph, validateTaskId } from "./plan.ts";
 import { activeAttempt, latestAttempt } from "./projections.ts";
 
 /**
@@ -408,14 +408,14 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
     if (task.sweep !== null)
       d.reject(
         "E-SWEEP-PROPOSAL",
-        `Proposed Task ${task.id} declares paired Sweeps`,
+        `Proposed Task ${taskRef(task.id)} declares paired Sweeps`,
         "Decline the proposal and declare the review Task with plan, which declares its worker Tasks."
       );
 
     if (d.record.graph.tasks.some((t) => t.id === task.id))
       d.reject(
         "E-TASK-EXISTS",
-        `Task ${task.id} already exists`,
+        `Task ${taskRef(task.id)} already exists`,
         "Decline the proposal and propose a fresh Task id."
       );
     validateGraph(d, [...d.record.graph.tasks, task]);

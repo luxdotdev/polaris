@@ -1,3 +1,4 @@
+import { taskRef } from "./plan.ts";
 import {
   type Attempt,
   type Capability,
@@ -267,7 +268,11 @@ const make = Effect.gen(function* () {
 
     if (task !== undefined && !record.graph.tasks.some((t) => t.id === task))
       return yield* refusal(record, [
-        finding("E-TASK-UNKNOWN", `Task ${task} does not exist`, "Read status for the Task ids."),
+        finding(
+          "E-TASK-UNKNOWN",
+          `Task ${taskRef(task)} does not exist`,
+          "Read status for the Task ids."
+        ),
       ]);
     const observed = yield* liveness.read(record);
 

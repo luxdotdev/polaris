@@ -1,3 +1,4 @@
+import { frameInline } from "./delivery/framing.ts";
 import {
   Attempt,
   AttemptCause,
@@ -690,6 +691,10 @@ export const rejectedHead = (graph: Constellation, attempt: Attempt, head: strin
 export const claimDisposes = (claim: Claim) =>
   claim.decisions.some((decision) => decision.includes(claim.head));
 
+/** The first line of a send-back reason, quoted, so no line separator starts a row (ENG-1293). */
+const firstLine = (reason: string) =>
+  frameInline(reason.split(/[\n\r\v\f\u0085\u2028\u2029]/u)[0] ?? "");
+
 export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, attempt: Attempt) => {
   validateClaimHead(d, command, attempt);
 
@@ -730,7 +735,7 @@ export const claim = (d: GraphDecision, command: GraphCommand<"WorkerClaim">, at
   if (rejected !== undefined && !claimDisposes(command.claim))
     d.reject(
       "E-CLAIM-REJECTED-HEAD",
-      `Head ${command.claim.head} was sent back on Attempt ${rejected.id}${rejected.rejectionReason === null ? "" : `: ${rejected.rejectionReason.split("\n")[0]}`}`,
+      `Head ${command.claim.head} was sent back on Attempt ${rejected.id}${rejected.rejectionReason === null ? "" : `: ${firstLine(rejected.rejectionReason)}`}`,
       "Commit the fix and claim the new head, or add a decision naming this head and why it stands."
     );
 
