@@ -35,6 +35,7 @@ Polaris never reads credentials here (ADR 0001); see [ADR 0128](../../../../docs
 - **fx**: `${FX_HOME:-~/.fx}/sessions/v2/<id>/log.jsonl` only. Pairs cumulative Usage deltas with model calls, counts compaction separately and ignores replayed generations. Child logs link through the root session id.
 - **Antigravity CLI**: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Counts billed planner responses, including errors; never reads the duplicate `transcript_full.jsonl`. Links by conversation id.
 - **OpenCode**: `$OPENCODE_DB`, else `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode*.db` (default and channel databases). Reads SQLite read-only, prefers `session_message` over legacy `message`, and skips copied fork responses. The `time_updated` watermark includes updates to streamed messages; Subagent rows link through the root session id.
+- **Cursor CLI**: not indexed. No per-request token counts were found in `${CURSOR_CONFIG_DIR:-~/.cursor}/acp-sessions` or the CLI transcripts with `cursor-agent` 2026.12.01-2cce722. The saved counts describe the context window, not billed requests.
 
 See [the per-Harness contracts](../../../../docs/research/usage-sources.md#per-harness-usage-contracts-fx-antigravity-opencode-eng-1371) for token field mappings.
 
