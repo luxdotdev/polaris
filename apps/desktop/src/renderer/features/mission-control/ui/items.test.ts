@@ -53,9 +53,18 @@ describe("Mission Control rows from the store", () => {
   });
 
   test("every Host and Workspace is a row across Hosts", () => {
-    const places = items.filter((i) => i.kind === "place").map((i) => i.title);
+    const places = items.filter((i) => i.kind === "place" && i.hostKey !== null);
 
-    expect(places).toEqual(["billing", "local", "webapp", "studio"]);
+    expect(places.map((i) => i.title)).toEqual(["billing", "local", "webapp", "studio"]);
+  });
+
+  test("the registry's visible places are rows; hidden views, Review tabs and deep links are not", () => {
+    const ids = items.flatMap((i) => (i.kind === "place" && i.hostKey === null ? [i.placeId] : []));
+
+    expect(ids).toContain("view.orchestrate");
+    expect(ids).toContain("settings.appearance");
+    expect(ids).not.toContain("view.review");
+    expect(ids.some((id) => id.startsWith("review.") || id.startsWith("link."))).toBe(false);
   });
 });
 
@@ -87,6 +96,16 @@ describe("opening a row", () => {
     openItem(byTitle("webapp"), false, context);
 
     expect(calls).toEqual([["selectWorkspace", { hostKey: "studio", workspaceId: "webapp" }]]);
+  });
+
+  test("a registry place opens through its target", () => {
+    const { calls, context } = recorder();
+    const settings = items.find((i) => i.kind === "place" && i.placeId === "settings.appearance");
+
+    if (settings === undefined) throw new Error("no Appearance row");
+    openItem(settings, false, context);
+
+    expect(calls).toEqual([["openSettings", "appearance"]]);
   });
 
   test("a Host selects that Host", () => {

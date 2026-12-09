@@ -1,9 +1,7 @@
 /** Carrying out a row: go to it, or with ⌘↵ open a session in Review. */
 import type { WorkspaceId } from "@polaris/protocol";
-import type { DeepLink } from "../../../../shared/deepLink.ts";
 import type { ShellActions } from "../../../routes/navigation.ts";
 import { openSessionReview } from "../../../routes/review.ts";
-import { hostKeyOf } from "../../../store/store.ts";
 import type { HostView } from "../../../../shared/api.ts";
 import type { MissionItem, PlaceItem } from "../model/types.ts";
 import { PLACES, type PlaceTarget, placeById } from "../places/index.ts";
@@ -25,23 +23,13 @@ export interface OpenContext {
   readonly hosts: ReadonlyArray<HostView>;
 }
 
-const openLink = (link: DeepLink, { actions, hosts }: OpenContext) => {
-  if (link.target === "docs") return;
-  const hostKey = hostKeyOf(hosts, link.hostId);
-
-  if (hostKey === null) return;
-
-  if (link.target === "session") actions.selectSession({ hostKey, sessionId: link.sessionId });
-  else actions.selectWorkspace({ hostKey, workspaceId: link.workspaceId });
-};
-
 const openTarget = (target: PlaceTarget, context: OpenContext) => {
   const { actions } = context;
 
   if (target.kind === "view") actions.setMode(target.view);
   else if (target.kind === "settings") actions.openSettings(target.section);
   else if (target.kind === "review-tab") actions.setMode("review");
-  else openLink(target.link, context);
+  // A deep-link place carries no ids and is never listed; `routes/deepLink.ts` opens OS links.
 };
 
 const openPlace = (item: PlaceItem, context: OpenContext) => {

@@ -2,17 +2,24 @@
 /**
  * Screenshots of Mission Control (ENG-1358) from real Daemons on the bench Harness, with
  * synthetic names: both themes, all three densities, a query, a narrow window, Reduce Motion.
+ * The laptop holds a Constellation whose Lead has a handed-up worker nested under it.
  * Needs a built app.
  *
  *   node scripts/missionControlScreens.ts <out dir>
  */
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { Buffer } from "node:buffer";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { startDaemon } from "./lib/daemon.ts";
-import { scriptedElectron as electron, APP_DIR, electronBinary } from "./lib/electron.ts";
+import {
+  scriptedElectron as electron,
+  APP_DIR,
+  electronBinary,
+  REPO_ROOT,
+} from "./lib/electron.ts";
 import { type SeedWorkspace, seedSource } from "./lib/seed.ts";
 
 const out = process.argv[2] ?? join(tmpdir(), "polaris-mission-control-screens");
@@ -48,6 +55,34 @@ const PLAN: ReadonlyArray<SeedWorkspace> = [
 ];
 
 const home = mkdtempSync("/tmp/mc-");
+
+const repo = join(home, "code", "polaris");
+
+mkdirSync(repo, { recursive: true });
+
+spawnSync("git", ["init", "-q", repo]);
+
+spawnSync(
+  "git",
+  ["-c", "user.name=P", "-c", "user.email=p@e.invalid", "commit", "-q", "--allow-empty", "-m", "b"],
+  { cwd: repo }
+);
+
+// A first run writes the Host's identity; the graph is seeded while no Daemon holds the store.
+await (await startDaemon({ home: join(home, "local"), benchHarness: true })).stop();
+
+const seeded = spawnSync(
+  "bun",
+  [
+    join(REPO_ROOT, "apps/daemon/src/engine/constellation.uiFixture.ts"),
+    join(home, "local"),
+    repo,
+    "--handed-up",
+  ],
+  { cwd: REPO_ROOT, encoding: "utf8" }
+);
+
+if (seeded.status !== 0) throw new Error(`seeding failed: ${seeded.stderr}`);
 
 const local = await startDaemon({ home: join(home, "local"), benchHarness: true });
 
@@ -128,6 +163,9 @@ try {
     await page.keyboard.press("ArrowDown");
     await page.waitForTimeout(200);
     await shoot(`mc-${theme}-query-down`);
+    await page.getByTestId("mission-control-input").fill("appearance");
+    await page.waitForTimeout(300);
+    await shoot(`mc-${theme}-place`);
     await page.getByTestId("mission-control-input").fill("zzqx nothing here");
     await page.waitForTimeout(300);
     await shoot(`mc-${theme}-dead-end`);

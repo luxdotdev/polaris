@@ -3,7 +3,7 @@
  * a Lead and workers, and one graph in every state (B4's worktree setup failed before its first
  * Attempt). Run between Daemons on a temporary home.
  *
- *   bun apps/daemon/src/engine/constellation.uiFixture.ts <home> <workspace path>
+ *   bun apps/daemon/src/engine/constellation.uiFixture.ts <home> <workspace path> [--handed-up]
  */
 import { join } from "node:path";
 import {
@@ -84,7 +84,12 @@ const task = (
     canceled: false,
   });
 
-export const seedUiConstellation = Effect.fnUntraced(function* (home: string, path: string) {
+/** `handedUp` hands B1's Claim up to the user, for Mission Control's nested worker rows. */
+export const seedUiConstellation = Effect.fnUntraced(function* (
+  home: string,
+  path: string,
+  handedUp = false
+) {
   const store = yield* EventStore;
   const { hostId } = yield* loadHostInfo(home);
 
@@ -261,6 +266,18 @@ export const seedUiConstellation = Effect.fnUntraced(function* (home: string, pa
       attemptRevision: 1,
       claim: claim("B1", false),
     }),
+    ...(handedUp
+      ? [
+          E.ClaimHandedUp.make({
+            ...graph,
+            revision: next(),
+            attemptId: b1.id,
+            attemptRevision: 2,
+            reason: "The Quint properties change the spec's contract.",
+            at: at(5),
+          }),
+        ]
+      : []),
     E.AttemptStarted.make({
       ...graph,
       revision: next(),
@@ -304,13 +321,13 @@ export const seedUiConstellation = Effect.fnUntraced(function* (home: string, pa
 });
 
 if (import.meta.main) {
-  const [home, path] = process.argv.slice(2);
+  const [home, path, flag] = process.argv.slice(2);
 
   if (home === undefined || path === undefined) throw new Error("supply <home> <workspace path>");
 
   console.log(
     await Effect.runPromise(
-      seedUiConstellation(home, path).pipe(
+      seedUiConstellation(home, path, flag === "--handed-up").pipe(
         Effect.provide(EventStore.layerSqlite(join(home, "state.sqlite")))
       )
     )

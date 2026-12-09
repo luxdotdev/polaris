@@ -96,8 +96,8 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
   );
 
   const nextResults = useMemo(
-    () => (typing ? rankQuery(items, parsed.text) : []),
-    [items, typing, parsed.text]
+    () => (typing ? rankQuery(items, parsed.text, workers) : []),
+    [items, typing, parsed.text, workers]
   );
 
   const sections = useStable(
