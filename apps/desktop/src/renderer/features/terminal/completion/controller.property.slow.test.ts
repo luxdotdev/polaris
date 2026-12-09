@@ -3,6 +3,7 @@ import { createSpecRegistry } from "@polaris/command-completion";
 import fc from "fast-check";
 import type { PromptReading } from "../prompt/index.ts";
 import { createCompletion } from "./controller.ts";
+import { createPromptRecovery } from "./recovery.ts";
 
 const registry = createSpecRegistry({});
 
@@ -77,6 +78,7 @@ function terminal() {
   let history: Caret[] = [initial];
   let frames: Array<() => void> = [];
   const heldKeys = new Set<string>();
+  const recovery = createPromptRecovery();
   const physicallyHeld = new Set<string>();
   const writes: string[] = [];
 
@@ -85,6 +87,8 @@ function terminal() {
       terminalId: "model",
       registry,
       heldKeys,
+      recovery,
+      canStartPrompt: () => true,
       reading: (): PromptReading => ({
         ...visible,
         atPrompt: prompt,
@@ -137,21 +141,23 @@ function terminal() {
     computed = null;
 
     if (reattach) {
+      popup.suspend();
       popup.dispose();
       frames = [];
       popup = attach();
+      popup.suspend();
       popup.setEnabled(true);
     } else {
-      popup.promptBoundary("commandStart");
+      popup.promptBoundary("commandStart", true);
     }
 
-    popup.promptBoundary("promptStart");
+    popup.promptBoundary("promptStart", true);
     shell = initial;
     visible = shell;
     echoes = [];
     history = [shell];
     prompt = true;
-    popup.promptBoundary("inputStart");
+    popup.promptBoundary("inputStart", true);
     popup.changed();
   }
 
@@ -259,6 +265,7 @@ test("completion edits only the observed shell word and never leaks a swallowed 
       expect(t.shell().line).not.toBe(initial.line);
       t.step({ op: "reattach" });
       t.step({ key: "Tab", mode: "repeat" });
+      t.step({ key: "Enter", mode: "down" });
       t.step({ op: "frame" });
 
       for (const op of trace) t.step(op);
@@ -268,46 +275,67 @@ test("completion edits only the observed shell word and never leaks a swallowed 
   );
 }, 30_000);
 
-const generatorRegistry = createSpecRegistry({});
-
-generatorRegistry.register("probe", {
-  name: "probe",
-  args: { name: "item", generators: { script: ["list-items"], splitOn: "\n" } },
-});
-
-function generatorTerminal() {
+function generatorTerminal(word = "item") {
+  const generatorRegistry = createSpecRegistry({});
+  generatorRegistry.register("probe", {
+    name: "probe",
+    args: {
+      name: "item",
+      suggestions: [word],
+      generators: { script: ["list-items"], splitOn: "\n" },
+    },
+  });
   let shell: Caret = { line: "", cursor: 0 };
   let visible = shell;
   let starts = 0;
   const timers = new Set<() => void>();
 
-  const popup = createCompletion({
-    terminalId: "generator-property",
-    registry: generatorRegistry,
-    canStartPrompt: () => true,
-    reading: () => ({ ...visible, anchor: { row: 0, col: visible.cursor }, atPrompt: true }),
-    frame: (fn) => fn(),
-    setTimer: (fn) => {
-      timers.add(fn);
+  let replayParsed = true;
+  let prompt = true;
+  const heldKeys = new Set<string>();
+  const recovery = createPromptRecovery();
 
-      return () => {
-        timers.delete(fn);
-      };
-    },
-    write: () => {
-      throw new Error("unexpected accept");
-    },
-  });
+  function attach() {
+    const popup = createCompletion({
+      terminalId: "generator-property",
+      registry: generatorRegistry,
+      heldKeys,
+      recovery,
+      canStartPrompt: () => replayParsed,
+      reading: () => ({
+        ...visible,
+        anchor: prompt ? { row: 0, col: visible.cursor } : null,
+        atPrompt: prompt,
+      }),
+      frame: (fn) => fn(),
+      setTimer: (fn) => {
+        timers.add(fn);
 
-  popup.configure({
-    cwd: () => "/work",
-    runGenerator: async () => {
-      starts++;
+        return () => {
+          timers.delete(fn);
+        };
+      },
+      write: (bytes) => {
+        throw new Error(
+          `Completion wrote ${JSON.stringify(bytes)} for ${JSON.stringify(visible)} while the shell held ${JSON.stringify(shell)}`
+        );
+      },
+    });
 
-      return { stdout: "item\n", exitCode: 0, truncated: false, cached: false };
-    },
-  });
-  popup.setEnabled(true);
+    popup.configure({
+      cwd: () => "/work",
+      runGenerator: async () => {
+        starts++;
+
+        return { stdout: "item\n", exitCode: 0, truncated: false, cached: false };
+      },
+    });
+    popup.setEnabled(true);
+
+    return popup;
+  }
+
+  let popup = attach();
 
   function boundary() {
     popup.promptBoundary("commandStart", true);
@@ -318,11 +346,16 @@ function generatorTerminal() {
     popup.changed();
   }
 
+  function send(bytes: string, keyboard: boolean) {
+    if (keyboard) popup.noteKeystroke();
+    popup.noteInput(bytes);
+
+    for (const char of bytes) shell = char === "\r" ? { line: "", cursor: 0 } : apply(shell, char);
+  }
+
   function input(bytes: string, keyboard: boolean) {
     for (const char of bytes) {
-      if (keyboard) popup.noteKeystroke();
-      popup.noteInput(char);
-      shell = apply(shell, char);
+      send(char, keyboard);
       visible = shell;
       popup.changed();
     }
@@ -346,7 +379,73 @@ function generatorTerminal() {
     return starts;
   }
 
-  return { boundary, input, background, runTimers, frame: popup.changed, dispose: popup.dispose };
+  function reattach(typeahead: string, trace: ReconnectTrace) {
+    const { timing, replayCycles, earlyCycle } = trace;
+    const bytes = earlyCycle ? `old\r${typeahead}` : typeahead;
+    popup.promptBoundary("commandStart", true);
+    prompt = false;
+
+    if (timing === "beforeDrop") send(bytes, true);
+    popup.suspend();
+
+    if (timing === "duringDrop") send(bytes, true);
+    popup.dispose();
+    replayParsed = false;
+    popup = attach();
+    popup.suspend();
+
+    if (timing === "duringReplay") send(bytes, true);
+
+    for (let i = 0; i < replayCycles; i++) {
+      prompt = true;
+      popup.promptBoundary("commandStart", true);
+      popup.promptBoundary("promptStart", true);
+      popup.promptBoundary("inputStart", true);
+      popup.changed();
+    }
+
+    // Transport is drained. Even a live C for an older submission cannot account for its trailing bytes.
+    replayParsed = true;
+    prompt = true;
+
+    if (earlyCycle) popup.promptBoundary("commandStart", true);
+    popup.promptBoundary("promptStart", true);
+    popup.promptBoundary("inputStart", true);
+    popup.changed();
+  }
+
+  function tryStale(key: string) {
+    if (key === "click") {
+      popup.accept(popup.view().selected);
+
+      return;
+    }
+
+    expect(
+      popup.handleKey({
+        key,
+        type: "keydown",
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault: () => {},
+      })
+    ).toBe(false);
+  }
+
+  return {
+    boundary,
+    input,
+    send,
+    background,
+    runTimers,
+    reattach,
+    tryStale,
+    frame: () => popup.changed(),
+    dispose: () => popup.dispose(),
+  };
 }
 
 const outputFrames = fc.array(
@@ -386,5 +485,54 @@ test("Host generators only start for an echoed user line, never for background o
       t.dispose();
     }),
     { numRuns: 2_000, seed }
+  );
+}, 30_000);
+
+const reconnectTrace = fc.record({
+  tail: fc.array(fc.constantFrom("c", "k", "h", "e", "🍒"), { minLength: 1, maxLength: 6 }),
+  timing: fc.constantFrom("beforeDrop", "duringDrop", "duringReplay"),
+  earlyCycle: fc.boolean(),
+  replayCycles: fc.integer({ min: 0, max: 3 }),
+  newTyping: fc.boolean(),
+  key: fc.constantFrom("click", "Tab", "Enter"),
+});
+
+type ReconnectTrace = typeof reconnectTrace extends fc.Arbitrary<infer T> ? T : never;
+
+test("replay and a partial live redraw cannot authorize edits or generators over typeahead", async () => {
+  const seed = Number(process.env.POLARIS_PBT_SEED ?? Date.now() % 2_147_483_647);
+  console.info(`Reattach property: 2000 runs; POLARIS_PBT_SEED=${seed}`);
+  await fc.assert(
+    fc.asyncProperty(reconnectTrace, async (trace) => {
+      const { tail, newTyping, key } = trace;
+      const t = generatorTerminal(`i${tail.join("")}x`);
+
+      try {
+        t.boundary();
+        t.reattach(`probe i${tail.join("")}`, trace);
+
+        // Even a matching post-reattach keystroke can appear to be echoed by delayed pre-drop bytes.
+        if (newTyping) t.send("probe i", true);
+        let shown = "probe i";
+
+        for (const byte of tail) {
+          t.background(shown, true);
+          expect(await t.runTimers()).toBe(0);
+          shown += byte;
+        }
+
+        t.tryStale(key);
+        t.background(shown, true);
+        expect(await t.runTimers()).toBe(0);
+        t.tryStale(key);
+        t.send("\r", true);
+        t.boundary();
+        t.input("probe i", true);
+        expect(await t.runTimers()).toBe(1);
+      } finally {
+        t.dispose();
+      }
+    }),
+    { seed, numRuns: 2_000 }
   );
 }, 30_000);

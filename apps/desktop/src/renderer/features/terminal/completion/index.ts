@@ -11,6 +11,7 @@ import { settingsStore } from "../../settings/store.ts";
 import { parsePromptMark } from "../prompt/parse.ts";
 import { promptReadingOf } from "../prompt/index.ts";
 import { closedView, createCompletion, type Completion, type PopupView } from "./controller.ts";
+import type { PromptRecovery } from "./recovery.ts";
 import { trackCwd, type CwdTracker } from "./cwd.ts";
 
 export type { PopupView } from "./controller.ts";
@@ -57,9 +58,15 @@ export const attachCompletion = (
   write: (text: string) => void,
   {
     heldKeys,
+    recovery,
     hostName,
     canStartPrompt,
-  }: { heldKeys: Set<string>; hostName: () => string | null; canStartPrompt: () => boolean }
+  }: {
+    heldKeys: Set<string>;
+    recovery: PromptRecovery;
+    hostName: () => string | null;
+    canStartPrompt: () => boolean;
+  }
 ) => {
   const key = keyOf(hostKey, terminalId);
   let nonce: string | undefined;
@@ -67,6 +74,7 @@ export const attachCompletion = (
   const completion = createCompletion({
     terminalId,
     heldKeys,
+    recovery,
     canStartPrompt: () => nonce !== undefined && canStartPrompt(),
     reading: () => promptReadingOf(hostKey, terminalId),
     write,

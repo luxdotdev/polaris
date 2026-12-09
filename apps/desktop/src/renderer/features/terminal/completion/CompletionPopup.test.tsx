@@ -7,6 +7,7 @@ import { createRef } from "react";
 import { settingsStore } from "../../settings/store.ts";
 import { registerPromptReader } from "../prompt/index.ts";
 import { CompletionPopup } from "./CompletionPopup.tsx";
+import { createPromptRecovery } from "./recovery.ts";
 import { attachCompletion } from "./index.ts";
 
 const ESC = "\u001B";
@@ -32,6 +33,7 @@ const promptWith = async (line: string) => {
 
   const attached = attachCompletion("host", "t1", term, () => undefined, {
     heldKeys: new Set(),
+    recovery: createPromptRecovery(),
     hostName: () => null,
     canStartPrompt: () => true,
   });
