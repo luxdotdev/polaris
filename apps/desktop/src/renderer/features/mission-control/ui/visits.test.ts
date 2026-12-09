@@ -162,12 +162,15 @@ describe("visits survive unusable storage", () => {
       },
     };
 
+    const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+
     Object.defineProperty(globalThis, "localStorage", { value: refusing, configurable: true });
 
     try {
       expect(() => noteRecent("session:current:unseen", 1, true)).not.toThrow();
     } finally {
-      Reflect.deleteProperty(globalThis, "localStorage");
+      if (original === undefined) Reflect.deleteProperty(globalThis, "localStorage");
+      else Object.defineProperty(globalThis, "localStorage", original);
     }
   });
 });
