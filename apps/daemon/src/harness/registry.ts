@@ -179,6 +179,7 @@ export const harnessRegistryLayer = (options: RegistryOptions = {}) =>
                 makeAcpDriver({
                   harness,
                   binaryPath: () => binary(harness.binaryEnv, harness.binary),
+                  planLimits,
                   browser,
                   simulator,
                   desktop,

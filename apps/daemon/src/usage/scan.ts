@@ -3,6 +3,7 @@
  * decodes only the lines that contain one of `markers`: most log bytes (tool
  * output, file contents) are never turned into strings.
  */
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 
 const CHUNK_BYTES = 1 << 18;
@@ -16,6 +17,10 @@ export interface ScanOptions {
    * a longer line without one there is skipped unread instead of buffered.
    */
   readonly markerWithin?: number;
+  /** Logs with small usage records can discard all lines larger than one chunk. */
+  readonly skipOversizedLines?: boolean;
+  readonly regularFileOnly?: boolean;
+  readonly afterChunk?: () => Promise<void>;
 }
 
 export interface ScanResult {
@@ -26,6 +31,8 @@ export interface ScanResult {
 }
 
 const decoder = new TextDecoder();
+
+const unopened = () => null;
 
 /**
  * Lets the rest of the process run: a pass does at most a chunk's work
@@ -107,7 +114,8 @@ class Scan {
 
   constructor(
     readonly needles: ReadonlyArray<Buffer>,
-    readonly markerWithin: number | undefined
+    readonly markerWithin: number | undefined,
+    readonly skipOversizedLines: boolean
   ) {}
 
   /** Makes room to read more; may start skipping the line in progress instead. */
@@ -115,7 +123,10 @@ class Scan {
     if (this.carried < this.buffer.length) return;
     const head = this.buffer.subarray(0, Math.min(this.carried, this.markerWithin ?? 0));
 
-    if (this.markerWithin !== undefined && !hasMarker(head, this.needles)) {
+    if (
+      this.skipOversizedLines ||
+      (this.markerWithin !== undefined && !hasMarker(head, this.needles))
+    ) {
       this.skipping = true;
       this.carried = 0;
 
@@ -152,49 +163,73 @@ export const scanLines = async (
 ): Promise<ScanResult> => {
   const scan = new Scan(
     options.markers.map((marker) => Buffer.from(marker)),
-    options.markerWithin
+    options.markerWithin,
+    options.skipOversizedLines ?? false
   );
 
-  const handle = await open(path, "r");
-  let position = offset;
-  let consumed = offset;
+  const handle = options.regularFileOnly
+    ? await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
+        unopened
+      )
+    : await open(path, "r");
+
+  if (handle === null) return { offset, stopped: true };
 
   try {
-    while (position < size) {
-      scan.room();
-      const want = Math.min(scan.buffer.length - scan.carried, CHUNK_BYTES, size - position);
-      const { bytesRead } = await handle.read(scan.buffer, scan.carried, want, position);
+    if (options.regularFileOnly && !(await handle.stat()).isFile())
+      return { offset, stopped: true };
 
-      if (bytesRead <= 0) break;
-      const bufferStart = position - scan.carried;
-      position += bytesRead;
-      const filled = scan.carried + bytesRead;
-      const from = scan.skip(filled);
-
-      // A skipped line just ended: the next pass starts after it.
-      if (from > 0 && !scan.skipping) consumed = bufferStart + from;
-
-      if (from === filled) {
-        scan.carried = 0;
-        continue;
-      }
-
-      const view = scan.buffer.subarray(from, filled);
-      const end = view.lastIndexOf(NEWLINE) + 1;
-
-      if (end > 0) {
-        if (!matchingLines(view, end, bufferStart + from, scan.needles, onLine))
-          return { offset: consumed, stopped: true };
-        consumed = bufferStart + from + end;
-      }
-
-      scan.buffer.copy(scan.buffer, 0, from + end, filled);
-      scan.carried = filled - from - end;
-      await yieldToLoop();
-    }
+    return await scanOpened(handle, scan, offset, size, options.afterChunk, onLine);
   } finally {
     await handle.close();
     shared = scan.buffer.length > CHUNK_BYTES ? Buffer.allocUnsafe(CHUNK_BYTES) : scan.buffer;
+  }
+};
+
+const scanOpened = async (
+  handle: Awaited<ReturnType<typeof open>>,
+  scan: Scan,
+  offset: number,
+  size: number,
+  afterChunk: ScanOptions["afterChunk"],
+  onLine: (line: string, offset: number) => boolean
+): Promise<ScanResult> => {
+  let position = offset;
+  let consumed = offset;
+
+  while (position < size) {
+    scan.room();
+    const want = Math.min(scan.buffer.length - scan.carried, CHUNK_BYTES, size - position);
+    const { bytesRead } = await handle.read(scan.buffer, scan.carried, want, position);
+
+    if (bytesRead <= 0) break;
+    const bufferStart = position - scan.carried;
+    position += bytesRead;
+    const filled = scan.carried + bytesRead;
+    const from = scan.skip(filled);
+
+    // A skipped line just ended: the next pass starts after it.
+    if (from > 0 && !scan.skipping) consumed = bufferStart + from;
+
+    if (from === filled) {
+      scan.carried = 0;
+      await yieldToLoop();
+      continue;
+    }
+
+    const view = scan.buffer.subarray(from, filled);
+    const end = view.lastIndexOf(NEWLINE) + 1;
+
+    if (end > 0) {
+      if (!matchingLines(view, end, bufferStart + from, scan.needles, onLine))
+        return { offset: consumed, stopped: true };
+      consumed = bufferStart + from + end;
+    }
+
+    scan.buffer.copy(scan.buffer, 0, from + end, filled);
+    scan.carried = filled - from - end;
+    await afterChunk?.();
+    await yieldToLoop();
   }
 
   return { offset: consumed, stopped: false };

@@ -221,6 +221,12 @@ const runCommand = (
 export const runProbe = (argv: ReadonlyArray<string>, env: ProbeEnv): Effect.Effect<RunResult> =>
   Effect.suspend(() => runCommand(argv, baseProbeEnv(env), env));
 
+/** Run Muse's machine-readable allowance command, independently of its sign-in probe. */
+export const runMuseUsageJson = (path: string): Effect.Effect<RunResult> =>
+  Effect.suspend(() =>
+    runCommand([path, "usage", "--json"], { ...baseProbeEnv(process.env), ...MUSE_PROCESS_ENV })
+  );
+
 const failureDetail = (command: string, run: RunResult, noAnswer: string) => {
   if (run.exitCode === null) return `\`${command}\` ${run.failure ?? "failed"}`;
 

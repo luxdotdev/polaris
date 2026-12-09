@@ -3,9 +3,9 @@
  * to each since the last pass (by byte offset). A file that shrank or was
  * replaced (new inode) is read again from the start; dedup keeps that safe.
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { Option } from "effect";
 import { indexAntigravityFile } from "./antigravity.ts";
 import {
@@ -24,11 +24,12 @@ import {
   newCodexState,
 } from "./codex.ts";
 import { FX_SESSION_ID, indexFxFile } from "./fx.ts";
+import { discoverMuseLogs, indexMuseFile, MUSE_INVENTORY_BATCH } from "./muse.ts";
 import { indexOpenCode } from "./opencode.ts";
-import { scanLines, writeInSlices } from "./scan.ts";
+import { scanLines, writeInSlices, yieldToLoop } from "./scan.ts";
 import type { UsageWriter } from "./writer.ts";
 
-export const HARNESSES = ["claude", "codex", "fx", "antigravity", "opencode"] as const;
+export const HARNESSES = ["claude", "codex", "fx", "antigravity", "opencode", "muse"] as const;
 
 export type UsageHarness = (typeof HARNESSES)[number];
 
@@ -39,7 +40,7 @@ type SourcePath = { readonly path: string; readonly root: string };
 type LogSource = SourcePath &
   (
     | { readonly harness: "claude" | "codex" }
-    | { readonly harness: "fx" | "antigravity"; readonly native: string }
+    | { readonly harness: "fx" | "antigravity" | "muse"; readonly native: string }
   );
 
 export type LogFile = LogSource | (SourcePath & { readonly harness: "opencode" });
@@ -69,6 +70,9 @@ const openCodeRoot = (env: Env) =>
     ? dirname(env.OPENCODE_DB)
     : join(env.XDG_DATA_HOME || join(home(env), ".local", "share"), "opencode");
 
+const museRoot = (env: Env) =>
+  join(env.XDG_DATA_HOME || join(home(env), ".local", "share"), "muse", "sessions");
+
 export const usageRoots = (env: Env): ReadonlyArray<readonly [UsageHarness, string]> => [
   ...claudeRoots(env, home(env)).map((root) => ["claude", root] as const),
   ["codex", join(codexHome(env), "sessions")],
@@ -76,6 +80,7 @@ export const usageRoots = (env: Env): ReadonlyArray<readonly [UsageHarness, stri
   ["fx", fxRoot(env)],
   ["antigravity", antigravityRoot(env)],
   ["opencode", openCodeRoot(env)],
+  ["muse", museRoot(env)],
 ];
 
 const children = (root: string) => {
@@ -127,7 +132,10 @@ const codexRollouts = (env: Env): Array<LogSource> => {
 };
 
 /** Every usage source, in ccusage's order (by path). */
-export const discoverLogs = (env: Env, harnesses: ReadonlyArray<UsageHarness>): Array<LogFile> => {
+export const discoverLogs = async (
+  env: Env,
+  harnesses: ReadonlyArray<UsageHarness>
+): Promise<Array<LogFile>> => {
   const files: Array<LogFile> = [];
 
   if (harnesses.includes("claude")) {
@@ -151,6 +159,13 @@ export const discoverLogs = (env: Env, harnesses: ReadonlyArray<UsageHarness>): 
     );
 
   if (harnesses.includes("opencode")) files.push(...openCodeDatabases(env));
+
+  if (harnesses.includes("muse")) {
+    const root = museRoot(env);
+
+    for await (const path of discoverMuseLogs(root))
+      files.push({ harness: "muse", root, path, native: basename(dirname(path)) });
+  }
 
   return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 };
@@ -199,6 +214,12 @@ const scanFile = async (
         offset: await indexAntigravityFile(writer, file.path, file.native, from, size),
         state: null,
       };
+    case "muse": {
+      const offset = await indexMuseFile(writer, file.path, file.native, from, size);
+
+      return offset === null ? null : { offset, state: null };
+    }
+
     case "fx":
       return indexFxFile(writer, file, from, size, record?.state ?? null);
     case "codex": {
@@ -216,7 +237,7 @@ export const indexFile = async (writer: UsageWriter, file: LogFile): Promise<num
   let stat;
 
   try {
-    stat = statSync(file.path);
+    stat = file.harness === "muse" ? lstatSync(file.path) : statSync(file.path);
   } catch {
     return 0;
   }
@@ -244,6 +265,8 @@ export const indexFile = async (writer: UsageWriter, file: LogFile): Promise<num
 
   if (record?.size === size) return 0;
   const progress = await scanFile(writer, file, size, record);
+
+  if (progress === null) return 0;
   writer.putFile({ path, harness, size, ino, ...progress });
 
   return size - (record?.offset ?? 0);
@@ -262,6 +285,7 @@ export const indexLogs = async (
 ): Promise<number> => {
   let total = 0;
   let sinceGc = 0;
+  let museFiles = 0;
 
   for (const file of files) {
     const read = await indexFile(writer, file);
@@ -274,6 +298,8 @@ export const indexLogs = async (
     }
 
     afterFile();
+
+    if (file.harness === "muse" && ++museFiles % MUSE_INVENTORY_BATCH === 0) await yieldToLoop();
   }
 
   return total;
