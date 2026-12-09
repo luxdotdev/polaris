@@ -97,7 +97,9 @@ const Slots = ({ at }: { readonly at: TracesSessionKey }) => {
       <TraceBar {...props} />
       <TraceMain {...props} />
       <SpanPanel {...props} />
-      <ProfilePanel {...props} />
+      {/* One slot per place, as TracesMode mounts them. */}
+      <ProfilePanel {...props} place="main" />
+      <ProfilePanel {...props} place="docked" />
     </>
   );
 };

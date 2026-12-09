@@ -97,3 +97,24 @@ test("a Profile docks under a trace it overlaps, maximizes, and owns the area be
   fireEvent.click(back);
   expect(profileSelection(AT).profile).toBeNull();
 });
+
+test("Maximize and Dock leave focus on the toggle that moves the panel back", async () => {
+  mountProfiles();
+  await screen.findByTestId("waterfall");
+  act(() => selectProfile(AT, LEDGER_PROFILE));
+  const maximize = await screen.findByRole("button", { name: "Maximize the profile" });
+
+  act(() => maximize.focus());
+  fireEvent.click(maximize);
+  const dock = screen.getByRole("button", { name: "Dock the profile under the trace" });
+
+  expect(document.activeElement).toBe(dock);
+  fireEvent.click(dock);
+  const again = screen.getByRole("button", { name: "Maximize the profile" });
+
+  expect(document.activeElement).toBe(again);
+  // A pointer that never focused the toggle leaves focus where it was.
+  act(() => again.blur());
+  fireEvent.click(again);
+  expect(document.activeElement).toBe(document.body);
+});

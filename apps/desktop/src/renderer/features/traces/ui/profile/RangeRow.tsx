@@ -1,8 +1,8 @@
 /**
  * The range row (DESIGN.md, Traces → Profile, "Profile layout and scrubber"; Paper P1, P2): the
  * selected range ("41.2–118.6 s of 358 s"), "Show all 0" while it is narrowed, whether it is the
- * open trace's stretch, and the legend with each origin's share of the range. A card too narrow
- * for the shares drops them.
+ * open trace's stretch, and the legend with each origin's share of the range. The legend wraps
+ * to a second row when the card is too narrow for both.
  */
 import type { FlameWindow } from "../../model/profile/flame.ts";
 import { shareLabel } from "../../model/profile/labels.ts";
@@ -20,6 +20,13 @@ const LEGEND: ReadonlyArray<readonly [Origin, string]> = [
   ["idle", "Idle"],
 ];
 
+/** One computed set of shares: self time per origin, and the range it was summed over. */
+export interface LegendStats {
+  readonly window: FlameWindow;
+  readonly durationMs: number;
+  readonly times: Readonly<Record<Origin, number>>;
+}
+
 /** Whether two ranges agree to the microsecond. */
 const same = (a: FlameWindow, b: MsRange) =>
   Math.abs(a.from - b.from) < 1e-3 && Math.abs(a.to - b.to) < 1e-3;
@@ -27,7 +34,7 @@ const same = (a: FlameWindow, b: MsRange) =>
 export const RangeRow = ({
   window,
   total,
-  times,
+  legend,
   palette,
   mark,
   docked,
@@ -35,18 +42,18 @@ export const RangeRow = ({
 }: {
   readonly window: FlameWindow;
   readonly total: number;
-  /** Self time per origin within the range. */
-  readonly times: Readonly<Record<Origin, number>>;
+  /** The shares, a beat behind a fast scrub: pending until they are the displayed range's. */
+  readonly legend: LegendStats;
   readonly palette: Palette;
   readonly mark: MsRange | null;
   readonly docked: boolean;
   readonly onShowAll: () => void;
 }) => {
-  const length = window.to - window.from;
+  const pending = !same(window, legend.window);
 
   return (
     <div
-      className={`px-panel @container flex shrink-0 items-center gap-2.5 ${docked ? "h-[30px]" : "h-10"}`}
+      className={`px-panel flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-1.5 ${docked ? "min-h-[30px]" : "min-h-10"}`}
       data-testid="profile-range-row"
     >
       <span className="flex shrink-0 items-baseline gap-1.5 font-mono text-[12px] leading-4">
@@ -63,17 +70,23 @@ export const RangeRow = ({
           Show all
         </Pill>
       )}
-      <span className="min-w-0 flex-1" />
-      <ul className="flex min-w-0 items-center gap-3.5" aria-label="Legend" data-testid="legend">
+      <span className="min-w-0 flex-1 basis-0" />
+      <ul
+        className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+        aria-label="Legend"
+        aria-busy={pending}
+        data-testid="legend"
+      >
         {LEGEND.map(([origin, label]) => (
           <li key={origin} className="flex shrink-0 items-center gap-1.5" data-origin={origin}>
             <Swatch palette={palette} origin={origin} />
             <span className="text-caption text-text-subtle">{label}</span>
             <span
-              className="text-text-faint font-mono text-[11px] leading-[14px] @max-[600px]:hidden"
+              className="text-text-faint font-mono text-[11px] leading-[14px]"
               data-testid="legend-share"
+              data-pending={pending || undefined}
             >
-              {shareLabel(times[origin], length)}
+              {pending ? "…" : shareLabel(legend.times[origin], legend.durationMs)}
             </span>
           </li>
         ))}

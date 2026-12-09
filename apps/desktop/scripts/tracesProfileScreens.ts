@@ -3,8 +3,9 @@
  * Traces' Profiles on fixtures (DESIGN.md, Traces → Sidebar, Profile; Paper P1–P3): ledger-api's
  * Profile owning the main area (P1) and docked under the overdue run (P2) in Moonlit, Midnight and
  * light at every density; the states (recording, reading, failed, long labels, beside a trace it
- * doesn't overlap, a keyboard-narrowed range) and a refused restart at Calm; then the 50,000-node
- * Profile opened, zoomed, panned, scrolled and scrubbed with frame times. Needs a built app.
+ * doesn't overlap, a keyboard-narrowed range), P2 at a 760px window and a refused restart at Calm;
+ * then the 50,000-node Profile opened, zoomed, panned, scrolled and scrubbed with frame times.
+ * Needs a built app.
  *
  *   node scripts/tracesProfileScreens.ts <out dir> [--perf-only]
  */
@@ -135,6 +136,17 @@ const screens = async (page: Page) => {
     await shoot(page, `profile-keyboard-${look.name}-calm`);
   }
 
+  // The narrowest supported window: the docked legend wraps under the range instead of clipping.
+  await sizeWindow(app, 760, 900);
+
+  for (const look of THEMES) {
+    await open(page, "profile");
+    await appearance(page, look, "calm");
+    await profile(page);
+    await shoot(page, `p2-760-${look.name}-calm`);
+  }
+
+  await sizeWindow(app, 1440, 900);
   await open(page, "restart-refused");
 
   for (const look of THEMES) {
@@ -188,29 +200,51 @@ const SWEEP = `(async () => {
   };
 })()`;
 
-/** One key on the minimap's window per frame: across the recording and back, in 1% steps. */
+/**
+ * One key on the minimap's window per frame: across the recording and back, in 1% steps. The end
+ * handle first narrows the range to a tenth, each step waiting for its commit, so every key moves it.
+ */
 const SCRUB = `(async () => {
   const handle = document.querySelector('[data-testid="minimap-end"]');
   const windowGrip = document.querySelector('[data-testid="minimap-window"]');
   const canvas = document.querySelector('[data-testid="flame-chart"] canvas');
   const press = (target, key, shiftKey = false) =>
     target.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
-  for (let i = 0; i < 9; i++) press(handle, "ArrowLeft", true);
+  const now = (el) => Number(el.getAttribute("aria-valuenow"));
+  // Waits up to ten frames for a key's range to reach the slider; false if it never did.
+  const committed = async (el, before) => {
+    for (let i = 0; i < 10; i++) {
+      if (now(el) !== before) return true;
+      await new Promise(requestAnimationFrame);
+    }
+    return now(el) !== before;
+  };
+  press(windowGrip, "0");
   await new Promise(requestAnimationFrame);
+  for (let i = 0; i < 9; i++) {
+    const before = now(handle);
+    press(handle, "ArrowLeft", true);
+    if (!(await committed(handle, before))) throw new Error("setup step " + i + " never committed");
+  }
   const steps = [
     ...Array.from({ length: 90 }, () => "ArrowRight"),
     ...Array.from({ length: 90 }, () => "ArrowLeft"),
   ];
   const frames = [];
   const draws = [];
+  const moves = { right: 0, left: 0 };
   let last = await new Promise(requestAnimationFrame);
   for (const key of steps) {
+    const before = now(windowGrip);
     press(windowGrip, key);
-    const now = await new Promise(requestAnimationFrame);
-    frames.push(now - last);
+    const at = await new Promise(requestAnimationFrame);
+    frames.push(at - last);
     draws.push(Number(canvas.dataset.drawMs ?? 0));
-    last = now;
+    if (now(windowGrip) !== before) moves[key === "ArrowRight" ? "right" : "left"]++;
+    last = at;
   }
+  if (moves.right < 89 || moves.left < 89)
+    throw new Error("the range moved on " + moves.right + "/90 right and " + moves.left + "/90 left steps");
   const stats = (xs) => {
     const sorted = [...xs].sort((a, b) => a - b);
     const q = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
@@ -219,6 +253,7 @@ const SCRUB = `(async () => {
   const frame = stats(frames);
   return {
     steps: steps.length,
+    moved: moves,
     frameMs: frame,
     overOneAndAHalfFrames: frames.filter((f) => f > frame.median * 1.5).length,
     drawMs: stats(draws),

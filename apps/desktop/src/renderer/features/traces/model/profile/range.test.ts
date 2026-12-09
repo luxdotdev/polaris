@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import { panned, zoomed } from "./flame.ts";
 import {
   axisTicks,
   moved,
+  rulerTicks,
   scrubKey,
   timeLabel,
   totalLabel,
@@ -38,7 +40,7 @@ test("a handle stops short of the other, and the window stays inside the recordi
   const pushed = moved(narrow, "start", 50_000, TOTAL);
 
   expect(pushed.from).toBeLessThan(pushed.to);
-  expect(pushed.to - pushed.from).toBeCloseTo(TOTAL / 2000, 6);
+  expect(pushed.to - pushed.from).toBeCloseTo(0.01, 6);
   expect(moved(narrow, "end", -50_000, TOTAL).to).toBeGreaterThan(narrow.from);
   expect(moved(narrow, "window", 1e9, TOTAL)).toEqual({ from: TOTAL - 1000, to: TOTAL });
   expect(moved(narrow, "start", -1e9, TOTAL).from).toBe(0);
@@ -65,6 +67,62 @@ test("the range, total and handle times read in one unit, as precise as the rang
   expect(timeLabel(212_100, TOTAL)).toBe("212.1 s");
 });
 
+test.each([
+  [{ from: 41_200, to: 41_200.358 }, "41.20000–41.20036 s"],
+  [{ from: 0, to: 0.358 }, "0–0.36 ms"],
+  [{ from: 12.5, to: 12.53 }, "12.500–12.530 ms"],
+] as const)("a fine range %o still reads two different ends: %s", (window, label) => {
+  expect(windowLabel(window)).toBe(label);
+});
+
+test("handle times are as precise as the range between them", () => {
+  const span = 0.358;
+
+  expect(timeLabel(41_200, TOTAL, span)).toBe("41.2 s");
+  expect(timeLabel(41_200.358, TOTAL, span)).toBe("41.20036 s");
+  expect(timeLabel(0.358, 840, span)).toBe("0.36 ms");
+});
+
+/** Zooms all the way in about `at`: what the flame chart's wheel ends on. */
+const zoomedIn = (at: number) => {
+  let window = { from: 0, to: TOTAL };
+
+  for (let i = 0; i < 60; i++) window = zoomed(window, 0.5, at, TOTAL);
+
+  return window;
+};
+
+const inside = (window: { from: number; to: number }) => {
+  expect(window.from).toBeGreaterThanOrEqual(0);
+  expect(window.to).toBeLessThanOrEqual(TOTAL);
+  expect(window.to - window.from).toBeGreaterThan(0);
+};
+
+test.each([
+  ["start", 0, "Home"],
+  ["end", TOTAL, "End"],
+] as const)(
+  "zoomed in at the %s, a handle sent there and a pan keep the range inside",
+  (grip, at, key) => {
+    const zoom = zoomedIn(at);
+    const length = zoom.to - zoom.from;
+
+    expect(length).toBeLessThan(1);
+    const sent = scrubKey(key, false, grip, zoom, TOTAL);
+
+    expect(sent).toEqual(zoom);
+    inside(sent ?? zoom);
+    const back = panned(sent ?? zoom, at === 0 ? 5 : -5, TOTAL);
+
+    inside(back);
+    expect(back.to - back.from).toBeCloseTo(length, 9);
+    // The other handle sent to the far end still leaves a narrow, valid range.
+    const other = scrubKey(key, false, grip === "start" ? "end" : "start", zoom, TOTAL);
+
+    inside(other ?? zoom);
+  }
+);
+
 test("the axis steps round and at least 150px apart, ending on the total", () => {
   expect(axisTicks(TOTAL, 1126).map((t) => t.label)).toEqual([
     "0 s",
@@ -86,4 +144,19 @@ test("the axis steps round and at least 150px apart, ending on the total", () =>
   ]);
   // A step too close to the total is left out rather than drawn under it.
   expect(axisTicks(TOTAL, 628).map((t) => t.label)).toEqual(["0 s", "120 s", "240 s", "358 s"]);
+});
+
+test("the ruler reads the shown window, each tick distinct however far zoomed in", () => {
+  // Paper P1: 41.2–118.6 s across a 782px chart.
+  expect(rulerTicks({ from: 41_200, to: 118_600 }, TOTAL, 782).map((t) => t.label)).toEqual([
+    "41.2 s",
+    "54.1 s",
+    "67 s",
+    "79.9 s",
+    "92.8 s",
+    "105.7 s",
+  ]);
+  const fine = rulerTicks({ from: 41_200, to: 41_200.358 }, TOTAL, 782).map((t) => t.label);
+
+  expect(new Set(fine).size).toBe(fine.length);
 });
