@@ -1,5 +1,6 @@
 /** The frame every dashboard shares: the page tabs, the filters and the data source. */
 import type { ReactNode } from "react";
+import { devAdmin, SIGN_OUT_PATH } from "../../../../lib/telemetry/adminSession";
 import {
   CHANNEL_CHOICES,
   hrefWith,
@@ -121,6 +122,16 @@ export function ShellFrame({
               </span>
             ) : null}
           </div>
+          {devAdmin(process.env) === null ? (
+            <form action={SIGN_OUT_PATH} method="post">
+              <button
+                className="rounded-control text-label text-text-subtle hover:bg-fill-hover hover:text-text-default px-3 py-1.5"
+                type="submit"
+              >
+                Sign out all sessions
+              </button>
+            </form>
+          ) : null}
         </header>
         <nav aria-label="Dashboards" className="border-hairline flex flex-wrap gap-1 border-b pb-2">
           {DASHBOARDS.map((dashboard) => (

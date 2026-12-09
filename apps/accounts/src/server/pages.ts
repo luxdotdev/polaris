@@ -70,7 +70,7 @@ const cantSignIn = () =>
 
 /** `/sign-in`: records a pending sign-in bound to this browser, then always asks GitHub. */
 const beginSignIn = async (config: AccountsConfig, auth: Auth, db: Database, request: Request) => {
-  const wanted = signInRequestOf(new URL(request.url).searchParams);
+  const wanted = signInRequestOf(new URL(request.url).searchParams, config);
 
   if (wanted === undefined) {
     return html("Can't sign in", "<p>This sign-in link isn't from a Polaris app.</p>", 400);

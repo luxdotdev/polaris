@@ -52,7 +52,14 @@ const savedEnv = { ...process.env };
 
 const SECRET = "test-secret-0123456789abcdefghijklmnopqrstuv";
 
-const sessionFor = (personId: string) => issueSession(new TextEncoder().encode(SECRET), personId);
+const { adminStore } = await import("../../../lib/telemetry/adminStore");
+
+const generation = await adminStore({ NODE_ENV: "test" })?.generationForSignIn();
+
+if (generation === undefined) throw new Error("Test admin store is missing");
+
+const sessionFor = (personId: string) =>
+  issueSession(new TextEncoder().encode(SECRET), personId, generation);
 
 /** Pages never reach Polaris Cloud per request: any fetch fails the render. */
 const noNetwork = async (): Promise<Response> => {
@@ -60,6 +67,9 @@ const noNetwork = async (): Promise<Response> => {
 };
 
 beforeEach(() => {
+  Object.assign(process.env, { NODE_ENV: "test" });
+
+  for (const name of ["KV_REST_API_URL", "UPSTASH_REDIS_REST_URL"]) delete process.env[name];
   process.env.TELEMETRY_ADMIN_PERSON_IDS = "p_admin";
   process.env.TELEMETRY_ADMIN_SESSION_SECRET = SECRET;
   delete process.env.TELEMETRY_DEV_ADMIN;
@@ -185,7 +195,19 @@ describe("pages on the seeded fixtures", () => {
 describe("without a source", () => {
   test("production with no Axiom token says what to set rather than showing fixtures", async () => {
     sessionCookie = sessionFor("p_admin");
-    process.env = { ...process.env, NODE_ENV: "production" };
+    const redis = "https://redis.example.test";
+
+    process.env = {
+      ...process.env,
+      NODE_ENV: "production",
+      KV_REST_API_URL: redis,
+      KV_REST_API_TOKEN: "synthetic",
+    };
+    globalThis.fetch = Object.assign(
+      async (url: string | URL | Request) =>
+        url === `${redis}/multi-exec` ? Response.json([{ result: generation }]) : noNetwork(),
+      { preconnect: realFetch.preconnect }
+    );
 
     expect(await render(LatencyPage)).toContain("TELEMETRY_AXIOM_QUERY_TOKEN");
   });

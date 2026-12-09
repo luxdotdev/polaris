@@ -8,6 +8,21 @@ The marketing site at polaris.lux.dev: Next.js (App Router, Turbopack) on Vercel
 - **Routes:** `/` is static. `/download/mac`, `/download/windows` and the update feeds (`app/download`, `app/api`; Windows is in `app/api/update/README.md`) are built in ENG-259. `/api/daemon/<version>/<platform>` redirects a Host or Client to a Release's Daemon archive (`app/api/daemon/README.md`). Downloads also record a Vercel Analytics event (`lib/analytics`), after the response.
 - **Platform:** the page renders the macOS download; on the client, `components/platform.ts` reads the User-Agent and Client hints and switches Windows visitors to the experimental Windows installer (x64 unless an ARM64 UA or hint says arm64), with the other arch and macOS linked under it. Phones keep the email form.
 
+## Internal Product Telemetry dashboards
+
+Production sign-in at `/telemetry/sign-in` needs `TELEMETRY_ADMIN_PERSON_IDS` (Account Server person
+IDs), `TELEMETRY_ADMIN_SESSION_SECRET` (at least 32 random bytes), and the shared Upstash REST URL and
+token (`KV_REST_API_URL` / `KV_REST_API_TOKEN` or `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`).
+On the Account Server, set `TELEMETRY_ADMIN_REDIRECT_URI=https://polaris.lux.dev/telemetry/sign-in/callback`.
+Missing gate configuration keeps every `/telemetry` URL a 404 and logs a startup warning. Sign-in
+limits use Vercel's source header or the actual socket peer (the reverse proxy's address if there
+is one); caller-supplied forwarding headers aren't used. **Sign out all sessions** revokes every
+site telemetry session, not anyone's Polaris Cloud sign-in.
+
+For local sign-in, run the site on `http://localhost:3000` and point `TELEMETRY_ACCOUNT_ISSUER` at a
+local Account Server running with `NODE_ENV=development`. `TELEMETRY_DEV_ADMIN=1` instead skips
+sign-in for local dashboard work; it has no effect in production.
+
 ## Docs, and the site for agents and search
 
 - **Docs:** `/docs` and `/docs/<slug>`. The table of contents is `components/docs/pages.ts`; each page is `content/docs/<slug>.mdx`, rendered with the components in `mdx-components.tsx`.

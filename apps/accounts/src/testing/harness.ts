@@ -44,6 +44,7 @@ const randomToken = () =>
 export interface StartOptions {
   /** `MCP_RESOURCES`; empty (the default) leaves MCP OAuth off. */
   readonly mcpResources?: ReadonlyArray<string>;
+  readonly telemetryRedirect?: string;
   /** The internet as the server sees it when it fetches a client's metadata document. */
   readonly fetchClientMetadata?: MetadataFetch;
 }
@@ -81,6 +82,7 @@ export const startAccounts = async (options: StartOptions = {}) => {
     port: http.port ?? 0,
     trustedOrigins: [],
     mcpResources: options.mcpResources ?? [],
+    telemetryRedirect: options.telemetryRedirect,
   };
 
   const server = accountServer(
@@ -151,11 +153,12 @@ export const startAccounts = async (options: StartOptions = {}) => {
   const authorize = async (
     user: FakeGitHubUser,
     jar = new CookieJar(),
-    verifier = randomToken()
+    verifier = randomToken(),
+    redirectUri = LOOPBACK
   ) => {
     github.signInAs(user);
     const start = new URL(`${origin}/sign-in`);
-    start.searchParams.set("redirect_uri", LOOPBACK);
+    start.searchParams.set("redirect_uri", redirectUri);
     start.searchParams.set("state", "s1");
     start.searchParams.set("code_challenge", challengeOf(verifier));
     start.searchParams.set("code_challenge_method", "S256");
@@ -163,7 +166,7 @@ export const startAccounts = async (options: StartOptions = {}) => {
     const back = new URL(url);
     const code = back.searchParams.get("code");
 
-    if (!url.startsWith(LOOPBACK) || code === null) throw new Error(`sign-in ended at ${url}`);
+    if (!url.startsWith(redirectUri) || code === null) throw new Error(`sign-in ended at ${url}`);
 
     return { code, verifier, state: back.searchParams.get("state"), url: back, jar };
   };
