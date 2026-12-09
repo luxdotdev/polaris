@@ -6,41 +6,56 @@ const isWhitespace = (ch: string): boolean => ch === " " || ch === "\t" || ch ==
 
 const isDigit = (ch: string): boolean => ch >= "0" && ch <= "9";
 
-const fdRedirectionLength = (text: string, pos: number, operatorPos: number): number => {
+interface RedirectionMatch {
+  readonly length: number;
+  readonly takesOperand: boolean;
+}
+
+const matchFdRedirection = (text: string, pos: number, operatorPos: number): RedirectionMatch => {
   const ch = text[operatorPos] ?? "";
   const next = text[operatorPos + 1] ?? "";
   const after = text[operatorPos + 2] ?? "";
 
-  if (ch === "<" && next === "<" && after === "<") return operatorPos - pos + 3;
+  if (ch === "<" && next === "<" && (after === "<" || after === "-")) {
+    return { length: operatorPos - pos + 3, takesOperand: true };
+  }
 
-  if (next === ch) return operatorPos - pos + 2;
+  if (next === ch || (ch === ">" && next === "|") || (ch === "<" && next === ">")) {
+    return { length: operatorPos - pos + 2, takesOperand: true };
+  }
 
   if (next === "&") {
     let end = operatorPos + 2;
 
     while (end < text.length && (isDigit(text[end] ?? "") || text[end] === "-")) end += 1;
 
-    return end - pos;
+    return { length: end - pos, takesOperand: end === operatorPos + 2 };
   }
 
-  return operatorPos - pos + 1;
+  return { length: operatorPos - pos + 1, takesOperand: true };
 };
 
-/** Returns the length of a shell redirection operator at `pos`, or 0. */
-const redirectionLength = (text: string, pos: number): number => {
+/** Matches a shell redirection operator at `pos`, or returns `null`. */
+const matchRedirection = (
+  text: string,
+  pos: number,
+  allowFdPrefix: boolean
+): RedirectionMatch | null => {
   let i = pos;
 
-  while (i < text.length && isDigit(text[i] ?? "")) i += 1;
+  if (allowFdPrefix) {
+    while (i < text.length && isDigit(text[i] ?? "")) i += 1;
+  }
 
   const ch = text[i] ?? "";
 
-  if (ch === ">" || ch === "<") return fdRedirectionLength(text, pos, i);
+  if (ch === ">" || ch === "<") return matchFdRedirection(text, pos, i);
 
   if (i === pos && ch === "&" && text[i + 1] === ">") {
-    return text[i + 2] === ">" ? 3 : 2;
+    return { length: text[i + 2] === ">" ? 3 : 2, takesOperand: true };
   }
 
-  return 0;
+  return null;
 };
 
 /** Returns the length of a command separator at `pos`, or 0. */
@@ -65,6 +80,7 @@ interface ReadSingleResult {
   readonly value: string;
   readonly pos: number;
   readonly open: boolean;
+  readonly trailingEscape: boolean;
 }
 
 const readSingleQuoted = (text: string, start: number): ReadSingleResult => {
@@ -74,13 +90,13 @@ const readSingleQuoted = (text: string, start: number): ReadSingleResult => {
   while (i < text.length) {
     const ch = text[i] ?? "";
 
-    if (ch === "'") return { value, pos: i + 1, open: false };
+    if (ch === "'") return { value, pos: i + 1, open: false, trailingEscape: false };
 
     value += ch;
     i += 1;
   }
 
-  return { value, pos: i, open: true };
+  return { value, pos: i, open: true, trailingEscape: false };
 };
 
 const DOUBLE_QUOTE_ESCAPES = new Set(['"', "\\", "$", "`", "\n"]);
@@ -92,20 +108,24 @@ const readDoubleQuoted = (text: string, start: number): ReadSingleResult => {
   while (i < text.length) {
     const ch = text[i] ?? "";
 
-    if (ch === '"') return { value, pos: i + 1, open: false };
+    if (ch === '"') return { value, pos: i + 1, open: false, trailingEscape: false };
 
-    if (ch === "\\" && i + 1 < text.length) {
-      const next = text[i + 1] ?? "";
-      value += DOUBLE_QUOTE_ESCAPES.has(next) ? next : `\\${next}`;
-      i += 2;
-      continue;
+    if (ch === "\\") {
+      if (i + 1 < text.length) {
+        const next = text[i + 1] ?? "";
+        value += DOUBLE_QUOTE_ESCAPES.has(next) ? next : `\\${next}`;
+        i += 2;
+        continue;
+      }
+
+      return { value, pos: i + 1, open: true, trailingEscape: true };
     }
 
     value += ch;
     i += 1;
   }
 
-  return { value, pos: i, open: true };
+  return { value, pos: i, open: true, trailingEscape: false };
 };
 
 const isTokenBoundary = (text: string, pos: number): boolean => {
@@ -113,7 +133,7 @@ const isTokenBoundary = (text: string, pos: number): boolean => {
 
   if (isWhitespace(ch)) return true;
 
-  if (redirectionLength(text, pos) > 0) return true;
+  if (matchRedirection(text, pos, false) !== null) return true;
 
   return separatorLength(text, pos) > 0;
 };
@@ -121,6 +141,7 @@ const isTokenBoundary = (text: string, pos: number): boolean => {
 interface ReadTokenResult {
   readonly token: Token;
   readonly nextPos: number;
+  readonly trailingEscape: boolean;
 }
 
 interface TokenPiece {
@@ -128,6 +149,7 @@ interface TokenPiece {
   readonly nextPos: number;
   readonly openQuote: QuoteKind;
   readonly quoted: boolean;
+  readonly trailingEscape: boolean;
 }
 
 const readTokenPiece = (text: string, pos: number): TokenPiece => {
@@ -141,6 +163,7 @@ const readTokenPiece = (text: string, pos: number): TokenPiece => {
       nextPos: inner.pos,
       openQuote: inner.open ? "'" : null,
       quoted: true,
+      trailingEscape: false,
     };
   }
 
@@ -152,17 +175,19 @@ const readTokenPiece = (text: string, pos: number): TokenPiece => {
       nextPos: inner.pos,
       openQuote: inner.open ? '"' : null,
       quoted: true,
+      trailingEscape: inner.trailingEscape,
     };
   }
 
   if (ch === "\\") {
-    const escaped = pos + 1 < text.length ? (text[pos + 1] ?? "") : "";
-    const nextPos = pos + 1 < text.length ? pos + 2 : pos + 1;
+    const hasNext = pos + 1 < text.length;
+    const escaped = hasNext ? (text[pos + 1] ?? "") : "";
+    const nextPos = hasNext ? pos + 2 : pos + 1;
 
-    return { text: escaped, nextPos, openQuote: null, quoted: true };
+    return { text: escaped, nextPos, openQuote: null, quoted: true, trailingEscape: !hasNext };
   }
 
-  return { text: ch, nextPos: pos + 1, openQuote: null, quoted: false };
+  return { text: ch, nextPos: pos + 1, openQuote: null, quoted: false, trailingEscape: false };
 };
 
 interface MutableToken {
@@ -172,6 +197,7 @@ interface MutableToken {
   end: number;
   quote: QuoteKind;
   hasQuotedEquals?: boolean;
+  rawSuffix?: string;
 }
 
 const readToken = (text: string, start: number): ReadTokenResult => {
@@ -180,6 +206,7 @@ const readToken = (text: string, start: number): ReadTokenResult => {
   let openQuote: QuoteKind = null;
   let hasQuotedEquals = false;
   let sawEquals = false;
+  let trailingEscape = false;
 
   while (i < text.length && !isTokenBoundary(text, i)) {
     const piece = readTokenPiece(text, i);
@@ -190,6 +217,7 @@ const readToken = (text: string, start: number): ReadTokenResult => {
 
     if (piece.openQuote !== null) openQuote = piece.openQuote;
 
+    trailingEscape = piece.trailingEscape;
     value += piece.text;
     i = piece.nextPos;
   }
@@ -204,13 +232,45 @@ const readToken = (text: string, start: number): ReadTokenResult => {
 
   if (hasQuotedEquals) token.hasQuotedEquals = true;
 
-  return { token, nextPos: i };
+  return { token, nextPos: i, trailingEscape };
+};
+
+const extendTokenEnd = (
+  line: string,
+  cursor: number,
+  openQuote: QuoteKind,
+  trailingEscape: boolean
+): number => {
+  let i = cursor;
+
+  if (trailingEscape && i < line.length) i += 1;
+
+  if (openQuote === "'") {
+    const inner = readSingleQuoted(line, i - 1);
+    i = inner.pos;
+
+    if (inner.open) return i;
+  } else if (openQuote === '"') {
+    const inner = readDoubleQuoted(line, i - 1);
+    i = inner.pos;
+
+    if (inner.open) return i;
+  }
+
+  while (i < line.length && !isTokenBoundary(line, i)) {
+    const piece = readTokenPiece(line, i);
+    i = piece.nextPos;
+  }
+
+  return i;
 };
 
 interface ScanResult {
   readonly tokens: Array<Token>;
   readonly segmentStart: number;
   readonly endedOnBoundary: boolean;
+  readonly atRedirectOperand: boolean;
+  readonly trailingEscape: boolean;
 }
 
 const scanActiveSegment = (slice: string): ScanResult => {
@@ -218,19 +278,27 @@ const scanActiveSegment = (slice: string): ScanResult => {
   let segmentStart = 0;
   let i = 0;
   let endedOnBoundary = true;
+  let pendingRedirect = false;
+  let lastTokenWasRedirect = false;
+  let trailingEscape = false;
 
   while (i < slice.length) {
     if (isWhitespace(slice[i] ?? "")) {
       endedOnBoundary = true;
+      lastTokenWasRedirect = false;
+      trailingEscape = false;
       i += 1;
       continue;
     }
 
-    const redirLen = redirectionLength(slice, i);
+    const redir = matchRedirection(slice, i, true);
 
-    if (redirLen > 0) {
+    if (redir !== null) {
       endedOnBoundary = true;
-      i += redirLen;
+      lastTokenWasRedirect = false;
+      trailingEscape = false;
+      pendingRedirect = redir.takesOperand;
+      i += redir.length;
       continue;
     }
 
@@ -241,16 +309,34 @@ const scanActiveSegment = (slice: string): ScanResult => {
       i += sepLen;
       segmentStart = i;
       endedOnBoundary = true;
+      pendingRedirect = false;
+      lastTokenWasRedirect = false;
+      trailingEscape = false;
       continue;
     }
 
     const read = readToken(slice, i);
-    tokens.push(read.token);
     i = read.nextPos;
     endedOnBoundary = false;
+    trailingEscape = read.trailingEscape;
+
+    if (pendingRedirect) {
+      pendingRedirect = false;
+      lastTokenWasRedirect = true;
+      continue;
+    }
+
+    lastTokenWasRedirect = false;
+    tokens.push(read.token);
   }
 
-  return { tokens, segmentStart, endedOnBoundary };
+  return {
+    tokens,
+    segmentStart,
+    endedOnBoundary,
+    atRedirectOperand: pendingRedirect || lastTokenWasRedirect,
+    trailingEscape,
+  };
 };
 
 const parseEnvAssignment = (token: Token): EnvAssignment | null => {
@@ -279,6 +365,19 @@ const commandBasename = (rawCommand: string): string => {
   return slash >= 0 ? rawCommand.slice(slash + 1) : rawCommand;
 };
 
+const attachTokenSuffix = (
+  token: Token,
+  line: string,
+  cursor: number,
+  trailingEscape: boolean
+): Token => {
+  const fullEnd = extendTokenEnd(line, cursor, token.quote, trailingEscape);
+
+  if (fullEnd <= cursor) return token;
+
+  return { ...token, end: fullEnd, rawSuffix: line.slice(cursor, fullEnd) };
+};
+
 /**
  * Tokenize a shell command line up to `cursor`, returning the active command
  * after the latest `;`, `|`, `||`, `&&`, `&` or newline separator, any leading
@@ -287,18 +386,34 @@ const commandBasename = (rawCommand: string): string => {
 export const tokenize = (line: string, cursor: number = line.length): TokenizedCommand => {
   const clamped = Math.max(0, Math.min(cursor, line.length));
   const slice = line.slice(0, clamped);
-  const { tokens: rawTokens, segmentStart, endedOnBoundary } = scanActiveSegment(slice);
+
+  const {
+    tokens: rawTokens,
+    segmentStart,
+    endedOnBoundary,
+    atRedirectOperand,
+    trailingEscape,
+  } = scanActiveSegment(slice);
 
   const allTokens: Array<Token> = [...rawTokens];
 
-  if (endedOnBoundary || allTokens.length === 0) {
-    allTokens.push({
+  if (atRedirectOperand || endedOnBoundary || allTokens.length === 0) {
+    const empty: Token = {
       value: "",
       raw: "",
       start: clamped,
       end: clamped,
       quote: null,
-    });
+    };
+
+    allTokens.push(atRedirectOperand ? empty : attachTokenSuffix(empty, line, clamped, false));
+  } else {
+    const lastIdx = allTokens.length - 1;
+    const last = allTokens[lastIdx];
+
+    if (last !== undefined) {
+      allTokens[lastIdx] = attachTokenSuffix(last, line, clamped, trailingEscape);
+    }
   }
 
   const envAssignments: Array<EnvAssignment> = [];
@@ -335,7 +450,7 @@ export const tokenize = (line: string, cursor: number = line.length): TokenizedC
 
   const command = firstValue.length > 0 && !firstIsPartialEnv ? commandBasename(firstValue) : null;
 
-  return {
+  const result = {
     command,
     tokens: commandTokens.map((tok) => tok.value),
     tokenDetails: commandTokens,
@@ -345,4 +460,6 @@ export const tokenize = (line: string, cursor: number = line.length): TokenizedC
     segmentStart,
     atCommandPosition: currentTokenIndex === 0,
   };
+
+  return atRedirectOperand ? { ...result, atRedirectOperand: true } : result;
 };

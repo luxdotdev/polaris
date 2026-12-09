@@ -150,4 +150,88 @@ describe("tokenize", () => {
     expect(result.command).toBe("git");
     expect(result.tokens).toEqual(["/usr/local/bin/git", "che"]);
   });
+
+  test("extends currentToken.end to the full token when the cursor is mid-token", () => {
+    const midWord = tokenize("git checkout", 9);
+
+    expect(midWord.tokens).toEqual(["git", "check"]);
+    expect(midWord.currentToken).toEqual({
+      value: "check",
+      raw: "check",
+      start: 4,
+      end: 12,
+      quote: null,
+      rawSuffix: "out",
+    });
+
+    const midQuoted = tokenize('cd "foo bar/next"', 14);
+
+    expect(midQuoted.currentToken).toEqual({
+      value: "foo bar/ne",
+      raw: '"foo bar/ne',
+      start: 3,
+      end: 17,
+      quote: '"',
+      hasQuotedEquals: true,
+      rawSuffix: 'xt"',
+    });
+
+    const beforeWord = tokenize("git checkout", 4);
+
+    expect(beforeWord.currentToken).toEqual({
+      value: "",
+      raw: "",
+      start: 4,
+      end: 12,
+      quote: null,
+      rawSuffix: "checkout",
+    });
+
+    const beforeSpace = tokenize("git  checkout", 4);
+
+    expect(beforeSpace.currentToken).toEqual({
+      value: "",
+      raw: "",
+      start: 4,
+      end: 4,
+      quote: null,
+    });
+  });
+
+  test("skips redirection operands instead of consuming them as args or commands", () => {
+    expect(tokenize("git >out che")).toMatchObject({
+      command: "git",
+      tokens: ["git", "che"],
+    });
+
+    expect(tokenize(">out git che")).toMatchObject({
+      command: "git",
+      tokens: ["git", "che"],
+    });
+
+    expect(tokenize("git status > out.txt --sh")).toMatchObject({
+      command: "git",
+      tokens: ["git", "status", "--sh"],
+    });
+
+    expect(tokenize("git status 2>err.log --sh")).toMatchObject({
+      command: "git",
+      tokens: ["git", "status", "--sh"],
+    });
+
+    expect(tokenize('git >"my out.txt" che')).toMatchObject({
+      command: "git",
+      tokens: ["git", "che"],
+    });
+
+    const editingTarget = tokenize("git status >out");
+
+    expect(editingTarget.tokens).not.toContain("out");
+    expect(editingTarget.atRedirectOperand).toBe(true);
+
+    const afterTarget = tokenize("git status >out ");
+
+    expect(afterTarget.tokens).toEqual(["git", "status", ""]);
+    expect(afterTarget.atRedirectOperand).toBeUndefined();
+  });
 });

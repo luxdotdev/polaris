@@ -173,4 +173,120 @@ describe("spec resolution", () => {
 
     expect(amend.map((s) => s.name)).toContain("--amend");
   });
+
+  test("replaces the entire token when the cursor is mid-token", async () => {
+    const line = "git checkout";
+    const results = await complete(line, 9, { cwd: "/repo" });
+    const checkout = results.find((s) => s.name === "checkout");
+
+    expect(checkout).toBeDefined();
+    expect(checkout?.replaceStart).toBe(4);
+    expect(checkout?.replaceEnd).toBe(12);
+    expect(
+      `${line.slice(0, checkout!.replaceStart)}${checkout!.insertValue}${line.slice(checkout!.replaceEnd)}`
+    ).toBe("git checkout");
+
+    const sepSpec: FigSubcommand = {
+      name: "tool",
+      options: [
+        {
+          name: "--format",
+          requiresEquals: true,
+          args: { suggestions: ["json", "yaml"] },
+        },
+      ],
+    };
+
+    const registry = createSpecRegistry({});
+    registry.register("tool", sepSpec);
+
+    const sepLine = "tool --format=json";
+    const sepResults = completeSync(sepLine, 15, { registry });
+    const json = sepResults.find((s) => s.name === "json");
+
+    expect(json?.replaceStart).toBe(14);
+    expect(json?.replaceEnd).toBe(18);
+    expect(
+      `${sepLine.slice(0, json!.replaceStart)}${json!.insertValue}${sepLine.slice(json!.replaceEnd)}`
+    ).toBe("tool --format=json");
+  });
+
+  test("delegates wrapper commands through isCommand on optional positional and option args", async () => {
+    const envGit = await complete("env git che", 11, { cwd: "/repo" });
+
+    expect(envGit.slice(0, 5).map((s) => s.name)).toContain("checkout");
+    expect(envGit.slice(0, 5).map((s) => s.name)).toContain("cherry-pick");
+
+    const envWithVars = await complete("env FOO=1 BAR=2 git che", 23, { cwd: "/repo" });
+
+    expect(envWithVars.slice(0, 5).map((s) => s.name)).toContain("checkout");
+
+    const fdExec = await complete("fd -x git che", 13, { cwd: "/repo" });
+
+    expect(fdExec.slice(0, 5).map((s) => s.name)).toContain("checkout");
+
+    const fdExecEq = await complete("fd --exec=git che", 17, { cwd: "/repo" });
+
+    expect(fdExecEq.slice(0, 5).map((s) => s.name)).toContain("checkout");
+
+    const nested = await complete("sudo env git che", 16, { cwd: "/repo" });
+
+    expect(nested.slice(0, 5).map((s) => s.name)).toContain("checkout");
+
+    // Sync fast path delegates too once wrapper and target specs are cached.
+    expect(completeSync("env git che", 11).map((s) => s.name)).toContain("checkout");
+    expect(completeSync("fd -x git che", 13).map((s) => s.name)).toContain("checkout");
+  });
+
+  test("suggests options after a variadic option argument unless optionsCanBreakVariadicArg is false", async () => {
+    const afterExternal = await complete("bun build --external react --tar", 32, { cwd: "/repo" });
+
+    expect(afterExternal.map((s) => s.name)).toContain("--target");
+
+    const afterExternalSpace = await complete("bun build --external react ", 27, { cwd: "/repo" });
+
+    expect(afterExternalSpace.map((s) => s.name)).toContain("--target");
+
+    const noBreakSpec: FigSubcommand = {
+      name: "locked",
+      options: [
+        {
+          name: "--items",
+          args: { name: "item", isVariadic: true, optionsCanBreakVariadicArg: false },
+        },
+        { name: "--target" },
+      ],
+    };
+
+    const registry = createSpecRegistry({});
+    registry.register("locked", noBreakSpec);
+
+    expect(completeSync("locked --items a --tar", 22, { registry })).toEqual([]);
+  });
+
+  test("does not re-suggest already consumed persistent options on child subcommands", async () => {
+    const withBuilder = await complete("docker buildx --builder myb build --", 36, {
+      cwd: "/repo",
+    });
+
+    expect(withBuilder.map((s) => s.name)).not.toContain("--builder");
+
+    const withoutBuilder = await complete("docker buildx build --", 22, { cwd: "/repo" });
+
+    expect(withoutBuilder.map((s) => s.name)).toContain("--builder");
+  });
+
+  test("ignores redirect operands during command and subcommand resolution", async () => {
+    const midRedirect = await complete("git >out che", 12, { cwd: "/repo" });
+
+    expect(midRedirect.map((s) => s.name)).toContain("checkout");
+
+    const leadRedirect = await complete(">out git che", 12, { cwd: "/repo" });
+
+    expect(leadRedirect.map((s) => s.name)).toContain("checkout");
+
+    const editingRedirect = await complete("git status >out", 15, { cwd: "/repo" });
+
+    expect(editingRedirect).toEqual([]);
+  });
 });
