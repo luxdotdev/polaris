@@ -3,37 +3,23 @@ import {
   type ConstellationId,
   MessageTarget,
   type TurnId,
+  type TurnItem,
 } from "@polaris/protocol";
 import { Clock, Effect, Predicate } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { detectedQuestionKey } from "../../store/navigatorWatch.ts";
+import { plainText } from "../../store/replyPreview.ts";
 import { GraphDecision } from "../decision.ts";
 import { journalContext } from "../delivery/journal.ts";
+import { watchMessageExcerpt } from "../delivery/watchContent.ts";
 import { isProseUserQuestion, LEAD_REASK_NOTE } from "./proseQuestion.ts";
 
-const unfiled = (record: ConstellationRecord | undefined, turnId: TurnId) => {
-  if (
-    record?.graph.navigatorSessionId == null ||
-    record.watch === null ||
-    record.watch.filed.has(turnId)
-  )
-    return null;
+export const LEAD_PROSE_BATCH = 16;
 
-  const endedAt =
-    record.watch.proseCandidates.get(turnId) ?? record.watch.pending.get(turnId)?.endedAt;
+const unchecked = (record: ConstellationRecord | undefined, turnId: TurnId) =>
+  record?.graph.navigatorSessionId == null ? undefined : record.watch?.proseCandidates.get(turnId);
 
-  if (endedAt === undefined) return null;
-  const detected = { turnId, endedAt };
-
-  return record.watch.detected.has(detectedQuestionKey(detected)) ? null : detected;
-};
-
-const matchingProse = (items: ReadonlyArray<import("@polaris/protocol").TurnItem>) => {
-  const replies = items.flatMap((item) =>
-    Predicate.isTagged(item, "AssistantMessage") ? [item.text] : []
-  );
-
+const matchingProse = (replies: ReadonlyArray<string>) => {
   const latest = replies.findLast(isProseUserQuestion);
 
   if (latest !== undefined) return latest;
@@ -42,55 +28,102 @@ const matchingProse = (items: ReadonlyArray<import("@polaris/protocol").TurnItem
   return isProseUserQuestion(joined) ? joined : null;
 };
 
+const checkProse = (items: ReadonlyArray<TurnItem>, mayJoinDigest: boolean) => {
+  const replies = items.flatMap((item) =>
+    Predicate.isTagged(item, "AssistantMessage") ? [item.text] : []
+  );
+
+  const question = matchingProse(replies);
+
+  return {
+    question,
+    readableWithoutPreview:
+      question === null && mayJoinDigest && replies.some((text) => plainText(text) !== ""),
+  };
+};
+
+const emitQuestion = (
+  d: GraphDecision,
+  detectedQuestion: { readonly turnId: TurnId; readonly endedAt: string },
+  reply: string
+) => {
+  const fields = d.fields();
+  d.emit(
+    ConstellationEvent.cases.OperatorMessageSent.make({
+      ...fields,
+      id: `${fields.constellationId}:${fields.revision}:unfiled-question`,
+      authority: "conversation",
+      target: MessageTarget.cases.Navigator.make({}),
+      text: watchMessageExcerpt(reply),
+      detectedQuestion,
+    })
+  );
+
+  const note = d.fields();
+  d.emit(
+    ConstellationEvent.cases.OperatorMessageSent.make({
+      ...note,
+      id: `${note.constellationId}:${note.revision}:reask`,
+      authority: "conversation",
+      target: MessageTarget.cases.Lead.make({}),
+      text: LEAD_REASK_NOTE,
+    })
+  );
+};
+
 /** Recover an unfiled decision from the Lead's Turn text, without impersonating the Lead. */
-export const detectLeadQuestion = Effect.fnUntraced(function* (
+export const checkLeadQuestions = Effect.fnUntraced(function* (
   id: ConstellationId,
-  turnId: TurnId
+  turnIds: ReadonlyArray<TurnId>
 ) {
   const store = yield* EventStore;
   const model = yield* store.model;
-  const detected = unfiled(model.constellations.get(id), turnId);
+  const record = model.constellations.get(id);
 
-  if (detected === null) return;
-  const items = yield* store.readTurnItems({ turnIds: [turnId], upTo: model.sequence });
-  const reply = matchingProse(items.get(turnId) ?? []);
+  const candidates = turnIds.flatMap((turnId) => {
+    const end = unchecked(record, turnId);
 
-  if (reply === null) return;
+    return end === undefined ? [] : [{ turnId, end }];
+  });
+
+  if (candidates.length === 0) return;
+
+  const items = yield* store.readTurnItems({
+    turnIds: candidates.map(({ turnId }) => turnId),
+    upTo: model.sequence,
+  });
+
+  const checks = candidates.map(({ turnId, end }) => ({
+    turnId,
+    end,
+    ...checkProse(items.get(turnId) ?? [], end.ifReadable !== null),
+  }));
+
   const now = new Date(yield* Clock.currentTimeMillis).toISOString();
 
   yield* store.commit({
     commandId: null,
     decide: (current) => {
-      const record = current.constellations.get(id);
-      const stillUnfiled = unfiled(record, turnId);
+      const latest = current.constellations.get(id);
 
-      if (record === undefined || stillUnfiled?.endedAt !== detected.endedAt)
-        return Effect.succeed([]);
-      const d = new GraphDecision(record, journalContext(record, now));
+      if (latest === undefined) return Effect.succeed([]);
 
-      const fields = d.fields();
-      d.emit(
-        ConstellationEvent.cases.OperatorMessageSent.make({
-          ...fields,
-          id: `${id}:${fields.revision}:unfiled-question`,
-          authority: "conversation",
-          target: MessageTarget.cases.Navigator.make({}),
-          text:
-            reply.length <= 4_000 ? reply : `${reply.slice(0, 1_997)}…\n\n${reply.slice(-2_000)}`,
-          detectedQuestion: detected,
-        })
-      );
+      const d = new GraphDecision(latest, journalContext(latest, now));
 
-      const note = d.fields();
-      d.emit(
-        ConstellationEvent.cases.OperatorMessageSent.make({
-          ...note,
-          id: `${id}:${note.revision}:reask`,
-          authority: "conversation",
-          target: MessageTarget.cases.Lead.make({}),
-          text: LEAD_REASK_NOTE,
-        })
-      );
+      const negatives: Array<{ turnId: TurnId; endedAt: string; readableWithoutPreview: boolean }> =
+        [];
+
+      for (const { turnId, end, question, readableWithoutPreview } of checks) {
+        if (unchecked(d.record, turnId) !== end) continue;
+
+        const detected = { turnId, endedAt: end.endedAt };
+
+        if (question === null) negatives.push({ ...detected, readableWithoutPreview });
+        else emitQuestion(d, detected, question);
+      }
+
+      if (negatives.length > 0)
+        d.emit(ConstellationEvent.cases.LeadProseChecked.make({ ...d.fields(), ends: negatives }));
 
       return Effect.succeed(d.events);
     },

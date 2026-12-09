@@ -6,6 +6,7 @@ import { expectVerdicts } from "./harness.testing.ts";
 import {
   attached,
   batch,
+  ceiling,
   direct,
   graph,
   lead,
@@ -108,6 +109,45 @@ test("late Navigator receipts only promote the matching empty Lead end", async (
     [
       "an exact receipt promotes and wakes",
       trace([...queued, batch([receipt("empty")]), batch(watch("reply", ["empty"], true, time))]),
+      true,
+    ],
+  ]);
+});
+
+test("only a checked, readable previewless end gives a routine Watch its original ceiling", async () => {
+  const ended = (id: string) =>
+    E.TurnEnded.make({
+      replyPreviewKnown: true,
+      replyWithoutPreview: true,
+      turn: turn(id, lead, null, time),
+    });
+
+  const empty = ended("rule");
+  const reply = ended("reply");
+  const queued = [batch([...started, attached]), batch([empty, reply])];
+
+  const checked = E.LeadProseChecked.make({
+    ...graph,
+    ends: [
+      { turnId: empty.turn.id, endedAt: time, readableWithoutPreview: false },
+      { turnId: reply.turn.id, endedAt: time, readableWithoutPreview: true },
+    ],
+  });
+
+  await expectVerdicts([
+    [
+      "unchecked reply is not yet a ceiling",
+      trace([...queued, batch(watch("unchecked", ["reply"]))]),
+      false,
+    ],
+    [
+      "checked reply still cannot wake before its ceiling",
+      trace([...queued, batch([checked]), batch(watch("early", ["reply"], true, time))]),
+      false,
+    ],
+    [
+      "checked reply wakes at the original ceiling without the empty end",
+      trace([...queued, batch([checked]), batch(watch("on-time", ["reply"], true, ceiling))]),
       true,
     ],
   ]);

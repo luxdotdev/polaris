@@ -396,6 +396,7 @@ const stepFor = (event: Event, at: string): Step =>
       NavigatorAttached: () => (r: ConstellationRecord) => r,
       NavigatorReleased: () => releasedToUser(() => true),
       NavigatorWatched: () => (r: ConstellationRecord) => r,
+      LeadProseChecked: () => (r: ConstellationRecord) => r,
       QuestionEscalated: ({ attemptId, questionId }) =>
         releasedToUser((q) => q.attemptId === attemptId && q.question.id === questionId),
       LogbookNoted: () => (r: ConstellationRecord) => r,

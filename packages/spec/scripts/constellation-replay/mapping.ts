@@ -1,3 +1,4 @@
+import { checkedProse, promoteLateEnds } from "./leadTurns.ts";
 import type { ReplayContext, ReplayResourceEvent } from "./index.ts";
 import { Match, Predicate } from "effect";
 import type { Turn } from "../../../protocol/src/domain.ts";
@@ -8,7 +9,6 @@ import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/do
 import {
   isLeadKickoffAction,
   isWatchNews,
-  leadTurnContent,
 } from "../../../../apps/daemon/src/constellation/delivery/watchContent.ts";
 
 /** Quint strings have no escape syntax; encode arbitrary text injectively as UTF-16 hex. */
@@ -79,7 +79,11 @@ export class ReplayGroup {
   readonly navigatorInputs = new Set<string>();
   readonly inFlightLeadInputs = new Set<string>();
   readonly lateLeadEnds = new Map<string, LateLeadEnd>();
-  readonly proseCandidates = new Set<string>();
+  readonly proseCandidates = new Map<
+    string,
+    { endedAt: string; ifReadable: "ceiling" | "rider" | null }
+  >();
+  readonly filedLeadQuestions = new Set<string>();
   kickoff: { turnId: string; ownAction: boolean } | null = null;
   readonly replyStarts = new Set<string>();
   readonly replyTurns = new Set<string>();
@@ -580,10 +584,24 @@ export const mapGraphEvent = (
         );
       },
       GatePromoted: ({ taskId }) => record(`GatePromoted(${g.tasks.id(taskId)})`),
-      NotificationQueued: ({ notification, replayedQuestion }) =>
-        record(
-          `NotificationQueued({ id: ${g.notifications.id(notification.id)}, kind: ${JSON.stringify(notificationKind(g, notification, replayedQuestion !== true))} })`
-        ),
+      NotificationQueued: ({ notification, replayedQuestion }) => {
+        const leadTurnId = Predicate.isTagged(notification.item, "Question")
+          ? notification.item.leadTurnId
+          : null;
+
+        const kinds = [
+          `NotificationQueued({ id: ${g.notifications.id(notification.id)}, kind: ${JSON.stringify(notificationKind(g, notification, replayedQuestion !== true))} })`,
+        ];
+
+        if (leadTurnId != null) {
+          g.filedLeadQuestions.add(leadTurnId);
+
+          if (g.proseCandidates.delete(leadTurnId))
+            kinds.push(`LeadProseChecked(${g.turns.id(leadTurnId)})`);
+        }
+
+        return records(kinds);
+      },
       LeadNotified: ({ items, leadSessionId, steered, audit }) => {
         if (new Set(items).size !== items.length)
           throw new Error("LeadNotified repeats a notification ID");
@@ -648,12 +666,14 @@ export const mapGraphEvent = (
       },
       NavigatorReleased: ({ sessionId, reason, finalWatch }) => {
         g.navigator = null;
+        g.proseCandidates.clear();
 
         return record(
           `NavigatorReleased({ session: ${g.sessions.id(sessionId)}, reason: ${JSON.stringify(reason)}, finalWatch: ${finalWatch === true} })`
         );
       },
       NavigatorWatched: (e) => record(watched(g, e)),
+      LeadProseChecked: ({ ends }) => records(checkedProse(g, ends)),
       QuestionEscalated: ({ attemptId, questionId }) =>
         record(`QuestionEscalated(${g.questionId(attemptId, questionId)})`),
       InspectionStarted: ({ attemptId, inspectionId, head, accept }) => {
@@ -769,97 +789,4 @@ export const mapFirstTurn = (g: ReplayGroup, turn: Turn, host: string): Array<st
     throw new Error("First Turn was not committed by its worker Host and Session");
 
   return [g.event(host, `FirstTurnStarted(${g.attemptId(attempt)})`)];
-};
-
-const leadEnd = (g: ReplayGroup, id: string, endedAt: string, reply: boolean, ceiling: boolean) => {
-  g.endedLeadTurns.add(id);
-
-  return `LeadTurnEnded({ id: ${g.turns.id(id)}, at: ${Date.parse(endedAt)}, reply: ${reply}, ceiling: ${ceiling} })`;
-};
-
-const promoteLateEnds = (
-  g: ReplayGroup,
-  {
-    id,
-    sessionId,
-    turnId,
-  }: Pick<
-    Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>,
-    "id" | "sessionId" | "turnId"
-  >
-) => {
-  const promoted: string[] = [];
-
-  for (const [candidateId, candidate] of g.lateLeadEnds) {
-    if (candidate.sessionId === sessionId && candidate.inputs.has(id) && candidateId === turnId) {
-      promoted.push(leadEnd(g, candidateId, candidate.endedAt, true, false));
-      g.lateLeadEnds.delete(candidateId);
-    } else if (![...candidate.inputs].some((input) => g.inFlightLeadInputs.has(input)))
-      g.lateLeadEnds.delete(candidateId);
-  }
-
-  return promoted;
-};
-
-/** A Lead Turn joins the digest. */
-export const mapLeadTurnEnd = (
-  g: ReplayGroup,
-  event: typeof DomainEvent.cases.TurnEnded.Type,
-  host: string
-): Array<string> => {
-  const { turn } = event;
-
-  if (g.navigator === null || g.lead !== turn.sessionId || turn.endedAt === null) return [];
-
-  if (host !== g.owner)
-    throw new Error("A Lead Turn was not committed by the Constellation's owner");
-
-  const reply =
-    g.replyStarts.has(JSON.stringify([turn.sessionId, turn.startedAt])) ||
-    g.replyTurns.has(JSON.stringify([turn.sessionId, turn.id]));
-
-  const kickoff = g.kickoff?.turnId === turn.id ? g.kickoff : null;
-
-  const content = leadTurnContent(
-    event,
-    g.newsRevision > g.coveredNewsRevision,
-    kickoff?.ownAction
-  );
-
-  if (kickoff !== null) g.kickoff = null;
-
-  const candidate = event.replyWithoutPreview === true;
-  const events = candidate ? [g.event(host, `LeadProseCandidate(${g.turns.id(turn.id)})`)] : [];
-
-  if (candidate) g.proseCandidates.add(turn.id);
-
-  if (content !== "empty" || reply)
-    return [
-      ...events,
-      g.event(host, leadEnd(g, turn.id, turn.endedAt, reply, content === "ceiling")),
-    ];
-
-  if (g.inFlightLeadInputs.size > 0)
-    g.lateLeadEnds.set(turn.id, {
-      sessionId: turn.sessionId,
-      endedAt: turn.endedAt,
-      inputs: new Set(g.inFlightLeadInputs),
-    });
-
-  return events;
-};
-
-/** A resumed Lead Turn reuses its ID, so the previous end stops being pending. */
-export const mapLeadTurnStart = (g: ReplayGroup, turn: Turn, host: string): Array<string> => {
-  if (g.navigator === null || g.lead !== turn.sessionId) return [];
-  g.lateLeadEnds.delete(turn.id);
-  const ended = g.endedLeadTurns.delete(turn.id);
-  const candidate = g.proseCandidates.delete(turn.id);
-
-  if (!ended && !candidate) return [];
-
-  if (host !== g.owner)
-    throw new Error("A Lead Turn was not committed by the Constellation's owner");
-
-  return [g.event(host, `LeadTurnReopened(${g.turns.id(turn.id)})`)];
 };

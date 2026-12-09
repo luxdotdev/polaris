@@ -384,6 +384,7 @@ const fold = (event: DomainEvent): Fold =>
       NavigatorAttached: () => same,
       NavigatorReleased: () => same,
       NavigatorWatched: () => same,
+      LeadProseChecked: () => same,
       QuestionEscalated: () => same,
       AttemptRecoveryContinued: () => same,
       LoopChecked: () => same,

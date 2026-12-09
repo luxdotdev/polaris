@@ -5,6 +5,7 @@ import {
   type Attempt,
   type ConstellationId,
   type SessionId,
+  type TurnId,
   type DomainEvent,
 } from "@polaris/protocol";
 import {
@@ -25,7 +26,7 @@ import { hasWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { UsageIndex } from "../../usage/index.ts";
 import { graphEvent, type ConstellationRecord } from "../../store/constellation.ts";
-import { detectLeadQuestion } from "../navigator/proseBackstop.ts";
+import { checkLeadQuestions, LEAD_PROSE_BATCH } from "../navigator/proseBackstop.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationLiveness } from "../liveness.ts";
 import { performHandover } from "../handover/index.ts";
@@ -457,25 +458,38 @@ const make = Effect.gen(function* () {
 
   const inspectLead = Effect.fnUntraced(function* (
     record: ConstellationRecord,
-    turnId: import("@polaris/protocol").TurnId
+    turnIds: ReadonlyArray<TurnId>
   ) {
-    if (
-      record.graph.hostId === owner &&
-      (record.watch?.pending.has(turnId) || record.watch?.proseCandidates.has(turnId))
-    )
-      yield* detectLeadQuestion(record.graph.id, turnId).pipe(
-        Effect.provideService(EventStore, store),
-        Effect.catchCause((cause) =>
-          Effect.logError("Could not check the Lead's reply for a user question", cause)
-        )
-      );
+    yield* checkLeadQuestions(record.graph.id, turnIds).pipe(
+      Effect.provideService(EventStore, store),
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not check the Lead's reply for a user question", cause)
+      )
+    );
+  });
+
+  const resumeProseChecks = Effect.fnUntraced(function* (record: ConstellationRecord) {
+    if (record.graph.hostId !== owner || record.graph.navigatorSessionId === null) return;
+    let batch: Array<TurnId> = [];
+
+    for (const id of record.watch?.proseCandidates.keys() ?? []) {
+      batch.push(id);
+
+      if (batch.length === LEAD_PROSE_BATCH) {
+        yield* inspectLead(record, batch);
+        batch = [];
+      }
+    }
+
+    if (batch.length > 0) yield* inspectLead(record, batch);
   });
 
   const onTurnEnded = Effect.fnUntraced(function* (
     turn: Extract<DomainEvent, { _tag: "TurnEnded" }>["turn"]
   ) {
     for (const record of (yield* store.model).constellations.values()) {
-      yield* inspectLead(record, turn.id);
+      if (record.graph.hostId === owner && record.watch?.proseCandidates.has(turn.id))
+        yield* inspectLead(record, [turn.id]);
 
       if (turn.status === "failed")
         yield* settleFailedWorker(
@@ -579,15 +593,8 @@ const make = Effect.gen(function* () {
 
           for (const e of suffix) yield* committed(e.event);
         } else {
-          for (const record of (yield* store.model).constellations.values()) {
-            if (record.watch === null) continue;
-
-            for (const turnId of new Set([
-              ...record.watch.pending.keys(),
-              ...record.watch.proseCandidates.keys(),
-            ]))
-              yield* inspectLead(record, turnId);
-          }
+          for (const record of (yield* store.model).constellations.values())
+            yield* resumeProseChecks(record);
         }
 
         if (sequence === 0) yield* resumeDelivery();

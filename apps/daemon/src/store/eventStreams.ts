@@ -60,6 +60,7 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     NavigatorAttached: hostEvent,
     NavigatorReleased: hostEvent,
     NavigatorWatched: hostEvent,
+    LeadProseChecked: hostEvent,
     QuestionEscalated: hostEvent,
     AttemptRecoveryContinued: hostEvent,
     LoopChecked: hostEvent,

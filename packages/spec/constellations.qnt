@@ -71,6 +71,7 @@ module constellations {
     | LeadReplyInput(int)
     | NavigatorMessaged
     | LeadProseCandidate(int)
+    | LeadProseChecked(int)
     | NavigatorProseQuestion(int)
     | NavigatorWatched(WatchReceipt)
     | WatchSteerPrepared(SteerIntent)
@@ -245,8 +246,8 @@ module constellations {
     | NavigatorAttached(s) => { ...v, navigator: s, proseCandidates: Set() }
     // A new completion releases authority but leaves one final watch due.
     | NavigatorReleased(p) => if (p.finalWatch)
-        { ...v, navigator: -1, finalNav: p.session, routed: Set() }
-      else { ...v, navigator: -1, unwatched: Set(), routed: Set(), navSignal: 0, endTimes: Map(), ceilingTurns: Set() }
+        { ...v, navigator: -1, finalNav: p.session, routed: Set(), proseCandidates: Set() }
+      else { ...v, navigator: -1, unwatched: Set(), routed: Set(), navSignal: 0, endTimes: Map(), ceilingTurns: Set(), proseCandidates: Set() }
     | LeadTurnEnded(p) => if (v.navigator >= 0) { ...v, unwatched: v.unwatched.union(Set(p.id)),
         endTimes: v.endTimes.put(p.id, p.at),
         ceilingTurns: if (p.ceiling) v.ceilingTurns.union(Set(p.id)) else v.ceilingTurns, replyTurns: if (p.reply) v.replyTurns.union(Set(p.id)) else v.replyTurns } else v
@@ -259,6 +260,7 @@ module constellations {
         reopened: v.reopened.union(Set(id)), retryTurns: v.retryTurns.exclude(Set(id)) } else v
     | NavigatorMessaged => { ...v, navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | LeadProseCandidate(id) => { ...v, proseCandidates: v.proseCandidates.union(Set(id)) }
+    | LeadProseChecked(id) => { ...v, proseCandidates: v.proseCandidates.exclude(Set(id)) }
     | NavigatorProseQuestion(id) => { ...v, proseCandidates: v.proseCandidates.exclude(Set(id)), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | NavigatorWatched(p) => if (p.steered and v.finalNav >= 0) v else {
         ...v, unwatched: v.unwatched.exclude(p.turns), watched: v.watched.union(p.turns),
@@ -1567,6 +1569,7 @@ module constellations {
     | LeadReplyInput(_) => foldEvents(log.slice(0, i)).navigator >= 0
     | NavigatorMessaged => { val before = foldEvents(log.slice(0, i)); before.navigator >= 0 and constellationOpen(before.state) }
     | LeadProseCandidate(_) => foldEvents(log.slice(0, i)).navigator >= 0
+    | LeadProseChecked(id) => foldEvents(log.slice(0, i)).proseCandidates.contains(id)
     | NavigatorProseQuestion(id) => { val before = foldEvents(log.slice(0, i));
         before.navigator >= 0 and before.unwatched.union(before.proseCandidates).contains(id) }
     | NavigatorWatched(p) => { val before = foldEvents(log.slice(0, i));

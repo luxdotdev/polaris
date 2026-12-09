@@ -306,6 +306,7 @@ const fold = (event: DomainEvent): Fold =>
       NavigatorAttached: () => unchanged,
       NavigatorReleased: () => unchanged,
       NavigatorWatched: () => unchanged,
+      LeadProseChecked: () => unchanged,
       QuestionEscalated: () => unchanged,
       AttemptRecoveryContinued: () => unchanged,
       LoopChecked: () => unchanged,

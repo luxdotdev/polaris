@@ -17,6 +17,8 @@ export const isWatchNews = (event: ConstellationEvent): boolean =>
       NotificationQueued: ({ notification }) => NotificationItem.guards.Question(notification.item),
       TaskDeclared: ({ by }) => by === "user",
       TaskEdited: ({ by }) => by === "user",
+      TaskCanceled: ({ by }) => by === "user",
+      AttemptStarted: ({ by }) => by === "user",
       AttemptAccepted: ({ by }) => by === "user",
       AttemptBlocked: () => true,
       AttemptClaimed: () => true,
@@ -43,6 +45,8 @@ export const isLeadKickoffAction = (event: ConstellationEvent): boolean =>
     {
       TaskDeclared: ({ by }) => by === "lead",
       TaskEdited: ({ by }) => by === "lead",
+      TaskCanceled: ({ by }) => by === "lead",
+      AttemptStarted: ({ by }) => by === "lead",
       AttemptAccepted: ({ by }) => by === "lead",
       AttemptRejected: ({ by }) => by === "lead",
       LogbookNoted: ({ author }) => author === "lead",
@@ -52,15 +56,21 @@ export const isLeadKickoffAction = (event: ConstellationEvent): boolean =>
   );
 
 export const leadTurnContent = (
-  { turn, replyPreviewKnown }: typeof DomainEvent.cases.TurnEnded.Type,
+  { turn, replyPreviewKnown, replyWithoutPreview }: typeof DomainEvent.cases.TurnEnded.Type,
   news: boolean,
   selfCausedKickoff = false
 ) => {
-  if (replyPreviewKnown !== true || turn.status !== "completed" || news) return "ceiling";
+  if (replyPreviewKnown !== true || turn.status !== "completed" || news)
+    return { routine: "ceiling", ifReadable: null } as const;
 
-  if (turn.replyPreview == null) return "empty";
+  const content =
+    selfCausedKickoff || turn.trigger != null || turn.idleCompaction === true ? "rider" : "ceiling";
 
-  return selfCausedKickoff || turn.trigger != null || turn.idleCompaction === true
-    ? "rider"
-    : "ceiling";
+  if (turn.replyPreview != null) return { routine: content, ifReadable: null };
+
+  return { routine: "empty", ifReadable: replyWithoutPreview === true ? content : null } as const;
 };
+
+/** Keep the end of a long reply, even if a reference or log occupies its first page. */
+export const watchMessageExcerpt = (text: string) =>
+  text.length <= 4_000 ? text : `${text.slice(0, 1_997)}…\n\n${text.slice(-2_000)}`;

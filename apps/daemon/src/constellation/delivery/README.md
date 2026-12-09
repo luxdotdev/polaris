@@ -17,7 +17,7 @@ question routed to the Navigator, escalation, direct Lead message or reply, hand
 it; routine news waits until 30 minutes from the first eligible end. An empty end adds nothing
 unless a Navigator input receipt identifies that exact Turn. Status replies on a digest-triggered
 Turn or a kickoff with only the Lead's own graph changes ride the next Watch without arming one.
-A conversational reply or reportable news, including a user plan change or Accept, sets the ceiling. Nonblocking signals
+A conversational reply or reportable news, including a user plan change, dispatch or Accept, sets the ceiling. Nonblocking signals
 use the short debounce and a blocking question skips it. A due window that cannot start or steer
 a Turn waits for the Navigator's next Session event with no repeating timer. A standalone Watch
 commits `NavigatorWatched` and `TurnStarted` together. A steer first commits its intent and exact
@@ -36,4 +36,6 @@ in history and are not queued back to the Lead as digest news. Clients without `
 An attached Lead asks the user through `ask`. `proseBackstop.ts` checks the Lead's full Turn
 items for an unfiled question, including replies that never produced a preview or joined the
 routine digest. A detection is tied to its Turn end, wakes the Navigator, and queues a re-ask
-note for the Lead. Startup rechecks candidates if interrupted before detection.
+note for the Lead. A negative `LeadProseChecked` receipt retires the candidate. When the preview
+omitted readable text, that receipt restores its routine eligibility from the original Turn end.
+Startup reads only unfinished checks, in bounded batches.

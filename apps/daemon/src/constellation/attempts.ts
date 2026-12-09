@@ -172,8 +172,18 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
   if (shared !== null) d.reject(shared.code, shared.message, shared.fix);
 
   if (d.findings.length > 0) return;
+  const binding = d.ctx.binding;
+
+  const author =
+    binding.kind === "user"
+      ? { by: "user" as const }
+      : binding.sessionId === d.record.graph.leadSessionId
+        ? { by: "lead" as const }
+        : {};
+
   d.emit(
     ConstellationEvent.cases.AttemptStarted.make({
+      ...author,
       ...d.fields(),
       attempt: draft,
       actor: d.actor(),

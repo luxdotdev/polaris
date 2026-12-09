@@ -121,6 +121,8 @@ export interface Reference {
   unwatched: Map<TurnId, { endedAt: string; reply: boolean; ceiling: boolean }>;
   deferredEnds: Map<TurnId, { sessionId: string; endedAt: string; inputs: string[] }>;
   outstandingInputs: Set<string>;
+  unpreviewedEnds: Map<TurnId, { endedAt: string; ceiling: boolean }>;
+  filedLeadQuestions: Set<TurnId>;
   kickoffId: TurnId | undefined;
   kickoffChangedByLead: boolean;
   externalUpdate: boolean;
@@ -151,6 +153,8 @@ export const emptyReference = (): Reference => ({
   unwatched: new Map(),
   deferredEnds: new Map(),
   outstandingInputs: new Set(),
+  unpreviewedEnds: new Map(),
+  filedLeadQuestions: new Set(),
   kickoffId: undefined,
   kickoffChangedByLead: false,
   externalUpdate: false,
@@ -329,8 +333,13 @@ const endLeadTurn = (ref: Reference, event: Extract<DomainEvent, { _tag: "TurnEn
       reply,
       ceiling: significant || (replyPreview != null && conversational),
     });
-  else if (ref.outstandingInputs.size > 0)
-    ref.deferredEnds.set(id, { sessionId, endedAt, inputs: [...ref.outstandingInputs] });
+  else {
+    if (event.replyWithoutPreview === true && !ref.filedLeadQuestions.has(id))
+      ref.unpreviewedEnds.set(id, { endedAt, ceiling: conversational });
+
+    if (ref.outstandingInputs.size > 0)
+      ref.deferredEnds.set(id, { sessionId, endedAt, inputs: [...ref.outstandingInputs] });
+  }
 };
 
 /** A still-open Lead Turn cannot join the digest, even if Continue reused its ID. */
@@ -342,7 +351,25 @@ const leadTurn = (ref: Reference, domain: DomainEvent) => {
   if (Predicate.isTagged(domain, "TurnStarted") && domain.turn.sessionId === ref.lead) {
     ref.unwatched.delete(domain.turn.id);
     ref.deferredEnds.delete(domain.turn.id);
+    ref.unpreviewedEnds.delete(domain.turn.id);
     ref.watched.delete(domain.turn.id);
+  }
+};
+
+const finishProseChecks = (
+  ref: Reference,
+  checks: Extract<ConstellationEvent, { _tag: "LeadProseChecked" }>["ends"]
+) => {
+  for (const { turnId, endedAt, readableWithoutPreview } of checks) {
+    const end = ref.unpreviewedEnds.get(turnId);
+
+    if (end?.endedAt !== endedAt) continue;
+    ref.unpreviewedEnds.delete(turnId);
+
+    if (readableWithoutPreview && !ref.unwatched.has(turnId) && !ref.watched.has(turnId)) {
+      ref.unwatched.set(turnId, { ...end, reply: false });
+      ref.deferredEnds.delete(turnId);
+    }
   }
 };
 
@@ -456,6 +483,8 @@ const trackNavigatorNews = (ref: Reference, event: ConstellationEvent) => {
     {
       TaskDeclared: ({ by }) => by,
       TaskEdited: ({ by }) => by,
+      TaskCanceled: ({ by }) => by,
+      AttemptStarted: ({ by }) => by,
       AttemptAccepted: ({ by }) => by,
       AttemptRejected: ({ by }) => (by === "lead" ? "lead" : "user"),
       OperatorMessageSent: ({ by, target }) =>
@@ -605,7 +634,12 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         else ref.pending.add(id);
 
         if (Predicate.isTagged(item, "Question")) {
-          const { attemptId, question, routedTo } = item;
+          const { attemptId, question, routedTo, leadTurnId } = item;
+
+          if (leadTurnId != null) {
+            ref.filedLeadQuestions.add(leadTurnId);
+            ref.unpreviewedEnds.delete(leadTurnId);
+          }
 
           // A question is routed as it is asked, only to the user's and only under a Navigator.
           if ((routedTo !== null) !== (question.to === "user" && ref.navigator !== null))
@@ -651,6 +685,9 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
               "reference: a Navigator message needs an attached Navigator and its Lead"
             );
           ref.navigatorSignal = true;
+
+          if (e.detectedQuestion !== undefined)
+            ref.unpreviewedEnds.delete(e.detectedQuestion.turnId);
         }
 
         // `by` is null only on logs older than the field, which had no Navigator.
@@ -668,6 +705,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         ref.kickoffId = e.kickoffTurnId;
       },
       NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId, e.reason, e.finalWatch === true),
+      LeadProseChecked: ({ ends }) => finishProseChecks(ref, ends),
       NavigatorWatched: (e) => {
         if (e.phase === undefined) watch(ref, e.navigatorSessionId, e.leadTurnIds);
       },

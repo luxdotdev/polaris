@@ -365,6 +365,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   NavigatorAttached: () => () => Effect.void,
   NavigatorReleased: () => () => Effect.void,
   NavigatorWatched: () => () => Effect.void,
+  LeadProseChecked: () => () => Effect.void,
   QuestionEscalated: () => () => Effect.void,
   AttemptRecoveryContinued: () => () => Effect.void,
   LoopChecked: () => () => Effect.void,

@@ -510,6 +510,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
   NavigatorAttached: () => keep,
   NavigatorReleased: () => keep,
   NavigatorWatched: () => keep,
+  LeadProseChecked: () => keep,
   QuestionEscalated: () => keep,
   AttemptRecoveryContinued: () => keep,
   LoopChecked: () => keep,

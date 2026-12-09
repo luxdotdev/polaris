@@ -734,6 +734,7 @@ export const foldConstellation = (
         });
     },
     NavigatorWatched: () => {},
+    LeadProseChecked: () => {},
     QuestionEscalated: (e) => {
       const key = questionKey(e.attemptId, e.questionId);
       const question = next.questions.get(key);

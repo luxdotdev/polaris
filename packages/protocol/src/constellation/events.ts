@@ -93,7 +93,7 @@ export const constellationEventFields = {
   },
   TaskDeclared: { ...graph, ...planAuthor, task: Schema.suspend(() => Task) },
   TaskEdited: { ...graph, ...planAuthor, task: Schema.suspend(() => Task) },
-  TaskCanceled: task,
+  TaskCanceled: { ...task, ...planAuthor },
   TaskProposed: {
     ...graph,
     proposalId: Schema.String,
@@ -106,6 +106,7 @@ export const constellationEventFields = {
   AttemptStarted: {
     ...graph,
     attempt: Schema.suspend(() => Attempt),
+    ...planAuthor,
     actor: optionalNullable(Actor),
   },
   AttemptProgressed: {
@@ -288,6 +289,17 @@ export const constellationEventFields = {
     reason: Schema.Literals(["completed", "canceled", "archived"]),
     /** New completions owe one last Watch Turn; old releases do not open a window. */
     finalWatch: Schema.optionalKey(Schema.Boolean),
+  },
+  /** Lead Turn ends whose text did not contain an unfiled user question. */
+  LeadProseChecked: {
+    ...graph,
+    ends: Schema.Array(
+      Schema.Struct({
+        turnId: TurnId,
+        endedAt: Timestamp,
+        readableWithoutPreview: Schema.Boolean,
+      })
+    ),
   },
   /** A Watch Turn began, or the Daemon recorded delivery into one already working. */
   NavigatorWatched: {

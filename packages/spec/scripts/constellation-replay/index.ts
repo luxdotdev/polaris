@@ -7,13 +7,12 @@ import {
   mapWatchTurn,
   mapFirstTurn,
   mapGraphEvent,
-  mapLeadTurnEnd,
-  mapLeadTurnStart,
   mapResourceEvent,
   quintText,
   ReplayGroup,
   resourceKey,
 } from "./mapping.ts";
+import { mapLeadTurnEnd, mapLeadTurnStart } from "./leadTurns.ts";
 
 // Additive resource events are owned by C1-R; older traces omit them.
 export const ResourceLeaseCanceled = Schema.TaggedStruct("ResourceLeaseCanceled", {

@@ -37,8 +37,8 @@ export interface NavigatorWatch {
   readonly pending: ReadonlyMap<TurnId, PendingLeadTurn>;
   /** Empty ends held apart from deliverable content until an exact reply receipt. */
   readonly lateReplies: ReadonlyMap<TurnId, LateReply>;
-  /** Text the prose detector must still inspect even though the digest discarded its end. */
-  readonly proseCandidates: ReadonlyMap<TurnId, string>;
+  /** Unchecked Lead Turn ends, including text absent from the routine digest. */
+  readonly proseCandidates: ReadonlyMap<TurnId, LeadProseCandidate>;
   readonly kickoff: { readonly turnId: TurnId; readonly ownAction: boolean } | null;
   /** Exact Lead Turns that took a Navigator input, or their start times on older receipts. */
   readonly replyInputs: ReadonlySet<string>;
@@ -66,6 +66,12 @@ interface PendingLeadTurn {
   readonly endedAt: string;
   readonly reply: boolean;
   readonly ceiling: boolean;
+}
+
+interface LeadProseCandidate {
+  readonly endedAt: string;
+  readonly previewless: boolean;
+  readonly ifReadable: "ceiling" | "rider" | null;
 }
 
 interface LateReply {
@@ -116,6 +122,25 @@ const signalOf = (event: ConstellationEvent, at: string): NavigatorSignal | null
     : null;
 };
 
+const trackProse = (
+  watch: NavigatorWatch,
+  { turn, replyWithoutPreview, replyPreviewKnown }: typeof DomainEvent.cases.TurnEnded.Type,
+  endedAt: string,
+  ifReadable: LeadProseCandidate["ifReadable"]
+) => {
+  const turnId = turn.id;
+  const previewless = replyWithoutPreview === true;
+
+  if (
+    watch.filed.has(turnId) ||
+    watch.detected.has(detectedQuestionKey({ turnId, endedAt })) ||
+    (!previewless && turn.replyPreview == null && replyPreviewKnown === true)
+  )
+    return watch.proseCandidates;
+
+  return new Map(watch.proseCandidates).set(turnId, { endedAt, previewless, ifReadable });
+};
+
 /** A Turn end is a Session fact, not a Constellation revision. */
 export const foldEndedLeadTurn = (
   watch: NavigatorWatch,
@@ -131,26 +156,23 @@ export const foldEndedLeadTurn = (
 
   const kickoff = watch.kickoff?.turnId === id ? watch.kickoff : null;
 
-  const content = leadTurnContent(
+  const { routine, ifReadable } = leadTurnContent(
     event,
     watch.newsRevision > watch.coveredNewsRevision,
     kickoff?.ownAction
   );
 
-  const proseCandidates =
-    event.replyWithoutPreview === true && !watch.filed.has(id)
-      ? new Map(watch.proseCandidates).set(id, endedAt)
-      : watch.proseCandidates;
+  const proseCandidates = trackProse(watch, event, endedAt, ifReadable);
 
   const next =
     kickoff === null && proseCandidates === watch.proseCandidates
       ? watch
       : { ...watch, kickoff: kickoff === null ? watch.kickoff : null, proseCandidates };
 
-  if (content !== "empty" || reply)
+  if (routine !== "empty" || reply)
     return {
       ...next,
-      pending: new Map(next.pending).set(id, { endedAt, reply, ceiling: content === "ceiling" }),
+      pending: new Map(next.pending).set(id, { endedAt, reply, ceiling: routine === "ceiling" }),
     };
 
   if (next.inFlightInputs.size === 0) return next;
@@ -190,6 +212,12 @@ export const foldReopenedLeadTurn = (watch: NavigatorWatch, id: TurnId): Navigat
 export const userQuestionKey = (attemptId: string, questionId: string) =>
   JSON.stringify([attemptId, questionId]);
 
+const dropCoveredProse = (watch: NavigatorWatch, pending: ReadonlyMap<TurnId, PendingLeadTurn>) => {
+  const keep = ([id, end]: [TurnId, LeadProseCandidate]) => end.previewless || pending.has(id);
+
+  return new Map([...watch.proseCandidates].filter(keep));
+};
+
 const coveredTurns = (watch: NavigatorWatch, intent: SteerIntent, recovered: boolean) => {
   const pending = new Map(watch.pending);
   const watched = new Set(watch.watched);
@@ -222,6 +250,7 @@ const coverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatch 
     ...watch,
     steer: null,
     pending,
+    proseCandidates: dropCoveredProse(watch, pending),
     watched,
     asked,
     signals,
@@ -239,6 +268,7 @@ const recoverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatc
     ...watch,
     steer: null,
     pending,
+    proseCandidates: dropCoveredProse(watch, pending),
     watched,
     revision: wake ? watch.revision : snapshotRevision,
     coveredNewsRevision: snapshotRevision,
@@ -292,10 +322,12 @@ const covered = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch | n
 
   if (watch.final !== null) return event.steered ? watch : null;
   const seen = new Set(event.leadTurnIds);
+  const pending = new Map([...watch.pending].filter(([id]) => !seen.has(id)));
 
   return {
     ...watch,
-    pending: new Map([...watch.pending].filter(([id]) => !seen.has(id))),
+    pending,
+    proseCandidates: dropCoveredProse(watch, pending),
     watched: new Set([...watch.watched, ...seen]),
     revision: event.revision,
     coveredNewsRevision: event.revision,
@@ -361,6 +393,43 @@ const foldFiledQuestion = (
   };
 };
 
+const foldProseChecks = (
+  watch: NavigatorWatch,
+  event: Extract<ConstellationEvent, { _tag: "LeadProseChecked" }>
+): NavigatorWatch => {
+  const proseCandidates = new Map(watch.proseCandidates);
+  const promoted = new Map<TurnId, PendingLeadTurn>();
+
+  for (const { turnId, endedAt, readableWithoutPreview } of event.ends) {
+    const candidate = proseCandidates.get(turnId);
+
+    if (candidate?.endedAt !== endedAt) continue;
+    proseCandidates.delete(turnId);
+
+    if (
+      readableWithoutPreview &&
+      candidate.ifReadable !== null &&
+      !watch.pending.has(turnId) &&
+      !watch.watched.has(turnId)
+    )
+      promoted.set(turnId, { endedAt, reply: false, ceiling: candidate.ifReadable === "ceiling" });
+  }
+
+  if (promoted.size === 0) return { ...watch, proseCandidates };
+
+  const pending = new Map(
+    [...watch.pending, ...promoted].sort(
+      ([, a], [, b]) => Date.parse(a.endedAt) - Date.parse(b.endedAt)
+    )
+  );
+
+  const lateReplies = new Map(watch.lateReplies);
+
+  for (const id of promoted.keys()) lateReplies.delete(id);
+
+  return { ...watch, proseCandidates, pending, lateReplies };
+};
+
 const foldActiveWatch = (
   watch: NavigatorWatch,
   event: ConstellationEvent,
@@ -369,6 +438,8 @@ const foldActiveWatch = (
   sent: ReadonlyMap<string, OperatorMessage>
 ): NavigatorWatch => {
   if (Predicate.isTagged(event, "NotificationQueued")) return foldFiledQuestion(watch, event, at);
+
+  if (Predicate.isTagged(event, "LeadProseChecked")) return foldProseChecks(watch, event);
 
   if (
     Predicate.isTagged(event, "WorkerInputDelivered") &&
@@ -448,7 +519,7 @@ export const foldNavigatorWatch = (
 
   if (Predicate.isTagged(event, "NavigatorReleased"))
     return event.finalWatch === true
-      ? { ...watch, final: { sessionId: event.sessionId, at } }
+      ? { ...watch, proseCandidates: new Map(), final: { sessionId: event.sessionId, at } }
       : null;
 
   const latest = isWatchNews(event) ? { ...watch, newsRevision: event.revision } : watch;

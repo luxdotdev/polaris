@@ -5,6 +5,7 @@ import { questionKey } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { type NavigatorSignal, userQuestionKey } from "../../store/navigatorWatch.ts";
 import { DIGEST_CEILING_MS, DIGEST_DEBOUNCE_MS } from "./format.ts";
+import { watchMessageExcerpt } from "./watchContent.ts";
 
 /**
  * Questions to the user asked while the Navigator is attached, still open and not yet in a
@@ -119,8 +120,6 @@ export const watchRoute = (
   return state === "idle" || (final && state === "dormant") ? "turn" : null;
 };
 
-const MESSAGE_LIMIT = 4000;
-
 /** What a Watch Turn says: the Lead's last message, what changed, and what waits on the user. */
 export const watchPrompt = (
   record: ConstellationRecord,
@@ -144,9 +143,7 @@ export const watchPrompt = (
   const messages = signals.flatMap(({ text }) => (text === undefined ? [] : [text]));
   const newestMessages = messages.slice(-5);
 
-  const direct = newestMessages.map((text) =>
-    text.length <= MESSAGE_LIMIT ? text : `${text.slice(0, MESSAGE_LIMIT)}…`
-  );
+  const direct = newestMessages.map(watchMessageExcerpt);
 
   const questions = record.graph.openQuestions.filter((q) => q.question.to === "user");
 
@@ -170,10 +167,7 @@ export const watchPrompt = (
           `Polaris · ${record.graph.name} · the Lead ended ${input.leadTurns === 1 ? "a Turn" : `${input.leadTurns} Turns`}`,
           ...(message === ""
             ? ["The Lead ended without a message."]
-            : [
-                "The Lead's last message:",
-                message.length > MESSAGE_LIMIT ? `${message.slice(0, MESSAGE_LIMIT)}…` : message,
-              ]),
+            : ["The Lead's last message:", watchMessageExcerpt(message)]),
         ]),
     "",
     ...(wake === "" ? [] : [`Wake: ${wake}.`]),

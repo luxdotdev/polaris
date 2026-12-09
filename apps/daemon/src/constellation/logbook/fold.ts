@@ -350,6 +350,7 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
     NavigatorAttached: () => none,
     NavigatorReleased: () => none,
     NavigatorWatched: () => none,
+    LeadProseChecked: () => none,
     QuestionEscalated: () => none,
     AttemptRecoveryContinued: () => none,
     // A Loop's Rounds are the Loop's own record, not an entry on any one Task's Logbook.

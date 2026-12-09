@@ -114,7 +114,8 @@ export const cancelBlockTarget = (d: GraphDecision, taskId: TaskId, taskRevision
     (a) => a.state === "blocked" && a.blockedOn.includes(taskId)
   );
 
-  d.emit(ConstellationEvent.cases.TaskCanceled.make({ ...d.fields(), taskId, taskRevision }));
+  const by = d.ctx.binding.kind === "user" ? "user" : "lead";
+  d.emit(ConstellationEvent.cases.TaskCanceled.make({ ...d.fields(), taskId, taskRevision, by }));
   releaseHeld(d, taskId);
 
   for (const attempt of waiting)

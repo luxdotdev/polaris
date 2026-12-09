@@ -32,8 +32,9 @@ A Lead Turn without a reply, reportable graph changes or input from the Navigato
 join the digest. A queued Navigator input does not change that: only a receipt identifying
 that exact Turn can make the end a reply. Digest-triggered status replies and kickoff status
 replies that only follow the Lead's own graph actions ride the next Watch without setting the
-ceiling. Conversational replies, user plan additions and edits, and user Accepts still set it. The Lead's own plans, dispatches, send-backs, answers,
-messages to workers and Logbook notes are not standalone news. They remain in history; a
+ceiling. Conversational replies and user-authored plan changes, dispatches and Accepts still set it.
+The Lead's own plans, dispatches, send-backs, answers, messages to workers and Logbook notes are
+not standalone news. They remain in history; a
 send-back or answer by the Lead is not queued back to that Lead. A direct message to the
 Navigator is a separate signal, not a routine status reply (ENG-1294).
 
@@ -51,7 +52,10 @@ With a Navigator attached, the Lead asks for user decisions through `ask`, never
 lettered or numbered choices in its Turn text. If it ends a Turn with an apparent question and
 filed none on that Turn, the Daemon wakes the Navigator and sends the Lead a short re-ask note.
 The check reads the Turn's items, not the bounded reply preview. A reply omitted from that
-preview can still be checked after a restart, independently of the routine digest.
+preview can still be checked after a restart, independently of the routine digest. A check that
+finds no question records its disposition. If the preview omitted readable prose, the disposition
+restores the reply's routine eligibility using its original end time. Markdown without readable
+text adds nothing. Startup only scans outstanding checks, in bounded batches.
 The check is conservative about losing questions: an occasional unnecessary wake is acceptable.
 A plain Lead keeps its existing way of asking the user. Watch Turns while attached reach the user
 only through `message_user`:
