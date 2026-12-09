@@ -33,7 +33,7 @@ import { workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
 import { emptyQuota, readQuota, UsageIndex } from "../usage/service.ts";
 import { Availability } from "../harness/availability/Availability.ts";
-import { namesUsageLimit, usageLimitOf } from "./limits.ts";
+import { namesUsageLimit, usageLimitOf, usableLimitHint } from "./limits.ts";
 import { worktreeIdFor } from "./decider.ts";
 import { contextChanged, contextUsageOf } from "./context.ts";
 import { finalReply, forkPreamble } from "./fork.ts";
@@ -420,7 +420,9 @@ const make = (
 
       if (record === undefined) return null;
 
-      if (event.limit?.resetsAt != null) return event.limit;
+      const hint = usableLimitHint(event.limit, Date.parse(at));
+
+      if (hint !== null) return hint;
       const { usage, availability } = limitSources;
 
       const connectedProviders =

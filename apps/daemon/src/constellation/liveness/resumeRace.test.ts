@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Command, CommandId, TurnId, TurnTrigger } from "@polaris/protocol";
+import { Command, type CommandId, TurnId, TurnTrigger } from "@polaris/protocol";
 import { Effect } from "effect";
 import { CID, LEAD } from "../../engine/constellation.testing.ts";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
@@ -7,6 +7,7 @@ import { waitUntil } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { hasWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { resetReceipt } from "../../store/resetReceipt.ts";
 import { paired } from "./quota.testing.ts";
 import {
   RESET_MS,
@@ -14,7 +15,6 @@ import {
   openTurn,
   ownerCommand,
   plan,
-  resetAt,
   run,
   seed,
   settle,
@@ -83,7 +83,7 @@ test.each(["native report", "reset timer"] as const)(
           if (path === "reset timer")
             yield* waitUntil(f.armed, 500, "the standalone reset is armed");
 
-          const reset = CommandId.make(`resume-at-reset:${id}:${turnId}:${resetAt}`);
+          const reset = resetReceipt(id, turnId, 0);
           race.before(
             path === "reset timer" ? reset : null,
             assign(worker).pipe(Effect.provideService(EventStore, store), Effect.orDie)

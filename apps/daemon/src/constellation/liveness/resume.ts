@@ -4,19 +4,35 @@ import { lastTurn, type ReadModel, type SessionRecord } from "../../store/model.
 import { currentLocalAssignment } from "../../store/startupSessions.ts";
 import { limitHeld } from "./limitHeld.ts";
 import { resolveTurnOwner } from "./turnOwner.ts";
+import { resetTime } from "./resetTime.ts";
 
 const SESSION = "session";
 
-const coordinatorSeat = (model: ReadModel, sessionId: SessionId): string | null => {
+const coordinatorRole = (
+  lead: SessionId,
+  navigator: SessionId | null | undefined,
+  id: SessionId
+) => {
+  if (lead === id) return "lead";
+
+  return navigator === id ? "navigator" : null;
+};
+
+const coordinatorSeat = (model: ReadModel, sessionId: SessionId) => {
+  let seat: { key: string; paused: boolean } | null = null;
+
   for (const { graph } of model.constellations.values()) {
     if (graph.state === "completed" || graph.state === "archived") continue;
+    const role = coordinatorRole(graph.leadSessionId, graph.navigatorSessionId, sessionId);
 
-    if (graph.leadSessionId === sessionId) return `lead:${graph.id}`;
+    if (role === null) continue;
+    const key = `${role}:${graph.id}`;
 
-    if (graph.navigatorSessionId === sessionId) return `navigator:${graph.id}`;
+    if (graph.state === "paused") return { key: seat?.key ?? key, paused: true };
+    seat ??= { key, paused: false };
   }
 
-  return null;
+  return seat;
 };
 
 /** A slot held by a retired or replaced Attempt no longer authorizes work for it. */
@@ -30,7 +46,8 @@ export const activeAdmissionAttempt = (
 
   if (admission.mirrored) return admission.attemptId;
 
-  for (const id of model.constellations.keys()) {
+  for (const [id, { graph }] of model.constellations) {
+    if (purpose === "reset" && graph.state === "paused") continue;
     const attempt = currentLocalAssignment(model, sessionId, id);
 
     if (
@@ -45,7 +62,9 @@ export const activeAdmissionAttempt = (
 
 /** Keep a coordinator's seat at a quota stop; Attempt ownership stays on the Turn. */
 export const resetSeatAtLimit = (model: ReadModel, turn: Turn) =>
-  resolveTurnOwner(turn).kind === "session" ? coordinatorSeat(model, turn.sessionId) : null;
+  resolveTurnOwner(turn).kind === "session"
+    ? (coordinatorSeat(model, turn.sessionId)?.key ?? null)
+    : null;
 
 const canResume = (
   model: ReadModel,
@@ -62,7 +81,10 @@ const canResume = (
       return activeAdmissionAttempt(model, turn.sessionId, admission) === owner.attemptId;
     case "session": {
       if (admission !== null) return false;
-      const seat = coordinatorSeat(model, turn.sessionId) ?? SESSION;
+      const coordinator = coordinatorSeat(model, turn.sessionId);
+
+      if (coordinator?.paused) return false;
+      const seat = coordinator?.key ?? SESSION;
 
       if (record.limitResetSeat != null && seat !== record.limitResetSeat) return false;
 
@@ -79,17 +101,18 @@ export const resumeDue = (
   assigned?: AttemptId | null
 ) => {
   const record = model.sessions.get(sessionId);
-  const at = record?.session.limitResetsAt;
 
-  if (record === undefined || !limitHeld(record) || at == null || !Number.isFinite(Date.parse(at)))
-    return null;
+  if (record === undefined || !limitHeld(record)) return null;
   const turn = lastTurn(record);
 
-  if (turn?.status !== "interrupted" || turn.interruptRequestedAt != null) return null;
+  if (turn?.status !== "interrupted" || turn.interruptRequestedAt != null || turn.endedAt === null)
+    return null;
+  const endedAt = Date.parse(turn.endedAt);
+  const at = resetTime(record.session.limitResetsAt, endedAt);
 
-  if (assigned !== undefined && turn.workerAttemptId !== assigned) return null;
+  if (at === null || (assigned !== undefined && turn.workerAttemptId !== assigned)) return null;
 
   if (!canResume(model, record, turn, admission)) return null;
 
-  return { at, key: `resume-at-reset:${sessionId}:${turn.id}:${at}` };
+  return { at, endedAt, turnId: turn.id, key: JSON.stringify([turn.id, endedAt, at]) };
 };

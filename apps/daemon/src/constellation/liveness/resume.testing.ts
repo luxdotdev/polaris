@@ -3,6 +3,7 @@ import { expect } from "bun:test";
 import {
   Command,
   CommandId,
+  type ConstellationId,
   DomainEvent,
   PlanOperation,
   SessionId,
@@ -20,7 +21,7 @@ import { decideConstellation } from "../../engine/constellation.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { decideSession } from "../../engine/session.ts";
 import { engineLayer, fakeEngineParts, tempDir, waitFor, waitUntil } from "../../engine/testing.ts";
-import { HarnessEvent } from "../../harness/HarnessDriver.ts";
+import { HarnessEvent, type TurnInput } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { session } from "../delivery/testing.ts";
 import { newTurn } from "../delivery/turns.ts";
@@ -55,14 +56,18 @@ export const seed = Effect.fnUntraced(function* (id: SessionId) {
   });
 });
 
-export const plan = Effect.fnUntraced(function* (taskDefinition: TaskDefinition) {
+export const plan = Effect.fnUntraced(function* (
+  taskDefinition: TaskDefinition,
+  leadSessionId: SessionId = LEAD,
+  constellationId: ConstellationId = CID
+) {
   const store = yield* EventStore;
 
   const planned = decideConstellation(
     undefined,
     C.Plan.make({
-      constellationId: CID,
-      start: { workspaceId: WS, leadSessionId: LEAD, name: "seats" },
+      constellationId,
+      start: { workspaceId: WS, leadSessionId, name: "seats" },
       operations: [PlanOperation.cases.Add.make({ task: taskDefinition })],
     }),
     ctx()
@@ -120,7 +125,7 @@ const begin = Effect.fnUntraced(function* (id: SessionId, attempt?: Attempt) {
     record.session,
     "Check the parser",
     new Date().toISOString(),
-    attempt === undefined ? "lead-brief" : `${attempt.id}:start`
+    attempt === undefined ? `${id}:lead-brief` : `${attempt.id}:start`
   );
 
   yield* store.commit({
@@ -139,7 +144,9 @@ export const ownerCommand = (command: Command) =>
 
 export type WrapStore = (store: EventStore["Service"]) => EventStore["Service"];
 
-const makeFixture = Effect.fnUntraced(function* (wrapStore?: WrapStore) {
+type BeforeSend = (input: TurnInput) => Effect.Effect<void>;
+
+const makeFixture = Effect.fnUntraced(function* (wrapStore?: WrapStore, beforeSend?: BeforeSend) {
   const clock = yield* TestClock.make();
   const { driver, fakes } = fakeEngineParts("claude");
   const filename = join(tempDir(), "state.sqlite");
@@ -157,11 +164,31 @@ const makeFixture = Effect.fnUntraced(function* (wrapStore?: WrapStore) {
     },
   };
 
+  const wire = driver.driver;
+
+  const observed =
+    beforeSend === undefined
+      ? driver
+      : {
+          ...driver,
+          driver: {
+            ...wire,
+            open: (options: Parameters<typeof wire.open>[0]) =>
+              wire.open(options).pipe(
+                Effect.map((session) => ({
+                  ...session,
+                  sendTurn: (input: TurnInput, delivery?: Parameters<typeof session.sendTurn>[1]) =>
+                    beforeSend(input).pipe(Effect.andThen(session.sendTurn(input, delivery))),
+                }))
+              ),
+          },
+        };
+
   const build = Layer.build(
     engineLayer({
       filename,
       fakes,
-      drivers: [driver],
+      drivers: [observed],
       ...(wrapStore && { wrapStore }),
     }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(timed)))
   );
@@ -186,14 +213,14 @@ const makeFixture = Effect.fnUntraced(function* (wrapStore?: WrapStore) {
       )
     ).pipe(Effect.asVoid);
 
-  const holdLimit = (id: SessionId, turnId: TurnId) =>
+  const holdLimit = (id: SessionId, turnId: TurnId, resetsAt = resetAt) =>
     Effect.gen(function* () {
       driver.latest(id)!.emit(
         HarnessEvent.TurnEnded({
           turnId,
           status: "failed",
           error: "Usage limit reached",
-          limit: { resetsAt: resetAt },
+          limit: { resetsAt },
         })
       );
 
@@ -230,12 +257,13 @@ export type Fixture = Effect.Success<typeof fixture>;
 
 export const run = <E>(
   scenario: (f: Fixture) => Effect.Effect<void, E, Scope.Scope | Engine | EventStore>,
-  wrapStore?: WrapStore
+  wrapStore?: WrapStore,
+  beforeSend?: BeforeSend
 ) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const f = yield* makeFixture(wrapStore);
+        const f = yield* makeFixture(wrapStore, beforeSend);
         const engine = yield* f.build;
         yield* scenario(f).pipe(Effect.provide(engine));
       })

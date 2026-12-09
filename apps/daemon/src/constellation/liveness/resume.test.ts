@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import {
   Command,
-  CommandId,
+  ConstellationEvent,
   ReviewAction,
-  type SessionId,
+  SessionId,
+  SetConstellationStateAction,
   TurnId,
   TurnTrigger,
   type Attempt,
@@ -16,6 +17,7 @@ import { Engine } from "../../engine/Engine.ts";
 import { waitFor, waitUntil } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { resetReceipt } from "../../store/resetReceipt.ts";
 import { hasWorkerAdmission, registerWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { ConstellationRuntime } from "../runtime.ts";
 import { workingAttemptsLayer } from "../working.ts";
@@ -29,7 +31,6 @@ import {
   openTurn,
   ownerCommand,
   plan,
-  resetAt,
   run,
   seed,
   settle,
@@ -78,9 +79,7 @@ const assertNotResumed = Effect.fnUntraced(function* (f: Fixture, id: SessionId,
   expect(
     f.driver.sessions.flatMap((session) => session.turns).filter((turn) => turn.turnId === turnId)
   ).toHaveLength(1);
-  expect(
-    yield* store.hasCommandReceipt(CommandId.make(`resume-at-reset:${id}:${turnId}:${resetAt}`))
-  ).toBe(false);
+  expect(yield* store.hasCommandReceipt(resetReceipt(id, turnId, 0))).toBe(false);
 });
 
 test.each(["lead", "late lead", "mirrored worker"] as const)(
@@ -126,6 +125,88 @@ test.each(["lead", "late lead", "mirrored worker"] as const)(
       })
     )
 );
+
+const setState = Effect.fnUntraced(function* (action: SetConstellationStateAction) {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) => {
+      const decision = decideConstellation(
+        model.constellations.get(CID),
+        C.SetState.make({ constellationId: CID, action }),
+        ctx()
+      );
+
+      expect(decision.rejection).toBeNull();
+
+      return Effect.succeed(decision.events);
+    },
+  });
+});
+
+const navigator = SessionId.make("navigator");
+
+const attachNavigator = Effect.gen(function* () {
+  const store = yield* EventStore;
+  yield* store.commit({
+    commandId: null,
+    decide: (model) =>
+      Effect.succeed([
+        ConstellationEvent.cases.NavigatorAttached.make({
+          constellationId: CID,
+          revision: model.constellations.get(CID)!.graph.revision + 1,
+          sessionId: navigator,
+        }),
+      ]),
+  });
+});
+
+test.each([LEAD, navigator, worker.sessionId])("Pause withholds a Limited %s until Resume", (id) =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* startAttempt(f);
+
+      if (id !== worker.sessionId) {
+        yield* seed(id);
+        yield* ownerCommand(
+          Command.cases.SetResumeAtReset.make({ sessionId: id, resumeAtReset: true })
+        );
+      }
+
+      if (id === navigator) yield* attachNavigator;
+
+      const turnId = yield* openTurn(f, id, id === worker.sessionId ? worker : undefined);
+      yield* f.holdLimit(id, turnId);
+      yield* waitUntil(f.armed);
+      yield* setState(SetConstellationStateAction.cases.Pause.make({}));
+      yield* f.clock.adjust(RESET_MS);
+      yield* Effect.sleep(25);
+      yield* assertNotResumed(f, id, turnId);
+      yield* setState(SetConstellationStateAction.cases.Resume.make({}));
+      yield* assertResumed(f, id, turnId);
+    })
+  )
+);
+
+test("Pause also withholds the worker Continue that already joined the Host FIFO", () =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* startAttempt(f);
+      const id = worker.sessionId;
+      const turnId = yield* openTurn(f, id, worker);
+      yield* f.holdLimit(id, turnId);
+      yield* waitUntil(() => f.armed() && f.held() === 0);
+      const returnSlot = yield* f.borrow;
+      yield* f.clock.adjust(RESET_MS);
+      yield* waitUntil(() => f.requests() === 2);
+      yield* setState(SetConstellationStateAction.cases.Pause.make({}));
+      yield* returnSlot;
+      yield* Effect.sleep(25);
+      yield* assertNotResumed(f, id, turnId);
+      yield* setState(SetConstellationStateAction.cases.Resume.make({}));
+      yield* assertResumed(f, id, turnId);
+    })
+  ));
 
 test("a quota report confirms an already requested Lead Stop instead of resuming it", () =>
   run((f) =>
@@ -339,11 +420,7 @@ test.each([false, true])(
             yield* Effect.sleep(25);
             expect((yield* store.model).sessions.get(id)?.session.state).toBe("limited");
             expect(f.driver.sessions.flatMap((s) => s.turns)).toHaveLength(1);
-            expect(
-              yield* store.hasCommandReceipt(
-                CommandId.make(`resume-at-reset:${id}:${turnId}:${resetAt}`)
-              )
-            ).toBe(false);
+            expect(yield* store.hasCommandReceipt(resetReceipt(id, turnId, 0))).toBe(false);
           }).pipe(Effect.provide(engine));
         })
       )

@@ -7,7 +7,7 @@ module worker_admission {
     active: bool, replacement: bool, userPending: bool, userTurns: int,
     deferred: bool, inputGate: bool, steerAnswered: bool, acks: int, startup: bool, briefStarted: bool,
     failed: bool, refusals: int, abandoned: bool,
-    limited: bool, resetPending: bool, resumedFromLimit: bool, nativeStopped: bool, retiredForeground: bool,
+    limited: bool, paused: bool, resetPending: bool, resumedFromLimit: bool, nativeStopped: bool, retiredForeground: bool,
     stamp: OwnerStamp, attempt: int, optedIn: bool, coordinator: bool, nativePins: Set[NativeCapacity],
   }
   var slots: Admission
@@ -18,7 +18,7 @@ module worker_admission {
     active: true, replacement: false, userPending: false, userTurns: 0,
     deferred: false, inputGate: false, steerAnswered: false, acks: 0, startup: false, briefStarted: false,
     failed: false, refusals: 0, abandoned: false,
-    limited: false, resetPending: false, resumedFromLimit: false, nativeStopped: false, retiredForeground: false,
+    limited: false, paused: false, resetPending: false, resumedFromLimit: false, nativeStopped: false, retiredForeground: false,
     stamp: AttemptStamp(0), attempt: 0, optedIn: false, coordinator: false, nativePins: Set(),
   }
   action block = all {
@@ -90,10 +90,14 @@ module worker_admission {
     not(slots.pending),
     slots' = { ...slots, holders: slots.holders.exclude(Set(0)) },
   }
+  action pauseConstellation = all { not(slots.paused), slots' = { ...slots, paused: true } }
+  action resumeConstellation = all { slots.paused, slots' = { ...slots, paused: false } }
+  val canReset = not(slots.paused and (slots.active or slots.coordinator)) and resetEligible(slots.stamp, current, slots.optedIn, slots.coordinator)
+
   // The reset time is an input from the clock, not a graph transition.
   action resetDue = all {
     slots.limited, not(slots.pending),
-    slots' = if (not(resetEligible(slots.stamp, current, slots.optedIn, slots.coordinator))) slots
+    slots' = if (not(canReset)) slots
       else if (not(slots.active))
       { ...slots, limited: false, foreground: true, resumedFromLimit: true }
       else { ...slots, pending: true, resetPending: true,
@@ -101,7 +105,7 @@ module worker_admission {
   }
   action applyReset = all {
     slots.active, slots.registered, slots.limited, slots.resetPending, not(slots.blocked),
-    slots.inputGate, slots.holders.contains(0), resetEligible(slots.stamp, current, slots.optedIn, slots.coordinator),
+    slots.inputGate, slots.holders.contains(0), canReset,
     slots' = { ...slots, limited: false, foreground: true, resetPending: false, pending: false,
       inputGate: false, resumedFromLimit: true },
   }
@@ -226,6 +230,7 @@ module worker_admission {
     steer, applyUser, stop, sendBack, pendingBrief, startBrief, startupFailed, refuseFailedInput,
     startupAbandoned, releaseAbandoned, assignmentEnded, ordinaryUserInput,
     limit, lateQuota, releaseLimited, resetDue, applyReset, registerReplacement, optIn, takeCoordinatorSeat,
+    pauseConstellation, resumeConstellation,
   }
   val safety = all {
     slots.holders.size() <= 1,
@@ -254,6 +259,14 @@ module worker_admission_test {
     .then(resetDue).expect(slots.queue == [0] and not(slots.foreground) and safety)
     .then(claimB).then(grant).then(takeInputGate).then(applyReset)
     .expect(slots.resumedFromLimit and slots.foreground and not(slots.limited) and slots.holders == Set(0) and safety)
+  run pauseWhileResetIsQueuedTest = init.then(limit).then(releaseLimited).then(grant).then(resetDue)
+    .then(pauseConstellation).then(claimB).then(grant).then(takeInputGate)
+    .expect(not(canReset) and slots.limited and not(slots.foreground) and safety)
+    .then(resumeConstellation).then(applyReset).expect(slots.resumedFromLimit and slots.foreground and safety)
+  run pausedCoordinatorCannotUseOptInTest = init.then(stop).then(ordinaryUserInput).then(limit)
+    .then(optIn).then(takeCoordinatorSeat).then(pauseConstellation).then(resetDue)
+    .expect(slots.limited and not(slots.foreground) and safety)
+    .then(resumeConstellation).then(resetDue).expect(slots.resumedFromLimit and safety)
   run pendingBackgroundReportKeepsSlotAtLimitTest = init.then(spawnBackground).then(backgroundReported).then(limit)
     .expect(slots.limited and slots.reporting and not(slots.background) and slots.holders == Set(0) and safety)
     .then(nativeStart).expect(slots.foreground and not(slots.limited) and slots.holders == Set(0) and safety)
