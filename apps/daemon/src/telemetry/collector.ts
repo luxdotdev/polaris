@@ -6,9 +6,26 @@
 import { existsSync } from "node:fs";
 import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
-import { type HostHarnesses, type SessionId, TelemetryInstallationId } from "@polaris/protocol";
+import {
+  type EventEnvelope,
+  type HostHarnesses,
+  type SessionId,
+  TelemetryInstallationId,
+} from "@polaris/protocol";
 import type { ResolvedConsent, TelemetryChannel } from "@polaris/telemetry/consent";
-import { Effect, Exit, Fiber, Layer, Option, Predicate, Schema, Scope, Stream } from "effect";
+import {
+  Clock,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Predicate,
+  Schedule,
+  Schema,
+  Scope,
+  Stream,
+} from "effect";
 import { Availability } from "../harness/availability/index.ts";
 import { polarisHome } from "../paths.ts";
 import { VERSION } from "../service/platform.ts";
@@ -16,15 +33,18 @@ import { EventStore, type LiveItem } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { daemonTelemetryBuild } from "./consent/index.ts";
 import type { RollupAccumulator } from "./rollup/accumulator.ts";
-import { ROLLUP_EVENT_TYPE_SET, type ReportMetadata } from "./rollup/types.ts";
+import { ROLLUP_EVENT_TYPES, ROLLUP_EVENT_TYPE_SET, type ReportMetadata } from "./rollup/types.ts";
 import { DaemonTelemetrySource, type HourlyReportDraft } from "./send/index.ts";
 
 const PLACEHOLDER_ID = TelemetryInstallationId.make("0".repeat(32));
 
 const MAX_HARNESS_ENTRIES = 16;
 
-const isRollupLiveItem = (item: LiveItem): boolean =>
-  Predicate.isTagged(item, "Event") && ROLLUP_EVENT_TYPE_SET.has(item.envelope.event._tag);
+const REPLAY_BATCH_SEQUENCES = 1000;
+
+const HOUR_MS = 3_600_000;
+
+const hourStart = (at: number) => Math.floor(at / HOUR_MS) * HOUR_MS;
 
 export interface CollectorOptions {
   readonly version?: string;
@@ -137,24 +157,35 @@ const buildMetadata = async (
   };
 };
 
-const overlayUsageBuckets = async (
-  acc: RollupAccumulator,
-  usageDbPath: string | null,
-  sinceHour: string,
-  untilHour: string
-): Promise<void> => {
-  if (usageDbPath === null || !existsSync(usageDbPath)) return;
+const loadUsageOverlay = async (usageDbPath: string | null) => {
+  if (usageDbPath === null || !existsSync(usageDbPath)) return null;
+  const reader = await import("./rollup/sqliteReader.ts").catch(() => null);
 
-  try {
-    const { iterateUsageSqliteBuckets } = await import("./rollup/sqliteReader.ts");
+  if (reader === null) return null;
 
-    for (const bucket of iterateUsageSqliteBuckets(usageDbPath, { sinceHour, untilHour })) {
-      acc.applyUsageBucket(bucket);
+  return (
+    acc: RollupAccumulator,
+    sinceHour: string,
+    untilHour: string,
+    excludedHours: ReadonlySet<number>
+  ): void => {
+    try {
+      for (const bucket of reader.iterateUsageSqliteBuckets(usageDbPath, {
+        sinceHour,
+        untilHour,
+      })) {
+        if (!excludedHours.has(Date.parse(bucket.hour))) acc.applyUsageBucket(bucket);
+      }
+    } catch {
+      // Missing or unmigrated usage.sqlite must never block telemetry collection.
     }
-  } catch {
-    // Missing or unmigrated usage.sqlite must never block telemetry collection.
-  }
+  };
 };
+
+interface Subscription {
+  readonly scope: Scope.Closeable;
+  readonly stream: Stream.Stream<LiveItem>;
+}
 
 interface ActiveSubscription {
   readonly scope: Scope.Closeable;
@@ -164,6 +195,7 @@ interface ActiveSubscription {
 const makeCollector = (options: CollectorOptions) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
+    const clock = yield* Clock.Clock;
     const availability = Option.getOrUndefined(yield* Effect.serviceOption(Availability));
     const context = yield* Effect.context<never>();
     const runFork = Effect.runForkWith(context);
@@ -176,18 +208,25 @@ const makeCollector = (options: CollectorOptions) =>
 
     let active: ActiveSubscription | null = null;
     let accumulator: RollupAccumulator | null = null;
-    let loading: Promise<RollupAccumulator> | null = null;
     let initialModel: ReadModel | null = null;
     let generation = 0;
     let queuedSequence = 0;
     let processedSequence = 0;
+    let consent: ResolvedConsent | null = null;
+    let errorsAfter = 0;
+    let overlaySince = 0;
+    const excludedOverlayHours = new Set<number>();
     const waiters = new Set<() => void>();
 
-    const notifyWaiters = () => {
-      if (processedSequence < queuedSequence) return;
-
+    const releaseWaiters = () => {
       for (const resolve of waiters) resolve();
       waiters.clear();
+    };
+
+    const advance = (sequence: number) => {
+      processedSequence = sequence;
+
+      if (processedSequence >= queuedSequence) releaseWaiters();
     };
 
     const waitUntilDrained = (): Promise<void> => {
@@ -198,40 +237,14 @@ const makeCollector = (options: CollectorOptions) =>
       });
     };
 
-    const ensureAccumulator = (gen: number): Promise<RollupAccumulator | null> => {
-      if (gen !== generation) return Promise.resolve(null);
-
-      if (accumulator !== null) return Promise.resolve(accumulator);
-
-      if (loading !== null) return loading.then((acc) => (gen === generation ? acc : null));
-      const snapshot = initialModel;
-
-      loading = import("./rollup/accumulator.ts").then(({ createRollupAccumulator }) => {
-        const freshHost =
-          snapshot === null || (snapshot.workspaces.size === 0 && snapshot.sessions.size === 0);
-
-        const created = createRollupAccumulator({ fromBeginning: freshHost });
-
-        if (snapshot !== null && !freshHost) seedModel(created, snapshot);
-
-        if (gen === generation) accumulator = created;
-        loading = null;
-
-        return created;
-      });
-
-      return loading.then((acc) => (gen === generation ? acc : null));
-    };
-
     const stop = () => {
       generation += 1;
       const current = active;
       active = null;
       accumulator = null;
-      loading = null;
       initialModel = null;
-      processedSequence = queuedSequence;
-      notifyWaiters();
+      excludedOverlayHours.clear();
+      releaseWaiters();
 
       if (current !== null) {
         current.fiber.interruptUnsafe();
@@ -239,110 +252,174 @@ const makeCollector = (options: CollectorOptions) =>
       }
     };
 
-    const subscribeLoop = (
-      initialStream: Stream.Stream<LiveItem>,
-      subScope: Scope.Closeable,
-      gen: number,
-      filter: (item: LiveItem) => boolean
-    ): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        let currentStream = initialStream;
+    const apply = Effect.fnUntraced(function* (envelope: EventEnvelope, gen: number) {
+      if (gen !== generation || envelope.sequence <= processedSequence) return;
 
-        while (gen === generation) {
-          yield* Stream.runForEach(currentStream, (item) =>
-            Effect.promise(async () => {
-              if (!Predicate.isTagged(item, "Event") || gen !== generation) return;
-              const acc = await ensureAccumulator(gen);
+      if (accumulator === null) {
+        const { createRollupAccumulator } = yield* Effect.promise(
+          () => import("./rollup/accumulator.ts")
+        );
 
-              if (acc !== null && gen === generation) acc.step(item.envelope);
+        if (gen !== generation) return;
+        const snapshot = initialModel;
 
-              if (item.envelope.sequence > processedSequence)
-                processedSequence = item.envelope.sequence;
-              notifyWaiters();
-            })
-          );
+        const freshHost =
+          snapshot === null || (snapshot.workspaces.size === 0 && snapshot.sessions.size === 0);
 
-          // A dropped subscriber's stream ends cleanly; settle any queued watermark before resuming.
-          processedSequence = queuedSequence;
-          notifyWaiters();
+        accumulator = createRollupAccumulator({ fromBeginning: freshHost, requireTurnStart: true });
 
-          if (gen !== generation) break;
-          currentStream = yield* store
-            .subscribe({ filter, includeConstellation: true })
-            .pipe(Effect.provideService(Scope.Scope, subScope));
-        }
-      }).pipe(Effect.ignore);
+        if (snapshot !== null && !freshHost) seedModel(accumulator, snapshot);
 
-    const start = () => {
-      if (active !== null) return;
-      const gen = ++generation;
-      const subScope = runSync(Scope.make());
+        initialModel = null;
+      }
+
+      accumulator.step(
+        envelope,
+        consent?.tiers.crashReports === true && envelope.sequence > errorsAfter
+      );
+      advance(envelope.sequence);
+    });
+
+    const subscribe = Effect.fnUntraced(function* (parent: Scope.Closeable, gen: number) {
+      const scope = yield* Scope.fork(parent);
 
       const filter = (item: LiveItem): boolean => {
-        if (!isRollupLiveItem(item) || !Predicate.isTagged(item, "Event")) return false;
+        if (gen !== generation || !Predicate.isTagged(item, "Event")) return false;
 
-        if (item.envelope.sequence > queuedSequence) queuedSequence = item.envelope.sequence;
+        if (!ROLLUP_EVENT_TYPE_SET.has(item.envelope.event._tag)) return false;
+        queuedSequence = Math.max(queuedSequence, item.envelope.sequence);
 
         return true;
       };
 
-      // Subscribe synchronously before reading the snapshot so no committed event is missed.
-      const stream = runSync(
-        store
-          .subscribe({ filter, includeConstellation: true })
-          .pipe(Effect.provideService(Scope.Scope, subScope))
-      );
+      const stream = yield* store
+        .subscribe({ filter, includeConstellation: true })
+        .pipe(Effect.provideService(Scope.Scope, scope));
 
+      return { scope, stream };
+    });
+
+    const replay = Effect.fnUntraced(function* (gen: number) {
+      const { sequence: cut } = yield* store.model;
+      queuedSequence = Math.max(queuedSequence, cut);
+
+      while (gen === generation && processedSequence < cut) {
+        const upTo = Math.min(processedSequence + REPLAY_BATCH_SEQUENCES, cut);
+
+        const events = yield* store
+          .readEvents({
+            after: processedSequence,
+            upTo,
+            sessionId: null,
+            eventTypes: ROLLUP_EVENT_TYPES,
+            includeAllStreams: true,
+          })
+          .pipe(Effect.retry(Schedule.spaced("1 minute")), Effect.orDie);
+
+        yield* Effect.forEach(events, (envelope) => apply(envelope, gen), { discard: true });
+
+        if (gen === generation) advance(upTo);
+      }
+    });
+
+    const subscribeLoop = Effect.fnUntraced(function* (
+      initial: Subscription,
+      parent: Scope.Closeable,
+      gen: number
+    ) {
+      let current = initial;
+
+      while (gen === generation) {
+        yield* Stream.runForEach(current.stream, (item) =>
+          Predicate.isTagged(item, "Event") ? apply(item.envelope, gen) : Effect.void
+        );
+        yield* Scope.close(current.scope, Exit.void);
+
+        if (gen !== generation) break;
+        // Buffer new events first; replay to the cut, then skip duplicates in the buffer.
+        current = yield* subscribe(parent, gen);
+        yield* replay(gen);
+      }
+    });
+
+    const start = (hour: number) => {
+      const gen = ++generation;
+      const subScope = runSync(Scope.make());
+      // Subscribe before taking the snapshot, without yielding across the consent boundary.
+      const subscription = runSync(subscribe(subScope, gen));
       initialModel = runSync(store.model);
-
-      const fiber = runFork(subscribeLoop(stream, subScope, gen, filter));
+      queuedSequence = initialModel.sequence;
+      processedSequence = initialModel.sequence;
+      errorsAfter = initialModel.sequence;
+      // The first hour may contain Usage recorded before the Daemon started or consent was given.
+      overlaySince = hour + HOUR_MS;
+      const fiber = runFork(subscribeLoop(subscription, subScope, gen));
       active = { scope: subScope, fiber };
+    };
+
+    const consentChanged = (next: ResolvedConsent) => {
+      const previous = consent;
+      consent = next;
+
+      if (!next.tiers.usageMetrics) {
+        if (active !== null) stop();
+
+        return;
+      }
+
+      const hour = hourStart(clock.currentTimeMillisUnsafe());
+
+      if (active === null) return start(hour);
+
+      if (previous?.tiers.crashReports !== next.tiers.crashReports) {
+        errorsAfter = runSync(store.model).sequence;
+        accumulator?.clearErrors();
+        excludedOverlayHours.add(hour);
+      }
+
+      if (previous?.tiers.cpuProfiles !== next.tiers.cpuProfiles || previous.send !== next.send)
+        excludedOverlayHours.add(hour);
     };
 
     yield* Effect.addFinalizer(() => Effect.sync(stop));
 
-    const collect = (
-      now: number,
-      consent: ResolvedConsent
-    ): Effect.Effect<ReadonlyArray<HourlyReportDraft>> =>
-      Effect.gen(function* () {
-        if (!consent.collect) return [];
+    const collect = Effect.fnUntraced(function* (now: number, requested: ResolvedConsent) {
+      if (active === null || !requested.tiers.usageMetrics) return [];
+      const gen = generation;
+      yield* Effect.promise(waitUntilDrained);
 
-        yield* Effect.promise(waitUntilDrained);
+      const acc = accumulator;
 
-        const acc = accumulator;
+      if (gen !== generation || acc === null) return [];
+      const { toUtcHour } = yield* Effect.promise(() => import("@polaris/telemetry/report"));
+      const currentHour = toUtcHour(now);
+      const [first] = acc.hours();
 
-        if (acc === null) return [];
+      if (first === undefined || first >= currentHour) return [];
 
-        const { toUtcHour } = yield* Effect.promise(() => import("@polaris/telemetry/report"));
-        const currentHour = toUtcHour(now);
-        const completed = acc.hours().filter((hour) => hour < currentHour);
+      const cachedHarnesses =
+        availability === undefined ? null : yield* availability.get("cache-only");
 
-        if (completed.length === 0) return [];
+      const meta = yield* Effect.promise(() => buildMetadata(version, channel, cachedHarnesses));
+      const overlay = yield* Effect.promise(() => loadUsageOverlay(usageDbPath));
 
-        const cachedHarnesses =
-          availability === undefined ? null : yield* availability.get("cache-only");
+      if (gen !== generation || meta === null) return [];
 
-        const meta = yield* Effect.promise(() => buildMetadata(version, channel, cachedHarnesses));
+      const sinceHour = toUtcHour(Math.max(Date.parse(first), overlaySince));
 
-        if (meta === null) return [];
+      if (sinceHour < currentHour) overlay?.(acc, sinceHour, currentHour, excludedOverlayHours);
+      overlaySince = Math.max(overlaySince, hourStart(now));
 
-        yield* Effect.promise(() =>
-          overlayUsageBuckets(acc, usageDbPath, completed[0]!, currentHour)
-        );
+      for (const hour of excludedOverlayHours) {
+        if (hour < overlaySince) excludedOverlayHours.delete(hour);
+      }
 
-        return acc
-          .drainCompletedHours(currentHour, meta)
-          .map(({ installationId: _id, ...draft }) => draft);
-      });
-
-    return DaemonTelemetrySource.of({
-      collect,
-      consentChanged: (consent) => {
-        if (consent.collect) start();
-        else stop();
-      },
+      return acc
+        .drainCompletedHours(currentHour, meta)
+        .map(({ installationId: _id, ...draft }): HourlyReportDraft => draft);
     });
+
+    return DaemonTelemetrySource.of({ collect, consentChanged });
   });
 
 /** Scoped live `DaemonTelemetrySource` layer wired over `EventStore` and optional `Availability`. */

@@ -39,6 +39,8 @@ export interface RollupOptions {
    * Defaults to `true` when `sinceHour` is unset, otherwise `false`.
    */
   readonly fromBeginning?: boolean;
+  /** Live collection excludes Turn metrics if the Turn started before subscription. */
+  readonly requireTurnStart?: boolean;
   /** Inclusive lower UTC hour bound for emitted buckets; earlier events still seed session metadata. */
   readonly sinceHour?: UtcHour;
   /** Exclusive upper UTC hour bound for emitted buckets. */

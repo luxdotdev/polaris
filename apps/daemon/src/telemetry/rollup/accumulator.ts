@@ -56,6 +56,7 @@ interface SessionTrack {
 }
 
 interface TurnTrack {
+  started: boolean;
   readonly replyOrder: Array<string>;
   readonly replies: Map<string, ReplyStats>;
   readonly seenFeatureItems: Set<string>;
@@ -274,7 +275,9 @@ export interface RollupAccumulator {
   /** Seeds a pre-existing sweep task so subsequent `AttemptStarted` marks its session `loop-sweep`. */
   readonly seedSweepTask: (constellationId: string, taskId: string) => void;
   /** Applies one committed `EventEnvelope` in sequence order. */
-  readonly step: (envelope: EventEnvelope) => void;
+  readonly step: (envelope: EventEnvelope, includeErrors?: boolean) => void;
+  /** Drops unsent error counters without affecting other metrics. */
+  readonly clearErrors: () => void;
   /** Records raw model-call timing (`requestedAt`, `startedAt`, `endedAt`, `outputTokens`) for an in-flight Turn. */
   readonly stepReplyTiming: (timing: ReplyTimingInput) => void;
   /** Overlays a `UsageBucket` (Agent Sessions only; `sessionId === null` is ignored). */
@@ -326,7 +329,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
     let track = inFlightTurns.get(turnId);
 
     if (track === undefined) {
-      track = { replyOrder: [], replies: new Map(), seenFeatureItems: new Set() };
+      track = { started: false, replyOrder: [], replies: new Map(), seenFeatureItems: new Set() };
       inFlightTurns.set(turnId, track);
     }
 
@@ -433,6 +436,9 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
     }
   };
 
+  const recordsTurnMetrics = (turnId: TurnId): boolean =>
+    options?.requireTurnStart !== true || inFlightTurns.get(turnId)?.started === true;
+
   const onTurnEnded = (turn: Turn, occurredAt: string): void => {
     const endedMs = parseTimestampMs(turn.endedAt ?? occurredAt);
 
@@ -444,7 +450,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
 
     const session = sessions.get(turn.sessionId);
 
-    if (session === undefined) {
+    if (session === undefined || !recordsTurnMetrics(turn.id)) {
       inFlightTurns.delete(turn.id);
 
       return;
@@ -539,7 +545,12 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
   ): void => {
     const { item, turnId, subagentId } = event;
 
-    if (subagentId === null && Predicate.isTagged(item, "AssistantMessage") && item.stats != null) {
+    if (
+      subagentId === null &&
+      Predicate.isTagged(item, "AssistantMessage") &&
+      item.stats != null &&
+      recordsTurnMetrics(turnId)
+    ) {
       recordReplyStats(turnId, item.id, item.stats);
     }
 
@@ -555,7 +566,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
     }
   };
 
-  const applyEvent = (envelope: EventEnvelope): void => {
+  const applyEvent = (envelope: EventEnvelope, includeErrors = true): void => {
     if (envelope.sequence > 0) {
       if (lastSequence > 0 && envelope.sequence <= lastSequence) return;
       lastSequence = envelope.sequence;
@@ -581,7 +592,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
         },
         SessionStateChanged: (e) => {
           if (e.state === "in-terminal") recordFeature(hour, "terminal");
-          else if (e.state === "failed" || e.state === "limited") {
+          else if (includeErrors && (e.state === "failed" || e.state === "limited")) {
             recordError(hour, classifyErrorTag(e.reason, e.state));
           }
         },
@@ -592,7 +603,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
           recordFeature(hour, "asides");
         },
         TurnStarted: (e) => {
-          turnTrack(e.turn.id);
+          turnTrack(e.turn.id).started = true;
         },
         TurnItemCompleted: (e) => {
           onTurnItemCompleted(e, hour);
@@ -744,6 +755,9 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
     seedSession,
     seedSweepTask,
     step: applyEvent,
+    clearErrors: () => {
+      for (const hour of hours.values()) hour.errors.clear();
+    },
     stepReplyTiming: (timing) => {
       recordReplyStats(timing.turnId, timing.itemId, replyStatsFromTimings(timing));
     },
