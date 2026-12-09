@@ -145,6 +145,7 @@ const operatorMessage = (
 
   return MessageTarget.match(e.target, {
     Lead: () => none,
+    Navigator: () => none,
     Worker: ({ attemptId }) =>
       onAttempt(step, attemptId, (taskId) =>
         e.questionId === null

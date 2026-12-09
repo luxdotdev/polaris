@@ -4,7 +4,6 @@ import {
   type ConstellationCommand,
   ConstellationEvent,
   ConstellationQuestion,
-  MessageTarget,
   SessionId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
@@ -190,31 +189,10 @@ describe("what the Navigator's own acts leave for its Watch Turns", () => {
     expect(prompt(two)).toContain("A asks (questionId second, blocking): Which base?");
   });
 
-  test("an escalation is not the graph change that lifts the Navigator's exchange cap", () => {
-    const steered = apply(
-      toUser,
-      C.Message.make({
-        constellationId: CID,
-        target: MessageTarget.cases.Lead.make({}),
-        text: "Keep the old import path",
-      }),
-      ctx({ binding: as(NAV) })
-    );
-
-    const delivered = foldDecision(steered, [
-      ConstellationEvent.cases.WorkerInputDelivered.make({
-        constellationId: CID,
-        revision: steered.graph.revision + 1,
-        id: [...steered.sentMessages.keys()].at(-1)!,
-        sessionId: LEAD,
-        at: "2026-10-01T00:01:00.000Z",
-      }),
+  test("an escalation becomes a durable signal without another Lead Turn", () => {
+    expect([...toUser.watch!.signals.values()]).toEqual([]);
+    expect([...escalated.watch!.signals.values()].map(({ cause }) => cause)).toEqual([
+      "escalation",
     ]);
-
-    const changedAt = (record: ConstellationRecord) =>
-      [...(record.watch?.messaged.values() ?? [])].map((exchange) => exchange.changedAt);
-
-    expect(changedAt(delivered)).toEqual([null]);
-    expect(changedAt(apply(delivered, escalate(), ctx({ binding: as(NAV) })))).toEqual([null]);
   });
 });

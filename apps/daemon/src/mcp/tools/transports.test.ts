@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
+  ConstellationCommand,
   ConstellationFinding,
   ConstellationGraphSlice,
   ConstellationRejected,
@@ -98,6 +99,35 @@ for (const transport of ["http", "claude"] as const) {
                     worker: { hostId: "host-local", selection: { model: "model-Sol" } },
                     mergeConflictBase: "base",
                   },
+                });
+
+                const forgedAsk = await client.callTool({
+                  name: "ask",
+                  arguments: { text: "Ship now?", leadTurnId: "spoofed" },
+                });
+
+                expect(forgedAsk.isError).toBe(true);
+                expect(fake.calls).toHaveLength(1);
+
+                const question = await client.callTool({
+                  name: "ask",
+                  arguments: { text: "Ship now?" },
+                });
+
+                expect(question.isError).not.toBe(true);
+                expect(question.content).toEqual([
+                  {
+                    type: "text",
+                    text: "Question recorded for the user.\nRevision: 7\nNext: Continue any unblocked work. The answer arrives through Polaris.",
+                  },
+                ]);
+                expect(fake.calls[1]).toMatchObject({
+                  binding: { kind: "session", sessionId: leadBinding.sessionId },
+                  command: ConstellationCommand.cases.LeadAsk.make({
+                    constellationId: leadBinding.constellationId,
+                    text: "Ship now?",
+                    blocking: false,
+                  }),
                 });
                 deny = true;
 

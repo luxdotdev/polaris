@@ -5,7 +5,12 @@
  * Approvals already reach both as Needs You, so they aren't repeated here. A question routed to
  * the Navigator waits for it instead, until it escalates the question or is released (ADR 0124).
  */
-import { liveQuestions, type SessionId, waitsOnUser } from "@polaris/protocol";
+import {
+  LEAD_QUESTION_ATTEMPT_ID,
+  liveQuestions,
+  type SessionId,
+  waitsOnUser,
+} from "@polaris/protocol";
 import { Effect, Predicate, Stream } from "effect";
 import type { AutomaticInput, Notifier } from "../mcp/sessions/index.ts";
 import { type ConstellationRecord, graphEvent } from "../store/constellation.ts";
@@ -35,11 +40,14 @@ export const attentionOf = (record: ConstellationRecord): ReadonlyArray<Automati
     .map(({ attemptId, question }): AutomaticInput => {
       const asking = attempt(attemptId);
 
+      const asker =
+        attemptId === LEAD_QUESTION_ATTEMPT_ID ? "The Lead" : (asking?.taskId ?? "A worker");
+
       return {
         ...base,
         about: about(asking?.sessionId),
         id: `attention:${graph.id}:question:${attemptId}:${question.id}`,
-        title: cut(`${asking?.taskId ?? "A worker"} asks you`, 80),
+        title: cut(`${asker} asks you`, 80),
         body: cut(question.text, 400),
       };
     });

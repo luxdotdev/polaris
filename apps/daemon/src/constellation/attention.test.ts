@@ -10,6 +10,7 @@ import {
   ConstellationQuestion,
   ConstellationSettings,
   DomainEvent,
+  LEAD_QUESTION_ATTEMPT_ID,
   PlanOperation,
   ReviewAction,
   SessionId,
@@ -194,6 +195,46 @@ describe("attention under a Navigator (ADR 0124)", () => {
       expect(titles(record)).toEqual(["A asks you"]);
       // Nothing for the Navigator's next Watch Turn: the question is not its own.
       expect(record.watch?.asked.size).toBe(0);
+    }
+  );
+
+  test.each(["fallback", "escalation"] as const)(
+    "a Lead question identifies the Lead on %s",
+    (route) => {
+      const text = "Which data format should we use?";
+
+      const askedByLead = apply(
+        attached(dispatched()),
+        C.LeadAsk.make({ constellationId: CID, text, blocking: true }),
+        ctx({
+          binding: { kind: "session", sessionId: LEAD },
+          navigatorState: route === "fallback" ? "dormant" : "idle",
+        })
+      );
+
+      const record =
+        route === "fallback"
+          ? askedByLead
+          : apply(
+              askedByLead,
+              C.Escalate.make({
+                constellationId: CID,
+                attemptId: LEAD_QUESTION_ATTEMPT_ID,
+                questionId: "q1",
+              }),
+              asNavigator
+            );
+
+      expect(attentionOf(record)).toEqual([
+        {
+          sessionId: LEAD,
+          constellationId: CID,
+          about: [],
+          id: `attention:${CID}:question:${LEAD_QUESTION_ATTEMPT_ID}:q1`,
+          title: "The Lead asks you",
+          body: text,
+        },
+      ]);
     }
   );
 

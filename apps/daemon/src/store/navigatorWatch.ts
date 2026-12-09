@@ -1,110 +1,333 @@
-/** What the Navigator has been shown of its Lead, folded from the graph's own events (ADR 0124). */
-import type { ConstellationEvent, SessionId, TurnId } from "@polaris/protocol";
+/** What the Navigator is owed, folded from graph and Lead Session events (ADR 0124). */
+import type { ConstellationEvent, SessionId, Turn, TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
 
+type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
+
+export type WatchSteerPrefix = NonNullable<WatchedEvent["prefix"]>;
+
+interface SteerIntent {
+  readonly event: WatchedEvent;
+  readonly prefix: WatchSteerPrefix;
+  /** Exact folded ends, not a later Continue with the same Turn ID and timestamp. */
+  readonly turns: ReadonlyMap<TurnId, PendingLeadTurn>;
+}
+
+type RecoveredSteer = Pick<WatchSteerPrefix, "questionKeys" | "signalRevisions"> & {
+  readonly revision: number;
+  readonly turns: ReadonlyMap<TurnId, PendingLeadTurn>;
+};
+
 export interface NavigatorWatch {
+  readonly steer: SteerIntent | null;
+  readonly recoveredSteer: RecoveredSteer | null;
+  readonly refusedAfterSequence: number | null;
+  /** Ended Lead Turns not covered yet, even after they leave the Session snapshot. */
+  readonly pending: ReadonlyMap<TurnId, PendingLeadTurn>;
+  /** Exact Lead Turns that took a Navigator input, or their start times on older receipts. */
+  readonly replyInputs: ReadonlySet<string>;
+  /** Typed user questions filed by the Lead, and Lead ends checked as apparent questions. */
+  readonly filed: ReadonlySet<TurnId>;
+  readonly detected: ReadonlySet<string>;
   /** Lead Turns a Watch Turn already covered. */
   readonly watched: ReadonlySet<TurnId>;
   /** The graph revision the Navigator last saw: its attach, then each watch. */
   readonly revision: number;
-  /** Lead Turns a Navigator message started, by the Turn's start time. */
-  readonly messaged: ReadonlyMap<string, NavigatorExchange>;
-  /** Counts graph changes seen after a Navigator exchange: its epoch moves on with each. */
-  readonly epoch: number;
-  /** Questions routed to the Navigator since the last watch, as `userQuestionKey`. */
-  readonly asked: ReadonlySet<string>;
+  /** Questions routed to the Navigator since the last watch, by key and queue time. */
+  readonly asked: ReadonlyMap<string, string>;
+  /** Non-question signals since the last watch, by graph revision. */
+  readonly signals: ReadonlyMap<number, NavigatorSignal>;
+  /** A released Navigator still owed its final watch, without any graph authority. */
+  readonly final: { readonly sessionId: SessionId; readonly at: string } | null;
 }
 
-/** A Navigator message that started a Lead Turn. */
-export interface NavigatorExchange {
-  /** Exchanges with the same epoch had no graph change between them. */
-  readonly epoch: number;
-  /** When the graph first changed after it; null while it has not. */
-  readonly changedAt: string | null;
+interface PendingLeadTurn {
+  readonly endedAt: string;
+  readonly reply: boolean;
 }
 
-/** How `asked` names a Worker's question. */
+const replyStartKey = (sessionId: SessionId, at: string) => JSON.stringify([sessionId, at]);
+
+const replyTurnKey = (sessionId: SessionId, id: TurnId) => JSON.stringify([sessionId, "turn", id]);
+
+export const detectedQuestionKey = (turn: { readonly turnId: TurnId; readonly endedAt: string }) =>
+  JSON.stringify([turn.turnId, turn.endedAt]);
+
+export interface NavigatorSignal {
+  readonly cause:
+    | "escalation"
+    | "handover"
+    | "Lead message"
+    | "Loop stopped"
+    | "apparent user question";
+  readonly at: string;
+  readonly text?: string;
+  readonly immediate?: boolean;
+}
+
+const signalOf = (event: ConstellationEvent, at: string): NavigatorSignal | null => {
+  if (
+    Predicate.isTagged(event, "LeadChanged") ||
+    Predicate.isTagged(event, "LeadHandoverRequested")
+  )
+    return { cause: "handover", at };
+
+  if (Predicate.isTagged(event, "LoopStopped")) return { cause: "Loop stopped", at };
+
+  if (
+    Predicate.isTagged(event, "OperatorMessageSent") &&
+    event.by === "lead" &&
+    Predicate.isTagged(event.target, "Navigator")
+  )
+    return { cause: "Lead message", at, text: event.text };
+
+  return Predicate.isTagged(event, "QuestionEscalated") ||
+    Predicate.isTagged(event, "ClaimHandedUp") ||
+    Predicate.isTagged(event, "LoopHandedUp")
+    ? { cause: "escalation", at }
+    : null;
+};
+
+/** A Turn end is a Session fact, not a Constellation revision. */
+export const foldEndedLeadTurn = (watch: NavigatorWatch, turn: Turn): NavigatorWatch => {
+  const { id, endedAt } = turn;
+
+  if (endedAt === null || watch.watched.has(id) || watch.pending.has(id)) return watch;
+
+  const reply =
+    watch.replyInputs.has(replyTurnKey(turn.sessionId, id)) ||
+    watch.replyInputs.has(replyStartKey(turn.sessionId, turn.startedAt));
+
+  return { ...watch, pending: new Map(watch.pending).set(id, { endedAt, reply }) };
+};
+
+/** Continue reopens the same Turn ID: only its next end can join the digest. */
+export const foldReopenedLeadTurn = (watch: NavigatorWatch, id: TurnId): NavigatorWatch => {
+  if (!watch.pending.has(id) && !watch.watched.has(id)) return watch;
+  const pending = new Map(watch.pending);
+  const watched = new Set(watch.watched);
+  pending.delete(id);
+  watched.delete(id);
+
+  return { ...watch, pending, watched };
+};
+
 export const userQuestionKey = (attemptId: string, questionId: string) =>
   JSON.stringify([attemptId, questionId]);
 
+const coveredTurns = (watch: NavigatorWatch, intent: SteerIntent, recovered: boolean) => {
+  const pending = new Map(watch.pending);
+  const watched = new Set(watch.watched);
+  const replies = new Map<TurnId, PendingLeadTurn>();
+
+  for (const [turnId, ended] of intent.turns) {
+    if (pending.get(turnId) !== ended) continue;
+
+    if (recovered && ended.reply) replies.set(turnId, ended);
+    else {
+      pending.delete(turnId);
+      watched.add(turnId);
+    }
+  }
+
+  return { pending, watched, replies };
+};
+
+const coverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatch => {
+  const { pending, watched } = coveredTurns(watch, intent, false);
+  const { prefix } = intent;
+  const asked = new Map(watch.asked);
+  const signals = new Map(watch.signals);
+
+  for (const key of prefix.questionKeys) asked.delete(key);
+
+  for (const revision of prefix.signalRevisions) signals.delete(revision);
+
+  return {
+    ...watch,
+    steer: null,
+    pending,
+    watched,
+    asked,
+    signals,
+    revision: prefix.snapshotRevision,
+  };
+};
+
+const recoverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatch => {
+  const { pending, watched, replies } = coveredTurns(watch, intent, true);
+  const { questionKeys, signalRevisions, snapshotRevision } = intent.prefix;
+  const wake = replies.size > 0 || questionKeys.length > 0 || signalRevisions.length > 0;
+
+  return {
+    ...watch,
+    steer: null,
+    pending,
+    watched,
+    revision: wake ? watch.revision : snapshotRevision,
+    recoveredSteer: wake
+      ? { revision: intent.event.revision, turns: replies, questionKeys, signalRevisions }
+      : null,
+  };
+};
+
+const prepareSteer = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch => {
+  const { prefix } = event;
+
+  if (watch.steer !== null || watch.final !== null || prefix === undefined) return watch;
+  const turns = new Map<TurnId, PendingLeadTurn>();
+
+  for (const { turnId, endedAt } of prefix.turnEnds) {
+    const ended = watch.pending.get(turnId);
+
+    if (ended?.endedAt === endedAt) turns.set(turnId, ended);
+  }
+
+  return {
+    ...watch,
+    steer: { event, prefix, turns },
+    refusedAfterSequence: null,
+    recoveredSteer: null,
+  };
+};
+
+const foldSteer = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch => {
+  if (event.phase === "prepared") return prepareSteer(watch, event);
+  const { steer } = watch;
+
+  if (
+    steer === null ||
+    steer.event.revision !== event.preparedRevision ||
+    steer.event.navigatorSessionId !== event.navigatorSessionId ||
+    steer.event.turnId !== event.turnId
+  )
+    return watch;
+
+  if (event.phase === "refused")
+    return { ...watch, steer: null, refusedAfterSequence: event.refusedAfterSequence ?? null };
+
+  return event.phase === "recovered" ? recoverSteer(watch, steer) : coverSteer(watch, steer);
+};
+
+const covered = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch | null => {
+  if (event.steered && (event.phase !== undefined || event.preparedRevision !== undefined))
+    return foldSteer(watch, event);
+
+  if (watch.final !== null) return event.steered ? watch : null;
+  const seen = new Set(event.leadTurnIds);
+
+  return {
+    ...watch,
+    pending: new Map([...watch.pending].filter(([id]) => !seen.has(id))),
+    watched: new Set([...watch.watched, ...seen]),
+    revision: event.revision,
+    signals: new Map(),
+    asked: new Map(),
+    recoveredSteer: null,
+    refusedAfterSequence: null,
+  };
+};
+
 type OperatorMessage = Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>;
 
-/** Delivery and Navigator markers: they record that something was told, and change no Task. */
-const MARKERS: ReadonlySet<ConstellationEvent["_tag"]> = new Set([
-  "WorkerInputDelivered",
-  "OperatorMessageResolved",
-  "NotificationQueued",
-  "LeadNotified",
-  "NavigatorAttached",
-  "NavigatorReleased",
-  "NavigatorWatched",
-  "QuestionEscalated",
-  "AttemptStale",
-  "AttemptFresh",
-]);
+const foldReplyInput = (
+  watch: NavigatorWatch,
+  { sessionId, at, turnId }: Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>
+): NavigatorWatch => {
+  const key = turnId === undefined ? replyStartKey(sessionId, at) : replyTurnKey(sessionId, turnId);
+  const ended = turnId === undefined ? undefined : watch.pending.get(turnId);
 
-const changesGraph = (event: ConstellationEvent) =>
-  !MARKERS.has(event._tag) &&
-  !(Predicate.isTagged(event, "OperatorMessageSent") && event.by === "navigator");
+  return {
+    ...watch,
+    replyInputs: new Set([...watch.replyInputs, key]),
+    pending:
+      ended === undefined || turnId === undefined
+        ? watch.pending
+        : new Map(watch.pending).set(turnId, { ...ended, reply: true }),
+  };
+};
 
-/** The first graph change after each Navigator-started Lead Turn closes its entry and its epoch. */
-const changed = (watch: NavigatorWatch, at: string): NavigatorWatch =>
-  [...watch.messaged.values()].every((e) => e.changedAt !== null)
+const foldActiveWatch = (
+  watch: NavigatorWatch,
+  event: ConstellationEvent,
+  at: string,
+  lead: SessionId,
+  sent: ReadonlyMap<string, OperatorMessage>
+): NavigatorWatch => {
+  if (Predicate.isTagged(event, "NotificationQueued")) {
+    const { item } = event.notification;
+
+    if (!Predicate.isTagged(item, "Question")) return watch;
+
+    return {
+      ...watch,
+      filed: item.leadTurnId == null ? watch.filed : new Set([...watch.filed, item.leadTurnId]),
+      asked:
+        item.routedTo === "navigator"
+          ? new Map(watch.asked).set(userQuestionKey(item.attemptId, item.question.id), at)
+          : watch.asked,
+    };
+  }
+
+  if (
+    Predicate.isTagged(event, "WorkerInputDelivered") &&
+    event.sessionId === lead &&
+    sent.get(event.id)?.by === "navigator"
+  )
+    return foldReplyInput(watch, event);
+
+  if (Predicate.isTagged(event, "OperatorMessageSent") && event.detectedQuestion !== undefined)
+    return {
+      ...watch,
+      detected: new Set([...watch.detected, detectedQuestionKey(event.detectedQuestion)]),
+      signals: new Map(watch.signals).set(event.revision, {
+        cause: "apparent user question",
+        at,
+        text: event.text,
+        immediate: true,
+      }),
+    };
+
+  const signal = signalOf(event, at);
+
+  return signal === null
     ? watch
-    : {
-        ...watch,
-        epoch: watch.epoch + 1,
-        messaged: new Map(
-          [...watch.messaged].map(([start, e]) => [start, { ...e, changedAt: e.changedAt ?? at }])
-        ),
-      };
+    : { ...watch, signals: new Map(watch.signals).set(event.revision, signal) };
+};
 
 export const foldNavigatorWatch = (
   watch: NavigatorWatch | null,
   event: ConstellationEvent,
   at: string,
-  leadSessionId: SessionId,
-  before: { readonly sentMessages: ReadonlyMap<string, OperatorMessage> }
+  lead: SessionId,
+  sent: ReadonlyMap<string, OperatorMessage>
 ): NavigatorWatch | null => {
   if (Predicate.isTagged(event, "NavigatorAttached"))
     return {
+      pending: new Map(),
+      replyInputs: new Set(),
+      steer: null,
+      recoveredSteer: null,
+      refusedAfterSequence: null,
+      filed: new Set(),
+      detected: new Set(),
       watched: new Set(),
       revision: event.revision,
-      messaged: new Map(),
-      epoch: 0,
-      asked: new Set(),
+      signals: new Map(),
+      asked: new Map(),
+      final: null,
     };
 
-  if (watch === null || Predicate.isTagged(event, "NavigatorReleased")) return null;
+  if (watch === null) return null;
 
-  if (Predicate.isTagged(event, "NavigatorWatched"))
-    return {
-      ...watch,
-      watched: new Set([...watch.watched, ...event.leadTurnIds]),
-      revision: event.revision,
-      asked: new Set(),
-    };
+  if (Predicate.isTagged(event, "NavigatorWatched")) return covered(watch, event);
 
-  if (Predicate.isTagged(event, "NotificationQueued")) {
-    const { item } = event.notification;
+  if (watch.final !== null) return watch;
 
-    return Predicate.isTagged(item, "Question") && item.routedTo === "navigator"
-      ? {
-          ...watch,
-          asked: new Set([...watch.asked, userQuestionKey(item.attemptId, item.question.id)]),
-        }
-      : watch;
-  }
+  if (Predicate.isTagged(event, "NavigatorReleased"))
+    return event.finalWatch === true
+      ? { ...watch, final: { sessionId: event.sessionId, at } }
+      : null;
 
-  if (
-    Predicate.isTagged(event, "WorkerInputDelivered") &&
-    event.sessionId === leadSessionId &&
-    before.sentMessages.get(event.id)?.by === "navigator"
-  )
-    return {
-      ...watch,
-      messaged: new Map([...watch.messaged, [event.at, { epoch: watch.epoch, changedAt: null }]]),
-    };
-
-  return changesGraph(event) ? changed(watch, at) : watch;
+  return foldActiveWatch(watch, event, at, lead, sent);
 };

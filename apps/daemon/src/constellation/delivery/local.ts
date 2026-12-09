@@ -79,6 +79,7 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   const owner = yield* ConstellationOwner;
   const canSteer = yield* effects.canSteer(input.sessionId);
   let steering = false;
+  let steeredInto: TurnId | undefined;
   let busy = false;
 
   const result = yield* store.commit({
@@ -90,9 +91,9 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
         if (target === null) return [];
         const { graph, record, blocked } = target;
         const turn = newTurn(record.session, input.text, new Date().toISOString());
-        const working = record.turns.some((t) => t.status === "working");
+        const working = record.turns.find((t) => t.status === "working");
 
-        if (mode === "send" && working) {
+        if (mode === "send" && working !== undefined) {
           busy = true;
 
           return [];
@@ -102,7 +103,7 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
           const attempt = graph.graph.attempts.findLast((a) => a.sessionId === input.sessionId);
 
           if (
-            !working ||
+            working === undefined ||
             !canSteer ||
             (attempt !== undefined && !(yield* startupReceipted(store, attempt.id)))
           )
@@ -119,11 +120,11 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
           record.turns.at(-1)?.id === proof.turnId &&
           record.turns.at(-1)?.endedAt === proof.at;
 
-        if (!working && !takesDelivery(record, turn) && !recoveredBlock) return [];
+        if (working === undefined && !takesDelivery(record, turn) && !recoveredBlock) return [];
 
         const session = decideSession(
           record,
-          working
+          working !== undefined
             ? { type: "turn.steer", canSteer, takesAttachments: true }
             : { type: "turn.send", turn }
         );
@@ -131,8 +132,9 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
         if (session.rejection !== null) return [];
 
         // A steer is marked delivered only once the Harness takes it (ENG-1156).
-        if (working) {
+        if (working !== undefined) {
           steering = true;
+          steeredInto = leadInputTurn(graph, input, working.id);
 
           return [];
         }
@@ -144,8 +146,8 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   if (busy) return "busy" satisfies DeliveryResult;
 
   if (steering) {
-    if (!(yield* effects.steer(input.sessionId, input.text))) return "busy";
-    yield* markSteered(id, input);
+    if (!(yield* effects.steer(input.sessionId, input.text, steeredInto))) return "busy";
+    yield* markSteered(id, input, steeredInto);
 
     return "delivered";
   }
@@ -158,15 +160,28 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   return "delivered";
 });
 
+const leadInputTurn = (graph: ConstellationRecord, input: PendingInput, turnId?: TurnId) =>
+  graph.graph.leadSessionId === input.sessionId ? turnId : undefined;
+
 const delivered = (
   graph: ConstellationRecord,
   input: PendingInput,
   turnEvents: ReadonlyArray<DomainEvent>,
-  at: string
+  at: string,
+  steeredInto?: TurnId
 ) => {
+  const turnId = steeredInto ?? leadInputTurn(graph, input, startedTurn(turnEvents)?.id);
+
+  const receipt = {
+    type: "inputDelivered",
+    id: input.id,
+    sessionId: input.sessionId,
+    turnEvents,
+  } satisfies ConstellationJournalInput;
+
   const decision = decideConstellationJournal(
     graph,
-    { type: "inputDelivered", id: input.id, sessionId: input.sessionId, turnEvents },
+    turnId === undefined ? receipt : { ...receipt, turnId },
     journalContext(graph, at)
   );
 
@@ -176,7 +191,11 @@ const delivered = (
 };
 
 /** Records a steer the Harness took; an input no longer pending was already marked. */
-const markSteered = Effect.fnUntraced(function* (id: ConstellationId, input: PendingInput) {
+const markSteered = Effect.fnUntraced(function* (
+  id: ConstellationId,
+  input: PendingInput,
+  turnId?: TurnId
+) {
   const store = yield* EventStore;
 
   yield* store.commit({
@@ -187,7 +206,7 @@ const markSteered = Effect.fnUntraced(function* (id: ConstellationId, input: Pen
       return graph === undefined ||
         !pendingInputs(graph).some((i) => i.id === input.id && i.sessionId === input.sessionId)
         ? Effect.succeed([])
-        : delivered(graph, input, [], new Date().toISOString());
+        : delivered(graph, input, [], new Date().toISOString(), turnId);
     },
   });
 });

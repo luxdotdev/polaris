@@ -16,6 +16,12 @@ module constellations {
     command: bool, runId: int, runs: int, runOn: Set[int], runHead: int, spawned: bool }
   type Delivery = { id: int, lead: int }
   type Recovery = { attempt: int, interruption: int }
+  type WatchKey = { id: int, navigator: int, final: bool, turns: Set[int], since: int, prompt: int }
+  type WatchExecution = { key: WatchKey, state: str, received: bool, notified: bool }
+  type WatchReceipt = { navigator: int, turns: Set[int], steered: bool, watch: int, at: int, retry: int }
+  type SteerKey = { id: int, navigator: int, turn: int, turns: Set[int] }
+  type SteerIntent = { key: SteerKey, ends: int -> int, questions: Set[int], signals: int, at: int, proof: bool }
+  type SteerReceipt = { key: SteerKey, outcome: str }
   type EventKind =
     | TaskDeclared({ task: int, deps: Set[int], parent: int, gate: bool })
     | TaskEdited({ task: int, deps: Set[int], parent: int, gate: bool })
@@ -59,9 +65,19 @@ module constellations {
     | InspectionRecorded({ inspection: int, route: str })
     | InspectionEnded({ inspection: int, cause: str })
     | NavigatorAttached(int)
-    | NavigatorReleased({ session: int, reason: str })
-    | LeadTurnEnded(int)
-    | NavigatorWatched({ navigator: int, turns: Set[int], steered: bool, turn: bool })
+    | NavigatorReleased({ session: int, reason: str, finalWatch: bool })
+    | LeadTurnEnded({ id: int, at: int, reply: bool })
+    | LeadTurnReopened(int)
+    | LeadReplyInput(int)
+    | NavigatorMessaged
+    | NavigatorProseQuestion(int)
+    | NavigatorWatched(WatchReceipt)
+    | WatchSteerPrepared(SteerIntent)
+    | WatchSteerSettled(SteerReceipt)
+    | WatchTurnStarted({ key: WatchKey, commanded: bool, clean: bool })
+    | WatchTurnEnded({ key: WatchKey, state: str })
+    | WatchTurnSuperseded(int)
+    | FinalWatchNotified(int)
     | QuestionEscalated(int)
     | QuestionAnswered({ id: int, by: str })
     | LoopDeclared({ task: int, cap: int, auto: bool, command: bool })
@@ -98,7 +114,11 @@ module constellations {
     holders: Set[int], requests: List[int], grants: List[int], capacity: int, canceled: Set[int],
     inspections: List[Inspection],
     leases: Set[int],
-    navigator: int, unwatched: Set[int], watched: Set[int], watches: int, routed: Set[int],
+    navigator: int, finalNav: int, unwatched: Set[int], watched: Set[int], watches: int, routed: Set[int],
+    endTimes: int -> int, replyTurns: Set[int], navSignal: int,
+    watchExecutions: int -> WatchExecution, lastWatch: int,
+    steer: SteerIntent, reopened: Set[int],
+    retryWatch: int, retryTurns: Set[int], retryQuestions: Set[int], retrySignal: bool,
     escalated: Set[int], answers: int -> str,
     loops: int -> Loop,
     holds: int -> Hold,
@@ -112,6 +132,9 @@ module constellations {
   // A Stopped notice for Attempt a is notification STOPPED + a, apart from the settle ids (10 + 2a).
   pure val STOPPED = 100
   pure val emptyTask = { declared: false, deps: Set(), parent: -1, gate: false, canceled: false, revision: 0, round: 0 }
+  pure val noSteer: SteerIntent = {
+    key: { id: -1, navigator: -1, turn: -1, turns: Set() }, ends: Map(), questions: Set(), signals: 0, at: 0, proof: false,
+  }
   pure val empty: View = {
     tasks: TASKS.mapBy(_ => emptyTask), attempts: [], lead: 0, state: "planning",
     handoverRequest: -1, handoverFrom: -1, stale: Set(), inputs: [],
@@ -121,7 +144,10 @@ module constellations {
     promotions: [], notes: Map(), deliveries: [], steers: 0, audited: Set(), slotAudited: Set(), applied: [], recoveries: [],
     waiters: [], holders: Set(), requests: [], grants: [], capacity: CAPACITY, canceled: Set(), leases: Set(),
     inspections: [], loops: Map(), holds: Map(),
-    navigator: -1, unwatched: Set(), watched: Set(), watches: 0, routed: Set(), escalated: Set(), answers: Map(),
+    navigator: -1, finalNav: -1, unwatched: Set(), watched: Set(), watches: 0, routed: Set(),
+    endTimes: Map(), replyTurns: Set(), navSignal: 0, escalated: Set(), answers: Map(),
+    steer: noSteer, reopened: Set(), retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignal: false,
+    watchExecutions: Map(), lastWatch: -1,
   }
 // The event log is durable; projections and pending notification IDs are always re-folded.
   pure def claimable(v: View, a: int, sha: int): bool = v.attempts.indices().contains(a) and
@@ -165,7 +191,7 @@ module constellations {
         approvals: v.approvals.select(a => a != p.attempt),
         handups: v.handups.select(a => a != p.attempt), nudges: v.nudges.select(a => a != p.attempt) }
     | ClaimApproved(a) => { ...change(v, a, v.attempts[a].status, v.attempts[a].sha), approvals: v.approvals.append(a) }
-    | ClaimHandedUp(a) => { ...change(v, a, v.attempts[a].status, v.attempts[a].sha), handups: v.handups.append(a) }
+    | ClaimHandedUp(a) => { ...change(v, a, v.attempts[a].status, v.attempts[a].sha), handups: v.handups.append(a), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | AttemptBlocked(p) => { ...change(v, p.attempt, "blocked", v.attempts[p.attempt].sha), blocks: v.blocks.put(p.attempt, p.on), leases: v.leases.exclude(Set(p.attempt)) }
     | AttemptUnblocked(p) => { ...change(v, p.attempt, "working", v.attempts[p.attempt].sha), blocks: v.blocks.keys().exclude(Set(p.attempt)).mapBy(a => v.blocks.get(a)), nudges: v.nudges.select(a => a != p.attempt),
         leases: v.leases.exclude(Set(p.attempt)) }
@@ -180,9 +206,9 @@ module constellations {
     | FirstTurnStarted(a) => { ...v, firstTurns: v.firstTurns.append(a), leases: v.leases.exclude(Set(a)) }
     | AttemptSettled(p) => change(v, p.attempt, p.outcome, v.attempts[p.attempt].sha)
     | GatePromoted(t) => { ...v, promotions: v.promotions.append(t), tasks: v.tasks.set(t, { ...v.tasks.get(t), revision: v.tasks.get(t).revision + 1 }) }
-    | LeadHandoverRequested(p) => { ...v, handoverRequest: p.id, handoverFrom: p.from }
+    | LeadHandoverRequested(p) => { ...v, handoverRequest: p.id, handoverFrom: p.from, navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | LeadHandoverCancelled(id) => if (v.handoverRequest == id) { ...v, handoverRequest: -1, handoverFrom: -1 } else v
-    | LeadChanged(p) => { ...v, lead: p.to, handoverRequest: -1, handoverFrom: -1 }
+    | LeadChanged(p) => { ...v, lead: p.to, handoverRequest: -1, handoverFrom: -1, navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | AttemptInterrupted(p) => { ...v, proofs: if (p.eligible) v.proofs.union(Set({ attempt: p.attempt, interruption: p.interruption })) else v.proofs,
         leases: if (p.interruption >= 2 and v.recoveries.indices().exists(r => v.recoveries[r].attempt == p.attempt)) v.leases.union(Set(p.attempt)) else v.leases }
     | AttemptStale(a) => { ...v, stale: v.stale.union(Set(a)) }
@@ -216,12 +242,44 @@ module constellations {
     | InspectionRecorded(p) => settleInspection(v, p.inspection, if (p.route == "lead") "approved" else p.route)
     | InspectionEnded(p) => settleInspection(v, p.inspection, if (p.cause == "lost") "lost" else "superseded")
     | NavigatorAttached(s) => { ...v, navigator: s }
-    // A release ends the open window: no Watch Turn follows it.
-    | NavigatorReleased(_) => { ...v, navigator: -1, unwatched: Set(), routed: Set() }
-    | LeadTurnEnded(t) => if (v.navigator >= 0) { ...v, unwatched: v.unwatched.union(Set(t)) } else v
-    | NavigatorWatched(p) => { ...v, unwatched: v.unwatched.exclude(p.turns), watched: v.watched.union(p.turns), watches: v.watches + 1, routed: Set() }
-    | QuestionEscalated(id) => { ...v, escalated: v.escalated.union(Set(id)) }
-    | QuestionAnswered(p) => { ...v, answers: v.answers.put(p.id, p.by) }
+    // A new completion releases authority but leaves one final watch due.
+    | NavigatorReleased(p) => if (p.finalWatch)
+        { ...v, navigator: -1, finalNav: p.session, routed: Set() }
+      else { ...v, navigator: -1, unwatched: Set(), routed: Set(), navSignal: 0, endTimes: Map() }
+    | LeadTurnEnded(p) => if (v.navigator >= 0) { ...v, unwatched: v.unwatched.union(Set(p.id)),
+        endTimes: v.endTimes.put(p.id, p.at), replyTurns: if (p.reply) v.replyTurns.union(Set(p.id)) else v.replyTurns } else v
+    | LeadReplyInput(id) => { ...v, replyTurns: v.replyTurns.union(Set(id)),
+        reopened: if (v.unwatched.contains(id)) v.reopened.union(Set(id)) else v.reopened,
+        retryTurns: v.retryTurns.exclude(Set(id)) }
+    | LeadTurnReopened(id) => if (v.navigator >= 0) { ...v, unwatched: v.unwatched.exclude(Set(id)),
+        watched: v.watched.exclude(Set(id)), endTimes: v.endTimes.keys().exclude(Set(id)).mapBy(t => v.endTimes.get(t)),
+        reopened: v.reopened.union(Set(id)), retryTurns: v.retryTurns.exclude(Set(id)) } else v
+    | NavigatorMessaged => { ...v, navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
+    | NavigatorProseQuestion(_) => { ...v, navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
+    | NavigatorWatched(p) => if (p.steered and v.finalNav >= 0) v else {
+        ...v, unwatched: v.unwatched.exclude(p.turns), watched: v.watched.union(p.turns),
+        watches: v.watches + 1, routed: Set(), finalNav: -1, endTimes: Map(), navSignal: 0,
+        retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignal: false,
+        watchExecutions: if (v.watchExecutions.keys().contains(p.watch))
+          v.watchExecutions.set(p.watch, { ...v.watchExecutions.get(p.watch), received: true }) else v.watchExecutions }
+    | WatchSteerPrepared(p) => { ...v, steer: p, reopened: Set(),
+        retryWatch: -1, retryTurns: Set(), retryQuestions: Set(), retrySignal: false }
+    | WatchSteerSettled(p) => settleSteer(v, p.outcome)
+    | WatchTurnStarted(p) => {
+        val id = p.key.id
+        val turn = if (v.watchExecutions.keys().contains(id)) v.watchExecutions.get(id)
+          else { key: p.key, state: "none", received: false, notified: false }
+        { ...v, lastWatch: id, watchExecutions: v.watchExecutions.put(id, { ...turn, state: "working" }) }
+      }
+    | WatchTurnEnded(p) => if (v.watchExecutions.keys().contains(p.key.id)) {
+        ...v, watchExecutions: v.watchExecutions.set(p.key.id, { ...v.watchExecutions.get(p.key.id), state: p.state }),
+      } else v
+    | WatchTurnSuperseded(id) => if (v.lastWatch == id) { ...v, lastWatch: -1 } else v
+    | FinalWatchNotified(id) => if (v.watchExecutions.keys().contains(id)) {
+        ...v, watchExecutions: v.watchExecutions.set(id, { ...v.watchExecutions.get(id), notified: true }),
+      } else v
+    | QuestionEscalated(id) => { ...v, escalated: v.escalated.union(Set(id)), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
+    | QuestionAnswered(p) => { ...v, answers: v.answers.put(p.id, p.by), routed: v.routed.exclude(Set(p.id)) }
     // Loops (ADR 0122): no Loop event touches a Task's deps or parent, so Rounds never change an edge.
     | LoopDeclared(p) => { ...v, loops: v.loops.put(p.task,
         if (v.loops.keys().contains(p.task)) { ...v.loops.get(p.task), cap: p.cap, auto: p.auto, command: p.command }
@@ -238,14 +296,35 @@ module constellations {
     | LoopCheckSettled(p) => setLoop(v, p.task, { ...v.loops.get(p.task), runId: -1, runOn: Set(), runHead: -1, spawned: false })
     | LoopRoundStarted(p) => setLoop(v, p.task, { ...v.loops.get(p.task), round: p.round, status: "running", checked: false, handed: false })
     | LoopExited(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: "exited" })
-    | LoopStopped(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: if (p.cause == "cap") "capped" else "unchecked" })
+    | LoopStopped(p) => { ...setLoop(v, p.task, { ...v.loops.get(p.task), status: if (p.cause == "cap") "capped" else "unchecked" }),
+        navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | LoopCapRaised(p) => setLoop(v, p.task, { ...v.loops.get(p.task), cap: p.cap })
     | LoopRecheckRequested(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: "running", checked: false, handed: false })
     | LoopEnded(p) => setLoop(v, p.task, { ...v.loops.get(p.task), status: "ended", handed: false })
-    | LoopHandedUp(p) => setLoop(v, p.task, { ...v.loops.get(p.task), handed: true })
+    | LoopHandedUp(p) => { ...setLoop(v, p.task, { ...v.loops.get(p.task), handed: true }), navSignal: v.navSignal + (if (v.navigator >= 0) 1 else 0) }
     | FixMapped(p) => { ...v, tasks: v.tasks.set(p.task, { ...v.tasks.get(p.task), round: p.round }) }
     // The runtime's own stamp on an Attempt; the fold derives the Round, and `roundStampsMatch` compares.
     | RoundStamped(_) => v
+  }
+  // A receipt can cover only the captured Turn ends; a Continue can replace even an identical end time.
+  pure def steerEnds(v: View): Set[int] = v.steer.ends.keys().intersect(v.unwatched).exclude(v.reopened)
+    .filter(id => v.endTimes.get(id) == v.steer.ends.get(id))
+  pure def settleSteer(v: View, outcome: str): View = {
+    val ends = steerEnds(v)
+    val accepted = outcome == "accepted"
+    val recovered = outcome == "recovered"
+    val covered = if (accepted) ends else if (recovered) ends.exclude(v.replyTurns) else Set()
+    { ...v, steer: noSteer, reopened: Set(),
+      unwatched: v.unwatched.exclude(covered), watched: v.watched.union(covered),
+      endTimes: v.endTimes.keys().exclude(covered).mapBy(id => v.endTimes.get(id)),
+      routed: if (accepted) v.routed.exclude(v.steer.questions) else v.routed,
+      navSignal: if (accepted) v.navSignal - v.steer.signals else v.navSignal,
+      watches: v.watches + (if (accepted) 1 else 0),
+      retryWatch: if (recovered) v.steer.key.id else v.retryWatch,
+      retryTurns: if (recovered) ends.intersect(v.replyTurns) else v.retryTurns,
+      retryQuestions: if (recovered) v.steer.questions else v.retryQuestions,
+      retrySignal: if (recovered) v.steer.signals > 0 else v.retrySignal,
+    }
   }
   pure def setLoop(v: View, l: int, loop: Loop): View = { ...v, loops: v.loops.put(l, loop) }
   pure def foldEvents(events: List[Event]): View = events.foldl(empty, (v, e) => apply(v, e.kind))
@@ -620,16 +699,34 @@ module constellations {
   pure def escalateEvents(v: View, id: int, caller: int): List[EventKind] =
     if (constellationOpen(v.state) and v.navigator >= 0 and caller == v.navigator and toUser(askKind(v, id))
       and unanswered(v, id) and not(v.escalated.contains(id))) [QuestionEscalated(id)] else []
-  // A window opens with a Lead Turn's end or a question routed to the Navigator, which never wakes
-  // the Lead. One Watch Turn takes it whole: every Lead Turn that ended since the last one.
-  pure def watchEvents(v: View, steered: bool, live: bool): List[EventKind] =
-    if (v.navigator >= 0 and live and (v.unwatched != Set() or v.routed != Set()))
-      [NavigatorWatched({ navigator: v.navigator, turns: v.unwatched, steered: steered, turn: true })] else []
+  pure val DIGEST_CEILING = 1800000
+  pure def retryId(v: View): int = if (v.retryTurns.intersect(v.unwatched) != Set()
+    or v.retryQuestions.exists(id => unanswered(v, id)) or v.retrySignal) v.retryWatch else -1
+  pure def watchRecipient(v: View): int = if (v.finalNav >= 0) v.finalNav else v.navigator
+  pure def watchDue(v: View, at: int): bool = v.finalNav >= 0 or v.navSignal > 0 or v.routed != Set()
+    or v.replyTurns.intersect(v.unwatched) != Set()
+    or v.endTimes.keys().exists(t => at >= v.endTimes.get(t) + DIGEST_CEILING)
+  pure def watchState(v: View): str = if (v.lastWatch < 0) "none" else v.watchExecutions.get(v.lastWatch).state
+  pure def watchKey(v: View, id: int): WatchKey = {
+    id: id, navigator: watchRecipient(v), final: v.finalNav >= 0, turns: v.unwatched, since: 0, prompt: 0,
+  }
+  pure def pairedWatch(key: WatchKey, at: int, retry: int): List[EventKind] = [
+    WatchTurnStarted({ key: key, commanded: false, clean: true }),
+    NavigatorWatched({ navigator: key.navigator, turns: key.turns, steered: false, watch: key.id, at: at, retry: retry }),
+  ]
+  // The runner owns the short signal debounce; the routine ceiling is measured from the log.
+  pure def watchEvents(v: View, live: bool, at: int, id: int): List[EventKind] =
+    if (watchRecipient(v) >= 0 and live and watchDue(v, at) and v.steer.key.id < 0
+      and watchState(v) != "interrupted") pairedWatch(watchKey(v, id), at, retryId(v)) else []
 
   var log: List[Event]
   // The Navigator's Session State is the Session machine's: `away` is Dormant, Failed or Limited.
   // `missed` remembers the Lead Turns that ended meanwhile, for `witnessCatchUp` only.
-  var nav: { away: bool, missed: Set[int] }
+  type NavigatorRuntime = {
+    away: bool, missed: Set[int], dispatch: int, sent: List[int],
+    ready: bool, launch: int, launched: List[int],
+  }
+  var nav: NavigatorRuntime
   var offline: Set[int]
   var appConnected: bool
   var ownerAvailable: bool
@@ -641,12 +738,13 @@ module constellations {
 
   action init = all { log' = [], offline' = Set(), appConnected' = true,
     ownerAvailable' = true, outbox' = Map(), interruptions' = Map(),
-    nav' = { away: false, missed: Set() } }
-  action commit(host: str, events: List[EventKind]): bool = all {
+    nav' = { away: false, missed: Set(), dispatch: -1, sent: [], ready: true, launch: -1, launched: [] } }
+  action commitWithNav(host: str, events: List[EventKind], nextNav: NavigatorRuntime): bool = all {
     log' = if (host == OWNER and ownerAvailable) events.foldl(log, (acc, e) => acc.append({ host: host, kind: e })) else log,
     offline' = offline, appConnected' = appConnected, ownerAvailable' = ownerAvailable,
-    outbox' = outbox, interruptions' = interruptions, nav' = nav,
+    outbox' = outbox, interruptions' = interruptions, nav' = nextNav,
   }
+  action commit(host: str, events: List[EventKind]): bool = commitWithNav(host, events, nav)
   action replay(events: List[Event]): bool = all {
     log' = log.concat(events), offline' = offline, appConnected' = appConnected,
     ownerAvailable' = ownerAvailable, outbox' = outbox, interruptions' = interruptions, nav' = nav,
@@ -810,7 +908,7 @@ module constellations {
   pure def stateEvents(v: View, target: str): List[EventKind] =
     if (not(lifecycleTransition(v.state, target))) []
     else if (v.navigator >= 0 and not(constellationOpen(target)))
-      [ConstellationStateChanged(target), NavigatorReleased({ session: v.navigator, reason: releaseReason(target) })]
+      [ConstellationStateChanged(target), NavigatorReleased({ session: v.navigator, reason: releaseReason(target), finalWatch: true })]
     else [ConstellationStateChanged(target)]
   action setState(s: str): bool = commit(OWNER, stateEvents(view, s))
   action recordInterruption(a: int, stopRequested: bool): bool = all {
@@ -832,7 +930,7 @@ module constellations {
     recover(a)
   }
   action restart = all { log' = log, offline' = offline, appConnected' = appConnected,
-    ownerAvailable' = true, outbox' = outbox, interruptions' = interruptions, nav' = nav }
+    ownerAvailable' = true, outbox' = outbox, interruptions' = interruptions, nav' = { ...nav, dispatch: -1, ready: false, launch: -1 } }
   action availability(app: bool, owner: bool, stale: Set[int]): bool = all {
     log' = log, offline' = stale, appConnected' = app, ownerAvailable' = owner,
     outbox' = outbox, interruptions' = interruptions, nav' = nav,
@@ -858,23 +956,75 @@ module constellations {
   action note(t: int, caller: int): bool = commit(OWNER, noteEvents(view, t, caller))
   // --- Navigator (ADR 0124) ---
   action attachNavigator(s: int): bool = commit(OWNER, attachEvents(view, s))
-  // A Lead Turn's end opens the window, or joins the open one. It is the Session's fact, not a graph event.
-  action leadTurnEnd(id: int): bool = {
+  // A routine Lead Turn joins the digest but does not open the short wake window.
+  action leadTurnEndAs(id: int, at: int, reply: bool): bool = {
     val ends = ownerAvailable and view.navigator >= 0 and not(view.unwatched.union(view.watched).contains(id))
     all {
-      log' = if (ends) log.append({ host: OWNER, kind: LeadTurnEnded(id) }) else log,
+      log' = if (ends) log.append({ host: OWNER, kind: LeadTurnEnded({ id: id, at: at, reply: reply }) }) else log,
       nav' = if (ends and nav.away) { ...nav, missed: nav.missed.union(Set(id)) } else nav,
       offline' = offline, appConnected' = appConnected, ownerAvailable' = ownerAvailable,
       outbox' = outbox, interruptions' = interruptions,
     }
   }
+  action leadTurnEndAt(id: int, at: int): bool = leadTurnEndAs(id, at, false)
+  action leadTurnEnd(id: int): bool = leadTurnEndAt(id, 0)
+  action leadReplyInput(id: int): bool = commit(OWNER, if (view.navigator >= 0) [LeadReplyInput(id)] else [])
+  action leadTurnReopen(id: int): bool = commit(OWNER,
+    if (view.navigator >= 0 and view.unwatched.union(view.watched).contains(id)) [LeadTurnReopened(id)] else [])
   action navigatorAvailability(away: bool): bool = all {
     nav' = { ...nav, away: away }, log' = log, offline' = offline, appConnected' = appConnected,
     ownerAvailable' = ownerAvailable, outbox' = outbox, interruptions' = interruptions,
   }
+  // A working Watch left by a crash must first be marked interrupted by Session recovery.
+  action daemonReady = commitWithNav(OWNER, [], { ...nav, ready: nav.ready or watchState(view) != "working" })
+  // Both fresh and continued Watch Turns hand the committed ID to the same Harness submission path.
+  action commitWatchStart(id: int, events: List[EventKind]): bool =
+    if (nav.ready and ownerAvailable and nav.launch < 0 and events.length() > 0)
+      commitWithNav(OWNER, events, { ...nav, launch: id }) else commit(OWNER, [])
   // No Turn starts on a Navigator that is away: the window stays open until it returns.
-  action watchAs(steered: bool): bool = commit(OWNER, watchEvents(view, steered, not(nav.away)))
-  action watch = watchAs(false)
+  action watchAt(at: int): bool = commitWatchStart(log.length(), watchEvents(view, not(nav.away), at, log.length()))
+  action launchWatch = commitWithNav(OWNER, [],
+    if (nav.ready and ownerAvailable and nav.launch >= 0 and nav.launch == view.lastWatch and watchState(view) == "working")
+      { ...nav, launched: nav.launched.append(nav.launch), launch: -1 } else nav)
+  action watch = watchAt(0)
+  action messageNavigator = commit(OWNER, if (view.navigator >= 0 and constellationOpen(view.state)) [NavigatorMessaged] else [])
+  action watchCeiling = watchAt(DIGEST_CEILING)
+  action prepareWatchSteer(id: int, turn: int, at: int): bool =
+    if (nav.ready and ownerAvailable and not(nav.away) and view.navigator >= 0 and view.steer.key.id < 0
+      and retryId(view) < 0 and id >= 0 and watchDue(view, at) and not(steerIdUsed(id)))
+      commitWithNav(OWNER, [WatchSteerPrepared({
+        key: { id: id, navigator: view.navigator, turn: turn, turns: view.unwatched },
+        ends: view.endTimes, questions: view.routed, signals: view.navSignal, at: at, proof: true,
+      })], { ...nav, dispatch: id }) else commit(OWNER, [])
+  // Only the live preparation can send. Startup settles an ambiguous intent without resending it.
+  action sendWatchSteer = commitWithNav(OWNER, [],
+    if (nav.dispatch >= 0 and nav.dispatch == view.steer.key.id and not(has(nav.sent, nav.dispatch)))
+      { ...nav, sent: nav.sent.append(nav.dispatch) } else nav)
+  action settleWatchSteer(outcome: str): bool = commitWithNav(OWNER,
+    if (ownerAvailable and view.steer.key.id >= 0 and
+      (outcome == "recovered" and nav.dispatch < 0 or Set("accepted", "refused").contains(outcome)
+        and nav.dispatch == view.steer.key.id and has(nav.sent, nav.dispatch)))
+      [WatchSteerSettled({ key: view.steer.key, outcome: outcome })] else [],
+    if (ownerAvailable and Set("accepted", "refused").contains(outcome) and has(nav.sent, nav.dispatch))
+      { ...nav, dispatch: -1 } else nav)
+  val watchLaunched = nav.ready and nav.launch < 0 and nav.launched.length() > 0
+    and nav.launched[nav.launched.length() - 1] == view.lastWatch
+  action endWatch(state: str): bool =
+    if (ownerAvailable and watchState(view) == "working"
+      and (state == "completed" and watchLaunched or Set("failed", "interrupted", "stopped").contains(state)))
+      commitWithNav(OWNER, [WatchTurnEnded({ key: view.watchExecutions.get(view.lastWatch).key, state: state })], { ...nav, launch: -1 })
+    else commit(OWNER, [])
+  // daemon.recover records the eligible interruption. It neither reopens the Turn nor launches a Harness.
+  action prepareWatchRecovery = if (not(nav.ready)) endWatch("interrupted") else commit(OWNER, [])
+  action continueWatch(id: int): bool = commitWatchStart(id,
+    if (view.lastWatch == id and watchState(view) == "interrupted")
+      [WatchTurnStarted({ key: view.watchExecutions.get(id).key, commanded: false, clean: true })] else [])
+  action recoverWatch = continueWatch(view.lastWatch)
+  action supersedeWatch = commit(OWNER, if (watchState(view) == "interrupted") [WatchTurnSuperseded(view.lastWatch)] else [])
+  // The deterministic notify command ID is derived from the Turn ID, not the execution of the Turn.
+  action notifyFinalWatch = commit(OWNER,
+    if (watchLaunched and watchState(view) == "working" and view.watchExecutions.get(view.lastWatch).key.final
+      and not(view.watchExecutions.get(view.lastWatch).notified)) [FinalWatchNotified(view.lastWatch)] else [])
   action askUser(a: int, id: int): bool = commit(OWNER,
     if (view.attempts.indices().contains(a) and active(view.attempts[a]) and not(view.notes.keys().contains(id)))
     [NotificationQueued({ id: id, kind: userQuestionKind(view, not(nav.away)) })] else [])
@@ -882,6 +1032,12 @@ module constellations {
   action answer(id: int, caller: int): bool = commit(OWNER,
     if (answerer(view, caller) == "navigator" and nav.away) [] else answerEvents(view, id, caller))
   action escalate(id: int, caller: int): bool = commit(OWNER, if (nav.away) [] else escalateEvents(view, id, caller))
+
+  // Sample the startup and delivery phases without adding unrelated choices to the broad graph step.
+  action watchStartupStep = if (nav.ready) restart
+    else if (watchState(view) == "working") prepareWatchRecovery else daemonReady
+  action watchDeliveryStep = if (watchState(view) == "interrupted") recoverWatch
+    else if (nav.launch >= 0) launchWatch else watch
 
   action step = {
     nondet t = TASKS.oneOf()
@@ -901,12 +1057,14 @@ module constellations {
       accept(a, claimRev, 42), approve(a, rev), reject(a, rev), startFirstTurn(a), stop(a, rev), harnessFail(a),
       ask(a, id), deliver, deliverSteered, audit, auditSlot(a), harnessFailAs(a, "capacity"), handover(s), requestHandover(id), cancelHandover, finishHandover(id, s), setState("running"), setState("paused"),
       all { TASKS.forall(task => accepted(view, task)), setState("completed") },
-      setState("archived"), interrupt(a), recoverPending, restart, nudge(a), silentEnd(a), leaseExpire(a),
+      setState("archived"), interrupt(a), recoverPending, watchStartupStep, nudge(a), silentEnd(a), leaseExpire(a),
       availability(false, true, Set(s)), availability(true, false, Set()), availability(true, true, Set()),
       holdMessage(id, t), deliverHeld(id),
       enqueue(id, a, 42), relay(id), request(id), grant, release(id), cancelLease(id), commit("worker-host", [LeadChanged({ to: s, request: -1 })]),
       note(t, s), note(t, USER),
-      attachNavigator(s), leadTurnEnd(id), watch, watchAs(true), navigatorAvailability(true), navigatorAvailability(false),
+      attachNavigator(s), leadTurnEnd(id), watchDeliveryStep, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
+      prepareWatchSteer(id, id, DIGEST_CEILING), sendWatchSteer, settleWatchSteer("accepted"),
+      settleWatchSteer("refused"), settleWatchSteer("recovered"),
       askUser(a, id), answer(id, s), answer(id, USER), escalate(id, s),
       claimMarked(a, rev, 42, false, true, false, true, false), claimMarked(a, rev, 42, false, true, false, true, true),
       inspect(id, "approve", "", true), inspect(id, "approve", "", false), inspect(id, "send_back", "fix", false),
@@ -1041,9 +1199,12 @@ module constellations {
     any {
       plan([Add({ task: t, deps: Set(), parent: -1, gate: false })]), setState("running"),
       attachNavigator(s), start(t, s, latest(view, t)),
-      leadTurnEnd(id), watch, watchAs(true), navigatorAvailability(true), navigatorAvailability(false),
+      leadTurnEnd(id), watchDeliveryStep, watchCeiling, messageNavigator, navigatorAvailability(true), navigatorAvailability(false),
+      prepareWatchSteer(id, id, DIGEST_CEILING), sendWatchSteer, settleWatchSteer("accepted"),
+      settleWatchSteer("refused"), settleWatchSteer("recovered"),
       askUser(a, id), answer(id, view.navigator), answer(id, USER), escalate(id, view.navigator),
-      // Completion releases the Navigator and ends its story, so it waits for some of it to happen.
+      watchStartupStep, supersedeWatch, recoverWatch, endWatch("completed"), endWatch("stopped"),
+      // Completion releases authority, so it waits for some of the Navigator's work to happen.
       all { view.watches > 0 or view.answers.keys().size() > 0, setState("completed") },
     }
   }
@@ -1359,17 +1520,89 @@ module constellations {
   val navigatorReleasedAtTheEnd = (constellationOpen(view.state) or view.navigator < 0) and log.indices().forall(i => match log[i].kind {
     | NavigatorReleased(p) => { val before = foldEvents(log.slice(0, i));
         before.navigator >= 0 and p.session == before.navigator
-        and not(constellationOpen(before.state)) and p.reason == releaseReason(before.state) }
+        and not(constellationOpen(before.state)) and p.reason == releaseReason(before.state)
+        and (not(p.finalWatch) or Set("completed", "archived").contains(p.reason)) }
     | _ => true
   })
-  // Exactly one Watch Turn per window: it starts a Turn on the attached Navigator and covers every
-  // Lead Turn that ended since the last one; with none, a routed question must be pending.
+  def steerIdUsed(id: int): bool = log.indices().exists(i => match log[i].kind {
+    | WatchSteerPrepared(p) => p.key.id == id
+    | _ => false
+  })
+  // A receipt settles its preparation, never the newer window or a terminal release.
+  val watchSteersValid = log.indices().forall(i => match log[i].kind {
+    | WatchSteerPrepared(p) => { val before = foldEvents(log.slice(0, i));
+        before.navigator >= 0 and before.navigator == p.key.navigator and before.steer.key.id < 0
+        and retryId(before) < 0 and p.proof and p.at >= 0 and watchDue(before, p.at)
+        and p.key.id >= 0 and not(log.indices().exists(j => j < i and (match log[j].kind {
+          | WatchSteerPrepared(other) => other.key.id == p.key.id
+          | _ => false
+        })))
+        and p.key.turns == before.unwatched and p.ends == before.endTimes
+        and p.questions.subseteq(before.routed) and p.signals == before.navSignal }
+    | WatchSteerSettled(p) => { val before = foldEvents(log.slice(0, i));
+        before.steer.key.id >= 0 and before.steer.key == p.key
+        and Set("accepted", "refused", "recovered").contains(p.outcome) }
+    | _ => true
+  }) and nav.sent.indices().forall(i => steerIdUsed(nav.sent[i])
+    and not(nav.sent.indices().exists(j => j < i and nav.sent[j] == nav.sent[i])))
+  // A standalone Watch Turn covers the digest still pending when it starts.
   val watchTurnsValid = view.unwatched.intersect(view.watched) == Set() and log.indices().forall(i => match log[i].kind {
-    | LeadTurnEnded(t) => { val before = foldEvents(log.slice(0, i));
-        before.navigator >= 0 and not(before.unwatched.union(before.watched).contains(t)) }
+    | LeadTurnEnded(p) => { val before = foldEvents(log.slice(0, i));
+        before.navigator >= 0 and p.at >= 0 and not(before.unwatched.union(before.watched).contains(p.id)) }
+    | LeadTurnReopened(id) => { val before = foldEvents(log.slice(0, i));
+        before.navigator >= 0 and before.unwatched.union(before.watched).contains(id) }
+    | LeadReplyInput(_) => foldEvents(log.slice(0, i)).navigator >= 0
+    | NavigatorMessaged => { val before = foldEvents(log.slice(0, i)); before.navigator >= 0 and constellationOpen(before.state) }
+    | NavigatorProseQuestion(id) => { val before = foldEvents(log.slice(0, i));
+        before.navigator >= 0 and before.unwatched.contains(id) }
     | NavigatorWatched(p) => { val before = foldEvents(log.slice(0, i));
-        before.navigator >= 0 and p.navigator == before.navigator and p.turn
-        and p.turns == before.unwatched and (p.turns != Set() or before.routed != Set()) }
+        watchRecipient(before) >= 0 and p.navigator == watchRecipient(before)
+        and before.steer.key.id < 0 and p.retry == retryId(before)
+        and (if (p.steered) p.watch < 0 and p.retry < 0 else receiptMatches(before, p))
+        and p.turns == before.unwatched
+        // Legacy logs lack a clock and accepted a routine end as a wake.
+        and (watchDue(before, p.at) or (p.at == -1 and p.turns != Set())) }
+    | _ => true
+  })
+  // A fresh standalone Turn consumes one receipt; later executions only reopen its durable ID.
+  pure def receiptMatches(v: View, p: WatchReceipt): bool = v.lastWatch == p.watch
+    and v.watchExecutions.keys().contains(p.watch) and {
+      val turn = v.watchExecutions.get(p.watch)
+      turn.state == "working" and not(turn.received) and turn.key.navigator == p.navigator
+        and turn.key.turns == p.turns and (not(turn.key.final) or v.finalNav == p.navigator)
+    }
+  pure def receiptFollows(events: List[Event], i: int, id: int): bool =
+    i + 1 < events.length() and (match events[i + 1].kind {
+      | NavigatorWatched(p) => not(p.steered) and p.watch == id
+      | _ => false
+    })
+  val watchRecoveryValid = log.indices().forall(i => match log[i].kind {
+    | WatchTurnStarted(p) => {
+        val before = foldEvents(log.slice(0, i))
+        val id = p.key.id
+        p.clean and if (before.watchExecutions.keys().contains(id)) {
+          val turn = before.watchExecutions.get(id)
+          p.key == turn.key and turn.received and before.lastWatch == id
+            and (turn.state == "interrupted" or p.commanded and turn.state == "stopped")
+        } else watchState(before) != "interrupted" and receiptFollows(log, i, id)
+      }
+    | WatchTurnEnded(p) => {
+        val before = foldEvents(log.slice(0, i))
+        val id = p.key.id
+        before.watchExecutions.keys().contains(id) and {
+          val turn = before.watchExecutions.get(id)
+          turn.key == p.key and turn.state == "working" and turn.received
+            and Set("completed", "failed", "interrupted", "stopped").contains(p.state)
+        }
+      }
+    | WatchTurnSuperseded(id) => foldEvents(log.slice(0, i)).lastWatch == id
+    | FinalWatchNotified(id) => {
+        val before = foldEvents(log.slice(0, i))
+        before.watchExecutions.keys().contains(id) and {
+          val turn = before.watchExecutions.get(id)
+          turn.key.final and turn.state == "working" and turn.received and not(turn.notified)
+        }
+      }
     | _ => true
   })
   // A question is answered once, by a role that may: the Navigator only a question to the user it
@@ -1390,11 +1623,11 @@ module constellations {
   val approvalsAreTheUsers = mayAnswer(view, "approval", 0, USER) and SESSIONS.forall(s => not(mayAnswer(view, "approval", 0, s)))
   val navigatorValid = all {
     navigatorAttachedOnce, navigatorIsNotLead, navigatorReleasedAtTheEnd, watchTurnsValid,
-    questionAuthorityValid, approvalsAreTheUsers,
+    questionAuthorityValid, approvalsAreTheUsers, watchRecoveryValid, watchSteersValid,
   }
   // Liveness needs the owner and a Navigator that stays attached and returns, and the watch to run fairly.
   temporal everyLeadTurnEventuallyWatched =
-    (always(ownerAvailable and not(nav.away) and view.navigator >= 0) and watch.weakFair(log))
+    (always(ownerAvailable and nav.ready and not(nav.away) and view.navigator >= 0) and watch.weakFair(log))
     implies (IDS.forall(id => (view.unwatched.contains(id) leadsTo view.watched.contains(id))
       and (view.routed.contains(id) leadsTo not(view.routed.contains(id)))))
 

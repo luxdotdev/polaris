@@ -76,8 +76,12 @@ export class Engine extends Context.Service<
     /** Internal committed-Turn adapter for atomic Constellation journal batches. */
     readonly runCommittedTurn: (turn: Turn, prompt: string) => Effect.Effect<void>;
     readonly canSteerSession: (sessionId: SessionId) => Effect.Effect<boolean>;
-    /** True when the live Harness took the steer; false when it had no Turn to take it. */
-    readonly steerCommittedInput: (sessionId: SessionId, text: string) => Effect.Effect<boolean>;
+    /** True when the live Harness took the steer into the current (or specified) Turn. */
+    readonly steerCommittedInput: (
+      sessionId: SessionId,
+      text: string,
+      turnId?: TurnId
+    ) => Effect.Effect<boolean>;
     readonly retireLead: (sessionId: SessionId) => Effect.Effect<void>;
     readonly refreshLimitResumes?: Effect.Effect<void>;
     readonly recoveredTurns: ReadonlyArray<{
@@ -273,15 +277,24 @@ const make = Effect.gen(function* () {
 
       return Option.isSome(driver) && driver.value.capabilities.steer;
     }),
-    steerCommittedInput: (sessionId, text) =>
+    steerCommittedInput: (sessionId, text, turnId) =>
       runtime
         .serially(sessionId)(
-          Effect.suspend(() => {
+          Effect.gen(function* () {
             const live = runtime.live.get(sessionId);
 
-            return live === undefined
-              ? Effect.succeed(false)
-              : live.session.steer(text).pipe(Effect.as(true));
+            if (live === undefined) return false;
+
+            if (turnId !== undefined) {
+              const record = (yield* runtime.store.model).sessions.get(sessionId);
+
+              if (!record?.turns.some((turn) => turn.id === turnId && turn.status === "working"))
+                return false;
+            }
+
+            yield* live.session.steer(text);
+
+            return true;
           })
         )
         .pipe(

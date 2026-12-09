@@ -5,12 +5,14 @@ import {
   type ConstellationCommand,
   ConstellationEvent,
   ConstellationQuestion,
+  LEAD_QUESTION_ATTEMPT_ID,
   MessageTarget,
   NotificationItem,
   QuestionDraft,
   type QuestionRoute,
   type SessionId,
   type SessionState,
+  type TurnId,
   Task,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
@@ -138,15 +140,67 @@ export const withQuestionId = (
   });
 };
 
-/** Queues a worker's question for the Lead's digest, with its routing recorded beside it. */
-export const ask = (d: GraphDecision, attemptId: AttemptId, question: ConstellationQuestion) =>
-  d.notify(
-    NotificationItem.cases.Question.make({
-      attemptId,
-      question,
-      routedTo: routeOf(d.record.graph, question, d.ctx.navigatorState),
-    })
+/** Queues a question with its route recorded beside it. */
+export const ask = (
+  d: GraphDecision,
+  attemptId: AttemptId,
+  question: ConstellationQuestion,
+  leadTurnId?: TurnId
+) => {
+  const fields = {
+    attemptId,
+    question,
+    routedTo: routeOf(d.record.graph, question, d.ctx.navigatorState),
+  };
+
+  return d.notify(
+    NotificationItem.cases.Question.make(
+      leadTurnId === undefined ? fields : { ...fields, leadTurnId }
+    )
   );
+};
+
+export const leadAsk = (d: GraphDecision, { text, blocking }: GraphCommand<"LeadAsk">) => {
+  const { graph } = d.record;
+  const { binding, leadTurnId } = d.ctx;
+
+  if (binding.kind !== "session" || binding.sessionId !== graph.leadSessionId) {
+    d.reject(
+      "E-AUTHORITY",
+      "Only the current Lead can ask here",
+      "Use the current Lead's ask tool."
+    );
+  } else if (graph.navigatorSessionId == null) {
+    d.reject(
+      "E-NO-NAVIGATOR",
+      "The Lead's ask tool requires an attached Navigator",
+      "Ask the user directly in your Turn when you have no Navigator."
+    );
+  } else {
+    const draft = new QuestionDraft({ to: "user", text, blocking });
+    const question = withQuestionId(d.record, LEAD_QUESTION_ATTEMPT_ID, draft);
+
+    ask(d, LEAD_QUESTION_ATTEMPT_ID, question, leadTurnId);
+  }
+};
+
+const checkNavigatorTarget = (d: GraphDecision) => {
+  const { binding } = d.ctx;
+  const graph = d.record.graph;
+
+  if (binding.kind !== "session" || binding.sessionId !== graph.leadSessionId)
+    d.reject(
+      "E-AUTHORITY",
+      "Only the Lead sends a Navigator message here",
+      "Send a Turn to the Navigator instead."
+    );
+  else if (graph.navigatorSessionId == null)
+    d.reject(
+      "E-TARGET",
+      "This Constellation has no attached Navigator",
+      "Continue with the Lead or message a worker by Task id."
+    );
+};
 
 export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
   if (
@@ -161,6 +215,7 @@ export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
     );
   const target = command.target;
 
+  if (Predicate.isTagged(target, "Navigator")) checkNavigatorTarget(d);
   const settled = Predicate.isTagged(target, "Worker") ? targetFindings(d, target.attemptId) : null;
 
   if (d.findings.length > 0) return;
@@ -348,19 +403,31 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
   if (question === undefined || !mayAnswer(d, question)) return;
 
   const fields = d.fields();
+  const addressedToLead = attemptId === LEAD_QUESTION_ATTEMPT_ID;
+
   d.emit(
     ConstellationEvent.cases.OperatorMessageSent.make({
       ...fields,
       id: `${fields.constellationId}:${fields.revision}:answer`,
       authority: "conversation",
-      target: MessageTarget.cases.Worker.make({ attemptId }),
+      target: addressedToLead
+        ? MessageTarget.cases.Lead.make({})
+        : MessageTarget.cases.Worker.make({ attemptId }),
       text,
       questionId,
       actor: d.actor(),
       by: sender(d),
     })
   );
-  d.notify(
-    NotificationItem.cases.QuestionAnswered.make({ attemptId, questionId, text, actor: d.actor() })
-  );
+
+  // The Lead receives its own answer directly; only worker answers also need the Lead digest.
+  if (!addressedToLead)
+    d.notify(
+      NotificationItem.cases.QuestionAnswered.make({
+        attemptId,
+        questionId,
+        text,
+        actor: d.actor(),
+      })
+    );
 };

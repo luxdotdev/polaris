@@ -19,14 +19,18 @@ export type NavigatorBinding = Extract<McpBinding, { _tag: "Navigator" }>;
 
 type Outcome = Effect.Effect<ConstellationResult, ConstellationRejected>;
 
+const QuestionSource = Schema.NonEmptyString.annotate({
+  description: "The worker's short Task id, or @lead for the Lead's question.",
+});
+
 export const NavigatorAnswer = Schema.Struct({
-  task: Schema.NonEmptyString,
+  task: QuestionSource,
   questionId: Schema.NonEmptyString,
   text: Schema.NonEmptyString,
 });
 
 export const NavigatorEscalate = Schema.Struct({
-  task: Schema.NonEmptyString,
+  task: QuestionSource,
   questionId: Schema.NonEmptyString,
 });
 
@@ -144,14 +148,14 @@ export const navigatorTools = (
   ),
   define(
     "answer",
-    "Answer a worker's open question, by its short Task id and questionId, only when the user's instructions already settle it. Escalate anything they don't. Never answer a permission approval: only the user grants approvals.",
+    "Answer an open question from a worker or the Lead only when the user's instructions already settle it. Escalate anything they don't. Never answer a permission approval: only the user grants approvals.",
     NavigatorAnswer,
     (input) => hooks.answer(input, context),
     { summary: "Answer recorded.", mutates: true }
   ),
   define(
     "escalate",
-    "Pass an open question up to the user, by its short Task id and questionId, when the user's instructions don't settle it. It goes to Needs You; you never grant approvals.",
+    "Pass an open question from a worker or the Lead up to the user when the user's instructions don't settle it. It goes to Needs You; you never grant approvals.",
     NavigatorEscalate,
     (input) => hooks.escalate(input, context),
     { summary: "Question escalated to the user.", mutates: true }

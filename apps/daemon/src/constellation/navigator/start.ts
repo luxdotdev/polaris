@@ -23,7 +23,7 @@ import type { DeliverySessionEffects } from "../delivery/inputs.ts";
 import { newTurn } from "../delivery/turns.ts";
 import { plan } from "../plan.ts";
 import { driverCapabilities } from "../../harness/capabilities.ts";
-import { defaultLeadBrief } from "./brief.ts";
+import { defaultLeadBrief, NAVIGATED_LEAD_QUESTIONS } from "./brief.ts";
 
 type Plan = Extract<ConstellationCommand, { _tag: "Plan" }>;
 
@@ -169,7 +169,9 @@ export const decideNavigatorStart = (
 
   const turn = newTurn(
     fresh.session,
-    command.start.brief ?? defaultLeadBrief(command.start.name, navigator),
+    command.start.brief === undefined || command.start.brief === null
+      ? defaultLeadBrief(command.start.name, navigator)
+      : `${NAVIGATED_LEAD_QUESTIONS}\n\n${command.start.brief}`,
     ctx.now,
     `${leadId}:brief`
   );

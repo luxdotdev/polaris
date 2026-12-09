@@ -1,6 +1,5 @@
 /**
- * Regression for a finding of the Navigator model test (ADR 0124): a Lead Turn past the
- * ping-pong cap was left out of every later Watch Turn, which the spec's window refuses.
+ * A long routine digest outlives the Lead Session snapshot and never depends on reply correlation.
  */
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -10,7 +9,6 @@ import {
   ConstellationSettings,
   DomainEvent,
   type EventEnvelope,
-  MessageTarget,
   SessionId,
   TurnItem,
   Workspace,
@@ -19,7 +17,7 @@ import {
 import { Clock, Effect, Predicate } from "effect";
 import { TestClock } from "effect/testing";
 import { ConstellationDelivery } from "../constellation/delivery/index.ts";
-import { finish, send, session, wait, world } from "../constellation/delivery/testing.ts";
+import { finish, send, session, world } from "../constellation/delivery/testing.ts";
 import { navigatorLeadId } from "../constellation/navigator/index.ts";
 import { Constellations } from "../constellation/service.ts";
 import { AT, C, CID, HOST, WS } from "../engine/constellation.testing.ts";
@@ -52,10 +50,9 @@ const batchesOf = (envelopes: ReadonlyArray<EventEnvelope>) => {
   return batches.map(({ hostId, events }) => ({ hostId, events }));
 };
 
-test("a Lead Turn past the ping-pong cap opens no window and is covered by the next Watch Turn", async () => {
+test("routine Lead Turns outlive the Session snapshot and share one digest", async () => {
   const w = world();
 
-  const leadTurns = () => w.turns.filter((t) => t.sessionId === LEAD);
   const watchTurns = () => w.turns.filter((t) => t.sessionId === NAV && watchTriggered(t.trigger));
 
   await w.run(
@@ -142,32 +139,20 @@ test("a Lead Turn past the ping-pong cap opens no window and is covered by the n
         return delivered.map((t) => (watchTriggered(t.trigger) ? t.trigger.leadTurnIds : []));
       });
 
-      /** The Navigator messages the Lead through the decider; the Lead answers in that Turn. */
-      const exchange = Effect.fnUntraced(function* (text: string) {
-        const before = leadTurns().length;
-        yield* navigator(
-          C.Message.make({ constellationId: CID, target: MessageTarget.cases.Lead.make({}), text })
-        );
-        yield* wait(() => Effect.succeed(leadTurns().length === before + 1));
+      const ends = [yield* leadEnds("Planned.")];
 
-        return yield* leadEnds("Still going.");
-      });
-
-      const brief = yield* leadEnds("Planned.");
-      expect(yield* settle).toEqual([[brief]]);
-
-      for (const n of [1, 2, 3]) {
-        const reply = yield* exchange(`Status ${n}?`);
-        expect(yield* settle).toEqual([[reply]]);
+      for (let n = 0; n < 35; n++) {
+        yield* send(LEAD, `Continue ${n}.`);
+        ends.push(yield* leadEnds(`Routine progress ${n}.`));
       }
 
-      const capped = yield* exchange("Status 4?");
       expect(yield* settle).toEqual([]);
+      expect((yield* store.model).sessions.get(LEAD)?.turns.some((t) => t.id === ends[0])).toBe(
+        false
+      );
 
-      // The user speaks to the Lead: its Turn opens the window, which takes the capped one too.
-      yield* send(LEAD, "Carry on");
-      const noted = yield* leadEnds("Noted.");
-      expect(yield* settle).toEqual([[capped, noted]]);
+      yield* TestClock.adjust(28 * 60_000);
+      expect(yield* settle).toEqual([ends]);
 
       const { sequence } = yield* store.model;
       const range = { after: 0, upTo: sequence };
@@ -186,15 +171,15 @@ test("a Lead Turn past the ping-pong cap opens no window and is covered by the n
       // The reference throws on a Watch Turn that leaves part of its window out.
       for (const batch of batches) foldReference(ref, batch.events);
       expect(ref.unwatched.size).toBe(0);
-      expect(ref.watched.size).toBe(6);
+      expect(ref.watched.size).toBe(36);
       expect(committed.filter((e) => Predicate.isTagged(e.event, "NavigatorWatched"))).toHaveLength(
-        5
+        1
       );
 
       if (process.env.POLARIS_TRACE_DIR !== undefined) {
         mkdirSync(process.env.POLARIS_TRACE_DIR, { recursive: true });
         writeFileSync(
-          join(process.env.POLARIS_TRACE_DIR, "constellation-navigator-cap.json"),
+          join(process.env.POLARIS_TRACE_DIR, "constellation-navigator-long-digest.json"),
           JSON.stringify({ version: 1, ownerHostId: HOST, batches })
         );
       }

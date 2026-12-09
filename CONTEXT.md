@@ -248,7 +248,7 @@ The Agent Session the user talks to about a Constellation it started but doesn't
 _Avoid_: Main thread, supervisor, manager, Orchestrator (that is the view)
 
 **Watch Turn**:
-A Turn Polaris starts on a Navigator when its Lead's Turns end; the user sees only what the Navigator sends them from it (an update, or a decision that puts it in Needs You), and the rest stays folded away.
+A Turn Polaris starts on a Navigator for a wake signal or a due digest of Lead Turns. The Turn stays folded away; the Navigator surfaces only what the user needs.
 _Avoid_: Internal Turn, background Turn, hidden Turn
 
 **Worker**:

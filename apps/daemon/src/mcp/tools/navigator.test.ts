@@ -5,6 +5,7 @@ import {
   ConstellationCommand,
   ConstellationId,
   ConstellationResult,
+  LEAD_QUESTION_ATTEMPT_ID,
   MessageTarget,
   SessionId,
   SetConstellationStateAction,
@@ -159,6 +160,34 @@ test("answer and escalate name the Task's Attempt and submit as the Navigator", 
     (await invoke(tools, "message_user", HOOK_INPUTS.message_user)).structuredContent?.findings?.[0]
       ?.code
   ).toBe("E-NAVIGATOR-PENDING");
+});
+
+test("answer and escalate can name a Lead question without resolving a worker", async () => {
+  const fake = fakeCommands();
+  attachNavigatorHooks(fake.commands, navigatorQuestionHooks);
+  const tools = constellationTools(navigatorBinding, fake.commands);
+  const question = { task: "@lead", questionId: "q1" };
+  const text = "Ship at noon.";
+  const { constellationId } = navigatorBinding;
+
+  expect((await invoke(tools, "answer", { ...question, text })).isError).not.toBe(true);
+  expect((await invoke(tools, "escalate", question)).isError).not.toBe(true);
+  expect(fake.references).toEqual([]);
+  expect(fake.calls.map((c) => c.command)).toEqual([
+    ConstellationCommand.cases.Answer.make({
+      constellationId,
+      action: AnswerAction.cases.Question.make({
+        attemptId: LEAD_QUESTION_ATTEMPT_ID,
+        questionId: question.questionId,
+        text,
+      }),
+    }),
+    ConstellationCommand.cases.Escalate.make({
+      constellationId,
+      attemptId: LEAD_QUESTION_ATTEMPT_ID,
+      questionId: question.questionId,
+    }),
+  ]);
 });
 
 test("request_handover submits the Lead handover as the Navigator, at the Lead's Turn boundary", async () => {

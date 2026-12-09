@@ -38,6 +38,7 @@ export type ConstellationJournalInput =
       readonly type: "inputDelivered";
       readonly id: string;
       readonly sessionId: SessionId;
+      readonly turnId?: TurnId;
       readonly turnEvents: ReadonlyArray<DomainEvent>;
     }
   | { readonly type: "connection"; readonly attemptId: AttemptId; readonly offline: boolean }

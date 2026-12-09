@@ -1,16 +1,18 @@
-import { AnswerAction, ConstellationCommand } from "@polaris/protocol";
+import { AnswerAction, ConstellationCommand, LEAD_QUESTION_ATTEMPT_ID } from "@polaris/protocol";
 import { Effect } from "effect";
-import type { NavigatorHooks } from "./navigator.ts";
+import type { NavigatorHookContext, NavigatorHooks } from "./navigator.ts";
 
 const C = ConstellationCommand.cases;
 
-/**
- * The Navigator's `answer` and `escalate` (ADR 0124): each names a question by its short Task
- * id and submits as the bound session; the decider checks who may answer or escalate it.
- */
+const questionAttempt = (context: NavigatorHookContext, task: string) =>
+  task === LEAD_QUESTION_ATTEMPT_ID
+    ? Effect.succeed(LEAD_QUESTION_ATTEMPT_ID)
+    : context.attempt(task);
+
+/** The decider checks which questions the bound Navigator may answer or escalate (ADR 0124). */
 export const navigatorQuestionHooks: Pick<NavigatorHooks, "answer" | "escalate"> = {
   answer: (input, context) =>
-    Effect.flatMap(context.attempt(input.task), (attemptId) =>
+    Effect.flatMap(questionAttempt(context, input.task), (attemptId) =>
       context.submit(
         C.Answer.make({
           constellationId: context.binding.constellationId,
@@ -23,7 +25,7 @@ export const navigatorQuestionHooks: Pick<NavigatorHooks, "answer" | "escalate">
       )
     ),
   escalate: (input, context) =>
-    Effect.flatMap(context.attempt(input.task), (attemptId) =>
+    Effect.flatMap(questionAttempt(context, input.task), (attemptId) =>
       context.submit(
         C.Escalate.make({
           constellationId: context.binding.constellationId,

@@ -18,6 +18,7 @@ import { note } from "../constellation/logbook/note.ts";
 import {
   answer,
   ask,
+  leadAsk,
   escalate,
   withQuestionId,
   message,
@@ -451,13 +452,14 @@ export const decideConstellation = (
     Predicate.isTagged(command, "WorkerPropose") ||
     Predicate.isTagged(command, "WorkerMessage");
 
-  // A note and a verdict name their own writers; each checks its binding itself.
+  // Notes, verdicts and Lead questions check their own bindings.
   if (
     !isWorker &&
     !navigatorSteers(command, ctx, started.graph) &&
     !navigatorHandlesQuestion(command, ctx, started.graph) &&
     !Predicate.isTagged(command, "Note") &&
     !Predicate.isTagged(command, "Inspect") &&
+    !Predicate.isTagged(command, "LeadAsk") &&
     ctx.binding.kind !== "user" &&
     ctx.binding.sessionId !== started.graph.leadSessionId
   )
@@ -487,6 +489,7 @@ export const decideConstellation = (
       Dispatch: (c) => dispatch(d, c),
       Review: (c) => review(d, c),
       Answer: (c) => answer(d, c),
+      LeadAsk: (c) => leadAsk(d, c),
       Escalate: (c) => escalate(d, c),
       Message: (c) => message(d, c),
       SetState: (c) => setState(d, c),

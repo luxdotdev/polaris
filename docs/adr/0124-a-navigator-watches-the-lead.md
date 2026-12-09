@@ -23,10 +23,27 @@ Constellation view. v1 has one Navigator per Constellation. When the Constellati
 is canceled, the Navigator becomes a plain session again.
 
 **What the user sees depends on how a Turn started.** A Turn the user starts shows as usual.
-When the Lead's Turns end, Polaris starts a Watch Turn on the Navigator, coalesced like the
-Lead's digest. The Navigator wakes with the Lead's last message and what changed in the
-Constellation, so it catches questions the Lead asked only in prose. A Watch Turn reaches the
-user only through `message_user`:
+A routine Lead Turn joins the Navigator's digest instead of starting a Watch Turn. `status`
+shows the pending count. The next wake takes the pending Lead Turns, the last assistant message,
+and the changes since the previous watch. If no signal arrives, the first pending Turn sets a
+30-minute ceiling. New Turns cannot move it, and a Daemon restart preserves it.
+
+These signals can wake the Navigator before the ceiling:
+
+- A user question routed to the Navigator. A blocking question skips the debounce.
+- An escalation: a question escalated to the user, a Claim handed up, or a Loop handed up.
+- A direct `message` to `navigator`, a Lead reply to an input delivered from the Navigator,
+  or a requested or committed Lead handover.
+- Completion or archival, or a Loop that stops capped or unchecked. A stopped Loop does not
+  release the Navigator. A failed Attempt is routine and remains the Lead's to handle or hand up;
+  there is no separate failed Constellation state.
+
+With a Navigator attached, the Lead asks for user decisions through `ask`, never by putting
+lettered or numbered choices in its Turn text. If it ends a Turn with an apparent question and
+filed none on that Turn, the Daemon wakes the Navigator and sends the Lead a short re-ask note.
+The check is conservative about losing questions: an occasional unnecessary wake is acceptable.
+A plain Lead keeps its existing way of asking the user. Watch Turns while attached reach the user
+only through `message_user`:
 
 - `update`: shown in the transcript, with no notification.
 - `decision`: puts the Navigator in Needs You and notifies the user.
@@ -41,17 +58,23 @@ those still go straight to the user. It steers only by messaging the Lead; its m
 labeled as the Navigator's, never as the user's. It doesn't edit the graph, so the Lead stays
 the graph's only owner. The Navigator may request a Lead handover, and the new Lead nests
 under it. The user can still message the Lead or a Worker directly, and the Navigator sees
-that on its next wake. A Share goes through the Navigator. While the Navigator is Dormant,
-Failed or Limited, escalations fall back to today's routing, and it catches up from one
-coalesced wake when it returns.
+that on its next wake. Completion or archival releases authority immediately and leaves one
+standalone final Watch Turn owed. A steer into an already working Turn cannot spend that wake.
+The final Turn includes the digest still owed at release. The Navigator writes a short,
+self-contained outcome and calls the plain session's `notify` with that outcome. Polaris keys
+that notification by the final Turn's ID, not the tool call's ID. A retry does not repeat a
+notification already recorded. A Share still goes through the Navigator. While the Navigator
+is Dormant, Failed or Limited, escalations fall back to today's routing, and it catches up
+from one coalesced wake when it returns.
 
 ## Considered options
 
 - **No new agent.** The Lead's transcript would split into the user's channel and event Turns,
   with a typed escalation tool. It's cheaper, with no second LLM hop. Rejected because the Lead
   still decides what counts as a question, and it doesn't always use `ask`.
-- **Wake the Navigator only on typed signals.** Rejected for the same reason: prose questions
-  would stay buried.
+- **Wake the Navigator on every routine end or only on typed signals.** The former woke it
+  every few minutes; the latter could bury prose questions indefinitely. A digest with a fixed
+  ceiling keeps those questions discoverable without the steady stream of Watch Turns (ENG-1276).
 - **Relay-only authority**, where every decision goes to the user. Rejected because it brings
   back the interruptions the Navigator exists to absorb.
 
@@ -66,5 +89,25 @@ coalesced wake when it returns.
   question with the Navigator, and Clients hide it from Needs You until it is escalated, falls
   back or the Navigator is released. A field was chosen over a new event: Clients that don't
   know it ignore it and keep showing every question.
-- Every Lead Turn now costs a coalesced Navigator Turn as well. Autocompact keeps the
-  Navigator's own context in check.
+- The pending digest folds Lead `TurnEnded`, `TurnStarted` (Continue), and `NavigatorWatched`
+  in log order. It does not depend on
+  the bounded Session snapshot. Startup merges only navigated Leads' Turn facts into the graph
+  replay; it does not load other Sessions' Turn events. No periodic timer is added: pending work
+  arms one deadline, and a due watch held for a Session waits for its next event.
+- `NavigatorWatched.at` records the delivery clock for replay. Older watches without it follow
+  their original wake rule. Older releases never retroactively queue a final watch.
+- A live steer prepares a stable delivery ID and the exact event prefix before the Harness
+  accepts it. An acceptance receipts that prefix, never a newer Lead revision; a refusal keeps
+  it due. Because a Harness has no durable idempotent receipt, a restart with an unresolved
+  preparation never resends its routine digest. The facts remain in status and history.
+  Wake-worthy items under an unresolved preparation are redelivered once with the same ID and
+  a restart marker. This prefers an identifiable duplicate of a decision or message to losing it.
+  The same-process Lead handover race cannot duplicate either kind of delivery.
+- `TurnStarted` and `NavigatorWatched` commit together, before the Harness launches. Every
+  eligible Watch interrupted by a Daemon restart or upgrade stays queued as an interrupted Turn.
+  Startup subscribes to delivery events but never waits for a Harness to open: opening it needs
+  the same Constellation services that startup is building. After the Daemon is listening, the
+  normal delivery pass rechecks the queued Turn ID, commits Continue and launches that same Turn
+  with a stable restart marker around its original prompt. A cut on either side of Continue
+  leaves the same Turn recoverable; no new watch receipt is needed. An explicit Stop, pending
+  approval or forced Harness restart does not trigger automatic continuation.

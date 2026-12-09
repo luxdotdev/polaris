@@ -14,6 +14,7 @@ import { McpTokens, revokeMcpBindings } from "../../mcp/index.ts";
 import { selectWorker } from "../../harness/constellation/worker.ts";
 import { constellationRoleFinding, refusal } from "../decision.ts";
 import { decideConstellationJournal } from "../journal.ts";
+import { NAVIGATED_LEAD_QUESTIONS } from "../navigator/brief.ts";
 import { ConstellationOwner, type ConstellationRuntimeService } from "../runtime.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
 import { journalContext } from "../delivery/journal.ts";
@@ -200,7 +201,10 @@ export const performHandover = Effect.fn("Constellation.performHandover")(functi
 
           const turn = newTurn(
             fresh.session,
-            handoverHeader(graph, to, summary, model.sessions),
+            [
+              ...(graph.graph.navigatorSessionId == null ? [] : [NAVIGATED_LEAD_QUESTIONS]),
+              handoverHeader(graph, to, summary, model.sessions),
+            ].join("\n\n"),
             at,
             `${requestId}:header`
           );
