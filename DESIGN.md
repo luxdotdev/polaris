@@ -448,6 +448,27 @@ Accepted 2026-10-29, built (ENG-573, the owner's picks). Paper "Settings redesig
 - **OpenCode's hue.** `harness-opencode` is pink `#E59AC1`, beside Claude Code's coral and Codex's mint, in the frontmatter, `tokens.css`, the Mobile App's tones and widgets, the dither and the wash.
 - **Copy to verify when built.** Consequence lines and captions not yet in the code (Clear now's consequence, the extension reach line, "Extensions allowed voice", "Written by the same reviewer") are placeholders until checked against the behaviour.
 
+## Product telemetry (ENG-1380)
+
+Mocked 2026-12-09, awaiting sign-off (ENG-1381). Paper file "Polaris — Product Telemetry": **T1** (the Settings page, Moonlit) and **T1L** (Light), **T2** and **T2L** (the notice in the transcript), **T3** (`polaris.lux.dev/stats`, the site's dark style). The decisions behind it are in ADR 0142.
+
+- **T1 Settings → General → Product telemetry.** The header's scope pill reads "All your hosts": one switch covers every Host, the way Developer Mode does. Cards, top to bottom:
+  - **Where it goes:** a still diagram, each Host with its last report hour, feeding polaris.lux.dev ("IP dropped"), then Reports ("90 days, then totals") and CPU profiles. A Host that sends nothing is dashed and says why in the footer ("DO_NOT_TRACK is set there"). The footer button is View last report.
+  - **What's sent:** switches for Usage metrics, Crash reports and CPU profiles, with the channel defaults in each caption. The footer names `DO_NOT_TRACK` and `POLARIS_TELEMETRY=0` and has an "Every metric" button that opens the docs table.
+  - **Last report** (the JSON, with Copy) beside **Installation IDs** (one row per Host, with Reset IDs).
+  - **Never sent:** six items.
+  - The diagram stays still: rule/reach-flow-is-the-only-other-loop is not extended.
+- **T2 The notice.** A non-blocking row in the transcript, above the composer: "Help make Polaris better with anonymous usage metrics", the caption "Counts and timings each hour, never your code or prompts. Nothing is sent until you dismiss this.", and three buttons: What's sent, Turn off and Dismiss. The title asks for help rather than announcing collection (the owner's wording). Reports are held until the notice is dismissed or the page is opened.
+- **T3 `/stats`.** Marketing-site type and ground, dark only, data refreshed daily. Top to bottom:
+  - the range control (7, 30 or 90 days) and JSON and CSV downloads;
+  - four headline figures (output tokens, Turns, active Hosts, median speed), each with a comparison line written as "was …";
+  - **Model share:** stacked daily bars, with an Output tokens | Turns toggle, an All | Interactive | Constellations scope and a dated annotation when a Model arrives;
+  - **Reach** beside **Preference** (CONTEXT.md terms);
+  - **Speed and spend by Model:** tokens per second, first token, Turns and estimated API-list spend;
+  - the Harness, Host OS and Performance Class mix;
+  - a footer with CC BY 4.0 and "How we collect this".
+  - Models under the 25-Host floor fold into Other. Model colours follow each provider's Harness hue; Other is `#3A3F55`.
+
 ## Colors
 
 ### Primary
