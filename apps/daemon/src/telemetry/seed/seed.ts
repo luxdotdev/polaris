@@ -8,11 +8,10 @@ import { existsSync } from "node:fs";
 import { availableParallelism, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { TelemetryInstallationId } from "@polaris/protocol";
-import {
-  resolveConsent,
-  type TelemetryChannel,
-  type TelemetryEnv,
-  type TelemetryOffReason,
+import type {
+  TelemetryChannel,
+  TelemetryEnv,
+  TelemetryOffReason,
 } from "@polaris/telemetry/consent";
 import {
   AppVersion,
@@ -24,7 +23,7 @@ import {
   type UtcHour,
 } from "@polaris/telemetry/report";
 import { identityFiles, type SenderIdentity, type TelemetryFetch } from "@polaris/telemetry/send";
-import { Match, Option, Schema } from "effect";
+import { Option, Schema } from "effect";
 import { polarisHome } from "../../paths.ts";
 import { VERSION } from "../../service/platform.ts";
 import { daemonTelemetryBuild } from "../consent/index.ts";
@@ -33,6 +32,7 @@ import {
   type FoldStateSqliteOptions,
   type ReportMetadata,
 } from "../rollup/index.ts";
+import { blockedMessage, defaultTelemetryEnv, localSeedBlock, uploadSeedBlock } from "./consent.ts";
 import { summarizeSeedReports, type SeedSummary } from "./format.ts";
 import { seedLedger, type SeedLedger } from "./ledger.ts";
 import { sendSeedReports, type SeedSendOptions } from "./send.ts";
@@ -71,8 +71,6 @@ export interface SeedTelemetryOptions {
 
 export interface PrintSeedIdOptions {
   readonly home?: string;
-  readonly version?: string;
-  readonly channel?: TelemetryChannel;
   readonly env?: TelemetryEnv;
   readonly now?: () => number;
 }
@@ -157,43 +155,6 @@ const buildSeedMetadata = (
   };
 };
 
-const blockedMessage = (reason: TelemetryOffReason): string =>
-  Match.value(reason).pipe(
-    Match.when(
-      "do-not-track",
-      () => "Refused: DO_NOT_TRACK is set. Unset DO_NOT_TRACK to seed Product Telemetry."
-    ),
-    Match.when(
-      "env-disabled",
-      () => "Refused: POLARIS_TELEMETRY disables telemetry in this environment."
-    ),
-    Match.when("ci", () => "Refused: CI is set. Unset CI to seed Product Telemetry."),
-    Match.orElse(() => `Refused: Product Telemetry is disabled (${reason}).`)
-  );
-
-const defaultTelemetryEnv = (): TelemetryEnv => ({
-  DO_NOT_TRACK: process.env.DO_NOT_TRACK,
-  POLARIS_TELEMETRY: process.env.POLARIS_TELEMETRY,
-  CI: process.env.CI,
-});
-
-const checkConsentOverrides = (
-  env: TelemetryEnv | undefined,
-  channel: TelemetryChannel
-): { readonly reason: TelemetryOffReason; readonly message: string } | null => {
-  // Explicit `seed` command bypasses the dev-build lock-off while honoring env overrides via resolveConsent.
-  const consent = resolveConsent(null, env ?? defaultTelemetryEnv(), {
-    channel,
-    isDevelopment: false,
-  });
-
-  if (consent.lockedOff && consent.reason !== null) {
-    return { reason: consent.reason, message: blockedMessage(consent.reason) };
-  }
-
-  return null;
-};
-
 interface UsageDbResolution {
   readonly path: string | undefined;
   readonly missing: string | null;
@@ -266,6 +227,7 @@ interface MutableSendOptions {
   ledger: SeedLedger;
   registrationStatePath: string;
   now: () => number;
+  checkConsent: () => string | null;
   request?: TelemetryFetch;
   reportUrl?: string;
   registrationUrl?: string;
@@ -280,9 +242,16 @@ const buildSendOptions = (
   ledger: SeedLedger,
   registrationStatePath: string,
   now: () => number,
-  options: SeedTelemetryOptions
+  options: SeedTelemetryOptions,
+  checkConsent: () => string | null
 ): SeedSendOptions => {
-  const sendOpts: MutableSendOptions = { identity, ledger, registrationStatePath, now };
+  const sendOpts: MutableSendOptions = {
+    identity,
+    ledger,
+    registrationStatePath,
+    now,
+    checkConsent,
+  };
 
   if (options.request !== undefined) sendOpts.request = options.request;
 
@@ -304,6 +273,7 @@ const buildSendOptions = (
 };
 
 const checkEnvironmentAndPaths = (
+  home: string,
   options: SeedTelemetryOptions,
   version: string,
   channel: TelemetryChannel
@@ -311,17 +281,9 @@ const checkEnvironmentAndPaths = (
   | { readonly ok: false; readonly result: SeedTelemetryResult }
   | {
       readonly ok: true;
-      readonly home: string;
       readonly stateDbPath: string;
       readonly usageDbPath: string | undefined;
     } => {
-  const blocked = checkConsentOverrides(options.env, channel);
-
-  if (blocked !== null) {
-    return { ok: false, result: { status: "blocked", ...blocked } };
-  }
-
-  const home = options.home ?? polarisHome();
   const stateDbPath = options.stateDbPath ?? join(home, "state.sqlite");
 
   if (!existsSync(stateDbPath)) {
@@ -358,7 +320,7 @@ const checkEnvironmentAndPaths = (
     };
   }
 
-  return { ok: true, home, stateDbPath, usageDbPath: usage.path };
+  return { ok: true, stateDbPath, usageDbPath: usage.path };
 };
 
 /**
@@ -368,11 +330,9 @@ const checkEnvironmentAndPaths = (
 export const printSeedInstallationId = async (
   options: PrintSeedIdOptions = {}
 ): Promise<PrintSeedIdResult> => {
-  const version = options.version ?? VERSION;
-  const channel = options.channel ?? daemonTelemetryBuild(version).channel;
-  const blocked = checkConsentOverrides(options.env, channel);
+  const reason = localSeedBlock(options.env ?? defaultTelemetryEnv(), daemonTelemetryBuild());
 
-  if (blocked !== null) return { status: "blocked", ...blocked };
+  if (reason !== null) return { status: "blocked", reason, message: blockedMessage(reason) };
 
   const home = options.home ?? polarisHome();
   const identity = identityFiles(seedTelemetryDir(home), options.now ?? Date.now);
@@ -391,12 +351,20 @@ export const seedTelemetry = async (
   const startedAt = performance.now();
   const now = options.now ?? Date.now;
   const version = options.version ?? VERSION;
-  const channel = options.channel ?? daemonTelemetryBuild(version).channel;
-  const precheck = checkEnvironmentAndPaths(options, version, channel);
+  const build = daemonTelemetryBuild();
+  const channel = options.channel ?? build.channel;
+  const env = options.env ?? defaultTelemetryEnv();
+  const home = options.home ?? polarisHome();
+  const checkUpload = () => uploadSeedBlock(home, env, build);
+  const reason = options.dryRun === true ? localSeedBlock(env, build) : checkUpload();
+
+  if (reason !== null) return { status: "blocked", reason, message: blockedMessage(reason) };
+
+  const precheck = checkEnvironmentAndPaths(home, options, version, channel);
 
   if (!precheck.ok) return precheck.result;
 
-  const seedDir = seedTelemetryDir(precheck.home);
+  const seedDir = seedTelemetryDir(home);
   const identity = identityFiles(seedDir, now);
   const existingId = (await identity.peekId()) ?? null;
   const meta = buildSeedMetadata(existingId ?? PLACEHOLDER_ID, version, channel)!;
@@ -449,7 +417,11 @@ export const seedTelemetry = async (
 
   const sendResult = await sendSeedReports(
     reports,
-    buildSendOptions(identity, ledger, join(seedDir, "registration.json"), now, options)
+    buildSendOptions(identity, ledger, join(seedDir, "registration.json"), now, options, () => {
+      const blocked = checkUpload();
+
+      return blocked === null ? null : blockedMessage(blocked);
+    })
   );
 
   return {

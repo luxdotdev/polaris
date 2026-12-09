@@ -370,7 +370,7 @@ describe("Daemon Product Telemetry end-to-end", () => {
     }
   }, 20_000);
 
-  test("opting out mid-hour discards accumulated Turns and sends nothing on the next tick", async () => {
+  const verifyOptOut = async (reenabled: boolean) => {
     const root = tempDir();
     const stateDbPath = join(root, "state.sqlite");
     const settingsPath = join(root, "host-settings.json");
@@ -439,7 +439,6 @@ describe("Daemon Product Telemetry end-to-end", () => {
             yield* Effect.gen(function* () {
               const engine = yield* Engine;
               const repo = fakeRepo();
-              const sessionId = SessionId.make("s-e2e-optout");
 
               yield* engine.dispatch({
                 commandId: cid(),
@@ -455,32 +454,43 @@ describe("Daemon Product Telemetry end-to-end", () => {
                 (w) => w.path === repo
               )!;
 
-              yield* engine.dispatch({
-                commandId: cid(),
-                command: Command.cases.StartSession.make({
-                  sessionId,
-                  workspaceId: workspace.id,
-                  harness: "claude",
-                  placement: SessionPlacement.cases.InPlace.make({}),
-                  permissionMode: "supervised",
-                  model: "claude-opus-5-5",
-                  effort: null,
-                  prompt: "Run then opt out",
-                  attachments: [],
-                }),
-                deviceLabel: "MacStudio",
+              const runTurn = Effect.fnUntraced(function* (sessionId: SessionId) {
+                yield* engine.dispatch({
+                  commandId: cid(),
+                  command: Command.cases.StartSession.make({
+                    sessionId,
+                    workspaceId: workspace.id,
+                    harness: "claude",
+                    placement: SessionPlacement.cases.InPlace.make({}),
+                    permissionMode: "supervised",
+                    model: "claude-opus-5-5",
+                    effort: null,
+                    prompt: "Run a Turn before the telemetry tick",
+                    attachments: [],
+                  }),
+                  deviceLabel: "MacStudio",
+                });
+                yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
               });
 
-              yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
+              yield* runTurn(SessionId.make("s-before-optout"));
+              settings.set(PRODUCT_TELEMETRY_SETTING_KEY, {
+                ...DISABLED,
+                crashReports: reenabled,
+              });
 
-              // Turn off Product Telemetry before the hourly flush fires.
-              settings.set(PRODUCT_TELEMETRY_SETTING_KEY, DISABLED);
+              if (reenabled) {
+                yield* runTurn(SessionId.make("s-during-optout"));
+                settings.set(PRODUCT_TELEMETRY_SETTING_KEY, DISMISSED);
+              }
 
               yield* Deferred.succeed(releaseFirstTick, undefined);
               yield* Deferred.await(secondSleepReached);
 
-              expect(server.registrations).toEqual([]);
-              expect(server.received).toEqual([]);
+              expect(server.registrations).toHaveLength(reenabled ? 1 : 0);
+              expect(server.received.map(({ report }) => report.kind)).toEqual(
+                reenabled ? ["heartbeat"] : []
+              );
             }).pipe(
               Effect.provide(telemetryLayer),
               Effect.provideService(Clock.Clock, controlled.clock)
@@ -491,5 +501,17 @@ describe("Daemon Product Telemetry end-to-end", () => {
     } finally {
       await server.close();
     }
-  }, 20_000);
+  };
+
+  test(
+    "opting out mid-hour discards accumulated Turns and sends nothing on the next tick",
+    () => verifyOptOut(false),
+    20_000
+  );
+
+  test(
+    "re-enabling Usage Metrics with Crash Reports still on sends a heartbeat, not earlier Usage",
+    () => verifyOptOut(true),
+    20_000
+  );
 });

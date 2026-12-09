@@ -5,7 +5,6 @@ import {
   RegistrationDifficulty,
   verifyIdentity,
   verifySignatures,
-  type InstallationPublicKeys,
   type ReportSignatures,
 } from "@polaris/telemetry/identity";
 import { Schema } from "effect";
@@ -22,7 +21,7 @@ import {
   rejected,
   type Admission,
 } from "./http";
-import type { TelemetryStore } from "./store";
+import { pinDigest, type TelemetryStore } from "./store";
 
 const isDifficulty = Schema.is(RegistrationDifficulty);
 
@@ -35,15 +34,12 @@ const proofRequired = (bits: number) =>
     headers: { [REGISTRATION_POW_HEADER]: String(bits) },
   });
 
-export const sameKeys = (a: InstallationPublicKeys, b: InstallationPublicKeys) =>
-  a.ed25519 === b.ed25519 && a.mlDsa44 === b.mlDsa44;
-
 export async function registrationFor(store: TelemetryStore, identity: InstallationIdentityPublic) {
   const pinned = await store.getRegistration(identity.installationId);
 
   if (!pinned) return notRegistered();
 
-  return sameKeys(pinned.publicKeys, identity.publicKeys) ? pinned : badSignature();
+  return pinned.keyDigest === pinDigest(identity.publicKeys) ? pinned : badSignature();
 }
 
 export async function authenticateDetached(
@@ -92,7 +88,7 @@ export const registerRoute = (admit: Admission, store: TelemetryStore, now = Dat
 
     if (!pinned) return unavailable();
 
-    return sameKeys(pinned.publicKeys, publicKeys)
+    return pinned.keyDigest === pinDigest(publicKeys)
       ? accepted()
       : rejected(
           409,

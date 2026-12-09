@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { TelemetryInstallationId } from "@polaris/protocol";
@@ -17,7 +17,7 @@ import { identityFiles } from "@polaris/telemetry/send";
 import { Schema } from "effect";
 import { tempDir } from "../../platform/tempDir.testing.ts";
 import { runTelemetryCommand, seedTelemetry, seedTelemetryDir } from "./index.ts";
-import { createSeedFixture } from "./seed.testing.ts";
+import { createSeedFixture, persistSeedConsent, RELEASE_SEED_MAIN } from "./seed.testing.ts";
 
 const NOW_MS = Date.parse("2026-12-09T12:30:00.000Z");
 
@@ -111,6 +111,16 @@ const startFakeIngest = (options: FakeIngestOptions = {}) => {
 };
 
 describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 PoW, and idempotency", () => {
+  let originalMain: string;
+
+  beforeEach(() => {
+    originalMain = Bun.main;
+    Reflect.set(Bun, "main", RELEASE_SEED_MAIN);
+  });
+
+  afterEach(() => {
+    Reflect.set(Bun, "main", originalMain);
+  });
   test("uses a dedicated seed Installation ID via --print-id separate from the Host's live ID, registers, sends origin: seed Reports, and is idempotent per (Installation ID, hour)", async () => {
     const root = tempDir();
     const stateDbPath = join(root, "state.sqlite");
@@ -124,16 +134,30 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     const printed: Array<string> = [];
     const printErrors: Array<string> = [];
 
-    const printCode = await runTelemetryCommand(
-      ["seed", "--print-id", "--home", root],
-      {
-        out: (line) => printed.push(line),
-        err: (line) => printErrors.push(line),
-      },
-      { env: {}, now: () => NOW_MS, version: "0.14.0" }
+    const refuseNetwork = () => {
+      throw new Error("--print-id must not contact ingest");
+    };
+
+    const request = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => refuseNetwork(), { preconnect: refuseNetwork })
     );
 
-    expect(printCode).toBe(0);
+    try {
+      const printCode = await runTelemetryCommand(
+        ["seed", "--print-id", "--home", root],
+        {
+          out: (line) => printed.push(line),
+          err: (line) => printErrors.push(line),
+        },
+        { env: {}, now: () => NOW_MS }
+      );
+
+      expect(request).not.toHaveBeenCalled();
+      expect(printCode).toBe(0);
+    } finally {
+      request.mockRestore();
+    }
+
     expect(printErrors).toEqual([]);
     const rawSeedId = printed[0]!;
     expect(rawSeedId).toMatch(/^[0-9a-f]{32}$/);
@@ -171,6 +195,7 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     chmodSync(stateDbPath, 0o444);
     chmodSync(usageDbPath, 0o444);
 
+    persistSeedConsent(root);
     const server = startFakeIngest();
 
     try {
@@ -282,12 +307,44 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     }
   }, 30_000);
 
+  test("stops before posting Reports if usage metrics are turned off during registration", async () => {
+    const home = tempDir();
+    createSeedFixture({
+      stateDbPath: join(home, "state.sqlite"),
+      usageDbPath: join(home, "usage.sqlite"),
+    });
+    persistSeedConsent(home);
+    const requests: Array<string> = [];
+
+    const result = await seedTelemetry({
+      sinceHour: "2026-12-07T00:00:00Z",
+      home,
+      env: {},
+      now: () => NOW_MS,
+      request: async (url) => {
+        requests.push(url);
+
+        if (url === TELEMETRY_REGISTER_URL) {
+          persistSeedConsent(home, { explicit: true, usageMetrics: false });
+        }
+
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    expect(requests).toEqual([TELEMETRY_REGISTER_URL]);
+    expect(result).toMatchObject({ status: "completed", ok: false, sent: 0 });
+    expect(result.status === "completed" && result.error).toContain("Usage metrics");
+  }, 30_000);
+
   test("solves adaptive 428 Telemetry-PoW-Bits registration via @polaris/telemetry/send and respects the PoW time budget", async () => {
     const root = tempDir();
     createSeedFixture({
       stateDbPath: join(root, "state.sqlite"),
       usageDbPath: join(root, "usage.sqlite"),
     });
+
+    persistSeedConsent(root);
 
     // Server demands 18-bit PoW via 428 Telemetry-PoW-Bits on initial 17-bit registration.
     const server = startFakeIngest({ minRegistrationBits: 18 });
@@ -321,6 +378,8 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
       stateDbPath: join(deferredRoot, "state.sqlite"),
       usageDbPath: join(deferredRoot, "usage.sqlite"),
     });
+
+    persistSeedConsent(deferredRoot);
 
     const hardServer = startFakeIngest({
       registrationResponses: [
@@ -362,6 +421,8 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
       stateDbPath: join(root, "state.sqlite"),
       usageDbPath: join(root, "usage.sqlite"),
     });
+
+    persistSeedConsent(root);
 
     const server = startFakeIngest({
       reportResponses: [
@@ -406,6 +467,8 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
       stateDbPath: join(forbiddenRoot, "state.sqlite"),
       usageDbPath: join(forbiddenRoot, "usage.sqlite"),
     });
+
+    persistSeedConsent(forbiddenRoot);
 
     const forbiddenServer = startFakeIngest({
       reportResponses: [Response.json({ code: "seed_forbidden" }, { status: 403 })],

@@ -1,11 +1,9 @@
-import { RedisClient } from "bun";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import {
-  InstallationId,
   ProfileId,
   type CrashReport,
   crashSigningBytes,
@@ -13,31 +11,27 @@ import {
   sign,
 } from "@polaris/telemetry";
 import { createDelivery, reportQueue } from "@polaris/telemetry/send";
-import { Schema } from "effect";
 import { sourceIdentity } from "../../../email/_lib/limiter";
 import { crashesRoute } from "./crashes";
 import { reportsRoute } from "./reports";
 import { createTelemetryRoutes } from "./runtime";
-import type { Fetcher } from "./http";
 import { registerRoute } from "./identity";
-import { upstashTelemetry, type Reservation } from "./store";
+import {
+  headers,
+  id,
+  index,
+  pinKey,
+  prefix,
+  redisFixture,
+  register,
+  sourceSecret,
+} from "./redis-test-fixture";
+import { pinDigest, type Reservation } from "./store";
 import { fakeAxiom, identity, registration, request, signReport } from "./test-fixtures";
 
 const url = process.env.POLARIS_TEST_TELEMETRY_REDIS_URL ?? "";
 
 const redisTest = test.skipIf(!url);
-
-const commandOf = Schema.decodeUnknownSync(
-  Schema.Array(Schema.Union([Schema.String, Schema.Number]))
-);
-
-const integer = Schema.decodeUnknownSync(Schema.Int);
-
-const json = Schema.decodeUnknownSync(Schema.Json);
-
-const prefix = "polaris:product-telemetry:v1";
-
-const sourceSecret = "test-source-secret";
 
 const dayMs = 86_400_000;
 
@@ -52,81 +46,16 @@ const hour = (time: number) =>
 
 const signedToday = () => signReport({ hour: hour(receivedAt - 2 * hourMs) });
 
-const id = (n: number) => InstallationId.make(n.toString(16).padStart(32, "0"));
-
-const pinKey = (n: InstallationId) => `${prefix}:registration:pin:${n}`;
-
-const index = `${prefix}:registration:expiry`;
-
 const refusal = (operation: Promise<void>) =>
   operation.then(
     () => false,
     (error) => error instanceof Error && error.message.includes("reservation is no longer held")
   );
 
-const headers = (ip = "203.0.113.177") => new Headers({ "x-vercel-forwarded-for": ip });
-
-function redisFixture() {
-  if (!/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(url))
-    throw new Error("Use an isolated loopback Redis");
-  const redis = new RedisClient(url);
-  const other = new RedisClient(url);
-  const touched = new Set<string>();
-
-  const redisFetch =
-    (connection: RedisClient = redis): Fetcher =>
-    async (_url, { body }) => {
-      const [command, ...args] = commandOf(await new Response(body).json()).map(String);
-
-      if (command === undefined) throw new Error("Expected a Redis command");
-      const keys = command === "EVAL" ? args.slice(2, 2 + Number(args[1])) : args.slice(0, 1);
-
-      for (const key of keys) touched.add(key);
-
-      return Response.json({ result: json(await connection.send(command, args)) });
-    };
-
-  const adapter = (
-    options: Partial<Parameters<typeof upstashTelemetry>[0]> = {},
-    connection = redis
-  ) =>
-    upstashTelemetry({
-      url: "https://redis.test",
-      token: "test-token",
-      sourceSecret,
-      vercel: true,
-      fetcher: redisFetch(connection),
-      ...options,
-    });
-
-  return {
-    adapter,
-    redisFetch,
-    redis,
-    other,
-    touched,
-    expiry: async (key: string) => integer(await redis.send("PEXPIRETIME", [key])),
-    close: async () => {
-      try {
-        if (touched.size > 0) await redis.send("DEL", [...touched]);
-      } finally {
-        redis.close();
-        other.close();
-      }
-    },
-  };
-}
-
-const register = (
-  store: ReturnType<typeof upstashTelemetry>,
-  n = registration.installationId,
-  ip?: string
-) => store.register(n, registration.publicKeys, headers(ip), registration.pow.difficultyBits);
-
 redisTest(
   "racing Redis reservations can be refused and retried; pin renewal and replay expiry are independent",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     let time = Date.now();
     const options = { now: () => time, limits: { reportsPerMinute: 1 } };
     const first = f.adapter(options);
@@ -182,9 +111,9 @@ redisTest(
 );
 
 redisTest(
-  "a full registry evicts only the oldest unproven pin and keeps allocation atomic",
+  "a full registry evicts the oldest unproven pin first and keeps allocation atomic",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     let time = Date.now();
     const options = { now: () => time, limits: { registrations: 2 } };
     const one = f.adapter(options);
@@ -203,7 +132,7 @@ redisTest(
 
       expect(await two.register(renewed, keys, headers(), 17)).toBe("existing");
       expect(await two.getRegistration(renewed)).toMatchObject({
-        publicKeys: registration.publicKeys,
+        keyDigest: pinDigest(registration.publicKeys),
         registeredAt,
       });
       expect(expiry).toBe(registeredAt + 30 * dayMs);
@@ -257,8 +186,9 @@ redisTest(
       const full = f.adapter(options);
       const post = registerRoute(full.admit, full, () => time);
 
-      expect((await post(request(registration))).status).toBe(429);
-      expect(await full.getRegistration(renewed)).toMatchObject({ registeredAt });
+      expect((await post(request(registration))).status).toBe(204);
+      expect(await full.getRegistration(renewed)).toBeNull();
+      expect(await full.getRegistration(lastId)).toMatchObject({ registeredAt: last.registeredAt });
       expect(await f.redis.send("ZCARD", [index])).toBe(2);
     } finally {
       await f.close();
@@ -267,7 +197,7 @@ redisTest(
 );
 
 redisTest("three daily fills leave a quiet Host pinned and able to send again", async () => {
-  const f = redisFixture();
+  const f = redisFixture(url);
   let time = receivedAt - 70 * hourMs;
   const now = () => time;
   const store = f.adapter({ now, limits: { registrations: 3 } });
@@ -310,7 +240,7 @@ redisTest("three daily fills leave a quiet Host pinned and able to send again", 
 redisTest(
   "registration history holds only hourly counts and expires on a UTC day boundary",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     let time = receivedAt + 1234;
     const store = f.adapter({ now: () => time });
 
@@ -359,7 +289,7 @@ async function seedNetworkDay(
 }
 
 redisTest("nine exhausted IPv4 shares leave room for a new Host on a tenth network", async () => {
-  const f = redisFixture();
+  const f = redisFixture(url);
   const now = () => receivedAt;
   const store = f.adapter({ now });
   const post = registerRoute(store.admit, store, now);
@@ -378,7 +308,7 @@ redisTest("nine exhausted IPv4 shares leave room for a new Host on a tenth netwo
 });
 
 redisTest("the 50th registration shares a /48's rolling target across UTC days", async () => {
-  const f = redisFixture();
+  const f = redisFixture(url);
   let time = today + hourMs;
   const now = () => time;
   const store = f.adapter({ now });
@@ -407,7 +337,7 @@ redisTest("the 50th registration shares a /48's rolling target across UTC days",
 redisTest(
   "the sender reuses a solved proof after restart and sends a Report with the base proof",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     const root = mkdtempSync(join(tmpdir(), "polaris-telemetry-register-"));
     const queuePath = join(root, "reports.json");
     const now = () => receivedAt;
@@ -499,7 +429,7 @@ redisTest(
 redisTest(
   "new registrations spend the /48 and deployment daily budgets, not replays or refusals",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     const time = Date.now();
     let clock = time;
 
@@ -526,7 +456,7 @@ redisTest(
 redisTest(
   "source admission shares counters within an IPv6 /64 and shields the /48 from a refused source",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     const store = f.adapter({ now: () => receivedAt });
 
     try {
@@ -562,7 +492,7 @@ redisTest(
 );
 
 redisTest("invalid and refused sources cannot spend a valid Host's Report budget", async () => {
-  const f = redisFixture();
+  const f = redisFixture(url);
   const store = f.adapter({ now: () => receivedAt, limits: { reportsPerMinute: 1 } });
   const { ingest, writes } = fakeAxiom();
 
@@ -600,7 +530,7 @@ redisTest("invalid and refused sources cannot spend a valid Host's Report budget
 redisTest(
   "the upload capability has a global daily ceiling and cannot outlive its registration",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     const time = Date.now();
     const initial = time - 7 * dayMs;
     const store = f.adapter({ now: () => initial, limits: { profilesPerDay: 1 } });
@@ -640,7 +570,7 @@ redisTest(
 redisTest(
   "the daily crash cap ignores replay, counts ambiguous delivery and resets at UTC midnight",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     let time = receivedAt;
     const store = f.adapter({ now: () => time, limits: { crashStacksPerInstallationDay: 2 } });
     const { ingest, writes } = fakeAxiom();
@@ -706,7 +636,7 @@ redisTest(
 );
 
 redisTest("only allowlisted seed identities use the extended replay horizon", async () => {
-  const f = redisFixture();
+  const f = redisFixture(url);
   const store = f.adapter({ now: () => receivedAt });
   const { ingest } = fakeAxiom();
 
@@ -752,7 +682,7 @@ redisTest("only allowlisted seed identities use the extended replay horizon", as
 redisTest(
   "daily Daemon heartbeats extend an idle Host's pin without changing its registration day",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     const registeredAt = receivedAt - 29 * dayMs;
     let time = registeredAt;
 
@@ -795,7 +725,7 @@ redisTest(
 redisTest(
   "runtime applies the configured daily Profile cap and falls back safely for invalid values",
   async () => {
-    const f = redisFixture();
+    const f = redisFixture(url);
     const store = f.adapter({ now: () => receivedAt - 7 * dayMs });
 
     const env = {
