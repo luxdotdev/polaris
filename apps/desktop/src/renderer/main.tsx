@@ -176,6 +176,9 @@ const remoteAgentsPreview = location.hash.startsWith("#remote-agents/");
 // `#settings/<scene>`: Settings on worst-case fixtures (features/settings/preview).
 const settingsPreview = location.hash.startsWith("#settings/");
 
+// `#todo-mock/states`: the composer's to-do states as a mock (features/session/preview/todoMock).
+const todoMock = location.hash.startsWith("#todo-mock/");
+
 let setPreviewDensity: ((density: Density) => void) | null = null;
 
 const appearance = (value: Appearance) => {
@@ -335,6 +338,10 @@ if (root !== null && preview) {
       location.hash,
       settingsStore.getState().appearance
     );
+  });
+} else if (root !== null && todoMock) {
+  void import("./features/session/preview/todoMock.tsx").then((m) => {
+    setPreviewDensity = m.mountTodoMock(root);
   });
 } else if (root !== null && computerUsePreview) {
   void import("./features/computer-use/preview/Preview.tsx").then((m) => {
