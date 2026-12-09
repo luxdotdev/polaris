@@ -12,8 +12,10 @@ import {
 } from "@polaris/protocol";
 import { resolveConsent } from "@polaris/telemetry/consent";
 import { Effect, Layer, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { tempDir } from "../platform/tempDir.testing.ts";
-import { EventStore } from "../store/EventStore.ts";
+import { EventStore, StoreConfig } from "../store/EventStore.ts";
+import { openUsageDb } from "../usage/db.ts";
 import { daemonTelemetrySourceLayer } from "./collector.ts";
 import { makeSession, makeTurn } from "./rollup/rollup.testing.ts";
 import { DaemonTelemetrySource } from "./send/index.ts";
@@ -65,7 +67,204 @@ const commitEvents = (
     decide: () => Effect.succeed(events),
   });
 
+const sendingWith = (usageMetrics: boolean, crashReports: boolean) =>
+  resolveConsent(
+    {
+      usageMetrics,
+      crashReports,
+      cpuProfiles: false,
+      explicit: true,
+      noticeDismissedAt: "2026-12-09T09:00:00Z",
+    },
+    {},
+    build
+  );
+
+const at = (time: string) => Date.parse(`2026-12-09T${time}:00Z`);
+
+const sessionId = SessionId.make("telemetry-session");
+
+const setupSession = (store: EventStore["Service"]) =>
+  commitEvents(store, "setup", [
+    DomainEvent.cases.WorkspaceRegistered.make({
+      workspace: makeWorkspace("2026-12-09T09:00:00Z"),
+    }),
+    DomainEvent.cases.SessionCreated.make({
+      session: makeSession(sessionId, { harness: "codex", model: "gpt-6.2-sol" }),
+    }),
+  ]);
+
+const turnEvents = (key: string, time: string, outputTokens: number) => {
+  const turnId = TurnId.make(key);
+  const startedAt = new Date(at(time)).toISOString();
+  const endedAt = new Date(at(time) + 2_000).toISOString();
+
+  return [
+    DomainEvent.cases.TurnStarted.make({
+      turn: makeTurn(sessionId, turnId, { startedAt, model: "gpt-6.2-sol" }),
+    }),
+    DomainEvent.cases.TurnItemCompleted.make({
+      sessionId,
+      turnId,
+      subagentId: null,
+      item: TurnItem.cases.AssistantMessage.make({
+        id: key,
+        text: "done",
+        stats: new ReplyStats({ outputTokens, latencyMs: 250, durationMs: 1_000 }),
+      }),
+    }),
+    DomainEvent.cases.TurnEnded.make({
+      turn: makeTurn(sessionId, turnId, {
+        startedAt,
+        endedAt,
+        status: "completed",
+        model: "gpt-6.2-sol",
+      }),
+    }),
+  ] as const;
+};
+
+const collectorLayer = (usageDbPath: string | null = null, subscriberCapacity = 4096) =>
+  daemonTelemetrySourceLayer({ version: "0.14.0", channel: "stable", usageDbPath }).pipe(
+    Layer.provideMerge(
+      EventStore.layerSqlite(":memory:").pipe(
+        Layer.provide(Layer.succeed(StoreConfig)({ subscriberCapacity }))
+      )
+    ),
+    Layer.provideMerge(TestClock.layer())
+  );
+
+const insertOverlay = (path: string, hours: ReadonlyArray<string>) => {
+  using db = openUsageDb(path);
+  db.run("INSERT INTO session_map VALUES ('codex', 'native', ?)", [sessionId]);
+
+  for (const hour of hours) {
+    db.run(
+      `INSERT INTO usage (harness, native, ts, hour, model, input, cache_read, cache_write, output, reasoning)
+       VALUES ('codex', 'native', ?, ?, 'gpt-6.2-sol', 800, 100, 50, 900, 0)`,
+      [at(hour), at(hour)]
+    );
+  }
+};
+
 describe("live DaemonTelemetrySource collector", () => {
+  test("usage opt-out stops collection even with Crash Reports on, and re-enable only reports new Turns", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const source = yield* DaemonTelemetrySource;
+        const crashOnly = sendingWith(false, true);
+        yield* TestClock.setTime(at("10:00"));
+        yield* setupSession(store);
+        source.consentChanged?.(sendingConsent);
+        yield* commitEvents(store, "before", turnEvents("before", "10:05", 31));
+
+        yield* TestClock.setTime(at("10:10"));
+        source.consentChanged?.(crashOnly);
+        const whileOff = yield* store.subscriberCount;
+        yield* commitEvents(store, "off", turnEvents("off", "10:12", 59));
+        const [started, reply, ended] = turnEvents("crossing-boundary", "10:15", 71);
+        yield* commitEvents(store, "cross-start", [started]);
+
+        yield* TestClock.setTime(at("10:16"));
+        source.consentChanged?.(sendingConsent);
+        yield* commitEvents(store, "cross-end", [reply, ended]);
+        yield* commitEvents(store, "after", turnEvents("after", "10:18", 13));
+
+        const drafts = yield* source.collect(at("11:05"), sendingConsent);
+        expect(drafts.map((d) => d.usage)).toMatchObject([[{ turns: 1, outputTokens: 13 }]]);
+        expect(whileOff).toBe(0);
+      }).pipe(Effect.provide(collectorLayer()))
+    );
+  });
+
+  test("Crash Reports changes remove old and off-period errors but keep Usage Metrics", async () => {
+    const fail = (store: EventStore["Service"], key: string, reason: string) =>
+      commitEvents(store, key, [
+        DomainEvent.cases.SessionStateChanged.make({ sessionId, state: "failed", reason }),
+      ]);
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const source = yield* DaemonTelemetrySource;
+        yield* TestClock.setTime(at("10:00"));
+        yield* setupSession(store);
+        source.consentChanged?.(sendingConsent);
+        yield* commitEvents(store, "turn", turnEvents("turn", "10:01", 20));
+        yield* fail(store, "old", "timeout");
+        // Wait for this hour's counters to be folded, but don't drain the incomplete hour.
+        yield* source.collect(at("10:05"), sendingConsent);
+        source.consentChanged?.(sendingWith(true, false));
+        yield* fail(store, "off", "protocol error");
+        source.consentChanged?.(sendingConsent);
+        yield* fail(store, "new", "rate limit");
+
+        const drafts = yield* source.collect(at("11:05"), sendingConsent);
+        expect(drafts.map((d) => ({ errors: d.errors, turns: d.usage[0]?.turns }))).toEqual([
+          { errors: [{ tag: "harness-rate-limited", count: 1 }], turns: 1 },
+        ]);
+      }).pipe(Effect.provide(collectorLayer()))
+    );
+  });
+
+  test("usage.sqlite overlays skip consent-transition hours but still apply to fully consented hours", async () => {
+    const path = join(tempDir(), "usage.sqlite");
+    insertOverlay(path, ["10:00", "11:00", "12:00"]);
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const source = yield* DaemonTelemetrySource;
+        yield* TestClock.setTime(at("09:30"));
+        yield* setupSession(store);
+        source.consentChanged?.(sendingWith(false, true));
+        yield* TestClock.setTime(at("10:20"));
+        source.consentChanged?.(sendingConsent);
+        yield* commitEvents(store, "partial", turnEvents("partial", "10:25", 7));
+        yield* TestClock.setTime(at("11:20"));
+        source.consentChanged?.(sendingWith(true, false));
+        yield* commitEvents(store, "changed", turnEvents("changed", "11:25", 11));
+        yield* TestClock.setTime(at("12:20"));
+        yield* commitEvents(store, "full", turnEvents("full", "12:25", 19));
+
+        const drafts = yield* source.collect(at("13:05"), sendingWith(true, false));
+        expect(
+          drafts.map((d) => [d.hour, d.usage[0]?.inputTokens, d.usage[0]?.outputTokens])
+        ).toEqual([
+          ["2026-12-09T10:00:00Z", 0, 7],
+          ["2026-12-09T11:00:00Z", 0, 11],
+          ["2026-12-09T12:00:00Z", 800, 900],
+        ]);
+      }).pipe(Effect.provide(collectorLayer(path)))
+    );
+  });
+
+  test("replays dropped events from the real EventStore before draining and continues live", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const source = yield* DaemonTelemetrySource;
+        yield* TestClock.setTime(at("10:00"));
+        yield* setupSession(store);
+        yield* commitEvents(store, "pre-consent", turnEvents("pre-consent", "10:01", 100));
+        source.consentChanged?.(sendingConsent);
+        yield* commitEvents(store, "overflow", turnEvents("overflow", "10:05", 41));
+        expect(yield* store.subscriberCount).toBe(0);
+        const replayed = yield* source.collect(at("11:05"), sendingConsent);
+        expect(replayed.map((d) => d.usage)).toMatchObject([[{ turns: 1, outputTokens: 41 }]]);
+        expect(yield* store.subscriberCount).toBe(1);
+
+        for (const [i, event] of turnEvents("live", "11:15", 9).entries()) {
+          yield* commitEvents(store, `live-${i}`, [event]);
+          yield* source.collect(at("11:30"), sendingConsent);
+        }
+
+        const live = yield* source.collect(at("12:05"), sendingConsent);
+        expect(live.map((d) => d.usage)).toMatchObject([[{ turns: 1, outputTokens: 9 }]]);
+      }).pipe(Effect.provide(collectorLayer(null, 1)))
+    );
+  });
   test("does not subscribe when consent is off; unsubscribes and discards in-memory drafts on opt-out", async () => {
     const layer = daemonTelemetrySourceLayer({
       version: "0.14.0",
