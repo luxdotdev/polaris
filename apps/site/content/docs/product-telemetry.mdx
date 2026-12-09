@@ -60,7 +60,7 @@ These overrides apply to the host where they are set and always win — no setti
 | Mechanism | Values that disable telemetry | Effect on that host |
 | --- | --- | --- |
 | `DO_NOT_TRACK` | Any truthy value (non-empty and not `0`, `false` or `no`, for example `DO_NOT_TRACK=1`) | All three tiers off; no timer armed; nothing queued or sent. |
-| `POLARIS_TELEMETRY` | `0`, `false` or `off` (case-insensitive) | All three tiers off; no timer armed; nothing queued or sent. |
+| `POLARIS_TELEMETRY` | `0`, `false`, `off` or `no` (case-insensitive) | All three tiers off; no timer armed; nothing queued or sent. |
 | `CI` | Any truthy value (non-empty and not `0`, `false` or `no`, for example `CI=true` or `CI=1`) | All three tiers off; no timer armed; nothing queued or sent. |
 | Development and source builds | Running from source or any `-dev` version | Always off; no timer armed; ingest also rejects non-released versions. |
 
@@ -135,14 +135,18 @@ Because Polaris is open source, no client-side key or check can prove that a req
 
 ## Public statistics on /stats
 
-Polaris publishes daily aggregated statistics at [polaris.lux.dev/stats](/stats):
+Polaris publishes daily aggregated statistics at [polaris.lux.dev/stats](/stats), refreshed once a day through the last full UTC day. The page stays empty, and its JSON and CSV downloads return `available: false`, until at least 25 live hosts sent a report on the latest day counted.
 
-- **Model share** by output tokens and by turns, filterable across all sessions, interactive sessions and constellations.
-- **Reach** (the share of active hosts that ran a model on a given day) and **Preference** (the share of active hosts whose most-used model on a given day, by output tokens, is that model).
-- **Speed and estimated API-list spend by model**, plus the harness, host OS and performance class mix.
-- **JSON and CSV downloads** for the selected range (7, 30 or 90 days).
+The page has four views:
 
-**Privacy floor:** any model or bucket used by fewer than **25 active hosts** in a day is folded into **Other** so small groups are not singled out.
+- **Models:** model share by output tokens and by turns (across all sessions, interactive sessions and constellations), **reach** (the share of active hosts that ran a model on a given day), **preference** (the share of active hosts whose most-used model on a given day, by output tokens, is that model), and speed and estimated API-list spend by model.
+- **Labs:** model share grouped by the lab that made the model, read from its model ID.
+- **Harnesses:** harness share, reach, and the host OS and performance class mix.
+- **About this data:** who is counted, how figures are measured, rounding and download notes.
+
+Every range (7, 30 or 90 days) downloads as JSON or CSV. Seed reports (one-time backfill data) and the internal admin preview are never counted in `/stats`, and there is no provider or geography breakdown.
+
+**25-host floor:** any model, lab or harness used by fewer than **25 active hosts** in a day (or over the selected range, for tables) folds into **Other**. The 25-host floor applies to each grouping on its own: subtracting one grouping from another — such as a lab's total minus its listed models, or one scope minus another — can reveal totals for a group smaller than 25 hosts, though never a model name or a host.
 
 **Licence:** the public `/stats` aggregates and downloads are published under **CC BY 4.0** (Creative Commons Attribution 4.0 International).
 
@@ -177,7 +181,7 @@ Each row names one JSON field path, its schema type (with inclusive upper histog
 | `environment.hostCountBucket` | enum (1 \| 2-3 \| 4-7 \| 8+) | `usageMetrics` | Bucketed count of Hosts connected to a Client (1, 2-3, 4-7, 8+). |
 | `environment.thirdPartyExtensionCount` | integer (>= 0) | `usageMetrics` | Count of paired third-party Extensions (never their names). |
 | `environment.harnesses[].harness` | enum (8 values, e.g. claude, codex, opencode) | `usageMetrics` | Harness kind from HARNESS_CATALOGUE, or custom. |
-| `environment.harnesses[].version` | semver / date-version | `usageMetrics` | Installed Harness CLI version (semver or YYYY.MM.DD). |
+| `environment.harnesses[].version` | semver / date-version | `usageMetrics` | Installed Harness CLI version (semver or YYYY.MM.DD); blank for custom Harnesses. |
 | `histograms.ttftMs` | histogram (ms; buckets: 100, 250, 500, 1000, 2000, 5000, 10000, 30000, 60000, +Inf) | `usageMetrics` | Time to first token on Agent Session Turns. |
 | `histograms.tokensPerSec` | histogram (tok/s; buckets: 5, 10, 20, 40, 60, 80, 100, 150, 200, 300, 500, +Inf) | `usageMetrics` | Output tokens per second measured over active generation time. |
 | `histograms.turnDurationMs` | histogram (ms; buckets: 1000, 5000, 15000, 30000, 60000, 120000, 300000, 600000, 1800000, +Inf) | `usageMetrics` | Total wall-clock duration of completed Agent Session Turns. |

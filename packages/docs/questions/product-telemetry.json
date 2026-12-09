@@ -65,14 +65,15 @@
     ]
   },
   "per-host-environment-overrides-and-builds-that-never-send": {
-    "hash": "4dcf48022b475d28",
+    "hash": "cd87a67b24214b88",
     "questions": [
-      "DO_NOT_TRACK environment variable",
-      "set POLARIS_TELEMETRY off in env",
-      "does polaris send analytics in ci pipelines",
-      "why is a server greyed out or dashed in telemetry settings",
-      "do local source builds or dev versions phone home",
-      "lock off tracking on a work linux box with an env var"
+      "disable tracking on one server with env var",
+      "does polaris respect DO_NOT_TRACK",
+      "why is a machine dashed out in telemetry settings",
+      "do source builds send analytics",
+      "stop ci runners from reporting data",
+      "can i force analytics off on a remote box regardless of app settings",
+      "POLARIS_TELEMETRY accepted values"
     ]
   },
   "installation-ids-and-inspecting-reports": {
@@ -148,26 +149,27 @@
     ]
   },
   "public-statistics-on-stats": {
-    "hash": "aa5e9763478558f6",
+    "hash": "2edd2821bedea453",
     "questions": [
-      "where can i see popular models used in polaris",
-      "download polaris public benchmark data as csv or json",
-      "what is the license for polaris stats data",
-      "difference between reach and preference on /stats",
-      "why is a niche model grouped under other on stats page",
-      "compare llm adoption and tokens per second across hosts"
+      "which models are most popular on polaris",
+      "why is the stats page empty or available false",
+      "download polaris model stats as csv or json",
+      "why is a model grouped into other on /stats",
+      "can i use polaris stats data in a report license",
+      "does /stats show breakdown by country or provider",
+      "how often do public llm adoption stats update"
     ]
   },
   "every-metric": {
-    "hash": "9a91626b1f1e14fc",
+    "hash": "d747415b0cf7c464",
     "questions": [
-      "list of all analytics fields polaris collects",
-      "exact json schema for telemetry reports",
-      "what histogram buckets are used for ttft and frame budget",
-      "what does environment.performanceClass mean",
-      "which fields are in a daemon heartbeat",
-      "what does usage[].sessionStart track",
-      "does polaris measure dropped frames and event loop lag"
+      "full list of data polaris collects",
+      "what does an idle daemon heartbeat send",
+      "does polaris send extension names or raw error messages",
+      "which fields require crash reports or cpu profiles enabled",
+      "histogram bucket bounds for latency and memory",
+      "are token counts and model ids included in telemetry",
+      "can i check what schema fields are allowed at ingest"
     ]
   },
   "next-steps": {
