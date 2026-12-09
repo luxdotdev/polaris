@@ -67,6 +67,7 @@ export const USER_COMMANDS = {
   RespondToApproval: "user",
   RenameSession: "user",
   PinSession: "user",
+  MarkSessionSeen: "user",
   SetResumeAtReset: "user",
   SetPermissionMode: "user",
   SetSessionStartLimit: "user",

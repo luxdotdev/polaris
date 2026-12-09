@@ -93,6 +93,7 @@ type DispatchKind =
   | "SetModel"
   | "Archive"
   | "Unarchive"
+  | "Seen"
   | "Accept"
   | "Remove";
 
@@ -191,6 +192,8 @@ const commandFor = (world: World, action: DispatchAction): Command | null => {
       return Command.cases.ArchiveSession.make({ sessionId, deleteMergedBranch: false });
     case "Unarchive":
       return Command.cases.UnarchiveSession.make({ sessionId });
+    case "Seen":
+      return Command.cases.MarkSessionSeen.make({ sessionId });
     case "Accept":
       return acceptCommand(world, action, sessionId);
     case "Remove":
@@ -435,6 +438,7 @@ const actionArb: fc.Arbitrary<Action> = fc.oneof(
         "SetModel",
         "Archive",
         "Unarchive",
+        "Seen",
         "Accept",
         "Remove"
       ),

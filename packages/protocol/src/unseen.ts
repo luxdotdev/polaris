@@ -1,7 +1,7 @@
 /**
  * Unseen (CONTEXT.md; ADR 0140): an Agent Session whose Turn ended since the user last looked
- * at it on any Client. Not a Session State. These are the wire shapes only; the `Command` and
- * `DomainEvent` unions take them in with the decider and fold (ENG-1356).
+ * at it on any Client. Not a Session State. The `Command` and `DomainEvent` unions spread these
+ * fields (capability `session.unseen`); the Daemon folds Unseen from `TurnEnded` (ENG-1356).
  */
 import { Schema } from "effect";
 import { SessionId, Timestamp } from "./ids.ts";
