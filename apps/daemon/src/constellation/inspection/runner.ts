@@ -207,6 +207,7 @@ const make = Effect.gen(function* () {
     const result = yield* store
       .commit({
         recordRejection: false,
+        internalReceipt: "startup",
         commandId: startId(inspection),
         decide: (current) => {
           const record = current.sessions.get(session.id);

@@ -101,6 +101,7 @@ test("Start on a remote worker Host restarts a stalled worker's startup once, be
               resume: () =>
                 worker.store
                   .commit({
+                    internalReceipt: "startup",
                     commandId: CommandId.make(`${attempt.id}:start`),
                     decide: () => Effect.succeed([]),
                   })

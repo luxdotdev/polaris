@@ -112,6 +112,7 @@ for (const canSteer of [true, false])
           turn: newTurn(session, "Brief", new Date().toISOString(), `${next.id}:start`),
         });
         yield* store.commit({
+          internalReceipt: "startup",
           commandId: CommandId.make(`${next.id}:start`),
           decide: () => Effect.succeed([]),
         });

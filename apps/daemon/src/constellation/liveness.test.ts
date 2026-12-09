@@ -249,6 +249,7 @@ test("liveness says whether the Attempt's first Turn has started, from its start
           firstTurn: false,
         });
         yield* store.commit({
+          internalReceipt: "startup",
           commandId: CommandId.make(`${draft().id}:start`),
           decide: () => Effect.succeed([]),
         });

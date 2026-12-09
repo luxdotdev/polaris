@@ -77,6 +77,39 @@ test("a shared reset limits concurrent Harness handoffs and drains the remaining
   );
 });
 
+test("an automatic Continue cancels its local Harness handoff at the deadline", () => {
+  const entered = Deferred.makeUnsafe<void>();
+  const canceled = Deferred.makeUnsafe<void>();
+  const reply = Deferred.makeUnsafe<void>();
+
+  return run(
+    (f) =>
+      Effect.gen(function* () {
+        yield* seed(LEAD);
+        yield* plan(paired);
+        const turnId = yield* openTurn(f, LEAD);
+        yield* f.holdLimit(LEAD, turnId);
+        yield* reconcile;
+        yield* f.clock.adjust(RESET_MS);
+        yield* Deferred.await(entered);
+        yield* f.clock.adjust("119999 millis");
+        expect(yield* Deferred.isDone(canceled)).toBe(false);
+        yield* f.clock.adjust("1 millis");
+        yield* Deferred.await(canceled);
+        yield* Deferred.succeed(reply, undefined);
+        expect(continues(f)).toHaveLength(0);
+      }),
+    undefined,
+    ({ prompt }) =>
+      prompt === CONTINUE_PROMPT
+        ? Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(reply)),
+            Effect.onInterrupt(() => Deferred.succeed(canceled, undefined))
+          )
+        : Effect.void
+  );
+});
+
 const closeReset = (f: Fixture) =>
   Effect.map(f.clock.currentTimeMillis, (ms) => new Date(ms + 5_000).toISOString());
 
@@ -122,13 +155,17 @@ test("nearby resets back off and the Turn's automatic budget survives a Daemon r
     )
   ));
 
-test("Client commands cannot write to the Daemon's reserved receipt namespace", () =>
+test.each([
+  "resume-at-reset:namespace-test",
+  "internal-example:start",
+  "internal-example:startup-failed",
+])("Client commands cannot write to the Daemon receipt namespace (%s)", (id) =>
   run(() =>
     Effect.gen(function* () {
       yield* seed(LEAD);
       const engine = yield* Engine;
       const store = yield* EventStore;
-      const commandId = CommandId.make("resume-at-reset:namespace-test");
+      const commandId = CommandId.make(id);
       const command = Command.cases.SetResumeAtReset.make({ sessionId: LEAD, resumeAtReset: true });
 
       const refused = yield* Effect.flip(
@@ -145,4 +182,5 @@ test("Client commands cannot write to the Daemon's reserved receipt namespace", 
       expect(yield* store.hasCommandReceipt(commandId)).toBe(false);
       expect((yield* store.model).sessions.get(LEAD)?.session.resumeAtReset).toBe(false);
     })
-  ));
+  )
+);

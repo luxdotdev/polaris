@@ -61,7 +61,7 @@ import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn 
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
-import { isResetReceipt } from "./resetReceipt.ts";
+import { reservedReceiptNamespace, type ReceiptNamespace } from "./receiptNamespace.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import {
   decodeEventRow,
@@ -127,10 +127,10 @@ export type Rejection =
 export interface CommitOptions<E extends Rejection> {
   /** Internal queued inputs retry a busy Session; successful receipts still deduplicate by commandId. */
   readonly recordRejection?: boolean;
-  /** Client-chosen id; null for events the Daemon records on its own (Harness output, recovery). */
+  /** Idempotency key; null for commits that do not need a command receipt. */
   readonly commandId: CommandId | null;
-  /** Only the Daemon reset scheduler may write a reserved reset receipt. */
-  readonly internalReset?: boolean;
+  /** Daemon-generated commands must name the namespace of a reserved receipt. */
+  readonly internalReceipt?: ReceiptNamespace | undefined;
   /** When requested, decide and any fresh Turn it starts share one assignment read. */
   readonly readTurnAssignment?: SessionId | undefined;
   /** Under the commit lock, staged events are already folded into model but not yet in SQL. */
@@ -645,10 +645,11 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
       Effect.gen(function* () {
         const { commandId } = options;
 
-        if (commandId !== null && isResetReceipt(commandId) && options.internalReset !== true)
-          return Exit.fail(storeError("commit command with a reserved id")(commandId));
-
         if (commandId !== null) {
+          const reserved = reservedReceiptNamespace(commandId);
+
+          if (reserved !== undefined && options.internalReceipt !== reserved)
+            return Exit.fail(storeError("commit command with a reserved id")(commandId));
           const receipt = yield* findReceipt(batch, commandId);
 
           if (receipt !== undefined) {
