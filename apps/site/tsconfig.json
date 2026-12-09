@@ -19,7 +19,9 @@
     "lib",
     "scripts",
     "next.config.ts",
+    "proxy.ts",
     "instrumentation-client.ts",
+    "instrumentation.ts",
     ".next/types/**/*.ts"
   ],
   "exclude": ["node_modules"]

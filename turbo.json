@@ -46,7 +46,16 @@
         "TELEMETRY_R2_ACCOUNT_ID",
         "TELEMETRY_R2_BUCKET",
         "TELEMETRY_R2_ACCESS_KEY_ID",
-        "TELEMETRY_R2_SECRET_ACCESS_KEY"
+        "TELEMETRY_R2_SECRET_ACCESS_KEY",
+        "AXIOM_QUERY_DOMAIN",
+        "AXIOM_ORG_ID",
+        "TELEMETRY_ACCOUNT_ISSUER",
+        "TELEMETRY_ADMIN_PERSON_IDS",
+        "TELEMETRY_ADMIN_SESSION_SECRET",
+        "TELEMETRY_AXIOM_DATASET",
+        "TELEMETRY_AXIOM_QUERY_TOKEN",
+        "TELEMETRY_DEV_ADMIN",
+        "TELEMETRY_FIXTURES"
       ]
     },
     "typecheck": { "dependsOn": ["^typecheck"] },

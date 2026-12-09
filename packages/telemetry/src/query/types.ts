@@ -3,6 +3,7 @@
  * (`W1` internal dashboards and `W2` public `/stats`, ADR 0142, ENG-1382).
  */
 import { Schema } from "effect";
+import { TelemetryProcessKind } from "@polaris/protocol";
 import { TelemetryChannel } from "../consent.ts";
 import { PerformanceClass } from "../performanceClass.ts";
 import {
@@ -11,6 +12,7 @@ import {
   FeatureKey,
   OnboardingMilestone,
   SessionStartKind,
+  TelemetryOrigin,
 } from "../schema.ts";
 
 /** Subset of `fetch` required by the Axiom query client; global `fetch` satisfies it. */
@@ -33,6 +35,9 @@ export const TelemetryQueryFilter = Schema.Struct({
   appVersion: Schema.optionalKey(AppVersion),
   performanceClass: Schema.optionalKey(PerformanceClass),
   sessionStart: Schema.optionalKey(SessionStartKind),
+  /** Live Reports, backfill seeds, or both when omitted. */
+  origin: Schema.optionalKey(TelemetryOrigin),
+  processKind: Schema.optionalKey(TelemetryProcessKind),
   /** Privacy floor: models/buckets with fewer active Hosts fold into `"Other"`. */
   minHosts: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });
