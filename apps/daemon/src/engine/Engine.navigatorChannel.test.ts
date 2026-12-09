@@ -10,6 +10,7 @@ import {
   type TurnId,
 } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { inputQueueWorld } from "../constellation/composition/inputQueue.testing.ts";
 import { finish, wait, world } from "../constellation/delivery/testing.ts";
 import { commandId, LEAD, NAV, navigated } from "../constellation/delivery/watch.testing.ts";
@@ -171,6 +172,11 @@ test("released final Watch folds its reply, but the next ordinary Turn is visibl
         preview: null,
         lastPreview: null,
       });
-    }).pipe(Effect.provide(layer), Effect.provideService(ConstellationOwner, HOST))
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(ConstellationOwner, HOST),
+      // Prime the clock before the Engine schedules recurring sleeps.
+      (run) => Effect.andThen(TestClock.setTime(Date.now()), run)
+    )
   );
 });
