@@ -47,6 +47,12 @@ const validateWaitCycles = (d: GraphDecision, tasks: ReadonlyArray<Task>) => {
 /** A Task id as a refusal shows it: bare when valid, quoted when a proposal or legacy record carries any other text. */
 export const taskRef = (id: string) => (taskIdPattern.test(id) ? id : frameInline(id));
 
+/** A question id names the question in refusals and answers, so it follows the Task id rule. */
+export const questionIdPattern = taskIdPattern;
+
+/** A question id as a refusal shows it: bare when valid, quoted when a legacy record holds other text. */
+export const questionRef = (id: string) => (questionIdPattern.test(id) ? id : frameInline(id));
+
 /** A new Task id names worktree and branch path components, so dispatch could not use any other (ENG-741). */
 export const validateTaskId = (d: GraphDecision, id: string, fix: string) => {
   if (!taskIdPattern.test(id))

@@ -16,6 +16,7 @@ import {
   type TaskId,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
+import { frameLine } from "../delivery/framing.ts";
 import {
   type ConstellationRecord,
   foldConstellation,
@@ -271,7 +272,7 @@ const entriesOf = (step: Step): ReadonlyArray<LogbookEntry> =>
         e.attemptId,
         "accepted",
         { author: acceptedBy(step, e.attemptId) },
-        (e.findings ?? []).map((f) => `${f.message}: ${f.fix}`).join("\n"),
+        (e.findings ?? []).map((f) => `${frameLine(f.message)}: ${frameLine(f.fix)}`).join("\n"),
         e.mergedHead
       ),
     // An Inspector's send-back is its Inspection entry; it adds no review of its own.

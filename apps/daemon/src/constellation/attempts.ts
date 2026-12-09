@@ -20,6 +20,7 @@ import { ask } from "./messages.ts";
 import { acceptanceLoop, dispatchLoop, enclosingLoop, loopOf } from "./loop/model.ts";
 import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
+import { questionIdPattern } from "./plan.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
 import { claimed, endInspection } from "./inspection/decide.ts";
 import {
@@ -655,6 +656,13 @@ const claimQuestions = (
   const freshQuestions = [];
 
   for (const question of command.claim.questions) {
+    if (!questionIdPattern.test(question.id))
+      d.reject(
+        "E-QUESTION-ID",
+        `Question id ${frameInline(question.id)} may contain only letters, digits, - and _`,
+        "Give each question an id such as q1."
+      );
+
     const existing = d.record.questions.get(questionKey(attempt.id, question.id));
 
     const sameOpen =

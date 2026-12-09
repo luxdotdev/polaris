@@ -27,7 +27,7 @@ import {
 } from "../constellation/messages.ts";
 import { advanceLoops, loopAction } from "../constellation/loop/decide.ts";
 import { finalAccepted } from "../constellation/final.ts";
-import { plan, validateProposedIds } from "../constellation/plan.ts";
+import { plan, taskRef, validateProposedIds } from "../constellation/plan.ts";
 import { activeAttempt, latestAttempt } from "../constellation/projections.ts";
 import { promote } from "../constellation/promote.ts";
 import { sameSweep } from "../constellation/sweeps/index.ts";
@@ -158,6 +158,14 @@ const propose = (
   attempt: import("@polaris/protocol").Attempt
 ) => {
   validateProposedIds(d, command.task);
+
+  // Only plan declares paired Sweeps, so accepting a swept proposal is always refused.
+  if (command.task.sweep != null)
+    d.reject(
+      "E-SWEEP-PROPOSAL",
+      `Proposed Task ${taskRef(command.task.id)} declares paired Sweeps`,
+      "Propose it without sweep; the Lead declares a review Task with plan."
+    );
 
   if (d.findings.length > 0) return;
   const fields = d.fields();

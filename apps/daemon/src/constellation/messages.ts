@@ -26,7 +26,7 @@ import { taskData } from "./data.ts";
 import { GraphDecision } from "./decision.ts";
 import { HELD_PER_TASK, holdForNextAttempt, liveWorkers, waitingFor } from "./heldMessages.ts";
 import { fixRound } from "./loop/plan.ts";
-import { taskRef, validateGraph, validateTaskId } from "./plan.ts";
+import { questionRef, taskRef, validateGraph, validateTaskId } from "./plan.ts";
 import { activeAttempt, latestAttempt } from "./projections.ts";
 
 /**
@@ -325,7 +325,7 @@ const openQuestion = (d: GraphDecision, attemptId: AttemptId, questionId: string
   ) {
     d.reject(
       "E-QUESTION-CLOSED",
-      `Question ${questionId} closed when Attempt ${attemptId} settled`,
+      `Question ${questionRef(questionId)} closed when Attempt ${attemptId} settled`,
       "Message the Task's current worker if the answer still matters."
     );
 

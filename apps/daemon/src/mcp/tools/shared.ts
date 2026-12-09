@@ -14,6 +14,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Option, Schema, SchemaIssue } from "effect";
 import { graphData } from "../../constellation/data.ts";
+import { findingRows } from "../../constellation/delivery/framing.ts";
 import { encodeStatusTasks } from "../../constellation/statusJson.ts";
 import type { ReceiptMatch } from "../../constellation/claimDraft.ts";
 import type { LogbookScope } from "../../constellation/logbook/index.ts";
@@ -273,12 +274,9 @@ const resultText = (
 export const withoutGraph = (error: ConstellationRejected) =>
   new ConstellationRejected({ findings: error.findings, graph: null, revision: 0 });
 
-const findingLines = (findings: ReadonlyArray<ConstellationFinding>) =>
-  findings.map((finding) =>
-    finding.fix.trim() === ""
-      ? `${finding.code}: ${finding.message}`
-      : `${finding.code}: ${finding.message}\nFix: ${finding.fix}`
-  );
+/** Each finding on its own rows; structuredContent keeps the raw text. */
+export const findingLines = (findings: ReadonlyArray<ConstellationFinding>) =>
+  findings.flatMap(findingRows);
 
 /** The generic step, only when some finding has no fix of its own to follow. */
 const genericNext = (findings: ReadonlyArray<ConstellationFinding>) =>
