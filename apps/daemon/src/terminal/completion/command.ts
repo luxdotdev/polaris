@@ -129,9 +129,7 @@ export const runGenerator = async (
           new Response(owned.child.stderr).text(),
         ]);
 
-        return status.split("\n").includes(PROCESS_STARTED.trimEnd())
-          ? { ...output, exitCode }
-          : launchFailed();
+        return status === PROCESS_STARTED ? { ...output, exitCode } : launchFailed();
       },
       () => abortError(signal)
     );
