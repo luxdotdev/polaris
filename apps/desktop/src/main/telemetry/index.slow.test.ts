@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,10 +48,13 @@ const ingest = () => {
   const received: Array<ReturnType<typeof decodeSignedTelemetryEnvelope>> = [];
   const decodeRegistration = Schema.decodeUnknownSync(InstallationIdentityPublic);
 
+  const state = { down: false };
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
+      if (state.down) return new Response(null, { status: 503 });
       const payload = await request.json();
 
       if (new URL(request.url).pathname === "/register") {
@@ -73,6 +76,9 @@ const ingest = () => {
   return {
     registrations,
     received,
+    set down(value: boolean) {
+      state.down = value;
+    },
     urls: {
       registrationUrl: new URL("/register", server.url).href,
       reportUrl: new URL("/reports", server.url).href,
@@ -81,7 +87,7 @@ const ingest = () => {
   };
 };
 
-const setup = (env: Record<string, string> = {}) => {
+const setup = (env: Record<string, string> = {}, version = "0.14.0") => {
   const dir = tempDir();
   const fake = ingest();
   let now = start;
@@ -93,8 +99,8 @@ const setup = (env: Record<string, string> = {}) => {
     settings: () => settings,
     preexisting: false,
     env,
-    build: clientTelemetryBuild("0.14.0", true),
-    version: "0.14.0",
+    build: clientTelemetryBuild(version, true),
+    version,
     identity: {
       read: async () => keychain,
       write: async (body) => {
@@ -137,7 +143,7 @@ test("held until the notice is dismissed, then a verified client Report reaches 
   const t = setup();
 
   try {
-    t.telemetry.record(batch);
+    await t.telemetry.record(batch);
     t.advance(HOUR);
     await t.telemetry.tick();
 
@@ -182,7 +188,7 @@ test("held until the notice is dismissed, then a verified client Report reaches 
     });
 
     // The next active hour carries no milestone again.
-    t.telemetry.record(batch);
+    await t.telemetry.record(batch);
     t.advance(HOUR);
     await t.telemetry.tick();
     expect(t.fake.received.map((e) => e.report.kind === "hourly" && e.report.onboarding)).toEqual([
@@ -198,10 +204,19 @@ test("reset gives the client a new Installation ID and drops queued Reports", as
   const t = setup();
 
   try {
-    t.telemetry.record(batch);
+    t.choose(dismissed);
+    await t.telemetry.record(batch);
     t.advance(HOUR);
     await t.telemetry.tick();
     const before = (await t.telemetry.installationIds()).ids[0]?.installationId;
+
+    expect(t.fake.received.map((e): string => e.identity.installationId)).toEqual([before ?? ""]);
+
+    t.fake.down = true;
+    await t.telemetry.record(batch);
+    t.advance(HOUR);
+    await t.telemetry.tick();
+    expect(await t.telemetry.status()).toMatchObject({ queuedReports: 1 });
 
     const after = (await t.telemetry.resetInstallationIds()).ids[0]?.installationId;
 
@@ -211,11 +226,14 @@ test("reset gives the client a new Installation ID and drops queued Reports", as
     expect(await t.telemetry.status()).toMatchObject({ queuedReports: 0 });
     expect(await t.telemetry.lastReport()).toBeNull();
 
-    t.choose(dismissed);
-    t.telemetry.record(batch);
+    t.fake.down = false;
+    await t.telemetry.record(batch);
     t.advance(HOUR);
     await t.telemetry.tick();
-    expect(t.fake.received.map((e): string => e.identity.installationId)).toEqual([after ?? ""]);
+    expect(t.fake.received.map((e): string => e.identity.installationId)).toEqual([
+      before ?? "",
+      after ?? "",
+    ]);
   } finally {
     t.done();
   }
@@ -225,12 +243,12 @@ test("turning usage metrics off discards what was held and stops collecting", as
   const t = setup();
 
   try {
-    t.telemetry.record(batch);
+    await t.telemetry.record(batch);
     t.advance(HOUR);
     await t.telemetry.tick();
     t.choose({ ...dismissed, explicit: true, usageMetrics: false, crashReports: false });
 
-    t.telemetry.record(batch);
+    await t.telemetry.record(batch);
     t.advance(HOUR);
     await t.telemetry.tick();
 
@@ -242,25 +260,47 @@ test("turning usage metrics off discards what was held and stops collecting", as
   }
 });
 
-test("DO_NOT_TRACK locks the app off: nothing collected, written or sent", async () => {
-  const t = setup({ DO_NOT_TRACK: "1" });
+test.each([
+  [{ DO_NOT_TRACK: "1" }, "do-not-track"],
+  [{ POLARIS_TELEMETRY: "no" }, "env-disabled"],
+] as const)("%o locks the app off: nothing collected, written or sent", async (env, reason) => {
+  const t = setup(env);
 
   try {
     t.choose(dismissed);
-    t.telemetry.record(batch);
-    t.telemetry.startup(900);
+    await t.telemetry.record(batch);
+    await t.telemetry.startup(900);
     t.advance(HOUR);
     await t.telemetry.tick();
 
     expect(await t.telemetry.status()).toMatchObject({
       state: "off",
-      reason: "do-not-track",
+      reason,
       lockedOff: true,
     });
     expect(await t.telemetry.installationIds()).toEqual({ ids: [] });
     expect(readdirSync(t.dir)).toEqual([]);
     expect(t.fake.received).toEqual([]);
   } finally {
+    t.done();
+  }
+});
+
+test("a build without a release version reports nothing, and its tick doesn't fail", async () => {
+  const t = setup({}, "0.14.0-beta.1");
+  const warn = spyOn(console, "warn");
+
+  try {
+    t.choose(dismissed);
+    await t.telemetry.record(batch);
+    t.advance(HOUR);
+    await t.telemetry.tick();
+
+    expect(await t.telemetry.status()).toMatchObject({ state: "sending", queuedReports: 0 });
+    expect(t.fake.received).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
     t.done();
   }
 });

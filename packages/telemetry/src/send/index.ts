@@ -6,6 +6,7 @@ export {
   createDelivery,
   type DeliveryOptions,
   HOUR_MS,
+  nextReports,
   type ReportDraft,
   type ReportSource,
 } from "./delivery.ts";
@@ -22,4 +23,4 @@ export {
   senderIdentity,
 } from "./identity.ts";
 
-export { reportQueue } from "./queue.ts";
+export { QueuedReport, reportQueue } from "./queue.ts";

@@ -9,6 +9,7 @@ import { r2Presign } from "./r2";
 import { createReleasedVersions } from "./releases";
 import { createTelemetryRoutes } from "./runtime";
 import { upstashTelemetry } from "./store";
+import { corrupt, registration } from "./test-fixtures";
 
 const now = () => Date.parse("2026-12-09T12:24:00Z");
 
@@ -115,8 +116,8 @@ test("Upstash registration is atomic across independent route instances", async 
 
   const config = { url: "https://redis.test", token: "test-token", vercel: false, fetcher };
   const id = InstallationId.make("8".repeat(32));
-  const first = { ed25519: "A", mlDsa44: "B" };
-  const second = { ed25519: "C", mlDsa44: "D" };
+  const first = registration.publicKeys;
+  const second = { ...first, ed25519: corrupt(first.ed25519) };
   const one = upstashTelemetry(config);
   const two = upstashTelemetry(config);
 

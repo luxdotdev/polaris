@@ -113,6 +113,7 @@ describe("resolveConsent", () => {
     ["DO_NOT_TRACK=true", { DO_NOT_TRACK: "true" }, false, "do-not-track"],
     ["POLARIS_TELEMETRY=0", { POLARIS_TELEMETRY: "0" }, false, "env-disabled"],
     ["POLARIS_TELEMETRY=false", { POLARIS_TELEMETRY: "false" }, false, "env-disabled"],
+    ["POLARIS_TELEMETRY=no", { POLARIS_TELEMETRY: " No " }, false, "env-disabled"],
     ["CI=true", { CI: "true" }, false, "ci"],
     ["CI=1", { CI: "1" }, false, "ci"],
     ["development build", {}, true, "development-build"],

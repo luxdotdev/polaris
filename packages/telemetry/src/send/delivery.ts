@@ -6,8 +6,7 @@ import {
   TELEMETRY_MAX_REPORT_BYTES,
   TELEMETRY_REGISTER_URL,
 } from "../constants.ts";
-import { toInstallationIdentityPublic } from "../identity/installation.ts";
-import { signEnvelope } from "../identity/signatures.ts";
+import type { InstallationIdentityPublic, InstallationKeyPair } from "../identity/wire.ts";
 import type {
   HeartbeatTelemetryReport,
   HourlyTelemetryReport,
@@ -15,7 +14,7 @@ import type {
 } from "../schema.ts";
 import type { SenderIdentity } from "./identity.ts";
 import { postTelemetry, type TelemetryFetch } from "./http.ts";
-import { reportQueue } from "./queue.ts";
+import { type QueuedReport, reportQueue } from "./queue.ts";
 
 export const HOUR_MS = 60 * 60 * 1000;
 
@@ -42,6 +41,25 @@ export interface DeliveryOptions {
 }
 
 const reportJson = Schema.decodeUnknownSync(Schema.Json);
+
+const toPublicIdentity = (keys: InstallationKeyPair): InstallationIdentityPublic => ({
+  installationId: keys.installationId,
+  publicKeys: keys.publicKeys,
+  pow: keys.pow,
+});
+
+const withInstallationId = (
+  report: QueuedReport,
+  installationId: TelemetryReport["installationId"]
+): TelemetryReport =>
+  report.kind === "heartbeat" ? { ...report, installationId } : { ...report, installationId };
+
+/**
+ * The Reports this tick tries to send, oldest first. The one place that picks what goes next:
+ * per-Report retry state belongs here.
+ */
+export const nextReports = (queued: ReadonlyArray<QueuedReport>): ReadonlyArray<QueuedReport> =>
+  queued.slice(0, MAX_PER_TICK);
 
 const restrictTiers = (report: ReportDraft, consent: ResolvedConsent): ReportDraft => {
   if (report.kind === "heartbeat") return report;
@@ -90,16 +108,13 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
       Math.min(7 * DAY_MS, Math.max(delay, Math.min(DAY_MS, HOUR_MS * 2 ** (failures - 1))));
   };
 
-  const register = async (
-    keys: Awaited<ReturnType<typeof identity.getOrCreate>>,
-    signal: AbortSignal
-  ) => {
+  const register = async (keys: InstallationKeyPair, signal: AbortSignal) => {
     if (identity.registered(keys.installationId)) return true;
 
     const result = await postTelemetry(
       request,
       options.registrationUrl ?? TELEMETRY_REGISTER_URL,
-      JSON.stringify(toInstallationIdentityPublic(keys)),
+      JSON.stringify(toPublicIdentity(keys)),
       signal,
       now()
     );
@@ -119,10 +134,11 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
 
   const sendOne = async (
     report: TelemetryReport,
-    keys: Awaited<ReturnType<typeof identity.getOrCreate>>,
+    keys: InstallationKeyPair,
     signal: AbortSignal
   ) => {
-    const permitted = { ...restrictTiers(report, consent), installationId: report.installationId };
+    const permitted = withInstallationId(restrictTiers(report, consent), report.installationId);
+    const { signEnvelope } = await import("../identity/signatures.ts");
     const body = JSON.stringify(await signEnvelope(permitted, keys));
 
     if (signal.aborted) return false;
@@ -168,7 +184,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   };
 
   const flush = async (signal: AbortSignal) => {
-    const pending = queue.read(now()).reports.slice(0, MAX_PER_TICK);
+    const pending = nextReports(queue.read(now()).reports);
 
     if (pending.length === 0 || signal.aborted || !consent.send || now() < retryAt) return;
     const keys = await identity.getOrCreate();
@@ -178,8 +194,10 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     for (const report of pending) {
       if (signal.aborted) break;
 
-      if (report.installationId !== keys.installationId) queue.settle(report, null, now());
-      else if (!(await sendOne(report, keys, signal))) break;
+      if (report.installationId !== undefined && report.installationId !== keys.installationId)
+        queue.settle(report, null, now());
+      else if (!(await sendOne(withInstallationId(report, keys.installationId), keys, signal)))
+        break;
     }
   };
 
@@ -193,15 +211,18 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     );
 
     if (drafts.length === 0 || signal.aborted) return;
-    const keys = await identity.getOrCreate();
+    // Reuse an existing Installation ID without minting; new keys are minted on first send.
+    const installationId = await identity.peekId();
 
     if (signal.aborted) return;
 
-    for (const draft of drafts)
+    for (const draft of drafts) {
+      const restricted = restrictTiers(draft, consent);
       queue.enqueue(
-        { ...restrictTiers(draft, consent), installationId: keys.installationId },
+        installationId === undefined ? restricted : withInstallationId(restricted, installationId),
         now()
       );
+    }
   };
 
   return {
@@ -247,7 +268,9 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
         hour: last.report.hour,
         report: reportJson({
           ...preview,
-          installationId: includeId ? installationId : "(shown on your computer)",
+          installationId: includeId
+            ? (installationId ?? "(assigned on first send)")
+            : "(shown on your computer)",
         }),
       };
     },

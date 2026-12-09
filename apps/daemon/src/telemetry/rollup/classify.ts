@@ -17,7 +17,7 @@ import {
   type FeatureKey,
   type SessionStartKind,
   type TelemetryModel,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/report";
 import { Predicate } from "effect";
 
 const ERROR_PATTERNS: ReadonlyArray<readonly [RegExp, ErrorTag]> = [

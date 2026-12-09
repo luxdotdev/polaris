@@ -5,13 +5,33 @@ import {
   TELEMETRY_QUEUE_MAX_AGE_MS,
   TELEMETRY_QUEUE_MAX_BYTES,
 } from "../constants.ts";
-import { decodeTelemetryReport, TelemetryReport, UtcHour } from "../schema.ts";
+import { HeartbeatTelemetryReport, HourlyTelemetryReport, UtcHour } from "../schema.ts";
 import { readPrivateFile, replacePrivateFile } from "./files.ts";
 
+const { installationId: hourlyId, ...hourlyFields } = HourlyTelemetryReport.fields;
+
+const { installationId: heartbeatId, ...heartbeatFields } = HeartbeatTelemetryReport.fields;
+
+const QueuedHourlyReport = Schema.Struct({
+  ...hourlyFields,
+  installationId: Schema.optionalKey(hourlyId),
+});
+
+const QueuedHeartbeatReport = Schema.Struct({
+  ...heartbeatFields,
+  installationId: Schema.optionalKey(heartbeatId),
+});
+
+export const QueuedReport = Schema.Union([QueuedHourlyReport, QueuedHeartbeatReport]);
+
+export type QueuedReport = typeof QueuedReport.Type;
+
+const decodeQueuedReport = Schema.decodeUnknownSync(QueuedReport, { onExcessProperty: "error" });
+
 const QueueState = Schema.Struct({
-  reports: Schema.Array(TelemetryReport),
+  reports: Schema.Array(QueuedReport),
   last: Schema.NullOr(
-    Schema.Struct({ report: TelemetryReport, sentAt: Schema.NullOr(Schema.String) })
+    Schema.Struct({ report: QueuedReport, sentAt: Schema.NullOr(Schema.String) })
   ),
   lastSentHour: Schema.NullOr(UtcHour),
   lastProducedHour: Schema.NullOr(UtcHour),
@@ -25,11 +45,10 @@ const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(QueueState), 
 
 const empty: QueueState = { reports: [], last: null, lastSentHour: null, lastProducedHour: null };
 
-const expired = (report: TelemetryReport, now: number) =>
+const expired = (report: QueuedReport, now: number) =>
   Date.parse(report.hour) <= now - TELEMETRY_QUEUE_MAX_AGE_MS;
 
-const keyOf = (report: TelemetryReport) =>
-  `${report.installationId}/${report.origin}/${report.hour}`;
+const keyOf = (report: QueuedReport) => `${report.origin}/${report.hour}`;
 
 const newer = (a: typeof UtcHour.Type, b: typeof UtcHour.Type | null) =>
   b === null || a > b ? a : b;
@@ -87,8 +106,8 @@ export const reportQueue = (path: string) => {
 
   return {
     read,
-    enqueue: (input: TelemetryReport, now: number) => {
-      const report = decodeTelemetryReport(input);
+    enqueue: (input: QueuedReport, now: number) => {
+      const report = decodeQueuedReport(input);
       const state = load();
 
       if (
@@ -118,7 +137,7 @@ export const reportQueue = (path: string) => {
 
       return true;
     },
-    settle: (report: TelemetryReport, sentAt: string | null, now: number) => {
+    settle: (report: QueuedReport, sentAt: string | null, now: number) => {
       const state = load();
       const wasLast = state.last !== null && keyOf(state.last.report) === keyOf(report);
       const last = wasLast && sentAt !== null ? { report, sentAt } : state.last;

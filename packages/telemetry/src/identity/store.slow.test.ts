@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   createInstallationIdentity,
+  generateInstallationIdentity,
   type InstallationIdentityStore,
   type InstallationKeyPair,
   loadInstallationIdentity,
@@ -43,4 +44,14 @@ test("persists one identity per store, coalesces concurrent creation and rotates
   expect(rotated.publicKeys.ed25519).not.toBe(first.publicKeys.ed25519);
   expect(rotated.publicKeys.mlDsa44).not.toBe(first.publicKeys.mlDsa44);
   expect(verifyIdentity(toInstallationIdentityPublic(rotated))).toBe(true);
+}, 30_000);
+
+test("runtime callers cannot mint an Installation ID below the protocol difficulty", async () => {
+  const generateWithUntrustedOptions: (options: {
+    difficultyBits: number;
+  }) => Promise<InstallationKeyPair> = generateInstallationIdentity;
+
+  const identity = await generateWithUntrustedOptions({ difficultyBits: 0 });
+
+  expect(verifyIdentity(toInstallationIdentityPublic(identity))).toBe(true);
 }, 30_000);

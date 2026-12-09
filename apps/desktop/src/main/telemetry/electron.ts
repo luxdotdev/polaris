@@ -86,7 +86,7 @@ export const startClientTelemetry = (input: {
 
   // Startup: process start to the first window ready to show.
   app.once("browser-window-created", (_event, win: BrowserWindow) =>
-    win.once("ready-to-show", () => telemetry.startup(process.uptime() * 1000))
+    win.once("ready-to-show", () => void telemetry.startup(process.uptime() * 1000))
   );
   app.once("will-quit", () => {
     unsubscribe();

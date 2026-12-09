@@ -85,7 +85,9 @@ const isExplicitlyDisabledEnv = (value: string | undefined): boolean => {
   if (value === undefined) return false;
   const normalized = value.trim().toLowerCase();
 
-  return normalized === "0" || normalized === "false" || normalized === "off";
+  return (
+    normalized === "0" || normalized === "false" || normalized === "off" || normalized === "no"
+  );
 };
 
 const hardOverrideReason = (

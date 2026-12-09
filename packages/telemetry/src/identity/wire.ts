@@ -10,6 +10,12 @@ export const Base64UrlBytes = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_
 
 export type Base64UrlBytes = typeof Base64UrlBytes.Type;
 
+const fixedBase64UrlBytes = (bytes: number) => {
+  const chars = Math.ceil((bytes * 4) / 3);
+
+  return Base64UrlBytes.check(Schema.isMinLength(chars), Schema.isMaxLength(chars));
+};
+
 /** SHA3-256 proof-of-work nonce computed when minting an Installation ID. */
 export const InstallationProofOfWork = Schema.Struct({
   nonce: Schema.Int.check(
@@ -23,8 +29,8 @@ export type InstallationProofOfWork = typeof InstallationProofOfWork.Type;
 
 /** Hybrid classical + post-quantum public keys (Ed25519 + ML-DSA-44). */
 export const InstallationPublicKeys = Schema.Struct({
-  ed25519: Base64UrlBytes,
-  mlDsa44: Base64UrlBytes,
+  ed25519: fixedBase64UrlBytes(32),
+  mlDsa44: fixedBase64UrlBytes(1312),
 });
 
 export type InstallationPublicKeys = typeof InstallationPublicKeys.Type;
@@ -40,8 +46,8 @@ export type InstallationIdentityPublic = typeof InstallationIdentityPublic.Type;
 
 /** Detached hybrid signatures over canonical Report bytes; both must verify. */
 export const ReportSignatures = Schema.Struct({
-  ed25519: Base64UrlBytes,
-  mlDsa44: Base64UrlBytes,
+  ed25519: fixedBase64UrlBytes(64),
+  mlDsa44: fixedBase64UrlBytes(2420),
 });
 
 export type ReportSignatures = typeof ReportSignatures.Type;
@@ -57,13 +63,11 @@ export interface InstallationKeyPair extends InstallationIdentityPublic {
   readonly secretKeys: InstallationSecretKeys;
 }
 
-export interface GenerateIdentityOptions {
-  /** Local generation override; ingest still requires the protocol difficulty. */
-  readonly difficultyBits?: number;
-}
+/** Reserved: v1 identity generation has no configurable options. */
+export type GenerateIdentityOptions = Record<string, never>;
 
 export interface TelemetryIdentityGenerator {
-  readonly generate: (options?: GenerateIdentityOptions) => Promise<InstallationKeyPair>;
+  readonly generate: () => Promise<InstallationKeyPair>;
 }
 
 export interface TelemetrySigner {

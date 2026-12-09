@@ -3,6 +3,7 @@
  * One state machine folds both live committed events and historic `state.sqlite` replays.
  */
 import type {
+  AgentSession,
   DomainEvent,
   EventEnvelope,
   ReplyStats,
@@ -19,6 +20,7 @@ import {
   normalizeTelemetryModel,
   ONBOARDING_MILESTONES,
   recordHistogramSample,
+  TELEMETRY_MAX_USAGE_ENTRIES,
   TELEMETRY_SCHEMA_VERSION,
   toUtcHour,
   type AgentUsageEntry,
@@ -33,7 +35,7 @@ import {
   type TelemetryHarness,
   type TelemetryModel,
   type UtcHour,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/report";
 import { Match, Predicate } from "effect";
 import {
   classifyErrorTag,
@@ -45,8 +47,6 @@ import {
   summarizeTurnReplies,
 } from "./classify.ts";
 import type { ReplyTimingInput, ReportMetadata, RollupOptions } from "./types.ts";
-
-const MAX_USAGE_ENTRIES = 256;
 
 interface SessionTrack {
   readonly harness: string;
@@ -187,11 +187,11 @@ const buildUsageEntries = (bucket: HourAcc): ReadonlyArray<AgentUsageEntry> => {
     entries.push(buildUsageEntry(acc, bucket.overlays.get(key)));
   }
 
-  if (entries.length <= MAX_USAGE_ENTRIES) return entries.toSorted(compareUsageEntries);
+  if (entries.length <= TELEMETRY_MAX_USAGE_ENTRIES) return entries.toSorted(compareUsageEntries);
 
   return entries
     .toSorted((a, b) => b.turns - a.turns || compareUsageEntries(a, b))
-    .slice(0, MAX_USAGE_ENTRIES)
+    .slice(0, TELEMETRY_MAX_USAGE_ENTRIES)
     .toSorted(compareUsageEntries);
 };
 
@@ -269,6 +269,10 @@ const materializeHour = (
 
 /** Incremental accumulator shared by live collection and historic `state.sqlite` replay. */
 export interface RollupAccumulator {
+  /** Seeds a pre-existing session's metadata without emitting milestones or feature counters. */
+  readonly seedSession: (session: AgentSession, sessionStart?: SessionStartKind) => void;
+  /** Seeds a pre-existing sweep task so subsequent `AttemptStarted` marks its session `loop-sweep`. */
+  readonly seedSweepTask: (constellationId: string, taskId: string) => void;
   /** Applies one committed `EventEnvelope` in sequence order. */
   readonly step: (envelope: EventEnvelope) => void;
   /** Records raw model-call timing (`requestedAt`, `startedAt`, `endedAt`, `outputTokens`) for an in-flight Turn. */
@@ -722,7 +726,23 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
     return out;
   };
 
+  const seedSession = (session: AgentSession, sessionStart?: SessionStartKind): void => {
+    if (sessions.has(session.id)) return;
+    sessions.set(session.id, {
+      harness: session.harness,
+      model: session.model,
+      serviceTier: session.serviceTier,
+      sessionStart: sessionStart ?? classifySessionStart(session, null, session.starter),
+    });
+  };
+
+  const seedSweepTask = (constellationId: string, taskId: string): void => {
+    sweepTasks.add(`${constellationId}:${taskId}`);
+  };
+
   return {
+    seedSession,
+    seedSweepTask,
     step: applyEvent,
     stepReplyTiming: (timing) => {
       recordReplyStats(timing.turnId, timing.itemId, replyStatsFromTimings(timing));

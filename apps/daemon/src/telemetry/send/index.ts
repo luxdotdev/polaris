@@ -1,12 +1,12 @@
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   TelemetryError,
   type TelemetryInstallationIds,
   type TelemetryLastReport,
   type TelemetryStatus,
 } from "@polaris/protocol";
-import type { HourlyTelemetryReport } from "@polaris/telemetry";
+import type { HourlyTelemetryReport } from "@polaris/telemetry/report";
 import type {
   ResolvedConsent,
   TelemetryBuildContext,
@@ -165,16 +165,35 @@ const live = (options: LiveOptions) =>
       status: operation("storage", "Could not read Product Telemetry status.", async () => {
         purge();
 
-        return consent.tiers.usageMetrics ? (await load()).status() : disabledStatus(consent);
+        if (!consent.tiers.usageMetrics) return disabledStatus(consent);
+
+        if (delivery === undefined && !existsSync(options.queuePath))
+          return disabledStatus(consent);
+
+        return (await load()).status();
       }),
       lastReport: (includeId) =>
-        operation("storage", "Could not read the last Telemetry Report.", async () =>
-          consent.tiers.usageMetrics ? (await load()).lastReport(includeId) : null
-        ),
+        operation("storage", "Could not read the last Telemetry Report.", async () => {
+          purge();
+
+          if (!consent.tiers.usageMetrics) return null;
+
+          if (delivery === undefined && !existsSync(options.queuePath)) return null;
+
+          return (await load()).lastReport(includeId);
+        }),
       installationIds: operation(
         "identity",
         "Could not read the Daemon's Installation ID.",
-        async () => (await load()).ids()
+        async () => {
+          if (
+            delivery === undefined &&
+            !existsSync(join(dirname(options.queuePath), "identity.json"))
+          )
+            return { ids: [] };
+
+          return (await load()).ids();
+        }
       ),
       resetInstallationIds: operation(
         "identity",

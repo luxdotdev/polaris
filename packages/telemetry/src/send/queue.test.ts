@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { TelemetryInstallationId } from "@polaris/protocol";
 import { type AgentUsageEntry, HourlyTelemetryReport, toUtcHour } from "../schema.ts";
+import { TELEMETRY_MAX_USAGE_ENTRIES } from "../constants.ts";
 import { tempDir } from "./tempDir.testing.ts";
 import { reportQueue } from "./queue.ts";
 
@@ -55,8 +56,8 @@ test("a reopened queue expires Reports by hour without dropping newer ones", () 
 test("at 1 MiB the persisted queue drops the oldest Reports first even if enqueued late", () => {
   const path = join(tempDir(), "reports.json");
   const queue = reportQueue(path);
-  const usage = Array.from({ length: 240 }, () => entry);
-  const reports = Array.from({ length: 38 }, (_, i) => report(base + i * hourMs, usage));
+  const usage = Array.from({ length: TELEMETRY_MAX_USAGE_ENTRIES }, () => entry);
+  const reports = Array.from({ length: 130 }, (_, i) => report(base + i * hourMs, usage));
   const now = base + reports.length * hourMs;
 
   for (const item of [...reports].reverse()) queue.enqueue(item, now);

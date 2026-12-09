@@ -10,6 +10,7 @@ import {
   recordHistogramSample,
 } from "@polaris/telemetry/histograms";
 import {
+  type AppVersion,
   type ErrorCounter,
   type ErrorTag,
   type FeatureKey,
@@ -65,7 +66,7 @@ export const hostCountBucket = (count: number): HostCountBucket | undefined => {
 
 export interface ReportFacts {
   readonly channel: TelemetryChannel;
-  readonly appVersion: string;
+  readonly appVersion: AppVersion;
   readonly environment: Omit<TelemetryEnvironment, "hostCountBucket">;
 }
 

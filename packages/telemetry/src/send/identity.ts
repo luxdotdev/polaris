@@ -6,11 +6,7 @@ import {
   type TelemetryInstallationIds,
   type TelemetryProcessKind,
 } from "@polaris/protocol";
-import {
-  createInstallationIdentity,
-  resetInstallationIdentity,
-  type InstallationIdentityStore,
-} from "../identity/store.ts";
+import type { InstallationIdentityStore } from "../identity/store.ts";
 import { InstallationIdentityPublic, type InstallationKeyPair } from "../identity/wire.ts";
 import { readPrivateFile, replacePrivateFile } from "./files.ts";
 
@@ -32,6 +28,8 @@ const encode = Schema.encodeSync(IdentityFile);
 /** The Installation ID a sender signs with, and where its registration acknowledgement lives. */
 export interface SenderIdentity {
   readonly ids: () => Promise<TelemetryInstallationIds>;
+  /** The saved Installation ID, without minting one (and without loading any crypto). */
+  readonly peekId: () => Promise<TelemetryInstallationId | undefined>;
   readonly getOrCreate: () => Promise<InstallationKeyPair>;
   readonly reset: () => Promise<TelemetryInstallationIds>;
   readonly registered: (id: TelemetryInstallationId) => boolean;
@@ -94,8 +92,18 @@ export const senderIdentity = ({
 
   return {
     ids,
-    getOrCreate: () => createInstallationIdentity(store),
+    peekId: async () => (await read())?.installationId,
+    // @noble crypto loads only when keys are minted or reset, never at startup or while held.
+    getOrCreate: async () => {
+      const existing = await read();
+
+      if (existing !== undefined) return existing;
+      const { createInstallationIdentity } = await import("../identity/store.ts");
+
+      return createInstallationIdentity(store);
+    },
     reset: async () => {
+      const { resetInstallationIdentity } = await import("../identity/store.ts");
       await resetInstallationIdentity(store);
 
       return ids();

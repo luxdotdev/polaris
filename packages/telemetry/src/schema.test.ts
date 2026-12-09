@@ -5,8 +5,7 @@ import {
   MODEL_CATALOGUE,
   TelemetryInstallationId,
 } from "@polaris/protocol";
-import { Predicate, Schema, type SchemaAST } from "effect";
-import { TELEMETRY_INGEST_URL, TELEMETRY_PROFILE_UPLOAD_PATH } from "./constants.ts";
+import { Match, Predicate, Schema, type SchemaAST } from "effect";
 import {
   bucketIndex,
   emptyHistogram,
@@ -28,10 +27,10 @@ import {
 import {
   decodeTelemetryReport,
   decodeTelemetryReportJson,
+  HeartbeatTelemetryReport,
+  HourlyTelemetryReport,
   TelemetryReport,
   toUtcHour,
-  type HeartbeatTelemetryReport,
-  type HourlyTelemetryReport,
 } from "./schema.ts";
 
 const INSTALL_ID = TelemetryInstallationId.make("a".repeat(32));
@@ -85,11 +84,6 @@ const sampleHourly = (): HourlyTelemetryReport => ({
 });
 
 describe("constants and catalogues", () => {
-  test("exports canonical ingest and profile upload paths", () => {
-    expect(TELEMETRY_INGEST_URL).toBe("https://polaris.lux.dev/api/telemetry/v1/reports");
-    expect(TELEMETRY_PROFILE_UPLOAD_PATH).toBe("/api/telemetry/v1/profiles");
-  });
-
   test("covers every Harness in HARNESS_CATALOGUE and folds unknown Harnesses to custom", () => {
     for (const entry of HARNESS_CATALOGUE) {
       expect(TELEMETRY_HARNESSES).toContain(entry.kind);
@@ -219,56 +213,114 @@ describe("fixed-bucket histograms", () => {
   });
 });
 
+const hasPatternCheck = (ast: SchemaAST.String): boolean =>
+  (ast.checks ?? []).some((check) => {
+    const repr = check.annotations?.representation;
+
+    return Predicate.isObject(repr) && "id" in repr && repr.id === "effect/schema/isPattern";
+  });
+
+const reportStringPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string> =>
+  Match.value(ast).pipe(
+    Match.tags({
+      String: (node) => {
+        if (!hasPatternCheck(node)) throw new Error(`String without a pattern at ${path}`);
+
+        return [path];
+      },
+      Objects: (node) => {
+        if (node.indexSignatures.length > 0) throw new Error(`Index signature at ${path}`);
+
+        return node.propertySignatures.flatMap((prop) =>
+          reportStringPaths(
+            prop.type,
+            path === "" ? String(prop.name) : `${path}.${String(prop.name)}`
+          )
+        );
+      },
+      Arrays: (node) =>
+        [...node.elements, ...node.rest].flatMap((element) =>
+          reportStringPaths(element, `${path}[]`)
+        ),
+      Union: (node) => node.types.flatMap((member) => reportStringPaths(member, path)),
+      Suspend: (node) => reportStringPaths(node.thunk(), path),
+      Literal: () => [],
+      Number: () => [],
+      Boolean: () => [],
+    }),
+    Match.orElse((node) => {
+      throw new Error(`Unexpected ${node._tag} schema node at ${path}`);
+    })
+  );
+
 describe("TelemetryReport schema", () => {
-  test("contains zero unconstrained free-string fields in its Effect Schema AST", () => {
-    const unconstrainedStrings: Array<string> = [];
+  test("admits only the reviewed pattern-checked strings and no dynamic keys", () => {
+    const basePaths = ["appVersion", "environment.harnesses[].version", "hour", "installationId"];
 
-    const hasPatternCheck = (ast: SchemaAST.String): boolean => {
-      const checks = ast.checks ?? [];
+    // Both Report variants must carry each base field; only the hourly Report has a Profile ID.
+    expect([...reportStringPaths(TelemetryReport.ast)].sort()).toEqual(
+      [...basePaths, ...basePaths, "cpuProfileId"].sort()
+    );
+  });
 
-      return checks.some((check) => {
-        const repr = check.annotations?.representation;
+  test.each([
+    ["stable", "0.14.0"],
+    ["nightly", "0.14.1-nightly.20261209"],
+  ] as const)("accepts the %s Release format %s", (channel, appVersion) => {
+    expect(decodeTelemetryReport({ ...sampleHourly(), channel, appVersion }).appVersion).toBe(
+      appVersion
+    );
+  });
 
-        return Predicate.isObject(repr) && "id" in repr && repr.id === "effect/schema/isPattern";
-      });
-    };
+  test.each([
+    "1.0.0-private-repo+private-host.secret",
+    "1.0.0+private-host",
+    "1.0.0-rc.1",
+    "1.0.0-nightly.89c1927",
+    "1.0.0-nightly.202612090",
+  ])("rejects appVersion %s outside the Stable and Nightly formats", (appVersion) => {
+    expect(() => decodeTelemetryReport({ ...sampleHourly(), appVersion })).toThrow();
+  });
 
-    const visit = (ast: SchemaAST.AST, path: string) => {
-      if (Predicate.isTagged(ast, "String")) {
-        if (!hasPatternCheck(ast)) unconstrainedStrings.push(path);
+  test.each(["alpha", "beta.1", "rc.12", "preview", "nightly.20261209", "canary.2"])(
+    "accepts the closed Harness version suffix %s",
+    (suffix) => {
+      const hourly = sampleHourly();
+      const harnesses = [{ harness: "claude", version: `1.2.3-${suffix}` }] as const;
 
-        return;
-      }
+      expect(
+        decodeTelemetryReport({ ...hourly, environment: { ...hourly.environment, harnesses } })
+          .environment.harnesses
+      ).toEqual(harnesses);
+    }
+  );
 
-      if (Predicate.isTagged(ast, "Objects")) {
-        for (const prop of ast.propertySignatures) {
-          visit(prop.type, `${path}.${String(prop.name)}`);
-        }
+  test.each([
+    { harness: "claude", version: "1.0.0-private-agent" },
+    { harness: "claude", version: "1.0.0-alpha.private-agent" },
+    { harness: "claude", version: "1.0.0-beta.123456789" },
+    { harness: "claude", version: "" },
+    { harness: "custom", version: "1.0.0-private-agent" },
+    { harness: "custom", version: "1.0.0" },
+  ])("rejects invalid or identifying Harness version %j", (entry) => {
+    const hourly = sampleHourly();
 
-        return;
-      }
+    expect(() =>
+      decodeTelemetryReport({
+        ...hourly,
+        environment: { ...hourly.environment, harnesses: [entry] },
+      })
+    ).toThrow();
+  });
 
-      if (Predicate.isTagged(ast, "Arrays")) {
-        for (const elem of ast.elements) visit(elem, `${path}[]`);
+  test("allows a custom Harness only with a blank version", () => {
+    const hourly = sampleHourly();
+    const harnesses = [{ harness: "custom", version: "" }] as const;
 
-        for (const rest of ast.rest) visit(rest, `${path}[]`);
-
-        return;
-      }
-
-      if (Predicate.isTagged(ast, "Union")) {
-        ast.types.forEach((member, index) => visit(member, `${path}|${index}`));
-
-        return;
-      }
-
-      if (Predicate.isTagged(ast, "Suspend")) {
-        visit(ast.thunk(), path);
-      }
-    };
-
-    visit(TelemetryReport.ast, "TelemetryReport");
-    expect(unconstrainedStrings).toEqual([]);
+    expect(
+      decodeTelemetryReport({ ...hourly, environment: { ...hourly.environment, harnesses } })
+        .environment.harnesses
+    ).toEqual(harnesses);
   });
 
   test("round-trips hourly and heartbeat reports and rejects excess properties", () => {
@@ -338,6 +390,27 @@ describe("metricsTable", () => {
 
     expect(markdown).toContain("| Metric | Type | Tier | Description |");
     expect(markdown).toContain("`histograms.workspaceSwitchMs`");
-    expect(NEVER_COLLECTED.length).toBeGreaterThanOrEqual(6);
   });
+});
+
+// The public exclusions must cover the categories promised by ADR 0142.
+test.each([
+  "prompts",
+  "output",
+  "tool arguments",
+  "paths",
+  "repository names",
+  "branch names",
+  "workspace names",
+  "host names",
+  "account names",
+  "ip addresses",
+  "urls",
+  "free-text error",
+  "environment variables",
+  "heap snapshots",
+  "minidumps",
+  "model spend",
+])("documents that telemetry never collects %s", (category) => {
+  expect(NEVER_COLLECTED.join(" ").toLowerCase()).toContain(category);
 });

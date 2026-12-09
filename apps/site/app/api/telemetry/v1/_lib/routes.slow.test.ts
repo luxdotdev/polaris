@@ -69,10 +69,7 @@ test("an existing key pin does not accept another key pair even with a valid inc
 test.each([
   [{ ...registration, installationId: "0".repeat(32) }, "invalid_identity"],
   [{ ...registration, pow: { nonce: 0, difficultyBits: 0 } }, "invalid_identity"],
-  [
-    { ...registration, publicKeys: { ...registration.publicKeys, ed25519: "A" } },
-    "invalid_identity",
-  ],
+  [{ ...registration, publicKeys: { ...registration.publicKeys, ed25519: "A" } }, "invalid_body"],
   [{ ...registration, pow: { ...registration.pow, ip: IP } }, "invalid_body"],
 ] as const)("rejects invalid registration and writes no keys (fixture %#)", async (body, code) => {
   const { register, keys } = setup();

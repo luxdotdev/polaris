@@ -12,6 +12,7 @@
     "./identity": "./src/identity/index.ts",
     "./performanceClass": "./src/performanceClass.ts",
     "./query": "./src/query/index.ts",
+    "./report": "./src/report.ts",
     "./schema": "./src/schema.ts",
     "./send": "./src/send/index.ts",
     "./send/files": "./src/send/files.ts"
