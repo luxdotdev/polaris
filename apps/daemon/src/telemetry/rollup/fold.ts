@@ -3,7 +3,7 @@
  * Both live subscriptions and historic `state.sqlite` replays execute the exact same fold.
  */
 import type { EventEnvelope } from "@polaris/protocol";
-import type { HourlyTelemetryReport } from "@polaris/telemetry";
+import type { HourlyTelemetryReport } from "@polaris/telemetry/report";
 import { Predicate } from "effect";
 import type { LiveItem } from "../../store/hub.ts";
 import { createRollupAccumulator } from "./accumulator.ts";

@@ -116,12 +116,22 @@ test("Upstash registration is atomic across independent route instances", async 
   const id = InstallationId.make("8".repeat(32));
   const first = registration.publicKeys;
   const second = { ...first, ed25519: corrupt(first.ed25519) };
-  const one = upstashTelemetry(config);
-  const two = upstashTelemetry(config);
+  const one = upstashTelemetry({ ...config, now: () => Date.parse("2026-12-01T23:59:59Z") });
+  const two = upstashTelemetry({ ...config, now });
 
   expect(await one.register(id, first)).toBe(true);
   expect(await two.register(id, second)).toBe(false);
-  expect(await two.getKeys(id)).toEqual(first);
+  expect(await two.getRegistration(id)).toEqual({
+    publicKeys: first,
+    registrationDay: "2026-12-01",
+  });
+
+  const pinKey = [...entries.keys()][0];
+
+  if (!pinKey) throw new Error("Expected a pin");
+  entries.set(pinKey, JSON.stringify(first));
+  expect(await two.register(id, first)).toBe(false);
+  expect(await two.getRegistration(id)).toEqual({ publicKeys: first, registrationDay: null });
 });
 
 test.each([

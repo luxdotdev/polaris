@@ -30,13 +30,16 @@
     ]
   },
   "general-settings": {
-    "hash": "6de67b6571751d0c",
+    "hash": "ad381b843bab28c3",
     "questions": [
-      "where do I change the code font?",
-      "how do I turn on vim keys?",
-      "can I change where my project sends traces?",
-      "where do I configure accounts for sharing chats?",
-      "where are branch prefixes configured?"
+      "change theme font size or enable reduced motion",
+      "where to turn on vim mode and autosave",
+      "customize keyboard shortcuts and keybindings",
+      "which app preferences sync across hosts vs stay on my mac",
+      "set default branch prefix or worktree for new chats",
+      "hide tabs in the title bar or change layout mode",
+      "where to configure notifications and output panel behavior",
+      "configure colorblind friendly diffs and inline git blame"
     ]
   },
   "views": {

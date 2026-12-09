@@ -351,6 +351,7 @@
       "name": "@polaris/docs",
       "version": "0.0.0",
       "dependencies": {
+        "@polaris/telemetry": "workspace:*",
         "effect": "4.0.0-rc.118",
         "remark-gfm": "4.0.1",
         "remark-mdx": "3.1.1",

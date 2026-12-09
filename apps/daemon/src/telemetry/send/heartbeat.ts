@@ -8,7 +8,7 @@ import {
   type TelemetryChannel,
   TelemetryOs,
   toUtcHour,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/report";
 import { HOUR_MS, type ReportDraft } from "./delivery.ts";
 
 const decodeVersion = Schema.decodeUnknownOption(AppVersion);

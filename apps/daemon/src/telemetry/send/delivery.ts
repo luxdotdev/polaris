@@ -7,14 +7,15 @@ import {
   TELEMETRY_REGISTER_URL,
   type HeartbeatTelemetryReport,
   type HourlyTelemetryReport,
+  type InstallationIdentityPublic,
+  type InstallationKeyPair,
   type ResolvedConsent,
   type TelemetryReport,
-} from "@polaris/telemetry";
-import { signEnvelope, toInstallationIdentityPublic } from "@polaris/telemetry/identity";
+} from "@polaris/telemetry/report";
 import { telemetryTiersReduced } from "../consent/index.ts";
 import { identityFiles } from "./identity.ts";
 import { postTelemetry } from "./http.ts";
-import { queuedReportKey, reportQueue } from "./queue.ts";
+import { type QueuedReport, queuedReportKey, reportQueue } from "./queue.ts";
 
 export const HOUR_MS = 60 * 60 * 1000;
 
@@ -52,6 +53,12 @@ export interface DeliveryOptions {
 
 const reportJson = Schema.decodeUnknownSync(Schema.Json);
 
+const toPublicIdentity = (keys: InstallationKeyPair): InstallationIdentityPublic => ({
+  installationId: keys.installationId,
+  publicKeys: keys.publicKeys,
+  pow: keys.pow,
+});
+
 const restrictTiers = (report: ReportDraft, consent: ResolvedConsent): ReportDraft => {
   if (report.kind === "heartbeat") return report;
   const { cpuProfileId, errors, ...rest } = report;
@@ -62,6 +69,12 @@ const restrictTiers = (report: ReportDraft, consent: ResolvedConsent): ReportDra
     ? { ...permitted, cpuProfileId }
     : permitted;
 };
+
+const withInstallationId = (
+  report: QueuedReport,
+  installationId: TelemetryReport["installationId"]
+): TelemetryReport =>
+  report.kind === "heartbeat" ? { ...report, installationId } : { ...report, installationId };
 
 export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsent) => {
   const { queuePath, now, request = fetch } = options;
@@ -96,16 +109,13 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     sharedBackoff = nextBackoff(sharedBackoff, delay, now());
   };
 
-  const register = async (
-    keys: Awaited<ReturnType<typeof identity.getOrCreate>>,
-    signal: AbortSignal
-  ) => {
+  const register = async (keys: InstallationKeyPair, signal: AbortSignal) => {
     if (identity.registered(keys.installationId)) return true;
 
     const result = await postTelemetry(
       request,
       options.registrationUrl ?? TELEMETRY_REGISTER_URL,
-      JSON.stringify(toInstallationIdentityPublic(keys)),
+      JSON.stringify(toPublicIdentity(keys)),
       signal,
       now()
     );
@@ -123,7 +133,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     return false;
   };
 
-  const settle = (report: TelemetryReport, accepted: boolean) => {
+  const settle = (report: QueuedReport, accepted: boolean) => {
     const time = now();
 
     queue.settle(report, accepted ? new Date(time).toISOString() : null, time);
@@ -132,10 +142,11 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
 
   const sendOne = async (
     report: TelemetryReport,
-    keys: Awaited<ReturnType<typeof identity.getOrCreate>>,
+    keys: InstallationKeyPair,
     signal: AbortSignal
   ) => {
-    const permitted = { ...restrictTiers(report, consent), installationId: report.installationId };
+    const permitted = withInstallationId(restrictTiers(report, consent), report.installationId);
+    const { signEnvelope } = await import("@polaris/telemetry/identity");
     const body = JSON.stringify(await signEnvelope(permitted, keys));
 
     if (signal.aborted) return false;
@@ -214,8 +225,10 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     for (const report of pending) {
       if (signal.aborted) break;
 
-      if (report.installationId !== keys.installationId) settle(report, false);
-      else if (!(await sendOne(report, keys, signal))) break;
+      if (report.installationId !== undefined && report.installationId !== keys.installationId)
+        settle(report, false);
+      else if (!(await sendOne(withInstallationId(report, keys.installationId), keys, signal)))
+        break;
     }
   };
 
@@ -229,15 +242,16 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     );
 
     if (drafts.length === 0 || signal.aborted) return;
-    const keys = await identity.getOrCreate();
+    // Reuse an existing Installation ID without minting; new keys are minted on first send.
+    const installationId = identity.peekId();
 
-    if (signal.aborted) return;
-
-    for (const draft of drafts)
+    for (const draft of drafts) {
+      const restricted = restrictTiers(draft, consent);
       queue.enqueue(
-        { ...restrictTiers(draft, consent), installationId: keys.installationId },
+        installationId === undefined ? restricted : withInstallationId(restricted, installationId),
         now()
       );
+    }
   };
 
   return {
@@ -283,7 +297,9 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
         hour: last.report.hour,
         report: reportJson({
           ...preview,
-          installationId: includeId ? installationId : "(shown on your computer)",
+          installationId: includeId
+            ? (installationId ?? "(assigned on first send)")
+            : "(shown on your computer)",
         }),
       };
     },

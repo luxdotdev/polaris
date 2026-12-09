@@ -74,5 +74,7 @@ own route, which drops the IP address.**
 - The hourly send must pass the `idle` bench scenario on a Pi.
 - The ingest route is new unauthenticated public input and gets its own security loop.
 - Pricing must cover every Model in `HARNESS_CATALOGUE`, and a test enforces this.
+- The public gate and floor count an Installation ID only from seven UTC days after registration and
+  after live Daemon Reports have arrived on three distinct UTC days. Earlier usage folds into Other.
 - The 25-Host floor applies to each grouping alone: subtracting groupings (lab minus Models, scopes,
   range minus daily) can reveal <25-Host totals, never a Model name or Host. Accepted 2026-12-09.

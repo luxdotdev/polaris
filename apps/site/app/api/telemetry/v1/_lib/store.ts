@@ -15,7 +15,7 @@ export interface Reservation {
 }
 
 export interface TelemetryStore {
-  getKeys(id: InstallationId): Promise<InstallationPublicKeys | null>;
+  getRegistration(id: InstallationId): Promise<Registration | null>;
   register(id: InstallationId, keys: InstallationPublicKeys): Promise<boolean>;
   replay(reservation: Reservation): Promise<"pending" | "committed" | null>;
   reserve(reservation: Reservation): Promise<"new" | "pending" | "committed" | "conflict">;
@@ -31,9 +31,20 @@ export interface ReleaseHistory {
   isFresh(): Promise<boolean>;
 }
 
-const decodeKeys = Schema.decodeUnknownSync(Schema.fromJsonString(InstallationPublicKeys), {
-  onExcessProperty: "error",
+const DatedRegistration = Schema.Struct({
+  publicKeys: InstallationPublicKeys,
+  registrationDay: Schema.String,
 });
+
+type Registration = {
+  readonly publicKeys: InstallationPublicKeys;
+  readonly registrationDay: string | null;
+};
+
+const decodeRegistration = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Union([DatedRegistration, InstallationPublicKeys])),
+  { onExcessProperty: "error" }
+);
 
 const Result = Schema.Literals(["new", "pending", "committed", "conflict"]);
 
@@ -140,13 +151,18 @@ export function upstashTelemetry({
       },
       isFresh: async () => getResult(await run(["GET", releaseRefreshKey])).result === "fresh",
     },
-    getKeys: async (id) => {
+    getRegistration: async (id) => {
       const { result } = getResult(await run(["GET", identityKey(id)]));
 
-      return result === null ? null : decodeKeys(result);
+      if (result === null) return null;
+      const pin = decodeRegistration(result);
+
+      // Existing key-only pins still authenticate but don't prove an installation's age.
+      return "publicKeys" in pin ? pin : { publicKeys: pin, registrationDay: null };
     },
-    register: async (id, keys) => {
-      const { result } = setResult(await run(["SET", identityKey(id), JSON.stringify(keys), "NX"]));
+    register: async (id, publicKeys) => {
+      const pin = { publicKeys, registrationDay: new Date(now()).toISOString().slice(0, 10) };
+      const { result } = setResult(await run(["SET", identityKey(id), JSON.stringify(pin), "NX"]));
 
       return result === "OK";
     },
