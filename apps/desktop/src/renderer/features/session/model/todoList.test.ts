@@ -67,6 +67,7 @@ describe("the todo list in the notice strip", () => {
     const list = listOf(progress(working, FIRST));
 
     expect(list?.label).toBe("Writing the tests");
+    expect(list?.count).toBe("3 of 7");
     expect(list?.current).toBe(2);
     expect(list?.steps).toHaveLength(7);
     expect(list?.done).toBe(2);
@@ -182,19 +183,32 @@ const quiet: NoticeInput = {
 };
 
 describe("the todo list's place in the strip", () => {
-  const todo = listOf(progress(working, FIRST));
+  const listed = listOf(progress(working, FIRST));
 
-  test("shares the strip with Working, nothing behind +n", () => {
+  if (listed === null) throw new Error("FIRST has an item in progress");
+  const todo = listed;
+
+  test("the working line reads the to-do in progress; no separate to-do row", () => {
     const layout = stripLayout(notices({ ...quiet, working: true, todo }));
 
-    expect(layout.shown.map((n) => n.kind)).toEqual(["working", "todo"]);
+    expect(layout.shown).toEqual([{ kind: "working", todo }]);
     expect(layout.behind).toEqual([]);
   });
 
-  test("an approval outranks it", () => {
+  test("with no to-do, the working line is unchanged", () => {
+    expect(notices({ ...quiet, working: true })).toEqual([{ kind: "working", todo: null }]);
+  });
+
+  test("while a Stop is on its way, the working line says so instead of the to-do", () => {
+    const all = notices({ ...quiet, working: true, stopping: true, todo });
+
+    expect(all).toEqual([{ kind: "working", todo: null }]);
+  });
+
+  test("an approval outranks it; the list waits behind +n on its own row", () => {
     const layout = stripLayout(notices({ ...quiet, approvals: [approval], todo }));
 
     expect(layout.shown.map((n) => n.kind)).toEqual(["approval"]);
-    expect(layout.behind.map((n) => n.kind)).toEqual(["todo"]);
+    expect(layout.behind).toEqual([{ kind: "todo", list: todo }]);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * The agent's todo list in the notice strip (DESIGN.md, The composer): the Turn in flight's
+ * The agent's to-do list on the working line (DESIGN.md, The composer): the Turn in flight's
  * latest `Plan` item, which every Harness driver makes from its list (Claude Code's TodoWrite,
  * Codex's and ACP agents' plan updates, Antigravity's update_steps, OpenCode's todowrite).
  * Gone once every item is done or the Turn ends.
@@ -22,6 +22,8 @@ export interface TodoList {
   /** The item in progress, else the next one not done; what the strip reads. */
   readonly current: number;
   readonly label: string;
+  /** Where the current item sits: "2 of 3". */
+  readonly count: string;
   readonly done: number;
 }
 
@@ -48,6 +50,7 @@ export const todoList = (turn: PlanTurn | undefined): TodoList | null => {
     steps,
     current,
     label: stepLabel(step),
+    count: `${current + 1} of ${steps.length}`,
     done: steps.filter((s) => s.status === "completed").length,
   };
 };

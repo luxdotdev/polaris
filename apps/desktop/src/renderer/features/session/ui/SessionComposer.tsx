@@ -384,6 +384,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
         notices={notices({
           approvals: model.pendingApprovals,
           working: working !== undefined,
+          stopping: working?.status !== undefined,
           todo: todoList(model.turns.at(-1)),
           outbox: ui.outbox,
           contextShare: contextShare(session),

@@ -25,6 +25,7 @@ const todo: TodoList = {
   ],
   current: 1,
   label: "Writing the tests",
+  count: "2 of 3",
   done: 1,
 };
 
@@ -53,20 +54,25 @@ const show = (patch: Partial<NoticeInput>) =>
   );
 
 describe("the todo list in the notice strip", () => {
-  test("sits under Working with the item in progress and its count, and opens to the checklist", () => {
+  test("the working line reads the item in progress and its count, and opens the checklist", () => {
     show({ working: true, todo });
 
-    const row = screen.getByTestId("notice-todo");
+    const strip = screen.getByTestId("notice-strip");
+    const line = within(strip).getByTestId("notice-todo");
 
-    expect(row.textContent).toContain("Writing the tests");
-    expect(row.textContent).toContain("2 of 3");
-    expect(screen.queryByTestId("notice-more")).toBeNull();
+    expect(line.textContent).toContain("Writing the tests");
+    expect(line.textContent).toContain("· 2 of 3");
+    expect(line.textContent).toContain("1m 12s");
+    expect(line.textContent).not.toContain("is working");
+    expect(within(line).getByText("Stop")).not.toBeNull();
+    expect(strip.children).toHaveLength(1);
     expect(screen.queryByTestId("todo-list")).toBeNull();
 
-    fireEvent.click(within(row).getByTestId("todo-toggle"));
+    fireEvent.click(within(line).getByTestId("todo-toggle"));
 
     const list = screen.getByTestId("todo-list");
 
+    expect(strip.contains(list)).toBe(false);
     expect(list.textContent).toContain("Read the notice strip");
     expect(list.textContent).toContain("Run the checks");
   });
