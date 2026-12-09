@@ -35,7 +35,7 @@ function setup(
   };
 
   return {
-    register: registerRoute(admit, store),
+    register: registerRoute(admit, store, now),
     postReport: reportsRoute(reports),
     reports,
     keys,
@@ -89,6 +89,39 @@ test("reports for an unregistered Installation ID fail before Axiom", async () =
 
   expect(response.status).toBe(401);
   expect(await response.json()).toMatchObject({ code: "not_registered" });
+  expect(writes).toHaveLength(0);
+});
+
+test("a Report with invalid proof or signatures never looks up its Installation ID", async () => {
+  const { reports, writes } = setup();
+
+  const post = reportsRoute({
+    ...reports,
+    store: {
+      ...reports.store,
+      getRegistration: async () => {
+        throw new Error("must authenticate first");
+      },
+    },
+  });
+
+  const failedProof = {
+    ...signed,
+    identity: { ...registration, pow: { nonce: 0, difficultyBits: 0 } },
+  };
+
+  const failedSignature = {
+    ...signed,
+    signatures: { ...signed.signatures, ed25519: corrupt(signed.signatures.ed25519) },
+  };
+
+  for (const body of [failedProof, failedSignature]) {
+    const response = await post(request(body));
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "bad_signature" });
+  }
+
   expect(writes).toHaveLength(0);
 });
 
@@ -304,7 +337,11 @@ test.each(["ingest", "reserve"] as const)(
     const otherHour = await signReport({ hour: "2026-12-09T11:00:00Z" });
 
     expect((await handler(request(otherHour))).status).toBe(204);
-    expectOnlyAxiomRow(writes, "telemetry-reports", otherHour.report);
+    expectOnlyAxiomRow(writes, "telemetry-reports", {
+      ...otherHour.report,
+      registrationDay: "2026-12-01",
+      receivedDay: "2026-12-09",
+    });
   }
 );
 

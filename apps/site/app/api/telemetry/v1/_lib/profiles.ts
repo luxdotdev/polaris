@@ -7,10 +7,18 @@ import {
   type ProfileId,
 } from "@polaris/telemetry";
 import { apiError } from "../../../../../lib/api-error";
-import { decodeBody, guarded, rejected, type Admission } from "./http";
+import {
+  decodeBody,
+  guarded,
+  notRegistered,
+  rateLimited,
+  rejected,
+  secondsUntilTomorrow,
+  type Admission,
+} from "./http";
 import { authenticateDetached } from "./identity";
 import { sha256 } from "./ingest";
-import type { TelemetryStore } from "./store";
+import { profileMinRegistrationAgeMs, type TelemetryStore } from "./store";
 
 export interface ProfilePut {
   id: ProfileId;
@@ -71,14 +79,14 @@ export const profilesRoute = ({ admit, store, presign, now = Date.now }: Profile
 
     if (ttl < 1 || ttl > PROFILE_MAX_TTL_SECONDS) return invalidExpiry();
 
-    const authentication = await authenticateDetached(
+    const pin = await authenticateDetached(
       store,
       identity,
       profileSigningBytes(profile),
       signatures
     );
 
-    if (authentication) return authentication;
+    if (pin instanceof Response) return pin;
     const time = now();
     const seconds = Math.floor(time / 1_000);
     const endOfDay = (Math.floor(seconds / 86_400) + 1) * 86_400 - 1;
@@ -88,11 +96,31 @@ export const profilesRoute = ({ admit, store, presign, now = Date.now }: Profile
 
     if (expiry <= seconds) return dayEnding();
 
+    if (time - pin.registeredAt < profileMinRegistrationAgeMs) {
+      return rejected(
+        403,
+        "profile_registration_too_recent",
+        "CPU Profiles require an Installation ID registered for at least seven days.",
+        "Wait until seven days have passed since registration."
+      );
+    }
+
     const { installationId } = identity;
-    const day = new Date(time).toISOString().slice(0, 10);
     const digest = sha256(JSON.stringify([profileId, byteLength, sha256Hex]));
 
-    if (!(await store.claimProfileDay(installationId, day, digest))) {
+    const claim = await store.claimProfileDay({
+      installationId,
+      digest,
+      receivedAt: time,
+      registeredAt: pin.registeredAt,
+      expiresAt: expiry * 1_000,
+    });
+
+    if (claim === "not_registered") return notRegistered();
+
+    if (claim === "limited") return rateLimited(secondsUntilTomorrow(time));
+
+    if (claim === "conflict") {
       return rejected(
         409,
         "profile_daily_limit",

@@ -34,7 +34,13 @@ function getStore(env: Env, fetcher: Fetcher, now: () => number) {
 
   if (!url?.startsWith("https://") || !token) return null;
 
-  return upstashTelemetry({ url, token, vercel: env.VERCEL === "1", now, fetcher });
+  const profileLimit = env.TELEMETRY_PROFILE_DAILY_LIMIT?.trim() ?? "";
+  const profilesPerDay = Number(profileLimit);
+
+  const limits =
+    /^[1-9]\d{0,2}$/.test(profileLimit) && profilesPerDay <= 512 ? { profilesPerDay } : {};
+
+  return upstashTelemetry({ url, token, vercel: env.VERCEL === "1", now, fetcher, limits });
 }
 
 export function createTelemetryReleaseRefresh(env: Env, fetcher: Fetcher = fetch, now = Date.now) {
@@ -82,7 +88,7 @@ export function createTelemetryRoutes(env: Env, fetcher: Fetcher = fetch, now = 
       : null;
 
   return {
-    register: registerRoute(admit, store),
+    register: registerRoute(admit, store, now),
     reports: axiom ? reportsRoute({ ...axiom, seedIds }) : disabled,
     crashes: axiom ? crashesRoute(axiom) : disabled,
     profiles: r2 ? profilesRoute({ admit, store, presign: r2Presign(r2), now }) : disabled,

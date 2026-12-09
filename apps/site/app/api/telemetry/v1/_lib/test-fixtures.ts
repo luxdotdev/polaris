@@ -42,7 +42,7 @@ export const corrupt = (value: string) => (value[0] === "A" ? "B" : "A") + value
 export function request(body: Schema.Json, headers: HeadersInit = {}) {
   const all = new Headers(headers);
 
-  all.set("x-vercel-forwarded-for", IP);
+  if (!all.has("x-vercel-forwarded-for")) all.set("x-vercel-forwarded-for", IP);
   all.set("content-type", "application/json");
 
   return new Request("https://telemetry.test/api", {
@@ -54,31 +54,38 @@ export function request(body: Schema.Json, headers: HeadersInit = {}) {
 
 export function fakeStore(now = () => NOW) {
   const keys = new Map<string, InstallationPublicKeys>();
-  const registrationDays = new Map<string, string>();
+  const registered = new Map<string, number>();
   const rows = new Map<string, { digest: string; committed: boolean }>();
   const days = new Map<string, string>();
 
   const store: TelemetryStore = {
-    claimProfileDay: async (id, day, digest) => {
-      const key = `${day}/${id}`;
+    claimProfileDay: async ({ installationId, receivedAt, digest }) => {
+      const key = `${Math.floor(receivedAt / 86_400_000)}/${installationId}`;
       const existing = days.get(key);
 
-      if (existing !== undefined) return existing === digest;
+      if (existing !== undefined) return existing === digest ? "allowed" : "conflict";
       days.set(key, digest);
 
-      return true;
+      return "allowed";
     },
     getRegistration: async (id) => {
       const publicKeys = keys.get(id);
+      const registeredAt = registered.get(id) ?? NOW - 8 * 86_400_000;
 
-      return publicKeys ? { publicKeys, registrationDay: registrationDays.get(id) ?? null } : null;
+      return publicKeys
+        ? {
+            publicKeys,
+            registeredAt,
+            registrationDay: new Date(registeredAt).toISOString().slice(0, 10),
+          }
+        : null;
     },
     register: async (id, value) => {
-      if (keys.has(id)) return false;
+      if (keys.has(id)) return "existing";
       keys.set(id, value);
-      registrationDays.set(id, new Date(now()).toISOString().slice(0, 10));
+      registered.set(id, now());
 
-      return true;
+      return "new";
     },
     replay: async ({ dataset, reportId, digest }) => {
       const existing = rows.get(`${dataset}/${reportId}`);

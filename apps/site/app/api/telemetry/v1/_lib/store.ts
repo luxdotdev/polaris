@@ -4,6 +4,7 @@ import { InstallationPublicKeys, type InstallationId } from "@polaris/telemetry/
 import { Schema } from "effect";
 import { sourceIdentity } from "../../../email/_lib/limiter";
 import type { Admission } from "./http";
+import { ADMIT, CLAIM_PROFILE, FINISH, REGISTER, RESERVE } from "./store-scripts";
 
 export type Dataset = "telemetry-reports" | "telemetry-crashes";
 
@@ -12,15 +13,45 @@ export interface Reservation {
   readonly reportId: string;
   readonly digest: string;
   readonly ttlSeconds: number;
+  readonly installationId: InstallationId;
+  readonly registeredAt: number;
+  readonly receivedAt: number;
+  readonly renewRegistration?: boolean;
 }
+
+interface ProfileClaim {
+  readonly installationId: InstallationId;
+  readonly registeredAt: number;
+  readonly receivedAt: number;
+  readonly expiresAt: number;
+  readonly digest: string;
+}
+
+const RegisterResult = Schema.Literals(["new", "existing", "limited", "capacity"]);
+
+const ReserveResult = Schema.Literals([
+  "new",
+  "pending",
+  "committed",
+  "conflict",
+  "limited",
+  "daily_limit",
+  "not_registered",
+]);
+
+const ProfileResult = Schema.Literals(["allowed", "conflict", "limited", "not_registered"]);
 
 export interface TelemetryStore {
   getRegistration(id: InstallationId): Promise<Registration | null>;
-  register(id: InstallationId, keys: InstallationPublicKeys): Promise<boolean>;
+  register(
+    id: InstallationId,
+    keys: InstallationPublicKeys,
+    headers: Headers
+  ): Promise<typeof RegisterResult.Type>;
   replay(reservation: Reservation): Promise<"pending" | "committed" | null>;
-  reserve(reservation: Reservation): Promise<"new" | "pending" | "committed" | "conflict">;
+  reserve(reservation: Reservation): Promise<typeof ReserveResult.Type>;
   finish(reservation: Reservation, confirmed: boolean): Promise<void>;
-  claimProfileDay(id: InstallationId, day: string, digest: string): Promise<boolean>;
+  claimProfileDay(claim: ProfileClaim): Promise<typeof ProfileResult.Type>;
 }
 
 export interface ReleaseHistory {
@@ -31,22 +62,13 @@ export interface ReleaseHistory {
   isFresh(): Promise<boolean>;
 }
 
-const DatedRegistration = Schema.Struct({
-  publicKeys: InstallationPublicKeys,
-  registrationDay: Schema.String,
+const Pin = Schema.Struct({ publicKeys: InstallationPublicKeys, registeredAt: Schema.Int });
+
+type Registration = typeof Pin.Type & { readonly registrationDay: string };
+
+const decodePin = Schema.decodeUnknownSync(Schema.fromJsonString(Pin), {
+  onExcessProperty: "error",
 });
-
-type Registration = {
-  readonly publicKeys: InstallationPublicKeys;
-  readonly registrationDay: string | null;
-};
-
-const decodeRegistration = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Union([DatedRegistration, InstallationPublicKeys])),
-  { onExcessProperty: "error" }
-);
-
-const Result = Schema.Literals(["new", "pending", "committed", "conflict"]);
 
 const keyPrefix = "polaris:product-telemetry:v1";
 
@@ -56,38 +78,29 @@ const releaseRefreshKey = `${keyPrefix}:release-history:refresh`;
 
 const releaseRefreshSeconds = 300;
 
-const identityKey = (id: InstallationId) => `${keyPrefix}:identity:${id}`;
+const identityKey = (id: InstallationId) => `${keyPrefix}:registration:pin:${id}`;
+
+const pinIndex = `${keyPrefix}:registration:expiry`;
 
 const reportKey = (r: Reservation) => `${keyPrefix}:${r.dataset}:${r.reportId}`;
 
-const RESERVE = `
-local prior = redis.call('GET', KEYS[1])
-if prior == 'p:' .. ARGV[1] then return 'pending' end
-if prior == 'c:' .. ARGV[1] then return 'committed' end
-if prior then return 'conflict' end
-redis.call('SET', KEYS[1], 'p:' .. ARGV[1], 'EX', ARGV[2])
-return 'new'
-`;
+const minute = (time: number) => Math.floor(time / 60_000);
 
-const FINISH = `
-if redis.call('GET', KEYS[1]) ~= 'p:' .. ARGV[1] then return 0 end
-if ARGV[2] == '1' then
-  redis.call('SET', KEYS[1], 'c:' .. ARGV[1], 'KEEPTTL')
-else
-  redis.call('DEL', KEYS[1])
-end
-return 1
-`;
+const day = (time: number) => new Date(time).toISOString().slice(0, 10);
 
-const ADMIT = `
-local total = redis.call('INCR', KEYS[1])
-if total == 1 then redis.call('EXPIRE', KEYS[1], 60) end
-if total > tonumber(ARGV[1]) then return 0 end
-local source = redis.call('INCR', KEYS[2])
-if source == 1 then redis.call('EXPIRE', KEYS[2], 60) end
-if source > tonumber(ARGV[2]) then return 0 end
-return 1
-`;
+const dayMs = 86_400_000;
+
+export const profileMinRegistrationAgeMs = 7 * dayMs;
+
+const pinLifetimeMs = 30 * dayMs;
+
+function reservationBudgets(r: Reservation) {
+  const global = `${keyPrefix}:budget:${r.dataset}:${minute(r.receivedAt)}`;
+
+  return r.dataset === "telemetry-crashes"
+    ? [global, `${keyPrefix}:crash-day:${day(r.receivedAt)}:${r.installationId}`]
+    : [global];
+}
 
 const resultOf = <A>(schema: Schema.Codec<A, unknown>) =>
   Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ result: schema })));
@@ -96,7 +109,11 @@ const setResult = resultOf(Schema.NullOr(Schema.Literal("OK")));
 
 const getResult = resultOf(Schema.NullOr(Schema.String));
 
-const stateResult = resultOf(Result);
+const registerResult = resultOf(RegisterResult);
+
+const profileResult = resultOf(ProfileResult);
+
+const stateResult = resultOf(ReserveResult);
 
 const integerResult = resultOf(Schema.Int);
 
@@ -104,12 +121,23 @@ const flagResult = resultOf(Schema.Literals([0, 1]));
 
 const sourceLimits = { register: 60, reports: 240, profiles: 15, crashes: 60 } as const;
 
+const productionLimits = {
+  registrations: 25_000,
+  registrationsPerNetworkDay: 120,
+  registrationsPerDay: 1_000,
+  profilesPerDay: 128,
+  reportsPerMinute: 6_000,
+  crashesPerMinute: 600,
+  crashStacksPerInstallationDay: 5,
+};
+
 type StoreConfig = {
   url: string;
   token: string;
   vercel: boolean;
   now?: () => number;
   fetcher?: Fetcher;
+  limits?: Partial<typeof productionLimits>;
 };
 
 export function upstashTelemetry({
@@ -118,6 +146,7 @@ export function upstashTelemetry({
   vercel,
   now = Date.now,
   fetcher = fetch,
+  limits,
 }: StoreConfig): TelemetryStore & { admit: Admission; releaseHistory: ReleaseHistory } {
   const run = async (command: ReadonlyArray<string | number>) => {
     const response = await fetcher(url, {
@@ -133,6 +162,19 @@ export function upstashTelemetry({
 
     return response.text();
   };
+
+  const budgets = { ...productionLimits, ...limits };
+
+  const sourceKey = (prefix: string, ip: string | undefined) =>
+    ip === undefined
+      ? "unknown"
+      : createHmac("sha256", token).update(`${prefix}:${ip}`).digest("hex");
+
+  const evalScript = (
+    script: string,
+    keys: ReadonlyArray<string>,
+    ...args: Array<string | number>
+  ) => run(["EVAL", script, keys.length, ...keys, ...args]);
 
   return {
     releaseHistory: {
@@ -155,16 +197,27 @@ export function upstashTelemetry({
       const { result } = getResult(await run(["GET", identityKey(id)]));
 
       if (result === null) return null;
-      const pin = decodeRegistration(result);
+      const pin = decodePin(result);
 
-      // Existing key-only pins still authenticate but don't prove an installation's age.
-      return "publicKeys" in pin ? pin : { publicKeys: pin, registrationDay: null };
+      return { ...pin, registrationDay: day(pin.registeredAt) };
     },
-    register: async (id, publicKeys) => {
-      const pin = { publicKeys, registrationDay: new Date(now()).toISOString().slice(0, 10) };
-      const { result } = setResult(await run(["SET", identityKey(id), JSON.stringify(pin), "NX"]));
+    register: async (id, publicKeys, headers) => {
+      const time = now();
+      const prefix = `${keyPrefix}:registration:day:${day(time)}`;
+      const network = sourceKey(prefix, sourceIdentity(headers, vercel)?.network);
+      const keys = [identityKey(id), pinIndex, `${prefix}:network:${network}`, `${prefix}:total`];
 
-      return result === "OK";
+      return registerResult(
+        await evalScript(
+          REGISTER,
+          keys,
+          time + pinLifetimeMs,
+          JSON.stringify({ publicKeys, registeredAt: time }),
+          budgets.registrationsPerNetworkDay,
+          budgets.registrationsPerDay,
+          budgets.registrations
+        )
+      ).result;
     },
     replay: async (r) => {
       const { result } = getResult(await run(["GET", reportKey(r)]));
@@ -176,41 +229,65 @@ export function upstashTelemetry({
       return null;
     },
     reserve: async (r) =>
-      stateResult(await run(["EVAL", RESERVE, 1, reportKey(r), r.digest, r.ttlSeconds])).result,
+      stateResult(
+        await evalScript(
+          RESERVE,
+          [reportKey(r), identityKey(r.installationId), ...reservationBudgets(r)],
+          r.digest,
+          r.ttlSeconds,
+          r.registeredAt,
+          r.dataset === "telemetry-crashes" ? budgets.crashesPerMinute : budgets.reportsPerMinute,
+          budgets.crashStacksPerInstallationDay
+        )
+      ).result,
     finish: async (r, confirmed) => {
       const { result } = flagResult(
-        await run(["EVAL", FINISH, 1, reportKey(r), r.digest, Number(confirmed)])
+        await evalScript(
+          FINISH,
+          [reportKey(r), identityKey(r.installationId), pinIndex, ...reservationBudgets(r)],
+          r.digest,
+          Number(confirmed),
+          r.registeredAt,
+          r.renewRegistration ? now() + pinLifetimeMs : ""
+        )
       );
 
       if (result !== 1) throw new Error("Product Telemetry reservation is no longer held");
     },
-    claimProfileDay: async (id, day, digest) => {
-      const key = `${keyPrefix}:profile-day:${day}:${id}`;
-      const { result } = setResult(await run(["SET", key, digest, "NX", "EX", 86_400]));
+    claimProfileDay: async ({ installationId, registeredAt, receivedAt, expiresAt, digest }) => {
+      const date = day(receivedAt);
 
-      return result === "OK" || getResult(await run(["GET", key])).result === digest;
-    },
-    admit: async (headers, route) => {
-      const window = Math.floor(now() / 60_000);
-      const prefix = `${keyPrefix}:limit:${window}`;
-      const ip = sourceIdentity(headers, vercel)?.host;
-
-      const source =
-        ip === undefined
-          ? "unknown"
-          : createHmac("sha256", token).update(`${prefix}:${route}:${ip}`).digest("hex");
-
-      const command = [
-        "EVAL",
-        ADMIT,
-        2,
-        `${prefix}:total`,
-        `${prefix}:${route}:${source}`,
-        6_000,
-        sourceLimits[route],
+      const keys = [
+        `${keyPrefix}:profile-day:${date}:${installationId}`,
+        identityKey(installationId),
+        pinIndex,
+        `${keyPrefix}:budget:profiles:${date}`,
       ];
 
-      return flagResult(await run(command)).result === 1;
+      return profileResult(
+        await evalScript(
+          CLAIM_PROFILE,
+          keys,
+          digest,
+          registeredAt,
+          expiresAt,
+          budgets.profilesPerDay
+        )
+      ).result;
+    },
+    admit: async (headers, route) => {
+      const prefix = `${keyPrefix}:limit:${minute(now())}:${route}`;
+      const source = sourceIdentity(headers, vercel);
+
+      const keys = [
+        `${prefix}:network:${sourceKey(prefix, source?.network)}`,
+        `${prefix}:host:${sourceKey(prefix, source?.host)}`,
+      ];
+
+      return (
+        flagResult(await evalScript(ADMIT, keys, sourceLimits[route] * 4, sourceLimits[route]))
+          .result === 1
+      );
     },
   };
 }
