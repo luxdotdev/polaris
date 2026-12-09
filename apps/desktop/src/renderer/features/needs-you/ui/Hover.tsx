@@ -40,7 +40,8 @@ export interface NeedsYouHoverProps {
   readonly children: ReactElement;
 }
 
-const Card = ({ item }: { readonly item: WaitingSession }) => {
+/** One waiting session's first request, answered in place: the hover card's body (Mission Control reuses it). */
+export const NeedsYouCard = ({ item }: { readonly item: WaitingSession }) => {
   const now = useNow(30_000);
   const { selectSession } = useShellActions();
   const theirs = useOnSharedHost(item.hostKey);
@@ -221,7 +222,7 @@ export const NeedsYouHover = ({ children, ...target }: NeedsYouHoverProps) => {
           closeSoon();
         }}
       >
-        <Card item={item} />
+        <NeedsYouCard item={item} />
       </HoverCardContent>
     </HoverCard>
   );

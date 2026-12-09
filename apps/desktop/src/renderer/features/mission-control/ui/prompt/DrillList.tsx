@@ -128,7 +128,8 @@ export const DrillList = ({
         aria-label={DRILL_COPY.listLabel}
         onPointerMove={onPointerMove}
         onScroll={onScroll}
-        className="px-gap flex min-h-0 flex-col overflow-y-auto pt-1 pb-2.5"
+        // At 440px a Loop's open-Severity badges wrap rather than run under its "checked after" note.
+        className="px-gap flex min-h-0 flex-col overflow-y-auto pt-1 pb-2.5 [&_[data-testid=loop-reading]]:flex-wrap [&_[data-testid=loop-reading]]:gap-y-1 [&_[data-testid=loop-reading]]:py-1"
       >
         {drill.rows.length === 0 ? (
           <div className="text-caption text-text-subtle px-row-x py-3">{DRILL_COPY.noMatch}</div>

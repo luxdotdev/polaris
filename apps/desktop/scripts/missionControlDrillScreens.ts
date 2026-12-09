@@ -94,21 +94,36 @@ const drillRows = (page: Page) =>
 const focusedRowId = (page: Page) =>
   page.evaluate<string>(`document.querySelector('[aria-selected="true"]')?.dataset.rowId ?? ""`);
 
-/** ↓ to a row by its rail key, then → to open it. */
-const openRow = async (page: Page, key: string) => {
+/** ↓ to a row by its rail key. */
+const focusRow = async (page: Page, key: string) => {
   for (let n = 0; n < 60; n += 1) {
-    if ((await focusedRowId(page)) === key) {
-      await page.keyboard.press("ArrowRight");
-      await page.waitForTimeout(100);
-
-      return true;
-    }
-
+    if ((await focusedRowId(page)) === key) return true;
     await page.keyboard.press("ArrowDown");
   }
 
   return false;
 };
+
+/** ↓ to a row by its rail key, then → to open it. */
+const openRow = async (page: Page, key: string) => {
+  if (!(await focusRow(page, key))) return false;
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(100);
+
+  return true;
+};
+
+/** The Loop's reading line: no Severity badge overlaps another, or the note beside it. */
+const readingOverlaps = (page: Page) =>
+  page.evaluate<boolean | null>(`(() => {
+    const reading = document.querySelector('[data-testid="mission-control-drill-row"] [data-testid="loop-reading"]');
+    if (reading === null) return null;
+    const boxes = [...reading.children, ...[...reading.parentElement.children].filter(
+      (e) => e !== reading && e.textContent.trim() !== ""
+    )].map((e) => e.getBoundingClientRect());
+    const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    return boxes.some((a, i) => boxes.some((b, j) => i < j && hit(a, b)));
+  })()`);
 
 const openLoop = async (page: Page) =>
   (await openRow(page, "group:S · Security sweep")) &&
@@ -138,7 +153,21 @@ const run = async (page: Page, name: "dark" | "light") => {
   );
   await shoot(page, `mc-${name}-drill`);
 
+  check(await focusRow(page, "task:C2"), `${name}: ↓ reaches C2, the handed-up Task`);
+  await page.getByTestId("task-preview").waitFor();
+  const preview = (await page.getByTestId("task-preview").textContent()) ?? "";
+
+  check(
+    preview.includes("C2") && (await page.getByTestId("task-approve").count()) === 1,
+    `${name}: the preview shows C2's Claim with Approve ⌘↵`
+  );
+  await shoot(page, `mc-${name}-drill-preview`);
+
   check(await openLoop(page), `${name}: → opens the Loop's group and the Loop, showing its well`);
+  check(
+    (await readingOverlaps(page)) === false,
+    `${name}: the Loop's reading line doesn't overlap`
+  );
   await shoot(page, `mc-${name}-drill-loop`);
 
   await page.keyboard.down("Meta");
