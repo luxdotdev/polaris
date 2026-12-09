@@ -243,14 +243,14 @@
     ]
   },
   "profile": {
-    "hash": "b7571f69a0d798e0",
+    "hash": "188027068c084bfd",
     "questions": [
       "how do i find out why my node script is using so much cpu",
       "get a flame graph of a bun command",
       "can an agent attach to a node process that's already running",
       "profile says process not registered",
       "how to cpu profile the running polaris daemon without restarting",
-      "profile self E-PROFILE-BUSY or E-DEVELOPER-MODE",
+      "why can't my agent read a daemon self-profile by id when developer mode is off",
       "does profiling open a debug port",
       "rerun the same profile without running the command twice"
     ]
@@ -714,7 +714,7 @@
     ]
   },
   "paired-sweeps": {
-    "hash": "5b3a23e072f927dd",
+    "hash": "1134cecb18215050",
     "questions": [
       "run two models to security review the same code independently",
       "why did a security worker get E-SWEEP-INDEPENDENT",

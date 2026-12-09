@@ -1,9 +1,10 @@
 import { newTempDir, removeTempDirSettled } from "../../platform/tempDir.testing.ts";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { Effect, Layer, ManagedRuntime, Schema } from "effect";
+import { Effect, Layer, ManagedRuntime, Schema, SubscriptionRef } from "effect";
 import {
   AgentSession,
+  type DeveloperMode,
   DomainEvent,
   SessionId,
   Workspace,
@@ -11,6 +12,8 @@ import {
   type PermissionMode,
   type SessionOrigin,
 } from "@polaris/protocol";
+import { DeveloperModeState } from "../../developerMode/service.ts";
+import { developerMode } from "../self/testing.ts";
 import { ApprovalPolicy } from "../../services.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { TraceSessions } from "../sessions.ts";
@@ -33,17 +36,30 @@ export const withProfiles = async (
     root: string;
     targets: TargetRegistry;
     runtime: ManagedRuntime.ManagedRuntime<
-      Profiles | EventStore | TraceStore | TraceSessions | TraceRuntime,
+      Profiles | EventStore | TraceStore | TraceSessions | TraceRuntime | DeveloperModeState,
       never
     >;
     readonly: (value: boolean) => void;
+    setDeveloperMode: (mode: DeveloperMode) => Promise<void>;
     addSession: (id: string, options?: ProfileTestSession) => Promise<SessionId>;
   }) => Promise<void>,
-  options: ProfileOptions = {}
+  options: ProfileOptions & { readonly developerMode?: DeveloperMode } = {}
 ) => {
   const root = newTempDir("p4-", { short: true });
   const targets = new TargetRegistry(join(root, "bootstrap"));
   let readOnly = false;
+
+  const modeRef = await Effect.runPromise(
+    SubscriptionRef.make(options.developerMode ?? developerMode())
+  );
+
+  const modeLayer = Layer.succeed(
+    DeveloperModeState,
+    DeveloperModeState.of({
+      current: SubscriptionRef.get(modeRef),
+      changes: SubscriptionRef.changes(modeRef),
+    })
+  );
 
   await mkdir(join(root, "package"));
 
@@ -64,6 +80,7 @@ export const withProfiles = async (
 
   const layer = Profiles.layerAt(join(root, "profiles"), options).pipe(
     Layer.provideMerge(traces),
+    Layer.provideMerge(modeLayer),
     Layer.provide(Layer.succeed(InspectorTargets, targets)),
     Layer.provide(policyLayer),
     Layer.provide(policyLayer)
@@ -80,6 +97,7 @@ export const withProfiles = async (
       readonly: (value) => {
         readOnly = value;
       },
+      setDeveloperMode: (next) => Effect.runPromise(SubscriptionRef.set(modeRef, next)),
       addSession: async (id, options = {}) => {
         const permissionMode = options.mode ?? "supervised";
         const origin = options.origin;
