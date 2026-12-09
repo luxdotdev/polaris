@@ -48,12 +48,19 @@ const PLAN: ReadonlyArray<SeedWorkspace> = [
 ];
 
 const home = mkdtempSync("/tmp/mc-");
+
 const local = await startDaemon({ home: join(home, "local"), benchHarness: true });
+
 const build = await startDaemon({ home: join(home, "build"), benchHarness: true });
+
 const userData = join(home, "user-data");
 
 mkdirSync(userData, { recursive: true });
-writeFileSync(join(userData, "settings.json"), JSON.stringify({ theme: "dark", welcomeSeen: true }));
+
+writeFileSync(
+  join(userData, "settings.json"),
+  JSON.stringify({ theme: "dark", welcomeSeen: true })
+);
 
 const app = await electron.launch({
   executablePath: electronBinary(),
@@ -74,9 +81,13 @@ const app = await electron.launch({
 const page = await app.firstWindow();
 
 await page.setViewportSize({ width: 1440, height: 900 });
+
 await page.emulateMedia({ colorScheme: null });
+
 await page.locator('[data-host="local"][data-connection="connected"]').waitFor({ timeout: 20_000 });
+
 await page.evaluate(seedSource(PLAN));
+
 await page.waitForTimeout(3000);
 
 const appearance = async (page: Page, theme: string, density: string, motion = "system") => {
@@ -127,14 +138,16 @@ try {
     await appearance(page, "dark", "calm", motion);
     await openCard();
     const lane = page.getByTestId("mission-control-rocket");
-    const frames = [];
+    const frames: Array<Buffer> = [];
 
     for (let i = 0; i < 4; i += 1) {
       frames.push(await lane.screenshot());
       await page.waitForTimeout(330);
     }
 
-    const changed = frames.slice(1).filter((f) => !Buffer.from(f).equals(Buffer.from(frames[0] ?? f))).length;
+    const changed = frames
+      .slice(1)
+      .filter((f) => !Buffer.from(f).equals(Buffer.from(frames[0] ?? f))).length;
 
     step(`lane, motion ${motion}: ${changed} of 3 later frames differ from the first`);
     await shoot(`mc-dark-motion-${motion}`);

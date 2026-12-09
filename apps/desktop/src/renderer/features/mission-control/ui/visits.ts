@@ -109,6 +109,7 @@ const settle = (event: DwellEvent) => {
 
   if (step.visit !== null) {
     noteRecent(step.visit, event.at, true);
+
     if (viewedSession !== null) markSessionSeen(viewedSession.hostKey, viewedSession.sessionId);
   }
 
@@ -118,7 +119,10 @@ const settle = (event: DwellEvent) => {
   timer =
     deadline === null
       ? null
-      : setTimeout(() => settle({ type: "tick", at: Date.now() }), Math.max(0, deadline - Date.now()));
+      : setTimeout(
+          () => settle({ type: "tick", at: Date.now() }),
+          Math.max(0, deadline - Date.now())
+        );
 };
 
 /**
@@ -139,6 +143,7 @@ export const useVisitTracker = (viewed: ViewedSession | null, covered: boolean) 
       id: shown === null ? null : recentKey("session", shown.hostKey, shown.sessionId),
       at: Date.now(),
     });
+
     if (shown !== null) viewedSession = shown;
   }, [hostKey, sessionId, covered]);
 };
