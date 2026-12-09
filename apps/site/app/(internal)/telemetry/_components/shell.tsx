@@ -1,0 +1,132 @@
+/** The frame every dashboard shares: the page tabs, the filters and the data source. */
+import type { ReactNode } from "react";
+import {
+  CHANNEL_CHOICES,
+  hrefWith,
+  ORIGIN_CHOICES,
+  RANGE_CHOICES,
+  type DashboardFilters,
+} from "../_lib/filters";
+import { Segments } from "./ui";
+
+export const DASHBOARDS = [
+  { slug: "latency", title: "Latency" },
+  { slug: "budgets", title: "Desktop budgets" },
+  { slug: "tokens", title: "Tokens and Models" },
+  { slug: "adoption", title: "Feature adoption" },
+  { slug: "onboarding", title: "Onboarding" },
+  { slug: "crashes", title: "Crashes" },
+  { slug: "regressions", title: "Regressions" },
+] as const;
+
+export type DashboardSlug = (typeof DASHBOARDS)[number]["slug"];
+
+export const dashboardPath = (slug: DashboardSlug): string => `/telemetry/${slug}`;
+
+const ORIGIN_LABELS = { live: "Live", seed: "Seed", both: "Both" } as const;
+
+const CHANNEL_LABELS = { all: "All", stable: "Stable", nightly: "Nightly" } as const;
+
+export interface ShellProps {
+  readonly active: DashboardSlug;
+  readonly filters: DashboardFilters;
+  /** Page-specific params kept when a filter changes. */
+  readonly extra?: Readonly<Record<string, string>>;
+  readonly source: "axiom" | "fixtures";
+  readonly login: string;
+  /** Regressions compares both channels, so it has no channel filter. */
+  readonly channelFilter?: boolean;
+  readonly children: ReactNode;
+}
+
+export function Shell({
+  active,
+  filters,
+  extra = {},
+  source,
+  login,
+  channelFilter = true,
+  children,
+}: ShellProps) {
+  const path = dashboardPath(active);
+
+  const link = (changes: Readonly<Record<string, string>>) =>
+    hrefWith(path, filters, extra, changes);
+
+  return (
+    <div className="bg-ground text-body text-text-default min-h-screen font-sans">
+      <div className="mx-auto flex max-w-[1240px] flex-col gap-3 px-4 py-5 sm:px-6">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <h1 className="text-title text-text-strong">Product telemetry</h1>
+            <span className="border-hairline text-caption text-text-subtle rounded-full border px-2 py-0.5">
+              Internal
+            </span>
+            {source === "fixtures" ? (
+              <span className="border-hairline text-caption text-text-subtle rounded-full border px-2 py-0.5">
+                Seeded fixtures
+              </span>
+            ) : null}
+          </div>
+          <span className="text-caption text-text-subtle">Signed in as {login}</span>
+        </header>
+        <nav aria-label="Dashboards" className="border-hairline flex flex-wrap gap-1 border-b pb-2">
+          {DASHBOARDS.map((dashboard) => (
+            <a
+              key={dashboard.slug}
+              href={hrefWith(dashboardPath(dashboard.slug), filters, {}, {})}
+              aria-current={dashboard.slug === active ? "page" : undefined}
+              className={
+                dashboard.slug === active
+                  ? "rounded-row bg-fill-selected text-label text-text-strong px-3 py-1.5"
+                  : "rounded-row text-label text-text-subtle hover:bg-fill-hover hover:text-text-default px-3 py-1.5"
+              }
+            >
+              {dashboard.title}
+            </a>
+          ))}
+        </nav>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <Segments
+            label="Origin"
+            options={ORIGIN_CHOICES.map((origin) => ({
+              label: ORIGIN_LABELS[origin],
+              href: link({ origin }),
+              active: filters.origin === origin,
+            }))}
+          />
+          <Segments
+            label="Range"
+            options={RANGE_CHOICES.map((range) => ({
+              label: `${range} days`,
+              href: link({ range: String(range) }),
+              active: filters.range === range,
+            }))}
+          />
+          {channelFilter ? (
+            <Segments
+              label="Channel"
+              options={CHANNEL_CHOICES.map((channel) => ({
+                label: CHANNEL_LABELS[channel],
+                href: link({ channel }),
+                active: filters.channel === channel,
+              }))}
+            />
+          ) : null}
+        </div>
+        <main className="flex flex-col gap-2">{children}</main>
+      </div>
+    </div>
+  );
+}
+
+export function NotConfigured() {
+  return (
+    <div className="bg-ground text-body text-text-default min-h-screen p-6">
+      <p>
+        No telemetry source is configured. Set <code>TELEMETRY_AXIOM_QUERY_TOKEN</code> and{" "}
+        <code>TELEMETRY_AXIOM_DATASET</code>.
+      </p>
+    </div>
+  );
+}

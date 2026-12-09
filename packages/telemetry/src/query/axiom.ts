@@ -57,10 +57,10 @@ const decodeErrorMessage = Schema.decodeUnknownOption(Schema.instanceOf(Error));
 
 const decodeFilter = Schema.decodeUnknownOption(TelemetryQueryFilter);
 
-const quoteAplString = (value: string): string =>
+export const quoteAplString = (value: string): string =>
   `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
-const datasetRef = (dataset: string): string => `[${quoteAplString(dataset)}]`;
+export const datasetRef = (dataset: string): string => `[${quoteAplString(dataset)}]`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -70,7 +70,7 @@ interface ResolvedWindow {
   readonly prevStartTime: string;
 }
 
-const resolveWindow = (filter: TelemetryQueryFilter): ResolvedWindow => {
+export const resolveWindow = (filter: TelemetryQueryFilter): ResolvedWindow => {
   const endMs = filter.endTime === undefined ? Date.now() : Date.parse(filter.endTime);
   const rangeMs = (filter.rangeDays ?? 30) * DAY_MS;
   const startMs = filter.startTime === undefined ? endMs - rangeMs : Date.parse(filter.startTime);
@@ -83,13 +83,19 @@ const resolveWindow = (filter: TelemetryQueryFilter): ResolvedWindow => {
   };
 };
 
-const whereClauses = (filter: TelemetryQueryFilter): string => {
+export const whereClauses = (filter: TelemetryQueryFilter): string => {
   const clauses: Array<string> = [];
 
   if (filter.channel !== undefined) clauses.push(`channel == ${quoteAplString(filter.channel)}`);
 
   if (filter.appVersion !== undefined) {
     clauses.push(`appVersion == ${quoteAplString(filter.appVersion)}`);
+  }
+
+  if (filter.origin !== undefined) clauses.push(`origin == ${quoteAplString(filter.origin)}`);
+
+  if (filter.processKind !== undefined) {
+    clauses.push(`processKind == ${quoteAplString(filter.processKind)}`);
   }
 
   if (filter.performanceClass !== undefined) {
@@ -217,7 +223,7 @@ export const queryApl = async <A>(
   return decoded.value;
 };
 
-const validateFilter = (filter: TelemetryQueryFilter): TelemetryQueryFilter => {
+export const validateFilter = (filter: TelemetryQueryFilter): TelemetryQueryFilter => {
   const parsed = decodeFilter(filter);
 
   if (Option.isNone(parsed)) {
