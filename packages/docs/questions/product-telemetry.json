@@ -118,24 +118,29 @@
     ]
   },
   "where-telemetry-goes-and-anti-abuse-checks": {
-    "hash": "d8c8b6fb8a263ef3",
+    "hash": "3e9fb8767316784f",
     "questions": [
-      "what endpoints does polaris send analytics to",
-      "which domains to block in firewall for telemetry",
-      "does polaris use google analytics or third party sdks",
-      "where are crash logs and cpu profiles hosted",
-      "is my ip address stored on polaris servers",
-      "how does cloudflare r2 and axiom store diagnostics"
+      "where does my usage data get sent",
+      "does polaris send data to google analytics or mixpanel",
+      "are ip addresses stored by telemetry",
+      "where are crash reports stored",
+      "what servers does the app phone home to",
+      "do cpu profiles get uploaded without asking",
+      "is my ip logged when the app reports stats",
+      "which endpoints does telemetry hit"
     ]
   },
   "anti-abuse-checks": {
-    "hash": "5979ed79702fc31a",
+    "hash": "e65ca5890e4bacaa",
     "questions": [
-      "how does polaris stop fake or spam telemetry",
-      "why does registration use proof of work",
-      "why did my custom build get rejected by telemetry ingest",
-      "how are analytics payloads signed and verified",
-      "what plausibility limits reject abnormal reports"
+      "can someone fake telemetry numbers",
+      "why does registering my install take cpu time",
+      "what stops spam reports being sent",
+      "my install stopped reporting after a month",
+      "why was my report rejected",
+      "how does polaris verify reports are real",
+      "rate limit on telemetry submissions",
+      "can a modified build send fake stats"
     ]
   },
   "retention": {
@@ -149,15 +154,16 @@
     ]
   },
   "public-statistics-on-stats": {
-    "hash": "2edd2821bedea453",
+    "hash": "10bb61aeb22e9a54",
     "questions": [
-      "which models are most popular on polaris",
-      "why is the stats page empty or available false",
-      "download polaris model stats as csv or json",
-      "why is a model grouped into other on /stats",
-      "can i use polaris stats data in a report license",
-      "does /stats show breakdown by country or provider",
-      "how often do public llm adoption stats update"
+      "which ai models are people using most",
+      "why is the stats page empty",
+      "download model usage numbers as csv",
+      "can i reuse the usage statistics in my article",
+      "why does my model show up as other",
+      "how many users needed before stats show",
+      "how often do the public stats update",
+      "what does reach mean on the stats page"
     ]
   },
   "every-metric": {
