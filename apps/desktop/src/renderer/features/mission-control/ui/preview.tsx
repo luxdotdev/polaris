@@ -7,7 +7,7 @@ import { LeadPreviewPane } from "./preview/lead.tsx";
 import { SessionPreviewPane } from "./preview/session.tsx";
 import { TaskPreviewPane, type TaskTarget } from "./preview/task.tsx";
 
-export { runPreviewPrimary } from "./preview/keys.ts";
+export { runPreviewPrimary, usePreviewShown } from "./preview/keys.ts";
 
 export type { TaskTarget } from "./preview/task.tsx";
 

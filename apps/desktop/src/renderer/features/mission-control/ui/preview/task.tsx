@@ -13,7 +13,8 @@ import type {
   ReceiptView,
 } from "../../../constellation/model/index.ts";
 import { approveClaim, placeOf } from "../../../constellation/ui/claimActions.ts";
-import { ReviewArea } from "../../../constellation/ui/claim.tsx";
+import { SendBack } from "../../../constellation/ui/claim.tsx";
+import { Question } from "../../../constellation/ui/questions.tsx";
 import { CheckMark } from "../../../constellation/ui/strip.tsx";
 import { recordOf } from "../../constellation/rail.ts";
 import { usePreviewPrimary } from "./keys.ts";
@@ -75,6 +76,13 @@ const TaskHead = ({ preview }: { readonly preview: TaskPreview }) => (
   </div>
 );
 
+const Approved = ({ approved }: { readonly approved: boolean }) =>
+  approved ? (
+    <p className="text-body text-text-subtle" data-testid="task-approved">
+      You approved · the lead merges
+    </p>
+  ) : null;
+
 const HandedReason = ({ reason }: { readonly reason: string | null }) =>
   reason === null ? null : (
     <div className="flex flex-col gap-1.5">
@@ -135,26 +143,33 @@ const Loaded = ({
   return (
     <div className="p-panel gap-panel flex flex-col" data-testid="task-preview">
       <TaskHead preview={preview} />
-      {waiting === null ? null : <WaitingCard item={waiting} />}
+      {waiting === null ? null : <WaitingCard item={waiting} onClose={onClose} />}
+      {preview.question === null ? null : (
+        <Question
+          hostKey={target.hostKey}
+          constellationId={view.constellation.id}
+          asked={preview.question}
+        />
+      )}
       {claim === null ? null : <ClaimWell preview={preview} />}
       <HandedReason reason={preview.reason} />
+      <Approved approved={preview.approved} />
       {review && sendingBack ? (
-        <div className="rounded-row border-hairline bg-surface-sunken border pt-2.5">
-          <ReviewArea
+        <div
+          className="rounded-row border-hairline bg-surface-raised border pt-3"
+          data-testid="task-send-back-form"
+        >
+          <SendBack
+            hostKey={target.hostKey}
+            record={record}
+            task={row.task}
+            attempt={attempt}
+            claim={claim}
             mode="send-back"
-            facts={facts}
-            form={{
-              hostKey: target.hostKey,
-              record,
-              task: row.task,
-              attempt,
-              claim,
-              mode: "send-back",
-              onMode: (mode) => setSendingBack(mode === "send-back"),
-              onClose: () => setSendingBack(false),
-              onOpenInReview: openInReview,
-              place: placeOf(attempt, leadBranch),
-            }}
+            onMode={() => undefined}
+            onClose={() => setSendingBack(false)}
+            onOpenInReview={openInReview}
+            place={placeOf(attempt, leadBranch)}
           />
         </div>
       ) : (
@@ -179,5 +194,9 @@ const Loaded = ({
 export const TaskPreviewPane = (props: TaskPreviewProps) => {
   const view = useLeadView(props.target.hostKey, props.target.constellationId);
 
-  return view === null ? null : <Loaded key={props.target.taskId} {...props} view={view} />;
+  const { hostKey, constellationId, taskId } = props.target;
+
+  return view === null ? null : (
+    <Loaded key={`${hostKey}\u0000${constellationId}\u0000${taskId}`} {...props} view={view} />
+  );
 };

@@ -116,7 +116,7 @@ const Choice = ({
   </button>
 );
 
-interface FormProps {
+export interface FormProps {
   readonly hostKey: string;
   readonly record: ConstellationRecord;
   readonly task: TaskData;
@@ -165,7 +165,8 @@ const Approve = ({ hostKey, record, task, attempt, place, onClose }: FormProps) 
   );
 };
 
-const SendBack = ({ hostKey, record, task, attempt, place, onClose }: FormProps) => {
+/** The Send back form alone: a reason, where the next Attempt runs, and a merge-first base. */
+export const SendBack = ({ hostKey, record, task, attempt, place, onClose }: FormProps) => {
   const [reason, setReason] = useState("");
   const [fresh, setFresh] = useState(false);
   const [conflict, setConflict] = useState(false);

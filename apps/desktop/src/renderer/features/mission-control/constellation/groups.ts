@@ -128,11 +128,9 @@ const byAttention = (a: Bin, b: Bin) => {
   return at === -1 ? 0 : (right[at] ?? 0) - (left[at] ?? 0);
 };
 
-const segmentOf = (row: TaskRow): GroupSegment => {
-  if (row.look.bucket === "needs-you" || row.look.bucket === "blocked") return row.look.bucket;
-
-  return row.projection.state;
-};
+/** By the row's bucket, as the Lead preview's strip counts; an ended Task keeps its own state. */
+const segmentOf = (row: TaskRow): GroupSegment =>
+  row.look.bucket === "ended" ? row.projection.state : row.look.bucket;
 
 /** One count per segment; each Task counts once, so the counts sum to the line's total. */
 export const segmentsOf = (rows: ReadonlyArray<TaskRow>) => {
