@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { type CrashReport, sign } from "@polaris/telemetry";
+import {
+  EXTERNAL_CRASH_FRAME,
+  type CrashReport,
+  crashSourceMembership,
+  sign,
+} from "@polaris/telemetry";
 import { crashesRoute } from "./crashes";
 import {
   corrupt,
@@ -57,7 +62,12 @@ async function signCrash(report: CrashReport) {
 
 const envelope = await signCrash(crash);
 
-function setup({ registered = true, released = true, admit = true } = {}) {
+function setup({
+  registered = true,
+  released = true,
+  admit = true,
+  sources = ["apps/daemon/src/engine/session.ts"],
+} = {}) {
   const { store, keys } = fakeStore();
   const { ingest, writes } = fakeAxiom();
 
@@ -69,6 +79,7 @@ function setup({ registered = true, released = true, admit = true } = {}) {
       ingest,
       admit: async () => admit,
       released: async () => released,
+      sources: async () => crashSourceMembership(sources),
       now: () => NOW,
     }),
     writes,
@@ -173,4 +184,22 @@ test("checks the plausibility window on validly signed crash stacks", async () =
   expect(response.status).toBe(422);
   expect(await response.json()).toMatchObject({ code: "implausible_crash" });
   expect(writes).toHaveLength(0);
+});
+
+test("a signed named crash must be in the Release manifest, while opaque frames need no manifest", async () => {
+  const { post, writes } = setup({ sources: ["apps/daemon/src/engine/another.ts"] });
+  const named = await post(request(envelope));
+
+  expect(named.status).toBe(422);
+  expect(await named.json()).toMatchObject({ code: "unshipped_crash_frame" });
+  expect(writes).toHaveLength(0);
+
+  const opaqueOnly = setup({ sources: [] });
+  const report = { ...crash, frames: [EXTERNAL_CRASH_FRAME] };
+
+  expect((await opaqueOnly.post(request(await signCrash(report)))).status).toBe(204);
+  expectOnlyAxiomRow(opaqueOnly.writes, "telemetry-crashes", {
+    ...report,
+    installationId: identity.installationId,
+  });
 });

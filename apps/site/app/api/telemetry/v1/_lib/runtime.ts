@@ -1,5 +1,6 @@
 import type { Fetcher } from "./http";
 import { axiomIngest } from "./axiom";
+import { releaseCrashSources } from "./crash-sources";
 import { crashesRoute } from "./crashes";
 import { unavailable } from "./http";
 import { registerRoute } from "./identity";
@@ -108,7 +109,9 @@ export function createTelemetryRoutes(env: Env, fetcher: Fetcher = fetch, now = 
   return {
     register: registerRoute(admit, store, now),
     reports: axiom ? reportsRoute({ ...axiom, seedIds }) : disabled,
-    crashes: axiom ? crashesRoute(axiom) : disabled,
+    crashes: axiom
+      ? crashesRoute({ ...axiom, sources: releaseCrashSources(fetcher, now) })
+      : disabled,
     profiles: r2 ? profilesRoute({ admit, store, presign: r2Presign(r2), now }) : disabled,
   };
 }

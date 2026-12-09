@@ -390,6 +390,7 @@ jobs:
             $assets += "$directory/Polaris-$arch-win-$env:NUGET_VERSION-full.nupkg"
             $assets += "$directory/Polaris-$env:VERSION-$arch-win-RELEASES"
           }
+          $assets += "apps/desktop/out/main/polaris-diagnostics-sources-windows.json"
           New-Item -ItemType Directory assets | Out-Null
           $lines = foreach ($asset in $assets) {
             if (!(Test-Path $asset) -or (Get-Item $asset).Length -eq 0) { throw "Missing asset: $asset" }
@@ -717,6 +718,7 @@ jobs:
           fi
           # Each platform's Daemon (polaris + betterleaks) and their checksums; Hosts download
           # these through polaris.lux.dev/api/daemon/<version>/<platform> (docs/adr/0043).
+          test -s handoff/macos/polaris-diagnostics-sources.json
           test -s "handoff/macos/polaris-daemon-$VERSION-SHA256SUMS"
           daemons=(handoff/macos/polaris-daemon-"$VERSION"-*.tar.gz)
           test "${#daemons[@]}" -eq 6

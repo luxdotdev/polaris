@@ -5,10 +5,11 @@ Scrubbed crash reports and opt-in CPU Profiles for the Daemon (ADR 0142, ENG-138
 ## Crash reports (`crashReports` tier)
 
 - `scrubStack` / `buildCrashReport` verify and skip the full message before reading V8-style
-  frames. With no verified boundary, no frames are sent. The Daemon build checks the shared
-  `CrashFrame` file allowlist against its embedded sourcemaps. Only exact build locations keep a
-  package-relative file, position and identifier. Other frames are the fixed opaque `external`
-  frame (maximum 64 frames per Report).
+  frames. With no verified boundary, no frames are sent. The Daemon build embeds a source manifest
+  derived from its emitted sourcemaps, excluding untracked files and dependencies outside the
+  checkout. Only exact locations from the manifest keep a package-relative file, position and
+  identifier. A source run without the manifest treats every frame as opaque. The receiver validates
+  named frames against the manifest published with that Release (maximum 64 frames per Report).
 - Native crash signals record `tag: "crash-native-signal"` with empty `frames: []`. No minidumps.
 - `createCrashSender` queues scrubbed reports privately in `telemetry/crashes.json` (mode 0600,
   7-day / 1 MiB cap, oldest dropped first), purges immediately when `crashReports` turns off, and

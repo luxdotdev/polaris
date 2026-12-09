@@ -1,6 +1,12 @@
 /** Build steps shared by `build.ts` and `dev.ts`. */
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import {
+  buildSourceMaps,
+  diagnosticSources,
+  diagnosticsMapName,
+  trackedSources,
+} from "../../../../scripts/diagnosticsSources.ts";
 import { APP_DIR, OUT_DIR, REPO_ROOT, stockElectronBinary } from "./electron.ts";
 import { prepareDaemonBuilds } from "./daemonBuilds.ts";
 
@@ -24,25 +30,43 @@ export const buildMain = async (options: { readonly minify?: boolean } = {}) => 
     sourcemap: "linked" as const,
   };
 
-  check(
-    await Bun.build({
-      ...common,
-      entrypoints: [join(APP_DIR, "src/main/index.ts")],
-      outdir: join(OUT_DIR, "main"),
-      format: "esm",
-    }),
-    "main"
-  );
-  check(
-    await Bun.build({
-      ...common,
-      entrypoints: [join(APP_DIR, "src/preload/index.ts")],
-      outdir: join(OUT_DIR, "preload"),
-      naming: "[name].cjs",
-      format: "cjs",
-    }),
-    "preload"
-  );
+  const main = await Bun.build({
+    ...common,
+    entrypoints: [join(APP_DIR, "src/main/index.ts")],
+    outdir: join(OUT_DIR, "main"),
+    format: "esm",
+  });
+
+  check(main, "main");
+
+  const preload = await Bun.build({
+    ...common,
+    entrypoints: [join(APP_DIR, "src/preload/index.ts")],
+    outdir: join(OUT_DIR, "preload"),
+    naming: "[name].cjs",
+    format: "cjs",
+  });
+
+  check(preload, "preload");
+
+  const sourceOptions = {
+    root: REPO_ROOT,
+    app: "desktop" as const,
+    checkedIn: trackedSources(REPO_ROOT),
+  };
+
+  const mainMaps = await buildSourceMaps(main.outputs, sourceOptions, "map");
+  const preloadMaps = await buildSourceMaps(preload.outputs, sourceOptions, "map");
+
+  const sources = [
+    ...new Set([...diagnosticSources(mainMaps), ...diagnosticSources(preloadMaps)]),
+  ].sort();
+
+  for (const { path, map } of [...mainMaps, ...preloadMaps]) {
+    writeFileSync(diagnosticsMapName(path.slice(0, -4)), JSON.stringify(map));
+  }
+
+  writeFileSync(join(OUT_DIR, "main", "diagnostics-sources.json"), JSON.stringify(sources));
 };
 
 export const buildRenderer = async () => {

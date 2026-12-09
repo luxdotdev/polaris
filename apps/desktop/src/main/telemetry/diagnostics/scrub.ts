@@ -1,16 +1,11 @@
 import { availableParallelism, totalmem } from "node:os";
-import { fileURLToPath } from "node:url";
 import {
   AppVersion,
   CrashReport,
-  DESKTOP_DIAGNOSTICS_SOURCE,
-  DESKTOP_MAIN_CRASH_FILE,
-  DESKTOP_PRELOAD_CRASH_FILE,
   performanceClass,
   sanitizeProfileFunction,
   scrubCrashStack,
   toUtcHour,
-  type CrashLocation,
   type CrashStack,
   type ErrorTag,
   type PerformanceClass,
@@ -19,10 +14,9 @@ import {
 import { Option, Schema } from "effect";
 import { CRASH_MESSAGE_MAX } from "../../../shared/crash.ts";
 import type { CrashEntry } from "../../crashes/index.ts";
+import { desktopLocationResolver } from "./locations.ts";
 
 export { EXTERNAL_CRASH_FRAME, MAX_CRASH_FRAMES } from "@polaris/telemetry";
-
-const MAX_POSITION = 10_000_000;
 
 const SYNTHETIC_PROFILE_NAMES = new Set(["(root)", "(program)", "(idle)", "(garbage collector)"]);
 
@@ -30,33 +24,7 @@ const decodeVersion = Schema.decodeUnknownOption(AppVersion);
 
 const decodeCrashReport = Schema.decodeUnknownSync(CrashReport, { onExcessProperty: "error" });
 
-const desktopLocations = (): ReadonlyMap<string, CrashLocation> => {
-  const locations = new Map<string, CrashLocation>();
-
-  const add = (url: URL, file: string) => {
-    const mapped: CrashLocation = { package: "@polaris/desktop", file };
-    locations.set(url.href, mapped);
-    locations.set(fileURLToPath(url), mapped);
-  };
-
-  const self = new URL(import.meta.url);
-
-  // The Desktop build puts this module in the main entry and ships a fixed sibling preload.
-  if (self.pathname.endsWith(`/${DESKTOP_MAIN_CRASH_FILE}`)) {
-    const root = new URL("../../", self);
-    add(self, DESKTOP_MAIN_CRASH_FILE);
-    add(new URL(DESKTOP_PRELOAD_CRASH_FILE, root), DESKTOP_PRELOAD_CRASH_FILE);
-  } else if (self.pathname.endsWith(`/${DESKTOP_DIAGNOSTICS_SOURCE}`)) {
-    add(self, DESKTOP_DIAGNOSTICS_SOURCE);
-  }
-
-  return locations;
-};
-
-const locations = desktopLocations();
-
-export const mapDesktopLocation = (location: string): CrashLocation | null =>
-  locations.get(location) ?? null;
+export const mapDesktopLocation = desktopLocationResolver(new URL(import.meta.url));
 
 export const scrubDesktopStack = (
   stack: CrashStack | string | null | undefined,
@@ -195,12 +163,6 @@ export interface ScrubbedDesktopCpuProfile {
 
 const decodeRawProfile = Schema.decodeUnknownOption(RawDesktopCpuProfile);
 
-const clampProfileNumber = (value: number | undefined): number => {
-  if (value === undefined || !Number.isFinite(value) || value < 0) return -1;
-
-  return Math.min(MAX_POSITION, Math.trunc(value));
-};
-
 interface MutableDesktopNode {
   id: number;
   callFrame: ScrubbedDesktopCallFrame;
@@ -209,7 +171,12 @@ interface MutableDesktopNode {
 }
 
 const scrubDesktopNode = (node: typeof RawCpuNode.Type): ScrubbedDesktopCpuNode => {
-  const mapped = mapDesktopLocation(node.callFrame.url);
+  const { callFrame: raw } = node;
+
+  const mapped = mapDesktopLocation(raw.url, {
+    line: raw.lineNumber + 1,
+    column: (raw.columnNumber ?? -1) + 1,
+  });
 
   let callFrame: ScrubbedDesktopCallFrame;
 
@@ -218,8 +185,8 @@ const scrubDesktopNode = (node: typeof RawCpuNode.Type): ScrubbedDesktopCpuNode 
       functionName: sanitizeProfileFunction(node.callFrame.functionName),
       scriptId: "0",
       url: `${mapped.package}/${mapped.file}`,
-      lineNumber: clampProfileNumber(node.callFrame.lineNumber),
-      columnNumber: clampProfileNumber(node.callFrame.columnNumber),
+      lineNumber: mapped.line - 1,
+      columnNumber: mapped.column - 1,
     };
   } else if (
     node.callFrame.url === "" &&

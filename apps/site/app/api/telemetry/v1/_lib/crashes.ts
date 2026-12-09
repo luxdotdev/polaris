@@ -2,9 +2,12 @@ import {
   PLAUSIBILITY_BOUNDS,
   SignedCrashReport,
   TELEMETRY_MAX_REPORT_BYTES,
+  crashFrameFor,
   crashSigningBytes,
   type CrashReport,
 } from "@polaris/telemetry";
+import { Schema } from "effect";
+import type { LoadCrashSources } from "./crash-sources";
 import type { Ingest } from "./axiom";
 import { decodeBody, guarded, rejected, type Admission } from "./http";
 import { authenticateDetached } from "./identity";
@@ -16,10 +19,32 @@ interface Crashes {
   store: TelemetryStore;
   ingest: Ingest;
   released: (report: Pick<CrashReport, "channel" | "appVersion">) => Promise<boolean>;
+  sources: LoadCrashSources;
   now?: () => number;
 }
 
-export const crashesRoute = ({ admit, store, ingest, released, now = Date.now }: Crashes) =>
+const validateSourceFrames = async (report: CrashReport, sources: LoadCrashSources) => {
+  if (report.frames.every((frame) => frame.package === "external")) return null;
+  const validFrame = Schema.is(crashFrameFor(await sources(report)));
+
+  return report.frames.every((frame) => validFrame(frame))
+    ? null
+    : rejected(
+        422,
+        "unshipped_crash_frame",
+        "A crash frame is not in this Release's Diagnostics source manifest.",
+        "Send only shipped frames, with all other frames marked as external."
+      );
+};
+
+export const crashesRoute = ({
+  admit,
+  store,
+  ingest,
+  released,
+  sources,
+  now = Date.now,
+}: Crashes) =>
   guarded(admit, "crashes", async (request) => {
     const envelope = await decodeBody(request, TELEMETRY_MAX_REPORT_BYTES, SignedCrashReport);
 
@@ -61,6 +86,7 @@ export const crashesRoute = ({ admit, store, ingest, released, now = Date.now }:
       ingest,
       reservation,
       released: () => released(report),
+      validateReleasePayload: () => validateSourceFrames(report, sources),
       row: { ...report, installationId, reportId },
     });
   });

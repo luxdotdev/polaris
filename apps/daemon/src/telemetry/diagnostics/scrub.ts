@@ -1,13 +1,13 @@
 import { availableParallelism, totalmem } from "node:os";
-import { fileURLToPath } from "node:url";
 import {
   AppVersion,
   CrashReport,
-  DAEMON_CRASH_FILES,
+  crashSourceLocation,
   performanceClass,
   scrubCrashStack,
   toUtcHour,
   type CrashLocation,
+  type ResolveCrashPosition,
   type CrashStack,
   type ErrorTag,
   type PerformanceClass,
@@ -22,31 +22,37 @@ const decodeVersion = Schema.decodeUnknownOption(AppVersion);
 
 const decodeCrashReport = Schema.decodeUnknownSync(CrashReport, { onExcessProperty: "error" });
 
-const shippedLocations = (): ReadonlyMap<string, CrashLocation> => {
+declare const POLARIS_DAEMON_CRASH_SOURCES: ReadonlyArray<string>;
+
+const embeddedLocations = (): ReadonlyMap<string, CrashLocation> => {
   const locations = new Map<string, CrashLocation>();
-  const source = import.meta.url.endsWith("/telemetry/diagnostics/scrub.ts");
   const compiled = /^(?:[A-Za-z]:)?\/(?:\$bunfs|~BUN)\/root\//.test(Bun.main.replaceAll("\\", "/"));
 
-  for (const file of DAEMON_CRASH_FILES) {
-    const mapped: CrashLocation = { package: "@polaris/daemon", file };
+  if (!compiled) return locations;
 
-    if (source) {
-      const url = new URL(`../../../${file}`, import.meta.url);
-      locations.set(url.href, mapped);
-      locations.set(fileURLToPath(url), mapped);
-    } else if (compiled) {
-      // buildFromRoot makes Bun's embedded sourcemap emit exact repo-relative paths.
-      locations.set(`apps/daemon/${file}`, mapped);
+  try {
+    for (const path of POLARIS_DAEMON_CRASH_SOURCES) {
+      const mapped = crashSourceLocation(path);
+
+      if (mapped !== null) locations.set(path, mapped);
     }
+  } catch {
+    return new Map();
   }
 
   return locations;
 };
 
-const locations = shippedLocations();
+const locations = embeddedLocations();
 
 export const mapLocationToPackage = (location: string): CrashLocation | null =>
   locations.get(location) ?? null;
+
+const resolvePosition: ResolveCrashPosition = (location, position) => {
+  const mapped = mapLocationToPackage(location);
+
+  return mapped === null ? null : { ...mapped, ...position };
+};
 
 export interface ScrubStackOptions {
   readonly message?: string;
@@ -62,7 +68,7 @@ export const scrubStack = (
       ? { stack, message: options.message }
       : stack;
 
-  return scrubCrashStack(input, mapLocationToPackage, options?.maxFrames);
+  return scrubCrashStack(input, resolvePosition, options?.maxFrames);
 };
 
 export type CrashKind =

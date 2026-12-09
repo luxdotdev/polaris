@@ -241,7 +241,7 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
   const detach = installDesktopCrashHooks(diag, target);
 
   try {
-    // Renderer crash through crashRecorder + main uncaughtException.
+    // Renderer crash through crashRecorder + main unhandled rejection.
     record({
       process: "renderer",
       kind: "error",
@@ -256,7 +256,7 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
       "Error: main secret token=abc",
       `    at openWindow (${new URL("./scrub.ts", import.meta.url).href}:40:2)`,
     ].join("\n");
-    target.emit("uncaughtException", mainErr);
+    target.emit("unhandledRejection", mainErr);
 
     expect(await diag.flushCrashes()).toBe(2);
     expect(server.crashes).toHaveLength(2);
@@ -281,9 +281,8 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
     expect(captures).toBe(1);
     expect(server.uploads).toHaveLength(1);
     expect(server.uploads[0]?.gunzipped).not.toContain("carol.secret");
-    expect(server.uploads[0]?.gunzipped).toContain(
-      "@polaris/desktop/src/main/telemetry/diagnostics/scrub.ts"
-    );
+    expect(server.uploads[0]?.gunzipped).toContain("(external)");
+    expect(server.uploads[0]?.gunzipped).not.toContain("scrub.ts");
     expect(diag.takeUploadedProfileId(toUtcHour(now))).toBe(uploaded.profileId);
 
     // Second breach (frame budget) on same UTC day is blocked by daily cap.

@@ -49,3 +49,8 @@ trap 'docker stop "$redis" >/dev/null' EXIT
 endpoint=$(docker port "$redis" 6379/tcp)
 (cd apps/site && POLARIS_TEST_TELEMETRY_REDIS_URL="redis://$endpoint" bun test lib app)
 ```
+
+Crash frame names are verified against the source manifest attached to the published Release,
+not the filenames declared by the sender. The manifest is generated from the shipped Daemon,
+Desktop main and preload sourcemaps; it contains only public repo-relative source filenames.
+Reports containing only opaque external frames do not need a manifest.

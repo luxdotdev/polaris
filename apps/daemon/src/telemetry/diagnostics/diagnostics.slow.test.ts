@@ -348,13 +348,7 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
       appVersion: VERSION,
       performanceClass: "low",
       frames: [
-        {
-          package: "@polaris/daemon",
-          file: "src/engine/session.ts",
-          line: 123,
-          column: 4,
-          fn: "boom",
-        },
+        { package: "external", file: "unknown", line: 0, column: 0, fn: "unknown" },
         { package: "external", file: "unknown", line: 0, column: 0, fn: "unknown" },
       ],
     });
@@ -446,7 +440,8 @@ test("Daemon CPU Profiles: never captured when tier off or held, scrubbed and up
     expect(blob.gunzippedText).not.toContain("alice-daemon");
     expect(blob.gunzippedText).not.toContain("private-project");
     expect(blob.gunzippedText).not.toContain("privatePlugin");
-    expect(blob.gunzippedText).toContain("@polaris/daemon/src/telemetry/rollup/accumulator.ts");
+    expect(blob.gunzippedText).toContain("(external)");
+    expect(blob.gunzippedText).not.toContain("accumulator.ts");
     expect(parseProfile(blob.gunzippedText, "/unused").durationMs).toBe(50);
 
     // Pending ProfileId available once for the hourly Report.

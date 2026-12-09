@@ -19,7 +19,7 @@ const SECRET_HOME = "/Users/alice.secret";
 const SECRET_MESSAGE =
   "Failed opening /Users/alice.secret/private-repo/.env with token=sk_live_999";
 
-test("Daemon crash retains an exact source location after the complete error message", () => {
+test("Daemon source runs skip the complete message and leave every frame opaque", () => {
   const location = new URL("../../engine/session.ts", import.meta.url).href;
   const message = `${SECRET_MESSAGE}\n    at MessageOnly (${location}:11:22)`;
 
@@ -43,20 +43,8 @@ test("Daemon crash retains an exact source location after the complete error mes
   const validated = decodeCrash(report);
   expect(validated.hour).toBe("2026-12-09T14:00:00Z");
   expect(validated.frames).toEqual([
-    {
-      package: "@polaris/daemon",
-      file: "src/engine/session.ts",
-      line: 200,
-      column: 10,
-      fn: "restart",
-    },
-    {
-      package: "@polaris/daemon",
-      file: "src/engine/session.ts",
-      line: 201,
-      column: 10,
-      fn: "<anonymous>",
-    },
+    EXTERNAL_CRASH_FRAME,
+    EXTERNAL_CRASH_FRAME,
     EXTERNAL_CRASH_FRAME,
   ]);
 });
@@ -177,13 +165,7 @@ test("scrubCpuProfile strips home paths, third-party names and deoptReason, and 
   expect(json).not.toContain("runEffect");
 
   expect(scrubbed.nodes[0]?.callFrame.functionName).toBe("(root)");
-  expect(scrubbed.nodes[1]?.callFrame).toEqual({
-    functionName: "foldTurn",
-    scriptId: "0",
-    url: "@polaris/daemon/src/telemetry/rollup/accumulator.ts",
-    lineNumber: 375,
-    columnNumber: 12,
-  });
+  expect(scrubbed.nodes[1]?.callFrame.functionName).toBe("(external)");
   expect(scrubbed.nodes[2]?.callFrame).toEqual({
     functionName: "(external)",
     scriptId: "0",
@@ -197,7 +179,7 @@ test("scrubCpuProfile strips home paths, third-party names and deoptReason, and 
   const parsed = parseProfile(json, "/unused/checkout");
 
   expect(parsed.durationMs).toBe(20);
-  expect(parsed.hotFunctions.some((fn) => fn.name === "foldTurn")).toBe(true);
+  expect(parsed.hotFunctions.some((fn) => fn.name === "foldTurn")).toBe(false);
 });
 
 test("isBudgetExceeded checks each budget strictly above its threshold", () => {

@@ -50,7 +50,7 @@ const badBody = () =>
     "Send only the declared fields as UTF-8 JSON."
   );
 
-async function readBody(request: Request, maxBytes: number) {
+async function readBody(request: Pick<Request, "headers" | "body">, maxBytes: number) {
   if (Number(request.headers.get("content-length")) > maxBytes) return tooLarge();
   const reader = request.body?.getReader();
 
@@ -79,7 +79,7 @@ async function readBody(request: Request, maxBytes: number) {
 }
 
 export async function decodeBody<A>(
-  request: Request,
+  request: Pick<Request, "headers" | "body">,
   maxBytes: number,
   schema: Schema.Codec<A, unknown>
 ) {

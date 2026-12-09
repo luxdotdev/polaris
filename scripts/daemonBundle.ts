@@ -3,27 +3,10 @@
  * with a sourcemap Bun embeds (zstd) and applies to `Error.stack` itself, so a Self-Trace's
  * stack names `apps/daemon/src/…:line:column` rather than `/$bunfs/root/chunk-….js`.
  */
-import { rmSync } from "node:fs";
-import { Schema } from "effect";
-
-const decodeMap = Schema.decodeUnknownSync(Schema.Struct({ sources: Schema.Array(Schema.String) }));
-
-const checkDiagnosticsSources = async (
-  maps: ReadonlyArray<Bun.BuildArtifact>,
-  diagnosticsSources: ReadonlyArray<string>
-) => {
-  const remaining = new Set(diagnosticsSources);
-
-  for (const map of maps) {
-    for (const source of decodeMap(await map.json()).sources) remaining.delete(source);
-  }
-
-  if (remaining.size > 0) {
-    throw new Error(
-      `Diagnostics allowlist names modules missing from the Daemon bundle: ${[...remaining].join(", ")}`
-    );
-  }
-};
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildSourceMaps, diagnosticSources, trackedSources } from "./diagnosticsSources.ts";
 
 /** Bun.build options every Daemon build shares, beside its entrypoints, target and defines. */
 export const DAEMON_BUILD_OPTIONS = {
@@ -42,7 +25,7 @@ export const DAEMON_BUILD_OPTIONS = {
 export const buildFromRoot = async (
   root: string,
   config: Bun.BuildConfig,
-  diagnosticsSources: ReadonlyArray<string> = []
+  inspect?: (maps: ReadonlyArray<Bun.BuildArtifact>) => Promise<void>
 ) => {
   const previous = process.cwd();
   process.chdir(root);
@@ -53,9 +36,7 @@ export const buildFromRoot = async (
     const maps = result.outputs.filter(({ kind }) => kind === "sourcemap");
 
     try {
-      if (result.success && diagnosticsSources.length > 0) {
-        await checkDiagnosticsSources(maps, diagnosticsSources);
-      }
+      if (result.success) await inspect?.(maps);
     } finally {
       for (const { path } of maps) rmSync(path, { force: true });
     }
@@ -64,4 +45,48 @@ export const buildFromRoot = async (
   } finally {
     process.chdir(previous);
   }
+};
+
+/** Embed exact build membership without changing the Daemon's single-file installation format. */
+export const buildDaemonWithDiagnostics = async (
+  root: string,
+  config: Omit<Bun.BuildConfig, "compile"> & {
+    readonly compile: Exclude<Bun.BuildConfig["compile"], boolean | string | undefined> & {
+      readonly outfile: string;
+    };
+  },
+  checkedIn = trackedSources(root)
+) => {
+  let sources: ReadonlyArray<string> = [];
+
+  const collect = async (maps: ReadonlyArray<Bun.BuildArtifact>) =>
+    diagnosticSources(await buildSourceMaps(maps, { root, app: "daemon", checkedIn }, "root"));
+
+  const scratch = mkdtempSync(join(tmpdir(), "polaris-diagnostics-discovery-"));
+
+  const discovery = await buildFromRoot(
+    root,
+    { ...config, compile: { ...config.compile, outfile: join(scratch, "polaris") } },
+    async (maps) => {
+      sources = await collect(maps);
+    }
+  ).finally(() => rmSync(scratch, { recursive: true, force: true }));
+
+  if (!discovery.success) return { result: discovery, sources };
+  const embedded = JSON.stringify(sources);
+
+  const result = await buildFromRoot(
+    root,
+    {
+      ...config,
+      define: { ...config.define, POLARIS_DAEMON_CRASH_SOURCES: embedded },
+    },
+    async (maps) => {
+      if (JSON.stringify(await collect(maps)) !== embedded) {
+        throw new Error("Embedded Diagnostics manifest differs from the final Daemon's sources");
+      }
+    }
+  );
+
+  return { result, sources };
 };

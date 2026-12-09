@@ -125,17 +125,7 @@ test("crashReportFromEntry maps Desktop renderer, preload and native crashes wit
     appVersion: "0.14.0",
     performanceClass: "high",
     hour: "2026-12-09T15:00:00Z",
-    frames: [
-      EXTERNAL_CRASH_FRAME,
-      {
-        package: "@polaris/desktop",
-        file: "src/main/telemetry/diagnostics/scrub.ts",
-        line: 120,
-        column: 4,
-        fn: "runMain",
-      },
-      EXTERNAL_CRASH_FRAME,
-    ],
+    frames: [EXTERNAL_CRASH_FRAME, EXTERNAL_CRASH_FRAME, EXTERNAL_CRASH_FRAME],
   });
 
   // Native renderer crash signal: tag only, empty frames, no minidumps.
@@ -233,9 +223,8 @@ test("scrubDesktopCpuProfile removes home paths, external names and deoptReason"
   expect(json).not.toContain("bob.private");
   expect(json).not.toContain("secretHook");
   expect(json).not.toContain("deoptReason");
-  expect(scrubbed.nodes[1]?.callFrame.url).toBe(
-    "@polaris/desktop/src/main/telemetry/diagnostics/scrub.ts"
-  );
+  expect(scrubbed.nodes[1]?.callFrame.url).toBe("");
+  expect(scrubbed.nodes[1]?.callFrame.functionName).toBe("(external)");
   expect(scrubbed.nodes[2]?.callFrame.functionName).toBe("(external)");
 });
 

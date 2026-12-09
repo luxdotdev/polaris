@@ -62,7 +62,6 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Option, Schema } from "effect";
-import { DAEMON_CRASH_FILES } from "../packages/telemetry/src/crash.ts";
 import {
   BUNDLE_FILES,
   type BundleFile,
@@ -90,7 +89,7 @@ import { fetchBetterleaks } from "../apps/daemon/src/rules/secrets/fetch.ts";
 import { BETTERLEAKS_VERSION, betterleaksAsset } from "../apps/daemon/src/rules/secrets/pin.ts";
 import { buildBundle, siteOrigin } from "../packages/docs/src/build.ts";
 import { buildVersion } from "./buildVersion.ts";
-import { buildFromRoot, DAEMON_BUILD_OPTIONS } from "./daemonBundle.ts";
+import { buildDaemonWithDiagnostics, DAEMON_BUILD_OPTIONS } from "./daemonBundle.ts";
 import { instrumentationPlugin } from "../apps/daemon/src/traces/instrumentation/build.ts";
 
 const root = join(import.meta.dir, "..");
@@ -474,35 +473,32 @@ const build = async (
   const instrumentation = await instrumentationPlugin();
   const libraries = darwin ? bundleLibrariesPlugin() : null;
 
-  const result = await buildFromRoot(
-    root,
-    {
-      ...DAEMON_BUILD_OPTIONS,
-      entrypoints: [
-        join(daemonDir, "src", "main.ts"),
-        // The fff worker (apps/daemon/src/files/search/fff.ts) is its own entrypoint.
-        join(daemonDir, "src", "files", "search", "fffWorker.ts"),
-        join(daemonDir, "src", "traces", "worker.ts"),
-        join(daemonDir, "src", "traces", "profiles", "worker.ts"),
-      ],
-      compile: { target, outfile: binary, autoloadDotenv: false, autoloadBunfig: false },
-      define: {
-        ...Object.fromEntries(
-          define.map((value) => {
-            const index = value.indexOf("=");
+  const { result, sources } = await buildDaemonWithDiagnostics(root, {
+    ...DAEMON_BUILD_OPTIONS,
+    entrypoints: [
+      join(daemonDir, "src", "main.ts"),
+      // The fff worker (apps/daemon/src/files/search/fff.ts) is its own entrypoint.
+      join(daemonDir, "src", "files", "search", "fffWorker.ts"),
+      join(daemonDir, "src", "traces", "worker.ts"),
+      join(daemonDir, "src", "traces", "profiles", "worker.ts"),
+    ],
+    compile: { target, outfile: binary, autoloadDotenv: false, autoloadBunfig: false },
+    define: {
+      ...Object.fromEntries(
+        define.map((value) => {
+          const index = value.indexOf("=");
 
-            return [value.slice(0, index), value.slice(index + 1)];
-          })
-        ),
-        "process.env.POLARIS_BUILD_VERSION": JSON.stringify(version),
-      },
-      plugins: libraries === null ? [instrumentation] : [instrumentation, libraries],
+          return [value.slice(0, index), value.slice(index + 1)];
+        })
+      ),
+      "process.env.POLARIS_BUILD_VERSION": JSON.stringify(version),
     },
-    DAEMON_CRASH_FILES.map((file) => `apps/daemon/${file}`)
-  );
+    plugins: libraries === null ? [instrumentation] : [instrumentation, libraries],
+  });
 
   if (!result.success) throw new Error(result.logs.map((log) => log.message).join("\n"));
   instrumentation.assertEmbedded();
+  writeFileSync(join(outDir, "diagnostics-sources.json"), JSON.stringify(sources));
 
   // Before the bundle is signed: its signature seals them.
   if (libraries !== null) placeBundleLibraries(join(outDir, DAEMON_BUNDLE), libraries.sources);

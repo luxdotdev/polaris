@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
-import { CrashFrame } from "./crash.ts";
+import { CrashFrame, crashFrameFor, crashSourceMembership } from "./crash.ts";
 
 const frame: typeof CrashFrame.Type = {
   package: "@polaris/daemon",
@@ -10,7 +10,9 @@ const frame: typeof CrashFrame.Type = {
   fn: "dispatch",
 };
 
-const decode = Schema.decodeUnknownSync(CrashFrame, { onExcessProperty: "error" });
+const files = crashSourceMembership(["apps/daemon/src/engine/session.ts"]);
+
+const decode = Schema.decodeUnknownSync(crashFrameFor(files), { onExcessProperty: "error" });
 
 test("CrashFrame rejects private relative files, misattributed modules, and non-identifier names", () => {
   expect(decode(frame)).toEqual(frame);
