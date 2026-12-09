@@ -17,6 +17,7 @@ and edits no one else's. A change to a frozen contract goes through the Lead.
 | `model/ranking.ts` | S | Query ranking inside each kind, Needs You first, dead ends |
 | `model/focus.ts` | S | Hover takes focus only after the pointer moves |
 | `model/lead.ts` | L | Lead rows, nested needs-you workers, IN PLAY and GROUPS, the Loop line |
+| `constellation/` | L | Behind `model/lead.ts`: the Lead row, the Lead summary, the drill-in tree, their words, and the 120-Task `fixture.ts` for P, V and the final gate |
 | `ui/`, `index.ts` | K (ENG-1358) | The card, the TUI well, the rocket header, ⌘K and the title-bar field; deletes `features/jump` |
 | `ui/prompt*`, `ui/drillIn*` | P (ENG-1359), after K | Prefixes, number keys, the Lead drill-in |
 | `ui/preview*` | V (ENG-1360), after K | The preview pane, the Lead preview, approving in place |
