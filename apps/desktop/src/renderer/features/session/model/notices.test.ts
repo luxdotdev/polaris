@@ -1,7 +1,7 @@
 import { ApprovalRequest, RequestId, SessionId, TurnId } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { FIXTURE_DATA_APPROVAL } from "../../data/preview/fixtures.ts";
-import { approvalNotice, type NoticeInput, notices, stripLayout } from "./notices.ts";
+import { approvalNotice, type Notice, type NoticeInput, notices, stripLayout } from "./notices.ts";
 import { type Outgoing, queuedOutgoing } from "./outbox.ts";
 import { usageLow } from "./usageLow.ts";
 
@@ -59,7 +59,10 @@ describe("the composer's notice strip", () => {
     expect(kinds({})).toEqual([]);
   });
 
-  test("ranks approval, working, todo list, queued, context nearly full, usage low, fan-out", () => {
+  test.each<[boolean, Array<Notice["kind"]>]>([
+    [true, ["approval", "working", "queued", "context", "usage", "fanout"]],
+    [false, ["approval", "todo", "queued", "context", "usage", "fanout"]],
+  ])("ranks approval, working (or the todo list), queued, context, usage, fan-out", (on, order) => {
     expect(
       kinds({
         usage,
@@ -70,12 +73,13 @@ describe("the composer's notice strip", () => {
           steps: [{ text: "Run the checks", status: "in-progress", detail: null }],
           current: 0,
           label: "Run the checks",
+          count: "1 of 1",
           done: 0,
         },
-        working: true,
+        working: on,
         approvals: [request],
       })
-    ).toEqual(["approval", "working", "todo", "queued", "context", "usage", "fanout"]);
+    ).toEqual(order);
   });
 
   test("limited takes usage low's place, since it already says the limit is reached", () => {

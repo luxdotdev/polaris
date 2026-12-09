@@ -1,7 +1,7 @@
 /**
  * The composer's notice strip (Paper X-E): one notice at a time by priority, the rest behind
- * "+n"; the chevron expands every notice and the queued follow-ups. Working and the agent's todo
- * list share the strip. Nothing to know, no strip.
+ * "+n"; the chevron expands every notice and the queued follow-ups. The working line reads the
+ * agent's to-do in progress and opens its checklist above the composer. Nothing to know, no strip.
  */
 import type { ApprovalRequest } from "@polaris/protocol";
 import {
@@ -14,6 +14,10 @@ import {
   type Harness,
   harnessHue,
   PixelHandIcon,
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
   WorkingStrip,
 } from "@polaris/ui";
 import { type ReactNode, useState } from "react";
@@ -23,7 +27,6 @@ import { approvalNotice, type Notice, stripLayout } from "../model/notices.ts";
 import type { TodoList } from "../model/todoList.ts";
 import type { UsageLow } from "../model/usageLow.ts";
 import { leftPhrase, shortDuration, windowName } from "../../harness/model/limits.ts";
-import { WELL } from "./marks.tsx";
 import { SubagentMoon } from "./subagentRow.tsx";
 import { Step } from "./plan.tsx";
 
@@ -157,13 +160,106 @@ const Approval = ({
   );
 };
 
-const Working = ({ props, more }: { props: NoticeStripProps; more: ReactNode }) => {
+const ForceStop = ({ props }: { readonly props: NoticeStripProps }) => {
+  const force = props.working?.onForceStop;
+
+  return force === undefined ? null : (
+    <Button
+      variant="secondary"
+      size="sm"
+      className="h-tree-row px-row-x relative rounded-full"
+      title={`Restarts ${harnessHue(props.harness).name}; its other sessions are interrupted`}
+      onClick={force}
+      data-testid="force-stop"
+    >
+      Force stop
+    </Button>
+  );
+};
+
+/** The to-do in progress and "· 2 of 3"; the count stays as the item truncates. */
+const TodoLabel = ({ list }: { readonly list: TodoList }) => (
+  <>
+    <span title={list.label} className="min-w-0 truncate">
+      {list.label}
+    </span>
+    <span className="text-caption text-text-subtle tabular shrink-0 pl-1 font-normal">
+      · {list.count}
+    </span>
+  </>
+);
+
+/** The checklist, opened from its line above the composer, as wide as the line. */
+const Checklist = ({ list, harness }: { readonly list: TodoList; readonly harness: Harness }) => (
+  <PopoverContent
+    side="top"
+    align="start"
+    sideOffset={8}
+    className="w-(--radix-popover-trigger-width) p-1.5"
+    onOpenAutoFocus={(e) => e.preventDefault()}
+    data-testid="todo-list"
+  >
+    {list.steps.map((step, n) => (
+      <Step key={`${n}:${step.text}`} step={step} hue={harness} />
+    ))}
+  </PopoverContent>
+);
+
+/** Covers its whole line, so a click anywhere on it (or ↵) opens the checklist; Stop sits above it. */
+const ListToggle = ({ list, open }: { readonly list: TodoList; readonly open: boolean }) => (
+  <>
+    <PopoverTrigger asChild>
+      <button
+        type="button"
+        aria-label={`To-do list, ${list.count}: ${list.label}`}
+        data-testid="todo-toggle"
+        className="peer absolute inset-0 cursor-default focus-visible:-outline-offset-2"
+      />
+    </PopoverTrigger>
+    <span className="text-text-subtle peer-hover:text-text-default peer-focus-visible:text-text-default pointer-events-none relative shrink-0">
+      {open ? <ChevronUpIcon size={10} /> : <ChevronDownIcon size={10} />}
+    </span>
+  </>
+);
+
+/** A line that opens the agent's checklist: the working line, or the to-do row while it waits. */
+const WithChecklist = ({
+  list,
+  harness,
+  children,
+}: {
+  readonly list: TodoList;
+  readonly harness: Harness;
+  readonly children: (toggle: ReactNode) => ReactNode;
+}) => {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverAnchor asChild>
+        <div className="flex flex-col" data-testid="notice-todo">
+          {children(<ListToggle list={list} open={open} />)}
+        </div>
+      </PopoverAnchor>
+      <Checklist list={list} harness={harness} />
+    </Popover>
+  );
+};
+
+const Working = ({
+  todo,
+  props,
+  more,
+}: {
+  readonly todo: TodoList | null;
+  props: NoticeStripProps;
+  more: ReactNode;
+}) => {
   const working = props.working;
 
   if (working === undefined) return null;
-  const force = working.onForceStop;
 
-  return (
+  const line = (toggle: ReactNode) => (
     <WorkingStrip
       harness={props.harness}
       elapsed={working.elapsed}
@@ -172,24 +268,22 @@ const Working = ({ props, more }: { props: NoticeStripProps; more: ReactNode }) 
       detail={working.detail}
       trailing={
         <>
+          {toggle}
           {more}
-          {force === undefined ? null : (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="h-tree-row px-row-x relative rounded-full"
-              title={`Restarts ${harnessHue(props.harness).name}; its other sessions are interrupted`}
-              onClick={force}
-              data-testid="force-stop"
-            >
-              Force stop
-            </Button>
-          )}
+          <ForceStop props={props} />
         </>
       }
     >
-      {working.label}
+      {todo === null ? working.label : <TodoLabel list={todo} />}
     </WorkingStrip>
+  );
+
+  return todo === null ? (
+    line(null)
+  ) : (
+    <WithChecklist list={todo} harness={props.harness}>
+      {line}
+    </WithChecklist>
   );
 };
 
@@ -234,7 +328,7 @@ const ProgressMark = ({ done, total }: { readonly done: number; readonly total: 
   </svg>
 );
 
-/** The agent's todo list: the item in progress and "3 of 7"; a click opens the checklist. */
+/** The to-do list's own row, while the Turn waits and there is no working line. */
 const Todo = ({
   list,
   props,
@@ -243,50 +337,23 @@ const Todo = ({
   readonly list: TodoList;
   readonly props: NoticeStripProps;
   readonly more: ReactNode;
-}) => {
-  const [open, setOpen] = useState(false);
-  const total = list.steps.length;
-  const count = `${list.current + 1} of ${total}`;
-
-  return (
-    <div className="flex flex-col" data-testid="notice-todo">
-      <div className={ROW}>
-        <button
-          type="button"
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-          aria-label={`Todo list, ${count}: ${list.label}`}
-          data-testid="todo-toggle"
-          className="gap-row-x text-text-subtle hover:text-text-default flex min-w-0 flex-1 cursor-default items-center self-stretch text-left"
-        >
-          <ProgressMark done={list.done} total={total} />
-          <span
-            title={list.label}
-            className="text-body text-text-strong min-w-0 truncate font-medium"
-          >
-            {list.label}
-          </span>
-          <span className="text-caption text-text-subtle tabular shrink-0">· {count}</span>
-          <span className="flex-1" />
-          {open ? <ChevronUpIcon size={10} /> : <ChevronDownIcon size={10} />}
-        </button>
+}) => (
+  <WithChecklist list={list} harness={props.harness}>
+    {(toggle) => (
+      <div className={cn(ROW, "overflow-clip")}>
+        <span className="text-text-subtle relative">
+          <ProgressMark done={list.done} total={list.steps.length} />
+        </span>
+        <span className="text-body text-text-strong relative flex min-w-0 items-baseline font-medium">
+          <TodoLabel list={list} />
+        </span>
+        <span className="flex-1" />
+        {toggle}
         {more}
       </div>
-      {open ? (
-        <div className="px-2.5 pb-2.5">
-          <div
-            className={cn(WELL, "flex max-h-[280px] flex-col overflow-y-auto py-1.5")}
-            data-testid="todo-list"
-          >
-            {list.steps.map((step, n) => (
-              <Step key={`${n}:${step.text}`} step={step} hue={props.harness} />
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-};
+    )}
+  </WithChecklist>
+);
 
 const QueuedList = ({
   entries,
@@ -453,7 +520,7 @@ const NoticeRow = ({ notice, props, more }: RowProps) => {
     case "approval":
       return <Approval request={notice.request} moon={notice.moon} props={props} more={more} />;
     case "working":
-      return <Working props={props} more={more} />;
+      return <Working todo={notice.todo} props={props} more={more} />;
     case "todo":
       return <Todo list={notice.list} props={props} more={more} />;
     case "queued":
@@ -490,7 +557,7 @@ const Expanded = ({ notice, props }: { notice: Notice; props: NoticeStripProps }
 export const NoticeStrip = (props: NoticeStripProps) => {
   const [open, setOpen] = useState(false);
   const { shown, behind: rest } = stripLayout(props.notices);
-  const [top, ...beside] = shown;
+  const [top] = shown;
 
   if (top === undefined) return null;
 
@@ -504,14 +571,11 @@ export const NoticeStrip = (props: NoticeStripProps) => {
     <div
       className={cn(
         "border-hairline flex shrink-0 flex-col",
-        (shown.length > 1 || top.kind !== "working" || open) && "border-b"
+        (top.kind !== "working" || open) && "border-b"
       )}
       data-testid="notice-strip"
     >
       <NoticeRow notice={top} props={props} more={more} />
-      {beside.map((n) => (
-        <NoticeRow key={n.kind} notice={n} props={props} more={null} />
-      ))}
       {open && top.kind === "queued" ? (
         <QueuedList entries={top.entries} onUnqueue={props.onUnqueue} />
       ) : null}

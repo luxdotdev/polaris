@@ -88,6 +88,7 @@ const SHOT_SCENES = new Map([
   ["recall-steer-gone", "steer-withdraw"],
   ["fan-out-plan", "fan-out"],
   ["constellation-menu", "fan-out"],
+  ["todos-antigravity-open", "todos-antigravity"],
 ]);
 
 /** ↑ in the empty composer takes back the newest waiting message (ENG-1134). */
@@ -347,7 +348,15 @@ const expandNotices = async (page: Page) => {
   await page.getByTestId("notice-usage").waitFor();
 };
 
+/** The working line clicked: the agent's checklist above the composer (ENG-1373). */
+const openTodos = async (page: Page) => {
+  await page.getByTestId("todo-toggle").click();
+  await page.getByTestId("todo-list").waitFor();
+  await page.waitForTimeout(300);
+};
+
 const OPENERS = new Map<string, (page: Page) => Promise<void>>([
+  ["todos-antigravity-open", openTodos],
   ["low-usage-expanded", expandNotices],
   ["jump", scrollAway],
   ["windows-hover", hoverUpgradedHost],
