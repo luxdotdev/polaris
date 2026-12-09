@@ -3,6 +3,7 @@ import {
   type Capability,
   DaemonRpcs,
   LANGUAGE_RPC_CAPABILITIES,
+  PRODUCT_TELEMETRY_CAPABILITY,
   RPC_CAPABILITIES,
   rpcAllowed,
   LessonId,
@@ -47,11 +48,21 @@ const previewServed = new Set<string>(
       )
 );
 
+/** Until D2 implements and announces product-telemetry (ENG-1382). */
+const telemetryUnimplemented = new Set<string>(
+  Object.entries(RPC_CAPABILITIES).flatMap(([tag, need]) =>
+    need === PRODUCT_TELEMETRY_CAPABILITY ? [tag] : []
+  )
+);
+
 /** What `hello` announces: the transport's own capabilities with `serve.ts`'s. */
 const announced = [...TRANSPORT_CAPABILITIES, ...daemonCapabilities];
 
 const conditional = (tag: string) =>
-  languageServed.has(tag) || simulatorServed.has(tag) || previewServed.has(tag);
+  languageServed.has(tag) ||
+  simulatorServed.has(tag) ||
+  previewServed.has(tag) ||
+  telemetryUnimplemented.has(tag);
 
 test("this Daemon announces the capability of every RPC it serves, so no Client guard refuses it", () => {
   const refused = [...DaemonRpcs.requests.values()].flatMap(({ _tag: tag }) =>
