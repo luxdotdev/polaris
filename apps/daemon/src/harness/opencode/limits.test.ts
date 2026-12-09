@@ -88,3 +88,32 @@ test("after a Turn the allowance is read again only once the last reading is fiv
   await Effect.runPromise(limits.afterTurn);
   expect(reported).toHaveLength(2);
 });
+
+test("an OpenCode Go meter with an unusable reset is still reported as reached", async () => {
+  const fake = makeFakeServer();
+  onCleanup(fake.stop);
+  fake.respond(LIMITS, () => ({
+    ...GO,
+    data: {
+      ...GO.data,
+      go: {
+        ...GO.data.go,
+        rolling: { percent: 95, limited: true, resetsAt: Number.MAX_SAFE_INTEGER },
+      },
+    },
+  }));
+  const reported: Array<ReadonlyArray<PlanLimit>> = [];
+
+  const limits = limitsReader(
+    clientFor({ url: fake.url, password: fake.password, opencodePath: "opencode" }),
+    CWD,
+    { report: (read) => void reported.push(read) }
+  );
+
+  await Effect.runPromise(limits.atOpen);
+  expect(reported[0]?.map(({ kind, status, resetsAt }) => [kind, status, resetsAt])).toEqual([
+    ["five-hour", "reached", null],
+    ["weekly", "ok", "2026-12-01T16:00:00.000Z"],
+    ["monthly", "ok", "2026-12-01T16:00:00.000Z"],
+  ]);
+});

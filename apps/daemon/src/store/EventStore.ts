@@ -61,6 +61,7 @@ import { hostOmittedEventTypes, project, type ReadModel, sessionOf, workingTurn 
 import { type ContinuityStore, continuityStore } from "./continuity.ts";
 import { type OriginStore, originStore } from "./origins.ts";
 import { bindTurnAttempt, type TurnAttemptSource } from "./turnAttempt.ts";
+import { isResetReceipt } from "./resetReceipt.ts";
 import { type ReviewReads, reviewReads } from "./review.ts";
 import {
   decodeEventRow,
@@ -128,6 +129,8 @@ export interface CommitOptions<E extends Rejection> {
   readonly recordRejection?: boolean;
   /** Client-chosen id; null for events the Daemon records on its own (Harness output, recovery). */
   readonly commandId: CommandId | null;
+  /** Only the Daemon reset scheduler may write a reserved reset receipt. */
+  readonly internalReset?: boolean;
   /** When requested, decide and any fresh Turn it starts share one assignment read. */
   readonly readTurnAssignment?: SessionId | undefined;
   /** Under the commit lock, staged events are already folded into model but not yet in SQL. */
@@ -641,6 +644,9 @@ const groupCommit = ({ sql, modelRef, hub, startupIndex, attemptOf }: CommitTarg
     const decideOne = (batch: Batch, options: CommitOptions<Rejection>) =>
       Effect.gen(function* () {
         const { commandId } = options;
+
+        if (commandId !== null && isResetReceipt(commandId) && options.internalReset !== true)
+          return Exit.fail(storeError("commit command with a reserved id")(commandId));
 
         if (commandId !== null) {
           const receipt = yield* findReceipt(batch, commandId);

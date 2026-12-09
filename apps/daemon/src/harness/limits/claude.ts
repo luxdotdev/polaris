@@ -8,6 +8,9 @@
 import { PlanEvidence, PlanLimit, type PlanLimitStatus } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import type { PlanLimitObservation } from "../../services.ts";
+import { isoFromEpochSeconds } from "./resetEpoch.ts";
+
+export { isoFromEpochSeconds } from "./resetEpoch.ts";
 
 const FIVE_HOURS = 300;
 
@@ -122,11 +125,6 @@ const SEVERITY_STATUS = new Map<string, PlanLimitStatus>([
 ]);
 
 const clamp = (percent: number) => Math.min(100, Math.max(0, percent));
-
-export const isoFromEpochSeconds = (seconds: number | null | undefined): string | null =>
-  Predicate.isNotNullish(seconds) && Number.isFinite(seconds) && seconds > 0
-    ? new Date(seconds * 1000).toISOString()
-    : null;
 
 /** To the second: `get_usage` and the events report one reset with sub-second jitter. */
 const isoFromString = (value: string | null | undefined): string | null => {

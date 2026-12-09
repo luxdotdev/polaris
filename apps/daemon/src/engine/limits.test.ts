@@ -73,3 +73,18 @@ test("the reset is the driver's, else the Harness's latest reached window, else 
     usageLimitOf({ ...base, error: "the Turn failed", hint: undefined, limits: [] })
   ).toBeNull();
 });
+
+test.each([NOW, "2026-10-12T09:50:00Z", "unknown", "2027-01-01T00:00:00Z"])(
+  "an unusable Harness reset (%s) gives way to a current Plan Limit window",
+  (resetsAt) => {
+    const limit = usageLimitOf({
+      error: null,
+      hint: { resetsAt },
+      harness: "claude",
+      now: NOW,
+      limits: [reached("2026-10-12T14:00:00.000Z")],
+    });
+
+    expect(limit).toEqual({ resetsAt: "2026-10-12T14:00:00.000Z" });
+  }
+);
