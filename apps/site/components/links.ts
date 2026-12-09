@@ -26,6 +26,7 @@ export const navLinks = [
   { label: "Hosts", href: "/#hosts" },
   { label: "Docs", href: links.docs },
   { label: "Changelog", href: links.changelog },
+  { label: "Stats", href: "/stats" },
 ] as const;
 
 export const site = {
