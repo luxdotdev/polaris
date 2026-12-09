@@ -1,0 +1,140 @@
+import { expect, test } from "bun:test";
+import { ProfileId, profileSigningBytes, sign } from "@polaris/telemetry";
+import { profilesRoute, type Presign } from "./profiles";
+import { corrupt, fakeStore, identity, IP, NOW, registration, request } from "./test-fixtures";
+
+const upload = {
+  identity: registration,
+  profileId: ProfileId.make("a".repeat(32)),
+  byteLength: 765_432,
+  sha256Hex: "f".repeat(64),
+  expiresAtUnixSeconds: Math.floor(NOW / 1_000) + 50,
+};
+
+const bytes = new TextEncoder().encode(
+  JSON.stringify([
+    "polaris.telemetry.profile.v1",
+    identity.installationId,
+    upload.profileId,
+    upload.byteLength,
+    upload.sha256Hex,
+    upload.expiresAtUnixSeconds,
+  ])
+);
+
+const signed = { ...upload, signatures: await sign(bytes, identity) };
+
+function setup(registered = true, admit = async () => true, now = () => NOW) {
+  const { store, keys } = fakeStore();
+  const called: Array<Parameters<Presign>[0]> = [];
+  const url = "https://r2.example.test/opaque";
+
+  const presign: Presign = async (put) => {
+    called.push(put);
+
+    return { url, headers: { "content-type": "application/gzip" } };
+  };
+
+  if (registered) keys.set(registration.installationId, registration.publicKeys);
+
+  return { post: profilesRoute({ admit, store, presign, now }), called, url, keys };
+}
+
+test("a correctly signed CPU Profile request receives a private PUT URL", async () => {
+  const { post, called, url } = setup();
+  const response = await post(request(signed));
+
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual({ url, headers: { "content-type": "application/gzip" } });
+  expect(called).toEqual([
+    {
+      id: signed.profileId,
+      installationId: identity.installationId,
+      byteLength: 765_432,
+      sha256Hex: "f".repeat(64),
+      expiresAtUnixSeconds: signed.expiresAtUnixSeconds,
+    },
+  ]);
+  expect(JSON.stringify(called)).not.toContain(IP);
+});
+
+test.each([
+  [{ ...signed, byteLength: 16 * 1024 * 1024 + 1 }, 413, "profile_too_large"],
+  [{ ...signed, byteLength: 0 }, 400, "invalid_body"],
+  [{ ...signed, contentType: "text/plain" }, 400, "invalid_body"],
+  [{ ...signed, expiresAtUnixSeconds: Math.floor(NOW / 1_000) }, 422, "invalid_profile_expiry"],
+  [
+    { ...signed, expiresAtUnixSeconds: Math.floor(NOW / 1_000) + 121 },
+    422,
+    "invalid_profile_expiry",
+  ],
+  [{ ...signed, sha256Hex: "3".repeat(64) }, 401, "bad_signature"],
+  [{ ...signed, sha256Hex: "not-a-checksum" }, 400, "invalid_body"],
+  [{ ...signed, byteLength: 765_433 }, 401, "bad_signature"],
+  [{ ...signed, profileId: "b".repeat(32) }, 401, "bad_signature"],
+  [{ ...signed, expiresAtUnixSeconds: signed.expiresAtUnixSeconds + 1 }, 401, "bad_signature"],
+  [
+    {
+      ...signed,
+      signatures: { ...signed.signatures, ed25519: corrupt(signed.signatures.ed25519) },
+    },
+    401,
+    "bad_signature",
+  ],
+  [
+    {
+      ...signed,
+      signatures: { ...signed.signatures, mlDsa44: corrupt(signed.signatures.mlDsa44) },
+    },
+    401,
+    "bad_signature",
+  ],
+] as const)("does not presign a rejected Profile (%#)", async (body, status, code) => {
+  const { post, called } = setup();
+  const response = await post(request(body));
+
+  expect(response.status).toBe(status);
+  expect(await response.json()).toMatchObject({ code });
+  expect(called).toHaveLength(0);
+});
+
+test("one Profile per UTC day, retries reuse its key, and its URL does not cross midnight", async () => {
+  const midnight = Date.parse("2026-12-10T00:00:00Z");
+  let time = midnight - 10_000;
+
+  const { post, called } = setup(
+    true,
+    async () => true,
+    () => time
+  );
+
+  const first = { ...upload, expiresAtUnixSeconds: midnight / 1_000 + 90 };
+  const next = { ...first, profileId: ProfileId.make("b".repeat(32)) };
+  const one = { ...first, signatures: await sign(profileSigningBytes(first), identity) };
+  const two = { ...next, signatures: await sign(profileSigningBytes(next), identity) };
+
+  expect((await post(request(one))).status).toBe(200);
+  expect((await post(request(one))).status).toBe(200);
+  const limited = await post(request(two));
+
+  expect(limited.status).toBe(409);
+  expect(await limited.json()).toMatchObject({ code: "profile_daily_limit" });
+  expect(called.map((put) => put.expiresAtUnixSeconds)).toEqual([
+    midnight / 1_000 - 1,
+    midnight / 1_000 - 1,
+  ]);
+  time = midnight;
+
+  expect((await post(request(two))).status).toBe(200);
+  expect(called.map((put) => put.id)).toEqual([one.profileId, one.profileId, two.profileId]);
+});
+
+test("only registered and admitted installations receive URLs", async () => {
+  const unregistered = setup(false);
+  const limited = setup(true, async () => false);
+
+  expect((await unregistered.post(request(signed))).status).toBe(401);
+  expect((await limited.post(request(signed))).status).toBe(429);
+  expect([...unregistered.called, ...limited.called]).toHaveLength(0);
+});
