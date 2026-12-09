@@ -11,6 +11,7 @@
     "polaris/await-expect-promise": "error",
     "polaris/effect-cleanup-return": "error",
     "polaris/no-ptr-argument": "error",
+    "polaris/named-async-callback": "error",
     "polaris/child-env": [
       "error",
       {
@@ -21,5 +22,13 @@
         "builders": ["childEnv", "harnessEnv"]
       }
     ]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["**/*.testing.ts"],
+      "rules": {
+        "polaris/named-async-callback": "off"
+      }
+    }
+  ]
 }
