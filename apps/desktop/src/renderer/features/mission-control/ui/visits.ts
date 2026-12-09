@@ -1,11 +1,15 @@
 /**
  * This device's intentional visits (ADR 0140): the visit log behind Frequent and the Recent ids,
- * kept in localStorage, never sent to a Daemon. A visit to a session also marks it seen.
+ * kept in localStorage, never sent to a Daemon. A visit to an Unseen session sends `MarkSessionSeen`.
  */
-import { MarkSessionSeen, type SessionId } from "@polaris/protocol";
+import type { Command, SessionId } from "@polaris/protocol";
 import { Option, Schema } from "effect";
 import { useEffect, useSyncExternalStore } from "react";
+import { Commands } from "../../../commands.ts";
 import { recentKey } from "../../../routes/selection.ts";
+import { useConnection } from "../../../shell/hooks.ts";
+import type { AppState, AppStore } from "../../../store/store.ts";
+import { dispatch } from "../../session/dispatch.ts";
 import {
   decodeVisitLog,
   dwellDeadline,
@@ -83,68 +87,127 @@ const subscribe = (listener: () => void) => {
 
 export const useVisits = (): Visits => useSyncExternalStore(subscribe, current);
 
-/**
- * Marks a session seen on its Host. `MarkSessionSeen` joins the Command union with U (ENG-1356);
- * until then this builds it and sends nothing.
- */
-export const markSessionSeen = (_hostKey: string, sessionId: SessionId): MarkSessionSeen =>
-  MarkSessionSeen.make({ sessionId });
-
 export interface ViewedSession {
   readonly hostKey: string;
   readonly sessionId: SessionId;
 }
 
-/** The session in view's dwell, kept across renders; `nextDwell` alone decides what a visit is. */
-let dwell: DwellState = INITIAL_DWELL;
+type SeenState = Pick<AppState, "hosts" | "sharedHosts" | "hostModels">;
 
-let viewedSession: ViewedSession | null = null;
+/**
+ * The `MarkSessionSeen` a visit sends: only for a session that is Unseen on a Host announcing
+ * `session.unseen`. Older Hosts and seen sessions get nothing.
+ */
+export const seenCommand = (state: SeenState, viewed: ViewedSession): Command | null => {
+  const host =
+    state.hosts.find((h) => h.key === viewed.hostKey) ??
+    state.sharedHosts.find((h) => h.key === viewed.hostKey);
 
-let timer: ReturnType<typeof setTimeout> | null = null;
+  if (host?.status.capabilities.includes("session.unseen") !== true) return null;
+  const entry = state.hostModels[viewed.hostKey]?.sessions.get(viewed.sessionId);
 
-const settle = (event: DwellEvent) => {
-  const step = nextDwell(dwell, event);
+  if (entry?.unseenSince == null) return null;
 
-  dwell = step.state;
-
-  if (step.visit !== null) {
-    noteRecent(step.visit, event.at, true);
-
-    if (viewedSession !== null) markSessionSeen(viewedSession.hostKey, viewedSession.sessionId);
-  }
-
-  if (timer !== null) clearTimeout(timer);
-  const deadline = dwellDeadline(dwell);
-
-  timer =
-    deadline === null
-      ? null
-      : setTimeout(
-          () => settle({ type: "tick", at: Date.now() }),
-          Math.max(0, deadline - Date.now())
-        );
+  return Commands.MarkSessionSeen({ sessionId: viewed.sessionId });
 };
+
+export interface VisitTrackerDeps {
+  /** The store as it is now; null before the app has one. */
+  readonly state: () => SeenState | null;
+  readonly send: (hostKey: string, command: Command) => void;
+  readonly note: (id: string, at: number) => void;
+  readonly schedule: (run: () => void, delayMs: number) => () => void;
+  readonly now: () => number;
+}
+
+export interface VisitTracker {
+  /** What is in view now: a session, or null (window hidden, Mission Control open). */
+  readonly view: (viewed: ViewedSession | null, at: number) => void;
+}
+
+/** The dwell on the item in view; `nextDwell` alone decides what a visit is. */
+export const createVisitTracker = (deps: VisitTrackerDeps): VisitTracker => {
+  let dwell: DwellState = INITIAL_DWELL;
+  let viewedSession: ViewedSession | null = null;
+  let cancel: (() => void) | null = null;
+
+  const markSeen = (viewed: ViewedSession) => {
+    const state = deps.state();
+    const command = state === null ? null : seenCommand(state, viewed);
+
+    if (command !== null) deps.send(viewed.hostKey, command);
+  };
+
+  const settle = (event: DwellEvent) => {
+    const step = nextDwell(dwell, event);
+
+    dwell = step.state;
+
+    if (step.visit !== null) {
+      deps.note(step.visit, event.at);
+
+      if (viewedSession !== null) markSeen(viewedSession);
+    }
+
+    cancel?.();
+    const deadline = dwellDeadline(dwell);
+
+    cancel =
+      deadline === null
+        ? null
+        : deps.schedule(
+            () => settle({ type: "tick", at: deps.now() }),
+            Math.max(0, deadline - deps.now())
+          );
+  };
+
+  return {
+    view: (viewed, at) => {
+      // The stay that ends is settled for the session it was on, before the next one starts.
+      settle({
+        type: "view",
+        id: viewed === null ? null : recentKey("session", viewed.hostKey, viewed.sessionId),
+        at,
+      });
+
+      if (viewed !== null) viewedSession = viewed;
+    },
+  };
+};
+
+let store: AppStore | null = null;
+
+const tracker = createVisitTracker({
+  state: () => store?.getState() ?? null,
+  // A visit is not an action the user took: a refused mark stays quiet.
+  send: (hostKey, command) => void dispatch(hostKey, command),
+  note: (id, at) => noteRecent(id, at, true),
+  schedule: (run, delayMs) => {
+    const timer = setTimeout(run, delayMs);
+
+    return () => clearTimeout(timer);
+  },
+  now: () => Date.now(),
+});
 
 /**
  * Runs the dwell timer on the session in view: once it stays ~5s it is a visit, so Frequent and
- * Recent take it and it is marked seen. Nothing is in view while the window is hidden or
- * Mission Control is open.
+ * Recent take it and an Unseen session is marked seen on its Host. Nothing is in view while the
+ * window is hidden or Mission Control is open.
  */
 export const useVisitTracker = (viewed: ViewedSession | null, covered: boolean) => {
   const hostKey = viewed?.hostKey ?? null;
   const sessionId = viewed?.sessionId ?? null;
+  const { store: appStore } = useConnection();
+
+  useEffect(() => {
+    store = appStore;
+  }, [appStore]);
 
   useEffect(() => {
     const shown = covered || hostKey === null || sessionId === null ? null : { hostKey, sessionId };
 
-    // The stay that ends is settled for the session it was on, before the next one starts.
-    settle({
-      type: "view",
-      id: shown === null ? null : recentKey("session", shown.hostKey, shown.sessionId),
-      at: Date.now(),
-    });
-
-    if (shown !== null) viewedSession = shown;
+    tracker.view(shown, Date.now());
   }, [hostKey, sessionId, covered]);
 };
 
