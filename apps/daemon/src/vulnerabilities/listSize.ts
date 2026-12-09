@@ -120,10 +120,17 @@ export const measureList = (
 };
 
 /** The book after `events`, as the commit would fold them. */
-const after = (book: VulnerabilityBook, events: ReadonlyArray<DomainEvent>, at: string) =>
+const after = (
+  book: VulnerabilityBook,
+  events: ReadonlyArray<DomainEvent>,
+  at: string,
+  includeViewOnly = false
+) =>
   events.reduce(
     (folded, event) =>
-      isVulnerabilityEvent(event) ? foldVulnerabilityEvent(folded, event, at) : folded,
+      isVulnerabilityEvent(event)
+        ? foldVulnerabilityEvent(folded, event, at, includeViewOnly)
+        : folded,
     book
   );
 
@@ -160,5 +167,5 @@ export const overBudget = (
   writeBudget(
     () => after(book, events, at),
     code,
-    visible === undefined ? undefined : () => after(visible, events, at)
+    visible === undefined ? undefined : () => after(visible, events, at, true)
   );

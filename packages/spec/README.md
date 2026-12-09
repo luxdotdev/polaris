@@ -1051,9 +1051,13 @@ reading published history after acceptance and between Round advancement and dis
 `heldBy` also governs `readContents`: replay only visible
 contributions in log order, retaining the last visible suggestion and accumulating visible locations,
 proof, fingerprints and Commit links. `VulnerabilityFound` takes provenance from its Sweep;
-`VulnerabilityUpdated` and `VulnerabilityDismissalProposed` carry the deciding Attempt's pairing.
-`seenBook.ts` applies this rule to the log before the normal fold combines fields. The model does
-not represent attachment or location caps, or legacy Attempt inference; the runtime applies caps
+`VulnerabilityUpdated`, `VulnerabilityDismissalProposed` and `VulnerabilitiesMerged` carry the
+open Round's pairing, even after the author's Attempt is accepted (`writeRound`). `mergeTarget`
+keeps a record id distinct until its merge is visible. The runtime also replays Sweep references
+and resolves later observations through each view's own aliases (`seenBook.ts` and the store fold).
+`worktreeRounds.test.ts` covers both live and accepted authors and publication of both the merge
+and later observations. The model does not simulate competing merge intents, attachment or location
+caps, or legacy Attempt inference; the runtime applies caps
 only after filtering the inputs to the fold. `openWrite` models admission of fix and dismissal
 intents against the caller's record, then guarded application in each replay. The authoritative
 fold keeps a held confirmation; the author sees the intent only until that confirmation publishes.
@@ -1065,10 +1069,14 @@ checks the projected list first, then the stored list, with no per-list counts i
 fingerprints, except for a blind match on an entirely held record's original report. The runtime
 uses the same projection inside `vulnerabilities/layer.ts`'s commit callback, including earlier
 staged events, rather than deciding against a projection from before the commit.
-`showsFixed` projects a hidden confirmation's Fixed status only for previously published history,
-without revealing the confirming Sweep. The status model's `finish` keeps each Sweep's
-`noLongerFound` even when another Sweep already made the record Fixed; a second observation does
-not replace the original confirmation. `afterFind` clears an existing label when a later
+`showsFixed` projects a sibling's durable confirmation only for previously published history,
+without revealing the confirming Sweep. `finishViews` separates what the author sees until its
+Round publishes from what the stored book can confirm. `normalizedMissing` drops duplicate ids
+and gives a found observation precedence when a merge would make it also no longer found.
+`worktreeRounds.test.ts` compares the complete MCP finish response with and without a held merge
+and tests normalization whether the merge comes before or after the finish. The status model's
+`finish` keeps each Sweep's `noLongerFound` even when another Sweep already made the record Fixed;
+a second observation does not replace the original confirmation. `afterFind` clears an existing label when a later
 observation is verified as changed. A legacy observation can leave the display label intact but
 permanently withholds the record's observation proof. The runtime persists that proof in the
 SQLite row, without inferring it from capped locations or backfilling old rows.

@@ -12,7 +12,7 @@ import type {
 } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import { ancestors, childTasks } from "../parents.ts";
-import { accepted } from "../projections.ts";
+import { accepted, activeAttempt, latestAttempt } from "../projections.ts";
 import { pairedOf, pairOf } from "./declare.ts";
 import { pairWorkers } from "./dispatch.ts";
 import { sweepPairingOf } from "./pairing.ts";
@@ -273,6 +273,8 @@ export const hostRecordsHeld = (
 export interface PairedSweeps {
   /** The pairing a Sweep the caller starts now gets; null for the user and any other session. */
   readonly pairing: SweepPairing | null;
+  /** A superseded session's updates are still held but it cannot run a Sweep for the pair. */
+  readonly superseded: boolean;
   readonly visibility: PairingVisibility;
   /** A Sweep that is one side of a review Task still running. */
   readonly running: (sweep: Sweep) => boolean;
@@ -281,19 +283,49 @@ export interface PairedSweeps {
 /** No Constellation: nothing is paired, nothing is hidden. */
 export const NO_PAIRED_SWEEPS: PairedSweeps = {
   pairing: null,
+  superseded: false,
   visibility: SEES_EVERYTHING,
   running: () => false,
+};
+
+const writingPair = (
+  records: ConstellationRecords,
+  sides: PairingVisibility["sides"],
+  caller: SessionId | null
+) => {
+  for (const side of sides) {
+    const graph = records.get(side.constellationId)?.graph;
+    const worker = side.own.values().next().value;
+
+    if (graph === undefined || worker === undefined) continue;
+    const latest = latestAttempt(graph, worker);
+
+    return {
+      pairing: sweepPairingOf(graph, worker, side.round),
+      superseded:
+        latest === undefined ||
+        latest.sessionId !== caller ||
+        (!activeAttempt(latest) && latest.state !== "accepted"),
+    };
+  }
+
+  return { pairing: null, superseded: false };
 };
 
 export const pairedSweeps = (
   records: ConstellationRecords,
   caller: SessionId | null
-): PairedSweeps => ({
-  pairing: caller === null ? null : sweepPairingOf(records, caller),
-  visibility: pairingVisibility(records, caller),
-  running: (sweep) =>
-    sweep.pairing != null && sweepReviewRunning(records.get(sweep.pairing.constellationId), sweep),
-});
+): PairedSweeps => {
+  const visibility = pairingVisibility(records, caller);
+
+  return {
+    ...writingPair(records, visibility.sides, caller),
+    visibility,
+    running: (sweep) =>
+      sweep.pairing != null &&
+      sweepReviewRunning(records.get(sweep.pairing.constellationId), sweep),
+  };
+};
 
 const sweepReviewRunning = (record: ConstellationRecord | undefined, sweep: Sweep) => {
   if (sweep.pairing == null || record === undefined || !reviewRunning(record, sweep.pairing.taskId))

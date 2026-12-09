@@ -64,6 +64,14 @@ module vulnerabilities_model {
                   review: int, side: int, round: int, phase: str): bool =
     phase != "settled" and review > 0 and author == review and authorSide != side and written >= round
 
+  /** Pair membership and the open Round stamp a write, not the author's Attempt. */
+  pure def writeRound(member: bool, current: int, phase: str): int =
+    if (member and phase != "settled") current else 0
+
+  /** Follow a merge only after its write becomes visible; Sweep references use the same ids. */
+  pure def mergeTarget(id: int, from: int, into: int, held: bool): int =
+    if (held or id != from) id else into
+
   pure def visibleIn(r: ScopedRecord, checkout: Checkout, review: int, side: int, round: int, phase: str): bool = {
     val paired = review > 0 and r.review == review
     val related = paired and (phase != "betweenRounds" or r.round < round)
@@ -83,6 +91,13 @@ module vulnerabilities_model {
   /** Decide against the caller's Open record, then apply the intent in each replay independently. */
   pure def openWrite(visibleOpen: bool, storedOpen: bool): { accepted: bool, applied: bool } =
     { accepted: visibleOpen, applied: visibleOpen and storedOpen }
+
+  pure def finishViews(visibleCanConfirm: bool, storedCanConfirm: bool): { visible: bool, stored: bool } =
+    { visible: visibleCanConfirm, stored: visibleCanConfirm and storedCanConfirm }
+
+  pure def normalizedMissing(found: Set[int], missing: Set[int], from: int, into: int): Set[int] =
+    missing.map(id => mergeTarget(id, from, into, false))
+      .exclude(found.map(id => mergeTarget(id, from, into, false)))
 
   /** Either post-write list can exceed the cap, but the refusal does not distinguish them. */
   pure def pairedBudget(visible: int, stored: int, cap: int): str =
@@ -513,6 +528,26 @@ module vulnerabilities {
     })
   }
 
+  run acceptedPairsWriteInTheOpenRoundTest = {
+    val written = writeRound(true, 2, "dispatched")
+    init.expect(and {
+      heldBy(1, 1, written, 1, 2, 2, "dispatched"),
+      not(heldBy(1, 1, written, 1, 1, 2, "dispatched")),
+      not(heldBy(1, 1, written, 1, 2, 3, "betweenRounds")),
+      writeRound(false, 2, "dispatched") == 0,
+      writeRound(true, 2, "settled") == 0,
+    })
+  }
+
+  run aHeldMergeDoesNotChangeTheObservationTargetTest = {
+    val written = writeRound(true, 2, "dispatched")
+    init.expect(and {
+      mergeTarget(2, 2, 1, heldBy(1, 1, written, 1, 2, 2, "dispatched")) == 2,
+      mergeTarget(2, 2, 1, heldBy(1, 1, written, 1, 1, 2, "dispatched")) == 1,
+      mergeTarget(2, 2, 1, heldBy(1, 1, written, 1, 2, 2, "settled")) == 1,
+    })
+  }
+
   run projectedWriteValidationTest = {
     val refound = not(heldBy(1, 1, 2, 1, 2, 2, "dispatched"))
     val published = not(heldBy(1, 1, 2, 1, 2, 2, "settled"))
@@ -556,6 +591,21 @@ module vulnerabilities {
       matchesDraft(published, 5, Set()),
     })
   }
+
+  run aHeldMergeChangesStoredConfirmationNotTheAuthorsTest = {
+    val visible = not(Set(1).contains(2))
+    val stored = not(Set(1).contains(mergeTarget(2, 2, 1, false)))
+    init.expect(and {
+      finishViews(visible, visible) == { visible: true, stored: true },
+      finishViews(visible, stored) == { visible: true, stored: false },
+    })
+  }
+
+  run publishedObservationsKeepFoundOverMissingAndCollapseAliasesTest = init.expect(and {
+    normalizedMissing(Set(1), Set(2, 3), 2, 1) == Set(3),
+    normalizedMissing(Set(3), Set(1, 2), 2, 1) == Set(1),
+    normalizedMissing(Set(2), Set(1), 2, 1) == Set(),
+  })
 
   run aHiddenConfirmationUpdatesOnlyPublishedHistoryTest = init.expect(and {
     showsFixed(false, true),
