@@ -88,6 +88,8 @@ export interface ProfileOptions {
 export interface ProfileGetOptions<E = never> {
   /** Agent-session self-profile gate run in place of or ahead of the default Developer Mode check. */
   readonly authorizeSelf?: Effect.Effect<void, E>;
+  /** Reports durable Daemon-side self-profile origin so callers can re-gate after downstream work. */
+  readonly onOrigin?: (self: boolean) => void;
 }
 
 export interface ProfileRecording {
@@ -124,6 +126,8 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
         selfEffective,
         (effective) => (effective ? Effect.void : Effect.fail(selfReadRefused()))
       );
+
+      const selfAllowed = Effect.map(Effect.result(defaultSelfGate), Result.isSuccess);
 
       const authorize = Effect.fnUntraced(function* (id: SessionId) {
         const session = (yield* eventStore.model).sessions.get(id)?.session;
@@ -294,7 +298,7 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
 
       const list = Effect.fnUntraced(function* (id: SessionId) {
         const { checkout } = yield* context(id);
-        const includeSelf = yield* selfEffective;
+        const includeSelf = yield* selfAllowed;
 
         const reply = yield* attempt(() => job(checkout, "list", "", undefined, { includeSelf }));
 
@@ -303,7 +307,7 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
         if (!includeSelf || reply.selfIds === undefined || reply.selfIds.length === 0)
           return reply.profiles;
 
-        if (yield* selfEffective) return reply.profiles;
+        if (yield* selfAllowed) return reply.profiles;
         const hidden = new Set(reply.selfIds);
 
         return reply.profiles.filter((profile) => !hidden.has(profile.id));
@@ -750,8 +754,11 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
 
             if (!("hotFunctions" in reply)) return yield* unavailable();
 
-            if (reply.self === true) yield* gate;
+            const self = reply.self === true;
             const { self: _self, ...detail } = reply;
+
+            if (self) yield* gate;
+            getOptions?.onOrigin?.(self);
 
             return detail;
           }),

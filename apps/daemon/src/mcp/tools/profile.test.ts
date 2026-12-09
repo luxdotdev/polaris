@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Effect, Schema } from "effect";
-import { Profile, ProfileId, Timestamp } from "@polaris/protocol";
+import { Profile, ProfileId, SpanId, Timestamp, TraceId, TraceSummary } from "@polaris/protocol";
 import { LATE_ATTACH_LIMIT, Profiles } from "../../traces/profiles/index.ts";
 import { cpuWork, withProfiles } from "../../traces/profiles/testing.ts";
 import { TEST_SESSION, TRACE_ID, traceFixture, spanFixture } from "../../traces/testing.ts";
@@ -270,7 +270,7 @@ test("P4-5: MCP profile summaries bound UTF-8 JSON, retain top frames and leave 
     profiles: {
       capture: () => Effect.succeed(profile),
       restart: () => Effect.succeed(profile),
-      get: () => Effect.succeed(detail),
+      get: () => Effect.succeed({ detail, self: false }),
       overlapping: () => Effect.succeed({ traces: [], total: 0 }),
     },
   });
@@ -367,7 +367,7 @@ test("profile self keeps requestId idempotency and still checks Developer Mode a
 
           return completed;
         }),
-      get: () => Effect.succeed(detail),
+      get: () => Effect.succeed({ detail, self: true }),
       overlapping: () => Effect.succeed({ traces: [], total: 0 }),
     },
   });
@@ -424,4 +424,206 @@ test("a retry with the same requestId gets a recording that failed after its com
   await tool.call(input);
   expect(text(await tool.call(input))).toContain("No valid artifact was produced.");
   expect(runs).toBe(1);
+});
+
+test.each([
+  ["id", "E-DEVELOPER-MODE", "Developer Mode is off.", "Turn on Developer Mode in Settings."],
+  [
+    "id",
+    "E-SWEEP-INDEPENDENT",
+    "Paired Sweeps are running on Polaris's own traces.",
+    "Finish the paired Sweep before reading Daemon self-profiles.",
+  ],
+  ["self", "E-DEVELOPER-MODE", "Developer Mode is off.", "Turn on Developer Mode in Settings."],
+  [
+    "self",
+    "E-SWEEP-INDEPENDENT",
+    "Paired Sweeps are running on Polaris's own traces.",
+    "Finish the paired Sweep before reading Daemon self-profiles.",
+  ],
+] as const)(
+  "V-118: revoking %s selector with %s while overlapping loads refuses without leaking profile data",
+  async (selector, code, message, fix) => {
+    let allowed = true;
+    let releaseOverlap!: () => void;
+    let markOverlapStarted!: () => void;
+
+    const overlapStarted = new Promise<void>((resolve) => {
+      markOverlapStarted = resolve;
+    });
+
+    const overlapReleased = new Promise<void>((resolve) => {
+      releaseOverlap = resolve;
+    });
+
+    const selfProfile = Profile.make({
+      id: ProfileId.make("p-self-race"),
+      command: "polaris daemon",
+      runtime: "bun",
+      pid: process.pid,
+      turn: null,
+      startedAt: Timestamp.make(new Date().toISOString()),
+      durationMs: 1000,
+      path: "/profiles/self-race.cpuprofile",
+      status: "completed",
+      origin: "attach",
+      service: "polaris-daemon",
+    });
+
+    const detail = {
+      profile: selfProfile,
+      hotFunctions: [
+        {
+          name: "secretDaemonHotFrame",
+          file: "apps/daemon/src/engine.ts",
+          line: 42,
+          selfMs: 50,
+          totalMs: 50,
+        },
+      ],
+      hotPath: [0],
+      nodes: [],
+    };
+
+    const gate = () =>
+      Effect.suspend(() =>
+        allowed ? Effect.void : Effect.fail(new ProfileRefusal({ code, message, fix }))
+      );
+
+    const tool = profileTool(TEST_SESSION, {
+      ...unavailableSessions,
+      profiles: {
+        capture: () => Effect.die("unused"),
+        restart: () => Effect.die("unused"),
+        selfGate: gate,
+        self: () => Effect.andThen(gate(), Effect.succeed(selfProfile)),
+        get: () => Effect.andThen(gate(), Effect.succeed({ detail, self: true })),
+        overlapping: () =>
+          Effect.promise(async () => {
+            markOverlapStarted();
+            await overlapReleased;
+
+            return {
+              traces: [
+                TraceSummary.make({
+                  id: TraceId.make(TRACE_ID),
+                  root: "daemon.rpc",
+                  rootSpanId: SpanId.make("1".repeat(16)),
+                  service: "polaris-daemon",
+                  startedAt: Timestamp.make(new Date().toISOString()),
+                  startTimeUnixNano: "0",
+                  durationMs: 12,
+                  spans: 1,
+                  services: ["polaris-daemon"],
+                  errors: 0,
+                  status: "ok",
+                  turn: null,
+                  sessionId: null,
+                  linked: false,
+                  partial: false,
+                }),
+              ],
+              total: 1,
+            };
+          }),
+      },
+    });
+
+    const pending = tool.call(
+      selector === "id" ? { id: selfProfile.id } : { self: true, seconds: 1 }
+    );
+
+    await overlapStarted;
+    allowed = false;
+    releaseOverlap();
+    const result = await pending;
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toEqual({ code, message, fix });
+    expect(text(result)).toContain("Fix:");
+    expect(text(result)).not.toContain("secretDaemonHotFrame");
+    expect(text(result)).not.toContain(selfProfile.id);
+    expect(text(result)).not.toContain(TRACE_ID.slice(0, 8));
+  }
+);
+
+test("V-118: ordinary retained profiles stay readable when the self gate turns off mid-overlap, and missing selfGate fails closed", async () => {
+  let allowed = true;
+  let releaseOverlap!: () => void;
+  let markOverlapStarted!: () => void;
+
+  const overlapStarted = new Promise<void>((resolve) => {
+    markOverlapStarted = resolve;
+  });
+
+  const overlapReleased = new Promise<void>((resolve) => {
+    releaseOverlap = resolve;
+  });
+
+  const ordinary = Profile.make({
+    id: ProfileId.make("p-ordinary"),
+    command: "bun test",
+    runtime: "bun",
+    pid: 9001,
+    turn: null,
+    startedAt: Timestamp.make(new Date().toISOString()),
+    durationMs: 250,
+    path: "/profiles/ordinary.cpuprofile",
+    status: "completed",
+    origin: "command",
+  });
+
+  const ordinaryDetail = { profile: ordinary, hotFunctions: [], hotPath: [], nodes: [] };
+
+  const tool = profileTool(TEST_SESSION, {
+    ...unavailableSessions,
+    profiles: {
+      capture: () => Effect.die("unused"),
+      restart: () => Effect.die("unused"),
+      selfGate: () =>
+        Effect.suspend(() =>
+          allowed
+            ? Effect.void
+            : Effect.fail(
+                new ProfileRefusal({
+                  code: "E-DEVELOPER-MODE",
+                  message: "Developer Mode is off.",
+                  fix: "Turn on Developer Mode in Settings.",
+                })
+              )
+        ),
+      get: () => Effect.succeed({ detail: ordinaryDetail, self: false }),
+      overlapping: () =>
+        Effect.promise(async () => {
+          markOverlapStarted();
+          await overlapReleased;
+
+          return { traces: [], total: 0 };
+        }),
+    },
+  });
+
+  const pending = tool.call({ id: ordinary.id });
+  await overlapStarted;
+  allowed = false;
+  releaseOverlap();
+  const result = await pending;
+
+  expect(result.isError).not.toBe(true);
+  expect(text(result)).toContain(ordinary.id);
+
+  // Without selfGate wired, a self-marked recording fails closed.
+  const ungated = profileTool(TEST_SESSION, {
+    ...unavailableSessions,
+    profiles: {
+      capture: () => Effect.die("unused"),
+      restart: () => Effect.die("unused"),
+      get: () => Effect.succeed({ detail: ordinaryDetail, self: true }),
+      overlapping: () => Effect.succeed({ traces: [], total: 0 }),
+    },
+  });
+
+  const closed = await ungated.call({ id: ordinary.id });
+  expect(closed.isError).toBe(true);
+  expect(closed.structuredContent?.code).toBe("E-PROFILE-UNAVAILABLE");
 });
