@@ -45,7 +45,7 @@ import {
   type ReportMetadata,
 } from "./index.ts";
 
-const INSTALL_ID = TelemetryInstallationId.make("b".repeat(64));
+const INSTALL_ID = TelemetryInstallationId.make("b".repeat(32));
 
 const META: ReportMetadata = {
   installationId: INSTALL_ID,

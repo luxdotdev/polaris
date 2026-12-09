@@ -34,17 +34,9 @@ const nonceHasher = (publicKeys: Uint8Array) => {
 };
 
 export const solveProofOfWork = async (
-  publicKeys: Uint8Array,
-  difficultyBits: number
+  publicKeys: Uint8Array
 ): Promise<InstallationProofOfWork> => {
-  if (
-    !Number.isInteger(difficultyBits) ||
-    difficultyBits < 0 ||
-    difficultyBits > INSTALLATION_POW_DIFFICULTY_BITS
-  ) {
-    throw new RangeError("Invalid Installation ID proof-of-work difficulty");
-  }
-
+  const difficultyBits = INSTALLATION_POW_DIFFICULTY_BITS;
   const hash = nonceHasher(publicKeys);
 
   for (let nonce = 0; nonce <= Number.MAX_SAFE_INTEGER; nonce++) {

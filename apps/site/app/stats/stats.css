@@ -1,0 +1,5 @@
+/* /stats is dark in either system appearance (DESIGN.md, T3): the site's light-dark() pairs resolve dark here. */
+.stats-dark {
+  color-scheme: dark;
+  --site-star: url("../../../../design/assets/icons/px-polaris-dark.svg");
+}

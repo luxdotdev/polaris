@@ -19,7 +19,7 @@ import {
 } from "@polaris/telemetry";
 import type { ReportMetadata } from "./index.ts";
 
-export const INSTALL_ID = TelemetryInstallationId.make("a".repeat(64));
+export const INSTALL_ID = TelemetryInstallationId.make("a".repeat(32));
 
 export const META: ReportMetadata = {
   installationId: INSTALL_ID,

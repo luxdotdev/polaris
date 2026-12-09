@@ -3,13 +3,8 @@ import { sha3_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 import { ml_dsa44 } from "@noble/post-quantum/ml-dsa.js";
 import { Schema } from "effect";
+import { solveProofOfWork, verifyProofOfWork } from "./proofOfWork.ts";
 import {
-  INSTALLATION_POW_DIFFICULTY_BITS,
-  solveProofOfWork,
-  verifyProofOfWork,
-} from "./proofOfWork.ts";
-import {
-  type GenerateIdentityOptions,
   InstallationId,
   InstallationIdentityPublic,
   type InstallationKeyPair,
@@ -51,17 +46,12 @@ export const installationIdOf = (publicKeys: InstallationPublicKeys): Installati
   return installationIdFromBytes(concatBytes(keys.ed25519, keys.mlDsa44));
 };
 
-export const generateInstallationIdentity = async (
-  options?: GenerateIdentityOptions
-): Promise<InstallationKeyPair> => {
+export const generateInstallationIdentity = async (): Promise<InstallationKeyPair> => {
   const ed = ed25519.keygen();
   const pq = ml_dsa44.keygen();
   const publicBytes = concatBytes(ed.publicKey, pq.publicKey);
 
-  const pow = await solveProofOfWork(
-    publicBytes,
-    options?.difficultyBits ?? INSTALLATION_POW_DIFFICULTY_BITS
-  );
+  const pow = await solveProofOfWork(publicBytes);
 
   return {
     installationId: installationIdFromBytes(publicBytes),

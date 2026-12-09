@@ -69,7 +69,7 @@ export const DEVICE_RPCS = {
   "memory.revise": "local",
   "memory.forget": "local",
   "telemetry.status": "device",
-  "telemetry.lastReport": "local",
+  "telemetry.lastReport": "device",
   "telemetry.installationIds": "local",
   "telemetry.resetInstallationIds": "local",
   hello: "device",
