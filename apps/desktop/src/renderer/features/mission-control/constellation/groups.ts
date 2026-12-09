@@ -16,6 +16,7 @@ import type {
   TaskData,
   TaskRow,
 } from "../../constellation/model/index.ts";
+import { loopState } from "../../constellation/model/loop/project.ts";
 import { ancestors, rootGroup } from "../../constellation/model/tree.ts";
 import { GROUPS_CAP, type GroupsLine, type GroupsOverflow, type LoopLine } from "../model/types.ts";
 
@@ -47,7 +48,7 @@ const binOf = (
   byId: ReadonlyMap<string, TaskData>,
   loops: ReadonlyMap<string, LoopData>
 ): Omit<Bin, "rows"> => {
-  const loopTask = ancestors(byId, row.task.id).find((t) => loops.has(t.id));
+  const loopTask = [row.task, ...ancestors(byId, row.task.id)].find((t) => loops.has(t.id));
   const loop = loopTask === undefined ? undefined : loops.get(loopTask.id);
 
   if (loopTask !== undefined && loop !== undefined)
@@ -70,22 +71,54 @@ const binsOf = (c: ConstellationData, rows: ReadonlyArray<TaskRow>): ReadonlyArr
     bins.set(at.key, bin);
   }
 
+  // A Loop with no Tasks in its Round still has its line.
+  for (const loop of loops.values()) {
+    const task = byId.get(loop.taskId);
+    const key = `loop\u0000${loop.taskId}`;
+
+    if (task !== undefined && !task.canceled && !bins.has(key))
+      bins.set(key, { key, id: task.id, name: task.title, loop, rows: [] });
+  }
+
   return [...bins.values()];
 };
 
 const allDone = (rows: ReadonlyArray<TaskRow>) => rows.every((r) => r.projection.state === "done");
 
-const count = (rows: ReadonlyArray<TaskRow>, bucket: TaskRow["look"]["bucket"]) =>
-  rows.filter((r) => r.look.bucket === bucket).length;
+type Bucket = TaskRow["look"]["bucket"];
+
+/** A Loop's own state over its Round's: "waiting" leaves the Round's Tasks to speak. */
+const ownState = (loop: LoopData, rows: ReadonlyArray<TaskRow>) =>
+  loopState(loop.status, allDone(rows) ? "done" : "waiting");
+
+/** What a Loop adds beyond its Tasks: handed up to you, stopped, or awaiting its exit check. */
+const ownBucket = (bin: Bin): Bucket | null => {
+  if (bin.loop === null) return null;
+  const own = ownState(bin.loop, bin.rows);
+
+  if (own === "blocked" && bin.loop.handedUpAt !== null) return "needs-you";
+
+  return own === "blocked" || own === "working" ? own : null;
+};
+
+const isDone = (bin: Bin) =>
+  bin.loop === null ? allDone(bin.rows) : ownState(bin.loop, bin.rows) === "done";
+
+const count = (bin: Bin, own: Bucket | null, bucket: Bucket) =>
+  bin.rows.filter((r) => r.look.bucket === bucket).length + (own === bucket ? 1 : 0);
 
 /** Most attention first: needs you, then blocked, in review, working; finished groups last. */
-const attention = (bin: Bin): ReadonlyArray<number> => [
-  count(bin.rows, "needs-you"),
-  count(bin.rows, "blocked"),
-  count(bin.rows, "review"),
-  count(bin.rows, "working"),
-  allDone(bin.rows) ? 0 : 1,
-];
+const attention = (bin: Bin): ReadonlyArray<number> => {
+  const own = ownBucket(bin);
+
+  return [
+    count(bin, own, "needs-you"),
+    count(bin, own, "blocked"),
+    count(bin, own, "review"),
+    count(bin, own, "working"),
+    isDone(bin) ? 0 : 1,
+  ];
+};
 
 const byAttention = (a: Bin, b: Bin) => {
   const left = attention(a);
@@ -166,6 +199,6 @@ export const cappedGroups = (c: ConstellationData, rows: ReadonlyArray<TaskRow>)
 
   return {
     groups: bins.slice(0, GROUPS_CAP).map(lineOf),
-    overflow: { groups: rest.length, done: rest.filter((b) => allDone(b.rows)).length },
+    overflow: { groups: rest.length, done: rest.filter(isDone).length },
   };
 };

@@ -8,6 +8,7 @@ import {
   type RailRow,
   TRUNK,
   type TaskRow,
+  type WellPart,
 } from "../../constellation/model/index.ts";
 import { railOf, recordOf, type Sessions } from "./rail.ts";
 
@@ -25,6 +26,14 @@ export interface DrillIn {
   readonly flat: boolean;
   /** Past the tab's large size: groups and parents start folded unless they need you. */
   readonly large: boolean;
+  /** Rows inside an open Loop, keyed by row: its well and return line. */
+  readonly wells: ReadonlyMap<string, WellPart>;
+  /** The deepest row, for the rail's geometry. */
+  readonly depth: number;
+  /** Every Task id on the rail, parents too, for the id lane. */
+  readonly ids: ReadonlyArray<string>;
+  /** Every leaf Task, for the progress strip. */
+  readonly tasks: ReadonlyArray<TaskRow>;
 }
 
 const asFlat = (row: TaskRow): TaskRow => ({ ...row, nested: false, tree: TRUNK });
@@ -43,9 +52,12 @@ export const drillIn = (
     rounds: options.rounds ?? new Map(),
   });
 
-  if (query === "") return { rows: rail.rows, flat: false, large: rail.large };
+  const { large, wells, depth, ids, tasks } = rail;
+  const geometry = { large, wells, depth, ids, tasks };
+
+  if (query === "") return { rows: rail.rows, flat: false, ...geometry };
 
   const rows = rail.rows.flatMap((row) => (row.kind === "task" ? [asFlat(row)] : []));
 
-  return { rows, flat: true, large: rail.large };
+  return { rows, flat: true, ...geometry };
 };

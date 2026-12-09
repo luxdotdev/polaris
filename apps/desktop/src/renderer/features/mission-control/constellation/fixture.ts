@@ -137,7 +137,7 @@ const LIVE_ATTEMPT: Partial<Record<Kind, Attempt["state"]>> = {
   blocked: "blocked",
 };
 
-const BLOCKED = { on: ["A1"], reason: "Needs the event schema" };
+const BLOCKED = { on: [APPROVING], reason: "Needs the bench numbers" };
 
 const attemptOf = (cell: Cell): ReadonlyArray<Attempt> => {
   const state = LIVE_ATTEMPT[cell.kind];
@@ -168,17 +168,17 @@ const VULNERABILITIES = ExitCondition.cases.Count.make({
   atMost: 0,
 });
 
-const loopTask = (spec: Parameters<typeof task>[0] & { readonly round?: number }) =>
+/** A Task inside a Loop, in one Round or (without `round`) in every Round. */
+export const loopTask = (spec: Parameters<typeof task>[0] & { readonly round?: number }) =>
   new Task(merged(task(spec), { loop: null, round: spec.round ?? null }));
+
+/** A Task that is a Loop until no open vulnerability ≥ Medium is left. */
+export const loopOwner = (spec: Parameters<typeof task>[0]) =>
+  new Task(merged(task(spec), { loop: { until: VULNERABILITIES, cap: 3 }, round: null }));
 
 /** L1 and its children: sweeps every Round, fixes in Rounds 1 and 2, the re-check waiting. */
 const loopTasks = [
-  new Task(
-    merged(task({ id: LOOP_TASK, title: "Security sweep", group: LOOP_GROUP }), {
-      loop: { until: VULNERABILITIES, cap: 3 },
-      round: null,
-    })
-  ),
+  loopOwner({ id: LOOP_TASK, title: "Security sweep", group: LOOP_GROUP }),
   loopTask({ id: "S1", title: "Sweep sign-in and sessions", group: LOOP_GROUP, parent: LOOP_TASK }),
   loopTask({ id: "S2", title: "Sweep uploads", group: LOOP_GROUP, parent: LOOP_TASK }),
   ...["X1", "X2", "X3"].map((id) =>
@@ -195,7 +195,8 @@ const loopTasks = [
   }),
 ];
 
-const inRound = (taskId: string, state: Attempt["state"], round: number, n = round) =>
+/** An Attempt made in a Loop's Round. */
+export const inRound = (taskId: string, state: Attempt["state"], round: number, n = round) =>
   new Attempt(merged(attempt({ taskId, state, minutes: 200 - round * 40, n }), { round }));
 
 const loopAttempts = [
@@ -269,8 +270,15 @@ const question = new ConstellationNotification({
   queuedAt: ago(4),
 });
 
-/** The 120-Task graph: 104 plain Tasks, nine in the Loop, two Gates and six ungrouped. */
-export const fixtureRecord = (): ConstellationRecord =>
+/** What a test adds to the graph: later Attempts win their Task; `loops` replaces the Loop. */
+export interface FixtureExtra {
+  readonly tasks?: ReadonlyArray<Task>;
+  readonly attempts?: ReadonlyArray<Attempt>;
+  readonly loops?: ReadonlyArray<Loop>;
+}
+
+/** The 120-Task graph: 103 plain Tasks, nine in the Loop, two Gates and six ungrouped. */
+export const fixtureRecord = (extra: FixtureExtra = {}): ConstellationRecord =>
   startedRecord(
     constellationOf({
       name: FIXTURE_NAME,
@@ -278,15 +286,19 @@ export const fixtureRecord = (): ConstellationRecord =>
         ...cells.map((cell) => task({ id: cell.id, title: titleOf(cell), group: cell.group })),
         ...loopTasks,
         ...looseTasks,
+        ...(extra.tasks ?? []),
       ],
-      attempts: [...cells.flatMap(attemptOf), ...loopAttempts],
-      loops: [loop],
+      attempts: [...cells.flatMap(attemptOf), ...loopAttempts, ...(extra.attempts ?? [])],
+      loops: [...(extra.loops ?? [loop])],
       pendingNotifications: [question],
     }),
     500
   );
 
-const entry = (
+/** The fixture's Loop with fields replaced (status, hand-up, Round). */
+export const fixtureLoop = (patch: Partial<Loop>): Loop => new Loop(merged(loop, patch));
+
+export const entry = (
   s: ReturnType<typeof session>,
   approvals: ReadonlyArray<ApprovalRequest> = []
 ): SessionEntry => ({
@@ -296,16 +308,23 @@ const entry = (
   subagents: [],
 });
 
-const approval = new ApprovalRequest({
-  id: RequestId.make("r-d1"),
-  sessionId: worker(APPROVING),
-  turnId: TurnId.make("t-d1"),
-  kind: "command",
-  title: "Run bun run bench",
-  detail: null,
-  options: [],
-  openedAt: ago(2),
-});
+/** An approval waiting in a session: a command by default, or a Secret Request. */
+export const approvalIn = (
+  sessionId: ApprovalRequest["sessionId"],
+  kind: ApprovalRequest["kind"] = "command"
+) =>
+  new ApprovalRequest({
+    id: RequestId.make(`r-${sessionId}`),
+    sessionId,
+    turnId: TurnId.make(`t-${sessionId}`),
+    kind,
+    title: "Run bun run bench",
+    detail: null,
+    options: [],
+    openedAt: ago(2),
+  });
+
+const approval = approvalIn(worker(APPROVING));
 
 /** The Lead's Host's sessions: the Lead, and D1's worker waiting on an approval. */
 export const fixtureSessions = (): ReadonlyMap<string, SessionEntry> =>

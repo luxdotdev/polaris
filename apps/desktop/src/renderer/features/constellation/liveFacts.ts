@@ -3,6 +3,8 @@
  * approvals), its Host's Connection State, and what its open feed shows it running.
  */
 import { Predicate } from "effect";
+import type { SessionEntry } from "../../store/hostModel.ts";
+import type { SessionData } from "../../store/plain.ts";
 import { type AppState, hostKeyOf, sessionKey } from "../../store/store.ts";
 import { slotHeldOf, slotWaitOf } from "../../store/hostResources.ts";
 import type { TurnView } from "../../store/sessionModel.ts";
@@ -20,6 +22,44 @@ import type { Signals } from "./state.ts";
 
 const percent = (used: number, window: number | null) =>
   window === null || window <= 0 ? null : Math.min(100, Math.round((used / window) * 100));
+
+/** How full a session's context is, 0–100; null when its window is unknown. */
+export const contextPercentOf = (session: SessionData | null): number | null => {
+  const usage = session?.contextUsage ?? null;
+
+  return usage === null ? null : percent(usage.usedTokens, usage.windowTokens);
+};
+
+export type SessionFacts = Pick<
+  WorkerFacts,
+  | "harness"
+  | "model"
+  | "contextPercent"
+  | "approvalSince"
+  | "approvalSecret"
+  | "stoppedWithoutClaiming"
+  | "subagents"
+>;
+
+/** What a worker's session summary tells: Harness, Model, context, its approval, a silent end. */
+export const sessionFactsOf = (
+  attempt: AttemptData,
+  entry: SessionEntry | undefined,
+  session: SessionData | null = entry?.session ?? null
+): SessionFacts => ({
+  harness: session?.harness ?? null,
+  model: session?.model ?? null,
+  contextPercent: contextPercentOf(session),
+  approvalSince: entry?.pendingApprovals[0]?.openedAt ?? null,
+  approvalSecret: entry?.pendingApprovals[0]?.kind === "secret",
+  stoppedWithoutClaiming: stoppedWithoutClaiming(attempt, session),
+  subagents: (entry?.subagents ?? []).map((s) => ({
+    id: s.id,
+    title: s.title,
+    agent: s.agent,
+    since: s.startedAt,
+  })),
+});
 
 /** What the worker's Turn in flight is running, from its live items. */
 const activityOf = (turn: TurnView | undefined): Activity | null => {
@@ -45,7 +85,10 @@ const AWAY = { reconnecting: "reconnecting", offline: "offline" } as const;
 const iso = (epochMs: number) => new Date(epochMs).toISOString();
 
 /** The Daemon's observations win field by field; a null one is unknown, so the session's stays. */
-const observedOver = (derived: WorkerFacts, observed: ProjectionData["liveness"]): WorkerFacts => {
+export const observedOver = (
+  derived: WorkerFacts,
+  observed: ProjectionData["liveness"]
+): WorkerFacts => {
   if (observed === null) return derived;
   const { current } = observed;
 
@@ -81,7 +124,6 @@ export const workerFactsFrom = (
     hostKey === null ? undefined : state.sessions[sessionKey(hostKey, attempt.sessionId)];
 
   const session = entry?.session ?? open?.session ?? null;
-  const usage = session?.contextUsage ?? null;
   const lastTurn = open?.turns.at(-1);
   const status = host?.status.state;
 
@@ -90,8 +132,7 @@ export const workerFactsFrom = (
 
   const derived: WorkerFacts = {
     ...NO_FACTS,
-    harness: session?.harness ?? null,
-    model: session?.model ?? null,
+    ...sessionFactsOf(attempt, entry, session),
     remoteHost,
     hostAway: status === "reconnecting" || status === "offline" ? AWAY[status] : null,
     // A worker waiting for a slot isn't running anything yet.
@@ -102,16 +143,6 @@ export const workerFactsFrom = (
     slotHeldSince: hostModel === undefined ? null : slotHeldOf(hostModel.resources, attempt),
     // An open feed that shows the brief's Turn knows it started; otherwise only the Daemon does.
     firstTurn: open?.turns.some((t) => t.turn.id === `${attempt.id}:start`) === true ? true : null,
-    contextPercent: usage === null ? null : percent(usage.usedTokens, usage.windowTokens),
-    approvalSince: entry?.pendingApprovals[0]?.openedAt ?? null,
-    approvalSecret: entry?.pendingApprovals[0]?.kind === "secret",
-    stoppedWithoutClaiming: stoppedWithoutClaiming(attempt, session),
-    subagents: (entry?.subagents ?? []).map((s) => ({
-      id: s.id,
-      title: s.title,
-      agent: s.agent,
-      since: s.startedAt,
-    })),
   };
 
   return { ...observedOver(derived, observed), ...signals.workers.get(attempt.id) };
