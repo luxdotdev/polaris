@@ -106,6 +106,8 @@ export * from "./inline.ts";
 
 export * from "./commitMessage.ts";
 
+export * from "./gitResults/index.ts";
+
 export * from "./models.ts";
 
 export * from "./review.ts";

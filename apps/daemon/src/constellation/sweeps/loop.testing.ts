@@ -1,5 +1,6 @@
 /** Paired Sweeps under a Loop, through the real deciders, for tests (ENG-1089). */
 import {
+  Attempt,
   AttemptCause,
   CheckReceipt,
   type ConstellationCommand,
@@ -26,7 +27,7 @@ import {
 } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { taskData } from "../data.ts";
+import { attemptData, taskData } from "../data.ts";
 import { acceptOf, claimOf, dispatchOf } from "../loop/loop.testing.ts";
 import { CLAUDE_PAIR, CODEX_PAIR, NEW, ONE, SR, SR1, SR2, TWO } from "./testing.ts";
 
@@ -57,7 +58,7 @@ const tasks = [
  * Loop L over the review Task SR. Round 1: both pairs accepted, SR-2's Claim with a failed
  * check, so L read it and began Round 2, where ONE works SR-1 again and TWO SR-2.
  */
-export const loopedReview = (through = 2, reviewed?: { readonly head: string }) => {
+export const loopedReview = (through = 2, reviewed?: { readonly head: string }, reuse = false) => {
   const events: Array<DomainEvent> = [];
   let record: ConstellationRecord | undefined;
 
@@ -133,8 +134,21 @@ export const loopedReview = (through = 2, reviewed?: { readonly head: string }) 
       step(...acceptOf(attempt, claimed.graph.attempts.find((a) => a.id === attempt.id)!.revision));
     }
 
-    one = draft(SR1, `w${round * 2 - 1}`, ONE, AttemptCause.cases.Followup.make({ ref: one.id }));
-    two = draft(SR2, `w${round * 2}`, TWO, AttemptCause.cases.Followup.make({ ref: two.id }));
+    const next = (previous: Attempt, label: string) => {
+      const attempt = draft(
+        previous.taskId,
+        label,
+        previous.sessionId,
+        AttemptCause.cases.Followup.make({ ref: previous.id })
+      );
+
+      return reuse
+        ? new Attempt({ ...attemptData(attempt), worktree: previous.worktree })
+        : attempt;
+    };
+
+    one = next(one, `w${round * 2 - 1}`);
+    two = next(two, `w${round * 2}`);
     current = dispatch(one, two);
   }
 

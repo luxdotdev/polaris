@@ -2,7 +2,13 @@
  * Which failed Turns stopped at a usage limit, so the session goes Limited rather than Failed.
  * The text reading is K-ENG's capacity classifier, without provider overload.
  */
-import type { HarnessKind, PlanLimit } from "@polaris/protocol";
+import {
+  claudePlanWindows,
+  planEvidenceAt,
+  type HarnessKind,
+  type PlanEvidence,
+  type PlanLimit,
+} from "@polaris/protocol";
 import { classifyFailure } from "../constellation/failureKind.ts";
 import { reachedWindows, resetOf } from "../constellation/liveness/limitWindows.ts";
 
@@ -14,7 +20,13 @@ const HIT_LIMIT = /\bhit your (usage )?limit\b/i;
 
 export interface UsageLimit {
   readonly resetsAt: string | null;
+  readonly fiveHourLimitAt?: string;
 }
+
+const claudeFiveHourEvidenceAt = (windows: ReadonlyArray<PlanLimit>) =>
+  windows.every((window) => window.provider === "claude" && window.kind === "five-hour")
+    ? windows.map(planEvidenceAt).sort().at(-1)
+    : undefined;
 
 /** True for text that names a usage limit (not an overload). */
 export const namesUsageLimit = (error: string | null): boolean =>
@@ -32,20 +44,23 @@ export const usageLimitOf = (input: {
   readonly model?: string | null;
   readonly connectedProviders?: ReadonlyArray<string> | null;
   readonly limits: ReadonlyArray<PlanLimit>;
+  readonly plans?: ReadonlyArray<PlanEvidence>;
   readonly now: string;
 }): UsageLimit | null => {
   if (input.hint === undefined && !namesUsageLimit(input.error)) return null;
 
-  return {
-    resetsAt:
-      input.hint?.resetsAt ??
-      resetOf(
-        reachedWindows(
-          { harness: input.harness, model: input.model ?? null },
-          input.limits,
-          Date.parse(input.now),
-          input.connectedProviders
-        )
-      ),
-  };
+  if (input.hint?.resetsAt != null) return { resetsAt: input.hint.resetsAt };
+
+  const windows = reachedWindows(
+    { harness: input.harness, model: input.model ?? null },
+    input.limits,
+    Date.parse(input.now),
+    input.connectedProviders,
+    claudePlanWindows(input.limits, input.plans).absent
+  );
+
+  const resetsAt = resetOf(windows);
+  const fiveHourLimitAt = input.hint === undefined ? claudeFiveHourEvidenceAt(windows) : undefined;
+
+  return fiveHourLimitAt === undefined ? { resetsAt } : { resetsAt, fiveHourLimitAt };
 };

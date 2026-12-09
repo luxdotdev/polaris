@@ -31,7 +31,7 @@ import { CommitIdentities } from "../coAuthors/identities.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
 import { suggestReply } from "./suggestedReplies.ts";
-import { UsageIndex } from "../usage/service.ts";
+import { emptyQuota, readQuota, UsageIndex } from "../usage/service.ts";
 import { Availability } from "../harness/availability/Availability.ts";
 import { namesUsageLimit, usageLimitOf } from "./limits.ts";
 import { worktreeIdFor } from "./decider.ts";
@@ -430,15 +430,15 @@ const make = (
             )?.connectedProviders ?? null)
           : null;
 
+      const snapshot = Option.isSome(usage) ? yield* readQuota(usage.value) : emptyQuota;
+
       return usageLimitOf({
         error: event.error,
         hint: event.limit,
         harness: record.session.harness,
         model: record.session.model,
         connectedProviders,
-        limits: Option.isSome(usage)
-          ? yield* usage.value.cachedPlanLimits ?? usage.value.planLimits
-          : [],
+        ...snapshot,
         now: at,
       });
     });

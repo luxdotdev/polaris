@@ -16,7 +16,7 @@ import { finalOpen, refuseFinalWaiting } from "./final.ts";
 import { foreignReceipt, receiptBelongsTo } from "./claimDraft.ts";
 import { finding, GraphDecision } from "./decision.ts";
 import { ask } from "./messages.ts";
-import { enclosingLoop, loopOf } from "./loop/model.ts";
+import { acceptanceLoop, dispatchLoop, enclosingLoop, loopOf } from "./loop/model.ts";
 import { routeHeld } from "./heldMessages.ts";
 import { isParent } from "./parents.ts";
 import { activeAttempt, latestAttempt, projectTask } from "./projections.ts";
@@ -147,13 +147,13 @@ export const startAttempt = (d: GraphDecision, taskId: TaskId, cause?: Attempt["
       ? AttemptCause.cases.Superseded.make({ ref: previous.id })
       : prepared.cause;
 
-  const holder = enclosingLoop(d.record.graph.tasks, taskId);
+  const dispatchedInLoop = dispatchLoop(d.record.graph, taskId);
 
   const draft = new Attempt({
     ...attemptData(prepared),
     cause: cause ?? superseded,
-    // An Attempt inside a Loop runs in that Loop's current Round (ADR 0122).
-    round: holder === undefined ? null : (loopOf(d.record.graph, holder.id)?.round ?? null),
+    round: dispatchedInLoop?.round ?? null,
+    dispatchedInLoop,
     startedAt: d.ctx.now,
   });
 
@@ -522,6 +522,7 @@ const accept = (
       attemptId: attempt.id,
       attemptRevision: attempt.revision + 1,
       mergedHead: action.mergedHead,
+      acceptedInLoop: acceptanceLoop(attempt),
       receipts,
       findings: d.ctx.mergeFindings ?? [],
       ...acceptedEvidence(weighed),

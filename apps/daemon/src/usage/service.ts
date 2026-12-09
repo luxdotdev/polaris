@@ -1,12 +1,13 @@
 /** The Usage index's service tag, apart from its implementation so the Daemon can load that on first use. */
 import type {
   HarnessKind,
+  PlanEvidence,
   PlanLimit,
   SessionId,
   UsageReport,
   UsageStreamItem,
 } from "@polaris/protocol";
-import { Context, type Effect, type Stream } from "effect";
+import { Context, Effect, type Stream, type SubscriptionRef } from "effect";
 import type { UsageHarness } from "./indexer.ts";
 import type { UsageResponseQuery, UsageResponses } from "./responses.ts";
 
@@ -24,6 +25,13 @@ export interface UsageQuery {
   readonly sessionId: SessionId | null;
 }
 
+export interface QuotaSnapshot {
+  readonly limits: ReadonlyArray<PlanLimit>;
+  readonly plans: ReadonlyArray<PlanEvidence>;
+}
+
+export const emptyQuota: QuotaSnapshot = { limits: [], plans: [] };
+
 export class UsageIndex extends Context.Service<
   UsageIndex,
   {
@@ -36,7 +44,17 @@ export class UsageIndex extends Context.Service<
     readonly changes: (userAccess?: () => boolean) => Stream.Stream<UsageStreamItem>;
     /** Persisted readings for dispatch; never refreshes sources. */
     readonly cachedPlanLimits?: Effect.Effect<ReadonlyArray<PlanLimit>>;
+    readonly cachedQuota?: Effect.Effect<QuotaSnapshot>;
+    readonly quotaVersion?: SubscriptionRef.SubscriptionRef<number>;
     /** The latest value of every Plan Limit window known (the Reviewer's near-limit note). */
     readonly planLimits: Effect.Effect<ReadonlyArray<PlanLimit>>;
   }
 >()("polaris/daemon/usage/UsageIndex") {}
+
+export const readQuota = (usage: UsageIndex["Service"]) => {
+  if (Object.hasOwn(usage, "cachedQuota") && usage.cachedQuota !== undefined)
+    return usage.cachedQuota;
+  const cached = Object.hasOwn(usage, "cachedPlanLimits") ? usage.cachedPlanLimits : undefined;
+
+  return Effect.map(cached ?? usage.planLimits, (limits) => ({ limits, plans: [] }));
+};

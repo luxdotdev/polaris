@@ -28,7 +28,7 @@ test("a tool run starts folded, lists its commands folded, and each opens on its
         kind: "run",
         id: "run-folds",
         items: [command("c1", "git status"), command("c2", "bun test")],
-        summary: "Ran 2 commands",
+        summary: [{ kind: "text", text: "Ran 2 commands" }],
       }}
       ctx={{ hue: "claude", onOpenDiff: () => {} }}
     />

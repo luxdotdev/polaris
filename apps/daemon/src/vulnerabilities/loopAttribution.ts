@@ -6,9 +6,9 @@ import {
   listed,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
-import { loopBaseline } from "./baseline.ts";
+import { loopBaseline, loopCountBasis } from "./baseline.ts";
 import { unchangedCode } from "./preExisting.ts";
-import { checkoutOf } from "./scope.ts";
+import { checkoutOf, sameCheckout, sweepInCheckout } from "./scope.ts";
 
 const checkoutPath = (model: ReadModel, graph: Constellation, id: WorktreeId | undefined) => {
   if (id === undefined) return model.workspaces.get(graph.workspaceId)?.path;
@@ -33,7 +33,7 @@ const checkoutsOf = (
     if (sweep === undefined) return undefined;
     const scope = checkoutOf(model, record.workspaceId, sweep.worktreeId);
 
-    if (scope.checkoutGeneration !== sweep.checkoutGeneration) return undefined;
+    if (!sweepInCheckout(sweep, scope)) return undefined;
     ids.add(sweep.worktreeId);
   }
 
@@ -49,11 +49,20 @@ export const loopAttribution = Effect.fnUntraced(function* (
   lead: WorktreeId | undefined
 ) {
   const records = listed(book);
-  const review = loopBaseline(graph, loop);
+  const baseline = loopBaseline(graph, loop);
+  const review = baseline?.review;
+  const acceptedChanges = baseline?.acceptedChanges ?? [];
+  const pinned = review === undefined ? [] : [review, ...acceptedChanges];
 
   const candidates = new Map(
     records.flatMap((v) => {
-      if (review === undefined || v.status !== "open" || !hasVerifiedAttribution(v)) return [];
+      if (
+        !baseline?.complete ||
+        review === undefined ||
+        v.status !== "open" ||
+        !hasVerifiedAttribution(v)
+      )
+        return [];
       const ids = checkoutsOf(model, book, v, lead);
 
       return ids === undefined ? [] : [[v, ids]];
@@ -74,15 +83,18 @@ export const loopAttribution = Effect.fnUntraced(function* (
 
       if (cwd === undefined || review === undefined) return Effect.void;
 
-      return Effect.map(unchangedCode(cwd, review.base, locations, review.head), (classify) => {
-        if (classify !== undefined) verified.set(id, classify);
+      const scope = checkoutOf(model, graph.workspaceId, id);
+
+      return Effect.map(unchangedCode(cwd, review.base, locations, pinned), (classify) => {
+        if (classify !== undefined && sameCheckout(scope, checkoutOf(model, graph.workspaceId, id)))
+          verified.set(id, classify);
       });
     },
     { concurrency: 2, discard: true }
   ).pipe(Effect.timeoutOption("4 seconds"));
 
   return {
-    head: review?.head ?? null,
+    basis: loopCountBasis(baseline),
     records: records.map((v) => ({
       id: v.id,
       status: v.status,

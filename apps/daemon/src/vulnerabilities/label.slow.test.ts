@@ -224,8 +224,9 @@ const expectReachCount = async (
   outside: string,
   base: string,
   head: string,
-  inherited: string,
-  affected: string
+  first: string,
+  affected: string,
+  firstLabel = true
 ) => {
   const { events, firstDispatch } = loopedReview(2, { head });
 
@@ -234,14 +235,14 @@ const expectReachCount = async (
       yield* registered(root, outside, root);
       yield* commit(placed(events.slice(0, firstDispatch), root, head, base));
       yield* start(TWO);
-      yield* found(TWO, inherited, 1);
+      yield* found(TWO, first, 1);
       const result = yield* found(TWO, affected, 1);
 
       expect({
-        inheritedLabel: result.vulnerabilities.get(v(1))?.preExisting === true,
+        firstLabel: result.vulnerabilities.get(v(1))?.preExisting === true,
         affectedLabel: result.vulnerabilities.get(v(2))?.preExisting === true,
         count: (yield* count)?.count,
-      }).toEqual({ inheritedLabel: true, affectedLabel: false, count: 1 });
+      }).toEqual({ firstLabel, affectedLabel: false, count: firstLabel ? 1 : 2 });
     })
   );
 };
@@ -314,7 +315,7 @@ test(
       write(root, "consumer.ts", "export const candidate = `./${'values'}`;\n");
       const head = await commitAll(root, "Add a relative template candidate");
 
-      await expectReachCount(root, outside, base, head, "README.md", "values.ts");
+      await expectReachCount(root, outside, base, head, "README.md", "values.ts", false);
     }),
   HEAVY_GIT_MS
 );
@@ -325,8 +326,8 @@ test.each(["--skip-worktree", "--assume-unchanged"])(
     repo(async (root, outside) => {
       write(root, "provider.ts", "export const value = 42;\n");
       const base = await commitAll(root, "Add an existing provider");
-      write(root, "README.md", "Updated notes\n");
-      const head = await commitAll(root, "Update the reviewed notes");
+      write(root, "banner.ts", "export const title = 'Example';\n");
+      const head = await commitAll(root, "Add an unrelated banner");
       await gitText(root, ["update-index", flag, "--", "consumer.ts"]);
       write(
         root,
@@ -347,6 +348,7 @@ test.each([
     "import { value1 } from './values';\nexport const enabled = value1;\n",
     "import { value } from './provider';\nexport const enabled = value;\n",
     "values.ts",
+    true,
   ],
   [
     "cited file",
@@ -354,6 +356,7 @@ test.each([
     "export const value = 1;\n",
     "export const value = 2;\n",
     "values.ts",
+    true,
   ],
   [
     "unreadable caller",
@@ -361,10 +364,11 @@ test.each([
     "export const enabled = false;\n",
     "binary\0caller\n",
     "README.md",
+    false,
   ],
 ])(
   "V-76: a committed %s restored to its base in the checkout still counts",
-  (_case, path, before, after, inherited) =>
+  (_case, path, before, after, first, firstLabel) =>
     repo(async (root, outside) => {
       write(root, "provider.ts", "export const value = 1;\n");
       write(root, path, before);
@@ -374,7 +378,7 @@ test.each([
       write(root, path, before);
       expect(await gitText(root, ["diff", "--name-only", base, "--", path])).toBe("");
 
-      await expectReachCount(root, outside, base, head, inherited, "provider.ts");
+      await expectReachCount(root, outside, base, head, first, "provider.ts", firstLabel);
     }),
   HEAVY_GIT_MS
 );
@@ -433,13 +437,13 @@ test.each(["./not-found", "./provider.custom"])(
       );
       const head = await commitAll(root, "Use an unresolved local value provider");
 
-      await expectReachCount(root, outside, base, head, "README.md", "values.ts");
+      await expectReachCount(root, outside, base, head, "README.md", "values.ts", false);
     }),
   HEAVY_GIT_MS
 );
 
 test(
-  "V-76: an uncertain import in a reached module does not affect an unrelated module",
+  "V-76: an uncertain import in a reached module withholds attribution for unrelated modules",
   () =>
     repo(async (root, outside) => {
       write(
@@ -455,7 +459,7 @@ test(
       );
       const head = await commitAll(root, "Call the provider");
 
-      await expectReachCount(root, outside, base, head, "values.ts", "provider.ts");
+      await expectReachCount(root, outside, base, head, "values.ts", "provider.ts", false);
     }),
   HEAVY_GIT_MS
 );
@@ -525,7 +529,7 @@ test(
       const other = [location("values.ts", 5)];
       const classify = await Effect.runPromise(unchangedCode(root, base, [...uncertain, ...other]));
 
-      expect([classify?.(uncertain), classify?.(other)]).toEqual([false, true]);
+      expect([classify?.(uncertain), classify?.(other)]).toEqual([false, false]);
     }),
   HEAVY_GIT_MS
 );
@@ -545,7 +549,7 @@ test(
         unchangedCode(root, base, [...uncertain, ...unrelated])
       );
 
-      expect([classify?.(uncertain), classify?.(unrelated)]).toEqual([false, true]);
+      expect([classify?.(uncertain), classify?.(unrelated)]).toEqual([false, false]);
       const { events, firstDispatch } = loopedReview(2, { head });
 
       await run(
@@ -553,10 +557,12 @@ test(
           yield* registered(root, outside, root);
           yield* commit(placed(events.slice(0, firstDispatch), root, head, base));
           yield* start(TWO);
-          const result = yield* found(TWO, "values.ts", 5);
+          yield* found(TWO, "values.ts", 5);
+          const result = yield* found(TWO, "README.md", 1);
 
           expect(result.vulnerabilities.get(v(1))?.preExisting).not.toBe(true);
-          expect((yield* count)?.count).toBe(1);
+          expect(result.vulnerabilities.get(v(2))?.preExisting).not.toBe(true);
+          expect((yield* count)?.count).toBe(2);
         })
       );
     }),
@@ -564,7 +570,7 @@ test(
 );
 
 test(
-  "V-76: an unreadable changed source cannot verify reach for source findings",
+  "V-76: an unreadable changed source cannot verify reach for any Code location",
   () =>
     repo(async (root, _outside, base) => {
       write(root, "consumer.ts", "unreadable\0source\n");
@@ -575,7 +581,7 @@ test(
         unchangedCode(root, base, [...uncertain, ...unrelated])
       );
 
-      expect([classify?.(uncertain), classify?.(unrelated)]).toEqual([false, true]);
+      expect([classify?.(uncertain), classify?.(unrelated)]).toEqual([false, false]);
     }),
   HEAVY_GIT_MS
 );
@@ -653,12 +659,14 @@ test(
 test(
   "the same changed Worktree keeps one untouched finding labelled while the changed finding counts",
   () =>
-    repo(async (root, outside, changeBase) => {
+    repo(async (root, outside) => {
+      write(root, "banner.ts", "export const title = 'Example';\n");
+      const changeBase = await commitAll(root, "Add an unrelated banner");
       write(root, "consumer.ts", "export const enabled = true;\n");
       const head = await commitAll(root, "Enable the new behavior");
       const cwd = join(outside, "worker");
       await gitText(root, ["worktree", "add", "--detach", cwd]);
-      write(cwd, "README.md", "Unrelated work in progress\n");
+      write(cwd, "banner.ts", "export const title = 'Draft';\n");
       const id = worktreeIdFor(cwd);
       const { events, firstDispatch } = loopedReview(2, { head });
       const running = placed(events.slice(0, firstDispatch), cwd, head, changeBase);

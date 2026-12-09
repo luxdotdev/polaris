@@ -13,11 +13,18 @@ export const stateChanged = (
   state: SessionState,
   reason: string | null = null,
   resetsAt: string | null = null,
-  resetSeat: string | null = null
-): DomainEvent =>
-  state === "limited"
-    ? DomainEvent.cases.SessionStateChanged.make({ sessionId, state, reason, resetsAt, resetSeat })
-    : DomainEvent.cases.SessionStateChanged.make({ sessionId, state, reason });
+  resetSeat: string | null = null,
+  fiveHourLimitAt?: string
+): DomainEvent => {
+  const base = { sessionId, state, reason };
+
+  if (state !== "limited") return DomainEvent.cases.SessionStateChanged.make(base);
+  const limited = { ...base, resetsAt, resetSeat };
+
+  return DomainEvent.cases.SessionStateChanged.make(
+    fiveHourLimitAt === undefined ? limited : { ...limited, fiveHourLimitAt }
+  );
+};
 
 export const endTurn = (
   turn: Turn,

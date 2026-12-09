@@ -62,6 +62,10 @@ describe("PlanLimitReporter", () => {
       PlanLimitSink,
       PlanLimitSink.of({
         report: (l) => Effect.sync(() => sent.push(l)),
+        reportSnapshot: (windows) =>
+          Effect.sync(() => {
+            sent.push(...windows);
+          }),
         noFiveHour: () => Effect.void,
       })
     );

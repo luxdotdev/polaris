@@ -121,15 +121,29 @@ module vulnerabilities_model {
   pure def currentVulnerabilityCount(readingRevision: int, journalRevision: int): bool =
     readingRevision == journalRevision
 
-  pure def unpairedInLoop(attempt: { worker: int, checkout: Checkout, started: int, ended: int },
-                          sweep: { worker: int, checkout: Checkout, started: int }): bool =
-    sweep.worker == attempt.worker and sweep.checkout == attempt.checkout and sweep.started >= attempt.started
+  type LoopOrigin = { constellation: int, loop: int, round: int }
+
+  pure def workerSweepOrigin(attempt: { worker: int, checkout: Checkout, started: int, ended: int, origin: LoopOrigin },
+                             sweep: { worker: int, checkout: Checkout, started: int }): LoopOrigin =
+    if (sweep.worker == attempt.worker and sweep.checkout == attempt.checkout and sweep.started >= attempt.started)
+      attempt.origin
+    else { constellation: 0, loop: 0, round: 0 }
+
+  /** A stamped worker Sweep does not need its checkout once it has been recorded. */
+  pure def unpairedInLoop(origin: LoopOrigin, constellation: int, loop: int): bool =
+    origin.constellation == constellation and origin.loop == loop
 
   pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
     r.open and r.severity >= threshold and not(verifiedLabel(r))
 
   pure def reportedAtExit(r: ScopedRecord): bool =
     r.open and (r.severity == 1 or verifiedLabel(r))
+
+  type AcceptedChange = { loop: int, round: int, base: int, head: int }
+
+  /** Replay freezes membership at Accept, including for events written before it was stamped. */
+  pure def acceptedChanges(acceptances: Set[AcceptedChange], loop: int): Set[(int, int)] =
+    acceptances.filter(a => a.loop == loop and a.base != a.head).map(a => (a.base, a.head))
 
   pure val MAX_SWEEPS = 6
   pure val MAX_FIXES = 2
@@ -628,6 +642,16 @@ module vulnerabilities {
     not(reportedAtExit({ ...previous, open: false })),
   })
 
+  run countUsesAcceptanceMembershipAcrossRoundsTest = init.expect({
+    val accepted = Set(
+      { loop: 1, round: 1, base: 10, head: 11 },
+      { loop: 1, round: 2, base: 12, head: 13 },
+      { loop: 1, round: 2, base: 13, head: 13 },
+      { loop: 2, round: 1, base: 20, head: 21 },
+    )
+    acceptedChanges(accepted, 1) == Set((10, 11), (12, 13))
+  })
+
   run legacyObservationsCannotExemptALabelledRecordTest = init.expect(and {
     afterFind(previous, false, false).preExisting,
     blocksLoop(afterFind(previous, false, false), 2),
@@ -640,11 +664,21 @@ module vulnerabilities {
     currentVulnerabilityCount(3, 3),
   })
 
-  run workerSweepsCountAfterAnAttemptEndsButNotFromAnotherCheckoutTest = init.expect(and {
-    unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 4 }),
-    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: initial, started: 4 })),
-    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 0 })),
-    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: { ...sibling, generation: 1 }, started: 4 })),
+  run workerSweepsCountAfterAnAttemptEndsAndItsCheckoutIsReplacedTest = init.expect({
+    val attempt = { worker: 1, checkout: sibling, started: 1, ended: 3,
+                    origin: { constellation: 1, loop: 2, round: 3 } }
+    val sweep = { worker: 1, checkout: sibling, started: 4 }
+    val origin = workerSweepOrigin(attempt, sweep)
+    val replacement = { ...sibling, generation: 1 }
+    and {
+      origin.round == 3,
+      unpairedInLoop(origin, 1, 2),
+      not(unpairedInLoop(origin, 2, 2)),
+      not(unpairedInLoop(origin, 1, 3)),
+      not(unpairedInLoop(workerSweepOrigin(attempt, { ...sweep, checkout: replacement }), 1, 2)),
+      not(unpairedInLoop(workerSweepOrigin(attempt, { ...sweep, checkout: initial }), 1, 2)),
+      not(unpairedInLoop(workerSweepOrigin(attempt, { ...sweep, started: 0 }), 1, 2)),
+    }
   })
 
   run fixedNeedsAnotherModelOrHarnessTest = recorded
