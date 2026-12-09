@@ -256,6 +256,14 @@ const notifyText = (outcome: NotifyOutcome) =>
           "Next: Continue.",
         ])
       ),
+    Suppressed: () =>
+      Effect.fail(
+        rejection(
+          "E-NOTIFY-ROUTED",
+          "This turn cannot notify the user directly",
+          "Use message_user on a Watch Turn, or ask through the Navigator as the Lead."
+        )
+      ),
     NotFound: () =>
       Effect.fail(
         rejection("E-SESSION", "This session can't notify", "Continue without notifying.")
@@ -297,7 +305,7 @@ export const notifyTool = (
   return {
     name: "notify",
     description:
-      "Send the user a notification on their desktop and phone: a short title and an optional body. Use it for news the user would want while away (done, blocked, needs a decision), not for progress. Polaris already notifies the user of your questions to them, approvals and handed-up Claims; don't repeat those. At most one every 30s per session.",
+      "Send the user a notification on their desktop and phone: a short title and an optional body. Use it for news the user would want while away (done, blocked, needs a decision), not for progress. Polaris already notifies the user of your questions to them, approvals and handed-up Claims; don't repeat those. At most one every 30s per session. A Lead with a Navigator uses ask; a Watch Turn uses message_user except on its final outcome turn.",
     inputSchema: withRequestId(jsonSchema(NotifyInputSchema)),
     call: (input) =>
       Effect.runPromise(

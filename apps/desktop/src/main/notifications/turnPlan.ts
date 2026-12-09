@@ -127,6 +127,7 @@ interface Completion {
 const notifies = ({ turn, track, input }: Completion) =>
   !(input.windowFocused && onScreen(turn, input.summary)) &&
   turn.digestStarted !== true &&
+  turn.quiet !== true &&
   longEnough(turn, track, input.minDurationMs ?? null);
 
 interface Step {

@@ -709,6 +709,8 @@ export class ConstellationSummary extends Schema.Class<ConstellationSummary>(
   hostId: HostId,
   leadSessionId: SessionId,
   navigatorSessionId: optionalNullable(SessionId),
+  /** Navigator setting captured at start; absent on older Daemons. */
+  navigatorEnabled: Schema.optionalKey(Schema.Boolean),
   name: Schema.NonEmptyString,
   state: ConstellationState,
   createdAt: Timestamp,
@@ -721,6 +723,7 @@ export const constellationSummaryOf = (c: Constellation): ConstellationSummary =
     hostId: c.hostId,
     leadSessionId: c.leadSessionId,
     navigatorSessionId: c.navigatorSessionId,
+    navigatorEnabled: c.settings.navigator === true,
     name: c.name,
     state: c.state,
     createdAt: c.createdAt,

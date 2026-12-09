@@ -6,6 +6,11 @@
 import {
   type AgentSession,
   type ApprovalRequest,
+  type ConstellationListings,
+  constellationListings,
+  foldConstellationListings,
+  navigatedLeads,
+  requestNotifies,
   CELESTIAL_PLANETS,
   type DomainEvent,
   harnessEntry,
@@ -37,11 +42,15 @@ type Line = Omit<LiveLine, "session" | "harness">;
 
 type Need = Omit<LiveNeed, "session" | "harness">;
 
+type TrackedNeed = Need & { readonly requestKind: ApprovalRequest["kind"] };
+
 export interface SliceState {
   readonly synchronized: boolean;
   readonly sessions: ReadonlyMap<string, Tracked>;
   readonly step: Line | null;
-  readonly needs: ReadonlyMap<string, Need>;
+  readonly needs: ReadonlyMap<string, TrackedNeed>;
+  readonly listings: ConstellationListings;
+  readonly quietLeads: ReadonlySet<string>;
 }
 
 export const emptySlice: SliceState = {
@@ -49,6 +58,8 @@ export const emptySlice: SliceState = {
   sessions: new Map(),
   step: null,
   needs: new Map(),
+  listings: constellationListings(),
+  quietLeads: new Set(),
 };
 
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
@@ -66,7 +77,8 @@ const tracked = (session: AgentSession): Tracked => ({
       : null,
 });
 
-const needOf = (request: ApprovalRequest, cwd: string): Need => ({
+const needOf = (request: ApprovalRequest, cwd: string): TrackedNeed => ({
+  requestKind: request.kind,
   at: seconds(request.openedAt),
   sessionId: request.sessionId,
   line: request.kind === "command" ? commandLine(request.title, [cwd]) : request.title,
@@ -100,7 +112,10 @@ const withSession = (state: SliceState, sessionId: string, change: (s: Tracked) 
   return { ...state, sessions };
 };
 
-const withNeeds = (state: SliceState, change: (needs: Map<string, Need>) => void): SliceState => {
+const withNeeds = (
+  state: SliceState,
+  change: (needs: Map<string, TrackedNeed>) => void
+): SliceState => {
   const needs = new Map(state.needs);
   change(needs);
 
@@ -152,9 +167,12 @@ export const sliceItem = (state: SliceState, item: HostStreamItem): SliceState =
     Match.tagsExhaustive({
       Snapshot: (snapshot): SliceState => {
         const users = snapshot.sessions.filter((summary) => isUsers(summary.session));
+        const listings = constellationListings(snapshot.constellations);
 
         return {
           synchronized: false,
+          listings,
+          quietLeads: navigatedLeads(listings),
           sessions: new Map(users.map((s) => [s.session.id, tracked(s.session)])),
           step: null,
           needs: new Map(
@@ -165,9 +183,27 @@ export const sliceItem = (state: SliceState, item: HostStreamItem): SliceState =
         };
       },
       Synchronized: (): SliceState => ({ ...state, synchronized: true }),
-      Event: ({ envelope }) => applyEvent(state, envelope.event, envelope.occurredAt),
+      Event: ({ envelope }) => {
+        const listings = foldConstellationListings(state.listings, envelope.event);
+
+        const next =
+          listings === state.listings
+            ? state
+            : { ...state, listings, quietLeads: navigatedLeads(listings) };
+
+        return applyEvent(next, envelope.event, envelope.occurredAt);
+      },
     })
   );
+
+export const visibleNeeds = (state: SliceState): ReadonlyArray<Need> => {
+  const needs: Array<Need> = [];
+
+  for (const { requestKind, ...need } of state.needs.values())
+    if (requestNotifies(state.quietLeads.has(need.sessionId), requestKind)) needs.push(need);
+
+  return needs;
+};
 
 /** The slice without `seq`, which the notifier sets as it sends. */
 export type SliceContent = Omit<HostSlice, "seq">;
@@ -197,7 +233,8 @@ export const renderSlice = (
   );
 
   const starts = working.map((s) => s.since);
-  const oldest = [...state.needs.values()].sort((a, b) => a.at - b.at)[0];
+  const needs = visibleNeeds(state);
+  const oldest = needs.toSorted((a, b) => a.at - b.at)[0];
 
   return {
     v: 1,
@@ -207,7 +244,7 @@ export const renderSlice = (
     since: starts.length === 0 ? null : Math.min(...starts),
     step: state.step === null ? null : named(state.step),
     need: oldest === undefined ? null : named(oldest),
-    needs: state.needs.size,
+    needs: needs.length,
     celestials: working
       .sort((a, b) => b.since - a.since)
       .slice(0, MAX_LIVE_CELESTIALS)
@@ -217,4 +254,4 @@ export const renderSlice = (
 
 /** Whether `state` has a request `sent` didn't: a Needs You goes out at once, with an alert. */
 export const opensNeed = (sent: ReadonlySet<string>, state: SliceState): boolean =>
-  [...state.needs.keys()].some((id) => !sent.has(id));
+  visibleNeeds(state).some(({ requestId }) => !sent.has(requestId));

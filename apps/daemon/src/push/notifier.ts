@@ -26,12 +26,17 @@ import {
   type PlanState,
   planItem,
   planSettled,
+  pushStillNotifies,
   type Push,
   restoredNeeds,
 } from "./plan.ts";
 
 /** What the plan reads beyond the base Host stream. */
-const PUSH_CAPABILITIES: ReadonlyArray<Capability> = ["session.notify", "constellation"];
+const PUSH_CAPABILITIES: ReadonlyArray<Capability> = [
+  "session.notify",
+  "constellation",
+  "constellation.navigator",
+];
 
 /** Whether Polaris started Turn `turnId` to deliver a digest; a steered digest starts none. */
 export const isDigestTurn = (model: ReadModel, turnId: TurnId): boolean =>
@@ -150,7 +155,7 @@ export const PushNotifier = Layer.effectDiscard(
       });
 
     const wake = (pushes: ReadonlyArray<Push>) => {
-      for (const push of pushes) runFork(wakeOwner(push));
+      for (const push of pushes) if (pushStillNotifies(plan, push)) runFork(wakeOwner(push));
     };
 
     // A Contributor's devices hear of a Needs You at once: the owner's presence isn't theirs.
@@ -236,7 +241,8 @@ export const PushNotifier = Layer.effectDiscard(
         if (settled === null || !plan.synchronized) return;
         const failure = yield* events.attemptFailure(settled.constellationId, settled.attemptId);
 
-        if (failure !== null) send([attemptFailed(failure, contextNow())]);
+        if (failure !== null && !plan.quietLeads.has(failure.leadSessionId))
+          send([attemptFailed(failure, contextNow())]);
       });
 
     const stop = () => {

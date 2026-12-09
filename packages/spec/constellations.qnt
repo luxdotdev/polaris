@@ -702,6 +702,10 @@ module constellations {
   pure val DIGEST_CEILING = 1800000
   pure def retryId(v: View): int = if (v.retryTurns.intersect(v.unwatched) != Set()
     or v.retryQuestions.exists(id => unanswered(v, id)) or v.retrySignal) v.retryWatch else -1
+  // Read-only notification policy; the stream projection never changes the Session State.
+  pure def quietLead(v: View, navigatorEnabled: bool, session: int): bool =
+    navigatorEnabled and v.navigator >= 0 and v.lead == session and v.state != "completed" and v.state != "archived"
+
   pure def watchRecipient(v: View): int = if (v.finalNav >= 0) v.finalNav else v.navigator
   pure def watchDue(v: View, at: int): bool = v.finalNav >= 0 or v.navSignal > 0 or v.routed != Set()
     or v.replyTurns.intersect(v.unwatched) != Set()

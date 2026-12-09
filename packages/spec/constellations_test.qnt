@@ -482,6 +482,11 @@ module constellations_test {
   // --- Navigator (ADR 0124) ---
   action navigated = base.then(attachNavigator(3)).expect(view.navigator == 3 and oneLead and safety)
   action asked = navigated.then(start(0, 1, -1)).then(askUser(0, 1)).expect(askKind(view, 1) == "navigator_question" and safety)
+  run leadNotificationsFollowCurrentAttachmentTest = base.expect(not(quietLead(view, true, 0)))
+    .then(attachNavigator(3)).expect(quietLead(view, true, 0) and not(quietLead(view, false, 0)) and not(quietLead(view, true, 3)))
+    .then(handover(2)).expect(quietLead(view, true, 2) and not(quietLead(view, true, 0)))
+    .then(setState("completed")).expect(not(quietLead(view, true, 2)) and safety)
+
   run navigatorAttachesOnceAndNeverAsTheLeadTest = init.then(attachNavigator(0)).expect(view.navigator == -1 and safety)
     .then(attachNavigator(3)).expect(view.navigator == 3 and view.lead == 0 and safety)
     .then(attachNavigator(2)).expect(view.navigator == 3 and log.length() == 1 and safety)

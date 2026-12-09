@@ -6,6 +6,12 @@
 import {
   type AgentSession,
   type ApprovalRequest,
+  attentionRequests,
+  type ConstellationListings,
+  constellationListings,
+  foldConstellationListings,
+  navigatedLeads,
+  sessionNeedsYou,
   type Capability,
   type DomainEvent,
   type HostStreamItem,
@@ -31,6 +37,8 @@ export const stateFields = (
 export interface SessionEntry {
   readonly session: Session;
   readonly pendingApprovals: ReadonlyArray<ApprovalRequest>;
+  /** The Lead's Navigator handles its questions; use sessionNeedsYou for badges. */
+  readonly quietLead?: boolean;
   /** The latest Turn's prompt, cut short; null before the first Turn. */
   readonly lastTurnPreview: string | null;
 }
@@ -52,7 +60,7 @@ export interface HostView {
   readonly sessions: ReadonlyArray<SessionEntry>;
   /** The archived sessions, most recently updated first; workers' left out. */
   readonly archived: ReadonlyArray<SessionEntry>;
-  /** Every session's pending approvals, workers' included, oldest first. */
+  /** Requests that need the user, workers' included, oldest first. */
   readonly approvals: ReadonlyArray<ApprovalRequest>;
 }
 
@@ -62,6 +70,7 @@ export interface HostState {
   readonly synchronized: boolean;
   readonly workspaces: ReadonlyMap<string, Workspace>;
   readonly sessions: ReadonlyMap<string, SessionEntry>;
+  readonly listings: ConstellationListings;
 }
 
 export const emptyHostState: HostState = {
@@ -70,6 +79,7 @@ export const emptyHostState: HostState = {
   synchronized: false,
   workspaces: new Map(),
   sessions: new Map(),
+  listings: constellationListings(),
 };
 
 const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
@@ -186,6 +196,7 @@ export const applyHostItem = (state: HostState, item: HostStreamItem): HostState
         sequence: snapshot.sequence,
         synchronized: false,
         workspaces: new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace])),
+        listings: constellationListings(snapshot.constellations),
         sessions: new Map(
           snapshot.sessions.map((summary) => [
             summary.session.id,
@@ -200,13 +211,14 @@ export const applyHostItem = (state: HostState, item: HostStreamItem): HostState
       Event: ({ envelope }) =>
         envelope.sequence <= state.sequence
           ? state
-          : { ...fold(envelope.event)(state, envelope.occurredAt), sequence: envelope.sequence },
+          : {
+              ...fold(envelope.event)(state, envelope.occurredAt),
+              sequence: envelope.sequence,
+              listings: foldConstellationListings(state.listings, envelope.event),
+            },
       Synchronized: ({ sequence }): HostState => ({ ...state, sequence, synchronized: true }),
     })
   );
-
-const needsYou = (entry: SessionEntry) =>
-  entry.session.state === "needs-you" || entry.pendingApprovals.length > 0;
 
 export const hostView = (
   state: HostState,
@@ -218,7 +230,11 @@ export const hostView = (
     b.session.updatedAt.localeCompare(a.session.updatedAt)
   );
 
-  const active = newestFirst.filter((entry) => entry.session.state !== "archived");
+  const quiet = navigatedLeads(state.listings);
+
+  const active = newestFirst
+    .filter((entry) => entry.session.state !== "archived")
+    .map((entry) => (quiet.has(entry.session.id) ? { ...entry, quietLead: true } : entry));
 
   return {
     ...host,
@@ -226,12 +242,12 @@ export const hostView = (
     error: null,
     capabilities,
     workspaces: [...state.workspaces.values()].filter((workspace) => !workspace.hidden),
-    sessions: active.filter((entry) => !isWorkerSession(entry.session) || needsYou(entry)),
+    sessions: active.filter((entry) => !isWorkerSession(entry.session) || sessionNeedsYou(entry)),
     archived: newestFirst.filter(
       (entry) => entry.session.state === "archived" && !isWorkerSession(entry.session)
     ),
     approvals: active
-      .flatMap((entry) => entry.pendingApprovals)
+      .flatMap(attentionRequests)
       .sort((a, b) => a.openedAt.localeCompare(b.openedAt)),
   };
 };
