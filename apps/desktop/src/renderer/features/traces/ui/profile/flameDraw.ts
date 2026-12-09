@@ -1,5 +1,5 @@
 /**
- * Paints the flame chart (DESIGN.md, Traces → Profile): 20px frames tinted by where their code
+ * Paints the flame chart (DESIGN.md, Traces → Profile): frames 22, 20 or 16px tall by density, tinted by where their code
  * lives, the selected one filled `text-default` with its label in the ground colour, and the trace's
  * overlapping range as a line above the frames. Only frames at least half a pixel wide are drawn.
  */
@@ -9,7 +9,10 @@ import { placeLabel } from "../../model/profile/labels.ts";
 import { originsOf, type Origin } from "../../model/profile/origin.ts";
 import type { MsRange } from "../../model/profile/overlap.ts";
 
-export const FRAME = 20;
+/** Frame heights by density (Calm, Balanced, Compact); Compact labels drop to 10px. */
+export const FRAMES = { calm: 22, balanced: 20, compact: 16 } as const;
+
+export const FRAME = FRAMES.balanced;
 
 export const FRAME_GAP = 2;
 
@@ -110,8 +113,17 @@ export interface Palette {
   readonly label: string;
   readonly selectedLabel: string;
   readonly mark: string;
-  readonly font: string;
+  /** The label font's family; its size follows the frame height. */
+  readonly family: string;
+  readonly dark: boolean;
 }
+
+/** The fill a swatch and the minimap use for `origin`: its strongest step in this look. */
+export const swatchOf = (palette: Palette, origin: Origin): string => {
+  const shades = palette.fills[origin];
+
+  return (palette.dark ? shades.at(-1) : shades[0]) ?? "";
+};
 
 /** A resolved `rgb(r, g, b)` as its channels. */
 const channels = (rgb: string): Rgb => {
@@ -145,7 +157,8 @@ export const paletteOf = (probe: HTMLElement): Palette => {
     label: resolve("var(--color-text-default)"),
     selectedLabel: resolve("var(--color-panel)"),
     mark: resolve("var(--color-text-strong)"),
-    font: `11px ${getComputedStyle(probe).fontFamily}`,
+    family: getComputedStyle(probe).fontFamily,
+    dark,
   };
 };
 
@@ -159,6 +172,8 @@ export interface Scene {
   /** The open trace's overlap, in ms of the Profile. */
   readonly mark: MsRange | null;
   readonly checkout: string | null;
+  /** The frame height (FRAMES by density); defaults to Balanced's. */
+  readonly rowHeight?: number;
 }
 
 const fitted = (text: string, room: number, charWidth: number) => {
@@ -166,7 +181,7 @@ const fitted = (text: string, room: number, charWidth: number) => {
 
   if (fits >= text.length) return text;
 
-  return fits < 3 ? "" : `${text.slice(0, fits - 1)}…`;
+  return fits < 2 ? "" : `${text.slice(0, fits - 1)}…`;
 };
 
 const labelOf = (scene: Scene, node: number, selected: boolean) => {
@@ -209,7 +224,10 @@ export const drawFlame = (canvas: HTMLCanvasElement, palette: Palette, scene: Sc
 
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   context.clearRect(0, 0, width, height);
-  context.font = palette.font;
+  const row = scene.rowHeight ?? FRAME;
+  const level = row + FRAME_GAP;
+
+  context.font = `${row < FRAMES.balanced ? 10 : 11}px ${palette.family}`;
   context.textBaseline = "middle";
   const charWidth = context.measureText("M").width || 7;
   const view = { window: scene.window, width, top: scene.top, rows: scene.rows };
@@ -217,20 +235,20 @@ export const drawFlame = (canvas: HTMLCanvasElement, palette: Palette, scene: Sc
 
   drawMark(context, scene, width, palette.mark);
 
-  return eachVisibleFrame(scene.layout, view, (node, x, w, level) => {
-    const y = MARK_STRIP + (level - scene.top) * LEVEL;
+  return eachVisibleFrame(scene.layout, view, (node, x, w, depth) => {
+    const y = MARK_STRIP + (depth - scene.top) * level;
     const selected = node === scene.frame;
     const fn = scene.layout.functionOf[node] ?? 0;
 
     const shades = palette.fills[origins[fn] ?? "runtime"];
 
     context.fillStyle = selected ? palette.selected : (shades[fn % shades.length] ?? "");
-    context.fillRect(x, y, Math.max(1, w - (w > 3 ? 1 : 0)), FRAME);
+    context.fillRect(x, y, Math.max(1, w - (w > 3 ? 1 : 0)), row);
 
-    if (w < LABEL_PAD * 2 + charWidth * 3) return;
+    if (w < LABEL_PAD * 2 + charWidth * 2) return;
     const text = fitted(labelOf(scene, node, selected), w - LABEL_PAD * 2, charWidth);
 
     context.fillStyle = selected ? palette.selectedLabel : palette.label;
-    context.fillText(text, x + LABEL_PAD, y + FRAME / 2 + 0.5);
+    context.fillText(text, x + LABEL_PAD, y + row / 2 + 0.5);
   });
 };

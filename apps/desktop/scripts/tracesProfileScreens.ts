@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * Traces' Profiles on fixtures (DESIGN.md, Traces → Sidebar, Profile; Paper T2): the Profiles tab
- * and ledger-api's flame chart under the overdue run in Moonlit, Midnight and light at every
- * density, a refused restart, then the 50,000-node Profile opened, zoomed, panned and scrolled
- * with frame times. Needs a built app.
+ * Traces' Profiles on fixtures (DESIGN.md, Traces → Sidebar, Profile; Paper P1–P3): ledger-api's
+ * Profile owning the main area (P1) and docked under the overdue run (P2) in Moonlit, Midnight and
+ * light at every density; the states (recording, reading, failed, long labels, beside a trace it
+ * doesn't overlap, a keyboard-narrowed range) and a refused restart at Calm; then the 50,000-node
+ * Profile opened, zoomed, panned, scrolled and scrubbed with frame times. Needs a built app.
  *
  *   node scripts/tracesProfileScreens.ts <out dir> [--perf-only]
  */
@@ -85,14 +86,54 @@ const profile = async (page: Page) => {
   for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
 };
 
+/** Paper P3's states, each its own preview view, and the handle walked by keyboard. */
+const STATES = [
+  ["profile-recording", "profile-recording"],
+  ["profile-reading", "profile-reading"],
+  ["profile-failed", "profile-failed"],
+  ["profile-long", "flame-chart"],
+  ["profile-apart", "profile-back-to-trace"],
+] as const;
+
+/** Tab to the left handle and walk it to 60% of the recording, then narrow the right one. */
+const narrowed = async (page: Page) => {
+  await page.getByTestId("minimap-start").focus();
+
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.getByTestId("minimap-end").focus();
+
+  for (let i = 0; i < 37; i++) await page.keyboard.press("ArrowLeft");
+  await page.getByTestId("minimap-start").focus();
+};
+
 const screens = async (page: Page) => {
   for (const look of THEMES)
     for (const density of DENSITIES) {
+      await open(page, "profile-main");
+      await appearance(page, look, density);
+      await page.getByTestId("flame-chart").waitFor();
+      await page.getByTestId("flame-chart").focus();
+      await page.keyboard.press("ArrowDown");
+      await shoot(page, `p1-${look.name}-${density}`);
       await open(page, "profile");
       await appearance(page, look, density);
       await profile(page);
-      await shoot(page, `profile-${look.name}-${density}`);
+      await shoot(page, `p2-${look.name}-${density}`);
     }
+
+  for (const look of THEMES) {
+    for (const [view, ready] of STATES) {
+      await open(page, view);
+      await appearance(page, look, "calm");
+      await page.getByTestId(ready).waitFor();
+      await shoot(page, `${view}-${look.name}-calm`);
+    }
+
+    await open(page, "profile-main");
+    await appearance(page, look, "calm");
+    await narrowed(page);
+    await shoot(page, `profile-keyboard-${look.name}-calm`);
+  }
 
   await open(page, "restart-refused");
 
@@ -147,7 +188,44 @@ const SWEEP = `(async () => {
   };
 })()`;
 
-/** Opens the 50,000-node Profile from the sidebar, then sweeps it and times each frame. */
+/** One key on the minimap's window per frame: across the recording and back, in 1% steps. */
+const SCRUB = `(async () => {
+  const handle = document.querySelector('[data-testid="minimap-end"]');
+  const windowGrip = document.querySelector('[data-testid="minimap-window"]');
+  const canvas = document.querySelector('[data-testid="flame-chart"] canvas');
+  const press = (target, key, shiftKey = false) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+  for (let i = 0; i < 9; i++) press(handle, "ArrowLeft", true);
+  await new Promise(requestAnimationFrame);
+  const steps = [
+    ...Array.from({ length: 90 }, () => "ArrowRight"),
+    ...Array.from({ length: 90 }, () => "ArrowLeft"),
+  ];
+  const frames = [];
+  const draws = [];
+  let last = await new Promise(requestAnimationFrame);
+  for (const key of steps) {
+    press(windowGrip, key);
+    const now = await new Promise(requestAnimationFrame);
+    frames.push(now - last);
+    draws.push(Number(canvas.dataset.drawMs ?? 0));
+    last = now;
+  }
+  const stats = (xs) => {
+    const sorted = [...xs].sort((a, b) => a - b);
+    const q = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+    return { median: q(0.5), p95: q(0.95), p99: q(0.99), max: sorted.at(-1) };
+  };
+  const frame = stats(frames);
+  return {
+    steps: steps.length,
+    frameMs: frame,
+    overOneAndAHalfFrames: frames.filter((f) => f > frame.median * 1.5).length,
+    drawMs: stats(draws),
+  };
+})()`;
+
+/** Opens the 50,000-node Profile from the sidebar, then sweeps and scrubs it, timing each frame. */
 const perf = async (page: Page) => {
   await open(page, "profile-large");
   await appearance(page, THEMES[1], "calm");
@@ -168,7 +246,8 @@ const perf = async (page: Page) => {
   })()`);
 
   const sweep = await page.evaluate(SWEEP);
-  const result = { nodes: 50_000, levels: 24, openMs: opened, sweep };
+  const scrub = await page.evaluate(SCRUB);
+  const result = { nodes: 50_000, levels: 24, openMs: opened, sweep, scrub };
 
   await page.getByTestId("flame-chart").focus();
   await page.keyboard.press("ArrowDown");

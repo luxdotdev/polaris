@@ -14,9 +14,11 @@ export interface ProfileSelection {
   readonly frame: number | null;
   /** Null shows the whole recording. */
   readonly window: FlameWindow | null;
+  /** Whether the user gave a docked Profile the main area (P2's maximize). */
+  readonly maximized: boolean;
 }
 
-const NONE: ProfileSelection = { profile: null, frame: null, window: null };
+const NONE: ProfileSelection = { profile: null, frame: null, window: null, maximized: false };
 
 const store = createStore<Readonly<Record<string, ProfileSelection>>>(() => ({}));
 
@@ -42,6 +44,9 @@ export const selectFrame = (at: TracesSessionKey, frame: number | null) =>
 
 export const setFlameWindow = (at: TracesSessionKey, window: FlameWindow | null) =>
   update(at, (s) => ({ ...s, window }));
+
+export const setProfileMaximized = (at: TracesSessionKey, maximized: boolean) =>
+  update(at, (s) => ({ ...s, maximized }));
 
 export const profileSelection = (at: TracesSessionKey): ProfileSelection =>
   store.getState()[keyOf(at)] ?? NONE;

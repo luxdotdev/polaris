@@ -9,7 +9,15 @@ import type { TracesSessionKey } from "../model/session.ts";
 import { selectSpan, selectTrace } from "../model/store.ts";
 import { fixturePid } from "./build.ts";
 import { BIG_TRACE, ERROR_TRACE } from "./fixtures.ts";
-import { fixtureProfilesApi, LARGE_PROFILE, LEDGER_PROFILE } from "./profiles.ts";
+import {
+  EARLIER_PROFILE,
+  fixtureProfilesApi,
+  LARGE_PROFILE,
+  LEDGER_PROFILE,
+  LONG_PROFILE,
+  RECORDING_PROFILE,
+  TRUNCATED_PROFILE,
+} from "./profiles.ts";
 
 const SPANS = {
   /** UPDATE invoices: Open in Data, overdue.ts:61, a log. */
@@ -20,9 +28,18 @@ const SPANS = {
   "span-timeout": { trace: ERROR_TRACE.id, span: "85cae0a4b6d8fa25" },
 } as const;
 
-/** Profile views: ledger-api's recording over the overdue run, or the 50,000-node one alone. */
+/**
+ * Profile views: ledger-api's recording docked under the overdue run, or alone in the main area
+ * (Paper P1), beside a trace it doesn't overlap, and P3's states; and the 50,000-node one alone.
+ */
 const PROFILES = {
   profile: { trace: BIG_TRACE.id, span: "b30e4d1a7c2f9e05", profile: LEDGER_PROFILE },
+  "profile-main": { trace: null, span: null, profile: LEDGER_PROFILE },
+  "profile-apart": { trace: BIG_TRACE.id, span: null, profile: EARLIER_PROFILE },
+  "profile-recording": { trace: null, span: null, profile: RECORDING_PROFILE },
+  "profile-reading": { trace: null, span: null, profile: LEDGER_PROFILE },
+  "profile-failed": { trace: null, span: null, profile: TRUNCATED_PROFILE },
+  "profile-long": { trace: null, span: null, profile: LONG_PROFILE },
   "profile-large": { trace: null, span: null, profile: LARGE_PROFILE },
   /** The Profiles tab, where restarting is refused: Polaris didn't start the process. */
   "restart-refused": { trace: BIG_TRACE.id, span: null, profile: null },
@@ -77,6 +94,7 @@ export const openViewSpan = (at: TracesSessionKey, view: PreviewView) => {
 export const viewProfilesApi = (view: PreviewView) =>
   fixtureProfilesApi({
     large: view === "profile-large",
+    stall: view === "profile-reading",
     owned: view === "restart-refused" ? [] : [Number(fixturePid("ledger-api"))],
   });
 

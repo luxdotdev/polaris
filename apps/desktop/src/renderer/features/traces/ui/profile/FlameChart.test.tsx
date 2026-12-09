@@ -136,7 +136,8 @@ test("each frame is filled by where its code lives, and the selected one stays t
     label: "label",
     selectedLabel: "selected-label",
     mark: "mark",
-    font: "11px mono",
+    family: "mono",
+    dark: true,
   };
 
   const window = { from: 0, to: 12_400 };

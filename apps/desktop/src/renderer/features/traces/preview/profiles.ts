@@ -335,8 +335,62 @@ const largeDetail = (): ProfileDetail => {
   return buildProfile({ ...LARGE_PROFILE, durationMs }, calls);
 };
 
+/** Paper P3's states, opened by preview views rather than listed: still recording, a file cut short. */
+export const RECORDING_PROFILE: Profile = {
+  ...LEDGER_PROFILE,
+  id: ProfileId.make("prof-ledger-api-13"),
+  durationMs: 0,
+  path: null,
+  status: "recording",
+};
+
+export const TRUNCATED_PROFILE: Profile = {
+  ...LEDGER_PROFILE,
+  id: ProfileId.make("prof-ledger-api-1"),
+  path: "/Users/lucas/code/ledger.worktrees/overdue-totals/.polaris/profiles/ledger-api-1.cpuprofile",
+};
+
+/** An earlier recording of ledger-api, which the overdue run doesn't overlap. */
+export const EARLIER_PROFILE: Profile = {
+  ...LEDGER_PROFILE,
+  id: ProfileId.make("prof-ledger-api-11"),
+  turn: FIXTURE_TURNS[11],
+  startedAt: "2026-10-31T13:20:00.000Z",
+};
+
+/** Long names everywhere: the process, functions and their paths (Paper P3, long labels). */
+export const LONG_PROFILE: Profile = {
+  ...LEDGER_PROFILE,
+  id: ProfileId.make("prof-reconciliation-4"),
+  command: "bun run --cwd services/ledger-reconciliation-worker start",
+  service: "ledger-reconciliation-worker-eu-west-2",
+  durationMs: 4_210_000,
+};
+
+const LONG_NAME = "reconcileOutstandingInvoicesAcrossEveryCurrencyLedgerForTheQuarterEnd";
+
+const longCalls = (): ReadonlyArray<CallSpec> =>
+  Array.from({ length: 6 }, (_, i) => ({
+    fn: LONG_NAME,
+    at: i * 700_000,
+    ms: 640_000,
+    calls: [
+      {
+        fn: "convertCurrency",
+        at: 20_000,
+        ms: 600_000,
+        calls: [
+          { fn: "fetchRate", at: 10_000, ms: 420_000, calls: [{ fn: "x", at: 0, ms: 900 }] },
+          { fn: "JSON.parse", at: 440_000, ms: 150_000 },
+        ],
+      },
+    ],
+  }));
+
 const DETAILS: ReadonlyArray<readonly [Profile, () => ReadonlyArray<CallSpec>]> = [
   [LEDGER_PROFILE, ledgerCalls],
+  [LONG_PROFILE, longCalls],
+  [EARLIER_PROFILE, ledgerCalls],
   [TEST_PROFILE, () => testCalls],
   [BACKFILL_PROFILE, () => backfillCalls],
 ];
@@ -358,10 +412,16 @@ export interface ProfilesFixture {
   readonly large?: boolean;
   /** Pids Polaris launched; restarting any other is refused, as the Daemon does. */
   readonly owned?: ReadonlyArray<number>;
+  /** Reads never answer, as while the Daemon parses a large file. */
+  readonly stall?: boolean;
 }
 
 /** A `ProfilesApi` over the fixtures; restarting an owned pid adds a recording. */
-export const fixtureProfilesApi = ({ large = false, owned }: ProfilesFixture = {}): ProfilesApi => {
+export const fixtureProfilesApi = ({
+  large = false,
+  owned,
+  stall = false,
+}: ProfilesFixture = {}): ProfilesApi => {
   const cache = new Map<string, ProfileDetail>();
   const added: Array<Profile> = [];
   const listeners = new Set<(snapshot: ProfilesSnapshot) => void>();
@@ -402,6 +462,17 @@ export const fixtureProfilesApi = ({ large = false, owned }: ProfilesFixture = {
       return () => listeners.delete(next);
     },
     get: (_at, profileId) => {
+      if (stall) return new Promise(() => undefined);
+
+      if (profileId === TRUNCATED_PROFILE.id)
+        return Promise.resolve(
+          fail(
+            "E-PROFILE-UNREADABLE",
+            "Couldn't read this profile: the file ends partway through a sample",
+            "Restart ledger-api with profiling to record it again. The partial file stays at .polaris/profiles/ledger-api-1.cpuprofile."
+          )
+        );
+
       const found = detailOf(profileId);
 
       if (found !== null) return Promise.resolve({ ok: true, value: found });
