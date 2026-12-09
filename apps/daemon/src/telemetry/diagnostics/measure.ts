@@ -3,6 +3,8 @@ import type { EventStore, LiveItem } from "../../store/EventStore.ts";
 import type { DaemonDiagnosticsController } from "./index.ts";
 import { isBudgetExceeded, type ProfileBudgets } from "./profileMetrics.ts";
 
+const ignoreBudgetBreachError = () => {};
+
 const turnLatency = (item: LiveItem): number | null => {
   if (!Predicate.isTagged(item, "Event")) return null;
   const { event } = item.envelope;
@@ -38,7 +40,7 @@ export const observeProfileBudget = (
         if (observedMs !== null) {
           void diagnostics
             .reportBudgetBreach({ metric: "turn-latency", observedMs })
-            .catch(() => {});
+            .catch(ignoreBudgetBreachError);
         }
       })
     );

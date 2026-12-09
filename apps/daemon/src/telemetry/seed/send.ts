@@ -58,7 +58,7 @@ export interface SeedSendResult {
 }
 
 const defaultSleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
+  new Promise(function sleep(resolve) {
     setTimeout(resolve, ms);
   });
 

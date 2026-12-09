@@ -36,6 +36,8 @@ import type { RollupAccumulator } from "./rollup/accumulator.ts";
 import { ROLLUP_EVENT_TYPES, ROLLUP_EVENT_TYPE_SET, type ReportMetadata } from "./rollup/types.ts";
 import { DaemonTelemetrySource, type HourlyReportDraft } from "./send/index.ts";
 
+const sqliteReaderUnavailable = () => null;
+
 const PLACEHOLDER_ID = TelemetryInstallationId.make("0".repeat(32));
 
 const MAX_HARNESS_ENTRIES = 16;
@@ -159,7 +161,7 @@ const buildMetadata = async (
 
 const loadUsageOverlay = async (usageDbPath: string | null) => {
   if (usageDbPath === null || !existsSync(usageDbPath)) return null;
-  const reader = await import("./rollup/sqliteReader.ts").catch(() => null);
+  const reader = await import("./rollup/sqliteReader.ts").catch(sqliteReaderUnavailable);
 
   if (reader === null) return null;
 
@@ -232,7 +234,7 @@ const makeCollector = (options: CollectorOptions) =>
     const waitUntilDrained = (): Promise<void> => {
       if (processedSequence >= queuedSequence) return Promise.resolve();
 
-      return new Promise<void>((resolve) => {
+      return new Promise<void>(function waitForDrain(resolve) {
         waiters.add(resolve);
       });
     };

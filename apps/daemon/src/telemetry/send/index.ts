@@ -297,9 +297,11 @@ const live = (options: LiveOptions) =>
             return ids;
           };
 
-          resetPending = (diagnostics?.resetWithIdentity(rotate) ?? rotate()).finally(() => {
-            resetPending = undefined;
-          });
+          resetPending = (diagnostics?.resetWithIdentity(rotate) ?? rotate()).finally(
+            function resetDone() {
+              resetPending = undefined;
+            }
+          );
 
           return resetPending;
         }

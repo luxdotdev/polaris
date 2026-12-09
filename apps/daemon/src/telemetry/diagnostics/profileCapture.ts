@@ -5,6 +5,8 @@
 import { Option, Schema } from "effect";
 import { RawCpuProfile } from "./profileScrub.ts";
 
+const ignoreProfilerStopError = () => {};
+
 export type ProfileCaptureFn = (
   durationMs: number,
   signal: AbortSignal
@@ -13,7 +15,7 @@ export type ProfileCaptureFn = (
 const decodeRawProfile = Schema.decodeUnknownOption(RawCpuProfile);
 
 const sleepAbortable = (ms: number, signal: AbortSignal): Promise<boolean> =>
-  new Promise((resolve) => {
+  new Promise(function sleepUntilAborted(resolve) {
     if (signal.aborted) {
       resolve(false);
 
@@ -25,7 +27,7 @@ const sleepAbortable = (ms: number, signal: AbortSignal): Promise<boolean> =>
       resolve(false);
     };
 
-    const timer = setTimeout(() => {
+    const timer = setTimeout(function sleepElapsed() {
       signal.removeEventListener("abort", onAbort);
       resolve(true);
     }, ms);
@@ -37,7 +39,7 @@ const postInspector = <T>(
   session: { post: (method: string, callback: (err: Error | null, result?: T) => void) => void },
   method: string
 ): Promise<T | undefined> =>
-  new Promise((resolve, reject) => {
+  new Promise(function postToInspector(resolve, reject) {
     session.post(method, (err, result) => {
       if (err !== null) reject(err);
       else resolve(result);
@@ -81,7 +83,7 @@ export const captureInspectorCpuProfile: ProfileCaptureFn = async (durationMs, s
     return null;
   } finally {
     if (started) {
-      await postInspector(session, "Profiler.stop").catch(() => {});
+      await postInspector(session, "Profiler.stop").catch(ignoreProfilerStopError);
     }
 
     if (connected) {

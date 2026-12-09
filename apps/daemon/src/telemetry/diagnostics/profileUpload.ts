@@ -25,6 +25,8 @@ import { postRegistration, type TelemetryFetch } from "@polaris/telemetry/send";
 import type { CrashIdentityProvider } from "./crashSender.ts";
 import type { ScrubbedCpuProfile } from "./profileScrub.ts";
 
+const ignoreCancelError = () => {};
+
 const PresignResponse = Schema.Struct({
   url: Schema.String,
   headers: Schema.Record(Schema.String, Schema.String),
@@ -100,7 +102,7 @@ const readBoundedText = async (response: Response, maxBytes: number): Promise<st
       text += decoder.decode(chunk, { stream: true });
     }
   } finally {
-    await reader.cancel().catch(() => {});
+    await reader.cancel().catch(ignoreCancelError);
   }
 };
 
@@ -133,7 +135,10 @@ const requestPresign = async (
   signal: AbortSignal
 ): Promise<PresignOutcome> => {
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), 10_000);
+
+  const timer = setTimeout(function abortRegistration() {
+    timeout.abort();
+  }, 10_000);
 
   try {
     signal.throwIfAborted();
@@ -183,7 +188,11 @@ const putCompressedProfile = async (
   signal: AbortSignal
 ): Promise<boolean> => {
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), 30_000);
+
+  const timer = setTimeout(function abortProfileUpload() {
+    timeout.abort();
+  }, 30_000);
+
   const headers = new Headers(returnedHeaders);
 
   if (!headers.has("content-type")) headers.set("content-type", PROFILE_CONTENT_TYPE);
@@ -202,7 +211,7 @@ const putCompressedProfile = async (
       signal: AbortSignal.any([signal, timeout.signal]),
     });
 
-    if (!response.bodyUsed) void response.body?.cancel().catch(() => {});
+    if (!response.bodyUsed) void response.body?.cancel().catch(ignoreCancelError);
 
     return response.status >= 200 && response.status < 300;
   } catch {

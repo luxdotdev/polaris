@@ -20,6 +20,8 @@ import type {
 } from "./index.ts";
 import { observeProfileBudget } from "./measure.ts";
 
+const ignoreDiagnosticsError = () => {};
+
 interface DiagnosticsWiring extends DaemonDiagnosticsController {
   readonly peekProfileForReport: () => Promise<ProfileId | null>;
   readonly profileQueued: (profile: ProfileId) => void;
@@ -88,11 +90,11 @@ const makeLazyController = (
     }
 
     profileCleanup ??= import("./profileBudget.ts")
-      .then(({ profileDayStore }) => {
+      .then(function clearPendingProfile({ profileDayStore }) {
         profileDayStore(profilePath).clearPending();
         profilePurgePending = false;
       })
-      .finally(() => {
+      .finally(function profileCleanupDone() {
         profileCleanup = undefined;
       });
 
@@ -160,13 +162,13 @@ const makeLazyController = (
     const at = generation;
 
     pendingWork = pendingWork
-      .then(async () => {
+      .then(async function runPendingWork() {
         if (at !== generation || !active()) return;
         const ctrl = await load();
 
         if (at === generation && active()) ctrl.recordCrash(kind, stack, tag);
       })
-      .catch(() => {});
+      .catch(ignoreDiagnosticsError);
 
     return true;
   };
@@ -237,18 +239,18 @@ const makeLazyController = (
         generation += 1;
       consent = next;
 
-      if (!monitorEnabled()) void syncMonitor().catch(() => {});
+      if (!monitorEnabled()) void syncMonitor().catch(ignoreDiagnosticsError);
 
       if (runtime !== undefined) runtime.updateConsent(next);
       else {
         if (!next.tiers.crashReports) crashPurgePending = true;
 
         if (!next.tiers.cpuProfiles) profilePurgePending = true;
-        void purgeProfile().catch(() => {});
+        void purgeProfile().catch(ignoreDiagnosticsError);
         purgeCrashes();
       }
 
-      void syncMonitor().catch(() => {});
+      void syncMonitor().catch(ignoreDiagnosticsError);
     },
     reset,
     resetWithIdentity: async (rotate) => {
@@ -262,7 +264,7 @@ const makeLazyController = (
         return await rotate();
       } finally {
         resetting = false;
-        void syncMonitor().catch(() => {});
+        void syncMonitor().catch(ignoreDiagnosticsError);
       }
     },
     stop: () => {
