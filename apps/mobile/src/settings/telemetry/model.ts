@@ -92,6 +92,21 @@ export const withTier = (
   on: boolean
 ): ProductTelemetrySettings => ({ ...value, [tier]: on, explicit: true });
 
+/**
+ * A Host's value with `chosen`'s tiers applied only where they turn one off: a stale choice from
+ * this phone never re-enables a tier the user has since turned off elsewhere (ADR 0142).
+ */
+export const withoutMore = (
+  held: ProductTelemetrySettings,
+  chosen: ProductTelemetrySettings
+): ProductTelemetrySettings => ({
+  usageMetrics: held.usageMetrics && chosen.usageMetrics,
+  crashReports: held.crashReports && chosen.crashReports,
+  cpuProfiles: held.cpuProfiles && chosen.cpuProfiles,
+  explicit: held.explicit || chosen.explicit,
+  noticeDismissedAt: held.noticeDismissedAt,
+});
+
 /** The notice's Turn off: every tier off, explicit, and the notice gone. */
 export const turnedOff = (
   value: ProductTelemetrySettings,

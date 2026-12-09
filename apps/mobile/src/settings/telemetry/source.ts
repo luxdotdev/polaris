@@ -13,7 +13,7 @@ import {
 import { Cause, Effect, Option, Schema } from "effect";
 import type { RpcClient, RpcGroup } from "effect/rpc";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
-import type { HostTelemetry, SettingAccess } from "./model.ts";
+import { type HostTelemetry, type SettingAccess, withoutMore } from "./model.ts";
 
 /** The RPCs this page calls, behind the user gate as on `DaemonRpcs`; a `DaemonClient` is one. */
 export const TelemetryPageRpcs = gateUserRpcs(SettingsRpcs.merge(TelemetryRpcs));
@@ -63,8 +63,8 @@ export const writeEverywhere = async (
 };
 
 /**
- * The setting across the connected Hosts: the first that holds it, or the phone's own `chosen`
- * value, which then reaches every Host holding another (one that was offline when it was made).
+ * The setting across the connected Hosts, as the first holds it. A choice made on this phone
+ * reaches a Host that missed it only where it turns tiers off (`withoutMore`), never back on.
  */
 export const settleSetting = async (
   hosts: ReadonlyArray<SettingHost>,
@@ -87,10 +87,16 @@ export const settleSetting = async (
   if (first === undefined) return { kind: "unavailable" };
 
   if (chosen === null) return { kind: "ready", value: first.value };
-  const behind = held.flatMap((entry) => (sameSetting(entry.value, chosen) ? [] : [entry.host]));
-  await writeEverywhere(behind, chosen);
 
-  return { kind: "ready", value: chosen };
+  await Promise.all(
+    held.flatMap(({ host, value }) => {
+      const target = withoutMore(value, chosen);
+
+      return sameSetting(target, value) ? [] : [writeEverywhere([host], target)];
+    })
+  );
+
+  return { kind: "ready", value: withoutMore(first.value, chosen) };
 };
 
 const UNSUPPORTED = ["TelemetryNotImplemented", "Unsupported"] as const;

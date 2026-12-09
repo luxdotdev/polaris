@@ -59,7 +59,27 @@ describe("the productTelemetry Host Setting", () => {
       })
     );
 
-    expect(result).toEqual({ access: { kind: "ready", value: off }, late: off, writes: 1 });
+    // Every tier off; its notice stays its own, since dismissing it would release Reports.
+    const lateHeld = { ...off, noticeDismissedAt: null };
+    expect(result).toEqual({ access: { kind: "ready", value: off }, late: lateHeld, writes: 1 });
+  });
+
+  test("a stale choice from the phone never turns a tier back on that a Host has off", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const elsewhere = yield* fakeTelemetryHost("elsewhere", {
+          setting: turnedOff(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, at),
+        });
+
+        const chosen = withTier(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, "cpuProfiles", true);
+        const access = yield* Effect.promise(() => settleSetting([elsewhere.host], chosen));
+
+        return { access, held: elsewhere.stored(), writes: elsewhere.writes() };
+      })
+    );
+
+    const off = turnedOff(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, at);
+    expect(result).toEqual({ access: { kind: "ready", value: off }, held: off, writes: 0 });
   });
 
   test("dismissing the notice writes when it was dismissed", async () => {
