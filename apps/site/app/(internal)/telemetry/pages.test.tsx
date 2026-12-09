@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { ReactElement } from "react";
 import { Option, Schema } from "effect";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -52,7 +52,14 @@ const savedEnv = { ...process.env };
 
 const SECRET = "test-secret-0123456789abcdefghijklmnopqrstuv";
 
-const sessionFor = (personId: string) => issueSession(new TextEncoder().encode(SECRET), personId);
+const { adminStore } = await import("../../../lib/telemetry/adminStore");
+
+const generation = await adminStore({ NODE_ENV: "test" })?.generationForSignIn();
+
+if (generation === undefined) throw new Error("Test admin store is missing");
+
+const sessionFor = (personId: string) =>
+  issueSession(new TextEncoder().encode(SECRET), personId, generation);
 
 /** Pages never reach Polaris Cloud per request: any fetch fails the render. */
 const noNetwork = async (): Promise<Response> => {
@@ -60,6 +67,9 @@ const noNetwork = async (): Promise<Response> => {
 };
 
 beforeEach(() => {
+  Object.assign(process.env, { NODE_ENV: "test" });
+
+  for (const name of ["KV_REST_API_URL", "UPSTASH_REDIS_REST_URL"]) delete process.env[name];
   process.env.TELEMETRY_ADMIN_PERSON_IDS = "p_admin";
   process.env.TELEMETRY_ADMIN_SESSION_SECRET = SECRET;
   delete process.env.TELEMETRY_DEV_ADMIN;
@@ -131,7 +141,7 @@ describe("pages on the seeded fixtures", () => {
       tokens: ["Model share by output tokens", "claude-opus-5-5", "Claude Code"],
       adoption: ["Feature adoption", "orchestrator", "mission-control"],
       onboarding: ["Onboarding funnel", "First completed Turn", "Returned on a second day"],
-      crashes: ["Crashes by tag", "Crashes by day", "Other error tags"],
+      crashes: ["Crashes by tag", "Crashes by day", "Hourly error tags"],
       regressions: ["Nightly against Stable", "Axiom monitors", "Turn duration"],
     } satisfies Record<string, ReadonlyArray<string>>;
 
@@ -173,20 +183,141 @@ describe("pages on the seeded fixtures", () => {
     expect(byClass).toMatch(/>(Low|Mid|High)</);
   });
 
+  test("model share shows the split and can narrow by what started the session", async () => {
+    const all = await render(TokensPage, { measure: "turns" });
+    const scoped = await render(TokensPage, { measure: "turns", sessionStart: "interactive" });
+    const total = (html: string) => /([\d.,]+[KM]?) turns across/.exec(html)?.[1];
+
+    expect(all).toContain("Model usage by session start");
+    expect(all).toContain("Constellation worker");
+    expect(scoped).toContain("Model share by turns · Interactive");
+    expect(scoped).toContain("Show all session starts");
+    expect(total(all)).toMatch(/^\d/);
+    expect(total(scoped)).toMatch(/^\d/);
+    expect(total(scoped)).not.toBe(total(all));
+    expect(scoped).toContain("measure=outputTokens&amp;sessionStart=interactive");
+  });
+
+  test("version and Performance Class filter latency and persist through dashboard links", async () => {
+    const html = await render(LatencyPage, {
+      by: "channel",
+      appVersion: " 0.14.0 ",
+      performanceClass: "mid",
+    });
+
+    expect(html).toContain('name="appVersion"');
+    expect(html).toContain('value="0.14.0"');
+    expect(html).toContain("appVersion=0.14.0&amp;performanceClass=mid&amp;by=harness");
+    expect(html).toContain(
+      "/telemetry/budgets?origin=live&amp;range=30&amp;channel=all&amp;appVersion=0.14.0&amp;performanceClass=mid"
+    );
+    expect(html).toMatch(/<td[^>]*>Stable<\/td>/);
+    expect(html).not.toMatch(/<td[^>]*>Nightly<\/td>/);
+
+    const none = await render(LatencyPage, { appVersion: "999.0.0" });
+
+    expect(none).toContain("No Reports match these filters.");
+  });
+
   test("an unknown filter value falls back to the default instead of failing", async () => {
-    const html = await render(LatencyPage, { origin: "elsewhere", range: "12", by: "nope" });
+    const html = await render(LatencyPage, {
+      origin: "elsewhere",
+      range: "12",
+      by: "nope",
+      appVersion: "not-a-version",
+      performanceClass: "fast",
+    });
 
     expect(html).toMatch(/aria-current="true"[^>]*>Live</);
     expect(html).toMatch(/aria-current="true"[^>]*>30 days</);
     expect(html).toContain("Latency by Model");
+    expect(html).not.toContain("not-a-version");
+    expect(html).not.toContain("performanceClass=fast");
   });
 });
 
 describe("without a source", () => {
   test("production with no Axiom token says what to set rather than showing fixtures", async () => {
     sessionCookie = sessionFor("p_admin");
-    process.env = { ...process.env, NODE_ENV: "production" };
+    const redis = "https://redis.example.test";
+
+    process.env = {
+      ...process.env,
+      NODE_ENV: "production",
+      KV_REST_API_URL: redis,
+      KV_REST_API_TOKEN: "synthetic",
+    };
+    globalThis.fetch = Object.assign(
+      async (url: string | URL | Request) =>
+        url === `${redis}/multi-exec` ? Response.json([{ result: generation }]) : noNetwork(),
+      { preconnect: realFetch.preconnect }
+    );
 
     expect(await render(LatencyPage)).toContain("TELEMETRY_AXIOM_QUERY_TOKEN");
   });
+});
+
+const decodeAxiomRequest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ apl: Schema.String, startTime: Schema.String, endTime: Schema.String })
+  )
+);
+
+test("Axiom aggregates are reused only for the same normalized filters and window after the gate", async () => {
+  process.env.TELEMETRY_AXIOM_QUERY_TOKEN = "test-cache-token";
+  process.env.TELEMETRY_AXIOM_DATASET = "cache-reports";
+  const windows: Array<ReturnType<typeof decodeAxiomRequest>> = [];
+  const now = Date.parse("2026-12-09T12:01:00.000Z");
+  const clock = spyOn(Date, "now").mockReturnValue(now);
+  globalThis.fetch = Object.assign(
+    async (_url: Parameters<typeof realFetch>[0], init?: RequestInit) => {
+      windows.push(decodeAxiomRequest(init?.body));
+
+      return Response.json({
+        status: { isPartial: false },
+        tables: [
+          {
+            fields: [{ name: "bucket" }, { name: "activeHosts" }, { name: "turns" }],
+            columns: [["aggregate-model"], [6], [12]],
+          },
+        ],
+      });
+    },
+    { preconnect: realFetch.preconnect }
+  );
+
+  try {
+    const selection = { appVersion: " 1.2.3 ", performanceClass: "mid" };
+
+    sessionCookie = sessionFor("p_admin");
+
+    const [first, cached] = await Promise.all([
+      render(LatencyPage, selection),
+      render(LatencyPage, { performanceClass: "mid", appVersion: "1.2.3", unrelated: "ignored" }),
+    ]);
+
+    expect(first).toContain("aggregate-model");
+    expect(cached).toContain("aggregate-model");
+    expect(windows).toHaveLength(1);
+    expect(windows[0]?.apl).toContain('appVersion == "1.2.3"');
+    expect(windows[0]?.apl).toContain('environment.performanceClass == "mid"');
+
+    sessionCookie = undefined;
+    expect(await digestOf(render(LatencyPage, selection))).toContain(
+      "NEXT_HTTP_ERROR_FALLBACK;404"
+    );
+    expect(windows).toHaveLength(1);
+
+    sessionCookie = sessionFor("p_admin");
+    await render(LatencyPage, { ...selection, by: "harness" });
+    await render(LatencyPage, { ...selection, performanceClass: "low" });
+    expect(windows).toHaveLength(3);
+
+    clock.mockReturnValue(now + 5 * 60 * 1000);
+    await render(LatencyPage, selection);
+    expect(windows).toHaveLength(4);
+    expect(windows[3]?.endTime).not.toBe(windows[0]?.endTime);
+  } finally {
+    clock.mockRestore();
+  }
 });

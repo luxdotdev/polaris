@@ -4,6 +4,7 @@ import { CHANNELS, type AppEvent } from "../shared/api.ts";
 import { createClientSettingsBridge } from "./clientSettings.ts";
 import { clientPreferenceApplier } from "./clientSettingsApply.ts";
 import type { Settings } from "./settings.ts";
+import { productTelemetryChanged } from "./telemetry/consent.ts";
 import { DEFAULT_VIEWS } from "../shared/views.ts";
 
 const publish = (event: AppEvent) => {
@@ -14,6 +15,7 @@ const publish = (event: AppEvent) => {
 const publishProductTelemetry = (before: Settings, after: Settings) => {
   if (before.productTelemetry === after.productTelemetry || after.productTelemetry === undefined)
     return;
+  productTelemetryChanged();
   publish({ kind: "product-telemetry", productTelemetry: after.productTelemetry });
 };
 

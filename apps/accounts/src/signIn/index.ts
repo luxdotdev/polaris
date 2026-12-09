@@ -1,6 +1,7 @@
 import { and, eq, gt, gte, isNull, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { InvalidGrant } from "../api/definition.ts";
+import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import { signIn } from "../db/schema.ts";
 import { Accounts, store } from "../server/services.ts";
@@ -50,13 +51,32 @@ export interface SignInRequest {
   readonly codeChallenge: string;
 }
 
-/** Reads `/sign-in`'s query; undefined unless it names a device redirect, a state and an S256 challenge. */
-export const signInRequestOf = (query: URLSearchParams): SignInRequest | undefined => {
+const TELEMETRY_PATH = "/telemetry/sign-in/callback";
+
+function allowedRedirect(
+  raw: string,
+  config: Pick<AccountsConfig, "telemetryRedirect" | "telemetryLoopback">
+) {
+  if (raw === config.telemetryRedirect && raw.startsWith("https://")) return true;
+
+  if (!isDeviceRedirect(raw)) return false;
+  const url = new URL(raw);
+
+  if (url.protocol !== "http:" || url.pathname !== TELEMETRY_PATH) return true;
+
+  return config.telemetryLoopback === true && raw === `http://localhost:3000${TELEMETRY_PATH}`;
+}
+
+/** Reads `/sign-in`'s query; a redirect, a state and an S256 challenge are required. */
+export const signInRequestOf = (
+  query: URLSearchParams,
+  config: Pick<AccountsConfig, "telemetryRedirect" | "telemetryLoopback"> = {}
+): SignInRequest | undefined => {
   const redirectUri = query.get("redirect_uri");
   const state = query.get("state") ?? "";
   const codeChallenge = query.get("code_challenge") ?? "";
 
-  if (redirectUri === null || !isDeviceRedirect(redirectUri)) return undefined;
+  if (redirectUri === null || !allowedRedirect(redirectUri, config)) return undefined;
 
   if (state === "" || state.length > 512) return undefined;
 

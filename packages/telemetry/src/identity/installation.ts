@@ -3,6 +3,7 @@ import { sha3_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 import { ml_dsa44 } from "@noble/post-quantum/ml-dsa.js";
 import { Schema } from "effect";
+import { INSTALLATION_POW_DIFFICULTY_BITS } from "./difficulty.ts";
 import { solveProofOfWork, verifyProofOfWork } from "./proofOfWork.ts";
 import {
   InstallationId,
@@ -70,15 +71,28 @@ export const toInstallationIdentityPublic = (
   pow: keyPair.pow,
 });
 
-/** Validate a registration against the protocol target, never a client-selected target. */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- This registration boundary decodes untrusted input before use.
-export const verifyIdentity = (input: unknown): boolean => {
+/** Solve a higher registration target without changing the saved identity or its v1 proof. */
+export const solveRegistrationProof = (
+  publicKeys: InstallationPublicKeys,
+  difficultyBits: number,
+  signal: AbortSignal
+) => {
+  const keys = decodePublicKeys(publicKeys);
+
+  return solveProofOfWork(concatBytes(keys.ed25519, keys.mlDsa44), difficultyBits, signal);
+};
+
+/** Validate the ID and proof. Registration must also check its server-side network target. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- This identity boundary decodes untrusted input before use.
+export const verifyIdentity = (input: unknown, options?: { registration: boolean }): boolean => {
   try {
     const identity = decodeIdentity(input);
     const keys = decodePublicKeys(identity.publicKeys);
     const publicBytes = concatBytes(keys.ed25519, keys.mlDsa44);
 
     return (
+      (options?.registration === true ||
+        identity.pow.difficultyBits === INSTALLATION_POW_DIFFICULTY_BITS) &&
       identity.installationId === installationIdFromBytes(publicBytes) &&
       verifyProofOfWork(publicBytes, identity.pow)
     );

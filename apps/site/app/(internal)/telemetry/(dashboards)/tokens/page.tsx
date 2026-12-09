@@ -1,3 +1,5 @@
+import { SessionStartKind } from "@polaris/telemetry";
+import { Option, Schema } from "effect";
 import { TokensView } from "../../_components/views/tokens";
 import { NotConfigured, Shell } from "../../_components/shell";
 import { hrefWith, param, type SearchParams } from "../../_lib/filters";
@@ -17,12 +19,23 @@ export default async function TokensPage({
 
   const measure: ShareMeasure = param(params, "measure") === "turns" ? "turns" : "outputTokens";
 
+  const sessionStart = Option.getOrNull(
+    Schema.decodeUnknownOption(SessionStartKind)(param(params, "sessionStart"))
+  );
+
+  const extra = { measure, sessionStart: sessionStart ?? "" };
+
+  const link = (changes: Readonly<Record<string, string>>) =>
+    hrefWith("/telemetry/tokens", filters, extra, changes);
+
   return (
-    <Shell active="tokens" filters={filters} extra={{ measure }} source={sources.kind}>
+    <Shell active="tokens" filters={filters} extra={extra} source={sources.kind}>
       <TokensView
-        view={await shareView(sources, query, measure)}
+        view={await shareView(sources, query, measure, sessionStart)}
         measure={measure}
-        measureHref={(option) => hrefWith("/telemetry/tokens", filters, {}, { measure: option })}
+        measureHref={(option) => link({ measure: option })}
+        sessionStart={sessionStart}
+        sessionStartHref={(option) => link({ sessionStart: option ?? "" })}
       />
     </Shell>
   );

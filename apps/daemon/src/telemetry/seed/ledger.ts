@@ -5,8 +5,8 @@
  */
 import { TelemetryInstallationId } from "@polaris/protocol";
 import { UtcHour } from "@polaris/telemetry/report";
+import { readPrivateFile, replacePrivateFile } from "@polaris/telemetry/send/files";
 import { Schema } from "effect";
-import { readPrivateFile, replacePrivateFile } from "../send/files.ts";
 
 const LEDGER_MAX_BYTES = 2 * 1024 * 1024;
 

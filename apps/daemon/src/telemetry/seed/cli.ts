@@ -1,10 +1,16 @@
 /**
- * CLI handler for `polaris telemetry seed --since <date> [--dry-run]` (ADR 0142, ENG-1393).
+ * CLI handler for `polaris telemetry seed --since <date> [--dry-run] [--print-id]` (ADR 0142, ENG-1393).
  */
 import { resolve } from "node:path";
 import { formatDryRunOutput, formatSendOutput } from "./format.ts";
 import { parseSeedArgs, SeedUsageError, type ParsedSeedArgs } from "./parseDate.ts";
-import { seedTelemetry, type SeedTelemetryOptions, type SeedTelemetryResult } from "./seed.ts";
+import {
+  printSeedInstallationId,
+  seedTelemetry,
+  type PrintSeedIdOptions,
+  type SeedTelemetryOptions,
+  type SeedTelemetryResult,
+} from "./seed.ts";
 
 export interface TelemetryCliIO {
   readonly out: (line: string) => void;
@@ -18,13 +24,15 @@ const defaultIO: TelemetryCliIO = {
 
 export const TELEMETRY_USAGE = [
   "usage: polaris telemetry seed --since <date> [options]",
+  "       polaris telemetry seed --print-id [--home <dir>] [--json]",
   "",
   "Backfill hourly Product Telemetry Reports (origin: seed) strictly read-only from this Host's Daemon stores.",
   "",
   "Options:",
-  "  --since <date>      Start UTC date or ISO-8601 timestamp (required, e.g. 2026-12-01)",
+  "  --since <date>      Start UTC date or ISO-8601 timestamp (required unless --print-id)",
   "  --until <date>      Exclusive upper UTC date or timestamp (default: current completed UTC hour)",
   "  --dry-run           Print Report summaries without sending or modifying local files",
+  "  --print-id          Print (generating if needed) this Host's dedicated seed Installation ID and exit",
   "  --json              Emit machine-readable JSON output",
   "  --home <dir>        Override Polaris home directory (default: ~/.polaris)",
   "  --state-db <path>   Override path to state.sqlite (opened read-only)",
@@ -41,6 +49,7 @@ export type TelemetrySeedOverrides = Partial<
     | "request"
     | "reportUrl"
     | "registrationUrl"
+    | "registrationBudgetMs"
     | "version"
     | "channel"
     | "maxRetries"
@@ -77,6 +86,46 @@ const buildSeedOptions = (
   else if (parsed.usageDbPath !== null) opts.usageDbPath = resolve(parsed.usageDbPath);
 
   return opts;
+};
+
+interface MutablePrintIdOptions {
+  home?: string;
+  version?: NonNullable<PrintSeedIdOptions["version"]>;
+  channel?: NonNullable<PrintSeedIdOptions["channel"]>;
+  env?: NonNullable<PrintSeedIdOptions["env"]>;
+  now?: NonNullable<PrintSeedIdOptions["now"]>;
+}
+
+const runPrintId = async (
+  parsed: ParsedSeedArgs,
+  overrides: TelemetrySeedOverrides,
+  io: TelemetryCliIO
+): Promise<number> => {
+  const opts: MutablePrintIdOptions = {};
+
+  if (parsed.home !== null) opts.home = resolve(parsed.home);
+
+  if (overrides.version !== undefined) opts.version = overrides.version;
+
+  if (overrides.channel !== undefined) opts.channel = overrides.channel;
+
+  if (overrides.env !== undefined) opts.env = overrides.env;
+
+  if (overrides.now !== undefined) opts.now = overrides.now;
+
+  const result = await printSeedInstallationId(opts);
+
+  if (result.status === "blocked") {
+    io.err(result.message);
+
+    return 1;
+  }
+
+  io.out(
+    parsed.json ? JSON.stringify({ installationId: result.installationId }) : result.installationId
+  );
+
+  return 0;
 };
 
 const renderSeedResult = (
@@ -167,19 +216,27 @@ export const runTelemetryCommand = async (
     return 2;
   }
 
-  if (parsed.help || parsed.sinceHour === null) {
+  if (parsed.help) {
     io.out(TELEMETRY_USAGE);
 
     return 0;
   }
 
-  if (parsed.untilHour !== null && parsed.untilHour <= parsed.sinceHour) {
-    io.err(`--until (${parsed.untilHour}) must be after --since (${parsed.sinceHour}).`);
-
-    return 2;
-  }
-
   try {
+    if (parsed.printId) return await runPrintId(parsed, overrides, io);
+
+    if (parsed.sinceHour === null) {
+      io.out(TELEMETRY_USAGE);
+
+      return 0;
+    }
+
+    if (parsed.untilHour !== null && parsed.untilHour <= parsed.sinceHour) {
+      io.err(`--until (${parsed.untilHour}) must be after --since (${parsed.sinceHour}).`);
+
+      return 2;
+    }
+
     const result = await seedTelemetry(buildSeedOptions(parsed, overrides));
 
     return renderSeedResult(result, parsed.json, io);

@@ -3,8 +3,17 @@
  * switches, each Host's status with its environment override, the last report and what's never sent.
  */
 import { mobileType } from "@polaris/ui/tokens";
+import { Timestamp } from "@polaris/protocol";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, Switch, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Linking,
+  Pressable,
+  ScrollView,
+  Switch,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BackBar } from "../../app/BackBar.tsx";
 import { useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
@@ -13,19 +22,20 @@ import { themedStyles, useTheme } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { SectionHeader } from "../../typography/SectionHeader.tsx";
 import { LastReportSheet, useLastReport } from "./LastReportSheet.tsx";
+import { mixedLine, type Tier, tierState } from "./actions.ts";
 import {
-  dismissed,
+  accessBlocked,
+  anyHeld,
+  EVERY_METRIC,
   hostLine,
   hostOverridden,
   NEVER_SENT,
-  SETTING_UNAVAILABLE,
   sendingSummary,
   type SettingAccess,
   TELEMETRY_SUBTITLE,
   TELEMETRY_TITLE,
   TIERS,
   TIERS_FOOTER,
-  withTier,
 } from "./model.ts";
 import {
   type HostTelemetryRow,
@@ -34,57 +44,118 @@ import {
   useTelemetrySetting,
 } from "./useProductTelemetry.ts";
 
-/** Opening this page counts as seeing the notice (ADR 0142): held Reports may go. */
-const useReleaseOnOpen = ({ access, update }: TelemetrySetting) => {
+/** Opening this page counts as seeing the notice (ADR 0142): held Reports may go, on every Host. */
+const useReleaseOnOpen = ({ access, act }: TelemetrySetting) => {
   const released = useRef(false);
 
   useEffect(() => {
     if (released.current || access.kind !== "ready") return;
     released.current = true;
 
-    if (access.value.noticeDismissedAt === null)
-      void update((value) => dismissed(value, new Date().toISOString()));
-  }, [access, update]);
+    if (anyHeld(access))
+      void act({ kind: "dismiss", at: Timestamp.make(new Date().toISOString()) });
+  }, [access, act]);
+};
+
+const TierControl = ({
+  setting,
+  tier,
+  title,
+  caption,
+}: {
+  readonly setting: TelemetrySetting;
+  readonly tier: Tier;
+  readonly title: string;
+  readonly caption: string;
+}) => {
+  const styles = useStyles();
+  const { colours } = useTheme();
+  const { access } = setting;
+
+  if (access.kind === "loading")
+    return (
+      <ActivityIndicator accessibilityLabel={`${title}, checking`} color={colours.textSubtle} />
+    );
+
+  if (access.kind !== "ready") return null;
+  const state = tierState(access.hosts, tier);
+  const on = state === "on";
+
+  return (
+    <Switch
+      value={on}
+      onValueChange={(next) => void setting.act({ kind: "tier", tier, on: next })}
+      accessibilityLabel={title}
+      accessibilityHint={caption}
+      accessibilityValue={state === "mixed" ? { text: mixedLine(access.hosts, tier) } : undefined}
+      trackColor={{ true: colours.textDefault, false: colours.rowSelected }}
+      thumbColor={on ? colours.panel : colours.textSubtle}
+      ios_backgroundColor={colours.rowSelected}
+      style={styles.switch}
+    />
+  );
+};
+
+const Blocked = ({ setting }: { readonly setting: TelemetrySetting }) => {
+  const styles = useStyles();
+  const line = accessBlocked(setting.access);
+
+  if (line === null) return null;
+
+  return (
+    <View style={styles.blocked}>
+      <Text style={styles.blockedText} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        {line}
+      </Text>
+      {setting.access.kind === "failed" ? (
+        <Pressable accessibilityRole="button" onPress={setting.retry} style={styles.button}>
+          <Text style={styles.buttonText} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+            Try again
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
 };
 
 const TierSwitches = ({ setting }: { readonly setting: TelemetrySetting }) => {
   const styles = useStyles();
-  const { colours } = useTheme();
   const { access } = setting;
-  const value = access.kind === "ready" ? access.value : null;
 
   return (
     <View style={styles.panel}>
       <SectionHeader style={styles.panelHeader}>What's sent</SectionHeader>
-      {TIERS.map(({ tier, title, caption }, index) => {
-        const on = value?.[tier] ?? false;
-
-        return (
-          <View key={tier} style={[styles.switchRow, index === 0 ? null : styles.divided]}>
-            <View style={styles.grow}>
-              <Text style={styles.rowTitle} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-                {title}
+      <Blocked setting={setting} />
+      {TIERS.map(({ tier, title, caption }, index) => (
+        <View key={tier} style={[styles.switchRow, index === 0 ? null : styles.divided]}>
+          <View style={styles.grow}>
+            <Text style={styles.rowTitle} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+              {title}
+            </Text>
+            <Text style={styles.caption} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+              {caption}
+            </Text>
+            {access.kind === "ready" && tierState(access.hosts, tier) === "mixed" ? (
+              <Text style={styles.mixed} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+                {mixedLine(access.hosts, tier)}
               </Text>
-              <Text style={styles.caption} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-                {caption}
-              </Text>
-            </View>
-            <Switch
-              value={on}
-              disabled={value === null}
-              onValueChange={(next) => void setting.update((v) => withTier(v, tier, next))}
-              accessibilityLabel={title}
-              accessibilityHint={caption}
-              trackColor={{ true: colours.textDefault, false: colours.rowSelected }}
-              thumbColor={on ? colours.panel : colours.textSubtle}
-              ios_backgroundColor={colours.rowSelected}
-            />
+            ) : null}
           </View>
-        );
-      })}
+          <TierControl setting={setting} tier={tier} title={title} caption={caption} />
+        </View>
+      ))}
       <Text style={[styles.caption, styles.footer]} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-        {access.kind === "unavailable" ? `${SETTING_UNAVAILABLE} ${TIERS_FOOTER}` : TIERS_FOOTER}
+        {TIERS_FOOTER}
       </Text>
+      <Pressable
+        accessibilityRole="link"
+        onPress={() => void Linking.openURL(EVERY_METRIC.url).catch(() => undefined)}
+        style={styles.link}
+      >
+        <Text style={styles.linkText} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+          {EVERY_METRIC.label}
+        </Text>
+      </Pressable>
     </View>
   );
 };
@@ -251,7 +322,7 @@ const Header = ({ access }: { readonly access: SettingAccess }) => {
       <Text style={styles.subtitle} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
         {TELEMETRY_SUBTITLE}
       </Text>
-      {access.kind === "loading" ? null : (
+      {access.kind !== "ready" ? null : (
         <Text style={styles.scope} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
           All your hosts
         </Text>
@@ -299,6 +370,12 @@ const useStyles = themedStyles((colours) => ({
   divided: { borderTopColor: colours.hairline, borderTopWidth: 1 },
   grow: { flex: 1, minWidth: 0, gap: 2 },
   rowTitle: { ...mobileType.callout, color: colours.textStrong },
+  mixed: { ...mobileType.footnote, color: colours.textDefault, paddingTop: 2 },
+  switch: { flexShrink: 0 },
+  blocked: { gap: 8, paddingBottom: 8 },
+  blockedText: { ...mobileType.callout, color: colours.textDefault },
+  link: { alignSelf: "flex-start", minHeight: 36, justifyContent: "center", marginTop: 4 },
+  linkText: { ...mobileType.footnote, color: colours.textStrong, textDecorationLine: "underline" },
   caption: { ...mobileType.footnote, color: colours.textSubtle },
   footer: { paddingTop: 8 },
   hostRow: { paddingTop: 8 },

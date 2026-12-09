@@ -21,6 +21,14 @@ export { seedLedger, type SeedLedger } from "./ledger.ts";
 
 export { parseSeedArgs, parseSeedDate, SeedUsageError, type ParsedSeedArgs } from "./parseDate.ts";
 
-export { seedTelemetry, type SeedTelemetryOptions, type SeedTelemetryResult } from "./seed.ts";
+export {
+  printSeedInstallationId,
+  seedTelemetry,
+  seedTelemetryDir,
+  type PrintSeedIdOptions,
+  type PrintSeedIdResult,
+  type SeedTelemetryOptions,
+  type SeedTelemetryResult,
+} from "./seed.ts";
 
 export { sendSeedReports, type SeedSendOptions, type SeedSendResult } from "./send.ts";

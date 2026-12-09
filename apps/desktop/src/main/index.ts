@@ -67,13 +67,8 @@ import { registerIpc } from "./ipc/index.ts";
 import { createDesktopSelfTraces } from "./selfTraces/index.ts";
 import { connectSelfTraces } from "./selfTraces/electron.ts";
 import { developerModeSource } from "./selfTraces/adapter.ts";
-import {
-  crashRecorder,
-  crashSpans,
-  createCrashLog,
-  rendererCrashEntry,
-  watchWindowCrashes,
-} from "./crashes/index.ts";
+import { rendererCrashEntry, watchWindowCrashes } from "./crashes/index.ts";
+import { wireDiagnostics } from "./telemetry/diagnostics/electron.ts";
 import { diagnosticsSaver } from "./diagnostics/saver.ts";
 import { type Browsers, createBrowsers } from "./browser/index.ts";
 import { cdpTabsOf, electronCdpVersions, hostBrowsers } from "./browserCdp/index.ts";
@@ -131,6 +126,7 @@ import { revealAppPath, updatePlatform, windowsAppId } from "./updates/platform.
 import { handleSquirrelStartup } from "./updates/squirrel.ts";
 import { frameDocuments, isFrameUrl } from "./frames.ts";
 import { readBundle } from "./pickApp.ts";
+import { startClientTelemetry } from "./telemetry/electron.ts";
 
 if (await handleSquirrelStartup(process.platform, process.argv, process.execPath)) app.exit(0);
 
@@ -268,6 +264,7 @@ const start = async () => {
 
   interface SettingsRelay {
     current?: ClientSettingsBridge;
+    diagnostics?: (next: Settings) => void;
   }
 
   const settingsRelay: SettingsRelay = {};
@@ -283,6 +280,7 @@ const start = async () => {
     settings = next;
     settingsRelay.current?.changed();
     publishSettingsChanges(before, next);
+    settingsRelay.diagnostics?.(next);
   };
 
   const saveSettings = (patch: Partial<Settings>) =>
@@ -514,10 +512,9 @@ const start = async () => {
     source: developerModeSource(LOCAL_HOST_KEY, hostDeveloperModes),
   });
 
-  const recordCrash = crashRecorder(
-    createCrashLog({ dir: app.getPath("logs"), version: app.getVersion() }).write,
-    crashSpans(selfTraces.tracer)
-  );
+  const diag = wireDiagnostics(app, userData, dev, settings, selfTraces.tracer, internetFetch);
+  settingsRelay.diagnostics = diag.syncSettings;
+  const { recordCrash } = diag;
 
   runtime = startClientRuntime(
     {
@@ -643,9 +640,7 @@ const start = async () => {
       Promise.reject(new Error("host addresses aren't set up")),
   });
 
-  const cache = openSnapshotCache(app.getPath("userData"));
-
-  snapshotCache = cache;
+  const cache = (snapshotCache = openSnapshotCache(app.getPath("userData")));
   ipc = registerIpc({
     runtime,
     trusted,
@@ -658,6 +653,7 @@ const start = async () => {
         dismiss: () => saveSettings({ commandInstallDismissed: true }),
       }),
       selfTracesEnabled: selfTraces.enabled,
+      clientTelemetry: startClientTelemetry({ secureStorage, settings: () => settings }),
       browser: browsers,
       updates: currentUpdates,
       restartToUpdate,
@@ -742,11 +738,8 @@ const start = async () => {
   watchWindowCrashes(win.webContents, recordCrash);
 
   // The renderer holds Hosts for the cache up to 30 s; leaving the window writes them now.
-  const flushCache = () => {
-    const event: AppEvent = { kind: "cache-flush", id: 0 };
-
-    win.webContents.send(CHANNELS.app, event);
-  };
+  const flushCache = () =>
+    win.webContents.send(CHANNELS.app, { kind: "cache-flush", id: 0 } satisfies AppEvent);
 
   win.on("blur", flushCache);
   win.on("hide", flushCache);

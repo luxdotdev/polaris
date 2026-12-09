@@ -8,7 +8,7 @@ export const VIEW_COPY = {
     path: "/stats",
     title: "What agents run on Polaris.",
     metaTitle: "Stats",
-    lede: "Anonymous totals from every host that sends usage metrics. A Model appears once 25 hosts run it; the rest are grouped as Other.",
+    lede: "Anonymous totals from hosts that send usage metrics. A Model is named only on days when at least 25 eligible hosts run it. The rest goes into Other.",
   },
   labs: {
     path: "/stats/labs",

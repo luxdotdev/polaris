@@ -7,6 +7,7 @@ import {
   TelemetryInstallationId,
   type TelemetryStatus,
 } from "@polaris/protocol";
+import { resolveConsent, type TelemetryChannel } from "@polaris/telemetry";
 import { act, render } from "@testing-library/react";
 import { TooltipProvider } from "@polaris/ui";
 import type { ReactNode } from "react";
@@ -74,8 +75,33 @@ export interface FakeHost {
   readonly refuse?: { readonly code: string; readonly message: string };
 }
 
-/** Answers the telemetry RPCs per Host, as a fake Daemon on each would. */
+/** A development build: this app's own telemetry is locked off, as it is under test. */
+export const DEV_APP = status({
+  state: "off",
+  reason: "development-build",
+  lockedOff: true,
+  tiers: { usageMetrics: false, crashReports: false, cpuProfiles: false },
+  lastReportHour: null,
+});
+
+/** Answers this app's own telemetry requests (process kind `client`) as main would. */
+export const fakeApp = (fake: FakeBridge, app: FakeHost = { ids: [] }) => {
+  const ids = {
+    ids: (app.ids ?? []).map((hex) => ({
+      processKind: "client" as const,
+      installationId: id(hex),
+      createdAt: "2026-12-01T00:00:00.000Z",
+    })),
+  };
+
+  fake.answerOk("telemetry.client.status", app.status ?? status());
+  fake.answerOk("telemetry.client.lastReport", app.lastReport ?? null);
+  fake.answerOk("telemetry.client.installationIds", ids);
+};
+
+/** Answers the telemetry RPCs per Host, as a fake Daemon on each would; the app sends. */
 export const fakeDaemons = (fake: FakeBridge, hosts: Readonly<Record<string, FakeHost>>) => {
+  fakeApp(fake);
   const of = (hostKey: string) => hosts[hostKey] ?? {};
 
   const idsOf = (hostKey: string) => ({
@@ -105,6 +131,41 @@ export const fakeDaemons = (fake: FakeBridge, hosts: Readonly<Record<string, Fak
       ? { ok: true, value: idsOf(hostKey) }
       : { ok: false, error: of(hostKey).refuse ?? { code: "", message: "" } }
   );
+};
+
+/**
+ * Daemons that keep their `productTelemetry` Host Setting and report status from it, as the
+ * real resolver does; returns each Host's setting as it now stands.
+ */
+export const liveDaemons = (
+  fake: FakeBridge,
+  settings: Record<string, ProductTelemetrySettings>,
+  channel: TelemetryChannel = "stable"
+) => {
+  fakeDaemons(fake, {});
+  const valueOf = (hostKey: string) => settings[hostKey] ?? DEFAULT_PRODUCT_TELEMETRY_SETTINGS;
+
+  fake.answer("telemetry.hostSetting", ({ hostKey }) => ({ ok: true, value: valueOf(hostKey) }));
+  fake.answer("telemetry.setHostSetting", ({ hostKey, value }) => {
+    settings[hostKey] = value;
+
+    return { ok: true, value: null };
+  });
+  fake.answer("telemetry.status", ({ hostKey }) => {
+    const resolved = resolveConsent(valueOf(hostKey), {}, { channel, isDevelopment: false });
+
+    return {
+      ok: true,
+      value: status({
+        state: resolved.state,
+        reason: resolved.reason,
+        tiers: resolved.tiers,
+        lockedOff: resolved.lockedOff,
+      }),
+    };
+  });
+
+  return settings;
 };
 
 /** The settings store as main would leave it, with saves going to the fake bridge. */

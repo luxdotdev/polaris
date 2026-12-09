@@ -11,6 +11,7 @@ import { RegressionsView } from "../_components/views/regressions";
 import { regressionMonitors } from "./monitor";
 import { REGRESSION_METRICS } from "./regressions";
 import { fixtureSources } from "./sources";
+import { isRegression, regressionPct } from "./stats";
 import { regressionsView } from "./views";
 
 const base = generateTelemetryFixtures({ seed: 11, days: 5, hosts: 12 }).filter(isHourlyReport);
@@ -38,6 +39,17 @@ const twoChannels = (
 const filter = { rangeDays: 7, origin: "live" } as const;
 
 describe("Nightly-vs-Stable regressions", () => {
+  test("compares throughput drops to Stable and alerts only above ten percent", () => {
+    const boundary = regressionPct(100, 90, "lower");
+
+    expect(boundary).toBe(10);
+    expect(isRegression(boundary)).toBe(false);
+    expect(isRegression(regressionPct(100, 89, "lower"))).toBe(true);
+    expect(regressionPct(1.1, 0.99, "lower")).toBe(10);
+    expect(regressionPct(10, 11, "higher")).toBe(10);
+    expect(regressionPct(10, 0, "higher")).toBe(-100);
+  });
+
   test("identical channels show no regression", async () => {
     const view = await regressionsView(fixtureSources(twoChannels()), filter);
 
@@ -99,6 +111,19 @@ describe("the Axiom monitors", () => {
     expect(latency?.aplQuery).toContain("usage.ttftMs.counts[0]");
     expect(budgets?.aplQuery).not.toContain("mv-expand");
     expect(budgets?.aplQuery).toContain("histograms.memoryMb.counts[0]");
+  });
+
+  test("ends with only the computed percentages as threshold inputs", () => {
+    for (const monitor of monitors) {
+      const outputs = monitor.aplQuery.split("\n").at(-1);
+
+      expect(outputs).toStartWith("| summarize ");
+      expect(outputs).not.toContain("_stable_n");
+    }
+
+    expect(monitors[0]?.aplQuery).toContain(
+      "(todouble(tokensPerSec_nightly_w) / tokensPerSec_nightly_n)) * 100.0 / (todouble(tokensPerSec_stable_w) / tokensPerSec_stable_n)"
+    );
   });
 
   test("alert above 10% on two runs in a row, hourly over a day, with the notifiers given", () => {

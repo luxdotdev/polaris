@@ -5,8 +5,9 @@
  */
 import { SettingsButton } from "@polaris/ui";
 import { useShellActions } from "../../../shell/hooks.ts";
-import { saveProductTelemetry, useSettings } from "../store.ts";
-import { noticeShown, releaseHold, turnOff } from "./model.ts";
+import { useSettings } from "../store.ts";
+import { useConsentAction } from "./hostSync.ts";
+import { noticeShown } from "./model.ts";
 
 /** Three rising bars: counts, not content. */
 const BarsGlyph = () => (
@@ -27,6 +28,7 @@ const now = () => new Date().toISOString();
 export const TelemetryNotice = () => {
   const shown = useSettings((s) => s.version !== "" && noticeShown(s.productTelemetry));
   const { openSettings } = useShellActions();
+  const act = useConsentAction();
 
   if (!shown) return null;
 
@@ -50,15 +52,12 @@ export const TelemetryNotice = () => {
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <SettingsButton variant="ghost" onClick={() => openSettings("telemetry")}>
-          What’s sent
+          What's sent
         </SettingsButton>
-        <SettingsButton
-          variant="ghost"
-          onClick={() => void saveProductTelemetry((s) => turnOff(s, now()))}
-        >
+        <SettingsButton variant="ghost" onClick={() => void act({ kind: "turn-off", at: now() })}>
           Turn off
         </SettingsButton>
-        <SettingsButton onClick={() => void saveProductTelemetry((s) => releaseHold(s, now()))}>
+        <SettingsButton onClick={() => void act({ kind: "dismiss", at: now() })}>
           Dismiss
         </SettingsButton>
       </div>

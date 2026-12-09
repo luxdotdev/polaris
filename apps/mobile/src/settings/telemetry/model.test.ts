@@ -11,15 +11,34 @@ import {
   noticeShows,
   sendingSummary,
   type SettingAccess,
+  accessBlocked,
   settingLine,
-  turnedOff,
-  withTier,
 } from "./model.ts";
+import { applyAction, type HostConsent } from "./actions.ts";
 
-const ready = (value = DEFAULT_PRODUCT_TELEMETRY_SETTINGS): SettingAccess => ({
-  kind: "ready",
-  value,
+const consent = (
+  setting = DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+  tiers: HostConsent["tiers"] = setting,
+  hostId = "a"
+): HostConsent => ({ hostId, setting, tiers: { ...tiersOf(tiers) } });
+
+const tiersOf = ({ usageMetrics, crashReports, cpuProfiles }: HostConsent["tiers"]) => ({
+  usageMetrics,
+  crashReports,
+  cpuProfiles,
 });
+
+const ready = (setting = DEFAULT_PRODUCT_TELEMETRY_SETTINGS): SettingAccess => ({
+  kind: "ready",
+  hosts: [consent(setting)],
+});
+
+const allOff = {
+  ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+  usageMetrics: false,
+  crashReports: false,
+  explicit: true,
+};
 
 const at = Timestamp.make("2026-12-09T14:05:00.000Z");
 
@@ -48,7 +67,7 @@ describe("the notice", () => {
   test.each<[string, SettingAccess, boolean]>([
     ["held on defaults", ready(), true],
     ["dismissed", ready({ ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS, noticeDismissedAt: at }), false],
-    ["every tier off", ready(turnedOff(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, at)), false],
+    ["every tier off", ready({ ...allOff, noticeDismissedAt: at }), false],
     [
       "every tier off before any dismissal",
       ready({
@@ -59,27 +78,20 @@ describe("the notice", () => {
       false,
     ],
     ["the setting still loading", { kind: "loading" }, false],
-    ["no Host to hold the setting", { kind: "unavailable" }, false],
+    ["no Host connected", { kind: "no-host" }, false],
   ])("%s: shows %#", (_, access, shows) => {
-    expect(noticeShows(access)).toBe(shows);
+    expect(noticeShows(access, "a")).toBe(shows);
+  });
+
+  test("shows only for the thread's own Host", () => {
+    expect(noticeShows(ready(), "another")).toBe(false);
   });
 
   test("Turn off is an explicit choice and also dismisses the notice", () => {
-    expect(turnedOff(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, at)).toEqual({
-      usageMetrics: false,
-      crashReports: false,
-      cpuProfiles: false,
-      explicit: true,
+    expect(applyAction(consent(), { kind: "turnOff", at })).toEqual({
+      ...allOff,
       noticeDismissedAt: at,
     });
-  });
-});
-
-test("a flipped switch marks the choice explicit and leaves the other tiers", () => {
-  expect(withTier(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, "crashReports", false)).toEqual({
-    ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
-    crashReports: false,
-    explicit: true,
   });
 });
 
@@ -152,7 +164,7 @@ test("the summary counts the Hosts that answered", () => {
 
 test.each<[string, SettingAccess, string]>([
   ["defaults", ready(), "Usage metrics, crash reports"],
-  ["all off", ready(turnedOff(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, at)), "Off"],
+  ["all off", ready(allOff), "Off"],
   [
     "profiles only",
     ready({
@@ -163,7 +175,25 @@ test.each<[string, SettingAccess, string]>([
     }),
     "CPU profiles",
   ],
-  ["no Host holds it", { kind: "unavailable" }, "No host to set it on"],
+  ["no Host connected", { kind: "no-host" }, "No host connected"],
+  ["every Daemon too old", { kind: "too-old" }, "Needs a newer Polaris"],
+  ["every read failed", { kind: "failed" }, "Couldn't read it"],
+  [
+    "Hosts that disagree",
+    { kind: "ready", hosts: [consent(), consent(allOff, allOff, "b")] },
+    "Differs by host",
+  ],
 ])("Settings' row line, %s", (_, access, line) => {
   expect(settingLine(access)).toBe(line);
+});
+
+test("no Host, a Daemon too old and a failed read each say why, and none says Off", () => {
+  const lines = (["no-host", "too-old", "failed"] as const).map((kind) => accessBlocked({ kind }));
+
+  expect(lines).toEqual([
+    "Connect one of your hosts to change these.",
+    "Your connected hosts need a newer Polaris to change these.",
+    "Couldn't read these from your hosts.",
+  ]);
+  expect(accessBlocked({ kind: "loading" })).toBeNull();
 });

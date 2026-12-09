@@ -4,7 +4,7 @@
  */
 import { Schema } from "effect";
 import { HISTOGRAM_SPECS, type HistogramName } from "../histograms.ts";
-import { ErrorTag } from "../schema.ts";
+import { ErrorTag, SessionStartKind } from "../schema.ts";
 import {
   datasetRef,
   queryApl,
@@ -173,7 +173,8 @@ export const createAxiomInternalQuerySource = (
     dimension: BreakdownDimension
   ): Promise<ReadonlyArray<ReportingHostsRow>> => {
     const rows = await run(filter, [
-      `| summarize activeHosts = dcount(installationId) by bucket = ${BREAKDOWN_KEYS[dimension]}`,
+      `| summarize by installationId, bucket = ${BREAKDOWN_KEYS[dimension]}`,
+      `| summarize activeHosts = count() by bucket`,
       `| order by bucket asc`,
     ]);
 
@@ -185,3 +186,56 @@ export const createAxiomInternalQuerySource = (
 
   return { latencyBy, budgetsBy, errorsBy, reportingHostsBy };
 };
+
+const ModelShareBySessionStartRow = Schema.Struct({
+  day: Schema.String,
+  model: Schema.String,
+  harness: Schema.String,
+  sessionStart: SessionStartKind,
+  turns: Schema.Number,
+  outputTokens: Schema.Number,
+});
+
+export type ModelShareBySessionStartRow = typeof ModelShareBySessionStartRow.Type;
+
+const SHARE_CHUNK_MS = 7 * 24 * 60 * 60 * 1000;
+
+const SHARE_ROW_LIMIT = 50_000;
+
+/** Keep the per-day, per-starter series below the tabular result cap. */
+export const createAxiomModelShareBySessionStart =
+  (config: AxiomQueryConfig) =>
+  async (rawFilter: TelemetryQueryFilter): Promise<ReadonlyArray<ModelShareBySessionStartRow>> => {
+    const filter = validateFilter(rawFilter);
+    const window = resolveWindow(filter);
+
+    const apl = [
+      datasetRef(config.dataset),
+      `| where kind == "hourly"`,
+      whereClauses(filter),
+      `| mv-expand usage`,
+      sessionStartClause(filter),
+      `| summarize turns = sum(tolong(usage.turns)), outputTokens = sum(tolong(usage.outputTokens)) by day = ${BREAKDOWN_KEYS.day}, model = tostring(usage.model), harness = tostring(usage.harness), sessionStart = tostring(usage.sessionStart)`,
+      `| limit ${SHARE_ROW_LIMIT}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const endMs = Date.parse(window.endTime);
+    const rows: Array<ModelShareBySessionStartRow> = [];
+
+    for (let start = Date.parse(window.startTime); start < endMs; start += SHARE_CHUNK_MS) {
+      const startTime = new Date(start).toISOString();
+      const endTime = new Date(Math.min(start + SHARE_CHUNK_MS, endMs)).toISOString();
+
+      rows.push(
+        ...(await queryApl(
+          config,
+          { apl, startTime, endTime, rowLimit: SHARE_ROW_LIMIT },
+          ModelShareBySessionStartRow
+        ))
+      );
+    }
+
+    return rows;
+  };

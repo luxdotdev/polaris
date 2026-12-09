@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import type { Schema } from "effect";
 import type { Ingest } from "./axiom";
-import { accepted, rejected, unavailable } from "./http";
+import {
+  accepted,
+  notRegistered,
+  rateLimited,
+  rejected,
+  secondsUntilTomorrow,
+  unavailable,
+} from "./http";
 import type { Reservation, TelemetryStore } from "./store";
 
 export const sha256 = (value: string | Uint8Array) =>
@@ -12,14 +19,36 @@ interface Write {
   ingest: Ingest;
   reservation: Reservation;
   row: Schema.Json;
+  released: () => Promise<boolean>;
 }
 
-export async function writeOnce({ store, ingest, reservation, row }: Write) {
+export async function writeOnce({ store, ingest, reservation, row, released }: Write) {
+  const replay = await store.replay(reservation);
+
+  if (replay === "committed") return accepted();
+
+  if (replay === "pending") return unavailable();
+
+  if (!(await released())) {
+    return rejected(
+      422,
+      "unreleased_version",
+      "The version and channel do not match a published Release.",
+      "Send only from a published Release."
+    );
+  }
+
   const state = await store.reserve(reservation);
 
   if (state === "committed") return accepted();
 
   if (state === "pending") return unavailable();
+
+  if (state === "not_registered") return notRegistered();
+
+  if (state === "limited") return rateLimited();
+
+  if (state === "daily_limit") return rateLimited(secondsUntilTomorrow(reservation.receivedAt));
 
   if (state === "conflict") {
     return rejected(

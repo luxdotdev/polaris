@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, mock, setDefaultTimeout, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  setDefaultTimeout,
+  spyOn,
+  test,
+} from "bun:test";
 import type { Metadata } from "next";
 import type { ReactElement, ReactNode } from "react";
 import { Option, Schema } from "effect";
@@ -55,14 +64,24 @@ const SECRET = "test-secret-0123456789abcdefghijklmnopqrstuv";
 
 const savedEnv = { ...process.env };
 
-const sessionFor = (personId: string) => issueSession(new TextEncoder().encode(SECRET), personId);
+const { adminStore } = await import("../../../../lib/telemetry/adminStore");
+
+const generation = await adminStore({ NODE_ENV: "test" })?.generationForSignIn();
+
+if (generation === undefined) throw new Error("Test admin store is missing");
+
+const sessionFor = (personId: string) =>
+  issueSession(new TextEncoder().encode(SECRET), personId, generation);
 
 beforeEach(() => {
+  Object.assign(process.env, { NODE_ENV: "test" });
+
+  for (const name of ["KV_REST_API_URL", "UPSTASH_REDIS_REST_URL"]) delete process.env[name];
   process.env.TELEMETRY_ADMIN_PERSON_IDS = "p_admin";
   process.env.TELEMETRY_ADMIN_SESSION_SECRET = SECRET;
   delete process.env.TELEMETRY_DEV_ADMIN;
-  delete process.env.POLARIS_STATS_AXIOM_TOKEN;
-  delete process.env.POLARIS_STATS_AXIOM_DATASET;
+  delete process.env.TELEMETRY_AXIOM_QUERY_TOKEN;
+  delete process.env.TELEMETRY_AXIOM_DATASET;
   sessionCookie = undefined;
 });
 
@@ -131,6 +150,25 @@ describe("the admin gate", () => {
         title: `${title} · Public stats · Product telemetry`,
         robots: { index: false, follow: false },
       });
+    }
+  });
+
+  test("a failing source leaves the signed-in layout and preview available without figures", async () => {
+    sessionCookie = sessionFor("p_admin");
+    process.env.TELEMETRY_AXIOM_QUERY_TOKEN = "test-query-token";
+    process.env.TELEMETRY_AXIOM_DATASET = "unavailable-preview";
+    const fetcher = spyOn(globalThis, "fetch").mockRejectedValue(new Error("Axiom is unreachable"));
+
+    try {
+      const [frame, page] = await Promise.all([
+        layout("both"),
+        models.default({ params: params("both") }),
+      ]);
+
+      expect(renderToStaticMarkup(frame)).toContain("the stats source is temporarily unavailable");
+      expect(renderToStaticMarkup(page)).toContain("No stats figures are available");
+    } finally {
+      fetcher.mockRestore();
     }
   });
 
@@ -247,7 +285,7 @@ describe("the public page banner", () => {
 
   test("names the variables to set when there is no stats source", () => {
     expect(publicStatusText(publicStatusOf(null))).toBe(
-      "The public page is hidden: no stats source is configured. Set POLARIS_STATS_AXIOM_TOKEN and POLARIS_STATS_AXIOM_DATASET."
+      "The public page is hidden: no stats source is configured. Set TELEMETRY_AXIOM_QUERY_TOKEN and TELEMETRY_AXIOM_DATASET."
     );
   });
 });

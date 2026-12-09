@@ -17,8 +17,11 @@ import {
   signReport,
 } from "./test-fixtures";
 
-function setup(options: { seed?: boolean; allowed?: boolean; released?: boolean } = {}) {
-  const { store, keys } = fakeStore();
+function setup(
+  options: { seed?: boolean; allowed?: boolean; released?: boolean; now?: () => number } = {}
+) {
+  const now = options.now ?? (() => NOW);
+  const { store, keys } = fakeStore(now);
   const { ingest, writes } = fakeAxiom();
   const admit = async () => options.allowed ?? true;
 
@@ -28,11 +31,11 @@ function setup(options: { seed?: boolean; allowed?: boolean; released?: boolean 
     ingest,
     released: async () => options.released ?? true,
     seedIds: new Set(options.seed ? [registration.installationId] : []),
-    now: () => NOW,
+    now,
   };
 
   return {
-    register: registerRoute(admit, store),
+    register: registerRoute(admit, store, now),
     postReport: reportsRoute(reports),
     reports,
     keys,
@@ -86,6 +89,39 @@ test("reports for an unregistered Installation ID fail before Axiom", async () =
 
   expect(response.status).toBe(401);
   expect(await response.json()).toMatchObject({ code: "not_registered" });
+  expect(writes).toHaveLength(0);
+});
+
+test("a Report with invalid proof or signatures never looks up its Installation ID", async () => {
+  const { reports, writes } = setup();
+
+  const post = reportsRoute({
+    ...reports,
+    store: {
+      ...reports.store,
+      getRegistration: async () => {
+        throw new Error("must authenticate first");
+      },
+    },
+  });
+
+  const failedProof = {
+    ...signed,
+    identity: { ...registration, pow: { nonce: 0, difficultyBits: 0 } },
+  };
+
+  const failedSignature = {
+    ...signed,
+    signatures: { ...signed.signatures, ed25519: corrupt(signed.signatures.ed25519) },
+  };
+
+  for (const body of [failedProof, failedSignature]) {
+    const response = await post(request(body));
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "bad_signature" });
+  }
+
   expect(writes).toHaveLength(0);
 });
 
@@ -179,6 +215,23 @@ test.each([
   expect(writes).toHaveLength(0);
 });
 
+test("backdated live Reports carry day-only registration and receipt evidence from the server", async () => {
+  let clock = Date.parse("2026-12-06T23:59:50Z");
+  const { register, postReport, writes } = setup({ now: () => clock });
+
+  expect((await register(request(registration))).status).toBe(204);
+  clock = NOW;
+  expect((await register(request(registration))).status).toBe(204);
+  const backdated = await signReport({ hour: "2026-12-05T11:00:00Z" });
+
+  expect((await postReport(request(backdated))).status).toBe(204);
+  expectOnlyAxiomRow(writes, "telemetry-reports", {
+    ...backdated.report,
+    registrationDay: "2026-12-06",
+    receivedDay: "2026-12-09",
+  });
+});
+
 test("allowlisted seed Reports carry only schema fields and a server-generated Report ID to Axiom", async () => {
   const { register, postReport, writes } = setup({ seed: true });
 
@@ -225,6 +278,72 @@ test("shared reservation admits one same-hour Report, rejects changes, and permi
   expect((await postReport(request(client))).status).toBe(204);
   expect(writes).toHaveLength(3);
 });
+
+test("a confirmed replay needs no release lookup and leaves the original activity dates unchanged", async () => {
+  let time = NOW - 86_400_000;
+  const { register, postReport, reports, writes } = setup({ now: () => time });
+
+  expect((await register(request(registration))).status).toBe(204);
+  time = NOW;
+  expect((await postReport(request(signed))).status).toBe(204);
+
+  const handler = reportsRoute({
+    ...reports,
+    released: async () => {
+      throw new Error("GitHub unavailable");
+    },
+  });
+
+  time += 86_400_000;
+  expect((await handler(request(signed))).status).toBe(204);
+  expectOnlyAxiomRow(writes, "telemetry-reports", {
+    ...signed.report,
+    registrationDay: "2026-12-08",
+    receivedDay: "2026-12-09",
+  });
+});
+
+test.each(["ingest", "reserve"] as const)(
+  "a lost %s response keeps the exact row pending but another hour can write",
+  async (lost) => {
+    const { keys, reports, writes } = setup();
+    const original = reports.store;
+    let calls = 0;
+
+    keys.set(registration.installationId, registration.publicKeys);
+
+    const handler = reportsRoute({
+      ...reports,
+      store: {
+        ...original,
+        reserve: async (reservation) => {
+          const state = await original.reserve(reservation);
+
+          if (lost === "reserve" && calls++ === 0) throw new Error("Redis response lost");
+
+          return state;
+        },
+      },
+      ingest: async (...args) => {
+        if (lost === "ingest" && calls++ === 0) return "unknown";
+
+        return reports.ingest(...args);
+      },
+    });
+
+    expect((await handler(request(signed))).status).toBe(503);
+    expect((await handler(request(signed))).status).toBe(503);
+    expect(writes).toHaveLength(0);
+    const otherHour = await signReport({ hour: "2026-12-09T11:00:00Z" });
+
+    expect((await handler(request(otherHour))).status).toBe(204);
+    expectOnlyAxiomRow(writes, "telemetry-reports", {
+      ...otherHour.report,
+      registrationDay: "2026-12-01",
+      receivedDay: "2026-12-09",
+    });
+  }
+);
 
 test.each(["refused", "unknown"] as const)(
   "handles %s writes without falsely acknowledging a Report",

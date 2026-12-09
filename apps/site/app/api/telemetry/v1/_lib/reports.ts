@@ -7,8 +7,8 @@ import {
   type TelemetryReport,
 } from "@polaris/telemetry";
 import type { Ingest } from "./axiom";
-import { badSignature, decodeBody, guarded, notRegistered, rejected, type Admission } from "./http";
-import { sameKeys } from "./identity";
+import { badSignature, decodeBody, guarded, rejected, type Admission } from "./http";
+import { registrationFor } from "./identity";
 import { sha256, ttlForHour, writeOnce } from "./ingest";
 import type { TelemetryStore } from "./store";
 
@@ -21,32 +21,31 @@ interface Reports {
   now?: () => number;
 }
 
-function reservationOf(report: TelemetryReport, now: number) {
+function reservationOf(
+  report: TelemetryReport,
+  registeredAt: number,
+  receivedAt: number,
+  seedAllowed: boolean
+) {
   const { installationId, hour, processKind } = report;
-  const age = PLAUSIBILITY_BOUNDS.maxSeedAgeMs;
+  const age = seedAllowed ? PLAUSIBILITY_BOUNDS.maxSeedAgeMs : PLAUSIBILITY_BOUNDS.maxLiveAgeMs;
 
   return {
     dataset: "telemetry-reports",
     reportId: sha256(JSON.stringify([installationId, hour, processKind])),
     digest: sha256(JSON.stringify(report)),
-    ttlSeconds: ttlForHour(hour, age, now),
+    ttlSeconds: ttlForHour(hour, age, receivedAt),
+    installationId,
+    registeredAt,
+    receivedAt,
+    renewRegistration: report.origin === "live",
   } as const;
 }
 
 async function verifyReport(envelope: SignedTelemetryEnvelope, store: TelemetryStore) {
-  const { identity, report } = envelope;
+  if (!verifyEnvelope(envelope)) return badSignature();
 
-  if (report.installationId !== identity.installationId) return badSignature();
-  const pinned = await store.getKeys(identity.installationId);
-
-  if (!pinned) return notRegistered();
-
-  if (!sameKeys(identity.publicKeys, pinned)) return badSignature();
-
-  if (!verifyEnvelope({ ...envelope, identity: { ...identity, publicKeys: pinned } }))
-    return badSignature();
-
-  return null;
+  return registrationFor(store, envelope.identity);
 }
 
 export const reportsRoute = ({
@@ -61,9 +60,9 @@ export const reportsRoute = ({
     const envelope = await decodeBody(request, TELEMETRY_MAX_REPORT_BYTES, SignedTelemetryEnvelope);
 
     if (envelope instanceof Response) return envelope;
-    const authentication = await verifyReport(envelope, store);
+    const pin = await verifyReport(envelope, store);
 
-    if (authentication) return authentication;
+    if (pin instanceof Response) return pin;
     const { report } = envelope;
 
     const seedAllowed = seedIds.has(report.installationId);
@@ -88,21 +87,21 @@ export const reportsRoute = ({
       );
     }
 
-    if (!(await released(report))) {
-      return rejected(
-        422,
-        "unreleased_version",
-        "The version and channel are not in the release feed.",
-        "Send Reports only from a published Release."
-      );
-    }
+    const reservation = reservationOf(report, pin.registeredAt, time, seedAllowed);
 
-    const reservation = reservationOf(report, time);
+    const activity =
+      report.processKind === "daemon" && report.origin === "live"
+        ? {
+            registrationDay: pin.registrationDay,
+            receivedDay: new Date(time).toISOString().slice(0, 10),
+          }
+        : {};
 
     return writeOnce({
       store,
       ingest,
       reservation,
-      row: { ...report, reportId: reservation.reportId },
+      released: () => released(report),
+      row: { ...report, ...activity, reportId: reservation.reportId },
     });
   });

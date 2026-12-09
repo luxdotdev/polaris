@@ -26,9 +26,9 @@ export const crashesRoute = ({ admit, store, ingest, released, now = Date.now }:
     if (envelope instanceof Response) return envelope;
     const { identity, report, signatures } = envelope;
     const bytes = crashSigningBytes(report);
-    const authentication = await authenticateDetached(store, identity, bytes, signatures);
+    const pin = await authenticateDetached(store, identity, bytes, signatures);
 
-    if (authentication) return authentication;
+    if (pin instanceof Response) return pin;
     const time = now();
     const hour = Date.parse(report.hour);
     const maxAge = PLAUSIBILITY_BOUNDS.maxLiveAgeMs;
@@ -42,15 +42,6 @@ export const crashesRoute = ({ admit, store, ingest, released, now = Date.now }:
       );
     }
 
-    if (!(await released(report))) {
-      return rejected(
-        422,
-        "unreleased_version",
-        "The version and channel are not in the release feed.",
-        "Send crash Reports only from a published Release."
-      );
-    }
-
     const { installationId } = identity;
     const digest = sha256(bytes);
     const reportId = sha256(`${installationId}:${digest}`);
@@ -59,8 +50,17 @@ export const crashesRoute = ({ admit, store, ingest, released, now = Date.now }:
       dataset: "telemetry-crashes",
       reportId,
       digest,
+      installationId,
+      registeredAt: pin.registeredAt,
+      receivedAt: time,
       ttlSeconds: ttlForHour(report.hour, maxAge, time),
     } as const;
 
-    return writeOnce({ store, ingest, reservation, row: { ...report, installationId, reportId } });
+    return writeOnce({
+      store,
+      ingest,
+      reservation,
+      released: () => released(report),
+      row: { ...report, installationId, reportId },
+    });
   });

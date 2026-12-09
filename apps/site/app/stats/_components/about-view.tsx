@@ -33,8 +33,10 @@ export function AboutView({
           counted. One-time backfill data isn&apos;t either.
         </p>
         <p>
-          A host is one Daemon&apos;s random installation ID. An active host sent at least one
-          report; Reach and Preference count the hosts that ran a Model that day.
+          A host is one Daemon&apos;s random installation ID. It counts toward the naming floor
+          seven UTC days after registration and after reports arrive on three distinct UTC days.
+          Reach and Preference count the hosts that ran a Model that day. Mix figures count one
+          entry per host per day.
         </p>
       </Section>
       <Section title="How it's measured">
@@ -55,9 +57,9 @@ export function AboutView({
       <Section title="What we can't show">
         <p>
           Where hosts are, or who runs them: Polaris drops IP addresses at the door and never
-          collects accounts, names, prompts, code or paths. A Model, lab or Harness appears only
-          once {floor} hosts used it that day (over the whole range, for the tables); the rest are
-          grouped as Other.
+          collects accounts, names, prompts, code or paths. A Model, lab, harness or other group
+          needs {floor} eligible hosts on the same day to be named. Usage below the daily floor goes
+          into Other before days are combined in the range tables.
         </p>
       </Section>
       <Section title="Rounding and downloads">

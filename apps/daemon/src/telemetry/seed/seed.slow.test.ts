@@ -1,29 +1,40 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { TelemetryInstallationId } from "@polaris/protocol";
 import {
   checkPlausible,
   decodeSignedTelemetryEnvelope,
   InstallationIdentityPublic,
+  REGISTRATION_POW_HEADER,
+  REGISTRATION_POW_STATUS,
   TELEMETRY_INGEST_URL,
   TELEMETRY_REGISTER_URL,
   verifyEnvelope,
   verifyIdentity,
 } from "@polaris/telemetry";
+import { identityFiles } from "@polaris/telemetry/send";
 import { Schema } from "effect";
 import { tempDir } from "../../platform/tempDir.testing.ts";
-import { identityFiles } from "../send/identity.ts";
-import { seedTelemetry } from "./index.ts";
+import { runTelemetryCommand, seedTelemetry, seedTelemetryDir } from "./index.ts";
 import { createSeedFixture } from "./seed.testing.ts";
 
 const NOW_MS = Date.parse("2026-12-09T12:30:00.000Z");
 
-const startFakeIngest = (scriptedReportResponses: Array<Response> = []) => {
+interface FakeIngestOptions {
+  readonly reportResponses?: Array<Response>;
+  readonly registrationResponses?: Array<Response>;
+  readonly minRegistrationBits?: number;
+}
+
+const startFakeIngest = (options: FakeIngestOptions = {}) => {
   const registrationPath = new URL(TELEMETRY_REGISTER_URL).pathname;
   const reportsPath = new URL(TELEMETRY_INGEST_URL).pathname;
   const registrations: Array<InstallationIdentityPublic> = [];
   const received: Array<ReturnType<typeof decodeSignedTelemetryEnvelope>> = [];
   const seenKeys = new Map<string, string>();
+  const scriptedReports = [...(options.reportResponses ?? [])];
+  const scriptedRegistrations = [...(options.registrationResponses ?? [])];
   let totalRequests = 0;
 
   const decodeRegistration = Schema.decodeUnknownSync(InstallationIdentityPublic, {
@@ -43,7 +54,24 @@ const startFakeIngest = (scriptedReportResponses: Array<Response> = []) => {
       if (path === registrationPath) {
         const registration = decodeRegistration(payload);
 
-        if (!verifyIdentity(registration)) return new Response(null, { status: 422 });
+        if (!verifyIdentity(registration, { registration: true })) {
+          return new Response(null, { status: 422 });
+        }
+
+        const scriptedReg = scriptedRegistrations.shift();
+
+        if (scriptedReg !== undefined) return scriptedReg;
+
+        if (
+          options.minRegistrationBits !== undefined &&
+          registration.pow.difficultyBits < options.minRegistrationBits
+        ) {
+          return new Response(null, {
+            status: REGISTRATION_POW_STATUS,
+            headers: { [REGISTRATION_POW_HEADER]: String(options.minRegistrationBits) },
+          });
+        }
+
         registrations.push(registration);
 
         return new Response(null, { status: 204 });
@@ -52,7 +80,7 @@ const startFakeIngest = (scriptedReportResponses: Array<Response> = []) => {
       if (path !== reportsPath) return new Response(null, { status: 404 });
 
       if (!verifyEnvelope(payload)) return new Response(null, { status: 401 });
-      const scripted = scriptedReportResponses.shift();
+      const scripted = scriptedReports.shift();
 
       if (scripted !== undefined) return scripted;
 
@@ -82,12 +110,63 @@ const startFakeIngest = (scriptedReportResponses: Array<Response> = []) => {
   };
 };
 
-describe("telemetry seed end-to-end delivery and idempotency", () => {
-  test("registers, signs, sends origin: seed Reports, skips already-seeded hours on rerun, and tracks idempotency per Installation ID", async () => {
+describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 PoW, and idempotency", () => {
+  test("uses a dedicated seed Installation ID via --print-id separate from the Host's live ID, registers, sends origin: seed Reports, and is idempotent per (Installation ID, hour)", async () => {
     const root = tempDir();
     const stateDbPath = join(root, "state.sqlite");
     const usageDbPath = join(root, "usage.sqlite");
     createSeedFixture({ stateDbPath, usageDbPath });
+
+    // Create a live Daemon identity first to prove seed never shares or mutates it.
+    const liveIdentity = identityFiles(join(root, "telemetry"), () => NOW_MS);
+    const liveKeys = await liveIdentity.getOrCreate();
+
+    const printed: Array<string> = [];
+    const printErrors: Array<string> = [];
+
+    const printCode = await runTelemetryCommand(
+      ["seed", "--print-id", "--home", root],
+      {
+        out: (line) => printed.push(line),
+        err: (line) => printErrors.push(line),
+      },
+      { env: {}, now: () => NOW_MS, version: "0.14.0" }
+    );
+
+    expect(printCode).toBe(0);
+    expect(printErrors).toEqual([]);
+    const rawSeedId = printed[0]!;
+    expect(rawSeedId).toMatch(/^[0-9a-f]{32}$/);
+    const seedId = TelemetryInstallationId.make(rawSeedId);
+    expect(seedId).not.toBe(liveKeys.installationId);
+    expect(await liveIdentity.peekId()).toBe(liveKeys.installationId);
+
+    // A second --print-id returns the same persisted seed Installation ID, and --dry-run prints it.
+    const printedAgain: Array<string> = [];
+
+    expect(
+      await runTelemetryCommand(
+        ["seed", "--print-id", "--json", "--home", root],
+        { out: (line) => printedAgain.push(line), err: () => {} },
+        { env: {}, now: () => NOW_MS, version: "0.14.0" }
+      )
+    ).toBe(0);
+    expect(
+      Schema.decodeUnknownSync(
+        Schema.fromJsonString(Schema.Struct({ installationId: Schema.String }))
+      )(printedAgain[0]!).installationId
+    ).toBe(seedId);
+
+    const dryOut: Array<string> = [];
+
+    expect(
+      await runTelemetryCommand(
+        ["seed", "--since", "2026-12-07", "--dry-run", "--home", root],
+        { out: (line) => dryOut.push(line), err: () => {} },
+        { env: {}, now: () => NOW_MS, version: "0.14.0" }
+      )
+    ).toBe(0);
+    expect(dryOut.join("\n")).toContain(`Seed Installation ID: ${seedId}`);
 
     chmodSync(stateDbPath, 0o444);
     chmodSync(usageDbPath, 0o444);
@@ -111,15 +190,14 @@ describe("telemetry seed end-to-end delivery and idempotency", () => {
       expect(first.ok).toBe(true);
       expect(first.sent).toBe(2);
       expect(first.skipped).toBe(0);
+      expect(first.installationId).toBe(seedId);
       expect(server.registrations).toHaveLength(1);
+      expect(server.registrations[0]!.installationId).toBe(seedId);
       expect(server.received).toHaveLength(2);
-
-      const firstId = first.installationId!;
-      expect(firstId).toBe(server.registrations[0]!.installationId);
 
       for (const envelope of server.received) {
         expect(envelope.report.origin).toBe("seed");
-        expect(envelope.report.installationId).toBe(firstId);
+        expect(envelope.report.installationId).toBe(seedId);
         expect(checkPlausible(envelope.report, { now: NOW_MS }).ok).toBe(true);
       }
 
@@ -129,8 +207,9 @@ describe("telemetry seed end-to-end delivery and idempotency", () => {
       ]);
 
       if (process.platform !== "win32") {
-        expect(statSync(join(root, "telemetry", "identity.json")).mode & 0o777).toBe(0o600);
-        expect(statSync(join(root, "telemetry", "seeded.json")).mode & 0o777).toBe(0o600);
+        const seedDir = seedTelemetryDir(root);
+        expect(statSync(join(seedDir, "identity.json")).mode & 0o777).toBe(0o600);
+        expect(statSync(join(seedDir, "seeded.json")).mode & 0o777).toBe(0o600);
       }
 
       // Immediate rerun sends zero HTTP requests.
@@ -173,8 +252,8 @@ describe("telemetry seed end-to-end delivery and idempotency", () => {
       expect(widened.skipped).toBe(2);
       expect(server.received.at(-1)?.report.hour).toBe("2026-12-01T08:00:00Z");
 
-      // Rotating the Installation ID allows seeding under the new Installation ID.
-      await identityFiles(join(root, "telemetry"), () => NOW_MS).reset();
+      // Rotating the seed Installation ID allows seeding under the new seed ID while live ID stays unchanged.
+      await identityFiles(seedTelemetryDir(root), () => NOW_MS).reset();
 
       const afterReset = await seedTelemetry({
         sinceHour: "2026-12-07T00:00:00Z",
@@ -192,12 +271,88 @@ describe("telemetry seed end-to-end delivery and idempotency", () => {
       expect(afterReset.ok).toBe(true);
       expect(afterReset.sent).toBe(2);
       expect(afterReset.skipped).toBe(0);
-      expect(afterReset.installationId).not.toBe(firstId);
+      expect(afterReset.installationId).not.toBe(seedId);
+      expect(afterReset.installationId).not.toBe(liveKeys.installationId);
+      expect(await liveIdentity.peekId()).toBe(liveKeys.installationId);
       expect(server.registrations).toHaveLength(2);
     } finally {
       chmodSync(stateDbPath, 0o644);
       chmodSync(usageDbPath, 0o644);
       await server.close();
+    }
+  }, 30_000);
+
+  test("solves adaptive 428 Telemetry-PoW-Bits registration via @polaris/telemetry/send and respects the PoW time budget", async () => {
+    const root = tempDir();
+    createSeedFixture({
+      stateDbPath: join(root, "state.sqlite"),
+      usageDbPath: join(root, "usage.sqlite"),
+    });
+
+    // Server demands 18-bit PoW via 428 Telemetry-PoW-Bits on initial 17-bit registration.
+    const server = startFakeIngest({ minRegistrationBits: 18 });
+
+    try {
+      const res = await seedTelemetry({
+        sinceHour: "2026-12-07T00:00:00Z",
+        home: root,
+        version: "0.14.0",
+        env: {},
+        now: () => NOW_MS,
+        registrationUrl: server.registrationUrl,
+        reportUrl: server.reportUrl,
+      });
+
+      expect(res.status).toBe("completed");
+
+      if (res.status !== "completed") throw new Error("expected completed");
+      expect(res.ok).toBe(true);
+      expect(res.sent).toBe(2);
+      expect(server.registrations).toHaveLength(1);
+      expect(server.registrations[0]!.pow.difficultyBits).toBe(18);
+      expect(server.received).toHaveLength(2);
+    } finally {
+      await server.close();
+    }
+
+    // Exceeding the PoW time budget on 428 defers registration cleanly without hanging.
+    const deferredRoot = tempDir();
+    createSeedFixture({
+      stateDbPath: join(deferredRoot, "state.sqlite"),
+      usageDbPath: join(deferredRoot, "usage.sqlite"),
+    });
+
+    const hardServer = startFakeIngest({
+      registrationResponses: [
+        new Response(null, {
+          status: REGISTRATION_POW_STATUS,
+          headers: { [REGISTRATION_POW_HEADER]: "26" },
+        }),
+      ],
+    });
+
+    try {
+      const deferred = await seedTelemetry({
+        sinceHour: "2026-12-07T00:00:00Z",
+        home: deferredRoot,
+        version: "0.14.0",
+        env: {},
+        now: () => NOW_MS,
+        registrationUrl: hardServer.registrationUrl,
+        reportUrl: hardServer.reportUrl,
+        registrationBudgetMs: 1,
+        maxRetries: 1,
+        sleep: async () => {},
+      });
+
+      expect(deferred.status).toBe("completed");
+
+      if (deferred.status !== "completed") throw new Error("expected completed");
+      expect(deferred.ok).toBe(false);
+      expect(deferred.sent).toBe(0);
+      expect(deferred.error).toContain("deferred");
+    } finally {
+      await hardServer.close();
     }
   }, 30_000);
 
@@ -208,15 +363,15 @@ describe("telemetry seed end-to-end delivery and idempotency", () => {
       usageDbPath: join(root, "usage.sqlite"),
     });
 
-    const scripted = [
-      Response.json({ code: "not_registered" }, { status: 401 }),
-      new Response(null, { status: 429, headers: { "retry-after": "1" } }),
-      // Hour 1 succeeds on next try (default 204), then Hour 2 hits 409 conflict.
-      new Response(null, { status: 204 }),
-      Response.json({ code: "report_conflict" }, { status: 409 }),
-    ];
+    const server = startFakeIngest({
+      reportResponses: [
+        Response.json({ code: "not_registered" }, { status: 401 }),
+        new Response(null, { status: 429, headers: { "retry-after": "1" } }),
+        new Response(null, { status: 204 }),
+        Response.json({ code: "report_conflict" }, { status: 409 }),
+      ],
+    });
 
-    const server = startFakeIngest(scripted);
     const sleeps: Array<number> = [];
 
     try {
@@ -245,16 +400,16 @@ describe("telemetry seed end-to-end delivery and idempotency", () => {
       await server.close();
     }
 
-    // Separate Host receiving 403 seed_forbidden fails fast on first report and names Installation ID.
+    // Separate Host receiving 403 seed_forbidden fails fast on first report and names seed Installation ID.
     const forbiddenRoot = tempDir();
     createSeedFixture({
       stateDbPath: join(forbiddenRoot, "state.sqlite"),
       usageDbPath: join(forbiddenRoot, "usage.sqlite"),
     });
 
-    const forbiddenServer = startFakeIngest([
-      Response.json({ code: "seed_forbidden" }, { status: 403 }),
-    ]);
+    const forbiddenServer = startFakeIngest({
+      reportResponses: [Response.json({ code: "seed_forbidden" }, { status: 403 })],
+    });
 
     try {
       const res = await seedTelemetry({
@@ -277,6 +432,7 @@ describe("telemetry seed end-to-end delivery and idempotency", () => {
       expect(res.sent).toBe(0);
       expect(res.failed).toBe(1);
       expect(res.error).toContain("HTTP 403");
+      expect(res.error).toContain("TELEMETRY_SEED_INSTALLATION_IDS");
       expect(res.error).toContain(res.installationId);
       // Stopped after first 403 rather than posting remaining reports (1 register + 1 report = 2).
       expect(forbiddenServer.requestCount()).toBe(2);
@@ -295,6 +451,7 @@ describe("telemetry seed end-to-end delivery and idempotency", () => {
     const env = { ...process.env };
     delete env.DO_NOT_TRACK;
     delete env.POLARIS_TELEMETRY;
+    delete env.CI;
 
     const proc = Bun.spawn(
       [

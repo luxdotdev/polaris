@@ -1,6 +1,6 @@
 /**
  * Docs table generator derived directly from the `TelemetryReport` Effect Schema
- * (ADR 0142, ENG-1382). Keeps `/docs/telemetry` mechanically in sync with the schema.
+ * (ADR 0142, ENG-1382). Keeps `/docs/product-telemetry` mechanically in sync with the schema.
  */
 import { Option, Schema } from "effect";
 import { TelemetryTier } from "./consent.ts";
@@ -22,7 +22,7 @@ export interface MetricDocRow {
   readonly buckets?: ReadonlyArray<number>;
 }
 
-/** Items Polaris promises never to collect (ADR 0142, DESIGN.md T1 & /docs/telemetry). */
+/** Items Polaris promises never to collect (ADR 0142, DESIGN.md T1 & /docs/product-telemetry). */
 export const NEVER_COLLECTED: ReadonlyArray<string> = [
   "Prompts, assistant output, reasoning traces, or tool arguments",
   "File paths, repository names, branch names, or Workspace names",
@@ -152,7 +152,7 @@ export const metricsTable = (): ReadonlyArray<MetricDocRow> => {
 
 const escapeMarkdownCell = (value: string): string => value.replaceAll("|", "\\|");
 
-/** Renders `metricsTable()` as a GitHub-Flavored Markdown table for `/docs/telemetry`. */
+/** Renders `metricsTable()` as a GitHub-Flavored Markdown table for `/docs/product-telemetry`. */
 export const formatMetricsMarkdown = (
   rows: ReadonlyArray<MetricDocRow> = metricsTable()
 ): string => {

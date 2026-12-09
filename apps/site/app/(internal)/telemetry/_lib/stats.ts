@@ -41,17 +41,21 @@ export type Worse = "higher" | "lower";
 /** The regression threshold: Nightly more than 10% worse than Stable. */
 export const REGRESSION_THRESHOLD_PCT = 10;
 
+/** Ignore floating-point noise when a mean falls exactly on the threshold. */
+export const REGRESSION_PERCENT_DECIMALS = 9;
+
 /** How much worse Nightly is than Stable, in percent (negative is better); null without both. */
 export const regressionPct = (
   stable: number | null,
   nightly: number | null,
   worse: Worse
 ): number | null => {
-  if (stable === null || nightly === null || stable <= 0 || nightly <= 0) return null;
+  if (stable === null || nightly === null || stable <= 0 || nightly < 0) return null;
 
-  const ratio = worse === "higher" ? nightly / stable : stable / nightly;
+  const difference = worse === "higher" ? nightly - stable : stable - nightly;
+  const pct = (difference * 100) / stable;
 
-  return (ratio - 1) * 100;
+  return Number(pct.toFixed(REGRESSION_PERCENT_DECIMALS));
 };
 
 export const isRegression = (pct: number | null): boolean =>

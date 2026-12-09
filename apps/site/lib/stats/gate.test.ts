@@ -12,10 +12,11 @@ import type { StatsOptions } from "./types";
 const DAY = "2026-12-08";
 
 /** A source whose last day has `count` Hosts that sent a Report. */
-const reportingHosts = (count: number): StatsRecordSource => ({
+const reportingHosts = (count: number, eligible = count): StatsRecordSource => ({
   latestDay: async () => DAY,
   records: async () => ({
     usage: [],
+    eligibleFrom: new Map(Array.from({ length: eligible }, (_, i) => [`h${i}`, DAY])),
     environment: Array.from({ length: count }, (_, i) => ({
       day: DAY,
       host: `h${i}`,
@@ -34,7 +35,14 @@ describe("the public gate", () => {
     expect(publicStatsFrom(await snapshotOf(24))).toEqual({ available: false });
   });
 
-  test("opens at 25 live Hosts on the last day", async () => {
+  test("24 fresh installations and one eligible Host do not open the gate", async () => {
+    const snapshot = await buildSnapshot(reportingHosts(25, 1), bundledPrices());
+
+    expect(snapshot.latestDayHosts).toBe(1);
+    expect(publicStatsFrom(snapshot)).toEqual({ available: false });
+  });
+
+  test("opens at 25 eligible live Hosts on the last day", async () => {
     const snapshot = await snapshotOf(25);
 
     expect(statsGateOpen(snapshot)).toBe(true);
@@ -64,8 +72,8 @@ describe("in production", () => {
   test("Axiom credentials mean real data, never labelled sample", () => {
     const data = statsData("live", {
       ...production,
-      POLARIS_STATS_AXIOM_TOKEN: "xaat-test",
-      POLARIS_STATS_AXIOM_DATASET: "telemetry",
+      TELEMETRY_AXIOM_QUERY_TOKEN: "xaat-test",
+      TELEMETRY_AXIOM_DATASET: "telemetry",
     });
 
     expect(data?.sample).toBe(false);

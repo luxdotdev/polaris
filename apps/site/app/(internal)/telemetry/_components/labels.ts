@@ -1,6 +1,11 @@
 /** Display names and series colours for the dashboards' buckets. */
 import { harnessEntry } from "@polaris/protocol";
-import type { ErrorTag, FeatureKey, OnboardingMilestone } from "@polaris/telemetry";
+import type {
+  ErrorTag,
+  FeatureKey,
+  OnboardingMilestone,
+  SessionStartKind,
+} from "@polaris/telemetry";
 import { harnessHueSlug } from "@polaris/ui/tokens";
 
 export const harnessName = (kind: string): string =>
@@ -47,3 +52,12 @@ export const featureLabel = (feature: FeatureKey): string =>
     .join(" ");
 
 export const tagLabel = (tag: ErrorTag): string => tag;
+
+export const SESSION_START_LABELS: Readonly<Record<SessionStartKind, string>> = {
+  interactive: "Interactive",
+  "constellation-worker": "Constellation worker",
+  reviewer: "Reviewer",
+  "loop-sweep": "Loop or sweep",
+  "remote-agent": "Remote agent",
+  extension: "Extension",
+};

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { NavDownload } from "./actions";
 import { GitHubIcon } from "./icons";
-import { publicStats } from "../lib/stats";
+import { publicNavGateOpen } from "../lib/stats";
 import { links, navLinksFor } from "./links";
 import { MobileMenu } from "./mobile-menu";
 import { Pixel } from "./pixel";
@@ -24,7 +24,7 @@ export function Lockup({ size }: { readonly size: 18 | 20 }) {
 
 /** A solid bar, never text straight on the sky (rule/scene-text-contrast). */
 export async function Nav({ search }: { readonly search?: ReactNode } = {}) {
-  const items = navLinksFor((await publicStats()).available);
+  const items = navLinksFor(await publicNavGateOpen());
 
   return (
     <header className="border-site-rule bg-site-bar sticky top-0 z-50 border-b">

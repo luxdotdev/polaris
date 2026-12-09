@@ -1,7 +1,7 @@
 /**
- * Signing, registration and idempotent HTTP delivery for `polaris telemetry seed`
- * (ADR 0142, ENG-1393). Reuses D2's identity files and HTTP transport directly without
- * touching the live Daemon's 7-day / 1 MiB `reports.json` queue.
+ * Signing, adaptive PoW registration and idempotent HTTP delivery for `polaris telemetry seed`
+ * (ADR 0142, ENG-1393). Sends through `@polaris/telemetry/send` (`postRegistration`,
+ * `queuedRegistration`, `postTelemetry`) with a dedicated seed identity and registration state.
  */
 import type { TelemetryInstallationId } from "@polaris/protocol";
 import {
@@ -11,12 +11,18 @@ import {
   TELEMETRY_MAX_REPORT_BYTES,
   TELEMETRY_REGISTER_URL,
   type HourlyTelemetryReport,
-  type InstallationIdentityPublic,
   type InstallationKeyPair,
   type SignedTelemetryEnvelope,
 } from "@polaris/telemetry/report";
-import { postTelemetry, type DeliveryResult } from "../send/http.ts";
-import type { identityFiles } from "../send/identity.ts";
+import {
+  postRegistration,
+  postTelemetry,
+  queuedRegistration,
+  reportQueue,
+  type DeliveryResult,
+  type SenderIdentity,
+  type TelemetryFetch,
+} from "@polaris/telemetry/send";
 import type { SeedLedger } from "./ledger.ts";
 
 const DEFAULT_MAX_RETRIES = 3;
@@ -26,12 +32,14 @@ const BASE_RETRY_MS = 1_000;
 const MAX_RETRY_DELAY_MS = 65_000;
 
 export interface SeedSendOptions {
-  readonly identity: ReturnType<typeof identityFiles>;
+  readonly identity: SenderIdentity;
   readonly ledger: SeedLedger;
+  readonly registrationStatePath: string;
   readonly now: () => number;
-  readonly request?: typeof fetch;
+  readonly request?: TelemetryFetch;
   readonly reportUrl?: string;
   readonly registrationUrl?: string;
+  readonly registrationBudgetMs?: number;
   readonly maxRetries?: number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly signal?: AbortSignal;
@@ -53,25 +61,16 @@ const defaultSleep = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-const toPublicIdentity = (keys: InstallationKeyPair): InstallationIdentityPublic => ({
-  installationId: keys.installationId,
-  publicKeys: keys.publicKeys,
-  pow: keys.pow,
-});
-
-const observeStatus = (request: typeof fetch) => {
+const observeStatus = (request: TelemetryFetch) => {
   let status: number | null = null;
 
-  const wrapped: typeof fetch = Object.assign(
-    async (...args: Parameters<typeof fetch>): Promise<Response> => {
-      status = null;
-      const response = await request(...args);
-      status = response.status;
+  const wrapped: TelemetryFetch = async (url, init): Promise<Response> => {
+    status = null;
+    const response = await request(url, init);
+    status = response.status;
 
-      return response;
-    },
-    { preconnect: request.preconnect }
-  );
+    return response;
+  };
 
   return { fetch: wrapped, lastStatus: () => status };
 };
@@ -80,10 +79,12 @@ const retryDelay = (attempt: number, retryAfterMs: number): number =>
   Math.min(MAX_RETRY_DELAY_MS, Math.max(retryAfterMs, BASE_RETRY_MS * 2 ** attempt));
 
 interface SendContext {
-  readonly identity: ReturnType<typeof identityFiles>;
+  readonly identity: SenderIdentity;
+  readonly registrationQueue: ReturnType<typeof reportQueue>;
   readonly now: () => number;
   readonly reportUrl: string;
   readonly registrationUrl: string;
+  readonly registrationBudgetMs: number | undefined;
   readonly maxRetries: number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly observed: ReturnType<typeof observeStatus>;
@@ -95,15 +96,27 @@ const ensureRegistered = async (
   ctx: SendContext
 ): Promise<string | null> => {
   if (ctx.identity.registered(keys.installationId)) return null;
-  const body = JSON.stringify(toPublicIdentity(keys));
 
   for (let attempt = 0; attempt <= ctx.maxRetries; attempt += 1) {
-    const result = await postTelemetry(
+    const work = queuedRegistration(
+      ctx.registrationQueue,
+      keys,
+      ctx.now,
+      ctx.signal,
+      ctx.registrationBudgetMs
+    );
+
+    if (work.deferred) {
+      return `Seed registration for Installation ID ${keys.installationId} is deferred after exceeding the proof-of-work time budget; retry later.`;
+    }
+
+    const result = await postRegistration(
       ctx.observed.fetch,
       ctx.registrationUrl,
-      body,
+      keys,
       ctx.signal,
-      ctx.now()
+      ctx.now,
+      work
     );
 
     if (result.outcome === "accepted") {
@@ -116,14 +129,14 @@ const ensureRegistered = async (
       const status = ctx.observed.lastStatus();
 
       return status === null
-        ? "Could not register Installation ID with telemetry ingest."
-        : `Telemetry registration failed (HTTP ${status}) for Installation ID ${keys.installationId}.`;
+        ? "Could not register seed Installation ID with telemetry ingest."
+        : `Telemetry registration failed (HTTP ${status}) for seed Installation ID ${keys.installationId}.`;
     }
 
     await ctx.sleep(retryDelay(attempt, result.retryAfterMs));
   }
 
-  return "Could not register Installation ID with telemetry ingest.";
+  return "Could not register seed Installation ID with telemetry ingest.";
 };
 
 type PostOneOutcome =
@@ -136,7 +149,7 @@ const classifyDiscard = (status: number | null, installationId: string): PostOne
   if (status === 403) {
     return {
       kind: "fatal",
-      message: `Ingest refused seed Reports (HTTP 403) for Installation ID ${installationId}. Add this Installation ID to the ingest seed allowlist and retry.`,
+      message: `Ingest refused seed Reports (HTTP 403) for seed Installation ID ${installationId}. Add this ID to TELEMETRY_SEED_INSTALLATION_IDS and retry.`,
     };
   }
 
@@ -154,7 +167,7 @@ const handleNotRegistered = async (
   alreadyReRegistered: boolean
 ): Promise<string | null> => {
   if (alreadyReRegistered) {
-    return `Ingest reported Installation ID ${keys.installationId} as not registered after re-registration.`;
+    return `Ingest reported seed Installation ID ${keys.installationId} as not registered after re-registration.`;
   }
 
   ctx.identity.forgetRegistration();
@@ -275,8 +288,8 @@ const applyOutcome = (
 };
 
 /**
- * Signs and sends pending seeded Reports via D2's identity and HTTP transport,
- * persisting each accepted `(installationId, hour)` to the local seed ledger.
+ * Signs and sends pending seeded Reports via `@polaris/telemetry/send` (`postRegistration`,
+ * `queuedRegistration`, `postTelemetry`), persisting each accepted `(installationId, hour)`.
  */
 export const sendSeedReports = async (
   reports: ReadonlyArray<HourlyTelemetryReport>,
@@ -287,9 +300,11 @@ export const sendSeedReports = async (
 
   const ctx: SendContext = {
     identity: options.identity,
+    registrationQueue: reportQueue(options.registrationStatePath),
     now: options.now,
     reportUrl: options.reportUrl ?? TELEMETRY_INGEST_URL,
     registrationUrl: options.registrationUrl ?? TELEMETRY_REGISTER_URL,
+    registrationBudgetMs: options.registrationBudgetMs,
     maxRetries: options.maxRetries ?? DEFAULT_MAX_RETRIES,
     sleep: options.sleep ?? defaultSleep,
     observed,

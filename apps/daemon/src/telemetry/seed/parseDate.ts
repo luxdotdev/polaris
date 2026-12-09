@@ -47,6 +47,7 @@ export const parseSeedDate = (raw: string, flagName = "--since"): UtcHour => {
 
 export interface ParsedSeedArgs {
   readonly help: boolean;
+  readonly printId: boolean;
   readonly sinceHour: UtcHour | null;
   readonly untilHour: UtcHour | null;
   readonly dryRun: boolean;
@@ -84,6 +85,7 @@ const readOptionValue = (args: ReadonlyArray<string>, index: number): OptionValu
 
 interface MutableSeedArgs {
   help: boolean;
+  printId: boolean;
   sinceHour: UtcHour | null;
   untilHour: UtcHour | null;
   dryRun: boolean;
@@ -121,10 +123,39 @@ const applyValueFlag = (state: MutableSeedArgs, name: string, value: string): vo
   }
 };
 
+const applyBooleanFlag = (state: MutableSeedArgs, arg: string): boolean => {
+  switch (arg) {
+    case "--help":
+    case "-h":
+      state.help = true;
+
+      return true;
+    case "--print-id":
+      state.printId = true;
+
+      return true;
+    case "--dry-run":
+      state.dryRun = true;
+
+      return true;
+    case "--json":
+      state.json = true;
+
+      return true;
+    case "--no-usage":
+      state.noUsage = true;
+
+      return true;
+    default:
+      return false;
+  }
+};
+
 /** Parses CLI flags for `polaris telemetry seed`. */
 export const parseSeedArgs = (args: ReadonlyArray<string>): ParsedSeedArgs => {
   const state: MutableSeedArgs = {
     help: false,
+    printId: false,
     sinceHour: null,
     untilHour: null,
     dryRun: false,
@@ -138,25 +169,7 @@ export const parseSeedArgs = (args: ReadonlyArray<string>): ParsedSeedArgs => {
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
 
-    if (arg === "--help" || arg === "-h") {
-      state.help = true;
-      continue;
-    }
-
-    if (arg === "--dry-run") {
-      state.dryRun = true;
-      continue;
-    }
-
-    if (arg === "--json") {
-      state.json = true;
-      continue;
-    }
-
-    if (arg === "--no-usage") {
-      state.noUsage = true;
-      continue;
-    }
+    if (applyBooleanFlag(state, arg)) continue;
 
     if (!arg.startsWith("--")) {
       throw new SeedUsageError(`Unexpected argument: ${arg}`);
@@ -167,7 +180,7 @@ export const parseSeedArgs = (args: ReadonlyArray<string>): ParsedSeedArgs => {
     i = option.next;
   }
 
-  if (!state.help && state.sinceHour === null) {
+  if (!state.help && !state.printId && state.sinceHour === null) {
     throw new SeedUsageError("--since <date> is required.");
   }
 

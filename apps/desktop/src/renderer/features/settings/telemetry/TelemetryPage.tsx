@@ -17,18 +17,18 @@ import { useEffect, useRef, useState } from "react";
 import { polaris } from "../../bridge.ts";
 import { writeClipboard } from "../../clipboard.ts";
 import { sectionInfo } from "../model/sections.ts";
-import { saveProductTelemetry, useSettings } from "../store.ts";
+import { useSettings } from "../store.ts";
 import { useUpdates } from "../updates/store.ts";
-import { resetInstallationIds, useTelemetryHosts } from "./data.ts";
+import { resetInstallationIds, useClientTelemetry, useTelemetryHosts } from "./data.ts";
 import { hourLabel, hourRange } from "./format.ts";
+import { useConsentAction } from "./hostSync.ts";
 import {
   effectiveTiers,
   hostNode,
   idRows,
   latestReport,
-  releaseHold,
+  reportedRails,
   resettable,
-  setTier,
   type TelemetryHost,
   type TelemetryTier,
   tiersAside,
@@ -38,7 +38,7 @@ import {
 import { WhereItGoes } from "./WhereItGoes.tsx";
 
 /** The docs table generated from the Report schema (ADR 0142, Schema only). */
-export const EVERY_METRIC_URL = "https://polaris.lux.dev/docs/telemetry#every-metric";
+export const EVERY_METRIC_URL = "https://polaris.lux.dev/docs/product-telemetry#every-metric";
 
 const TIERS: ReadonlyArray<{
   readonly tier: TelemetryTier;
@@ -79,10 +79,11 @@ const WhatsSent = () => {
   const settings = useSettings((s) => s.productTelemetry);
   const channel = useChannel();
   const tiers = effectiveTiers(settings, channel);
+  const act = useConsentAction();
 
   return (
     <SettingsCard
-      title="What’s sent"
+      title="What's sent"
       aside={tiersAside(settings, channel)}
       status="Applies to every host you connect. DO_NOT_TRACK or POLARIS_TELEMETRY=0 on a host turns all three off there."
       action={
@@ -100,9 +101,7 @@ const WhatsSent = () => {
             title={title}
             caption={caption}
             checked={tiers[tier]}
-            onCheckedChange={(on) =>
-              void saveProductTelemetry((s) => setTier(s, channel, tier, on))
-            }
+            onCheckedChange={(on) => void act({ kind: "tier", tier, on })}
           />
         ))}
       </SettingsWell>
@@ -159,6 +158,17 @@ const LastReport = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> })
   );
 };
 
+/** "1 host", "2 hosts and this app", "this app". */
+const resetScope = (targets: ReadonlyArray<TelemetryHost>) => {
+  const hosts = targets.filter((t) => t.app !== true).length;
+  const app = targets.length > hosts;
+  const counted = hosts === 1 ? "1 host" : `${hosts} hosts`;
+
+  if (hosts === 0) return "this app";
+
+  return app ? `${counted} and this app` : counted;
+};
+
 const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHost> }) => {
   const rows = idRows(hosts);
   const targets = resettable(hosts);
@@ -177,7 +187,7 @@ const InstallationIds = ({ hosts }: { readonly hosts: ReadonlyArray<TelemetryHos
   };
 
   const status = asking
-    ? `New IDs on ${targets.length === 1 ? "1 host" : `${targets.length} hosts`}; earlier reports can’t be linked to them.`
+    ? `New IDs on ${resetScope(targets)}; earlier reports can’t be linked to them.`
     : (problem ?? "Linked to no account or to each other");
 
   return (
@@ -237,19 +247,24 @@ const NeverSent = () => (
   </SettingsCard>
 );
 
-/** Opening the page counts as having seen what's sent: the notice's hold is released. */
+/** Opening the page counts as having seen what's sent: the hold is released here and on each Host. */
 const useReleaseOnOpen = () => {
-  const held = useSettings((s) => s.productTelemetry.noticeDismissedAt === null);
   const loaded = useSettings((s) => s.version !== "");
+  const act = useConsentAction();
+  const released = useRef(false);
 
   useEffect(() => {
-    if (loaded && held) void saveProductTelemetry((s) => releaseHold(s, new Date().toISOString()));
-  }, [loaded, held]);
+    if (!loaded || released.current) return;
+    released.current = true;
+    void act({ kind: "dismiss", at: new Date().toISOString() });
+  }, [loaded, act]);
 };
 
 export const TelemetryPage = () => {
   const info = sectionInfo("telemetry");
   const hosts = useTelemetryHosts();
+  const withApp = [...hosts, useClientTelemetry()];
+  const rails = reportedRails(withApp);
   const settings = useSettings((s) => s.productTelemetry);
   const tiers = effectiveTiers(settings, useChannel());
 
@@ -264,8 +279,8 @@ export const TelemetryPage = () => {
     >
       <SettingsCard
         title="Where it goes"
-        aside={whereAside(hosts, hourLabel)}
-        status={whereStatus(hosts, tiers)}
+        aside={whereAside(withApp, hourLabel)}
+        status={whereStatus(withApp, tiers)}
         action={
           <SettingsButton
             onClick={() => {
@@ -279,15 +294,15 @@ export const TelemetryPage = () => {
         }
       >
         <WhereItGoes
-          hosts={hosts.map((h) => hostNode(h, hourLabel))}
-          reports={tiers.usageMetrics || tiers.crashReports}
-          profiles={tiers.cpuProfiles}
+          hosts={withApp.map((h) => hostNode(h, hourLabel))}
+          reports={rails.reports}
+          profiles={rails.profiles}
         />
       </SettingsCard>
       <WhatsSent />
       <SettingsGrid>
-        <LastReport hosts={hosts} />
-        <InstallationIds hosts={hosts} />
+        <LastReport hosts={withApp} />
+        <InstallationIds hosts={withApp} />
       </SettingsGrid>
       <NeverSent />
     </SettingsPage>

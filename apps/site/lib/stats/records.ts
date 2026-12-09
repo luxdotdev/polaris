@@ -1,7 +1,4 @@
-/**
- * The one shape /stats computes from: each Host's usage per day, Model, Harness and starter, and
- * its environment per day (ENG-1390). The public page never makes records of seed Reports.
- */
+/** Per-Host records for the fixture source; production reads aggregates (ENG-1390). */
 import {
   type AgentUsageEntry,
   emptyHistogram,
@@ -12,12 +9,18 @@ import {
   type SessionStartKind,
   type TelemetryReport,
 } from "@polaris/telemetry";
-import type { StatsOrigin } from "./types";
+import type { PriceTable } from "@polaris/client/usage";
+import type { StatsOptions, StatsOrigin, StatsSnapshot } from "./types";
 
-/** One Host's usage on one UTC day for one Model id, Harness and starter. */
-export interface HostDayUsage {
+export interface HostDay {
   readonly day: string;
   readonly host: string;
+  /** Set by the public snapshot for a Host that does not yet count on this day. */
+  readonly ineligible?: true;
+}
+
+/** One Host's usage on one UTC day for one Model id, Harness and starter. */
+export interface HostDayUsage extends HostDay {
   /** The Model id as the Report carried it (effort and `-fast` kept, for pricing). */
   readonly model: string;
   readonly harness: string;
@@ -32,9 +35,7 @@ export interface HostDayUsage {
 }
 
 /** One Host's environment on a day it sent any Report. */
-export interface HostDayEnvironment {
-  readonly day: string;
-  readonly host: string;
+export interface HostDayEnvironment extends HostDay {
   readonly os: string;
   readonly performanceClass: string;
 }
@@ -42,6 +43,7 @@ export interface HostDayEnvironment {
 export interface StatsRecords {
   readonly usage: ReadonlyArray<HostDayUsage>;
   readonly environment: ReadonlyArray<HostDayEnvironment>;
+  readonly eligibleFrom?: ReadonlyMap<string, string>;
 }
 
 /** Inclusive first and last UTC day, `YYYY-MM-DD`. */
@@ -50,12 +52,22 @@ export interface DayWindow {
   readonly last: string;
 }
 
-/** Where records come from: fixtures in dev and tests, Axiom in production. */
+/** Records from Reports held in memory by fixtures and tests. */
 export interface StatsRecordSource {
   /** The last complete UTC day with data. */
   readonly latestDay: () => Promise<string>;
   readonly records: (window: DayWindow) => Promise<StatsRecords>;
 }
+
+export interface StatsSnapshotSource {
+  readonly snapshot: (
+    table: PriceTable,
+    options: StatsOptions,
+    now: Date
+  ) => Promise<StatsSnapshot>;
+}
+
+export type StatsSource = StatsRecordSource | StatsSnapshotSource;
 
 type MutableUsage = { -readonly [K in keyof HostDayUsage]: HostDayUsage[K] };
 
@@ -159,7 +171,14 @@ export const reportRecordSource = (
   origin: StatsOrigin = "live"
 ): StatsRecordSource => ({
   latestDay: async () => latestReportDay(reports, origin),
-  records: async (window) => recordsFromReports(reports, window, origin),
+  records: async (window) => {
+    const records = recordsFromReports(reports, window, origin);
+
+    // Synthetic fixtures depict an already eligible cohort.
+    const eligibleFrom = new Map(records.environment.map(({ host }) => [host, window.first]));
+
+    return { ...records, eligibleFrom };
+  },
 });
 
 const DAY_MS = 86_400_000;

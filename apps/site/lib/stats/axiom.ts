@@ -1,129 +1,179 @@
-/**
- * Records from the Product Telemetry dataset in Axiom, through `@polaris/telemetry/query`'s APL
- * client (ENG-1390). Client Reports and Reports of another origin are filtered out in the query.
- */
-import {
-  type AxiomQueryConfig,
-  emptyHistogram,
-  type FixedHistogram,
-  HISTOGRAM_SPECS,
-  mergeHistograms,
-  queryApl,
-  SessionStartKind,
-} from "@polaris/telemetry";
+/** /stats reads only aggregate tables from Axiom (ENG-1390). */
+import type { PriceTable } from "@polaris/client/usage";
+import { SessionStartKind, TokensPerSecHistogram, TtftHistogram } from "@polaris/telemetry";
+import { type AxiomQueryConfig, queryApl } from "@polaris/telemetry/query";
 import { Schema } from "effect";
-import type { DayWindow, HostDayEnvironment, HostDayUsage, StatsRecordSource } from "./records";
-import { shiftDay } from "./records";
-import type { StatsOrigin } from "./types";
+import { type AggregateCount, type AggregateUsage, aggregateRange } from "./aggregate";
+import { countsApl, gateApl, rangeHostsApl, ROW_LIMIT, usageApl } from "./axiom-apl";
+import { type DayWindow, shiftDay, type StatsSnapshotSource } from "./records";
+import { modelsOf } from "./snapshot";
+import { RANGES, type StatsOptions, type StatsOrigin, type StatsSnapshot } from "./types";
 
-const quote = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+const Count = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)
+);
 
-/** Hours are `YYYY-MM-DDTHH:00:00Z`, so string bounds select whole UTC days. */
-const hoursOf = (window: DayWindow) =>
-  `hour >= ${quote(`${window.first}T00:00:00Z`)} and hour < ${quote(`${shiftDay(window.last, 1)}T00:00:00Z`)}`;
-
-/** Daemon Reports of `origin`; the public page counts only `live` (ADR 0142). */
-const daemonsOf = (origin: StatsOrigin) =>
-  origin === "both"
-    ? `processKind == "daemon"`
-    : `processKind == "daemon" and origin == ${quote(origin)}`;
-
-export const usageApl = (
-  dataset: string,
-  window: DayWindow,
-  origin: StatsOrigin = "live"
-): string =>
-  [
-    `[${quote(dataset)}]`,
-    `| where kind == "hourly" and ${daemonsOf(origin)} and ${hoursOf(window)}`,
-    `| mv-expand usage`,
-    `| extend day = substring(hour, 0, 10)`,
-    `| summarize turns = sum(tolong(usage.turns)), inputTokens = sum(tolong(usage.inputTokens)), outputTokens = sum(tolong(usage.outputTokens)), cacheReadTokens = sum(tolong(usage.cacheReadTokens)), cacheWriteTokens = sum(tolong(usage.cacheWriteTokens)), tokensPerSec = make_list(usage.tokensPerSec.counts), ttftMs = make_list(usage.ttftMs.counts) by day, host = tostring(installationId), model = tostring(usage.model), harness = tostring(usage.harness), sessionStart = tostring(usage.sessionStart)`,
-  ].join("\n");
-
-export const environmentApl = (
-  dataset: string,
-  window: DayWindow,
-  origin: StatsOrigin = "live"
-): string =>
-  [
-    `[${quote(dataset)}]`,
-    `| where ${daemonsOf(origin)} and ${hoursOf(window)}`,
-    `| extend day = substring(hour, 0, 10)`,
-    `| summarize by day, host = tostring(installationId), os = tostring(environment.os), performanceClass = tostring(environment.performanceClass)`,
-  ].join("\n");
-
-const Counts = Schema.Array(Schema.Array(Schema.Number));
+const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
 
 const UsageRow = Schema.Struct({
-  day: Schema.String,
-  host: Schema.String,
+  day: Day,
   model: Schema.String,
   harness: Schema.String,
   sessionStart: SessionStartKind,
-  turns: Schema.Number,
-  inputTokens: Schema.Number,
-  outputTokens: Schema.Number,
-  cacheReadTokens: Schema.Number,
-  cacheWriteTokens: Schema.Number,
-  tokensPerSec: Schema.NullOr(Counts),
-  ttftMs: Schema.NullOr(Counts),
+  eligible: Schema.Boolean,
+  turns: Count,
+  inputTokens: Count,
+  outputTokens: Count,
+  cacheReadTokens: Count,
+  cacheWriteTokens: Count,
+  tokensPerSec: TokensPerSecHistogram.fields.counts,
+  ttftMs: TtftHistogram.fields.counts,
 });
 
-const EnvironmentRow = Schema.Struct({
-  day: Schema.String,
-  host: Schema.String,
-  os: Schema.String,
-  performanceClass: Schema.String,
+const CountRow = Schema.Struct({
+  day: Day,
+  metric: Schema.Literals([
+    "active",
+    "model",
+    "interactive",
+    "constellations",
+    "lab",
+    "harness",
+    "pair",
+    "preference",
+    "harnessReach",
+    "harnessMix",
+    "os",
+    "performanceClass",
+  ]),
+  label: Schema.String,
+  secondary: Schema.String,
+  hosts: Count,
 });
 
-const merged = (
-  lists: ReadonlyArray<ReadonlyArray<number>> | null,
-  bounds: ReadonlyArray<number>
-) =>
-  (lists ?? [])
-    .filter((counts) => counts.length === bounds.length + 1)
-    .reduce<FixedHistogram>(
-      (acc, counts) => mergeHistograms(acc, { counts }),
-      emptyHistogram(bounds)
-    );
+const PeriodRow = Schema.Struct({ label: Schema.String, hosts: Count });
 
-const toUsage = (row: typeof UsageRow.Type): HostDayUsage => ({
+const GateRow = Schema.Struct({ hosts: Count });
+
+const HISTORY_DAYS = 2 * Math.max(...RANGES);
+
+const CHUNK_DAYS = 15;
+
+const toUsage = ({ tokensPerSec, ttftMs, ...row }: typeof UsageRow.Type): AggregateUsage => ({
   ...row,
-  tokensPerSec: merged(row.tokensPerSec, HISTOGRAM_SPECS.tokensPerSec.bounds),
-  ttftMs: merged(row.ttftMs, HISTOGRAM_SPECS.ttftMs.bounds),
+  tokensPerSec: { counts: tokensPerSec },
+  ttftMs: { counts: ttftMs },
 });
 
-/** Axiom's query window: a day of slack either side for Reports that arrived late. */
-const timeRange = (window: DayWindow) => ({
-  startTime: `${shiftDay(window.first, -1)}T00:00:00Z`,
-  endTime: `${shiftDay(window.last, 2)}T00:00:00Z`,
+const toCount = ({ metric, label, ...row }: typeof CountRow.Type): AggregateCount => ({
+  ...row,
+  kind: metric,
+  group: label,
+});
+
+/** Keep receipt evidence across chunk boundaries and allow for late Reports. */
+const timeRange = (through: string, last: string) => ({
+  startTime: `${shiftDay(through, -HISTORY_DAYS)}T00:00:00Z`,
+  endTime: `${shiftDay(last, 2)}T00:00:00Z`,
 });
 
 /** The last complete UTC day before `now`. */
 export const yesterday = (now: Date): string => shiftDay(now.toISOString().slice(0, 10), -1);
 
-export const axiomRecordSource = (
+export async function axiomActiveHosts(
   config: AxiomQueryConfig,
-  origin: StatsOrigin = "live",
-  now: () => Date = () => new Date()
-): StatsRecordSource => ({
-  latestDay: async () => yesterday(now()),
-  records: async (window) => {
-    const range = timeRange(window);
+  day: string,
+  origin: StatsOrigin
+): Promise<number> {
+  const apl = gateApl(config.dataset, day, origin);
+  const rows = await queryApl(config, { apl, rowLimit: 2, ...timeRange(day, day) }, GateRow);
 
-    const [usage, environment] = await Promise.all([
-      queryApl(config, { apl: usageApl(config.dataset, window, origin), ...range }, UsageRow),
-      queryApl(
-        config,
-        { apl: environmentApl(config.dataset, window, origin), ...range },
-        EnvironmentRow
-      ),
+  return rows[0]?.hosts ?? 0;
+}
+
+const chunksOf = ({ first, last }: DayWindow): ReadonlyArray<DayWindow> => {
+  const chunks: Array<DayWindow> = [];
+
+  for (let day = first; day <= last; day = shiftDay(day, CHUNK_DAYS)) {
+    const end = shiftDay(day, CHUNK_DAYS - 1);
+
+    chunks.push({ first: day, last: end < last ? end : last });
+  }
+
+  return chunks.reverse();
+};
+
+const countWithin = (window: DayWindow, row: { readonly day: string }) =>
+  row.day >= window.first && row.day <= window.last;
+
+const inChunk = <A extends { readonly day: string }>(rows: ReadonlyArray<A>, chunk: DayWindow) => {
+  if (rows.some((row) => !countWithin(chunk, row)))
+    throw new Error("Axiom returned rows outside the stats window");
+
+  return rows;
+};
+
+async function dailyAggregates(config: AxiomQueryConfig, window: DayWindow, options: StatsOptions) {
+  const usage: Array<AggregateUsage> = [];
+  const counts: Array<AggregateCount> = [];
+
+  for (const chunk of chunksOf(window)) {
+    const request = { rowLimit: ROW_LIMIT, ...timeRange(window.last, chunk.last) };
+
+    const [u, c] = await Promise.all([
+      queryApl(config, { apl: usageApl(config.dataset, chunk, options), ...request }, UsageRow),
+      queryApl(config, { apl: countsApl(config.dataset, chunk, options), ...request }, CountRow),
     ]);
 
+    usage.push(...inChunk(u, chunk).map(toUsage));
+    counts.push(...inChunk(c, chunk).map(toCount));
+  }
+
+  return { usage, counts };
+}
+
+export const axiomSnapshotSource = (config: AxiomQueryConfig): StatsSnapshotSource => ({
+  snapshot: async (table: PriceTable, options: StatsOptions, now: Date): Promise<StatsSnapshot> => {
+    const through = yesterday(now);
+    const window = { first: shiftDay(through, 1 - HISTORY_DAYS), last: through };
+
+    const [daily, periods, latestDayHosts] = await Promise.all([
+      dailyAggregates(config, window, options),
+      queryApl(
+        config,
+        { apl: rangeHostsApl(config.dataset, window, options), ...timeRange(through, through) },
+        PeriodRow
+      ),
+      axiomActiveHosts(config, through, options.origin),
+    ]);
+
+    const hosts = new Map(periods.map(({ label, hosts }) => [label, hosts]));
+
+    const rangeOf = (range: (typeof RANGES)[number]) =>
+      aggregateRange(
+        range,
+        through,
+        daily.usage,
+        daily.counts,
+        hosts.get(String(range)) ?? 0,
+        hosts.get(`prev${range}`) ?? 0,
+        table,
+        options.floor
+      );
+
+    const ranges = { "7": rangeOf(7), "30": rangeOf(30), "90": rangeOf(90) };
+
     return {
-      usage: usage.map(toUsage),
-      environment: environment satisfies ReadonlyArray<HostDayEnvironment>,
+      sample: false,
+      generatedAt: now.toISOString(),
+      through,
+      floor: options.floor,
+      origin: options.origin,
+      latestDayHosts,
+      pricesFetchedAt: table.fetchedAt,
+      models: modelsOf(Object.values(ranges)),
+      ranges,
     };
   },
 });

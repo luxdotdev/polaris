@@ -67,6 +67,20 @@ describe("Installation ID registration", () => {
     expect(verifyIdentity(identity)).toBe(false);
   });
 
+  test("binds the stronger proof to its target without changing the v1 report proof", () => {
+    const registration = toInstallationIdentityPublic(identity);
+    // OpenSSL vector in the 19-bit domain starts 000001 (23 leading zero bits).
+    const adaptive = { ...registration, pow: { nonce: 845470, difficultyBits: 19 } };
+    const options = { registration: true };
+
+    expect(verifyIdentity(adaptive, options)).toBe(true);
+    expect(
+      verifyIdentity({ ...adaptive, pow: { ...adaptive.pow, difficultyBits: 21 } }, options)
+    ).toBe(false);
+    expect(verifyIdentity(adaptive)).toBe(false);
+    expect(verifyEnvelope(signed)).toBe(true);
+  });
+
   test("rejects a valid 16-bit proof even when the sender claims 17 bits", () => {
     // OpenSSL vector starts 0000a0: one bit short of the v1 target.
     const pow = { nonce: 29190, difficultyBits: 17 };

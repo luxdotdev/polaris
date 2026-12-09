@@ -1,3 +1,4 @@
+import type { Viewport } from "next";
 import type { ReactNode } from "react";
 import { Footer } from "../../components/footer";
 import { Nav } from "../../components/nav";
@@ -5,6 +6,8 @@ import { publicStats } from "../../lib/stats";
 import { LICENSE } from "../../lib/stats/export";
 import { DownloadLinks, RangeProvider } from "./_components/range";
 import "./stats.css";
+
+export const viewport: Viewport = { colorScheme: "dark", themeColor: "#0a0d1a" };
 
 const link = "text-site-muted hover:text-text-strong text-[13px] leading-4 transition-colors";
 

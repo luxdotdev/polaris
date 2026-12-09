@@ -111,7 +111,7 @@ The report schema has zero unconstrained free-string fields and rejects any prop
 All product telemetry goes to Polaris's own routes on `polaris.lux.dev` — never directly to a third-party analytics SDK:
 
 - **Ingest routes (`polaris.lux.dev/api/telemetry/v1`):** `/register`, `/reports`, `/crashes` and `/profiles`.
-- **IP addresses are dropped at ingest:** rate limiting uses short-lived keyed HMAC counters (IPv6 `/64`) in Upstash Redis, and the raw IP address is discarded before anything is written to storage. Ingest does not log request envelopes, signatures or IP addresses.
+- **IP addresses are dropped at ingest:** rate limiting uses short-lived counters in Upstash Redis that contain neither IP addresses nor installation IDs. Ingest does not log request envelopes, signatures or IP addresses.
 - **Axiom:** stores validated hourly reports and daily heartbeats (`telemetry-reports`) and scrubbed crash stacks (`telemetry-crashes`).
 - **Cloudflare R2:** stores opt-in gzipped CPU profiles in a private bucket, uploaded directly with a short-lived signed URL (at most 120 seconds) that constrains object size, content type and single-create writes; Axiom holds only the `cpuProfileId` pointer.
 
@@ -119,10 +119,12 @@ All product telemetry goes to Polaris's own routes on `polaris.lux.dev` — neve
 
 Because Polaris is open source, no client-side key or check can prove that a request came from an unmodified binary. Ingest runs layered anti-abuse checks to raise the cost of spam and fabricated traffic:
 
-- **Proof-of-work registration:** creating an installation ID requires a SHA3-256 proof-of-work (17 leading zero bits) over the public keys; Redis permanently pins each registered public key pair.
+- **Proof-of-work registration:** registration starts at 17 leading zero bits of SHA3-256 proof-of-work, with higher targets on busy networks. Registered keys expire after 30 days without a confirmed live report.
 - **Hybrid signatures:** every report, crash stack and profile upload request carries both Ed25519 and ML-DSA-44 signatures, and ingest requires both to verify against the registered keys.
 - **Strict schema, release and plausibility checks:** ingest rejects any undeclared field, any version not in Polaris's published GitHub releases, conflicting reports for the same installation ID / hour / process, out-of-window hours (older than 8 days for live reports or more than 2 hours in the future), and physically implausible volumes (such as more than 5,000 turns per hour or tokens without turns).
 - **Rate limits:** edge firewall limits and per-route application rate limits cap submissions per network source and globally.
+
+These limits bound what one network can do. Anonymous registration cannot stop someone who controls many networks from crowding out new registrations or using multiple installation IDs to multiply per-installation quotas.
 
 ## Retention
 
@@ -146,7 +148,9 @@ The page has four views:
 
 Every range (7, 30 or 90 days) downloads as JSON or CSV. Seed reports (one-time backfill data) and the internal admin preview are never counted in `/stats`, and there is no provider or geography breakdown.
 
-**25-host floor:** any model, lab or harness used by fewer than **25 active hosts** in a day (or over the selected range, for tables) folds into **Other**. The 25-host floor applies to each grouping on its own: subtracting one grouping from another — such as a lab's total minus its listed models, or one scope minus another — can reveal totals for a group smaller than 25 hosts, though never a model name or a host.
+**25-host floor:** new installs count after a week and once we've received reports on three different UTC days. Until then, their usage still counts in totals, under **Other**. Any model, lab or harness used by fewer than **25 eligible active hosts** in a day (or over the selected range, for tables) also folds into **Other**. The floor applies to each grouping on its own: subtracting one grouping from another — such as a lab's total minus its listed models, or one scope minus another — can reveal totals for a group smaller than 25 hosts, though never a model name or a host.
+
+Installations are anonymous. Someone who keeps enough fake installs active until they qualify can still push a small group above the floor.
 
 **Licence:** the public `/stats` aggregates and downloads are published under **CC BY 4.0** (Creative Commons Attribution 4.0 International).
 

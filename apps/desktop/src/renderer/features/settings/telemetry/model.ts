@@ -50,19 +50,6 @@ export const effectiveTiers = (
       }
     : channelDefaults(channel);
 
-/** One switch: the others keep what they show, and the choice now sticks across channels. */
-export const setTier = (
-  settings: ProductTelemetrySettings,
-  channel: TelemetryChannel,
-  tier: TelemetryTier,
-  on: boolean
-): ProductTelemetrySettings => ({
-  ...settings,
-  ...effectiveTiers(settings, channel),
-  [tier]: on,
-  explicit: true,
-});
-
 export const tiersAside = (settings: ProductTelemetrySettings, channel: TelemetryChannel) =>
   settings.explicit ? "Your choices" : `${channel === "nightly" ? "Nightly" : "Stable"} defaults`;
 
@@ -70,6 +57,8 @@ export const tiersAside = (settings: ProductTelemetrySettings, channel: Telemetr
 export type HostTelemetry =
   | { readonly kind: "loading" }
   | { readonly kind: "offline" }
+  | { readonly kind: "reconnecting" }
+  | { readonly kind: "needs-attention" }
   | { readonly kind: "older-daemon" }
   | { readonly kind: "failed"; readonly message: string }
   | {
@@ -84,6 +73,8 @@ export interface TelemetryHost {
   readonly name: string;
   readonly colour: string;
   readonly telemetry: HostTelemetry;
+  /** This Desktop App's own row rather than a Host's ("This Mac · app"). */
+  readonly app?: boolean;
 }
 
 const ENVIRONMENT: Partial<Record<TelemetryOffReason, string>> = {
@@ -102,6 +93,14 @@ const REASON: Record<TelemetryOffReason, string> = {
   "notice-pending": "it waits for the notice to be dismissed",
 };
 
+/** The node's mono reason when the environment, not the user, turned a Host off. */
+const SHORT_REASON: Partial<Record<TelemetryOffReason, string>> = {
+  "do-not-track": "DO_NOT_TRACK",
+  "env-disabled": "POLARIS_TELEMETRY=0",
+  ci: "CI",
+  "development-build": "DEV BUILD",
+};
+
 /** The environment that forces a Host off, or null when the user's setting decides. */
 export const environmentOff = (status: TelemetryStatusView): string | null =>
   status.lockedOff && status.reason !== null ? (ENVIRONMENT[status.reason] ?? null) : null;
@@ -117,9 +116,14 @@ export interface HostNode {
   readonly tone: NodeTone;
 }
 
+const APP = " · app";
+
+/** "This Mac · app" for this app's own row, else the Host's name. */
+export const displayName = (host: TelemetryHost) => (host.app ? `${host.name}${APP}` : host.name);
+
 const node = (host: TelemetryHost, fact: string, tone: NodeTone): HostNode => ({
   key: host.key,
-  name: host.name,
+  name: displayName(host),
   colour: host.colour,
   fact,
   tone,
@@ -130,7 +134,11 @@ const readyNode = (
   status: TelemetryStatusView,
   hour: (iso: string) => string
 ): HostNode => {
-  if (status.state === "off") return node(host, "OFF", "off");
+  if (status.state === "off") {
+    const why = status.reason === null ? undefined : SHORT_REASON[status.reason];
+
+    return node(host, why === undefined ? "OFF" : `OFF · ${why}`, "off");
+  }
 
   if (status.state === "held") return node(host, "HELD", "quiet");
 
@@ -149,6 +157,10 @@ export const hostNode = (host: TelemetryHost, hour: (iso: string) => string): Ho
       return node(host, "…", "quiet");
     case "offline":
       return node(host, "OFFLINE", "off");
+    case "reconnecting":
+      return node(host, "RECONNECTING", "quiet");
+    case "needs-attention":
+      return node(host, "NEEDS ATTENTION", "off");
     case "older-daemon":
       return node(host, "UPDATE", "off");
     case "failed":
@@ -161,19 +173,33 @@ export const hostNode = (host: TelemetryHost, hour: (iso: string) => string): Ho
 const statusOf = (host: TelemetryHost) =>
   host.telemetry.kind === "ready" ? host.telemetry.status : null;
 
-/** The card's aside: how many Hosts send, and the newest report's hour. */
-export const whereAside = (hosts: ReadonlyArray<TelemetryHost>, hour: (iso: string) => string) => {
-  const sending = hosts.flatMap((h) => {
+const sendingStatuses = (hosts: ReadonlyArray<TelemetryHost>) =>
+  hosts.flatMap((h) => {
     const status = statusOf(h);
 
     return status?.state === "sending" ? [status] : [];
   });
 
+/** The output rails as the Hosts report them, not as the switches ask. */
+export const reportedRails = (hosts: ReadonlyArray<TelemetryHost>) => {
+  const sending = sendingStatuses(hosts);
+
+  return {
+    reports: sending.some((s) => s.tiers.usageMetrics || s.tiers.crashReports),
+    profiles: sending.some((s) => s.tiers.cpuProfiles),
+  };
+};
+
+/** The card's aside: how many send, how many are still being asked, and the newest report. */
+export const whereAside = (hosts: ReadonlyArray<TelemetryHost>, hour: (iso: string) => string) => {
+  const sending = sendingStatuses(hosts);
   const hours = sending.flatMap((s) => (s.lastReportHour === null ? [] : [s.lastReportHour]));
   const newest = hours.toSorted().at(-1);
+  const checking = hosts.filter((h) => h.telemetry.kind === "loading").length;
   const count = `Sending from ${sending.length} of ${hosts.length}`;
+  const counted = checking === 0 ? count : `${count} · checking ${checking}`;
 
-  return newest === undefined ? count : `${count} · last report ${hour(newest)}`;
+  return newest === undefined ? counted : `${counted} · last report ${hour(newest)}`;
 };
 
 const offLine = (host: TelemetryHost): string | null => {
@@ -181,31 +207,39 @@ const offLine = (host: TelemetryHost): string | null => {
 
   if (status === null || status.state !== "off" || status.reason === null) return null;
 
-  return `${host.name} sends nothing: ${REASON[status.reason]}.`;
+  return `${displayName(host)} sends nothing: ${REASON[status.reason]}.`;
 };
 
 const problemLine = (host: TelemetryHost): string | null => {
   const t = host.telemetry;
+  const name = displayName(host);
 
-  if (t.kind === "failed") return `Couldn’t read ${host.name}: ${t.message}`;
-
-  if (t.kind === "older-daemon") return `${host.name} needs a newer Daemon to report telemetry.`;
-
-  if (t.kind === "offline") return `${host.name} is offline, so its status is unknown here.`;
-
-  return null;
+  switch (t.kind) {
+    case "failed":
+      return `Couldn’t read ${name}: ${t.message}`;
+    case "older-daemon":
+      return `${name} needs a newer Daemon to report telemetry.`;
+    case "offline":
+      return `${name} is offline, so its status is unknown here.`;
+    case "reconnecting":
+      return `${name} is reconnecting; its status shows once it’s back.`;
+    case "needs-attention":
+      return `${name} needs attention before it can connect; its status shows once it does.`;
+    default:
+      return null;
+  }
 };
 
 const heldLine = (host: TelemetryHost): string | null =>
   statusOf(host)?.state === "held"
-    ? `${host.name} holds its reports until you dismiss the notice.`
+    ? `${displayName(host)} holds its reports until you dismiss the notice.`
     : null;
 
 const noReportLine = (host: TelemetryHost): string | null => {
   const status = statusOf(host);
 
   return status?.state === "sending" && status.lastReportHour === null
-    ? `${host.name} hasn’t sent a report yet; the first goes at the end of the hour.`
+    ? `${displayName(host)} hasn’t sent a report yet; the first goes at the end of the hour.`
     : null;
 };
 
@@ -229,24 +263,33 @@ const differsLine =
     const on = TIER_ORDER.flatMap((tier) => (status.tiers[tier] ? [TIER_NAMES[tier]] : []));
 
     return on.length === 0
-      ? `${host.name} has every kind turned off there.`
-      : `${host.name} sends ${on.join(" and ")} only, as set there.`;
+      ? `${displayName(host)} has every kind turned off there.`
+      : `${displayName(host)} sends ${on.join(" and ")} only, as set there.`;
   };
 
-/** The footer's one line: the most important thing about a Host that isn't sending as chosen. */
+const checkingLine = (hosts: ReadonlyArray<TelemetryHost>): string | null => {
+  const names = hosts.flatMap((h) => (h.telemetry.kind === "loading" ? [displayName(h)] : []));
+
+  return names.length === 0 ? null : `Checking ${names.join(", ")}…`;
+};
+
+/** The footer: every Host that isn't sending as chosen, by the most important kind of reason. */
 export const whereStatus = (
   hosts: ReadonlyArray<TelemetryHost>,
   wanted: TelemetryTiers
 ): string => {
-  if (hosts.length === 0) return "No hosts yet. Each host you add sends its own reports.";
+  if (hosts.every((h) => h.app === true))
+    return "No hosts yet. Each host you add sends its own reports.";
 
-  for (const line of [offLine, problemLine, differsLine(wanted), heldLine, noReportLine]) {
-    const found = hosts.map(line).find((text) => text !== null);
+  const offOrUnknown = (host: TelemetryHost) => offLine(host) ?? problemLine(host);
 
-    if (found != null) return found;
+  for (const line of [offOrUnknown, differsLine(wanted), heldLine, noReportLine]) {
+    const found = hosts.flatMap((h) => line(h) ?? []);
+
+    if (found.length > 0) return found.join(" ");
   }
 
-  return "Every host sends once an hour while Polaris runs.";
+  return checkingLine(hosts) ?? "Every host sends once an hour while Polaris runs.";
 };
 
 export interface LastReportPick {
@@ -277,12 +320,21 @@ export interface IdRow {
 }
 
 const idRowsOf = (host: TelemetryHost): ReadonlyArray<IdRow> => {
-  const base = { name: host.name, colour: host.colour, offline: false };
+  const base = {
+    name: displayName(host),
+    colour: host.colour,
+    offline: false,
+  };
+
   const t = host.telemetry;
 
   if (t.kind === "offline") return [{ ...base, key: host.key, fact: "", offline: true }];
 
   if (t.kind === "loading") return [{ ...base, key: host.key, fact: "…" }];
+
+  if (t.kind === "reconnecting") return [{ ...base, key: host.key, fact: "Reconnecting" }];
+
+  if (t.kind === "needs-attention") return [{ ...base, key: host.key, fact: "Needs attention" }];
 
   if (t.kind !== "ready") return [{ ...base, key: host.key, fact: "Unknown" }];
 
@@ -295,7 +347,7 @@ const idRowsOf = (host: TelemetryHost): ReadonlyArray<IdRow> => {
   return t.ids.map((entry) => ({
     ...base,
     key: `${host.key}:${entry.processKind}`,
-    name: entry.processKind === "client" ? `${host.name} · app` : host.name,
+    name: entry.processKind === "client" ? `${host.name}${APP}` : host.name,
     fact: shortId(entry.installationId),
   }));
 };

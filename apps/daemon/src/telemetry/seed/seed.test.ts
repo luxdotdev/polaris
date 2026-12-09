@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { checkPlausible, decodeTelemetryReport } from "@polaris/telemetry/report";
+import type { TelemetryFetch } from "@polaris/telemetry/send";
 import { Schema } from "effect";
 import { runCommands } from "../../cli/index.ts";
 import { tempDir } from "../../platform/tempDir.testing.ts";
@@ -54,6 +55,11 @@ describe("telemetry seed argument and date parsing", () => {
     expect(parsed.sinceHour).toBe("2026-12-07T00:00:00Z");
     expect(parsed.dryRun).toBe(true);
     expect(parsed.json).toBe(true);
+
+    const printOnly = parseSeedArgs(["--print-id", "--json"]);
+    expect(printOnly.printId).toBe(true);
+    expect(printOnly.sinceHour).toBeNull();
+    expect(printOnly.json).toBe(true);
   });
 });
 
@@ -69,13 +75,10 @@ describe("telemetry seed dry-run, read-only access, and DO_NOT_TRACK", () => {
 
     let fetchCalls = 0;
 
-    const failRequest: typeof fetch = Object.assign(
-      async () => {
-        fetchCalls += 1;
-        throw new Error("dry-run must never send network requests");
-      },
-      { preconnect: fetch.preconnect }
-    );
+    const failRequest: TelemetryFetch = async () => {
+      fetchCalls += 1;
+      throw new Error("dry-run must never send network requests");
+    };
 
     try {
       const result = await seedTelemetry({
@@ -190,13 +193,15 @@ describe("telemetry seed dry-run, read-only access, and DO_NOT_TRACK", () => {
     }
   });
 
-  test("honors DO_NOT_TRACK and POLARIS_TELEMETRY=0 without reading databases or sending", async () => {
+  test("honors DO_NOT_TRACK, POLARIS_TELEMETRY=0/no, and CI via resolveConsent without reading databases or sending", async () => {
     const root = tempDir();
 
     for (const [env, expectedReason] of [
       [{ DO_NOT_TRACK: "1" }, "do-not-track"],
       [{ DO_NOT_TRACK: "true" }, "do-not-track"],
       [{ POLARIS_TELEMETRY: "0" }, "env-disabled"],
+      [{ POLARIS_TELEMETRY: "no" }, "env-disabled"],
+      [{ CI: "true" }, "ci"],
     ] as const) {
       const res = await seedTelemetry({
         sinceHour: "2026-12-07T00:00:00Z",

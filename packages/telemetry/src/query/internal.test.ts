@@ -5,11 +5,17 @@ import { HISTOGRAM_SPECS } from "../histograms.ts";
 import { isHourlyReport } from "../schema.ts";
 import { createFixtureQuerySource } from "./fixtureSource.ts";
 import { createFixtureInternalQuerySource } from "./internal.ts";
-import { createAxiomInternalQuerySource } from "./internalAxiom.ts";
+import {
+  createAxiomInternalQuerySource,
+  createAxiomModelShareBySessionStart,
+} from "./internalAxiom.ts";
+import { createAxiomCrashesBy } from "./internalCrashes.ts";
 import type { TelemetryFetcher } from "./types.ts";
 
 const decodeBody = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Struct({ apl: Schema.String }))
+  Schema.fromJsonString(
+    Schema.Struct({ apl: Schema.String, startTime: Schema.String, endTime: Schema.String })
+  )
 );
 
 const END_HOUR = "2026-12-09T00:00:00Z";
@@ -102,7 +108,10 @@ describe("fixture internal queries", () => {
 
 describe("Axiom internal queries", () => {
   const tabular = (fields: ReadonlyArray<string>, columns: ReadonlyArray<ReadonlyArray<unknown>>) =>
-    Response.json({ tables: [{ fields: fields.map((name) => ({ name })), columns }] });
+    Response.json({
+      status: { isPartial: false },
+      tables: [{ fields: fields.map((name) => ({ name })), columns }],
+    });
 
   test("sums each histogram bucket by index and reassembles the counts", async () => {
     const requests: Array<string> = [];
@@ -133,6 +142,89 @@ describe("Axiom internal queries", () => {
     expect(apl).toContain(`origin == "seed"`);
     expect(apl).toContain("ttftMs_0 = sum(tolong(usage.ttftMs.counts[0]))");
     expect(apl).toContain(`by bucket = tostring(usage.model)`);
+  });
+
+  test("model share retains session start in adjacent bounded queries", async () => {
+    const requests: Array<ReturnType<typeof decodeBody>> = [];
+
+    const fetcher: TelemetryFetcher = async (_url, init) => {
+      const request = decodeBody(init.body);
+
+      requests.push(request);
+
+      return tabular(
+        ["day", "model", "harness", "sessionStart", "turns", "outputTokens"],
+        [
+          [request.startTime.slice(0, 10)],
+          ["claude-opus-5-5"],
+          ["claude"],
+          ["extension"],
+          [2],
+          [31],
+        ]
+      );
+    };
+
+    const share = createAxiomModelShareBySessionStart({
+      token: "t",
+      dataset: "reports",
+      fetch: fetcher,
+    });
+
+    const rows = await share({ startTime: "2026-12-01T00:00:00Z", endTime: END_HOUR });
+
+    expect(rows.map((row) => [row.day, row.sessionStart, row.turns])).toEqual([
+      ["2026-12-01", "extension", 2],
+      ["2026-12-08", "extension", 2],
+    ]);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.endTime).toBe(requests[1]?.startTime);
+    expect(requests[0]?.apl).toContain("sessionStart = tostring(usage.sessionStart)");
+  });
+
+  test("standalone crash APL reads the crash dataset and returns aggregate counts only", async () => {
+    const requests: Array<string> = [];
+
+    const fetcher: TelemetryFetcher = async (_url, init) => {
+      requests.push(decodeBody(init.body).apl);
+
+      return tabular(
+        ["bucket", "tag", "totalCount", "affectedHosts"],
+        [["2026-12-08"], ["crash-native-signal"], [3], [2]]
+      );
+    };
+
+    const source = createAxiomCrashesBy({
+      token: "t",
+      dataset: "telemetry-crashes",
+      fetch: fetcher,
+    });
+
+    const selection = {
+      ...window,
+      appVersion: "1.2.3",
+      performanceClass: "mid",
+      channel: "nightly",
+      processKind: "client",
+    } as const;
+
+    const [row] = await source(selection, "day");
+
+    expect(row).toEqual({
+      bucket: "2026-12-08",
+      tag: "crash-native-signal",
+      totalCount: 3,
+      affectedHosts: 2,
+    });
+    expect(await source({ ...selection, origin: "seed" }, "channel")).toEqual([]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toStartWith('["telemetry-crashes"]');
+    expect(requests[0]).toContain('appVersion == "1.2.3"');
+    expect(requests[0]).toContain('where performanceClass == "mid"');
+    expect(requests[0]).toContain('processKind == "client"');
+    expect(requests[0]).toContain('channel == "nightly"');
+    expect(requests[0]).toContain("summarize by reportId, installationId");
+    expect(requests[0]).not.toMatch(/frames|environment\.performanceClass|kind == "hourly"/);
   });
 
   test("an unknown error tag from Axiom is a failure, not a silent bucket", async () => {

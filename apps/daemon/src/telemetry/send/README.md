@@ -12,7 +12,9 @@ jitter, then no more than once an hour. It collects completed UTC hours, or at m
 heartbeat covering a completed UTC hour when there is no newer activity. Backoff and
 `Retry-After` are checked on that same schedule, without a retry timer. Held and offline Reports
 stay in the private, atomically replaced `telemetry/reports.json` for at most seven days, bounded
-by 1 MiB on disk. The Daemon sends no more than 12 queued Reports per tick, oldest first.
+by 1 MiB on disk. The Daemon sends no more than 12 due Reports per tick, oldest first. A retryable
+failure backs off that Report, not later hours. Registration failures and HTTP 429 still pause
+the entire queue. Report backoff resets on Daemon restart; the ingest ledger still prevents re-writes.
 
 Installation keys are saved separately with mode 0600. The sender registers the Installation ID
 before its first upload and persists the acknowledgement. A server `not_registered` response

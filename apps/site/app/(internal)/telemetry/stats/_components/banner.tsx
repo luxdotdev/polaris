@@ -2,12 +2,14 @@ import { PUBLIC_FLOOR } from "../../../../../lib/stats/floor";
 import { dayLabel } from "../../../../../lib/stats/format";
 import type { PublicStatus } from "../_lib/preview";
 
-const SOURCE_VARS = "POLARIS_STATS_AXIOM_TOKEN and POLARIS_STATS_AXIOM_DATASET";
+const SOURCE_VARS = "TELEMETRY_AXIOM_QUERY_TOKEN and TELEMETRY_AXIOM_DATASET";
 
 /** What the banner says about the public page; plain text, so the tests read it as the admin does. */
 export const publicStatusText = (status: PublicStatus): string => {
   if (!status.configured) {
-    return `The public page is hidden: no stats source is configured. Set ${SOURCE_VARS}.`;
+    return status.sourceFailed
+      ? "The public page is hidden: the stats source is temporarily unavailable."
+      : `The public page is hidden: no stats source is configured. Set ${SOURCE_VARS}.`;
   }
 
   const counted = `${status.hosts} live ${status.hosts === 1 ? "Host" : "Hosts"} reported on ${dayLabel(status.through, true)}`;

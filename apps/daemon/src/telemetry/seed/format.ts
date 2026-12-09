@@ -194,7 +194,7 @@ export const formatDryRunOutput = (input: FormatDryRunInput): string => {
   const lines: Array<string> = [
     "Dry run: no Telemetry Reports sent.",
     `Window: ${sinceHour} .. ${untilHour}`,
-    `Installation ID: ${installationId ?? "(assigned on first send)"}`,
+    `Seed Installation ID: ${installationId ?? "(not created yet — run `polaris telemetry seed --print-id` to generate)"}`,
   ];
 
   if (summary.byHour.length > 0) {
@@ -240,7 +240,7 @@ export interface FormatSendInput {
 export const formatSendOutput = (input: FormatSendInput): string => {
   const lines = [
     `Window: ${input.sinceHour} .. ${input.untilHour}`,
-    `Installation ID: ${input.installationId ?? "(none)"}`,
+    `Seed Installation ID: ${input.installationId ?? "(none)"}`,
     `Seeded ${input.sent} Telemetry Reports (${input.skipped} already seeded, ${input.conflicts} conflicts, ${input.rejected} rejected, ${input.implausible} implausible, ${input.failed} failed) across ${input.summary.turns} turns in ${input.elapsedMs} ms.`,
   ];
 
