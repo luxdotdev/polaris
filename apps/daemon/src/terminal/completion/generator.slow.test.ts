@@ -45,15 +45,21 @@ const harness = Effect.gen(function* () {
 const check = <A, E>(body: Effect.Effect<A, E, Effect.Services<typeof harness>>) =>
   Effect.runPromise(Effect.scoped(body.pipe(Effect.provide(terminalLayer))));
 
+const spawnAndWait = (source: string) => `
+  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", ${JSON.stringify(source)}, process.argv[1]], {
+    stdin: 'ignore', stdout: 'ignore', stderr: 'ignore'
+  });
+  await child.exited;
+`;
+
 const treeScript = (pidFile: string) =>
   bun(
-    `
-  const child = Bun.spawn([process.execPath, "--no-env-file", "-e", ${JSON.stringify(`
+    spawnAndWait(
+      spawnAndWait(`
     await Bun.write(process.argv[1], String(process.pid));
     setInterval(() => {}, 1000);
-  `)}, process.argv[1]], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
-  await child.exited;
-`,
+  `)
+    ),
     pidFile
   );
 
@@ -94,7 +100,7 @@ test("an argv generator receives metacharacters literally, uses the requested cw
   );
 });
 
-test("a timeout kills a running generator's child before returning", async () => {
+test("a timeout kills a running generator's grandchild before returning", async () => {
   await check(
     Effect.gen(function* () {
       const { cwd, generate } = yield* harness;
