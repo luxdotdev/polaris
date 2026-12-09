@@ -3,11 +3,9 @@
  * Profile): the checkout's own code, a dependency, the runtime, or the Daemon's `(idle)` frame.
  */
 import type { ProfileFunction } from "@polaris/protocol";
-import { functionPath } from "./labels.ts";
+import { ESCAPES_CHECKOUT, functionPath, RUNTIME_FILE } from "./labels.ts";
 
 export type Origin = "own" | "dependency" | "runtime" | "idle";
-
-const RUNTIME_FILE = /^(?:node|bun|builtin|native):/;
 
 const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
 
@@ -27,7 +25,8 @@ export const originOf = (fn: ProfileFunction, checkout: string | null): Origin =
 
   if (RUNTIME_FILE.test(path)) return "runtime";
 
-  if (DEPENDENCY.test(path) || ABSOLUTE.test(path)) return "dependency";
+  if (DEPENDENCY.test(path) || ABSOLUTE.test(path) || ESCAPES_CHECKOUT.test(path))
+    return "dependency";
 
   return "own";
 };

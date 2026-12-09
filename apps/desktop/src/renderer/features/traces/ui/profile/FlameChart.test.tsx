@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { ProfileDetail } from "@polaris/protocol";
 import { eachVisibleFrame, flameLayout } from "../../model/profile/flame.ts";
@@ -89,20 +89,27 @@ const LEDGER_ORIGINS = new Map(
   })
 );
 
-const recordingCanvas = (fills: Array<string>) => {
-  const context = {
-    fillStyle: "",
-    font: "",
-    textBaseline: "",
-    setTransform: () => undefined,
-    clearRect: () => undefined,
-    measureText: () => ({ width: 7 }),
-    fillText: () => undefined,
-    fillRect(this: { fillStyle: string }) {
-      fills.push(this.fillStyle);
-    },
-  };
+/** A label's text, colour, and the fill of the frame it was written on. */
+type Label = readonly [text: string, style: string, on: string | undefined];
 
+/** A 2D context recording each fill's colour and each label. */
+const recordingContext = (fills: Array<string>, labels: Array<Label> = []) => ({
+  fillStyle: "",
+  font: "",
+  textBaseline: "",
+  setTransform: () => undefined,
+  clearRect: () => undefined,
+  measureText: () => ({ width: 7 }),
+  fillText(this: { fillStyle: string }, text: string) {
+    labels.push([text, this.fillStyle, fills.at(-1)]);
+  },
+  fillRect(this: { fillStyle: string }) {
+    fills.push(this.fillStyle);
+  },
+});
+
+const recordingCanvas = (fills: Array<string>, labels: Array<Label> = []) => {
+  const context = recordingContext(fills, labels);
   const canvas = document.createElement("canvas");
 
   // happy-dom has no 2D context; drawFlame uses only these members of one.
@@ -139,9 +146,11 @@ test("each frame is filled by where its code lives, and the selected one stays t
   );
 
   const fills: Array<string> = [];
+  const labels: Array<Label> = [];
   const scene = { detail, layout, window, top: 0, rows: 6, frame: selected, mark: null };
+  const canvas = recordingCanvas(fills, labels);
 
-  drawFlame(recordingCanvas(fills), palette, { ...scene, checkout: FIXTURE_CHECKOUT.checkout });
+  drawFlame(canvas, palette, { ...scene, checkout: FIXTURE_CHECKOUT.checkout });
   const expected: Array<string> = [];
 
   eachVisibleFrame(layout, { window, width: 1200, top: 0, rows: 6 }, (node) => {
@@ -152,6 +161,47 @@ test("each frame is filled by where its code lives, and the selected one stays t
 
   expect(fills.map((fill) => fill.replace(/-[ab]$/, ""))).toEqual(expected);
   expect(new Set(expected)).toEqual(new Set(["own", "dependency", "runtime", "idle", "selected"]));
+  // The selected frame is filled text-default, so its label takes the ground colour; others don't.
+  expect(labels.map(([, style, on]) => [on === "selected", style])).toContainEqual([
+    true,
+    "selected-label",
+  ]);
+
+  for (const [, style, on] of labels)
+    expect(style).toBe(on === "selected" ? "selected-label" : "label");
+});
+
+test("flipping the root's theme repaints with the new theme's colours", async () => {
+  const style = document.createElement("style");
+
+  style.textContent = `
+    :root { --color-text-default: rgb(51, 52, 56); --color-panel: rgb(255, 255, 255); }
+    :root[data-theme="midnight"] { --color-text-default: rgb(227, 228, 232); --color-panel: rgb(10, 11, 13); }`;
+  document.head.append(style);
+  const labels: Array<Label> = [];
+  const context = recordingContext([], labels);
+  const prototype = HTMLCanvasElement.prototype;
+  const saved = Object.getOwnPropertyDescriptor(prototype, "getContext");
+
+  // happy-dom canvases have no 2D context or size; the chart's canvas gets the recording ones.
+  Object.defineProperties(prototype, {
+    getContext: { configurable: true, value: () => context },
+    getBoundingClientRect: { configurable: true, value: () => new DOMRect(0, 0, 1200, 140) },
+  });
+
+  try {
+    await openLedger();
+    await waitFor(() => expect(labels.at(-1)?.[1]).toBe("rgb(51, 52, 56)"));
+    act(() => document.documentElement.setAttribute("data-theme", "midnight"));
+    await waitFor(() => expect(labels.at(-1)?.[1]).toBe("rgb(227, 228, 232)"));
+  } finally {
+    Reflect.deleteProperty(prototype, "getBoundingClientRect");
+
+    if (saved === undefined) Reflect.deleteProperty(prototype, "getContext");
+    else Object.defineProperty(prototype, "getContext", saved);
+    document.documentElement.removeAttribute("data-theme");
+    style.remove();
+  }
 });
 
 const STYLES = new URL("../../../../../../../../packages/ui/src/styles/", import.meta.url);
@@ -217,5 +267,21 @@ test.each([
 
     for (const fill of fills("runtime"))
       expect(contrast(fill, panel)).toBeGreaterThan(contrast(idle, panel));
+    // Idle still reads as a box on the panel.
+    expect(contrast(idle, panel)).toBeGreaterThanOrEqual(arm === 0 ? 1.15 : 1.05);
   }
 );
+
+test.each([
+  ["dark", 1],
+  ["light", 0],
+] as const)("%s shades stay in sRGB, so none is clipped off its hue", (_, arm) => {
+  const tokens = css("tokens.css");
+  const panel = arms(tokens, "panel")[arm];
+
+  for (const origin of ["own", "dependency", "runtime"] as const) {
+    for (const fill of frameShades(origin, arms(tokens, `flame-${origin}`)[arm], panel, arm === 1))
+      for (const channel of parsed(fill))
+        expect([origin, channel > 0 && channel < 255]).toEqual([origin, true]);
+  }
+});

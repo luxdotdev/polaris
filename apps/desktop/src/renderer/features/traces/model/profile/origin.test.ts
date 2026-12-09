@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ProfileFunction } from "@polaris/protocol";
+import { opensInEditor } from "./labels.ts";
 import { originOf, originsOf } from "./origin.ts";
 
 const fn = (file: string | null, name = "work"): ProfileFunction => ({
@@ -29,6 +30,13 @@ describe("originOf", () => {
     ["a Node built-in", "node:internal/timers", "runtime"],
     ["a Bun built-in", "bun:sqlite", "runtime"],
     ["a builtin module", "builtin:fs", "runtime"],
+    ["a Bun 1.4.4 internal binding", "internal:fs/binding", "runtime"],
+    ["a Bun 1.4.4 internal stream", "internal:streams/readable", "runtime"],
+    ["a Node wasm frame", "wasm://wasm/0012abcd", "runtime"],
+    ["an older Node internal", "internal/process/task_queues.js", "runtime"],
+    ["a Node URL for an internal", "node:internal/streams/readable", "runtime"],
+    ["a path climbing out of the checkout", "../shared/lib.ts", "dependency"],
+    ["a Windows path climbing out of the checkout", "..\\shared\\lib.ts", "dependency"],
     ["a native frame without a file", null, "runtime"],
     ["a frame with an empty file", "", "runtime"],
   ] as const)("%s is %s", (_, file, origin) => {
@@ -49,6 +57,33 @@ describe("originOf", () => {
     expect(originOf(fn("src/fx.ts"), null)).toBe("own");
     expect(originOf(fn("/home/ada/ledger/src/fx.ts"), null)).toBe("dependency");
   });
+});
+
+describe("a Windows checkout", () => {
+  const WINDOWS = "C:\\Users\\ada\\ledger";
+
+  test.each([
+    ["a backslash path inside it", "C:\\Users\\ada\\ledger\\src\\fx.ts", "own"],
+    ["a file URL inside it", "file:///C:/Users/ada/ledger/src/fx.ts", "own"],
+    ["a path differing only in case", "c:\\users\\Ada\\Ledger\\src\\fx.ts", "own"],
+    ["a file URL with a lower-case drive", "file:///c:/Users/ada/ledger/src/fx.ts", "own"],
+    ["a dependency inside it", "C:\\Users\\ada\\ledger\\node_modules\\hono\\x.js", "dependency"],
+    ["a sibling checkout", "C:\\Users\\ada\\ledger-old\\src\\fx.ts", "dependency"],
+    ["another drive", "D:\\Users\\ada\\ledger\\src\\fx.ts", "dependency"],
+  ] as const)("%s is %s", (_, file, origin) => {
+    expect(originOf(fn(file), WINDOWS)).toBe(origin);
+  });
+
+  test("its own files open in the editor by a checkout-relative path", () => {
+    expect(opensInEditor(fn("file:///C:/Users/ada/ledger/src/fx.ts"), WINDOWS)).toBe(true);
+    expect(opensInEditor(fn("D:\\elsewhere\\fx.ts"), WINDOWS)).toBe(false);
+  });
+});
+
+test("a path climbing out of the checkout doesn't open in the editor", () => {
+  expect(opensInEditor(fn("../shared/lib.ts"), CHECKOUT)).toBe(false);
+  expect(opensInEditor(fn("..\\shared\\lib.ts"), CHECKOUT)).toBe(false);
+  expect(opensInEditor(fn("src/../lib.ts"), CHECKOUT)).toBe(true);
 });
 
 describe("originsOf", () => {

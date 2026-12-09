@@ -25,6 +25,7 @@ type Rgb = readonly [number, number, number];
 /**
  * Frame fills keep each `flame-*` token's OKLCH hue (chroma scaled by `chroma`) at a set lightness,
  * stepping by function; text-default labels keep 4.5:1 on every one. Idle is a faint panel mix.
+ * Light dependency chroma is cut so its palest shade stays in sRGB rather than clipping its hue.
  */
 const FILLS: Record<
   "dark" | "light",
@@ -38,14 +39,14 @@ const FILLS: Record<
   },
   light: {
     own: { lightness: [0.84, 0.86, 0.88], chroma: 1 },
-    dependency: { lightness: [0.84, 0.86, 0.88], chroma: 1 },
+    dependency: { lightness: [0.84, 0.86, 0.88], chroma: 0.85 },
     runtime: { lightness: [0.9, 0.915, 0.93], chroma: 1 },
     idle: { lightness: [], chroma: 1 },
   },
 };
 
-/** How much of the idle token goes into the panel. */
-const IDLE_MIX = { dark: 0.08, light: 0.05 };
+/** How much of the idle token goes into the panel; light needs more to read as a box on white. */
+const IDLE_MIX = { dark: 0.08, light: 0.2 };
 
 const toLinear = (c: number) => {
   const v = c / 255;
