@@ -27,16 +27,15 @@ Scrubbed crash reports and opt-in CPU Profiles for the Daemon (ADR 0142, ENG-138
   user frames with `(external)`, strips extra fields (`deoptReason`), gzips (at most 16 MiB),
   signs `profileSigningBytes`, posts to `TELEMETRY_PROFILE_UPLOAD_URL`, and PUTs the exact gzip
   bytes and returned headers to the 120-second presigned R2 URL.
-- `takeUploadedProfileId(hour)` yields the uploaded `ProfileId` only after the R2 PUT succeeds,
-  for attachment to the hourly `TelemetryReport.cpuProfileId`.
+- A successful R2 PUT leaves a pending pointer. The sender attaches it to the next hourly Report
+  and clears it after the Report is queued. With Usage Metrics off, the Report carries no Usage
+  Metrics, just the pointer and required metadata.
 
 ## Wiring
 
-`DaemonDiagnosticsLive` (exported from `lazy.ts`, re-exported from `index.ts`) is mounted in
-`apps/daemon/src/transport/serve.ts` alongside `DaemonTelemetryLive` (attaching process crash hooks
-and flushing queued crashes on the hourly schedule when telemetry is not locked off, without loading
-`@noble/*` or `node:inspector` until a crash or opt-in profile capture runs). Remaining collector seams:
-
-- Call `diagnostics.takeUploadedProfileId(hour)` when building an hourly `HourlyReportDraft`.
-- Call `diagnostics.reportBudgetBreach({ metric, observedMs })` on Turn latency budget breaches.
-- Call `diagnostics.reset()` when `telemetry.resetInstallationIds` rotates keys.
+`daemonTelemetryWithDiagnostics` mounts both services with one Installation ID and one scoped
+hourly clock. The clock cancels its sleep when the enabled tiers have no hourly work. Fatal JS
+errors are queued synchronously from `uncaughtExceptionMonitor` while crash reports can be sent;
+the Daemon never installs an exception or rejection handler that changes Bun's fatal policy.
+Only live, measured Turn request-to-first-token breaches trigger a Daemon CPU Profile. Resetting
+the Installation ID aborts in-flight Diagnostics and removes the crash queue and profile-day file.

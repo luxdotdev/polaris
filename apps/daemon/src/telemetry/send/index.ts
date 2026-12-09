@@ -6,13 +6,20 @@ import {
   type TelemetryLastReport,
   type TelemetryStatus,
 } from "@polaris/protocol";
-import type { HourlyTelemetryReport } from "@polaris/telemetry/report";
+import type { HourlyTelemetryReport, ProfileId } from "@polaris/telemetry/report";
 import type {
   ResolvedConsent,
   TelemetryBuildContext,
   TelemetryEnv,
 } from "@polaris/telemetry/consent";
 import { Clock, Context, Effect, Layer, Option, Schedule } from "effect";
+import { consentActivity } from "../diagnostics/activity.ts";
+import {
+  DaemonDiagnostics,
+  daemonDiagnosticsLayer,
+  type DaemonDiagnosticsLayerOptions,
+} from "../diagnostics/lazy.ts";
+import { deferIdentity } from "../diagnostics/identity.ts";
 import { hostSettingsPath } from "../../settings/index.ts";
 import { polarisHome } from "../../paths.ts";
 import { VERSION } from "../../service/platform.ts";
@@ -21,7 +28,12 @@ import {
   hostTelemetryConsent,
   telemetryTiersReduced,
 } from "../consent/index.ts";
-import type { createDelivery, DeliveryOptions } from "./delivery.ts";
+import type {
+  createDelivery,
+  DeliveryOptions,
+  ReportDraft,
+  SenderIdentity,
+} from "@polaris/telemetry/send";
 
 export type HourlyReportDraft = Omit<HourlyTelemetryReport, "installationId">;
 
@@ -48,7 +60,8 @@ export class DaemonTelemetry extends Context.Service<
   }
 >()("polaris/daemon/DaemonTelemetry") {}
 
-interface LiveOptions extends Omit<DeliveryOptions, "now"> {
+interface LiveOptions extends Omit<DeliveryOptions, "now" | "identity"> {
+  readonly identity?: SenderIdentity;
   readonly settingsPath: string;
   readonly env: TelemetryEnv;
   readonly build: TelemetryBuildContext;
@@ -75,23 +88,135 @@ const disabledStatus = ({ state, reason, tiers, lockedOff }: ResolvedConsent): T
   queuedReports: 0,
 });
 
+const reportsEnabled = (consent: ResolvedConsent) =>
+  consent.tiers.usageMetrics || (consent.send && consent.tiers.cpuProfiles);
+
+const addProfile = async (
+  reports: ReadonlyArray<HourlyReportDraft>,
+  profile: ProfileId,
+  options: LiveOptions,
+  at: number
+): Promise<ReadonlyArray<HourlyReportDraft>> => {
+  if (reports.length > 0) {
+    const latest = reports.reduce((a, b) => (a.hour > b.hour ? a : b));
+
+    return reports.map((draft) => (draft === latest ? { ...draft, cpuProfileId: profile } : draft));
+  }
+
+  const { heartbeatReport } = await import("./heartbeat.ts");
+  const base = heartbeatReport(options.version, options.build.channel, at);
+
+  return base === null
+    ? []
+    : [
+        {
+          ...base,
+          kind: "hourly",
+          processKind: "daemon",
+          histograms: {},
+          usage: [],
+          features: [],
+          onboarding: [],
+          errors: [],
+          cpuProfileId: profile,
+        },
+      ];
+};
+
 const live = (options: LiveOptions) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
     const now = () => clock.currentTimeMillisUnsafe();
+    const diagnostics = Option.getOrUndefined(yield* Effect.serviceOption(DaemonDiagnostics));
     const source = Option.getOrUndefined(yield* Effect.serviceOption(DaemonTelemetrySource));
     const runSource = Effect.runPromiseWith(yield* Effect.context<never>());
     const settings = hostTelemetryConsent(options.settingsPath, options.env, options.build);
     let consent = settings.current();
     let delivery: ReturnType<typeof createDelivery> | undefined;
     let closed = false;
-    let purgePending = !consent.tiers.usageMetrics;
+    let resetPending: Promise<TelemetryInstallationIds> | undefined;
+    let purgePending = !reportsEnabled(consent);
 
     const purge = () => {
       if (!purgePending) return;
       rmSync(options.queuePath, { force: true });
       purgePending = false;
     };
+
+    const load = async () => {
+      purge();
+
+      if (delivery !== undefined) return delivery;
+      const { createDelivery, identityFiles } = await import("@polaris/telemetry/send");
+
+      if (closed) throw new Error("Product Telemetry has stopped");
+      purge();
+      delivery ??= createDelivery(
+        {
+          ...options,
+          now,
+          identity: options.identity ?? identityFiles(dirname(options.queuePath), now),
+        },
+        consent
+      );
+
+      return delivery;
+    };
+
+    const collect = async (
+      at: number,
+      heartbeatDue: boolean
+    ): Promise<ReadonlyArray<ReportDraft>> => {
+      const reports =
+        source !== undefined && consent.tiers.usageMetrics
+          ? await runSource(source.collect(at, consent))
+          : [];
+
+      const profile = await diagnostics?.peekProfileForReport();
+
+      if (profile != null) return addProfile(reports, profile, options, at);
+
+      if (reports.length > 0 || !heartbeatDue || !consent.tiers.usageMetrics) return reports;
+      const { heartbeatReport } = await import("./heartbeat.ts");
+      const heartbeat = heartbeatReport(options.version, options.build.channel, at);
+
+      return heartbeat === null ? [] : [heartbeat];
+    };
+
+    const send = operation(
+      "storage",
+      "Could not process this hour's Telemetry Reports.",
+      async () => {
+        purge();
+
+        if (resetPending === undefined && reportsEnabled(consent))
+          await (
+            await load()
+          ).tick(
+            diagnostics === undefined
+              ? { collect }
+              : { collect, onProfileQueued: diagnostics.profileQueued }
+          );
+      }
+    ).pipe(Effect.catchTag("TelemetryError", (error) => Effect.logWarning(error.message)));
+
+    const flush = Effect.tryPromise(() => diagnostics?.flushCrashes() ?? Promise.resolve(0)).pipe(
+      Effect.ignore
+    );
+
+    const tick = Effect.all([send, flush], { concurrency: "unbounded", discard: true });
+    let jitter = options.jitterMs;
+
+    const schedule = yield* consentActivity(
+      Effect.suspend(() => {
+        jitter ??= Math.floor(Math.random() * jitterLimitMs);
+
+        return Effect.sleep(firstTelemetryDelay(now(), jitter)).pipe(
+          Effect.andThen(Effect.repeat(tick, Schedule.spaced(hourMs))),
+          Effect.asVoid
+        );
+      })
+    );
 
     const changed = (next: ResolvedConsent) => {
       if (delivery === undefined && telemetryTiersReduced(consent, next)) purgePending = true;
@@ -105,67 +230,28 @@ const live = (options: LiveOptions) =>
       }
 
       source?.consentChanged?.(next);
+      schedule(
+        reportsEnabled(consent) ||
+          (diagnostics !== undefined && consent.send && consent.tiers.crashReports)
+      );
     };
 
     const unsubscribe = settings.subscribe(changed);
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         closed = true;
+        schedule(false);
         unsubscribe();
         delivery?.stop();
       })
     );
     changed(consent);
 
-    const load = async () => {
-      purge();
-
-      if (delivery !== undefined) return delivery;
-      const { createDelivery } = await import("./delivery.ts");
-
-      if (closed) throw new Error("Product Telemetry has stopped");
-      purge();
-      delivery ??= createDelivery({ ...options, now }, consent);
-
-      return delivery;
-    };
-
-    const tick = operation(
-      "storage",
-      "Could not process this hour's Telemetry Reports.",
-      async () => {
-        purge();
-
-        if (!consent.tiers.usageMetrics) return;
-        const sender = await load();
-        await sender.tick({
-          collect: async (at, heartbeatDue) => {
-            const reports =
-              source === undefined ? [] : await runSource(source.collect(at, consent));
-
-            if (reports.length > 0 || !heartbeatDue) return reports;
-            const { heartbeatReport } = await import("./heartbeat.ts");
-            const heartbeat = heartbeatReport(options.version, options.build.channel, at);
-
-            return heartbeat === null ? [] : [heartbeat];
-          },
-        });
-      }
-    ).pipe(Effect.catchTag("TelemetryError", (error) => Effect.logWarning(error.message)));
-
-    if (!consent.lockedOff) {
-      const jitter = options.jitterMs ?? Math.floor(Math.random() * jitterLimitMs);
-      yield* Effect.sleep(firstTelemetryDelay(now(), jitter)).pipe(
-        Effect.andThen(Effect.repeat(tick, Schedule.spaced(hourMs))),
-        Effect.forkScoped
-      );
-    }
-
     return DaemonTelemetry.of({
       status: operation("storage", "Could not read Product Telemetry status.", async () => {
         purge();
 
-        if (!consent.tiers.usageMetrics) return disabledStatus(consent);
+        if (!reportsEnabled(consent)) return disabledStatus(consent);
 
         if (delivery === undefined && !existsSync(options.queuePath))
           return disabledStatus(consent);
@@ -176,7 +262,7 @@ const live = (options: LiveOptions) =>
         operation("storage", "Could not read the last Telemetry Report.", async () => {
           purge();
 
-          if (!consent.tiers.usageMetrics) return null;
+          if (!reportsEnabled(consent)) return null;
 
           if (delivery === undefined && !existsSync(options.queuePath)) return null;
 
@@ -198,7 +284,16 @@ const live = (options: LiveOptions) =>
       resetInstallationIds: operation(
         "identity",
         "Could not reset the Daemon's Installation ID.",
-        async () => (await load()).reset()
+        () => {
+          if (resetPending !== undefined) return resetPending;
+          delivery?.stop();
+          const rotate = async () => (await load()).reset();
+          resetPending = (diagnostics?.resetWithIdentity(rotate) ?? rotate()).finally(() => {
+            resetPending = undefined;
+          });
+
+          return resetPending;
+        }
       ),
     });
   });
@@ -206,9 +301,40 @@ const live = (options: LiveOptions) =>
 export const daemonTelemetryLayer = (options: LiveOptions) =>
   Layer.effect(DaemonTelemetry, live(options));
 
+/** One sender clock and identity for both Usage Metrics and Diagnostics. */
+export const daemonTelemetryWithDiagnostics = (
+  options: LiveOptions,
+  diagnostics: Partial<
+    Omit<
+      DaemonDiagnosticsLayerOptions,
+      "settingsPath" | "env" | "build" | "telemetryDir" | "version" | "identity"
+    >
+  > = {}
+) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const clock = yield* Clock.Clock;
+      const telemetryDir = dirname(options.queuePath);
+
+      const identity =
+        options.identity ?? deferIdentity(telemetryDir, () => clock.currentTimeMillisUnsafe());
+
+      return daemonTelemetryLayer({ ...options, identity }).pipe(
+        Layer.provideMerge(
+          daemonDiagnosticsLayer({
+            ...options,
+            ...diagnostics,
+            telemetryDir,
+            identity,
+          })
+        )
+      );
+    })
+  );
+
 export const DaemonTelemetryLive = Layer.unwrap(
   Effect.sync(() =>
-    daemonTelemetryLayer({
+    daemonTelemetryWithDiagnostics({
       queuePath: join(polarisHome(), "telemetry", "reports.json"),
       settingsPath: hostSettingsPath(),
       env: {

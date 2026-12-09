@@ -10,6 +10,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const script = `
   const { createClientTelemetry } = await import("./src/main/telemetry/index.ts");
+  const { createDesktopSenderIdentity } = await import("./src/main/telemetry/identity.ts");
   const { clientTelemetryBuild } = await import("./src/main/telemetry/consent.ts");
 
   const loaded = () => {
@@ -25,14 +26,15 @@ const script = `
   let now = Date.parse("2026-12-01T12:10:00Z");
   let settings;
   let keychain;
+  const dir = ${JSON.stringify(dir)};
   const telemetry = createClientTelemetry({
-    dir: ${JSON.stringify(dir)},
+    dir,
     settings: () => settings,
     preexisting: true,
     env: {},
     build: clientTelemetryBuild("0.14.0", true),
     version: "0.14.0",
-    identity: { read: async () => keychain, write: async (body) => { keychain = body; } },
+    identity: createDesktopSenderIdentity(dir, { read: async () => keychain, write: async (body) => { keychain = body; } }),
     environment: () => ({ os: "darwin", arch: "arm64", performanceClass: "high", harnesses: [] }),
     memoryMb: () => 300,
     refreshHz: () => 120,

@@ -1,22 +1,19 @@
 import { availableParallelism, totalmem } from "node:os";
 import {
-  AppVersion,
   CrashReport,
-  performanceClass,
   sanitizeProfileFunction,
   scrubCrashStack,
-  toUtcHour,
   type CrashStack,
-  type ErrorTag,
-  type PerformanceClass,
-  type TelemetryChannel,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/crash";
+import { performanceClass, type PerformanceClass } from "@polaris/telemetry/performanceClass";
+import type { TelemetryChannel } from "@polaris/telemetry/consent";
+import { AppVersion, toUtcHour, type ErrorTag } from "@polaris/telemetry/schema";
 import { Option, Schema } from "effect";
 import { CRASH_MESSAGE_MAX } from "../../../shared/crash.ts";
 import type { CrashEntry } from "../../crashes/index.ts";
 import { desktopLocationResolver } from "./locations.ts";
 
-export { EXTERNAL_CRASH_FRAME, MAX_CRASH_FRAMES } from "@polaris/telemetry";
+export { EXTERNAL_CRASH_FRAME, MAX_CRASH_FRAMES } from "@polaris/telemetry/crash";
 
 const SYNTHETIC_PROFILE_NAMES = new Set(["(root)", "(program)", "(idle)", "(garbage collector)"]);
 

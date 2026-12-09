@@ -25,6 +25,7 @@ import {
 import { Schema, Tracer } from "effect";
 import { crashRecorder } from "../../crashes/index.ts";
 import type { InternetFetch } from "../../net.ts";
+import { createDesktopSenderIdentity } from "../identity.ts";
 import { startDesktopDiagnostics, type ElectronDiagnosticsApp } from "./electron.ts";
 import {
   createDesktopDiagnostics,
@@ -67,6 +68,21 @@ const decodeCrash = Schema.decodeUnknownSync(Schema.fromJsonString(SignedCrashRe
 const decodeProfileReq = Schema.decodeUnknownSync(Schema.fromJsonString(ProfileUpload), {
   onExcessProperty: "error",
 });
+
+const memoryIdentity = (userData: string, now: () => number) => {
+  let body: string | undefined;
+
+  return createDesktopSenderIdentity(
+    join(userData, "telemetry"),
+    {
+      read: async () => body,
+      write: async (next) => {
+        body = next;
+      },
+    },
+    now
+  );
+};
 
 const testFetch: InternetFetch = (url, init) => globalThis.fetch(url, init);
 
@@ -191,6 +207,7 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
   const diag = createDesktopDiagnostics(
     {
       userDataDir,
+      identity: memoryIdentity(userDataDir, () => now),
       appVersion: "0.14.0",
       channel: STABLE_BUILD.channel,
       performanceClass: "high",
@@ -256,7 +273,7 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
       "Error: main secret token=abc",
       `    at openWindow (${new URL("./scrub.ts", import.meta.url).href}:40:2)`,
     ].join("\n");
-    target.emit("unhandledRejection", mainErr);
+    target.emit("uncaughtExceptionMonitor", mainErr, "unhandledRejection");
 
     expect(await diag.flushCrashes()).toBe(2);
     expect(server.crashes).toHaveLength(2);
@@ -283,7 +300,15 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
     expect(server.uploads[0]?.gunzipped).not.toContain("carol.secret");
     expect(server.uploads[0]?.gunzipped).toContain("(external)");
     expect(server.uploads[0]?.gunzipped).not.toContain("scrub.ts");
-    expect(diag.takeUploadedProfileId(toUtcHour(now))).toBe(uploaded.profileId);
+    now += DAY_MS;
+    expect(await diag.reportBudgetBreach({ metric: "frame-budget", observedMs: 40 })).toEqual({
+      status: "skipped",
+      reason: "pending-report",
+    });
+    expect(diag.peekProfileForReport(toUtcHour(now))).toBe(uploaded.profileId);
+    now -= DAY_MS;
+    diag.profileQueued(uploaded.profileId);
+    expect(diag.peekProfileForReport()).toBeNull();
 
     // Second breach (frame budget) on same UTC day is blocked by daily cap.
     expect(await diag.reportBudgetBreach({ metric: "frame-budget", observedMs: 40 })).toEqual({
@@ -322,7 +347,7 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
       )
     );
     expect(diag.pendingCrashCount()).toBe(0);
-    expect(diag.takeUploadedProfileId()).toBeNull();
+    expect(diag.peekProfileForReport()).toBeNull();
   } finally {
     detach();
     diag.dispose();
@@ -361,6 +386,7 @@ test("wired startDesktopDiagnostics delivers a real Polaris crash to /crashes an
     const wired = startDesktopDiagnostics({
       app: fakeApp,
       userData,
+      identity: memoryIdentity(userData, () => START),
       dev: false,
       settings: {
         appUpdateChannel: "stable",
@@ -383,7 +409,12 @@ test("wired startDesktopDiagnostics delivers a real Polaris crash to /crashes an
     });
 
     try {
-      processTarget.emit("uncaughtException", raiseDesktopPolarisCrash());
+      await wired.diagnostics.flushCrashes();
+      processTarget.emit(
+        "uncaughtExceptionMonitor",
+        raiseDesktopPolarisCrash(),
+        "uncaughtException"
+      );
       await wired.diagnostics.flushCrashes();
     } finally {
       appEvents.emit("will-quit");

@@ -3,48 +3,17 @@
  * (ADR 0142, ENG-1386).
  */
 import { rmSync } from "node:fs";
-import { ProfileId, UtcHour, toUtcHour } from "@polaris/telemetry";
+import { ProfileId, UtcHour, toUtcHour } from "@polaris/telemetry/schema";
 import { Schema } from "effect";
-import { readPrivateFile, replacePrivateFile } from "@polaris/telemetry/send";
+import { readPrivateFile, replacePrivateFile } from "@polaris/telemetry/send/files";
 
-export type BudgetMetric = "turn-latency" | "workspace-switch" | "frame-budget";
-
-export interface ProfileBudgets {
-  /** Turn latency threshold in ms above which a Daemon/Client profile may capture. */
-  readonly turnLatencyMs: number;
-  /** Workspace switch budget in ms (CONTEXT.md / AGENTS.md: < 100 ms). */
-  readonly workspaceSwitchMs: number;
-  /** Render frame duration budget in ms (60 Hz = 16.7 ms; 120 Hz = 8.3 ms). */
-  readonly frameBudgetMs: number;
-}
-
-export const DEFAULT_PROFILE_BUDGETS: ProfileBudgets = {
-  turnLatencyMs: 5_000,
-  workspaceSwitchMs: 100,
-  frameBudgetMs: 16.7,
-};
-
-export interface BudgetSample {
-  readonly metric: BudgetMetric;
-  readonly observedMs: number;
-}
-
-/** Returns true strictly when `observedMs` is finite and exceeds the metric's budget. */
-export const isBudgetExceeded = (
-  sample: BudgetSample,
-  budgets: ProfileBudgets = DEFAULT_PROFILE_BUDGETS
-): boolean => {
-  if (!Number.isFinite(sample.observedMs) || sample.observedMs <= 0) return false;
-
-  switch (sample.metric) {
-    case "turn-latency":
-      return sample.observedMs > budgets.turnLatencyMs;
-    case "workspace-switch":
-      return sample.observedMs > budgets.workspaceSwitchMs;
-    case "frame-budget":
-      return sample.observedMs > budgets.frameBudgetMs;
-  }
-};
+export {
+  DEFAULT_PROFILE_BUDGETS,
+  isBudgetExceeded,
+  type BudgetMetric,
+  type BudgetSample,
+  type ProfileBudgets,
+} from "./profileMetrics.ts";
 
 const UtcDay = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/));
 
@@ -73,7 +42,8 @@ export interface ProfileDayStore {
   readonly markCaptured: (nowMs: number) => void;
   readonly recordUploaded: (id: ProfileId, nowMs: number) => void;
   readonly takePending: (hour?: UtcHour) => ProfileId | null;
-  readonly clearPending: () => void;
+  readonly peekPending: () => ProfileId | null;
+  readonly clearPending: (id?: ProfileId) => void;
   readonly reset: () => void;
 }
 
@@ -127,10 +97,11 @@ export const profileDayStore = (path: string): ProfileDayStore => {
 
       return id;
     },
-    clearPending: () => {
+    peekPending: () => load().pending?.id ?? null,
+    clearPending: (id) => {
       const current = load();
 
-      if (current.pending === null) return;
+      if (current.pending === null || (id !== undefined && current.pending.id !== id)) return;
       persist({ ...current, pending: null });
     },
     reset: () => {

@@ -133,7 +133,6 @@ test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at s
         build: { channel: "stable", isDevelopment },
         version: "0.14.0",
         processTarget: new EventEmitter(),
-        jitterMs: 60_000,
       });
       await Effect.runPromise(
         Effect.scoped(

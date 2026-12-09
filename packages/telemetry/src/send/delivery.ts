@@ -10,6 +10,7 @@ import type { InstallationKeyPair } from "../identity/wire.ts";
 import type {
   HeartbeatTelemetryReport,
   HourlyTelemetryReport,
+  ProfileId,
   TelemetryReport,
 } from "../schema.ts";
 import type { SenderIdentity } from "./identity.ts";
@@ -41,6 +42,8 @@ export type ReportDraft =
 
 export interface ReportSource {
   readonly collect: (now: number, heartbeatDue: boolean) => Promise<ReadonlyArray<ReportDraft>>;
+  /** Acknowledge a Profile ID only after the Report is durably queued. */
+  readonly onProfileQueued?: (id: ProfileId) => void;
 }
 
 export interface DeliveryOptions {
@@ -79,15 +82,40 @@ export const nextReports = (
     .slice(0, MAX_PER_TICK);
 };
 
-const restrictTiers = (report: ReportDraft, consent: ResolvedConsent): ReportDraft => {
-  if (report.kind === "heartbeat") return report;
+const reportsEnabled = (consent: ResolvedConsent) =>
+  consent.tiers.usageMetrics || (consent.send && consent.tiers.cpuProfiles);
+
+const restrictTiers = (report: ReportDraft, consent: ResolvedConsent): ReportDraft | undefined => {
+  if (report.kind === "heartbeat") return consent.tiers.usageMetrics ? report : undefined;
   const { cpuProfileId, errors, ...rest } = report;
+  const profile = consent.tiers.cpuProfiles ? cpuProfileId : undefined;
+
+  if (!consent.tiers.usageMetrics) {
+    if (profile === undefined) return undefined;
+    const { schemaVersion, processKind, origin, channel, appVersion, hour } = report;
+    const { os, arch, performanceClass } = report.environment;
+
+    return {
+      schemaVersion,
+      kind: "hourly",
+      processKind,
+      origin,
+      channel,
+      appVersion,
+      hour,
+      environment: { os, arch, performanceClass, harnesses: [] },
+      histograms: {},
+      usage: [],
+      features: [],
+      onboarding: [],
+      errors: [],
+      cpuProfileId: profile,
+    };
+  }
 
   const permitted = { ...rest, errors: consent.tiers.crashReports ? errors : [] };
 
-  return consent.tiers.cpuProfiles && cpuProfileId !== undefined
-    ? { ...permitted, cpuProfileId }
-    : permitted;
+  return profile === undefined ? permitted : { ...permitted, cpuProfileId: profile };
 };
 
 /** One process's queue and sender: collect on its tick, then sign and POST with backoff. */
@@ -97,7 +125,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   let consent = initial;
   let controller: AbortController | undefined;
   let resetPending: ReturnType<typeof identity.reset> | undefined;
-  let needsPurge = !initial.tiers.usageMetrics;
+  let needsPurge = !reportsEnabled(initial);
   let sharedBackoff: Backoff | undefined;
   const reportBackoffs = new Map<string, Backoff>();
 
@@ -114,7 +142,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
 
     if (reduced || (consent.send && !next.send)) controller?.abort();
 
-    if (!next.tiers.usageMetrics || reduced) needsPurge = true;
+    if (!reportsEnabled(next) || reduced) needsPurge = true;
     consent = next;
     purge();
   };
@@ -164,7 +192,15 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     keys: InstallationKeyPair,
     signal: AbortSignal
   ) => {
-    const permitted = withInstallationId(restrictTiers(report, consent), report.installationId);
+    const allowed = restrictTiers(report, consent);
+
+    if (allowed === undefined) {
+      settle(report, false);
+
+      return true;
+    }
+
+    const permitted = withInstallationId(allowed, report.installationId);
     const { signEnvelope } = await import("../identity/signatures.ts");
     const body = JSON.stringify(await signEnvelope(permitted, keys));
 
@@ -220,7 +256,15 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
 
   const flush = async (signal: AbortSignal) => {
     const at = now();
-    const pending = nextReports(queue.read(at).reports, { backoffs: reportBackoffs, at });
+
+    const reports = queue.read(at).reports.filter((report) => {
+      if (restrictTiers(report, consent) !== undefined) return true;
+      settle(report, false);
+
+      return false;
+    });
+
+    const pending = nextReports(reports, { backoffs: reportBackoffs, at });
 
     if (pending.length === 0 || signal.aborted || !consent.send || at < (sharedBackoff?.until ?? 0))
       return;
@@ -240,7 +284,8 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
 
   const collect = async (source: ReportSource, signal: AbortSignal) => {
     const at = now();
-    const last = queue.read(at).lastProducedHour;
+    const state = queue.read(at);
+    const last = state.lastProducedHour;
 
     const drafts = await source.collect(
       at,
@@ -255,10 +300,33 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
 
     for (const draft of drafts) {
       const restricted = restrictTiers(draft, consent);
-      queue.enqueue(
-        installationId === undefined ? restricted : withInstallationId(restricted, installationId),
-        now()
-      );
+
+      if (restricted === undefined) continue;
+      const profile = restricted.kind === "hourly" ? restricted.cpuProfileId : undefined;
+
+      const alreadyQueued =
+        profile !== undefined &&
+        [state.last?.report, ...state.reports].some(
+          (report) => report?.kind === "hourly" && report.cpuProfileId === profile
+        );
+
+      const next = () => {
+        if (restricted.kind !== "hourly" || !alreadyQueued) return restricted;
+        const { cpuProfileId: _, ...withoutProfile } = restricted;
+
+        return restrictTiers(withoutProfile, consent);
+      };
+
+      const report = next();
+
+      const enqueued =
+        report !== undefined &&
+        queue.enqueue(
+          installationId === undefined ? report : withInstallationId(report, installationId),
+          now()
+        );
+
+      if (profile !== undefined && (alreadyQueued || enqueued)) source.onProfileQueued?.(profile);
     }
   };
 
@@ -268,7 +336,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     tick: async (source: ReportSource | undefined) => {
       purge();
 
-      if (!consent.tiers.usageMetrics || controller !== undefined || resetPending !== undefined)
+      if (!reportsEnabled(consent) || controller !== undefined || resetPending !== undefined)
         return;
       controller = new AbortController();
       const { signal } = controller;
@@ -282,7 +350,7 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     },
     status: (): TelemetryStatus => {
       purge();
-      const state = consent.tiers.usageMetrics ? queue.read(now()) : null;
+      const state = reportsEnabled(consent) ? queue.read(now()) : null;
 
       return {
         state: consent.state,
@@ -295,16 +363,19 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
     },
     lastReport: (includeId: boolean): TelemetryLastReport | null => {
       purge();
-      const last = consent.tiers.usageMetrics ? queue.read(now()).last : null;
+      const last = reportsEnabled(consent) ? queue.read(now()).last : null;
 
       if (last === null) return null;
-      const { installationId, ...preview } = last.report;
+      const allowed = restrictTiers(last.report, consent);
+
+      if (allowed === undefined) return null;
+      const { installationId } = last.report;
 
       return {
         sentAt: last.sentAt,
         hour: last.report.hour,
         report: reportJson({
-          ...preview,
+          ...allowed,
           installationId: includeId
             ? (installationId ?? "(assigned on first send)")
             : "(shown on your computer)",

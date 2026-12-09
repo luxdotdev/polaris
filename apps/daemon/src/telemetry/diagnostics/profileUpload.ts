@@ -21,7 +21,7 @@ import {
   type InstallationKeyPair,
 } from "@polaris/telemetry/identity";
 import { Option, Schema } from "effect";
-import { postRegistration } from "@polaris/telemetry/send";
+import { postRegistration, type TelemetryFetch } from "@polaris/telemetry/send";
 import type { CrashIdentityProvider } from "./crashSender.ts";
 import type { ScrubbedCpuProfile } from "./profileScrub.ts";
 
@@ -45,7 +45,7 @@ const decodeErrorCode = Schema.decodeUnknownOption(Schema.fromJsonString(ErrorBo
 export interface ProfileUploadOptions {
   readonly identity: CrashIdentityProvider;
   readonly now: () => number;
-  readonly request?: typeof fetch;
+  readonly request?: TelemetryFetch;
   readonly profileUrl?: string;
   readonly registrationUrl?: string;
   readonly ttlSeconds?: number;
@@ -107,7 +107,7 @@ const readBoundedText = async (response: Response, maxBytes: number): Promise<st
 const ensureRegistered = async (
   identity: CrashIdentityProvider,
   keys: InstallationKeyPair,
-  request: typeof fetch,
+  request: TelemetryFetch,
   registrationUrl: string,
   now: () => number,
   signal: AbortSignal
@@ -127,7 +127,7 @@ type PresignOutcome =
   | { readonly kind: "not-registered" | "daily-limit" | "failed"; readonly reason: string };
 
 const requestPresign = async (
-  request: typeof fetch,
+  request: TelemetryFetch,
   url: string,
   body: string,
   signal: AbortSignal
@@ -176,7 +176,7 @@ const requestPresign = async (
 };
 
 const putCompressedProfile = async (
-  request: typeof fetch,
+  request: TelemetryFetch,
   url: string,
   returnedHeaders: Readonly<Record<string, string>>,
   compressed: Uint8Array,
@@ -216,7 +216,7 @@ const presignWithReauth = async (
   input: {
     readonly identity: CrashIdentityProvider;
     readonly keys: InstallationKeyPair;
-    readonly request: typeof fetch;
+    readonly request: TelemetryFetch;
     readonly profileUrl: string;
     readonly registrationUrl: string;
     readonly body: string;
@@ -278,7 +278,7 @@ const buildSignedUploadBody = async (
 const finishPut = async (
   presign: PresignOutcome,
   allowLoopbackHttp: boolean,
-  request: typeof fetch,
+  request: TelemetryFetch,
   compressed: Uint8Array,
   profileId: ProfileId,
   sha256Hex: string,

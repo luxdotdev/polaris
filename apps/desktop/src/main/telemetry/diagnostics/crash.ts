@@ -7,29 +7,24 @@ import { join } from "node:path";
 import {
   CrashReport,
   SignedCrashReport,
+  crashSigningBytes,
+  crashStackOf,
+} from "@polaris/telemetry/crash";
+import {
   TELEMETRY_CRASH_UPLOAD_URL,
   TELEMETRY_MAX_REPORT_BYTES,
   TELEMETRY_QUEUE_MAX_AGE_MS,
   TELEMETRY_QUEUE_MAX_BYTES,
   TELEMETRY_REGISTER_URL,
-  crashSigningBytes,
-  crashStackOf,
   type PerformanceClass,
   type ResolvedConsent,
   type TelemetryChannel,
-} from "@polaris/telemetry";
-import { sign, toInstallationIdentityPublic } from "@polaris/telemetry/identity";
-import { postRegistration } from "@polaris/telemetry/send";
+} from "@polaris/telemetry/report";
+import { postRegistration, type SenderIdentity } from "@polaris/telemetry/send";
 import { Schema } from "effect";
 import type { CrashEntry, CrashSink } from "../../crashes/index.ts";
 import type { InternetFetch } from "../../net.ts";
-import {
-  desktopIdentityFiles,
-  postTelemetryJson,
-  readPrivateFile,
-  replacePrivateFile,
-  type DesktopIdentityProvider,
-} from "./files.ts";
+import { postTelemetryJson, readPrivateFile, replacePrivateFile } from "./files.ts";
 import {
   buildMainCrashReport,
   crashReportFromEntry,
@@ -97,7 +92,7 @@ export interface DesktopCrashDiagnosticsOptions {
   readonly request: InternetFetch;
   readonly crashUrl?: string;
   readonly registrationUrl?: string;
-  readonly identity?: DesktopIdentityProvider;
+  readonly identity: SenderIdentity;
   readonly maxQueueBytes?: number;
 }
 
@@ -124,7 +119,7 @@ export const createDesktopCrashDiagnostics = (
   const { telemetryDir, now, request } = options;
   const queuePath = join(telemetryDir, "crashes.json");
   const maxBytes = options.maxQueueBytes ?? TELEMETRY_QUEUE_MAX_BYTES;
-  const identity = options.identity ?? desktopIdentityFiles(telemetryDir, now);
+  const { identity } = options;
 
   let saved: CrashQueueState | undefined;
   let consent = initial;
@@ -212,7 +207,7 @@ export const createDesktopCrashDiagnostics = (
   };
 
   const register = async (
-    keys: Awaited<ReturnType<DesktopIdentityProvider["getOrCreate"]>>,
+    keys: Awaited<ReturnType<SenderIdentity["getOrCreate"]>>,
     signal: AbortSignal
   ): Promise<boolean> => {
     if (identity.registered(keys.installationId)) return true;
@@ -240,9 +235,12 @@ export const createDesktopCrashDiagnostics = (
 
   const sendOne = async (
     report: CrashReport,
-    keys: Awaited<ReturnType<DesktopIdentityProvider["getOrCreate"]>>,
+    keys: Awaited<ReturnType<SenderIdentity["getOrCreate"]>>,
     signal: AbortSignal
   ): Promise<"sent" | "discarded" | "stop"> => {
+    const { sign, toInstallationIdentityPublic } = await import("@polaris/telemetry/identity");
+
+    if (signal.aborted) return "stop";
     const signatures = await sign(crashSigningBytes(report), keys);
 
     if (signal.aborted || !consent.tiers.crashReports || !consent.send) return "stop";

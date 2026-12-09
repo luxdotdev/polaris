@@ -3,15 +3,14 @@
  * Bounded by 7-day age and 1 MiB on disk (oldest dropped first), mode 0600.
  */
 import { rmSync } from "node:fs";
+import { CrashReport, crashSigningBytes } from "@polaris/telemetry/crash";
 import {
-  CrashReport,
   TELEMETRY_MAX_REPORT_BYTES,
   TELEMETRY_QUEUE_MAX_AGE_MS,
   TELEMETRY_QUEUE_MAX_BYTES,
-  crashSigningBytes,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/report";
 import { Schema } from "effect";
-import { readPrivateFile, replacePrivateFile } from "@polaris/telemetry/send";
+import { readPrivateFile, replacePrivateFile } from "@polaris/telemetry/send/files";
 
 const CrashQueueState = Schema.Struct({
   crashes: Schema.Array(CrashReport),

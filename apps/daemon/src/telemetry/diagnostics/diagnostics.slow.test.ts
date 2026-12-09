@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
+  CommandId,
+  DomainEvent,
+  ReplyStats,
+  SessionId,
+  TurnId,
+  TurnItem,
   DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
   PRODUCT_TELEMETRY_SETTING_KEY,
 } from "@polaris/protocol";
@@ -15,6 +21,10 @@ import {
   ProfileUpload,
   SignedCrashReport,
   TELEMETRY_CRASH_UPLOAD_URL,
+  TELEMETRY_INGEST_URL,
+  decodeSignedTelemetryEnvelope,
+  verifyEnvelope,
+  checkPlausible,
   TELEMETRY_PROFILE_UPLOAD_URL,
   TELEMETRY_REGISTER_URL,
   crashSigningBytes,
@@ -27,10 +37,14 @@ import {
   verifyIdentity,
   verifySignatures,
 } from "@polaris/telemetry/identity";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
+import { TestClock } from "effect/testing";
+import { EventStore } from "../../store/EventStore.ts";
+import { DaemonTelemetry, daemonTelemetryWithDiagnostics } from "../send/index.ts";
 import { tempDir } from "../../platform/tempDir.testing.ts";
 import { hostSettings } from "../../settings/index.ts";
 import { parseProfile } from "../../traces/profiles/parser.ts";
+import { makeSession, makeTurn } from "../rollup/rollup.testing.ts";
 import { daemonTelemetryBuild } from "../consent/index.ts";
 import {
   captureInspectorCpuProfile,
@@ -136,6 +150,8 @@ const fakeServer = (options?: {
   const crashResponses = options?.crashResponses ?? [];
   const registerPath = new URL(TELEMETRY_REGISTER_URL).pathname;
   const crashPath = new URL(TELEMETRY_CRASH_UPLOAD_URL).pathname;
+  const reportPath = new URL(TELEMETRY_INGEST_URL).pathname;
+  const reports: Array<ReturnType<typeof decodeSignedTelemetryEnvelope>> = [];
   const profilePath = new URL(TELEMETRY_PROFILE_UPLOAD_URL).pathname;
 
   const registered = new Map<string, InstallationIdentityPublic>();
@@ -275,6 +291,20 @@ const fakeServer = (options?: {
 
       if (url.pathname === profilePath) return handleProfile(rawBody, server.url);
 
+      if (url.pathname === reportPath) {
+        const report = decodeSignedTelemetryEnvelope(JSON.parse(rawBody));
+        const pinned = registered.get(report.identity.installationId);
+
+        if (pinned === undefined || !verifyEnvelope(report))
+          return new Response(null, { status: 401 });
+
+        if (!checkPlausible(report.report, { now: getNow() }).ok)
+          return new Response(null, { status: 422 });
+        reports.push(report);
+
+        return new Response(null, { status: 204 });
+      }
+
       return new Response(null, { status: 404 });
     },
   });
@@ -284,6 +314,8 @@ const fakeServer = (options?: {
     crashes,
     profileReqs,
     uploadedBlobs,
+    reports,
+    reportUrl: new URL(reportPath, server.url).href,
     registrationUrl: new URL(registerPath, server.url).href,
     crashUrl: new URL(crashPath, server.url).href,
     profileUrl: new URL(profilePath, server.url).href,
@@ -321,7 +353,7 @@ test("Daemon crash reports hold until notice dismissal, send C2-signed scrubbed 
       "    at secretFn (/Users/alice/private-app/main.ts:1:1)",
     ].join("\n");
 
-    emitter.emit("uncaughtException", err);
+    emitter.emit("uncaughtExceptionMonitor", err, "uncaughtException");
     diag.recordNativeSignal();
     expect(diag.pendingCrashCount()).toBe(2);
 
@@ -443,6 +475,15 @@ test("Daemon CPU Profiles: never captured when tier off or held, scrubbed and up
     expect(blob.gunzippedText).toContain("(external)");
     expect(blob.gunzippedText).not.toContain("accumulator.ts");
     expect(parseProfile(blob.gunzippedText, "/unused").durationMs).toBe(50);
+
+    now += DAY_MS;
+    expect(
+      await stableDiag.reportBudgetBreach({ metric: "turn-latency", observedMs: 9_000 })
+    ).toEqual({
+      status: "skipped",
+      reason: "pending-report",
+    });
+    now -= DAY_MS;
 
     // Pending ProfileId available once for the hourly Report.
     expect(stableDiag.takeUploadedProfileId(toUtcHour(now))).toBe(uploaded.profileId);
@@ -646,7 +687,7 @@ test("wired DaemonDiagnostics layer delivers a real Polaris crash to /crashes an
         Effect.gen(function* () {
           const diagnostics = yield* DaemonDiagnostics;
 
-          emitter.emit("uncaughtException", raisePolarisCrash());
+          emitter.emit("uncaughtExceptionMonitor", raisePolarisCrash(), "uncaughtException");
           yield* Effect.promise(() => diagnostics.flushCrashes());
         }).pipe(Effect.provide(layer))
       )
@@ -679,5 +720,113 @@ test("wired DaemonDiagnostics layer delivers a real Polaris crash to /crashes an
     expect(received.report.frames.every((frame) => frame.package === "external")).toBe(true);
   } finally {
     await server.close();
+  }
+}, 20_000);
+
+const until = async (ready: () => boolean) => {
+  for (let i = 0; i < 500; i++) {
+    if (ready()) return;
+    await Bun.sleep(10);
+  }
+
+  throw new Error("Timed out waiting for Diagnostics");
+};
+
+const measuredReply = (store: EventStore["Service"], key: string, latencyMs: number) => {
+  const sessionId = SessionId.make(`diagnostic-${key}`);
+  const turnId = TurnId.make(key);
+
+  return store.commit({
+    commandId: CommandId.make(key),
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.SessionCreated.make({ session: makeSession(sessionId) }),
+        DomainEvent.cases.TurnStarted.make({ turn: makeTurn(sessionId, turnId) }),
+        DomainEvent.cases.TurnItemCompleted.make({
+          sessionId,
+          turnId,
+          subagentId: null,
+          item: TurnItem.cases.AssistantMessage.make({
+            id: key,
+            text: "reply never goes to Diagnostics",
+            stats: new ReplyStats({ outputTokens: 5, latencyMs, durationMs: 100 }),
+          }),
+        }),
+      ]),
+  });
+};
+
+test("a live Turn latency breach uploads a scrubbed profile and the one hourly sender attaches it once without Usage Metrics", async () => {
+  let now = START;
+  const fake = fakeServer({ getNow: () => now });
+  const root = tempDir();
+  const profilePath = join(root, "profile-day");
+  const settingsPath = join(root, "settings.json");
+  hostSettings(settingsPath).set(PRODUCT_TELEMETRY_SETTING_KEY, {
+    ...DISABLED_CRASHES,
+    usageMetrics: false,
+    cpuProfiles: true,
+  });
+
+  const layer = daemonTelemetryWithDiagnostics(
+    {
+      queuePath: join(root, "reports.json"),
+      settingsPath,
+      env: {},
+      build: STABLE_BUILD,
+      version: VERSION,
+      jitterMs: 0,
+      reportUrl: fake.reportUrl,
+      registrationUrl: fake.registrationUrl,
+    },
+    {
+      profileUrl: fake.profileUrl,
+      captureProfile: async () => sampleRawProfile("profile-must-not-leak"),
+    }
+  ).pipe(Layer.provideMerge(EventStore.layerSqlite(":memory:")));
+
+  try {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        yield* Effect.gen(function* () {
+          const store = yield* EventStore;
+          yield* measuredReply(store, "fast", 100);
+          yield* Effect.yieldNow;
+          expect(existsSync(profilePath)).toBe(false);
+          yield* measuredReply(store, "slow", 8_000);
+          yield* Effect.promise(() =>
+            until(
+              () =>
+                fake.uploadedBlobs.length === 1 &&
+                readFileSync(profilePath, "utf8").includes(fake.profileReqs[0]!.profileId)
+            )
+          );
+          expect(fake.uploadedBlobs[0]?.gunzippedText).not.toContain("profile-must-not-leak");
+          expect(fake.uploadedBlobs[0]?.gunzippedText).toContain("(external)");
+          expect(fake.reports).toHaveLength(0);
+
+          now += 60 * 60_000;
+          yield* TestClock.setTime(now);
+          yield* Effect.promise(() => until(() => fake.reports.length === 1));
+          expect(readFileSync(profilePath, "utf8")).not.toContain(fake.profileReqs[0]!.profileId);
+          expect(fake.reports[0]?.report).toMatchObject({
+            kind: "hourly",
+            usage: [],
+            histograms: {},
+            cpuProfileId: fake.profileReqs[0]?.profileId,
+            installationId: fake.profileReqs[0]?.identity.installationId,
+          });
+          now += 60 * 60_000;
+          yield* TestClock.setTime(now);
+          yield* Effect.yieldNow;
+          const telemetry = yield* DaemonTelemetry;
+          expect((yield* telemetry.status).queuedReports).toBe(0);
+          expect(fake.reports).toHaveLength(1);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+  } finally {
+    await fake.close();
   }
 }, 20_000);

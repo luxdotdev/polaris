@@ -14,6 +14,7 @@ import {
   type TelemetryEnv,
   type UtcHour,
 } from "@polaris/telemetry";
+import type { SenderIdentity } from "@polaris/telemetry/send";
 import type { CrashSink } from "../../crashes/index.ts";
 import type { InternetFetch } from "../../net.ts";
 import {
@@ -21,22 +22,18 @@ import {
   type DesktopCrashDiagnosticsOptions,
   type DesktopRejectionValue,
 } from "./crash.ts";
-import { desktopIdentityFiles, type DesktopIdentityProvider } from "./files.ts";
+import type { DesktopBudgetSample, DesktopProfileBudgets } from "./budget.ts";
 import {
   createDesktopProfileDiagnostics,
-  type DesktopBudgetSample,
-  type DesktopProfileBudgets,
   type DesktopProfileCaptureFn,
   type DesktopProfileDiagnosticsOptions,
   type DesktopProfileResult,
 } from "./profile.ts";
 
 export {
-  desktopIdentityFiles,
   postTelemetryJson,
   readPrivateFile,
   replacePrivateFile,
-  type DesktopIdentityProvider,
   type TelemetryPostResult,
 } from "./files.ts";
 
@@ -67,11 +64,6 @@ export {
 export {
   captureDesktopInspectorProfile,
   createDesktopProfileDiagnostics,
-  DEFAULT_DESKTOP_PROFILE_BUDGETS,
-  isDesktopBudgetExceeded,
-  type DesktopBudgetMetric,
-  type DesktopBudgetSample,
-  type DesktopProfileBudgets,
   type DesktopProfileCaptureFn,
   type DesktopProfileDiagnostics,
   type DesktopProfileDiagnosticsOptions,
@@ -109,7 +101,7 @@ export interface DesktopDiagnosticsOptions {
   readonly crashUrl?: string;
   readonly profileUrl?: string;
   readonly registrationUrl?: string;
-  readonly identity?: DesktopIdentityProvider;
+  readonly identity: SenderIdentity;
   readonly budgets?: DesktopProfileBudgets;
   readonly captureProfile?: DesktopProfileCaptureFn;
   readonly captureDurationMs?: number;
@@ -124,7 +116,8 @@ export interface DesktopDiagnostics {
   ) => boolean;
   readonly flushCrashes: () => Promise<number>;
   readonly reportBudgetBreach: (sample: DesktopBudgetSample) => Promise<DesktopProfileResult>;
-  readonly takeUploadedProfileId: (hour?: UtcHour) => ProfileId | null;
+  readonly peekProfileForReport: (hour?: UtcHour) => ProfileId | null;
+  readonly profileQueued: (id: ProfileId) => void;
   readonly pendingCrashCount: () => number;
   readonly updateConsent: (next: ResolvedConsent) => void;
   readonly reset: () => void;
@@ -137,7 +130,7 @@ const buildCrashOptions = (
   options: DesktopDiagnosticsOptions,
   telemetryDir: string,
   now: () => number,
-  identity: DesktopIdentityProvider
+  identity: SenderIdentity
 ): DesktopCrashDiagnosticsOptions => {
   const out: Mutable<DesktopCrashDiagnosticsOptions> = {
     telemetryDir,
@@ -161,7 +154,7 @@ const buildProfileOptions = (
   options: DesktopDiagnosticsOptions,
   telemetryDir: string,
   now: () => number,
-  identity: DesktopIdentityProvider
+  identity: SenderIdentity
 ): DesktopProfileDiagnosticsOptions => {
   const out: Mutable<DesktopProfileDiagnosticsOptions> = {
     telemetryDir,
@@ -191,7 +184,7 @@ export const createDesktopDiagnostics = (
 ): DesktopDiagnostics => {
   const telemetryDir = join(options.userDataDir, "telemetry");
   const now = options.now ?? Date.now;
-  const identity = options.identity ?? desktopIdentityFiles(telemetryDir, now);
+  const { identity } = options;
 
   const crashes = createDesktopCrashDiagnostics(
     buildCrashOptions(options, telemetryDir, now, identity),
@@ -208,7 +201,8 @@ export const createDesktopDiagnostics = (
     recordMainError: crashes.recordMainError,
     flushCrashes: crashes.flush,
     reportBudgetBreach: profiles.reportBudgetBreach,
-    takeUploadedProfileId: profiles.takeUploadedProfileId,
+    peekProfileForReport: profiles.peekProfileForReport,
+    profileQueued: profiles.profileQueued,
     pendingCrashCount: crashes.pendingCount,
     updateConsent: (next) => {
       crashes.updateConsent(next);
@@ -225,146 +219,12 @@ export const createDesktopDiagnostics = (
   };
 };
 
-export interface DesktopProcessErrorTarget {
-  on(event: "uncaughtException", listener: (error: Error) => void): this;
-  on(event: "unhandledRejection", listener: (reason: DesktopRejectionValue) => void): this;
-  off(event: "uncaughtException", listener: (error: Error) => void): this;
-  off(event: "unhandledRejection", listener: (reason: DesktopRejectionValue) => void): this;
-}
+export {
+  DEFAULT_DESKTOP_PROFILE_BUDGETS,
+  isDesktopBudgetExceeded,
+  type DesktopBudgetMetric,
+  type DesktopBudgetSample,
+  type DesktopProfileBudgets,
+} from "./budget.ts";
 
-/** Attaches Desktop main-process crash hooks; returns a cleanup function. */
-export const installDesktopCrashHooks = (
-  diagnostics: Pick<DesktopDiagnostics, "recordMainError">,
-  target: DesktopProcessErrorTarget = process
-): (() => void) => {
-  const onUncaught = (error: Error) => {
-    try {
-      diagnostics.recordMainError("uncaughtException", error);
-    } catch {
-      // Never throw from a crash hook.
-    }
-  };
-
-  const onRejection = (reason: DesktopRejectionValue) => {
-    try {
-      diagnostics.recordMainError("unhandledRejection", reason);
-    } catch {
-      // Never throw from a crash hook.
-    }
-  };
-
-  target.on("uncaughtException", onUncaught);
-  target.on("unhandledRejection", onRejection);
-
-  return () => {
-    target.off("uncaughtException", onUncaught);
-    target.off("unhandledRejection", onRejection);
-  };
-};
-
-const DESKTOP_FLUSH_INTERVAL_MS = 60 * 60 * 1_000;
-
-export interface StartDesktopMainDiagnosticsOptions {
-  readonly userDataDir: string;
-  readonly appVersion: string;
-  readonly channel?: TelemetryChannel;
-  readonly isPackaged: boolean;
-  readonly dev: boolean;
-  readonly settings: ProductTelemetrySettings | null | undefined;
-  readonly env: TelemetryEnv;
-  readonly request: InternetFetch;
-  readonly now?: () => number;
-  readonly crashUrl?: string;
-  readonly profileUrl?: string;
-  readonly registrationUrl?: string;
-  readonly identity?: DesktopIdentityProvider;
-  readonly budgets?: DesktopProfileBudgets;
-  readonly captureProfile?: DesktopProfileCaptureFn;
-  readonly processTarget?: DesktopProcessErrorTarget;
-}
-
-export interface StartedDesktopDiagnostics extends DesktopDiagnostics {
-  /** Recomputes effective consent after `settings.json` updates. */
-  readonly syncSettings: (
-    nextSettings: ProductTelemetrySettings | null | undefined,
-    nextChannel?: TelemetryChannel
-  ) => void;
-}
-
-/** Starts Desktop main-process crash & CPU Profile diagnostics with process hooks and hourly flush. */
-export const startDesktopMainDiagnostics = (
-  options: StartDesktopMainDiagnosticsOptions
-): StartedDesktopDiagnostics => {
-  const resolveFor = (
-    settings: ProductTelemetrySettings | null | undefined,
-    channel: TelemetryChannel | undefined
-  ) => {
-    const buildInput: Mutable<{
-      version: string;
-      channel?: TelemetryChannel;
-      isPackaged: boolean;
-      dev: boolean;
-    }> = {
-      version: options.appVersion,
-      isPackaged: options.isPackaged,
-      dev: options.dev,
-    };
-
-    if (channel !== undefined) buildInput.channel = channel;
-
-    const build = desktopTelemetryBuild(buildInput);
-
-    return { build, consent: resolveDesktopTelemetryConsent(settings, options.env, build) };
-  };
-
-  const initial = resolveFor(options.settings, options.channel);
-
-  const diagOptions: Mutable<DesktopDiagnosticsOptions> = {
-    userDataDir: options.userDataDir,
-    appVersion: options.appVersion,
-    channel: initial.build.channel,
-    request: options.request,
-  };
-
-  if (options.now !== undefined) diagOptions.now = options.now;
-
-  if (options.crashUrl !== undefined) diagOptions.crashUrl = options.crashUrl;
-
-  if (options.profileUrl !== undefined) diagOptions.profileUrl = options.profileUrl;
-
-  if (options.registrationUrl !== undefined) diagOptions.registrationUrl = options.registrationUrl;
-
-  if (options.identity !== undefined) diagOptions.identity = options.identity;
-
-  if (options.budgets !== undefined) diagOptions.budgets = options.budgets;
-
-  if (options.captureProfile !== undefined) diagOptions.captureProfile = options.captureProfile;
-
-  const diagnostics = createDesktopDiagnostics(diagOptions, initial.consent);
-  const detachHooks = installDesktopCrashHooks(diagnostics, options.processTarget ?? process);
-  let timer: ReturnType<typeof setInterval> | undefined;
-
-  if (!initial.consent.lockedOff) {
-    if (initial.consent.send && diagnostics.pendingCrashCount() > 0) {
-      void diagnostics.flushCrashes();
-    }
-
-    timer = setInterval(() => {
-      void diagnostics.flushCrashes();
-    }, DESKTOP_FLUSH_INTERVAL_MS);
-    timer.unref();
-  }
-
-  return {
-    ...diagnostics,
-    syncSettings: (nextSettings, nextChannel) => {
-      diagnostics.updateConsent(resolveFor(nextSettings, nextChannel).consent);
-    },
-    dispose: () => {
-      detachHooks();
-
-      if (timer !== undefined) clearInterval(timer);
-      diagnostics.dispose();
-    },
-  };
-};
+export { installDesktopCrashHooks, type DesktopProcessErrorTarget } from "./fatal.ts";

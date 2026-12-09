@@ -109,7 +109,8 @@ const makeControlledClock = (
   initialMs: number,
   jitterMs: number,
   releaseFirstTick: Deferred.Deferred<void>,
-  secondSleepReached: Deferred.Deferred<void>
+  secondSleepReached: Deferred.Deferred<void>,
+  firstSleepCanceled?: Deferred.Deferred<void>
 ) => {
   let now = initialMs;
   let firstTickReleased = false;
@@ -139,6 +140,11 @@ const makeControlledClock = (
               firstTickReleased = true;
               now += delay;
             })
+          ),
+          Effect.onInterrupt(() =>
+            firstSleepCanceled === undefined
+              ? Effect.void
+              : Deferred.succeed(firstSleepCanceled, undefined)
           )
         );
       }
@@ -428,12 +434,14 @@ describe("Daemon Product Telemetry end-to-end", () => {
           Effect.gen(function* () {
             const releaseFirstTick = yield* Deferred.make<void>();
             const secondSleepReached = yield* Deferred.make<void>();
+            const firstSleepCanceled = yield* Deferred.make<void>();
 
             const controlled = makeControlledClock(
               START_MS,
               13_000,
               releaseFirstTick,
-              secondSleepReached
+              secondSleepReached,
+              firstSleepCanceled
             );
 
             yield* Effect.gen(function* () {
@@ -479,13 +487,17 @@ describe("Daemon Product Telemetry end-to-end", () => {
                 crashReports: reenabled,
               });
 
+              yield* Deferred.await(firstSleepCanceled);
+
               if (reenabled) {
                 yield* runTurn(SessionId.make("s-during-optout"));
                 settings.set(PRODUCT_TELEMETRY_SETTING_KEY, DISMISSED);
+                yield* Deferred.succeed(releaseFirstTick, undefined);
+                yield* Deferred.await(secondSleepReached);
+              } else {
+                controlled.advanceBy(3_600_000);
+                yield* Effect.yieldNow;
               }
-
-              yield* Deferred.succeed(releaseFirstTick, undefined);
-              yield* Deferred.await(secondSleepReached);
 
               expect(server.registrations).toHaveLength(reenabled ? 1 : 0);
               expect(server.received.map(({ report }) => report.kind)).toEqual(
@@ -504,7 +516,7 @@ describe("Daemon Product Telemetry end-to-end", () => {
   };
 
   test(
-    "opting out mid-hour discards accumulated Turns and sends nothing on the next tick",
+    "opting out mid-hour cancels the scheduled tick and sends nothing",
     () => verifyOptOut(false),
     20_000
   );

@@ -6,12 +6,19 @@ import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { app, type BrowserWindow, screen } from "electron";
 import { performanceClass } from "@polaris/telemetry/performanceClass";
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, type Tracer } from "effect";
 import { internetFetch } from "../net.ts";
 import { SecureStorage } from "../secure/index.ts";
 import type { Settings } from "../settings.ts";
+import type { SenderIdentity } from "@polaris/telemetry/send";
+import { startDesktopDiagnostics } from "./diagnostics/electron.ts";
+import { createDesktopSenderIdentity } from "./identity.ts";
 import { clientTelemetryBuild, clientTelemetryEnv, onProductTelemetryChange } from "./consent.ts";
-import { type ClientTelemetry, createClientTelemetry } from "./index.ts";
+import {
+  type ClientTelemetry,
+  type ClientTelemetryDiagnostics,
+  createClientTelemetry,
+} from "./index.ts";
 
 /** The keychain entry holding this install's Installation ID and its secret keys. */
 export const IDENTITY_KEY = "telemetry/installation";
@@ -41,19 +48,32 @@ const environment = () => ({
   harnesses: [],
 });
 
+/** Creates the shared lazy Installation ID for Usage Metrics and Diagnostics. */
+const secureTelemetryIdentity = (
+  userData: string,
+  secureStorage: Layer.Layer<SecureStorage>
+): SenderIdentity => {
+  const run = <A, E>(effect: Effect.Effect<A, E, SecureStorage>) =>
+    Effect.runPromise(Effect.provide(effect, secureStorage));
+
+  return createDesktopSenderIdentity(join(userData, "telemetry"), {
+    read: () => run(SecureStorage.use((s) => s.get(IDENTITY_KEY))).then(Option.getOrUndefined),
+    write: (body) => run(SecureStorage.use((s) => s.set(IDENTITY_KEY, body))),
+  });
+};
+
 /**
  * Starts this app's reporter. `POLARIS_DESKTOP_TELEMETRY_HOLD=1` (unpackaged scripts only) lets a
  * dev build collect and queue, held, so budgets can measure it; nothing is ever sent from it.
  */
-export const startClientTelemetry = (input: {
-  readonly secureStorage: Layer.Layer<SecureStorage>;
+const startClientTelemetry = (input: {
+  readonly identity: SenderIdentity;
+  readonly diagnostics: ClientTelemetryDiagnostics;
   readonly settings: () => Settings;
+  readonly dev: boolean;
 }): ClientTelemetry => {
-  const run = <A, E>(effect: Effect.Effect<A, E, SecureStorage>) =>
-    Effect.runPromise(Effect.provide(effect, input.secureStorage));
-
   const hold = !app.isPackaged && process.env.POLARIS_DESKTOP_TELEMETRY_HOLD === "1";
-  const built = clientTelemetryBuild(app.getVersion(), app.isPackaged);
+  const built = clientTelemetryBuild(app.getVersion(), app.isPackaged && !input.dev);
 
   const settings = () => {
     const chosen = input.settings().productTelemetry;
@@ -68,14 +88,9 @@ export const startClientTelemetry = (input: {
     env: clientTelemetryEnv(process.env),
     build: hold ? { ...built, isDevelopment: false } : built,
     version: app.getVersion(),
-    identity: {
-      read: () =>
-        run(SecureStorage.use((s) => s.get(IDENTITY_KEY))).then(
-          Option.getOrUndefined,
-          () => undefined
-        ),
-      write: (body) => run(SecureStorage.use((s) => s.set(IDENTITY_KEY, body))),
-    },
+    channel: () => input.settings().appUpdateChannel,
+    identity: input.identity,
+    diagnostics: input.diagnostics,
     environment,
     memoryMb: appMemoryMb,
     refreshHz: () => screen.getPrimaryDisplay().displayFrequency || 60,
@@ -94,4 +109,42 @@ export const startClientTelemetry = (input: {
   });
 
   return telemetry;
+};
+
+export const wireDesktopTelemetry = async (
+  dev: boolean,
+  secureStorage: Layer.Layer<SecureStorage>,
+  tracer: Tracer.Tracer,
+  settings: () => Settings
+) => {
+  const userData = app.getPath("userData");
+  const identity = secureTelemetryIdentity(userData, secureStorage);
+
+  const diag = startDesktopDiagnostics({
+    app,
+    userData,
+    dev,
+    settings: settings(),
+    tracer,
+    request: internetFetch,
+    identity,
+  });
+
+  const telemetry = startClientTelemetry({
+    identity,
+    diagnostics: diag.diagnostics,
+    settings,
+    dev,
+  });
+
+  await diag.ready;
+
+  return {
+    recordCrash: diag.recordCrash,
+    telemetry,
+    syncSettings: (next: Settings) => {
+      diag.syncSettings(next);
+      telemetry.consentChanged();
+    },
+  };
 };

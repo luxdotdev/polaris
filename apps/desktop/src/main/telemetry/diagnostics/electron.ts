@@ -1,41 +1,24 @@
-/**
- * Lazy Electron main-process wiring for Product Telemetry Diagnostics (ADR 0142, ENG-1386).
- * Imports neither `@noble/*` crypto nor `node:inspector` at startup or while diagnostics are off.
- */
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ProductTelemetrySettings } from "@polaris/protocol";
 import {
   resolveConsent,
+  telemetryTiersReduced,
   type ResolvedConsent,
   type TelemetryChannel,
   type TelemetryEnv,
 } from "@polaris/telemetry/consent";
 import type { ProfileId, UtcHour } from "@polaris/telemetry/report";
 import type { Tracer } from "effect";
-import {
-  crashRecorder,
-  crashSpans,
-  createCrashLog,
-  type CrashEntry,
-  type CrashSink,
-} from "../../crashes/index.ts";
-import type { InternetFetch } from "../../net.ts";
+import { crashRecorder, crashSpans, createCrashLog, type CrashSink } from "../../crashes/index.ts";
 import type { Settings } from "../../settings.ts";
-import type {
-  DesktopBudgetSample,
-  DesktopDiagnostics,
-  DesktopDiagnosticsOptions,
-  DesktopIdentityProvider,
-  DesktopProcessErrorTarget,
-  DesktopProfileBudgets,
-  DesktopProfileCaptureFn,
-  DesktopProfileResult,
-  DesktopRejectionValue,
-  StartedDesktopDiagnostics,
-} from "./index.ts";
-
-const DESKTOP_FLUSH_INTERVAL_MS = 60 * 60 * 1_000;
+import { clientTelemetryBuild } from "../consent.ts";
+import { removeObsoleteDesktopIdentity } from "../identity.ts";
+import { isDesktopBudgetExceeded, type DesktopBudgetSample } from "./budget.ts";
+import { installDesktopCrashHooks, type DesktopProcessErrorTarget } from "./fatal.ts";
+import type { DesktopCrashDiagnostics } from "./crash.ts";
+import type { DesktopDiagnosticsOptions } from "./index.ts";
+import type { DesktopProfileDiagnostics, DesktopProfileResult } from "./profile.ts";
 
 export interface ElectronDiagnosticsApp {
   readonly isPackaged: boolean;
@@ -44,261 +27,235 @@ export interface ElectronDiagnosticsApp {
   once(event: "will-quit", listener: () => void): this;
 }
 
-export interface StartDesktopDiagnosticsInput {
+export interface StartDesktopDiagnosticsInput extends Omit<
+  DesktopDiagnosticsOptions,
+  "userDataDir" | "appVersion" | "channel"
+> {
   readonly app: ElectronDiagnosticsApp;
   readonly userData: string;
   readonly dev: boolean;
   readonly settings: Settings;
   readonly env?: TelemetryEnv;
   readonly tracer: Tracer.Tracer;
-  readonly request: InternetFetch;
-  readonly now?: () => number;
-  readonly crashUrl?: string;
-  readonly profileUrl?: string;
-  readonly registrationUrl?: string;
-  readonly identity?: DesktopIdentityProvider;
-  readonly budgets?: DesktopProfileBudgets;
-  readonly captureProfile?: DesktopProfileCaptureFn;
   readonly processTarget?: DesktopProcessErrorTarget;
 }
 
-export interface DesktopDiagnosticsWiring {
-  readonly recordCrash: CrashSink;
-  readonly diagnostics: StartedDesktopDiagnostics;
-  readonly syncSettings: (next: Settings) => void;
-  readonly dispose: () => void;
-}
+const warn = (error: Error) => console.warn("polaris: Desktop telemetry diagnostics failed", error);
 
-type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-
-const resolveDesktopBuild = (
-  version: string,
-  channel: TelemetryChannel | undefined,
-  isPackaged: boolean,
-  dev: boolean
-) => ({
-  channel: channel ?? (/-nightly\.20\d{2}[01]\d[0-3]\d$/.test(version) ? "nightly" : "stable"),
-  isDevelopment: dev || !isPackaged || /-dev(?:\.|$)/.test(version),
-});
-
-const toRuntimeOptions = (
-  input: StartDesktopDiagnosticsInput,
-  channel: TelemetryChannel
-): DesktopDiagnosticsOptions => {
-  const out: Mutable<DesktopDiagnosticsOptions> = {
-    userDataDir: input.userData,
-    appVersion: input.app.getVersion(),
-    channel,
-    request: input.request,
-  };
-
-  if (input.now !== undefined) out.now = input.now;
-
-  if (input.crashUrl !== undefined) out.crashUrl = input.crashUrl;
-
-  if (input.profileUrl !== undefined) out.profileUrl = input.profileUrl;
-
-  if (input.registrationUrl !== undefined) out.registrationUrl = input.registrationUrl;
-
-  if (input.identity !== undefined) out.identity = input.identity;
-
-  if (input.budgets !== undefined) out.budgets = input.budgets;
-
-  if (input.captureProfile !== undefined) out.captureProfile = input.captureProfile;
-
-  return out;
-};
-
-const createLazyDesktopDiagnostics = (
-  input: StartDesktopDiagnosticsInput,
-  env: TelemetryEnv
-): StartedDesktopDiagnostics => {
+const createLazyDesktopDiagnostics = (input: StartDesktopDiagnosticsInput, env: TelemetryEnv) => {
   const telemetryDir = join(input.userData, "telemetry");
   const crashesPath = join(telemetryDir, "crashes.json");
+  const profilePath = join(telemetryDir, "profile-day");
   const version = input.app.getVersion();
+  const target = input.processTarget ?? process;
 
   const resolveFor = (
-    settings: ProductTelemetrySettings | null | undefined,
-    channel: TelemetryChannel | undefined
+    settings: ProductTelemetrySettings | undefined,
+    channel?: TelemetryChannel
   ) => {
-    const build = resolveDesktopBuild(version, channel, input.app.isPackaged, input.dev);
+    const built = clientTelemetryBuild(version, input.app.isPackaged && !input.dev);
+    const build = { ...built, channel: channel ?? built.channel };
 
-    return { build, consent: resolveConsent(settings, env, build) };
+    return { channel: build.channel, consent: resolveConsent(settings, env, build) };
   };
 
   let state = resolveFor(input.settings.productTelemetry, input.settings.appUpdateChannel);
-  let runtime: DesktopDiagnostics | undefined;
-  let loading: Promise<DesktopDiagnostics> | undefined;
+  let crashes: DesktopCrashDiagnostics | undefined;
+  let profiles: DesktopProfileDiagnostics | undefined;
+  let loadingCrashes: Promise<DesktopCrashDiagnostics | undefined> | undefined;
+  let loadingProfiles: Promise<DesktopProfileDiagnostics | undefined> | undefined;
   let closed = false;
-  let pendingWork: Promise<void> = Promise.resolve();
+  let generation = 0;
+  let detachMonitor: (() => void) | undefined;
+  let pendingCrashes: Promise<void> | undefined;
 
-  const purgeDisabledFiles = () => {
-    if (!state.consent.tiers.crashReports && runtime === undefined) {
-      rmSync(crashesPath, { force: true });
-    }
+  const valid = (at: number) => !closed && at === generation;
+  const canSendCrashes = () => !closed && state.consent.send && state.consent.tiers.crashReports;
+  const canSendProfiles = () => !closed && state.consent.send && state.consent.tiers.cpuProfiles;
+
+  const invalidate = () => {
+    generation += 1;
+    loadingCrashes = undefined;
+    loadingProfiles = undefined;
+    pendingCrashes = undefined;
   };
 
-  purgeDisabledFiles();
+  const runtimeOptions = { ...input, telemetryDir, now: input.now ?? Date.now };
 
-  const load = async (): Promise<DesktopDiagnostics> => {
-    if (runtime !== undefined) return runtime;
-
-    loading ??= import("./index.ts").then(({ createDesktopDiagnostics }) => {
-      if (closed) throw new Error("Desktop Diagnostics has stopped");
-      runtime ??= createDesktopDiagnostics(
-        toRuntimeOptions(input, state.build.channel),
+  const loadCrashes = () => {
+    if (crashes !== undefined) return Promise.resolve(crashes);
+    const at = generation;
+    loadingCrashes ??= import("./crash.ts").then(({ createDesktopCrashDiagnostics }) => {
+      if (!valid(at)) return undefined;
+      crashes = createDesktopCrashDiagnostics(
+        { ...runtimeOptions, appVersion: version, channel: state.channel },
         state.consent
       );
 
-      return runtime;
+      return crashes;
     });
 
-    return loading;
+    return loadingCrashes;
   };
 
-  const enqueueCrashWork = (run: (diag: DesktopDiagnostics) => void): boolean => {
-    if (!state.consent.tiers.crashReports || closed) return false;
+  const loadProfiles = () => {
+    if (profiles !== undefined) return Promise.resolve(profiles);
+    const at = generation;
+    loadingProfiles ??= import("./profile.ts").then(({ createDesktopProfileDiagnostics }) => {
+      if (!valid(at)) return undefined;
 
-    if (runtime !== undefined) {
-      run(runtime);
+      const expiry =
+        input.profileTtlSeconds === undefined ? {} : { ttlSeconds: input.profileTtlSeconds };
 
-      return true;
-    }
+      profiles = createDesktopProfileDiagnostics({ ...runtimeOptions, ...expiry }, state.consent);
 
-    pendingWork = pendingWork.then(async () => {
-      if (!state.consent.tiers.crashReports || closed) return;
-      const diag = await load();
-
-      if (!state.consent.tiers.crashReports || closed) return;
-      run(diag);
+      return profiles;
     });
 
-    return true;
+    return loadingProfiles;
   };
 
-  const crashSink: CrashSink = (entry: CrashEntry) => {
-    enqueueCrashWork((diag) => diag.crashSink(entry));
-  };
+  const syncMonitor = () => {
+    if (!canSendCrashes()) {
+      detachMonitor?.();
+      detachMonitor = undefined;
 
-  const recordMainError = (
-    kind: "uncaughtException" | "unhandledRejection",
-    error: DesktopRejectionValue
-  ): boolean =>
-    enqueueCrashWork((diag) => {
-      diag.recordMainError(kind, error);
-    });
-
-  const flushCrashes = async (): Promise<number> => {
-    await pendingWork;
-    purgeDisabledFiles();
-
-    if (!state.consent.tiers.crashReports || !state.consent.send || closed) return 0;
-
-    if (runtime === undefined && !existsSync(crashesPath)) return 0;
-
-    return (await load()).flushCrashes();
-  };
-
-  const reportBudgetBreach = async (sample: DesktopBudgetSample): Promise<DesktopProfileResult> => {
-    if (!state.consent.tiers.cpuProfiles) return { status: "skipped", reason: "tier-off" };
-
-    if (!state.consent.send) return { status: "skipped", reason: "not-sending" };
-
-    if (closed) return { status: "skipped", reason: "aborted" };
-
-    return (await load()).reportBudgetBreach(sample);
-  };
-
-  const target: DesktopProcessErrorTarget = input.processTarget ?? process;
-
-  const onUncaught = (error: Error) => {
-    if (!state.consent.tiers.crashReports) return;
-
-    try {
-      recordMainError("uncaughtException", error);
-    } catch {
-      // Never throw from a crash hook.
+      return;
     }
+
+    if (detachMonitor !== undefined) return;
+    const at = generation;
+
+    // Preload before attaching: a fatal event must finish its scrubbed write synchronously.
+    return loadCrashes()
+      .then((diag) => {
+        if (!valid(at) || diag === undefined || detachMonitor !== undefined) return;
+        detachMonitor = installDesktopCrashHooks(diag, target);
+      })
+      .catch(warn);
   };
 
-  const onRejection = (reason: DesktopRejectionValue) => {
-    if (!state.consent.tiers.crashReports) return;
+  const purgeDisabledFiles = (consent: ResolvedConsent) => {
+    if (!consent.tiers.crashReports) rmSync(crashesPath, { force: true });
 
-    try {
-      recordMainError("unhandledRejection", reason);
-    } catch {
-      // Never throw from a crash hook.
+    if (!consent.tiers.cpuProfiles) rmSync(profilePath, { force: true });
+  };
+
+  const crashSink: CrashSink = (entry) => {
+    if (closed || !state.consent.tiers.crashReports) return;
+
+    if (crashes !== undefined) {
+      crashes.sink(entry);
+
+      return;
     }
+
+    const at = generation;
+    pendingCrashes = Promise.all([pendingCrashes, loadCrashes()])
+      .then(([, diag]) => {
+        if (valid(at)) diag?.sink(entry);
+      })
+      .catch(warn);
   };
 
-  let hooksAttached = false;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  const flushCrashes = async () => {
+    if (!canSendCrashes()) return 0;
+    const at = generation;
+    await pendingCrashes;
 
-  if (!state.consent.lockedOff) {
-    target.on("uncaughtException", onUncaught);
-    target.on("unhandledRejection", onRejection);
-    hooksAttached = true;
+    if (!valid(at) || (loadingCrashes === undefined && !existsSync(crashesPath))) return 0;
+    const diag = await loadCrashes();
 
-    if (state.consent.send && existsSync(crashesPath)) void flushCrashes();
-
-    timer = setInterval(() => {
-      void flushCrashes();
-    }, DESKTOP_FLUSH_INTERVAL_MS);
-    timer.unref();
-  }
-
-  const updateConsent = (next: ResolvedConsent) => {
-    state = { ...state, consent: next };
-    runtime?.updateConsent(next);
-    purgeDisabledFiles();
+    return valid(at) ? (diag?.flush() ?? 0) : 0;
   };
+
+  purgeDisabledFiles(state.consent);
+  const ready = syncMonitor();
+
+  if (canSendCrashes() && existsSync(crashesPath)) void flushCrashes().catch(warn);
 
   return {
     crashSink,
-    recordMainError,
     flushCrashes,
-    reportBudgetBreach,
-    takeUploadedProfileId: (hour?: UtcHour): ProfileId | null =>
-      state.consent.tiers.cpuProfiles && runtime !== undefined
-        ? runtime.takeUploadedProfileId(hour)
-        : null,
-    pendingCrashCount: () =>
-      state.consent.tiers.crashReports && runtime !== undefined ? runtime.pendingCrashCount() : 0,
-    updateConsent,
-    syncSettings: (nextSettings, nextChannel) => {
-      state = resolveFor(nextSettings, nextChannel);
-      runtime?.updateConsent(state.consent);
-      purgeDisabledFiles();
-    },
-    reset: () => {
-      if (runtime !== undefined) {
-        runtime.reset();
+    ready,
+    reportBudgetBreach: async (sample: DesktopBudgetSample): Promise<DesktopProfileResult> => {
+      if (closed) return { status: "skipped", reason: "aborted" };
 
-        return;
+      if (!state.consent.tiers.cpuProfiles) return { status: "skipped", reason: "tier-off" };
+
+      if (!state.consent.send) return { status: "skipped", reason: "not-sending" };
+
+      if (!isDesktopBudgetExceeded(sample, input.budgets)) {
+        return { status: "skipped", reason: "within-budget" };
       }
 
+      const at = generation;
+      const diag = await loadProfiles();
+
+      return !valid(at) || diag === undefined
+        ? { status: "skipped", reason: "aborted" }
+        : diag.reportBudgetBreach(sample);
+    },
+    peekProfileForReport: async (hour: UtcHour): Promise<ProfileId | null> => {
+      if (!canSendProfiles() || (profiles === undefined && !existsSync(profilePath))) return null;
+      const at = generation;
+      const diag = await loadProfiles();
+
+      return valid(at) ? (diag?.peekProfileForReport(hour) ?? null) : null;
+    },
+    profileQueued: (id: ProfileId) => profiles?.profileQueued(id),
+    pendingCrashCount: () => crashes?.pendingCount() ?? 0,
+    syncSettings: (settings: Settings) => {
+      const next = resolveFor(settings.productTelemetry, settings.appUpdateChannel);
+      const previous = state;
+      state = next;
+      const { consent } = next;
+      crashes?.updateConsent(consent);
+      profiles?.updateConsent(consent);
+
+      if (previous.channel !== next.channel) {
+        detachMonitor?.();
+        detachMonitor = undefined;
+        crashes?.stop();
+        crashes = undefined;
+      }
+
+      if (
+        previous.channel !== next.channel ||
+        previous.consent.send !== consent.send ||
+        telemetryTiersReduced(previous.consent, consent) ||
+        telemetryTiersReduced(consent, previous.consent)
+      )
+        invalidate();
+
+      if (crashes === undefined && !consent.tiers.crashReports)
+        rmSync(crashesPath, { force: true });
+
+      if (profiles === undefined && !consent.tiers.cpuProfiles)
+        rmSync(profilePath, { force: true });
+      void syncMonitor();
+    },
+    reset: () => {
+      invalidate();
+      crashes?.clear();
+      profiles?.reset();
       rmSync(crashesPath, { force: true });
-      rmSync(join(telemetryDir, "profile-day"), { force: true });
+      rmSync(profilePath, { force: true });
+      removeObsoleteDesktopIdentity(telemetryDir);
+      void syncMonitor();
     },
     dispose: () => {
       closed = true;
-
-      if (hooksAttached) {
-        target.off("uncaughtException", onUncaught);
-        target.off("unhandledRejection", onRejection);
-        hooksAttached = false;
-      }
-
-      if (timer !== undefined) clearInterval(timer);
-      runtime?.dispose();
+      invalidate();
+      void syncMonitor();
+      crashes?.stop();
+      profiles?.stop();
     },
   };
 };
 
-/** Starts Desktop main-process crash & CPU Profile diagnostics lazily and composes `crashRecorder`. */
-export const startDesktopDiagnostics = (
-  input: StartDesktopDiagnosticsInput
-): DesktopDiagnosticsWiring => {
+/** Composes local crash recording with consent-gated Desktop telemetry diagnostics. */
+export const startDesktopDiagnostics = (input: StartDesktopDiagnosticsInput) => {
   const env: TelemetryEnv = input.env ?? {
     CI: process.env.CI,
     DO_NOT_TRACK: process.env.DO_NOT_TRACK,
@@ -313,23 +270,12 @@ export const startDesktopDiagnostics = (
     diagnostics.crashSink
   );
 
-  input.app.once("will-quit", () => diagnostics.dispose());
+  input.app.once("will-quit", diagnostics.dispose);
 
   return {
     recordCrash,
     diagnostics,
-    syncSettings: (next) => diagnostics.syncSettings(next.productTelemetry, next.appUpdateChannel),
-    dispose: diagnostics.dispose,
+    ready: diagnostics.ready,
+    syncSettings: diagnostics.syncSettings,
   };
 };
-
-/** Compact positional entry for `apps/desktop/src/main/index.ts`. */
-export const wireDiagnostics = (
-  app: ElectronDiagnosticsApp,
-  userData: string,
-  dev: boolean,
-  settings: Settings,
-  tracer: Tracer.Tracer,
-  request: InternetFetch
-): DesktopDiagnosticsWiring =>
-  startDesktopDiagnostics({ app, userData, dev, settings, tracer, request });

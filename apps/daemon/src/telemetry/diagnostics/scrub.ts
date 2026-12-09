@@ -1,22 +1,18 @@
 import { availableParallelism, totalmem } from "node:os";
 import {
-  AppVersion,
   CrashReport,
   crashSourceLocation,
-  performanceClass,
   scrubCrashStack,
-  toUtcHour,
   type CrashLocation,
   type ResolveCrashPosition,
   type CrashStack,
-  type ErrorTag,
-  type PerformanceClass,
-  type ProcessKind,
-  type TelemetryChannel,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/crash";
+import { AppVersion, toUtcHour, type ErrorTag, type ProcessKind } from "@polaris/telemetry/schema";
+import type { TelemetryChannel } from "@polaris/telemetry/consent";
+import { performanceClass, type PerformanceClass } from "@polaris/telemetry/performanceClass";
 import { Option, Predicate, Schema } from "effect";
 
-export { crashStackOf, EXTERNAL_CRASH_FRAME, MAX_CRASH_FRAMES } from "@polaris/telemetry";
+export { crashStackOf, EXTERNAL_CRASH_FRAME, MAX_CRASH_FRAMES } from "@polaris/telemetry/crash";
 
 const decodeVersion = Schema.decodeUnknownOption(AppVersion);
 

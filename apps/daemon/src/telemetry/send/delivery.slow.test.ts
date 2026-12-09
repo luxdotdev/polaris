@@ -305,3 +305,51 @@ test("backs off, re-registers if ingest lost the ID, and discards the queue on o
     await server.close();
   }
 }, 20_000);
+
+test("a profile-only sender strips Usage Metrics and does not attach the same persisted pointer twice", async () => {
+  const server = ingest();
+  const queuePath = join(tempDir(), "reports.json");
+  const consent = resolveConsent({ ...disabled, crashReports: true, cpuProfiles: true }, {}, build);
+  let now = start;
+  const options = { ...server, queuePath, now: () => now };
+  const profileId = ProfileId.make("a".repeat(32));
+  const acknowledged: Array<ProfileId> = [];
+
+  const source = {
+    collect: async (at: number): Promise<ReadonlyArray<ReportDraft>> =>
+      (await activeSource.collect(at)).map((draft) =>
+        draft.kind === "hourly"
+          ? {
+              ...draft,
+              environment: { ...draft.environment, hostCountBucket: "4-7" },
+              storeSizeMb: 12,
+              cpuProfileId: profileId,
+            }
+          : draft
+      ),
+    onProfileQueued: (id: ProfileId) => acknowledged.push(id),
+  };
+
+  try {
+    await createDelivery(options, consent).tick(source);
+    expect(acknowledged).toEqual([profileId]);
+    expect(server.received[0]?.report).toMatchObject({
+      cpuProfileId: profileId,
+      usage: [],
+      errors: [],
+      features: [],
+      histograms: {},
+      environment: { harnesses: [] },
+    });
+    expect(server.received[0]?.report).not.toHaveProperty("environment.hostCountBucket");
+    expect(server.received[0]?.report).not.toHaveProperty("storeSizeMb");
+
+    // A restarted source may still present the pointer if it died before clearing it.
+    now += HOUR_MS;
+    await createDelivery(options, consent).tick(source);
+    expect(acknowledged).toEqual([profileId, profileId]);
+    expect(server.received).toHaveLength(1);
+  } finally {
+    await server.close();
+  }
+}, 20_000);

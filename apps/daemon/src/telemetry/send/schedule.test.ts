@@ -1,13 +1,32 @@
 import { expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { join } from "node:path";
+import {
+  DEFAULT_PRODUCT_TELEMETRY_SETTINGS as DEFAULTS,
+  PRODUCT_TELEMETRY_SETTING_KEY,
+} from "@polaris/protocol";
 import { Clock, Deferred, Duration, Effect, Layer } from "effect";
 import { tempDir } from "../../platform/tempDir.testing.ts";
-import { DaemonTelemetry, daemonTelemetryLayer, DaemonTelemetrySource } from "./index.ts";
+import { hostSettings } from "../../settings/index.ts";
+import { DaemonDiagnostics } from "../diagnostics/lazy.ts";
+import { DaemonTelemetry, daemonTelemetryWithDiagnostics, DaemonTelemetrySource } from "./index.ts";
 
-test("the sender starts at the jittered hour, then arms only one hourly sleep", () => {
+test("combined telemetry parks while off, starts one jittered hourly sleep and cancels it on opt-out", () => {
   const dir = tempDir();
   const sleeps: Array<number> = [];
   const collected: Array<number> = [];
+  const settingsPath = join(dir, "host-settings.json");
+  const settings = hostSettings(settingsPath);
+
+  const disabled = {
+    ...DEFAULTS,
+    explicit: true,
+    usageMetrics: false,
+    crashReports: false,
+    cpuProfiles: false,
+  };
+
+  settings.set(PRODUCT_TELEMETRY_SETTING_KEY, disabled);
 
   const source = Layer.succeed(DaemonTelemetrySource)({
     collect: (now) =>
@@ -18,20 +37,24 @@ test("the sender starts at the jittered hour, then arms only one hourly sleep", 
       }),
   });
 
-  const layer = daemonTelemetryLayer({
-    queuePath: join(dir, "reports.json"),
-    settingsPath: join(dir, "host-settings.json"),
-    env: {},
-    build: { channel: "stable", isDevelopment: false },
-    version: "invalid-version-for-this-empty-fixture",
-    jitterMs: 13_000,
-  }).pipe(Layer.provide(source));
+  const layer = daemonTelemetryWithDiagnostics(
+    {
+      queuePath: join(dir, "reports.json"),
+      settingsPath,
+      env: {},
+      build: { channel: "stable", isDevelopment: false },
+      version: "invalid-version-for-this-empty-fixture",
+      jitterMs: 13_000,
+    },
+    { processTarget: new EventEmitter() }
+  ).pipe(Layer.provide(source));
 
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const release = yield* Deferred.make<void>();
         const repeated = yield* Deferred.make<void>();
+        const canceled = yield* Deferred.make<void>();
         let now = Date.parse("2026-12-01T12:05:00Z");
 
         const nanos = () => BigInt(now) * 1_000_000n;
@@ -55,17 +78,32 @@ test("the sender starts at the jittered hour, then arms only one hourly sleep", 
                     })
                   )
                 )
-              : Deferred.succeed(repeated, undefined).pipe(Effect.andThen(Effect.never));
+              : Deferred.succeed(repeated, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() => Deferred.succeed(canceled, undefined))
+                );
           },
         };
 
         yield* Effect.gen(function* () {
           yield* DaemonTelemetry;
+          yield* DaemonDiagnostics;
+          yield* Effect.yieldNow;
+          expect(sleeps).toEqual([]);
+          settings.set(PRODUCT_TELEMETRY_SETTING_KEY, {
+            ...DEFAULTS,
+            noticeDismissedAt: "2026-12-01T12:00:00Z",
+          });
+          expect(sleeps).toEqual([3_313_000]);
           expect(collected).toEqual([]);
           yield* Deferred.succeed(release, undefined);
           yield* Deferred.await(repeated);
           expect(sleeps).toEqual([3_313_000, 3_600_000]);
           expect(collected).toEqual([Date.parse("2026-12-01T13:00:13Z")]);
+          settings.set(PRODUCT_TELEMETRY_SETTING_KEY, disabled);
+          yield* Deferred.await(canceled);
+          yield* Effect.yieldNow;
+          expect(sleeps).toEqual([3_313_000, 3_600_000]);
         }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, clock));
       })
     )

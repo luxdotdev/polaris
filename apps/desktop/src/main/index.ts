@@ -68,7 +68,6 @@ import { createDesktopSelfTraces } from "./selfTraces/index.ts";
 import { connectSelfTraces } from "./selfTraces/electron.ts";
 import { developerModeSource } from "./selfTraces/adapter.ts";
 import { rendererCrashEntry, watchWindowCrashes } from "./crashes/index.ts";
-import { wireDiagnostics } from "./telemetry/diagnostics/electron.ts";
 import { diagnosticsSaver } from "./diagnostics/saver.ts";
 import { type Browsers, createBrowsers } from "./browser/index.ts";
 import { cdpTabsOf, electronCdpVersions, hostBrowsers } from "./browserCdp/index.ts";
@@ -126,7 +125,7 @@ import { revealAppPath, updatePlatform, windowsAppId } from "./updates/platform.
 import { handleSquirrelStartup } from "./updates/squirrel.ts";
 import { frameDocuments, isFrameUrl } from "./frames.ts";
 import { readBundle } from "./pickApp.ts";
-import { startClientTelemetry } from "./telemetry/electron.ts";
+import { wireDesktopTelemetry } from "./telemetry/electron.ts";
 
 if (await handleSquirrelStartup(process.platform, process.argv, process.execPath)) app.exit(0);
 
@@ -512,7 +511,8 @@ const start = async () => {
     source: developerModeSource(LOCAL_HOST_KEY, hostDeveloperModes),
   });
 
-  const diag = wireDiagnostics(app, userData, dev, settings, selfTraces.tracer, internetFetch);
+  const diag = await wireDesktopTelemetry(dev, secureStorage, selfTraces.tracer, () => settings);
+
   settingsRelay.diagnostics = diag.syncSettings;
   const { recordCrash } = diag;
 
@@ -653,7 +653,7 @@ const start = async () => {
         dismiss: () => saveSettings({ commandInstallDismissed: true }),
       }),
       selfTracesEnabled: selfTraces.enabled,
-      clientTelemetry: startClientTelemetry({ secureStorage, settings: () => settings }),
+      clientTelemetry: diag.telemetry,
       browser: browsers,
       updates: currentUpdates,
       restartToUpdate,

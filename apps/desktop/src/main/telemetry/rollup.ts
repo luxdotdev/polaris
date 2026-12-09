@@ -2,7 +2,6 @@
  * The Desktop App's own hourly rollup (ADR 0142, ENG-1384): what the renderer reports in batches
  * and what main samples, folded per UTC hour into a client Report draft.
  */
-import type { TelemetryChannel } from "@polaris/telemetry/consent";
 import {
   emptyHistogram,
   type FixedHistogram,
@@ -10,20 +9,17 @@ import {
   recordHistogramSample,
 } from "@polaris/telemetry/histograms";
 import {
-  type AppVersion,
   type ErrorCounter,
   type ErrorTag,
   type FeatureKey,
   type HostCountBucket,
-  type HourlyTelemetryReport,
   type OnboardingMilestone,
-  type TelemetryEnvironment,
   toUtcHour,
   type UtcHour,
 } from "@polaris/telemetry/schema";
 import type { ClientTelemetryBatch } from "../../shared/telemetryContract.ts";
 
-export type ClientReportDraft = Omit<HourlyTelemetryReport, "installationId">;
+import { emptyClientDraft, type ClientReportDraft, type ReportFacts } from "./reportDraft.ts";
 
 type Histogram = "workspaceSwitchMs" | "frameBudgetMs" | "memoryMb" | "startupMs";
 
@@ -64,12 +60,6 @@ export const hostCountBucket = (count: number): HostCountBucket | undefined => {
   return count <= 7 ? "4-7" : "8+";
 };
 
-export interface ReportFacts {
-  readonly channel: TelemetryChannel;
-  readonly appVersion: AppVersion;
-  readonly environment: Omit<TelemetryEnvironment, "hostCountBucket">;
-}
-
 /** Hours with activity, kept in memory until a tick drains the completed ones. */
 export const clientRollup = () => {
   const hours = new Map<UtcHour, Hour>();
@@ -98,19 +88,12 @@ export const clientRollup = () => {
     const bucket = hostCountBucket(h.hostCount);
 
     return {
-      kind: "hourly",
-      processKind: "client",
-      schemaVersion: 1,
-      origin: "live",
-      channel: facts.channel,
-      appVersion: facts.appVersion,
-      hour,
+      ...emptyClientDraft(hour, facts),
       environment:
         bucket === undefined
           ? facts.environment
           : { ...facts.environment, hostCountBucket: bucket },
       histograms: h.histograms,
-      usage: [],
       features: [...h.features].map(([feature, count]) => ({ feature, count })),
       onboarding: [...h.onboarding],
       errors: [...h.errors].map(([tag, count]) => ({ tag, count })),

@@ -267,7 +267,8 @@ test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspecto
   try {
     const script = `
       const { EventEmitter } = await import("node:events");
-      const { Tracer } = await import("effect");
+      const { createDesktopSenderIdentity } = await import("./src/main/telemetry/identity.ts");
+    const { Tracer } = await import("effect");
       const { startDesktopDiagnostics } = await import("./src/main/telemetry/diagnostics/electron.ts");
 
       const loaded = () => {
@@ -292,9 +293,15 @@ test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspecto
             return fakeApp;
           },
         };
+        const userData = ${JSON.stringify(root)} + "/" + name;
+        const identity = createDesktopSenderIdentity(userData + "/telemetry", {
+          read: async () => undefined,
+          write: async () => { throw new Error("should not mint while idle"); },
+        });
         const wired = startDesktopDiagnostics({
           app: fakeApp,
-          userData: ${JSON.stringify(root)} + "/" + name,
+          userData,
+          identity,
           dev,
           settings: {
             appUpdateChannel: "stable",
@@ -322,7 +329,7 @@ test("lazy startDesktopDiagnostics loads neither @noble crypto nor node:inspecto
           throw new Error("unexpected breach: " + JSON.stringify(breach));
         }
         wired.diagnostics.pendingCrashCount();
-        wired.diagnostics.takeUploadedProfileId();
+        await wired.diagnostics.peekProfileForReport("2026-12-09T12:00:00Z");
         appEvents.emit("will-quit");
         return loaded();
       };

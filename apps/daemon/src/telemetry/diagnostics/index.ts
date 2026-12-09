@@ -3,6 +3,8 @@
  * (ADR 0142, ENG-1386).
  */
 import { join } from "node:path";
+import type { CrashQueue } from "./crashQueue.ts";
+import { monitorFatalErrors, type ProcessErrorTarget } from "./fatal.ts";
 import type {
   CrashStack,
   ErrorTag,
@@ -12,8 +14,7 @@ import type {
   TelemetryBuildContext,
   UtcHour,
 } from "@polaris/telemetry";
-import type { Schema } from "effect";
-import { identityFiles } from "@polaris/telemetry/send";
+import { identityFiles, type TelemetryFetch } from "@polaris/telemetry/send";
 import {
   createCrashSender,
   type CrashIdentityProvider,
@@ -32,7 +33,6 @@ import { uploadScrubbedCpuProfile, type ProfileUploadOptions } from "./profileUp
 import {
   buildCrashReport,
   classifyCrashTag,
-  crashStackOf,
   type BuildCrashReportInput,
   type CrashKind,
 } from "./scrub.ts";
@@ -93,8 +93,9 @@ export interface DaemonDiagnosticsOptions {
   readonly channel: TelemetryBuildContext["channel"];
   readonly performanceClass?: PerformanceClass;
   readonly now: () => number;
-  readonly request?: typeof fetch;
+  readonly request?: TelemetryFetch;
   readonly crashUrl?: string;
+  readonly crashQueue?: CrashQueue;
   readonly profileUrl?: string;
   readonly registrationUrl?: string;
   readonly identity?: CrashIdentityProvider;
@@ -113,6 +114,7 @@ export type ProfileBreachResult =
         | "not-sending"
         | "within-budget"
         | "daily-cap"
+        | "pending-report"
         | "in-flight"
         | "capture-empty"
         | "scrub-failed"
@@ -136,6 +138,8 @@ export interface DaemonDiagnosticsController {
   readonly reportBudgetBreach: (sample: BudgetSample) => Promise<ProfileBreachResult>;
   /** Consumes an uploaded Profile ID so the next hourly Telemetry Report can attach `cpuProfileId`. */
   readonly takeUploadedProfileId: (hour?: UtcHour) => ProfileId | null;
+  readonly peekUploadedProfileId: () => ProfileId | null;
+  readonly profileQueued: (profile: ProfileId) => void;
   readonly pendingCrashCount: () => number;
   readonly updateConsent: (next: ResolvedConsent) => void;
   readonly reset: () => void;
@@ -153,6 +157,8 @@ const buildCrashSenderOptions = (
     now: options.now,
     identity,
   };
+
+  if (options.crashQueue !== undefined) out.queue = options.crashQueue;
 
   if (options.request !== undefined) out.request = options.request;
 
@@ -245,6 +251,8 @@ export const createDaemonDiagnostics = (
 
     if (!days.canCaptureToday(startedAt)) return { status: "skipped", reason: "daily-cap" };
 
+    if (days.peekPending() !== null) return { status: "skipped", reason: "pending-report" };
+
     // Reserve today's UTC slot before profiling so repeated breaches never capture twice in one day.
     days.markCaptured(startedAt);
     profileController = new AbortController();
@@ -268,6 +276,8 @@ export const createDaemonDiagnostics = (
         () => consent,
         signal
       );
+
+      if (signal.aborted) return { status: "skipped", reason: "aborted" };
 
       switch (uploaded.outcome) {
         case "uploaded":
@@ -295,6 +305,8 @@ export const createDaemonDiagnostics = (
     flushCrashes: crashes.flush,
     reportBudgetBreach,
     takeUploadedProfileId: (hour) => (consent.tiers.cpuProfiles ? days.takePending(hour) : null),
+    peekUploadedProfileId: () => (consent.tiers.cpuProfiles ? days.peekPending() : null),
+    profileQueued: days.clearPending,
     pendingCrashCount: crashes.pendingCount,
     updateConsent,
     reset: () => {
@@ -309,48 +321,16 @@ export const createDaemonDiagnostics = (
   };
 };
 
-export type RejectionValue = Error | Schema.Json | undefined;
+export type { ProcessErrorTarget } from "./fatal.ts";
 
-export interface ProcessErrorTarget {
-  on(event: "uncaughtException", listener: (error: Error) => void): this;
-  on(event: "unhandledRejection", listener: (reason: RejectionValue) => void): this;
-  off(event: "uncaughtException", listener: (error: Error) => void): this;
-  off(event: "unhandledRejection", listener: (reason: RejectionValue) => void): this;
-}
-
-/** Attaches crash-report hooks to a process emitter; returns a cleanup function. */
+/** Attaches the non-intercepting fatal monitor; returns a cleanup function. */
 export const installProcessCrashHooks = (
   diagnostics: Pick<DaemonDiagnosticsController, "recordCrash">,
   target: ProcessErrorTarget = process
-): (() => void) => {
-  const onUncaught = (error: Error) => {
-    try {
-      diagnostics.recordCrash("uncaughtException", crashStackOf(error));
-    } catch {
-      // Never throw from a crash hook.
-    }
-  };
-
-  const onRejection = (reason: RejectionValue) => {
-    try {
-      diagnostics.recordCrash("unhandledRejection", crashStackOf(reason));
-    } catch {
-      // Never throw from a crash hook.
-    }
-  };
-
-  target.on("uncaughtException", onUncaught);
-  target.on("unhandledRejection", onRejection);
-
-  return () => {
-    target.off("uncaughtException", onUncaught);
-    target.off("unhandledRejection", onRejection);
-  };
-};
+): (() => void) => monitorFatalErrors(diagnostics.recordCrash, target);
 
 export {
   DaemonDiagnostics,
-  DaemonDiagnosticsLive,
   daemonDiagnosticsLayer,
   type DaemonDiagnosticsLayerOptions,
 } from "./lazy.ts";

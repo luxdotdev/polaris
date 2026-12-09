@@ -3,7 +3,7 @@ import {
   crashSourceLocation,
   type CrashLocation,
   type ResolveCrashPosition,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/crash";
 
 declare const POLARIS_DESKTOP_CRASH_SOURCES: ReadonlyArray<string>;
 

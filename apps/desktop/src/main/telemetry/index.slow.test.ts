@@ -15,6 +15,7 @@ import {
 import { Schema } from "effect";
 import type { ClientTelemetryBatch } from "../../shared/telemetryContract.ts";
 import { clientTelemetryBuild } from "./consent.ts";
+import { createDesktopSenderIdentity } from "./identity.ts";
 import { createClientTelemetry } from "./index.ts";
 
 const dirs: Array<string> = [];
@@ -101,12 +102,16 @@ const setup = (env: Record<string, string> = {}, version = "0.14.0") => {
     env,
     build: clientTelemetryBuild(version, true),
     version,
-    identity: {
-      read: async () => keychain,
-      write: async (body) => {
-        keychain = body;
+    identity: createDesktopSenderIdentity(
+      dir,
+      {
+        read: async () => keychain,
+        write: async (body) => {
+          keychain = body;
+        },
       },
-    },
+      () => now
+    ),
     environment: () => ({ os: "darwin", arch: "arm64", performanceClass: "high", harnesses: [] }),
     memoryMb: () => 300,
     refreshHz: () => 120,

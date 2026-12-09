@@ -24,52 +24,18 @@ import {
   toInstallationIdentityPublic,
   type InstallationKeyPair,
 } from "@polaris/telemetry/identity";
-import { postRegistration } from "@polaris/telemetry/send";
+import { postRegistration, type SenderIdentity } from "@polaris/telemetry/send";
 import { Option, Schema } from "effect";
 import type { InternetFetch } from "../../net.ts";
-import {
-  desktopIdentityFiles,
-  readBoundedResponseText,
-  readPrivateFile,
-  replacePrivateFile,
-  type DesktopIdentityProvider,
-} from "./files.ts";
+import { readBoundedResponseText, readPrivateFile, replacePrivateFile } from "./files.ts";
 import { RawDesktopCpuProfile, scrubDesktopCpuProfile } from "./scrub.ts";
 
-export type DesktopBudgetMetric = "turn-latency" | "workspace-switch" | "frame-budget";
-
-export interface DesktopProfileBudgets {
-  readonly turnLatencyMs: number;
-  readonly workspaceSwitchMs: number;
-  readonly frameBudgetMs: number;
-}
-
-export const DEFAULT_DESKTOP_PROFILE_BUDGETS: DesktopProfileBudgets = {
-  turnLatencyMs: 5_000,
-  workspaceSwitchMs: 100,
-  frameBudgetMs: 16.7,
-};
-
-export interface DesktopBudgetSample {
-  readonly metric: DesktopBudgetMetric;
-  readonly observedMs: number;
-}
-
-export const isDesktopBudgetExceeded = (
-  sample: DesktopBudgetSample,
-  budgets: DesktopProfileBudgets = DEFAULT_DESKTOP_PROFILE_BUDGETS
-): boolean => {
-  if (!Number.isFinite(sample.observedMs) || sample.observedMs <= 0) return false;
-
-  switch (sample.metric) {
-    case "turn-latency":
-      return sample.observedMs > budgets.turnLatencyMs;
-    case "workspace-switch":
-      return sample.observedMs > budgets.workspaceSwitchMs;
-    case "frame-budget":
-      return sample.observedMs > budgets.frameBudgetMs;
-  }
-};
+import {
+  DEFAULT_DESKTOP_PROFILE_BUDGETS,
+  isDesktopBudgetExceeded,
+  type DesktopBudgetSample,
+  type DesktopProfileBudgets,
+} from "./budget.ts";
 
 export type DesktopProfileCaptureFn = (
   durationMs: number,
@@ -224,6 +190,7 @@ export type DesktopProfileResult =
         | "not-sending"
         | "within-budget"
         | "daily-cap"
+        | "pending-report"
         | "in-flight"
         | "capture-empty"
         | "scrub-failed"
@@ -238,7 +205,7 @@ export interface DesktopProfileDiagnosticsOptions {
   readonly request: InternetFetch;
   readonly profileUrl?: string;
   readonly registrationUrl?: string;
-  readonly identity?: DesktopIdentityProvider;
+  readonly identity: SenderIdentity;
   readonly budgets?: DesktopProfileBudgets;
   readonly captureProfile?: DesktopProfileCaptureFn;
   readonly captureDurationMs?: number;
@@ -247,7 +214,8 @@ export interface DesktopProfileDiagnosticsOptions {
 
 export interface DesktopProfileDiagnostics {
   readonly reportBudgetBreach: (sample: DesktopBudgetSample) => Promise<DesktopProfileResult>;
-  readonly takeUploadedProfileId: (hour?: UtcHour) => ProfileId | null;
+  readonly peekProfileForReport: (hour?: UtcHour) => ProfileId | null;
+  readonly profileQueued: (id: ProfileId) => void;
   readonly updateConsent: (next: ResolvedConsent) => void;
   readonly reset: () => void;
   readonly stop: () => void;
@@ -343,7 +311,7 @@ export const createDesktopProfileDiagnostics = (
 ): DesktopProfileDiagnostics => {
   const { telemetryDir, now, request } = options;
   const dayPath = join(telemetryDir, "profile-day");
-  const identity = options.identity ?? desktopIdentityFiles(telemetryDir, now);
+  const { identity } = options;
   const budgets = options.budgets ?? DEFAULT_DESKTOP_PROFILE_BUDGETS;
   const capture = options.captureProfile ?? captureDesktopInspectorProfile;
   const captureDurationMs = options.captureDurationMs ?? 5_000;
@@ -461,7 +429,9 @@ export const createDesktopProfileDiagnostics = (
       signal
     );
 
-    if (!ok) return { status: "skipped", reason: canSend(signal) ? "upload-failed" : "aborted" };
+    if (!canSend(signal)) return { status: "skipped", reason: "aborted" };
+
+    if (!ok) return { status: "skipped", reason: "upload-failed" };
 
     saveDay({ lastDay: utcDayOf(now()), pending: { id: profileId, hour: toUtcHour(now()) } });
 
@@ -483,9 +453,12 @@ export const createDesktopProfileDiagnostics = (
       const at = now();
       const today = utcDayOf(at);
 
-      if (loadDay().lastDay === today) return { status: "skipped", reason: "daily-cap" };
+      const day = loadDay();
 
-      saveDay({ ...loadDay(), lastDay: today });
+      if (day.lastDay === today) return { status: "skipped", reason: "daily-cap" };
+
+      if (day.pending !== null) return { status: "skipped", reason: "pending-report" };
+      saveDay({ ...day, lastDay: today });
       controller = new AbortController();
       const { signal } = controller;
 
@@ -510,18 +483,18 @@ export const createDesktopProfileDiagnostics = (
         controller = undefined;
       }
     },
-    takeUploadedProfileId: (hour) => {
-      if (!consent.tiers.cpuProfiles) return null;
+    peekProfileForReport: (hour) => {
+      if (!consent.tiers.cpuProfiles || !consent.send) return null;
+      const { pending } = loadDay();
+
+      if (pending === null || (hour !== undefined && pending.hour > hour)) return null;
+
+      return pending.id;
+    },
+    profileQueued: (id) => {
       const current = loadDay();
 
-      if (current.pending === null) return null;
-
-      if (hour !== undefined && current.pending.hour !== hour) return null;
-      const id = current.pending.id;
-
-      saveDay({ ...current, pending: null });
-
-      return id;
+      if (current.pending?.id === id) saveDay({ ...current, pending: null });
     },
     updateConsent: (next) => {
       if (!next.tiers.cpuProfiles || !next.send) {

@@ -1,17 +1,9 @@
 /**
- * Private file persistence, Installation ID storage, and HTTP helper for Desktop main-process
+ * Private file persistence and HTTP helper for Desktop main-process
  * Diagnostics (ADR 0142, ENG-1386).
  */
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import {
-  createInstallationIdentity,
-  InstallationIdentityPublic,
-  resetInstallationIdentity,
-  type InstallationId,
-  type InstallationIdentityStore,
-  type InstallationKeyPair,
-} from "@polaris/telemetry/identity";
+import { dirname } from "node:path";
 import { Option, Schema } from "effect";
 import type { InternetFetch } from "../../net.ts";
 
@@ -37,59 +29,6 @@ export const replacePrivateFile = (path: string, body: string): void => {
   } finally {
     rmSync(partial, { force: true });
   }
-};
-
-const SavedIdentity = Schema.Struct({
-  ...InstallationIdentityPublic.fields,
-  secretKeys: Schema.Struct({
-    ed25519: Schema.Uint8ArrayFromBase64Url,
-    mlDsa44: Schema.Uint8ArrayFromBase64Url,
-  }),
-  createdAt: Schema.String,
-});
-
-const IdentityFile = Schema.fromJsonString(SavedIdentity);
-
-const decodeIdentity = Schema.decodeUnknownSync(IdentityFile, { onExcessProperty: "error" });
-
-const encodeIdentity = Schema.encodeSync(IdentityFile);
-
-export interface DesktopIdentityProvider {
-  readonly getOrCreate: () => Promise<InstallationKeyPair>;
-  readonly reset: () => Promise<InstallationKeyPair>;
-  readonly registered: (id: InstallationId) => boolean;
-  readonly markRegistered: (id: InstallationId) => void;
-  readonly forgetRegistration: () => void;
-}
-
-/** Per-Client Installation ID files under `<userData>/telemetry/` (mode 0600). */
-export const desktopIdentityFiles = (root: string, now: () => number): DesktopIdentityProvider => {
-  const keyPath = join(root, "identity.json");
-  const registrationPath = join(root, "registered");
-
-  const read = () => {
-    const body = readPrivateFile(keyPath, 16_384);
-
-    return body === undefined ? undefined : decodeIdentity(body);
-  };
-
-  const store: InstallationIdentityStore = {
-    load: async () => read(),
-    save: async (identity) => {
-      replacePrivateFile(
-        keyPath,
-        encodeIdentity({ ...identity, createdAt: new Date(now()).toISOString() })
-      );
-    },
-  };
-
-  return {
-    getOrCreate: () => createInstallationIdentity(store),
-    reset: () => resetInstallationIdentity(store),
-    registered: (id) => readPrivateFile(registrationPath, 32) === id,
-    markRegistered: (id) => replacePrivateFile(registrationPath, id),
-    forgetRegistration: () => rmSync(registrationPath, { force: true }),
-  };
 };
 
 const notRegisteredBody = Schema.decodeUnknownOption(

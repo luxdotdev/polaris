@@ -3,7 +3,6 @@ import { codexBarSettings } from "../usage/sources/settings.ts";
 import { SettingsRpcHandlers } from "../settings/rpc.ts";
 import { TelemetryRpcHandlers } from "../rpc/telemetry.ts";
 import { DaemonTelemetrySourceLive } from "../telemetry/collector.ts";
-import { DaemonDiagnosticsLive } from "../telemetry/diagnostics/lazy.ts";
 import { DaemonTelemetryLive } from "../telemetry/send/index.ts";
 import { SharedMemoryRpcHandlers } from "../sharedMemory/rpc.ts";
 import { lazySharedMemory } from "./lazySharedMemory.ts";
@@ -308,7 +307,6 @@ export const daemonHandlers = Layer.mergeAll(
   TelemetryRpcHandlers.pipe(
     Layer.provide(DaemonTelemetryLive.pipe(Layer.provide(DaemonTelemetrySourceLive)))
   ),
-  DaemonDiagnosticsLive,
   SharedMemoryRpcHandlers,
   DeveloperModeRpcHandlers,
   InspectionRpcHandlers,

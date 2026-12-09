@@ -18,8 +18,13 @@ import {
   type InstallationKeyPair,
 } from "@polaris/telemetry/identity";
 import { Schema } from "effect";
-import { identityFiles, postRegistration, postTelemetry } from "@polaris/telemetry/send";
-import { crashQueue } from "./crashQueue.ts";
+import {
+  identityFiles,
+  postRegistration,
+  postTelemetry,
+  type TelemetryFetch,
+} from "@polaris/telemetry/send";
+import { crashQueue, type CrashQueue } from "./crashQueue.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -41,11 +46,12 @@ export interface CrashIdentityProvider {
 export interface CrashSenderOptions {
   readonly queuePath: string;
   readonly now: () => number;
-  readonly request?: typeof fetch;
+  readonly request?: TelemetryFetch;
   readonly crashUrl?: string;
   readonly registrationUrl?: string;
   readonly identity?: CrashIdentityProvider;
   readonly maxQueueBytes?: number;
+  readonly queue?: CrashQueue;
 }
 
 export interface CrashSender {
@@ -62,7 +68,7 @@ export const createCrashSender = (
   initial: ResolvedConsent
 ): CrashSender => {
   const { queuePath, now, request = fetch } = options;
-  const queue = crashQueue(queuePath, options.maxQueueBytes);
+  const queue = options.queue ?? crashQueue(queuePath, options.maxQueueBytes);
   const identity = options.identity ?? identityFiles(dirname(queuePath), now);
 
   let consent = initial;
