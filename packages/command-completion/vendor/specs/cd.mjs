@@ -1,0 +1,2 @@
+// Portions adapted from withfig/autocomplete@aef52acff84c45edde61ae610cc2c964802b9a38 (MIT)
+import{filepaths as e}from"../../src/figGenerators.ts";var t={name:"cd",description:"Change the shell working directory",args:{generators:e({showFolders:"only"}),filterStrategy:"fuzzy",suggestions:[{name:"-",description:"Switch to the last used folder",hidden:!0},{name:"~",description:"Switch to the home directory",hidden:!0}]}},i=t;export{i as default};

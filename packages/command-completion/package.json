@@ -1,0 +1,19 @@
+{
+  "name": "@polaris/command-completion",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "typecheck": "bun check -p .",
+    "test": "bun ../../tooling/test/watchdog.ts",
+    "vendor": "bun scripts/vendor.ts"
+  },
+  "dependencies": {
+    "effect": "4.0.0-rc.118"
+  }
+}
