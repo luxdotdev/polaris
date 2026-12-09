@@ -48,16 +48,12 @@ const afterCursor = (text: string, oneRow: boolean, cols: number, rowLength: num
   return text.trimEnd();
 };
 
-/**
- * The input from `start` through its wrapped rows; null when the cursor is
- * elsewhere (continuation lines, output) and the buffer can't say what's typed.
- */
-export const readBufferLine = (
+const readRows = (
   buffer: IBuffer,
   cols: number,
-  start: CellPosition
+  start: CellPosition,
+  last: number
 ): BufferLine | null => {
-  const last = logicalRows(buffer, start.line);
   const cursorLine = buffer.baseY + buffer.cursorY;
 
   if (cursorLine < start.line || cursorLine > last) return null;
@@ -84,4 +80,41 @@ export const readBufferLine = (
   const text = before + afterCursor(after, last === start.line, cols, rowLength);
 
   return { text, cursor: codePoints(before) };
+};
+
+/** zsh can draw a wrapped line across rows xterm doesn't mark as wrapped. */
+const reportedLastRow = (buffer: IBuffer, start: CellPosition, text: string): number | null => {
+  let remaining = text;
+
+  for (let y = start.line; remaining !== ""; y++) {
+    const row = buffer.getLine(y);
+
+    if (row === undefined) return null;
+    const drawn = row.translateToString(false, y === start.line ? start.col : 0);
+
+    if (drawn.trimEnd() === remaining.trimEnd()) return y;
+
+    if (drawn === "" || !remaining.startsWith(drawn)) return null;
+    remaining = remaining.slice(drawn.length);
+  }
+
+  return null;
+};
+
+/** Prefer the rendered input; a report can explain otherwise ambiguous row boundaries. */
+export const readBufferLine = (
+  buffer: IBuffer,
+  cols: number,
+  start: CellPosition,
+  report: BufferLine | null
+): BufferLine | null => {
+  const last = logicalRows(buffer, start.line);
+  const drawn = readRows(buffer, cols, start, last);
+
+  if (report === null || report.text === drawn?.text) return drawn;
+
+  if (report.text.includes("\n")) return drawn ?? report;
+  const end = reportedLastRow(buffer, start, report.text);
+
+  return end !== null && end > last ? readRows(buffer, cols, start, end) : drawn;
 };

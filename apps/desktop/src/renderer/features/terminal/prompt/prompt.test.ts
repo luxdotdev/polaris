@@ -1,6 +1,9 @@
 import "../../../test/dom.testing.ts";
 import { Terminal } from "@xterm/xterm";
 import { afterEach, describe, expect, test } from "bun:test";
+import bash from "./fixtures/bash.json";
+import fish from "./fixtures/fish.json";
+import zsh from "./fixtures/zsh.json";
 import { promptReadingOf, registerPromptReader } from "./index.ts";
 import { parseBufferReport } from "./parse.ts";
 
@@ -42,7 +45,7 @@ afterEach(() => {
 });
 
 describe("the prompt reader", () => {
-  test("zsh with a right prompt: the buffer report is the line", async () => {
+  test("zsh with a right prompt: the command line excludes the right prompt", async () => {
     const t = terminal();
 
     await t.write(`${zshPrompt(40, "main 12:00")}git sta${report(7, "git sta")}`);
@@ -71,12 +74,12 @@ describe("the prompt reader", () => {
     expect(t.reading()).toMatchObject({ line: "git  status", cursor: 5 });
   });
 
-  test("the report wins when it disagrees with the buffer", async () => {
+  test("a readable buffer wins when a report disagrees", async () => {
     const t = terminal();
 
     await t.write(`${mark("A")}$ ${mark("B")}ls -l${report(2, "ls -la")}`);
 
-    expect(t.reading()).toMatchObject({ atPrompt: true, line: "ls -la", cursor: 2 });
+    expect(t.reading()).toMatchObject({ atPrompt: true, line: "ls -l", cursor: 5 });
   });
 
   test("a multi-line prompt reads only the input row", async () => {
@@ -180,6 +183,91 @@ describe("the prompt reader", () => {
     t.term.scrollLines(-3);
 
     expect(t.reading()).toMatchObject({ atPrompt: true, anchor: null });
+  });
+});
+
+describe.each([
+  ["zsh", zsh],
+  ["bash", bash],
+  ["fish", fish],
+] as const)("recorded %s Terminal", (shell, recording) => {
+  const open = async () => {
+    const t = terminal(recording.cols, recording.rows);
+
+    await t.write(recording.prompt);
+
+    return t;
+  };
+
+  test("a multi-line prompt and an insertion inside the input", async () => {
+    const t = await open();
+
+    expect(t.reading()).toEqual({
+      atPrompt: true,
+      line: "",
+      cursor: 0,
+      anchor: { col: 2, row: 1 },
+    });
+    await t.write(recording.edit.typed);
+    expect(t.reading()).toMatchObject({ line: "git stus", cursor: 8 });
+    await t.write(recording.edit.left);
+    expect(t.reading()).toMatchObject({ line: "git stus", cursor: 6 });
+    await t.write(recording.edit.insert);
+    expect(t.reading()).toEqual({
+      atPrompt: true,
+      line: "git status",
+      cursor: 8,
+      anchor: { col: 10, row: 1 },
+    });
+
+    if (shell === "zsh")
+      expect(t.term.buffer.active.getLine(1)?.translateToString(true)).toEndWith("main");
+  });
+
+  test("a long line continues across three rows", async () => {
+    const t = await open();
+    const line = "git commit -m 'a message long enough to wrap twice'";
+
+    await t.write(recording.wrap.typed);
+    expect(t.reading()).toMatchObject({
+      atPrompt: true,
+      line,
+      cursor: line.length,
+      anchor: { row: 3 },
+    });
+    await t.write(recording.wrap.home);
+    expect(t.reading()).toMatchObject({ atPrompt: true, line, cursor: 0 });
+    await t.write(recording.wrap.right);
+    expect(t.reading()).toEqual({ atPrompt: true, line, cursor: 3, anchor: { col: 5, row: 1 } });
+  });
+
+  test("a quote continuation needs a fresh multi-line buffer report", async () => {
+    const t = await open();
+
+    await t.write(recording.quote.typed);
+    expect(t.reading()).toMatchObject({ atPrompt: true, line: 'echo "a', cursor: 7 });
+    await t.write(recording.quote.enter);
+    expect(t.reading().atPrompt).toBe(false);
+    await t.write(recording.quote.continue);
+
+    if (shell === "fish")
+      expect(t.reading()).toMatchObject({ atPrompt: true, line: 'echo "a\nb', cursor: 9 });
+    else expect(t.reading().atPrompt).toBe(false);
+  });
+});
+
+test("recorded Fish Ctrl-W reads the visible edit without a new report", async () => {
+  const t = terminal(fish.cols, fish.rows);
+
+  await t.write(fish.prompt);
+  await t.write(fish.erase.typed);
+  expect(t.reading()).toMatchObject({ atPrompt: true, line: "echo test", cursor: 9 });
+  await t.write(fish.erase.word);
+  expect(t.reading()).toEqual({
+    atPrompt: true,
+    line: "echo ",
+    cursor: 5,
+    anchor: { col: 7, row: 1 },
   });
 });
 
