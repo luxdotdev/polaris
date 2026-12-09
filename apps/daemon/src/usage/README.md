@@ -13,7 +13,10 @@ Polaris never reads credentials here (ADR 0001); see [ADR 0128](../../../../docs
 | `scan.ts` | Reads what was appended to a log since a byte offset, in 256 KiB chunks, through one shared buffer, yielding to the event loop after each. It decodes only lines containing a marker, and leaves a line without its newline for the next pass. `writeInSlices` commits a file's rows ~4 ms at a time, yielding between. |
 | `claude.ts` | Claude Code transcripts: line parsing and ccusage's dedup rules. |
 | `codex.ts` | Codex rollouts: cumulative diffs, fork replay skipping, and the per-file parser state saved with the offset. |
-| `indexer.ts` | Finding the logs, one pass per file (restarting a file that shrank or was replaced), and `indexLogs` with its garbage cadence. |
+| `fx.ts` | fx session logs: deltas paired to model calls, generation deduplication and child attribution. |
+| `antigravity.ts` | Antigravity transcripts: billed planner steps. |
+| `opencode.ts` | Read-only OpenCode SQLite scans: bounded pages, update watermarks and fork filtering. |
+| `indexer.ts` | Source discovery, per-file passes and `indexLogs` with its garbage cadence. |
 | `writer.ts` | Every statement the index runs, plus the bucket keys a pass touched. |
 | `query.ts` | Hourly `UsageBucket`s: a `GROUP BY` joined to the Agent Session map. |
 | `sessions.ts` | `UsageSessions`: Harness session ids (cursors) mapped to Agent Sessions, and Turn ends, taken from the event store. |
@@ -29,7 +32,11 @@ Polaris never reads credentials here (ADR 0001); see [ADR 0128](../../../../docs
 
 - **Claude Code**: `<root>/projects/**/*.jsonl`. The roots are `$CLAUDE_CONFIG_DIR` (comma-separated, as ccusage reads it), else `$XDG_CONFIG_HOME/claude` (default `~/.config/claude`) and `~/.claude`.
 - **Codex**: `$CODEX_HOME/sessions/**/*.jsonl` and `archived_sessions/`. When the same relative path is in both, the active copy wins.
-- **OpenCode** (`opencode.db`) waits for its Harness driver (M1.5); it isn't in the catalogue yet.
+- **fx**: `${FX_HOME:-~/.fx}/sessions/v2/<id>/log.jsonl` only. Pairs cumulative Usage deltas with model calls, counts compaction separately and ignores replayed generations. Child logs link through the root session id.
+- **Antigravity CLI**: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Counts billed planner responses, including errors; never reads the duplicate `transcript_full.jsonl`. Links by conversation id.
+- **OpenCode**: `$OPENCODE_DB`, else `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode*.db` (default and channel databases). Reads SQLite read-only, prefers `session_message` over legacy `message`, and skips copied fork responses. The `time_updated` watermark includes updates to streamed messages; Subagent rows link through the root session id.
+
+See [the per-Harness contracts](../../../../docs/research/usage-sources.md#per-harness-usage-contracts-fx-antigravity-opencode-eng-1371) for token field mappings.
 
 ## Rules (adapted from ccusage)
 
@@ -67,7 +74,7 @@ A bucket reports `longContext`: the tokens of its requests whose prompt was over
 
 ## Linking Usage to Agent Sessions
 
-A bucket's `sessionId` is the Agent Session whose cursor (`SessionCursorUpdated`) is that Harness session id. That is a Claude `sessionId` or a Codex thread id. Usage outside Polaris has `null`, and `usageShare` in `@polaris/protocol` gives Clients the "through Polaris" split.
+A bucket's `sessionId` is the Agent Session whose cursor (`SessionCursorUpdated`) matches the Harness's session, thread or conversation id. Usage outside Polaris has `null`, and `usageShare` in `@polaris/protocol` gives Clients the "through Polaris" split.
 
 The map lives in the index (`session_map`). A new index backfills it once from every session's events, and later passes only add current cursors. While the Daemon runs, new cursors arrive live. Linking a cursor that already has Usage moves its buckets: `usage.watch` sends them under the Agent Session, plus zero buckets where they were.
 

@@ -31,9 +31,8 @@ import { watchRoot } from "../files/search/watch.ts";
 import { paths } from "../paths.ts";
 import { type PlanLimitObservation, PlanLimitSink } from "../services.ts";
 import { type LimitHistory, limitHistory, RETAIN_MS, weeklyPerSession } from "./limitHistory.ts";
-import { claudeRoots } from "./claude.ts";
 import { openUsageDb } from "./db.ts";
-import { codexHome, type Env, GC_EVERY_BYTES, type UsageHarness } from "./indexer.ts";
+import { type Env, GC_EVERY_BYTES, HARNESSES, usageRoots, type UsageHarness } from "./indexer.ts";
 import { passScheduler } from "./passes.ts";
 import { queryBuckets } from "./query.ts";
 import { queryResponses, type UsageResponseQuery } from "./responses.ts";
@@ -50,8 +49,6 @@ import {
   pruneSource,
   type SourceInventory,
 } from "./sources/cache.ts";
-
-const HARNESSES: ReadonlyArray<UsageHarness> = ["claude", "codex"];
 
 export { UsageIndex, type UsageQuery } from "./service.ts";
 
@@ -388,18 +385,12 @@ export const makeUsageIndex = Effect.fnUntraced(function* (options: UsageIndexOp
   const subscribers = new Set<() => boolean>();
   const hasActiveSubscriber = () => [...subscribers].some((hasAccess) => hasAccess());
 
-  const roots = (): Array<[UsageHarness, string]> => [
-    ...claudeRoots(env, env.HOME ?? "").map((root): [UsageHarness, string] => ["claude", root]),
-    ["codex", join(codexHome(env), "sessions")],
-    ["codex", join(codexHome(env), "archived_sessions")],
-  ];
-
   /** Resolves once every wanted root is armed (a missing root is skipped). */
   const syncWatchers = (): Promise<void> => {
     const wanted = used && hasActiveSubscriber();
 
     if (wanted && watchers.length === 0) {
-      watchers = roots().map(([harness, root]) =>
+      watchers = usageRoots(env).map(([harness, root]) =>
         watchRoot(
           root,
           () => {
