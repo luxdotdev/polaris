@@ -31,7 +31,7 @@ export const TELEMETRY_MAX_USAGE_ENTRIES = 56;
 /** Public /stats privacy floor: buckets used by fewer Hosts fold into "Other" (ADR 0142). */
 export const TELEMETRY_MIN_PUBLIC_HOSTS = 25;
 
-/** Retention windows documented in ADR 0142 and /docs/telemetry. */
+/** Retention windows documented in ADR 0142 and /docs/product-telemetry. */
 export const TELEMETRY_RAW_RETENTION_DAYS = 90;
 
 export const TELEMETRY_CRASH_RETENTION_DAYS = 30;

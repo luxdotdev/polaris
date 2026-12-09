@@ -74,8 +74,33 @@ export interface FakeHost {
   readonly refuse?: { readonly code: string; readonly message: string };
 }
 
-/** Answers the telemetry RPCs per Host, as a fake Daemon on each would. */
+/** A development build: this app's own telemetry is locked off, as it is under test. */
+export const DEV_APP = status({
+  state: "off",
+  reason: "development-build",
+  lockedOff: true,
+  tiers: { usageMetrics: false, crashReports: false, cpuProfiles: false },
+  lastReportHour: null,
+});
+
+/** Answers this app's own telemetry requests (process kind `client`) as main would. */
+export const fakeApp = (fake: FakeBridge, app: FakeHost = { status: DEV_APP, ids: [] }) => {
+  const ids = {
+    ids: (app.ids ?? []).map((hex) => ({
+      processKind: "client" as const,
+      installationId: id(hex),
+      createdAt: "2026-12-01T00:00:00.000Z",
+    })),
+  };
+
+  fake.answerOk("telemetry.client.status", app.status ?? status());
+  fake.answerOk("telemetry.client.lastReport", app.lastReport ?? null);
+  fake.answerOk("telemetry.client.installationIds", ids);
+};
+
+/** Answers the telemetry RPCs per Host, as a fake Daemon on each would; the app is a dev build. */
 export const fakeDaemons = (fake: FakeBridge, hosts: Readonly<Record<string, FakeHost>>) => {
+  fakeApp(fake);
   const of = (hostKey: string) => hosts[hostKey] ?? {};
 
   const idsOf = (hostKey: string) => ({

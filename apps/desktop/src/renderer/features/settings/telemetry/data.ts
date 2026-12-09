@@ -7,6 +7,7 @@ import { useEffect, useMemo } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { HostView } from "../../../../shared/api.ts";
+import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { polaris } from "../../bridge.ts";
 import type { HostTelemetry, TelemetryHost } from "./model.ts";
@@ -40,15 +41,46 @@ export const loadHostTelemetry = async (hostKey: string) => {
   });
 };
 
+/** This app's own row: its Reports and Installation ID, not any Host's (ADR 0142). */
+export const CLIENT_KEY = "\u0000client";
+
+/** Reads this app's own status, last report and Installation ID from main. */
+export const loadClientTelemetry = async () => {
+  const api = polaris();
+
+  const [status, lastReport, ids] = await Promise.all([
+    api.request("telemetry.client.status", {}),
+    api.request("telemetry.client.lastReport", {}),
+    api.request("telemetry.client.installationIds", {}),
+  ]);
+
+  if (!status.ok) return mark(CLIENT_KEY, { kind: "failed", message: status.error.message });
+
+  if (!lastReport.ok)
+    return mark(CLIENT_KEY, { kind: "failed", message: lastReport.error.message });
+
+  if (!ids.ok) return mark(CLIENT_KEY, { kind: "failed", message: ids.error.message });
+
+  mark(CLIENT_KEY, {
+    kind: "ready",
+    status: status.value,
+    lastReport: lastReport.value,
+    ids: ids.value.ids,
+  });
+};
+
+const resetOne = (hostKey: string) =>
+  hostKey === CLIENT_KEY
+    ? polaris().request("telemetry.client.resetInstallationIds", {})
+    : polaris().request("telemetry.resetInstallationIds", { hostKey });
+
 /** New Installation IDs on each Host; an error message per Host that refused, else none. */
 export const resetInstallationIds = async (
   hosts: ReadonlyArray<TelemetryHost>
 ): Promise<ReadonlyArray<string>> => {
   const results = await Promise.all(
     hosts.map(async (host) => {
-      const reset = await polaris().request("telemetry.resetInstallationIds", {
-        hostKey: host.key,
-      });
+      const reset = await resetOne(host.key);
 
       const current = store.getState()[host.key];
 
@@ -94,6 +126,7 @@ export const useTelemetryHosts = (): ReadonlyArray<TelemetryHost> => {
 
   useEffect(() => {
     asked.clear();
+    void loadClientTelemetry();
   }, []);
 
   useEffect(() => {
@@ -102,12 +135,28 @@ export const useTelemetryHosts = (): ReadonlyArray<TelemetryHost> => {
 
   return useMemo(
     () =>
-      hosts.map((h) => ({
+      hosts.map((h): TelemetryHost => ({
         key: h.key,
         name: h.label,
         colour: h.colour ?? "var(--color-text-faint)",
         telemetry: answers[h.key] ?? { kind: "loading" },
       })),
     [hosts, answers]
+  );
+};
+
+/** This app, as a row of its own: "This Mac · app" (process kind `client`). */
+export const useClientTelemetry = (): TelemetryHost => {
+  const telemetry = useStore(store, (s) => s[CLIENT_KEY]);
+
+  return useMemo(
+    () => ({
+      key: CLIENT_KEY,
+      name: clientCopy().localHost,
+      colour: "var(--color-text-faint)",
+      app: true,
+      telemetry: telemetry ?? { kind: "loading" },
+    }),
+    [telemetry]
   );
 };

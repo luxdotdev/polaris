@@ -4,9 +4,12 @@ const notRegistered = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ code: Schema.Literal("not_registered") }))
 );
 
+/** `fetch`, or a narrower one such as Electron's `net.fetch` behind the system proxy. */
+export type TelemetryFetch = (url: string, init: RequestInit) => Promise<Response>;
+
 export type DeliveryResult =
   | { readonly outcome: "accepted" | "discard" | "not-registered" }
-  | { readonly outcome: "retry" | "rate-limited"; readonly retryAfterMs: number };
+  | { readonly outcome: "retry"; readonly retryAfterMs: number; readonly rateLimited: boolean };
 
 const retryAfter = (value: string | null, now: number) => {
   if (value === null) return 0;
@@ -44,7 +47,7 @@ const decodeChunk = Schema.decodeUnknownSync(Schema.Uint8Array);
 const permanentFailure = new Set([400, 401, 403, 409, 413, 422]);
 
 export const postTelemetry = async (
-  request: typeof fetch,
+  request: TelemetryFetch,
   url: string,
   body: string,
   signal: AbortSignal,
@@ -76,11 +79,12 @@ export const postTelemetry = async (
     if (permanentFailure.has(response.status)) return { outcome: "discard" };
 
     return {
-      outcome: response.status === 429 ? "rate-limited" : "retry",
+      outcome: "retry",
+      rateLimited: response.status === 429,
       retryAfterMs: retryAfter(response.headers.get("retry-after"), now),
     };
   } catch {
-    return { outcome: "retry", retryAfterMs: 0 };
+    return { outcome: "retry", retryAfterMs: 0, rateLimited: false };
   } finally {
     clearTimeout(timer);
   }
