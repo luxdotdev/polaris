@@ -2,13 +2,10 @@
  * Command Completion's text arithmetic (ADR 0143): the prompt reader counts code
  * points, `@polaris/command-completion` counts UTF-16 units, the PTY takes bytes.
  */
-import type { Suggestion } from "@polaris/command-completion";
+import { tokenize, type Suggestion } from "@polaris/command-completion";
 
 /** DEL: what xterm sends for Backspace, so every shell's line editor erases one character. */
 export const BACKSPACE = "\u007F";
-
-/** VT220 Delete: erases the character under the cursor in zsh, bash and fish. */
-export const DELETE_FORWARD = "\u001B[3~";
 
 const CURSOR_MARK = "{cursor}";
 
@@ -33,8 +30,12 @@ export const codePointLength = (text: string) => {
   return count;
 };
 
-/** A finished word gets a space, so the next one can be typed; a path or `--opt=` keeps going. */
-const needsSpace = (suggestion: Suggestion, text: string) =>
+/**
+ * A finished word gets a space, so the next one can be typed; a path, `--opt=` or a
+ * word inside an open quote keeps going.
+ */
+const needsSpace = (suggestion: Suggestion, text: string, quoted: boolean) =>
+  !quoted &&
   suggestion.kind !== "folder" &&
   !text.endsWith("/") &&
   !text.endsWith("=") &&
@@ -56,30 +57,33 @@ export const replacementOf = (
   suggestion: Suggestion
 ): Replacement => {
   const word = suggestion.insertValue.replace(CURSOR_MARK, "");
+  const quoted = tokenize(line, cursor).currentToken.quote !== null;
 
   return {
     start: Math.min(suggestion.replaceStart, cursor),
     end: Math.max(suggestion.replaceEnd, cursor),
     word,
-    text: needsSpace(suggestion, word) ? `${word} ` : word,
+    text: needsSpace(suggestion, word, quoted) ? `${word} ` : word,
   };
 };
 
 /**
- * What accepting writes to the PTY: backspaces over the typed part, deletes over the
- * rest of the word after the cursor, then the text.
+ * Accepting only backspaces, so it can't replace text after the cursor: no shell's
+ * line editor reliably takes a forward delete (ADR 0143, Keys).
  */
-export const acceptInput = (line: string, cursor: number, suggestion: Suggestion) => {
-  const { start, end, text } = replacementOf(line, cursor, suggestion);
-  const before = codePointLength(line.slice(start, cursor));
-  const after = codePointLength(line.slice(cursor, end));
+export const acceptable = (cursor: number, suggestion: Suggestion) =>
+  suggestion.replaceEnd <= cursor;
 
-  return BACKSPACE.repeat(before) + DELETE_FORWARD.repeat(after) + text;
+/** What accepting writes to the PTY: backspaces over the typed part, then the text. */
+export const acceptInput = (line: string, cursor: number, suggestion: Suggestion) => {
+  const { start, text } = replacementOf(line, cursor, suggestion);
+
+  return BACKSPACE.repeat(codePointLength(line.slice(start, cursor))) + text;
 };
 
-/** The word under the cursor already equals the suggestion, so Enter belongs to the shell. */
+/** The whole replaced span already equals the suggestion, so Enter belongs to the shell. */
 export const wordIsSelection = (line: string, cursor: number, suggestion: Suggestion) => {
-  const { start, word } = replacementOf(line, cursor, suggestion);
+  const { start, end, word } = replacementOf(line, cursor, suggestion);
 
-  return line.slice(start, cursor) === word;
+  return line.slice(start, end) === word;
 };

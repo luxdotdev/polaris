@@ -3,6 +3,7 @@
  * Shell Integration for each Host, which Command Completion reads the prompt through.
  */
 import {
+  SettingsButton,
   SettingsCard,
   SettingsHostRow,
   SettingsPage,
@@ -18,25 +19,61 @@ import { polaris } from "../../bridge.ts";
 import { sectionInfo } from "../model/sections.ts";
 import { setCommandCompletion, useSettings } from "../store.ts";
 
-/** A Host's switch: loading, its value, or unknown when its Daemon has no such setting. */
+/**
+ * A Host's switch: loading, its value (with why a save was refused), unsupported when
+ * its Daemon has no such setting, or unreadable when asking failed.
+ */
 type HostSwitch =
   | { readonly kind: "loading" }
-  | { readonly kind: "value"; readonly on: boolean }
-  | {
-      readonly kind: "unknown";
-    };
+  | { readonly kind: "value"; readonly on: boolean; readonly refused: string | null }
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "unreadable"; readonly message: string };
+
+/** What an older Daemon answers for a setting it doesn't have. */
+const UNKNOWN_SETTING = /Unknown host setting/u;
 
 export const shellIntegrationFact = (state: HostSwitch) => {
-  if (state.kind === "loading") return "Checking…";
+  switch (state.kind) {
+    case "loading":
+      return "Checking…";
+    case "unsupported":
+      return "Not available with this host’s daemon";
+    case "unreadable":
+      return `Couldn’t check: ${state.message}`;
+    case "value":
+      if (state.refused !== null)
+        return `Couldn’t turn it ${state.on ? "off" : "on"}: ${state.refused}`;
 
-  if (state.kind === "unknown") return "Not available with this host’s daemon";
+      return state.on ? "On for new terminals" : "Off for new terminals";
+  }
+};
 
-  return state.on ? "On for new terminals" : "Off for new terminals";
+type ReadResult =
+  | { readonly ok: true; readonly value: boolean | null }
+  | { readonly ok: false; readonly error: { readonly message: string } };
+
+const switchOf = (result: ReadResult): HostSwitch => {
+  if (result.ok)
+    return result.value === null
+      ? { kind: "unsupported" }
+      : { kind: "value", on: result.value, refused: null };
+
+  return UNKNOWN_SETTING.test(result.error.message)
+    ? { kind: "unsupported" }
+    : { kind: "unreadable", message: result.error.message };
 };
 
 const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
   const connected = host.status.state === "connected";
-  const [state, setState] = useState<HostSwitch>({ kind: "loading" });
+  const [reads, setReads] = useState(0);
+
+  const [read, setRead] = useState<{ readonly key: string; readonly state: HostSwitch } | null>(
+    null
+  );
+
+  // Each new connection (its epoch) and each Retry is a fresh read, loading until answered.
+  const readKey = `${host.status.epoch}:${reads}`;
+  const state: HostSwitch = read?.key === readKey ? read.state : { kind: "loading" };
 
   useEffect(() => {
     if (!connected) return undefined;
@@ -45,35 +82,39 @@ const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
     void polaris()
       .request("terminal.shellIntegration", { hostKey: host.key })
       .then((result) => {
-        if (!current) return;
-        setState(
-          result.ok && result.value !== null
-            ? { kind: "value", on: result.value }
-            : { kind: "unknown" }
-        );
+        if (current) setRead({ key: readKey, state: switchOf(result) });
       });
 
     return () => {
       current = false;
     };
-  }, [connected, host.key]);
+  }, [connected, host.key, readKey]);
 
   const change = (on: boolean) => {
-    const before = state;
-
-    setState({ kind: "value", on });
+    setRead({ key: readKey, state: { kind: "value", on, refused: null } });
     void polaris()
       .request("terminal.setShellIntegration", { hostKey: host.key, enabled: on })
       .then((result) => {
-        if (!result.ok) setState(before);
+        if (!result.ok)
+          setRead({
+            key: readKey,
+            state: { kind: "value", on: !on, refused: result.error.message },
+          });
       });
   };
+
+  const fact = shellIntegrationFact(state);
+  const failed = state.kind === "unreadable" || (state.kind === "value" && state.refused !== null);
 
   return (
     <SettingsHostRow
       name={host.label}
       colour={host.colour ?? "var(--color-text-faint)"}
-      fact={shellIntegrationFact(state)}
+      fact={
+        <span role={failed ? "status" : undefined} title={fact}>
+          {fact}
+        </span>
+      }
       offline={!connected}
     >
       {state.kind === "value" ? (
@@ -82,6 +123,11 @@ const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
           checked={state.on}
           onCheckedChange={change}
         />
+      ) : null}
+      {state.kind === "unreadable" ? (
+        <SettingsButton variant="ghost" onClick={() => setReads((n) => n + 1)}>
+          Retry
+        </SettingsButton>
       ) : null}
     </SettingsHostRow>
   );

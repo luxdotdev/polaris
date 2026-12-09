@@ -5,7 +5,7 @@
 import type { Suggestion, SuggestionKind } from "@polaris/command-completion";
 import { cn } from "@polaris/ui";
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { completionOf, geometryOf, useCompletionView } from "./index.ts";
+import { completionOf, geometryOf, useCompletionView, type PopupView } from "./index.ts";
 
 /** Rows shown before the list scrolls. */
 const VISIBLE_ROWS = 8;
@@ -21,6 +21,18 @@ export const KIND_LABEL: Readonly<Record<SuggestionKind, string>> = {
   folder: "folder",
   special: "value",
   shortcut: "shortcut",
+};
+
+/**
+ * What a screen reader hears while focus stays in the terminal: the selected
+ * suggestion, its kind and place, and the keys that insert it.
+ */
+export const announcement = (view: PopupView) => {
+  const item = view.items[view.selected];
+
+  if (!view.open || item === undefined) return "";
+
+  return `${item.displayName}, ${KIND_LABEL[item.kind]}, ${view.selected + 1} of ${view.items.length}. Tab or Enter inserts it, Escape closes.`;
 };
 
 const Row = ({
@@ -132,27 +144,36 @@ export const CompletionPopup = ({
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [view.selected, view.items]);
 
-  if (!view.open) return null;
+  const live = (
+    <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+      {announcement(view)}
+    </div>
+  );
+
+  if (!view.open) return live;
 
   return (
-    <div
-      role="listbox"
-      aria-label="Command completion"
-      data-surface="raised"
-      data-testid="command-completion"
-      ref={list}
-      style={{ visibility: "hidden" }}
-      className="rounded-card border-hairline bg-raised shadow-float absolute z-20 w-max max-w-[min(420px,calc(100%-8px))] min-w-60 overflow-x-hidden overflow-y-auto border p-1"
-    >
-      {view.items.map((item, index) => (
-        <Row
-          key={`${item.kind}:${item.insertValue}`}
-          item={item}
-          selected={index === view.selected}
-          onPick={() => completionOf(hostKey, terminalId)?.accept(index)}
-          onHover={() => completionOf(hostKey, terminalId)?.select(index)}
-        />
-      ))}
-    </div>
+    <>
+      {live}
+      <div
+        role="listbox"
+        aria-label="Command completion"
+        data-surface="raised"
+        data-testid="command-completion"
+        ref={list}
+        style={{ visibility: "hidden" }}
+        className="rounded-card border-hairline bg-raised shadow-float absolute z-20 w-max max-w-[min(420px,calc(100%-8px))] min-w-60 overflow-x-hidden overflow-y-auto border p-1"
+      >
+        {view.items.map((item, index) => (
+          <Row
+            key={`${item.kind}:${item.insertValue}`}
+            item={item}
+            selected={index === view.selected}
+            onPick={() => completionOf(hostKey, terminalId)?.accept(index)}
+            onHover={() => completionOf(hostKey, terminalId)?.select(index)}
+          />
+        ))}
+      </div>
+    </>
   );
 };

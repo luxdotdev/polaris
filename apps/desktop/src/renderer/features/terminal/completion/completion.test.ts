@@ -1,8 +1,15 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { preloadSpec, type GeneratorRequest } from "@polaris/command-completion";
+import {
+  createSpecRegistry,
+  defaultRegistry,
+  preloadSpec,
+  type GeneratorRequest,
+  type SpecRegistry,
+  type Suggestion,
+} from "@polaris/command-completion";
 import type { PromptReading } from "../prompt/index.ts";
-import { createCompletion, GENERATOR_DEBOUNCE_MS, STALE_INPUT_MS } from "./controller.ts";
-import { acceptInput, BACKSPACE, codePointLength, utf16Index } from "./text.ts";
+import { createCompletion, GENERATOR_DEBOUNCE_MS } from "./controller.ts";
+import { acceptInput, BACKSPACE, codePointLength, utf16Index, wordIsSelection } from "./text.ts";
 
 beforeAll(async () => {
   await preloadSpec("git");
@@ -15,7 +22,13 @@ interface Timer {
 }
 
 /** A Terminal's completion over a prompt the test types into, with a clock it advances. */
-const harness = (options: { readonly generators?: boolean } = {}) => {
+const harness = (
+  options: {
+    readonly generators?: boolean;
+    readonly registry?: SpecRegistry;
+    readonly cwd?: string | null;
+  } = {}
+) => {
   let reading: PromptReading = { atPrompt: true, line: "", cursor: 0, anchor: { col: 0, row: 0 } };
   let now = 0;
   const timers: Array<Timer> = [];
@@ -24,10 +37,10 @@ const harness = (options: { readonly generators?: boolean } = {}) => {
 
   const completion = createCompletion({
     terminalId: "t1",
+    registry: options.registry ?? defaultRegistry,
     reading: () => reading,
     write: (text) => written.push(text),
     frame: (fn) => fn(),
-    now: () => now,
     setTimer: (fn, ms) => {
       const timer: Timer = { at: now + ms, fn, cancelled: false };
 
@@ -48,13 +61,18 @@ const harness = (options: { readonly generators?: boolean } = {}) => {
             return { stdout: "main\nmaster\n", exitCode: 0, truncated: false, cached: false };
           }
         : null,
-    cwd: () => "/home/me/repo",
+    cwd: () => (options.cwd === undefined ? "/home/me/repo" : options.cwd),
   });
   completion.setEnabled(true);
 
-  /** The shell echoed `line` with the cursor at its end (or at `cursor` code points). */
-  const show = (line: string, cursor = codePointLength(line)) => {
+  /** The shell drew `line` with the cursor at its end (or at `cursor` code points)… */
+  const draw = (line: string, cursor = codePointLength(line)) => {
     reading = { atPrompt: true, line, cursor, anchor: { col: 2 + cursor, row: 3 } };
+  };
+
+  /** …and the terminal said so. */
+  const show = (line: string, cursor = codePointLength(line)) => {
+    draw(line, cursor);
     completion.changed();
   };
 
@@ -89,7 +107,17 @@ const harness = (options: { readonly generators?: boolean } = {}) => {
   const names = () => completion.view().items.map((i) => i.name);
   const selected = () => completion.view().items[completion.view().selected]?.name;
 
-  return { completion, show, key, advance, written, generated, names, selected, now: () => now };
+  return {
+    completion,
+    draw,
+    show,
+    key,
+    advance,
+    written,
+    generated,
+    names,
+    selected,
+  };
 };
 
 describe("the popup opens itself", () => {
@@ -230,22 +258,96 @@ describe("keys (ADR 0143)", () => {
     expect(h.key("ArrowDown", "keyup").taken).toBe(false);
   });
 
-  test("typing the shell hasn't echoed yet sends Tab and Enter to the shell", () => {
+  test("typing the shell hasn't echoed yet sends Tab and Enter to the shell, however long", () => {
     const h = harness();
 
-    h.show("git statu");
-    h.advance(1);
+    h.show("git che");
     h.completion.noteInput();
+    h.advance(5000);
 
+    expect(h.key("ArrowDown").taken).toBe(true);
+    expect(h.key("Tab").taken).toBe(false);
     expect(h.key("Enter").taken).toBe(false);
     expect(h.written).toEqual([]);
 
-    h.show("git che");
-    h.advance(1);
-    h.completion.noteInput();
-    expect(h.key("ArrowDown").taken).toBe(true);
-    h.advance(STALE_INPUT_MS);
+    h.show("git chec");
     expect(h.key("Tab").taken).toBe(true);
+    expect(h.written).toEqual([`${BACKSPACE.repeat(4)}checkout `]);
+  });
+
+  test("a click on a row doesn't edit a line the shell hasn't echoed", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.noteInput();
+    h.advance(5000);
+    h.completion.accept(0);
+
+    expect(h.written).toEqual([]);
+  });
+
+  test("a click doesn't edit when the prompt now reads differently; it recomputes", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.draw("git ch");
+    h.completion.accept(0);
+
+    expect(h.written).toEqual([]);
+    expect(h.completion.view().open).toBe(true);
+
+    h.completion.accept(0);
+    expect(h.written).toEqual([`${BACKSPACE.repeat(2)}checkout `]);
+  });
+
+  test("a held Enter that inserted never repeats into the shell", () => {
+    const h = harness();
+
+    h.show("git che");
+
+    expect(h.key("Enter").taken).toBe(true);
+
+    h.show("git checkout ");
+
+    expect(h.key("Enter", "keydown", { repeat: true }).taken).toBe(true);
+    expect(h.key("Enter", "keyup").taken).toBe(true);
+    expect(h.key("Enter").taken).toBe(false);
+  });
+
+  test("mid-word, nothing is offered: accepting would leave the rest of the word", () => {
+    const h = harness();
+
+    h.show("git checkoutX", 12);
+
+    expect(h.completion.view().open).toBe(false);
+    expect(h.key("Tab").taken).toBe(false);
+    expect(h.written).toEqual([]);
+  });
+});
+
+describe("lazy specs", () => {
+  test("a spec chunk that fails to load is not retried in a loop", async () => {
+    const real = createSpecRegistry({
+      broken: async () => {
+        throw new Error("chunk failed");
+      },
+    });
+
+    let loads = 0;
+
+    // A looping controller would starve the event loop; stop answering after 100 loads.
+    const registry: SpecRegistry = {
+      ...real,
+      load: (command) => (++loads > 100 ? new Promise(() => undefined) : real.load(command)),
+    };
+
+    const h = harness({ registry });
+
+    h.show("broken ar");
+    await Bun.sleep(0);
+
+    expect(loads).toBe(1);
+    expect(h.completion.view().open).toBe(false);
   });
 });
 
@@ -268,6 +370,16 @@ describe("Host generators", () => {
     expect(h.names()).toContain("main");
   });
 
+  test("don't run while the cwd is unknown, after a command; spec matches still show", async () => {
+    const h = harness({ generators: true, cwd: null });
+
+    h.show("git checkout m");
+    h.advance(GENERATOR_DEBOUNCE_MS * 2);
+    await Bun.sleep(0);
+
+    expect(h.generated).toEqual([]);
+  });
+
   test("don't run without the Host's capability; spec matches still show", () => {
     const h = harness();
 
@@ -279,7 +391,32 @@ describe("Host generators", () => {
   });
 });
 
+const suggestion = (insertValue: string, replaceStart: number, replaceEnd: number): Suggestion => ({
+  name: insertValue,
+  displayName: insertValue,
+  insertValue,
+  kind: "file",
+  priority: 50,
+  score: 1,
+  replaceStart,
+  replaceEnd,
+});
+
 describe("text", () => {
+  test("Enter is the shell's only when the whole replaced span equals the selection", () => {
+    expect(wordIsSelection("git checkoutX", 12, suggestion("checkout", 4, 13))).toBe(false);
+    expect(wordIsSelection("git checkout", 12, suggestion("checkout", 4, 12))).toBe(true);
+  });
+
+  test("a word inside an open quote gets no separator", () => {
+    expect(acceptInput('ls "no"', 6, suggestion("notes.txt", 4, 6))).toBe(
+      `${BACKSPACE.repeat(2)}notes.txt`
+    );
+    expect(acceptInput("ls no", 5, suggestion("notes.txt", 3, 5))).toBe(
+      `${BACKSPACE.repeat(2)}notes.txt `
+    );
+  });
+
   test("the reader's code-point cursor maps to UTF-16 past an emoji", () => {
     expect(utf16Index("echo 🚀x", 7)).toBe(8);
   });
@@ -287,16 +424,7 @@ describe("text", () => {
   test("accepting erases one backspace per code point typed", () => {
     const line = "cat 🚀";
 
-    const input = acceptInput(line, line.length, {
-      name: "🚀.txt",
-      displayName: "🚀.txt",
-      insertValue: "🚀.txt",
-      kind: "file",
-      priority: 50,
-      score: 1,
-      replaceStart: 4,
-      replaceEnd: line.length,
-    });
+    const input = acceptInput(line, line.length, suggestion("🚀.txt", 4, line.length));
 
     expect(input).toBe(`${BACKSPACE}🚀.txt `);
   });

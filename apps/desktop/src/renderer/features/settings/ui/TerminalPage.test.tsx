@@ -65,6 +65,8 @@ const mount = async () => {
   );
 
   await act(async () => undefined);
+
+  return store;
 };
 
 test("Command completion's switch saves the Client Setting, and stays off", async () => {
@@ -122,10 +124,74 @@ test("a Host whose Daemon lacks the setting says so instead of a switch", async 
   fake.answer("terminal.shellIntegration", (input) =>
     input.hostKey === "mac"
       ? { ok: true, value: null }
-      : { ok: false, error: { code: "NotFound", message: "no such setting" } }
+      : {
+          ok: false,
+          error: {
+            code: "SettingsError",
+            message: "Error: Unknown host setting: terminal.shellIntegration",
+          },
+        }
   );
   await mount();
 
   expect(screen.queryByRole("switch", { name: /Shell integration on/ })).toBeNull();
   expect(screen.getAllByText("Not available with this host’s daemon")).toHaveLength(2);
+});
+
+test("a Host that couldn't be asked says why and offers Retry, not “not available”", async () => {
+  let fail = true;
+
+  fake.answer("terminal.shellIntegration", () =>
+    fail
+      ? { ok: false, error: { code: "Timeout", message: "the host didn’t answer" } }
+      : { ok: true, value: true }
+  );
+  await mount();
+
+  expect(screen.queryByText("Not available with this host’s daemon")).toBeNull();
+  expect(screen.getAllByText("Couldn’t check: the host didn’t answer")).toHaveLength(2);
+
+  fail = false;
+  await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]!));
+
+  expect(screen.getAllByRole("switch", { name: /Shell integration on/ })).toHaveLength(1);
+});
+
+test("a refused save shows the Host's reason beside its switch", async () => {
+  fake.answer("terminal.shellIntegration", () => ({ ok: true, value: false }));
+  fake.refuse("terminal.setShellIntegration", { code: "SettingsError", message: "read-only file" });
+  await mount();
+
+  const studio = screen.getByRole("switch", { name: "Shell integration on Studio" });
+
+  await act(async () => void fireEvent.click(studio));
+
+  expect(studio.getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByRole("status").textContent).toBe("Couldn’t turn it on: read-only file");
+});
+
+test("a Host is read again when it reconnects", async () => {
+  let on = false;
+
+  fake.answer("terminal.shellIntegration", () => ({ ok: true, value: on }));
+  const store = await mount();
+
+  expect(
+    screen.getByRole("switch", { name: "Shell integration on Studio" }).getAttribute("aria-checked")
+  ).toBe("false");
+
+  on = true;
+  await act(async () => {
+    store.setState({
+      hosts: store
+        .getState()
+        .hosts.map((h) =>
+          h.key === "mac" ? { ...h, status: { ...h.status, epoch: h.status.epoch + 1 } } : h
+        ),
+    });
+  });
+
+  expect(
+    screen.getByRole("switch", { name: "Shell integration on Studio" }).getAttribute("aria-checked")
+  ).toBe("true");
 });
