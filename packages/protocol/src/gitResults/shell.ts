@@ -62,12 +62,13 @@ class Scanner {
   private done = false;
   private heredocs: Array<Heredoc> = [];
 
-  constructor(
-    readonly src: string,
-    start: number,
-    /** Inside `$(…)`: stop at its closing parenthesis. */
-    readonly nested: boolean
-  ) {
+  readonly src: string;
+  /** Inside `$(…)`: stop at its closing parenthesis. */
+  readonly nested: boolean;
+
+  constructor(src: string, start: number, nested: boolean) {
+    this.src = src;
+    this.nested = nested;
     this.i = start;
   }
 
