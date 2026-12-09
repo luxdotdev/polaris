@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { ProfileDetail } from "@polaris/protocol";
-import { flameLayout } from "../../model/profile/flame.ts";
+import { eachVisibleFrame, flameLayout } from "../../model/profile/flame.ts";
 import { profileSelection, selectProfile } from "../../model/profile/store.ts";
+import { FIXTURE_CHECKOUT } from "../../preview/fixtures.ts";
 import { fixtureProfilesApi, LEDGER_PROFILE } from "../../preview/profiles.ts";
+import { drawFlame, type Palette } from "./flameDraw.ts";
 import { AT, mountProfiles } from "./profiles.testing.tsx";
 
 afterEach(cleanup);
@@ -66,4 +68,87 @@ test("dragging the whole recording never shows time before it started", async ()
   // Showing all of it, Escape has no zoom to clear and leaves the window alone.
   fireEvent.keyDown(chart, { key: "Escape" });
   expect(profileSelection(AT).window).toEqual({ from: 0, to: 12_400 });
+});
+
+/** Where the ledger fixture's functions live, as a reader of the fixture would sort them. */
+const LEDGER_ORIGINS = new Map(
+  Object.entries({
+    recalculateOverdue: "own",
+    computeTotals: "own",
+    convertCurrency: "own",
+    fetchRate: "own",
+    round: "own",
+    "undici.request": "dependency",
+    "tls.connect": "runtime",
+    handshake: "runtime",
+    writeHead: "runtime",
+    "JSON.parse": "runtime",
+    "(garbage collector)": "runtime",
+    "(idle)": "idle",
+  })
+);
+
+const recordingCanvas = (fills: Array<string>) => {
+  const context = {
+    fillStyle: "",
+    font: "",
+    textBaseline: "",
+    setTransform: () => undefined,
+    clearRect: () => undefined,
+    measureText: () => ({ width: 7 }),
+    fillText: () => undefined,
+    fillRect(this: { fillStyle: string }) {
+      fills.push(this.fillStyle);
+    },
+  };
+
+  const canvas = document.createElement("canvas");
+
+  // happy-dom has no 2D context; drawFlame uses only these members of one.
+  Object.assign(canvas, {
+    getBoundingClientRect: () => new DOMRect(0, 0, 1200, 140),
+    getContext: () => context,
+  });
+
+  return canvas;
+};
+
+test("each frame is filled by where its code lives, and the selected one stays text-default", async () => {
+  const detail = await ledgerDetail();
+  const layout = flameLayout(detail);
+
+  const palette: Palette = {
+    fills: {
+      own: ["own-a", "own-b"],
+      dependency: ["dependency-a"],
+      runtime: ["runtime-a", "runtime-b"],
+      idle: ["idle-a"],
+    },
+    selected: "selected",
+    label: "label",
+    selectedLabel: "selected-label",
+    mark: "mark",
+    font: "11px mono",
+  };
+
+  const window = { from: 0, to: 12_400 };
+
+  const selected = detail.nodes.findIndex(
+    (node) => detail.hotFunctions[node.functionIndex]?.name === "fetchRate"
+  );
+
+  const fills: Array<string> = [];
+  const scene = { detail, layout, window, top: 0, rows: 6, frame: selected, mark: null };
+
+  drawFlame(recordingCanvas(fills), palette, { ...scene, checkout: FIXTURE_CHECKOUT.checkout });
+  const expected: Array<string> = [];
+
+  eachVisibleFrame(layout, { window, width: 1200, top: 0, rows: 6 }, (node) => {
+    const name = detail.hotFunctions[layout.functionOf[node] ?? -1]?.name ?? "";
+
+    expected.push(node === selected ? "selected" : (LEDGER_ORIGINS.get(name) ?? "?"));
+  });
+
+  expect(fills.map((fill) => fill.replace(/-[ab]$/, ""))).toEqual(expected);
+  expect(new Set(expected)).toEqual(new Set(["own", "dependency", "runtime", "idle", "selected"]));
 });

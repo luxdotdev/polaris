@@ -1,11 +1,12 @@
 /**
- * Paints the flame chart (DESIGN.md, Traces → Profile): 20px frames in neutral greys by function,
- * the selected one filled `text-default` with its label in the ground colour, and the trace's
+ * Paints the flame chart (DESIGN.md, Traces → Profile): 20px frames tinted by where their code
+ * lives, the selected one filled `text-default` with its label in the ground colour, and the trace's
  * overlapping range as a line above the frames. Only frames at least half a pixel wide are drawn.
  */
 import type { ProfileDetail } from "@polaris/protocol";
 import { eachVisibleFrame, type FlameLayout, type FlameWindow } from "../../model/profile/flame.ts";
 import { placeLabel } from "../../model/profile/labels.ts";
+import { originsOf, type Origin } from "../../model/profile/origin.ts";
 import type { MsRange } from "../../model/profile/overlap.ts";
 
 export const FRAME = 20;
@@ -19,10 +20,34 @@ export const LEVEL = FRAME + FRAME_GAP;
 
 const LABEL_PAD = 6;
 
-const GREYS = [18, 24, 30] as const;
+/**
+ * Each origin's `flame-*` hue mixed into the panel as [light, dark] percentages, in strengths that
+ * alternate by function; text-default labels keep 4.5:1 on every one.
+ */
+const MIX: Record<Origin, ReadonlyArray<readonly [number, number]>> = {
+  own: [
+    [24, 30],
+    [30, 36],
+    [36, 42],
+  ],
+  dependency: [
+    [24, 30],
+    [30, 36],
+    [36, 42],
+  ],
+  runtime: [
+    [12, 18],
+    [18, 24],
+    [24, 30],
+  ],
+  idle: [[6, 10]],
+};
+
+const mixed = (origin: Origin, p: number) =>
+  `color-mix(in srgb, var(--color-flame-${origin}) ${p}%, var(--color-panel))`;
 
 export interface Palette {
-  readonly greys: ReadonlyArray<string>;
+  readonly fills: Readonly<Record<Origin, ReadonlyArray<string>>>;
   readonly selected: string;
   readonly label: string;
   readonly selectedLabel: string;
@@ -38,10 +63,18 @@ export const paletteOf = (probe: HTMLElement): Palette => {
     return getComputedStyle(probe).color;
   };
 
+  const shades = (origin: Origin) =>
+    MIX[origin].map(([light, dark]) =>
+      resolve(`light-dark(${mixed(origin, light)}, ${mixed(origin, dark)})`)
+    );
+
   return {
-    greys: GREYS.map((p) =>
-      resolve(`color-mix(in srgb, var(--color-text-strong) ${p}%, var(--color-panel))`)
-    ),
+    fills: {
+      own: shades("own"),
+      dependency: shades("dependency"),
+      runtime: shades("runtime"),
+      idle: shades("idle"),
+    },
     selected: resolve("var(--color-text-default)"),
     label: resolve("var(--color-text-default)"),
     selectedLabel: resolve("var(--color-panel)"),
@@ -114,6 +147,7 @@ export const drawFlame = (canvas: HTMLCanvasElement, palette: Palette, scene: Sc
   context.textBaseline = "middle";
   const charWidth = context.measureText("M").width || 7;
   const view = { window: scene.window, width, top: scene.top, rows: scene.rows };
+  const origins = originsOf(scene.detail.hotFunctions, scene.checkout);
 
   drawMark(context, scene, width, palette.mark);
 
@@ -122,7 +156,9 @@ export const drawFlame = (canvas: HTMLCanvasElement, palette: Palette, scene: Sc
     const selected = node === scene.frame;
     const fn = scene.layout.functionOf[node] ?? 0;
 
-    context.fillStyle = selected ? palette.selected : (palette.greys[fn % GREYS.length] ?? "");
+    const shades = palette.fills[origins[fn] ?? "runtime"];
+
+    context.fillStyle = selected ? palette.selected : (shades[fn % shades.length] ?? "");
     context.fillRect(x, y, Math.max(1, w - (w > 3 ? 1 : 0)), FRAME);
 
     if (w < LABEL_PAD * 2 + charWidth * 3) return;
