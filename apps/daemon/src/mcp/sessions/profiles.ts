@@ -55,24 +55,32 @@ export const sessionProfileTools = (
   const selfGate = Effect.fnUntraced(function* (id: SessionId) {
     const ctx = yield* sessions.session(id).pipe(Effect.mapError(missingSession));
     yield* checkSelf(id, ctx.workspaceId);
-
-    return ctx;
   });
 
   return {
     capture: profiles.capture,
     attach: profiles.attach,
-    selfGate: (id) => Effect.asVoid(selfGate(id)),
+    selfGate,
     self: Effect.fnUntraced(function* (id, seconds) {
-      const ctx = yield* selfGate(id);
+      yield* selfGate(id);
 
       return yield* profiles.self(id, seconds, {
-        beforeFinish: checkSelf(id, ctx.workspaceId),
+        beforeFinish: selfGate(id),
       });
     }),
     restart: profiles.restart,
-    get: (id, profileId) =>
-      profiles.get(id, profileId, { authorizeSelf: Effect.asVoid(selfGate(id)) }),
+    get: Effect.fnUntraced(function* (id, profileId) {
+      let self = false;
+
+      const detail = yield* profiles.get(id, profileId, {
+        authorizeSelf: selfGate(id),
+        onOrigin: (isSelf) => {
+          self = isSelf;
+        },
+      });
+
+      return { detail, self };
+    }),
     overlapping: (id, profile) =>
       Effect.gen(function* () {
         const ctx = yield* sessions.session(id);

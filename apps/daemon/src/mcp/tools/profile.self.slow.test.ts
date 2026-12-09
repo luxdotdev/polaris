@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { Effect, Fiber, Layer, Schema, Stream } from "effect";
+import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import {
   AgentSession,
@@ -24,6 +24,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { ApprovalPolicy } from "../../services.ts";
 import { TraceRuntime, TraceSessions, TraceStore } from "../../traces/index.ts";
 import { LATE_ATTACH_LIMIT, Profiles } from "../../traces/profiles/index.ts";
+import { profileJob } from "../../traces/profiles/workerClient.ts";
 import type { InspectorSession } from "../../traces/profiles/self.ts";
 import { ProfilesRpcsLive } from "../../traces/profiles/rpcs.ts";
 import { cpuWork, withProfiles } from "../../traces/profiles/testing.ts";
@@ -31,11 +32,16 @@ import { DAEMON_SERVICE } from "../../traces/self/tracer.ts";
 import { developerMode, makeTestDeveloperMode } from "../../traces/self/testing.ts";
 import { TEST_SESSION } from "../../traces/testing.ts";
 import { attachConstellation } from "../../harness/constellation/attachment.ts";
+import { DeveloperModeState } from "../../developerMode/service.ts";
+import type { HeldRefusal } from "../../constellation/sweeps/index.ts";
 import { McpBinding } from "../binding.ts";
 import { McpTokens } from "../tokens.ts";
 import { mcpHttp } from "../http.ts";
+import { unavailableSessions } from "../sessions/index.ts";
+import { sessionProfileTools } from "../sessions/profiles.ts";
 import { fakeCommands } from "../testing.ts";
 import { plainBinding } from "./data.testing.ts";
+import { profileTool } from "./profile.ts";
 
 const ToolResult = Schema.Struct({
   isError: Schema.optionalKey(Schema.Boolean),
@@ -400,19 +406,32 @@ test(
       expect(reread.isError).not.toBe(true);
       expect(reread.content[0]!.text).not.toContain(LATE_ATTACH_LIMIT);
 
-      // 5. V-118/V-120: Developer Mode OFF gates list, watch, RPC get, and MCP profile { id }.
+      // 5. V-118/V-120: an open RPC watch stream drops self-profiles as soon as Developer Mode turns off.
       await Effect.runPromise(
         Effect.gen(function* () {
-          const watchOmitted = yield* Effect.forkChild(
-            readWatchIds(
-              f.rpc,
-              plainBinding.sessionId,
-              (ids) => !ids.includes(recorded.id) && ids.includes(ordinary.id)
+          const sawSelf = yield* Deferred.make<void>();
+          const dropped = yield* Deferred.make<ReadonlyArray<string>>();
+
+          const watcher = yield* Effect.forkChild(
+            f.rpc["profiles.watch"]({ sessionId: plainBinding.sessionId }).pipe(
+              Stream.map((snapshot) => snapshot.profiles.map((p) => p.id)),
+              Stream.runForEach((ids) =>
+                Effect.gen(function* () {
+                  if (ids.includes(recorded.id)) yield* Deferred.succeed(sawSelf, undefined);
+                  else if (yield* Deferred.isDone(sawSelf)) yield* Deferred.succeed(dropped, ids);
+                })
+              )
             )
           );
 
-          yield* f.mode.set(developerMode({ stored: false, polarisWorkspaceId: f.workspace.id }));
-          yield* Fiber.join(watchOmitted);
+          try {
+            yield* Deferred.await(sawSelf).pipe(Effect.timeout("5 seconds"));
+            yield* f.mode.set(developerMode({ stored: false, polarisWorkspaceId: f.workspace.id }));
+            const next = yield* Deferred.await(dropped).pipe(Effect.timeout("5 seconds"));
+            expect(next).toEqual([ordinary.id]);
+          } finally {
+            yield* Fiber.interrupt(watcher);
+          }
         })
       );
 
@@ -686,6 +705,151 @@ test("V-119/V-121: a hung Profiler.stop against real Profiles disconnects, disca
         inspectorTimeoutMs: 50,
         secondMs: 10,
       },
+    }
+  );
+}, 30_000);
+
+const pauseGate = () => {
+  let markStarted!: () => void;
+  let release!: () => void;
+
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  return { started, released, markStarted, release };
+};
+
+test("V-118: revoking Developer Mode or paired-Sweep hold mid-read refuses real MCP profile { id }, Profiles.get and Profiles.list", () => {
+  let workerPause: { operation: "get" | "list"; gate: ReturnType<typeof pauseGate> } | null = null;
+
+  const gatedWorker: typeof profileJob = async (job, onChange) => {
+    if (workerPause !== null && workerPause.operation === job.operation) {
+      const { gate } = workerPause;
+      workerPause = null;
+      gate.markStarted();
+      await gate.released;
+    }
+
+    return profileJob(job, onChange);
+  };
+
+  return withProfiles(
+    async ({ runtime, setDeveloperMode }) => {
+      const { profiles, sessions, traces, devMode } = await runtime.runPromise(
+        Effect.gen(function* () {
+          return {
+            profiles: yield* Profiles,
+            sessions: yield* TraceSessions,
+            traces: yield* TraceStore,
+            devMode: yield* DeveloperModeState,
+          };
+        })
+      );
+
+      const ctx = await runtime.runPromise(sessions.session(TEST_SESSION));
+      await setDeveloperMode(developerMode({ stored: true, polarisWorkspaceId: ctx.workspaceId }));
+
+      const selfProf = await runtime.runPromise(profiles.self(TEST_SESSION, 1));
+
+      const ordinary = await runtime.runPromise(
+        profiles.capture(TEST_SESSION, ["bun", "-e", cpuWork])
+      );
+
+      let overlapGate: ReturnType<typeof pauseGate> | null = null;
+      let held: HeldRefusal | null = null;
+
+      const gatedTraces: TraceStore["Service"] = {
+        ...traces,
+        overlapping: (checkout, start, end) =>
+          Effect.gen(function* () {
+            if (overlapGate !== null) {
+              const gate = overlapGate;
+              overlapGate = null;
+              gate.markStarted();
+              yield* Effect.promise(() => gate.released);
+            }
+
+            return yield* traces.overlapping(checkout, start, end);
+          }),
+      };
+
+      const tool = profileTool(TEST_SESSION, {
+        ...unavailableSessions,
+        profiles: sessionProfileTools(profiles, sessions, gatedTraces, devMode.current, () =>
+          Effect.succeed(held)
+        ),
+      });
+
+      // 1. S-95 race: Developer Mode turns off while overlapping is in flight on profile { id }.
+      const offGate = pauseGate();
+      overlapGate = offGate;
+      const pendingOff = tool.call({ id: selfProf.id });
+      await offGate.started;
+      await setDeveloperMode(developerMode({ stored: false, polarisWorkspaceId: ctx.workspaceId }));
+      offGate.release();
+      const offResult = await pendingOff;
+
+      expect(offResult.isError).toBe(true);
+      expect(offResult.structuredContent?.code).toBe("E-DEVELOPER-MODE");
+      expect(offResult.content[0]!.text).toContain("Fix:");
+      expect(offResult.content[0]!.text).not.toContain(selfProf.id);
+
+      // 2. S-95 race: paired-Sweep hold starts while overlapping is in flight on profile { id }.
+      await setDeveloperMode(developerMode({ stored: true, polarisWorkspaceId: ctx.workspaceId }));
+      const heldGate = pauseGate();
+      overlapGate = heldGate;
+      const pendingHeld = tool.call({ id: selfProf.id });
+      await heldGate.started;
+      held = {
+        message: "Paired Sweeps are running on Polaris's own traces.",
+        fix: "Wait for the paired Sweep to finish, then retry.",
+      };
+      heldGate.release();
+      const heldResult = await pendingHeld;
+
+      expect(heldResult.isError).toBe(true);
+      expect(heldResult.structuredContent?.code).toBe("E-SWEEP-INDEPENDENT");
+      expect(heldResult.content[0]!.text).toContain("Fix:");
+      expect(heldResult.content[0]!.text).not.toContain(selfProf.id);
+
+      // 3. Real Profiles.get worker race: Developer Mode turns off while worker loads detail.
+      held = null;
+      workerPause = { operation: "get", gate: pauseGate() };
+      const getGate = workerPause.gate;
+
+      const pendingGet = runtime.runPromise(
+        profiles.get(TEST_SESSION, selfProf.id).pipe(Effect.flip)
+      );
+
+      await getGate.started;
+      await setDeveloperMode(developerMode({ stored: false, polarisWorkspaceId: ctx.workspaceId }));
+      getGate.release();
+      const getError = await pendingGet;
+
+      expect(getError.code).toBe("E-PROFILE-UNAVAILABLE");
+      expect(getError.fix).toContain("Developer Mode");
+
+      // 4. Real Profiles.list worker race: Developer Mode turns off while worker lists recordings.
+      await setDeveloperMode(developerMode({ stored: true, polarisWorkspaceId: ctx.workspaceId }));
+      workerPause = { operation: "list", gate: pauseGate() };
+      const listGate = workerPause.gate;
+      const pendingList = runtime.runPromise(profiles.list(TEST_SESSION));
+      await listGate.started;
+      await setDeveloperMode(developerMode({ stored: false, polarisWorkspaceId: ctx.workspaceId }));
+      listGate.release();
+      const listed = await pendingList;
+
+      expect(listed.map((p) => p.id)).toEqual([ordinary.id]);
+    },
+    {
+      developerMode: developerMode({ stored: true }),
+      worker: gatedWorker,
+      self: { secondMs: 50 },
     }
   );
 }, 30_000);
