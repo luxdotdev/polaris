@@ -1,9 +1,10 @@
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import type { Scenario } from "./fakeAgent.ts";
 
+// On Windows an undetached child joins its parent's kill-on-close Job (libuv) and dies with it.
 const spawnTool = (log: string, ready: string, detached: boolean) =>
   Bun.spawn([process.execPath, import.meta.path, "tool", log, ready], {
-    detached: detached && process.platform !== "win32",
+    detached,
     stdin: "ignore",
     stdout: "inherit",
     stderr: "inherit",
