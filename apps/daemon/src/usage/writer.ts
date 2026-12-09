@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { PlanLimit, planLimitKey } from "@polaris/protocol";
 import { Array as Arr, Schema } from "effect";
 import type { ClaudeEntry } from "./claude.ts";
+import { hasValidCounts } from "./counts.ts";
 
 const PlanLimitJson = Schema.fromJsonString(PlanLimit);
 
@@ -282,6 +283,7 @@ export const writerOver = (db: Database) => {
 
     /** An immutable response, unless the same dedup key is already counted. */
     insertUsage: (row: UsageRow, dedupe: string) => {
+      if (!hasValidCounts(row)) return;
       const params = usageParams(row, dedupe);
 
       if (statements.insert.run(params).changes > 0) touch(params);
@@ -289,6 +291,7 @@ export const writerOver = (db: Database) => {
 
     /** An OpenCode response whose counts or bucket may change when the stream finishes. */
     upsertUsage: (row: UsageRow, dedupe: string) => {
+      if (!hasValidCounts(row)) return;
       const original = statements.usageBucket.get(dedupe);
       const params = usageParams(row, dedupe);
 

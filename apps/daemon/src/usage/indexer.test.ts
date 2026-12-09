@@ -96,6 +96,20 @@ describe("Claude transcripts", () => {
     );
   });
 
+  test("an invalid streamed snapshot cannot replace valid usage", async () => {
+    const host = newHost();
+    host.append(
+      claudeFile(host),
+      claudeLine({ ts: "2026-09-01T10:00:00Z", msg: "m1", output: 40 }),
+      claudeLine({ ts: "2026-09-01T10:00:01Z", msg: "m1", output: 10000000001 }),
+      claudeLine({ ts: "2026-09-01T10:00:02Z", msg: "m2", output: 0.5 })
+    );
+    const idx = index(host);
+    await idx.pass();
+
+    expect(idx.rows("claude").map((row) => row.output)).toEqual([40]);
+  });
+
   test("a response copied into another session's transcript counts once", async () => {
     const host = newHost();
     host.append(

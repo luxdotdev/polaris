@@ -69,6 +69,33 @@ test("Muse resumes at the last complete line and deduplicates after a log is rep
   }
 });
 
+test("Muse keeps valid completions when a neighboring count exceeds the per-response ceiling", async () => {
+  const host = fixtureHost();
+
+  try {
+    const XDG_DATA_HOME = join(host.root, "data");
+    const call = await fixtureCall();
+
+    const oversized = call
+      .replace("8e0ea1f3-7bd1-43ff-a5e6-de63f3621f63", "00000000-0000-4000-8000-000000000001")
+      .replace('"input_tokens":100', '"input_tokens":10000000001');
+
+    const oversizedAlias = call
+      .replace("8e0ea1f3-7bd1-43ff-a5e6-de63f3621f63", "00000000-0000-4000-8000-000000000002")
+      .replace('"cached_tokens":30', '"cached_tokens":10000000001');
+
+    host.appendText(logPath(XDG_DATA_HOME), `${call}\n${oversized}\n${oversizedAlias}`);
+
+    using db = openUsageDb(":memory:");
+    await indexLogs(writerOver(db), discoverLogs({ ...host.env, XDG_DATA_HOME }, [harness]));
+    expect(queryBuckets(db, { ...range, harness: null })).toMatchObject([
+      { harness, tokens: { input: 70, cacheRead: 30, cacheWrite: 0, output: 20, reasoning: 5 } },
+    ]);
+  } finally {
+    host.cleanup();
+  }
+});
+
 test("Muse ignores symlink logs and records from another session", async () => {
   const host = fixtureHost();
 

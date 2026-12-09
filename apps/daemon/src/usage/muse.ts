@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Option, Schema } from "effect";
+import { ResponseTokenCount } from "./counts.ts";
 import { scanLines, writeInSlices } from "./scan.ts";
 import type { UsageRow, UsageWriter } from "./writer.ts";
 
@@ -27,7 +28,7 @@ export const discoverMuseLogs = (root: string) =>
 
 const nonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-const maybeCount = Schema.optional(Schema.NullOr(nonNegative));
+const maybeCount = Schema.optional(Schema.NullOr(ResponseTokenCount));
 
 const decodeCompletion = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -44,8 +45,8 @@ const decodeCompletion = Schema.decodeUnknownOption(
           kind: Schema.Literal("model_completed"),
           model: Schema.optional(Schema.NullOr(Schema.String)),
           usage: Schema.Struct({
-            input_tokens: nonNegative,
-            output_tokens: nonNegative,
+            input_tokens: ResponseTokenCount,
+            output_tokens: ResponseTokenCount,
             cached_tokens: maybeCount,
             cache_read_tokens: maybeCount,
             cache_write_tokens: maybeCount,

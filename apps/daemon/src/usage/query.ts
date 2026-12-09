@@ -45,11 +45,14 @@ type BucketRow = {
   readonly cost: number | null;
 } & { readonly [K in `${Subset}_${Kind}`]: number };
 
+// TOTAL avoids SQLite integer overflow; saturate each wire count at the safe integer limit.
 const sums = Object.entries(SUBSETS).flatMap(([subset, condition]) =>
-  Object.entries(COLUMNS).map(
-    ([kind, column]) =>
-      `SUM(CASE WHEN ${condition} THEN u.${column} ELSE 0 END) AS ${subset}_${kind}`
-  )
+  Object.entries(COLUMNS).map(([kind, column]) => {
+    const total = `TOTAL(CASE WHEN ${condition} THEN u.${column} ELSE 0 END)`;
+    const bounded = `MIN(MAX(COALESCE(${total}, 0), 0), ${Number.MAX_SAFE_INTEGER})`;
+
+    return `CAST(${bounded} AS INTEGER) AS ${subset}_${kind}`;
+  })
 );
 
 const SELECT = `
