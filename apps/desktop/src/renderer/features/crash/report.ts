@@ -1,9 +1,10 @@
-/** A renderer crash as main's crash log takes it: the message and stacks, never state. */
+/** Renderer-local crash details and the structured signal sent to main. */
+import { scrubCrashStack } from "@polaris/telemetry/crash";
 import {
   clip,
   CRASH_MESSAGE_MAX,
   CRASH_STACK_MAX,
-  type RendererCrash,
+  type RendererCrashDetails,
   type RendererCrashKind,
 } from "../../../shared/crash.ts";
 import type { PolarisApi } from "../../../shared/api.ts";
@@ -31,7 +32,7 @@ export const describe = (cause: unknown): Described => {
 };
 
 /** A report while it's built, optional fields added only when present. */
-type CrashDraft = { -readonly [K in keyof RendererCrash]: RendererCrash[K] };
+type CrashDraft = { -readonly [K in keyof RendererCrashDetails]: RendererCrashDetails[K] };
 
 export interface CrashContext {
   readonly pane?: string;
@@ -42,7 +43,7 @@ export const crashReport = (
   kind: RendererCrashKind,
   cause: unknown,
   context: CrashContext = {}
-): RendererCrash => {
+): RendererCrashDetails => {
   const described = describe(cause);
 
   const report: CrashDraft = {
@@ -61,7 +62,7 @@ export const crashReport = (
   return report;
 };
 
-export type CrashReporter = (report: RendererCrash) => void;
+export type CrashReporter = (report: RendererCrashDetails) => void;
 
 const preload = (): Pick<PolarisApi, "reportCrash"> | null =>
   "polaris" in window ? window.polaris : null;
@@ -69,14 +70,23 @@ const preload = (): Pick<PolarisApi, "reportCrash"> | null =>
 /** To main's crash log; previews and tests, with no preload, drop it. */
 export const reportCrash: CrashReporter = (report) => {
   try {
-    preload()?.reportCrash?.(report);
+    // The console sink already records this browser noise once.
+    if (/^(Non-error thrown: )?ResizeObserver loop/.test(report.message)) return;
+    const { kind, message, stack } = report;
+
+    const externalFrames =
+      stack === undefined || message.length >= CRASH_MESSAGE_MAX
+        ? 0
+        : scrubCrashStack({ stack, message }, () => null).length;
+
+    preload()?.reportCrash?.({ kind, externalFrames });
   } catch {
     // Reporting must never be what crashes the window.
   }
 };
 
 /** "Copy details": the title, the message, then the stacks, for a bug report. */
-export const crashDetails = (title: string, report: RendererCrash) =>
+export const crashDetails = (title: string, report: RendererCrashDetails) =>
   [
     title,
     report.message,

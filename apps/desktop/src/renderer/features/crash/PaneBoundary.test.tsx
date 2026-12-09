@@ -3,10 +3,10 @@ import { CopyProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { useEffect, useRef, useState } from "react";
-import type { RendererCrash } from "../../../shared/crash.ts";
+import type { RendererCrashDetails } from "../../../shared/crash.ts";
 import { PaneBoundary } from "./PaneBoundary.tsx";
 
-let reports: Array<RendererCrash> = [];
+let reports: Array<RendererCrashDetails> = [];
 
 let quiet: { mockRestore: () => void } | null = null;
 
@@ -21,7 +21,7 @@ afterEach(() => {
   quiet?.mockRestore();
 });
 
-const report = (crash: RendererCrash) => reports.push(crash);
+const report = (crash: RendererCrashDetails) => reports.push(crash);
 
 /** ENG-756's shape: an effect returning scrollIntoView's value, which React calls as the cleanup. */
 const PromiseCleanup = () => {

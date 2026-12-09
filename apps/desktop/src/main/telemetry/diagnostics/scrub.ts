@@ -1,6 +1,7 @@
 import { availableParallelism, totalmem } from "node:os";
 import {
   CrashReport,
+  EXTERNAL_CRASH_FRAME,
   sanitizeProfileFunction,
   scrubCrashStack,
   type CrashStack,
@@ -77,11 +78,14 @@ export const crashReportFromEntry = (
     channel: meta.channel,
     performanceClass: meta.performanceClass ?? currentDesktopPerformanceClass(),
     hour: toUtcHour(meta.nowMs),
-    frames: scrubDesktopStack(
-      stack === null || entry.message.length >= CRASH_MESSAGE_MAX
-        ? null
-        : { stack, message: entry.message }
-    ),
+    frames:
+      entry.process === "renderer"
+        ? Array.from({ length: entry.externalFrames ?? 0 }, () => EXTERNAL_CRASH_FRAME)
+        : scrubDesktopStack(
+            stack === null || entry.message.length >= CRASH_MESSAGE_MAX
+              ? null
+              : { stack, message: entry.message }
+          ),
   });
 };
 

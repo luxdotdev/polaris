@@ -5,12 +5,15 @@ import {
   DomainEvent,
   ReplyStats,
   SessionId,
+  PRODUCT_TELEMETRY_SETTING_KEY,
+  TelemetryInstallationId,
   TurnId,
   TurnItem,
   Workspace,
   WorkspaceId,
 } from "@polaris/protocol";
 import { resolveConsent } from "@polaris/telemetry/consent";
+import { identityFiles } from "@polaris/telemetry/send";
 import { Effect, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { tempDir } from "../platform/tempDir.testing.ts";
@@ -18,7 +21,8 @@ import { EventStore, StoreConfig } from "../store/EventStore.ts";
 import { openUsageDb } from "../usage/db.ts";
 import { daemonTelemetrySourceLayer } from "./collector.ts";
 import { makeSession, makeTurn } from "./rollup/rollup.testing.ts";
-import { DaemonTelemetrySource } from "./send/index.ts";
+import { hostSettings } from "../settings/index.ts";
+import { DaemonTelemetry, DaemonTelemetrySource, daemonTelemetryLayer } from "./send/index.ts";
 
 const build = { channel: "stable" as const, isDevelopment: false };
 
@@ -148,6 +152,68 @@ const insertOverlay = (path: string, hours: ReadonlyArray<string>) => {
 };
 
 describe("live DaemonTelemetrySource collector", () => {
+  test("identity reset discards unsent Usage Metrics and skips the reset hour's SQLite overlay", async () => {
+    const root = tempDir();
+    const usageDbPath = join(root, "usage.sqlite");
+    const settingsPath = join(root, "host-settings.json");
+    insertOverlay(usageDbPath, ["11:00", "12:00"]);
+    hostSettings(settingsPath).set(PRODUCT_TELEMETRY_SETTING_KEY, {
+      usageMetrics: true,
+      crashReports: true,
+      cpuProfiles: false,
+      explicit: true,
+      noticeDismissedAt: "2026-12-09T09:00:00Z",
+    });
+    const installationId = TelemetryInstallationId.make("1".repeat(32));
+
+    const sender = daemonTelemetryLayer({
+      queuePath: join(root, "reports.json"),
+      settingsPath,
+      env: {},
+      build,
+      version: "0.14.0",
+      jitterMs: 50 * 60_000,
+      identity: {
+        ...identityFiles(root, () => at("11:10")),
+        reset: async () => ({
+          ids: [
+            {
+              processKind: "daemon",
+              installationId,
+              createdAt: new Date(at("11:10")).toISOString(),
+            },
+          ],
+        }),
+      },
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        yield* TestClock.setTime(at("10:00"));
+        yield* setupSession(store);
+
+        yield* Effect.gen(function* () {
+          const telemetry = yield* DaemonTelemetry;
+          const source = yield* DaemonTelemetrySource;
+          yield* commitEvents(store, "before", turnEvents("before", "10:05", 31));
+          // Fold the pre-reset Turn without draining it or advancing the sender's hourly clock.
+          yield* source.collect(at("10:10"), sendingConsent);
+          yield* TestClock.setTime(at("11:10"));
+          const ids = yield* telemetry.resetInstallationIds;
+          expect(ids.ids[0]?.installationId).toBe(installationId);
+          yield* commitEvents(store, "after", turnEvents("after", "11:20", 13));
+          yield* commitEvents(store, "full", turnEvents("full", "12:20", 17));
+
+          const drafts = yield* source.collect(at("13:05"), sendingConsent);
+          expect(drafts.map((d) => [d.hour, d.usage[0]?.outputTokens])).toEqual([
+            ["2026-12-09T11:00:00Z", 13],
+            ["2026-12-09T12:00:00Z", 900],
+          ]);
+        }).pipe(Effect.provide(sender));
+      }).pipe(Effect.provide(collectorLayer(usageDbPath)))
+    );
+  });
   test("usage opt-out stops collection even with Crash Reports on, and re-enable only reports new Turns", async () => {
     await Effect.runPromise(
       Effect.gen(function* () {

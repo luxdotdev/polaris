@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
@@ -90,3 +90,56 @@ test("resetInstallationIds cancels an in-flight Daemon capture and deletes the c
     })
   );
 }, 20_000);
+
+test("a failed crash deletion is retried before a re-enabled Daemon can use the queue", async () => {
+  const root = tempDir();
+  const settingsPath = join(root, "settings.json");
+  const queue = join(root, "crashes.json");
+  const blocked = join(root, "blocked.json");
+  const processTarget = new EventEmitter();
+  const settings = hostSettings(settingsPath);
+
+  const enabled = {
+    ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+    explicit: true,
+    noticeDismissedAt: "2026-12-09T12:00:00Z",
+  };
+
+  settings.set(PRODUCT_TELEMETRY_SETTING_KEY, enabled);
+  let requests = 0;
+
+  const layer = daemonTelemetryWithDiagnostics(
+    {
+      queuePath: join(root, "reports.json"),
+      settingsPath,
+      env: {},
+      build: { channel: "stable", isDevelopment: false },
+      version: "0.14.0",
+      jitterMs: 60_000,
+      request: async () => {
+        requests += 1;
+
+        return new Response(null, { status: 204 });
+      },
+    },
+    { processTarget }
+  );
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const diagnostics = yield* DaemonDiagnostics;
+      processTarget.emit("uncaughtExceptionMonitor", new Error("old crash"), "uncaughtException");
+      renameSync(queue, blocked);
+      mkdirSync(queue);
+
+      settings.set(PRODUCT_TELEMETRY_SETTING_KEY, { ...enabled, crashReports: false });
+      settings.set(PRODUCT_TELEMETRY_SETTING_KEY, enabled);
+      rmdirSync(queue);
+      renameSync(blocked, queue);
+
+      expect(yield* Effect.promise(diagnostics.flushCrashes)).toBe(0);
+      expect(existsSync(queue)).toBe(false);
+      expect(requests).toBe(0);
+    }).pipe(Effect.provide(layer))
+  );
+});

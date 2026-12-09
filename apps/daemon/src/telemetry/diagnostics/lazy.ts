@@ -1,5 +1,5 @@
 /** Consent-scoped Daemon Diagnostics wiring (ADR 0142). */
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type {
   ResolvedConsent,
@@ -49,7 +49,6 @@ const makeLazyController = (
   const profilePath = join(options.telemetryDir, "profile-day");
   let consent = initial;
   let runtime: DaemonDiagnosticsController | undefined;
-  let loading: Promise<DaemonDiagnosticsController> | undefined;
   let queue: CrashQueue | undefined;
   let writer: typeof import("./scrub.ts") | undefined;
   let closed = false;
@@ -68,43 +67,55 @@ const makeLazyController = (
     return (queue ??= crashQueue(crashesPath));
   };
 
-  const purgeDisabledFiles = () => {
-    if (!consent.tiers.crashReports && runtime === undefined) {
-      if (queue === undefined) rmSync(crashesPath, { force: true });
-      else queue.clear();
-    }
+  let crashPurgePending = !initial.tiers.crashReports;
+  let profilePurgePending = !initial.tiers.cpuProfiles;
 
-    if (!consent.tiers.cpuProfiles && runtime === undefined && existsSync(profilePath)) {
-      profileCleanup ??= import("./profileBudget.ts")
-        .then(({ profileDayStore }) => {
-          profileDayStore(profilePath).clearPending();
-        })
-        .catch(() => {})
-        .finally(() => {
-          profileCleanup = undefined;
-        });
-    }
+  const purgeCrashes = () => {
+    if (!crashPurgePending) return;
+
+    if (queue === undefined) rmSync(crashesPath, { force: true });
+    else queue.clear();
+    crashPurgePending = false;
   };
 
-  const load = (): Promise<DaemonDiagnosticsController> => {
-    loading ??= Promise.all([import("./index.ts"), crashFiles(), profileCleanup]).then(
-      ([{ createDaemonDiagnostics }, files]) => {
-        if (closed) throw new Error("Daemon Diagnostics has stopped");
-        runtime = createDaemonDiagnostics(
-          {
-            ...options,
-            now,
-            channel: options.build.channel,
-            crashQueue: files,
-          },
-          consent
-        );
+  const purgeProfile = async () => {
+    if (!profilePurgePending) return;
 
-        return runtime;
-      }
-    );
+    if (statSync(profilePath, { throwIfNoEntry: false }) === undefined) {
+      profilePurgePending = false;
 
-    return loading;
+      return;
+    }
+
+    profileCleanup ??= import("./profileBudget.ts")
+      .then(({ profileDayStore }) => {
+        profileDayStore(profilePath).clearPending();
+        profilePurgePending = false;
+      })
+      .finally(() => {
+        profileCleanup = undefined;
+      });
+
+    return profileCleanup;
+  };
+
+  const load = async (): Promise<DaemonDiagnosticsController> => {
+    if (runtime !== undefined) return runtime;
+
+    const [{ createDaemonDiagnostics }, files] = await Promise.all([
+      import("./index.ts"),
+      crashFiles(),
+    ]);
+
+    await purgeProfile();
+
+    if (closed) throw new Error("Daemon Diagnostics has stopped");
+    purgeCrashes();
+
+    return (runtime ??= createDaemonDiagnostics(
+      { ...options, now, channel: options.build.channel, crashQueue: files },
+      consent
+    ));
   };
 
   const syncMonitor = async () => {
@@ -123,7 +134,10 @@ const makeLazyController = (
       await import("./scrub.ts"));
 
     if (monitorEnabled()) {
+      purgeCrashes();
       detachMonitor ??= monitorFatalErrors((kind, stack) => {
+        if (!monitorEnabled()) return false;
+
         const report = buildCrashReport({
           tag: classifyCrashTag(kind),
           stack,
@@ -178,10 +192,15 @@ const makeLazyController = (
       const at = generation;
       await pendingWork;
 
-      if (!monitorEnabled() || at !== generation || !existsSync(crashesPath)) return 0;
-      const ctrl = await load();
+      if (!monitorEnabled() || at !== generation) return 0;
+      purgeCrashes();
+      const ctrl = runtime ?? (existsSync(crashesPath) ? await load() : undefined);
 
-      return monitorEnabled() && at === generation ? ctrl.flushCrashes() : 0;
+      if (!monitorEnabled() || at !== generation) return 0;
+      const sent = (await ctrl?.flushCrashes()) ?? 0;
+      await syncMonitor();
+
+      return sent;
     },
     reportBudgetBreach: async (sample): Promise<ProfileBreachResult> => {
       if (!consent.tiers.cpuProfiles) return { status: "skipped", reason: "tier-off" };
@@ -217,8 +236,18 @@ const makeLazyController = (
       )
         generation += 1;
       consent = next;
-      runtime?.updateConsent(next);
-      purgeDisabledFiles();
+
+      if (!monitorEnabled()) void syncMonitor().catch(() => {});
+
+      if (runtime !== undefined) runtime.updateConsent(next);
+      else {
+        if (!next.tiers.crashReports) crashPurgePending = true;
+
+        if (!next.tiers.cpuProfiles) profilePurgePending = true;
+        void purgeProfile().catch(() => {});
+        purgeCrashes();
+      }
+
       void syncMonitor().catch(() => {});
     },
     reset,
@@ -267,8 +296,15 @@ export const daemonDiagnosticsLayer = (options: DaemonDiagnosticsLayerOptions) =
       );
 
       const change = (next: ResolvedConsent) => {
-        controller.updateConsent(next);
-        observe(store !== undefined && next.send && next.tiers.cpuProfiles);
+        const enabled = store !== undefined && next.send && next.tiers.cpuProfiles;
+
+        if (!enabled) observe(false);
+
+        try {
+          controller.updateConsent(next);
+        } finally {
+          if (enabled) observe(true);
+        }
       };
 
       const unsubscribe = settings.subscribe(change);
@@ -280,7 +316,7 @@ export const daemonDiagnosticsLayer = (options: DaemonDiagnosticsLayerOptions) =
           controller.stop();
         })
       );
-      change(initial);
+      yield* Effect.try(() => change(initial)).pipe(Effect.ignore);
       yield* Effect.tryPromise(syncMonitor).pipe(Effect.ignore);
 
       return DaemonDiagnostics.of(controller);

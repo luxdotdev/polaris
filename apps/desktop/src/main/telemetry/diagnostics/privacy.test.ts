@@ -20,7 +20,7 @@ test("Desktop crash scrubbing ignores multiline messages and makes lookalike sou
   ].join("\n");
 
   const report = crashReportFromEntry(
-    { process: "renderer", kind: "error", message, stack },
+    { process: "main", kind: "preload-error", message, stack },
     { appVersion: "0.14.0", channel: "stable", performanceClass: "mid", nowMs: 0 }
   );
 

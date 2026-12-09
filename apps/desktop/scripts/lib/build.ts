@@ -1,12 +1,23 @@
 /** Build steps shared by `build.ts` and `dev.ts`. */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
-import { bundleDiagnosticSources, trackedSources } from "../../../../scripts/diagnosticsSources.ts";
+import { dirname, join, relative } from "node:path";
+import { Schema } from "effect";
+import { diagnosticSourceSlots, trackedSources } from "../../../../scripts/diagnosticsSources.ts";
 import { APP_DIR, OUT_DIR, REPO_ROOT, stockElectronBinary } from "./electron.ts";
 import { prepareDaemonBuilds } from "./daemonBuilds.ts";
 
 export { APP_DIR, electronBinary, OUT_DIR, REPO_ROOT } from "./electron.ts";
+
+const decodeMap = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(3),
+      mappings: Schema.String,
+      names: Schema.Array(Schema.String),
+    })
+  )
+);
 
 const check = (result: Bun.BuildOutput, what: string) => {
   if (result.success) return;
@@ -46,38 +57,50 @@ export const buildMain = async (options: { readonly minify?: boolean } = {}) => 
     checkedIn: trackedSources(REPO_ROOT),
   };
 
-  const discover = async (config: Bun.BuildConfig & { outdir: string }, name: string) => {
+  const build = async (config: Bun.BuildConfig & { outdir: string }, name: string) => {
     const scratch = mkdtempSync(join(tmpdir(), "polaris-desktop-diagnostics-"));
 
     try {
       const output = await Bun.build({ ...config, outdir: scratch, sourcemap: "external" });
+      check(output, name);
 
-      check(output, `${name} sources`);
-      const sources = await bundleDiagnosticSources(output.outputs, sourceOptions, "map");
+      for (const artifact of output.outputs) {
+        if (artifact.kind === "sourcemap") continue;
+        const path = join(config.outdir, relative(scratch, artifact.path));
+        const map = artifact.sourcemap;
 
-      const entries = output.outputs
-        .filter(({ kind }) => kind === "entry-point")
-        .map(({ path }) => join(config.outdir, relative(scratch, path)))
-        .map((path) => relative(APP_DIR, path).split(sep).join("/"));
+        if (map !== null) {
+          const raw = await map.text();
+          const { version, mappings, names } = decodeMap(raw);
 
-      return [...sources, ...entries];
+          const sources = diagnosticSourceSlots(raw, {
+            ...sourceOptions,
+            sourceBase: dirname(map.path),
+          });
+
+          // Keep source indexes stable, but ship no dependency paths, names or source contents.
+          await Bun.write(
+            `${path}.crash-map.json`,
+            JSON.stringify({
+              version,
+              mappings,
+              sources,
+              names: names.map(() => ""),
+            })
+          );
+        } else if (artifact.kind === "entry-point") {
+          throw new Error(`Missing ${name} Diagnostics sourcemap`);
+        }
+
+        await Bun.write(path, artifact);
+      }
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   };
 
-  const sources = [
-    ...new Set([...(await discover(main, "main")), ...(await discover(preload, "preload"))]),
-  ].sort();
-
-  check(
-    await Bun.build({
-      ...main,
-      define: { POLARIS_DESKTOP_CRASH_SOURCES: JSON.stringify(sources) },
-    }),
-    "main"
-  );
-  check(await Bun.build(preload), "preload");
+  await build(main, "main");
+  await build(preload, "preload");
 };
 
 export const buildRenderer = async () => {

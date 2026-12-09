@@ -99,26 +99,14 @@ test("crashReportFromEntry maps Desktop renderer, preload and native crashes wit
     {
       process: "renderer",
       kind: "boundary",
-      pane: "review",
-      message: `Cannot read ${SECRET_HOME}/secret/auth.ts token=secret123`,
-      stack: [
-        `TypeError: Cannot read ${SECRET_HOME}/secret/auth.ts token=secret123`,
-        `    at ReviewPane (app://polaris/assets/Review-abc.js?bust=1:45:12)`,
-        `    at runMain (${new URL("./scrub.ts", import.meta.url).href}:120:4)`,
-        `    at leakedFn (${SECRET_HOME}/user-workspace/app.ts:9:3)`,
-      ].join("\n"),
+      message: "Renderer crash (boundary)",
+      externalFrames: 3,
     },
     meta
   );
 
   if (boundary === null) throw new Error("expected CrashReport");
   const decoded = decodeCrash(boundary);
-  const wire = JSON.stringify(decoded);
-
-  expect(wire).not.toContain("bob.private");
-  expect(wire).not.toContain("secret123");
-  expect(wire).not.toContain("user-workspace");
-  expect(wire).not.toContain("leakedFn");
   expect(decoded).toMatchObject({
     tag: "crash-uncaught",
     processKind: "client",

@@ -48,15 +48,18 @@ const publicSource = (source: string, { root, sourceBase, checkedIn, app }: Bund
   }
 };
 
-export const diagnosticSources = (raw: string, options: BundleSourceRoot) => {
+export const diagnosticSourceSlots = (raw: string, options: BundleSourceRoot) => {
   const map = decodeBundleMap(raw);
 
   if (map.sourceRoot !== undefined && map.sourceRoot !== "") {
     throw new Error("Unexpected sourceRoot in Polaris bundle sourcemap");
   }
 
-  return map.sources.map((source) => publicSource(source, options)).filter(Boolean);
+  return map.sources.map((source) => publicSource(source, options));
 };
+
+export const diagnosticSources = (raw: string, options: BundleSourceRoot) =>
+  diagnosticSourceSlots(raw, options).filter(Boolean);
 
 export const bundleDiagnosticSources = async (
   outputs: ReadonlyArray<Bun.BuildArtifact>,
