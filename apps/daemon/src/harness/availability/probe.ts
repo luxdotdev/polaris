@@ -17,7 +17,15 @@ import {
   type KnownHarnessKind,
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
-import { ANTIGRAVITY, type AcpHarness, COPILOT, CURSOR, FX } from "../acp/harnesses.ts";
+import {
+  ANTIGRAVITY,
+  type AcpHarness,
+  COPILOT,
+  CURSOR,
+  FX,
+  MUSE,
+  MUSE_PROCESS_ENV,
+} from "../acp/harnesses.ts";
 import { driverCapabilities, keptModes } from "../capabilities.ts";
 
 /** The environment a probe resolves binaries and homes from (the Daemon's by default). */
@@ -235,6 +243,7 @@ const VERSION_FORMATS: Record<KnownHarnessKind, RegExp> = {
   cursor: /^(\d{4}\.\d{1,2}\.\d{1,2})(?:-[0-9a-f]{7})?$/,
   fx: PLAIN_RELEASE,
   antigravity: PLAIN_RELEASE,
+  muse: new RegExp(`^Muse Code (${RELEASE})(?: \\(${RELEASE}-R[0-9]+(?:\\.[0-9]+)?\\))?$`),
 };
 
 /** Accept only known CLI formats; never return arbitrary suffixes or a Cursor build hash. */
@@ -524,6 +533,26 @@ const antigravity: Prober = {
     }),
 };
 
+const muse: Prober = {
+  ...acpProber(MUSE, "Muse Code"),
+  probeEnv: () => MUSE_PROCESS_ENV,
+  signIn: (path, env) =>
+    Effect.map(runCommand([path, "usage"], env), (result): SignInState => {
+      if (result.exitCode === 0 && /^Tier: Muse Code .+$/m.test(result.stdout)) return ready;
+
+      if (
+        result.exitCode === 1 &&
+        result.stderr.trim() === "muse usage: not logged in: run `muse login` first"
+      )
+        return signedOut;
+
+      return {
+        status: "unknown",
+        detail: failureDetail("muse usage", result, "gave no sign-in answer"),
+      };
+    }),
+};
+
 const PROBERS: Record<KnownHarnessKind, Prober> = {
   claude,
   codex,
@@ -535,6 +564,7 @@ const PROBERS: Record<KnownHarnessKind, Prober> = {
   },
   cursor,
   fx,
+  muse,
 };
 
 /** Finds a Harness on the absolute PATH, or at the user's explicit override. */
@@ -595,7 +625,7 @@ export interface StagedProbe {
   readonly finish?: Effect.Effect<HarnessAvailability>;
 }
 
-/** Probe version and sign-in; the networked Antigravity CLI usage check may finish later. */
+/** Probe version and sign-in; networked usage checks may finish later. */
 export const stageHarnessProbe = Effect.fn("harness.availability.probe")(function* (
   entry: HarnessEntry<KnownHarnessKind>,
   env: ProbeEnv
@@ -649,7 +679,7 @@ export const stageHarnessProbe = Effect.fn("harness.availability.probe")(functio
     availability(entry, { ...state, signInKind: kind ?? null, version, signInArgv })
   );
 
-  if (entry.kind === "antigravity" && antigravityHasRun(probeEnv))
+  if (entry.kind === "muse" || (entry.kind === "antigravity" && antigravityHasRun(probeEnv)))
     return {
       report: availability(entry, { status: "unknown", version, detail: null, signInArgv }),
       finish,

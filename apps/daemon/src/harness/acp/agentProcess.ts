@@ -17,9 +17,10 @@ const stdio = {
 
 export const spawnAgentProcess = (
   argv: ReadonlyArray<string>,
-  dedicated: boolean
+  dedicated: boolean,
+  extraEnv?: Readonly<Record<string, string>>
 ): AgentProcess => {
-  const env = harnessEnv();
+  const env = harnessEnv(extraEnv === undefined ? process.env : { ...process.env, ...extraEnv });
 
   if (dedicated) return spawnOwnedProcess(argv, { ...stdio, env });
 

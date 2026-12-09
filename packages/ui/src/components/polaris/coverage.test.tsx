@@ -142,6 +142,27 @@ describe("HarnessChoice", () => {
     expect(card?.querySelectorAll("button").length).toBe(0);
   });
 
+  test("a Harness without a setup guide shows the installation instruction but no link", () => {
+    const { queryByText, queryByRole } = render(
+      <HarnessChoice
+        aria-label="Harness"
+        value="claude"
+        onValueChange={() => undefined}
+        harnesses={[
+          { kind: "claude", caption: "Opus 5" },
+          { kind: "muse", caption: "Muse Code", status: "not-installed" },
+        ]}
+      />
+    );
+
+    expect(
+      queryByText(
+        "Install Muse Code on this host with Meta's launcher at api.meta.ai/muse-launcher.sh."
+      )
+    ).not.toBeNull();
+    expect(queryByRole("link", { name: "Setup guide" })).toBeNull();
+  });
+
   test("a Harness that isn't ready can't be chosen", () => {
     const { getAllByRole } = render(
       <HarnessChoice

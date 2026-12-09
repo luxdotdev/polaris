@@ -8,6 +8,7 @@ import {
   type HarnessKind,
   type HarnessStatus,
   type HostHarnesses,
+  manualHarnessSetup,
   type Model,
   type PermissionMode,
 } from "@polaris/protocol";
@@ -98,7 +99,7 @@ export const notReadyHarnesses = (
       return {
         kind: h.harness,
         reason: reasonOf(h, name),
-        remedy: remedyOf(h, name, hostName),
+        remedy: manualHarnessSetup(entry?.setup, h.status) ?? remedyOf(h, name, hostName),
         docsUrl: guide ? (entry?.setup.docsUrl ?? null) : null,
       };
     });

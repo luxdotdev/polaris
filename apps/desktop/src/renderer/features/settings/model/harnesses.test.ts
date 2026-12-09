@@ -49,6 +49,7 @@ describe("harnessGroups", () => {
       "copilot",
       "cursor",
       "fx",
+      "muse",
     ]);
     expect(groups.every((g) => g.rows.length === 2)).toBe(true);
   });
@@ -80,6 +81,21 @@ describe("harnessGroups", () => {
     });
     expect(claude.summary).toBe("Ready on 1 of 4 hosts");
     expect(claude.collapsible).toBe(false);
+  });
+
+  test("Muse has no setup action when missing or outdated", () => {
+    const muse = group(
+      [
+        reported("studio", [availability("muse", "not-installed", null)]),
+        reported("vm", [availability("muse", "outdated", "1.4.27")]),
+      ],
+      "muse"
+    );
+
+    expect(muse.rows.map((row) => [row.glyph, row.action])).toEqual([
+      ["missing", null],
+      ["update", null],
+    ]);
   });
 
   test("older than tested: ready, a quiet note, no action", () => {

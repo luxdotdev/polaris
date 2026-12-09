@@ -160,10 +160,11 @@ interface NotInstalledCardProps {
 
 /**
  * A catalogue Harness this Host doesn't have. Polaris never installs one: the card shows the
- * catalogue's setup line and a link to its docs, and nothing else (ADR 0001).
+ * catalogue's setup line and links its docs when available (ADR 0001).
  */
 function NotInstalledCard({ kind }: NotInstalledCardProps) {
   const identity = harnessHue(kind);
+  const docsUrl = identity.setup?.docsUrl;
 
   return (
     <div
@@ -180,9 +181,9 @@ function NotInstalledCard({ kind }: NotInstalledCardProps) {
           <span className="text-heading-sm text-text-subtle min-w-0 flex-1 truncate leading-[18px]">
             {identity.name}
           </span>
-          {identity.setup === null ? null : (
+          {docsUrl === undefined ? null : (
             <a
-              href={identity.setup.docsUrl}
+              href={docsUrl}
               target="_blank"
               rel="noreferrer"
               className="text-caption text-text-default shrink-0 font-medium underline-offset-2 hover:underline"

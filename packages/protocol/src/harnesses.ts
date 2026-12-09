@@ -4,6 +4,7 @@
  * Daemon; its `harness.<kind>` capability and its kind follow from the entry.
  */
 import { Schema } from "effect";
+import type { HarnessStatus } from "./availability.ts";
 
 /**
  * A Harness's kind as it travels: open, so an event naming a Harness this
@@ -16,16 +17,19 @@ export type HarnessKind = typeof HarnessKind.Type;
 
 /**
  * How a user sets a Harness up on a Host. Polaris only drives Harnesses the user
- * already has: it never installs one (it links the docs) and never signs in for them (ADR 0001).
+ * already has: it never installs one or signs in for the user (ADR 0001).
  */
 export interface HarnessSetup {
-  /** One line for a host where the Harness is not installed, pointing at its docs. */
+  /** One line for a host where the Harness is not installed. */
   readonly install: string;
+  /** Manual update instructions when there is no setup guide. */
+  readonly update?: string;
   /** One line for a host where it is installed but not signed in. */
   readonly signIn: string;
   /** The argv that starts its own sign-in, run in a Harness terminal on the Host. */
   readonly signInCommand: ReadonlyArray<string>;
-  readonly docsUrl: string;
+  /** The vendor's human-readable setup guide, when available. */
+  readonly docsUrl?: string;
 }
 
 export interface HarnessEntry<K extends string = string> {
@@ -138,7 +142,31 @@ export const HARNESS_CATALOGUE = [
       docsUrl: "https://fx.sh/docs",
     },
   }),
+  entry("muse", {
+    name: "Muse Code",
+    testedVersion: "1.4.28",
+    minVersion: "1.4.28",
+    setup: {
+      install:
+        "Install Muse Code on this host with Meta's launcher at api.meta.ai/muse-launcher.sh.",
+      update: "Update Muse Code on this host with Meta's launcher at api.meta.ai/muse-launcher.sh.",
+      signIn: "Run muse login on this host to sign in.",
+      signInCommand: ["muse", "login"],
+    },
+  }),
 ] as const;
+
+/** Plain-text guidance when the vendor has no setup guide. */
+export const manualHarnessSetup = (
+  setup: HarnessSetup | undefined,
+  status: HarnessStatus
+): string | null => {
+  if (setup === undefined || setup.docsUrl !== undefined) return null;
+
+  if (status === "not-installed") return setup.install;
+
+  return status === "outdated" ? (setup.update ?? null) : null;
+};
 
 /** The kinds this build's catalogue lists. */
 export type KnownHarnessKind = (typeof HARNESS_CATALOGUE)[number]["kind"];

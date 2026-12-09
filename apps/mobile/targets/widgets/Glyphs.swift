@@ -72,6 +72,7 @@ extension ThemePalette {
     case "cursor": harnessCursor
     case "fx": harnessFx
     case "copilot": harnessCopilot
+    case "muse": harnessMuse
     default: textSubtle
     }
   }
