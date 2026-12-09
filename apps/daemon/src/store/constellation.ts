@@ -23,7 +23,7 @@ import {
   Task,
 } from "@polaris/protocol";
 import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
-import { leadAlreadyKnows } from "../constellation/delivery/leadDigest.ts";
+import { queueLeadNotification } from "../constellation/delivery/leadDigest.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
 import { acceptanceLoop, dispatchLoop } from "../constellation/loop/model.ts";
 import { projectTasks } from "../constellation/projections.ts";
@@ -552,15 +552,8 @@ export const foldConstellation = (
       });
     },
     NotificationQueued: (e) => {
-      if (!leadAlreadyKnows(next, e))
-        graph = new Constellation({
-          ...graphData(graph),
-          pendingNotifications: [...graph.pendingNotifications, e.notification],
-        });
-      next = {
-        ...next,
-        notifications: new Map([...next.notifications, [e.notification.id, e.notification]]),
-      };
+      next = queueLeadNotification(next, graph, e);
+      graph = next.graph;
 
       if (Predicate.isTagged(e.notification.item, "Question")) {
         const { attemptId, question } = e.notification.item;
