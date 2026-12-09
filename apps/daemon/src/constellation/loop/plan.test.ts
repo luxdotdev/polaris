@@ -12,7 +12,19 @@ import {
 } from "@polaris/protocol";
 import { Struct } from "effect";
 import { decideConstellation } from "../../engine/constellation.ts";
-import { B, C, CID, ctx, draft, foldDecision } from "../../engine/constellation.testing.ts";
+import {
+  A,
+  apply,
+  B,
+  C,
+  CID,
+  ctx,
+  dispatched,
+  draft,
+  foldDecision,
+  planned,
+  task,
+} from "../../engine/constellation.testing.ts";
 import { attemptData, declaredTaskData } from "../data.ts";
 import { acceptOf, C1, claimOf, dispatchOf, firstRound, L } from "./loop.testing.ts";
 import { loopOf } from "./model.ts";
@@ -22,16 +34,18 @@ const until = ExitCondition.cases.Checks.make({});
 const plan = (operations: ReadonlyArray<typeof PlanOperation.Type>) =>
   C.Plan.make({ constellationId: CID, operations });
 
-const destinationLoop = plan([
-  PlanOperation.cases.Add.make({
-    task: new TaskDefinition({
-      id: B,
-      title: "Destination",
-      brief: "",
-      kind: "task",
-      loop: { until, cap: 3 },
-    }),
+const addDestination = PlanOperation.cases.Add.make({
+  task: new TaskDefinition({
+    id: B,
+    title: "Destination",
+    brief: "",
+    kind: "task",
+    loop: { until, cap: 3 },
   }),
+});
+
+const destinationLoop = plan([
+  addDestination,
   PlanOperation.cases.Add.make({
     task: new TaskDefinition({
       id: TaskId.make("B1"),
@@ -108,6 +122,28 @@ test.each([
     expect(decision.events).toHaveLength(0);
   }
 );
+
+test.each([
+  { declared: false, label: "a Loop declared in the same Plan" },
+  { declared: true, label: "an unstarted Loop" },
+])("a Plan cannot move an active Attempt from outside into $label", ({ declared }) => {
+  const running = dispatched(planned([task(A)]));
+  const ready = declared ? apply(running, destinationLoop) : running;
+  const move = PlanOperation.cases.Edit.make({ taskId: A, revision: 0, task: { parent: B } });
+
+  const decision = decideConstellation(
+    ready,
+    plan(declared ? [move] : [addDestination, move]),
+    ctx()
+  );
+
+  const findings = decision.rejection?.findings ?? [];
+
+  expect(findings.map(({ code }) => code)).toEqual(["E-LOOP-MOVE"]);
+  expect(findings[0]?.message).toContain("dispatched outside a Loop");
+  expect(findings[0]?.fix).toContain("Keep A outside any Loop");
+  expect(decision.events).toHaveLength(0);
+});
 
 test("a legacy acceptance recovers both fields from dispatch, even after a historical move", () => {
   const { running, worker } = roundTwo(true);

@@ -1086,8 +1086,9 @@ on. `acceptedChanges` selects by the Loop stamped on `AttemptAccepted`, not by t
 `vulnerabilities/loopPins.slow.test.ts` checks real Git and journal behavior across Rounds and after a
 Plan moves and cancels an accepted Task. The runtime takes the Loop and Round together at dispatch;
 legacy acceptances recover the same pair from historical dispatch. `constellation/loop/plan.test.ts`
-checks the started Loop guard even when the same Plan cancels the source Loop. These capture and
-legacy replay details do not change the model's started-Loop membership rule (`loopsFrozen`).
+checks the active Attempt membership guard (`loopsFrozen`), including when the same Plan cancels
+its source Loop or declares its destination Loop. The model does not track the dispatch stamp or
+legacy replay.
 The runtime maps these in `vulnerabilities/scope.ts`, `baseline.ts`, `preExisting.ts`,
 `loopAttribution.ts`, `store/vulnerabilities.ts`, `store/vulnerabilityRows.ts`,
 `constellation/loop/runner.ts`, `constellation/delivery/journal.ts`,

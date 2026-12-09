@@ -34,10 +34,10 @@ base. A Loop uses the change dependency's accepted Claim commit and recorded Att
 its Sweep's dispatch base. It also pins every accepted change inside the Loop, including fix Tasks
 and accepted Attempts from earlier Rounds, using each accepted Claim head and its own Attempt
 base. `AttemptAccepted` records the Loop and Round together, from the Attempt's dispatch. Legacy
-replay recovers both from the graph at dispatch. A Plan cannot move an active Attempt out of its
-Loop, even if the Plan also cancels that Loop. Later edits cannot remove an accepted change from
-its Loop. A Claim at its unchanged Attempt base adds no pin. The Count
-journals the dependency's head and these additional base/head pairs with the reading. If dependencies
+replay recovers both from the graph at dispatch. A Plan cannot move a Task with an active Attempt
+into, out of, or between Loops, even when the Plan declares or cancels a Loop. Later edits cannot
+remove an accepted change from its Loop. A Claim at its unchanged Attempt base adds no pin. The
+Count journals the dependency's head and these additional base/head pairs with the reading. If dependencies
 do not establish one review base and commit, or any pinned commit is unavailable or outside a scanned
 HEAD's ancestry, the label cannot exempt the Vulnerability. A non-Loop worker may use its own
 recorded Attempt base.

@@ -728,6 +728,23 @@ module constellations_test {
     .then(settleRun(0, false))
     .expect(view.loops.get(0).runId == -1 and view.loops.get(0).status == "running" and loopRunsValid and safety)
 
+  run planRefusesActiveAttemptEnteringLoopTest = init
+    .then(plan([Add({ task: 0, deps: Set(), parent: -1, gate: false })]))
+    .then(setState("running")).then(start(0, 1, -1))
+    .then(plan([
+      Add({ task: 1, deps: Set(), parent: -1, gate: false }),
+      MakeLoop({ task: 1, cap: 2, auto: false, command: true }),
+      Edit({ task: 0, deps: Set(), parent: 1, gate: false, revision: 1 }),
+    ]))
+    .expect(view.tasks.get(0).parent == -1 and not(view.tasks.get(1).declared) and safety)
+    .then(plan([
+      Add({ task: 1, deps: Set(), parent: -1, gate: false }),
+      Add({ task: 2, deps: Set(), parent: 1, gate: false }),
+      MakeLoop({ task: 1, cap: 2, auto: false, command: true }),
+    ]))
+    .then(plan([Edit({ task: 0, deps: Set(), parent: 1, gate: false, revision: 1 })]))
+    .expect(view.tasks.get(0).parent == -1 and isLoop(view, 1) and safety)
+
   run planRefusesEmptyNestedMovedAndClosedLoopsTest = init
     .then(plan([Add({ task: 0, deps: Set(), parent: -1, gate: false }), MakeLoop({ task: 0, cap: 2, auto: false, command: true })]))
     .expect(not(view.tasks.get(0).declared) and safety)

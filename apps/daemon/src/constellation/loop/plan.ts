@@ -76,7 +76,7 @@ const validateDefinition = (d: GraphDecision, tasks: ReadonlyArray<Task>, task: 
     );
 };
 
-/** A Loop whose Rounds have started keeps its members. */
+/** Active Attempts keep their Loop membership; started Loops also keep their settled members. */
 const validateMove = (d: GraphDecision, tasks: ReadonlyArray<Task>, task: Task) => {
   const before = d.record.graph;
   const holder = enclosingLoop(tasks, task.id);
@@ -84,18 +84,19 @@ const validateMove = (d: GraphDecision, tasks: ReadonlyArray<Task>, task: Task) 
 
   if (holder?.id === oldHolder?.id) return;
   const attempt = latestAttempt(before, task.id);
-  const origin = attempt?.dispatchedInLoop;
 
-  if (
-    attempt !== undefined &&
-    activeAttempt(attempt) &&
-    origin != null &&
-    holder?.id !== origin.taskId
-  ) {
+  if (attempt !== undefined && activeAttempt(attempt)) {
+    const origin = attempt.dispatchedInLoop;
+
+    const dispatched =
+      origin == null ? "outside a Loop" : `in Loop ${origin.taskId}, Round ${origin.round}`;
+
+    const keep = oldHolder === undefined ? "outside any Loop" : `in Loop ${oldHolder.id}`;
+
     d.reject(
       "E-LOOP-MOVE",
-      `${task.id} has an active Attempt dispatched in Loop ${origin.taskId}, Round ${origin.round}`,
-      `Keep ${task.id} in Loop ${origin.taskId}, or map a new Task where you need the work.`
+      `${task.id} has an active Attempt dispatched ${dispatched}`,
+      `Keep ${task.id} ${keep}, or map a new Task where you need the work.`
     );
 
     return;
