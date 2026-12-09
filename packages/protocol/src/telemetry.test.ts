@@ -47,19 +47,16 @@ describe("productTelemetry setting and RPCs", () => {
     }
   );
 
-  test("telemetry.status is readable by Linked Devices; all telemetry RPCs require user access on Desktop", () => {
+  test("telemetry.status and lastReport are readable by Linked Devices; all telemetry RPCs require user access on Desktop", () => {
     expect(decideDeviceAccess("telemetry.status", null)).toBeNull();
+    expect(decideDeviceAccess("telemetry.lastReport", null)).toBeNull();
 
     for (const rpc of TELEMETRY_RPCS) {
       expect(decideUserAccess(rpc, null, false)?.what).toBe(rpc);
       expect(decideUserAccess(rpc, null, true)).toBeNull();
     }
 
-    for (const rpc of [
-      "telemetry.lastReport",
-      "telemetry.installationIds",
-      "telemetry.resetInstallationIds",
-    ] as const) {
+    for (const rpc of ["telemetry.installationIds", "telemetry.resetInstallationIds"] as const) {
       expect(decideDeviceAccess(rpc, null)?.what).toBe(rpc);
     }
   });

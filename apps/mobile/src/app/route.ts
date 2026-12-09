@@ -21,4 +21,6 @@ export type Route =
       readonly sessionId: string;
       readonly turnId: string | null;
     }
-  | { readonly screen: "link" };
+  | { readonly screen: "link" }
+  /** Settings → Product telemetry, from Settings or the notice's What's sent. */
+  | { readonly screen: "telemetry" };

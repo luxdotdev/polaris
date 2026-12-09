@@ -74,17 +74,21 @@ export const galleryHost = async (
   const listeners = new Set<() => void>();
   let on = true;
 
-  const status = (): HostStatus => ({
-    state: on ? "connected" : "reconnecting",
+  // One object per state: useSyncExternalStore loops on a snapshot that is new on every read.
+  const statusFor = (connected: boolean): HostStatus => ({
+    state: connected ? "connected" : "reconnecting",
     failure: null,
-    attempt: on ? 0 : 3,
+    attempt: connected ? 0 : 3,
     nextAttemptAt: null,
     host,
     capabilities: live.capabilities,
     epoch: 1,
-    latencyMs: on ? 12 : null,
+    latencyMs: connected ? 12 : null,
     lastSeenAt: null,
   });
+
+  const statuses = { on: statusFor(true), off: statusFor(false) };
+  const status = () => (on ? statuses.on : statuses.off);
 
   const connection: HostConnection = {
     hostId,

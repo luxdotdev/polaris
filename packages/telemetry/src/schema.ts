@@ -5,7 +5,7 @@
  */
 import { TelemetryInstallationId, TelemetryProcessKind } from "@polaris/protocol";
 import { Schema } from "effect";
-import { TELEMETRY_SCHEMA_VERSION } from "./constants.ts";
+import { TELEMETRY_MAX_USAGE_ENTRIES, TELEMETRY_SCHEMA_VERSION } from "./constants.ts";
 import { TelemetryChannel, type TelemetryTier } from "./consent.ts";
 import {
   CpuHistogram,
@@ -68,11 +68,9 @@ export const NonNegInt = Schema.Int.check(
   Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)
 );
 
-/** Strict semver for Polaris Desktop App / Mobile App / Daemon releases (e.g. `0.14.0`, `0.15.0-nightly.20261209`). */
+/** Stable and Nightly Polaris release versions, as written by tooling/release/metadata.py. */
 export const AppVersion = Schema.String.check(
-  Schema.isPattern(
-    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
-  ),
+  Schema.isPattern(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-nightly\.20\d{2}[01]\d[0-3]\d)?$/),
   Schema.isMaxLength(64)
 );
 
@@ -80,8 +78,9 @@ export type AppVersion = typeof AppVersion.Type;
 
 /** Semver or date-version for third-party Harnesses (e.g. `2.1.283`, `2026.12.01`). */
 export const HarnessVersion = Schema.String.check(
-  Schema.isPattern(/^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,32})?$/),
-  Schema.isMaxLength(48)
+  Schema.isPattern(
+    /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|rc|preview|nightly|canary)(?:\.\d{1,8})?)?$/
+  )
 );
 
 export type HarnessVersion = typeof HarnessVersion.Type;
@@ -238,12 +237,19 @@ export const HarnessVersionEntry = Schema.Struct({
     description: "Harness kind from HARNESS_CATALOGUE, or custom.",
     tier: "usageMetrics",
   }),
-  version: metricField(HarnessVersion, {
-    description: "Installed Harness CLI version (semver or YYYY.MM.DD).",
+  version: metricField(Schema.Union([HarnessVersion, Schema.Literal("")]), {
+    description:
+      "Installed Harness CLI version (semver or YYYY.MM.DD); blank for custom Harnesses.",
     tier: "usageMetrics",
     format: "semver / date-version",
   }),
-});
+}).check(
+  Schema.makeFilter(({ harness, version }) =>
+    (harness === "custom") === (version === "")
+      ? undefined
+      : { path: ["version"], issue: "Only custom Harnesses have a blank version" }
+  )
+);
 
 export type HarnessVersionEntry = typeof HarnessVersionEntry.Type;
 
@@ -502,7 +508,7 @@ export const HourlyTelemetryReport = Schema.Struct({
     tier: "usageMetrics",
   }),
   histograms: TelemetryHistograms,
-  usage: Schema.Array(AgentUsageEntry).check(Schema.isMaxLength(256)),
+  usage: Schema.Array(AgentUsageEntry).check(Schema.isMaxLength(TELEMETRY_MAX_USAGE_ENTRIES)),
   features: Schema.Array(FeatureCounter).check(Schema.isMaxLength(FEATURE_KEYS.length)),
   onboarding: metricField(
     Schema.Array(OnboardingMilestone).check(Schema.isMaxLength(ONBOARDING_MILESTONES.length)),

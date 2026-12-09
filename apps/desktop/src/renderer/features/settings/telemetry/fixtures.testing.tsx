@@ -58,7 +58,7 @@ export const DNT = status({
   lastReportHour: null,
 });
 
-export const id = (hex: string) => TelemetryInstallationId.make(hex.repeat(64 / hex.length));
+export const id = (hex: string) => TelemetryInstallationId.make(hex.repeat(32 / hex.length));
 
 export const report = (hour = "2026-12-09T14:00:00.000Z"): TelemetryLastReportView => ({
   hour,

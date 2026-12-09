@@ -108,14 +108,16 @@ const buildMetadata = async (
 
   for (const entry of cachedHarnesses?.harnesses ?? []) {
     if (harnesses.length >= MAX_HARNESS_ENTRIES || entry.version === null) continue;
+    const harness = telemetry.normalizeTelemetryHarness(entry.harness);
+
+    if (harness === "custom") {
+      harnesses.push({ harness, version: "" });
+      continue;
+    }
+
     const parsed = decodeHarnessVersion(entry.version);
 
-    if (Option.isSome(parsed)) {
-      harnesses.push({
-        harness: telemetry.normalizeTelemetryHarness(entry.harness),
-        version: parsed.value,
-      });
-    }
+    if (Option.isSome(parsed)) harnesses.push({ harness, version: parsed.value });
   }
 
   return {

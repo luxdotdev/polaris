@@ -13,7 +13,13 @@ const wantsMarkdown = [{ type: "header" as const, key: "accept", value: ".*text/
 const config: NextConfig = {
   reactStrictMode: true,
   pageExtensions: ["ts", "tsx", "mdx"],
-  transpilePackages: ["@polaris/ui", "@polaris/protocol", "@polaris/docs"],
+  transpilePackages: [
+    "@polaris/ui",
+    "@polaris/protocol",
+    "@polaris/docs",
+    "@polaris/client",
+    "@polaris/telemetry",
+  ],
   turbopack: { root },
   outputFileTracingRoot: root,
   // Up to 5760: feature shots are cropped ~2× and shown on Retina screens.

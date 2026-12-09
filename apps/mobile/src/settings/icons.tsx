@@ -46,6 +46,19 @@ export const DeveloperModeGlyph: Glyph = ({ color }) => (
   </Svg>
 );
 
+/** Three rising bars: counts and timings. */
+export const TelemetryGlyph: Glyph = ({ color }) => (
+  <Svg width={16} height={16} viewBox="0 0 16 16">
+    <Path
+      d="M3.5 12.5v-3M8 12.5v-6M12.5 12.5v-9"
+      fill="none"
+      stroke={color}
+      strokeWidth={1.6}
+      strokeLinecap="round"
+    />
+  </Svg>
+);
+
 export const Chevron = ({ color }: { readonly color: string }) => (
   <Svg width={8} height={13} viewBox="0 0 8 13">
     <Path

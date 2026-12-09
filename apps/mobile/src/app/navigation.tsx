@@ -48,11 +48,17 @@ export interface Navigation {
 
 const NavigationContext = createContext<Navigation | null>(null);
 
-/** A development build's `-polarisDevRoute hosts|review|settings`: where it opens, for screenshots. */
+/**
+ * A development build's `-polarisDevRoute hosts|review|settings|telemetry`: where it opens, for
+ * screenshots.
+ */
 const launchedNavigation = (): NavigationState => {
   const value: unknown = __DEV__ && Platform.OS === "ios" ? Settings.get("polarisDevRoute") : null;
 
   if (value === "hosts") return hostsOpened(initialNavigation);
+
+  if (value === "telemetry")
+    return pushed(selected(initialNavigation, "settings"), { screen: "telemetry" });
 
   if (value === "review" || value === "settings") return selected(initialNavigation, value);
 

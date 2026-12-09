@@ -15,7 +15,7 @@ The Polaris docs as data (ENG-1116): the table of contents, the MDX→Markdown c
 
 ## The bundle
 
-`bun run --cwd packages/docs build` writes `dist/docs-bundle.json` and prints its size (see the build's output for the current size):
+`bun run --cwd packages/docs build` verifies that `apps/site/content/docs/product-telemetry.mdx`'s every-metric table matches `metricsTable()` from `@polaris/telemetry` (regenerate with `bun run --cwd packages/docs telemetry-table`, or check with `--check`), then writes `dist/docs-bundle.json` and prints its size (see the build's output for the current size):
 
 - `version` (`POLARIS_VERSION`, else `apps/desktop/package.json`) and `commit` (`VERCEL_GIT_COMMIT_SHA`, `GITHUB_SHA`, else `git rev-parse HEAD`).
 - `pages`: slug, title, description, group, keywords, URL and the page's Markdown.

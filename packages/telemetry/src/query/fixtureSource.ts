@@ -57,7 +57,7 @@ const latestHourMs = (reports: ReadonlyArray<TelemetryReport>): number => {
   return max === 0 ? Date.now() : max + 60 * 60 * 1000;
 };
 
-const resolveBounds = (
+export const resolveBounds = (
   reports: ReadonlyArray<TelemetryReport>,
   filter: TelemetryQueryFilter
 ): TimeBounds => {
@@ -74,6 +74,10 @@ const matchesMetadata = (report: TelemetryReport, filter: TelemetryQueryFilter):
 
   if (filter.appVersion !== undefined && report.appVersion !== filter.appVersion) return false;
 
+  if (filter.origin !== undefined && report.origin !== filter.origin) return false;
+
+  if (filter.processKind !== undefined && report.processKind !== filter.processKind) return false;
+
   if (
     filter.performanceClass !== undefined &&
     report.environment.performanceClass !== filter.performanceClass
@@ -84,7 +88,7 @@ const matchesMetadata = (report: TelemetryReport, filter: TelemetryQueryFilter):
   return true;
 };
 
-const inWindow = (
+export const inWindow = (
   reports: ReadonlyArray<TelemetryReport>,
   filter: TelemetryQueryFilter,
   startMs: number,
