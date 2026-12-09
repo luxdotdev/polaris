@@ -1,5 +1,9 @@
-/** OS links wait briefly for a connected Host, then navigate or prepare a docs draft. */
+/**
+ * OS links wait briefly for a connected Host, then navigate or prepare a docs draft. Each link's
+ * target and its copy come from the registry of places (ADR 0141).
+ */
 import type { DeepLink } from "../../shared/deepLink.ts";
+import { PLACES, placeForDeepLink } from "../features/mission-control/places/index.ts";
 import { type AppStore, hostKeyOf } from "../store/store.ts";
 import type { ShellActions } from "./navigation.ts";
 
@@ -29,12 +33,36 @@ const hostFor = (link: DeepLink, app: AppStore, actions: DeepLinkActions) => {
   );
 };
 
+type Opener<T extends DeepLink["target"]> = (
+  link: Extract<DeepLink, { readonly target: T }>,
+  hostKey: string,
+  actions: DeepLinkActions,
+  revision: number
+) => void;
+
+type DeepLinkOpeners = { readonly [T in DeepLink["target"]]: Opener<T> };
+
+/** How each deep-link place opens; the registry's test checks every place has one. */
+export const DEEP_LINK_OPENERS: DeepLinkOpeners = {
+  docs: (link, hostKey, actions, revision) =>
+    actions.openDocs(link.slug, hostKey, () => generation === revision),
+  session: (link, hostKey, actions) =>
+    actions.selectSession({ hostKey, sessionId: link.sessionId }),
+  workspace: (link, hostKey, actions) =>
+    actions.selectWorkspace({ hostKey, workspaceId: link.workspaceId }),
+};
+
 const open = (link: DeepLink, hostKey: string, actions: DeepLinkActions, revision: number) => {
-  if (link.target === "docs") {
-    actions.openDocs(link.slug, hostKey, () => generation === revision);
-  } else if (link.target === "session") {
-    actions.selectSession({ hostKey, sessionId: link.sessionId });
-  } else actions.selectWorkspace({ hostKey, workspaceId: link.workspaceId });
+  const place = placeForDeepLink(PLACES, link);
+
+  if (place === null) {
+    actions.message("This link opens nothing in this version");
+
+    return;
+  }
+
+  // SAFETY: the opener is indexed by this link's own target, so its link type matches.
+  (DEEP_LINK_OPENERS[link.target] as Opener<DeepLink["target"]>)(link, hostKey, actions, revision);
 };
 
 /** A later link replaces one still waiting for its Host or home Workspace. */
@@ -72,9 +100,7 @@ export const onDeepLinkEvent = (
   const timer = setTimeout(() => {
     stop();
     actions.message(
-      link.target === "docs"
-        ? "Connect a host to ask about the docs"
-        : "Connect the host to open this link"
+      placeForDeepLink(PLACES, link)?.unreachable ?? "Connect the host to open this link"
     );
   }, waitMs);
 

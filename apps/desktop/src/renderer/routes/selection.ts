@@ -46,29 +46,6 @@ export type SettingsSection =
   | "github"
   | "about";
 
-export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = [
-  "account",
-  "appearance",
-  "views",
-  "keyboard",
-  "sessions",
-  "workspaces",
-  "editor",
-  "traces",
-  "harnesses",
-  "memory",
-  "constellations",
-  "usage",
-  "hosts",
-  "attachments",
-  "extensions",
-  "devices",
-  "voice",
-  "reviewer",
-  "github",
-  "about",
-];
-
 /** The ⌘O dialog (DESIGN.md, Open folder): which Host it opens on; null for the selected one. */
 export interface FolderRoute {
   readonly hostKey: string | null;
