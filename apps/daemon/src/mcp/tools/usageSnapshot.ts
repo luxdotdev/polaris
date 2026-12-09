@@ -8,6 +8,7 @@ import {
 import { Effect, Option, Schema } from "effect";
 import { accountKey } from "../../usage/sources/cache.ts";
 import { canonicalPlanName } from "../../usage/sources/labels.ts";
+import { isUnmeasuredPrimary } from "../../usage/sources/windows.ts";
 import { UsageIndex, type QuotaSnapshot } from "../../usage/service.ts";
 import { text } from "./session.ts";
 import {
@@ -66,7 +67,14 @@ const newestTimestamp = (previous: string | null, next: string | null) =>
 const groupSnapshot = (snapshot: QuotaSnapshot) => {
   const groups = new Map<string, Group>();
   const { limits, plans } = canonicalSnapshot(snapshot);
-  const { absent } = claudePlanWindows(limits, plans);
+  const { absent, ultraSince } = claudePlanWindows(limits, plans);
+
+  const hidden = (limit: PlanLimit) =>
+    absent(limit) ||
+    (limit.provider === "claude" &&
+      limit.source === "codexbar" &&
+      isUnmeasuredPrimary(limit) &&
+      ultraSince(limit.account) !== null);
 
   const group = ({ provider, account }: Identity) => {
     const key = accountKey({ provider, account });
@@ -92,7 +100,7 @@ const groupSnapshot = (snapshot: QuotaSnapshot) => {
 
     if (plan !== undefined) recordPlan(plan);
 
-    if (absent(limit)) continue;
+    if (hidden(limit)) continue;
     const entry = group(limit);
     const window = publicWindow(limit);
     entry.windows.push(window);

@@ -6,11 +6,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { PlanEvidence, PlanLimit } from "@polaris/protocol";
-import { Deferred, Effect, Layer, Stream } from "effect";
+import { Deferred, Effect, Layer, Schema, Stream } from "effect";
 import { claudeConstellationOptions } from "../../harness/claude/constellation.ts";
 import { fromSnapshot } from "../../harness/limits/codex.ts";
 import { attachConstellation } from "../../harness/constellation/attachment.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { PlanLimitSink } from "../../services.ts";
 import { emptyQuota, type QuotaSnapshot, UsageIndex } from "../../usage/service.ts";
 import { codexBarSnapshots } from "../../usage/sources/decode.ts";
 import { sourceSessions } from "../../usage/sources/testing.ts";
@@ -50,7 +51,8 @@ const withMcp = <A, E, R>(
     origin: string,
     root: string,
     commands: ReturnType<typeof fakeCommands>["commands"]
-  ) => Effect.Effect<A, E, R>
+  ) => Effect.Effect<A, E, R>,
+  seed?: (root: string) => Effect.Effect<void>
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -58,6 +60,8 @@ const withMcp = <A, E, R>(
         Effect.sync(() => newTempDir("pl-m-usage-", { short: true })),
         (dir) => Effect.sync(() => removeTempDir(dir))
       );
+
+      if (seed !== undefined) yield* seed(root);
 
       return yield* Effect.gen(function* () {
         const { commands } = fakeCommands();
@@ -278,6 +282,94 @@ test("cached Claude Ultra evidence suppresses older Max readings without waiting
       },
     ],
   });
+});
+
+test("a reopened legacy CodexBar cache hides only Ultra's unscoped primary with no duration", async () => {
+  let sourceRuns = 0;
+
+  const index = (root: string) =>
+    UsageIndexLive({
+      dbPath: join(root, "usage.sqlite"),
+      env: { HOME: root, CODEX_HOME: root },
+      refreshLimitSources: Effect.sync(() => {
+        sourceRuns++;
+      }),
+    }).pipe(Layer.provide(sourceSessions));
+
+  // Matches the rows written by the old CodexBar decoder when primary had no duration.
+  const legacyRows = (account: string, plan: string) => [
+    limit({ account, plan, kind: "primary", windowMinutes: null, usedPercent: 31 }),
+    limit({ account, plan, usedPercent: 21 }),
+    limit({ account, plan, scope: "Fable", usedPercent: 54 }),
+  ];
+
+  const seed = (root: string) =>
+    Effect.gen(function* () {
+      const sink = yield* PlanLimitSink;
+      yield* Effect.forEach(
+        [...legacyRows(ultraAccount, "Ultra"), ...legacyRows(maxAccount, "Claude Max 5x")],
+        sink.report,
+        { discard: true }
+      );
+    }).pipe(Effect.provide(index(root)));
+
+  const result = await Effect.runPromise(
+    withMcp(
+      index,
+      (origin) =>
+        Effect.flatMap(connect(origin, leadBinding), (client) =>
+          Effect.promise(() => read(client))
+        ),
+      seed
+    )
+  );
+
+  const readings = Schema.decodeUnknownSync(
+    Schema.Struct({
+      accounts: Schema.Array(
+        Schema.Struct({
+          account: Schema.String,
+          plan: Schema.String,
+          windows: Schema.Array(
+            Schema.Struct({
+              kind: Schema.String,
+              scope: Schema.NullOr(Schema.String),
+              windowMinutes: Schema.NullOr(Schema.Number),
+              usedPercent: Schema.Number,
+            })
+          ),
+        })
+      ),
+    })
+  )(result.structuredContent);
+
+  const forAccount = (id: string) => {
+    const reading = readings.accounts.find(({ account }) => account === id);
+
+    return reading === undefined
+      ? undefined
+      : {
+          plan: reading.plan,
+          windows: reading.windows.toSorted((a, b) => a.usedPercent - b.usedPercent),
+        };
+  };
+
+  expect(forAccount(ultraAccount)).toEqual({
+    plan: "ultra",
+    windows: [
+      { kind: "weekly", scope: null, windowMinutes: 10_080, usedPercent: 21 },
+      { kind: "weekly", scope: "Fable", windowMinutes: 10_080, usedPercent: 54 },
+    ],
+  });
+  expect(forAccount(maxAccount)).toEqual({
+    plan: "Claude Max 5x",
+    windows: [
+      { kind: "weekly", scope: null, windowMinutes: 10_080, usedPercent: 21 },
+      { kind: "primary", scope: null, windowMinutes: null, usedPercent: 31 },
+      { kind: "weekly", scope: "Fable", windowMinutes: 10_080, usedPercent: 54 },
+    ],
+  });
+  expect(sourceRuns).toBe(0);
 });
 
 test("credential-shaped values in native labels never become routing data", async () => {

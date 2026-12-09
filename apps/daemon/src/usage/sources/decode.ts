@@ -15,6 +15,7 @@ import {
   EXTRA_WINDOWS,
   PLANS,
 } from "./labels.ts";
+import { isUnmeasuredPrimary } from "./windows.ts";
 
 export const MAX_CODEXBAR_ACCOUNTS = 64;
 
@@ -206,8 +207,7 @@ const noSessionWindow = (windows: ReadonlyArray<Schema.Json | undefined>) => {
 };
 
 const ultraWindow = (window: RateWindow) =>
-  window.kind !== "five-hour" &&
-  !(window.kind === "primary" && window.scope === null && window.windowMinutes === null);
+  window.kind !== "five-hour" && !isUnmeasuredPrimary(window);
 
 const codexBarProvider = (
   row: typeof Provider.Type,
