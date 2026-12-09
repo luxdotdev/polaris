@@ -155,6 +155,7 @@ for (const mode of ["acquire", "start", "resume"] as const)
           Effect.succeed(false)
         );
         yield* store.commit({
+          internalReceipt: "startup",
           commandId: CommandId.make(`${attempt.id}:start`),
           decide: () => Effect.succeed([]),
         });

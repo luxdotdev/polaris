@@ -132,6 +132,7 @@ const begin = Effect.fnUntraced(function* (id: SessionId, attempt?: Attempt) {
   );
 
   yield* store.commit({
+    internalReceipt: attempt === undefined ? undefined : "startup",
     commandId: CommandId.make(turn.id),
     decide: () => Effect.succeed(decideSession(record, { type: "turn.send", turn }).events),
   });

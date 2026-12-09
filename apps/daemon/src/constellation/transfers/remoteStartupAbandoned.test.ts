@@ -98,6 +98,7 @@ for (const mode of ["start", "resume"] as const)
 
           const abandon = store
             .commit({
+              internalReceipt: "startup",
               commandId: CommandId.make(`${attempt.id}:startup-failed`),
               decide: () => Effect.succeed([]),
             })
