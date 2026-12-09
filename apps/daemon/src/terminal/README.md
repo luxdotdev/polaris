@@ -1,6 +1,6 @@
 # terminal/
 
-The `Terminals` service and the `terminal.open/attach/attachBinary/input/resize/close` handlers, built on `Bun.Terminal` (never node-pty).
+The `Terminals` service and the `terminal.open/attach/attachBinary/input/completionGenerate/resize/close` handlers, built on `Bun.Terminal` (never node-pty).
 
 ## Design
 
@@ -15,6 +15,19 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/resize/
 - **Handlers**: `TerminalRpcsLive` is a partial `DaemonRpcs` handler layer. It needs `Terminals`: `TerminalsDaemonLive` in `polaris serve` (recorded under `~/.polaris/`, handed across upgrades), `TerminalsLive` (in memory only) in tests. It also needs `EventStore`: a terminal whose cwd is inside a Review Checkout starts with `repositoryEnv` (`environment.ts`, docs/adr/0054-repository-code-gets-an-allowlisted-environment.md).
 - The login shell (`shell.ts`) comes from `userInfo().shell`, then `/etc/passwd`, then `$SHELL`, then `/bin/sh`. Bun reports `"unknown"` for the passwd shell in some containers (seen in Alpine and Debian), which is why the passwd file is read directly.
 
+## Command Completion
+
+`terminal.completionGenerate` (capability `terminal.completion`, ADR 0143) has the same access as
+`terminal.input`. It resolves an existing directory on the Host, starts argv directly or a string
+through the Host user's shell, and applies `repositoryEnv` when either the Terminal's opening policy
+or the generator's directory requires it. It does not read exported variables from the live shell.
+
+A generator keeps at most 256 KiB of stdout and has a 1 s deadline by default (5 s maximum).
+The RPC waits for the process reaper to confirm tree retirement (using a Job Object on Windows).
+At most two keys run per Terminal and sixteen per Host; a new request with the same `cacheKey`
+replaces the earlier one after retirement. Successful results are cached by Terminal, canonical cwd,
+script and environment policy for 2 s, with a 32-entry bound and no idle timer.
+
 ## Across Daemon restarts
 
 | Event | Terminals |
@@ -25,7 +38,7 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/resize/
 How the upgrade hand-off works (verified by `handoff.slow.test.ts` on macOS arm64, Debian arm64 (glibc) and Alpine arm64 (musl)):
 
 1. `open` notes the PTY **master fd** that `Bun.Terminal` opened: the lowest fd that was not open before the spawn and has a slave device (`ptsname`). Bun keeps a few dups of it; one is enough. `Bun.Terminal` does not expose its fd, hence the scan (1024 `fcntl` probes, synchronous with the spawn).
-2. The terminals register a `HandoffContributor` (`service/upgrade.ts`): at upgrade time they hand over `terminal:<id>` → master fd and shell pid (the shell stays our child: same PID), and write `~/.polaris/terminals-handoff.json` (ids, cwd, argv, size, slave device, exit states, base64 scrollback).
+2. The terminals register a `HandoffContributor` (`service/upgrade.ts`): at upgrade time they hand over `terminal:<id>` → master fd and shell pid (the shell stays our child: same PID), and write `~/.polaris/terminals-handoff.json` (ids, cwd, argv, environment policy, size, slave device, exit states, base64 scrollback).
 3. The new image finds `terminal:<id>` in the hand-off and **adopts** the fd: reads with `Bun.file(fd).stream()` (the fd is non-blocking; Bun's reader waits for readiness, while `fs.createReadStream` and `tty.ReadStream` fail with EAGAIN), writes with `writeSync` plus a retry queue on EAGAIN, and resizes with `stty -f/-F <slave> cols C rows R` (`ioctl(TIOCSWINSZ)` is variadic, which bun:ffi can't call correctly on Apple arm64). Bun doesn't know the adopted shell, so it is reaped with `waitpid` every 200 ms to get its exit code.
 
 Output read by the old image after the hand-off file is written (a few ms before the exec) is lost from the scrollback; Clients were disconnected by the exec anyway and see everything after it.

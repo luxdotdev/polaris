@@ -2,7 +2,7 @@ import * as Option from "effect/Option";
 import { childEnv } from "../../service/childEnv.ts";
 import { executableOf } from "../executable.ts";
 import { DARWIN_OWNER_READY } from "./launchArgs.ts";
-import { decodeControl, STOP_PROCESS } from "./messages.ts";
+import { decodeControl, type ProcessStart, STOP_PROCESS } from "./messages.ts";
 import type { Child } from "./tree.ts";
 
 interface Invocation {
@@ -15,7 +15,7 @@ type Cleanup = (child: Child) => () => Promise<void | boolean>;
 
 const launch = async (
   { cwd, program, args }: Invocation,
-  env: Readonly<Record<string, string>>,
+  start: ProcessStart,
   stopped: AbortSignal,
   detached: boolean,
   setup?: Cleanup
@@ -24,7 +24,8 @@ const launch = async (
 
   const child = Bun.spawn([executableOf(program), ...args], {
     cwd,
-    env: childEnv(env),
+    env: childEnv(start.env),
+    windowsVerbatimArguments: start.windowsVerbatimArguments ?? false,
     detached,
     stdin: "inherit",
     stdout: "inherit",
@@ -57,7 +58,7 @@ export const runGatedProcess = async (
   startTimeout: number
 ): Promise<number> => {
   const stopped = new AbortController();
-  const start = Promise.withResolvers<Record<string, string> | undefined>();
+  const start = Promise.withResolvers<ProcessStart | undefined>();
   const linux = process.platform === "linux";
 
   const onDisconnect = () => {
@@ -69,7 +70,7 @@ export const runGatedProcess = async (
     const control = Option.getOrUndefined(decodeControl(message));
 
     if (control === STOP_PROCESS) onDisconnect();
-    else if (control !== undefined) start.resolve(control.env);
+    else if (control !== undefined) start.resolve(control);
   };
 
   process.once("disconnect", onDisconnect);
@@ -84,15 +85,15 @@ export const runGatedProcess = async (
     const anchor = darwin ? await darwinCleanup() : undefined;
 
     if (anchor !== undefined && !stopped.signal.aborted) process.send?.(DARWIN_OWNER_READY);
-    const env = await start.promise;
+    const message = await start.promise;
     clearTimeout(deadline);
 
     if (stopped.signal.aborted) return 0;
 
-    if (env === undefined) throw new Error("Timed out waiting to start the supervised process");
+    if (message === undefined) throw new Error("Timed out waiting to start the supervised process");
     const setup = linux ? (await import("./subreaper.ts")).becomeSubreaper() : anchor;
 
-    return await launch(invocation, env, stopped.signal, linux || darwin, setup);
+    return await launch(invocation, message, stopped.signal, linux || darwin, setup);
   } finally {
     clearTimeout(deadline);
     process.off("disconnect", onDisconnect);

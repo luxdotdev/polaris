@@ -63,6 +63,7 @@ const fakeTerminals = (list: ReadonlyArray<TerminalInfo>) =>
       open: () => Effect.die("unused"),
       attach: () => Stream.die("unused"),
       input: () => Effect.die("unused"),
+      completionEnvironment: () => Effect.die("unused"),
       resize: () => Effect.die("unused"),
       close: () => Effect.die("unused"),
       list: Effect.succeed(list),

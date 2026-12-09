@@ -14,6 +14,7 @@ interface OwnedOptions<In extends Stdio, Err extends Stdio> {
   readonly stdin: In;
   readonly stdout: "pipe";
   readonly stderr: Err;
+  readonly windowsVerbatimArguments?: boolean;
 }
 
 interface OwnedProcess<In extends Stdio, Err extends Stdio> {
@@ -46,10 +47,10 @@ export const startWindowsProcess = (
 
 const spawnSupervised = <In extends Stdio, Err extends Stdio>(
   argv: ReadonlyArray<string>,
-  options: OwnedOptions<In, Err>
+  { windowsVerbatimArguments, ...options }: OwnedOptions<In, Err>
 ): OwnedProcess<In, Err> => {
   const darwin = process.platform === "darwin";
-  const message = startMessage(childEnv(options.env));
+  const message = startMessage(childEnv(options.env), windowsVerbatimArguments);
   const args = [options.cwd ?? process.cwd(), ...argv];
   let stopping = false;
 
