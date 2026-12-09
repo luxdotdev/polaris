@@ -14,7 +14,7 @@ import { watchMessageExcerpt } from "./watchContent.ts";
 export const pendingUserQuestions = (record: ConstellationRecord) => {
   const asked = record.watch?.asked;
 
-  if (asked === undefined || asked.size === 0 || record.graph.navigatorSessionId == null) return [];
+  if (asked === undefined || asked.size === 0) return [];
 
   return record.graph.openQuestions.filter(
     (q) => q.question.to === "user" && asked.has(userQuestionKey(q.attemptId, q.question.id))
@@ -29,7 +29,7 @@ export const watchPending = (record: ConstellationRecord) => {
     .sort(([, a], [, b]) => a.endSequence - b.endSequence)
     .map(([turnId, { endedAt }]) => ({ turnId, endedAt }));
 
-  const signals = [...(record.watch?.signals.values() ?? [])];
+  const signals = [...(record.watch?.signals ?? [])];
   const final = record.watch?.final ?? null;
   const questions = pendingUserQuestions(record);
 
@@ -55,6 +55,8 @@ export const watchWindow = (record: ConstellationRecord): number | null => {
   const { pending, signals, final } = record.watch;
 
   if (final !== null) return Date.parse(final.at);
+
+  if (record.watch.more && pending.size > 0) return 0;
   let firstEnd = Infinity;
 
   const replies = [];
@@ -124,6 +126,27 @@ export const watchRoute = (
   return state === "idle" || (final && state === "dormant") ? "turn" : null;
 };
 
+export const watchQuestion = (
+  record: ConstellationRecord,
+  q: ConstellationRecord["graph"]["openQuestions"][number],
+  recovered = false
+) => {
+  const task =
+    q.attemptId === LEAD_QUESTION_ATTEMPT_ID
+      ? recovered
+        ? "@lead"
+        : "Lead (task: @lead)"
+      : (record.graph.attempts.find((a) => a.id === q.attemptId)?.taskId ?? "worker");
+
+  const escalated =
+    record.questions.get(questionKey(q.attemptId, q.question.id))?.escalated === true;
+
+  const id = q.question.id.replace(/\s+/g, " ").trim();
+  const text = q.question.text.replace(/\s+/g, " ").trim();
+
+  return `${watchMessageExcerpt(task)} asks (questionId ${watchMessageExcerpt(id)}${q.question.blocking ? ", blocking" : ""}${escalated ? ", escalated: only the user answers" : ""}): ${watchMessageExcerpt(text)}`;
+};
+
 /** What a Watch Turn says: the Lead's last message, what changed, and what waits on the user. */
 export const watchPrompt = (
   record: ConstellationRecord,
@@ -134,6 +157,10 @@ export const watchPrompt = (
     readonly steered: boolean;
     readonly signals?: ReadonlyArray<NavigatorSignal>;
     readonly final?: boolean;
+    readonly released?: boolean;
+    readonly questionLines?: ReadonlyArray<string>;
+    readonly replyLines?: ReadonlyArray<string>;
+    readonly signalLines?: ReadonlyArray<string>;
   }
 ) => {
   const message = input.lastMessage.trim();
@@ -144,20 +171,17 @@ export const watchPrompt = (
   const title =
     input.final === true ? "the Constellation ended" : wake || "a question for the user";
 
-  // All captured signals are receipted, so each text signal needs an excerpt here.
   const direct = signals.flatMap(({ text }) =>
     text === undefined ? [] : [watchMessageExcerpt(text)]
   );
 
-  const questions = record.graph.openQuestions.filter((q) => q.question.to === "user");
+  const questions =
+    input.questionLines ??
+    record.graph.openQuestions
+      .filter((q) => q.question.to === "user")
+      .map((q) => watchQuestion(record, q));
 
-  const task = (id: string) =>
-    id === LEAD_QUESTION_ATTEMPT_ID
-      ? "Lead (task: @lead)"
-      : (record.graph.attempts.find((a) => a.id === id)?.taskId ?? id);
-
-  const escalated = (q: (typeof questions)[number]) =>
-    record.questions.get(questionKey(q.attemptId, q.question.id))?.escalated === true;
+  const name = watchMessageExcerpt(record.graph.name);
 
   return [
     ...(input.steered
@@ -166,30 +190,25 @@ export const watchPrompt = (
         ]
       : []),
     ...(input.leadTurns === 0
-      ? [`Polaris · ${record.graph.name} · ${title}`]
+      ? [`Polaris · ${name} · ${title}`]
       : [
-          `Polaris · ${record.graph.name} · the Lead ended ${input.leadTurns === 1 ? "a Turn" : `${input.leadTurns} Turns`}`,
+          `Polaris · ${name} · the Lead ended ${input.leadTurns === 1 ? "a Turn" : `${input.leadTurns} Turns`}`,
           ...(message === ""
             ? ["The Lead ended without a message."]
             : ["The Lead's last message:", watchMessageExcerpt(message)]),
         ]),
     "",
     ...(wake === "" ? [] : [`Wake: ${wake}.`]),
+    ...(questions.length === 0 ? [] : ["", "Questions waiting on the user:", ...questions]),
     ...(direct.length === 0 ? [] : ["Lead messages and questions from its Turn text:", ...direct]),
+    ...(input.signalLines ?? []),
     input.status,
-    ...(questions.length === 0
-      ? []
-      : [
-          "",
-          "Questions waiting on the user:",
-          ...questions.map(
-            (q) =>
-              `${task(q.attemptId)} asks (questionId ${q.question.id.replace(/\s+/g, " ").trim()}${q.question.blocking ? ", blocking" : ""}${escalated(q) ? ", escalated: only the user answers" : ""}): ${q.question.text.replace(/\s+/g, " ").trim()}`
-          ),
-        ]),
+    ...(input.replyLines ?? []),
     "",
     input.final === true
       ? "The Constellation ended. Write a short, self-contained outcome summary as your reply. Call notify exactly once with that outcome so the user receives it. You no longer act on the Constellation’s behalf."
-      : "Next: answer what the user's instructions already settle, message the Lead if it needs steering, and tell the user only what needs them, with message_user.",
+      : input.released === true
+        ? "More updates are owed. You no longer act on the Constellation’s behalf."
+        : "Next: answer what the user's instructions already settle, message the Lead if it needs steering, and tell the user only what needs them, with message_user.",
   ].join("\n");
 };

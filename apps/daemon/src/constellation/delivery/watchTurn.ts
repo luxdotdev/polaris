@@ -4,6 +4,7 @@ import {
   type ConstellationId,
   DomainEvent,
   NotificationItem,
+  MessageTarget,
   type SessionId,
   type TurnId,
   TurnItem,
@@ -20,11 +21,11 @@ import { serialInput } from "./boundary.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
 import { launchWatch } from "./watchRecovery.ts";
 import { newTurn, startedTurn } from "./turns.ts";
-import { watchPending, watchPrompt, watchRoute, watchWindow } from "./watch.ts";
+import { watchPending, watchRoute, watchWindow } from "./watch.ts";
+import { watchPage } from "./watchPage.ts";
 import {
   deliverSteer,
   recoverAmbiguousSteer,
-  recoveredWatchPrompt,
   recoveryPrefix,
   refusedSteerHeld,
 } from "./watchSteer.ts";
@@ -95,17 +96,17 @@ const capture = Effect.fnUntraced(function* (
 
   const items = yield* store.readTurnItems({ turnIds: pending.turnIds, upTo: model.sequence });
   const message = (id: TurnId) => lastMessage(items.get(id));
-  const suffix = pending.turnIds.filter((id) => !recovery?.turnIds.has(id));
 
-  const latest = suffix
-    .toReversed()
-    .map(message)
-    .find((text) => text !== undefined);
+  const changes = events.filter(
+    ({ event }) =>
+      !(
+        DomainEvent.guards.OperatorMessageSent(event) &&
+        MessageTarget.guards.Navigator(event.target)
+      ) &&
+      (recovery === undefined || !redeliveredText(event, recovery))
+  );
 
-  const changes =
-    recovery === undefined
-      ? events
-      : events.filter(({ event }) => !redeliveredText(event, recovery));
+  const status = statusSince(record, changes, since, model.sessions);
 
   return {
     record,
@@ -117,13 +118,7 @@ const capture = Effect.fnUntraced(function* (
     recovery,
     canSteer,
     now: new Date(currentTime).toISOString(),
-    said: {
-      final,
-      signals: recovery?.remainingSignals ?? pending.signals,
-      leadTurns: suffix.length,
-      lastMessage: latest ?? "",
-      status: statusSince(record, changes, since, model.sessions),
-    },
+    status,
     matches: (fresh: ConstellationRecord | undefined): fresh is ConstellationRecord =>
       fresh !== undefined &&
       recipient(fresh) === navigatorId &&
@@ -140,26 +135,27 @@ interface FinalTriggerField {
 
 interface RecoveryReceiptField {
   preparedRevision?: number;
+  more?: true;
 }
 
-const startWatch = Effect.fnUntraced(function* (navigatorId: SessionId, snapshot: WatchSnapshot) {
+const startWatch = Effect.fnUntraced(function* (
+  navigatorId: SessionId,
+  snapshot: WatchSnapshot,
+  page: ReturnType<typeof watchPage>
+) {
   const store = yield* EventStore;
-  const { record, pending, matches, since, final, canSteer, recovery, now, said } = snapshot;
+  const { record, matches, since, final, canSteer, recovery, now } = snapshot;
   const id = record.graph.id;
-  const { turnIds: leadTurnIds } = pending;
-  const summary = watchPrompt(recovery?.remainingRecord ?? record, { ...said, steered: false });
-
-  const prompt =
-    recovery === undefined
-      ? summary
-      : recoveredWatchPrompt(id, recovery, snapshot.message, summary);
+  const leadTurnIds = page.prefix.turnEnds.map(({ turnId }) => turnId);
 
   const triggerFields: FinalTriggerField = {};
   const receiptFields: RecoveryReceiptField = {};
 
-  if (final) triggerFields.final = true;
+  if (page.final) triggerFields.final = true;
 
   if (recovery !== undefined) receiptFields.preparedRevision = recovery.revision;
+
+  if (page.more) receiptFields.more = true;
 
   const result = yield* store.commit({
     commandId: null,
@@ -176,7 +172,7 @@ const startWatch = Effect.fnUntraced(function* (navigatorId: SessionId, snapshot
 
       const turn = newTurn(
         session.session,
-        prompt,
+        page.prompt,
         now,
         undefined,
         TurnTrigger.cases.WatchTurn.make({
@@ -201,6 +197,7 @@ const startWatch = Effect.fnUntraced(function* (navigatorId: SessionId, snapshot
                 leadTurnIds,
                 steered: false,
                 at: now,
+                prefix: page.prefix,
                 ...receiptFields,
               }),
             ]
@@ -227,14 +224,21 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
   const snapshot = yield* capture(id, navigatorId, mark);
 
   if (snapshot === null) return null;
-  const { record, pending, matches, canSteer, final, now, said } = snapshot;
+  const { record, matches, canSteer, final, now } = snapshot;
   const refreshed = yield* store.model;
   const navigator = refreshed.sessions.get(navigatorId);
 
   if (!matches(refreshed.constellations.get(id))) return null;
   const route = watchRoute(navigator, canSteer, final);
 
-  if (route === "turn") return yield* startWatch(navigatorId, snapshot);
+  if (route === null) return null;
+  const page = watchPage(record, { ...snapshot, steered: route === "steer" });
+  const { turnEnds, questionKeys, signalRevisions } = page.prefix;
+
+  if (page.more && turnEnds.length + questionKeys.length + signalRevisions.length === 0)
+    return null;
+
+  if (route === "turn") return yield* startWatch(navigatorId, snapshot, page);
 
   const working =
     route === "steer" ? navigator?.turns.find((t) => t.status === "working") : undefined;
@@ -244,15 +248,9 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
   return yield* deliverSteer(record, {
     navigatorId,
     turnId: working.id,
-    prefix: {
-      snapshotRevision: snapshot.mark.revision,
-      turnEnds: pending.turnEnds,
-      questionKeys: pending.questions.map(({ attemptId, question }) =>
-        userQuestionKey(attemptId, question.id)
-      ),
-      signalRevisions: [...(record.watch?.signals.keys() ?? [])],
-    },
-    text: watchPrompt(record, { ...said, steered: true }),
+    prefix: page.prefix,
+    more: page.more,
+    text: page.prompt,
     at: now,
     snapshotSequence: snapshot.mark.sequence,
     matches,

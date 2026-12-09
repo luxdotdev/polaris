@@ -10,6 +10,7 @@ import {
 import type { ConstellationRecord } from "../store/constellation.ts";
 import { graphEvent } from "../store/constellation.ts";
 import { Predicate } from "effect";
+import { coverReferenceWatch, releaseNavigator } from "./constellation.watchReference.testing.ts";
 import {
   foldReferenceLoop,
   referenceLoop,
@@ -111,7 +112,7 @@ export interface Reference {
   /** The attached Navigator (ADR 0124); null without one or once it is released. */
   navigator: string | null;
   finalNavigator: string | null;
-  navigatorSignal: boolean;
+  navigatorSignals: Set<number>;
   /** Whether a Navigator was ever attached: v1 has one per Constellation. */
   navigated: boolean;
   /** Only receipts for Navigator inputs taken by the active Lead can correlate a reply. */
@@ -146,7 +147,7 @@ export const emptyReference = (): Reference => ({
   slotStalls: new Set(),
   navigator: null,
   finalNavigator: null,
-  navigatorSignal: false,
+  navigatorSignals: new Set(),
   navigated: false,
   navigatorInputs: new Set(),
   leadReceipts: [],
@@ -226,52 +227,6 @@ const attachNavigator = (ref: Reference, sessionId: string) => {
   if (!OPEN.has(ref.state)) throw new Error("reference: a Navigator attached to a closed graph");
   ref.navigator = sessionId;
   ref.navigated = true;
-};
-
-/** The reason names the closing state; the wire's "canceled" is reserved and never emitted. */
-const releaseNavigator = (
-  ref: Reference,
-  sessionId: string,
-  reason: string,
-  finalWatch: boolean
-) => {
-  if (ref.navigator !== sessionId) throw new Error("reference: released a session not attached");
-
-  if (reason !== ref.state) throw new Error("reference: release reason is not the closing state");
-  ref.navigator = null;
-  ref.routed.clear();
-
-  if (finalWatch) ref.finalNavigator = sessionId;
-  else ref.unwatched.clear();
-};
-
-/**
- * One Watch Turn takes the whole window: every Lead Turn that ended since the last one. With
- * none, a question must be pending. The log cannot show one that fell back, so any counts.
- */
-const watch = (ref: Reference, navigator: string, turns: ReadonlyArray<TurnId>) => {
-  if ((ref.navigator ?? ref.finalNavigator) !== navigator)
-    throw new Error("reference: Watch Turn without its Navigator");
-
-  if (
-    turns.length === 0 &&
-    ref.routed.size === 0 &&
-    ref.finalNavigator === null &&
-    !ref.navigatorSignal
-  )
-    throw new Error("reference: a Watch Turn with nothing pending");
-
-  if (new Set(turns).size !== ref.unwatched.size)
-    throw new Error("reference: a Watch Turn covers its whole window, once");
-  ref.routed.clear();
-  ref.finalNavigator = null;
-  ref.navigatorSignal = false;
-  ref.externalUpdate = false;
-
-  for (const turn of turns) {
-    if (!ref.unwatched.delete(turn)) throw new Error("reference: Lead Turn watched twice");
-    ref.watched.add(turn);
-  }
 };
 
 const escalate = (ref: Reference, attemptId: string, questionId: string) => {
@@ -684,7 +639,7 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
             throw new Error(
               "reference: a Navigator message needs an attached Navigator and its Lead"
             );
-          ref.navigatorSignal = true;
+          ref.navigatorSignals.add(e.revision);
 
           if (e.detectedQuestion !== undefined)
             ref.unpreviewedEnds.delete(e.detectedQuestion.turnId);
@@ -707,11 +662,11 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
       NavigatorReleased: (e) => releaseNavigator(ref, e.sessionId, e.reason, e.finalWatch === true),
       LeadProseChecked: ({ ends }) => finishProseChecks(ref, ends),
       NavigatorWatched: (e) => {
-        if (e.phase === undefined) watch(ref, e.navigatorSessionId, e.leadTurnIds);
+        if (e.phase === undefined) coverReferenceWatch(ref, e);
       },
       QuestionEscalated: (e) => {
         escalate(ref, e.attemptId, e.questionId);
-        ref.navigatorSignal = true;
+        ref.navigatorSignals.add(e.revision);
       },
       LogbookNoted: () => {},
       InspectionStarted: (e) =>

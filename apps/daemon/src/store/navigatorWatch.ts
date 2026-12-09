@@ -31,6 +31,7 @@ type RecoveredSteer = Pick<WatchSteerPrefix, "questionKeys" | "signalRevisions">
 
 export interface NavigatorWatch {
   readonly steer: SteerIntent | null;
+  readonly more: boolean;
   readonly recoveredSteer: RecoveredSteer | null;
   readonly refusedAfterSequence: number | null;
   /** Ended Lead Turns not covered yet, even after they leave the Session snapshot. */
@@ -260,6 +261,7 @@ const coverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatch 
     signals,
     revision: prefix.snapshotRevision,
     coveredNewsRevision: prefix.snapshotRevision,
+    more: intent.event.more === true,
   };
 };
 
@@ -276,6 +278,7 @@ const recoverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatc
     watched,
     revision: wake ? watch.revision : snapshotRevision,
     coveredNewsRevision: snapshotRevision,
+    more: intent.event.more === true,
     recoveredSteer: wake
       ? { revision: intent.event.revision, turns: replies, questionKeys, signalRevisions }
       : null,
@@ -324,9 +327,19 @@ const covered = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch | n
   if (event.steered && (event.phase !== undefined || event.preparedRevision !== undefined))
     return foldSteer(watch, event);
 
-  if (watch.final !== null) return event.steered ? watch : null;
+  if (watch.final !== null && event.steered) return watch;
+
+  if (watch.final !== null && event.more !== true) return null;
   const seen = new Set(event.leadTurnIds);
   const pending = new Map([...watch.pending].filter(([id]) => !seen.has(id)));
+
+  const prefix = event.prefix;
+  const signals = new Map(watch.signals);
+  const asked = event.more === true ? new Map(watch.asked) : new Map<string, string>();
+
+  for (const rev of prefix?.signalRevisions ?? signals.keys()) signals.delete(rev);
+
+  for (const key of prefix?.questionKeys ?? asked.keys()) asked.delete(key);
 
   return {
     ...watch,
@@ -335,9 +348,10 @@ const covered = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch | n
     watched: new Set([...watch.watched, ...seen]),
     revision: event.revision,
     coveredNewsRevision: event.revision,
-    signals: new Map(),
-    asked: new Map(),
-    recoveredSteer: null,
+    signals,
+    asked,
+    more: event.more === true,
+    recoveredSteer: event.more === true ? watch.recoveredSteer : null,
     refusedAfterSequence: null,
   };
 };
@@ -510,6 +524,7 @@ export const foldNavigatorWatch = (
       newsRevision: event.revision,
       coveredNewsRevision: event.revision,
       steer: null,
+      more: false,
       recoveredSteer: null,
       refusedAfterSequence: null,
       filed: new Set(),
