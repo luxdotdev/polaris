@@ -1,4 +1,12 @@
-import { type ConstellationId, type SessionId, type DomainEvent } from "@polaris/protocol";
+import { activeAttempt } from "../projections.ts";
+import { expiredMessageReason } from "../heldMessages.ts";
+import { unqueuedLeadQuestions } from "../leadQuestions.ts";
+import {
+  type Attempt,
+  type ConstellationId,
+  type SessionId,
+  type DomainEvent,
+} from "@polaris/protocol";
 import {
   Clock,
   Context,
@@ -36,7 +44,7 @@ import { deliverWatch, type WatchMark } from "./watchTurn.ts";
 import { settleExpiredLease, settleFailedWorker } from "./failures.ts";
 import { leases, nextLeaseExpiry } from "./lease.ts";
 import { acceptedBlockInput, unblocksAttempt } from "../blocked.ts";
-import { pendingInputs } from "./messages.ts";
+import { pendingInputs, type PendingInput } from "./messages.ts";
 import { expiredWaits } from "./waits.ts";
 import { nextWaitExpiry } from "../stall.ts";
 import {
@@ -44,6 +52,14 @@ import {
   ConstellationRemoteDelivery,
   DeliveryInput,
 } from "./inputs.ts";
+
+const inputCause = (attempt: Attempt, { boundary }: PendingInput) => {
+  if (boundary === "answer" && attempt.blockedOn.length === 0) return "answer";
+
+  if (attempt.state === "blocked") return "unblock";
+
+  return boundary === undefined ? "message" : "boundary";
+};
 
 interface Timer {
   readonly at: number;
@@ -151,7 +167,7 @@ const make = Effect.gen(function* () {
       if (attempt === undefined || attempt.hostId === owner) {
         if (!hasWorkerAdmission(store, input.sessionId)) {
           inputs.delete(key);
-          yield* deliverLocalInput(id, input);
+          yield* deliverLocalInput(id, input, false);
           continue;
         }
 
@@ -176,11 +192,13 @@ const make = Effect.gen(function* () {
           sessionId: input.sessionId,
           input: DeliveryInput.Turn({
             text: input.text,
-            cause: attempt.state === "blocked" ? "unblock" : "message",
+            cause: inputCause(attempt, input),
           }),
         })
         .pipe(
-          Effect.andThen(acknowledge(input.id, input.sessionId)),
+          Effect.flatMap((result) =>
+            result === "expired" ? Effect.void : acknowledge(input.id, input.sessionId)
+          ),
           Effect.catchCause((cause) =>
             Effect.logError("Remote Constellation input remains queued", cause)
           ),
@@ -473,12 +491,59 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const expireRemote = Effect.fnUntraced(function* (
+    record: ConstellationRecord,
+    attempt?: Attempt
+  ) {
+    if (record.graph.hostId !== owner || remote.expire === undefined) return;
+
+    for (const candidate of attempt === undefined ? record.graph.attempts : [attempt])
+      if (candidate.hostId !== owner && !activeAttempt(candidate))
+        yield* remote
+          .expire(record.graph.id, candidate.id)
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("Could not close expired remote worker inputs", cause)
+            )
+          );
+  });
+
+  const closeRemoteInput = Effect.fnUntraced(function* (event: DomainEvent) {
+    if (
+      !Predicate.isTagged(event, "AttemptSettled") &&
+      !Predicate.isTagged(event, "AttemptRejected") &&
+      !Predicate.isTagged(event, "AttemptAccepted")
+    )
+      return;
+    const record = (yield* store.model).constellations.get(event.constellationId);
+    const attempt = record?.graph.attempts.find((candidate) => candidate.id === event.attemptId);
+
+    if (record !== undefined && attempt !== undefined) yield* expireRemote(record, attempt);
+  });
+
   const committed = Effect.fnUntraced(function* (event: DomainEvent) {
     yield* touchWaiting(event);
+    yield* closeRemoteInput(event);
 
     if (Predicate.isTagged(event, "TurnEnded")) yield* onTurnEnded(event.turn);
 
     yield* flush();
+  });
+
+  const resumeDelivery = Effect.fnUntraced(function* () {
+    for (const record of (yield* store.model).constellations.values()) {
+      if (record.graph.hostId !== owner) continue;
+      yield* expireRemote(record);
+
+      const expired = [...record.messages.values()].some(
+        (m) => expiredMessageReason(record, m) !== null
+      );
+
+      if (expired || unqueuedLeadQuestions(record).length > 0)
+        yield* commitJournal(record.graph.id, { type: "resumeDelivery" }).pipe(
+          Effect.provide(dependencies)
+        );
+    }
   });
 
   const start = Effect.fn("ConstellationDelivery.start")(function* () {
@@ -516,6 +581,7 @@ const make = Effect.gen(function* () {
               yield* inspectLead(record, turnId);
         }
 
+        if (sequence === 0) yield* resumeDelivery();
         sequence = cut;
         yield* flush();
         yield* feed.pipe(

@@ -186,6 +186,8 @@ export const ConstellationCommand = Schema.TaggedUnion({
     target: MessageTarget,
     text: Schema.NonEmptyString,
     authority: Schema.optionalKey(MessageAuthority),
+    /** The current Lead amends one live Attempt at its next Turn boundary. */
+    amend: Schema.optionalKey(Schema.Literal(true)),
   },
   SetState: { constellationId: ConstellationId, action: SetConstellationStateAction },
   /**

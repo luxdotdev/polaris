@@ -98,7 +98,8 @@ export const unblocksAttempt = (record: ConstellationRecord, attempt: Attempt, i
 
   return (
     message !== undefined &&
-    message.revision > (record.blockRevisions.get(attempt.id) ?? 0) &&
+    (message.revision > (record.blockRevisions.get(attempt.id) ?? 0) ||
+      (attempt.blockedOn.length === 0 && message.questionId !== null)) &&
     MessageTarget.match(message.target, {
       Worker: ({ attemptId }) => attemptId === attempt.id,
       Lead: () => false,

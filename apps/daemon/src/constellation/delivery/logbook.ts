@@ -22,7 +22,9 @@ const parts = (entry: LogbookEntry): { readonly label: string; readonly body: st
     Match.tag("Message", (e) => ({
       label:
         e.channel === "operator"
-          ? "message"
+          ? e.amend === true
+            ? "attempt amendment"
+            : "message"
           : `${e.outgoing ? "to" : "from"} ${e.peer ?? "a peer"}`,
       body: e.text,
     })),

@@ -6,7 +6,11 @@
 import { ConstellationEvent, MessageHold, MessageRoute, type TaskId } from "@polaris/protocol";
 import type { Attempt, SessionId } from "@polaris/protocol";
 import { Predicate } from "effect";
-import type { ConstellationRecord, MessageHoldState } from "../store/constellation.ts";
+import {
+  inputDeliveryKey,
+  type ConstellationRecord,
+  type MessageHoldState,
+} from "../store/constellation.ts";
 import type { GraphDecision } from "./decision.ts";
 import { activeAttempt } from "./projections.ts";
 
@@ -66,18 +70,67 @@ export const releaseHeld = (d: GraphDecision, taskId: TaskId) => {
     );
 };
 
-/**
- * A routed message whose Attempt has since settled: it may already be on its way, so it is not
- * sent again, and its recipient's acknowledgement still resolves it.
- */
-export const awaitingAcknowledgement = (record: ConstellationRecord, id: string) => {
-  const route = record.holds.get(id)?.route?.route;
+/** The actual Attempt recipients, never a later Attempt reusing the same Session. */
+export const workerMessageAttempts = (record: ConstellationRecord, message: OperatorMessage) => {
+  const state = record.holds.get(message.id);
+  const target = message.target;
+  const route = state?.route?.route;
 
-  if (route === undefined) return false;
-  const attemptId = MessageRoute.match(route, { Attempt: (r) => r.attemptId });
-  const attempt = record.graph.attempts.find((a) => a.id === attemptId);
+  if (state?.route === null) return [];
 
-  return attempt === undefined || !activeAttempt(attempt);
+  const ids =
+    route !== undefined
+      ? [MessageRoute.match(route, { Attempt: ({ attemptId }) => attemptId })]
+      : Predicate.isTagged(target, "Worker")
+        ? [target.attemptId]
+        : (record.broadcastAttempts.get(message.id) ?? []);
+
+  return record.graph.attempts.filter((a) => ids.includes(a.id));
+};
+
+/** Undelivered operator messages for this exact Attempt, including answers and amendments. */
+export const pendingWorkerMessages = (record: ConstellationRecord, attempt: Attempt) =>
+  [...record.messages.values()].filter(
+    (m) =>
+      !record.inputDeliveries.has(inputDeliveryKey(m.id, attempt.sessionId)) &&
+      workerMessageAttempts(record, m).some((a) => a.id === attempt.id)
+  );
+
+export const expiredMessageReason = (record: ConstellationRecord, message: OperatorMessage) => {
+  const undelivered = workerMessageAttempts(record, message).filter(
+    (a) => !record.inputDeliveries.has(inputDeliveryKey(message.id, a.sessionId))
+  );
+
+  if (undelivered.length === 0 || undelivered.some(activeAttempt)) return null;
+
+  return `Message ${message.id} expired before delivery; the recipient Attempt settled (${undelivered.map((a) => a.taskId).join(", ")}).`;
+};
+
+export const expireWorkerMessages = (d: GraphDecision) => {
+  for (const message of d.record.messages.values()) {
+    const reason = expiredMessageReason(d.record, message);
+
+    if (reason !== null)
+      d.emit(
+        ConstellationEvent.cases.OperatorMessageResolved.make({
+          ...d.fields(),
+          id: message.id,
+          reason,
+        })
+      );
+  }
+};
+
+export const expireOnSettlement = (d: GraphDecision) => {
+  if (
+    d.events.some(
+      (e) =>
+        Predicate.isTagged(e, "AttemptAccepted") ||
+        Predicate.isTagged(e, "AttemptRejected") ||
+        Predicate.isTagged(e, "AttemptSettled")
+    )
+  )
+    expireWorkerMessages(d);
 };
 
 /** The Sessions an operator message goes to: the Lead, or the recipients folded from events. */
@@ -89,15 +142,22 @@ export const operatorRecipients = (
     ? [record.graph.leadSessionId]
     : (record.messageTargets.get(message.id) ?? []);
 
-/** How status reads a message in transit: held, awaiting an acknowledgement, or on its way. */
+/** An in-transit message calls out a worker who claimed before receiving it. */
 export const transitState = (record: ConstellationRecord, id: string) => {
   const state = record.holds.get(id);
 
-  if (state === undefined) return "in transit";
+  if (state?.route === null) return `held for ${heldTask(state)}'s next Attempt`;
+  const message = record.messages.get(id);
 
-  if (state.route === null) return `held for ${heldTask(state)}'s next Attempt`;
+  if (message === undefined) return "in transit";
 
-  return awaitingAcknowledgement(record, id)
-    ? "routed to an Attempt that has settled; awaiting its acknowledgement"
-    : "in transit";
+  if (expiredMessageReason(record, message) !== null) return "expired undelivered";
+
+  const reviewing = workerMessageAttempts(record, message).filter(
+    (a) => a.state === "review" && !record.inputDeliveries.has(inputDeliveryKey(id, a.sessionId))
+  );
+
+  return reviewing.length === 0
+    ? "in transit"
+    : `undelivered after claim (${reviewing.map((a) => a.taskId).join(", ")}); expires when the Attempt settles`;
 };

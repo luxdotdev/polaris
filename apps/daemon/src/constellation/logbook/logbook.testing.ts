@@ -12,7 +12,8 @@ import {
   TaskId,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { decideConstellation } from "../../engine/constellation.ts";
+import { decideConstellationJournal } from "../journal.ts";
+import { decideConstellation, type ConstellationDecision } from "../../engine/constellation.ts";
 import type { ConstellationContext } from "../../engine/constellation.inputs.ts";
 import {
   A,
@@ -75,8 +76,10 @@ export class Story {
 
   /** The findings' codes when the decider refuses; the log is unchanged then. */
   attempt(command: ConstellationCommand, context: ConstellationContext) {
-    const decision = decideConstellation(this.#record, command, context);
+    return this.append(decideConstellation(this.#record, command, context));
+  }
 
+  private append(decision: ConstellationDecision) {
     if (decision.rejection !== null) return decision.rejection.findings.map((f) => f.code);
 
     for (const domain of decision.events) {
@@ -102,6 +105,20 @@ export class Story {
     const refused = this.attempt(command, context);
 
     if (refused.length > 0) throw new Error(`refused: ${refused.join(", ")}`);
+  }
+
+  deliverPending(sessionId: SessionId) {
+    for (const id of this.record.messages.keys()) {
+      const findings = this.append(
+        decideConstellationJournal(
+          this.record,
+          { type: "inputDelivered", id, sessionId, turnEvents: [] },
+          ctx()
+        )
+      );
+
+      if (findings.length > 0) throw new Error(`Input receipt refused: ${findings.join(", ")}`);
+    }
   }
 
   latest(taskId: TaskId) {
@@ -194,6 +211,7 @@ export const story = () => {
     }),
     ctx({ binding: user })
   );
+  s.deliverPending(WORKER);
   s.note(A, "The fold reuses the graph fold.", as(WORKER));
   s.note(A, "Watch the cursor.", lead);
   s.claim(A, "head-1");

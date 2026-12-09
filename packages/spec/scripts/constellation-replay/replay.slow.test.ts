@@ -11,6 +11,7 @@ import {
   Constellation,
   ConstellationId,
   ConstellationNotification,
+  ConstellationQuestion,
   ConstellationSettings,
   HostResource,
   NotificationItem,
@@ -221,6 +222,61 @@ test("local unblock replay requires a worker Turn in the same committed batch", 
 
   expect(source([f.unblocked, f.delivered])).toContain('cause: "Lead", turn: false');
   expect(source([f.turn, f.unblocked, f.delivered])).toContain('cause: "Lead", turn: true');
+
+  const deferred = E.AttemptUnblocked.make({ ...f.unblocked, queuedInputId: f.message.id });
+
+  expect(source([f.turn, deferred])).toContain('cause: "Lead", turn: true, fresh: true');
+});
+
+test("an answer sent before the block proves a reason-only unblock, not a dependency unblock", () => {
+  const f = unblockFixture();
+
+  const asked = E.NotificationQueued.make({
+    ...graph,
+    notification: new ConstellationNotification({
+      id: "ask-base",
+      queuedAt: time,
+      item: NotificationItem.cases.Question.make({
+        attemptId,
+        question: new ConstellationQuestion({
+          id: "base",
+          to: "lead",
+          text: "Which base?",
+          blocking: true,
+        }),
+        routedTo: null,
+      }),
+    }),
+  });
+
+  const sent = (questionId: string | null) =>
+    E.OperatorMessageSent.make({
+      ...f.message,
+      revision: f.blocked.revision - 1,
+      questionId,
+      by: "lead",
+    });
+
+  const dependencyBlock = E.AttemptBlocked.make({ ...f.blocked, on: [gate.id] });
+
+  const source = (message: ReturnType<typeof sent>, block: typeof f.blocked) =>
+    constellationTraceToQuint(
+      "answer_before_block",
+      trace([
+        batch(initial),
+        batch([began, asked]),
+        batch([message]),
+        batch([block]),
+        batch([f.turn, f.unblocked, f.delivered]),
+      ]),
+      "constellations"
+    )[0]!.source;
+
+  expect(source(sent("base"), f.blocked)).toContain('cause: "Lead", turn: true, fresh: true');
+  expect(source(sent(null), f.blocked)).toContain('cause: "Lead", turn: true, fresh: false');
+  expect(source(sent("base"), dependencyBlock)).toContain(
+    'cause: "Lead", turn: true, fresh: false'
+  );
 });
 
 test("remote unblock replay requires the exact earlier worker Host Turn and owner receipt", () => {

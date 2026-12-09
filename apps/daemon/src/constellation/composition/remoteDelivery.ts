@@ -21,7 +21,11 @@ export const validateRemoteDelivery = (
   );
 
   const attempt = assignment?.graph.attempts.find((a) => a.id === packet.attemptId);
-  const unblock = Predicate.isTagged(packet.input, "Turn") && packet.input.cause === "unblock";
+
+  const unblock =
+    Predicate.isTagged(packet.input, "Turn") &&
+    (packet.input.cause === "unblock" ||
+      (packet.input.cause === "answer" && attempt?.blockedOn.length === 0));
 
   return attempt?.sessionId === packet.sessionId &&
     attempt.hostId === packet.workerHostId &&
