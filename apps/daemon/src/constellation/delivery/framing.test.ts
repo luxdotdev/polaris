@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import {
+  Actor,
   AnswerAction,
   ConstellationEvent,
   ConstellationQuestion,
   MessageTarget,
+  PersonId,
   SessionId,
+  ShareId,
   TaskDefinition,
   TurnId,
 } from "@polaris/protocol";
@@ -95,6 +98,62 @@ test("delivered messages name the journaled senders and distinguish a typed answ
     "Polaris operator message from the user",
     "Polaris message from the Navigator",
     'Polaris answer from the user to question "q1"',
+  ]);
+});
+
+test("worker delivery names the Teammate who sent a message and a typed answer", () => {
+  const asked = apply(
+    dispatched(),
+    C.WorkerAsk.make({
+      constellationId: CID,
+      attemptId: worker.id,
+      question: new ConstellationQuestion({
+        id: "q1",
+        text: "Which format?",
+        to: "user",
+        blocking: true,
+      }),
+    }),
+    as(worker.sessionId)
+  );
+
+  const teammate = ctx({
+    binding: {
+      kind: "user",
+      actor: Actor.cases.Teammate.make({
+        shareId: ShareId.make("share_1"),
+        personId: PersonId.make("p1"),
+        name: 'Example "QA"\nTeammate',
+      }),
+    },
+  });
+
+  const told = apply(
+    asked,
+    C.Message.make({
+      constellationId: CID,
+      target: MessageTarget.cases.Worker.make({ attemptId: worker.id }),
+      text: "CSV is available.",
+    }),
+    teammate
+  );
+
+  const answered = apply(
+    told,
+    C.Answer.make({
+      constellationId: CID,
+      action: AnswerAction.cases.Question.make({
+        attemptId: worker.id,
+        questionId: "q1",
+        text: "CSV, please.",
+      }),
+    }),
+    teammate
+  );
+
+  expect(pendingInputs(answered).map(({ text }) => text.split(" · ")[0])).toEqual([
+    'Polaris operator message from "Example \\"QA\\"\\nTeammate" (a Teammate)',
+    'Polaris answer from "Example \\"QA\\"\\nTeammate" (a Teammate) to question "q1"',
   ]);
 });
 

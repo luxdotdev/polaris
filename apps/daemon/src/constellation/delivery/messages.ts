@@ -19,16 +19,20 @@ export interface PendingInput {
 type OperatorMessage =
   ConstellationRecord["messages"] extends ReadonlyMap<string, infer M> ? M : never;
 
-const senderLabel = (by: OperatorMessage["by"]) =>
+const senderLabel = ({ by, actor }: OperatorMessage) =>
   Match.value(by).pipe(
     Match.when("lead", () => "the Lead"),
     Match.when("navigator", () => "the Navigator"),
-    Match.when("user", () => "the user"),
+    Match.when("user", () =>
+      Predicate.isTagged(actor, "Teammate")
+        ? `${frameText(actor.name, "inline")} (a Teammate)`
+        : "the user"
+    ),
     Match.orElse(() => "an unrecorded sender")
   );
 
 const messageLabel = (message: OperatorMessage) => {
-  const from = senderLabel(message.by);
+  const from = senderLabel(message);
 
   if (message.questionId !== null)
     return `answer from ${from} to question ${frameText(message.questionId, "inline")}`;

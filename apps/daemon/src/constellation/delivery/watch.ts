@@ -143,10 +143,15 @@ export const watchQuestion = (
   const escalated =
     record.questions.get(questionKey(q.attemptId, q.question.id))?.escalated === true;
 
-  const id = frameText(q.question.id, "folded");
+  const label = frameText(watchMessageExcerpt(task), "folded");
+  const id = frameText(watchMessageExcerpt(q.question.id), "folded");
   const text = frameText(q.question.text, "folded");
+  const shortened = excerpt?.(text);
 
-  return `${watchMessageExcerpt(task)} asks (questionId ${watchMessageExcerpt(id)}${q.question.blocking ? ", blocking" : ""}${escalated ? ", escalated: only the user answers" : ""}): ${excerpt?.(text) ?? text}`;
+  const body =
+    shortened === undefined || shortened === text ? ` ${text}` : `\n${frameText(shortened)}`;
+
+  return `${label} asks (questionId ${id}${q.question.blocking ? ", blocking" : ""}${escalated ? ", escalated: only the user answers" : ""}):${body}`;
 };
 
 export const watchSignalText = ({ cause, text }: NavigatorSignal, released = false) => {
