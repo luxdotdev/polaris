@@ -675,7 +675,7 @@ test.each(["user", "lead"] as const)("a question-only Watch replays a %s title",
       // Blocking: no debounce.
       yield* wait(() => Effect.succeed(watchTurns(w).length === 2));
       const turn = watchTurns(w)[1]!;
-      expect(turn.prompt).toContain("A declared · A.");
+      expect(turn.prompt).toContain('A declared · "A".');
       expect(memoryPrivacy.exposed(NAV)).toBe(author === "lead");
       expect(turn.trigger).toMatchObject({ leadTurnIds: [] });
       expect(turn.prompt).toContain('"Build" · a question for the user');

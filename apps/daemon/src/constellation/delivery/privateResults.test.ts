@@ -202,7 +202,8 @@ test.each([
           yield* signal(LEAD, { type: "harness.opened" });
         }
 
-        yield* results("lead");
+        // A Lead question waits for a Turn boundary; a steer carries the user's.
+        yield* results(route === "steer" ? "user" : "lead");
         expect(
           yield* deliverDigest(CID).pipe(Effect.provideService(ConstellationOwner, HOST))
         ).toBe(true);
@@ -429,6 +430,7 @@ test.each([
         if (route === "steer") {
           yield* store.commit({
             commandId: CommandId.make(`${ATTEMPT}:start`),
+            internalReceipt: "startup",
             decide: () => Effect.succeed([]),
           });
           yield* send(WORKER);

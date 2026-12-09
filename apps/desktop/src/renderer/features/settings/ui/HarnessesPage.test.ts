@@ -115,9 +115,9 @@ test("unknown sign-in shows defaults but only opening Model requests a listing",
   const fx = within(page.getByLabelText("fx"));
   const copilot = within(page.getByLabelText("GitHub Copilot CLI"));
 
-  expect(fx.queryByText("New sessions on defaults-host start with")).not.toBeNull();
-  expect(fx.queryByText("New sessions on offline-host start with")).toBeNull();
-  expect(copilot.queryByText("New sessions on defaults-host start with")).toBeNull();
+  expect(fx.queryByText("Defaults · defaults-host")).not.toBeNull();
+  expect(fx.queryByText("Defaults · offline-host")).toBeNull();
+  expect(copilot.queryByText("Defaults · defaults-host")).toBeNull();
   expect(fake.sent("harness.models")).toEqual([]);
 
   const modelPicker = fx.getByRole("combobox", { name: "Model" });

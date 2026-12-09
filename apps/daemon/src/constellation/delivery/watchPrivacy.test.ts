@@ -33,6 +33,7 @@ import {
   WORKER,
 } from "./testing.ts";
 import { commandId, LEAD, leadEnds, NAV, navigated, record, user } from "./watch.testing.ts";
+import { NAVIGATOR_DIGEST_CEILING_MS } from "./watch.ts";
 import { deliverWatch } from "./watchTurn.ts";
 
 const attachStandalone = Effect.gen(function* () {
@@ -72,6 +73,8 @@ test("Watch replays a Claim's head without fencing the Navigator for unrendered 
       const lead = (yield* record).graph.leadSessionId;
       yield* send(lead);
       yield* finish(lead);
+      // A routine Lead Turn waits out the digest ceiling from its end.
+      yield* TestClock.setTime(Date.parse(AT) + NAVIGATOR_DIGEST_CEILING_MS);
       yield* deliverWatch(CID, undefined).pipe(Effect.provideService(ConstellationOwner, HOST));
       expect(w.prompts[0]).toContain("A: claimed head");
       expect(w.prompts[0]).not.toContain("Additional context");
@@ -177,6 +180,7 @@ test.each([
         }
 
         const ended = yield* leadEnds(reply);
+        yield* TestClock.adjust(NAVIGATOR_DIGEST_CEILING_MS);
 
         const outcome = yield* Effect.exit(
           deliverWatch(CID, undefined).pipe(Effect.provideService(ConstellationOwner, HOST))
@@ -280,13 +284,13 @@ test.each([
         const view = { since: graph.revision };
         const status = yield* graphs.status(navigator, CID, false, view);
         const owner = yield* graphs.status(user, CID, false, view);
-        expect(owner.summary).toContain(`Proposal declined: ${reason}.`);
+        expect(owner.summary).toContain(`Proposal declined: "${reason}".`);
 
         for (const text of [turn?.prompt, status.summary]) {
           expect(text).toContain(
             withheld
               ? "Proposal declined: Private Worker text withheld."
-              : `Proposal declined: ${reason}.`
+              : `Proposal declined: "${reason}".`
           );
 
           if (withheld) expect(text).not.toContain(reason);
