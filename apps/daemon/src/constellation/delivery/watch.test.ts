@@ -2,9 +2,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
   AttemptId,
-  CommandId,
   ConstellationQuestion,
-  ConstellationSettings,
   DomainEvent,
   MessageTarget,
   PlanOperation,
@@ -13,73 +11,22 @@ import {
   TurnItem,
   TurnTrigger,
   WorkerPlacement,
-  Workspace,
   watchTriggered,
 } from "@polaris/protocol";
 import { Clock, Effect, Predicate } from "effect";
 import { TestClock } from "effect/testing";
-import { A, AT, C, CID, WS, report, task } from "../../engine/constellation.testing.ts";
+import { A, AT, C, CID, report, task } from "../../engine/constellation.testing.ts";
 import { recoverSession } from "../../engine/recovery.constellation.ts";
 import { notifier } from "../../mcp/sessions/notify.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { navigatorLeadId } from "../navigator/index.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
-import { finish, send, session, setup, signal, wait, world, WORKER } from "./testing.ts";
+import { finish, send, setup, signal, wait, world, WORKER } from "./testing.ts";
 import { NAVIGATOR_DIGEST_CEILING_MS } from "./watch.ts";
-
-const NAV = SessionId.make("navigator");
-
-const LEAD = navigatorLeadId(CID);
+import { clock, commandId, LEAD, NAV, navigated } from "./watch.testing.ts";
 
 const user = { kind: "user" as const };
-
-const commandId = () => CommandId.make(crypto.randomUUID());
-
-/** The Clock's time, as the graph's commands read it. */
-const clock = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
-
-/** A Constellation the Navigator started: its Lead is working on the brief. */
-const navigated = Effect.gen(function* () {
-  // Session commits read the wall clock; start the Clock the graph reads beside it.
-  yield* TestClock.setTime(Date.now());
-  const store = yield* EventStore;
-  yield* store.commit({
-    commandId: null,
-    decide: () =>
-      Effect.succeed([
-        DomainEvent.cases.WorkspaceRegistered.make({
-          workspace: new Workspace({
-            id: WS,
-            path: "/tmp",
-            name: "test",
-            isGitRepo: true,
-            worktreeRoot: "/tmp/trees",
-            hidden: false,
-            registeredAt: AT,
-          }),
-        }),
-        ...[NAV, WORKER].map((id) =>
-          DomainEvent.cases.SessionCreated.make({ session: session(id) })
-        ),
-      ]),
-  });
-  yield* (yield* Constellations).command(
-    { kind: "session", sessionId: NAV },
-    commandId(),
-    C.Plan.make({
-      constellationId: CID,
-      start: {
-        workspaceId: WS,
-        name: "Build",
-        leadSessionId: NAV,
-        settings: new ConstellationSettings({ navigator: true }),
-      },
-      operations: [],
-    })
-  );
-});
 
 const leadSays = Effect.fnUntraced(function* (text: string) {
   const store = yield* EventStore;
@@ -506,9 +453,11 @@ test.each([false, true])(
           expect(after.prompts.at(-1)).toContain("Call notify exactly once");
 
           const notices = notifier(store);
-          yield* notices.notify(NAV, input, commandId());
+          const requestId = commandId();
+          yield* notices.notify(NAV, input, requestId);
           yield* notices.notify(NAV, input, commandId());
           yield* finish(NAV, "completed", yield* clock);
+          yield* notifier(store).notify(NAV, input, requestId);
           yield* delivery.flush();
           const { sequence } = yield* store.model;
 

@@ -64,8 +64,11 @@ export class ReplayGroup {
   readonly workers = new Map<string, string>();
   readonly workerHosts = new Map<string, string>();
   readonly remoteTurns = new Set<string>();
-  readonly blockRevisions = new Map<string, number>();
-  readonly messages = new Map<string, { revision: number; attemptId: string | null }>();
+  readonly blocks = new Map<string, { revision: number; on: Set<string> }>();
+  readonly messages = new Map<
+    string,
+    { revision: number; attemptId: string | null; answer: boolean }
+  >();
   readonly batches: Array<Array<string>> = [];
   readonly capacity = 1;
   /** Navigator (ADR 0124): Lead Turns that ended and questions by Attempt and id. */
@@ -145,12 +148,13 @@ const questionKey = (attemptId: string, questionId: string) =>
  */
 const notificationKind = (
   g: ReplayGroup,
-  notification: import("../../../protocol/src/constellation/domain.ts").ConstellationNotification
+  notification: import("../../../protocol/src/constellation/domain.ts").ConstellationNotification,
+  rememberQuestion: boolean
 ) =>
   Match.value(notification.item).pipe(
     Match.tag("Settled", () => "settle"),
     Match.tag("Question", ({ attemptId, question, routedTo }) => {
-      g.questions.set(questionKey(attemptId, question.id), notification.id);
+      if (rememberQuestion) g.questions.set(questionKey(attemptId, question.id), notification.id);
 
       if (question.to !== "user") return "question";
 
@@ -326,15 +330,32 @@ const unblockTurn = (
 const unblockFresh = (
   g: ReplayGroup,
   attemptId: string,
-  companions: ReadonlyArray<import("../../../protocol/src/events.ts").DomainEvent>
-) =>
-  companions.some(
+  companions: ReadonlyArray<DomainEvent>,
+  queuedInputId?: string
+) => {
+  const block = g.blocks.get(attemptId);
+
+  if (block === undefined) return false;
+
+  const provesUnblock = (id: string) => {
+    const message = g.messages.get(id);
+
+    return (
+      message?.attemptId === attemptId &&
+      (message.revision > block.revision || (message.answer && block.on.size === 0))
+    );
+  };
+
+  if (queuedInputId !== undefined)
+    return g.workerHosts.get(attemptId) === g.owner && provesUnblock(queuedInputId);
+
+  return companions.some(
     (e) =>
       Predicate.isTagged(e, "WorkerInputDelivered") &&
       e.sessionId === g.workers.get(attemptId) &&
-      g.messages.get(e.id)?.attemptId === attemptId &&
-      (g.messages.get(e.id)?.revision ?? -1) > (g.blockRevisions.get(attemptId) ?? Infinity)
+      provesUnblock(e.id)
   );
+};
 
 const taskDeclaration = (
   g: ReplayGroup,
@@ -488,7 +509,11 @@ export const mapGraphEvent = (
           `TaskEdited({ task: ${g.tasks.id(task.id)}, deps: Set(${task.deps.map((id) => g.tasks.id(id)).join(", ")}), parent: ${task.parent === null ? -1 : g.tasks.id(task.parent)}, gate: ${task.kind === "gate"} })`,
           ...loopDeclaration(g, task),
         ]),
-      TaskCanceled: ({ taskId }) => record(`TaskCanceled(${g.tasks.id(taskId)})`),
+      TaskCanceled: ({ taskId }) => {
+        for (const block of g.blocks.values()) block.on.delete(taskId);
+
+        return record(`TaskCanceled(${g.tasks.id(taskId)})`);
+      },
       ProposalAccepted: ({ task }) => records(declared(g, task)),
       TaskProposed: () => [],
       ProposalDeclined: () => [],
@@ -523,15 +548,15 @@ export const mapGraphEvent = (
       ClaimApproved: ({ attemptId }) => record(`ClaimApproved(${g.attemptId(attemptId)})`),
       ClaimHandedUp: ({ attemptId }) => record(`ClaimHandedUp(${g.attemptId(attemptId)})`),
       AttemptBlocked: ({ attemptId, on, revision }) => {
-        g.blockRevisions.set(attemptId, revision);
+        g.blocks.set(attemptId, { revision, on: new Set(on) });
 
         return record(
           `AttemptBlocked({ attempt: ${g.attemptId(attemptId)}, on: Set(${on.map((id) => g.tasks.id(id)).join(", ")}) })`
         );
       },
-      AttemptUnblocked: ({ attemptId, cause }) =>
+      AttemptUnblocked: ({ attemptId, cause, queuedInputId }) =>
         record(
-          `AttemptUnblocked({ attempt: ${g.attemptId(attemptId)}, cause: ${JSON.stringify(cause)}, turn: ${unblockTurn(g, attemptId, companions)}, fresh: ${cause === "Accepted" || unblockFresh(g, attemptId, companions)} })`
+          `AttemptUnblocked({ attempt: ${g.attemptId(attemptId)}, cause: ${JSON.stringify(cause)}, turn: ${unblockTurn(g, attemptId, companions)}, fresh: ${cause === "Accepted" || unblockFresh(g, attemptId, companions, queuedInputId)} })`
         ),
       AttemptNudged: ({ attemptId }) => record(`AttemptNudged(${g.attemptId(attemptId)})`),
       AttemptAccepted: ({ attemptId, mergedHead }) =>
@@ -555,9 +580,9 @@ export const mapGraphEvent = (
         );
       },
       GatePromoted: ({ taskId }) => record(`GatePromoted(${g.tasks.id(taskId)})`),
-      NotificationQueued: ({ notification }) =>
+      NotificationQueued: ({ notification, replayedQuestion }) =>
         record(
-          `NotificationQueued({ id: ${g.notifications.id(notification.id)}, kind: ${JSON.stringify(notificationKind(g, notification))} })`
+          `NotificationQueued({ id: ${g.notifications.id(notification.id)}, kind: ${JSON.stringify(notificationKind(g, notification, replayedQuestion !== true))} })`
         ),
       LeadNotified: ({ items, leadSessionId, steered, audit }) => {
         if (new Set(items).size !== items.length)
@@ -594,6 +619,7 @@ export const mapGraphEvent = (
         g.messages.set(message.id, {
           revision: message.revision,
           attemptId: Predicate.isTagged(message.target, "Worker") ? message.target.attemptId : null,
+          answer: message.questionId !== null,
         });
 
         return answered(g, message).map((kind) => g.event(host, kind));
@@ -606,7 +632,11 @@ export const mapGraphEvent = (
         record(
           `MessageRouted({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)}, attempt: ${g.attemptId(route.attemptId)} })`
         ),
-      OperatorMessageResolved: () => [],
+      OperatorMessageResolved: ({ id }) => {
+        g.messages.delete(id);
+
+        return [];
+      },
       PeerMessage: () => [],
       NavigatorAttached: ({ sessionId, revision, kickoffTurnId }) => {
         g.navigator = sessionId;

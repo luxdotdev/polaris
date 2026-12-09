@@ -6,6 +6,7 @@ import type {
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
+import { pendingWorkerMessages } from "../heldMessages.ts";
 import { capacityBlocked, failureKindLabel } from "../failureKind.ts";
 import { loopNotificationLine } from "../loop/format.ts";
 import type { SlotSource } from "../slots.ts";
@@ -55,6 +56,15 @@ const inspectionNote = (attempt: Attempt | undefined, state: "review" | "accepte
     : ` Its inspector approved: ${said} Polaris could not merge it for you (${line(inspection.mergeRefusal)}); accept it or send it back.`;
 };
 
+const missedDelivery = (record: ConstellationRecord, attempt: Attempt | undefined) => {
+  if (attempt?.state !== "review") return "";
+  const count = pendingWorkerMessages(record, attempt).length;
+
+  return count === 0
+    ? ""
+    : ` ${count} ${count === 1 ? "message was" : "messages were"} not delivered before the Claim. Read status before reviewing.`;
+};
+
 const settledLine = (
   record: ConstellationRecord,
   task: string,
@@ -71,8 +81,10 @@ const settledLine = (
 
   if (i.state === "rejected") return sentBackLine(task, attempt);
 
-  if (i.state === "review" || i.state === "accepted")
-    return `${task}: ${i.state}.${inspectionNote(attempt, i.state)}`;
+  if (i.state === "review")
+    return `${task}: review.${inspectionNote(attempt, "review")}${missedDelivery(record, attempt)}`;
+
+  if (i.state === "accepted") return `${task}: accepted.${inspectionNote(attempt, "accepted")}`;
 
   if (i.state === "lost" && attempt !== undefined && reason !== "") {
     const n = record.graph.attempts.filter((a) => a.taskId === attempt.taskId).indexOf(attempt) + 1;

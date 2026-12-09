@@ -1,3 +1,4 @@
+import { expireOnSettlement } from "../constellation/heldMessages.ts";
 import { stopLeadGates } from "../constellation/handover/gates.ts";
 import {
   Constellation,
@@ -507,6 +508,7 @@ export const decideConstellation = (
 
   if (d.findings.length > 0) return { events: [], rejection: refusal(record, d.findings) };
   settle(d);
+  expireOnSettlement(d);
 
   const resources = Predicate.isTagged(command, "Plan")
     ? command.resources.map((resource) => DomainEvent.cases.ResourceDeclared.make({ resource }))

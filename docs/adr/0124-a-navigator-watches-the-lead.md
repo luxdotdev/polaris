@@ -59,6 +59,21 @@ only through `message_user`:
 - `update`: shown in the transcript, with no notification.
 - `decision`: puts the Navigator in Needs You and notifies the user.
 
+**Notifications follow the Navigator, not the Lead (ENG-1310).** While an open Constellation
+has a Navigator attached and started with Navigator enabled, its current Lead's Turn ends and
+its own `notify` are quiet. A Harness question still exists in the Lead transcript, but does not
+raise a banner, push, Live Activity alert or Needs You badge. A typed question routed to the user
+by escalation or fallback still reaches them, as do explicit hand-ups, pending Approvals, Secret
+Requests and a Turn waiting on Continue. Failure and Stop signals are not suppressed when the
+Lead has no Navigator. Release, detachment and Lead handover take effect from the committed
+Host feed, on the Desktop App, Mobile App and Extensions. Disabling the experimental setting
+applies to the next Constellation, as at start. None of this rewrites Session State, pending
+requests, or list membership for the Lead.
+
+A routine Watch cannot send `notify`, even if the tool is listed in a cached catalog. A Watch
+never sends a generic Turn-ended alert; the released Navigator's final `notify` is the one
+outcome alert, keyed by its Turn ID even if retried just after that Turn ends.
+
 The rest folds into a disclosure. In Developer Mode, both full transcripts show. Session State
 stays truthful (Working during a Watch Turn), and only the view hides it.
 
@@ -100,6 +115,16 @@ from one coalesced wake when it returns.
   question with the Navigator, and Clients hide it from Needs You until it is escalated, falls
   back or the Navigator is released. A field was chosen over a new event: Clients that don't
   know it ignore it and keep showing every question.
+- `notificationPolicy.ts` reads the attachment and the start setting. The Host snapshot lists
+  both, and the Host feed carries `NavigatorAttached` and `NavigatorReleased` in order behind
+  `constellation.navigator`. A Daemon without the snapshot flag keeps the previous behavior.
+  Teammates cannot subscribe to that Host feed. `shares.session-attention` gives them only a
+  `quietLead` flag scoped to the Agent Session they can already read, in its Snapshot and in
+  sequenced changes. The Daemon folds the same graph facts in order; a reconnect takes a fresh
+  Snapshot so it never applies today's flag to past Turns. It does not disclose the Navigator
+  or the graph through that feed. Even G2 uses the SDK's attention selector for auto-open, the
+  prompt, the action menu and voice answers. Mobile Home's Constellation row shows the Lead's
+  actual Session State separately from its Needs You badge.
 - The pending digest folds Lead `TurnEnded`, `TurnStarted` (Continue), and `NavigatorWatched`
   in log order. It does not depend on
   the bounded Session snapshot. Startup merges only navigated Leads' Turn facts into the graph

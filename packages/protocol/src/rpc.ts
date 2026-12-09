@@ -164,10 +164,17 @@ export const Dispatch = Rpc.make("dispatch", {
 export class SessionSummary extends Schema.Class<SessionSummary>("SessionSummary")({
   session: AgentSession,
   pendingApprovals: Schema.Array(ApprovalRequest),
+  quietLead: Schema.optionalKey(Schema.Boolean),
   lastTurnPreview: Schema.NullOr(Schema.String),
   /** Subagents still working, for Clients that announced `session.subagents`. */
   subagents: addedArray(Subagent),
 }) {}
+
+const SessionAttentionFields = {
+  sequence: Sequence,
+  sessionId: SessionId,
+  quietLead: Schema.Boolean,
+};
 
 export const HostStreamItem = Schema.TaggedUnion({
   Snapshot: {
@@ -183,6 +190,8 @@ export const HostStreamItem = Schema.TaggedUnion({
     resourceLeases: Schema.optionalKey(Schema.Array(ResourceLease)),
   },
   Event: { envelope: EventEnvelope },
+  /** The Desktop App forwards this from a Teammate’s session stream, never from subscribeHost. */
+  SessionAttention: SessionAttentionFields,
   /** Everything up to now has been sent; later items are live. */
   Synchronized: { sequence: Sequence },
 });
@@ -201,6 +210,7 @@ export const SessionStreamItem = Schema.TaggedUnion({
     session: AgentSession,
     turns: Schema.Array(TurnDetail),
     pendingApprovals: Schema.Array(ApprovalRequest),
+    quietLead: Schema.optionalKey(Schema.Boolean),
     comments: optionalArray(Comment),
     /** The session's queue, in order (capability `session.queued-turns`). */
     queuedTurns: optionalArray(QueuedTurn),
@@ -208,6 +218,8 @@ export const SessionStreamItem = Schema.TaggedUnion({
     asides: optionalArray(Aside),
   },
   Event: { envelope: EventEnvelope },
+  /** Committed attention change scoped to a Share, without Constellation details. */
+  SessionAttention: SessionAttentionFields,
   /** Ephemeral live output for an item still in progress. Not persisted, not sequenced. */
   Delta: {
     turnId: TurnId,

@@ -96,6 +96,7 @@ export const LEAD_TOOL_NAMES = [
   "answer",
   "ask",
   "message",
+  "amend_attempt",
   "loop",
   "retarget",
   "logbook_read",

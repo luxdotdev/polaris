@@ -28,6 +28,7 @@ import {
   Exit,
   Layer,
   Semaphore,
+  Scope,
   Struct,
   SubscriptionRef,
   Fiber,
@@ -47,6 +48,7 @@ import {
 import { removeTempDir } from "../../git/testing.ts";
 import { newTempDir } from "../../platform/tempDir.testing.ts";
 import { HostResources } from "../../resources/index.ts";
+import { resetAdmissionOf, watchWorkerResetEligibility } from "../../resources/workerAdmission.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { McpTokens } from "../../mcp/index.ts";
 import { McpBinding } from "../../mcp/binding.ts";
@@ -703,3 +705,64 @@ for (const outcome of ["resume", "Stop", "SendBack"] as const)
       removeTempDir(root);
     }
   });
+
+test("a paused owner Snapshot withdraws remote reset eligibility until Resume", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const root = yield* Effect.acquireRelease(
+          Effect.sync(() => newTempDir("remote-pause-", { short: true })),
+          (directory) => Effect.sync(() => removeTempDir(directory))
+        );
+
+        const services = yield* Layer.build(
+          Layer.mergeAll(
+            EventStore.layerSqlite(":memory:"),
+            TransferStorage.layer(":memory:"),
+            McpTokens.layer(`${root}/tokens.sqlite`),
+            Layer.mock(HostResources)({ acquireWorker: () => Effect.void }),
+            Layer.succeed(ConstellationOwner)(HOST)
+          )
+        );
+
+        const storage = Context.get(services, TransferStorage);
+        const store = Context.get(services, EventStore);
+
+        const layer = yield* Layer.build(
+          remoteWorkingAttemptsLayer({
+            prepare: () => Effect.die("unused"),
+            start: () => Effect.void,
+            resume: () => Effect.void,
+            failed: () => Effect.die("unexpected startup failure"),
+          }).pipe(Layer.provide(Layer.succeedContext(services)))
+        );
+
+        const workers = Context.get(layer, RemoteWorkers);
+        const attempt = draft();
+        const observed: Array<boolean> = [];
+        yield* watchWorkerResetEligibility(store, yield* Scope.Scope, (sessionId) =>
+          Effect.sync(() => {
+            observed.push(resetAdmissionOf(store, sessionId)?.eligible === true);
+          })
+        );
+
+        const publish = (state: Constellation["state"], revision: number) => {
+          const assignment = RemoteWorkerAssignment.make({
+            graph: Constellation.make(Struct.assign(graph(), { state, revision })),
+            attemptId: attempt.id,
+            repoPath: "/tmp/work",
+          });
+
+          return storage.assign(assignment).pipe(Effect.andThen(workers.assigned(assignment)));
+        };
+
+        yield* publish("running", 1);
+        expect(resetAdmissionOf(store, attempt.sessionId)?.eligible).toBe(true);
+        const afterMount = observed.length;
+        yield* publish("paused", 2);
+        expect(resetAdmissionOf(store, attempt.sessionId)?.eligible).toBe(false);
+        yield* publish("running", 3);
+        expect(observed.slice(afterMount)).toEqual([false, true]);
+      })
+    )
+  ));

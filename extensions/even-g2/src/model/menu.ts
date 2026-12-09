@@ -2,7 +2,12 @@
  * The actions menu for one Agent Session: answers to its oldest pending
  * approval, Interrupt and Continue, fixed replies, and speaking a reply.
  */
-import type { ApprovalRequest, SessionEntry, Turn } from "@polaris/sdk";
+import {
+  type ApprovalRequest,
+  attentionRequests,
+  type SessionEntry,
+  type Turn,
+} from "@polaris/sdk";
 import { clip, MAX_ROW_BYTES, MAX_ROWS } from "./sessions.ts";
 
 export type TurnStatus = Turn["status"];
@@ -54,15 +59,14 @@ export const menuFor = (
   entry: SessionEntry,
   lastTurn: TurnStatus | null
 ): ReadonlyArray<MenuItem> => {
-  const approval = entry.pendingApprovals[0];
+  const approval = attentionRequests(entry)[0];
   const { state } = entry.session;
-  const running = RUNNING.has(state) || (state === "needs-you" && approval !== undefined);
+  const pending = entry.pendingApprovals.length > 0;
+  const running = RUNNING.has(state) || (state === "needs-you" && pending);
 
   const continuable =
     !running &&
-    ((state === "needs-you" && approval === undefined) ||
-      state === "limited" ||
-      lastTurn === "interrupted");
+    ((state === "needs-you" && !pending) || state === "limited" || lastTurn === "interrupted");
 
   const items: ReadonlyArray<MenuItem> = [
     ...(approval === undefined ? [] : approvalItems(approval)),

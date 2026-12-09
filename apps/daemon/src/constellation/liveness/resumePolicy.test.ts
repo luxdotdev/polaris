@@ -1,0 +1,148 @@
+import { expect, test } from "bun:test";
+import { Command, CommandId, ConstellationId, SessionId } from "@polaris/protocol";
+import { Deferred, Effect, Exit, Scope } from "effect";
+import { LEAD } from "../../engine/constellation.testing.ts";
+import { CONTINUE_PROMPT } from "../../engine/decider.ts";
+import { Engine } from "../../engine/Engine.ts";
+import { waitUntil } from "../../engine/testing.ts";
+import { EventStore } from "../../store/EventStore.ts";
+import { paired } from "./quota.testing.ts";
+import {
+  fixture,
+  type Fixture,
+  openTurn,
+  ownerCommand,
+  plan,
+  RESET_MS,
+  run,
+  seed,
+} from "./resume.testing.ts";
+
+const continues = (f: Fixture) =>
+  f.driver.sessions.flatMap(({ turns }) =>
+    turns.filter(({ prompt }) => prompt === CONTINUE_PROMPT)
+  );
+
+const reconcile = Effect.flatMap(Engine, (engine) => engine.refreshLimitResumes ?? Effect.void);
+
+test("an expired reset report preserves the hold with an unknown reset", () =>
+  run((f) =>
+    Effect.gen(function* () {
+      yield* seed(LEAD);
+      yield* plan(paired);
+      const turnId = yield* openTurn(f, LEAD);
+      yield* f.clock.adjust(RESET_MS + 1);
+      const held = yield* f.holdLimit(LEAD, turnId);
+      expect(held.sessions.get(LEAD)?.session.limitResetsAt).toBeNull();
+      yield* reconcile;
+      yield* f.clock.adjust(RESET_MS);
+      expect(continues(f)).toHaveLength(0);
+      yield* ownerCommand(Command.cases.Continue.make({ sessionId: LEAD }));
+      yield* waitUntil(() => continues(f).length === 1);
+      expect(continues(f)[0]?.turnId).toBe(turnId);
+    })
+  ));
+
+test("a shared reset limits concurrent Harness handoffs and drains the remaining seats", () => {
+  const release = Deferred.makeUnsafe<void>();
+  let started = 0;
+  const seats = ["first", "second", "third", "fourth"];
+
+  return run(
+    (f) =>
+      Effect.gen(function* () {
+        for (const name of seats) {
+          const sessionId = SessionId.make(name);
+          yield* seed(sessionId);
+          yield* plan(paired, sessionId, ConstellationId.make(name));
+          const turnId = yield* openTurn(f, sessionId);
+          yield* f.holdLimit(sessionId, turnId);
+        }
+
+        yield* reconcile;
+        yield* f.clock.adjust(RESET_MS);
+        yield* waitUntil(() => started >= 2);
+        yield* Effect.sleep(25);
+        expect(started).toBe(2);
+        yield* Deferred.succeed(release, undefined);
+        yield* waitUntil(() => continues(f).length === seats.length);
+      }),
+    undefined,
+    ({ prompt }) =>
+      prompt !== CONTINUE_PROMPT
+        ? Effect.void
+        : Effect.sync(() => {
+            started++;
+          }).pipe(Effect.andThen(Deferred.await(release)))
+  );
+});
+
+const closeReset = (f: Fixture) =>
+  Effect.map(f.clock.currentTimeMillis, (ms) => new Date(ms + 5_000).toISOString());
+
+test("nearby resets back off and the Turn's automatic budget survives a Daemon restart", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        const first = yield* Scope.fork(yield* Scope.Scope);
+        const engine = yield* Scope.provide(f.build, first);
+
+        const turnId = yield* Effect.gen(function* () {
+          yield* seed(LEAD);
+          yield* plan(paired);
+          const id = yield* openTurn(f, LEAD);
+
+          for (const [index, delay] of [30_000, 60_000, 120_000].entries()) {
+            yield* f.holdLimit(LEAD, id, yield* closeReset(f));
+            yield* reconcile;
+            yield* f.clock.adjust(delay - 1);
+            expect(continues(f)).toHaveLength(index);
+            yield* f.clock.adjust(1);
+            yield* waitUntil(() => continues(f).length === index + 1);
+          }
+
+          yield* f.holdLimit(LEAD, id, yield* closeReset(f));
+
+          return id;
+        }).pipe(Effect.provide(engine));
+
+        yield* Scope.close(first, Exit.void);
+        yield* Effect.gen(function* () {
+          yield* reconcile;
+          yield* f.clock.adjust(300_000);
+          const store = yield* EventStore;
+          expect((yield* store.model).sessions.get(LEAD)?.session.state).toBe("limited");
+          expect(continues(f)).toHaveLength(3);
+          yield* ownerCommand(Command.cases.Continue.make({ sessionId: LEAD }));
+          yield* waitUntil(() => continues(f).length === 4);
+          expect(continues(f).map((turn) => turn.turnId)).toEqual([turnId, turnId, turnId, turnId]);
+        }).pipe(Effect.provide(yield* f.build));
+      })
+    )
+  ));
+
+test("Client commands cannot write to the Daemon's reserved receipt namespace", () =>
+  run(() =>
+    Effect.gen(function* () {
+      yield* seed(LEAD);
+      const engine = yield* Engine;
+      const store = yield* EventStore;
+      const commandId = CommandId.make("resume-at-reset:namespace-test");
+      const command = Command.cases.SetResumeAtReset.make({ sessionId: LEAD, resumeAtReset: true });
+
+      const refused = yield* Effect.flip(
+        engine.dispatch({ commandId, command, deviceLabel: "test" })
+      );
+
+      expect(refused).toMatchObject({ reason: "This command id is reserved" });
+
+      const rejectedWrite = yield* Effect.flip(
+        store.commit({ commandId, decide: () => Effect.succeed([]) })
+      );
+
+      expect(rejectedWrite.message).toContain("reserved id");
+      expect(yield* store.hasCommandReceipt(commandId)).toBe(false);
+      expect((yield* store.model).sessions.get(LEAD)?.session.resumeAtReset).toBe(false);
+    })
+  ));

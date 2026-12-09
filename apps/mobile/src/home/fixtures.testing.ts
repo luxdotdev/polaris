@@ -158,7 +158,8 @@ export const constellation = (
   leadSessionId: string,
   workspaceId = "w1",
   state: ConstellationSummary["state"] = "running",
-  navigatorSessionId: string | null = null
+  navigatorSessionId: string | null = null,
+  navigatorEnabled = navigatorSessionId !== null
 ) =>
   new ConstellationSummary({
     id: ConstellationId.make(id),
@@ -166,6 +167,7 @@ export const constellation = (
     hostId: HostId.make("h1"),
     leadSessionId: SessionId.make(leadSessionId),
     navigatorSessionId: navigatorSessionId === null ? null : SessionId.make(navigatorSessionId),
+    navigatorEnabled,
     name: id,
     state,
     createdAt: AT,

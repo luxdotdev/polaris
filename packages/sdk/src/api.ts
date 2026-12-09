@@ -30,6 +30,8 @@ export {
 
 export type { HostView, Session, SessionEntry } from "./hostView.ts";
 
+export { attentionRequests, sessionNeedsYou } from "@polaris/protocol";
+
 export type { HostEntry } from "./link.ts";
 
 export {

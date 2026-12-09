@@ -50,17 +50,22 @@ export class GraphDecision {
   reject(code: string, message: string, fix: string) {
     this.findings.push(finding(code, message, fix));
   }
-  notify(item: NotificationItem) {
+  notify(item: NotificationItem, replayedQuestion?: true) {
     const fields = this.fields();
+
+    const queued = {
+      ...fields,
+      notification: new ConstellationNotification({
+        id: `${fields.constellationId}:${fields.revision}`,
+        item,
+        queuedAt: this.ctx.now,
+      }),
+    };
+
     this.emit(
-      ConstellationEvent.cases.NotificationQueued.make({
-        ...fields,
-        notification: new ConstellationNotification({
-          id: `${fields.constellationId}:${fields.revision}`,
-          item,
-          queuedAt: this.ctx.now,
-        }),
-      })
+      ConstellationEvent.cases.NotificationQueued.make(
+        replayedQuestion === true ? { ...queued, replayedQuestion } : queued
+      )
     );
   }
 }

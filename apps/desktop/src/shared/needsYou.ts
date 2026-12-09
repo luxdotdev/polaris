@@ -41,6 +41,8 @@ export interface NeedsYouTurn {
   readonly reply: string | null;
   /** Polaris started the latest Turn for a Constellation digest: not the user's Turn. */
   readonly digestStarted?: boolean;
+  /** The shared notification policy keeps this Turn quiet (ADR 0124). */
+  readonly quiet?: boolean;
   /** Live background tasks: an Idle session with any is waiting on them, not done. */
   readonly backgroundTasks: number;
   /** The Harness will start a Turn for finished tasks' reports (`backgroundReportsPending`). */

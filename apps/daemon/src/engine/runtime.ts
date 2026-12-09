@@ -147,7 +147,7 @@ const make = Effect.gen(function* () {
   /** Each session's pending Stop deadline, by its key in `interruptTimers`. */
   const interruptKeys = new Map<SessionId, string>();
   const sessionLocks = new Map<SessionId, Semaphore.Semaphore>();
-  const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
+  const now = Effect.map(clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
 
   const serially =
     (sessionId: SessionId) =>

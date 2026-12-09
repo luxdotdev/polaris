@@ -233,8 +233,9 @@ export const registerWorkerAdmission = <E>(
 
       if (current === undefined) return false;
 
+      // An interrupted input drops its pin on leave; other inputs may still need this slot.
       return yield* Deferred.await(current.ready).pipe(
-        Effect.onError(() =>
+        Effect.tapError(() =>
           gate.withPermit(
             Effect.gen(function* () {
               if (slot === current) yield* release;

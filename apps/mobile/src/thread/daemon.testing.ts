@@ -254,6 +254,7 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
       Delta: () => undefined,
       ItemProgress: () => undefined,
       AsideDelta: () => undefined,
+      SessionAttention: () => undefined,
     });
 
     return Effect.asVoid(Queue.offer(feed, item));

@@ -94,6 +94,8 @@ export * from "./hello.ts";
 
 export * from "./notification.ts";
 
+export * from "./notificationPolicy.ts";
+
 export * from "./frame.ts";
 
 export * from "./harnesses.ts";

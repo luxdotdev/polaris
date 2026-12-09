@@ -3,16 +3,19 @@
  * own when a Constellation needs the user (`automatic`, ENG-462), which an agent's repeat joins.
  */
 import {
+  agentNotifies,
   CommandId,
   DomainEvent,
   finalWatchTriggered,
+  navigatedLead,
   SessionNotification,
   type SessionId,
+  type TurnId,
 } from "@polaris/protocol";
 import { Data, Effect, Predicate } from "effect";
-import type { ServiceError } from "../../services.ts";
+import { ServiceError } from "../../services.ts";
 import type { EventStore } from "../../store/EventStore.ts";
-import { workingTurn } from "../../store/model.ts";
+import { lastTurn, type ReadModel, workingTurn } from "../../store/model.ts";
 
 /** At most one notification per session in this long, so an agent can't flood the user. */
 export const NOTIFY_INTERVAL_MS = 30_000;
@@ -24,6 +27,7 @@ export type NotifyOutcome = Data.TaggedEnum<{
   /** Polaris told the user about this session moments ago (a question, an approval, a Claim). */
   Collapsed: Record<never, never>;
   NotFound: Record<never, never>;
+  Suppressed: Record<never, never>;
   RateLimited: { readonly retryInSeconds: number };
 }>;
 
@@ -82,6 +86,65 @@ const notifiedEvent = (
     }),
   });
 
+const quietLead = (model: ReadModel, sessionId: SessionId) => {
+  for (const { graph } of model.constellations.values())
+    if (navigatedLead(graph, graph.settings.navigator === true) === sessionId) return true;
+
+  return false;
+};
+
+const notifyTurn = (model: ReadModel, sessionId: SessionId) => {
+  const record = model.sessions.get(sessionId);
+
+  return record === undefined ? undefined : (workingTurn(record) ?? lastTurn(record));
+};
+
+const canNotify = (model: ReadModel, sessionId: SessionId) => {
+  const session = model.sessions.get(sessionId)?.session;
+
+  return (
+    session !== undefined &&
+    session.state !== "archived" &&
+    agentNotifies(quietLead(model, sessionId), notifyTurn(model, sessionId)?.trigger)
+  );
+};
+
+const suppressedAtCommit = new ServiceError({
+  service: "notify",
+  message: "The session no longer allows this notification",
+});
+
+interface Notice {
+  readonly id: CommandId;
+  readonly sessionId: SessionId;
+  readonly turnId: TurnId | undefined;
+  readonly input: NotifyInput;
+  readonly at: number;
+}
+
+/** Recheck the Turn and attachment under the commit lock; a refused notice leaves no receipt. */
+const commitNotice = (store: EventStore["Service"], notice: Notice) =>
+  store
+    .commit({
+      commandId: notice.id,
+      decide: (latest) =>
+        canNotify(latest, notice.sessionId) &&
+        notifyTurn(latest, notice.sessionId)?.id === notice.turnId
+          ? Effect.succeed([
+              notifiedEvent(notice.sessionId, notice.id, notice.input, notice.at, null),
+            ])
+          : Effect.fail(suppressedAtCommit),
+    })
+    .pipe(
+      Effect.map((commit) =>
+        Predicate.isTagged(commit, "Committed") ? NotifyOutcome.Sent() : NotifyOutcome.AlreadySent()
+      ),
+      Effect.catchIf(
+        (error) => error === suppressedAtCommit,
+        () => Effect.succeed(NotifyOutcome.Suppressed())
+      )
+    );
+
 export const notifier = (store: EventStore["Service"], now: () => number = Date.now): Notifier => {
   const lastSent = new Map<SessionId, number>();
   const lastAutomatic = new Map<SessionId, number>();
@@ -98,25 +161,28 @@ export const notifier = (store: EventStore["Service"], now: () => number = Date.
     id: CommandId
   ) {
     if (yield* store.hasCommandReceipt(id)) return NotifyOutcome.AlreadySent();
-    const record = (yield* store.model).sessions.get(sessionId);
+    const model = yield* store.model;
+    const record = model.sessions.get(sessionId);
 
     if (record === undefined || record.session.state === "archived")
       return NotifyOutcome.NotFound();
-    const turn = workingTurn(record);
+
+    if (!canNotify(model, sessionId)) return NotifyOutcome.Suppressed();
+    const turn = notifyTurn(model, sessionId);
     const at = now();
 
     if (turn !== undefined && finalWatchTriggered(turn.trigger)) {
-      const finalId = CommandId.make(`navigator-final-notify:${turn.id}`);
-
-      const committed = yield* store.commit({
-        commandId: finalId,
-        decide: () => Effect.succeed([notifiedEvent(sessionId, finalId, input, at, null)]),
+      const outcome = yield* commitNotice(store, {
+        id: CommandId.make(`navigator-final-notify:${turn.id}`),
+        sessionId,
+        turnId: turn.id,
+        input,
+        at,
       });
 
-      if (!Predicate.isTagged(committed, "Committed")) return NotifyOutcome.AlreadySent();
-      lastSent.set(sessionId, at);
+      if (NotifyOutcome.$is("Sent")(outcome)) lastSent.set(sessionId, at);
 
-      return NotifyOutcome.Sent();
+      return outcome;
     }
 
     if (within(at, lastAutomatic.get(sessionId)) || askedRecently(record.pending, at))
@@ -129,12 +195,12 @@ export const notifier = (store: EventStore["Service"], now: () => number = Date.
       });
 
     lastSent.set(sessionId, at);
-    yield* store.commit({
-      commandId: id,
-      decide: () => Effect.succeed([notifiedEvent(sessionId, id, input, at, null)]),
-    });
+    const outcome = yield* commitNotice(store, { id, sessionId, turnId: turn?.id, input, at });
 
-    return NotifyOutcome.Sent();
+    if (NotifyOutcome.$is("Suppressed")(outcome) && lastSent.get(sessionId) === at)
+      lastSent.delete(sessionId);
+
+    return outcome;
   });
 
   const automatic = Effect.fnUntraced(function* (input: AutomaticInput) {

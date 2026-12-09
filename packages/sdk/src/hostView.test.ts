@@ -3,11 +3,14 @@ import {
   AgentSession,
   ApprovalRequest,
   ConstellationId,
+  ConstellationSummary,
   DomainEvent,
   EventEnvelope,
+  HostId,
   HostStreamItem,
   RequestId,
   Sequence,
+  sessionNeedsYou,
   SessionId,
   SessionSummary,
   TurnId,
@@ -149,4 +152,84 @@ test("a Constellation worker is left out unless it needs you; its approvals stay
     view.archived.map((entry) => String(entry.session.id)),
     view.approvals.map((approval) => String(approval.id)),
   ]).toEqual([["asking", "mine"], [], ["r1"]]);
+});
+
+test("Extensions see the Lead's true Session State without a question alert until release", () => {
+  const at = "2026-12-08T00:00:00.000Z";
+  const lead = session("lead", "needs-you", at);
+  const nav = SessionId.make("nav");
+
+  const graph = new ConstellationSummary({
+    id: ConstellationId.make("graph"),
+    workspaceId: lead.workspaceId,
+    hostId: HostId.make("h1"),
+    leadSessionId: lead.id,
+    navigatorSessionId: nav,
+    navigatorEnabled: true,
+    name: "Launch",
+    state: "running",
+    createdAt: at,
+  });
+
+  const request = (kind: "command" | "question") =>
+    new ApprovalRequest({
+      id: RequestId.make(kind),
+      sessionId: lead.id,
+      turnId: TurnId.make("t1"),
+      kind,
+      title: "Choose a base",
+      detail: null,
+      options: [],
+      openedAt: at,
+    });
+
+  const snapshot = HostStreamItem.cases.Snapshot.make({
+    sequence: Sequence.make(1),
+    workspaces: [],
+    worktrees: [],
+    constellations: [graph],
+    sessions: [
+      new SessionSummary({
+        session: lead,
+        pendingApprovals: [request("question")],
+        lastTurnPreview: null,
+        subagents: [],
+      }),
+    ],
+  });
+
+  const item = (event: DomainEvent) =>
+    HostStreamItem.cases.Event.make({
+      envelope: new EventEnvelope({
+        sequence: Sequence.make(2),
+        occurredAt: at,
+        commandId: null,
+        event,
+      }),
+    });
+
+  const [entry] = viewOf([snapshot]).sessions;
+
+  if (entry === undefined) throw new Error("Filtering alerts must not hide the Lead");
+
+  expect(entry.session.state).toBe("needs-you");
+  expect(entry.pendingApprovals.map((r) => String(r.id))).toEqual(["question"]);
+  expect(sessionNeedsYou(entry)).toBe(false);
+  expect(viewOf([snapshot]).approvals).toEqual([]);
+
+  const withApproval = item(
+    DomainEvent.cases.ApprovalRequested.make({ request: request("command") })
+  );
+
+  const release = item(
+    DomainEvent.cases.NavigatorReleased.make({
+      constellationId: graph.id,
+      revision: 2,
+      sessionId: nav,
+      reason: "canceled",
+    })
+  );
+
+  expect(viewOf([snapshot, withApproval]).approvals.map((r) => String(r.id))).toEqual(["command"]);
+  expect(viewOf([snapshot, release]).approvals.map((r) => String(r.id))).toEqual(["question"]);
 });

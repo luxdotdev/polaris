@@ -346,6 +346,36 @@ export const leadTools = (
     { mutates: true }
   ),
   define(
+    "amend_attempt",
+    "Correct the brief of a working or blocked Attempt without waiting for a Claim. Records the amendment in the Task's Logbook and queues it for the worker's next Turn. It is conversation, not an approval. For a Claim already in review, use review instead.",
+    Schema.Struct({
+      task: Schema.NonEmptyString.annotate({
+        description: "The worker's short Task id or session name.",
+      }),
+      text: Schema.NonEmptyString.check(Schema.isMaxLength(4000)).annotate({
+        description:
+          "What the worker should change about its current assignment, up to 4,000 characters.",
+      }),
+    }),
+    Effect.fnUntraced(function* ({ task, text }) {
+      const attemptId = yield* resolve.attempt(task);
+
+      return yield* submit(
+        C.Message.make({
+          constellationId: binding.constellationId,
+          target: MessageTarget.cases.Worker.make({ attemptId }),
+          text,
+          amend: true,
+        })
+      );
+    }),
+    {
+      mutates: true,
+      summary: "Amendment recorded in the Logbook and queued for the worker's next Turn.",
+      next: "Continue without waiting for a Claim; use status to check delivery.",
+    }
+  ),
+  define(
     "loop",
     "Act on a Loop by its Task id: { _tag: End, reason? } stops it starting rounds, { _tag: RaiseCap, cap } lets a capped Loop run more rounds, { _tag: Recheck } reads the exit condition again after a check that did not run, { _tag: HandUp, reason } gives a stopped Loop to the user.",
     Schema.Struct({ task: TaskId, action: C.Loop.fields.action }),

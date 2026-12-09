@@ -240,3 +240,18 @@ describe("rate_limit_event", () => {
     expect(fromRateLimitEvent(spend, AT, emptyClaudeLimitContext())).toEqual([]);
   });
 });
+
+test("an out-of-range epoch leaves a reached Claude window with an unknown reset", () => {
+  const message = event({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      rateLimitType: "five_hour",
+      status: "rejected",
+      resetsAt: 9_000_000_000_000,
+    },
+  });
+
+  expect(fromRateLimitEvent(message, AT, emptyClaudeLimitContext())).toMatchObject([
+    { kind: "five-hour", status: "reached", resetsAt: null },
+  ]);
+});

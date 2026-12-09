@@ -64,7 +64,7 @@ const targetFindings = (d: GraphDecision, attemptId: AttemptId): Attempt | null 
 };
 
 /** Who an operator message is from: the user, the attached Navigator, or the Lead. */
-const sender = (d: GraphDecision) => {
+const sender = (d: GraphDecision): "user" | "navigator" | "lead" => {
   if (d.ctx.binding.kind === "user") return "user";
 
   return d.ctx.binding.sessionId === d.record.graph.navigatorSessionId ? "navigator" : "lead";
@@ -202,6 +202,34 @@ const checkNavigatorTarget = (d: GraphDecision) => {
     );
 };
 
+const checkAmendment = (d: GraphDecision, command: GraphCommand<"Message">) => {
+  const { binding } = d.ctx;
+  const { graph } = d.record;
+  const target = command.target;
+
+  if (
+    binding.kind !== "session" ||
+    binding.sessionId !== graph.leadSessionId ||
+    (command.authority !== undefined && command.authority !== "conversation")
+  )
+    d.reject(
+      "E-AUTHORITY",
+      "Only the current Lead can amend an Attempt as conversation",
+      "Use amend_attempt as the current Lead; only the user can grant approvals."
+    );
+  else if (
+    !Predicate.isTagged(target, "Worker") ||
+    !graph.attempts.some(
+      (a) => a.id === target.attemptId && (a.state === "working" || a.state === "blocked")
+    )
+  )
+    d.reject(
+      "E-AMEND-STATE",
+      "The amendment requires a working or blocked Attempt",
+      "Read status. Use message for a worker that has not started its next Attempt, or review a Claim already in review."
+    );
+};
+
 export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
   if (
     command.authority !== undefined &&
@@ -215,23 +243,30 @@ export const message = (d: GraphDecision, command: GraphCommand<"Message">) => {
     );
   const target = command.target;
 
+  if (command.amend === true) checkAmendment(d, command);
+
   if (Predicate.isTagged(target, "Navigator")) checkNavigatorTarget(d);
   const settled = Predicate.isTagged(target, "Worker") ? targetFindings(d, target.attemptId) : null;
 
   if (d.findings.length > 0) return;
   const fields = d.fields();
   const id = `${fields.constellationId}:${fields.revision}:message`;
+
+  const sent = {
+    ...fields,
+    id,
+    authority: command.authority ?? "conversation",
+    target: command.target,
+    text: command.text,
+    questionId: null,
+    actor: d.actor(),
+    by: sender(d),
+  };
+
   d.emit(
-    ConstellationEvent.cases.OperatorMessageSent.make({
-      ...fields,
-      id,
-      authority: command.authority ?? "conversation",
-      target: command.target,
-      text: command.text,
-      questionId: null,
-      actor: d.actor(),
-      by: sender(d),
-    })
+    ConstellationEvent.cases.OperatorMessageSent.make(
+      command.amend === true ? { ...sent, amend: true } : sent
+    )
   );
 
   if (settled !== null) holdForNextAttempt(d, id, settled);

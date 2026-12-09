@@ -143,8 +143,11 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
 
         const existing = working.get(attempt.id);
 
+        const eligibleAt = (graph: typeof assignment.graph, worker: typeof attempt) =>
+          graph.state !== "paused" && worker.state === "working";
+
         if (existing !== undefined) {
-          yield* existing.updateReset(attempt.state === "working");
+          yield* existing.updateReset(eligibleAt(assignment.graph, attempt));
           yield* existing.suspend;
 
           return;
@@ -170,7 +173,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         );
 
         let abandoned = false;
-        let resetAllowed = attempt.state === "working";
+        let resetAllowed = eligibleAt(assignment.graph, attempt);
 
         const mayRelease = Effect.gen(function* () {
           const current = yield* currentAssignment;
@@ -203,7 +206,8 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
             return {
               attemptId: attempt.id,
               mirrored: true,
-              eligible: !abandoned && (purpose === "native" || current.attempt.state === "working"),
+              eligible:
+                !abandoned && (purpose === "native" || eligibleAt(current.graph, current.attempt)),
             };
           }
         );
