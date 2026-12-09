@@ -1,6 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { ApprovalRequest } from "@polaris/protocol";
 import { Toaster } from "@polaris/ui";
 import { Predicate } from "effect";
@@ -296,11 +296,15 @@ test("⌘↵ in a card scrolled out of view runs nothing and brings its top into
 
 /** Every element laid out at `top`, 100 px tall, in the window: before mount, as focus reads it. */
 const placeAll = (top: number) => {
-  const spy = spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(0, top, 600, 100)
-  );
+  const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
 
-  return () => spy.mockRestore();
+  HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, top, 600, 100);
+
+  // Not spyOn: its restore leaves an own copy that shadows later Element.prototype fakes.
+  return () =>
+    own === undefined
+      ? Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect")
+      : Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", own);
 };
 
 test.each([

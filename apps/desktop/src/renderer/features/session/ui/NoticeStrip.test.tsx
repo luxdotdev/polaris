@@ -129,7 +129,8 @@ describe("the todo list in the notice strip", () => {
     fireEvent.keyDown(document.activeElement ?? list, { key: "Escape" });
 
     expect(screen.queryByTestId("todo-list")).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(toggle));
+    // A boolean: bun's diff of a DOM node dumps the whole document, seconds per poll.
+    await waitFor(() => expect(document.activeElement === toggle).toBe(true));
     expect(stops).toBe(0);
   });
 
