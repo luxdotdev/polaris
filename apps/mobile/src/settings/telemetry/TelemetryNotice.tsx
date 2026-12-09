@@ -2,13 +2,14 @@
  * The Product telemetry notice (DESIGN.md § Product telemetry T2): a row above the composer that
  * never blocks a Turn. Reports stay held until it is dismissed or the Settings page is opened.
  */
+import { Timestamp } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Pressable, Text, View } from "react-native";
+import { useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import type { HostConnection } from "../../runtime/hostConnection.ts";
-import { useHostStatus } from "../../runtime/hosts.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
-import { dismissed, NOTICE_COPY, noticeShows, turnedOff } from "./model.ts";
+import { NOTICE_COPY, noticeShows } from "./model.ts";
 import { type TelemetrySetting, useTelemetrySetting } from "./useProductTelemetry.ts";
 
 const Button = ({
@@ -35,18 +36,21 @@ const Button = ({
   );
 };
 
-/** The notice itself, given the setting; nothing once it is dismissed or every tier is off. */
+const now = () => Timestamp.make(new Date().toISOString());
+
+/** The notice for `hostId`; its choices go to every one of the owner's connected Hosts. */
 export const TelemetryNoticeView = ({
   setting,
+  hostId,
   onWhatsSent,
 }: {
   readonly setting: TelemetrySetting;
+  readonly hostId: string;
   readonly onWhatsSent: () => void;
 }) => {
   const styles = useStyles();
 
-  if (!noticeShows(setting.access)) return null;
-  const now = () => new Date().toISOString();
+  if (!noticeShows(setting.access, hostId)) return null;
 
   return (
     <View style={styles.row} accessibilityRole="summary">
@@ -60,19 +64,19 @@ export const TelemetryNoticeView = ({
         <Button label={NOTICE_COPY.whatsSent} onPress={onWhatsSent} />
         <Button
           label={NOTICE_COPY.turnOff}
-          onPress={() => void setting.update((value) => turnedOff(value, now()))}
+          onPress={() => void setting.act({ kind: "turnOff", at: now() })}
         />
         <Button
           label={NOTICE_COPY.dismiss}
           strong
-          onPress={() => void setting.update((value) => dismissed(value, now()))}
+          onPress={() => void setting.act({ kind: "dismiss", at: now() })}
         />
       </View>
     </View>
   );
 };
 
-/** The notice for the thread's Host: it reads the setting the Host relays from the Desktop App. */
+/** The notice in the thread's Host's transcript; eligibility is that Host's, the write is everyone's. */
 export const TelemetryNotice = ({
   connection,
   onWhatsSent,
@@ -80,10 +84,11 @@ export const TelemetryNotice = ({
   readonly connection: HostConnection;
   readonly onWhatsSent: () => void;
 }) => {
-  const status = useHostStatus(connection);
-  const setting = useTelemetrySetting([{ connection, status }]);
+  const setting = useTelemetrySetting(useFollowedHosts());
 
-  return <TelemetryNoticeView setting={setting} onWhatsSent={onWhatsSent} />;
+  return (
+    <TelemetryNoticeView setting={setting} hostId={connection.hostId} onWhatsSent={onWhatsSent} />
+  );
 };
 
 const useStyles = themedStyles((colours) => ({

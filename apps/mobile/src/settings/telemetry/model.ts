@@ -3,13 +3,13 @@
  * tier switches, each Host's status line and what each choice writes to the Client Setting.
  */
 import type {
-  ProductTelemetrySettings,
   TelemetryLastReport,
   TelemetryOffReason,
   TelemetryStatus,
   TelemetryTiers,
 } from "@polaris/protocol";
 import { Match } from "effect";
+import { type HostConsent, type Tier, tierState } from "./actions.ts";
 
 export const TELEMETRY_TITLE = "Product telemetry";
 
@@ -25,8 +25,6 @@ export const NOTICE_COPY = {
   turnOff: "Turn off",
   dismiss: "Dismiss",
 } as const;
-
-export type Tier = keyof TelemetryTiers;
 
 export const TIERS: ReadonlyArray<{
   readonly tier: Tier;
@@ -64,75 +62,69 @@ export const NEVER_SENT: ReadonlyArray<string> = [
   "Your account, email or IP address",
 ];
 
-/** Where the setting can be changed from the phone (see `source.ts`). */
+/** Where the setting can be changed from the phone (see `consent.ts`). */
 export type SettingAccess =
   | { readonly kind: "loading" }
-  /** No connected Host holds the setting yet (none connected, or each Daemon predates it). */
-  | { readonly kind: "unavailable" }
-  | { readonly kind: "ready"; readonly value: ProductTelemetrySettings };
+  /** None of the owner's Hosts is connected. */
+  | { readonly kind: "no-host" }
+  /** Each connected Host's Daemon predates the setting. */
+  | { readonly kind: "too-old" }
+  /** No connected Host answered with its setting. */
+  | { readonly kind: "failed" }
+  | { readonly kind: "ready"; readonly hosts: ReadonlyArray<HostConsent> };
 
-export const SETTING_UNAVAILABLE = "Change these once a host with a newer Polaris is connected.";
+/** Why the switches can't be changed: each case its own words, never shown as Off. */
+export const accessBlocked = (access: SettingAccess): string | null =>
+  Match.value(access).pipe(
+    Match.discriminatorsExhaustive("kind")({
+      loading: () => null,
+      ready: () => null,
+      "no-host": () => "Connect one of your hosts to change these.",
+      "too-old": () => "Your connected hosts need a newer Polaris to change these.",
+      failed: () => "Couldn't read these from your hosts.",
+    })
+  );
 
 /** Settings' row line: which tiers are on, for every Host. */
-export const settingLine = (access: SettingAccess): string => {
-  if (access.kind === "loading") return "Checking…";
+export const settingLine = (access: SettingAccess): string =>
+  Match.value(access).pipe(
+    Match.discriminatorsExhaustive("kind")({
+      loading: () => "Checking…",
+      "no-host": () => "No host connected",
+      "too-old": () => "Needs a newer Polaris",
+      failed: () => "Couldn't read it",
+      ready: ({ hosts }) => {
+        const states = TIERS.map(({ tier, title }) => ({ title, state: tierState(hosts, tier) }));
 
-  if (access.kind === "unavailable") return "No host to set it on";
-  const on = TIERS.flatMap(({ tier, title }) => (access.value[tier] ? [title] : []));
+        if (states.some(({ state }) => state === "mixed")) return "Differs by host";
+        const on = states.flatMap(({ title, state }) => (state === "on" ? [title] : []));
 
-  if (on.length === 0) return "Off";
+        if (on.length === 0) return "Off";
 
-  return [on[0], ...on.slice(1).map((title) => title.toLowerCase())].join(", ");
-};
-
-/** A switch flipped: the choice is explicit from now on and sticks across Channels (ADR 0142). */
-export const withTier = (
-  value: ProductTelemetrySettings,
-  tier: Tier,
-  on: boolean
-): ProductTelemetrySettings => ({ ...value, [tier]: on, explicit: true });
-
-/**
- * A Host's value with `chosen`'s tiers applied only where they turn one off: a stale choice from
- * this phone never re-enables a tier the user has since turned off elsewhere (ADR 0142).
- */
-export const withoutMore = (
-  held: ProductTelemetrySettings,
-  chosen: ProductTelemetrySettings
-): ProductTelemetrySettings => ({
-  usageMetrics: held.usageMetrics && chosen.usageMetrics,
-  crashReports: held.crashReports && chosen.crashReports,
-  cpuProfiles: held.cpuProfiles && chosen.cpuProfiles,
-  explicit: held.explicit || chosen.explicit,
-  noticeDismissedAt: held.noticeDismissedAt,
-});
-
-/** The notice's Turn off: every tier off, explicit, and the notice gone. */
-export const turnedOff = (
-  value: ProductTelemetrySettings,
-  now: string
-): ProductTelemetrySettings => ({
-  ...value,
-  usageMetrics: false,
-  crashReports: false,
-  cpuProfiles: false,
-  explicit: true,
-  noticeDismissedAt: value.noticeDismissedAt ?? now,
-});
-
-/** Dismissing the notice, or opening this page, releases the held Reports. */
-export const dismissed = (
-  value: ProductTelemetrySettings,
-  now: string
-): ProductTelemetrySettings =>
-  value.noticeDismissedAt === null ? { ...value, noticeDismissedAt: now } : value;
+        return [on[0], ...on.slice(1).map((title) => title.toLowerCase())].join(", ");
+      },
+    })
+  );
 
 const anyTier = (value: TelemetryTiers) =>
   value.usageMetrics || value.crashReports || value.cpuProfiles;
 
-/** The notice shows only while Reports are held for it and something would be sent. */
-export const noticeShows = (access: SettingAccess): boolean =>
-  access.kind === "ready" && access.value.noticeDismissedAt === null && anyTier(access.value);
+/** The notice shows while `hostId` holds Reports for it and would send something. */
+export const noticeShows = (access: SettingAccess, hostId: string): boolean => {
+  if (access.kind !== "ready") return false;
+  const host = access.hosts.find((h) => h.hostId === hostId);
+
+  return host !== undefined && host.setting.noticeDismissedAt === null && anyTier(host.tiers);
+};
+
+/** Opening the page releases held Reports wherever they are held. */
+export const anyHeld = (access: SettingAccess): boolean =>
+  access.kind === "ready" && access.hosts.some((h) => h.setting.noticeDismissedAt === null);
+
+export const EVERY_METRIC = {
+  label: "Every metric",
+  url: "https://polaris.lux.dev/docs/product-telemetry#every-metric",
+} as const;
 
 /** One Host's row on the page. */
 export type HostTelemetry =
@@ -206,6 +198,12 @@ export const sendingSummary = (hosts: ReadonlyArray<HostTelemetry>): string | nu
 
 export const LAST_REPORT_ELSEWHERE =
   "This host shows its last report only to Polaris on your computer.";
+
+/** The line under a report: queued, or a preview of what was sent; nothing for any other state. */
+export const reportNote = (sentAt: string | null): string =>
+  sentAt === null
+    ? "Queued on this host, not sent yet"
+    : "A preview of what left this host, with its installation ID hidden";
 
 /** The last report's body, indented as T1's Last report card shows it. */
 export const reportText = (report: TelemetryLastReport["report"]): string =>

@@ -19,6 +19,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Layer, Schema } from "effect";
 import { RpcTest } from "effect/rpc";
+import type { PreferenceStorage } from "../../push/preference.ts";
 import { type SettingHost, type TelemetryClient, TelemetryPageRpcs } from "./source.ts";
 
 export interface FakeTelemetryHost {
@@ -112,3 +113,15 @@ export const fakeTelemetryHost = (hostId: string, options: FakeTelemetryOptions 
 
     return fake;
   });
+
+/** Device storage in memory; share one between two consents to model an app restart. */
+export const memoryStorage = (): PreferenceStorage => {
+  let value: string | null = null;
+
+  return {
+    load: async () => value,
+    save: async (next) => {
+      value = next;
+    },
+  };
+};

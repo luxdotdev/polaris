@@ -1,4 +1,4 @@
-/** A Host's last report in a sheet: exactly what left it, or where to see it instead. */
+/** A Host's last report in a sheet: what it sent or has queued, or where to see it instead. */
 import { mobileType } from "@polaris/ui/tokens";
 import { useEffect, useState } from "react";
 import { ScrollView, Text } from "react-native";
@@ -6,11 +6,11 @@ import type { FollowedHostState } from "../../home/feed/useFollowedHosts.ts";
 import { InstrumentSheet, SheetHeader, Well } from "../../sheet/index.tsx";
 import { themedStyles } from "../../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
-import { DEV_LAST_REPORT, useDevTelemetry } from "./dev.ts";
-import { LAST_REPORT_ELSEWHERE, reportHour, reportText } from "./model.ts";
+import { devLastReport, useDevTelemetry } from "./dev.ts";
+import { LAST_REPORT_ELSEWHERE, reportHour, reportNote, reportText } from "./model.ts";
 import { type LastReportResult, readLastReport } from "./source.ts";
 
-type Loaded = LastReportResult | { readonly kind: "loading" };
+export type Loaded = LastReportResult | { readonly kind: "loading" };
 
 /** Reads `hostId`'s last report each time it is opened; null while closed. */
 export const useLastReport = (
@@ -43,7 +43,7 @@ export const useLastReport = (
 
   if (hostId === null) return null;
 
-  if (dev !== null) return DEV_LAST_REPORT;
+  if (dev !== null) return devLastReport();
 
   if (connection === null) return { kind: "failed" };
 
@@ -94,9 +94,11 @@ export const LastReportSheet = ({
               </Text>
             </ScrollView>
           </Well>
-          <Text style={styles.foot} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-            Exactly what left this host
-          </Text>
+          {report.kind === "report" ? (
+            <Text style={styles.foot} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+              {reportNote(report.sentAt)}
+            </Text>
+          ) : null}
         </>
       ) : null}
     </InstrumentSheet>
