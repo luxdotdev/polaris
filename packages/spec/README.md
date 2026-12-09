@@ -1061,9 +1061,11 @@ with, a fix the one it was recorded on.
 **Checkout and Round visibility** (ENG-1292, ADR 0129). `ScopedRecord` models the book
 selection separately from the status simulator. `visibleIn` allows the checkout's own records
 and a paired review's published Rounds, not sibling-only in-flight work or unrelated checkout
-history. Checkout identity includes its generation: `vulnerabilities/checkout.test.ts` checks that
-a replacement at the same path starts a separate book after restart. A participating Worktree keeps
-reading published history after acceptance and between Round advancement and dispatch.
+history. Checkout identity includes its generation, which checks the result of replacing a
+Worktree but does not model file identity. `vulnerabilities/checkoutIdentity.slow.test.ts` replaces
+a Worktree with Git and reopens the SQLite journal. A participating Worktree keeps reading and
+confirming published history after acceptance and between Round advancement and dispatch, including
+from a session in its subdirectory.
 `heldBy` also governs `readContents`: replay only visible
 contributions in log order, retaining the last visible suggestion and accumulating visible locations,
 proof, fingerprints and Commit links. `VulnerabilityFound` takes provenance from its Sweep;
@@ -1096,8 +1098,11 @@ a second observation does not replace the original confirmation. `afterFind` cle
 observation is verified as changed. A legacy observation can leave the display label intact but
 permanently withholds the record's observation proof. The runtime persists that proof in the
 SQLite row, without inferring it from capped locations or backfilling old rows.
-`unpairedInLoop` admits a Loop worker's Sweep started in its Attempt's Worktree after the Attempt
-began, even after it ended. `blocksLoop` counts Open records at or above the threshold unless their
+`workerSweepOrigin` stamps the Loop and Round for a worker's Sweep started in its Attempt's
+Worktree, even after the Attempt ended. `unpairedInLoop` uses that stamp, not today's checkout;
+cleanup cannot make a previously counted record disappear. Older unstamped Sweeps resolve their
+historical checkout generation in the runtime, not this model. `blocksLoop` counts Open records
+at or above the threshold unless their
 label has observation proof and is verified for this Loop; `reportedAtExit` includes verified
 Open pre-existing records and Lows. `currentVulnerabilityCount` guards the reading against a
 book change in the serialized decision, including an earlier write in its own EventStore batch.

@@ -33,7 +33,10 @@ import { unchangedCode } from "./preExisting.ts";
 import {
   checkoutBook,
   checkoutOf,
+  type CheckoutScope,
+  loopOriginOf,
   relatedSweeps,
+  sameCheckout,
   sessionCheckout,
   checkoutWorker,
 } from "./scope.ts";
@@ -69,13 +72,13 @@ const worktreeOf = (
 const scopedBook = (
   model: ReadModel,
   workspaceId: WorkspaceId,
-  worktreeId: WorktreeId | undefined,
+  checkout: CheckoutScope,
   sessionId: SessionId | null
 ) =>
   checkoutBook(
     bookIn(model, workspaceId),
-    checkoutOf(model, workspaceId, worktreeId),
-    sessionId === null ? undefined : relatedSweeps(model, workspaceId, sessionId)
+    checkout,
+    sessionId === null ? undefined : relatedSweeps(model, workspaceId, sessionId, checkout)
   );
 
 const callerSession = (caller: VulnerabilityRequest["caller"]) =>
@@ -136,6 +139,9 @@ const about =
     if (DomainEvent.guards.WorktreeRemoved(event))
       return event.workspaceId === workspaceId && event.worktreeId === worktreeId;
 
+    if (DomainEvent.guards.WorktreeDetected(event))
+      return event.worktree.workspaceId === workspaceId && event.worktree.id === worktreeId;
+
     return isVulnerabilityEvent(event) && workspaceOf(event) === workspaceId;
   };
 
@@ -150,7 +156,7 @@ export const VulnerabilitiesLive = Layer.effect(
       if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
       const selected = yield* worktreeOf(model, workspaceId, worktreeId);
 
-      return scopedBook(model, workspaceId, selected?.id, null);
+      return scopedBook(model, workspaceId, checkoutOf(model, workspaceId, selected?.id), null);
     });
 
     const agentBookAt = Effect.fnUntraced(function* (
@@ -159,9 +165,9 @@ export const VulnerabilitiesLive = Layer.effect(
       sessionId: SessionId
     ) {
       if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
-      const id = yield* sessionCheckout(model, workspaceId, sessionId);
+      const checkout = yield* sessionCheckout(model, workspaceId, sessionId);
 
-      return scopedBook(model, workspaceId, id, sessionId);
+      return scopedBook(model, workspaceId, checkout, sessionId);
     });
 
     const agentBook = (workspaceId: WorkspaceId, sessionId: SessionId) =>
@@ -179,18 +185,20 @@ export const VulnerabilitiesLive = Layer.effect(
         Effect.gen(function* () {
           if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
 
-          const worktreeId =
+          const checkout =
             sessionId === null
-              ? (yield* worktreeOf(model, workspaceId, request.worktreeId))?.id
+              ? checkoutOf(
+                  model,
+                  workspaceId,
+                  (yield* worktreeOf(model, workspaceId, request.worktreeId))?.id
+                )
               : yield* sessionCheckout(model, workspaceId, sessionId);
 
           const all = bookIn(model, workspaceId);
 
-          const checkout = checkoutOf(model, workspaceId, worktreeId);
-
           const scoped = importing
             ? checkoutBook(all, checkout)
-            : scopedBook(model, workspaceId, worktreeId, sessionId);
+            : scopedBook(model, workspaceId, checkout, sessionId);
 
           return { checkout, all, scoped };
         });
@@ -222,6 +230,11 @@ export const VulnerabilitiesLive = Layer.effect(
                 projection,
                 workspaceId,
                 ...checkout,
+                loopOrigin:
+                  paired.pairing === null &&
+                  (VulnerabilityCommand.$is("StartSweep")(request.command) || importing)
+                    ? loopOriginOf(model, workspaceId, sessionId, checkout)
+                    : null,
                 numbers: {
                   sweep: all.sweeps.size + 1,
                   vulnerability: all.vulnerabilities.size + 1,
@@ -294,18 +307,18 @@ export const VulnerabilitiesLive = Layer.effect(
 
           if (!model.workspaces.has(workspaceId)) return yield* missingWorkspace(workspaceId);
           const selected = yield* worktreeOf(model, workspaceId, worktreeId);
-          let generation = checkoutOf(model, workspaceId, selected?.id).checkoutGeneration;
-          let shown = scopedBook(model, workspaceId, selected?.id, null);
+          let checkout = checkoutOf(model, workspaceId, selected?.id);
+          let shown = scopedBook(model, workspaceId, checkout, null);
           const first = VulnerabilityFeedItem.cases.Snapshot.make({ list: listOf(shown) });
 
           const updates = live.pipe(
             Stream.mapEffect(() =>
               Effect.map(store.model, (model): Result.Result<VulnerabilityFeedItem, void> => {
-                const now = scopedBook(model, workspaceId, selected?.id, null);
-                const next = checkoutOf(model, workspaceId, selected?.id).checkoutGeneration;
+                const next = checkoutOf(model, workspaceId, selected?.id);
+                const now = scopedBook(model, workspaceId, next, null);
 
-                if (next !== generation) {
-                  generation = next;
+                if (!sameCheckout(checkout, next)) {
+                  checkout = next;
                   shown = now;
 
                   return Result.succeed(
@@ -374,9 +387,9 @@ export const VulnerabilitiesLive = Layer.effect(
           ? yield* worktreeOf(model, request.workspaceId, request.worktreeId)
           : undefined;
 
-      const worktreeId =
+      const checkout =
         session === null
-          ? selected?.id
+          ? checkoutOf(model, request.workspaceId, selected?.id)
           : yield* sessionCheckout(model, request.workspaceId, session);
 
       const root =
@@ -391,7 +404,6 @@ export const VulnerabilitiesLive = Layer.effect(
         root,
       });
 
-      const checkout = checkoutOf(model, request.workspaceId, worktreeId);
       const before = checkoutBook(bookIn(model, request.workspaceId), checkout);
 
       const after = yield* command({

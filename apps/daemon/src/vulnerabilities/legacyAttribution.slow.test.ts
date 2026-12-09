@@ -22,7 +22,14 @@ import { TWO } from "../constellation/sweeps/testing.ts";
 import { ConstellationWorktrees } from "../constellation/worktrees.ts";
 import { AT, CID, LEAD, WS } from "../engine/constellation.testing.ts";
 import { gitText } from "../git/git.ts";
-import { commitAll, HEAVY_GIT_MS, makeRepo, removeTempDir, write } from "../git/testing.ts";
+import {
+  commitAll,
+  HEAVY_GIT_MS,
+  makeRepo,
+  removeTempDir,
+  tempDir,
+  write,
+} from "../git/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { VulnerabilityCommand } from "./commands.ts";
 import { v } from "./decider.testing.ts";
@@ -142,15 +149,17 @@ const withReview = async (
   use: (db: string, root: string, history: ReadonlyArray<DomainEvent>) => Promise<void>
 ) => {
   const root = await makeRepo({ "samples.txt": "sample\n".repeat(locations.length) });
+  const outside = tempDir("polaris-legacy-observations-");
 
   try {
     const base = await gitText(root, ["rev-parse", "HEAD"]);
-    write(root, "round.txt", "A new sample line\n");
+    write(root, "round.ts", "export const sample = 42;\n");
     const head = await commitAll(root, "Add sample data");
 
-    await use(join(root, "events.sqlite"), root, review(root, base, head));
+    await use(join(outside, "events.sqlite"), root, review(root, base, head));
   } finally {
     removeTempDir(root);
+    removeTempDir(outside);
   }
 };
 
@@ -177,7 +186,7 @@ test(
             ...history,
             events.SweepStarted.make({ sweep }),
             events.VulnerabilityRecorded.make({ vulnerability: legacyRecord }),
-            legacyFound(location("round.txt", 1)),
+            legacyFound(location("round.ts", 1)),
           ]);
 
           return yield* read;

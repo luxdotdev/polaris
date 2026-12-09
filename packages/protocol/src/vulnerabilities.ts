@@ -5,7 +5,7 @@
  */
 import { Predicate, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { ConstellationId, TaskId } from "./constellation/domain.ts";
+import { ConstellationId, LoopMembership, TaskId } from "./constellation/domain.ts";
 import { NotFound, Unsupported } from "./errors.ts";
 import { Actor } from "./extensions.ts";
 import { HarnessKind } from "./harnesses.ts";
@@ -296,6 +296,8 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   worktreeId: Schema.optionalKey(WorktreeId),
   /** Checkout generation; absent on Workspace-root and legacy Sweeps. */
   checkoutGeneration: Schema.optionalKey(Schema.Int),
+  /** Linked Worktree instance observed on disk; absent on the Workspace root and older Sweeps. */
+  checkoutIdentity: Schema.optionalKey(Schema.String),
   /** The agent session that swept or imported; null for the user's import. */
   sessionId: Schema.NullOr(SessionId),
   /**
@@ -321,6 +323,10 @@ export class Sweep extends Schema.Class<Sweep>("Sweep")({
   endedAt: Schema.NullOr(Timestamp),
   /** Set when it is one side of paired Sweeps (`sweepAgreements`); null for any other Sweep. */
   pairing: optionalNullable(SweepPairing),
+  /** Durable Count membership of an unpaired Sweep; absent only on older events. */
+  loopOrigin: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ constellationId: ConstellationId, ...LoopMembership.fields }))
+  ),
 }) {}
 
 // ── Rules ───────────────────────────────────────────────────────────────────

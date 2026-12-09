@@ -42,6 +42,7 @@ import { writeUnavailable } from "./refusals.ts";
 export interface Deciding extends SweepCheckout {
   readonly book: VulnerabilityBook;
   readonly projection?: PairBook | undefined;
+  readonly loopOrigin?: Sweep["loopOrigin"];
   readonly workspaceId: WorkspaceId;
   readonly numbers?: { readonly sweep: number; readonly vulnerability: number };
   readonly preExisting?: ((locations: Vulnerability["locations"]) => boolean) | undefined;
@@ -248,6 +249,7 @@ const startSweep = (d: Deciding, { scope }: Of<"StartSweep">): Decision =>
       startedAt: d.at,
       endedAt: null,
       pairing: d.paired.pairing,
+      loopOrigin: d.loopOrigin ?? null,
     });
 
     return [

@@ -5,7 +5,7 @@ import { read as readCheckoutFile } from "../data/read.ts";
 import { git, gitTextEffect } from "../git/git.ts";
 import type { AcceptedChange } from "./baseline.ts";
 import { editedSource, linesOf } from "./labelDiff.ts";
-import { referencedModules, sourcePath } from "./labelReach.ts";
+import { jsonTarget, referencedModules, sourcePath } from "./labelReach.ts";
 import { codePath, indexModes, type Modes, regularMode, treeModes } from "./labelSnapshot.ts";
 
 type Locations = Vulnerability["locations"];
@@ -34,7 +34,7 @@ const readEdit = (cwd: string, base: string, path: string) =>
     REACH_FILE_LIMIT
   ).pipe(Effect.map((patch) => (patch === null ? undefined : editedSource(patch))));
 
-const readFlagged = (cwd: string, path: string) =>
+const readWorking = (cwd: string, path: string) =>
   Effect.promise(async () => {
     const text = await readCheckoutFile(cwd, path, REACH_FILE_LIMIT);
 
@@ -100,13 +100,14 @@ const checkoutDiff = Effect.fnUntraced(function* (
 
   if (snapshots === undefined) return undefined;
 
-  const [history, tree, index, committedNames, localNames, workingNames, untracked] =
+  const [history, tree, index, committedNames, stagedNames, localNames, workingNames, untracked] =
     yield* Effect.all(
       [
         readGit(cwd, ["merge-base", "--is-ancestor", base, head]),
         readGit(cwd, ["ls-tree", "-rz", base]),
         readGit(cwd, ["ls-files", "-v", "--stage", "-z"]),
         readGit(cwd, [...names, base, head, "--"]),
+        readGit(cwd, [...names, "--cached", head, "--"]),
         readGit(cwd, [...names, head, "--"]),
         readGit(cwd, [...names, base, "--"]),
         readGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]),
@@ -119,6 +120,7 @@ const checkoutDiff = Effect.fnUntraced(function* (
     tree === null ||
     index === null ||
     committedNames === null ||
+    stagedNames === null ||
     localNames === null ||
     workingNames === null ||
     untracked === null
@@ -127,27 +129,32 @@ const checkoutDiff = Effect.fnUntraced(function* (
 
   const { modes: indexed, visible, flagged } = indexModes(index);
   const committed = changedPaths(committedNames);
+  const staged = changedPaths(stagedNames);
   const local = changedPaths(localNames);
   const working = changedPaths(workingNames);
 
   snapshots.push({ head, paths: committed });
-  const changed = new Set([...snapshots.flatMap(({ paths }) => [...paths]), ...local, ...flagged]);
+
+  const changed = new Set([
+    ...snapshots.flatMap(({ paths }) => [...paths]),
+    ...staged,
+    ...local,
+    ...flagged,
+  ]);
 
   // An unflagged working version that equals base contributes no additional reach.
-  const checkout = new Set([
-    ...flagged,
-    ...[...local].filter((path) => !committed.has(path) || working.has(path)),
-  ]);
+  const checkout = new Set([...flagged, ...[...local].filter((path) => working.has(path))]);
 
   return {
     tracked: treeModes(tree),
     visible,
     changed,
     snapshots,
+    staged,
     checkout,
     flagged,
     indexed,
-    untrackedSource: untracked.split("\0").some(sourcePath),
+    untracked: untracked !== "",
   };
 });
 
@@ -169,102 +176,96 @@ const COMPLETE: ReadonlySet<string> = new Set();
 
 const REACH_CALLERS = 48;
 
-type Caller = {
-  readonly path: string;
-  readonly text: string | undefined;
-  readonly paths: Modes;
-};
+const REACH_FILES = 96;
 
 type CheckoutDiff = NonNullable<Effect.Success<ReturnType<typeof checkoutDiff>>>;
 
-const readCallers = Effect.fnUntraced(function* (
-  cwd: string,
-  base: string,
-  diff: CheckoutDiff,
-  callers: ReadonlyArray<string>
-) {
-  const committed = yield* Effect.forEach(diff.snapshots, ({ head, paths }) => {
-    const sources = callers.filter((path) => paths.has(path));
+type ReadSource = (path: string) => Effect.Effect<string | undefined>;
 
-    if (sources.length === 0) return Effect.succeed([]);
-
-    return readGit(cwd, ["ls-tree", "-rz", head]).pipe(
-      Effect.flatMap((tree) => {
-        const modes = treeModes(tree ?? "");
-
-        return Effect.forEach(
-          sources,
-          (path) => {
-            const source = regularMode(modes.get(path))
-              ? readBlob(cwd, head, path, REACH_FILE_LIMIT)
-              : Effect.succeed(undefined);
-
-            return Effect.map(source, (text) => ({ path, text, paths: modes }));
-          },
-          { concurrency: 4 }
-        );
-      })
-    );
-  });
-
-  const working = yield* Effect.forEach(
-    callers.filter((path) => diff.checkout.has(path)),
-    (path) => {
-      const source = !regularMode(diff.indexed.get(path))
-        ? Effect.succeed(undefined)
-        : diff.flagged.has(path)
-          ? readFlagged(cwd, path)
-          : readEdit(cwd, base, path);
-
-      return Effect.map(source, (text) => ({ path, text, paths: diff.indexed }));
-    },
-    { concurrency: 4 }
-  );
-
-  return [...committed.flat(), ...working];
-});
-
-const readReach = (
-  api: Awaited<ReturnType<typeof import("../rules/patterns/native.ts").loadAstGrep>>,
-  callers: ReadonlyArray<Caller>
-): ReadonlySet<string> | undefined => {
-  if (callers.reduce((size, { text }) => size + (text?.length ?? 0), 0) > 8 * REACH_FILE_LIMIT)
-    return undefined;
-  const modules = new Set<string>();
-
-  for (const { path, text, paths } of callers) {
-    if (text === undefined || text.includes("\0")) return undefined;
-    const refs = referencedModules(api, path, text, paths);
-
-    if (refs === undefined) return undefined;
-
-    for (const target of refs) modules.add(target);
-  }
-
-  return modules;
+type Scan = {
+  readonly api: Awaited<ReturnType<typeof import("../rules/patterns/native.ts").loadAstGrep>>;
+  readonly reached: Set<string>;
+  filesLeft: number;
+  charsLeft: number;
 };
 
-/** Unknown callers withhold attribution for JS/TS locations, not unrelated location kinds. */
-const changedReach = Effect.fnUntraced(function* (
-  cwd: string,
-  base: string,
-  diff: CheckoutDiff,
-  candidates: ReadonlyArray<string>
+const scanReach = Effect.fnUntraced(function* (
+  scan: Scan,
+  roots: ReadonlySet<string>,
+  modes: Modes,
+  read: ReadSource
 ) {
-  if (!candidates.some(sourcePath)) return COMPLETE;
-  const callers = [...diff.changed].filter(sourcePath);
+  const pending = new Set(roots);
 
-  if (diff.untrackedSource || callers.length > REACH_CALLERS) return undefined;
+  for (const path of pending) {
+    if (!sourcePath(path) && !jsonTarget(path)) return false;
 
-  if (callers.length === 0) return COMPLETE;
+    if (scan.filesLeft === 0 || !regularMode(modes.get(path))) return false;
+    scan.filesLeft -= 1;
+    const text = yield* read(path);
+
+    if (text === undefined || text.includes("\0") || text.length > scan.charsLeft) return false;
+    scan.charsLeft -= text.length;
+
+    if (jsonTarget(path)) continue;
+    const targets = yield* Effect.try(() => referencedModules(scan.api, path, text, modes));
+
+    if (targets === undefined) return false;
+
+    for (const target of targets) {
+      scan.reached.add(target);
+      pending.add(target);
+    }
+  }
+
+  return true;
+});
+
+/** Unbounded reach cannot verify any Code location. */
+const changedReach = Effect.fnUntraced(function* (cwd: string, base: string, diff: CheckoutDiff) {
+  if (diff.untracked || diff.changed.size > REACH_CALLERS) return undefined;
+
+  if (diff.changed.size === 0) return COMPLETE;
+
+  if ([...diff.changed].some((path) => !sourcePath(path))) return undefined;
 
   const api = yield* Effect.tryPromise(async () =>
     (await import("../rules/patterns/native.ts")).loadAstGrep()
   );
 
-  const edits = yield* readCallers(cwd, base, diff, callers);
+  const scan: Scan = {
+    api,
+    reached: new Set(),
+    filesLeft: REACH_FILES,
+    charsLeft: 8 * REACH_FILE_LIMIT,
+  };
 
-  return yield* Effect.try(() => readReach(api, edits));
+  for (const { head, paths } of diff.snapshots) {
+    if (paths.size === 0) continue;
+    const tree = yield* readGit(cwd, ["ls-tree", "-rz", head]);
+
+    if (tree === null) return undefined;
+
+    const complete = yield* scanReach(scan, paths, treeModes(tree), (path) =>
+      readBlob(cwd, head, path, REACH_FILE_LIMIT)
+    );
+
+    if (!complete) return undefined;
+  }
+
+  const staged = yield* scanReach(scan, diff.staged, diff.indexed, (path) =>
+    readBlob(cwd, "", path, REACH_FILE_LIMIT)
+  );
+
+  if (!staged) return undefined;
+
+  const working = yield* scanReach(scan, diff.checkout, diff.indexed, (path) =>
+    diff.checkout.has(path) && !diff.flagged.has(path)
+      ? readEdit(cwd, base, path)
+      : readWorking(cwd, path)
+  );
+
+  return working ? scan.reached : undefined;
 });
 
 /** Unverified baselines, locations and evidence of changed reach cannot earn the label. */
@@ -295,15 +296,17 @@ export const unchangedCode = Effect.fnUntraced(function* (
       regularMode(diff.tracked.get(path)) && diff.visible.has(path) && !diff.changed.has(path)
   );
 
-  const reach = yield* changedReach(cwd, base, diff, candidates).pipe(
+  const reach = yield* changedReach(cwd, base, diff).pipe(
     Effect.timeoutOption("2 seconds"),
     Effect.map(Option.getOrUndefined),
     Effect.orElseSucceed(() => undefined)
   );
 
+  if (reach === undefined) return () => false;
+
   const files = new Map(
     yield* Effect.forEach(
-      candidates.filter((path) => (reach === undefined ? !sourcePath(path) : !reach.has(path))),
+      candidates.filter((path) => !reach.has(path)),
       (path) => Effect.map(checkoutLines(cwd, base, path), (lines) => [path, lines] as const),
       { concurrency: 4 }
     )
