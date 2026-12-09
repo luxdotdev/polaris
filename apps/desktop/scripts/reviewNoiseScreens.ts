@@ -149,9 +149,13 @@ const launch = () =>
 
 const openReview = async (page: Page) => {
   await page.getByRole("radio", { name: /^Orchestrate/ }).click();
-  await page.getByRole("button", { name: /^Jump to/ }).click();
+  await page.getByRole("button", { name: /^Go anywhere/ }).click();
   await page.keyboard.type("Double the limit");
-  await page.getByTestId("jump-item").filter({ hasText: "Double the limit" }).first().waitFor();
+  await page
+    .getByTestId("mission-control-row")
+    .filter({ hasText: "Double the limit" })
+    .first()
+    .waitFor();
   await page.keyboard.press("Meta+Enter");
   await page.getByTestId("session-review").waitFor();
   await page.getByTestId("review-tab-changes").click();

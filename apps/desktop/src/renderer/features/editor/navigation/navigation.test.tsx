@@ -164,7 +164,7 @@ describe("the workspace symbol search", () => {
   test("asks as you type and opens the chosen symbol", async () => {
     const seen: string[] = [];
     openSymbolSearch("file");
-    // The dialog's portal is the jump menu's; its results are what this file adds.
+    // The dialog's portal is Mission Control's; its results are what this file adds.
     render(
       <Command shouldFilter={false}>
         <SymbolResults

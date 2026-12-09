@@ -1,6 +1,6 @@
 /**
  * The Command Palette (⇧⌘P; DESIGN.md, Command Palette; Paper L5): its own card,
- * separate from the jump menu. A "›" field, Recent first on an empty query, then
+ * separate from Mission Control. A "›" field, Recent first on an empty query, then
  * the focused file's commands, the Workspace's and the app's. ↑↓ move, ↵ runs,
  * Tab and ⇧Tab jump between groups, esc closes; a "…" command asks its follow-up here.
  */
@@ -212,7 +212,7 @@ export const PaletteBody = ({ onClose }: StepProps) => {
   );
 };
 
-/** Rendered only while open, like the jump menu, so no closing layer takes the next Escape. */
+/** Rendered only while open, like Mission Control, so no closing layer takes the next Escape. */
 export const CommandPalette = () => {
   const open = useNav((s) => s.paletteOpen);
   const { setPaletteOpen } = useShellActions();

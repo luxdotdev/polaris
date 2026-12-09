@@ -1,0 +1,194 @@
+/*
+ * Mission Control's header (DESIGN.md, Mission Control: Rocket motion). Only transform, opacity
+ * and background-position move, in steps(); all of it is still under Reduce Motion.
+ */
+:root,
+[data-theme="dark"] {
+  --mc-banner: url("../../../../../../../design/assets/mission-control/banner-dark.svg");
+  --mc-stars: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" shape-rendering="crispEdges"><rect x="3" y="5" width="1" height="1" fill="%23686a72"/><rect x="21" y="2" width="1" height="1" fill="%23686a72"/><rect x="12" y="17" width="2" height="2" fill="%23bcd3ff"/><rect x="27" y="23" width="1" height="1" fill="%23686a72"/><rect x="6" y="28" width="1" height="1" fill="%23686a72"/></svg>');
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --mc-banner: url("../../../../../../../design/assets/mission-control/banner-light.svg");
+    --mc-stars: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" shape-rendering="crispEdges"><rect x="3" y="5" width="1" height="1" fill="%23a4a6ac"/><rect x="21" y="2" width="1" height="1" fill="%23a4a6ac"/><rect x="12" y="17" width="2" height="2" fill="%234f82e8"/><rect x="27" y="23" width="1" height="1" fill="%23a4a6ac"/><rect x="6" y="28" width="1" height="1" fill="%23a4a6ac"/></svg>');
+  }
+}
+
+[data-theme="light"] {
+  --mc-banner: url("../../../../../../../design/assets/mission-control/banner-light.svg");
+  --mc-stars: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" shape-rendering="crispEdges"><rect x="3" y="5" width="1" height="1" fill="%23a4a6ac"/><rect x="21" y="2" width="1" height="1" fill="%23a4a6ac"/><rect x="12" y="17" width="2" height="2" fill="%234f82e8"/><rect x="27" y="23" width="1" height="1" fill="%23a4a6ac"/><rect x="6" y="28" width="1" height="1" fill="%23a4a6ac"/></svg>');
+}
+
+/* rocket45d-{dark,light}.svg's palette; the accent is Starlight in both. */
+.mc-px-outline {
+  fill: light-dark(#17181a, #0a0d1a);
+}
+
+.mc-px-hull {
+  fill: light-dark(#ffffff, #f4f5f7);
+}
+
+.mc-px-shade {
+  fill: light-dark(#dde3ee, #c9d0e0);
+}
+
+.mc-px-accent {
+  fill: var(--color-starlight);
+}
+
+.mc-px-window {
+  fill: #161b36;
+}
+
+.mc-px-flame {
+  fill: #e07f5f;
+}
+
+.mc-px-core {
+  fill: #f2c27a;
+}
+
+.mc-art {
+  shape-rendering: crispEdges;
+}
+
+.mc-banner {
+  width: 366px;
+  height: 31px;
+  background: var(--mc-banner) no-repeat 0 0 / 100% 100%;
+  image-rendering: pixelated;
+}
+
+/* The 132px flight lane: stars drift down-left a tile at a time, one pixel per step. */
+.mc-lane {
+  position: relative;
+  width: 132px;
+  height: 44px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.mc-stars {
+  position: absolute;
+  inset: 0;
+  background-image: var(--mc-stars);
+  background-size: 32px 32px;
+  animation: mc-stars 8s steps(32) infinite;
+}
+
+@keyframes mc-stars {
+  from {
+    background-position: 0 0;
+  }
+
+  to {
+    background-position: -32px 32px;
+  }
+}
+
+.mc-streak {
+  position: absolute;
+  display: block;
+  fill: var(--color-text-faint);
+  opacity: 0;
+  animation: mc-streak 1.2s steps(8) infinite;
+}
+
+.mc-streak[data-streak="1"] {
+  animation-duration: 1.6s;
+  animation-delay: -0.5s;
+}
+
+.mc-streak[data-streak="2"] {
+  animation-duration: 1.4s;
+  animation-delay: -0.9s;
+}
+
+@keyframes mc-streak {
+  0% {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+
+  70% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: translate(-32px, 32px);
+    opacity: 0;
+  }
+}
+
+.mc-rocket {
+  position: absolute;
+  top: 0;
+  left: 44px;
+  width: 44px;
+  height: 44px;
+  animation: mc-bob 2s steps(4) infinite alternate;
+}
+
+.mc-rocket > svg {
+  position: absolute;
+  inset: 0;
+}
+
+@keyframes mc-bob {
+  from {
+    transform: translateY(0);
+  }
+
+  to {
+    transform: translateY(4px);
+  }
+}
+
+/* The flame's second frame shows every other beat: a fill swap by opacity, steps(1). */
+.mc-flame-alt {
+  opacity: 0;
+  animation: mc-flicker 0.24s steps(1) infinite;
+}
+
+@keyframes mc-flicker {
+  0% {
+    opacity: 0;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+.mc-cursor {
+  animation: mc-blink 1.06s steps(1) infinite;
+}
+
+@keyframes mc-blink {
+  0% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0;
+  }
+}
+
+/* The window is hidden: nothing steps. */
+[data-mission-control][data-paused]
+  :is(.mc-stars, .mc-streak, .mc-rocket, .mc-flame-alt, .mc-cursor) {
+  animation-play-state: paused;
+}
+
+/* Reduce Motion: rocket level, flame lit, no streaks, cursor solid. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduce-motion="false"])
+    :is(.mc-stars, .mc-streak, .mc-rocket, .mc-flame-alt, .mc-cursor) {
+    animation: none;
+  }
+}
+
+[data-reduce-motion="true"] :is(.mc-stars, .mc-streak, .mc-rocket, .mc-flame-alt, .mc-cursor) {
+  animation: none;
+}

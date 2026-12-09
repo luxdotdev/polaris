@@ -190,7 +190,7 @@ export interface PaletteEntry {
 export interface KeyBinding {
   readonly id: CommandId;
   readonly title: string;
-  /** Accelerators; the first is the one menus and hints show. Empty: menu or jump menu only. */
+  /** Accelerators; the first is the one menus and hints show. Empty: menu or Mission Control only. */
   readonly keys: ReadonlyArray<string>;
   /** It asks for more (a dialog, picker or confirmation) before it runs; titles end in "…". */
   readonly needsInput?: boolean;
@@ -357,7 +357,7 @@ export const KEYMAP: ReadonlyArray<KeyBinding> = [
   ...VIEW_BINDINGS,
   {
     id: "jump.open",
-    title: "Jump to…",
+    title: "Go anywhere…",
     needsInput: true,
     keys: ["CmdOrCtrl+K", "K"],
     menu: "Go",

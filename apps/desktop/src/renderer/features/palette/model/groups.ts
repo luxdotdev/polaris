@@ -6,7 +6,7 @@
  */
 import type { CommandGroup } from "../../../../shared/keymap.ts";
 import type { PaletteCommand } from "../../../routes/commands.ts";
-import { itemScore, rank } from "../../jump/ranking.ts";
+import { itemScore, rank } from "./ranking.ts";
 
 export type GroupKey = "recent" | CommandGroup;
 

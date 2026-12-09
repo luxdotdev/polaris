@@ -36,7 +36,7 @@ export interface AppState {
   readonly sessions: Readonly<Record<string, SessionModel>>;
   /** The density step, for the few sizes that are numbers rather than CSS tokens (tiles). */
   readonly density: Density;
-  /** The theme setting ("system" follows macOS); the jump menu's toggle reads it. */
+  /** The theme setting ("system" follows macOS); Mission Control's toggle reads it. */
   readonly theme: ThemeSource;
   /** Each Host's Constellations, folded from its feed (features/constellation). */
   readonly constellations: Readonly<Record<string, ConstellationsModel>>;

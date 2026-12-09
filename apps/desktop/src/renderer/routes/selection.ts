@@ -97,7 +97,7 @@ export interface NavState {
   readonly folder: FolderRoute | null;
   readonly settings: SettingsRoute | null;
   readonly topBar: TopBarMode;
-  /** Sessions and Workspaces opened lately, newest first (`recentKey`), for the jump menu. */
+  /** Sessions and Workspaces opened lately, newest first (`recentKey`), for Mission Control. */
   readonly recent: ReadonlyArray<string>;
   /** The session last open in each Workspace (`workspaceKey`), restored on switching back. */
   readonly lastSession: Readonly<Record<string, SessionId>>;

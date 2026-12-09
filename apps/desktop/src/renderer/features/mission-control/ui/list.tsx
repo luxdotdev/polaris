@@ -1,0 +1,246 @@
+/**
+ * The list: the empty query's sections, or a query's results. Each row has the focus diamond,
+ * its glyph, the title, where it lives and its meta lane; a Lead nests its needs-you workers.
+ */
+import type { SessionId } from "@polaris/protocol";
+import { Celestial, cn, sessionCelestial } from "@polaris/ui";
+import type { ReactNode } from "react";
+import { useApp } from "../../../shell/hooks.ts";
+import { matchSpans } from "../model/ranking.ts";
+import { type MissionItem, type Section, SECTION_LABELS } from "../model/types.ts";
+import { metaTone, rowDetail, rowMeta, WORKER_ASK } from "./copy.ts";
+import { HOST_PLACE, WORKSPACE_PLACE } from "./items.ts";
+import type { Row } from "./rows.ts";
+
+const SessionMark = ({
+  hostKey,
+  sessionId,
+  lead,
+}: {
+  readonly hostKey: string;
+  readonly sessionId: SessionId;
+  readonly lead: boolean;
+}) => {
+  const entry = useApp((s) => s.hostModels[hostKey]?.sessions.get(sessionId));
+
+  if (entry === undefined) return <span className="size-4 shrink-0" />;
+  const { session } = entry;
+
+  return (
+    <Celestial
+      body={sessionCelestial(session.celestial, lead)}
+      harness={session.harness}
+      size={16}
+      working={session.state === "working"}
+      dormant={session.state === "dormant"}
+    />
+  );
+};
+
+const placeGlyph = (item: Extract<MissionItem, { kind: "place" }>) => {
+  if (item.placeId === HOST_PLACE) return "@";
+
+  if (item.placeId.startsWith(`${WORKSPACE_PLACE}:`)) return "#";
+
+  return "›";
+};
+
+const GLYPH: Partial<Record<MissionItem["kind"], string>> = { action: ">", "dead-end": "+" };
+
+const Mark = ({ item }: { readonly item: MissionItem }) => {
+  if (item.kind === "session" || item.kind === "lead") {
+    return (
+      <SessionMark hostKey={item.hostKey} sessionId={item.sessionId} lead={item.kind === "lead"} />
+    );
+  }
+
+  const glyph = GLYPH[item.kind] ?? (item.kind === "place" ? placeGlyph(item) : "");
+
+  return (
+    <span className="text-text-subtle flex size-4 shrink-0 items-center justify-center font-mono text-[12px] leading-4">
+      {glyph}
+    </span>
+  );
+};
+
+/** The title with the query's words in strong. */
+const Title = ({ text, query }: { readonly text: string; readonly query: string }) => {
+  const parts: Array<ReactNode> = [];
+  let from = 0;
+
+  for (const [start, end] of matchSpans(query, text)) {
+    parts.push(text.slice(from, start));
+    parts.push(
+      <b key={start} className="text-text-strong font-medium">
+        {text.slice(start, end)}
+      </b>
+    );
+    from = end;
+  }
+
+  parts.push(text.slice(from));
+
+  return <>{parts}</>;
+};
+
+const TONE = {
+  "needs-you": "text-needs-you-text",
+  failed: "text-failed-text",
+  subtle: "text-text-subtle",
+} as const;
+
+interface RowProps {
+  readonly row: Row;
+  readonly focused: boolean;
+  readonly query: string;
+  readonly now: number;
+  readonly onHover: (id: string) => void;
+  readonly onOpen: (row: Row) => void;
+}
+
+const RowView = ({ row, focused, query, now, onHover, onOpen }: RowProps) => {
+  const { item, worker } = row;
+  const title = worker?.title ?? item.title;
+  const detail = worker === undefined ? rowDetail(item) : "";
+  const meta = worker === undefined ? rowMeta(item, now) : WORKER_ASK[worker.ask];
+  const tone = worker === undefined ? metaTone(item) : "needs-you";
+
+  return (
+    <div
+      id={row.domId}
+      role="option"
+      aria-selected={focused}
+      tabIndex={-1}
+      data-testid="mission-control-row"
+      data-row-id={row.id}
+      onPointerEnter={() => onHover(row.id)}
+      // The prompt keeps focus: a press must not move it.
+      onMouseDown={(event) => {
+        event.preventDefault();
+        onOpen(row);
+      }}
+      className={cn(
+        "h-row mx-1.5 flex shrink-0 cursor-default items-center gap-2.5 rounded-[7px] pr-4 pl-3.5",
+        focused && "bg-fill-selected"
+      )}
+    >
+      <span
+        className={cn(
+          "w-3.5 shrink-0 font-mono text-[11px] leading-[14px]",
+          focused ? "text-text-strong" : "text-text-faint"
+        )}
+        aria-hidden
+      >
+        {focused ? "◆" : "◇"}
+      </span>
+      {worker === undefined ? null : (
+        <span className="border-hairline -ml-1 h-full w-3 shrink-0 border-l" aria-hidden />
+      )}
+      {worker === undefined ? (
+        <Mark item={item} />
+      ) : (
+        <span className="text-needs-you-text shrink-0 font-mono text-[11px] leading-[14px]">
+          {worker.taskId}
+        </span>
+      )}
+      <span className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
+        <span
+          className={cn("text-body truncate", focused ? "text-text-strong" : "text-text-default")}
+        >
+          <Title text={title} query={query} />
+        </span>
+        {detail === "" ? null : (
+          <span className="text-text-subtle shrink-0 truncate font-mono text-[11px] leading-[14px]">
+            {detail}
+          </span>
+        )}
+      </span>
+      {meta === "" ? null : (
+        <span
+          className={cn("shrink-0 text-right font-mono text-[11px] leading-[14px]", TONE[tone])}
+        >
+          {meta}
+        </span>
+      )}
+    </div>
+  );
+};
+
+const Label = ({ children }: { readonly children: ReactNode }) => (
+  <div className="text-text-subtle px-5 pt-2.5 pb-1 font-mono text-[11px] leading-[14px] tracking-[0.06em] whitespace-nowrap uppercase">
+    {children}
+  </div>
+);
+
+export interface ListProps {
+  readonly sections: ReadonlyArray<Section> | null;
+  readonly rows: ReadonlyArray<Row>;
+  readonly focusedId: string | null;
+  readonly query: string;
+  readonly now: number;
+  readonly onHover: (id: string) => void;
+  readonly onOpen: (row: Row) => void;
+  readonly onPointerMove: () => void;
+  readonly onScroll: () => void;
+  readonly empty: string;
+}
+
+export const List = ({
+  sections,
+  rows,
+  focusedId,
+  query,
+  now,
+  onHover,
+  onOpen,
+  onPointerMove,
+  onScroll,
+  empty,
+}: ListProps) => {
+  const view = (row: Row) => (
+    <RowView
+      key={row.id}
+      row={row}
+      focused={row.id === focusedId}
+      query={query}
+      now={now}
+      onHover={onHover}
+      onOpen={onOpen}
+    />
+  );
+
+  const body =
+    rows.length === 0 ? (
+      <div className="text-caption text-text-subtle px-5 py-3">{empty}</div>
+    ) : sections === null ? (
+      rows.map(view)
+    ) : (
+      sections.map((section) => (
+        <div
+          key={section.id}
+          role="group"
+          aria-label={SECTION_LABELS[section.id]}
+          className="flex flex-col"
+        >
+          <Label>
+            {SECTION_LABELS[section.id]}
+            {section.overflow > 0 ? ` · +${section.overflow}` : null}
+          </Label>
+          {rows.filter((row) => row.section === section.id).map(view)}
+        </div>
+      ))
+    );
+
+  return (
+    <div
+      id="mission-control-list"
+      role="listbox"
+      aria-label="Places"
+      onPointerMove={onPointerMove}
+      onScroll={onScroll}
+      className="flex min-h-0 flex-col overflow-y-auto pt-1.5 pb-2.5"
+    >
+      {body}
+    </div>
+  );
+};

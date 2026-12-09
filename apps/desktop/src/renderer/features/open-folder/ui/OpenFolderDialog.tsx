@@ -178,7 +178,7 @@ const Body = ({ onHighlight }: Pick<BrowserProps, "onHighlight">) => {
   );
 };
 
-/** Rendered only while open, like the jump menu (routes/keyboard.ts: Escape from state). */
+/** Rendered only while open, like Mission Control (routes/keyboard.ts: Escape from state). */
 export const OpenFolderDialog = () => {
   const open = useNav((s) => s.folder !== null);
   const { closeFolder } = useShellActions();
