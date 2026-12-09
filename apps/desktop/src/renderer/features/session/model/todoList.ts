@@ -1,7 +1,8 @@
 /**
  * The agent's todo list in the notice strip (DESIGN.md, The composer): the Turn in flight's
  * latest `Plan` item, which every Harness driver makes from its list (Claude Code's TodoWrite,
- * Codex's plan updates, OpenCode's todowrite). Gone once every item is done or the Turn ends.
+ * Codex's and ACP agents' plan updates, Antigravity's update_steps, OpenCode's todowrite).
+ * Gone once every item is done or the Turn ends.
  */
 import type { TurnItem, TurnStatus } from "@polaris/protocol";
 import { Predicate } from "effect";
