@@ -505,6 +505,12 @@ module constellations_test {
     .then(leadTurnEnd(2)).then(watchCeiling).expect(view.watches == 1 and view.unwatched == Set() and safety)
     .then(leadTurnEnd(3)).then(messageNavigator).then(prepareWatchSteer(4, 9, 0))
     .then(sendWatchSteer).then(settleWatchSteer("accepted")).expect(view.watches == 2 and view.watched == Set(1, 2, 3) and safety)
+  run emptyAndRiderLeadEndsDoNotWakeTest = navigated
+    .then(leadTurnEndKind(1, 0, false, "empty")).then(leadTurnEndKind(2, 0, false, "rider"))
+    .then(watchCeiling).expect(view.watches == 0 and view.unwatched == Set(2) and safety)
+    .then(messageNavigator).then(watch).then(launchWatch)
+    .expect(view.watches == 1 and view.watched == Set(2) and safety)
+    .then(watchCeiling).expect(view.watches == 1 and safety)
   run continuedLeadTurnJoinsOnlyAfterItEndsAgainTest = navigated.then(leadTurnEnd(1)).then(leadTurnReopen(1))
     .then(messageNavigator).then(watch).then(launchWatch).expect(view.watches == 1 and view.watched == Set() and safety)
     .then(leadTurnEndAt(1, 10)).then(watchCeiling).expect(view.watches == 1 and safety)

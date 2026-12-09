@@ -182,9 +182,11 @@ const attachFirstTurn = (
 const attachLeadTurn = (
   mapped: Map<ReplayGroup, Array<string>>,
   groups: Map<string, ReplayGroup>,
-  turn: import("../../../protocol/src/domain.ts").Turn,
+  endedEvent: typeof DomainEvent.cases.TurnEnded.Type,
   host: string
 ) => {
+  const { turn } = endedEvent;
+
   for (const group of groups.values()) {
     if (
       group.navigator === turn.sessionId &&
@@ -192,7 +194,7 @@ const attachLeadTurn = (
       group.navigatorTurn === turn.id
     )
       group.navigatorTurn = null;
-    const ended = group.isGraph ? mapLeadTurnEnd(group, turn, host) : [];
+    const ended = group.isGraph ? mapLeadTurnEnd(group, endedEvent, host) : [];
 
     if (ended.length > 0) mapped.set(group, [...(mapped.get(group) ?? []), ...ended]);
   }
@@ -256,7 +258,7 @@ const mapBatchEvents = (
       attachFirstTurn(mapped, groups, event.turn, batch.hostId);
       attachWatchTurn(mapped, groups, event.turn, batch.hostId, true, batch.context?.commanded);
     } else if (DomainEvent.guards.TurnEnded(event)) {
-      attachLeadTurn(mapped, groups, event.turn, batch.hostId);
+      attachLeadTurn(mapped, groups, event, batch.hostId);
       attachWatchTurn(mapped, groups, event.turn, batch.hostId, false);
     } else if (DomainEvent.guards.SessionNotified(event)) {
       attachFinalWatchNotify(mapped, groups, event, batch.hostId);

@@ -14,7 +14,8 @@ Handover commits `LeadHandoverRequested` and returns immediately, including a ca
 
 With a Navigator attached (ADR 0124), ended Lead Turns accumulate in a separate digest. A
 question routed to the Navigator, escalation, direct Lead message or reply, handover, Loop stop or completion wakes
-it; alone, routine Turns wait until 30 minutes from the first pending end. Nonblocking signals
+it; routine news waits until 30 minutes from the first eligible end. An empty end adds nothing;
+a digest-triggered status reply without news rides the next Watch but does not arm one. Nonblocking signals
 use the short debounce and a blocking question skips it. A due window that cannot start or steer
 a Turn waits for the Navigator's next Session event with no repeating timer. A standalone Watch
 commits `NavigatorWatched` and `TurnStarted` together. A steer first commits its intent and exact
@@ -26,8 +27,8 @@ refresh rechecks that it is still the interrupted Turn, commits Continue and lau
 a restart marker. Even a cut before Harness launch does not receipt the window again. Completion releases authority immediately and retains a final standalone Watch;
 subsequent Lead Turns are not included, and recovery does not repeat a final notification already
 recorded. The digest, signals and clock derive from persisted events;
-a restart does not move the deadline. The Lead's own digest and its `ConstellationDigest` trigger
-are unchanged. Clients without `constellation.navigator` receive both triggers as null
+a restart does not move the deadline. The Lead's own send-backs, answers and Logbook notes stay
+in history and are not queued back to the Lead as digest news. Clients without `constellation.navigator` receive both triggers as null
 (`engine/triggerCompat.ts`).
 
 An attached Lead asks the user through `ask`. `proseBackstop.ts` checks pending Lead replies

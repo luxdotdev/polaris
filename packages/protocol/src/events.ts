@@ -167,7 +167,11 @@ export const DomainEvent = Schema.TaggedUnion({
    * server (capability `session.interrupt-requested`). Folded into `Turn.interruptUnconfirmedAt`.
    */
   InterruptUnconfirmed: { sessionId: SessionId, turnId: TurnId, at: Timestamp },
-  TurnEnded: { turn: Turn },
+  TurnEnded: {
+    turn: Turn,
+    /** The Daemon observed the reply preview; older ends defaulted a missing preview to null. */
+    replyPreviewKnown: Schema.optionalKey(Schema.Literal(true)),
+  },
 
   /** A Harness spawned a Subagent in a Turn (capability `session.subagents`). */
   SubagentStarted: { subagent: Subagent },

@@ -26,6 +26,7 @@ export const endTurn = (
   checkpoint: { readonly ref: string; readonly commit: string } | null = null
 ): DomainEvent =>
   DomainEvent.cases.TurnEnded.make({
+    replyPreviewKnown: true,
     turn: patchTurn(
       turn,
       checkpoint === null
@@ -83,7 +84,8 @@ const asFolded = (event: DomainEvent, record: SessionRecord | undefined): Domain
     event,
     {
       TurnStarted: ({ turn }) => DomainEvent.cases.TurnStarted.make({ turn: folded(turn) }),
-      TurnEnded: ({ turn }) => DomainEvent.cases.TurnEnded.make({ turn: folded(turn) }),
+      TurnEnded: (ended) =>
+        DomainEvent.cases.TurnEnded.make({ ...ended, turn: folded(ended.turn) }),
     },
     () => event
   );

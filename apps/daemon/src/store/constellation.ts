@@ -23,6 +23,7 @@ import {
   Task,
 } from "@polaris/protocol";
 import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
+import { leadAlreadyKnows } from "../constellation/delivery/leadDigest.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
@@ -539,10 +540,11 @@ export const foldConstellation = (
       });
     },
     NotificationQueued: (e) => {
-      graph = new Constellation({
-        ...graphData(graph),
-        pendingNotifications: [...graph.pendingNotifications, e.notification],
-      });
+      if (!leadAlreadyKnows(next, e))
+        graph = new Constellation({
+          ...graphData(graph),
+          pendingNotifications: [...graph.pendingNotifications, e.notification],
+        });
       next = {
         ...next,
         notifications: new Map([...next.notifications, [e.notification.id, e.notification]]),

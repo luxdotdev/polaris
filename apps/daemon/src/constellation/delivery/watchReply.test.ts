@@ -19,20 +19,23 @@ import { deliverLocalInput } from "./local.ts";
 import { pendingInputs } from "./messages.ts";
 import { finish, wait, world } from "./testing.ts";
 
-const finishReply = Effect.fnUntraced(function* (turnId: TurnId) {
+const finishReply = Effect.fnUntraced(function* (turnId: TurnId, silent = false) {
   const store = yield* EventStore;
-  yield* store.commit({
-    commandId: null,
-    decide: () =>
-      Effect.succeed([
-        DomainEvent.cases.TurnItemCompleted.make({
-          sessionId: LEAD,
-          turnId,
-          subagentId: null,
-          item: TurnItem.cases.AssistantMessage.make({ id: "reply", text: "All results match." }),
-        }),
-      ]),
-  });
+
+  if (!silent)
+    yield* store.commit({
+      commandId: null,
+      decide: () =>
+        Effect.succeed([
+          DomainEvent.cases.TurnItemCompleted.make({
+            sessionId: LEAD,
+            turnId,
+            subagentId: null,
+            item: TurnItem.cases.AssistantMessage.make({ id: "reply", text: "All results match." }),
+          }),
+        ]),
+    });
+
   const now = yield* Clock.currentTimeMillis;
   yield* finish(LEAD, "completed", new Date(now).toISOString());
 });
@@ -63,7 +66,11 @@ const replySetup = Effect.gen(function* () {
   return { store, working, input, revision: record.graph.revision };
 });
 
-const expectReplyWatch = Effect.fnUntraced(function* (w: ReturnType<typeof world>, turnId: TurnId) {
+const expectReplyWatch = Effect.fnUntraced(function* (
+  w: ReturnType<typeof world>,
+  turnId: TurnId,
+  silent = false
+) {
   const delivery = yield* ConstellationDelivery;
   yield* delivery.start();
   yield* TestClock.adjust(2_000);
@@ -71,12 +78,18 @@ const expectReplyWatch = Effect.fnUntraced(function* (w: ReturnType<typeof world
 
   const watches = w.turns.filter((turn) => turn.sessionId === NAV && watchTriggered(turn.trigger));
   expect(watches.map((turn) => turn.trigger)).toMatchObject([{ leadTurnIds: [turnId] }]);
-  expect(watches[0]?.prompt).toContain("All results match.");
+  expect(watches[0]?.prompt).toContain(
+    silent ? "The Lead ended without a message." : "All results match."
+  );
 });
 
-test.each(["before", "after"] as const)(
-  "a Navigator input steered into a working Lead wakes it when the receipt lands %s the Turn end",
-  async (receipt) => {
+test.each([
+  { receipt: "before", silent: false },
+  { receipt: "after", silent: false },
+  { receipt: "after", silent: true },
+] as const)(
+  "a Navigator input wakes it when the receipt lands $receipt the Lead Turn end (silent: $silent)",
+  async ({ receipt, silent }) => {
     const w = world();
     await w.run(
       Effect.gen(function* () {
@@ -89,7 +102,7 @@ test.each(["before", "after"] as const)(
           effects.steer(id, text, turnId).pipe(
             Effect.tap((accepted) =>
               accepted && receipt === "after"
-                ? finishReply(working.id).pipe(Effect.orDie)
+                ? finishReply(working.id, silent).pipe(Effect.orDie)
                 : Effect.void
             ),
             Effect.provideService(EventStore, store)
@@ -101,7 +114,7 @@ test.each(["before", "after"] as const)(
         );
 
         if (receipt === "before") yield* finishReply(working.id);
-        yield* expectReplyWatch(w, working.id);
+        yield* expectReplyWatch(w, working.id, silent);
         expect(w.steers).toHaveLength(1);
 
         const envelopes = yield* store.readConstellationEvents({

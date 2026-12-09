@@ -106,7 +106,10 @@ const turn = (
   trigger: TurnTrigger | null = null,
   endedAt: string | null = null,
   overrides: Partial<
-    Pick<Turn, "status" | "finalWatchInterrupted" | "interruptRequestedAt" | "prompt">
+    Pick<
+      Turn,
+      "status" | "finalWatchInterrupted" | "interruptRequestedAt" | "prompt" | "replyPreview"
+    >
   > = {}
 ) =>
   new Turn({
@@ -270,6 +273,39 @@ test("a Navigator replays as attached once, never the Lead, and released with th
         ]),
       ]),
       false,
+    ],
+  ]);
+});
+
+test("an empty end or rider cannot justify a standalone Watch even at the ceiling", async () => {
+  const ended = batch([
+    E.TurnEnded.make({
+      replyPreviewKnown: true,
+      turn: turn("empty", lead, null, time, { replyPreview: null }),
+    }),
+    E.TurnEnded.make({
+      replyPreviewKnown: true,
+      turn: turn(
+        "rider",
+        lead,
+        TurnTrigger.cases.ConstellationDigest.make({ constellationId }),
+        time,
+        { replyPreview: "The plan is unchanged." }
+      ),
+    }),
+  ]);
+
+  const replay = (...events: ConstellationTrace["batches"]) =>
+    decodeConstellationTrace(
+      JSON.stringify(trace([batch([...started, attached]), ended, ...events]))
+    );
+
+  await expectVerdicts([
+    ["nothing sets the ceiling", replay(batch(watch("extra", ["rider"]))), false],
+    [
+      "a real wake includes the rider but not the empty end",
+      replay(batch([direct]), batch(watch("direct", ["rider"], true, time))),
+      true,
     ],
   ]);
 });

@@ -5,6 +5,10 @@ import type { DomainEvent } from "../../../protocol/src/events.ts";
 import type { TurnTrigger } from "../../../protocol/src/turnTrigger.ts";
 import type { ConstellationEvent } from "../../../protocol/src/constellation/events.ts";
 import { LEAD_QUESTION_ATTEMPT_ID } from "../../../protocol/src/constellation/domain.ts";
+import {
+  isWatchNews,
+  leadTurnContent,
+} from "../../../../apps/daemon/src/constellation/delivery/watchContent.ts";
 
 /** Quint strings have no escape syntax; encode arbitrary text injectively as UTF-16 hex. */
 export const quintText = (text: string): string =>
@@ -63,7 +67,12 @@ export class ReplayGroup {
   readonly questions = new Map<string, string>();
   readonly endedLeadTurns = new Set<string>();
   readonly navigatorInputs = new Set<string>();
+  readonly inFlightLeadInputs = new Set<string>();
   readonly replyStarts = new Set<string>();
+  readonly replyTurns = new Set<string>();
+  newsRevision = 0;
+  coveredNewsRevision = 0;
+  watchPreparation: { revision: number; snapshotRevision: number } | null = null;
   lead: string | null = null;
   navigator: string | null = null;
   navigatorTurn: string | null = null;
@@ -261,10 +270,25 @@ const preparedSteer = (g: ReplayGroup, e: WatchedEvent) => {
 };
 
 const watched = (g: ReplayGroup, e: WatchedEvent) => {
-  if (e.steered && e.phase === "prepared") return preparedSteer(g, e);
+  if (e.steered && e.phase === "prepared") {
+    if (e.prefix !== undefined)
+      g.watchPreparation = { revision: e.revision, snapshotRevision: e.prefix.snapshotRevision };
 
-  if (e.steered && (e.phase !== undefined || e.preparedRevision !== undefined))
+    return preparedSteer(g, e);
+  }
+
+  if (e.steered && (e.phase !== undefined || e.preparedRevision !== undefined)) {
+    const prepared = g.watchPreparation;
+
+    if (prepared !== null && prepared.revision === e.preparedRevision) {
+      if (e.phase !== "refused") g.coveredNewsRevision = prepared.snapshotRevision;
+      g.watchPreparation = null;
+    }
+
     return `WatchSteerSettled({ key: ${steerKey(g, e, e.preparedRevision ?? -1)}, outcome: ${JSON.stringify(e.phase ?? "accepted")} })`;
+  }
+
+  g.coveredNewsRevision = e.revision;
 
   return `NavigatorWatched({ navigator: ${g.sessions.id(e.navigatorSessionId)}, turns: ${watchTurns(g, e.leadTurnIds)}, steered: ${e.steered}, watch: ${e.steered ? -1 : g.turns.id(e.turnId)}, at: ${watchClock(e)}, retry: ${e.preparedRevision ?? -1} })`;
 };
@@ -376,6 +400,8 @@ export const mapGraphEvent = (
   )
     throw new Error("replay requires an earlier ConstellationStarted");
   g.isGraph = true;
+
+  if (isWatchNews(event)) g.newsRevision = event.revision;
   const records = (kinds: ReadonlyArray<string>) => kinds.map((kind) => g.event(host, kind));
   const record = (kind: string) => records([kind]);
 
@@ -430,9 +456,14 @@ export const mapGraphEvent = (
 
         if (g.navigator === null || g.lead !== sessionId || !g.navigatorInputs.has(id))
           return record(delivered);
+        g.inFlightLeadInputs.delete(id);
 
-        if (turnId !== undefined)
+        if (turnId !== undefined) {
+          g.replyTurns.add(JSON.stringify([sessionId, turnId]));
+
           return records([delivered, `LeadReplyInput(${g.turns.id(turnId)})`]);
+        }
+
         g.replyStarts.add(JSON.stringify([sessionId, at]));
 
         return record(delivered);
@@ -527,7 +558,12 @@ export const mapGraphEvent = (
           `AttemptRecoveryContinued({ attempt: ${g.attemptId(attemptId)}, interruption: ${g.interruptions.id(interruptionId)} })`
         ),
       OperatorMessageSent: (message) => {
-        if (message.by === "navigator") g.navigatorInputs.add(message.id);
+        if (message.by === "navigator") {
+          g.navigatorInputs.add(message.id);
+
+          if (g.navigator !== null && Predicate.isTagged(message.target, "Lead"))
+            g.inFlightLeadInputs.add(message.id);
+        }
 
         if (Predicate.isTagged(message.target, "Navigator")) {
           if (message.detectedQuestion !== undefined)
@@ -555,8 +591,9 @@ export const mapGraphEvent = (
         ),
       OperatorMessageResolved: () => [],
       PeerMessage: () => [],
-      NavigatorAttached: ({ sessionId }) => {
+      NavigatorAttached: ({ sessionId, revision }) => {
         g.navigator = sessionId;
+        g.coveredNewsRevision = revision;
 
         return record(`NavigatorAttached(${g.sessions.id(sessionId)})`);
       },
@@ -686,18 +723,31 @@ export const mapFirstTurn = (g: ReplayGroup, turn: Turn, host: string): Array<st
 };
 
 /** A Lead Turn joins the digest. */
-export const mapLeadTurnEnd = (g: ReplayGroup, turn: Turn, host: string): Array<string> => {
+export const mapLeadTurnEnd = (
+  g: ReplayGroup,
+  event: typeof DomainEvent.cases.TurnEnded.Type,
+  host: string
+): Array<string> => {
+  const { turn } = event;
+
   if (g.navigator === null || g.lead !== turn.sessionId || turn.endedAt === null) return [];
 
   if (host !== g.owner)
     throw new Error("A Lead Turn was not committed by the Constellation's owner");
 
+  const reply =
+    g.replyStarts.has(JSON.stringify([turn.sessionId, turn.startedAt])) ||
+    g.replyTurns.has(JSON.stringify([turn.sessionId, turn.id]));
+
+  const content = leadTurnContent(event, g.newsRevision > g.coveredNewsRevision);
+
+  if (content === "empty" && !reply && g.inFlightLeadInputs.size === 0) return [];
   g.endedLeadTurns.add(turn.id);
 
   return [
     g.event(
       host,
-      `LeadTurnEnded({ id: ${g.turns.id(turn.id)}, at: ${Date.parse(turn.endedAt)}, reply: ${g.replyStarts.has(JSON.stringify([turn.sessionId, turn.startedAt]))} })`
+      `LeadTurnEnded({ id: ${g.turns.id(turn.id)}, at: ${Date.parse(turn.endedAt)}, reply: ${reply}, ceiling: ${content === "ceiling"} })`
     ),
   ];
 };

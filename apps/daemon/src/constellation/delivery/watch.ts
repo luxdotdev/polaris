@@ -54,8 +54,8 @@ export const watchWindow = (record: ConstellationRecord): number | null => {
 
   const replies = [];
 
-  for (const { endedAt, reply } of pending.values()) {
-    firstEnd = Math.min(firstEnd, Date.parse(endedAt));
+  for (const { endedAt, reply, ceiling } of pending.values()) {
+    if (ceiling) firstEnd = Math.min(firstEnd, Date.parse(endedAt));
 
     if (reply) replies.push({ at: endedAt });
   }

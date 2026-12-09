@@ -28,6 +28,13 @@ shows the pending count. The next wake takes the pending Lead Turns, the last as
 and the changes since the previous watch. If no signal arrives, the first pending Turn sets a
 30-minute ceiling. New Turns cannot move it, and a Daemon restart preserves it.
 
+A Lead Turn without a reply, reportable graph changes or input from the Navigator does not
+join the digest. A digest-triggered status reply without reportable changes joins the next
+Watch Turn but does not set the ceiling. The Lead's own plans, dispatches, send-backs, answers,
+messages to workers and Logbook notes are not standalone news. They remain in history; a
+send-back or answer by the Lead is not queued back to that Lead. A direct message to the
+Navigator is a separate signal, not a routine status reply (ENG-1294).
+
 These signals can wake the Navigator before the ceiling:
 
 - A user question routed to the Navigator. A blocking question skips the debounce.

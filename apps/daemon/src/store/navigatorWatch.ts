@@ -1,6 +1,13 @@
 /** What the Navigator is owed, folded from graph and Lead Session events (ADR 0124). */
-import type { ConstellationEvent, SessionId, Turn, TurnId } from "@polaris/protocol";
+import {
+  type ConstellationEvent,
+  type DomainEvent,
+  MessageTarget,
+  type SessionId,
+  type TurnId,
+} from "@polaris/protocol";
 import { Predicate } from "effect";
+import { isWatchNews, leadTurnContent } from "../constellation/delivery/watchContent.ts";
 
 type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
 
@@ -26,6 +33,11 @@ export interface NavigatorWatch {
   readonly pending: ReadonlyMap<TurnId, PendingLeadTurn>;
   /** Exact Lead Turns that took a Navigator input, or their start times on older receipts. */
   readonly replyInputs: ReadonlySet<string>;
+  /** Navigator inputs to the Lead whose receipt may still land after a Turn ends. */
+  readonly inFlightInputs: ReadonlySet<string>;
+  /** Latest reportable graph change and the latest prefix it was possible to deliver in. */
+  readonly newsRevision: number;
+  readonly coveredNewsRevision: number;
   /** Typed user questions filed by the Lead, and Lead ends checked as apparent questions. */
   readonly filed: ReadonlySet<TurnId>;
   readonly detected: ReadonlySet<string>;
@@ -44,6 +56,7 @@ export interface NavigatorWatch {
 interface PendingLeadTurn {
   readonly endedAt: string;
   readonly reply: boolean;
+  readonly ceiling: boolean;
 }
 
 const replyStartKey = (sessionId: SessionId, at: string) => JSON.stringify([sessionId, at]);
@@ -89,16 +102,26 @@ const signalOf = (event: ConstellationEvent, at: string): NavigatorSignal | null
 };
 
 /** A Turn end is a Session fact, not a Constellation revision. */
-export const foldEndedLeadTurn = (watch: NavigatorWatch, turn: Turn): NavigatorWatch => {
-  const { id, endedAt } = turn;
+export const foldEndedLeadTurn = (
+  watch: NavigatorWatch,
+  event: typeof DomainEvent.cases.TurnEnded.Type
+): NavigatorWatch => {
+  const { id, endedAt, sessionId, startedAt } = event.turn;
 
   if (endedAt === null || watch.watched.has(id) || watch.pending.has(id)) return watch;
 
   const reply =
-    watch.replyInputs.has(replyTurnKey(turn.sessionId, id)) ||
-    watch.replyInputs.has(replyStartKey(turn.sessionId, turn.startedAt));
+    watch.replyInputs.has(replyTurnKey(sessionId, id)) ||
+    watch.replyInputs.has(replyStartKey(sessionId, startedAt));
 
-  return { ...watch, pending: new Map(watch.pending).set(id, { endedAt, reply }) };
+  const content = leadTurnContent(event, watch.newsRevision > watch.coveredNewsRevision);
+
+  if (content === "empty" && !reply && watch.inFlightInputs.size === 0) return watch;
+
+  return {
+    ...watch,
+    pending: new Map(watch.pending).set(id, { endedAt, reply, ceiling: content === "ceiling" }),
+  };
 };
 
 /** Continue reopens the same Turn ID: only its next end can join the digest. */
@@ -151,6 +174,7 @@ const coverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatch 
     asked,
     signals,
     revision: prefix.snapshotRevision,
+    coveredNewsRevision: prefix.snapshotRevision,
   };
 };
 
@@ -165,6 +189,7 @@ const recoverSteer = (watch: NavigatorWatch, intent: SteerIntent): NavigatorWatc
     pending,
     watched,
     revision: wake ? watch.revision : snapshotRevision,
+    coveredNewsRevision: snapshotRevision,
     recoveredSteer: wake
       ? { revision: intent.event.revision, turns: replies, questionKeys, signalRevisions }
       : null,
@@ -221,6 +246,7 @@ const covered = (watch: NavigatorWatch, event: WatchedEvent): NavigatorWatch | n
     pending: new Map([...watch.pending].filter(([id]) => !seen.has(id))),
     watched: new Set([...watch.watched, ...seen]),
     revision: event.revision,
+    coveredNewsRevision: event.revision,
     signals: new Map(),
     asked: new Map(),
     recoveredSteer: null,
@@ -232,13 +258,16 @@ type OperatorMessage = Extract<ConstellationEvent, { _tag: "OperatorMessageSent"
 
 const foldReplyInput = (
   watch: NavigatorWatch,
-  { sessionId, at, turnId }: Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>
+  { id, sessionId, at, turnId }: Extract<ConstellationEvent, { _tag: "WorkerInputDelivered" }>
 ): NavigatorWatch => {
   const key = turnId === undefined ? replyStartKey(sessionId, at) : replyTurnKey(sessionId, turnId);
   const ended = turnId === undefined ? undefined : watch.pending.get(turnId);
+  const inFlightInputs = new Set(watch.inFlightInputs);
+  inFlightInputs.delete(id);
 
   return {
     ...watch,
+    inFlightInputs,
     replyInputs: new Set([...watch.replyInputs, key]),
     pending:
       ended === undefined || turnId === undefined
@@ -288,6 +317,13 @@ const foldActiveWatch = (
       }),
     };
 
+  if (
+    Predicate.isTagged(event, "OperatorMessageSent") &&
+    event.by === "navigator" &&
+    MessageTarget.guards.Lead(event.target)
+  )
+    return { ...watch, inFlightInputs: new Set([...watch.inFlightInputs, event.id]) };
+
   const signal = signalOf(event, at);
 
   return signal === null
@@ -306,6 +342,9 @@ export const foldNavigatorWatch = (
     return {
       pending: new Map(),
       replyInputs: new Set(),
+      inFlightInputs: new Set(),
+      newsRevision: event.revision,
+      coveredNewsRevision: event.revision,
       steer: null,
       recoveredSteer: null,
       refusedAfterSequence: null,
@@ -329,5 +368,7 @@ export const foldNavigatorWatch = (
       ? { ...watch, final: { sessionId: event.sessionId, at } }
       : null;
 
-  return foldActiveWatch(watch, event, at, lead, sent);
+  const latest = isWatchNews(event) ? { ...watch, newsRevision: event.revision } : watch;
+
+  return foldActiveWatch(latest, event, at, lead, sent);
 };

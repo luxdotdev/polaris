@@ -726,7 +726,7 @@ export const foldLeadTurn = (model: ReadModel, event: WatchTurnEvent): ReadModel
       continue;
 
     const watch = DomainEvent.guards.TurnEnded(event)
-      ? foldEndedLeadTurn(record.watch, turn)
+      ? foldEndedLeadTurn(record.watch, event)
       : foldReopenedLeadTurn(record.watch, turn.id);
 
     if (watch !== record.watch)
