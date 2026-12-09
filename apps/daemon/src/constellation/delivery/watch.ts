@@ -26,10 +26,7 @@ export const pendingUserQuestions = (record: ConstellationRecord) => {
  */
 export const watchPending = (record: ConstellationRecord) => {
   const turnEnds = [...(record.watch?.pending ?? [])]
-    .sort(
-      ([, a], [, b]) =>
-        Date.parse(a.endedAt) - Date.parse(b.endedAt) || a.endSequence - b.endSequence
-    )
+    .sort(([, a], [, b]) => a.endSequence - b.endSequence)
     .map(([turnId, { endedAt }]) => ({ turnId, endedAt }));
 
   const signals = [...(record.watch?.signals.values() ?? [])];

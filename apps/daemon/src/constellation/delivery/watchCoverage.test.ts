@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { DomainEvent } from "@polaris/protocol";
 import { Clock, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { CID } from "../../engine/constellation.testing.ts";
@@ -124,4 +125,54 @@ test("a later journaled Lead end wins when an older reply is promoted at the sam
   } finally {
     removeTempDir(dir);
   }
+});
+
+test("a backwards Host clock step does not reverse the Watch's Lead Turn order", async () => {
+  const w = world();
+  const newest = "Newest journal entry from B.";
+
+  await w.run(
+    Effect.gen(function* () {
+      yield* kickoff;
+      yield* (yield* ConstellationDelivery).start();
+      const at = yield* Clock.currentTimeMillis;
+      const first = yield* endWith("Older journal entry from A.");
+      const steppedBack = at - 10_000;
+
+      yield* TestClock.setTime(steppedBack);
+      yield* send(LEAD, "Check the latest result.");
+
+      const second = yield* endWith(newest);
+
+      if (first === undefined || second === undefined)
+        throw new Error("Expected both ended Lead Turns");
+
+      const store = yield* EventStore;
+
+      const events = yield* store.readEvents({
+        after: 0,
+        upTo: (yield* store.model).sequence,
+        sessionId: LEAD,
+        eventTypes: ["TurnEnded"],
+      });
+
+      const ends = events.flatMap(({ event }) =>
+        DomainEvent.guards.TurnEnded(event) ? [event.turn] : []
+      );
+
+      expect(ends.map(({ id, endedAt }) => [id, endedAt])).toEqual([
+        [first.id, new Date(at).toISOString()],
+        [second.id, new Date(steppedBack).toISOString()],
+      ]);
+
+      yield* advance(NAVIGATOR_DIGEST_CEILING_MS - 1);
+      expect(watches(w)).toHaveLength(0);
+      yield* advance(1);
+      expect(watches(w)).toHaveLength(1);
+      const watch = watches(w)[0]!;
+
+      expect(watch.prompt).toContain(`The Lead's last message:\n${newest}`);
+      expect(watch.trigger).toMatchObject({ leadTurnIds: [first.id, second.id] });
+    })
+  );
 });
