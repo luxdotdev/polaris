@@ -22,6 +22,7 @@ const KNOWN_HARNESS_TUPLE = [
   "copilot",
   "cursor",
   "fx",
+  "muse",
 ] as const satisfies ReadonlyArray<KnownHarnessKind>;
 
 export const TELEMETRY_HARNESSES = [...KNOWN_HARNESS_TUPLE, CUSTOM_CATALOGUE_VALUE] as const;

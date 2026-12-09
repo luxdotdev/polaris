@@ -184,7 +184,7 @@ Each row names one JSON field path, its schema type (with inclusive upper histog
 | `environment.harnesses` | array | `usageMetrics` | Detected Harness versions installed on this Host. |
 | `environment.hostCountBucket` | enum (1 \| 2-3 \| 4-7 \| 8+) | `usageMetrics` | Bucketed count of Hosts connected to a Client (1, 2-3, 4-7, 8+). |
 | `environment.thirdPartyExtensionCount` | integer (>= 0) | `usageMetrics` | Count of paired third-party Extensions (never their names). |
-| `environment.harnesses[].harness` | enum (8 values, e.g. claude, codex, opencode) | `usageMetrics` | Harness kind from HARNESS_CATALOGUE, or custom. |
+| `environment.harnesses[].harness` | enum (9 values, e.g. claude, codex, opencode) | `usageMetrics` | Harness kind from HARNESS_CATALOGUE, or custom. |
 | `environment.harnesses[].version` | semver / date-version | `usageMetrics` | Installed Harness CLI version (semver or YYYY.MM.DD); blank for custom Harnesses. |
 | `histograms.ttftMs` | histogram (ms; buckets: 100, 250, 500, 1000, 2000, 5000, 10000, 30000, 60000, +Inf) | `usageMetrics` | Time to first token on Agent Session Turns. |
 | `histograms.tokensPerSec` | histogram (tok/s; buckets: 5, 10, 20, 40, 60, 80, 100, 150, 200, 300, 500, +Inf) | `usageMetrics` | Output tokens per second measured over active generation time. |
@@ -196,8 +196,8 @@ Each row names one JSON field path, its schema type (with inclusive upper histog
 | `histograms.eventLoopLagMs` | histogram (ms; buckets: 1, 5, 10, 25, 50, 100, 250, 500, 1000, +Inf) | `usageMetrics` | Daemon or Client event-loop lag samples. |
 | `histograms.startupMs` | histogram (ms; buckets: 50, 100, 250, 500, 1000, 2000, 5000, 10000, 30000, +Inf) | `usageMetrics` | Cold-start duration of a Daemon or Client launch. |
 | `histograms.relayRttMs` | histogram (ms; buckets: 10, 25, 50, 100, 200, 400, 800, 1500, 3000, +Inf) | `usageMetrics` | Round-trip latency over the Polaris Relay. |
-| `usage[].harness` | enum (8 values, e.g. claude, codex, opencode) | `usageMetrics` | Harness that executed these Agent Session Turns. |
-| `usage[].model` | enum (75 values, e.g. claude-opus-5-5, claude-opus-5, claude-opus-4-8) | `usageMetrics` | Canonical Model ID, or custom when outside the Polaris catalogue. |
+| `usage[].harness` | enum (9 values, e.g. claude, codex, opencode) | `usageMetrics` | Harness that executed these Agent Session Turns. |
+| `usage[].model` | enum (77 values, e.g. claude-opus-5-5, claude-opus-5, claude-opus-4-8) | `usageMetrics` | Canonical Model ID, or custom when outside the Polaris catalogue. |
 | `usage[].sessionStart` | enum (interactive \| constellation-worker \| reviewer \| loop-sweep \| remote-agent \| extension) | `usageMetrics` | What started the Agent Session (interactive, worker, reviewer, sweep, remote, extension). |
 | `usage[].turns` | integer (>= 0) | `usageMetrics` | Completed Agent Session Turns in this hour for this Harness, Model and Starter. |
 | `usage[].inputTokens` | integer (>= 0) | `usageMetrics` | Non-cached input tokens consumed in this hour. |

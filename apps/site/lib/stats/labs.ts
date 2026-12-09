@@ -15,6 +15,7 @@ export const LABS = [
   "Mistral AI",
   "Microsoft",
   "Cursor",
+  "Meta",
 ] as const;
 
 export type Lab = (typeof LABS)[number];
@@ -101,6 +102,8 @@ export const CATALOGUE_LABS = {
   "mai-code-1.1-flash": "Microsoft",
   "composer-2.5": "Cursor",
   "auto-smart": "Cursor",
+  "muse-ember-1.1": "Meta",
+  "muse-spark-1.3": "Meta",
 } as const satisfies Readonly<Record<CatalogueModelId, Lab>>;
 
 const CATALOGUE_LAB_MAP: ReadonlyMap<string, Lab> = new Map(Object.entries(CATALOGUE_LABS));
@@ -116,6 +119,7 @@ const FAMILIES: ReadonlyArray<readonly [RegExp, Lab]> = [
   [/^glm-/, "Zhipu AI"],
   [/^mistral-/, "Mistral AI"],
   [/^mai-/, "Microsoft"],
+  [/^muse-/, "Meta"],
 ];
 
 /** The lab that made a Model, from its id as a Report carries it; null for `custom` or unknown ids. */

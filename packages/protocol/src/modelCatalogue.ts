@@ -165,6 +165,7 @@ export const MODEL_CATALOGUE = {
     "grok-4.6",
     "grok-4.5",
   ],
+  muse: ["muse-ember-1.1", "muse-spark-1.3"],
 } as const satisfies Readonly<Record<KnownHarnessKind, ReadonlyArray<string>>>;
 
 export type CatalogueModelId = (typeof MODEL_CATALOGUE)[KnownHarnessKind][number];
