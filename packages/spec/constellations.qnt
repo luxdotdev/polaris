@@ -451,11 +451,12 @@ module constellations {
   // One Loop per subtree, and a Loop has Tasks to run.
   pure def loopShapeValid(v: View): bool = v.loops.keys().forall(l => v.tasks.get(l).canceled
     or children(v, l) != Set() and holder(v, l) < 0 and not(v.tasks.get(l).gate))
-  // A started Loop keeps its members, and only a running Loop takes new Tasks.
+  // Active Attempts keep their membership. Started Loops keep their members and only running Loops take new Tasks.
   pure def loopsFrozen(before: View, after: View): bool = TASKS.forall(t => after.tasks.get(t).canceled
     or not(after.tasks.get(t).declared)
     or (if (before.tasks.get(t).declared) holder(before, t) == holder(after, t)
-        or not(loopStarted(before, holder(before, t))) and not(loopStarted(before, holder(after, t)))
+        or (latest(before, t) < 0 or not(active(before.attempts[latest(before, t)])))
+          and not(loopStarted(before, holder(before, t))) and not(loopStarted(before, holder(after, t)))
       else holder(after, t) < 0 or not(isLoop(before, holder(after, t)))
         or before.loops.get(holder(after, t)).status == "running"))
   // The Tasks a plan adds under a started Loop are that Round's fix Tasks.

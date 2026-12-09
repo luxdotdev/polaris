@@ -190,6 +190,7 @@ export const eventSchemas = {
           Schema.Struct({
             resetsAt: Schema.NullOr(Schema.String),
             resetSeat: Schema.optionalKey(Schema.NullOr(Schema.String)),
+            fiveHourLimitAt: Schema.optionalKey(Schema.String),
           })
         )
       ),

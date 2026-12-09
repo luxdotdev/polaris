@@ -5,6 +5,7 @@ import { gitText } from "../../git/git.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { emptyBook, listed } from "../../store/vulnerabilities.ts";
+import { loopBaseline, loopCountBasis } from "../../vulnerabilities/baseline.ts";
 import { loopAttribution } from "../../vulnerabilities/loopAttribution.ts";
 import { checkoutOf, countsInLoop, leadWorktree, loopBook } from "../../vulnerabilities/scope.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
@@ -40,7 +41,7 @@ export const loopChecksLayer = Layer.effect(
         Effect.gen(function* () {
           const before = yield* store.model;
           const { book, graph, worktree } = source(before, requested, taskId);
-          const { head, records } = yield* loopAttribution(before, book, graph, taskId, worktree);
+          const { records, basis } = yield* loopAttribution(before, book, graph, taskId, worktree);
           const after = yield* store.model;
 
           // A Sweep may have recorded while Git was running. Use the latest book, without exemptions.
@@ -56,11 +57,12 @@ export const loopChecksLayer = Layer.effect(
 
             return countOpen(
               listed(latest.book).map(({ id, severity, status }) => ({ id, severity, status })),
-              of
+              of,
+              latest.graph === graph ? basis : loopCountBasis(loopBaseline(latest.graph, taskId))
             );
           }
 
-          return countOpen(records, of, head);
+          return countOpen(records, of, basis);
         }),
       timeoutMs: LOOP_CHECK_TIMEOUT_MS,
     };

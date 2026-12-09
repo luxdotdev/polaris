@@ -6,7 +6,7 @@ import {
   listed,
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
-import { loopBaseline } from "./baseline.ts";
+import { loopBaseline, loopCountBasis } from "./baseline.ts";
 import { unchangedCode } from "./preExisting.ts";
 import { checkoutOf } from "./scope.ts";
 
@@ -49,11 +49,20 @@ export const loopAttribution = Effect.fnUntraced(function* (
   lead: WorktreeId | undefined
 ) {
   const records = listed(book);
-  const review = loopBaseline(graph, loop);
+  const baseline = loopBaseline(graph, loop);
+  const review = baseline?.review;
+  const acceptedChanges = baseline?.acceptedChanges ?? [];
+  const pinned = review === undefined ? [] : [review, ...acceptedChanges];
 
   const candidates = new Map(
     records.flatMap((v) => {
-      if (review === undefined || v.status !== "open" || !hasVerifiedAttribution(v)) return [];
+      if (
+        !baseline?.complete ||
+        review === undefined ||
+        v.status !== "open" ||
+        !hasVerifiedAttribution(v)
+      )
+        return [];
       const ids = checkoutsOf(model, book, v, lead);
 
       return ids === undefined ? [] : [[v, ids]];
@@ -74,7 +83,7 @@ export const loopAttribution = Effect.fnUntraced(function* (
 
       if (cwd === undefined || review === undefined) return Effect.void;
 
-      return Effect.map(unchangedCode(cwd, review.base, locations, review.head), (classify) => {
+      return Effect.map(unchangedCode(cwd, review.base, locations, pinned), (classify) => {
         if (classify !== undefined) verified.set(id, classify);
       });
     },
@@ -82,7 +91,7 @@ export const loopAttribution = Effect.fnUntraced(function* (
   ).pipe(Effect.timeoutOption("4 seconds"));
 
   return {
-    head: review?.head ?? null,
+    basis: loopCountBasis(baseline),
     records: records.map((v) => ({
       id: v.id,
       status: v.status,

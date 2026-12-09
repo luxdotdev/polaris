@@ -567,6 +567,7 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
         state: event.state,
         lastError: event.state === "failed" ? event.reason : r.session.lastError,
         limitResetsAt: event.state === "limited" ? (event.resetsAt ?? null) : null,
+        fiveHourLimitAt: event.state === "limited" ? event.fiveHourLimitAt : undefined,
       },
       limitResetSeat: event.state === "limited" ? (event.resetSeat ?? null) : null,
     })),

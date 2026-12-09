@@ -5,7 +5,7 @@
  * messages during Turns (0–1 fractions, epoch-second resets). Callers decode
  * both with the schemas here, so an SDK change degrades to "no value".
  */
-import { PlanLimit, type PlanLimitStatus } from "@polaris/protocol";
+import { PlanEvidence, PlanLimit, type PlanLimitStatus } from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import type { PlanLimitObservation } from "../../services.ts";
 
@@ -78,17 +78,12 @@ export const ClaudeRateLimitEvent = Schema.Struct({
 
 export type ClaudeRateLimitEvent = typeof ClaudeRateLimitEvent.Type;
 
-/** What one reading remembers for the next: the plan, and the overage-included Model's name. */
 export interface ClaudeLimitContext {
-  plan: string | null;
   /** `seven_day_overage_included` events don't name their Model; `get_usage` does. */
   overageIncluded: string | null;
 }
 
-export const emptyClaudeLimitContext = (): ClaudeLimitContext => ({
-  plan: null,
-  overageIncluded: null,
-});
+export const emptyClaudeLimitContext = (): ClaudeLimitContext => ({ overageIncluded: null });
 
 interface Window {
   readonly kind: string;
@@ -222,7 +217,6 @@ export const fromUsageResponse = (
 ): ReadonlyArray<PlanLimit> => {
   const limits = response.rate_limits;
 
-  context.plan = response.subscription_type ?? context.plan;
   context.overageIncluded = limits?.model_scoped?.[0]?.display_name ?? context.overageIncluded;
 
   if (response.rate_limits_available === false || !limits) return [];
@@ -230,7 +224,9 @@ export const fromUsageResponse = (
   const readings =
     limits.limits && limits.limits.length > 0 ? fromRows(limits.limits) : fromNamed(limits);
 
-  return readings.map((reading) => toLimit(reading, observedAt, context.plan));
+  return readings.map((reading) =>
+    toLimit(reading, observedAt, response.subscription_type ?? null)
+  );
 };
 
 /** Only `get_usage`, not a single-window event, can establish that a window went away. */
@@ -251,12 +247,24 @@ export const claudeUsageSnapshot = (
     available != null &&
     (limits.length > 0 || available.five_hour === null);
 
+  const plan =
+    response.subscription_type == null
+      ? undefined
+      : PlanEvidence.make({
+          provider: "claude",
+          account: null,
+          plan: response.subscription_type,
+          observedAt,
+        });
+
+  const ultra = plan?.plan === "ultra";
+
   const noFiveHour: PlanLimitObservation | undefined =
-    complete && !reportedFiveHour
+    ultra || (complete && !reportedFiveHour)
       ? { provider: "claude", account: null, source: "harness", observedAt }
       : undefined;
 
-  return { limits, noFiveHour };
+  return { limits, noFiveHour, plan };
 };
 
 const eventWindow = (name: string, context: ClaudeLimitContext): Window | undefined => {
@@ -303,7 +311,7 @@ export const fromRateLimitEvent = (
       toLimit(
         { window, usedPercent, status, resetsAt: isoFromEpochSeconds(w.resetsAt) },
         observedAt,
-        context.plan
+        null
       ),
     ];
   });
