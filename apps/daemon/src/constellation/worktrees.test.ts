@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { posix, win32 } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { Attempt, Constellation, WorktreeRequest } from "@polaris/protocol";
 import { Effect, Struct } from "effect";
 import { makeRepo, removeTempDir, write, commitAll } from "../git/testing.ts";
@@ -123,7 +123,7 @@ test(
 
           const prepared = yield* trees.prepare(request);
           path = prepared.worktree;
-          expect(path).toBe(`${root}.worktrees/c1/A`);
+          expect(path).toBe(join(`${root}.worktrees`, "c1", "A"));
           expect(prepared.branch).toBe("polaris/c1/A-a");
           expect(yield* trees.prepare(request)).toEqual(prepared);
 
