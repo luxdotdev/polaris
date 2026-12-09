@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Match, Predicate, Stream } from "effect";
 import { ServiceError } from "../../services.ts";
+import { frameLine } from "../delivery/framing.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { decideSession } from "../../engine/session.ts";
 import { withSessionInput, withSessionBoundary } from "../../engine/sessionBoundary.ts";
@@ -49,7 +50,7 @@ const refuseStartup = Effect.fnUntraced(function* (
   const error = new ServiceError({
     service: "Constellation",
     message: findings
-      .map((finding) => `${finding.code} ${finding.message} ${finding.fix}`)
+      .map((finding) => frameLine(`${finding.code} ${finding.message} ${finding.fix}`))
       .join(" "),
   });
 

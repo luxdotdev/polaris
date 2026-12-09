@@ -11,6 +11,8 @@ import {
   type TaskId,
 } from "@polaris/protocol";
 import { Match } from "effect";
+import { frameLine } from "../../constellation/delivery/framing.ts";
+import { questionRef } from "../../constellation/plan.ts";
 import { IDLE_NEXT } from "../../constellation/nextStep.ts";
 import { isIntegrationBranch } from "../../constellation/leadCheckout.ts";
 import { planFileWarnings } from "../../constellation/sharedFiles.ts";
@@ -123,7 +125,10 @@ export const reviewed = (
   const summary = Match.valueTags(action, {
     Accept: (accept) => {
       const merged = attempt?.mergedHead ?? accept.mergedHead;
-      const notices = (attempt?.acceptFindings ?? []).map((f) => ` ${f.message}: ${f.fix}`);
+
+      const notices = (attempt?.acceptFindings ?? []).map(
+        (f) => ` ${frameLine(f.message)}: ${frameLine(f.fix)}`
+      );
 
       return `Accepted ${task} at ${short(merged)}; merged into ${branch}.${notices.join("")}`;
     },
@@ -147,7 +152,7 @@ export const answered = (result: ConstellationResult, task: string | null, actio
   restated(
     result,
     Match.valueTags(action, {
-      Question: (a) => `Answered question ${a.questionId} of ${task ?? a.attemptId}.`,
+      Question: (a) => `Answered question ${questionRef(a.questionId)} of ${task ?? a.attemptId}.`,
       Proposal: (a) =>
         a.accept ? `Accepted proposal ${a.proposalId}.` : `Declined proposal ${a.proposalId}.`,
     })

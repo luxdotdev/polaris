@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  AnswerAction,
   AttemptCause,
   type ConstellationCommand,
   HarnessSelection,
@@ -206,31 +205,17 @@ describe("a paired Sweeps review Task at Plan", () => {
   });
 
   test("a worker's proposal can't declare paired Sweeps", () => {
-    let record = apply(
+    const record = apply(
       planned([task(A)]),
       C.Dispatch.make({ constellationId: CID }),
       ctx({ attempts: [draft()] })
     );
 
-    record = apply(
-      record,
-      C.WorkerPropose.make({ constellationId: CID, attemptId: draft().id, task: review() }),
-      ctx({ binding: { kind: "session", sessionId: draft().sessionId } })
-    );
-
-    const [proposalId] = [...record.proposals.keys()];
-
     expect(
       codes(
         record,
-        C.Answer.make({
-          constellationId: CID,
-          action: AnswerAction.cases.Proposal.make({
-            proposalId: proposalId!,
-            accept: true,
-            reason: "",
-          }),
-        })
+        C.WorkerPropose.make({ constellationId: CID, attemptId: draft().id, task: review() }),
+        ctx({ binding: { kind: "session", sessionId: draft().sessionId } })
       )
     ).toEqual(["E-SWEEP-PROPOSAL"]);
   });
