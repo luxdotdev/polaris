@@ -40,6 +40,9 @@ const world = loopRunnerLayer.pipe(
   Layer.provideMerge(layerAt(":memory:"))
 );
 
+/** A reading runs 25-60 gits once a fix is in HEAD; loopAttribution caps them at 4 s. */
+const READING_MS = 10_000;
+
 const storeRecord = EventStore.use((store) =>
   Effect.map(store.model, (model) => model.constellations.get(CID)!)
 );
@@ -87,14 +90,16 @@ const reading = Effect.fnUntraced(function* (round: number) {
   const store = yield* EventStore;
 
   yield* (yield* LoopRunner).refresh(CID);
-  yield* wait(() =>
-    storeRecord.pipe(
-      Effect.map(
-        ({ graph }) =>
-          graph.loops[0]?.rounds.some((r) => r.round === round && r.reading !== null) === true
+  yield* wait(
+    () =>
+      storeRecord.pipe(
+        Effect.map(
+          ({ graph }) =>
+            graph.loops[0]?.rounds.some((r) => r.round === round && r.reading !== null) === true
+        ),
+        Effect.provideService(EventStore, store)
       ),
-      Effect.provideService(EventStore, store)
-    )
+    READING_MS
   );
 
   return (yield* journal).find(
