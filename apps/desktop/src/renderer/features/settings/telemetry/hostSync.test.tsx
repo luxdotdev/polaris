@@ -1,12 +1,15 @@
 import "../../../test/dom.testing.ts";
-import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS } from "@polaris/protocol";
-import { act, cleanup } from "@testing-library/react";
+import {
+  DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+  type ProductTelemetrySettings,
+} from "@polaris/protocol";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { saveProductTelemetry } from "../store.ts";
-import { host, mountWith, useChoice } from "./fixtures.testing.tsx";
+import { DEV_APP, fakeApp, host, liveDaemons, mountWith, useChoice } from "./fixtures.testing.tsx";
 import { ProductTelemetryPublisher, resetPushed } from "./hostSync.ts";
+import { TelemetryPage } from "./TelemetryPage.tsx";
 
 let fake: FakeBridge;
 
@@ -22,56 +25,109 @@ afterEach(() => {
 
 const DISMISSED = "2026-12-09T10:00:00.000Z";
 
-test("the choice is written to each connected Host that differs, never to offline or older ones", async () => {
+const ALL_OFF: ProductTelemetrySettings = {
+  usageMetrics: false,
+  crashReports: false,
+  cpuProfiles: false,
+  explicit: true,
+  noticeDismissedAt: DISMISSED,
+};
+
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+test("a Host the phone turned off stays off when a stale Desktop App reconnects", async () => {
   useChoice(fake, { noticeDismissedAt: DISMISSED });
-  fake.answer("telemetry.hostSetting", ({ hostKey }) => ({
-    ok: true,
-    value:
-      hostKey === "vm"
-        ? { ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS, noticeDismissedAt: DISMISSED }
-        : DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
-  }));
+  const hosts = liveDaemons(fake, { studio: ALL_OFF });
 
-  await mountWith(
-    [
-      host("studio", "Mac Studio"),
-      host("vm", "Linux VM"),
-      host("pi", "Raspberry Pi 4", "reconnecting"),
-      host("old", "Old Mac", "connected", []),
-    ],
-    <ProductTelemetryPublisher />
-  );
-  await act(async () => undefined);
+  await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
+  await settle();
 
-  expect(fake.sent("telemetry.setHostSetting")).toEqual([
-    {
-      hostKey: "studio",
-      value: { ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS, noticeDismissedAt: DISMISSED },
-    },
-  ]);
+  expect(fake.sent("telemetry.setHostSetting")).toEqual([]);
+  expect(hosts.studio).toEqual(ALL_OFF);
 });
 
-test("a change is pushed again, and a Host that refused is retried on the next change", async () => {
+test("on connect a Host on defaults only loses tiers this app turned off, and its hold is released", async () => {
+  useChoice(fake, { ...ALL_OFF, usageMetrics: true, cpuProfiles: true });
+
+  const hosts = liveDaemons(fake, {
+    studio: DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+    vm: { ...ALL_OFF, crashReports: true },
+  });
+
+  await mountWith(
+    [host("studio", "Mac Studio"), host("vm", "Linux VM")],
+    <ProductTelemetryPublisher />
+  );
+  await settle();
+
+  // Stable leaves CPU profiles off there; this app's choice can't turn them on.
+  expect(hosts.studio).toEqual({ ...ALL_OFF, usageMetrics: true });
+  expect(hosts.vm).toEqual({ ...ALL_OFF, crashReports: true });
+});
+
+test("a switch applies just that tier to each Host's own latest value", async () => {
   useChoice(fake, { noticeDismissedAt: DISMISSED });
-  fake.refuse("telemetry.hostSetting", {
-    code: "NotFound",
-    message: "no setting productTelemetry",
-  });
-  fake.refuse("telemetry.setHostSetting", {
-    code: "NotFound",
-    message: "no setting productTelemetry",
-  });
-  await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
-  await act(async () => undefined);
-  expect(fake.sent("telemetry.setHostSetting")).toHaveLength(1);
+  const hosts = liveDaemons(fake, { studio: ALL_OFF, vm: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
 
-  fake.answerOk("telemetry.setHostSetting", null);
-  await act(async () => {
-    await saveProductTelemetry((s) => ({ ...s, cpuProfiles: true, explicit: true }));
-  });
+  await mountWith([host("studio", "Mac Studio"), host("vm", "Linux VM")], <TelemetryPage />);
+  await settle();
+  const sent = within(screen.getByRole("heading", { name: "What's sent" }).closest("section")!);
+  await act(async () => fireEvent.click(sent.getByRole("switch", { name: "CPU profiles" })));
+  await settle();
 
-  expect(fake.sent("telemetry.setHostSetting").at(-1)?.value).toMatchObject({
+  expect(hosts.studio).toEqual({ ...ALL_OFF, cpuProfiles: true });
+  // Opening the page released the hold here; the other tiers stay as Stable had them.
+  expect(hosts.vm).toMatchObject({
+    usageMetrics: true,
+    crashReports: true,
     cpuProfiles: true,
     explicit: true,
   });
+  expect(hosts.vm?.noticeDismissedAt).not.toBeNull();
+});
+
+test("a Host whose read or write failed is reconciled again on the next change", async () => {
+  useChoice(fake, ALL_OFF);
+  liveDaemons(fake, {});
+  fake.refuse("telemetry.setHostSetting", { code: "Busy", message: "try later" });
+  const view = await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
+  await settle();
+  expect(fake.sent("telemetry.setHostSetting")).toHaveLength(1);
+
+  act(() => view.store.setState((s) => ({ hosts: [...s.hosts] })));
+  await settle();
+
+  expect(fake.sent("telemetry.setHostSetting")).toHaveLength(2);
+});
+
+test("with the page open, a release and a switch leave the switch, the status and the rail agreeing", async () => {
+  useChoice(fake);
+  const hosts = liveDaemons(fake, { studio: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
+  fakeApp(fake, { status: DEV_APP, ids: [] });
+  await mountWith([host("studio", "Mac Studio")], <TelemetryPage />);
+  await settle();
+
+  const fact = () => document.querySelector('[data-host="studio"]')?.textContent;
+
+  const rail = (name: string) =>
+    [...document.querySelectorAll('[data-testid="telemetry-output"]')]
+      .find((el) => el.textContent?.startsWith(name))
+      ?.getAttribute("data-on");
+
+  // Opening the page released the hold there, and the map shows it sending.
+  expect(hosts.studio?.noticeDismissedAt).not.toBeNull();
+  expect(fact()).toBe("Mac Studio14:00");
+  expect(rail("Reports")).toBe("true");
+
+  const sent = within(screen.getByRole("heading", { name: "What's sent" }).closest("section")!);
+
+  for (const name of ["Usage metrics", "Crash reports"])
+    await act(async () => fireEvent.click(sent.getByRole("switch", { name })));
+  await settle();
+
+  expect(sent.getByRole("switch", { name: "Usage metrics" }).getAttribute("aria-checked")).toBe(
+    "false"
+  );
+  expect(fact()).toBe("Mac StudioOFF");
+  expect(rail("Reports")).toBe("false");
 });

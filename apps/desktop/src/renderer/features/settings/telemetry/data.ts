@@ -69,6 +69,17 @@ export const loadClientTelemetry = async () => {
   });
 };
 
+/** Asks one row's status again, keeping what else the page knows of it. */
+const reloadStatus = async (hostKey: string) => {
+  const status = await (hostKey === CLIENT_KEY
+    ? polaris().request("telemetry.client.status", {})
+    : polaris().request("telemetry.status", { hostKey }));
+
+  const current = store.getState()[hostKey];
+
+  if (status.ok && current?.kind === "ready") mark(hostKey, { ...current, status: status.value });
+};
+
 const resetOne = (hostKey: string) =>
   hostKey === CLIENT_KEY
     ? polaris().request("telemetry.client.resetInstallationIds", {})
@@ -87,6 +98,7 @@ export const resetInstallationIds = async (
       if (!reset.ok) return `${host.name}: ${reset.error.message}`;
 
       if (current?.kind === "ready") mark(host.key, { ...current, ids: reset.value.ids });
+      void reloadStatus(host.key);
 
       return null;
     })
@@ -110,7 +122,7 @@ const askHosts = (hosts: ReadonlyArray<HostView>) => {
     if (asked.get(host.key) === key) continue;
     asked.set(host.key, key);
 
-    if (host.status.state !== "connected") mark(host.key, { kind: "offline" });
+    if (host.status.state !== "connected") mark(host.key, { kind: host.status.state });
     else if (!connectedWith(host)) mark(host.key, { kind: "older-daemon" });
     else {
       mark(host.key, { kind: "loading" });
