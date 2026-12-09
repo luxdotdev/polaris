@@ -144,18 +144,19 @@ describe("the last report", () => {
     expect(result).toEqual({ kind: "elsewhere" });
   });
 
-  test("a Host that shares it returns the body", async () => {
+  test("a Linked Device's preview, with its placeholder installation id, comes back as sent", async () => {
     const hour = Timestamp.make("2026-12-09T14:00:00.000Z");
+    const preview = { installationId: "(shown on your computer)", views: { review: 9 } };
 
     const result = await run(
       Effect.flatMap(
         fakeTelemetryHost("a", {
-          lastReport: { hour, sentAt: hour, report: { views: { review: 9 } } },
+          lastReport: { hour, sentAt: hour, report: preview },
         }),
         (h) => readLastReport(h.client)
       )
     );
 
-    expect(result).toEqual({ kind: "report", hour, report: { views: { review: 9 } } });
+    expect(result).toEqual({ kind: "report", hour, report: preview });
   });
 });

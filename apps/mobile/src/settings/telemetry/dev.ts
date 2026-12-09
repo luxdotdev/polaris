@@ -112,6 +112,7 @@ export const DEV_LAST_REPORT = {
   kind: "report",
   hour,
   report: {
+    installationId: "(shown on your computer)",
     hour,
     version: "0.15.0",
     channel: "stable",
