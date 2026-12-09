@@ -1,13 +1,56 @@
 /**
- * The preview pane's contents for the focused row: the Lead preview, a session's request and
- * approving in place. Owned by V (ENG-1360); empty until V fills it.
+ * The preview pane's contents for the focused row (ENG-1360): a session and its request answered
+ * in place, the Lead preview, or one Task's Claim with Approve / Send back / Open in Review.
  */
-import type { MissionItem } from "../model/types.ts";
+import type { MissionItem, NeedsYouWorker } from "../model/types.ts";
+import { LeadPreviewPane } from "./preview/lead.tsx";
+import { SessionPreviewPane } from "./preview/session.tsx";
+import { TaskPreviewPane, type TaskTarget } from "./preview/task.tsx";
+
+export { runPreviewPrimary } from "./preview/keys.ts";
+
+export type { TaskTarget } from "./preview/task.tsx";
 
 export interface PreviewProps {
   readonly item: MissionItem | null;
+  /** A needs-you worker row nested under its Lead: its Task, not the Lead. */
+  readonly worker?: NeedsYouWorker | null;
+  /** The drill-in's focused Task (P); wins over `item`. */
+  readonly task?: TaskTarget | null;
+  /** Tab into the focused Lead (P); without it, Tasks opens the Lead's Tasks tab. */
+  readonly onDrillIn?: () => void;
   /** Closes Mission Control after an action that leaves it. */
   readonly onClose: () => void;
 }
 
-export const Preview = (_props: PreviewProps) => null;
+const targetOf = (props: PreviewProps): TaskTarget | null => {
+  if (props.task != null) return props.task;
+  const { item, worker } = props;
+
+  if (item?.kind !== "lead" || worker == null) return null;
+
+  return { hostKey: item.hostKey, constellationId: item.constellationId, taskId: worker.taskId };
+};
+
+export const Preview = (props: PreviewProps) => {
+  const { item, onClose } = props;
+  const task = targetOf(props);
+
+  if (task !== null) return <TaskPreviewPane target={task} onClose={onClose} />;
+
+  if (item?.kind === "lead") {
+    return (
+      <LeadPreviewPane
+        key={item.id}
+        item={item}
+        onClose={onClose}
+        {...(props.onDrillIn === undefined ? {} : { onDrillIn: props.onDrillIn })}
+      />
+    );
+  }
+
+  if (item?.kind === "session")
+    return <SessionPreviewPane key={item.id} item={item} onClose={onClose} />;
+
+  return null;
+};

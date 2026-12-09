@@ -142,7 +142,7 @@ const Chip = ({ view }: { readonly view: LoopView }) => (
 );
 
 /** "▲ 1 High": a Severity with its count, as the Vulnerability count read it. */
-const SeverityCount = ({
+export const SeverityCount = ({
   severity,
   count,
 }: {

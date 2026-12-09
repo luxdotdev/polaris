@@ -156,12 +156,15 @@ export interface InPlayTask {
 /** "+ 2 in review · 14 working · 2 blocked": what IN PLAY left out, by state. */
 export type InPlayOverflow = Readonly<Record<InPlayState, number>>;
 
+/** A bar segment: a Task State, or needs you, which takes a Task out of its state's count. */
+export type GroupSegment = TaskState | "needs-you";
+
 export interface GroupLine {
   readonly kind: "group";
   readonly id: TaskId;
   readonly name: string;
-  /** The segmented bar, one count per Task State present. */
-  readonly segments: Readonly<Partial<Record<TaskState, number>>>;
+  /** The segmented bar: needs you, blocked (the tab's bucket), else each Task's state. */
+  readonly segments: Readonly<Partial<Record<GroupSegment, number>>>;
   readonly done: number;
   readonly total: number;
 }
