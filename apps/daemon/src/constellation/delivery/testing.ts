@@ -109,11 +109,19 @@ export const finish = Effect.fnUntraced(function* (
   });
 });
 
-export const wait = Effect.fnUntraced(function* (predicate: () => Effect.Effect<boolean>) {
-  for (let i = 0; i < 200; i++) {
+/** Polls until `timeoutMs` passes, measured by the clock: Windows timers sleep ~15 ms, not 5. */
+export const wait = Effect.fnUntraced(function* (
+  predicate: () => Effect.Effect<boolean>,
+  timeoutMs: number = 3_000
+) {
+  const deadline = Date.now() + timeoutMs;
+
+  do {
     if (yield* predicate()) return;
     yield* Effect.promise(() => Bun.sleep(5));
-  }
+  } while (Date.now() < deadline);
+
+  if (yield* predicate()) return;
 
   throw new Error("delivery did not settle");
 });

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import * as nodePath from "node:path";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   type Attempt,
@@ -66,10 +67,15 @@ const reservedIntegration = (root: string, path: string) => {
 const taskDirectory = (id: string) =>
   id.toLowerCase() === "integration" ? `@${id}-task` : worktreeComponent(id);
 
-const requestPath = (request: WorktreeRequest) =>
+/** One native path per worktree, so a retry naming the prepared path keeps its identity. */
+export const requestPath = (request: WorktreeRequest, paths: typeof nodePath.win32 = nodePath) =>
   request.worktree === null
-    ? `${resolve(request.repoPath)}.worktrees/${worktreeComponent(request.constellationId)}/${taskDirectory(request.task.id)}`
-    : resolve(request.repoPath, request.worktree);
+    ? paths.join(
+        `${paths.resolve(request.repoPath)}.worktrees`,
+        worktreeComponent(request.constellationId),
+        taskDirectory(request.task.id)
+      )
+    : paths.resolve(request.repoPath, request.worktree);
 
 const otherTask = (request: WorktreeRequest, prior: string) => {
   const old = readRequest(prior);
