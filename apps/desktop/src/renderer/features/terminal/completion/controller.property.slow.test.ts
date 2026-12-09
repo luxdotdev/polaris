@@ -25,9 +25,19 @@ const left = "\x1b[D";
 
 const right = "\x1b[C";
 
+const ctrlC = "\x03";
+
+const ctrlU = "\x15";
+
+const ctrlBackslash = "\x1c";
+
 /** A line editor on code points, independent of the popup's UTF-16 replacement calculations. */
 function apply({ line, cursor }: Caret, bytes: string): Caret {
   const chars = Array.from(line);
+
+  if (bytes === ctrlC || bytes === ctrlBackslash || bytes === "\r") return { line: "", cursor: 0 };
+
+  if (bytes === ctrlU) return { line: chars.slice(cursor).join(""), cursor: 0 };
 
   if (bytes === left) return { line, cursor: Math.max(0, cursor - 1) };
 
@@ -63,7 +73,23 @@ const action = fc.oneof(
   fc.record({
     op: fc.constantFrom("click", "frame", "one", "all", "boundary", "reattach", "cycle"),
   }),
-  fc.record({ input: fc.constantFrom("c", "k", "h", "e", "cc", "kk", "🍒", del, left, right) })
+  fc.record({
+    input: fc.constantFrom(
+      "c",
+      "k",
+      "h",
+      "e",
+      "cc",
+      "kk",
+      "🍒",
+      del,
+      left,
+      right,
+      ctrlC,
+      ctrlU,
+      ctrlBackslash
+    ),
+  })
 );
 
 type Action = typeof action extends fc.Arbitrary<infer T> ? T : never;
@@ -136,26 +162,28 @@ function terminal() {
     popup.changed();
   }
 
-  function newPrompt(reattach: boolean) {
+  function newPrompt(kind: "submit" | "redraw" | "reattach") {
     prompt = false;
     computed = null;
 
-    if (reattach) {
+    if (kind === "reattach") {
       popup.suspend();
       popup.dispose();
       frames = [];
       popup = attach();
       popup.suspend();
       popup.setEnabled(true);
-    } else {
+    } else if (kind === "submit") {
+      popup.noteInput("\r");
       popup.promptBoundary("commandStart", true);
+      // This fixture starts another command only after submitting all earlier input.
+      shell = initial;
+      visible = shell;
+      echoes = [];
+      history = [shell];
     }
 
     popup.promptBoundary("promptStart", true);
-    shell = initial;
-    visible = shell;
-    echoes = [];
-    history = [shell];
     prompt = true;
     popup.promptBoundary("inputStart", true);
     popup.changed();
@@ -217,8 +245,7 @@ function terminal() {
       checkWrite(name);
     } else if (!taken) {
       if (key === "Enter") {
-        popup.noteInput("\r");
-        newPrompt(false);
+        newPrompt("submit");
       } else input(key === "Tab" ? "\t" : "\x1b");
     }
   }
@@ -236,9 +263,9 @@ function terminal() {
       case "frame":
         return frame();
       case "boundary":
-        return newPrompt(false);
+        return newPrompt("redraw");
       case "reattach":
-        return newPrompt(true);
+        return newPrompt("reattach");
       case "click":
         return click();
       case "cycle":
@@ -337,20 +364,26 @@ function generatorTerminal(word = "item") {
 
   let popup = attach();
 
-  function boundary() {
+  function submit() {
+    send("\r", true);
     popup.promptBoundary("commandStart", true);
     popup.promptBoundary("promptStart", true);
-    shell = { line: "", cursor: 0 };
     visible = shell;
     popup.promptBoundary("inputStart", true);
     popup.changed();
   }
 
   function send(bytes: string, keyboard: boolean) {
+    if (!bytes.length) return;
+
     if (keyboard) popup.noteKeystroke();
     popup.noteInput(bytes);
 
-    for (const char of bytes) shell = char === "\r" ? { line: "", cursor: 0 } : apply(shell, char);
+    const submitted = bytes.lastIndexOf("\r");
+    shell =
+      submitted < 0
+        ? apply(shell, bytes)
+        : apply({ line: "", cursor: 0 }, bytes.slice(submitted + 1));
   }
 
   function input(bytes: string, keyboard: boolean) {
@@ -414,6 +447,11 @@ function generatorTerminal(word = "item") {
     popup.changed();
   }
 
+  function popupMark(kind: "commandStart" | "promptStart" | "inputStart") {
+    popup.promptBoundary(kind, true);
+    prompt = kind === "inputStart";
+  }
+
   function tryStale(key: string) {
     if (key === "click") {
       popup.accept(popup.view().selected);
@@ -436,7 +474,8 @@ function generatorTerminal(word = "item") {
   }
 
   return {
-    boundary,
+    submit,
+    mark: popupMark,
     input,
     send,
     background,
@@ -462,12 +501,12 @@ test("Host generators only start for an echoed user line, never for background o
   await fc.assert(
     fc.asyncProperty(outputFrames, async (outputs) => {
       const t = generatorTerminal();
-      t.boundary();
+      t.submit();
       t.input("probe item", true);
       expect(await t.runTimers()).toBe(1);
 
       for (const phase of ["output-only", "typed"]) {
-        t.boundary();
+        t.submit();
 
         if (phase === "typed") t.input("probe i", true);
 
@@ -479,7 +518,7 @@ test("Host generators only start for an echoed user line, never for background o
         }
       }
 
-      t.boundary();
+      t.submit();
       t.input("probe item", false);
       expect(await t.runTimers()).toBe(1);
       t.dispose();
@@ -508,7 +547,7 @@ test("replay and a partial live redraw cannot authorize edits or generators over
       const t = generatorTerminal(`i${tail.join("")}x`);
 
       try {
-        t.boundary();
+        t.submit();
         t.reattach(`probe i${tail.join("")}`, trace);
 
         // Even a matching post-reattach keystroke can appear to be echoed by delayed pre-drop bytes.
@@ -525,8 +564,70 @@ test("replay and a partial live redraw cannot authorize edits or generators over
         t.background(shown, true);
         expect(await t.runTimers()).toBe(0);
         t.tryStale(key);
-        t.send("\r", true);
-        t.boundary();
+        t.submit();
+        t.input("probe i", true);
+        expect(await t.runTimers()).toBe(1);
+      } finally {
+        t.dispose();
+      }
+    }),
+    { seed, numRuns: 2_000 }
+  );
+}, 30_000);
+
+const interruptTrace = fc.record({
+  interrupt: fc.constantFrom(ctrlC, ctrlU, ctrlBackslash),
+  tail: fc.array(fc.constantFrom("c", "k", "e", "🍒"), { minLength: 1, maxLength: 6 }),
+  splitAt: fc.nat(15),
+  longPaste: fc.boolean(),
+  restartCommand: fc.boolean(),
+  lateKeystrokes: fc.boolean(),
+  repeatBoundary: fc.boolean(),
+  key: fc.constantFrom("Tab", "Enter", "click"),
+});
+
+test("signed marks after an interrupt cannot discard typeahead the shell has not shown", async () => {
+  const seed = Number(process.env.POLARIS_PBT_SEED ?? Date.now() % 2_147_483_647);
+  console.info(`Interrupt property: 2000 runs; POLARIS_PBT_SEED=${seed}`);
+  await fc.assert(
+    fc.asyncProperty(interruptTrace, async (trace) => {
+      const chars = Array.from(`probe i${trace.tail.join("")}`);
+
+      // A large undelimited paste also exercises input the controller can no longer predict byte for byte.
+      if (trace.longPaste) chars.push("x".repeat(2048));
+      const splitAt = Math.min(trace.splitAt, chars.length);
+      const t = generatorTerminal(`i${trace.tail.join("")}x`);
+
+      try {
+        t.submit();
+        t.input("old", true);
+        t.send(trace.interrupt, true);
+        t.send(chars.slice(0, splitAt).join(""), true);
+
+        if (trace.restartCommand) t.mark("commandStart");
+        t.mark("promptStart");
+        t.send(chars.slice(splitAt).join(""), true);
+        t.mark("inputStart");
+
+        if (trace.repeatBoundary) {
+          t.mark("promptStart");
+          t.mark("inputStart");
+        }
+
+        t.background("", true);
+
+        // A new gesture cannot take credit for identical bytes from the delayed interrupt redraw.
+        if (trace.lateKeystrokes) t.send("probe i", true);
+        let shown = "probe i";
+
+        for (const char of trace.tail) {
+          t.background(shown, true);
+          expect(await t.runTimers()).toBe(0);
+          shown += char;
+        }
+
+        t.tryStale(trace.key);
+        t.submit();
         t.input("probe i", true);
         expect(await t.runTimers()).toBe(1);
       } finally {

@@ -272,6 +272,23 @@ describe("Shell Integration", () => {
 });
 
 describe("input", () => {
+  test("typeahead after Ctrl+C is not lost when the first redraw shows only a prefix", async () => {
+    const id = "t-review-interrupt-typeahead";
+    const { container } = mount("host", id);
+    const feed = latestFeed(id);
+    output(feed, shellPrompt("git status", true), nonce);
+    await until(() => screen(id)?.includes("git status") === true, "old editable prompt");
+    press(container, { key: "c", keyCode: 67, ctrlKey: true });
+    type(container, "git chek");
+    await until(() => typed(id).join("") === "\x03git chek", "typeahead reaches Host");
+    output(feed, `^C\r\n${shellPrompt("git che", true)}`);
+    await until(() => screen(id)?.includes("git che") === true, "partial live echo");
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    press(container, { key: "Tab", keyCode: 9 });
+    expect(typed(id).join("")).toBe("\x03git chek\t");
+  });
+
   test("keystrokes reach the PTY in order, batched behind the request in flight", async () => {
     let finish = () => {};
 

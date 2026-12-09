@@ -328,15 +328,15 @@ export const createCompletion = (deps: CompletionDeps) => {
   ) => {
     origin = authenticated && kind === "inputStart" ? "signedPrompt" : "unknown";
 
-    if (!betweenPrompts) {
-      const enter = pending.findIndex(isEnter);
-      // Bytes typed ahead after Enter belong to the next prompt, not the one that just ran.
-      pending = enter < 0 ? [] : pending.slice(enter + 1);
+    if (pending.length > 0) {
+      // A mark is not an echo. Transfer the uncertainty to the Terminal's submission ledger.
+      recovery.suspend();
+      pending = [];
     }
 
     betweenPrompts = kind !== "inputStart";
 
-    if (authenticated && deps.canStartPrompt?.() === true) recovery.mark(kind);
+    if (authenticated && (deps.canStartPrompt?.() ?? true)) recovery.mark(kind);
     echoBase = emptyCaret;
     line = null;
     dismissed = null;

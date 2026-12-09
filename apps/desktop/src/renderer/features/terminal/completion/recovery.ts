@@ -2,7 +2,7 @@ import type { PromptMarkKind } from "../prompt/parse.ts";
 
 type Mark = Exclude<PromptMarkKind, "commandEnd">;
 
-/** Reconnect evidence belongs to the Terminal, not to the feed that delivered a screenful of text. */
+/** Tracks submitted input across ambiguous prompt boundaries and feed replacements. */
 export const createPromptRecovery = () => {
   let phase: "connected" | "awaitCommand" | "awaitPrompt" | "awaitInput" = "connected";
   let submissions = 0;
