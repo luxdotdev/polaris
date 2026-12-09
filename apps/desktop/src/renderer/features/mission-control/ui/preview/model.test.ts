@@ -57,6 +57,15 @@ describe("the Lead preview of a 120-Task Constellation", () => {
   });
 });
 
+test("the strip's counts agree with IN PLAY and its overflow line", () => {
+  const preview = leadPreview(fixtureRecord(), fixtureSessions());
+  const counted = preview.counts.filter((c) => c.tone !== "accepted");
+  const inCounts = counted.reduce((sum, c) => sum + Number.parseInt(c.text, 10), 0);
+  const rest = Object.values(preview.summary.inPlayOverflow).reduce((a, b) => a + b, 0);
+
+  expect(inCounts).toBe(preview.inPlay.length + rest);
+});
+
 describe("a group line", () => {
   test("with nothing left to do reads as done", () => {
     const view = groupView({

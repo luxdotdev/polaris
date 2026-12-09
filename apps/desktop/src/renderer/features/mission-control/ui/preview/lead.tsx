@@ -32,7 +32,7 @@ const Label = ({ children }: { readonly children: string }) => (
 );
 
 const InPlayLine = ({ line }: { readonly line: InPlayView }) => (
-  <li className="gap-gap flex h-6 items-center" data-testid="lead-preview-in-play">
+  <li className="gap-gap flex h-5 items-center" data-testid="lead-preview-in-play">
     <TaskGlyph glyph={line.glyph} harness={line.harness} size={14} />
     <span
       className={
@@ -57,7 +57,7 @@ const InPlayLine = ({ line }: { readonly line: InPlayView }) => (
 );
 
 const GroupLineView = ({ line }: { readonly line: GroupView }) => (
-  <li className="gap-gap flex h-6 items-center" data-testid="lead-preview-group">
+  <li className="gap-gap flex h-5 items-center" data-testid="lead-preview-group">
     {line.kind === "group" ? (
       <>
         <StripBar parts={line.bar} width={56} />
@@ -167,7 +167,7 @@ const Head = ({ item, view }: { readonly item: LeadItem; readonly view: Constell
   ].filter((p): p is string => p !== null);
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1">
       <Kicker>Constellation · lead</Kicker>
       <div className="gap-gap flex items-center">
         {lead === undefined ? null : (
@@ -202,12 +202,12 @@ export const LeadPreviewPane = (props: LeadPreviewProps) => {
   if (view === null || preview === null) return null;
 
   return (
-    <div className="p-panel gap-section flex flex-col" data-testid="lead-preview">
-      <div className="gap-panel flex flex-col">
+    <div className="p-panel gap-panel flex flex-col" data-testid="lead-preview">
+      <div className="gap-gap flex flex-col">
         <Head item={item} view={view} />
         <Summary preview={preview} />
       </div>
-      <div className="gap-panel flex flex-col">
+      <div className="gap-gap flex flex-col">
         {question === null ? null : (
           <div className="flex flex-col gap-1.5" data-testid="lead-preview-question">
             <Kicker needsYou>{`${question.taskId} asks you`}</Kicker>

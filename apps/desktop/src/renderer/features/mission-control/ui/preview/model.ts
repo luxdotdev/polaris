@@ -6,13 +6,11 @@ import type { HarnessKind, Severity, TaskState } from "@polaris/protocol";
 import type { Attention } from "../../../constellation/model/look.ts";
 import {
   type AttemptData,
-  bar,
   type BarPart,
   type ConstellationView,
   type Facts,
   type ReceiptView,
   receiptView,
-  segments,
   type StripTone,
   type TaskGlyphKind,
   type TaskRow,
@@ -200,10 +198,21 @@ const inPlayView = (task: InPlayTask, row: TaskRow | undefined): InPlayView => {
   };
 };
 
+/** The strip counts by IN PLAY's buckets, so its words agree with IN PLAY's overflow line. */
+const BUCKET_TONE: Readonly<Record<TaskRow["look"]["bucket"], StripTone>> = {
+  "needs-you": "needs-you",
+  review: "review",
+  working: "working",
+  blocked: "blocked",
+  done: "accepted",
+  waiting: "waiting",
+  ended: "failed",
+};
+
 export interface LeadPreview {
   readonly summary: LeadSummary;
   readonly total: number;
-  /** The progress strip: one proportional bar, whatever the count (never one segment a Task). */
+  /** The progress strip: one proportional bar at any size, never a segment per Task. */
   readonly strip: ReadonlyArray<BarPart>;
   readonly counts: ReadonlyArray<Count>;
   readonly inPlay: ReadonlyArray<InPlayView>;
@@ -218,15 +227,19 @@ export const leadPreview = (view: ConstellationView, sessions: Sessions): LeadPr
   const rows = countedTasks(railOf(view, sessions));
   const byId = new Map(rows.map((r) => [r.task.id, r]));
   const summary = leadSummary(view, sessions);
-  const parts = segments(rows);
   const tally = new Map<StripTone, number>();
 
-  for (const p of parts) tally.set(p.tone, (tally.get(p.tone) ?? 0) + 1);
+  for (const row of rows)
+    tally.set(BUCKET_TONE[row.look.bucket], (tally.get(BUCKET_TONE[row.look.bucket]) ?? 0) + 1);
 
   return {
     summary,
-    total: parts.length,
-    strip: bar(parts),
+    total: rows.length,
+    strip: ORDER.flatMap((tone) => {
+      const n = tally.get(tone) ?? 0;
+
+      return n === 0 ? [] : [{ tone, share: n / rows.length }];
+    }),
     counts: countsOf(tally, COUNTED),
     inPlay: summary.inPlay.map((t) => inPlayView(t, byId.get(t.taskId))),
     inPlayRest: inPlayOverflowLine(summary.inPlayOverflow),
