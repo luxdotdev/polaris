@@ -1,7 +1,8 @@
-const MAX_DATE_SECONDS = 8_640_000_000_000;
+const MAX_DATE_MILLIS = 8_640_000_000_000_000;
 
 /** Harness epochs outside the Date range are an unknown reset, not a reader failure. */
+export const isoFromEpochMillis = (millis: number): string | null =>
+  millis > 0 && millis <= MAX_DATE_MILLIS ? new Date(millis).toISOString() : null;
+
 export const isoFromEpochSeconds = (seconds: number | null | undefined): string | null =>
-  seconds != null && Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_DATE_SECONDS
-    ? new Date(seconds * 1000).toISOString()
-    : null;
+  seconds == null ? null : isoFromEpochMillis(seconds * 1000);

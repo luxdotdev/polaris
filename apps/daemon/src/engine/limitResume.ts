@@ -32,7 +32,7 @@ const MAX_CONTINUES = 3;
 
 interface Timer {
   readonly key: string;
-  fired: boolean;
+  submitted: boolean;
   fiber?: Fiber.Fiber<void>;
 }
 
@@ -118,11 +118,14 @@ const make = Effect.gen(function* () {
   const fire = (sessionId: SessionId, timer: Timer, commandId: ReturnType<typeof resetReceipt>) =>
     Effect.gen(function* () {
       if (timers.get(sessionId) !== timer) return;
-      timer.fired = true;
-      const { key } = timer;
-
-      if ((yield* dueOf(sessionId))?.key !== key) return;
-      yield* dispatchReset({ sessionId, key, commandId });
+      yield* dispatchReset({
+        sessionId,
+        key: timer.key,
+        commandId,
+        onSubmit: () => {
+          timer.submitted = true;
+        },
+      });
     }).pipe(
       Effect.catchTag("CommandRejected", () => Effect.void),
       Effect.catchCause((cause) => Effect.logWarning("resume at reset failed", cause)),
@@ -144,8 +147,11 @@ const make = Effect.gen(function* () {
       if (timer !== undefined) {
         timers.delete(sessionId);
 
-        // A fired Continue rechecks the hold under commit; do not interrupt its Harness handoff.
-        if (!timer.fired && timer.fiber !== undefined) yield* Fiber.interrupt(timer.fiber);
+        // Withdraw queued Continues; a submitted one uses the commit fence and finishes its handoff.
+        if (!timer.submitted && timer.fiber !== undefined)
+          yield* Effect.forkIn(Fiber.interrupt(timer.fiber), rt.engineScope, {
+            startImmediately: true,
+          });
       }
 
       if (due === null) return;
@@ -154,7 +160,7 @@ const make = Effect.gen(function* () {
       if (receipt === null) return;
       const earliest = Math.max(due.at + grace, due.endedAt + MIN_DELAY * 2 ** receipt.count);
       const wait = Math.max(0, earliest - (yield* clock.currentTimeMillis));
-      const next: Timer = { key: due.key, fired: false };
+      const next: Timer = { key: due.key, submitted: false };
       timers.set(sessionId, next);
       next.fiber = yield* clock
         .sleep(Duration.millis(wait))

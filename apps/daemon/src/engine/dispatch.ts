@@ -59,13 +59,14 @@ export interface DispatchInput {
 }
 
 interface PreparedInput extends DispatchInput {
-  readonly resetResumeKey?: string;
+  readonly reset?: Pick<ResetContinue, "key" | "onSubmit">;
 }
 
 interface ResetContinue {
   readonly commandId: CommandId;
   readonly sessionId: SessionId;
   readonly key: string;
+  readonly onSubmit: () => void;
 }
 
 export type Dispatch = (
@@ -312,7 +313,7 @@ const make = Effect.gen(function* () {
       );
     });
 
-  // The cap covers the Harness handoff, not just committing the Continue.
+  // Take the permit before joining worker admission; keep it through the Harness handoff.
   const resetStarts = yield* Semaphore.make(2);
 
   const ownsReset = (
@@ -323,6 +324,11 @@ const make = Effect.gen(function* () {
   ) =>
     assigned !== undefined &&
     resumeDue(model, sessionId, resetAdmissionOf(store, sessionId), assigned)?.key === key;
+
+  const refuseReset = (commandId: CommandId) =>
+    Effect.fail(
+      new CommandRejected({ commandId, reason: "The quota hold no longer owns this seat" })
+    );
 
   const reactAfterCommit = Effect.fnUntraced(function* (
     input: Parameters<typeof react>[0],
@@ -356,22 +362,25 @@ const make = Effect.gen(function* () {
   ) {
     const { commandId, command } = input;
     let before: ReadModel | null = null;
-    const { resetResumeKey } = input;
-    const reset = resetResumeKey !== undefined && Predicate.isTagged(command, "Continue");
+
+    const reset =
+      input.reset !== undefined && Predicate.isTagged(command, "Continue")
+        ? { ...input.reset, sessionId: command.sessionId }
+        : undefined;
+
+    reset?.onSubmit();
 
     const result = yield* store
       .commit({
         commandId,
         ...(reset && { internalReset: true }),
-        readTurnAssignment: reset ? command.sessionId : undefined,
-        recordRejection: !reset,
+        readTurnAssignment: reset?.sessionId,
+        recordRejection: reset === undefined,
         decide: (model, _staged, assigned) => {
           before = model;
 
-          if (reset && !ownsReset(model, command.sessionId, assigned, resetResumeKey))
-            return Effect.fail(
-              new CommandRejected({ commandId, reason: "The quota hold no longer owns this seat" })
-            );
+          if (reset !== undefined && !ownsReset(model, reset.sessionId, assigned, reset.key))
+            return refuseReset(commandId);
 
           if (argvSession !== null) {
             const running =
@@ -397,7 +406,7 @@ const make = Effect.gen(function* () {
           before: before ?? result.model,
           attachments: ctx.attachments,
         },
-        reset
+        reset !== undefined
       );
 
     if (!Predicate.isTagged(command, "RecallSteer")) return { sequence: result.sequence };
@@ -467,8 +476,7 @@ const make = Effect.gen(function* () {
 
   const dispatchAuthorized = (input: PreparedInput): ReturnType<Dispatch> => {
     const command = input.command;
-    const submit = commitCommand(input);
-    const commit = input.resetResumeKey === undefined ? submit : resetStarts.withPermit(submit);
+    const commit = commitCommand(input);
 
     const committed = Command.isAnyOf(TURN_COMMANDS)(command)
       ? withSessionInput(
@@ -516,13 +524,22 @@ const make = Effect.gen(function* () {
           .pipe(Effect.flatMap(() => dispatchAuthorized(input)));
   };
 
-  const dispatchReset = ({ commandId, sessionId, key }: ResetContinue) =>
-    dispatchAuthorized({
-      commandId,
-      command: Command.cases.Continue.make({ sessionId }),
-      deviceLabel: "Polaris (resume at reset)",
-      resetResumeKey: key,
-    });
+  const dispatchReset = ({ commandId, sessionId, key, onSubmit }: ResetContinue) =>
+    resetStarts.withPermit(
+      Effect.gen(function* () {
+        const model = yield* store.model;
+
+        if (resumeDue(model, sessionId, resetAdmissionOf(store, sessionId))?.key !== key)
+          return yield* refuseReset(commandId);
+
+        return yield* dispatchAuthorized({
+          commandId,
+          command: Command.cases.Continue.make({ sessionId }),
+          deviceLabel: "Polaris (resume at reset)",
+          reset: { key, onSubmit },
+        });
+      })
+    );
 
   return Dispatcher.of({ dispatch, dispatchReset });
 });

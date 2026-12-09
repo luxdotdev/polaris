@@ -5,6 +5,7 @@
  */
 import { PlanLimit } from "@polaris/protocol";
 import { Schema } from "effect";
+import { isoFromEpochMillis } from "./resetEpoch.ts";
 
 const Meter = Schema.Struct({
   /** 0–100. */
@@ -48,7 +49,7 @@ export const fromUsageLimits = (
       windowMinutes: minutes,
       usedPercent: Math.min(100, Math.max(0, percent)),
       status: limited || percent >= 100 ? "reached" : "ok",
-      resetsAt: resetsAt > 0 ? new Date(resetsAt).toISOString() : null,
+      resetsAt: isoFromEpochMillis(resetsAt),
       observedAt,
       plan: "go",
     });

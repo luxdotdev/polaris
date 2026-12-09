@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   Command,
   ConstellationEvent,
+  ConstellationId,
   ReviewAction,
   SessionId,
   SetConstellationStateAction,
@@ -9,7 +10,7 @@ import {
   TurnTrigger,
   type Attempt,
 } from "@polaris/protocol";
-import { Effect, Exit, Layer, Scope } from "effect";
+import { Deferred, Effect, Exit, Layer, Scope } from "effect";
 import { C, CID, G, LEAD, ctx, draft, task } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
 import { CONTINUE_PROMPT } from "../../engine/decider.ts";
@@ -207,6 +208,55 @@ test("Pause also withholds the worker Continue that already joined the Host FIFO
       yield* assertResumed(f, id, turnId);
     })
   ));
+
+test("a Limited worker waiting for reset handoff does not reserve a Host FIFO slot", () => {
+  const release = Deferred.makeUnsafe<void>();
+  let handoffs = 0;
+  const laterReset = RESET_MS + 1_000;
+
+  return run(
+    (f) =>
+      Effect.gen(function* () {
+        for (const name of ["first-lead", "second-lead"]) {
+          const id = SessionId.make(name);
+          yield* seed(id);
+          yield* plan(paired, id, ConstellationId.make(name));
+          yield* f.holdLimit(id, yield* openTurn(f, id));
+        }
+
+        yield* startAttempt(f);
+        const id = worker.sessionId;
+        const turnId = yield* openTurn(f, id, worker);
+        yield* f.holdLimit(id, turnId, new Date(laterReset).toISOString());
+        yield* waitUntil(() => f.held() === 0);
+        yield* (yield* Engine).refreshLimitResumes ?? Effect.void;
+        yield* f.clock.adjust(RESET_MS);
+        yield* waitUntil(() => handoffs === 2);
+
+        yield* f.clock.adjust(laterReset - RESET_MS);
+        yield* setState(SetConstellationStateAction.cases.Pause.make({}));
+        yield* Effect.scoped(
+          f.acquire().pipe(
+            Effect.timeout("500 millis"),
+            Effect.tap(() => assertNotResumed(f, id, turnId))
+          )
+        );
+        expect(f.requests()).toBe(2);
+        expect(handoffs).toBe(2);
+
+        yield* Deferred.succeed(release, undefined);
+        yield* setState(SetConstellationStateAction.cases.Resume.make({}));
+        yield* assertResumed(f, id, turnId);
+      }),
+    undefined,
+    ({ prompt }) =>
+      prompt !== CONTINUE_PROMPT
+        ? Effect.void
+        : Effect.sync(() => {
+            handoffs++;
+          }).pipe(Effect.andThen(Deferred.await(release)))
+  );
+});
 
 test("a quota report confirms an already requested Lead Stop instead of resuming it", () =>
   run((f) =>

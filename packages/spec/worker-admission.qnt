@@ -90,7 +90,14 @@ module worker_admission {
     not(slots.pending),
     slots' = { ...slots, holders: slots.holders.exclude(Set(0)) },
   }
-  action pauseConstellation = all { not(slots.paused), slots' = { ...slots, paused: true } }
+  action pauseConstellation = all {
+    not(slots.paused),
+    slots' = if (slots.resetPending)
+      { ...slots, paused: true, resetPending: false, pending: false, inputGate: false,
+        queue: slots.queue.select(id => id != 0),
+        holders: if (slots.foreground or slots.background or slots.reporting) slots.holders else slots.holders.exclude(Set(0)) }
+    else { ...slots, paused: true },
+  }
   action resumeConstellation = all { slots.paused, slots' = { ...slots, paused: false } }
   val canReset = not(slots.paused and (slots.active or slots.coordinator)) and resetEligible(slots.stamp, current, slots.optedIn, slots.coordinator)
 
@@ -260,9 +267,13 @@ module worker_admission_test {
     .then(claimB).then(grant).then(takeInputGate).then(applyReset)
     .expect(slots.resumedFromLimit and slots.foreground and not(slots.limited) and slots.holders == Set(0) and safety)
   run pauseWhileResetIsQueuedTest = init.then(limit).then(releaseLimited).then(grant).then(resetDue)
-    .then(pauseConstellation).then(claimB).then(grant).then(takeInputGate)
-    .expect(not(canReset) and slots.limited and not(slots.foreground) and safety)
-    .then(resumeConstellation).then(applyReset).expect(slots.resumedFromLimit and slots.foreground and safety)
+    .then(pauseConstellation)
+    .expect(not(canReset) and slots.limited and not(slots.pending) and slots.queue == [] and safety)
+    .then(claimB).then(resumeConstellation).then(resetDue).then(grant).then(takeInputGate).then(applyReset)
+    .expect(slots.resumedFromLimit and slots.foreground and safety)
+  run pauseReleasesResetAdmissionTest = init.then(limit).then(resetDue).then(takeInputGate)
+    .then(pauseConstellation).then(grant)
+    .expect(slots.limited and not(slots.inputGate) and slots.holders == Set(1) and safety)
   run pausedCoordinatorCannotUseOptInTest = init.then(stop).then(ordinaryUserInput).then(limit)
     .then(optIn).then(takeCoordinatorSeat).then(pauseConstellation).then(resetDue)
     .expect(slots.limited and not(slots.foreground) and safety)
