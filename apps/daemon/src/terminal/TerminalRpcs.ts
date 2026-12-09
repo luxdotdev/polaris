@@ -24,9 +24,7 @@ export const attachBinary = (
 ): Stream.Stream<BinaryItem, NotFound, BlobChannel> =>
   Stream.unwrap(
     Effect.gen(function* () {
-      if (!(yield* terminals.list).some((t) => t.id === terminalId)) {
-        return Stream.fail(new NotFound({ what: "terminal", id: terminalId }));
-      }
+      const shellIntegration = yield* terminals.shellIntegration(terminalId);
 
       const blobs = yield* BlobChannel;
       const exit = yield* Deferred.make<number | null>();
@@ -57,7 +55,7 @@ export const attachBinary = (
       const blobId = yield* blobs.offer(output);
 
       return Stream.concat(
-        Stream.succeed<BinaryItem>(BinaryItem.cases.Output.make({ blobId })),
+        Stream.succeed<BinaryItem>(BinaryItem.cases.Output.make({ blobId, ...shellIntegration })),
         Stream.fromEffect(
           Effect.map(Deferred.await(exit), (code): BinaryItem =>
             BinaryItem.cases.Exit.make({ code })
@@ -91,7 +89,14 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
                 Effect.promise((signal) => terminalEnvironmentForCwd(model, cwd, signal))
               ),
           })
-          .pipe(Effect.map((terminalId) => ({ terminalId }))),
+          .pipe(
+            Effect.flatMap((terminalId) =>
+              terminals.shellIntegration(terminalId).pipe(
+                Effect.orElseSucceed(() => ({})),
+                Effect.map((metadata) => ({ terminalId, ...metadata }))
+              )
+            )
+          ),
       "terminal.attach": ({ terminalId }) => terminals.attach(terminalId),
       "terminal.attachBinary": ({ terminalId }) => attachBinary(terminals, terminalId),
       "terminal.input": ({ terminalId, data }) => terminals.input(terminalId, data),

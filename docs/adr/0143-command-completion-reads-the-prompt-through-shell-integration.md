@@ -49,6 +49,29 @@ matched in the Desktop App, and generators run on the Host.**
   to Nightly before Stable.
 - **Out of scope for v1.** Model-based suggestions, the Mobile App, and a Harness's own terminal UI.
 
+## Security boundary
+
+Each integrated Terminal has a cryptographically random 128-bit nonce. The Daemon provides it
+as open and attach metadata, including before any scrollback replay. It is not a log field or
+printable terminal text. Shell Integration appends `;polaris-nonce=<hex>` to each OSC 133 mark,
+OSC 7 cwd report and OSC 6973 buffer report. The Desktop App compares the suffix against the
+nonce from the Daemon, not one learned from the PTY. Plain program output and remote shells
+cannot authorize Host generators by printing unauthenticated marks or reports.
+
+The zsh and Bash shims copy the startup environment variable into a non-exported variable and
+unset the original before sourcing user rc files. Fish runs its init command after configuration,
+so its nonce is in a per-Terminal `0600` file inside the Daemon's `0700` integration directory,
+not in its environment or command line. The Fish shim removes the file immediately after reading
+it; Daemon cleanup also removes an unread file when the Terminal ends. The nonce protects against
+output forgery, not arbitrary code inside the login shell or same-user access to its process or
+Daemon state.
+
+A Host generator requires a cwd from an authenticated OSC 7 in the startup or post-command
+prompt window. An authenticated `133;C` clears both the previous cwd and any pending report.
+With an older Daemon that provides no nonce, prompt marks can still drive built-in spec matches,
+but cwd reports are ignored and no Host generator can run. Accepting a spec match only inserts
+text; it does not execute the line.
+
 ## Consequences
 
 - Every zsh, bash and fish Terminal now starts with code we add to its startup. A bug there affects

@@ -1,16 +1,16 @@
+import { OSC_BEL, OSC_PREFIX } from "@polaris/protocol";
 import { expect, test } from "bun:test";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { Effect, Stream } from "effect";
+import { Effect, Layer, Option, Predicate, Stream } from "effect";
+import { RpcTest } from "effect/rpc";
+import { makeFakeBlobChannel } from "../files/testing.ts";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
 import { hostSettings } from "../settings/index.ts";
-import { makeTerminalsWith, TerminalItem, type Terminals } from "./Terminals.ts";
-
-const mark = (value: string) => `\x1b]133;${value}\x07`;
-
-const buffer = (text: string, cursor: number) =>
-  `\x1b]6973;buffer;${cursor};${Buffer.from(text).toString("base64")}\x07`;
+import { EventStore } from "../store/EventStore.ts";
+import { TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
+import { makeTerminalsWith, TerminalItem, Terminals } from "./Terminals.ts";
 
 const zsh = Bun.which("zsh");
 
@@ -29,6 +29,7 @@ const withShell = async (
 
   const oldEnv = {
     HOME: process.env.HOME,
+    POLARIS_SHELL_INTEGRATION_NONCE: process.env.POLARIS_SHELL_INTEGRATION_NONCE,
     ZDOTDIR: process.env.ZDOTDIR,
     XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
     XDG_DATA_HOME: process.env.XDG_DATA_HOME,
@@ -42,6 +43,7 @@ const withShell = async (
     mkdirSync(nextRc, { recursive: true });
     Object.assign(process.env, {
       HOME: home,
+      POLARIS_SHELL_INTEGRATION_NONCE: "inherited-fixture",
       ZDOTDIR: rc,
       XDG_CONFIG_HOME: home,
       XDG_DATA_HOME: home,
@@ -95,11 +97,13 @@ const interact = Effect.fnUntraced(function* (
   const id = yield* terminals.open({ cwd, cols: 100, rows: 24, argv });
   const decoder = new TextDecoder();
   let output = "";
+  let nonce: string | undefined;
   yield* terminals.attach(id).pipe(
     Stream.runForEach((item) =>
       Effect.sync(() =>
         TerminalItem.match(item, {
-          Output: ({ data }) => {
+          Output: ({ data, shellIntegrationNonce }) => {
+            nonce ??= shellIntegrationNonce;
             output += decoder.decode(data, { stream: true });
           },
           Exit: ({ code }) => {
@@ -118,10 +122,28 @@ const interact = Effect.fnUntraced(function* (
         yield* Effect.sleep("20 millis");
       }
 
-      throw new Error(`Missing ${JSON.stringify(text)} in ${JSON.stringify(output.slice(from))}`);
+      const redact = (value: string) =>
+        nonce === undefined ? value : value.replaceAll(nonce, "<nonce>");
+
+      throw new Error(
+        `Missing ${JSON.stringify(redact(text))} in ${JSON.stringify(redact(output.slice(from)))}`
+      );
     });
 
+  const osc = (code: number, data: string) => `\x1b]${code};${data};polaris-nonce=${nonce}\x07`;
+
   return {
+    nonce: () => nonce,
+    osc,
+    mark: (value: string) => osc(133, value),
+    buffer: (text: string, cursor: number) =>
+      osc(6973, `buffer;${cursor};${Buffer.from(text).toString("base64")}`),
+    waitForPrompt: () =>
+      Effect.gen(function* () {
+        yield* waitFor("\x1b]133;B;");
+
+        return yield* waitFor(osc(133, "B"));
+      }),
     send: (text: string) => terminals.input(id, new TextEncoder().encode(text)),
     waitFor,
     length: () => output.length,
@@ -155,24 +177,28 @@ const checkCwdReport = (program: string) =>
       }
 
       const pty = yield* interact(terminals, realpathSync(root));
-      const prompt = yield* pty.waitFor(mark("B"));
+      const prompt = yield* pty.waitForPrompt();
       expect(prompt).toContain(`\x1b]7;${userCwd}\x07`);
       const start = pty.length();
       yield* pty.send(`cd -- "$(printf 'dir é🙂%%#?~_.-\\007\\033\\134\\012end')"\r`);
-      const afterCd = yield* pty.waitFor(mark("B"), start);
+      const afterCd = yield* pty.waitFor(pty.mark("B"), start);
 
       const parent = encodeURI(realpathSync(root)).replace(
         /[!'()*#$&+,;:=?@]/g,
         (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
       );
 
-      const expected = `\x1b]7;file://${hostname()}${parent}/dir%20%C3%A9%F0%9F%99%82%25%23%3F~_.-%07%1B%5C%0Aend\x07`;
-      expect(afterCd.split(mark("A"), 1)[0]).toContain(expected);
+      const expected = pty.osc(
+        7,
+        `file://${hostname()}${parent}/dir%20%C3%A9%F0%9F%99%82%25%23%3F~_.-%07%1B%5C%0Aend`
+      );
+
+      expect(afterCd.split(pty.mark("A"), 1)[0]).toContain(expected);
       expect(afterCd).toContain(`\x1b]7;${userCwd}\x07`);
       const next = pty.length();
       yield* pty.send("true\r");
-      const sameCwd = yield* pty.waitFor(mark("B"), next);
-      expect(sameCwd.split(mark("A"), 1)[0]).toContain(expected);
+      const sameCwd = yield* pty.waitFor(pty.mark("B"), next);
+      expect(sameCwd.split(pty.mark("A"), 1)[0]).toContain(expected);
     })
   );
 
@@ -190,26 +216,28 @@ for (const [name, program] of [
 
 const command = `printf 'VALUE=<%s>\\n' "$FROM_RC"`;
 
-const expectCommand = (output: string, value: string, done: string) => {
-  const start = output.indexOf(mark("C"));
+type Pty = Effect.Success<ReturnType<typeof interact>>;
+
+const expectCommand = (pty: Pty, output: string, value: string, done: string) => {
+  const start = output.indexOf(pty.mark("C"));
   const result = output.indexOf(`VALUE=<${value}>`);
-  const end = output.indexOf(mark(done));
+  const end = output.indexOf(pty.mark(done));
   expect(start).toBeGreaterThanOrEqual(0);
   expect(result).toBeGreaterThan(start);
   expect(end).toBeGreaterThan(result);
-  expect(output.indexOf(mark("A"), end)).toBeGreaterThan(end);
+  expect(output.indexOf(pty.mark("A"), end)).toBeGreaterThan(end);
 };
 
-const checkEdits = (pty: Effect.Success<ReturnType<typeof interact>>) =>
+const checkEdits = (pty: Pty) =>
   Effect.gen(function* () {
     const text = "é🙂";
     yield* pty.send(text);
-    yield* pty.waitFor(buffer(text, 2));
+    yield* pty.waitFor(pty.buffer(text, 2));
     yield* pty.send("\x1b[D");
-    yield* pty.waitFor(buffer(text, 1));
+    yield* pty.waitFor(pty.buffer(text, 1));
     const offset = pty.length();
     yield* pty.send("\x1b[C\x7f\x7f");
-    yield* pty.waitFor(buffer("", 0), offset);
+    yield* pty.waitFor(pty.buffer("", 0), offset);
   });
 
 test.skipIf(process.platform === "win32" || !zsh)(
@@ -218,15 +246,20 @@ test.skipIf(process.platform === "win32" || !zsh)(
     withShell(zsh!, (terminals, root) =>
       Effect.gen(function* () {
         const pty = yield* interact(terminals, root);
-        const prompt = yield* pty.waitFor(mark("B"));
+        const prompt = yield* pty.waitForPrompt();
         expect(prompt).toContain("[user-hook]");
-        expect(prompt).toContain(`${mark("A")}zsh-fixture> ${mark("B")}`);
+        expect(prompt).toContain(`${pty.mark("A")}zsh-fixture> ${pty.mark("B")}`);
         yield* checkEdits(pty);
         const offset = pty.length();
         yield* pty.send(
           `${command}; [[ $ZDOTDIR == "$RCS_DIR" && ! -v POLARIS_ZSH_ZDOTDIR ]] && (exit 7)\r`
         );
-        expectCommand(yield* pty.waitFor(mark("B"), offset), "env-profile-rc-login", "D;7");
+        expectCommand(
+          pty,
+          yield* pty.waitFor(pty.mark("B"), offset),
+          "env-profile-rc-login",
+          "D;7"
+        );
       })
     )
 );
@@ -262,12 +295,12 @@ const checkBash = (program: string) =>
   withShell(program, (terminals, root) =>
     Effect.gen(function* () {
       const pty = yield* interact(terminals, root);
-      const prompt = yield* pty.waitFor(mark("B"));
+      const prompt = yield* pty.waitForPrompt();
       expect(prompt).toContain("[pc]");
-      expect(prompt).toContain(`${mark("A")}bash-fixture> ${mark("B")}`);
+      expect(prompt).toContain(`${pty.mark("A")}bash-fixture> ${pty.mark("B")}`);
       const offset = pty.length();
       yield* pty.send(`${command}\r`);
-      expectCommand(yield* pty.waitFor(mark("B"), offset), "profile-rc", "D");
+      expectCommand(pty, yield* pty.waitFor(pty.mark("B"), offset), "profile-rc", "D");
     })
   );
 
@@ -290,7 +323,7 @@ const checkBashLogout = (program: string) =>
       );
       writeFileSync(join(root, "home/.bash_logout"), 'printf "[user-logout]"\n');
       const pty = yield* interact(terminals, root);
-      const prompt = yield* pty.waitFor(mark("B"));
+      const prompt = yield* pty.waitForPrompt();
       expect(prompt).toContain("[native-login]");
       yield* pty.send("exit 7\r");
       const output = yield* pty.waitFor("<exit 7>");
@@ -320,10 +353,10 @@ test.skipIf(process.platform === "win32" || !bash)(
           'source "$HOME/.bashrc"; HISTFILE="$HOME/custom-history"\n'
         );
         const pty = yield* interact(terminals, root);
-        yield* pty.waitFor(mark("B"));
+        yield* pty.waitForPrompt();
         const offset = pty.length();
         yield* pty.send("history\r");
-        const output = yield* pty.waitFor(mark("B"), offset);
+        const output = yield* pty.waitFor(pty.mark("B"), offset);
         expect(output).toContain("echo from-custom-history");
         expect(output).not.toContain("echo from-default-history");
       })
@@ -342,22 +375,24 @@ test.skipIf(process.platform === "win32" || !bash || bashMajor(bash) < 5)(
         const pty = yield* interact(terminals, root);
         const prompt = yield* pty.waitFor("bash-array> ");
         expect(prompt).toContain("[first][second]");
-        expect(yield* pty.waitFor(mark("B"))).toContain(`${mark("A")}bash-array> ${mark("B")}`);
+        expect(yield* pty.waitForPrompt()).toContain(
+          `${pty.mark("A")}bash-array> ${pty.mark("B")}`
+        );
       })
     )
 );
 
-const checkSilentRead = (pty: Effect.Success<ReturnType<typeof interact>>) =>
+const checkSilentRead = (pty: Pty) =>
   Effect.gen(function* () {
     const offset = pty.length();
     yield* pty.send(
       "read -s -P 'silent-fixture> ' fixture_value; test \"$fixture_value\" = private-fixture\r"
     );
-    const started = yield* pty.waitFor(mark("C"), offset);
-    yield* pty.waitFor("silent-fixture> ", offset + started.indexOf(mark("C")));
+    const started = yield* pty.waitFor(pty.mark("C"), offset);
+    yield* pty.waitFor("silent-fixture> ", offset + started.indexOf(pty.mark("C")));
     const reading = pty.length();
     yield* pty.send("private-fixture\r");
-    const output = yield* pty.waitFor(mark("D;0"), reading);
+    const output = yield* pty.waitFor(pty.mark("D;0"), reading);
     expect(output).not.toContain("\x1b]6973;");
     expect(output).not.toContain("private-fixture");
   });
@@ -368,16 +403,16 @@ test.skipIf(process.platform === "win32" || !fish)(
     withShell(fish!, (terminals, root) =>
       Effect.gen(function* () {
         const pty = yield* interact(terminals, root);
-        const prompt = yield* pty.waitFor(mark("B"));
+        const prompt = yield* pty.waitForPrompt();
         expect(prompt).toContain("fish-fixture> ");
-        expect(prompt).toContain(mark("A"));
+        expect(prompt).toContain(pty.mark("A"));
         const offset = pty.length();
         yield* pty.send(`${command}; false\r`);
-        const result = yield* pty.waitFor(mark("D;1"), offset);
-        const nextPrompt = offset + result.indexOf(mark("D;1"));
-        yield* pty.waitFor(mark("B"), nextPrompt);
-        const output = yield* pty.waitFor(mark("C"), offset);
-        expectCommand(output, "fish-config", "D;1");
+        const result = yield* pty.waitFor(pty.mark("D;1"), offset);
+        const nextPrompt = offset + result.indexOf(pty.mark("D;1"));
+        yield* pty.waitFor(pty.mark("B"), nextPrompt);
+        const output = yield* pty.waitFor(pty.mark("C"), offset);
+        expectCommand(pty, output, "fish-config", "D;1");
 
         yield* checkSilentRead(pty);
       })
@@ -390,12 +425,12 @@ test.skipIf(process.platform === "win32" || !fish)(
     withShell(fish!, (terminals, root) =>
       Effect.gen(function* () {
         const pty = yield* interact(terminals, root);
-        yield* pty.waitFor(mark("B"));
+        yield* pty.waitForPrompt();
         const offset = pty.length();
         yield* pty.send("printf '%s\\n' kept discarded");
         yield* pty.waitFor("discarded", offset);
         yield* pty.send("\x17\r");
-        const output = yield* pty.waitFor(mark("D;0"), offset);
+        const output = yield* pty.waitFor(pty.mark("D;0"), offset);
         expect(output).toContain("\rkept\r\n");
         expect(output).not.toContain("\x1b]6973;");
       })
@@ -422,4 +457,123 @@ test.skipIf(process.platform === "win32" || !zsh)(
         }
       })
     )
+);
+
+for (const [name, program] of [
+  ["zsh", zsh],
+  ["bash", bash],
+  ["fish", fish],
+  ["system bash", process.platform === "darwin" && bash !== "/bin/bash" ? "/bin/bash" : null],
+] as const) {
+  test.skipIf(process.platform === "win32" || !program)(
+    `${name} keeps the Terminal nonce out of startup and child environments`,
+    () =>
+      withShell(program!, (terminals, root) =>
+        Effect.gen(function* () {
+          const inspect = `/usr/bin/env | /usr/bin/grep -E '^(POLARIS_SHELL_INTEGRATION_NONCE|_polaris_nonce)=' || echo '[startup-clean]'`;
+
+          if (program === zsh) {
+            writeFileSync(
+              join(root, "custom zsh/.zshenv"),
+              `${inspect}
+printf 'nonce-fixture\n' > /dev/null
+export PS1='zsh-fixture> '
+`
+            );
+          } else if (program === fish) {
+            writeFileSync(
+              join(root, "home/fish/config.fish"),
+              `${inspect}
+function fish_prompt; printf 'fish-fixture> '; end
+`
+            );
+          } else {
+            writeFileSync(
+              join(root, "home/.bash_profile"),
+              `${inspect}
+export PS1='bash-fixture> '
+`
+            );
+          }
+
+          const pty = yield* interact(terminals, root);
+          const startup = yield* pty.waitForPrompt();
+
+          if (program === fish) {
+            const dir = readdirSync(root).find((entry) => entry.startsWith("shell-integration-"));
+
+            if (dir === undefined) throw new Error("missing Fish bootstrap directory");
+            expect(readdirSync(join(root, dir)).some((entry) => entry.startsWith("nonce-"))).toBe(
+              false
+            );
+          }
+
+          expect(startup.includes("[startup-clean]")).toBe(true);
+          const nonce = pty.nonce();
+
+          if (nonce === undefined)
+            throw new Error("attach did not provide Shell Integration metadata");
+          const offset = pty.length();
+          yield* pty.send("/usr/bin/env\r");
+          const after = yield* pty.waitFor(pty.mark("B"), offset);
+
+          const controls = new RegExp(
+            `${OSC_PREFIX[0]}\\](?:7|133|6973);[^${OSC_BEL}]*${OSC_BEL}`,
+            "g"
+          );
+
+          const plainOutput = after.replace(controls, "");
+          expect(plainOutput.includes(nonce)).toBe(false);
+          expect(plainOutput.includes("POLARIS_SHELL_INTEGRATION_NONCE=")).toBe(false);
+          expect(plainOutput.includes("_polaris_nonce=")).toBe(false);
+        })
+      )
+  );
+}
+
+test.skipIf(process.platform === "win32" || !zsh)(
+  "open and both attach modes carry the same Terminal nonce as metadata",
+  () =>
+    withShell(zsh!, (terminals, root) => {
+      const layer = TerminalRpcsLive.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(Terminals, terminals),
+            EventStore.layerSqlite(":memory:"),
+            makeFakeBlobChannel().layer
+          )
+        )
+      );
+
+      return Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(TerminalRpcs);
+
+        const opened = yield* client["terminal.open"]({
+          cwd: root,
+          cols: 80,
+          rows: 24,
+          argv: null,
+        });
+
+        const json = Option.getOrThrow(
+          yield* client["terminal.attach"](opened).pipe(Stream.runHead)
+        );
+
+        yield* client["terminal.input"]({
+          terminalId: opened.terminalId,
+          data: new TextEncoder().encode("exit\r"),
+        });
+
+        const binary = Option.getOrThrow(
+          yield* client["terminal.attachBinary"](opened).pipe(Stream.runHead)
+        );
+
+        if (!(Predicate.isTagged(json, "Output") && Predicate.isTagged(binary, "Output")))
+          throw new Error("missing the first attach Output");
+
+        expect(opened.shellIntegrationNonce !== undefined).toBe(true);
+        expect(json.shellIntegrationNonce === opened.shellIntegrationNonce).toBe(true);
+        expect(binary.shellIntegrationNonce === opened.shellIntegrationNonce).toBe(true);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    })
 );

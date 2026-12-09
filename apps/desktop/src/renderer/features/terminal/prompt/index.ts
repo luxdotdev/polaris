@@ -24,9 +24,14 @@ const registryChanged = () => {
 };
 
 /** Starts reading `term`'s prompt; the runtime calls the returned dispose with the terminal's. */
-export const registerPromptReader = (hostKey: string, terminalId: string, term: Terminal) => {
+export const registerPromptReader = (
+  hostKey: string,
+  terminalId: string,
+  term: Terminal,
+  nonce: () => string | undefined = () => undefined
+) => {
   const key = keyOf(hostKey, terminalId);
-  const reader = attachPromptReader(term);
+  const reader = attachPromptReader(term, nonce);
 
   readers.get(key)?.dispose();
   readers.set(key, reader);

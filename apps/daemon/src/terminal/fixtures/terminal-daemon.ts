@@ -8,7 +8,7 @@
  * Requests (one JSON line each): `{op:"info"}`, `{op:"open",cwd}`,
  * `{op:"input",id,text}`, `{op:"resize",id,cols,rows}`, `{op:"read",id}` (the
  * replay an attacher gets now, as text, with `<exit N>` appended once exited),
- * `{op:"list"}`.
+ * `{op:"list"}`, `{op:"nonce",id}`.
  */
 import { TerminalId } from "@polaris/protocol";
 import type { Socket } from "bun";
@@ -39,6 +39,7 @@ const Request = Schema.Union([
   }),
   Schema.Struct({ op: Schema.Literal("read"), id: TerminalId }),
   Schema.Struct({ op: Schema.Literal("environment"), id: TerminalId }),
+  Schema.Struct({ op: Schema.Literal("nonce"), id: TerminalId }),
   Schema.Struct({ op: Schema.Literal("list") }),
 ]).pipe(Schema.toTaggedUnion("op"));
 
@@ -55,7 +56,7 @@ interface BadRequest {
 }
 
 /** Every reply is one JSON line. */
-type Reply = string | Info | ReadonlyArray<TerminalInfo> | BadRequest;
+type Reply = string | null | Info | ReadonlyArray<TerminalInfo> | BadRequest;
 
 const program = Effect.gen(function* () {
   const adopted = yield* adoptListener();
@@ -105,6 +106,11 @@ const program = Effect.gen(function* () {
     environment: ({ id }) =>
       terminals.completionContext(id).pipe(
         Effect.map((context) => context.environment),
+        Effect.orDie
+      ),
+    nonce: ({ id }) =>
+      terminals.shellIntegration(id).pipe(
+        Effect.map(({ shellIntegrationNonce }) => shellIntegrationNonce ?? null),
         Effect.orDie
       ),
     list: () => terminals.list,

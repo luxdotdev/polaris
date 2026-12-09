@@ -2,6 +2,7 @@ import {
   SHELL_BUFFER_KIND,
   SHELL_BUFFER_OSC,
   SHELL_CWD_OSC,
+  SHELL_NONCE_FIELD,
   SHELL_PROMPT_MARKS,
   SHELL_PROMPT_OSC,
 } from "@polaris/protocol";
@@ -17,13 +18,17 @@ const c = mark("commandStart");
 
 const d = mark("commandEnd");
 
-const report = String.raw`\033]${SHELL_BUFFER_OSC};${SHELL_BUFFER_KIND};%s;%s\007`;
+export const SHELL_NONCE_ENV = "POLARIS_SHELL_INTEGRATION_NONCE";
+
+const nonceField = `${SHELL_NONCE_FIELD}%s`;
+
+const report = String.raw`\033]${SHELL_BUFFER_OSC};${SHELL_BUFFER_KIND};%s;%s${nonceField}\007`;
 
 // These are static programs. Startup paths reach the shells as argv or quoted environment data.
 // Escape TypeScript's ${ in templates using the literal below, not a shell escape.
 const expand = "${";
 
-const cwd = String.raw`\033]${SHELL_CWD_OSC};file://%s\007`;
+const cwd = String.raw`\033]${SHELL_CWD_OSC};file://%s${nonceField}\007`;
 
 const printCwd = String.raw`_polaris_cwd() {
   [[ ${expand}PWD-} == /* ]] || return 0
@@ -39,11 +44,14 @@ const printCwd = String.raw`_polaris_cwd() {
       escaped+=%${expand}hex: -2}
     fi
   done
-  builtin printf '${cwd}' "$escaped"
+  builtin printf '${cwd}' "$escaped" "$_polaris_nonce"
 }
 `;
 
 const zsh = String.raw`# ADR 0143: redirect only .zshenv; zsh must find the remaining rc files itself.
+typeset _polaris_nonce=$${SHELL_NONCE_ENV}
+typeset +x _polaris_nonce
+unset ${SHELL_NONCE_ENV}
 if [[ -v POLARIS_ZSH_ZDOTDIR ]]; then
   export ZDOTDIR=$POLARIS_ZSH_ZDOTDIR
 else
@@ -58,10 +66,11 @@ if [[ ! -o rcs || ! -o interactive ]]; then return 0; fi
 
 ${printCwd}
 _polaris_wrap_prompt() {
-  local left=$'%{${a}\007%}' right=$'%{${b}\007%}'
+  local left=$'%{${a}${SHELL_NONCE_FIELD}'$_polaris_nonce$'\007%}' right=$'%{${b}${SHELL_NONCE_FIELD}'$_polaris_nonce$'\007%}'
   [[ -o promptpercent && ${expand}(t)PROMPT} != *readonly* ]] || return 1
   [[ $PROMPT != "$left"*"$right" ]] || return 1
   PROMPT=$left${expand}${expand}PROMPT#"$left"}%"$right"}$right
+  typeset +x PROMPT
 }
 _polaris_line_init() {
   [[ $CONTEXT == start ]] || return 0
@@ -71,12 +80,12 @@ _polaris_line_init() {
 
 _polaris_preexec() {
   _polaris_running=1
-  builtin printf '${c}\007'
+  builtin printf '${c}${nonceField}\007' "$_polaris_nonce"
 }
 _polaris_precmd() {
   local code=$?
   if [[ -n ${expand}_polaris_running-} ]]; then
-    builtin printf '${d};%s\007' "$code"
+    builtin printf '${d};%s${nonceField}\007' "$code" "$_polaris_nonce"
     unset _polaris_running
   fi
   unset _polaris_last_buffer _polaris_last_cursor
@@ -89,7 +98,7 @@ _polaris_redraw() {
   _polaris_last_buffer=$BUFFER _polaris_last_cursor=$CURSOR
   local encoded
   encoded=$(builtin printf %s "$BUFFER" | "$_polaris_base64" | /usr/bin/tr -d '\n') || return 0
-  builtin printf '${report}' "$CURSOR" "$encoded"
+  builtin printf '${report}' "$CURSOR" "$encoded" "$_polaris_nonce"
 }
 _polaris_first_prompt() {
   add-zsh-hook -d precmd _polaris_first_prompt
@@ -111,6 +120,9 @@ add-zsh-hook precmd _polaris_first_prompt
 `;
 
 const bash = String.raw`# ADR 0143: Bash calls this once, from PROMPT_COMMAND in a real login shell.
+_polaris_nonce=$${SHELL_NONCE_ENV}
+export -n _polaris_nonce
+unset ${SHELL_NONCE_ENV}
 if [[ -n ${expand}POLARIS_BASH_PROMPT_COMMAND+x} ]]; then
   export PROMPT_COMMAND=$POLARIS_BASH_PROMPT_COMMAND
 else
@@ -137,7 +149,7 @@ if [[ -n ${expand}HISTFILE-} && -r $HISTFILE ]]; then builtin history -r "$HISTF
 ${printCwd}
 _polaris_preexec() {
   _polaris_running=1
-  builtin printf '${c}\007'
+  builtin printf '${c}${nonceField}\007' "$_polaris_nonce"
 }
 _polaris_debug() {
   if [[ -z ${expand}_polaris_bootstrapping-} && ${expand}_polaris_armed-} == 1 && $BASH_COMMAND != _polaris_before_prompt\ * ]]; then
@@ -151,9 +163,9 @@ _polaris_before_prompt() {
   return "$1"
 }
 _polaris_prompt() {
-  local left='\[\e]${SHELL_PROMPT_OSC};${SHELL_PROMPT_MARKS.promptStart}\a\]' right='\[\e]${SHELL_PROMPT_OSC};${SHELL_PROMPT_MARKS.inputStart}\a\]'
+  local left='\[\e]${SHELL_PROMPT_OSC};${SHELL_PROMPT_MARKS.promptStart}${SHELL_NONCE_FIELD}'$_polaris_nonce'\a\]' right='\[\e]${SHELL_PROMPT_OSC};${SHELL_PROMPT_MARKS.inputStart}${SHELL_NONCE_FIELD}'$_polaris_nonce'\a\]'
   if [[ -n ${expand}_polaris_running-} || ${expand}_polaris_static_ps0-} == 1 ]]; then
-    builtin printf '${d}\007'
+    builtin printf '${d}${nonceField}\007' "$_polaris_nonce"
     unset _polaris_running
   fi
   if [[ ${expand}_polaris_modern-} == 1 ]]; then
@@ -162,13 +174,14 @@ _polaris_prompt() {
   PS1=${expand}PS1-}
   PS1=$left${expand}PS1#"$left"}
   PS1=${expand}PS1%"$right"}$right
+  export -n PS0 PS1
   _polaris_cwd "${expand}HOSTNAME-}"
   _polaris_armed=1
 }
 
 _polaris_ps0() {
-  local start=$'${c}\007' with_state
-  with_state='${expand}_polaris_running:='$start'}'
+  local start=$'${c}${SHELL_NONCE_FIELD}'$_polaris_nonce$'\007' with_state
+  with_state=$'\033]${SHELL_PROMPT_OSC};''${expand}_polaris_running:=${SHELL_PROMPT_MARKS.commandStart}}${SHELL_NONCE_FIELD}'$_polaris_nonce$'\007'
   PS0=${expand}PS0-}
   PS0=${expand}PS0%"$with_state"}
   PS0=${expand}PS0%"$start"}
@@ -209,27 +222,32 @@ unset _polaris_entry _polaris_bootstrapping
 `;
 
 const fish = String.raw`# ADR 0143
+set -l nonce_file "$POLARIS_FISH_NONCE_FILE"
+set -e POLARIS_FISH_NONCE_FILE
+set --global --unexport _polaris_nonce (builtin string collect < "$nonce_file")
+/bin/rm -f -- "$nonce_file"
+builtin string match --quiet --regex '^[0-9a-f]{32}$' -- "$_polaris_nonce"; or return
 function _polaris_fish_a --on-event fish_prompt
     if builtin string match --quiet '/*' -- "$PWD"
         set -l host (builtin string escape --style=url -- "$hostname" | builtin string replace --all -- / %2F)
         set -l path (builtin string escape --style=url -- "$PWD")
-        builtin printf '${cwd}' "$host$path"
+        builtin printf '${cwd}' "$host$path" "$_polaris_nonce"
     end
-    builtin printf '${a}\007'
+    builtin printf '${a}${nonceField}\007' "$_polaris_nonce"
 end
 
 function _polaris_fish_c --on-event fish_preexec
-    printf '${c}\007'
+    builtin printf '${c}${nonceField}\007' "$_polaris_nonce"
 end
 
 function _polaris_fish_d --on-event fish_postexec
-    printf '${d};%s\007' $status
+    builtin printf '${d};%s${nonceField}\007' $status "$_polaris_nonce"
 end
 
 if functions -c fish_prompt _polaris_fish_user_prompt
     function fish_prompt
         _polaris_fish_user_prompt
-        printf '${b}\007'
+        builtin printf '${b}${nonceField}\007' "$_polaris_nonce"
     end
 end
 `;

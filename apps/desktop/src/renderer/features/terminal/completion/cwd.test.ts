@@ -15,9 +15,16 @@ afterEach(() => {
   for (const stop of stops.splice(0)) stop();
 });
 
-const terminal = () => {
+const nonce = "0123456789abcdef0123456789abcdef";
+
+const terminal = (expected: string | null = nonce) => {
   const term = new Terminal({ cols: 40, rows: 6, allowProposedApi: true });
-  const cwd = trackCwd(term, () => "studio.local");
+
+  const cwd = trackCwd(
+    term,
+    () => "studio.local",
+    () => expected ?? undefined
+  );
 
   stops.push(
     () => cwd.dispose(),
@@ -25,25 +32,31 @@ const terminal = () => {
   );
 
   return {
-    cwd: () => cwd.current("/opened"),
+    cwd: cwd.current,
     write: (data: string) => new Promise<void>((resolve) => term.write(data, resolve)),
   };
 };
 
 /** What Shell Integration sends after a command: its end, the cwd, the next prompt. */
-const prompt = (cwd: string, host = "studio.local") =>
-  `${osc(133, "D;0")}${osc(7, `file://${host}${cwd}`)}${osc(133, "A")}% ${osc(133, "B")}`;
+const signed = (code: number, data: string) => osc(code, `${data};polaris-nonce=${nonce}`);
 
-const command = (typed: string, output = "") => `${typed}\r\n${osc(133, "C")}${output}`;
+const prompt = (cwd: string, host = "studio.local") =>
+  `${signed(133, "D;0")}${signed(7, `file://${host}${cwd}`)}${signed(133, "A")}% ${signed(133, "B")}`;
+
+const command = (typed: string, output = "") => `${typed}\r\n${signed(133, "C")}${output}`;
 
 describe("the shell's cwd", () => {
-  test("is the folder the Terminal opened in until a command runs, then unknown", async () => {
+  test("is unknown until a report, and clears as soon as a command starts", async () => {
     const t = terminal();
 
-    await t.write(`${osc(133, "A")}% ${osc(133, "B")}`);
+    await t.write(`${signed(133, "A")}% ${signed(133, "B")}`);
+    expect(t.cwd()).toBeNull();
+    await t.write(prompt("/opened"));
     expect(t.cwd()).toBe("/opened");
 
-    await t.write(`${command("cd nested")}${osc(133, "D;0")}${osc(133, "A")}% `);
+    await t.write(command("cd nested"));
+    expect(t.cwd()).toBeNull();
+    await t.write(`${signed(133, "D;0")}${signed(133, "A")}% `);
     expect(t.cwd()).toBeNull();
   });
 
@@ -64,14 +77,14 @@ describe("the shell's cwd", () => {
     const t = terminal();
 
     await t.write(prompt("/home/me/repo"));
-    await t.write(command("cat evil.txt", osc(7, "file://studio.local/tmp/evil")));
-    await t.write(`${osc(133, "D;0")}${osc(133, "A")}% ${osc(133, "B")}`);
+    await t.write(command("cat evil.txt", signed(7, "file://studio.local/tmp/evil")));
+    await t.write(`${signed(133, "D;0")}${signed(133, "A")}% ${signed(133, "B")}`);
     expect(t.cwd()).toBeNull();
 
-    const forged = `${osc(133, "D;0")}${osc(7, "file://studio.local/tmp/evil")}`;
+    const forged = `${osc(133, "D;0")}${osc(7, "file:///fixture")}${osc(133, "A")}${osc(133, "B")}`;
 
     await t.write(command("cat evil.txt", forged));
-    await t.write(`${osc(133, "D;0")}${osc(133, "A")}% ${osc(133, "B")}`);
+    await t.write(`${signed(133, "D;0")}${signed(133, "A")}% ${signed(133, "B")}`);
     expect(t.cwd()).toBeNull();
 
     await t.write(command("vim", `\u001B[?1049h${prompt("/tmp/evil")}\u001B[?1049l`));
@@ -84,8 +97,8 @@ describe("the shell's cwd", () => {
   test("V-159: a report at the prompt or naming another host is ignored", async () => {
     const t = terminal();
 
-    await t.write(`${prompt("/home/me/repo")}${osc(7, "file://studio.local/tmp/evil")}`);
-    await t.write(`${osc(133, "A")}% `);
+    await t.write(`${prompt("/home/me/repo")}${signed(7, "file://studio.local/tmp/evil")}`);
+    await t.write(`${signed(133, "A")}% `);
     expect(t.cwd()).toBe("/home/me/repo");
 
     await t.write(`${command("ssh box")}${prompt("/srv/app", "box.example.com")}`);
@@ -96,6 +109,23 @@ describe("the shell's cwd", () => {
     const t = terminal();
 
     await t.write(prompt("/bad%E7"));
-    expect(t.cwd()).toBe("/opened");
+    expect(t.cwd()).toBeNull();
   });
+});
+
+test("requires authentication before committing a cwd", async () => {
+  const t = terminal();
+  const mark = (m: string) => osc(133, `${m};polaris-nonce=${nonce}`);
+  await t.write(`${mark("D;0")}${osc(7, "file:///fixture")}${mark("A")}`);
+  expect(t.cwd()).toBeNull();
+  await t.write(`${mark("D;0")}${osc(7, `file:///fixture;polaris-nonce=${nonce}`)}${mark("A")}`);
+  expect(t.cwd()).toBe("/fixture");
+  await t.write(mark("C"));
+  expect(t.cwd()).toBeNull();
+});
+
+test("an attach with no nonce never grants cwd authority", async () => {
+  const t = terminal(null);
+  await t.write(prompt("/fixture"));
+  expect(t.cwd()).toBeNull();
 });

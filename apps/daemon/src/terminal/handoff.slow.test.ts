@@ -4,6 +4,13 @@
  *   resize and the exit code;
  * - a crash ends terminals cleanly: the next Daemon reports them ended.
  */
+import {
+  OSC_BEL,
+  OSC_PREFIX,
+  SHELL_NONCE_FIELD,
+  SHELL_PROMPT_OSC,
+  ShellIntegrationNonce,
+} from "@polaris/protocol";
 import { afterEach, beforeEach, describe, expect } from "bun:test";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,7 +51,7 @@ const socketPath = () => join(home, "daemon.sock");
 
 /** A request line for the fixture Daemon (see fixtures/terminal-daemon.ts). */
 interface FixtureRequest {
-  readonly op: "info" | "open" | "input" | "resize" | "read" | "list" | "environment";
+  readonly op: "info" | "open" | "input" | "resize" | "read" | "list" | "environment" | "nonce";
   readonly id?: string;
   readonly cwd?: string;
   readonly text?: string;
@@ -64,6 +71,11 @@ const Listed = Schema.Array(
 );
 
 const Ok = Schema.Literal("ok");
+
+const Nonce = Schema.NullOr(ShellIntegrationNonce);
+
+const redactNonce = (text: string) =>
+  text.replaceAll(/polaris-nonce=[0-9a-f]{32}/g, "polaris-nonce=<nonce>");
 
 /** One request to the fixture Daemon, its reply parsed with `reply`. */
 const call = <A>(request: FixtureRequest, reply: Schema.ConstraintDecoder<A>): Promise<A> =>
@@ -115,7 +127,9 @@ const readUntil = async (id: string, needle: string | RegExp, from = 0) => {
 
     return needle instanceof RegExp ? needle.test(text.slice(from)) : text.includes(needle, from);
   }).catch(() => {
-    throw new Error(`timed out waiting for ${needle}; got ${JSON.stringify(text)}`);
+    throw new Error(
+      `timed out waiting for ${redactNonce(String(needle))}; got ${JSON.stringify(redactNonce(text))}`
+    );
   });
 
   return text;
@@ -145,11 +159,18 @@ describe("terminals across Daemon restarts", () => {
     "an execve upgrade keeps the shell, its environment policy, scrollback, input, resize and exit code",
     async () => {
       const zsh = Bun.which("zsh");
-      const markedPrompt = "\x1b]133;B\x07";
       await start("1.0.0", zsh ?? undefined);
       const id = await call({ op: "open", cwd: home }, Schema.String);
 
-      if (zsh !== null) await readUntil(id, markedPrompt);
+      const nonce = await call({ op: "nonce", id }, Nonce);
+
+      const mark = (kind: "B" | "C") =>
+        `${OSC_PREFIX}${SHELL_PROMPT_OSC};${kind}${SHELL_NONCE_FIELD}${nonce}${OSC_BEL}`;
+
+      if (zsh !== null) {
+        expect(nonce !== null).toBe(true);
+        await readUntil(id, mark("B"));
+      }
 
       await call({ op: "input", id, text: "X=kept; echo ready-$$\n" }, Ok);
       const before = await readUntil(id, /ready-\d+/);
@@ -175,6 +196,7 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
       expect(await call({ op: "info" }, Info)).toMatchObject({ version: "2.0.0", adopted: true });
 
       expect(await call({ op: "environment", id }, Schema.String)).toBe("user");
+      expect((await call({ op: "nonce", id }, Nonce)) === nonce).toBe(true);
 
       // Same terminal id, scrollback replayed, same shell with its variables.
       expect(await call({ op: "read", id }, Schema.String)).toContain(`ready-${shellPid}`);
@@ -182,9 +204,9 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
       const after = await readUntil(id, `kept-after-${shellPid}`);
 
       if (zsh !== null) {
-        const commandOutput = `\x1b]133;C\x07kept-after-${shellPid}`;
-        expect(after).toContain(commandOutput);
-        await readUntil(id, markedPrompt, after.indexOf(commandOutput) + commandOutput.length);
+        const commandOutput = `${mark("C")}kept-after-${shellPid}`;
+        expect(after.includes(commandOutput)).toBe(true);
+        await readUntil(id, mark("B"), after.indexOf(commandOutput) + commandOutput.length);
       }
 
       await call({ op: "resize", id, cols: 100, rows: 40 }, Ok);

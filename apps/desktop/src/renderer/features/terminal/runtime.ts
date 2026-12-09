@@ -57,7 +57,7 @@ interface Instance {
   sending: boolean;
   resizeTimer: ReturnType<typeof setTimeout> | null;
   /** Stops its prompt reader. */
-  readonly stopPromptReader: () => void;
+  stopPromptReader: (() => void) | null;
   /** Its Command Completion: the popup's keys, and the stop. */
   completion: ReturnType<typeof attachCompletion> | null;
 }
@@ -106,7 +106,20 @@ const send = (inst: Instance, data: Uint8Array) => {
 
 const attach = (inst: Instance) => {
   inst.dropped = false;
+  inst.completion?.dispose();
+  inst.stopPromptReader?.();
   inst.term.reset();
+  let nonce: string | undefined;
+  let firstOutput = true;
+  inst.stopPromptReader = registerPromptReader(
+    inst.hostKey,
+    inst.terminalId,
+    inst.term,
+    () => nonce
+  );
+  inst.completion = attachCompletion(inst.hostKey, inst.terminalId, inst.term, (text) =>
+    send(inst, encoder.encode(text))
+  );
   inst.unsubscribe = polaris().subscribe(
     "terminal",
     // SAFETY: as in flushInput.
@@ -114,8 +127,16 @@ const attach = (inst: Instance) => {
     {
       items: (items) => {
         for (const item of items) {
-          if (Predicate.isTagged(item, "Output")) inst.term.write(item.data);
-          else applyStatus(inst.terminalId, { kind: "exited", code: item.code });
+          if (Predicate.isTagged(item, "Output")) {
+            if (firstOutput) {
+              firstOutput = false;
+              nonce = item.shellIntegrationNonce;
+
+              if (nonce !== undefined) inst.completion?.setShellIntegrationNonce(nonce);
+            }
+
+            inst.term.write(item.data);
+          } else applyStatus(inst.terminalId, { kind: "exited", code: item.code });
         }
       },
       end: (error) => {
@@ -209,13 +230,9 @@ const create = (hostKey: string, terminalId: string): Instance => {
     pending: [],
     sending: false,
     resizeTimer: null,
-    stopPromptReader: registerPromptReader(hostKey, terminalId, term),
+    stopPromptReader: null,
     completion: null,
   };
-
-  inst.completion = attachCompletion(hostKey, terminalId, term, (text) =>
-    send(inst, encoder.encode(text))
-  );
 
   const platform = clientPlatform();
 
@@ -276,7 +293,7 @@ const dispose = (inst: Instance) => {
 
   if (inst.resizeTimer !== null) clearTimeout(inst.resizeTimer);
   inst.completion?.dispose();
-  inst.stopPromptReader();
+  inst.stopPromptReader?.();
   inst.term.dispose();
   instances.delete(keyOf(inst.hostKey, inst.terminalId));
 };

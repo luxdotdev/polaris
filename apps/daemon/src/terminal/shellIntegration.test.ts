@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
-import { chmodSync, lstatSync, readdirSync, renameSync, symlinkSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
-import { prepareShellIntegration, shellLaunch } from "./shellIntegration.ts";
+import { prepareShellIntegration, removeFishNonceFile, shellLaunch } from "./shellIntegration.ts";
 
 const directory = "/state/shell-integration";
 
@@ -20,22 +28,12 @@ test("only the implicit supported login shell gets integration and its own envir
   expect(shellLaunch(zsh, true, directory, () => false)).toBe(zsh);
   const sh = launchOf("sh");
   expect(shellLaunch(sh, true, directory, enabled)).toBe(sh);
-  expect(shellLaunch(zsh, true, directory, enabled)).toEqual({
-    command: zsh.command,
-    env: { ZDOTDIR: directory, POLARIS_ZSH_ZDOTDIR: "/custom zsh" },
-  });
+  const integrated = shellLaunch(zsh, true, directory, enabled);
+  expect(integrated.command).toBe(zsh.command);
+  expect(integrated.env).toMatchObject({ ZDOTDIR: directory, POLARIS_ZSH_ZDOTDIR: "/custom zsh" });
   expect(zsh.env).toEqual({ ZDOTDIR: "/custom zsh" });
   const bash = launchOf("bash");
   expect(shellLaunch(bash, true, directory, enabled).command).toContain("-il");
-  const fish = shellLaunch(launchOf("fish"), true, directory, enabled);
-  expect(fish.command.slice(0, 4)).toEqual([
-    "/bin/fish",
-    "-l",
-    "--features=no-mark-prompt",
-    "--init-command",
-  ]);
-  expect(fish.command[4]).not.toContain(directory);
-  expect(fish.env.POLARIS_FISH_INIT).toBe(`${directory}/fish-init`);
 });
 
 test.skipIf(process.platform === "win32")(
@@ -58,6 +56,40 @@ test.skipIf(process.platform === "win32")(
       expect(prepareShellIntegration(root)).toBeNull();
       chmodSync(root, 0o777);
       expect(prepareShellIntegration(root)).toBeNull();
+    } finally {
+      await removeTempDirSettled(root);
+    }
+  }
+);
+
+test("implicit integrated shells have different 128-bit Terminal nonces", () => {
+  const first = shellLaunch(launchOf("zsh"), true, directory, enabled);
+  const second = shellLaunch(launchOf("zsh"), true, directory, enabled);
+  expect(first.shellIntegrationNonce ?? "").toMatch(/^[a-f0-9]{32}$/);
+  expect(first.shellIntegrationNonce).not.toBe(second.shellIntegrationNonce);
+  expect(first.env.POLARIS_SHELL_INTEGRATION_NONCE).toBe(first.shellIntegrationNonce);
+});
+
+test.skipIf(process.platform === "win32")(
+  "Fish bootstrap is single-use, private, and out of argv and env",
+  async () => {
+    const root = newTempDir("polaris-shell-fish-");
+
+    try {
+      const dir = prepareShellIntegration(root);
+
+      if (dir === null) throw new Error("no shell integration directory");
+      const fish = shellLaunch(launchOf("fish"), true, dir, enabled);
+      const { fishNonceFile, shellIntegrationNonce } = fish;
+
+      if (fishNonceFile === undefined || shellIntegrationNonce === undefined)
+        throw new Error("no Fish bootstrap");
+      expect(lstatSync(fishNonceFile).mode & 0o777).toBe(0o600);
+      expect(lstatSync(dir).mode & 0o777).toBe(0o700);
+      expect(readFileSync(fishNonceFile, "utf8") === `${shellIntegrationNonce}\n`).toBe(true);
+      expect(JSON.stringify([fish.env, fish.command]).includes(shellIntegrationNonce)).toBe(false);
+      removeFishNonceFile(fishNonceFile);
+      expect(existsSync(fishNonceFile)).toBe(false);
     } finally {
       await removeTempDirSettled(root);
     }
