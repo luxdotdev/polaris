@@ -17,7 +17,9 @@ in [`apps/daemon/src/settings`](../../apps/daemon/src/settings/README.md).
 
 ## Terminals (ADR 0143)
 
-[`src/shellIntegration.ts`](src/shellIntegration.ts) defines the OSC wire format shared by Shell Integration and the Client. Clients check `rpcAllowed("terminal.completionGenerate", capabilities)` against the Daemon's `hello` before requesting a generator; the RPC has the same access requirements as `terminal.input`.
+[`src/shellIntegration.ts`](src/shellIntegration.ts) defines the OSC wire format shared by Shell Integration and the Client. Shell Integration uses the Host setting `terminal.shellIntegration`; the Desktop App uses the Client setting `commandCompletionEnabled`. Both default to on.
+
+Clients check `rpcAllowed("terminal.completionGenerate", capabilities)` against the Daemon's `hello` before requesting a generator. The RPC requires `terminal.completion` and has the same access requirements as `terminal.input`. Generator failures use `TerminalCompletionError`; a missing Terminal uses `NotFound`, and a Daemon without a generator returns `Unsupported`.
 
 ## Generated commands (ADR 0118)
 
