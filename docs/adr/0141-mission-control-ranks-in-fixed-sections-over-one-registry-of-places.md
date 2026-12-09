@@ -1,5 +1,5 @@
 ---
-status: proposed (ENG-1355, ENG-1357)
+status: accepted (owner, 2026-12-09; ENG-1355, ENG-1357)
 ---
 
 # Mission Control ranks in fixed sections over one registry of places
@@ -40,3 +40,8 @@ can feel magical, but nobody can say why a row is where it is, and it reorders u
 - Section words are plain ("Frequent", not "frecent") and are product copy.
 - A dead end always offers "New session: ‹query›" and "Search history for ‹query›"; an LLM
   navigation assistant is a later, separate decision.
+- The header's "MISSION CONTROL" banner is a pixel SVG
+  (`design/assets/mission-control/banner-{dark,light}.svg`), not ASCII text: ASCII depends on the
+  font's block glyphs and line height, while the SVG keeps crisp 4px cells in both themes.
+  `banner.txt` is only its source. The header and its rocket are specified in DESIGN.md, Mission
+  Control.

@@ -552,7 +552,7 @@ Flat. Depth comes from panels on a ground (`ground` < `panel` < `surface-raised`
 ### Blur and vibrancy
 
 - **Window vibrancy** (native, behind content) is allowed for the title bar and sidebars only, and must look right with vibrancy off.
-- **`backdrop-filter` blur** is allowed on floating layers: menus, popovers, the jump menu and its scrim, toasts. Keep the radius at or under 20px, never animate the blur radius, and never put a blurred layer over content that is scrolling or animating underneath.
+- **`backdrop-filter` blur** is allowed on floating layers: menus, popovers, Mission Control's scrim, toasts. Keep the radius at or under 20px, never animate the blur radius, and never put a blurred layer over content that is scrolling or animating underneath.
 - Working surfaces (lists, conversation, diff, Editor) are opaque.
 
 ### Shadow Vocabulary
@@ -628,7 +628,7 @@ Each Agent Session shows its state through its Celestial (session rows) or as a 
 | Limited | Pixel hourglass in `text-subtle` | No |
 | Archived | Hidden from active lists; shown in `text-subtle` where listed | No |
 
-- **rule/only-working-moves:** on working surfaces nothing loops except the Working dither. The one exception is the reach map's packets on Settings → Devices (rule/reach-flow-is-the-only-other-loop). The other moving things are a pixel scene's ambient life (see Pixel scenes), and scenes never sit behind working surfaces, and the effort bar while the Harness picker is open (see Harness picker).
+- **rule/only-working-moves:** on working surfaces nothing loops except the Working dither. The exceptions are the reach map's packets on Settings → Devices (rule/reach-flow-is-the-only-other-loop) and the rocket in Mission Control's header (see Mission Control): it loops only while Mission Control is open, is still under Reduce Motion, and animates `transform`, `opacity` and `background-position` only. The other moving things are a pixel scene's ambient life (see Pixel scenes), and scenes never sit behind working surfaces, and the effort bar while the Harness picker is open (see Harness picker).
 - **rule/needs-you-is-loudest:** Needs You is the only Session State with an attention colour, and it sorts to the top.
 - **Limited (Paper 16 dark, 16b light; owner, 2026-10-12).** A Harness stopped the Turn at a usage limit: a wait, not a failure, so it is never red (rule/colour-means-something). The row's second line and the session header read "Usage limit · resets 14:00" (or "Usage limit · reset time unknown"), `text-subtle`, with no turn number. The last Turn ends with a `row`-radius card on `surface-raised`: the hourglass and the same words as a `label`, "turn 24 interrupted" in `text-faint`, one `caption` line ("Claude Code stopped at your plan's limit. Continue picks this Turn up where it stopped."), then Continue (secondary) and, on the right, a **Resume at reset** switch, off by default and remembered per session. On, the line reads "Polaris continues this Turn at 14:00. You can still Continue now or start a new Turn."; with no reset time the switch dims and a `text-faint` note says it waits until the Harness reports one. The composer still starts a new Turn. Workspace chips rank Limited after Starting. A 529 overload stays Failed (Retry fits), a Constellation worker at a limit stays Failed with the capacity copy above, and an older Client sees Failed.
 
@@ -951,6 +951,45 @@ What a message carried sits above its bubble, right-aligned like it, in the orde
 
 The sidebar's second view, across all machines. Each waiting session is a `card`-radius card with its Harness tile, title, and "Host · Workspace · age". Approvals show the command in a sunken code well and Approve / Always here / Deny. Questions show the question; the answer happens in the conversation, where the question renders as a card with a `needs-you` watercolour header strip and numbered answer rows (the recommended one filled). A request with several questions asks them one at a time in the same card (owner, 2026-10-26): "1 of 2" in the header strip, the question's header in `caption` above it, and each answer's description under its label. Picking an answer moves to the next question; a multi-select question shows checkboxes and Next (Send on the last); Back returns to the previous one with its pick filled. The last answer sends them all. A request where any question has nothing to pick shows as one question and is answered in the composer. A Secret Request (ADR 0101, ENG-605; after T3 Code's card) is never approved: its card has the same watercolour strip with the pixel key and "Claude Code is asking for a secret" (a quiet "8m left" while it can time out), the agent's label in `heading-sm`, its reason in `text-subtle`, a single-line masked field (text masked with discs, not a password field, so password managers stay out; placeholder from the agent or "Paste the secret"), "Save securely ↵" (off while blank) and a ghost "Decline", and a hairline footer with the shield: "Kept out of chat, in a private file this agent's commands can read for 24 hours". Once ended it folds to one line: the label and "Saved securely and kept private", "Declined" or "Request ended". Everywhere else (inbox, hover card, popover, sidebar line, notifications) it reads "asking for a secret" with the label only, never the reason, and opens the session; it never has Approve, Always here or Deny. Failed and In Terminal sessions follow under "Also waiting on you" as compact one-line cards with a single action (Retry, Take back). **Dismiss (N1; Paper 10 light, 10b dark; owner, 2026-10-11).** Every session card can be dismissed on this Mac only. A 20px × appears on hover or focus, at the card's top right (inline after the action on a compact card), and the card's content makes room for it. Its tooltip reads "Dismiss on this Mac" over "It comes back if the session changes". A dismissed card is hidden, leaves the inbox, sidebar, star and Dock counts, and returns when its session has new activity (a new request, or a change of state). In this view the sidebar header becomes the inbox's (Paper 10): "Inbox" over "4 waiting" (or "Nothing waiting"), with a ghost "Dismiss all" beside New session, which hides every card shown. A dismissed session also leaves its Workspace chip's count and state. After the cards, "2 dismissed on this Mac · Show" brings them all back. Nothing is withdrawn on the host: another Mac still shows the item, and Archive stays the shared way to drop a session. Constellation items are not dismissible.
 
+### Mission Control (owner, 2026-12-09, ENG-1353; Paper "Polaris — Mission Control" MC4 Split deck; ADRs 0140, 0141)
+
+⌘K and the title bar's field open Mission Control (CONTEXT.md), which replaces the jump menu. It goes places; commands stay in the Command Palette, and `>` hands the query to it. MC4 Split deck is the accepted direction (MC4 Light on the light page); MC4-C1 is a Lead on the empty query and MC4-C2 the drill-in. MC1–MC3 and MC5 are rejected.
+
+- **Card.** An opaque `surface-raised` card hung from the top over the usual scrim, opening and closing as dialogs do (see Performance), with a TUI well inside: `code-inline` mono for the header, prompt, section labels, meta lanes and footer; row titles in the UI face.
+  - **Header.** The 45° pixel rocket (`design/assets/mission-control/rocket45d-{dark,light}.svg`) in a 132px-wide flight lane, then "Mission Control". On the right, the status line in uppercase mono: "3 NEED YOU · 1 FINISHED · 2 CONSTELLATIONS · 2 HOSTS", the needs-you count in `needs-you-text` and the rest `text-subtle`, each part hidden at zero, then "ESC".
+  - **Banner.** The "MISSION CONTROL" wordmark banner, wherever it is used, is the pixel SVG `banner-{dark,light}.svg` (crisp-edged 4px cells), never ASCII text in the DOM; `banner.txt` is only its source.
+  - **Prompt.** `host › ▌ Go anywhere: a session, workspace, host or setting`: the Host chip, a chevron, the block cursor (it blinks), the placeholder in `text-subtle`.
+  - **Body.** The list on the left (440px) and the preview on the right, shown only when the window is wide enough; otherwise the list takes the card.
+  - **Footer.** Key hints with keycaps: "↑↓ move · ↵ open · tab look inside · ⌘1–9 jump to row", and on the right the prefixes, labelled: "@ host # workspace > commands ? all keys".
+- **Rows.** A focus diamond lane (hollow `text-faint`, filled `text-strong` on the focused row), the Celestial or Harness tile, the title, then the meta lane right-aligned in mono: "approval · 4m" or "asks you · 6m" in `needs-you-text`, "finished · 2m", "turn 7", "96/118 accepted". The focused row is a `row`-radius `surface-hover` fill.
+- **Sections (ADR 0141).** On the empty query, in a fixed order: Needs you · Finished · Recent · Frequent · Working. Labels are uppercase mono `text-subtle` ("NEEDS YOU"); section words are plain and are product copy ("Frequent", never "frecent"). Each is capped (Needs you 6, Finished 4, Recent 5, Frequent 4, Working 5) and hidden when empty; the order never blends. Finished holds Unseen sessions (ADR 0140) and drops each 12h after its Turn ended. With a query, fuzzy ranking applies inside each kind, Needs you first.
+- **Stable rows.** Results that arrive late never move the focused row or any row still present; only rows that left are replaced. Hover takes focus only after the pointer moves, so a list sliding under a still pointer never steals it.
+- **Dead end.** No match offers two rows: "New session: ‹query›" and "Search history for ‹query›". No empty-state illustration.
+- **Constellations.**
+  - A Lead is one row: its Lead star Celestial (`star-claude-*`, the Harness's star), the title, "lead · 42 workers" in `text-subtle` mono, and "96/118 accepted" in the meta lane.
+  - Workers are never their own rows (ENG-586). Only a worker that needs the user shows, nested under its Lead on a hairline rail: mono id in `needs-you-text`, title, and "asks you · 6m" for a question or "handed to you" for a handed-up Claim.
+  - Working's count and rows exclude workers; Needs you holds the Lead with its nested workers.
+- **Preview.** The focused row's place, read-only except for its actions (ENG-1360).
+- **Lead preview (MC4-C1).** It must scale to 100+ workers, so it never draws the whole tree:
+  1. "CONSTELLATION · LEAD", the star and name, "Claude Code · billing-api · 118 tasks · 42 workers · 6h 40m", then a well with the progress strip and its counts ("2 need you · 3 in review · 14 working · 3 blocked · 96 done", each in its state tone, rule/constellation-colour).
+  2. **IN PLAY**: at most 4 Tasks, ordered needs you, in review, blocked, working, each with the Constellation tab's rail glyph, mono id, title and state word ("asks you", "handed to you", "in review", "blocked" with "← R3"). The rest folds into one `text-subtle` line: "+ 2 in review · 14 working · 2 blocked".
+  3. **GROUPS**: at most 3 lines, ranked by what needs attention. Each line is a 40px segmented bar, the group name and Task count, and a tally on the right. A Loop is one line: "↻ name round 2 of 3" with its open-Severity badge ("● 1 Medium"). Then "+ 4 groups, 58 done".
+  4. Below the well, the pending question ("B2 ASKS YOU · BLOCKING" and its text), then Answer B2 ⌘↵ (primary), Open lead ↵ and Tasks tab.
+- **Drill-in (MC4-C2).** Tab on a Lead looks inside it.
+  - The prompt gains a breadcrumb chip `✦ Billing v2 rollout ›` and the placeholder "Find a task in this constellation".
+  - The list is the Constellation tab's rail tree at this card's size (see Constellation): the progress strip, groups with their counts, parents nested, Gates, and a Loop as its well with the Round stepper, the exit condition and the open Severity.
+  - Large Constellations fold every group and parent unless it holds something that needs you or is blocked, as the tab does past 100 Tasks.
+  - Typing flattens the tree into a filtered list of Tasks.
+  - The preview shows the focused Task: its Claim with head, actor, attempt, each check, "not done", the Lead's hand-up note, and Approve ⌘↵ / Send back… s / Open in Review ↵.
+- **Copy.** Plain words, glossary terms lowercase (rule/glossary-lowercase); state words are the Constellation tab's. No "you ___" headings: "asks you" and "handed to you" are state words on a row, not titles.
+- **Rocket motion.** The header's flight lane is the one loop on this card (rule/only-working-moves):
+  - The stars drift by `background-position`, `steps(32)`.
+  - Three pixel streak groups translate (-32px, 32px), `steps(8)`.
+  - The rocket bobs on Y in whole-pixel steps, 0–4px.
+  - The flame flickers by a `steps(1)` fill swap.
+  - The prompt's cursor blinks.
+  - All of it is `transform`, `opacity` and `background-position` only, runs only while Mission Control is open (paused when the card closes or the window is hidden), and is fully still under Reduce Motion: rocket level, flame lit, cursor solid.
+
 ### Icons
 
 Nucleo UI outline, 1px stroke, 16px, in `text-subtle` (or `text-strong` when selected), for all chrome. Nucleo pixel icons are only for Polaris-owned concepts (Session States, Harnesses, toast types) and always sit on the pixel grid. Never mix icon families within a component.
@@ -968,8 +1007,9 @@ Quiet. Hover is instant. Press is 120ms. Small reveals are 160ms. Panels and toa
 ### Performance
 
 - Animate `transform` and `opacity`. A morph (see Motion) may also animate `border-radius` and `clip-path` on chrome surfaces, for its length only. Anything that triggers layout per frame (width, height, top) never animates, and neither do `box-shadow` or a blur radius.
-- Dialogs and the jump menu are opaque `surface-raised` cards at every moment, their input row included: the card scales in from 98% over 200ms and closes at once, and only the scrim fades. Nothing behind ever shows through a dialog, even mid-animation.
+- Dialogs and Mission Control are opaque `surface-raised` cards at every moment, their input row included: the card scales in from 98% over 200ms and closes at once, and only the scrim fades. Nothing behind ever shows through a dialog, even mid-animation.
 - The Working dither steps a sprite strip by `transform`.
+- Mission Control's rocket lane steps by `transform`, `opacity` and `background-position` with `steps()` timing, so it repaints whole pixels only.
 - Long lists and diffs are virtualised; nothing animates on scroll.
 
 ### Constellation (DAG)

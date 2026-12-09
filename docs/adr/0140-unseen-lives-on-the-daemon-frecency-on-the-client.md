@@ -1,5 +1,5 @@
 ---
-status: proposed (ENG-1356)
+status: accepted (owner, 2026-12-09; ENG-1356)
 ---
 
 # Unseen lives on the Daemon; frecency lives on the Client
