@@ -160,7 +160,7 @@ export const Shell = () => {
       <TitleBar />
       <CommandInstallSetup />
       <Body />
-      <slots.JumpMenu open={jumpOpen} onOpenChange={setJumpOpen} />
+      <slots.MissionControl open={jumpOpen} onOpenChange={setJumpOpen} />
       <CommandPalette />
       <Arcade />
       <slots.OpenFolder />

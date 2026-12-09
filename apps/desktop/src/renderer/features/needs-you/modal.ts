@@ -1,5 +1,5 @@
 /**
- * Whether a modal (the jump menu, a dialog) is open anywhere in the window. Hover cards close
+ * Whether a modal (Mission Control, a dialog) is open anywhere in the window. Hover cards close
  * while one is: Radix portals modals to the body, so one observer of the body's children does.
  */
 const MODAL = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';

@@ -11,7 +11,7 @@ import {
 } from "./model.ts";
 
 describe("empty-state copy", () => {
-  test("a workspace with unselected sessions points at the jump menu", () => {
+  test("a workspace with unselected sessions points at Mission Control", () => {
     expect(noSelectionFact(3, "polaris")).toBe("3 sessions in polaris · K to jump");
   });
 

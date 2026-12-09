@@ -86,7 +86,7 @@ try {
     }
   }
 
-  // V1 B6: click a waiting Workspace chip, then another session, then open the jump menu.
+  // V1 B6: click a waiting Workspace chip, then another session, then open Mission Control.
   await page.evaluate(`location.hash = "#needs-you/hover"; location.reload()`);
   await page.waitForLoadState("domcontentloaded");
   await page.getByTestId("row-state").first().waitFor();
@@ -104,8 +104,8 @@ try {
   const stuck = await page.getByTestId("needs-you-hover").count();
 
   await page.screenshot({ path: join(out, "stuck-dark.png") });
-  // The preview has its own navigation, so open the jump menu from the title bar's field.
-  await page.getByText("Jump to a session or workspace").first().click();
+  // The preview has its own navigation, so open Mission Control from the title bar's field.
+  await page.getByText("Go anywhere", { exact: true }).first().click();
   await page.getByRole("dialog").waitFor();
   await page.waitForTimeout(300);
 

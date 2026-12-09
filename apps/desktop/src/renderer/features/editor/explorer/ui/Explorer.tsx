@@ -128,7 +128,7 @@ const Footer = ({ host, workspace }: ExplorerProps) => {
     <div className="border-hairline px-panel flex h-10 shrink-0 items-center gap-2 border-t">
       <button type="button" onClick={openJump} className="flex cursor-default items-center gap-2">
         <Kbd>K</Kbd>
-        <span className="text-caption text-text-subtle">Jump</span>
+        <span className="text-caption text-text-subtle">Go anywhere</span>
       </button>
       <span className="flex-1" />
       <span className="text-caption text-text-subtle min-w-0 truncate">{counts}</span>

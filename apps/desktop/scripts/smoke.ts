@@ -198,8 +198,8 @@ const jumpByTyping = async (page: Page) => {
 
   await input.waitFor({ timeout: 5000 });
   await input.pressSequentially(name, { delay: 20 });
-  await page.getByTestId("jump-item").first().waitFor();
-  const first = (await page.getByTestId("jump-item").first().textContent()) ?? "";
+  await page.getByTestId("mission-control-row").first().waitFor();
+  const first = (await page.getByTestId("mission-control-row").first().textContent()) ?? "";
 
   await page.keyboard.press("Enter");
   await page

@@ -175,7 +175,7 @@ async function register(page: Page, root: string, name: string) {
 async function open(page: Page, name: string, file: string) {
   await page.keyboard.press("Meta+k");
   await page.getByRole("combobox").fill(name);
-  await page.getByTestId("jump-item").filter({ hasText: name }).first().click();
+  await page.getByTestId("mission-control-row").filter({ hasText: name }).first().click();
   await page.getByRole("radio", { name: "Edit", exact: true }).click();
   await page.getByRole("heading", { name, exact: true }).waitFor({ timeout: 30000 });
   await page.keyboard.press("Meta+P");

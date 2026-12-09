@@ -61,10 +61,10 @@ const SURFACES: ReadonlyArray<Surface> = [
   {
     name: "jump",
     open: async (page) => {
-      await page.getByText("Jump to a session or workspace").click();
+      await page.getByText("Go anywhere", { exact: true }).click();
       await page.keyboard.type("pol");
     },
-    card: "jump-menu",
+    card: "mission-control",
   },
   {
     name: "toast",

@@ -7,7 +7,7 @@ const item = (title: string, keywords: ReadonlyArray<string> = [], needsYou = fa
   needsYou,
 });
 
-describe("jump ranking", () => {
+describe("palette ranking", () => {
   test("a prefix beats a word start, which beats a scattered match", () => {
     const prefix = wordScore("po", "polaris") ?? 0;
     const wordStart = wordScore("po", "migrate to postgres") ?? 0;
@@ -79,7 +79,7 @@ describe("jump ranking", () => {
   });
 });
 
-describe("jump match spans", () => {
+describe("palette match spans", () => {
   test("each word's first occurrence, case-insensitive, overlaps merged; scattered letters aren't marked", () => {
     expect(matchSpans("pol", "Inventory Polaris TLS clients")).toEqual([[10, 13]]);
     expect(matchSpans("ris pola", "Polaris planning")).toEqual([[0, 7]]);

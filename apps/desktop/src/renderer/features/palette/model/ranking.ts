@@ -1,7 +1,7 @@
 /**
- * Ranking for the K jump menu: a small fuzzy matcher (prefix beats word
+ * Ranking for the Command Palette: a small fuzzy matcher (prefix beats word
  * start beats a scattered subsequence), every query word matched somewhere,
- * the title weighted over the rest, and Needs You first among sessions.
+ * the title weighted over the rest.
  */
 
 /** Scattered letters only count for words this long; "po" must appear as written. */
