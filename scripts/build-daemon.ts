@@ -62,6 +62,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { Option, Schema } from "effect";
+import { DAEMON_CRASH_FILES } from "../packages/telemetry/src/crash.ts";
 import {
   BUNDLE_FILES,
   type BundleFile,
@@ -473,28 +474,32 @@ const build = async (
   const instrumentation = await instrumentationPlugin();
   const libraries = darwin ? bundleLibrariesPlugin() : null;
 
-  const result = await buildFromRoot(root, {
-    ...DAEMON_BUILD_OPTIONS,
-    entrypoints: [
-      join(daemonDir, "src", "main.ts"),
-      // The fff worker (apps/daemon/src/files/search/fff.ts) is its own entrypoint.
-      join(daemonDir, "src", "files", "search", "fffWorker.ts"),
-      join(daemonDir, "src", "traces", "worker.ts"),
-      join(daemonDir, "src", "traces", "profiles", "worker.ts"),
-    ],
-    compile: { target, outfile: binary, autoloadDotenv: false, autoloadBunfig: false },
-    define: {
-      ...Object.fromEntries(
-        define.map((value) => {
-          const index = value.indexOf("=");
+  const result = await buildFromRoot(
+    root,
+    {
+      ...DAEMON_BUILD_OPTIONS,
+      entrypoints: [
+        join(daemonDir, "src", "main.ts"),
+        // The fff worker (apps/daemon/src/files/search/fff.ts) is its own entrypoint.
+        join(daemonDir, "src", "files", "search", "fffWorker.ts"),
+        join(daemonDir, "src", "traces", "worker.ts"),
+        join(daemonDir, "src", "traces", "profiles", "worker.ts"),
+      ],
+      compile: { target, outfile: binary, autoloadDotenv: false, autoloadBunfig: false },
+      define: {
+        ...Object.fromEntries(
+          define.map((value) => {
+            const index = value.indexOf("=");
 
-          return [value.slice(0, index), value.slice(index + 1)];
-        })
-      ),
-      "process.env.POLARIS_BUILD_VERSION": JSON.stringify(version),
+            return [value.slice(0, index), value.slice(index + 1)];
+          })
+        ),
+        "process.env.POLARIS_BUILD_VERSION": JSON.stringify(version),
+      },
+      plugins: libraries === null ? [instrumentation] : [instrumentation, libraries],
     },
-    plugins: libraries === null ? [instrumentation] : [instrumentation, libraries],
-  });
+    DAEMON_CRASH_FILES.map((file) => `apps/daemon/${file}`)
+  );
 
   if (!result.success) throw new Error(result.logs.map((log) => log.message).join("\n"));
   instrumentation.assertEmbedded();

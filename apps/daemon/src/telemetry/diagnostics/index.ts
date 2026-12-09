@@ -4,6 +4,7 @@
  */
 import { join } from "node:path";
 import type {
+  CrashStack,
   ErrorTag,
   PerformanceClass,
   ProfileId,
@@ -11,7 +12,7 @@ import type {
   TelemetryBuildContext,
   UtcHour,
 } from "@polaris/telemetry";
-import { Option, Schema } from "effect";
+import type { Schema } from "effect";
 import { identityFiles } from "@polaris/telemetry/send";
 import {
   createCrashSender,
@@ -31,6 +32,7 @@ import { uploadScrubbedCpuProfile, type ProfileUploadOptions } from "./profileUp
 import {
   buildCrashReport,
   classifyCrashTag,
+  crashStackOf,
   type BuildCrashReportInput,
   type CrashKind,
 } from "./scrub.ts";
@@ -38,16 +40,13 @@ import {
 export {
   buildCrashReport,
   classifyCrashTag,
-  cleanRelativeFile,
   currentPerformanceClass,
   EXTERNAL_CRASH_FRAME,
   mapLocationToPackage,
   MAX_CRASH_FRAMES,
-  sanitizeFunctionName,
   scrubStack,
   type BuildCrashReportInput,
   type CrashKind,
-  type MappedLocation,
   type ScrubStackOptions,
 } from "./scrub.ts";
 
@@ -57,7 +56,6 @@ export {
   ScrubbedCpuNode,
   ScrubbedCpuProfile,
   scrubCpuProfile,
-  type ScrubProfileOptions,
 } from "./profileScrub.ts";
 
 export { crashQueue, type CrashQueue } from "./crashQueue.ts";
@@ -125,7 +123,11 @@ export type ProfileBreachResult =
 
 export interface DaemonDiagnosticsController {
   /** Scrubs and enqueues a Daemon JS crash report under the `crashReports` tier. */
-  readonly recordCrash: (kind: CrashKind, stack?: string | null, tag?: ErrorTag) => boolean;
+  readonly recordCrash: (
+    kind: CrashKind,
+    stack?: CrashStack | string | null,
+    tag?: ErrorTag
+  ) => boolean;
   /** Enqueues a native crash signal (tag only, no stack frames, no minidumps). */
   readonly recordNativeSignal: () => boolean;
   /** Flushes queued crash reports through the shared Installation ID and ingest route. */
@@ -207,7 +209,11 @@ export const createDaemonDiagnostics = (
     crashes.updateConsent(next);
   };
 
-  const recordCrash = (kind: CrashKind, stack?: string | null, tag?: ErrorTag): boolean => {
+  const recordCrash = (
+    kind: CrashKind,
+    stack?: CrashStack | string | null,
+    tag?: ErrorTag
+  ): boolean => {
     if (!consent.tiers.crashReports) return false;
 
     const input: Mutable<BuildCrashReportInput> = {
@@ -252,7 +258,7 @@ export const createDaemonDiagnostics = (
       }
 
       if (raw === null) return { status: "skipped", reason: "capture-empty" };
-      const scrubbed = scrubCpuProfile(raw, { defaultBundlePackage: "@polaris/daemon" });
+      const scrubbed = scrubCpuProfile(raw);
 
       if (scrubbed === null) return { status: "skipped", reason: "scrub-failed" };
 
@@ -312,11 +318,6 @@ export interface ProcessErrorTarget {
   off(event: "unhandledRejection", listener: (reason: RejectionValue) => void): this;
 }
 
-const decodeErrorStack = Schema.decodeUnknownOption(Schema.Struct({ stack: Schema.String }));
-
-const stackOf = (value: RejectionValue): string | null =>
-  Option.getOrNull(decodeErrorStack(value))?.stack ?? null;
-
 /** Attaches crash-report hooks to a process emitter; returns a cleanup function. */
 export const installProcessCrashHooks = (
   diagnostics: Pick<DaemonDiagnosticsController, "recordCrash">,
@@ -324,7 +325,7 @@ export const installProcessCrashHooks = (
 ): (() => void) => {
   const onUncaught = (error: Error) => {
     try {
-      diagnostics.recordCrash("uncaughtException", stackOf(error));
+      diagnostics.recordCrash("uncaughtException", crashStackOf(error));
     } catch {
       // Never throw from a crash hook.
     }
@@ -332,7 +333,7 @@ export const installProcessCrashHooks = (
 
   const onRejection = (reason: RejectionValue) => {
     try {
-      diagnostics.recordCrash("unhandledRejection", stackOf(reason));
+      diagnostics.recordCrash("unhandledRejection", crashStackOf(reason));
     } catch {
       // Never throw from a crash hook.
     }

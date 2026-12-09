@@ -104,7 +104,7 @@ test("crashReportFromEntry maps Desktop renderer, preload and native crashes wit
       stack: [
         `TypeError: Cannot read ${SECRET_HOME}/secret/auth.ts token=secret123`,
         `    at ReviewPane (app://polaris/assets/Review-abc.js?bust=1:45:12)`,
-        `    at runMain (/Applications/Polaris.app/Contents/Resources/app.asar/out/main/index.js:120:4)`,
+        `    at runMain (${new URL("./scrub.ts", import.meta.url).href}:120:4)`,
         `    at leakedFn (${SECRET_HOME}/user-workspace/app.ts:9:3)`,
       ].join("\n"),
     },
@@ -126,16 +126,10 @@ test("crashReportFromEntry maps Desktop renderer, preload and native crashes wit
     performanceClass: "high",
     hour: "2026-12-09T15:00:00Z",
     frames: [
+      EXTERNAL_CRASH_FRAME,
       {
         package: "@polaris/desktop",
-        file: "assets/Review-abc.js",
-        line: 45,
-        column: 12,
-        fn: "ReviewPane",
-      },
-      {
-        package: "@polaris/desktop",
-        file: "out/main/index.js",
+        file: "src/main/telemetry/diagnostics/scrub.ts",
         line: 120,
         column: 4,
         fn: "runMain",
@@ -214,7 +208,7 @@ test("scrubDesktopCpuProfile removes home paths, external names and deoptReason"
         callFrame: {
           functionName: "switchWorkspace",
           scriptId: "9",
-          url: `/Applications/Polaris.app/Contents/Resources/app/out/main/index.js`,
+          url: new URL("./scrub.ts", import.meta.url).href,
           lineNumber: 310,
           columnNumber: 5,
         },
@@ -239,7 +233,9 @@ test("scrubDesktopCpuProfile removes home paths, external names and deoptReason"
   expect(json).not.toContain("bob.private");
   expect(json).not.toContain("secretHook");
   expect(json).not.toContain("deoptReason");
-  expect(scrubbed.nodes[1]?.callFrame.url).toBe("@polaris/desktop/out/main/index.js");
+  expect(scrubbed.nodes[1]?.callFrame.url).toBe(
+    "@polaris/desktop/src/main/telemetry/diagnostics/scrub.ts"
+  );
   expect(scrubbed.nodes[2]?.callFrame.functionName).toBe("(external)");
 });
 

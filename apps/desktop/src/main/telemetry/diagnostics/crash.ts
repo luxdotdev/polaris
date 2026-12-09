@@ -13,13 +13,14 @@ import {
   TELEMETRY_QUEUE_MAX_BYTES,
   TELEMETRY_REGISTER_URL,
   crashSigningBytes,
+  crashStackOf,
   type PerformanceClass,
   type ResolvedConsent,
   type TelemetryChannel,
 } from "@polaris/telemetry";
 import { sign, toInstallationIdentityPublic } from "@polaris/telemetry/identity";
 import { postRegistration } from "@polaris/telemetry/send";
-import { Option, Schema } from "effect";
+import { Schema } from "effect";
 import type { CrashEntry, CrashSink } from "../../crashes/index.ts";
 import type { InternetFetch } from "../../net.ts";
 import {
@@ -55,8 +56,6 @@ const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(CrashQueueSta
 const decodeSignedCrash = Schema.decodeUnknownSync(SignedCrashReport, {
   onExcessProperty: "error",
 });
-
-const decodeErrorStack = Schema.decodeUnknownOption(Schema.Struct({ stack: Schema.String }));
 
 const EMPTY: CrashQueueState = { crashes: [] };
 
@@ -117,9 +116,6 @@ export interface DesktopCrashDiagnostics {
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-
-const stackOf = (value: DesktopRejectionValue): string | null =>
-  Option.getOrNull(decodeErrorStack(value))?.stack ?? null;
 
 export const createDesktopCrashDiagnostics = (
   options: DesktopCrashDiagnosticsOptions,
@@ -322,7 +318,7 @@ export const createDesktopCrashDiagnostics = (
 
       const input: Mutable<MainCrashInput> = {
         tag: kind === "uncaughtException" ? "crash-uncaught" : "crash-unhandled-rejection",
-        stack: stackOf(error),
+        stack: crashStackOf(error),
         appVersion: options.appVersion,
         channel: options.channel,
         nowMs: now(),

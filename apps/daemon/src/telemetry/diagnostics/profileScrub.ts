@@ -2,9 +2,9 @@
  * Scrubs V8 / Bun `.cpuprofile` payloads before compression and R2 upload (ADR 0142, ENG-1386).
  * Keeps Polaris package-relative locations and strips home paths, third-party URLs and free text.
  */
-import type { CrashPackage } from "@polaris/telemetry";
+import { sanitizeProfileFunction } from "@polaris/telemetry";
 import { Option, Schema } from "effect";
-import { mapLocationToPackage, sanitizeFunctionName } from "./scrub.ts";
+import { mapLocationToPackage } from "./scrub.ts";
 
 const MAX_POSITION = 10_000_000;
 
@@ -68,13 +68,6 @@ const clampFrameNumber = (value: number | undefined): number => {
   return Math.min(MAX_POSITION, Math.trunc(value));
 };
 
-const sanitizeProfileFn = (name: string): string => {
-  if (name === "" || name === "(anonymous)" || SYNTHETIC_NAMES.has(name)) return name;
-  const cleaned = sanitizeFunctionName(name);
-
-  return cleaned === "<anonymous>" ? "(anonymous)" : cleaned;
-};
-
 interface MutableScrubbedNode {
   id: number;
   callFrame: typeof ScrubbedCallFrame.Type;
@@ -82,18 +75,15 @@ interface MutableScrubbedNode {
   children?: ReadonlyArray<number>;
 }
 
-const scrubNode = (
-  node: typeof RawCpuNode.Type,
-  defaultBundlePackage: CrashPackage
-): typeof ScrubbedCpuNode.Type => {
+const scrubNode = (node: typeof RawCpuNode.Type): typeof ScrubbedCpuNode.Type => {
   const { callFrame } = node;
-  const mapped = mapLocationToPackage(callFrame.url, defaultBundlePackage);
+  const mapped = mapLocationToPackage(callFrame.url);
 
   let nextFrame: typeof ScrubbedCallFrame.Type;
 
   if (mapped !== null) {
     nextFrame = {
-      functionName: sanitizeProfileFn(callFrame.functionName),
+      functionName: sanitizeProfileFunction(callFrame.functionName),
       scriptId: "0",
       url: `${mapped.package}/${mapped.file}`,
       lineNumber: clampFrameNumber(callFrame.lineNumber),
@@ -126,24 +116,16 @@ const scrubNode = (
   return out;
 };
 
-export interface ScrubProfileOptions {
-  readonly defaultBundlePackage?: CrashPackage;
-}
-
 /**
  * Scrubs a raw `.cpuprofile` object, returning `null` if the payload is malformed.
  * Strips all extra fields (such as `deoptReason`), user paths, and third-party frame names.
  */
-export const scrubCpuProfile = (
-  raw: RawCpuProfile | Schema.Json,
-  options?: ScrubProfileOptions
-): ScrubbedCpuProfile | null => {
+export const scrubCpuProfile = (raw: RawCpuProfile | Schema.Json): ScrubbedCpuProfile | null => {
   const decoded = decodeRaw(raw);
 
   if (Option.isNone(decoded)) return null;
 
   const profile = decoded.value;
-  const defaultPkg = options?.defaultBundlePackage ?? "@polaris/daemon";
   const startTime = Math.max(0, profile.startTime);
   const endTime = Math.max(startTime, profile.endTime);
   const samples = profile.samples ?? [];
@@ -152,7 +134,7 @@ export const scrubCpuProfile = (
   if (samples.length !== timeDeltas.length) return null;
 
   return {
-    nodes: profile.nodes.map((node) => scrubNode(node, defaultPkg)),
+    nodes: profile.nodes.map(scrubNode),
     startTime,
     endTime,
     samples: [...samples],

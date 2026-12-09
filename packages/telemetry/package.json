@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./consent": "./src/consent.ts",
+    "./crashStack": "./src/crashStack.ts",
     "./fixtures": "./src/fixtures.ts",
     "./histograms": "./src/histograms.ts",
     "./identity": "./src/identity/index.ts",

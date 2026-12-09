@@ -4,6 +4,26 @@
  * stack names `apps/daemon/src/…:line:column` rather than `/$bunfs/root/chunk-….js`.
  */
 import { rmSync } from "node:fs";
+import { Schema } from "effect";
+
+const decodeMap = Schema.decodeUnknownSync(Schema.Struct({ sources: Schema.Array(Schema.String) }));
+
+const checkDiagnosticsSources = async (
+  maps: ReadonlyArray<Bun.BuildArtifact>,
+  diagnosticsSources: ReadonlyArray<string>
+) => {
+  const remaining = new Set(diagnosticsSources);
+
+  for (const map of maps) {
+    for (const source of decodeMap(await map.json()).sources) remaining.delete(source);
+  }
+
+  if (remaining.size > 0) {
+    throw new Error(
+      `Diagnostics allowlist names modules missing from the Daemon bundle: ${[...remaining].join(", ")}`
+    );
+  }
+};
 
 /** Bun.build options every Daemon build shares, beside its entrypoints, target and defines. */
 export const DAEMON_BUILD_OPTIONS = {
@@ -19,14 +39,26 @@ export const DAEMON_BUILD_OPTIONS = {
  * name repo-relative files, never the builder's home. The `.map` copies Bun also writes beside
  * the binary are removed; the binary carries its own.
  */
-export const buildFromRoot = async (root: string, config: Bun.BuildConfig) => {
+export const buildFromRoot = async (
+  root: string,
+  config: Bun.BuildConfig,
+  diagnosticsSources: ReadonlyArray<string> = []
+) => {
   const previous = process.cwd();
   process.chdir(root);
 
   try {
     const result = await Bun.build(config);
 
-    for (const { path } of result.outputs) if (path.endsWith(".map")) rmSync(path, { force: true });
+    const maps = result.outputs.filter(({ kind }) => kind === "sourcemap");
+
+    try {
+      if (result.success && diagnosticsSources.length > 0) {
+        await checkDiagnosticsSources(maps, diagnosticsSources);
+      }
+    } finally {
+      for (const { path } of maps) rmSync(path, { force: true });
+    }
 
     return result;
   } finally {

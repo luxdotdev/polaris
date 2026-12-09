@@ -4,10 +4,11 @@ Scrubbed crash reports and opt-in CPU Profiles for the Daemon (ADR 0142, ENG-138
 
 ## Crash reports (`crashReports` tier)
 
-- `scrubStack` / `buildCrashReport` parse V8 and JSC stack traces into I1's `CrashReport` schema:
-  `{ package, file, line, column, fn }` (at most 64 frames), stripping error messages, user home
-  paths, query parameters, and third-party frame details (`external` frames collapse to
-  `{ package: "external", file: "unknown", line: 0, column: 0, fn: "unknown" }`).
+- `scrubStack` / `buildCrashReport` verify and skip the full message before reading V8-style
+  frames. With no verified boundary, no frames are sent. The Daemon build checks the shared
+  `CrashFrame` file allowlist against its embedded sourcemaps. Only exact build locations keep a
+  package-relative file, position and identifier. Other frames are the fixed opaque `external`
+  frame (maximum 64 frames per Report).
 - Native crash signals record `tag: "crash-native-signal"` with empty `frames: []`. No minidumps.
 - `createCrashSender` queues scrubbed reports privately in `telemetry/crashes.json` (mode 0600,
   7-day / 1 MiB cap, oldest dropped first), purges immediately when `crashReports` turns off, and

@@ -41,11 +41,15 @@ write(
 const outfile = join(dir, "out", "fixture");
 
 test("a compiled bundle's stacks name repo-relative source files and lines", async () => {
-  const result = await buildFromRoot(dir, {
-    ...DAEMON_BUILD_OPTIONS,
-    entrypoints: [join(dir, "src/main.ts")],
-    compile: { outfile, autoloadDotenv: false, autoloadBunfig: false },
-  });
+  const result = await buildFromRoot(
+    dir,
+    {
+      ...DAEMON_BUILD_OPTIONS,
+      entrypoints: [join(dir, "src/main.ts")],
+      compile: { outfile, autoloadDotenv: false, autoloadBunfig: false },
+    },
+    ["src/main.ts", "src/lib.ts", "src/lazy.ts"]
+  );
 
   expect(result.logs.map((log) => log.message)).toEqual([]);
   expect(readdirSync(join(dir, "out"))).toEqual(["fixture"]);

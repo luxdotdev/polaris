@@ -5,12 +5,13 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ErrorTag, PerformanceClass, ProfileId, UtcHour } from "@polaris/telemetry/report";
+import { crashStackOf, type CrashStack } from "@polaris/telemetry/crashStack";
 import type {
   ResolvedConsent,
   TelemetryBuildContext,
   TelemetryEnv,
 } from "@polaris/telemetry/consent";
-import { Clock, Context, Effect, Layer, Option, Schedule, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Schedule } from "effect";
 import { polarisHome } from "../../paths.ts";
 import { VERSION } from "../../service/platform.ts";
 import { hostSettingsPath } from "../../settings/index.ts";
@@ -32,11 +33,6 @@ import type {
 const HOUR_MS = 3_600_000;
 
 const JITTER_LIMIT_MS = 5 * 60_000;
-
-const decodeErrorStack = Schema.decodeUnknownOption(Schema.Struct({ stack: Schema.String }));
-
-const stackOf = (value: RejectionValue): string | null =>
-  Option.getOrNull(decodeErrorStack(value))?.stack ?? null;
 
 export class DaemonDiagnostics extends Context.Service<
   DaemonDiagnostics,
@@ -152,7 +148,11 @@ const makeLazyController = (
     return true;
   };
 
-  const recordCrash = (kind: CrashKind, stack?: string | null, tag?: ErrorTag): boolean => {
+  const recordCrash = (
+    kind: CrashKind,
+    stack?: CrashStack | string | null,
+    tag?: ErrorTag
+  ): boolean => {
     if (!consent.tiers.crashReports || closed) return false;
 
     if (runtime !== undefined) return runtime.recordCrash(kind, stack, tag);
@@ -228,7 +228,7 @@ const attachLazyHooks = (
     if (!getConsent().tiers.crashReports) return;
 
     try {
-      controller.recordCrash("uncaughtException", stackOf(error));
+      controller.recordCrash("uncaughtException", crashStackOf(error));
     } catch {
       // Never throw from a crash hook.
     }
@@ -238,7 +238,7 @@ const attachLazyHooks = (
     if (!getConsent().tiers.crashReports) return;
 
     try {
-      controller.recordCrash("unhandledRejection", stackOf(reason));
+      controller.recordCrash("unhandledRejection", crashStackOf(reason));
     } catch {
       // Never throw from a crash hook.
     }
