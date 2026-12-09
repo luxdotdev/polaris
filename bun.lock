@@ -420,6 +420,9 @@
       "name": "@polaris/telemetry",
       "version": "0.0.0",
       "dependencies": {
+        "@noble/curves": "2.4.0",
+        "@noble/hashes": "2.4.0",
+        "@noble/post-quantum": "0.7.1",
         "@polaris/protocol": "workspace:*",
         "effect": "4.0.0-rc.118",
       },

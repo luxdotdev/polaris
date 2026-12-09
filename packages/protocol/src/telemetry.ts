@@ -91,8 +91,8 @@ export const TelemetryLastReport = Schema.Struct({
 
 export type TelemetryLastReport = typeof TelemetryLastReport.Type;
 
-/** Random SHA3-256 hex digest identifying one Client install or one Daemon. */
-export const TelemetryInstallationId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)).pipe(
+/** Truncated 128-bit SHA3-256 digest identifying one Client install or one Daemon. */
+export const TelemetryInstallationId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
   Schema.brand("TelemetryInstallationId")
 );
 

@@ -34,7 +34,7 @@ import {
   type HourlyTelemetryReport,
 } from "./schema.ts";
 
-const INSTALL_ID = TelemetryInstallationId.make("a".repeat(64));
+const INSTALL_ID = TelemetryInstallationId.make("a".repeat(32));
 
 const sampleHourly = (): HourlyTelemetryReport => ({
   schemaVersion: 1,
