@@ -8,7 +8,7 @@ import { r2Presign } from "./r2";
 import { releaseRefreshRoute } from "./release-refresh";
 import { createReleasedVersions } from "./releases";
 import { reportsRoute } from "./reports";
-import { upstashTelemetry } from "./store";
+import { upstashTelemetry, type TelemetryLimits } from "./store";
 
 const disabled = async (_request: Request) => unavailable();
 
@@ -28,17 +28,26 @@ function getR2(env: Env) {
   return { accountId, bucket, accessKeyId, secretAccessKey };
 }
 
+function configuredLimit(value: string | undefined, max: number) {
+  const text = value?.trim() ?? "";
+  const limit = Number(text);
+
+  return /^[1-9]\d{0,6}$/.test(text) && limit <= max ? limit : undefined;
+}
+
 function getStore(env: Env, fetcher: Fetcher, now: () => number, sourceSecret = "") {
   const url = (env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL)?.trim();
   const token = (env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN)?.trim();
 
   if (!url?.startsWith("https://") || !token || sourceSecret === token) return null;
 
-  const profileLimit = env.TELEMETRY_PROFILE_DAILY_LIMIT?.trim() ?? "";
-  const profilesPerDay = Number(profileLimit);
+  const profilesPerDay = configuredLimit(env.TELEMETRY_PROFILE_DAILY_LIMIT, 512);
+  const registrations = configuredLimit(env.TELEMETRY_REGISTRATION_LIMIT, 1_000_000);
+  const limits: TelemetryLimits = {};
 
-  const limits =
-    /^[1-9]\d{0,2}$/.test(profileLimit) && profilesPerDay <= 512 ? { profilesPerDay } : {};
+  if (profilesPerDay !== undefined) limits.profilesPerDay = profilesPerDay;
+
+  if (registrations !== undefined) limits.registrations = registrations;
 
   return upstashTelemetry({
     url,

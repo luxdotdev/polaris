@@ -7,7 +7,7 @@ import {
 } from "@polaris/telemetry";
 import { expect } from "bun:test";
 import { Schema } from "effect";
-import type { Dataset } from "./store";
+import { pinDigest, type Dataset } from "./store";
 import type { Ingest } from "./axiom";
 import type { TelemetryStore } from "./store";
 
@@ -74,7 +74,7 @@ export function fakeStore(now = () => NOW) {
 
       return publicKeys
         ? {
-            publicKeys,
+            keyDigest: pinDigest(publicKeys),
             registeredAt,
             registrationDay: new Date(registeredAt).toISOString().slice(0, 10),
           }
