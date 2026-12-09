@@ -110,8 +110,8 @@ stateDiagram-v2
   live --> failed: harness.turnEnded (failed), harness.exited (error), session.fail
   live --> limited: harness.turnEnded (usage limit without Stop; Turn Interrupted, quiescent worker slot freed)
   limited --> starting: turn.send, turn.deliver, turn.continue (user or reset timer; workers reacquire a Host slot, tied to the held Attempt)
-  limited --> working: harness.turnStarted (prior owner known, current assignment admitted)
-  limited --> limited: harness.turnStarted (unknown owner or assignment, wrong owner, or missing slot; interrupt reporting Harness)
+  limited --> working: harness.turnStarted (including background reports; prior owner known, current assignment admitted)
+  limited --> limited: harness.turnStarted (including background reports; unknown owner or assignment, wrong owner, or missing slot: interrupt reporting Harness)
   limited --> in_terminal: terminal.open
   limited --> archived: session.archive
   live --> dormant: harness.exited, turn.interruptUnattended
@@ -267,8 +267,10 @@ Every state but `absent` and `removing` takes `checkout.reportHead` (it records 
 
 | Driver | States (shortest paths) | State-changing transitions (one path each) |
 |---|---|---|
-| Claude (sequential hand-off) | 47 | 305 |
-| Codex (live co-attach) | 55 | 419 |
+| Claude (sequential hand-off) | 47 | 307 |
+| Codex (live co-attach) | 55 | 421 |
+
+Each driver has two Limited → Working paths for an admitted native background report: with and without an already reported background task. Replay uses the model's wall time for Harness reset hints while sleeps stay live. The default hint is in the future; focused paths check that past and malformed hints leave the Turn Interrupted and the reset unknown.
 
 `requestAttach` and `requestGrant` also drive Daemon-owned inspector and Grant Approvals through the machine.
 

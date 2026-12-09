@@ -30,6 +30,7 @@ import {
 } from "xstate/graph";
 import { withTurnAttempt } from "../store/patch.ts";
 import { lastTurn, type SessionRecord, workingTurn } from "../store/model.ts";
+import { usageLimitOf } from "./limits.ts";
 import {
   decideSession,
   type SessionInput,
@@ -123,6 +124,8 @@ export interface ModelOptions {
   readonly liveCoAttach: boolean;
   /** The Harness can change Model mid-session; without it, `SetModel` is refused once it has a cursor. */
   readonly switchModel: boolean;
+  /** The raw reset hint reported by the fake Harness; defaults to a future reset. */
+  readonly resetHint?: string;
   /** The assignment at the first Turn and the eligible pin when the native Turn reports. */
   readonly nativeWorker?:
     | { readonly owner: AttemptId; readonly pinned: AttemptId | null }
@@ -259,6 +262,15 @@ const firstPending = (record: SessionRecord | undefined) => {
 /** When the model's usage limit resets. */
 export const RESETS_AT = "2026-01-01T05:00:00.000Z";
 
+export const REJECTED_RESET_HINTS = [
+  ["past", "2025-12-31T23:00:00.000Z"],
+  ["malformed", "not-a-reset"],
+] as const;
+
+export const resetHintOf = (options: ModelOptions) => ({
+  resetsAt: options.resetHint ?? RESETS_AT,
+});
+
 const TURN_ERRORS = { complete: null, fail: "the Turn failed", limit: "usage limit" } as const;
 
 const turnEnded = (c: StepContext, end: keyof typeof TURN_ERRORS): Inputs =>
@@ -271,7 +283,16 @@ const turnEnded = (c: StepContext, end: keyof typeof TURN_ERRORS): Inputs =>
           status: end === "complete" ? "completed" : "failed",
           error: TURN_ERRORS[end],
           checkpoint: null,
-          limit: end === "limit" ? { resetsAt: RESETS_AT } : null,
+          limit:
+            end === "limit"
+              ? usageLimitOf({
+                  error: TURN_ERRORS.limit,
+                  hint: resetHintOf(c.options),
+                  harness: c.options.harness,
+                  limits: [],
+                  now: AT,
+                })
+              : null,
           at: AT,
         },
       ];
