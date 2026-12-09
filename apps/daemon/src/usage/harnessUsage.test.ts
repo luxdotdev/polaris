@@ -84,61 +84,73 @@ test("fx counts batched deltas and compaction with call Models and links nested 
   ]);
 });
 
-test("fx replays do not consume a saved pending delta that has the same input and output", async () => {
-  const host = newHost();
-  const native = "fxSess000001";
-  const log = fxLog(join(host.home, ".fx"), native);
-  const lines = fixture("fx-v2-root.jsonl").split("\n");
-  const replay = lines.find((line) => line.includes('"seq":17')) ?? "";
-  host.appendText(log, lines.slice(0, 16).join("\n"));
-  host.append(
-    log,
-    { kind: "snapshot", state: { prefs: { fast_mode: true } } },
-    {
-      kind: "set",
-      key: "usage",
-      ts: 1796119240000,
-      value: {
-        input_tokens: 35000,
-        output_tokens: 700,
-        cache_read_tokens: 19600,
-        cache_write_tokens: 10,
-        reasoning_tokens: 180,
+test.each(["present", "null"])(
+  "fx replays do not consume an identical saved pending delta (generation ID: %s)",
+  async (generation) => {
+    const host = newHost();
+    const native = "fxSess000001";
+    const log = fxLog(join(host.home, ".fx"), native);
+    const model = "gpt-daybreak-blue-latest";
+    const transcript = fixture("fx-v2-root.jsonl");
+
+    const lines = (
+      generation === "null"
+        ? transcript.replaceAll('"generation_id":"resp_synth_fx_0001"', '"generation_id":null')
+        : transcript
+    ).split("\n");
+
+    const replay = lines.find((line) => line.includes('"seq":17')) ?? "";
+    host.appendText(log, lines.slice(0, 16).join("\n"));
+    host.append(
+      log,
+      { kind: "snapshot", state: { prefs: { fast_mode: true } } },
+      {
+        kind: "set",
+        key: "usage",
+        ts: 1796119240000,
+        value: {
+          input_tokens: 35000,
+          output_tokens: 700,
+          cache_read_tokens: 19600,
+          cache_write_tokens: 10,
+          reasoning_tokens: 180,
+        },
+      }
+    );
+
+    using db = openUsageDb(":memory:");
+    const idx = index(db, "fx", host.env, native);
+    await idx.pass();
+    expect(idx.buckets().map((b) => b.model)).not.toContain(`${model}-fast`);
+
+    host.appendText(log, replay);
+    host.append(log, {
+      kind: "item",
+      type: "model_call",
+      ts: 1796119240100,
+      data: {
+        model: "requested",
+        served_model: model,
+        generation_id: generation === "null" ? null : "new-generation",
+        at_ms: 1796119240000,
+        input_tokens: 10000,
+        output_tokens: 200,
       },
-    }
-  );
+    });
+    await idx.pass();
+    await idx.pass();
 
-  using db = openUsageDb(":memory:");
-  const idx = index(db, "fx", host.env, native);
-  await idx.pass();
-  expect(idx.buckets().map((b) => b.model)).not.toContain("served-fast");
-
-  host.appendText(log, replay);
-  host.append(log, {
-    kind: "item",
-    type: "model_call",
-    ts: 1796119240100,
-    data: {
-      model: "requested",
-      served_model: "served",
-      generation_id: "new-generation",
-      input_tokens: 10000,
-      output_tokens: 200,
-    },
-  });
-  await idx.pass();
-  await idx.pass();
-
-  expect(
-    idx
-      .buckets()
-      .filter((b) => b.model.startsWith("served"))
-      .map(totals)
-  ).toEqual([[0, 10_000, 0, 200, 10]]);
-  expect(idx.buckets().find((b) => b.model === "gpt-daybreak-blue-latest")?.tokens.output).toBe(
-    200
-  );
-});
+    expect(
+      idx
+        .buckets()
+        .filter((b) => b.model.startsWith(model))
+        .map((b) => [b.model, ...totals(b)])
+    ).toEqual([
+      [model, 10_000, 0, 0, 200, 50],
+      [`${model}-fast`, 0, 10_000, 0, 200, 10],
+    ]);
+  }
+);
 
 test("Antigravity counts billed planner steps, including errors, and ignores full transcripts", async () => {
   const host = newHost();
@@ -324,4 +336,63 @@ test("OpenCode updates a counted partial message from WAL at the inclusive water
   ).toEqual([0, 13]);
   await idx.pass();
   expect(idx.changes()).toEqual([]);
+});
+
+test("OpenCode skips a locked WAL without stalling a 10 ms timer and catches up next pass", async () => {
+  const host = newHost();
+  const OPENCODE_DB = join(host.root, "locked.db");
+  using db = openUsageDb(":memory:");
+  const idx = index(db, "opencode", { ...host.env, OPENCODE_DB }, "ses_synth_0001");
+
+  {
+    using source = new Database(OPENCODE_DB);
+    source.run("PRAGMA locking_mode = EXCLUSIVE");
+    source.run("PRAGMA journal_mode = WAL");
+    seedLegacy(source);
+
+    const started = performance.now();
+    const tick = Bun.sleep(10).then(() => performance.now() - started);
+    await idx.pass();
+
+    expect(await tick).toBeLessThan(400);
+    expect(idx.changes()).toEqual([]);
+  }
+
+  await idx.pass();
+  expect(idx.changes().map((b) => b.model)).toEqual(["claude-agent/legacy", "claude-agent/opus"]);
+});
+
+test("OpenCode publishes valid buckets and keeps indexing after out-of-range message clocks", async () => {
+  const host = newHost();
+  const OPENCODE_DB = join(host.root, "bad-clocks.db");
+  using source = new Database(OPENCODE_DB);
+  source.run(legacyTables);
+  const insert = source.query("INSERT INTO message VALUES (?, 'session', ?, ?, ?)");
+  const valid = Date.parse("2026-12-01T10:00:00Z");
+  const invalid = 9_007_199_254_740_991;
+
+  const add = (id: string, created: number, updated: number, completed?: number) =>
+    insert.run(
+      id,
+      created,
+      updated,
+      JSON.stringify({ role: "assistant", modelID: id, time: { completed }, tokens: { output: 1 } })
+    );
+
+  add("before", valid, valid);
+  add("bad-row-clock", invalid, invalid);
+  add("bad-watermark", valid, invalid);
+  add("bad-created-clock", invalid, valid + 10_000, valid);
+  add("bad-payload-clock", valid, valid + 10_000, invalid);
+
+  using db = openUsageDb(":memory:");
+  const idx = index(db, "opencode", { ...host.env, OPENCODE_DB }, "session");
+  await idx.pass();
+  expect(idx.changes().map((b) => [b.model, b.hour])).toEqual([
+    ["before", "2026-12-01T10:00:00.000Z"],
+  ]);
+
+  add("after", valid + 1_000, valid + 1_000);
+  await idx.pass();
+  expect(idx.changes().map((b) => b.model)).toEqual(["after", "before"]);
 });

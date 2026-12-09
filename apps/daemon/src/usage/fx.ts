@@ -145,28 +145,25 @@ const takeDelta = (state: State, input: number, output: number) => {
 
 type Entry = { readonly row: Omit<UsageRow, "native">; readonly key: string };
 
-const formatEntry = (id: string, data: (typeof ModelCall.Type)["data"], delta: Pending): Entry => {
-  const base = data.served_model ?? data.model ?? "unknown";
-  const ts = data.at_ms ?? delta.ts;
+const fallbackKey = (ts: number, model: string, input: number, output: number) =>
+  `${ts}\u0000${model}\u0000${input}\u0000${output}`;
+
+const formatRow = (base: string, ts: number, delta: Pending): Entry["row"] => {
   const cacheRead = Math.min(delta.cacheRead, delta.input);
   const cacheWrite = Math.min(delta.cacheWrite, delta.input - cacheRead);
-  const key = data.generation_id || `${ts}\u0000${base}\u0000${delta.input}\u0000${delta.output}`;
 
   return {
-    key: `fx\u0000${id}\u0000${key}`,
-    row: {
-      harness: "fx",
-      ts,
-      model: delta.fast ? `${base}-fast` : base,
-      input: delta.input - cacheRead - cacheWrite,
-      cacheRead,
-      cacheWrite,
-      cacheWrite1h: 0,
-      output: delta.output,
-      reasoning: delta.reasoning,
-      context: delta.input,
-      cost: null,
-    },
+    harness: "fx",
+    ts,
+    model: delta.fast ? `${base}-fast` : base,
+    input: delta.input - cacheRead - cacheWrite,
+    cacheRead,
+    cacheWrite,
+    cacheWrite1h: 0,
+    output: delta.output,
+    reasoning: delta.reasoning,
+    context: delta.input,
+    cost: null,
   };
 };
 
@@ -174,9 +171,11 @@ const countCall = (state: State, { data, ts }: typeof ModelCall.Type): Entry | u
   const input = data.input_tokens ?? 0;
   const output = data.output_tokens ?? 0;
   const generation = data.generation_id;
+  const base = data.served_model ?? data.model ?? "unknown";
+  const identity = generation || fallbackKey(data.at_ms ?? ts, base, input, output);
 
   // Interrupted Turn replays have no corresponding set:usage and must not take a new delta.
-  if (input + output === 0 || (generation && state.seen.has(generation))) return undefined;
+  if (input + output === 0 || state.seen.has(identity)) return undefined;
 
   const delta =
     data.purpose === "compaction"
@@ -185,9 +184,12 @@ const countCall = (state: State, { data, ts }: typeof ModelCall.Type): Entry | u
 
   if (delta === undefined) return undefined;
 
-  if (generation) state.seen.add(generation);
+  state.seen.add(identity);
+  const at = data.at_ms ?? delta.ts;
+  // When at_ms is absent, keep the persisted key tied to the delta, not the log item.
+  const key = generation || fallbackKey(at, base, input, output);
 
-  return formatEntry(state.id, data, delta);
+  return { key: `fx\u0000${state.id}\u0000${key}`, row: formatRow(base, at, delta) };
 };
 
 const parseLine = (state: State, line: string): Entry | undefined => {
