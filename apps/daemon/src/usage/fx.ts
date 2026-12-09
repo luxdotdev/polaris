@@ -54,6 +54,7 @@ const Snapshot = Schema.Struct({
 const ModelCall = Schema.Struct({
   kind: Schema.Literal("item"),
   type: Schema.Literal("model_call"),
+  seq: Schema.optional(Schema.Int),
   ts: Schema.Int,
   data: Schema.Struct({
     purpose: Schema.optional(Schema.String),
@@ -145,8 +146,15 @@ const takeDelta = (state: State, input: number, output: number) => {
 
 type Entry = { readonly row: Omit<UsageRow, "native">; readonly key: string };
 
-const fallbackKey = (ts: number, model: string, input: number, output: number) =>
-  `${ts}\u0000${model}\u0000${input}\u0000${output}`;
+const callKey = ({ seq, data }: typeof ModelCall.Type, offset: number, model: string) => {
+  if (data.generation_id) return `generation\u0000${data.generation_id}`;
+
+  // Re-emitted calls can get a new seq and log-item timestamp, but keep at_ms.
+  if (data.at_ms != null)
+    return `time\u0000${data.at_ms}\u0000${model}\u0000${data.input_tokens ?? 0}\u0000${data.output_tokens ?? 0}`;
+
+  return seq === undefined ? `offset\u0000${offset}` : `seq\u0000${seq}`;
+};
 
 const formatRow = (base: string, ts: number, delta: Pending): Entry["row"] => {
   const cacheRead = Math.min(delta.cacheRead, delta.input);
@@ -167,15 +175,19 @@ const formatRow = (base: string, ts: number, delta: Pending): Entry["row"] => {
   };
 };
 
-const countCall = (state: State, { data, ts }: typeof ModelCall.Type): Entry | undefined => {
+const countCall = (
+  state: State,
+  call: typeof ModelCall.Type,
+  offset: number
+): Entry | undefined => {
+  const { data, ts } = call;
   const input = data.input_tokens ?? 0;
   const output = data.output_tokens ?? 0;
-  const generation = data.generation_id;
   const base = data.served_model ?? data.model ?? "unknown";
-  const identity = generation || fallbackKey(data.at_ms ?? ts, base, input, output);
+  const key = callKey(call, offset, base);
 
   // Interrupted Turn replays have no corresponding set:usage and must not take a new delta.
-  if (input + output === 0 || state.seen.has(identity)) return undefined;
+  if (input + output === 0 || state.seen.has(key)) return undefined;
 
   const delta =
     data.purpose === "compaction"
@@ -184,15 +196,15 @@ const countCall = (state: State, { data, ts }: typeof ModelCall.Type): Entry | u
 
   if (delta === undefined) return undefined;
 
-  state.seen.add(identity);
-  const at = data.at_ms ?? delta.ts;
-  // When at_ms is absent, keep the persisted key tied to the delta, not the log item.
-  const key = generation || fallbackKey(at, base, input, output);
+  state.seen.add(key);
 
-  return { key: `fx\u0000${state.id}\u0000${key}`, row: formatRow(base, at, delta) };
+  return {
+    key: `fx\u0000${state.id}\u0000${key}`,
+    row: formatRow(base, data.at_ms ?? delta.ts, delta),
+  };
 };
 
-const parseLine = (state: State, line: string): Entry | undefined => {
+const parseLine = (state: State, line: string, offset: number): Entry | undefined => {
   const record = Option.getOrUndefined(decodeLine(line));
 
   if (record === undefined) return undefined;
@@ -210,7 +222,7 @@ const parseLine = (state: State, line: string): Entry | undefined => {
       else state.fast = record.value.fast_mode === true;
       break;
     case "item":
-      return countCall(state, record);
+      return countCall(state, record, offset);
   }
 
   return undefined;
@@ -246,8 +258,8 @@ export const indexFxFile = async (
   const state = stateAt(file.native, saved);
   const entries: Array<Entry> = [];
 
-  const { offset } = await scanLines(file.path, from, size, scan, (line) => {
-    const entry = parseLine(state, line);
+  const { offset } = await scanLines(file.path, from, size, scan, (line, lineOffset) => {
+    const entry = parseLine(state, line, lineOffset);
 
     if (entry !== undefined) entries.push(entry);
 
