@@ -17,10 +17,7 @@ export const daemonTelemetryBuild = (
   isDevelopment: !compiled || /-dev(?:\.|$)/.test(version),
 });
 
-export const telemetryTiersReduced = (before: ResolvedConsent, after: ResolvedConsent) =>
-  (before.tiers.usageMetrics && !after.tiers.usageMetrics) ||
-  (before.tiers.crashReports && !after.tiers.crashReports) ||
-  (before.tiers.cpuProfiles && !after.tiers.cpuProfiles);
+export { telemetryTiersReduced } from "@polaris/telemetry/consent";
 
 const decodeSetting = Schema.decodeUnknownSync(ProductTelemetrySettings);
 

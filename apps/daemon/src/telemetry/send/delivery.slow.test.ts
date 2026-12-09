@@ -188,7 +188,7 @@ test("holds the persisted heartbeat, then registers and sends a verified envelop
       toUtcHour(now - HOUR_MS),
     ]);
 
-    const oldId = reopened.ids().ids[0]?.installationId;
+    const oldId = (await reopened.ids()).ids[0]?.installationId;
     const reset = await reopened.reset();
     const newId = reset.ids[0]?.installationId;
 

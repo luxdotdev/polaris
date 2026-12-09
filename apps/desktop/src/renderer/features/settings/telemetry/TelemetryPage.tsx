@@ -38,7 +38,7 @@ import {
 import { WhereItGoes } from "./WhereItGoes.tsx";
 
 /** The docs table generated from the Report schema (ADR 0142, Schema only). */
-export const EVERY_METRIC_URL = "https://polaris.lux.dev/docs/telemetry#every-metric";
+export const EVERY_METRIC_URL = "https://polaris.lux.dev/docs/product-telemetry#every-metric";
 
 const TIERS: ReadonlyArray<{
   readonly tier: TelemetryTier;

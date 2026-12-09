@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { TelemetryInstallationId } from "@polaris/protocol";
-import { type AgentUsageEntry, HourlyTelemetryReport, toUtcHour } from "@polaris/telemetry";
-import { tempDir } from "../../platform/tempDir.testing.ts";
+import { type AgentUsageEntry, HourlyTelemetryReport, toUtcHour } from "../schema.ts";
+import { tempDir } from "./tempDir.testing.ts";
 import { reportQueue } from "./queue.ts";
 
 const base = Date.parse("2026-12-01T12:00:00Z");
