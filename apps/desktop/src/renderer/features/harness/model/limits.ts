@@ -39,14 +39,19 @@ const rank = (limit: LimitData) => {
 };
 
 /**
- * One Harness's windows, whole-plan first, five-hour before weekly: its own login's readings,
- * or CodexBar's for one account when the Harness reported none.
+ * One Harness's windows, whole-plan first, five-hour before weekly: CodexBar's for its newest
+ * account when it reports the Harness, else the Harness's own login's readings.
  */
 export const limitsFor = (limits: ReadonlyArray<LimitData>, harness: HarnessKind) => {
   const mine = limits.filter((l) => l.harness === harness);
-  const own = mine.filter((l) => l.source === "harness");
-  const newest = mine.toSorted((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
-  const shown = own.length > 0 ? own : mine.filter((l) => l.account === newest?.account);
+  const viaCodexBar = mine.filter((l) => l.source === "codexbar");
+
+  const newest = viaCodexBar.toSorted(
+    (a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt)
+  )[0];
+
+  const shown =
+    newest === undefined ? mine : viaCodexBar.filter((l) => l.account === newest.account);
 
   return shown.toSorted((a, b) => rank(a) - rank(b));
 };

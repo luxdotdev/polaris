@@ -47,7 +47,7 @@ describe("Plan Limits", () => {
     ]);
   });
 
-  test("the picker shows the Harness's own login, and CodexBar's for one account only without it", () => {
+  test("the picker shows CodexBar's newest account when it reports the Harness, else its own login", () => {
     const other = limit({ source: "codexbar", account: "b", usedPercent: 90 });
 
     const older = limit({
@@ -56,8 +56,9 @@ describe("Plan Limits", () => {
       observedAt: "2026-09-30T10:00:00.000Z",
     });
 
-    expect(limitsFor([other, limit()], "claude").map((l) => l.source)).toEqual(["harness"]);
-    expect(limitsFor([older, other], "claude").map((l) => l.account)).toEqual(["b"]);
+    expect(limitsFor([other, limit()], "claude").map((l) => l.source)).toEqual(["codexbar"]);
+    expect(limitsFor([older, other, limit()], "claude").map((l) => l.account)).toEqual(["b"]);
+    expect(limitsFor([limit()], "claude").map((l) => l.source)).toEqual(["harness"]);
   });
 
   test("freshness reads live only while a session runs, else how old", () => {

@@ -172,6 +172,39 @@ export const latestLimits = (limits: ReadonlyArray<Limit>): ReadonlyArray<Limit>
 
 const rowKey = (l: Pick<Limit, "provider" | "account">) => JSON.stringify([l.provider, l.account]);
 
+/**
+ * CodexBar first: a provider CodexBar reports shows only CodexBar's readings, and its
+ * accountless ones join the provider's one account. Returns null for a reading not shown.
+ */
+const codexBarFirst = (limits: ReadonlyArray<Limit>): ((l: Limit) => Limit | null) => {
+  const accounts = new Map<string, Set<string>>();
+  const viaCodexBar = new Set<string>();
+
+  for (const l of limits) {
+    if (l.source !== "codexbar") continue;
+    viaCodexBar.add(l.provider);
+
+    if (l.account !== null)
+      accounts.set(l.provider, (accounts.get(l.provider) ?? new Set()).add(l.account));
+  }
+
+  return (l) => {
+    if (viaCodexBar.has(l.provider) && l.source !== "codexbar") return null;
+    const only = accounts.get(l.provider);
+
+    return l.account === null && only?.size === 1 ? { ...l, account: [...only][0] ?? null } : l;
+  };
+};
+
+const shownLimits = (hosts: ReadonlyArray<HostLimits>): ReadonlyArray<HostLimits> => {
+  const resolve = codexBarFirst(hosts.flatMap((h) => h.limits));
+
+  return hosts.map((h) => ({
+    ...h,
+    limits: h.limits.flatMap((l) => resolve(l) ?? []),
+  }));
+};
+
 export const providerName = (provider: string, harness: string | null): string =>
   harnessEntry(harness ?? provider)?.name ?? knownProviderName(provider);
 
@@ -240,13 +273,15 @@ const row = (
 /**
  * One row per provider and account. The same account merges across Hosts, newest reading
  * per window; a provider with several accounts labels each row with the Hosts reporting it.
+ * Where CodexBar reports a provider, its readings replace the Harness's.
  * `running`: Harnesses with a session running now; only their fresh values read "live".
  */
 export const limitRows = (
-  hosts: ReadonlyArray<HostLimits>,
+  reported: ReadonlyArray<HostLimits>,
   now: number,
   running: ReadonlySet<string>
 ): ReadonlyArray<LimitRow> => {
+  const hosts = shownLimits(reported);
   const groups = new Map<string, Array<Limit>>();
 
   for (const l of latestLimits(hosts.flatMap((h) => h.limits))) {

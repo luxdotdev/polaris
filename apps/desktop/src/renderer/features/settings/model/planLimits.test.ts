@@ -116,6 +116,30 @@ describe("rows per provider and account across Hosts", () => {
     ]);
   });
 
+  test("CodexBar replaces the Harness's readings: one row per provider, accountless readings joined", () => {
+    const rows = rowsOf(
+      [
+        host("mac", "This Mac", [
+          limit({ provider: "codex", harness: "codex", kind: "weekly", usedPercent: 73 }),
+          codexbar({ account: "a", kind: "weekly", usedPercent: 0 }),
+          limit({ kind: "weekly", usedPercent: 41 }),
+          limit({ source: "codexbar", account: "c", kind: "weekly", usedPercent: 30 }),
+        ]),
+        host("vm", "Personal", [
+          limit({ usedPercent: 5 }),
+          limit({ source: "codexbar", kind: "five-hour", usedPercent: 20 }),
+        ]),
+      ],
+      NOW,
+      new Set()
+    );
+
+    expect(rows.map((r) => [r.name, r.hosts, r.source, r.windows.map((w) => w.left)])).toEqual([
+      ["Claude Code", null, "from CodexBar", ["80% left", "70% left"]],
+      ["Codex", null, "from CodexBar", ["100% left"]],
+    ]);
+  });
+
   test("a provider without a Harness is named from its id, neutral, and says its source", () => {
     const [row] = limitRows(
       [limit({ provider: "z-ai", harness: null, source: "codexbar", plan: null })],
