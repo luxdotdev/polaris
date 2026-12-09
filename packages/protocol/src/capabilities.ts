@@ -190,6 +190,8 @@ export const Capability = Schema.Literals([
   "computer-use.preview",
   /** `PinSession`, `SessionPinned`, and `AgentSession.pinnedAt` and `origin`. */
   "session.pin",
+  /** `MarkSessionSeen`, `SessionSeenChanged` and `SessionSummary.unseenSince` (ADR 0140). */
+  "session.unseen",
   /** `AgentSession.reviewSubject`: the Review a Reviewer's or walkthrough's session is for. */
   "session.review-subject",
   /**

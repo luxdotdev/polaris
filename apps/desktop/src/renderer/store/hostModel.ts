@@ -73,6 +73,8 @@ export interface SessionEntry {
   readonly lastQueueDrop?: QueueDrop;
   /** Subagents still working in this session. */
   readonly subagents: ReadonlyArray<Subagent>;
+  /** Unseen (ADR 0140): when its latest Turn ended, null once seen on any Client. */
+  readonly unseenSince?: string | null;
 }
 
 export interface HostModel {
@@ -116,6 +118,7 @@ const entryOf = (summary: SessionEntry): SessionEntry => ({
   pendingApprovals: summary.pendingApprovals,
   lastTurnPreview: summary.lastTurnPreview,
   subagents: summary.subagents,
+  unseenSince: summary.unseenSince ?? null,
 });
 
 type SessionChange = (entry: SessionEntry) => SessionEntry;
@@ -215,6 +218,28 @@ const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean) =>
 
 const onTurn = (turn: TurnFacts, ended: boolean) =>
   turn.idleCompaction === true ? onCompactionTurn(turn) : onUserOrHarnessTurn(turn, ended);
+
+/** Seen or Unseen alone, as the Daemon folds it: `updatedAt` stays, so no list reorders. */
+const withUnseen =
+  (sessionId: string, unseenSince: string | null): Fold =>
+  (model) => {
+    const entry = model.sessions.get(sessionId);
+
+    if (entry === undefined) return model;
+
+    return { ...model, sessions: withEntry(model.sessions, sessionId, { ...entry, unseenSince }) };
+  };
+
+/** A Turn ending leaves its session Unseen since it ended (the Daemon's `unseenAfter`). */
+const onTurnEnded =
+  (turn: TurnFacts & Pick<Turn, "endedAt">): Fold =>
+  (model, at) => {
+    const next = onTurn(turn, true)(model, at);
+
+    return turn.idleCompaction === true
+      ? next
+      : withUnseen(turn.sessionId, turn.endedAt ?? at)(next, at);
+  };
 
 const removeWorkspace =
   (workspaceId: string): Fold =>
@@ -365,6 +390,7 @@ const fold = (event: DomainEvent): Fold =>
         ),
       SessionRenamed: ({ sessionId, title }) => onSession(sessionId, patch({ title })),
       SessionPinned: ({ sessionId, pinnedAt }) => onSession(sessionId, patch({ pinnedAt })),
+      SessionSeenChanged: ({ sessionId, unseenSince }) => withUnseen(sessionId, unseenSince),
       SessionResumeAtResetChanged: ({ sessionId, resumeAtReset }) =>
         onSession(sessionId, patch({ resumeAtReset })),
       SessionCursorUpdated: ({ sessionId, harnessCursor }) =>
@@ -401,7 +427,7 @@ const fold = (event: DomainEvent): Fold =>
           lastBackgroundFailure: { itemId, reason },
         })),
       TurnStarted: ({ turn }) => onTurn(turn, false),
-      TurnEnded: ({ turn }) => onTurn(turn, true),
+      TurnEnded: ({ turn }) => onTurnEnded(turn),
       InterruptRequested: () => unchanged,
       InterruptUnconfirmed: () => unchanged,
       TurnItemCompleted: () => unchanged,

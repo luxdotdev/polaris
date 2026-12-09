@@ -113,6 +113,23 @@ export const CONSTELLATION_WITNESSES: ReadonlyArray<{
 
 /** Each ENG-209 finding: the instance of the code before its fix, and the property it breaks. */
 
+/** The `unseen` instance (ADR 0140): Clients also mark sessions seen. */
+export const UNSEEN_WITNESSES = [
+  "witnessSeen",
+  "witnessUnseenIdle",
+  "witnessUnseenAgain",
+  "witnessSeenNoop",
+];
+
+/** Mutants (not findings): the simulator must find each one's violation, or `safety` misses it. */
+export const MUTANTS = [
+  {
+    main: "unseen_recommits_mutant",
+    invariant: "seenOnlyClearsUnseen",
+    what: "seeing a seen session commits again",
+  },
+];
+
 export const FINDINGS = [
   { main: "finding1", invariant: "hostFeedCanProgress", what: "the host feed stalls on a gap" },
   { main: "finding2", invariant: "archivedIsClosed", what: "Archive leaves a Turn in flight" },

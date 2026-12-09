@@ -134,6 +134,8 @@ export interface View {
   stopAsked: boolean;
   /** That Stop's grace ran out with the Turn still in flight (`Turn.interruptUnconfirmedAt`). */
   stuck: boolean;
+  /** Unseen (ADR 0140): a Turn ended since a Client last marked the session seen. */
+  unseen: boolean;
 }
 
 const applyToView = (v: View, e: AEvent) => {
@@ -154,6 +156,11 @@ const applyToView = (v: View, e: AEvent) => {
     case "TurnEnded":
       if (!v.turns.has(e.turnId!)) v.order.push(e.turnId!);
       v.turns.set(e.turnId!, e.status!);
+
+      if (e.tag === "TurnEnded") v.unseen = true;
+      break;
+    case "SessionSeenChanged":
+      v.unseen = false;
       break;
     case "ApprovalRequested":
       v.pending.add(e.requestId!);
@@ -186,6 +193,7 @@ export const fold = (log: ReadonlyArray<AEvent>, upTo = log.length): Map<string,
         accepted: null,
         stopAsked: false,
         stuck: false,
+        unseen: false,
       });
       continue;
     }
@@ -283,6 +291,8 @@ export const referenceDecide = (v: View, command: Command, device: string): Refe
       UnarchiveSession: () => (v.state === "archived" ? ["state:dormant"] : "reject"),
       AcceptTurns: (c) => decideAccept(v, c.throughTurnId),
       RenameSession: () => ["SessionRenamed"],
+      // In any state; seeing a session already seen commits nothing.
+      MarkSessionSeen: () => (v.unseen ? ["SessionSeenChanged"] : []),
       // Between Turns only; each generated Model is new, so it always records a change.
       SetModel: () =>
         v.state === "archived" || v.state === "in-terminal" || workingTurnOf(v) !== undefined

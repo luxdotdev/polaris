@@ -171,6 +171,7 @@ const upsertSession = (sql: SqlClient.SqlClient, record: SessionRecord | undefin
         workspace_id: record.session.workspaceId,
         state: record.session.state,
         title_locked: record.titleLocked ? 1 : 0,
+        unseen_since: record.unseenSince ?? null,
         data: SessionJson.encode(record.session),
       })}`;
 
@@ -190,7 +191,8 @@ const sameSessionRow = (before: SessionRecord | undefined, after: SessionRecord 
   before !== undefined &&
   after !== undefined &&
   before.session === after.session &&
-  before.titleLocked === after.titleLocked;
+  before.titleLocked === after.titleLocked &&
+  before.unseenSince === after.unseenSince;
 
 /** A session event rewrites its session's row when the fold changed it; `also` is what else it changes. */
 const sessionRow =
@@ -415,6 +417,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   SessionStateChanged: (event) => sessionRow(event.sessionId),
   SessionRenamed: (event) => sessionRow(event.sessionId),
   SessionPinned: (event) => sessionRow(event.sessionId),
+  SessionSeenChanged: (event) => sessionRow(event.sessionId),
   SessionResumeAtResetChanged: (event) => sessionRow(event.sessionId),
   SessionCursorUpdated: (event) => sessionRow(event.sessionId),
   SessionPermissionModeChanged: (event) => sessionRow(event.sessionId),
@@ -569,8 +572,11 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
     const workspaces = yield* sql<{ data: string }>`SELECT data FROM workspaces`;
     const worktrees = yield* sql<{ data: string }>`SELECT data FROM worktrees`;
 
-    const sessions = yield* sql<{ data: string; title_locked: number }>`
-      SELECT data, title_locked FROM sessions`;
+    const sessions = yield* sql<{
+      data: string;
+      title_locked: number;
+      unseen_since: string | null;
+    }>`SELECT data, title_locked, unseen_since FROM sessions`;
 
     // Only the most recent Turns of each session stay in memory (see RECENT_TURNS).
     const turns = yield* sql<{ data: string }>`
@@ -643,6 +649,7 @@ export const loadModel = (sql: SqlClient.SqlClient) =>
       return {
         session,
         titleLocked: row.title_locked === 1,
+        unseenSince: row.unseen_since ?? undefined,
         turns: turnsBySession.get(session.id) ?? [],
         pending: pendingBySession.get(session.id) ?? new Map(),
         subagents: subagentsBySession.get(session.id) ?? new Map(),

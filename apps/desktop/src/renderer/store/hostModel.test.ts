@@ -103,6 +103,54 @@ describe("host model", () => {
     expect(removed.reviewCheckouts.size).toBe(0);
   });
 
+  test("Unseen follows a Turn ending and clears when seen, without reordering the list", () => {
+    const endedAt = "2026-12-08T10:00:00.000Z";
+
+    const unseen = applyHostItems(
+      emptyHostModel,
+      cloned([
+        snapshot,
+        event(4, E.TurnEnded.make({ turn: turnWith({ status: "completed", endedAt }) })),
+      ])
+    );
+
+    const entry = unseen.sessions.get(sessionId)!;
+
+    expect(entry.unseenSince).toBe(endedAt);
+
+    const seen = applyHostItems(
+      unseen,
+      cloned([event(5, E.SessionSeenChanged.make({ sessionId, unseenSince: null }))])
+    );
+
+    expect(seen.sessions.get(sessionId)?.unseenSince).toBeNull();
+    expect(seen.sessions.get(sessionId)?.session.updatedAt).toBe(entry.session.updatedAt);
+  });
+
+  test("a Snapshot carries Unseen from the Daemon", () => {
+    const since = "2026-12-08T09:00:00.000Z";
+
+    const model = applyHostItems(
+      emptyHostModel,
+      cloned([
+        H.Snapshot.make({
+          ...snapshot,
+          sessions: [
+            new SessionSummary({
+              session,
+              pendingApprovals: [],
+              lastTurnPreview: null,
+              subagents: [],
+              unseenSince: since,
+            }),
+          ],
+        }),
+      ])
+    );
+
+    expect(model.sessions.get(sessionId)?.unseenSince).toBe(since);
+  });
+
   test("a Snapshot resets the model; Synchronized marks it live", () => {
     const model = applyHostItems(
       emptyHostModel,

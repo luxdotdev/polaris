@@ -514,6 +514,19 @@ const setResumeAtReset = (d: Deciding, command: CommandOf<"SetResumeAtReset">): 
     );
   });
 
+/** Clears Unseen (ADR 0140); seeing a session that is already seen commits nothing. */
+const markSessionSeen = (d: Deciding, command: CommandOf<"MarkSessionSeen">): Decision =>
+  d.withSession(command.sessionId, (record) =>
+    record.unseenSince === undefined
+      ? d.ok()
+      : d.ok(
+          DomainEvent.cases.SessionSeenChanged.make({
+            sessionId: command.sessionId,
+            unseenSince: null,
+          })
+        )
+  );
+
 /** A new Turn with the last Turn's prompt and attachments (or its shell command); the machine checks that it Failed. */
 const retry = (d: Deciding, command: CommandOf<"Retry">): Decision =>
   d.withSession(command.sessionId, (record) => {
@@ -718,6 +731,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
           }),
     RenameSession: (c) => renameSession(d, c),
     PinSession: (c) => pinSession(d, c),
+    MarkSessionSeen: (c) => markSessionSeen(d, c),
     SetResumeAtReset: (c) => setResumeAtReset(d, c),
     SetPermissionMode: (c) =>
       onSession(d, c.sessionId, {

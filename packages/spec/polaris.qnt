@@ -56,6 +56,11 @@ module polaris {
    * feed visibly (resume.ts); "freezes" is finding 5, the pump ending with the feed left open.
    */
   const FEED_DEFECT: str
+  /**
+   * Clients mark sessions seen (ADR 0140): "off" never; "on" as the code decides it; "recommits"
+   * is a mutant whose MarkSessionSeen commits even for a session already seen.
+   */
+  const UNSEEN: str
   /** Client devices, each with a feed per stream. */
   const CLIENTS: Set[str]
   /** Agent Sessions; recovery visits them in this order (any order gives the same result). */
@@ -94,6 +99,7 @@ module polaris {
     | TurnsAccepted(int) // accepted through this Turn number
     | ReviewRecorded // a Verdict or Risk Summary event: no session, and off the host stream
     | WorkspaceRemoved // host stream: purges every session of the Workspace from the model
+    | SeenChanged // `SessionSeenChanged`: a Client saw the session, so it is no longer Unseen
 
   /** A committed event. `cmd` is the command id, "" for events the Daemon records on its own. */
   type Event = { seq: int, session: str, cmd: str, kind: EventKind }
@@ -110,6 +116,7 @@ module polaris {
     | RemoveWorkspace
     | Interrupt(str)
     | ForceStop(str) // `Interrupt { force: true }`: restart the Harness server under the Turn
+    | MarkSeen(str) // `MarkSessionSeen`: the user looked at the session on a Client
 
   type HarnessEvent =
     | HRequest(str)
@@ -176,6 +183,7 @@ module polaris {
    * `removed`: its Workspace was removed, so the read model no longer holds it.
    * `stopAsked`: the latest Turn's `interruptRequestedAt` is set; it stays on the ended Turn.
    * `stuck`: its `interruptUnconfirmedAt` is set: while working, the Turn didn't stop.
+   * `unseen`: Unseen (ADR 0140): a Turn ended since a Client last saw it. Not a Session State.
    */
   type SessionView = {
     turn: str,
@@ -189,6 +197,7 @@ module polaris {
     removed: bool,
     stopAsked: bool,
     stuck: bool,
+    unseen: bool,
   }
 
   type Decision = Accept(List[EventKind]) | Refuse
@@ -222,6 +231,7 @@ module polaris {
     {
       turn: "none", autonomous: false, state: "dormant", pending: Set(), requested: [], turns: 0,
       archivedSinceTurn: false, accepted: 0, removed: false, stopAsked: false, stuck: false,
+      unseen: false,
     }
 
   pure def applyEvent(v: SessionView, e: Event): SessionView =
@@ -229,7 +239,7 @@ module polaris {
       | TurnStarted(continued) =>
         { ...v, turn: "working", autonomous: if (continued) v.autonomous else e.cmd == "", turns: if (continued) v.turns else v.turns + 1, archivedSinceTurn: false, stopAsked: false, stuck: false }
       | UserTurnStarted => { ...v, turn: "working", autonomous: false, turns: v.turns + 1, archivedSinceTurn: false, stopAsked: false, stuck: false }
-      | TurnEnded(status) => { ...v, turn: status, archivedSinceTurn: false }
+      | TurnEnded(status) => { ...v, turn: status, archivedSinceTurn: false, unseen: true }
       | InterruptRequested => { ...v, stopAsked: true }
       | InterruptUnconfirmed => { ...v, stuck: true }
       | ItemCompleted => v
@@ -242,6 +252,7 @@ module polaris {
       | TurnsAccepted(n) => { ...v, accepted: n }
       | ReviewRecorded => v
       | WorkspaceRemoved => { ...v, removed: true }
+      | SeenChanged => { ...v, unseen: false }
     }
 
   /** A session's view; a `WorkspaceRemoved` (a host event) purges every session. */
@@ -322,6 +333,9 @@ module polaris {
       | ForceStop(_) =>
         // Only for a Turn that didn't stop. It records nothing: its reactor restarts the server.
         if (v.turn == "working" and v.stuck) Accept([]) else Refuse
+      | MarkSeen(_) =>
+        // In any state; seeing a session already seen commits nothing.
+        if (v.unseen or UNSEEN == "recommits") Accept([SeenChanged]) else Accept([])
     }
 
   /** `removeWorkspace` in decider.ts: only once, and only with every session Archived. */
@@ -431,6 +445,7 @@ module polaris {
       | RemoveWorkspace => HOST
       | Interrupt(s) => s
       | ForceStop(s) => s
+      | MarkSeen(s) => s
     }
 
   /** Commands whose reactor then runs: a Turn opens the Harness, Archive stops it. */
@@ -447,6 +462,7 @@ module polaris {
       | RemoveWorkspace => false
       | Interrupt(_) => false
       | ForceStop(_) => false
+      | MarkSeen(_) => false
     }
 
   /** Append `kinds` to `events` with the next sequences (gapless by construction). */
@@ -882,6 +898,7 @@ module polaris {
       .union(if (REVIEW_COMMANDS) REVIEW_COMMAND_SET else Set())
       .union(if (WORKSPACE_REMOVAL) Set(RemoveWorkspace) else Set())
       .union(if (INTERRUPTS) SESSIONS.map(s => Interrupt(s)).union(SESSIONS.map(s => ForceStop(s))) else Set())
+      .union(if (UNSEEN != "off") SESSIONS.map(s => MarkSeen(s)) else Set())
 
   pure val REVIEW_COMMAND_SET: Set[Command] =
     Set(1, 2).map(n => AcceptTurns({ session: SESSION_LIST[0], through: n })).union(Set(RecordVerdict))
@@ -1166,6 +1183,30 @@ module polaris {
     FEED_KEYS.forall(k => subs.get(k).phase != "frozen"
       and (feeds.get(k).failed implies subs.get(k).phase == "closed"))
 
+  /** The index of the latest event of `session` before `before` satisfying `p`; NONE if none. */
+  pure def lastBefore(events: List[Event], session: str, before: int, p: EventKind => bool): int =
+    events.indices().filter(j => j < before and events[j].session == session and p(events[j].kind))
+      .fold(NONE, (m, j) => if (j > m) j else m)
+
+  pure def isTurnEnd(k: EventKind): bool = match k { | TurnEnded(_) => true | _ => false }
+
+  /**
+   * Seeing a session commits only to clear an Unseen (ADR 0140): every `SeenChanged` follows a
+   * Turn that ended after the session was last seen, so a seen session is never seen again.
+   */
+  val seenOnlyClearsUnseen: bool =
+    log.indices().forall(i => log[i].kind != SeenChanged or {
+      val s = log[i].session
+      lastBefore(log, s, i, isTurnEnd) > lastBefore(log, s, i, k => k == SeenChanged)
+    })
+
+  /** A `SeenChanged` comes only from a Client's `MarkSessionSeen`, and is that command's only event. */
+  val seenChangesNothingElse: bool =
+    log.indices().forall(i => log[i].kind != SeenChanged or (
+      log[i].cmd != ""
+        and log.indices().forall(j => j == i or log[j].cmd != log[i].cmd)
+    ))
+
   val safety: bool = all {
     gaplessLog,
     feedsAreCommittedPrefixes,
@@ -1192,6 +1233,8 @@ module polaris {
     acceptedOnlyForward,
     removalNeedsArchived,
     removalIsFinal,
+    seenOnlyClearsUnseen,
+    seenChangesNothingElse,
   }
 
   // ── Witnesses: states the checks must actually reach (`quint run --witnesses`) ──
@@ -1296,6 +1339,19 @@ module polaris {
         and receipts.get(id) == Refused and not(log.slice(0, i).indices().exists(j => log[j].cmd == id))
         and answers.get(id).indices().exists(k => answers.get(id)[k] == Rejected)))
 
+  val witnessSeen: bool = log.indices().exists(i => log[i].kind == SeenChanged)
+  /** Unseen is not a Session State: a session Idle and Unseen at once. */
+  val witnessUnseenIdle: bool =
+    SESSIONS.exists(s => viewOf(log, s).unseen and viewOf(log, s).state == "idle")
+  /** Unseen again: a Turn ended after the session was seen. */
+  val witnessUnseenAgain: bool =
+    SESSIONS.exists(s => viewOf(log, s).unseen
+      and log.indices().exists(i => log[i].session == s and log[i].kind == SeenChanged))
+  /** Seeing a seen session: accepted, nothing committed. */
+  val witnessSeenNoop: bool =
+    CMD_IDS.exists(id => match sentCmd.get(id) { | MarkSeen(_) => true | _ => false }
+      and receipts.get(id) == Applied(0))
+
   // ── Liveness ──────────────────────────────────────────────────────────────
 
   val vars = (
@@ -1338,6 +1394,7 @@ module current {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "fails",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1361,6 +1418,7 @@ module finding1 {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1384,6 +1442,7 @@ module finding2 {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1407,6 +1466,7 @@ module finding3 {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1430,6 +1490,7 @@ module finding5 {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "freezes",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1456,6 +1517,7 @@ module finding4 {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1"],
     CMD_IDS = Set("k1", "k2", "k3", "k4"),
@@ -1482,6 +1544,7 @@ module review {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1"],
     CMD_IDS = Set("k1", "k2", "k3", "k4", "k5", "k6"),
@@ -1505,6 +1568,7 @@ module small {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1"],
     CMD_IDS = Set("k1", "k2"),
@@ -1531,6 +1595,7 @@ module removal {
     WORKSPACE_REMOVAL = true,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4", "k5", "k6"),
@@ -1554,6 +1619,55 @@ module stop {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = true,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac", "phone"),
+    SESSION_LIST = ["s1", "s2"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4", "k5", "k6"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 12,
+    MAX_CRASHES = 1,
+  ).*
+}
+
+/** The code as it is, with Clients also marking sessions seen (ADR 0140, ENG-1356). */
+module unseen {
+  import polaris(
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = true,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "on",
+    CLIENTS = Set("mac", "phone"),
+    SESSION_LIST = ["s1", "s2"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4", "k5", "k6"),
+    REQUESTS = Set("r1"),
+    REQUEST_SESSION = Map("r1" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 12,
+    MAX_CRASHES = 1,
+  ).*
+}
+
+/** A mutant: seeing a seen session commits again. Violates `seenOnlyClearsUnseen`. */
+module unseen_recommits_mutant {
+  import polaris(
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = true,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "none",
+    UNSEEN = "recommits",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
     CMD_IDS = Set("k1", "k2", "k3", "k4", "k5", "k6"),
