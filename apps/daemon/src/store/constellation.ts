@@ -28,6 +28,7 @@ import { acceptanceLoop, dispatchLoop } from "../constellation/loop/model.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
 import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
+import { inspectionPatch } from "./inspectionPatch.ts";
 
 /** A wait a worker declared with the `wait` tool, folded with when it arrived (ENG-742). */
 export interface DeclaredWait {
@@ -207,29 +208,6 @@ const INSPECTION_ROUTES = {
   accepted: "accepted",
   sent_back: "sent_back",
 } as const;
-
-/** The Attempt's Inspection with its outcome, when the event names the one it carries. */
-const inspectionPatch = (
-  record: ConstellationRecord,
-  event: { readonly attemptId: AttemptId; readonly inspectionId: string },
-  outcome: Pick<Inspection, "state" | "reason" | "endedAt"> & { mergeRefusal?: string | null }
-): Partial<typeof Attempt.Type> => {
-  const current = record.graph.attempts.find((a) => a.id === event.attemptId)?.inspection;
-
-  return current == null || current.id !== event.inspectionId
-    ? {}
-    : {
-        inspection: new Inspection({
-          id: current.id,
-          sessionId: current.sessionId,
-          head: current.head,
-          accept: current.accept,
-          startedAt: current.startedAt,
-          mergeRefusal: current.mergeRefusal,
-          ...outcome,
-        }),
-      };
-};
 
 /** The head an in-review Claim had when this Claim amends it. */
 const amendedHead = (record: ConstellationRecord, id: AttemptId) => {
