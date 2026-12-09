@@ -21,13 +21,24 @@ export { statsGateOpen } from "./gate";
 /** Enough fixture Hosts that most Models clear the floor and the rarest fold into Other. */
 const FIXTURE_HOSTS = 400;
 
+/** A seeded backfill beside the live fixtures, so the internal origin filter has two sides. */
+const FIXTURE_SEED_HOSTS = 30;
+
 /** Fixtures generated on first use, since generating them takes seconds. */
 const fixtureSource = (origin: StatsOrigin): StatsRecordSource => {
   let source: StatsRecordSource | null = null;
 
   const get = () =>
     (source ??= reportRecordSource(
-      generateTelemetryFixtures({ days: 180, hosts: FIXTURE_HOSTS }),
+      [
+        ...generateTelemetryFixtures({ days: 180, hosts: FIXTURE_HOSTS }),
+        ...generateTelemetryFixtures({
+          seed: 7,
+          days: 90,
+          hosts: FIXTURE_SEED_HOSTS,
+          origin: "seed",
+        }),
+      ],
       origin
     ));
 
@@ -91,21 +102,27 @@ export const publicStatsFrom = (snapshot: StatsSnapshot | null): PublicStats =>
     ? { available: true, snapshot }
     : { available: false };
 
-let cached: { readonly day: string; readonly stats: Promise<PublicStats> } | null = null;
+let cached: {
+  readonly day: string;
+  readonly snapshot: Promise<StatsSnapshot | null>;
+} | null = null;
 
-/** What every /stats page, download and the nav share; rebuilt once the UTC day changes. */
-export const publicStats = (): Promise<PublicStats> => {
+/** The public options' snapshot before the gate, for the gate itself and the internal preview. */
+export const publicSnapshot = (): Promise<StatsSnapshot | null> => {
   const day = new Date().toISOString().slice(0, 10);
 
   if (cached?.day !== day) {
-    const stats = statsSnapshotFor(PUBLIC_STATS).then(publicStatsFrom);
+    const snapshot = statsSnapshotFor(PUBLIC_STATS);
 
-    cached = { day, stats };
+    cached = { day, snapshot };
     // A failed build isn't kept, so the next request tries again.
-    stats.catch(() => {
-      if (cached?.stats === stats) cached = null;
+    snapshot.catch(() => {
+      if (cached?.snapshot === snapshot) cached = null;
     });
   }
 
-  return cached.stats;
+  return cached.snapshot;
 };
+
+/** What every /stats page, download and the nav share; rebuilt once the UTC day changes. */
+export const publicStats = (): Promise<PublicStats> => publicSnapshot().then(publicStatsFrom);
