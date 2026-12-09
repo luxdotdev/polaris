@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { DomainEvent, MessageTarget, TurnItem, watchTriggered } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { C, CID } from "../../engine/constellation.testing.ts";
+import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
@@ -118,6 +120,51 @@ test("startup recovers a re-ask when the Navigator ended before delivery could i
       ).toContain("Re-ask the user with `message_user`");
     })
   );
+});
+
+test("startup recovers an older re-ask once after reopening SQLite", async () => {
+  const dir = newTempDir("navigator-reask-");
+  const file = join(dir, "store.sqlite");
+
+  try {
+    const at = await world(file).run(
+      Effect.gen(function* () {
+        yield* navigated;
+        yield* send(NAV, "Check the work.");
+        yield* say([choices.join("\n")]);
+        yield* send(NAV, "Check the build.");
+        yield* say(["The build is green."]);
+
+        return yield* Clock.currentTimeMillis;
+      })
+    );
+
+    const reopened = world(file);
+
+    const restart = Effect.gen(function* () {
+      const delivery = yield* ConstellationDelivery;
+      yield* TestClock.setTime(at);
+      yield* delivery.start();
+      yield* TestClock.adjust(2_000);
+      yield* delivery.flush();
+    });
+
+    await reopened.run(
+      Effect.gen(function* () {
+        yield* restart;
+        expect(
+          reopened.turns.filter((turn) => turn.sessionId === NAV).map((turn) => turn.trigger)
+        ).toMatchObject([{ reask: true }]);
+        yield* finish(NAV, "completed", yield* clock);
+      })
+    );
+
+    const again = world(file);
+    await again.run(restart);
+    expect(again.turns.filter((turn) => turn.sessionId === NAV)).toEqual([]);
+  } finally {
+    removeTempDir(dir);
+  }
 });
 
 test("a Watch is corrective only on the page that actually delivers the re-ask", async () => {

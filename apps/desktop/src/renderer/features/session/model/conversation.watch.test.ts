@@ -6,6 +6,8 @@ import {
   HostStreamItem,
   RequestId,
   SessionSummary,
+  Subagent,
+  SubagentId,
   TurnId,
   TurnItem,
   TurnTrigger,
@@ -24,6 +26,7 @@ import type { TurnView } from "../../../store/sessionModel.ts";
 import { shownState } from "../../../routes/topBar.ts";
 import { conversationRows, type Folds, type Row } from "./conversation.ts";
 import { triggerPhrase } from "./background.ts";
+import { findSubagent } from "./subagents.ts";
 import { rowEntry, watchRunKey, watchRunLabel } from "./watchRuns.ts";
 
 const I = TurnItem.cases;
@@ -121,6 +124,67 @@ test("a user-started Navigator Turn keeps the prompt and the message_user update
     conversationRows({ turns, approvals: [], folds }).find((r) => r.kind === "summary")
   ).toMatchObject({ summary: "prompt 0" });
 });
+
+test.each([null, "agent"])(
+  "a Navigator Subagent (%s) folds its transcript and report",
+  (parent) => {
+    const choices = "A) Cedar\nB) Birch";
+    const interim = I.AssistantMessage.make({ id: "interim", text: "Two options", folded: true });
+    const report = I.AssistantMessage.make({ id: "private", text: choices, folded: true });
+
+    const call = I.ToolCall.make({
+      id: "agent",
+      name: "Agent",
+      input: {},
+      output: choices,
+      status: "completed",
+    });
+
+    const turn = view(0, parent === null ? [report] : [call, report]);
+
+    const turns = [
+      {
+        ...turn,
+        subagents: [
+          {
+            subagent: new Subagent({
+              id: SubagentId.make("worker"),
+              sessionId: turn.turn.sessionId,
+              turnId: turn.turn.id,
+              parentItemId: parent,
+              title: "Check the options",
+              agent: null,
+              model: null,
+              status: "completed",
+              startedAt: turn.turn.startedAt,
+              endedAt: turn.turn.endedAt,
+              report: null,
+            }),
+            items: [interim, report],
+            live: new Map(),
+          },
+        ],
+      },
+    ];
+
+    const cards = (developerMode: boolean) =>
+      conversationRows({ turns, approvals: [], developerMode }).flatMap((row) =>
+        row.kind === "item" && row.entry.kind === "subagent" ? [row.entry.card] : []
+      );
+
+    const folded = { report: null, entries: [] };
+
+    const inspected = {
+      report: choices,
+      entries: [{ kind: "item", item: { kind: "message", text: interim.text } }],
+    };
+
+    expect(cards(false)).toMatchObject([folded]);
+    expect(cards(true)).toMatchObject([inspected]);
+    expect(findSubagent(turns, "worker")?.card).toMatchObject(folded);
+    expect(findSubagent(turns, "worker", true)?.card).toMatchObject(inspected);
+  }
+);
 
 describe("a Navigator's Watch Turns fold into one disclosure per run", () => {
   test("each run is one row, and only what message_user said shows under it", () => {

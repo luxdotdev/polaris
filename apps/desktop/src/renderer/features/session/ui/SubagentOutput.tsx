@@ -23,6 +23,7 @@ import {
   useMemo,
   useRef,
 } from "react";
+import { useDeveloperModeOn } from "../../settings/developerModeSync.ts";
 import { useSession } from "../hooks.ts";
 import { cycleSubagent, followTarget } from "../model/subagentNav.ts";
 import { findSubagent, type SubagentCard, subagentRoster } from "../model/subagents.ts";
@@ -68,11 +69,12 @@ export interface ShownSubagent {
 /** The Subagent Output shows for this session, ↓'s preview first; null when none or gone. */
 export const useShownSubagent = (hostKey: string, sessionId: SessionId): ShownSubagent | null => {
   const model = useSession(hostKey, sessionId);
+  const inspectFolded = useDeveloperModeOn();
   const { subagent, preview: previewId } = useFrontSnapshot(uiKey(hostKey, sessionId)).context;
-  const preview = previewId === null ? null : findSubagent(model.turns, previewId);
+  const preview = findSubagent(model.turns, previewId, inspectFolded);
 
   if (preview !== null) return { ...preview, preview: true, follow: false };
-  const kept = findSubagent(model.turns, subagent?.id ?? null);
+  const kept = findSubagent(model.turns, subagent?.id ?? null, inspectFolded);
 
   return kept === null ? null : { ...kept, preview: false, follow: subagent?.follow === true };
 };

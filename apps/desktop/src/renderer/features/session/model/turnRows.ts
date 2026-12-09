@@ -85,6 +85,7 @@ const turnEntries = (view: TurnView, part: Part): ReadonlyArray<Entry> => {
   );
 
   const placed = new Set<string>();
+  const inspectFolded = part.inspectFolded === true;
 
   const calls = new Map(
     view.items.flatMap((i): Array<readonly [string, ToolCallItem]> =>
@@ -94,7 +95,7 @@ const turnEntries = (view: TurnView, part: Part): ReadonlyArray<Entry> => {
 
   // In the order the model started them (H2), so a running command stays where it began.
   const items = entriesInStartOrder(view).flatMap((entry) => {
-    const item = channelItem(entry, part.inspectFolded === true);
+    const item = channelItem(entry, inspectFolded);
 
     return item === null ? [] : [withSubagentTitle(item, part.titles ?? noTitles)];
   });
@@ -107,13 +108,13 @@ const turnEntries = (view: TurnView, part: Part): ReadonlyArray<Entry> => {
 
     return {
       kind: "subagent",
-      card: subagentCard(sub, calls.get(sub.subagent.parentItemId ?? "")),
+      card: subagentCard(sub, calls.get(sub.subagent.parentItemId ?? ""), inspectFolded),
     };
   });
 
   const orphans = view.subagents
     .filter((s) => !placed.has(s.subagent.id))
-    .map((s): Entry => ({ kind: "subagent", card: subagentCard(s, undefined) }));
+    .map((s): Entry => ({ kind: "subagent", card: subagentCard(s, undefined, inspectFolded) }));
 
   // While it works, the calls since it last spoke gather into the live well.
   return [...withLiveWell(entries, view.turn.status === "working"), ...orphans];
