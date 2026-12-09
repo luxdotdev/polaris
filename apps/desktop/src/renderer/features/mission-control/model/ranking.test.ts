@@ -61,6 +61,14 @@ describe("rankQuery", () => {
     ]);
   });
 
+  test("Constellation workers never rank as their own rows", () => {
+    const items = [session("deploy lead"), session("deploy worker")];
+
+    expect(ids(rankQuery(items, "deploy", new Set(["deploy worker"])))).toEqual([
+      "session:deploy lead",
+    ]);
+  });
+
   test("a blank query ranks nothing", () => {
     expect(rankQuery([place("settings")], "   ")).toEqual([]);
   });

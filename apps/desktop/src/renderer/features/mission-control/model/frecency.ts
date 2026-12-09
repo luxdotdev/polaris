@@ -27,7 +27,8 @@ export const HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000;
 const lastVisit = (times: ReadonlyArray<number>) => times.at(-1) ?? Number.NEGATIVE_INFINITY;
 
 export const recordVisit = (log: VisitLog, id: string, at: number): VisitLog => {
-  const times = [...(log[id] ?? []), at].toSorted((a, b) => a - b).slice(-VISITS_PER_ID);
+  const before = Object.hasOwn(log, id) ? (log[id] ?? []) : [];
+  const times = [...before, at].toSorted((a, b) => a - b).slice(-VISITS_PER_ID);
   const next = { ...log, [id]: times } satisfies VisitLog;
   const ids = Object.keys(next);
 
@@ -73,6 +74,8 @@ export interface DwellState {
   readonly since: number;
   /** True once this stay was reported, so one stay is one visit. */
   readonly counted: boolean;
+  /** While nothing is in view: the item last in view and whether its stay was reported. */
+  readonly left?: { readonly id: string; readonly counted: boolean };
 }
 
 export const INITIAL_DWELL: DwellState = { id: null, since: 0, counted: false };
@@ -92,14 +95,35 @@ const settle = (state: DwellState, at: number): DwellStep =>
     ? { state: { ...state, counted: true }, visit: state.id }
     : { state, visit: null };
 
+/**
+ * Send `view(null)` when nothing is in view (Mission Control opens, the window hides) and
+ * `view(id)` when an item is. Coming back to the item last in view continues its stay, so a
+ * peek at Mission Control and Esc never counts a second visit.
+ */
 export const nextDwell = (state: DwellState, event: DwellEvent): DwellStep => {
   if (event.type === "tick" || event.id === state.id) return settle(state, event.at);
 
   // A stay that ran its full time counts even if its tick never came.
-  return {
-    state: { id: event.id, since: event.at, counted: false },
-    visit: settle(state, event.at).visit,
-  };
+  const ended = settle(state, event.at);
+
+  if (event.id === null) {
+    const left =
+      ended.state.id === null
+        ? ended.state.left
+        : { id: ended.state.id, counted: ended.state.counted };
+
+    return {
+      state:
+        left === undefined
+          ? { ...INITIAL_DWELL, since: event.at }
+          : { ...INITIAL_DWELL, since: event.at, left },
+      visit: ended.visit,
+    };
+  }
+
+  const resumed = state.id === null && state.left?.id === event.id && state.left.counted;
+
+  return { state: { id: event.id, since: event.at, counted: resumed }, visit: ended.visit };
 };
 
 /** When to send the next tick; null when no visit is pending. */

@@ -74,9 +74,13 @@ const candidates = (input: SectionInput, rows: ReadonlyArray<MissionItem>) => {
   } satisfies Record<SectionId, ReadonlyArray<MissionItem>>;
 };
 
+/** A Constellation worker's session: never its own row (ENG-586). */
+export const isWorkerSession = (item: MissionItem, workers: ReadonlySet<string>): boolean =>
+  item.kind === "session" && workers.has(item.sessionId);
+
 const isRow = (workers: ReadonlySet<string>) => (item: MissionItem) =>
   (item.kind === "session" || item.kind === "lead" || item.kind === "place") &&
-  !(item.kind === "session" && workers.has(item.sessionId));
+  !isWorkerSession(item, workers);
 
 /** Needs you · Finished · Recent · Frequent · Working, capped, empty ones left out. */
 export const buildSections = (input: SectionInput): ReadonlyArray<Section> => {
@@ -91,12 +95,15 @@ export const buildSections = (input: SectionInput): ReadonlyArray<Section> => {
       return first && !taken.has(item.id);
     });
 
-    for (const item of fresh) taken.add(item.id);
     const cap = SECTION_CAPS[id];
+    const shown = fresh.slice(0, cap);
 
-    return fresh.length === 0
+    // Only shown rows are taken, so a row clipped here can still show in a later section.
+    for (const item of shown) taken.add(item.id);
+
+    return shown.length === 0
       ? []
-      : [{ id, items: fresh.slice(0, cap), overflow: Math.max(0, fresh.length - cap) }];
+      : [{ id, items: shown, overflow: Math.max(0, fresh.length - cap) }];
   });
 };
 
@@ -138,6 +145,7 @@ export const stableMergeSections = (
   focusedId: string | null
 ): ReadonlyArray<Section> => {
   const home = shown.find((s) => s.items.some((i) => i.id === focusedId))?.id ?? null;
+  const nextById = new Map(next.flatMap((s) => s.items.map((i) => [i.id, i] as const)));
 
   return SECTION_IDS.flatMap((id): Array<Section> => {
     const before = shown.find((s) => s.id === id)?.items ?? [];
@@ -148,11 +156,14 @@ export const stableMergeSections = (
       (i) => home === null || i.id !== focusedId || keep !== null
     );
 
-    const items = stableMerge(before, incoming, keep).slice(
-      0,
-      Math.max(SECTION_CAPS[id], incoming.length)
+    // A focused row kept after moving section carries its copy from the section it moved to.
+    const merged = stableMerge(before, incoming, keep).map((i) =>
+      i.id === keep ? (nextById.get(i.id) ?? i) : i
     );
 
-    return items.length === 0 ? [] : [{ id, items, overflow: after?.overflow ?? 0 }];
+    const items = merged.slice(0, Math.max(SECTION_CAPS[id], incoming.length));
+    const overflow = (after?.overflow ?? 0) + merged.length - items.length;
+
+    return items.length === 0 ? [] : [{ id, items, overflow }];
   });
 };

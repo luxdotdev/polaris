@@ -72,6 +72,18 @@ describe("frecency", () => {
     expect(decodeVisitLog('{"a":["x"]}')).toEqual(EMPTY_VISITS);
     expect(decodeVisitLog(null)).toEqual(EMPTY_VISITS);
   });
+
+  test("ids named like Object's own keys record normally", () => {
+    const log = visits([
+      ["toString", NOW],
+      ["constructor", NOW + 1],
+    ]);
+
+    expect(Object.entries(log)).toEqual([
+      ["toString", [NOW]],
+      ["constructor", [NOW + 1]],
+    ]);
+  });
 });
 
 describe("dwell", () => {
@@ -113,6 +125,28 @@ describe("dwell", () => {
 
     expect(nextDwell(again, { type: "tick", at: NOW + INTENTIONAL_VISIT_MS }).visit).toBe(
       "session:a"
+    );
+  });
+
+  test("peeking at Mission Control and back to the same session counts no second visit", () => {
+    const opened = view(INITIAL_DWELL, "session:a", NOW).state;
+    const counted = nextDwell(opened, { type: "tick", at: NOW + INTENTIONAL_VISIT_MS }).state;
+    const peek = view(counted, null, NOW + 6000).state;
+    const back = view(peek, "session:a", NOW + 8000);
+
+    expect(back.visit).toBeNull();
+    expect(dwellDeadline(back.state)).toBeNull();
+    expect(nextDwell(back.state, { type: "tick", at: NOW + 60_000 }).visit).toBeNull();
+  });
+
+  test("after a peek, a different session starts its own stay", () => {
+    const opened = view(INITIAL_DWELL, "session:a", NOW).state;
+    const counted = nextDwell(opened, { type: "tick", at: NOW + INTENTIONAL_VISIT_MS }).state;
+    const peek = view(counted, null, NOW + 6000).state;
+    const other = view(peek, "session:b", NOW + 8000).state;
+
+    expect(nextDwell(other, { type: "tick", at: NOW + 8000 + INTENTIONAL_VISIT_MS }).visit).toBe(
+      "session:b"
     );
   });
 });

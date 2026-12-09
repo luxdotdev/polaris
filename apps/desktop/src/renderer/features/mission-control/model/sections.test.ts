@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { HOUR, NOW, ids, iso, lead, place, session } from "./fixtures.testing.ts";
 import { buildSections, stableMerge, stableMergeSections } from "./sections.ts";
-import type { MissionItem, Section } from "./types.ts";
+import type { MissionItem, Section, SessionItem } from "./types.ts";
 
 const build = (
   items: ReadonlyArray<MissionItem>,
@@ -113,6 +113,22 @@ describe("buildSections", () => {
       ["frequent", ["place:d", "place:c"]],
     ]);
   });
+
+  test("rows clipped from Recent still show in Frequent and Working", () => {
+    const opened = ["a", "b", "c", "d", "e", "f"].map((n) => place(n));
+    const busy = session("busy", { state: "working" });
+
+    const sections = build([...opened, busy], {
+      recent: [...ids(opened), busy.id],
+      frecency: new Map([["place:f", 2]]),
+    });
+
+    expect(sections.map((s) => [s.id, ids(s.items), s.overflow])).toEqual([
+      ["recent", ["place:a", "place:b", "place:c", "place:d", "place:e"], 2],
+      ["frequent", ["place:f"], 0],
+      ["working", ["session:busy"], 0],
+    ]);
+  });
 });
 
 describe("stableMerge", () => {
@@ -183,6 +199,46 @@ describe("stableMergeSections", () => {
     expect(merged.map((s) => [s.id, ids(s.items)])).toEqual([
       ["needsYou", ["session:t"]],
       ["working", ["session:s"]],
+    ]);
+  });
+
+  test("a kept focused row that moved section carries the new copy", () => {
+    const before = build([
+      session("s", { needsYou: "approval" }),
+      session("t", { needsYou: "approval" }),
+    ]);
+
+    const after = build([
+      session("s", { state: "working" }),
+      session("t", { needsYou: "approval" }),
+    ]);
+
+    const [needsYou] = stableMergeSections(before, after, "session:s");
+    const kept = needsYou?.items[0];
+
+    expect(kept?.id).toBe("session:s");
+    expect(kept?.kind === "session" ? [kept.state, kept.needsYou] : null).toEqual([
+      "working",
+      null,
+    ]);
+  });
+
+  test("a newcomer cut by the cap is counted in overflow", () => {
+    const asking = (n: number, patch: Partial<SessionItem> = {}) =>
+      session(`n${n}`, { needsYou: "approval", updatedAt: iso(n * HOUR), ...patch });
+
+    const before = build([1, 2, 3, 4, 5, 6].map((n) => asking(n)));
+
+    const after = build([
+      ...[1, 2, 3, 4, 5, 7].map((n) => asking(n)),
+      asking(6, { needsYou: null, state: "working" }),
+    ]);
+
+    const [needsYou] = stableMergeSections(before, after, "session:n6");
+
+    expect([ids(needsYou?.items ?? []), needsYou?.overflow]).toEqual([
+      ["session:n1", "session:n2", "session:n3", "session:n4", "session:n5", "session:n6"],
+      1,
     ]);
   });
 });

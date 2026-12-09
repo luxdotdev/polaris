@@ -4,7 +4,7 @@
  * beats a word start beats scattered letters, every query word must match, the title outweighs
  * aliases.
  */
-import { isNeedsYou } from "./sections.ts";
+import { isNeedsYou, isWorkerSession } from "./sections.ts";
 import type { DeadEndItem, MissionItem } from "./types.ts";
 
 /** Scattered letters only count for words this long; "po" must appear as written. */
@@ -117,14 +117,19 @@ export const deadEnds = (query: string): ReadonlyArray<DeadEndItem> => {
   ];
 };
 
-/** Results for a non-empty query; a dead end returns the two dead-end items. */
+/**
+ * Results for a non-empty query; a dead end returns the two dead-end items. `workers` are
+ * Constellation workers' session ids, left out as in `buildSections`.
+ */
 export const rankQuery = (
   items: ReadonlyArray<MissionItem>,
-  query: string
+  query: string,
+  workers: ReadonlySet<string> = new Set()
 ): ReadonlyArray<MissionItem> => {
   if (words(query).length === 0) return [];
 
   const scored = items.flatMap((item): Array<Scored> => {
+    if (isWorkerSession(item, workers)) return [];
     const block = blockOf(item);
     const score = block === null ? null : itemScore(query, item);
 
