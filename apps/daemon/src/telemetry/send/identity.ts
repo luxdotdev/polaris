@@ -1,13 +1,9 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import { TelemetryInstallationId, type TelemetryInstallationIds } from "@polaris/protocol";
-import {
-  createInstallationIdentity,
-  InstallationIdentityPublic,
-  resetInstallationIdentity,
-  type InstallationIdentityStore,
-} from "@polaris/telemetry/identity";
+import type { TelemetryInstallationId, TelemetryInstallationIds } from "@polaris/protocol";
+import { InstallationIdentityPublic } from "@polaris/telemetry/report";
+import type { InstallationIdentityStore } from "@polaris/telemetry/identity";
 import { readPrivateFile, replacePrivateFile } from "./files.ts";
 
 const SavedIdentity = Schema.Struct({
@@ -64,8 +60,17 @@ export const identityFiles = (root: string, now: () => number) => {
 
   return {
     ids,
-    getOrCreate: () => createInstallationIdentity(store),
+    peekId: (): TelemetryInstallationId | undefined => read()?.installationId,
+    getOrCreate: async () => {
+      const existing = read();
+
+      if (existing !== undefined) return existing;
+      const { createInstallationIdentity } = await import("@polaris/telemetry/identity");
+
+      return createInstallationIdentity(store);
+    },
     reset: async () => {
+      const { resetInstallationIdentity } = await import("@polaris/telemetry/identity");
       await resetInstallationIdentity(store);
 
       return ids();

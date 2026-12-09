@@ -145,6 +145,7 @@ test("holds the persisted heartbeat, then registers and sends a verified envelop
     });
     expect(server.registrations).toEqual([]);
     expect(server.received).toEqual([]);
+    expect(delivery.ids()).toEqual({ ids: [] });
     const preview = delivery.lastReport(true);
 
     if (preview === null) throw new Error("expected a persisted Report");
@@ -152,7 +153,7 @@ test("holds the persisted heartbeat, then registers and sends a verified envelop
     expect(preview).toMatchObject({
       hour: toUtcHour(start - HOUR_MS),
       sentAt: null,
-      report: { kind: "heartbeat" },
+      report: { kind: "heartbeat", installationId: "(assigned on first send)" },
     });
     expect(delivery.lastReport(false)?.report).toEqual({
       ...Schema.decodeUnknownSync(Schema.JsonObject)(preview.report),
@@ -167,11 +168,15 @@ test("holds the persisted heartbeat, then registers and sends a verified envelop
       queuedReports: 0,
       lastReportHour: toUtcHour(start - HOUR_MS),
     });
-    expect(delivery.lastReport(true)).toMatchObject({ sentAt: new Date(now).toISOString() });
+    const sentPreview = delivery.lastReport(true);
+    expect(sentPreview).toMatchObject({ sentAt: new Date(now).toISOString() });
     expect(server.registrations).toHaveLength(1);
-    expect(
-      server.received.map(({ report }) => Schema.decodeUnknownSync(Schema.Json)(report))
-    ).toEqual([preview.report]);
+    const sentJson = Schema.decodeUnknownSync(Schema.JsonObject)(server.received[0]?.report);
+    expect(sentJson).toEqual(Schema.decodeUnknownSync(Schema.JsonObject)(sentPreview?.report));
+    expect(sentJson).toEqual({
+      ...Schema.decodeUnknownSync(Schema.JsonObject)(preview.report),
+      installationId: server.registrations[0]!.installationId,
+    });
     const identityPath = join(root, "telemetry", "identity.json");
 
     if (process.platform !== "win32") expect(statSync(identityPath).mode & 0o777).toBe(0o600);

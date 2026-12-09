@@ -346,7 +346,7 @@ describe("telemetry rollup fold", () => {
 
     expect(byKey.get("opencode|custom")).toBe(2);
     expect(byKey.get("claude|claude-opus-4-6")).toBe(1);
-    expect(byKey.get("codex|gpt-6.2-sol-fast")).toBe(1);
+    expect(byKey.get("codex|gpt-6.2-sol")).toBe(1);
     expect(byKey.get("codex|gpt-5.4")).toBe(1);
     expect(byKey.get("custom|custom")).toBe(1);
   });

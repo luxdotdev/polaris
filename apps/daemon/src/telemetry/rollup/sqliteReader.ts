@@ -13,7 +13,7 @@ import {
   UsageBucket,
   type DomainEvent,
 } from "@polaris/protocol";
-import type { HourlyTelemetryReport, UtcHour } from "@polaris/telemetry";
+import type { HourlyTelemetryReport, UtcHour } from "@polaris/telemetry/report";
 import { EventJson } from "../../store/eventJson.ts";
 import { foldEvents } from "./fold.ts";
 import {

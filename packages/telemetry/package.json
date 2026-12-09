@@ -9,7 +9,8 @@
     "./consent": "./src/consent.ts",
     "./fixtures": "./src/fixtures.ts",
     "./identity": "./src/identity/index.ts",
-    "./query": "./src/query/index.ts"
+    "./query": "./src/query/index.ts",
+    "./report": "./src/report.ts"
   },
   "scripts": {
     "typecheck": "bun check -p .",

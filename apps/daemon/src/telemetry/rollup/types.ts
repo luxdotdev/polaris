@@ -9,7 +9,7 @@ import type {
   TelemetryEnvironment,
   TelemetryOrigin,
   UtcHour,
-} from "@polaris/telemetry";
+} from "@polaris/telemetry/report";
 import type { TelemetryInstallationId } from "@polaris/protocol";
 
 /** Process identity and environment envelope attached when materializing hourly Reports. */
