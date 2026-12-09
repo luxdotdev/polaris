@@ -475,6 +475,17 @@ The view for reading and editing code, including inline chat and tab completion.
 One change that tab completion suggests near the cursor (an insertion, replacement, deletion, import, or a jump to the next place to edit), shown before it is applied and applied only by the user accepting it.
 _Avoid_: Next edit suggestion, NES, ghost edit, autocomplete
 
+**Terminal**:
+A shell, or another command, that the Daemon runs on a Host in a pseudo-terminal; it outlives the Clients attached to it, and any number of them can attach.
+_Avoid_: Console, PTY (that is how it runs)
+
+**Shell Integration**:
+What Polaris adds to a Terminal's shell when it starts so the shell tells Polaris where each prompt begins and ends and what is typed at it; the user can turn it off for a Host.
+
+**Command Completion**:
+The subcommands, options and arguments a Terminal offers for the command being typed at a shell prompt, inserted only when the user picks one.
+_Avoid_: Autocomplete, suggestion, Edit Prediction (that is the Editor's)
+
 **Command Palette**:
 The searchable list of every command in the Desktop App, opened with ⌘⇧P; a surface of its own, separate from Mission Control.
 _Avoid_: Command menu, action bar
