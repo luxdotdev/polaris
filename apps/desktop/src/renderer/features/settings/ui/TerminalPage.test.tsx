@@ -20,8 +20,8 @@ let disconnect: () => void;
 beforeEach(() => {
   fake = installFakeBridge();
   fake.refuse("settings.get", { code: "Unsupported", message: "not in this test" });
-  disconnect = connectSettings(polaris());
   settingsStore.setState({ commandCompletion: true });
+  disconnect = connectSettings(polaris());
 });
 
 afterEach(() => {

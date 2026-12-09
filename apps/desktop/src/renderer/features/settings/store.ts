@@ -74,6 +74,8 @@ const showViews = (views: ViewsSetting) => {
 /** Loads the settings from main and keeps them current; call once per window. */
 export const connectSettings = (api: PolarisApi) => {
   bridge = api;
+  commandCompletionConfirmedSeq = commandCompletionWrites;
+  commandCompletionConfirmed = settingsStore.getState().commandCompletion;
 
   const initialKeybindingsRevision = keybindingsRevision;
   const initialViewsRevision = viewsRevision;
@@ -106,8 +108,8 @@ export const connectSettings = (api: PolarisApi) => {
       sessions: v.sessions,
       version: v.version,
       developmentBuild: v.developmentBuild,
-      commandCompletion: v.commandCompletion,
     });
+    confirmCommandCompletion(v.commandCompletion);
   });
 
   return api.onAppEvent((event) => {
@@ -137,7 +139,7 @@ export const connectSettings = (api: PolarisApi) => {
       event.key === COMMAND_COMPLETION_KEY &&
       Predicate.isBoolean(event.value)
     )
-      settingsStore.setState({ commandCompletion: event.value });
+      confirmCommandCompletion(event.value);
   });
 };
 
@@ -167,9 +169,21 @@ export const setKeybindings = async (value: KeybindingOverridesValue): Promise<s
 
 const COMMAND_COMPLETION_KEY = "commandCompletionEnabled";
 
+let commandCompletionWrites = 0;
+
+let commandCompletionConfirmedSeq = 0;
+
+let commandCompletionConfirmed = true;
+
+const confirmCommandCompletion = (value: boolean) => {
+  commandCompletionConfirmedSeq = commandCompletionWrites;
+  commandCompletionConfirmed = value;
+  settingsStore.setState({ commandCompletion: value });
+};
+
 /** Shown at once, then saved as the `commandCompletionEnabled` Client Setting; an error, or null. */
 export const setCommandCompletion = async (enabled: boolean): Promise<string | null> => {
-  const before = settingsStore.getState().commandCompletion;
+  const seq = ++commandCompletionWrites;
 
   settingsStore.setState({ commandCompletion: enabled });
 
@@ -180,8 +194,17 @@ export const setCommandCompletion = async (enabled: boolean): Promise<string | n
     value: enabled,
   });
 
-  if (result.ok) return null;
-  settingsStore.setState({ commandCompletion: before });
+  if (result.ok) {
+    if (seq > commandCompletionConfirmedSeq) {
+      commandCompletionConfirmedSeq = seq;
+      commandCompletionConfirmed = enabled;
+    }
+
+    return null;
+  }
+
+  if (seq === commandCompletionWrites)
+    settingsStore.setState({ commandCompletion: commandCompletionConfirmed });
 
   return result.error.message;
 };
