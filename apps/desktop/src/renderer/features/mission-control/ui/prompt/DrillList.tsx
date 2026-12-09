@@ -4,18 +4,22 @@
  * exit condition and open Severity), each an option the prompt's keys move through.
  */
 import { cn } from "@polaris/ui";
-import { useMemo } from "react";
+import { type MouseEvent, useMemo } from "react";
 import {
+  LANE_MAX,
+  laneWidth,
   type RailRow,
   railStep,
   segments,
   type TaskRow,
 } from "../../../constellation/model/index.ts";
+import { laneStyle } from "../../../constellation/ui/lane.tsx";
 import { LoopWell } from "../../../constellation/ui/loop.tsx";
 import { type RowHandlers, RowView } from "../../../constellation/ui/rows.tsx";
 import { ProgressStrip } from "../../../constellation/ui/strip.tsx";
 import { acceptedLine } from "../../constellation/index.ts";
-import { DRILL_COPY } from "./copy.ts";
+import { Footer } from "../chrome.tsx";
+import { DRILL_COPY, DRILL_KEY_HINTS } from "./copy.ts";
 import { type DrillRow, isDrillRow } from "./drill.ts";
 import type { DrillView } from "./hooks.ts";
 import { numberOf } from "./keys.ts";
@@ -59,11 +63,26 @@ interface OptionProps extends Pick<DrillListProps, "handlers" | "onHover" | "onP
   readonly step: number;
 }
 
+/** The prompt keeps focus: a press never moves it, and a row's own buttons still click. */
+const keepFocus = (event: MouseEvent) => event.preventDefault();
+
 const Option = ({ row, drill, focused, number, step, handlers, onHover, onPick }: OptionProps) => {
   const well = drill.wells.get(row.key);
+  const wellView = well === undefined ? null : <LoopWell part={well} step={step} />;
   const body = <RowView row={row} on={handlers} large={drill.large} step={step} actions={false} />;
 
-  if (!isDrillRow(row)) return <div className="rounded-row relative">{body}</div>;
+  if (!isDrillRow(row))
+    return (
+      <div
+        role="presentation"
+        className="rounded-row relative"
+        data-row-id={row.key}
+        onMouseDown={keepFocus}
+      >
+        {wellView}
+        {body}
+      </div>
+    );
 
   return (
     <div
@@ -75,21 +94,22 @@ const Option = ({ row, drill, focused, number, step, handlers, onHover, onPick }
       data-row-id={row.key}
       onPointerEnter={() => onHover(row.key)}
       onMouseDown={(event) => {
-        // The prompt keeps focus; a row's own buttons act through its handlers.
-        event.preventDefault();
+        keepFocus(event);
 
         if (event.button !== 0) return;
 
         if (event.target instanceof Element && event.target.closest("button") !== null) return;
         onPick(row);
       }}
-      className={cn("rounded-row relative", focused && "bg-fill-selected")}
+      // The tab's translucent fill, so a Loop's well and return line show through.
+      className={cn("rounded-row relative", focused && "bg-fill-selected/60")}
     >
-      {well === undefined ? null : <LoopWell part={well} step={step} />}
+      {wellView}
       {number === null ? null : (
         <span
           className="text-text-subtle pointer-events-none absolute top-[7px] left-1 font-mono text-[11px] leading-[14px]"
           aria-hidden
+          data-drill-number
         >
           {number}
         </span>
@@ -128,6 +148,7 @@ export const DrillList = ({
         aria-label={DRILL_COPY.listLabel}
         onPointerMove={onPointerMove}
         onScroll={onScroll}
+        style={laneStyle(laneWidth(drill.ids, LANE_MAX.tab))}
         // At 440px a Loop's Severity badges and a group's tally wrap rather than overlap or clip.
         className="px-gap flex min-h-0 flex-col overflow-y-auto pt-1 pb-2.5 [&_[data-testid=group-tally]]:flex-wrap [&_[data-testid=loop-reading]]:flex-wrap [&_[data-testid=loop-reading]]:gap-y-1 [&_[data-testid=loop-reading]]:py-1"
       >
@@ -152,3 +173,17 @@ export const DrillList = ({
     </div>
   );
 };
+
+/** The list once the drilled-into Constellation has left the store. */
+export const DrillGone = () => (
+  <div className="px-gap pt-1">
+    <div role="status" className="text-caption text-text-subtle px-row-x py-3">
+      {DRILL_COPY.gone}
+    </div>
+  </div>
+);
+
+const NO_PREFIXES: ReadonlyArray<readonly [string, string]> = [];
+
+/** The footer inside a Lead: the drill-in's keys, no prefixes (they don't apply there). */
+export const DrillFooter = () => <Footer keys={DRILL_KEY_HINTS} prefixes={NO_PREFIXES} />;

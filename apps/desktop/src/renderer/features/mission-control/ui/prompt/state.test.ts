@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ConstellationId, SessionId } from "@polaris/protocol";
 import {
   canGoBack,
+  drillGone,
   type DrillTarget,
   INITIAL_PROMPT,
   nextPrompt,
@@ -64,5 +65,22 @@ describe("the prompt's state", () => {
     );
 
     expect([state.folds.get("A"), state.rounds.get("L1"), state.text]).toEqual([true, 1, "C"]);
+  });
+
+  test("a Constellation that leaves drops its chip and says so until something is typed", () => {
+    const gone = run({ type: "drill", target }, { type: "gone" });
+
+    expect(gone).toMatchObject({ drill: null, gone: true });
+    expect(canGoBack(gone)).toBe(false);
+    expect(drillGone(gone, false)).toBe(true);
+    expect(drillGone(nextPrompt(gone, typed("a")), false)).toBe(false);
+  });
+
+  test("the list reads as gone from the first render its Constellation is missing", () => {
+    const drilled = run({ type: "drill", target });
+
+    expect(drillGone(drilled, false)).toBe(true);
+    expect(drillGone(drilled, true)).toBe(false);
+    expect(drillGone(INITIAL_PROMPT, false)).toBe(false);
   });
 });

@@ -5,6 +5,7 @@
 import type { ConstellationId } from "@polaris/protocol";
 import { type Dispatch, type KeyboardEvent, useEffect, useRef } from "react";
 import { modKey } from "../../../../../shared/chord.ts";
+import { overlayEscape } from "../../../../routes/keyboard.ts";
 import type { RailRow, TaskRow } from "../../../constellation/model/index.ts";
 import type { RowHandlers } from "../../../constellation/ui/rows.tsx";
 import type { FocusEvent } from "../../model/focus.ts";
@@ -19,7 +20,7 @@ import {
 } from "./drill.ts";
 import { type DrillView, useDrill, useTaskOpener } from "./hooks.ts";
 import { drillTargetOf, type PromptAction, type PromptKey, promptKey } from "./keys.ts";
-import type { PromptEvent, PromptState } from "./state.ts";
+import { canGoBack, drillGone, type PromptEvent, type PromptState } from "./state.ts";
 
 export interface ControlContext {
   readonly prompt: PromptState;
@@ -43,6 +44,8 @@ export interface FocusedTask {
 
 export interface Control {
   readonly drill: DrillView | null;
+  /** The drilled-into Constellation left: the list says so and no row takes ↵. */
+  readonly gone: boolean;
   /** The focus ids in key order: the drill-in's rows, or the list's. */
   readonly focusIds: ReadonlyArray<string>;
   readonly onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
@@ -50,7 +53,7 @@ export interface Control {
   readonly focusedTask: FocusedTask | null;
   /** Tab's drill-in from elsewhere (the Lead preview's "Tasks tab"). */
   readonly drillInto: (row: Row) => void;
-  /** One level out: the chip, then the drill-in (Esc reaches it through the dialog). */
+  /** One level out: the chip, then the drill-in (Esc reaches it through `overlayEscape`). */
   readonly onBack: () => void;
   readonly handlers: RowHandlers;
 }
@@ -112,8 +115,14 @@ const usePendingFocus = (ids: ReadonlyArray<string>, dispatchFocus: Dispatch<Foc
 export const useControl = (context: ControlContext): Control => {
   const { prompt, dispatchPrompt, rows, focusedId, dispatchFocus, open, close } = context;
   const drill = useDrill(prompt);
+  const gone = drillGone(prompt, drill !== null);
   const opener = useTaskOpener(prompt.drill, close);
-  const focusIds = drill?.focusIds ?? rows.map((row) => row.id);
+  const focusIds = gone ? [] : (drill?.focusIds ?? rows.map((row) => row.id));
+  const stale = gone && prompt.drill !== null;
+
+  useEffect(() => {
+    if (stale) dispatchPrompt({ type: "gone" });
+  }, [stale, dispatchPrompt]);
   const expectFocus = usePendingFocus(focusIds, dispatchFocus);
   const focusedRow = rows.find((row) => row.id === focusedId) ?? null;
 
@@ -122,6 +131,7 @@ export const useControl = (context: ControlContext): Control => {
 
   const apply = (action: DrillAction) => {
     if (action.kind === "toggle") dispatchPrompt({ type: "toggle", ...action });
+    else if (action.kind === "select") dispatchFocus({ type: "key", id: action.key });
     else opener.open(action.row);
   };
 
@@ -181,18 +191,14 @@ export const useControl = (context: ControlContext): Control => {
   const enter = (mod: boolean) => {
     if (mod && context.primary?.() === true) return;
 
+    if (gone) return;
+
     if (drill === null) {
       if (focusedRow !== null) open(focusedRow, mod);
     } else if (focusedDrill !== null) apply(drillEnter(focusedDrill));
   };
 
   const listKey = (event: KeyboardEvent<HTMLInputElement>): boolean => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      run({ kind: "move", delta: event.key === "ArrowDown" ? 1 : -1 });
-
-      return true;
-    }
-
     if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       enter(modKey(event));
 
@@ -201,8 +207,9 @@ export const useControl = (context: ControlContext): Control => {
 
     const arrow = event.key === "ArrowLeft" || event.key === "ArrowRight" ? event.key : null;
 
-    if (arrow === null || focusedDrill === null || prompt.text !== "") return false;
-    const action = drillArrow(focusedDrill, arrow);
+    if (arrow === null || drill === null || focusedDrill === null || prompt.text !== "")
+      return false;
+    const action = drillArrow(drill.rows, focusedDrill, arrow);
 
     if (action !== null) apply(action);
 
@@ -257,14 +264,31 @@ export const useControl = (context: ControlContext): Control => {
     if (target !== null) run({ kind: "drill", target, taskId: row.worker?.taskId ?? null });
   };
 
+  const back = () => run({ kind: "back" });
+
+  // Esc reaches the shell's capture listener before the dialog: back out a level there first.
+  useEffect(() => {
+    overlayEscape.back = () => {
+      if (!canGoBack(prompt)) return false;
+      back();
+
+      return true;
+    };
+
+    return () => {
+      overlayEscape.back = null;
+    };
+  });
+
   return {
-    drill,
+    drill: gone ? null : drill,
+    gone,
     focusIds,
     onKeyDown,
     pick,
     focusedTask,
     drillInto,
-    onBack: () => run({ kind: "back" }),
+    onBack: back,
     handlers,
   };
 };

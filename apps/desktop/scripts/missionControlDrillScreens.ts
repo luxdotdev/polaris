@@ -2,8 +2,9 @@
 /**
  * Screenshots of Mission Control's prompt (ENG-1359) on the 120-Task fixture
  * (`#constellation/mission-control`), light and dark: Tab into the Lead, typing to a flat list,
- * ⌘ held for the row numbers, ⇧Tab back out, and the `@` and `?` prefixes. Fails if a step
- * doesn't show what it should. Needs a built app (`bun scripts/build.ts --no-app`).
+ * ⌘ held for the row numbers, ⇧Tab back out, and the `@` and `?` prefixes. Then the real app,
+ * wired through main.tsx's keys: Esc backs out of a chip before it closes the card. Fails if a
+ * step doesn't show what it should. Needs a built app (`bun scripts/build.ts --no-app`).
  *
  *   node scripts/missionControlDrillScreens.ts <out dir>
  */
@@ -129,6 +130,12 @@ const readingOverlaps = (page: Page) =>
     return boxes.some((a, i) => boxes.some((b, j) => i < j && hit(a, b)));
   })()`);
 
+/** The numbers ⌘ shows on the drill-in's rows, in row order. */
+const rowNumbers = (page: Page) =>
+  page.evaluate<ReadonlyArray<string>>(
+    `[...document.querySelectorAll('[data-testid="mission-control-drill-row"]')].map((r) => r.querySelector("[data-drill-number]")?.textContent ?? "")`
+  );
+
 const openLoop = async (page: Page) =>
   (await openRow(page, "group:S · Security sweep")) &&
   (await openRow(page, "parent:L1")) &&
@@ -157,6 +164,17 @@ const run = async (page: Page, name: "dark" | "light") => {
   );
   await shoot(page, `mc-${name}-drill`);
 
+  await page.keyboard.down("Meta");
+  await page.waitForTimeout(100);
+  const numbers = await rowNumbers(page);
+
+  check(
+    numbers.slice(0, 10).join(" ") === "1 2 3 4 5 6 7 8 9 ",
+    `${name}: ⌘ numbers the first nine rows (${numbers.slice(0, 10).join(" ")})`
+  );
+  await shoot(page, `mc-${name}-drill-numbers`);
+  await page.keyboard.up("Meta");
+
   check(await focusRow(page, "task:C2"), `${name}: ↓ reaches C2, the handed-up Task`);
   await page.getByTestId("task-preview").waitFor();
   const preview = (await page.getByTestId("task-preview").textContent()) ?? "";
@@ -173,11 +191,6 @@ const run = async (page: Page, name: "dark" | "light") => {
     `${name}: the Loop's reading line doesn't overlap`
   );
   await shoot(page, `mc-${name}-drill-loop`);
-
-  await page.keyboard.down("Meta");
-  await page.waitForTimeout(100);
-  await shoot(page, `mc-${name}-drill-numbers`);
-  await page.keyboard.up("Meta");
 
   await input(page).pressSequentially("A1");
   await page.waitForTimeout(150);
@@ -213,6 +226,33 @@ const run = async (page: Page, name: "dark" | "light") => {
   await card(page).waitFor({ state: "detached" });
 };
 
+const chips = async (page: Page) =>
+  (await page.getByTestId("mission-control-scope-chip").count()) +
+  (await page.getByTestId("mission-control-drill-chip").count());
+
+/** The real app (no fixture hash): main.tsx's capture-phase Esc must let the card back out first. */
+const realApp = async (page: Page, name: "dark" | "light") => {
+  await theme(page, name);
+  await open(page);
+  await input(page).pressSequentially("@");
+  await page.getByTestId("mission-control-scope-chip").waitFor();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  check(
+    (await card(page).count()) === 1 && (await chips(page)) === 0,
+    `${name}: in the real app Esc leaves the @ chip and the card stays`
+  );
+  await input(page).pressSequentially("?");
+  await page.getByTestId("mission-control-keys").waitFor();
+  await page.keyboard.press("Shift+Tab");
+  await page.waitForTimeout(150);
+  check((await chips(page)) === 0, `${name}: in the real app ⇧Tab leaves the ? chip`);
+  await shoot(page, `mc-${name}-real-backed-out`);
+  await page.keyboard.press("Escape");
+  await card(page).waitFor({ state: "detached" });
+  check(true, `${name}: in the real app Esc at the top level closes the card`);
+};
+
 try {
   const page = await app.firstWindow();
 
@@ -224,6 +264,14 @@ try {
 
   await run(page, "dark");
   await run(page, "light");
+
+  await page.evaluate(`location.hash = ""`);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page
+    .locator('[data-host="local"][data-connection="connected"]')
+    .waitFor({ timeout: 20_000 });
+  await realApp(page, "dark");
+  await realApp(page, "light");
 
   if (failures.length > 0)
     throw new Error(`mc-drill: ${failures.length} failed:\n${failures.join("\n")}`);

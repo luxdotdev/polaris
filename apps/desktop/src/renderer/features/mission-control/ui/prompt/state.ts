@@ -23,6 +23,8 @@ export interface PromptState {
   readonly folds: ReadonlyMap<string, boolean>;
   /** The Round each Loop's stepper shows inside the drill-in. */
   readonly rounds: ReadonlyMap<string, number>;
+  /** The drilled-into Constellation left: its chip dropped, the list says so until typing. */
+  readonly gone: boolean;
 }
 
 export const INITIAL_PROMPT: PromptState = {
@@ -31,6 +33,7 @@ export const INITIAL_PROMPT: PromptState = {
   drill: null,
   folds: new Map(),
   rounds: new Map(),
+  gone: false,
 };
 
 export type PromptEvent =
@@ -40,7 +43,9 @@ export type PromptEvent =
   /** ⌫ on an empty field, ⇧Tab or Esc: one level out (the chip, then the drill-in). */
   | { readonly type: "back" }
   | { readonly type: "toggle"; readonly fold: string; readonly open: boolean }
-  | { readonly type: "round"; readonly loop: string; readonly round: number };
+  | { readonly type: "round"; readonly loop: string; readonly round: number }
+  /** The drilled-into Constellation is no longer in the store. */
+  | { readonly type: "gone" };
 
 /** Whether `back` has anything to leave; Esc closes the card otherwise. */
 export const canGoBack = (state: PromptState) => state.scope !== null || state.drill !== null;
@@ -50,9 +55,9 @@ const input = (state: PromptState, value: string): PromptState => {
   const prefix = state.scope === null && state.drill === null && state.text === "" ? value : "";
   const scope = prefixOf(prefix.charAt(0));
 
-  if (scope !== null) return { ...state, scope: scope.scope, text: value.slice(1) };
+  if (scope !== null) return { ...state, scope: scope.scope, text: value.slice(1), gone: false };
 
-  return { ...state, text: value };
+  return { ...state, text: value, gone: false };
 };
 
 export const nextPrompt = (state: PromptState, event: PromptEvent): PromptState => {
@@ -69,5 +74,11 @@ export const nextPrompt = (state: PromptState, event: PromptEvent): PromptState 
       return { ...state, folds: new Map(state.folds).set(event.fold, event.open) };
     case "round":
       return { ...state, rounds: new Map(state.rounds).set(event.loop, event.round) };
+    case "gone":
+      return state.drill === null ? state : { ...INITIAL_PROMPT, gone: true };
   }
 };
+
+/** Whether the list says the Constellation is gone: it just left (`found` false) or did earlier. */
+export const drillGone = (state: PromptState, found: boolean): boolean =>
+  state.gone || (state.drill !== null && !found);

@@ -29,7 +29,7 @@ describe("the drill-in on the 120-Task fixture", () => {
     expect(ids).toContain("group:A · Events and store");
     expect(ids).not.toContain("task:A1");
     expect(ids).toContain(`task:${ASKING}`);
-    expect(ids.every((id) => /^(group|parent|task):/.test(id))).toBe(true);
+    expect(ids.every((id) => /^(group|parent|task|waiting):/.test(id))).toBe(true);
   });
 
   test("Tab from a nested worker lands on its Task; otherwise on the first row", () => {
@@ -50,15 +50,41 @@ describe("the drill-in on the 120-Task fixture", () => {
     expect(opened).toContain("task:A1");
   });
 
-  test("→ opens and ← folds; on a Task neither does anything", () => {
+  test("→ opens and ← folds a group; → on a Task does nothing", () => {
     const rows = tree().rows;
     const folded = row(rows, "group:A · Events and store");
     const open = row(rows, "group:C · Tool surface");
 
-    expect(drillArrow(folded, "ArrowRight")).toMatchObject({ open: true });
-    expect(drillArrow(folded, "ArrowLeft")).toBeNull();
-    expect(drillArrow(open, "ArrowLeft")).toMatchObject({ open: false });
-    expect(drillArrow(row(rows, `task:${ASKING}`), "ArrowLeft")).toBeNull();
+    expect(drillArrow(rows, folded, "ArrowRight")).toMatchObject({ open: true });
+    expect(drillArrow(rows, folded, "ArrowLeft")).toBeNull();
+    expect(drillArrow(rows, open, "ArrowLeft")).toMatchObject({ open: false });
+    expect(drillArrow(rows, row(rows, `task:${ASKING}`), "ArrowRight")).toBeNull();
+  });
+
+  test("← on a nested Task selects the group it hangs under", () => {
+    const rows = tree().rows;
+
+    expect(drillArrow(rows, row(rows, "task:C9"), "ArrowLeft")).toEqual({
+      kind: "select",
+      key: "group:C · Tool surface",
+    });
+  });
+
+  test("a large group's folded waiting line takes focus, and ↵ or → unfolds it", () => {
+    const rows = tree().rows;
+    const waiting = row(rows, "waiting:C · Tool surface");
+
+    expect(drillIds(rows)).toContain(waiting.key);
+    expect(drillEnter(waiting)).toMatchObject({ kind: "toggle", open: true });
+    expect(drillArrow(rows, waiting, "ArrowRight")).toMatchObject({ kind: "toggle", open: true });
+
+    const action = drillEnter(waiting);
+
+    if (action.kind !== "toggle") throw new Error("a waiting line toggles");
+    const unfolded = drillIds(tree("", new Map([[action.fold, true]])).rows);
+
+    expect(unfolded).not.toContain(waiting.key);
+    expect(unfolded).toContain("task:C11");
   });
 
   test("↵ on a Task opens it", () => {

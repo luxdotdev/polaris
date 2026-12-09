@@ -285,10 +285,13 @@ export const LoopRowView = ({
   on,
   step,
   tally,
+  actions = true,
 }: {
   readonly row: ParentRow & { readonly loop: LoopView };
   readonly on: LoopHandlers;
   readonly step: number;
+  /** End loop, Raise cap and Check again; Mission Control's drill-in leaves them to the tab. */
+  readonly actions?: boolean;
   /** The leaves' tally for the state lane while the Loop runs. */
   readonly tally: ReactNode;
 }) => {
@@ -343,7 +346,7 @@ export const LoopRowView = ({
         <Line>
           <Reading reading={view.reading} />
           <span className="flex-1" />
-          {view.actions.length > 0 && !confirming ? (
+          {actions && view.actions.length > 0 && !confirming ? (
             <Actions view={view} onAction={act} />
           ) : view.aside === null ? null : (
             <span className="text-caption text-text-subtle shrink-0 truncate">{view.aside}</span>

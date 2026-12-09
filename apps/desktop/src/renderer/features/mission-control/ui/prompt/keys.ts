@@ -1,6 +1,6 @@
 /**
- * The prompt's own keys, before the list's ↑↓ and ↵: Tab into a Lead, ⇧Tab and ⌫ back out, ⌘1–9
- * to a row, ⌃N/⌃P to move. Esc is the dialog's (`escapeGoesBack`). Pure.
+ * The prompt's own keys, before the list's ↵ and ←→: Tab into a Lead, ⇧Tab and ⌫ back out, ⌘1–9
+ * to a row, ↑↓ and ⌃N/⌃P to move, none while an IME composes. Esc is `escapeGoesBack`'s. Pure.
  */
 import type { Row } from "../rows.ts";
 import { canGoBack, type DrillTarget, type PromptState } from "./state.ts";
@@ -41,7 +41,7 @@ export const drillTargetOf = (row: Row | null): DrillTarget | null => {
 };
 
 const tab = (event: PromptKey, state: PromptState, focused: Row | null): PromptAction => {
-  if (event.shift) return state.drill === null ? { kind: "stay" } : { kind: "back" };
+  if (event.shift) return canGoBack(state) ? { kind: "back" } : { kind: "stay" };
   const target = state.drill === null ? drillTargetOf(focused) : null;
 
   if (target === null) return { kind: "stay" };
@@ -68,6 +68,9 @@ export const promptKey = (
 
   if (event.ctrl && !event.mod && !event.alt && (event.key === "n" || event.key === "p"))
     return { kind: "move", delta: event.key === "n" ? 1 : -1 };
+
+  if (event.key === "ArrowDown" || event.key === "ArrowUp")
+    return { kind: "move", delta: event.key === "ArrowDown" ? 1 : -1 };
 
   return null;
 };

@@ -518,7 +518,7 @@ export const RowView = ({
   readonly large: boolean;
   /** The view's rail step (`railStep` of its deepest row). */
   readonly step: number;
-  /** A Task's Retry, Start and Claim buttons; Mission Control's drill-in leaves them to its preview. */
+  /** Retry, Start, Claim, a Loop's and a proposal's buttons; Mission Control's drill-in has none. */
   readonly actions?: boolean;
 }) => {
   switch (row.kind) {
@@ -533,6 +533,7 @@ export const RowView = ({
           on={on}
           step={step}
           tally={<TallyText tally={row.tally} />}
+          actions={actions}
         />
       );
     case "group":
@@ -565,18 +566,20 @@ export const RowView = ({
               <span className="text-body text-text-subtle shrink-0">proposed by {row.by}</span>
             )}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            <Button size="xs" onClick={() => on.onProposal(row.proposal.proposalId, true)}>
-              Accept
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => on.onProposal(row.proposal.proposalId, false)}
-            >
-              Decline
-            </Button>
-          </span>
+          {actions ? (
+            <span className="flex shrink-0 items-center gap-1.5">
+              <Button size="xs" onClick={() => on.onProposal(row.proposal.proposalId, true)}>
+                Accept
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => on.onProposal(row.proposal.proposalId, false)}
+              >
+                Decline
+              </Button>
+            </span>
+          ) : null}
           <span className="w-6 shrink-0" />
         </div>
       );

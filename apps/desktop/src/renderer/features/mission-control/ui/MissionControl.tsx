@@ -23,7 +23,8 @@ import { List } from "./list.tsx";
 import { openItem } from "./open.ts";
 import { Preview, runPreviewPrimary } from "./preview.tsx";
 import {
-  DRILL_KEY_HINTS,
+  DrillFooter,
+  DrillGone,
   DrillList,
   escapeGoesBack,
   drillDomId,
@@ -210,6 +211,8 @@ const Card = ({ onClose, onEscape }: CardProps) => {
   };
 
   const list = () => {
+    if (control.gone) return <DrillGone />;
+
     if (drill !== null)
       return (
         <DrillList
@@ -279,7 +282,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
           </div>
         </div>
       </div>
-      {drill === null ? <Footer /> : <Footer keys={DRILL_KEY_HINTS} />}
+      {drill === null ? <Footer /> : <DrillFooter />}
     </div>
   );
 };

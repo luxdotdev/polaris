@@ -48,8 +48,10 @@ const Hint = ({ hint }: { readonly hint: readonly [string, string] }) => (
 
 export const Footer = ({
   keys = KEY_HINTS,
+  prefixes = PREFIX_HINTS,
 }: {
   readonly keys?: ReadonlyArray<readonly [string, string]>;
+  readonly prefixes?: ReadonlyArray<readonly [string, string]>;
 }) => (
   <div className="text-text-subtle px-panel flex shrink-0 items-center gap-4 overflow-hidden py-2.5 font-mono text-[11px] leading-[14px]">
     {keys.map((hint) => (
@@ -57,7 +59,7 @@ export const Footer = ({
     ))}
     <span className="min-w-0 flex-1" />
     <span className="flex gap-2">
-      {PREFIX_HINTS.map((hint) => (
+      {prefixes.map((hint) => (
         <Hint key={hint[0]} hint={hint} />
       ))}
     </span>

@@ -63,6 +63,13 @@ describe("Tab looks inside a Lead", () => {
     expect(promptKey(key("Tab", { shift: true }), drilled, null)).toEqual({ kind: "back" });
     expect(promptKey(key("Tab"), drilled, leadRow)).toEqual({ kind: "stay" });
   });
+
+  test("⇧Tab backs out of a prefix chip, as the keys list says", () => {
+    const chip = nextPrompt(INITIAL_PROMPT, { type: "input", value: "?" });
+
+    expect(promptKey(key("Tab", { shift: true }), chip, null)).toEqual({ kind: "back" });
+    expect(promptKey(key("Tab", { shift: true }), INITIAL_PROMPT, null)).toEqual({ kind: "stay" });
+  });
 });
 
 describe("backing out", () => {
@@ -106,8 +113,15 @@ describe("number keys and ⌃N/⌃P", () => {
     });
   });
 
-  test("keys typed into an IME are the IME's", () => {
+  test("↑ and ↓ move one row", () => {
+    expect(promptKey(key("ArrowDown"), drilled, null)).toEqual({ kind: "move", delta: 1 });
+    expect(promptKey(key("ArrowUp"), INITIAL_PROMPT, null)).toEqual({ kind: "move", delta: -1 });
+  });
+
+  test("keys typed into an IME are the IME's, ↑↓ through its candidates included", () => {
     expect(promptKey(key("Tab", { composing: true }), INITIAL_PROMPT, leadRow)).toBeNull();
+    expect(promptKey(key("ArrowDown", { composing: true }), INITIAL_PROMPT, null)).toBeNull();
+    expect(promptKey(key("ArrowUp", { composing: true }), INITIAL_PROMPT, null)).toBeNull();
   });
 
   test("only the first nine rows carry a number", () => {

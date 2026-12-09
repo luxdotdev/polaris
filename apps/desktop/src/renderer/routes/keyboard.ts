@@ -62,6 +62,13 @@ export const handleKey = (
   return registry.handleKey(event);
 };
 
+export interface OverlayEscape {
+  /** The open overlay's own Esc, asked first: true when it went back a level rather than close. */
+  back: (() => boolean) | null;
+}
+
+export const overlayEscape: OverlayEscape = { back: null };
+
 /**
  * Escape closes the shell's own overlay, decided from state and before any Radix
  * layer sees the key: Radix's layer stack is stale while one dialog closes and the next opens.
@@ -69,7 +76,11 @@ export const handleKey = (
 export const handleOverlayEscape = (
   event: { readonly key: string; readonly isComposing: boolean },
   actions: ShellActions
-): boolean => !event.isComposing && event.key === "Escape" && actions.closeOverlay();
+): boolean => {
+  if (event.isComposing || event.key !== "Escape") return false;
+
+  return overlayEscape.back?.() === true || actions.closeOverlay();
+};
 
 export const installKeyboard = (context: KeyContext) => {
   const recording = () => document.querySelector("[data-keybinding-recorder]") !== null;
