@@ -14,12 +14,14 @@ import {
   outputOpen,
 } from "../model/collapse.ts";
 import { plural } from "../model/format.ts";
+import { gitClauses, gitResultsOf, joinClauses } from "../model/gitClauses.ts";
 import { type ItemView, lineCount, outputTail } from "../model/items.ts";
 import { shellRuns } from "../model/shellSyntax.ts";
 import { BackgroundAction } from "./backgroundAction.tsx";
 import { CommandCard } from "./commandCard.tsx";
 import { type Hue, LiveMark, WELL } from "./items.tsx";
 import { SyntaxRuns } from "./LineCode.tsx";
+import { SummaryLine } from "./runSummary.tsx";
 
 type CommandView = Extract<ItemView, { kind: "command" }>;
 
@@ -183,6 +185,23 @@ const Chevron = ({ open }: { readonly open: boolean }) => (
   <DisclosureChevron open={open} className="text-text-faint" />
 );
 
+/** A failed command's git steps that succeeded ("Committed 9f8e7d6"), in a run's words. */
+const GitSucceeded = ({ item }: { readonly item: CommandView }) => {
+  const summary = useMemo(() => joinClauses(gitClauses(gitResultsOf(item))), [item]);
+
+  if (summary.length === 0) return null;
+
+  return (
+    <div
+      className="text-caption text-text-subtle flex h-6 min-w-0 items-center gap-2"
+      data-testid="git-succeeded"
+    >
+      <CheckIcon size={12} className="text-text-faint shrink-0" />
+      <SummaryLine summary={summary} />
+    </div>
+  );
+};
+
 /** `own`: the user's shell command (`!`), in their lane on the prompt's fill, not an agent's well. */
 export const Command = ({
   item,
@@ -217,7 +236,7 @@ export const Command = ({
     />
   );
 
-  return (
+  const well = (
     <div
       className={cn(own ? OWN : WELL, "group/command flex flex-col overflow-clip")}
       data-testid="command"
@@ -249,5 +268,15 @@ export const Command = ({
         </p>
       ) : null}
     </div>
+  );
+
+  // Done and successful, a git command reads in its run's summary instead (`model/runs.ts`).
+  return failed && !running ? (
+    <div className="flex flex-col gap-1">
+      <GitSucceeded item={item} />
+      {well}
+    </div>
+  ) : (
+    well
   );
 };

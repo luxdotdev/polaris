@@ -54,7 +54,7 @@ const ctx = { hue: "claude" as const, onOpenDiff: () => {} };
 
 const view = (patch: Partial<LiveWellView>): LiveWellView => ({
   id: "c0",
-  summary: "Ran 5 commands",
+  summary: [{ kind: "text", text: "Ran 5 commands" }],
   finished: ["c0", "c1", "c2", "c3", "c4"].map(done),
   current: [writing],
   plan: null,
@@ -116,7 +116,7 @@ test("without a plan the last few calls stack over the current one, and the summ
     "$ bun test c3",
     "$ bun test c4",
   ]);
-  fireEvent.click(getByTestId("well-head"));
+  fireEvent.click(getByTestId("well-toggle"));
   expect(queryAllByTestId("well-call")).toHaveLength(0);
   expect(getAllByTestId("command")).toHaveLength(5);
 });
@@ -137,7 +137,7 @@ test("with only failed calls the summary still opens every one, the first includ
       ctx={ctx}
       well={view({
         id: "f1",
-        summary: "4 calls failed",
+        summary: [{ kind: "text", text: "4 calls failed" }],
         finished: ["f1", "f2", "f3", "f4"].map(broke),
         current: [],
       })}
@@ -148,7 +148,7 @@ test("with only failed calls the summary still opens every one, the first includ
 
   expect(head.textContent).toBe("4 calls failed");
   expect(getAllByTestId("well-call")).toHaveLength(3);
-  fireEvent.click(head);
+  fireEvent.click(getByTestId("well-toggle"));
   expect(
     getAllByTestId("command").map((row) => row.textContent?.includes("bun test f1"))
   ).toContain(true);

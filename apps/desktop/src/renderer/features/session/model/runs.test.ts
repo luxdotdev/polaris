@@ -1,3 +1,4 @@
+import { summaryText, type RunSummary } from "./gitClauses.ts";
 import { type ToolKind, TurnItem } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { completedItemView, type ItemView, liveItemView, type ToolInput } from "./items.ts";
@@ -10,6 +11,10 @@ import {
   toolLabel,
   toolVerb,
 } from "./runs.ts";
+
+const said = (items: Parameters<typeof runSummary>[0]) => summaryText(runSummary(items));
+
+const words = (text: string): RunSummary => [{ kind: "text", text }];
 
 interface ToolOptions {
   readonly kind?: ToolKind;
@@ -105,7 +110,7 @@ describe("tool runs", () => {
         kind: "run",
         id: "c1",
         items,
-        summary: "Read 2 files, searched for 1 pattern, edited 2 files, ran 1 command",
+        summary: words("Read 2 files, searched for 1 pattern, edited 2 files, ran 1 command"),
       },
     ]);
   });
@@ -148,7 +153,7 @@ describe("tool runs", () => {
     expect(runKind(tool("x", "WebFetch"))).toBe("fetch");
     expect(runKind(tool("x", "Agent"))).toBeNull();
     expect(runKind(tool("x", "Read", "failed"))).toBeNull();
-    expect(runSummary([tool("a", "Glob"), tool("b", "WebSearch")])).toBe(
+    expect(said([tool("a", "Glob"), tool("b", "WebSearch")])).toBe(
       "Searched for 1 pattern, searched the web 1 time"
     );
   });
@@ -178,13 +183,13 @@ describe("tool runs", () => {
       skill("s2", "domain-modeling"),
     ];
 
-    expect(runSummary(items)).toBe(
+    expect(said(items)).toBe(
       "Loaded grilling and domain-modeling, ran 1 command, called Paper 2 times, called Linear once"
     );
   });
 
   test("three Skills or more are counted", () => {
-    expect(runSummary([skill("a", "a"), skill("b", "b"), skill("c", "c")])).toBe("Loaded 3 skills");
+    expect(said([skill("a", "a"), skill("b", "b"), skill("c", "c")])).toBe("Loaded 3 skills");
   });
 
   test("ToolSearch folds into a run: tools loaded by name are counted, a keyword search isn't", () => {
@@ -192,9 +197,9 @@ describe("tool runs", () => {
     const keyword = tool("t2", "ToolSearch", "completed", { input: { query: "slack send" } });
 
     expect(groupItems([select, keyword, mcp("p1", "paper")])).toEqual([
-      expect.objectContaining({ kind: "run", summary: "Loaded 2 tools, called Paper once" }),
+      expect.objectContaining({ kind: "run", summary: words("Loaded 2 tools, called Paper once") }),
     ]);
-    expect(runSummary([keyword, mcp("p1", "paper")])).toBe("Called Paper once");
+    expect(said([keyword, mcp("p1", "paper")])).toBe("Called Paper once");
   });
 
   test("thinking between calls folds into the run; thinking around it keeps its row", () => {
