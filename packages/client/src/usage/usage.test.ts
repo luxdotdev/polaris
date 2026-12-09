@@ -118,6 +118,34 @@ describe("price lists", () => {
     expect(vendor?.longContext?.above).toBe(200_000);
   });
 
+  test("Meta's LiteLLM model key wins over a reseller's bare model id", () => {
+    const prices = buildPriceTable(
+      JSON.stringify({
+        "meta/muse-spark-1.3": { input_cost_per_token: 1.25 * M, output_cost_per_token: 4.25 * M },
+        "muse-spark-1.3": { input_cost_per_token: 1.375 * M, output_cost_per_token: 4.675 * M },
+      }),
+      JSON.stringify({
+        aihubmix: {
+          models: {
+            "muse-spark-1.3": { cost: { input: 1.375, output: 4.675 } },
+            "muse-ember-1.1": { cost: { input: 3, output: 9 } },
+          },
+        },
+        "vertex_ai/meta": { models: { "muse-ember-1.1": { cost: { input: 4, output: 12 } } } },
+        kyma: { models: { "muse-ember-1.1": { cost: { input: 2, output: 8 } } } },
+        meta: {
+          models: { "muse-ember-1.1": { cost: { input: 1, output: 5 } } },
+        },
+      }),
+      "2026-09-01T00:00:00.000Z"
+    );
+
+    expect(resolvePrice(prices, "muse-spark-1.3")?.rates.input).toBeCloseTo(1.25 * M);
+    expect(resolvePrice(prices, "muse-spark-1.3")?.rates.output).toBeCloseTo(4.25 * M);
+    expect(resolvePrice(prices, "muse-ember-1.1")?.rates.input).toBeCloseTo(1 * M);
+    expect(resolvePrice(prices, "muse-ember-1.1")?.rates.output).toBeCloseTo(5 * M);
+  });
+
   test("rates a list leaves out follow ccusage: writes 1.25×, reads 0.1×, one-hour writes 2× input", () => {
     const price = table.models["gpt-5.5"];
 

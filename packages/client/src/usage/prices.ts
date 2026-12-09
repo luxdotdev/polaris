@@ -150,11 +150,17 @@ export const parseLiteLlm = (json: string): Map<string, ModelPrice> => {
   const entries = Option.getOrElse(decodeLiteLlm(json), () => ({}));
   const models = new Map<string, ModelPrice>();
 
-  for (const [id, value] of Object.entries(entries)) {
-    if (id.includes("/")) continue;
+  const ordered = Object.entries(entries).sort(
+    ([a], [b]) => Number(a.startsWith("meta/")) - Number(b.startsWith("meta/"))
+  );
+
+  for (const [id, value] of ordered) {
+    const modelId = id.startsWith("meta/") ? id.slice("meta/".length) : id;
+
+    if (id.includes("/") && !id.startsWith("meta/")) continue;
     const price = Option.flatMapNullishOr(decodeLiteLlmEntry(value), fromLiteLlmEntry);
 
-    if (Option.isSome(price)) models.set(id, price.value);
+    if (Option.isSome(price)) models.set(modelId, price.value);
   }
 
   return models;
@@ -243,6 +249,7 @@ const VENDORS = [
   "anthropic",
   "openai",
   "google",
+  "meta",
   "xai",
   "deepseek",
   "mistral",
