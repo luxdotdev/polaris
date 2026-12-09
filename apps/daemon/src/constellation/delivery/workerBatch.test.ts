@@ -90,11 +90,16 @@ test.each([false, true])(
         );
         yield* send(WORKER);
 
-        for (const text of texts)
+        for (const [index, text] of texts.entries())
           yield* graphs.command(
             { kind: "session", sessionId: STANDALONE },
             CommandId.make(text),
-            C.WorkerMessage.make({ constellationId: CID, attemptId: peer.id, to: A, text })
+            C.WorkerMessage.make({
+              constellationId: CID,
+              attemptId: peer.id,
+              to: A,
+              text: index === 0 ? `${text}\r\n\u2028Second paragraph.` : text,
+            })
           );
 
         if (blocked)
@@ -120,6 +125,9 @@ test.each([false, true])(
         yield* wait(() => Effect.succeed(workerTurns().length === 1));
         expect([...(workerTurns()[0]?.prompt.match(/Peer input \d+\./g) ?? [])]).toEqual(texts);
         expect(workerTurns()[0]?.prompt).not.toContain(note);
+        expect(workerTurns()[0]?.prompt).toContain(
+          'Polaris peer message from task "B"\n\n> Peer input 1.\n> \n> Second paragraph.'
+        );
         const first = yield* snapshot;
         expect([...first.inputDeliveries.keys()]).toEqual(receipts);
         expect(first.messages.get(operatorId!)?.text).toBe(note);

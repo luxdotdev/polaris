@@ -1,7 +1,12 @@
 import type { TurnId } from "@polaris/protocol";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { userQuestionKey, type WatchSteerPrefix } from "../../store/navigatorWatch.ts";
-import { watchPending, watchPrompt, watchQuestion } from "./watch.ts";
+import {
+  userQuestionKey,
+  type NavigatorSignal,
+  type WatchSteerPrefix,
+} from "../../store/navigatorWatch.ts";
+import { frameText } from "./framing.ts";
+import { watchPending, watchPrompt, watchQuestion, watchSignalText } from "./watch.ts";
 import { watchMessageExcerpt } from "./watchContent.ts";
 import type { recoveryPrefix } from "./watchSteer.ts";
 
@@ -86,7 +91,17 @@ const questionItems = (record: ConstellationRecord, input: PageInput, budget: Pa
 
 const wakeLine = (cause: string, revision: number) => `${cause} (revision ${revision})`;
 
+const recoveredSignalLine = (revision: number, signal: NavigatorSignal, released: boolean) => {
+  const text = watchSignalText(signal, released);
+
+  return text === undefined
+    ? `- ${wakeLine(signal.cause, revision)}`
+    : `- ${signal.cause}:\n${text}`;
+};
+
 const signalItems = (input: PageInput, budget: PageBudget) => {
+  const released = input.pending.final !== null;
+
   const items = input.pending.signals.map(([revision, signal]) => ({
     revision,
     signal,
@@ -99,12 +114,7 @@ const signalItems = (input: PageInput, budget: PageBudget) => {
   ];
 
   return budget.take(ordered, ({ revision, signal }) =>
-    entryBytes(
-      signal.text === undefined
-        ? wakeLine(signal.cause, revision)
-        : `${signal.cause}: ${watchMessageExcerpt(signal.text)}`,
-      revision
-    )
+    entryBytes(recoveredSignalLine(revision, signal, released), revision)
   );
 };
 
@@ -127,7 +137,7 @@ const turnItems = (record: ConstellationRecord, input: PageInput, budget: PageBu
 };
 
 const replyLine = (id: TurnId, text: string) =>
-  `Lead reply (${watchMessageExcerpt(id)}): ${text || "The Lead ended without a message."}`;
+  `Lead reply (${frameText(watchMessageExcerpt(id), "inline")}):\n${text === "" ? "The Lead ended without a message." : frameText(text)}`;
 
 const contextQuestions = (record: ConstellationRecord, input: PageInput, budget: PageBudget) => {
   const owed = new Set(
@@ -186,11 +196,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     ...questions.filter(({ recovered }) => recovered).map(({ text }) => `- ${text}`),
     ...signals
       .filter(({ recovered }) => recovered)
-      .map(({ revision, signal: { cause, text } }) =>
-        text === undefined
-          ? `- ${wakeLine(cause, revision)}`
-          : `- ${cause}: ${watchMessageExcerpt(text)}`
-      ),
+      .map(({ revision, signal }) => recoveredSignalLine(revision, signal, released)),
     ...turns
       .filter(({ recovered }) => recovered)
       .map(({ end, text }) => `- ${replyLine(end.turnId, text)}`),
@@ -238,5 +244,7 @@ export const watchPage = (record: ConstellationRecord, input: PageInput) => {
     signalRevisions: signals.map(({ revision }) => revision),
   };
 
-  return { prefix, prompt: render(clipStatus(input.status, bytesLeft)), more, final };
+  const status = `Graph status (context):\n${frameText(input.status)}`;
+
+  return { prefix, prompt: render(clipStatus(status, bytesLeft)), more, final };
 };

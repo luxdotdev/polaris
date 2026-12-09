@@ -3,6 +3,7 @@ import type {
   ConstellationEvent,
   ConstellationNotification,
   StallAudit,
+  TaskDefinition,
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import type { ConstellationRecord } from "../../store/constellation.ts";
@@ -11,10 +12,22 @@ import { capacityBlocked, failureKindLabel } from "../failureKind.ts";
 import { loopNotificationLine } from "../loop/format.ts";
 import type { SlotSource } from "../slots.ts";
 import { auditLines, dueAudit, nextSlotStall } from "../stall.ts";
-import { proposalDetails } from "../status.ts";
 import { userName } from "../userName.ts";
+import { frameText } from "./framing.ts";
 
-const line = (text: string) => text.replace(/\s+/g, " ").trim();
+const inline = (text: string) => frameText(text, "inline");
+
+const proposalDetails = (task: TaskDefinition) => [
+  `  Kind: ${task.kind} · parent: ${task.parent === null ? "none" : inline(task.parent)} · group: ${task.group === null ? "none" : inline(task.group)}`,
+  "  Brief:",
+  frameText(task.brief),
+  `  Dependencies: ${task.deps.map(inline).join(", ") || "none"}`,
+  `  Area: ${task.area.map(inline).join(", ") || "none"}`,
+  "  Criteria:",
+  ...task.criteria.map((criterion) => `    ${inline(criterion)}`),
+];
+
+const line = (text: string) => frameText(text, "folded");
 
 const REASON_LIMIT = 240;
 
@@ -125,7 +138,7 @@ export const notificationLine = (record: ConstellationRecord, n: ConstellationNo
       return task === undefined
         ? `${worker(i.attemptId)} proposed ${i.proposalId}; it has been resolved.`
         : [
-            `${worker(i.attemptId)} proposes ${task.id} · ${task.title} (${i.proposalId}).`,
+            `${worker(i.attemptId)} proposes ${inline(task.id)} · ${inline(task.title)} (${inline(i.proposalId)}).`,
             ...proposalDetails(task),
           ].join("\n");
     }),
@@ -228,7 +241,7 @@ const digestBody = (
   items: ReadonlyArray<ConstellationNotification>,
   audit: StallAudit | null
 ) => [
-  `Polaris · ${record.graph.name} · revision ${record.graph.revision}`,
+  `Polaris · ${inline(record.graph.name)} · revision ${record.graph.revision}`,
   ...items.map((n) => notificationLine(record, n)),
   ...(audit === null ? [] : auditLines(audit, record)),
   "Next: review Claims, answer open questions, then dispatch ready Tasks. Use status for details.",

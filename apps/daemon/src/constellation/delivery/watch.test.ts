@@ -124,7 +124,7 @@ test("routine Lead Turns stay queued until the ceiling measured from the first T
       );
       expect(turn.prompt).toContain("the Lead ended 2 Turns");
       expect(turn.prompt).toContain(
-        "The Lead's last message:\nThe database decision is still open."
+        "The Lead's last message:\n> The database decision is still open."
       );
       expect(turn.prompt).toContain(`changes since revision ${attached}`);
       expect(turn.prompt).not.toContain("I planned three Tasks.");
@@ -165,7 +165,7 @@ test("a working Navigator hears the Lead's Turn inside its own, recorded as stee
       yield* TestClock.adjust(NAVIGATOR_DIGEST_CEILING_MS);
       yield* wait(() => Effect.succeed(w.steers.length === 1));
       expect(w.steers[0]).toContain("This update arrived during your Turn.");
-      expect(w.steers[0]).toContain("The Lead's last message:\nDispatched A.");
+      expect(w.steers[0]).toContain("The Lead's last message:\n> Dispatched A.");
       expect(watchTurns(w)).toHaveLength(0);
       expect((yield* record).watch!.watched).toEqual(new Set([ended]));
 
@@ -328,7 +328,7 @@ test("a later message cannot debounce a wake already due while the Navigator is 
       yield* finish(NAV, "completed", yield* clock);
       yield* delivery.flush();
       expect(watchTurns(w)).toHaveLength(1);
-      expect(watchTurns(w)[0]?.prompt).toContain("First message\nSecond message");
+      expect(watchTurns(w)[0]?.prompt).toContain("> First message\n> Second message");
     })
   );
 });
@@ -491,7 +491,7 @@ test("an unfiled prose question wakes the Navigator and tells the Lead to re-ask
       const ended = yield* leadEnds("Ready when you are.");
       yield* wait(() => Effect.succeed(watchTurns(w).length === 1 && leadTurns(w).length === 2));
       expect(watchTurns(w)[0]!.trigger).toMatchObject({ leadTurnIds: [ended] });
-      expect(watchTurns(w)[0]!.prompt).toContain("A) SQLite\nB) Postgres");
+      expect(watchTurns(w)[0]!.prompt).toContain("> A) SQLite\n> B) Postgres");
       expect(leadTurns(w)[1]!.prompt).toContain("Re-ask the user with `ask`");
     })
   );
@@ -702,7 +702,7 @@ test("a Worker's question to the user wakes the Navigator with no Lead Turn, and
       yield* wait(() => Effect.succeed(watchTurns(w).length === 2));
       const turn = watchTurns(w)[1]!;
       expect(turn.trigger).toMatchObject({ leadTurnIds: [] });
-      expect(turn.prompt).toContain("Build · a question for the user");
+      expect(turn.prompt).toContain('"Build" · a question for the user');
       expect(turn.prompt).toContain(
         "Questions waiting on the user:\nA asks (questionId base, blocking): Which base branch?"
       );
