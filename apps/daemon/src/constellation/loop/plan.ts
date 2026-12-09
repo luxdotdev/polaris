@@ -3,6 +3,7 @@ import { Task, type Constellation, type TaskId } from "@polaris/protocol";
 import { declaredTaskData } from "../data.ts";
 import type { GraphDecision } from "../decision.ts";
 import { childTasks } from "../parents.ts";
+import { activeAttempt, latestAttempt } from "../projections.ts";
 import { descendants, enclosingLoop, loopOf, loopStarted } from "./model.ts";
 
 /** The Round a newly mapped Task belongs to: a started Loop's current one makes it a fix Task. */
@@ -75,13 +76,31 @@ const validateDefinition = (d: GraphDecision, tasks: ReadonlyArray<Task>, task: 
     );
 };
 
-/** A Loop whose Rounds have started keeps its members. */
+/** Active Attempts keep their Loop membership; started Loops also keep their settled members. */
 const validateMove = (d: GraphDecision, tasks: ReadonlyArray<Task>, task: Task) => {
   const before = d.record.graph;
   const holder = enclosingLoop(tasks, task.id);
   const oldHolder = enclosingLoop(before.tasks, task.id);
 
   if (holder?.id === oldHolder?.id) return;
+  const attempt = latestAttempt(before, task.id);
+
+  if (attempt !== undefined && activeAttempt(attempt)) {
+    const origin = attempt.dispatchedInLoop;
+
+    const dispatched =
+      origin == null ? "outside a Loop" : `in Loop ${origin.taskId}, Round ${origin.round}`;
+
+    const keep = oldHolder === undefined ? "outside any Loop" : `in Loop ${oldHolder.id}`;
+
+    d.reject(
+      "E-LOOP-MOVE",
+      `${task.id} has an active Attempt dispatched ${dispatched}`,
+      `Keep ${task.id} ${keep}, or map a new Task where you need the work.`
+    );
+
+    return;
+  }
 
   // A Loop declared or dropped in this plan is E-LOOP-STARTED's finding, not a move.
   const kept = (id: TaskId) => isLoop(before.tasks, id) && isLoop(tasks, id);

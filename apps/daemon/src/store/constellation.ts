@@ -24,6 +24,7 @@ import {
 } from "@polaris/protocol";
 import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
+import { acceptanceLoop, dispatchLoop } from "../constellation/loop/model.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
 import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
@@ -349,10 +350,17 @@ export const foldConstellation = (
       proposals.delete(e.proposalId);
       next = { ...next, proposals };
     },
-    AttemptStarted: (e) => {
+    AttemptStarted: ({ attempt }) => {
+      const membership = attempt.dispatchedInLoop ?? dispatchLoop(graph, attempt.taskId);
+
+      const started =
+        membership === attempt.dispatchedInLoop
+          ? attempt
+          : new Attempt({ ...attemptData(attempt), dispatchedInLoop: membership });
+
       graph = new Constellation({
         ...graphData(graph),
-        attempts: replace(graph.attempts, e.attempt),
+        attempts: replace(graph.attempts, started),
       });
     },
     AttemptProgressed: (e) => {
@@ -447,6 +455,10 @@ export const foldConstellation = (
         attempts: patchAttempt(next, e, {
           state: "accepted",
           mergedHead: e.mergedHead,
+          acceptedInLoop:
+            e.acceptedInLoop === undefined
+              ? acceptanceLoop(graph.attempts.find((a) => a.id === e.attemptId))
+              : e.acceptedInLoop,
           receipts: e.receipts,
           evidence: e.evidence,
           acceptFindings: e.findings ?? [],

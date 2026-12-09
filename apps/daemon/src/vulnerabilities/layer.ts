@@ -107,15 +107,20 @@ const classification = (
     if (context === undefined) return undefined;
     const { graph, attempt } = context;
     const loop = enclosingLoop(graph.tasks, attempt.taskId);
-    const review = loop === undefined ? undefined : loopBaseline(graph, loop.id);
+    const baseline = loop === undefined ? undefined : loopBaseline(graph, loop.id);
 
-    if (loop !== undefined && review === undefined) return undefined;
+    const pinned =
+      baseline?.complete && baseline.review !== undefined
+        ? [baseline.review, ...baseline.acceptedChanges]
+        : undefined;
+
+    if (loop !== undefined && pinned === undefined) return undefined;
 
     return yield* unchangedCode(
       attempt.worktree,
-      review?.base ?? attempt.base,
+      baseline?.review?.base ?? attempt.base,
       locations,
-      review?.head
+      pinned
     ).pipe(Effect.timeoutOption("4 seconds"), Effect.map(Option.getOrUndefined));
   });
 
