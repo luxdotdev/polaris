@@ -40,6 +40,7 @@ export const telemetryHosts = (base: HostView, scene: string): ReadonlyArray<Hos
         make("vm", "Linux VM", 1),
         make("pi", "Raspberry Pi 4", 2),
         make("box", "Build box", 3, "reconnecting"),
+        make("old", "Old Mac", 0, "needs-attention"),
       ]
     : [make("studio", "Mac Studio", 0), make("vm", "Linux VM", 1)];
 };
@@ -111,8 +112,33 @@ const NOT_IMPLEMENTED = {
   error: { code: "TelemetryNotImplemented", message: "This Daemon doesn’t report telemetry yet." },
 } as const;
 
+/** This app's own row ("This Mac · app"): sending, with no report yet on a new install. */
+const clientAnswer = (scene: string, method: string) => {
+  const ok = <A,>(value: A) => ({ ok: true, value });
+
+  switch (method) {
+    case "telemetry.client.status":
+      return ok(scene === "telemetry-new" ? { ...sending(0), lastReportHour: null } : sending(14));
+    case "telemetry.client.installationIds":
+    case "telemetry.client.resetInstallationIds":
+      return ok({
+        ids: [
+          {
+            processKind: "client",
+            installationId: TelemetryInstallationId.make("c11e".repeat(8)),
+            createdAt: "2026-12-01T00:00:00.000Z",
+          },
+        ],
+      });
+    default:
+      return ok(null);
+  }
+};
+
 /** The fake Daemons' answer to a telemetry request, or null for any other method. */
 export const telemetryAnswer = (scene: string, method: string, hostKey: string | null) => {
+  if (method.startsWith("telemetry.client.")) return clientAnswer(scene, method);
+
   if (!method.startsWith("telemetry.") || hostKey === null) return null;
 
   if (scene === "telemetry-error") return NOT_IMPLEMENTED;

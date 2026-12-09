@@ -4,13 +4,15 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { settingsStore } from "../store.ts";
-import { host, mountWith, useChoice } from "./fixtures.testing.tsx";
+import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS } from "@polaris/protocol";
+import { fakeDaemons, host, liveDaemons, mountWith, useChoice } from "./fixtures.testing.tsx";
 import { TelemetryNotice } from "./TelemetryNotice.tsx";
 
 let fake: FakeBridge;
 
 beforeEach(() => {
   fake = installFakeBridge();
+  fakeDaemons(fake, {});
 });
 
 afterEach(() => {
@@ -19,9 +21,9 @@ afterEach(() => {
 });
 
 /** The notice beside a composer stand-in, as the session panel lays them out. */
-const mount = () =>
+const mount = (hosts = [host("studio", "Mac Studio")]) =>
   mountWith(
-    [host("studio", "Mac Studio")],
+    hosts,
     <>
       <TelemetryNotice />
       <textarea aria-label="Composer" />
@@ -77,10 +79,42 @@ test("What's sent opens the Settings page without changing the choice itself", a
   useChoice(fake);
   const { navigation } = await mount();
 
-  await click("What’s sent");
+  await click("What's sent");
 
   expect(navigation.current().settings?.section).toBe("telemetry");
   expect(saved()).toEqual([]);
+});
+
+test("the notice's actions read exactly What's sent, Turn off and Dismiss (DESIGN.md)", async () => {
+  useChoice(fake);
+  await mount();
+
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+    "What's sent",
+    "Turn off",
+    "Dismiss",
+  ]);
+});
+
+test("Turn off reaches every connected Host, including one that chose its own tiers", async () => {
+  useChoice(fake);
+
+  const hosts = liveDaemons(fake, {
+    studio: DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+    vm: { ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS, cpuProfiles: true, explicit: true },
+  });
+
+  await mount([host("studio", "Mac Studio"), host("vm", "Linux VM")]);
+
+  await click("Turn off");
+
+  for (const key of ["studio", "vm"])
+    expect(hosts[key]).toMatchObject({
+      usageMetrics: false,
+      crashReports: false,
+      cpuProfiles: false,
+      explicit: true,
+    });
 });
 
 test("a dismissed notice never comes back, and none shows before main has answered", async () => {

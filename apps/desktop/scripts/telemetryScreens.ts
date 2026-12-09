@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Settings → Product telemetry (Paper T1/T1L) and its transcript notice (T2/T2L) on fixture
- * Daemons, in Moonlit and light at Calm and Compact: every scene in `#settings/telemetry…`.
+ * Daemons, in Moonlit and light at every density, at the 760px minimum window and at 1440px:
+ * every scene in `#settings/telemetry…`.
  *
  *   node scripts/telemetryScreens.ts --out <dir> [--build]
  */
@@ -25,7 +26,9 @@ if (args.includes("--build"))
 
 const THEMES = ["dark", "light"] as const;
 
-const DENSITIES = ["calm", "compact"] as const;
+const DENSITIES = ["calm", "balanced", "compact"] as const;
+
+const WIDTHS = [760, 1440] as const;
 
 const SCENES = [
   { scene: "telemetry", ready: '[data-testid="telemetry-map"]', height: 1800 },
@@ -67,18 +70,22 @@ try {
 
   for (const { scene, ready, height } of SCENES)
     for (const theme of THEMES)
-      for (const density of DENSITIES) {
-        await page.setViewportSize({ width: scene === "telemetry-notice" ? 960 : 1440, height });
-        await appearance(page, theme, density);
-        await page.evaluate(`location.hash = "#settings/${scene}"; location.reload()`);
-        await page.waitForLoadState("domcontentloaded");
-        await page.locator(ready).first().waitFor({ timeout: 20_000 });
-        await page.waitForTimeout(700);
-        const path = join(out, `${scene}-${theme}-${density}.png`);
+      for (const density of DENSITIES)
+        for (const width of WIDTHS) {
+          await page.setViewportSize({
+            width: scene === "telemetry-notice" ? Math.min(width, 960) : width,
+            height,
+          });
+          await appearance(page, theme, density);
+          await page.evaluate(`location.hash = "#settings/${scene}"; location.reload()`);
+          await page.waitForLoadState("domcontentloaded");
+          await page.locator(ready).first().waitFor({ timeout: 20_000 });
+          await page.waitForTimeout(700);
+          const path = join(out, `${scene}-${theme}-${density}-${width}.png`);
 
-        await page.screenshot({ path });
-        console.log(`screens: ${path}`);
-      }
+          await page.screenshot({ path });
+          console.log(`screens: ${path}`);
+        }
 } finally {
   await app.close();
   rmSync(home, { recursive: true, force: true });
