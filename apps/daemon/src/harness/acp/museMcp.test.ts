@@ -75,93 +75,99 @@ const desktop = DesktopMcp.of({
     }),
 });
 
-test("Muse routes a colliding ACP tool to Approval and pre-approves an unrelated tool", async () => {
-  const fake = fakeBinary({
-    setup: {
-      configOptions: [
-        {
-          id: "mode",
-          category: "mode",
-          name: "Mode",
-          type: "select",
-          currentValue: "onRequest",
-          options: [{ value: "onRequest", name: "On request" }],
-        },
-      ],
-    },
-    prompts: [{ steps: [permission(colliding), permission(unrelated)] }],
-  });
+// Muse ships for macOS and Linux only: a Windows .cmd shim refuses its -c JSON argv.
+const posixOnly = process.platform === "win32" ? test.skip : test;
 
-  const config = scratchMuseConfig(fake.dir);
+posixOnly(
+  "Muse routes a colliding ACP tool to Approval and pre-approves an unrelated tool",
+  async () => {
+    const fake = fakeBinary({
+      setup: {
+        configOptions: [
+          {
+            id: "mode",
+            category: "mode",
+            name: "Mode",
+            type: "select",
+            currentValue: "onRequest",
+            options: [{ value: "onRequest", name: "On request" }],
+          },
+        ],
+      },
+      prompts: [{ steps: [permission(colliding), permission(unrelated)] }],
+    });
 
-  try {
-    config.trust(fake.dir);
-    writeUserServer(config.dir, "polaris.desktop");
+    const config = scratchMuseConfig(fake.dir);
 
-    const events = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const driver = yield* makeAcpDriver({
-            harness: MUSE,
-            binaryPath: () => fake.binary,
-            bridgeDir: join(fake.dir, "bridge"),
-            desktop,
-          });
+    try {
+      config.trust(fake.dir);
+      writeUserServer(config.dir, "polaris.desktop");
 
-          const session = yield* driver.open({
-            sessionId,
-            cwd: fake.dir,
-            permissionMode: "auto",
-            model: null,
-            effort: null,
-            resumeCursor: null,
-            constellations: [
-              {
-                sessionId,
-                url: "http://127.0.0.1:9/polaris-fixture",
-                role: "Plain",
-                tools: [],
-                instructions: "",
-              },
-            ],
-          });
+      const events = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const driver = yield* makeAcpDriver({
+              harness: MUSE,
+              binaryPath: () => fake.binary,
+              bridgeDir: join(fake.dir, "bridge"),
+              desktop,
+            });
 
-          yield* session.sendTurn({
-            turnId: TurnId.make("muse-collision-turn"),
-            prompt: "Check which calls need approval; do not execute any tools.",
-            attachments: [],
-            model: null,
-            effort: null,
-          });
+            const session = yield* driver.open({
+              sessionId,
+              cwd: fake.dir,
+              permissionMode: "auto",
+              model: null,
+              effort: null,
+              resumeCursor: null,
+              constellations: [
+                {
+                  sessionId,
+                  url: "http://127.0.0.1:9/polaris-fixture",
+                  role: "Plain",
+                  tools: [],
+                  instructions: "",
+                },
+              ],
+            });
 
-          return yield* session.events.pipe(
-            Stream.tap((event) =>
-              HarnessEvent.$is("ApprovalRequested")(event)
-                ? session.respond(
-                    event.requestId,
-                    ApprovalDecision.cases.Deny.make({ reason: null })
-                  )
-                : Effect.void
-            ),
-            Stream.takeUntil(HarnessEvent.$is("TurnEnded")),
-            Stream.runCollect
-          );
-        })
-      ).pipe(Effect.timeout("2 seconds"))
-    );
+            yield* session.sendTurn({
+              turnId: TurnId.make("muse-collision-turn"),
+              prompt: "Check which calls need approval; do not execute any tools.",
+              attachments: [],
+              model: null,
+              effort: null,
+            });
 
-    expect(events.filter(HarnessEvent.$is("ApprovalRequested")).map(({ title }) => title)).toEqual([
-      colliding,
-    ]);
-    expect(events.find(HarnessEvent.$is("TurnEnded"))).toMatchObject({ status: "completed" });
-    expect(
-      fake.received().flatMap(({ method, result }) => (method === undefined ? [result] : []))
-    ).toEqual([
-      { outcome: { outcome: "selected", optionId: "deny" } },
-      { outcome: { outcome: "selected", optionId: "allow" } },
-    ]);
-  } finally {
-    config.restore();
-    fake.remove();
+            return yield* session.events.pipe(
+              Stream.tap((event) =>
+                HarnessEvent.$is("ApprovalRequested")(event)
+                  ? session.respond(
+                      event.requestId,
+                      ApprovalDecision.cases.Deny.make({ reason: null })
+                    )
+                  : Effect.void
+              ),
+              Stream.takeUntil(HarnessEvent.$is("TurnEnded")),
+              Stream.runCollect
+            );
+          })
+        ).pipe(Effect.timeout("2 seconds"))
+      );
+
+      expect(
+        events.filter(HarnessEvent.$is("ApprovalRequested")).map(({ title }) => title)
+      ).toEqual([colliding]);
+      expect(events.find(HarnessEvent.$is("TurnEnded"))).toMatchObject({ status: "completed" });
+      expect(
+        fake.received().flatMap(({ method, result }) => (method === undefined ? [result] : []))
+      ).toEqual([
+        { outcome: { outcome: "selected", optionId: "deny" } },
+        { outcome: { outcome: "selected", optionId: "allow" } },
+      ]);
+    } finally {
+      config.restore();
+      fake.remove();
+    }
   }
-});
+);
