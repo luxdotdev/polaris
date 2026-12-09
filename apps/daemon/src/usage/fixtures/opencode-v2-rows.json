@@ -1,0 +1,199 @@
+{
+  "session_v2": [
+    {
+      "id": "ses_synth_0001",
+      "project_id": "proj_synth_0001",
+      "parent_id": null,
+      "fork_session_id": null,
+      "fork_boundary": null,
+      "slug": "synth-root",
+      "directory": "/workspace/example-app",
+      "title": "Synthetic Root Session",
+      "version": "2.4.3",
+      "time_created": 1796119200000,
+      "time_updated": 1796119240000
+    },
+    {
+      "id": "ses_synth_sub_0001",
+      "project_id": "proj_synth_0001",
+      "parent_id": "ses_synth_0001",
+      "fork_session_id": null,
+      "fork_boundary": null,
+      "slug": "synth-sub",
+      "directory": "/workspace/example-app",
+      "title": "Synthetic Subagent",
+      "version": "2.4.3",
+      "time_created": 1796119210000,
+      "time_updated": 1796119220000
+    },
+    {
+      "id": "ses_synth_fork_0001",
+      "project_id": "proj_synth_0001",
+      "parent_id": null,
+      "fork_session_id": "ses_synth_0001",
+      "fork_boundary": "{\"type\":\"through\",\"messageID\":\"msg_synth_fork_copy_0001\"}",
+      "slug": "synth-fork",
+      "directory": "/workspace/example-app",
+      "title": "Synthetic Fork",
+      "version": "2.4.3",
+      "time_created": 1796119250000,
+      "time_updated": 1796119270000
+    }
+  ],
+  "session_message": [
+    {
+      "id": "msg_synth_user_0001",
+      "session_id": "ses_synth_0001",
+      "type": "user",
+      "seq": 1,
+      "time_created": 1796119200000,
+      "time_updated": 1796119200000,
+      "data": {
+        "time": { "created": 1796119200000 },
+        "content": [{ "type": "text", "text": "Inspect the fixture." }]
+      }
+    },
+    {
+      "id": "msg_synth_asst_0001",
+      "session_id": "ses_synth_0001",
+      "type": "assistant",
+      "seq": 2,
+      "time_created": 1796119201000,
+      "time_updated": 1796119208000,
+      "data": {
+        "time": { "created": 1796119201000, "completed": 1796119208000 },
+        "agent": "build",
+        "model": { "id": "opus", "providerID": "claude-agent", "variant": "medium" },
+        "finish": "tool-calls",
+        "cost": 0,
+        "tokens": {
+          "input": 200,
+          "output": 120,
+          "reasoning": 380,
+          "cache": { "read": 14000, "write": 800 }
+        }
+      }
+    },
+    {
+      "id": "msg_synth_asst_0002",
+      "session_id": "ses_synth_0001",
+      "type": "assistant",
+      "seq": 3,
+      "time_created": 1796119225000,
+      "time_updated": 1796119230000,
+      "data": {
+        "time": { "created": 1796119225000, "completed": 1796119230000 },
+        "agent": "build",
+        "model": { "id": "gpt-6.2-sol", "providerID": "openai", "variant": "high" },
+        "finish": "stop",
+        "cost": 0.042,
+        "tokens": {
+          "input": 4000,
+          "output": 250,
+          "reasoning": 100,
+          "cache": { "read": 10000, "write": 0 }
+        }
+      }
+    },
+    {
+      "id": "msg_synth_asst_err_0003",
+      "session_id": "ses_synth_0001",
+      "type": "assistant",
+      "seq": 4,
+      "time_created": 1796119235000,
+      "time_updated": 1796119235500,
+      "data": {
+        "time": { "created": 1796119235000, "completed": 1796119235500 },
+        "agent": "build",
+        "model": { "id": "gpt-6.2-sol", "providerID": "openai", "variant": "medium" },
+        "finish": "error",
+        "error": { "type": "api_error", "message": "synthetic failure" }
+      }
+    },
+    {
+      "id": "msg_synth_sub_0001",
+      "session_id": "ses_synth_sub_0001",
+      "type": "assistant",
+      "seq": 1,
+      "time_created": 1796119211000,
+      "time_updated": 1796119215000,
+      "data": {
+        "time": { "created": 1796119211000, "completed": 1796119215000 },
+        "agent": "explore",
+        "model": { "id": "seaglass-alpha-free", "providerID": "opencode", "variant": "medium" },
+        "finish": "stop",
+        "cost": 0,
+        "tokens": {
+          "input": 3000,
+          "output": 150,
+          "reasoning": 50,
+          "cache": { "read": 1000, "write": 0 }
+        }
+      }
+    },
+    {
+      "id": "msg_synth_fork_copy_0001",
+      "session_id": "ses_synth_fork_0001",
+      "type": "assistant",
+      "seq": 1,
+      "time_created": 1796119201000,
+      "time_updated": 1796119208000,
+      "data": {
+        "time": { "created": 1796119201000, "completed": 1796119208000 },
+        "agent": "build",
+        "model": { "id": "opus", "providerID": "claude-agent", "variant": "medium" },
+        "finish": "tool-calls",
+        "cost": 0,
+        "tokens": {
+          "input": 200,
+          "output": 120,
+          "reasoning": 380,
+          "cache": { "read": 14000, "write": 800 }
+        }
+      }
+    },
+    {
+      "id": "msg_synth_fork_new_0002",
+      "session_id": "ses_synth_fork_0001",
+      "type": "assistant",
+      "seq": 2,
+      "time_created": 1796119260000,
+      "time_updated": 1796119268000,
+      "data": {
+        "time": { "created": 1796119260000, "completed": 1796119268000 },
+        "agent": "build",
+        "model": { "id": "gpt-6.2-sol", "providerID": "openai", "variant": "medium" },
+        "finish": "stop",
+        "cost": 0,
+        "tokens": {
+          "input": 5000,
+          "output": 200,
+          "reasoning": 0,
+          "cache": { "read": 12000, "write": 0 }
+        }
+      }
+    }
+  ],
+  "legacy_v1_message": [
+    {
+      "id": "msg_synth_asst_0001",
+      "session_id": "ses_synth_0001",
+      "time_created": 1796119201000,
+      "time_updated": 1796119208000,
+      "data": {
+        "role": "assistant",
+        "providerID": "claude-agent",
+        "modelID": "opus",
+        "cost": 0,
+        "time": { "created": 1796119201000, "completed": 1796119208000 },
+        "tokens": {
+          "total": 15500,
+          "input": 200,
+          "output": 120,
+          "reasoning": 380,
+          "cache": { "read": 14000, "write": 800 }
+        }
+      }
+    }
+  ]
+}
