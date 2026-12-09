@@ -62,20 +62,22 @@ export interface NavigatorWatch {
   readonly final: { readonly sessionId: SessionId; readonly at: string } | null;
 }
 
-interface PendingLeadTurn {
+interface LeadTurnEnd {
   readonly endedAt: string;
+  readonly endSequence: number;
+}
+
+interface PendingLeadTurn extends LeadTurnEnd {
   readonly reply: boolean;
   readonly ceiling: boolean;
 }
 
-interface LeadProseCandidate {
-  readonly endedAt: string;
+interface LeadProseCandidate extends LeadTurnEnd {
   readonly previewless: boolean;
   readonly ifReadable: "ceiling" | "rider" | null;
 }
 
-interface LateReply {
-  readonly endedAt: string;
+interface LateReply extends LeadTurnEnd {
   readonly sessionId: SessionId;
   readonly inputs: ReadonlySet<string>;
 }
@@ -125,7 +127,7 @@ const signalOf = (event: ConstellationEvent, at: string): NavigatorSignal | null
 const trackProse = (
   watch: NavigatorWatch,
   { turn, replyWithoutPreview, replyPreviewKnown }: typeof DomainEvent.cases.TurnEnded.Type,
-  endedAt: string,
+  end: LeadTurnEnd,
   ifReadable: LeadProseCandidate["ifReadable"]
 ) => {
   const turnId = turn.id;
@@ -133,18 +135,19 @@ const trackProse = (
 
   if (
     watch.filed.has(turnId) ||
-    watch.detected.has(detectedQuestionKey({ turnId, endedAt })) ||
+    watch.detected.has(detectedQuestionKey({ turnId, endedAt: end.endedAt })) ||
     (!previewless && turn.replyPreview == null && replyPreviewKnown === true)
   )
     return watch.proseCandidates;
 
-  return new Map(watch.proseCandidates).set(turnId, { endedAt, previewless, ifReadable });
+  return new Map(watch.proseCandidates).set(turnId, { ...end, previewless, ifReadable });
 };
 
 /** A Turn end is a Session fact, not a Constellation revision. */
 export const foldEndedLeadTurn = (
   watch: NavigatorWatch,
-  event: typeof DomainEvent.cases.TurnEnded.Type
+  event: typeof DomainEvent.cases.TurnEnded.Type,
+  endSequence: number
 ): NavigatorWatch => {
   const { id, endedAt, sessionId, startedAt } = event.turn;
 
@@ -162,7 +165,8 @@ export const foldEndedLeadTurn = (
     kickoff?.ownAction
   );
 
-  const proseCandidates = trackProse(watch, event, endedAt, ifReadable);
+  const end = { endedAt, endSequence };
+  const proseCandidates = trackProse(watch, event, end, ifReadable);
 
   const next =
     kickoff === null && proseCandidates === watch.proseCandidates
@@ -172,7 +176,7 @@ export const foldEndedLeadTurn = (
   if (routine !== "empty" || reply)
     return {
       ...next,
-      pending: new Map(next.pending).set(id, { endedAt, reply, ceiling: routine === "ceiling" }),
+      pending: new Map(next.pending).set(id, { ...end, reply, ceiling: routine === "ceiling" }),
     };
 
   if (next.inFlightInputs.size === 0) return next;
@@ -180,7 +184,7 @@ export const foldEndedLeadTurn = (
   return {
     ...next,
     lateReplies: new Map(next.lateReplies).set(id, {
-      endedAt,
+      ...end,
       sessionId,
       inputs: next.inFlightInputs,
     }),
@@ -356,7 +360,12 @@ const foldReplyInput = (
 
   for (const [candidateId, candidate] of lateReplies) {
     if (candidate.sessionId === sessionId && candidate.inputs.has(id) && candidateId === turnId) {
-      pending.set(candidateId, { endedAt: candidate.endedAt, ceiling: false, reply: true });
+      pending.set(candidateId, {
+        endedAt: candidate.endedAt,
+        endSequence: candidate.endSequence,
+        ceiling: false,
+        reply: true,
+      });
       lateReplies.delete(candidateId);
     } else if (![...candidate.inputs].some((input) => inFlightInputs.has(input)))
       lateReplies.delete(candidateId);
@@ -412,16 +421,17 @@ const foldProseChecks = (
       !watch.pending.has(turnId) &&
       !watch.watched.has(turnId)
     )
-      promoted.set(turnId, { endedAt, reply: false, ceiling: candidate.ifReadable === "ceiling" });
+      promoted.set(turnId, {
+        endedAt,
+        endSequence: candidate.endSequence,
+        reply: false,
+        ceiling: candidate.ifReadable === "ceiling",
+      });
   }
 
   if (promoted.size === 0) return { ...watch, proseCandidates };
 
-  const pending = new Map(
-    [...watch.pending, ...promoted].sort(
-      ([, a], [, b]) => Date.parse(a.endedAt) - Date.parse(b.endedAt)
-    )
-  );
+  const pending = new Map([...watch.pending, ...promoted]);
 
   const lateReplies = new Map(watch.lateReplies);
 

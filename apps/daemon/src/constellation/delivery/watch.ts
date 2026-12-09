@@ -25,13 +25,20 @@ export const pendingUserQuestions = (record: ConstellationRecord) => {
  * What a Watch Turn would cover now; `key` changes whenever its inputs do.
  */
 export const watchPending = (record: ConstellationRecord) => {
-  const turnIds = [...(record.watch?.pending.keys() ?? [])];
+  const turnEnds = [...(record.watch?.pending ?? [])]
+    .sort(
+      ([, a], [, b]) =>
+        Date.parse(a.endedAt) - Date.parse(b.endedAt) || a.endSequence - b.endSequence
+    )
+    .map(([turnId, { endedAt }]) => ({ turnId, endedAt }));
+
   const signals = [...(record.watch?.signals.values() ?? [])];
   const final = record.watch?.final ?? null;
   const questions = pendingUserQuestions(record);
 
   return {
-    turnIds,
+    turnEnds,
+    turnIds: turnEnds.map(({ turnId }) => turnId),
     questions,
     signals,
     final,
@@ -140,10 +147,10 @@ export const watchPrompt = (
   const title =
     input.final === true ? "the Constellation ended" : wake || "a question for the user";
 
-  const messages = signals.flatMap(({ text }) => (text === undefined ? [] : [text]));
-  const newestMessages = messages.slice(-5);
-
-  const direct = newestMessages.map(watchMessageExcerpt);
+  // All captured signals are receipted, so each text signal needs an excerpt here.
+  const direct = signals.flatMap(({ text }) =>
+    text === undefined ? [] : [watchMessageExcerpt(text)]
+  );
 
   const questions = record.graph.openQuestions.filter((q) => q.question.to === "user");
 
@@ -172,9 +179,6 @@ export const watchPrompt = (
     "",
     ...(wake === "" ? [] : [`Wake: ${wake}.`]),
     ...(direct.length === 0 ? [] : ["Lead messages and questions from its Turn text:", ...direct]),
-    ...(messages.length > newestMessages.length
-      ? ["Earlier messages are in status with since."]
-      : []),
     input.status,
     ...(questions.length === 0
       ? []

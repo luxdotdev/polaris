@@ -547,7 +547,7 @@ const foldGraphRow = (model: ReadModel, envelope: EventEnvelope): ReadModel => {
 
   // The Sessions themselves are already loaded: only replay their effect on the Navigator.
   return DomainEvent.guards.TurnEnded(event) || DomainEvent.guards.TurnStarted(event)
-    ? foldLeadTurn(model, event)
+    ? foldLeadTurn(model, event, envelope.sequence)
     : project(model, envelope);
 };
 

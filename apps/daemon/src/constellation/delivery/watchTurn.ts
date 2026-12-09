@@ -246,10 +246,7 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
     turnId: working.id,
     prefix: {
       snapshotRevision: snapshot.mark.revision,
-      turnEnds: [...(record.watch?.pending ?? [])].map(([turnId, { endedAt }]) => ({
-        turnId,
-        endedAt,
-      })),
+      turnEnds: pending.turnEnds,
       questionKeys: pending.questions.map(({ attemptId, question }) =>
         userQuestionKey(attemptId, question.id)
       ),

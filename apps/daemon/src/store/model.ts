@@ -740,7 +740,11 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
 
 type WatchTurnEvent = Extract<DomainEvent, { _tag: "TurnEnded" | "TurnStarted" }>;
 
-export const foldLeadTurn = (model: ReadModel, event: WatchTurnEvent): ReadModel => {
+export const foldLeadTurn = (
+  model: ReadModel,
+  event: WatchTurnEvent,
+  sequence: number
+): ReadModel => {
   const { turn } = event;
   let constellations: Map<ConstellationId, ConstellationRecord> | undefined;
 
@@ -753,7 +757,7 @@ export const foldLeadTurn = (model: ReadModel, event: WatchTurnEvent): ReadModel
       continue;
 
     const watch = DomainEvent.guards.TurnEnded(event)
-      ? foldEndedLeadTurn(record.watch, event)
+      ? foldEndedLeadTurn(record.watch, event, sequence)
       : foldReopenedLeadTurn(record.watch, turn.id);
 
     if (watch !== record.watch)
@@ -792,7 +796,7 @@ export const project = (model: ReadModel, envelope: EventEnvelope): ReadModel =>
 
   const folded =
     DomainEvent.guards.TurnEnded(envelope.event) || DomainEvent.guards.TurnStarted(envelope.event)
-      ? foldLeadTurn(next, envelope.event)
+      ? foldLeadTurn(next, envelope.event, envelope.sequence)
       : next;
 
   return { ...folded, sequence: envelope.sequence };
