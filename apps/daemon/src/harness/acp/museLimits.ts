@@ -7,10 +7,21 @@ const REFRESH_MS = 5 * 60_000;
 
 const QUOTA_REFRESH_MS = 60_000;
 
-const QUOTA_ERROR = /\bAPI error 429\b[\s\S]*\bSubscription quota exhausted\b/i;
+const isQuotaError = (error: string) => {
+  const marker = /\bAPI error 429\b/i.exec(error);
+
+  return (
+    marker !== null &&
+    /\bSubscription quota exhausted\b/i.test(error.slice(marker.index + marker[0].length))
+  );
+};
 
 /** One reader per driver: account-wide readings and quota retries are shared by its sessions. */
-export const museLimitReader = (reporter: PlanLimitReporter["Service"], scope: Scope.Scope) => {
+export const museLimitReader = (
+  reporter: PlanLimitReporter["Service"],
+  scope: Scope.Scope,
+  run = runMuseUsageJson
+) => {
   let lastRead = -Infinity;
   let lastQuota = -Infinity;
   let inFlight = 0;
@@ -26,7 +37,7 @@ export const museLimitReader = (reporter: PlanLimitReporter["Service"], scope: S
     if (quota) lastQuota = now;
     inFlight += 1;
 
-    const read = runMuseUsageJson(path).pipe(
+    const read = run(path).pipe(
       Effect.tap(({ exitCode, stdout }) =>
         Effect.sync(() => {
           if (exitCode !== 0) return;
@@ -49,6 +60,6 @@ export const museLimitReader = (reporter: PlanLimitReporter["Service"], scope: S
   return {
     open: (path: string) => refresh(path, true, false),
     afterTurn: (path: string, error: string | null) =>
-      refresh(path, false, error !== null && QUOTA_ERROR.test(error)),
+      refresh(path, false, error !== null && isQuotaError(error)),
   };
 };

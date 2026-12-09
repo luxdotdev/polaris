@@ -8,6 +8,7 @@ import { HarnessEvent } from "../HarnessDriver.ts";
 import sample from "../limits/fixtures/muse-usage.json";
 import { makeAcpDriver } from "./AcpDriver.ts";
 import { MUSE } from "./harnesses.ts";
+import { museLimitReader } from "./museLimits.ts";
 import { fakeBinary } from "./testing/harness.ts";
 import { scratchMuseConfig } from "./testing/museTrust.ts";
 
@@ -34,16 +35,7 @@ const fakeMuse = () => {
         },
       ],
     },
-    prompts: [
-      { steps: [] },
-      { steps: [] },
-      quota,
-      quota,
-      {
-        steps: [],
-        error: { code: -32603, message: "API error 429: Too many requests" },
-      },
-    ],
+    prompts: [{ steps: [] }, quota],
   });
 
   const config = scratchMuseConfig(fake.dir);
@@ -121,13 +113,7 @@ test.skipIf(process.platform === "win32")(
 
             expect(yield* next).toMatchObject({ usedPercent: 20 });
 
-            yield* TestClock.adjust(299_999);
-            fake.setUsed(25);
-            yield* turn("fresh");
-            yield* Effect.promise(() => Bun.sleep(45));
-            expect(yield* Queue.size(reports)).toBe(0);
-
-            yield* TestClock.adjust(1);
+            yield* TestClock.adjust(300_000);
             fake.setUsed(30);
             yield* turn("stale");
             expect(yield* next).toMatchObject({ usedPercent: 30 });
@@ -137,13 +123,6 @@ test.skipIf(process.platform === "win32")(
 
             expect(failedTurn).toMatchObject({ value: { status: "failed" } });
             expect(yield* next).toMatchObject({ usedPercent: 100, status: "reached" });
-
-            yield* TestClock.adjust(59_999);
-            yield* turn("repeat quota");
-            yield* TestClock.adjust(1);
-            yield* turn("non-quota 429");
-            yield* Effect.promise(() => Bun.sleep(45));
-            expect(yield* Queue.size(reports)).toBe(0);
           }).pipe(Effect.provide(TestClock.layer()))
         )
       );
@@ -154,3 +133,72 @@ test.skipIf(process.platform === "win32")(
   },
   1800
 );
+
+const reader = Effect.fnUntraced(function* () {
+  const starts: Array<string> = [];
+
+  const limits = museLimitReader({ report: () => {} }, yield* Effect.scope, (path) =>
+    Effect.sync(() => {
+      starts.push(path);
+
+      return { exitCode: 0, stdout: JSON.stringify(sample), stderr: "" };
+    })
+  );
+
+  return { limits, starts };
+});
+
+test("Muse starts a quota refresh at 60 seconds but not at 59.999 seconds", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { limits, starts } = yield* reader();
+        yield* limits.open("session-a");
+        yield* limits.afterTurn("first-denial", quota.error.message);
+        expect(starts).toEqual(["session-a", "first-denial"]);
+
+        yield* TestClock.adjust(59_999);
+        yield* limits.afterTurn("too-early", quota.error.message);
+        expect(starts).toEqual(["session-a", "first-denial"]);
+
+        yield* TestClock.adjust(1);
+        yield* limits.afterTurn("generic-429", "API error 429: Too many requests");
+        expect(starts).toEqual(["session-a", "first-denial"]);
+        yield* limits.afterTurn("cooldown-ended", "api error 429:\nSUBSCRIPTION QUOTA EXHAUSTED");
+        expect(starts).toEqual(["session-a", "first-denial", "cooldown-ended"]);
+      }).pipe(Effect.provide(TestClock.layer()))
+    )
+  ));
+
+test("a normal Muse Turn refreshes limits when the previous read is five minutes old", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { limits, starts } = yield* reader();
+        yield* limits.open("session");
+        yield* TestClock.adjust(299_999);
+        yield* limits.afterTurn("fresh", null);
+        expect(starts).toEqual(["session"]);
+
+        yield* TestClock.adjust(1);
+        yield* limits.afterTurn("stale", null);
+        expect(starts).toEqual(["session", "stale"]);
+      }).pipe(Effect.provide(TestClock.layer()))
+    )
+  ));
+
+test("Muse classifies a 1 MiB non-quota diagnostic in under 50 ms", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { limits, starts } = yield* reader();
+        yield* limits.open("session");
+        const prefix = "API error 429: ";
+        const diagnostic = prefix + "x".repeat(1024 * 1024 - prefix.length);
+        const start = performance.now();
+        yield* limits.afterTurn("not-quota", diagnostic);
+        expect(performance.now() - start).toBeLessThan(50);
+        expect(starts).toEqual(["session"]);
+      }).pipe(Effect.provide(TestClock.layer()))
+    )
+  ));
