@@ -68,6 +68,7 @@ export interface SessionConfig {
   readonly harness: AcpHarness;
   readonly acquireAgent: (
     settings: SessionSettings,
+    mcpServers: ReadonlyArray<P.McpServerStdio>,
     onSpawn: (stop: Effect.Effect<void>) => Effect.Effect<void>
   ) => Effect.Effect<
     { readonly conn: AgentConnection; readonly path: string },
@@ -365,7 +366,10 @@ export const openSession = (
     const polaris = yield* acpMcpServers(config.bridge, config.toolServers ?? {}, harness, options);
     const mcpServers = [...polaris.mcpServers];
 
-    const sessionParams: P.ClientParams["session/new"] = { cwd: options.cwd, mcpServers };
+    const sessionParams: P.ClientParams["session/new"] = {
+      cwd: options.cwd,
+      mcpServers: harness.mcpLaunch === undefined ? mcpServers : [],
+    };
 
     if (
       harness.kind === "fx" &&
@@ -453,7 +457,7 @@ export const openSession = (
         const connectionScope = yield* Scope.fork(scope);
 
         const open = Effect.gen(function* () {
-          const { conn, path } = yield* config.acquireAgent(settings, onSpawn);
+          const { conn, path } = yield* config.acquireAgent(settings, mcpServers, onSpawn);
           const session = yield* openOn(conn, cursor, modeOnArgv && cursor !== null);
           const { sessionId } = session;
           configOptions = session.configOptions ?? [];
@@ -578,6 +582,11 @@ export const openSession = (
               Effect.asVoid
             );
 
+    const missingMode = () =>
+      harness.requireMode
+        ? Effect.fail(fail(`${name} did not offer the ${permissionMode} permission mode`))
+        : Effect.void;
+
     const applyPermissionMode = Effect.suspend(() => {
       const modeConfig = configOptions.find((o) => o.category === "mode" && o.type === "select");
 
@@ -588,7 +597,16 @@ export const openSession = (
           harness
         );
 
-        return setConfig(configChange(modeConfig, id));
+        if (id === null) return missingMode();
+        const change = setConfig(configChange(modeConfig, id));
+
+        return harness.requireMode
+          ? Effect.flatMap(change, () =>
+              configOptions.some((o) => o.id === modeConfig.id && o.currentValue === id)
+                ? Effect.void
+                : Effect.fail(fail(`${name} did not apply the ${permissionMode} permission mode`))
+            )
+          : change;
       }
 
       const id =
@@ -600,7 +618,9 @@ export const openSession = (
               harness
             );
 
-      if (modes === null || id === null || id === modes.currentModeId) return Effect.void;
+      if (id === null) return missingMode();
+
+      if (id === modes?.currentModeId) return Effect.void;
 
       return agent.conn
         .request("session/set_mode", {
@@ -609,9 +629,10 @@ export const openSession = (
         } satisfies P.ClientParams["session/set_mode"])
         .pipe(
           Effect.tap(() =>
-            Effect.sync(() =>
-              translator.update(null, { sessionUpdate: "current_mode_update", currentModeId: id })
-            )
+            Effect.sync(() => {
+              if (modes !== null) modes = { ...modes, currentModeId: id };
+              translator.update(null, { sessionUpdate: "current_mode_update", currentModeId: id });
+            })
           ),
           Effect.asVoid
         );
@@ -620,7 +641,9 @@ export const openSession = (
     /** Model first: a Model's effort choices can change with it. */
     const applyModel = (model: string | null, effort: string | null) =>
       Effect.suspend(() =>
-        modeOnArgv ? Effect.void : setConfig(configChange(modelOption(configOptions), model))
+        modeOnArgv
+          ? Effect.void
+          : setConfig(configChange(modelOption(configOptions, harness.modelOptionId), model))
       ).pipe(
         Effect.andThen(
           Effect.suspend(() => setConfig(configChange(effortOption(configOptions), effort)))
@@ -628,7 +651,8 @@ export const openSession = (
       );
 
     // A session mode is a second line of defence: Polaris answers requests by the mode anyway.
-    if (!modeOnArgv) yield* Effect.ignore(applyPermissionMode);
+    if (!modeOnArgv)
+      yield* harness.requireMode ? applyPermissionMode : Effect.ignore(applyPermissionMode);
     yield* applyModel(options.model, options.effort);
 
     // --- Turns -------------------------------------------------------------
@@ -732,6 +756,8 @@ export const openSession = (
 
           if (finished) return;
           yield* applyModel(input.model, input.effort);
+
+          if (harness.requireMode) yield* applyPermissionMode;
 
           // Read before the Turn starts: nothing waits between its start and `session/prompt`.
           const inlineImages =

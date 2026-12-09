@@ -90,8 +90,9 @@ describe("bench mode", () => {
     // Point the real Harnesses at binaries that don't exist, so nothing real starts.
     const missing = {
       POLARIS_OPENCODE: "/nonexistent/opencode",
-      POLARIS_ANTIGRAVITY: "/nonexistent/agy",
-      POLARIS_COPILOT: "/nonexistent/copilot",
+      ...Object.fromEntries(
+        ACP_HARNESSES.map(({ binary, binaryEnv }) => [binaryEnv, `/nonexistent/${binary}`])
+      ),
     };
 
     const saved = Object.fromEntries(Object.keys(missing).map((k) => [k, process.env[k]]));
@@ -140,7 +141,7 @@ describe("bench mode", () => {
           models: ["bench-large", "bench-small"],
         });
 
-      for (const kind of ["opencode", "antigravity", "copilot"])
+      for (const kind of ["opencode", ...ACP_HARNESSES.map(({ kind }) => kind)])
         expect(byKind[kind]).toMatchObject({ available: false });
     } finally {
       for (const [key, value] of Object.entries(saved))

@@ -4,7 +4,7 @@ Tells Clients, per Host, whether each catalogue Harness is usable (ENG-201, deci
 
 | File | Role |
 |---|---|
-| `probe.ts` | `probeHarness(entry, env)`: one Harness. `harnessBinary` finds the binary (`POLARIS_CLAUDE` / `POLARIS_CODEX` / `POLARIS_OPENCODE` / `POLARIS_ANTIGRAVITY` / `POLARIS_COPILOT` / `POLARIS_CURSOR` / `POLARIS_FX`, else absolute PATH entries), at probe time, so a Harness installed after the Daemon started is found. PATH is the user's: `polaris serve` merges their interactive login shell's PATH (and `~/.local/bin`, `~/.bun/bin`, …) into its own at start (`service/userPath.ts`), since launchd, systemd and `ssh host cmd` all start it bare. |
+| `probe.ts` | `probeHarness(entry, env)`: one Harness. `harnessBinary` finds the binary (`POLARIS_CLAUDE` / `POLARIS_CODEX` / `POLARIS_OPENCODE` / `POLARIS_ANTIGRAVITY` / `POLARIS_COPILOT` / `POLARIS_CURSOR` / `POLARIS_FX` / `POLARIS_MUSE`, else absolute PATH entries), at probe time, so a Harness installed after the Daemon started is found. PATH is the user's: `polaris serve` merges their interactive login shell's PATH (and `~/.local/bin`, `~/.bun/bin`, …) into its own at start (`service/userPath.ts`), since launchd, systemd and `ssh host cmd` all start it bare. |
 | `Availability.ts` | The `Availability` service: the cached `HostHarnesses` report and its changes. Its layer also provides `HarnessSignIn` (below). |
 | `AvailabilityRpcs.ts` | `harness.availability` and `harness.watchAvailability` share one user-access check. Without user access, they only read the cache, which starts with every Harness `unknown`. A watch also receives later reports without requesting probes. Both omit sign-in commands without user access. |
 
@@ -42,6 +42,7 @@ Each catalogue entry has a `testedVersion`, the one its driver was built and tes
 | OpenCode | `2.4.3`, the opencode the server types in `../opencode/generated/` came from | `2.4.3` | The driver speaks OpenCode 2's `/api` only (ADR 0118), so an OpenCode 1 is `outdated`. |
 | Antigravity CLI, Copilot CLI | `1.5.21`, `1.0.89` (measured) | see `../acp/README.md` | Their floors are the ACP features they need. |
 | fx | `0.0.18` (measured) | `0.0.18` | Tested with the ACP startup flags, Model listing and terminal resume. |
+| Muse Code | `1.4.28` (measured) | `1.4.28` | Tested with startup MCP settings, ACP modes and Model listing. |
 | Cursor CLI | `2026.12.01` (measured, build `2cce722`) | `2026.12.01` | The only build checked; its ACP surface (modes, MCP naming) is undocumented, so older ones aren't assumed. |
 
 ## Detecting sign-in without credentials
@@ -56,6 +57,7 @@ Each Harness reports its own sign-in state. Polaris never opens, reads or parses
 | Cursor CLI | `cursor-agent status` | "Logged in as …" (exit 0) is `ready`, "Not logged in" (also exit 0) `needs-sign-in`, else `unknown`; the email is never kept. Not run where its config directory (`$CURSOR_CONFIG_DIR`, else `~/.cursor`) doesn't exist. | ACP `session/new`. |
 | Antigravity CLI | `agy usage --json` | Exit 0 with `{"status":"SUCCESS"}` → `ready`. Exit 1 with empty stdout and the exact sign-in message on stderr → `needs-sign-in`. Anything else → `unknown`. Skipped when `~/.gemini/antigravity-cli` is absent (`needs-sign-in`). | ACP `session/new`, which starts an agent session. |
 | fx | `fx status --json` | On exit 0, a nonempty `connected_providers` list → `ready`; an empty list or the measured `auth: "missing"` with the list absent → `needs-sign-in`. Anything else → `unknown`. Availability sends the list as `connectedProviders` only if all entries validate (at most 16 ids, each `codex`, `gateway` or `grok`); otherwise null. No account or auth text is sent. | Starting the ACP agent to check credentials. |
+| Muse Code | `muse usage` | Exit 0 with a Muse Code tier line → `ready`; exit 1 with the exact not-logged-in message → `needs-sign-in`; otherwise `unknown`. No tier or usage numbers are kept. | Starting the ACP agent to check credentials. |
 | GitHub Copilot CLI (ACP) | none | Without its config directory the Harness has never run here (`needs-sign-in`); otherwise `unknown`, and an `open` that isn't signed in fails with the sign-in hint. See `../acp/README.md`. | ACP `session/new`, which starts an agent session. |
 
 Side effects, measured on macOS with Claude Code 2.1.284 and codex-cli 0.158.0:
@@ -68,6 +70,7 @@ Side effects, measured on macOS with Claude Code 2.1.284 and codex-cli 0.158.0:
 - **Antigravity CLI:** `agy --version` writes nothing, even in an empty home (1.5.21). On macOS, `agy usage --json` (1.5.25) took 2.61 s signed in and exceeded 5 s with outbound networking denied by `sandbox-exec`. Before/after metadata under `~/.gemini/antigravity-cli` showed one file added and 12 changed, including cache, logs, SQLite, and updater metadata. In an empty temporary home it exited in 276 ms with `Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.` on stderr and created 62 files under `.gemini`. The config-directory guard avoids creating those files on a fresh Host.
 - **Copilot CLI:** `--version` unpacks its package cache into `~/Library/Caches/copilot`, as every start does (1.0.89).
 - **fx:** `--version` leaves `$FX_HOME` (default `~/.fx`) untouched. On macOS, `fx status --json` (0.0.18) took 111 ms signed in; it still reported the same provider count with outbound networking denied (77 ms). The plain run changed metadata on `auth.lock` only. With a temporary home it reported `auth: "missing"` in 68–73 ms, creating `auth.lock` only if `$FX_HOME` already existed.
+- **Muse Code:** `--version` leaves `$XDG_CONFIG_HOME/muse` (default `~/.config/muse`) untouched. The probe disables the launcher’s background updates and automatic login.
 - **Cursor CLI:** `--version` writes `~/.cursor/cli-config.json`, so it runs with `CURSOR_CONFIG_DIR` on an empty scratch directory; both commands also write its compile cache under `~/Library/Caches/cursor-compile-cache`, as every start does. `status` leaves `cli-config.json` unchanged. Measured with 2026.12.01-2cce722.
 
 ## Probe subprocesses
@@ -84,7 +87,7 @@ Tests use fake binaries on PATH to check the environment, classified reports, si
 ## Cost
 
 - **On demand.** A Client with user access can start a probe through `harness.availability` or `harness.watchAvailability`. Without user access, neither can start one. Concurrent asks share a probe. No timer periodically wakes the Daemon.
-- **Antigravity CLI does not hold up other Harnesses.** The first report follows the other probes and `agy --version`, without waiting for `agy usage --json`. It carries Antigravity CLI's previous status for the same binary and version, or `unknown` until sign-in is checked. The watch publishes the updated row when usage answers or times out.
+- **Antigravity CLI and Muse Code do not hold up other Harnesses.** The first report follows their version probes without waiting for their networked usage checks. It carries each previous status for the same binary and version, or `unknown` until sign-in is checked. The watch publishes each updated row when usage answers or times out.
 - **Staleness.** A report older than `STALE_AFTER` (1 min) may miss a sign-in or install. `get(false)` answers it at once and requests a background probe; `get("when-stale")` waits for the first report (used for Suggested Reply). An explicit `get(true)` waits for the full report if a probe is due or already running. All batch requests share a one-minute minimum interval.
 - **No driver is loaded.** This module imports neither the Claude Agent SDK, the Codex bindings nor the OpenCode driver, and doesn't go through `HarnessDriver.probe` (which would load them through `lazyDriver`). `probe.test.ts` checks, in a fresh process, that probing leaves them unloaded.
 - The first report runs the local status probes in parallel per Harness. In one live run on the measured Mac, the first report reached the watch in 1.01 s and the Antigravity CLI result followed at 2.88 s. Its network check has a 5 s timeout.

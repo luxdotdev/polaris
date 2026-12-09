@@ -14,7 +14,7 @@ import {
   TracingSkillRpcs,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import { FX } from "../../harness/acp/harnesses.ts";
+import { FX, MUSE } from "../../harness/acp/harnesses.ts";
 import { SKILL_NAME } from "./name.ts";
 
 export interface SkillHome {
@@ -39,6 +39,7 @@ const FOLDERS: Readonly<Record<KnownHarnessKind, (at: SkillHome) => string>> = {
   copilot: ({ home }) => join(home, ".copilot", "skills"),
   cursor: ({ home }) => join(home, ".cursor", "skills"),
   fx: ({ home, env }) => join(FX.configDir(env, home), "skills"),
+  muse: ({ home, env }) => join(MUSE.configDir(env, home), "skills"),
 };
 
 /** The skill folders to write for `harness`; an unknown or absent one gets Claude's and Codex's. */

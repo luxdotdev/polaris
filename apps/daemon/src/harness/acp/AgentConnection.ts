@@ -62,6 +62,7 @@ export interface AgentConnection {
 export interface SpawnOptions {
   readonly harness: string;
   readonly argv: ReadonlyArray<string>;
+  readonly env?: Readonly<Record<string, string>> | undefined;
   readonly clientVersion: string;
   /** Own and stop the child process tree with this connection. */
   readonly dedicated?: boolean;
@@ -247,7 +248,7 @@ export const spawnAgent = (
 
     const agent = yield* Effect.acquireRelease(
       Effect.try({
-        try: () => spawnProcess(options.argv, options.dedicated === true),
+        try: () => spawnProcess(options.argv, options.dedicated === true, options.env),
         catch: (cause) => fail(`Failed to start ${options.argv[0]}`, cause),
       }),
       release

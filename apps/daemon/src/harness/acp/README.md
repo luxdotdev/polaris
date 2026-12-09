@@ -2,7 +2,7 @@
 
 One `HarnessDriver` (`../HarnessDriver.ts`) for every curated Harness that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP v1, stable methods only), driving the user's own, unmodified binary as an ACP agent on stdio. Linear: ENG-208; decisions in ENG-199; research in `docs/research/multi-model-harnesses.md`.
 
-Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), **GitHub Copilot CLI** (`copilot --acp`), **Cursor CLI** (`cursor-agent acp`) and **fx** (`fx acp`).
+Catalogue Harnesses on this driver: **Antigravity CLI** (`agy acp`, ADR 0118), **GitHub Copilot CLI** (`copilot --acp`), **Cursor CLI** (`cursor-agent acp`), **fx** (`fx acp`) and **Muse Code** (`muse acp`, ENG-1398).
 
 ## Files
 
@@ -74,7 +74,7 @@ On POSIX, captured identities are checked before signalling, and a short SIGTERM
 
 ## MCP servers
 
-Every session gets the Daemon's MCP servers in the `mcpServers` of `session/new`, `session/resume` and `session/load`, under the names Claude Code and Codex use, all as **stdio** entries. Stdio is the one transport every ACP agent takes (`mcpCapabilities` only adds HTTP and SSE, and Antigravity's `agy acp` declares neither), so the driver never reads that capability.
+The Daemon builds **stdio** entries under the names Claude Code and Codex use. Most Harnesses receive them in the `mcpServers` of `session/new`, `session/resume` and `session/load`. Muse Code receives them at process startup instead. The driver does not use ACP HTTP or SSE transports.
 
 | Name | Entry | When |
 |---|---|---|
@@ -83,7 +83,7 @@ Every session gets the Daemon's MCP servers in the `mcpServers` of `session/new`
 | `polaris_simulator` | bridge to the session's Simulator URL | the Host can run Simulators |
 | `polaris_desktop` | bridge to the session's computer use URL | the Host has a desktop: every tool when Ready, `request_computer_use` when Off or NeedsSetup |
 
-That is Cursor CLI, Copilot and fx; Antigravity CLI gets them all behind one gateway entry (below). A read-only session gets none (the driver refuses to open one anyway). A missing Browser, Simulator or desktop server leaves its entry out; a Constellation attachment whose entry can't be written fails the open, since a worker without its tools can't claim.
+That is Cursor CLI, Copilot and fx; Antigravity CLI gets them all behind one gateway entry (below); Muse Code gets them at launch (see its section). A read-only session gets none (the driver refuses to open one anyway). A missing Browser, Simulator or desktop server leaves its entry out; a Constellation attachment whose entry can't be written fails the open, since a worker without its tools can't claim.
 
 **fx workers.** The driver sends `_meta.fx.profileMcpServers: true` on new, resume and load for an fx session with a Worker attachment. [fx ACP](https://fx.sh/docs/using-fx/acp#mcp-servers) otherwise omits the user's profile servers even when `fx mcp list` shows them signed in. fx reads its own profile and saved sign-ins; Polaris reads neither, adds no credentials or environment variables, and still passes its own stdio entries in `mcpServers`.
 
@@ -202,6 +202,14 @@ fx sends tool summaries without ACP diffs or locations. Polaris captures Git che
 
 Availability probes `fx --version` without a scratch home. fx uses `$FX_HOME` or `~/.fx` and owns provider credentials. A credential storage or refresh refusal during initialization points the user to `fx login` on the Host. See [fx ACP measurements](../../../../../docs/research/fx-acp.md).
 
+## Muse Code
+
+Muse Code 1.4.28 ignores ACP `mcpServers`. Each Agent Session gets its own `muse acp --trust-workspace` process. Trust is required to load MCP servers and also loads the Workspace's skills and rules. Muse takes `-c mcpServers.<name>.command=<JSON string>` and a separate `.args=<JSON array>`. Browser env fields use `-c mcpServers.<name>.env.<key>="${VAR}"`, resolved from the child environment. Polaris MCP, Simulator and desktop URLs stay in private bridge files; only the paths reach argv. A fresh process for Model listing has no session MCP configuration.
+
+ACP selects `onRequest` for auto and `allowAll` for full access; the open fails if Muse cannot apply the requested mode. Muse rules can run edits and commands without asking, so supervised, auto-edits and plan are refused. When Muse does ask, Polaris only pre-approves kind `other` calls named `mcp__<server>__<tool>` on session-injected servers, limited to `polaris_desktop` and `visualize` or `verdict` on `polaris`/`polaris_<n>`. Muse may run calls without an approval request in `onRequest`.
+
+Models are listed and switched through config option `model`. Terminal handoff uses `muse resume <session id>`. The config directory is `$XDG_CONFIG_HOME/muse` or `~/.config/muse`; availability uses `muse usage` and points an unsigned-in user to `muse login`. The Daemon disables the launcher's background update and automatic login for its noninteractive runs. Constellation roles are not advertised until verified (ENG-1406); Plan Limits are tracked in ENG-1403.
+
 ## Tests
 
 - `processPerSession.slow.test.ts`: dedicated processes and argv, isolated Model listing, close and crash, and settings changes that reopen the same cursor through resume or load.
@@ -212,6 +220,7 @@ Availability probes `fx --version` without a scratch home. fx uses `$FX_HOME` or
 - `bridgeFiles.test.ts`, `../../cli/mcpBridge.test.ts`, `elicitation.test.ts`: the files' lifetime and sweep; the relay's answers, cancellation and errors; forms as questions and decisions as content.
 - `antigravity.test.ts`: frames recorded from the real `agy acp` 1.5.21 (`testing/fixtures/antigravity-turn.jsonl`: one supervised Turn with a file write, a command and two calls on a stdio `polaris` server; paths rewritten to `/repo`, user skills dropped from the command list): mode mapping, Models and effort, `/browser` hidden, which requests Polaris answers per mode and its pre-approvals, and the Turn's items. Record a new one with `POLARIS_ACP_TRACE`.
 - `antigravity.slow.test.ts`: a real agy Turn in full access with a worker's tools: `auto` mode and the effort set by config option, every request agy still sends allowed by Polaris, and `progress` through the real bridge to the Constellation. Skips without `agy`.
+- `muse.test.ts`: dedicated argv, permission modes, and MCP pre-approvals. `muse.slow.test.ts`: one real Turn through the bridge and a stdio browser fixture, skipped without `muse`.
 - `fx.test.ts`: replay the recorded ask and auto frames through the translator and permission helpers.
 - `fx.slow.test.ts`: credential setup error and an opt-in signed-in Turn (`POLARIS_E2E_FX=1`).
 - `cursor.slow.test.ts`: Cursor CLI's captured `initialize` and session on the fake agent: modes per permission mode, supervised refused, Polaris tools pre-approved and others asked, Models.
@@ -230,10 +239,10 @@ Availability probes `fx --version` without a scratch home. fx uses `$FX_HOME` or
 ## Gaps
 
 - `usage_update`'s cost and `PromptResponse.usage` (where agy reports input, output, cached and thought tokens) are ignored: `HarnessEvent` has no Usage event yet.
-- Sign-in is only known when a session starts; availability reports `unknown` for an installed Harness that has run before.
+- Sign-in is only known when a session starts for Copilot; the other ACP Harnesses have readiness probes (see `../availability/README.md`).
 - Unstable ACP methods (`session/fork`, `session/set_model`, `providers/*`) aren't used, so Fork and Model choice on Harnesses without config options are unavailable.
 - URL-mode elicitation and elicitations outside a session (`requestId`-scoped, e.g. during sign-in) aren't offered or answered.
-- Tool calls on Polaris's own servers are pre-approved only for Antigravity CLI and Cursor CLI (see MCP servers, Approvals).
+- Tool calls on Polaris's own servers are pre-approved for Antigravity CLI, Cursor CLI, fx and Muse Code (see MCP servers, Approvals).
 - The gateway is tested against the real `agy` (`antigravity.slow.test.ts`: one call runs `polaris.status`, a stdio browser fake's tool and `polaris.progress`), the bridge against Cursor CLI (`cursor.e2e.slow.test.ts`); Copilot's use of the bridge is untested.
 - Antigravity CLI: read-only stays refused. `agy acp --sandbox` in `plan` mode still wrote outside the workspace once a request was allowed (an approved `touch` outside `cwd` succeeded), so nothing but Polaris's answers would hold a Reviewer to its checkout.
 - Antigravity CLI's limits: `_meta.antigravity` carries only the plan tier (`initialize`, `session/new`), and `usage_update` only context used and size; no quota or reset time, so it reports no Plan Limits.

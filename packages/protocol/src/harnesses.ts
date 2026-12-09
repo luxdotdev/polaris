@@ -138,6 +138,17 @@ export const HARNESS_CATALOGUE = [
       docsUrl: "https://fx.sh/docs",
     },
   }),
+  entry("muse", {
+    name: "Muse Code",
+    testedVersion: "1.4.28",
+    minVersion: "1.4.28",
+    setup: {
+      install: "Muse Code isn't installed on this host. See its launcher.",
+      signIn: "Run muse login on this host to sign in.",
+      signInCommand: ["muse", "login"],
+      docsUrl: "https://api.meta.ai/muse-launcher.sh",
+    },
+  }),
 ] as const;
 
 /** The kinds this build's catalogue lists. */

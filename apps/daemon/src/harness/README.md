@@ -4,22 +4,22 @@ One driver per Harness (`claude/`, `codex/`, `opencode/`, `acp/`, and `bench/` f
 
 ## Feature parity
 
-What each Harness gets, as of ENG-1252 (Polaris 0.14.0). Declared capabilities live in `capabilities.ts`; a gap is reported false and never emulated.
+What each Harness gets, as of ENG-1398. Declared capabilities live in `capabilities.ts`; a gap is reported false and never emulated.
 
-| | Claude Code | Codex | OpenCode 2 | Antigravity CLI | Cursor CLI | Copilot | fx |
-|---|---|---|---|---|---|---| --- |
-| Driven over | Agent SDK | app-server | `/api` (2.4.3+) | ACP, `agy acp` | ACP, `cursor-agent acp` | ACP | ACP, `fx acp` |
-| Daemon tools (`polaris`, browser, desktop, simulator) | yes | yes | client-MCP WebSockets, per-session names and caller check | one stdio `polaris mcp-gateway` (search, describe, call; ENG-1065) | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` |
-| `visualize`, `polaris_desktop` pre-approved | yes | yes | by ruleset | search, describe; a call whose targets all are | yes | no | yes in ask mode |
-| Constellation worker | yes | yes | yes | yes | yes | yes | yes, except under an Auto Edits Lead |
-| Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all | supervised, auto, full access |
-| Reviewer (read-only) | yes | yes | refused | refused | refused | refused | refused |
-| Steer | yes | yes | yes | no | no | no | no |
-| Take a steer back (`RecallSteer`) | while queued (`cancel_async_message`) | no: taken in | while in the inbox (`DELETE …/inbox/{id}`) | n/a | n/a | n/a | n/a |
-| Subagents | yes | yes | child sessions | no | no | no | no |
-| Questions to the user | yes | yes | forms | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) |
-| Plan Limits | yes | yes | `/api/experimental/usage/limits` | no (tier only) | no | no | no |
-| Terminal | handoff + follow-along | live co-attach | live co-attach | handoff (`--conversation`) | none | handoff | handoff (`--resume`) |
+| | Claude Code | Codex | OpenCode 2 | Antigravity CLI | Cursor CLI | Copilot | fx | Muse Code |
+|---|---|---|---|---|---|---|---|---|
+| Driven over | Agent SDK | app-server | `/api` (2.4.3+) | ACP, `agy acp` | ACP, `cursor-agent acp` | ACP | ACP, `fx acp` | ACP, `muse acp` |
+| Daemon tools (`polaris`, browser, desktop, simulator) | yes | yes | client-MCP WebSockets, per-session names and caller check | one stdio `polaris mcp-gateway` (search, describe, call; ENG-1065) | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` | stdio via startup settings; HTTP backends via `polaris mcp-bridge` |
+| `visualize`, `polaris_desktop` pre-approved | yes | yes | by ruleset | search, describe; a call whose targets all are | yes | no | yes in ask mode | yes, when Muse asks |
+| Constellation worker | yes | yes | yes | yes | yes | yes | yes, except under an Auto Edits Lead | not yet verified |
+| Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all | supervised, auto, full access | auto, full access |
+| Reviewer (read-only) | yes | yes | refused | refused | refused | refused | refused | refused |
+| Steer | yes | yes | yes | no | no | no | no | no |
+| Take a steer back (`RecallSteer`) | while queued (`cancel_async_message`) | no: taken in | while in the inbox (`DELETE …/inbox/{id}`) | n/a | n/a | n/a | n/a | n/a |
+| Subagents | yes | yes | child sessions | no | no | no | no | no |
+| Questions to the user | yes | yes | forms | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) |
+| Plan Limits | yes | yes | `/api/experimental/usage/limits` | no (tier only) | no | no | no | no (ENG-1403) |
+| Terminal | handoff + follow-along | live co-attach | live co-attach | handoff (`--conversation`) | none | handoff | handoff (`--resume`) | handoff (`resume`) |
 
 ## `harness.commands`: Skills and Slash Commands
 
@@ -35,7 +35,7 @@ What each Harness gets, as of ENG-1252 (Polaris 0.14.0). Declared capabilities l
 | Claude Code | SDK `supportedCommands()` from a `claude` started in `cwd` with no prompt, classified against a table checked with 2.1.286 | ~0.75–0.9 s |
 | Codex | app-server `skills/list` for `cwd`, `$CODEX_HOME/prompts`, and five built-ins | ~0.7 s |
 | OpenCode | its server's `GET /api/command` and `GET /api/skill` for `cwd` | one request (plus the server's start if none runs) |
-| ACP (Antigravity, Copilot, Cursor, fx) | the latest `available_commands_update` a session in `cwd` sent | none |
+| ACP (Antigravity, Copilot, Cursor, fx, Muse Code) | the latest `available_commands_update` a session in `cwd` sent | none |
 
 Answers are cached per Harness and directory. **Nothing runs at idle**: no timers or watchers. An answer older than 60 s is served as is and read again in the background, once; `refresh` reads again before answering; concurrent askers share one listing, and a failed listing is never cached.
 

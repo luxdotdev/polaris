@@ -330,6 +330,7 @@ echo '{"connected_providers":[]}'`
       copilot: "not-installed",
       cursor: "not-installed",
       fx: "not-installed",
+      muse: "not-installed",
     });
     expect(statuses(second)).toEqual(statuses(first));
     expect(second.checkedAt).toBe(first.checkedAt);
@@ -341,11 +342,12 @@ echo '{"connected_providers":[]}'`
       copilot: "not-installed",
       cursor: "not-installed",
       fx: "not-installed",
+      muse: "not-installed",
     });
     expect(await host.probes()).toBe(2);
   });
 
-  test("the first report reaches Clients while agy usage is still waiting", async () => {
+  test("the first report reaches Clients while agy and Muse usage are still waiting", async () => {
     const host = fakeHost();
     host.signIn();
     mkdirSync(join(host.env.HOME, ".gemini", "antigravity-cli"), { recursive: true });
@@ -359,6 +361,16 @@ echo '{"connected_providers":[]}'`
        }`
     );
 
+    bunFake(
+      host.env.PATH,
+      "muse",
+      `if (process.argv[2] === "--version") console.log("Muse Code 1.4.28 (1.4.28-R10562.1)");
+       else {
+         while (!(await Bun.file("release-muse").exists())) await Bun.sleep(15);
+         console.log("Tier: Muse Code Everyday Usage");
+       }`
+    );
+
     const [first, settled] = await run(
       host.env,
       Effect.gen(function* () {
@@ -367,9 +379,13 @@ echo '{"connected_providers":[]}'`
         const first = yield* ask().pipe(Effect.timeoutOption("2 seconds"));
 
         writeFileSync(join(host.env.HOME, "release-agy"), "");
+        writeFileSync(join(host.env.HOME, "release-muse"), "");
 
         const settled = yield* rpc["harness.watchAvailability"]({}).pipe(
-          Stream.filter((report) => statuses(report).antigravity === "ready"),
+          Stream.filter(
+            (report) =>
+              statuses(report).antigravity === "ready" && statuses(report).muse === "ready"
+          ),
           Stream.runHead
         );
 
@@ -377,8 +393,12 @@ echo '{"connected_providers":[]}'`
       })
     );
 
-    expect(first).toMatchObject(Option.some({ codex: "ready", antigravity: "unknown" }));
-    expect(settled).toMatchObject(Option.some({ codex: "ready", antigravity: "ready" }));
+    expect(first).toMatchObject(
+      Option.some({ codex: "ready", antigravity: "unknown", muse: "unknown" })
+    );
+    expect(settled).toMatchObject(
+      Option.some({ codex: "ready", antigravity: "ready", muse: "ready" })
+    );
     expect(await host.probes()).toBe(1);
   });
 
@@ -545,6 +565,7 @@ echo '{"connected_providers":[]}'`
       copilot: "not-installed",
       cursor: "not-installed",
       fx: "not-installed",
+      muse: "not-installed",
     });
     expect(report.harnesses.find((h) => h.harness === "antigravity")?.version).toBe("1.5.21");
     expect(report.harnesses.find((h) => h.harness === "codex")?.version).toBe("bench");

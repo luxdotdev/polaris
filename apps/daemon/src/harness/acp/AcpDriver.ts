@@ -17,6 +17,7 @@ import { type AgentConnection, spawnAgent } from "./AgentConnection.ts";
 import { bridgeFiles } from "./bridgeFiles.ts";
 import type { AcpHarness } from "./harnesses.ts";
 import { toModels } from "./models.ts";
+import type * as P from "./protocol.ts";
 
 export interface AcpDriverOptions extends ToolServers {
   readonly harness: AcpHarness;
@@ -65,7 +66,8 @@ export const makeAcpDriver = (
 
     const startAgent = (
       extraArgs: ReadonlyArray<string> = [],
-      onSpawn?: (stop: Effect.Effect<void>) => Effect.Effect<void>
+      onSpawn?: (stop: Effect.Effect<void>) => Effect.Effect<void>,
+      mcpServers: ReadonlyArray<P.McpServerStdio> = []
     ) =>
       Effect.gen(function* () {
         const path = options.binaryPath();
@@ -73,9 +75,12 @@ export const makeAcpDriver = (
         if (path === null)
           return yield* fail(`${harness.binary} was not found on PATH; install ${name} to use it`);
 
+        const mcp = harness.mcpLaunch?.(mcpServers);
+
         const conn = yield* spawnAgent({
           harness: harness.kind,
-          argv: [path, ...harness.acpArgs, ...extraArgs],
+          argv: [path, ...harness.acpArgs, ...extraArgs, ...(mcp?.args ?? [])],
+          env: mcp?.env,
           clientVersion: options.clientVersion ?? "0.0.0",
           dedicated: harness.processPerSession === true,
           onSpawn,
@@ -111,10 +116,11 @@ export const makeAcpDriver = (
 
     const acquireAgent = (
       settings: SessionSettings,
+      mcpServers: ReadonlyArray<P.McpServerStdio>,
       onSpawn: (stop: Effect.Effect<void>) => Effect.Effect<void>
     ) =>
       harness.processPerSession
-        ? Effect.suspend(() => startAgent(harness.sessionArgs?.(settings), onSpawn))
+        ? Effect.suspend(() => startAgent(harness.sessionArgs?.(settings), onSpawn, mcpServers))
         : RcRef.get(agent).pipe(
             Effect.tap(() =>
               Effect.acquireRelease(
