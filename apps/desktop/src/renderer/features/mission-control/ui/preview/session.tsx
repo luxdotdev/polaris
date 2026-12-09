@@ -28,13 +28,20 @@ export const useWaiting = (
   );
 };
 
-export const WaitingCard = ({ item }: { readonly item: WaitingSession }) => (
+/** The request answered in place; `onClose` closes Mission Control before an action opens the session. */
+export const WaitingCard = ({
+  item,
+  onClose,
+}: {
+  readonly item: WaitingSession;
+  readonly onClose: () => void;
+}) => (
   <div
     className="rounded-row border-hairline bg-surface-raised overflow-hidden border"
     data-testid="preview-request"
     data-kind={item.requests[0]?.kind}
   >
-    <NeedsYouCard item={item} />
+    <NeedsYouCard item={item} onOpen={onClose} approveKey={false} />
   </div>
 );
 
@@ -106,7 +113,7 @@ export const SessionPreviewPane = ({
         </div>
         <Meta>{meta.join(" · ")}</Meta>
       </div>
-      {waiting === null ? null : <WaitingCard item={waiting} />}
+      {waiting === null ? null : <WaitingCard item={waiting} onClose={onClose} />}
       <Actions>
         <Action primary={waiting === null} label="Open" keys="↵" onClick={open} />
         <Action label="Open in Review" keys="⌘↵" onClick={review} />

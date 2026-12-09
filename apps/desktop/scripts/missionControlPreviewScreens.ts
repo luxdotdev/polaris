@@ -206,14 +206,39 @@ try {
     await shootCard(`preview-${theme}-session`);
   }
 
-  // Approve in place: the tab's own review command, then its toast.
+  // Narrow: the pane is hidden, so ⌘↵ on a handed-up Claim must not approve it blind.
   await appearance(page, "dark", "calm");
+  await page.setViewportSize({ width: 860, height: 900 });
+  await openCard();
+  await focusRow("Quint properties");
+  await shootCard("preview-dark-narrow");
+  await page.keyboard.press("Meta+Enter");
+  await page.waitForTimeout(1500);
+
+  if ((await page.getByText("Approved B1").count()) > 0)
+    throw new Error("narrow: ⌘↵ approved a Claim the hidden pane never showed");
+  step("narrow: ⌘↵ left the Claim unapproved");
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Approve in place: the tab's own review command, then its toast.
   await openCard();
   await focusRow("Quint properties");
   await page.getByTestId("task-approve").click();
   await page.getByText("Approved B1").waitFor({ timeout: 5000 });
   step("approve: the Daemon took it (toast 'Approved B1')");
   await shoot("preview-dark-approved");
+
+  // B1 has left Needs you: find it inside the Lead, where it reads approved.
+  await focusRow("Constellations v1");
+  await page.keyboard.press("Tab");
+  await page.getByTestId("mission-control-drill-chip").waitFor();
+  await page.keyboard.type("B1");
+  await page.waitForTimeout(300);
+  await page.locator('[data-testid="mission-control-drill-row"][data-row-id="task:B1"]').hover();
+  await page.mouse.move(700, 300, { steps: 2 });
+  await page.locator('[data-testid="mission-control-drill-row"][data-row-id="task:B1"]').hover();
+  await page.getByTestId("task-approved").waitFor({ timeout: 5000 });
+  await shootCard("preview-dark-approved-card");
 } finally {
   await app.close();
   await Promise.all([local.stop(), build.stop()]);

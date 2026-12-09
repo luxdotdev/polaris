@@ -34,7 +34,7 @@ export const Well = ({
   readonly testId?: string;
 }) => (
   <div
-    className="rounded-row border-hairline bg-surface-sunken p-panel gap-gap flex flex-col border"
+    className="rounded-row border-hairline bg-surface-raised p-panel gap-gap flex flex-col border"
     data-testid={testId}
   >
     {children}

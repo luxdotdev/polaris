@@ -21,7 +21,7 @@ import { MISSION_CONTROL_COPY } from "./copy.ts";
 import { missionItems } from "./items.ts";
 import { List } from "./list.tsx";
 import { openItem } from "./open.ts";
-import { Preview, runPreviewPrimary } from "./preview.tsx";
+import { Preview, runPreviewPrimary, usePreviewShown } from "./preview.tsx";
 import {
   DRILL_KEY_HINTS,
   DrillList,
@@ -106,6 +106,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
   const [prompt, dispatchPrompt] = useReducer(nextPrompt, INITIAL_PROMPT);
   const [focus, dispatchFocus] = useReducer(nextFocus, INITIAL_FOCUS);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
   const actions = useShellActions();
   const hosts = useApp((s) => s.hosts);
   const { items, workers } = useItems();
@@ -178,6 +179,8 @@ const Card = ({ onClose, onEscape }: CardProps) => {
   });
 
   const { drill } = control;
+
+  usePreviewShown(previewRef);
 
   useEffect(() => {
     onEscape((composing) => {
@@ -264,6 +267,7 @@ const Card = ({ onClose, onEscape }: CardProps) => {
             {list()}
           </div>
           <div
+            ref={previewRef}
             className="hidden min-w-0 flex-1 flex-col overflow-y-auto @[840px]:flex"
             data-testid="mission-control-preview"
           >

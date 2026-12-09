@@ -40,8 +40,16 @@ export interface NeedsYouHoverProps {
   readonly children: ReactElement;
 }
 
+export interface NeedsYouCardProps {
+  readonly item: WaitingSession;
+  /** Runs before an action opens the session, so an overlay showing the card can close first. */
+  readonly onOpen?: () => void;
+  /** Shows ↵ on Approve; Mission Control's ↵ opens the row instead. */
+  readonly approveKey?: boolean;
+}
+
 /** One waiting session's first request, answered in place: the hover card's body (Mission Control reuses it). */
-export const NeedsYouCard = ({ item }: { readonly item: WaitingSession }) => {
+export const NeedsYouCard = ({ item, onOpen, approveKey = true }: NeedsYouCardProps) => {
   const now = useNow(30_000);
   const { selectSession } = useShellActions();
   const theirs = useOnSharedHost(item.hostKey);
@@ -51,7 +59,11 @@ export const NeedsYouCard = ({ item }: { readonly item: WaitingSession }) => {
   if (request === undefined) return null;
   const target = { hostKey: item.hostKey, sessionId: session.id, requestId: request.id, request };
   const name = harnessHue(session.harness).name;
-  const open = () => selectSession({ hostKey: item.hostKey, sessionId: session.id });
+
+  const open = () => {
+    onOpen?.();
+    selectSession({ hostKey: item.hostKey, sessionId: session.id });
+  };
 
   if (request.kind === "secret") {
     return (
@@ -127,6 +139,7 @@ export const NeedsYouCard = ({ item }: { readonly item: WaitingSession }) => {
         ? { onAlwaysAllow: () => void approve(target, true) }
         : {})}
       onDeny={() => void deny(target, open)}
+      approveKey={approveKey}
     />
   );
 };
