@@ -4,7 +4,9 @@
  * limits past their window), `usage-one` (one token), `usage-empty`, `usage-none` (no Host reports
  * Usage), `usage-hosts` (two Hosts report Usage), `usage-sources` (six providers through
  * CodexBar on one Host, none on the other, two Claude and two Codex accounts, Claude Ultra with
- * no 5-hour window) and `appearance`. Its own chunk.
+ * no 5-hour window), `appearance`, and Product telemetry: `telemetry` (sending, DO_NOT_TRACK,
+ * offline), `telemetry-new` (held, no report yet), `telemetry-error` (the Daemon's RPCs aren't
+ * implemented) and `telemetry-notice` (Paper T2). Its own chunk.
  */
 import { Match } from "effect";
 import { createRoot } from "react-dom/client";
@@ -16,6 +18,13 @@ import { createNavigation } from "../../../routes/navigation.ts";
 import type { SettingsSection } from "../../../routes/selection.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { standInBridge } from "../../bridge.ts";
+import { AppProvider } from "../../../shell/hooks.ts";
+import {
+  NoticeScene,
+  seedTelemetryChoice,
+  telemetryAnswer,
+  telemetryHosts,
+} from "../telemetry/preview.tsx";
 import { HOSTS as NEEDS_YOU_HOSTS } from "../../needs-you/preview/fixtures.ts";
 import {
   CODEX_ONLY,
@@ -73,9 +82,16 @@ const answer = (usage: UsageQueryView | null, method: string, hostKey: string | 
     Match.orElse(() => null)
   );
 
-const bridge = (usage: UsageQueryView | null, limits: Limits): PolarisApi => ({
+const bridge = (usage: UsageQueryView | null, limits: Limits, scene: string): PolarisApi => ({
   request: (method, input) => {
     const hostKey = input !== null && "hostKey" in input ? String(input.hostKey) : null;
+    const telemetry = telemetryAnswer(scene, method, hostKey);
+
+    if (telemetry !== null) {
+      // SAFETY: the fake Daemons answer each telemetry method with that method's output.
+      return Promise.resolve(telemetry as never);
+    }
+
     const value = answer(usage, method, hostKey);
     const unset = value !== null && "unset" in value;
 
@@ -110,6 +126,10 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
       { ...base, status: { ...base.status, capabilities: [...base.status.capabilities, SOURCES] } },
       host(1),
     ]),
+    Match.when(
+      (s) => s.startsWith("telemetry"),
+      (s) => telemetryHosts(base, s)
+    ),
     Match.orElse(() => [base])
   );
 
@@ -123,7 +143,15 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
   };
 
   const navigation = createNavigation({ app: store, storage: null });
-  const section: SettingsSection = scene === "appearance" ? "appearance" : "usage";
+
+  const section: SettingsSection = Match.value(scene).pipe(
+    Match.when("appearance", () => "appearance" as const),
+    Match.when(
+      (s) => s.startsWith("telemetry"),
+      () => "telemetry" as const
+    ),
+    Match.orElse(() => "usage" as const)
+  );
 
   const limits: Limits = Match.value(scene).pipe(
     Match.whenOr("usage-heavy", "usage-hosts", () => "heavy" as const),
@@ -131,12 +159,23 @@ export const mountSettingsPreview = (root: HTMLElement, hash: string) => {
     Match.orElse(() => null)
   );
 
-  standInBridge(bridge(usage, limits));
-  navigation.actions.openSettings(section);
+  standInBridge(bridge(usage, limits, scene));
+  const value = { connection, navigation, commands: createCommandRegistry({ platform: "mac" }) };
 
-  createRoot(root).render(
-    <App value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }} />
-  );
+  if (scene.startsWith("telemetry")) seedTelemetryChoice(scene === "telemetry-notice");
+
+  if (scene === "telemetry-notice") {
+    createRoot(root).render(
+      <AppProvider value={value}>
+        <NoticeScene />
+      </AppProvider>
+    );
+
+    return connection.setDensity;
+  }
+
+  navigation.actions.openSettings(section);
+  createRoot(root).render(<App value={value} />);
 
   return connection.setDensity;
 };

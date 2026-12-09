@@ -51,6 +51,7 @@ import { useSessionChrome } from "../chrome.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
 import { SendComments } from "../../comments/index.ts";
 import { useDeveloperModeOn } from "../../settings/developerModeSync.ts";
+import { TelemetryNotice } from "../../settings/telemetry/TelemetryNotice.tsx";
 
 /** The shell's session slot props (`app/slots.tsx`). */
 export interface SessionViewProps {
@@ -291,6 +292,11 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
           <p className="px-panel text-caption text-text-subtle pb-3" data-testid="share-ended">
             {ended}
           </p>
+        )}
+        {harness === null || commenter || ended !== null ? null : (
+          <div className="px-panel pb-gap empty:hidden">
+            <TelemetryNotice />
+          </div>
         )}
         {harness === null || commenter || ended !== null ? null : (
           <SessionComposer

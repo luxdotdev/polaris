@@ -21,6 +21,7 @@ import {
   VisualsPublisher,
   SuggestedRepliesPublisher,
   DeveloperModePublisher,
+  ProductTelemetryPublisher,
 } from "../features/settings/index.ts";
 import { PullsPublisher } from "../features/pulls/index.ts";
 // Not the feature's index: that loads the Review view's chunk.
@@ -53,6 +54,7 @@ export const App = ({ value, onboarding = settled }: AppProps) => (
               <VisualsPublisher />
               <SuggestedRepliesPublisher />
               <DeveloperModePublisher />
+              <ProductTelemetryPublisher />
               <PullsPublisher />
               <CheckoutPublisher />
               <LinkedPullsPublisher />
