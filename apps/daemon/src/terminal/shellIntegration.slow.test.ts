@@ -3,7 +3,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect, Stream } from "effect";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
-import { childEnv } from "../service/childEnv.ts";
 import { hostSettings } from "../settings/index.ts";
 import { makeTerminalsWith, TerminalItem, type Terminals } from "./Terminals.ts";
 
@@ -53,7 +52,7 @@ const withShell = async (
     writeFileSync(join(nextRc, ".zprofile"), "FROM_RC=$FROM_RC-profile\n");
     writeFileSync(
       join(nextRc, ".zshrc"),
-      'FROM_RC=$FROM_RC-rc; PROMPT="zsh-fixture> "; bindkey -e; precmd() { printf "[user-hook]"; }; false\n'
+      'FROM_RC=$FROM_RC-rc; bindkey -e; precmd() { printf "[user-hook]"; }; fixture_theme() { PROMPT="zsh-fixture> "; }; precmd_functions+=(fixture_theme); false\n'
     );
     writeFileSync(join(nextRc, ".zlogin"), "FROM_RC=$FROM_RC-login\n");
     writeFileSync(join(home, ".bash_profile"), 'FROM_RC=profile; source "$HOME/.bashrc"\n');
@@ -171,6 +170,33 @@ test.skipIf(process.platform === "win32" || !zsh)(
     )
 );
 
+test.skipIf(process.platform !== "darwin" || !zsh)(
+  "zsh gives the macOS system rc the user's ZDOTDIR before it chooses HISTFILE",
+  () =>
+    withShell(zsh!, (terminals, root) =>
+      Effect.gen(function* () {
+        const readHistoryPath = (argv: Array<string> | null) =>
+          Effect.gen(function* () {
+            const pty = yield* interact(terminals, root, argv);
+            yield* pty.waitFor("zsh-fixture> ");
+            yield* pty.send('[[ $HISTFILE == "$RCS_DIR/.zsh_history" ]]; exit $?\r');
+
+            return yield* pty.waitFor("<exit ");
+          });
+
+        expect(yield* readHistoryPath([zsh!, "-l"])).toContain("<exit 0>");
+        expect(yield* readHistoryPath(null)).toContain("<exit 0>");
+      })
+    )
+);
+
+const bashMajor = (program: string) =>
+  Number(
+    Bun.spawnSync([program, "--version"])
+      .stdout.toString()
+      .match(/version (\d+)/)?.[1]
+  );
+
 const checkBash = (program: string) =>
   withShell(program, (terminals, root) =>
     Effect.gen(function* () {
@@ -194,6 +220,72 @@ test.skipIf(process.platform !== "darwin" || bash === "/bin/bash")(
   () => checkBash("/bin/bash")
 );
 
+const checkBashLogout = (program: string) =>
+  withShell(program, (terminals, root) =>
+    Effect.gen(function* () {
+      writeFileSync(
+        join(root, "home/.bash_profile"),
+        'shopt -q login_shell && printf "[native-login]"; source "$HOME/.bashrc"\n'
+      );
+      writeFileSync(join(root, "home/.bash_logout"), 'printf "[user-logout]"\n');
+      const pty = yield* interact(terminals, root);
+      const prompt = yield* pty.waitFor(mark("B"));
+      expect(prompt).toContain("[native-login]");
+      yield* pty.send("exit 7\r");
+      const output = yield* pty.waitFor("<exit 7>");
+      expect(output.match(/\[user-logout\]/g)).toHaveLength(1);
+    })
+  );
+
+test.skipIf(process.platform === "win32" || !bash)(
+  "bash runs the profile and logout in a native login shell",
+  () => checkBashLogout(bash!)
+);
+
+test.skipIf(process.platform !== "darwin" || bash === "/bin/bash")(
+  "system bash also runs the profile and logout in a native login shell",
+  () => checkBashLogout("/bin/bash")
+);
+
+test.skipIf(process.platform === "win32" || !bash)(
+  "bash loads the profile's history file, not the default file",
+  () =>
+    withShell(bash!, (terminals, root) =>
+      Effect.gen(function* () {
+        writeFileSync(join(root, "home/.bash_history"), "echo from-default-history\n");
+        writeFileSync(join(root, "home/custom-history"), "echo from-custom-history\n");
+        writeFileSync(
+          join(root, "home/.bash_profile"),
+          'source "$HOME/.bashrc"; HISTFILE="$HOME/custom-history"\n'
+        );
+        const pty = yield* interact(terminals, root);
+        yield* pty.waitFor(mark("B"));
+        const offset = pty.length();
+        yield* pty.send("history\r");
+        const output = yield* pty.waitFor(mark("B"), offset);
+        expect(output).toContain("echo from-custom-history");
+        expect(output).not.toContain("echo from-default-history");
+      })
+    )
+);
+
+test.skipIf(process.platform === "win32" || !bash || bashMajor(bash) < 5)(
+  "bash runs both exported indexed PROMPT_COMMAND entries before marking the prompt",
+  () =>
+    withShell(bash!, (terminals, root) =>
+      Effect.gen(function* () {
+        writeFileSync(
+          join(root, "home/.bashrc"),
+          'PROMPT_COMMAND=(\'printf "[first]"\' \'printf "[second]"; PS1="bash-array> "\'); export PROMPT_COMMAND\n'
+        );
+        const pty = yield* interact(terminals, root);
+        const prompt = yield* pty.waitFor("bash-array> ");
+        expect(prompt).toContain("[first][second]");
+        expect(yield* pty.waitFor(mark("B"))).toContain(`${mark("A")}bash-array> ${mark("B")}`);
+      })
+    )
+);
+
 const checkSilentRead = (pty: Effect.Success<ReturnType<typeof interact>>) =>
   Effect.gen(function* () {
     const offset = pty.length();
@@ -210,7 +302,7 @@ const checkSilentRead = (pty: Effect.Success<ReturnType<typeof interact>>) =>
   });
 
 test.skipIf(process.platform === "win32" || !fish)(
-  "fish keeps its config and marks commands, with edit reports only on fish 4+",
+  "fish keeps its config, marks commands, and does not expose silent input",
   () =>
     withShell(fish!, (terminals, root) =>
       Effect.gen(function* () {
@@ -218,12 +310,6 @@ test.skipIf(process.platform === "win32" || !fish)(
         const prompt = yield* pty.waitFor(mark("B"));
         expect(prompt).toContain("fish-fixture> ");
         expect(prompt).toContain(mark("A"));
-        const version = Bun.spawnSync([fish!, "--version"], { env: childEnv() }).stdout.toString();
-
-        const supportsEdits = !/^fish, version [1-3]\./.test(version);
-
-        if (supportsEdits) yield* checkEdits(pty);
-
         const offset = pty.length();
         yield* pty.send(`${command}; false\r`);
         const result = yield* pty.waitFor(mark("D;1"), offset);
@@ -232,8 +318,25 @@ test.skipIf(process.platform === "win32" || !fish)(
         const output = yield* pty.waitFor(mark("C"), offset);
         expectCommand(output, "fish-config", "D;1");
 
-        if (supportsEdits) yield* checkSilentRead(pty);
-        else expect(output).not.toContain("\x1b]6973;");
+        yield* checkSilentRead(pty);
+      })
+    )
+);
+
+test.skipIf(process.platform === "win32" || !fish)(
+  "fish's word erase cannot leave a stale shell report for the Client",
+  () =>
+    withShell(fish!, (terminals, root) =>
+      Effect.gen(function* () {
+        const pty = yield* interact(terminals, root);
+        yield* pty.waitFor(mark("B"));
+        const offset = pty.length();
+        yield* pty.send("printf '%s\\n' kept discarded");
+        yield* pty.waitFor("discarded", offset);
+        yield* pty.send("\x17\r");
+        const output = yield* pty.waitFor(mark("D;0"), offset);
+        expect(output).toContain("\rkept\r\n");
+        expect(output).not.toContain("\x1b]6973;");
       })
     )
 );

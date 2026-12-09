@@ -35,7 +35,17 @@ export const shellLaunch = (
         env: { ...launch.env, POLARIS_ZSH_ZDOTDIR: launch.env.ZDOTDIR, ZDOTDIR: integrationDir },
       };
     case "bash":
-      return { ...launch, command: [program, "--rcfile", join(integrationDir, "bash-rc"), "-i"] };
+      return {
+        command: [program, "--noprofile", "-il"],
+        env: {
+          ...launch.env,
+          POLARIS_BASH_INIT: join(integrationDir, "bash-rc"),
+          POLARIS_BASH_PROMPT_COMMAND: launch.env.PROMPT_COMMAND,
+          POLARIS_BASH_HISTFILE: launch.env.HISTFILE,
+          PROMPT_COMMAND: 'builtin source "$POLARIS_BASH_INIT"',
+          HISTFILE: "",
+        },
+      };
     case "fish":
       return {
         command: [

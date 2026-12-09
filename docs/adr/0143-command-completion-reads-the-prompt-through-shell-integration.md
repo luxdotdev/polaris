@@ -30,8 +30,9 @@ matched in the Desktop App, and generators run on the Host.**
   by default, and the user can turn it off for each Host. It runs alongside any integration that
   iTerm2, VS Code or Ghostty already installs. PowerShell comes later.
 - **Reading the line.** The command line is read from the xterm buffer after the OSC 133;B mark.
-  zsh and fish also send their buffer, which serves as a check. With no marks, such as after `ssh`
-  inside a Terminal or in a full-screen program, no popup appears.
+  zsh also sends its buffer as a check. Fish sends marks only because it has no hook for every
+  edit. With no marks, such as after `ssh` inside a Terminal or in a full-screen program, no popup
+  appears.
 - **Specs.** Specs come from `withfig/autocomplete` (MIT) at a pinned commit, listed in
   `ATTRIBUTION.md`. They are compiled into the Desktop App and load lazily, one command at a time.
   Users and Workspaces can't add specs, because specs are JavaScript and only code we build runs.

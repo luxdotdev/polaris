@@ -22,57 +22,31 @@ const report = String.raw`\033]${SHELL_BUFFER_OSC};${SHELL_BUFFER_KIND};%s;%s\00
 // Escape TypeScript's ${ in templates using the literal below, not a shell escape.
 const expand = "${";
 
-const zshRestore = String.raw`if [[ -v _polaris_user_zdotdir ]]; then
-  ZDOTDIR=$_polaris_user_zdotdir
-  if [[ $_polaris_user_zdotdir_type == *export* ]]; then
-    export ZDOTDIR
-  else
-    typeset +x ZDOTDIR
-  fi
+const zsh = String.raw`# ADR 0143: redirect only .zshenv; zsh must find the remaining rc files itself.
+if [[ -v POLARIS_ZSH_ZDOTDIR ]]; then
+  export ZDOTDIR=$POLARIS_ZSH_ZDOTDIR
 else
   unset ZDOTDIR
 fi
-`;
-
-const zshRc = (name: ".zshenv" | ".zprofile" | ".zshrc" | ".zlogin") => String.raw`${
-  name === ".zshenv"
-    ? String.raw`_polaris_shim=$ZDOTDIR
-if [[ -v POLARIS_ZSH_ZDOTDIR ]]; then
-  _polaris_user_zdotdir=$POLARIS_ZSH_ZDOTDIR
-  _polaris_user_zdotdir_type=export
-fi
 unset POLARIS_ZSH_ZDOTDIR
-`
-    : ""
-}${zshRestore}
-if [[ -r "${expand}ZDOTDIR-$HOME}/${name}" ]]; then
-  builtin source "${expand}ZDOTDIR-$HOME}/${name}"
+if [[ -r "${expand}ZDOTDIR-$HOME}/.zshenv" ]]; then
+  builtin source "${expand}ZDOTDIR-$HOME}/.zshenv"
 fi
-${
-  name === ".zshrc"
-    ? String.raw`builtin source "$_polaris_shim/zsh-hooks"
-`
-    : ""
-}
-${
-  name === ".zlogin"
-    ? String.raw`unset _polaris_shim _polaris_user_zdotdir _polaris_user_zdotdir_type
-`
-    : String.raw`if [[ -o rcs && -o login ]]; then
-  _polaris_user_zdotdir_type=${expand}(t)ZDOTDIR}
-  if [[ -v ZDOTDIR ]]; then
-    _polaris_user_zdotdir=$ZDOTDIR
-  else
-    unset _polaris_user_zdotdir
-  fi
-  export ZDOTDIR=$_polaris_shim
-else
-  unset _polaris_shim _polaris_user_zdotdir _polaris_user_zdotdir_type
-fi
-`
-}`;
 
-const zshHooks = String.raw`# ADR 0143
+if [[ ! -o rcs || ! -o interactive ]]; then return 0; fi
+
+_polaris_wrap_prompt() {
+  local left=$'%{${a}\007%}' right=$'%{${b}\007%}'
+  [[ -o promptpercent && ${expand}(t)PROMPT} != *readonly* ]] || return 1
+  [[ $PROMPT != "$left"*"$right" ]] || return 1
+  PROMPT=$left${expand}${expand}PROMPT#"$left"}%"$right"}$right
+}
+_polaris_line_init() {
+  [[ $CONTEXT == start ]] || return 0
+  # A later precmd hook can replace PS1 on the first prompt.
+  if _polaris_wrap_prompt; then zle reset-prompt; fi
+}
+
 _polaris_preexec() {
   _polaris_running=1
   builtin printf '${c}\007'
@@ -84,14 +58,7 @@ _polaris_precmd() {
     unset _polaris_running
   fi
   unset _polaris_last_buffer _polaris_last_cursor
-  local left=$'%{${a}\007%}' right=$'%{${b}\007%}'
-  if [[ ${expand}(t)PROMPT} != *readonly* ]]; then
-    PROMPT=${expand}${expand}PROMPT#"$left"}%"$right"}
-    if [[ -o promptpercent ]]; then
-      PROMPT=$left$PROMPT$right
-    fi
-  fi
-  return 0
+  _polaris_wrap_prompt || :
 }
 _polaris_redraw() {
   [[ $CONTEXT == start ]] || return 0
@@ -101,18 +68,38 @@ _polaris_redraw() {
   encoded=$(builtin printf %s "$BUFFER" | "$_polaris_base64" | /usr/bin/tr -d '\n') || return 0
   builtin printf '${report}' "$CURSOR" "$encoded"
 }
-autoload -Uz add-zsh-hook add-zle-hook-widget
-add-zsh-hook precmd _polaris_precmd
-add-zsh-hook preexec _polaris_preexec
-for _polaris_base64 in /usr/bin/base64 /bin/base64; do
-  if [[ -x $_polaris_base64 ]]; then
-    add-zle-hook-widget line-pre-redraw _polaris_redraw
-    break
-  fi
-done
+_polaris_first_prompt() {
+  add-zsh-hook -d precmd _polaris_first_prompt
+  # Register after the user and system rc files have populated their hook lists.
+  add-zsh-hook precmd _polaris_precmd
+  add-zsh-hook preexec _polaris_preexec
+  autoload -Uz add-zle-hook-widget
+  add-zle-hook-widget line-init _polaris_line_init
+  for _polaris_base64 in /usr/bin/base64 /bin/base64; do
+    if [[ -x $_polaris_base64 ]]; then
+      add-zle-hook-widget line-pre-redraw _polaris_redraw
+      break
+    fi
+  done
+  _polaris_precmd
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _polaris_first_prompt
 `;
 
-const bash = String.raw`# ADR 0143: Bash ignores --rcfile in a login shell; read its profile sequence here.
+const bash = String.raw`# ADR 0143: Bash calls this once, from PROMPT_COMMAND in a real login shell.
+if [[ -n ${expand}POLARIS_BASH_PROMPT_COMMAND+x} ]]; then
+  export PROMPT_COMMAND=$POLARIS_BASH_PROMPT_COMMAND
+else
+  unset PROMPT_COMMAND
+fi
+if [[ -n ${expand}POLARIS_BASH_HISTFILE+x} ]]; then
+  export HISTFILE=$POLARIS_BASH_HISTFILE
+else
+  unset HISTFILE
+  HISTFILE=~/.bash_history
+fi
+unset POLARIS_BASH_INIT POLARIS_BASH_PROMPT_COMMAND POLARIS_BASH_HISTFILE
 if [[ -r /etc/profile ]]; then builtin source /etc/profile; fi
 for _polaris_profile in ~/.bash_profile ~/.bash_login ~/.profile; do
   if [[ -f $_polaris_profile && -r $_polaris_profile ]]; then
@@ -121,13 +108,15 @@ for _polaris_profile in ~/.bash_profile ~/.bash_login ~/.profile; do
   fi
 done
 unset _polaris_profile
+# Bash already attempted to load the empty launch HISTFILE before the first prompt.
+if [[ -n ${expand}HISTFILE-} && -r $HISTFILE ]]; then builtin history -r "$HISTFILE"; fi
 
 _polaris_preexec() {
   _polaris_running=1
   builtin printf '${c}\007'
 }
 _polaris_debug() {
-  if [[ ${expand}_polaris_armed-} == 1 && $BASH_COMMAND != _polaris_before_prompt\ * ]]; then
+  if [[ -z ${expand}_polaris_bootstrapping-} && ${expand}_polaris_armed-} == 1 && $BASH_COMMAND != _polaris_before_prompt\ * ]]; then
     _polaris_armed=0
     _polaris_preexec
   fi
@@ -173,7 +162,7 @@ if declare -F __bp_install >/dev/null && declare -p preexec_functions precmd_fun
   precmd_functions+=(_polaris_prompt)
 elif (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
   _polaris_modern=1
-  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a '* ]]; then
+  if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) =~ ^declare[[:space:]]-[^[:space:]]*a[^[:space:]]*[[:space:]] ]]; then
     PROMPT_COMMAND+=(_polaris_prompt)
   else
     PROMPT_COMMAND="${expand}PROMPT_COMMAND-}"$'\n''_polaris_prompt'
@@ -185,6 +174,13 @@ else
   fi
   PROMPT_COMMAND="${expand}PROMPT_COMMAND-}"$'\n''_polaris_prompt'
 fi
+
+# Bash selected the bootstrap before reading the prompt entries; run them for this first prompt.
+_polaris_bootstrapping=1
+for _polaris_entry in "${expand}PROMPT_COMMAND[@]}"; do
+  if [[ -n $_polaris_entry ]]; then builtin eval "$_polaris_entry"; fi
+done
+unset _polaris_entry _polaris_bootstrapping
 `;
 
 const fish = String.raw`# ADR 0143
@@ -193,7 +189,6 @@ function _polaris_fish_a --on-event fish_prompt
 end
 
 function _polaris_fish_c --on-event fish_preexec
-    set -e _polaris_fish_editing
     printf '${c}\007'
 end
 
@@ -201,72 +196,16 @@ function _polaris_fish_d --on-event fish_postexec
     printf '${d};%s\007' $status
 end
 
-function _polaris_fish_report
-    # A nested reader, for example read -s, is not the command prompt.
-    set -q _polaris_fish_editing; or return 0
-    set -l cursor (commandline --cursor)
-    set -l raw (commandline --current-buffer | string collect -N)
-    string match -rq '(?s)\A(?<buffer>.*)\n\z' -- "$raw"; or return 0
-    set -l encoded (printf %s "$buffer" | $_polaris_fish_base64 | string join '')
-    printf '${report}' "$cursor" "$encoded"
-end
-
-function _polaris_fish_bind --argument-names mode key action
-    # Only augment the known stock binding, never a user's binding or a custom preset.
-    if bind --user --silent --mode $mode -- "$key" >/dev/null
-        return
-    end
-    set -l stock (bind --preset --silent --mode $mode -- "$key")
-    set -l escaped (string escape -- "$key")
-    set -l prefix 'bind --preset '
-    if test "$mode" != default
-        set prefix "$prefix-M $mode "
-    end
-    if test "$stock" != "$prefix$escaped $action"
-        return
-    end
-    bind --preset --mode $mode -- "$key" $action _polaris_fish_report
-end
-
-for candidate in /usr/bin/base64 /bin/base64
-    if test -x "$candidate"
-        set -g _polaris_fish_base64 $candidate
-        break
-    end
-end
-
 if functions -c fish_prompt _polaris_fish_user_prompt
     function fish_prompt
         _polaris_fish_user_prompt
         printf '${b}\007'
-        set -g _polaris_fish_editing 1
-    end
-end
-
-function _polaris_fish_bind_defaults --on-event fish_prompt
-    functions -e _polaris_fish_bind_defaults
-    # Fish before 4.0 cannot mix an input function with a shell callback in a binding.
-    if not set -q _polaris_fish_base64; or string match -rq '^[1-3]\.' -- $version
-        return
-    end
-    for mode in default insert
-        _polaris_fish_bind $mode '' self-insert
-        _polaris_fish_bind $mode backspace backward-delete-char
-        _polaris_fish_bind $mode delete delete-char
-        _polaris_fish_bind $mode left backward-char
-        _polaris_fish_bind $mode right forward-char
-        _polaris_fish_bind $mode ctrl-u backward-kill-line
-        _polaris_fish_bind $mode tab complete
     end
 end
 `;
 
 export const integrationScripts = {
-  ".zshenv": zshRc(".zshenv"),
-  ".zprofile": zshRc(".zprofile"),
-  ".zshrc": zshRc(".zshrc"),
-  ".zlogin": zshRc(".zlogin"),
-  "zsh-hooks": zshHooks,
+  ".zshenv": zsh,
   "bash-rc": bash,
   "fish-init": fish,
 };
