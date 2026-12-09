@@ -23,7 +23,7 @@ import { deliverWatch } from "./watchTurn.ts";
 
 test("a Watch receipts only the bounded page of signals it renders", async () => {
   const w = world(":memory:", { canSteer: false });
-  const labels = Array.from({ length: 36 }, (_, index) => `Budget item ${index}:`);
+  const labels = Array.from({ length: 1_500 }, (_, index) => `Budget item ${index}:`);
 
   await w.run(
     Effect.gen(function* () {
@@ -31,7 +31,7 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
       const store = yield* EventStore;
       const target = MessageTarget.cases.Navigator.make({});
 
-      for (const label of labels) yield* message(lead, target, `${label} ${'茶"'.repeat(1_400)}`);
+      for (const label of labels) yield* message(lead, target, `${label} ${'茶"'.repeat(72)}`);
 
       const question = "Which delivery option should we use?";
       yield* (yield* Constellations).command(
@@ -43,7 +43,7 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
       yield* advance(2000);
       const received: string[] = [];
 
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < labels.length; i++) {
         const watch = watches(w)[i];
 
         if (watch === undefined) break;

@@ -1101,7 +1101,7 @@ module constellations_property_test {
   run detectsWatchTurnAfterReleaseTest = navigated.then(leadTurnEnd(1)).then(setState("completed")).then(watch)
     .then(commit(OWNER, forgedWatch(view, log.length(), Set(1)))).expect(not(watchTurnsValid) and not(safety))
   run detectsWatchThatStartedNoTurnTest = navigated.then(leadTurnEnd(1))
-    .then(commit(OWNER, [NavigatorWatched({ navigator: 3, turns: Set(1), steered: false, watch: 8, at: DIGEST_CEILING, retry: -1 })])).expect(not(watchTurnsValid))
+    .then(commit(OWNER, [NavigatorWatched({ navigator: 3, turns: Set(1), steered: false, watch: 8, at: DIGEST_CEILING, retry: -1, page: wholeWatch })])).expect(not(watchTurnsValid))
   run detectsSteerReceiptWithNoMatchingIntentTest = navigated.then(leadTurnEnd(1))
     .then(prepareWatchSteer(4, 9, DIGEST_CEILING))
     .then(commit(OWNER, [WatchSteerSettled({ key: { id: 5, navigator: 3, turn: 9, turns: Set(1) }, outcome: "accepted" })]))

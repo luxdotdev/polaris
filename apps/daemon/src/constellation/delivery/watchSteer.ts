@@ -41,7 +41,9 @@ type WatchedEvent = Extract<ConstellationEvent, { _tag: "NavigatorWatched" }>;
 
 const watched = ConstellationEvent.cases.NavigatorWatched;
 
-type PageFields = Pick<WatchedEvent, "more">;
+interface PageFields {
+  more?: true;
+}
 
 const prepare = Effect.fnUntraced(function* (record: ConstellationRecord, input: SteerInput) {
   const store = yield* EventStore;

@@ -19,7 +19,9 @@ import {
 
 const E = DomainEvent.cases;
 
-type PageFields = Pick<typeof E.NavigatorWatched.Type, "more">;
+interface PageFields {
+  more?: true;
+}
 
 setDefaultTimeout(600_000);
 
