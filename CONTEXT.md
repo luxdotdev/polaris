@@ -184,7 +184,7 @@ _Avoid_: Artifact, widget, render, canvas
 
 **Goal**:
 A standing objective one Agent Session's Harness pursues across Turns until it is met, paused or cleared, as with Codex's and Claude Code's `/goal`.
-_Avoid_: Task (a Constellation's unit of work), objective, mission
+_Avoid_: Task (a Constellation's unit of work), objective, mission (as a word for a Goal; Mission Control is a surface)
 
 **Origin**:
 An Agent Session that wrote code, with the Turns in it that wrote it: what a line or commit traces back to, whoever made the commit. A line can have several Origins. UI copy says "session" ("1 session").
@@ -234,6 +234,10 @@ _Avoid_: Errored, dead
 **Limited**:
 The state of an Agent Session whose Harness stopped a Turn at a usage limit; the Turn is Interrupted, and Continue picks it up once the limit resets, or Polaris does if the user turned on Resume at reset.
 _Avoid_: Rate limited, throttled, out of credits, or Failed for a usage limit
+
+**Unseen**:
+An Agent Session whose Turn ended (Idle, Failed or Limited) since the user last looked at it on any Client; looking at it marks it seen everywhere. Not a Session State: a session is Idle and Unseen at once.
+_Avoid_: Unread, new, done, complete
 
 **Archived**:
 The state of an Agent Session the user has put away after reviewing or merging its work, or that Polaris put away after it sat Dormant with no activity for the Host's auto-archive period; there is no "Done".
@@ -469,8 +473,12 @@ One change that tab completion suggests near the cursor (an insertion, replaceme
 _Avoid_: Next edit suggestion, NES, ghost edit, autocomplete
 
 **Command Palette**:
-The searchable list of every command in the Desktop App, opened with ⌘⇧P; a surface of its own, separate from the jump menu.
+The searchable list of every command in the Desktop App, opened with ⌘⇧P; a surface of its own, separate from Mission Control.
 _Avoid_: Command menu, action bar
+
+**Mission Control**:
+The one place to go anywhere in Polaris, opened with ⌘K: every Agent Session, Workspace, Constellation, review item, Host and settings page, with the places that need the user put first before anything is typed. It goes places; commands belong to the Command Palette.
+_Avoid_: Jump menu, quick open, search, Find
 
 **Data**:
 The view for browsing and querying the Data Sources of the selected Agent Session's checkout, and for inspecting the Queries its agents ran.
