@@ -44,7 +44,7 @@ const socketPath = () => join(home, "daemon.sock");
 
 /** A request line for the fixture Daemon (see fixtures/terminal-daemon.ts). */
 interface FixtureRequest {
-  readonly op: "info" | "open" | "input" | "resize" | "read" | "list";
+  readonly op: "info" | "open" | "input" | "resize" | "read" | "list" | "environment";
   readonly id?: string;
   readonly cwd?: string;
   readonly text?: string;
@@ -137,7 +137,7 @@ const start = async (version: string) => {
 
 describe("terminals across Daemon restarts", () => {
   posixTest("execve, which Windows upgrades don't use (ADR 0060)")(
-    "an execve upgrade keeps the shell, its scrollback, input, resize and exit code",
+    "an execve upgrade keeps the shell, its environment policy, scrollback, input, resize and exit code",
     async () => {
       await start("1.0.0");
       const id = await call({ op: "open", cwd: home }, Schema.String);
@@ -163,6 +163,8 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
 
       expect(status).toMatchObject({ state: "done", pid: daemon!.pid });
       expect(await call({ op: "info" }, Info)).toMatchObject({ version: "2.0.0", adopted: true });
+
+      expect(await call({ op: "environment", id }, Schema.String)).toBe("user");
 
       // Same terminal id, scrollback replayed, same shell with its variables.
       expect(await call({ op: "read", id }, Schema.String)).toContain(`ready-${shellPid}`);

@@ -38,6 +38,7 @@ const Request = Schema.Union([
     rows: Schema.Number,
   }),
   Schema.Struct({ op: Schema.Literal("read"), id: TerminalId }),
+  Schema.Struct({ op: Schema.Literal("environment"), id: TerminalId }),
   Schema.Struct({ op: Schema.Literal("list") }),
 ]).pipe(Schema.toTaggedUnion("op"));
 
@@ -92,6 +93,7 @@ const program = Effect.gen(function* () {
     resize: ({ id, cols, rows }) =>
       terminals.resize(id, cols, rows).pipe(Effect.as("ok"), Effect.orDie),
     read: ({ id }) => read(id),
+    environment: ({ id }) => terminals.completionEnvironment(id).pipe(Effect.orDie),
     list: () => terminals.list,
   });
 

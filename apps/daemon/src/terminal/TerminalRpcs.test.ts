@@ -10,8 +10,6 @@ import {
   ReviewCheckoutId,
   ReviewSubject,
   TerminalAttach,
-  TerminalId,
-  Unsupported,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Layer, Stream } from "effect";
@@ -118,24 +116,63 @@ const envIn = (checkout: string, cwds: ReadonlyArray<string>) =>
     )
   );
 
-test("completion generation is unavailable while the Daemon only has the stub", async () => {
-  const error = await Effect.runPromise(
+test("completion keeps the stricter environment of the Terminal and generator cwd", async () => {
+  Object.assign(process.env, AMBIENT);
+  const root = tempDir("polaris-completion-env-");
+  cleanup.push(root);
+  const checkout = join(root, "review");
+  mkdirSync(checkout);
+  const linked = join(root, "review-link");
+  symlinkSync(checkout, linked, "junction");
+
+  const [repositoryOutside, userInside, userOutside] = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
+        const store = yield* EventStore;
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.ReviewCheckoutOpened.make({ checkout: checkoutAt(checkout) }),
+            ]),
+        });
         const client = yield* RpcTest.makeClient(TerminalRpcs);
 
-        return yield* Effect.flip(
-          client["terminal.completionGenerate"]({
-            terminalId: TerminalId.make("terminal-1"),
-            cwd: "/repo",
-            script: ["git", "branch"],
-          })
-        );
+        const open = (cwd: string) =>
+          client["terminal.open"]({
+            cwd,
+            cols: 80,
+            rows: 24,
+            argv: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+          });
+
+        const repo = yield* open(checkout);
+        const user = yield* open(root);
+
+        const script = [
+          process.execPath,
+          "--no-env-file",
+          "-e",
+          "console.log(JSON.stringify(process.env))",
+        ];
+
+        return yield* Effect.all([
+          client["terminal.completionGenerate"]({ ...repo, cwd: root, script }),
+          client["terminal.completionGenerate"]({ ...user, cwd: linked, script }),
+          client["terminal.completionGenerate"]({ ...user, cwd: root, script }),
+        ]);
       }).pipe(Effect.provide(terminalLayer))
     )
   );
 
-  expect(error).toEqual(new Unsupported({ capability: "terminal.completion" }));
+  for (const value of Object.values(AMBIENT)) {
+    expect(repositoryOutside.stdout).not.toContain(value);
+    expect(userInside.stdout).not.toContain(value);
+    expect(userOutside.stdout).toContain(value);
+  }
+
+  expect(repositoryOutside.stdout).toContain('"TERM":"xterm-256color"');
+  expect(userInside.stdout).toContain('"TERM":"xterm-256color"');
 });
 
 describe("terminal.open", () => {
