@@ -60,6 +60,12 @@ export const Scenario = Schema.Struct({
   toolShell: Schema.optional(Schema.String),
   /** A JSON-RPC error `session/new` answers with (e.g. auth required). */
   newSessionError: Schema.optional(Schema.Struct({ code: Schema.Int, message: Schema.String })),
+  /** A config choice the agent advertises but refuses to apply. */
+  refuseConfigValue: Schema.optional(Schema.String),
+  staleConfigValue: Schema.optional(Schema.String),
+  listedSessions: Schema.optional(
+    Schema.Array(Schema.Struct({ sessionId: Schema.String, cwd: Schema.String }))
+  ),
   sessionId: Schema.optional(Schema.String),
   fxJournal: Schema.optional(Schema.Boolean),
   /** `modes` and `configOptions` the session starts with. */
@@ -364,8 +370,14 @@ const prompt = async (id: string | number | undefined) => {
 };
 
 const setConfigOption = (message: Received) => {
+  if (
+    scenario.refuseConfigValue !== undefined &&
+    message.params?.value === scenario.refuseConfigValue
+  )
+    return send({ id: message.id, error: { code: -32602, message: "config change refused" } });
+
   const configOptions = (scenario.setup?.configOptions ?? []).map((option) =>
-    option.id === message.params?.configId
+    option.id === message.params?.configId && message.params?.value !== scenario.staleConfigValue
       ? { ...option, currentValue: message.params?.value }
       : option
   );
@@ -419,6 +431,7 @@ const handlers = {
     send({ id: m.id, result: { ...scenario.setup } });
   },
   "session/resume": (m) => void resumeSession(m),
+  "session/list": (m) => send({ id: m.id, result: { sessions: scenario.listedSessions ?? [] } }),
   "session/close": (m) => send({ id: m.id, result: {} }),
   "session/set_mode": (m) => send({ id: m.id, result: {} }),
   "session/set_config_option": setConfigOption,

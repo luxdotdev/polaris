@@ -204,6 +204,27 @@ const Matrix = ({
   );
 };
 
+const SetupInstructions = ({ groups }: { readonly groups: ReadonlyArray<HarnessGroup> }) => {
+  const instructions = groups.flatMap((group) =>
+    group.rows.flatMap((row) =>
+      row.setupInstruction === null ? [] : [{ key: `${group.kind}@${row.hostKey}`, row }]
+    )
+  );
+
+  if (instructions.length === 0) return null;
+
+  return (
+    <SettingsWell role="group" aria-label="Harness setup">
+      {instructions.map(({ key, row }) => (
+        <div key={key} className="px-panel py-[calc(var(--spacing-gap)+4px)]">
+          <p className="text-body text-text-default wrap-anywhere">{row.hostLabel}</p>
+          <p className="text-caption text-text-subtle wrap-anywhere">{row.setupInstruction}</p>
+        </div>
+      ))}
+    </SettingsWell>
+  );
+};
+
 /** The matrix, each cell needing sign-in with its own button; the terminal opens under it. */
 export const ReadinessCard = ({
   groups,
@@ -232,6 +253,7 @@ export const ReadinessCard = ({
         signingIn={signingIn}
         onSignIn={setSigningIn}
       />
+      <SetupInstructions groups={groups} />
       {signingIn === null ? null : (
         <SettingsWell
           key={`${signingIn.harness}@${signingIn.hostKey}`}

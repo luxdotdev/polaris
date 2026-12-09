@@ -125,6 +125,19 @@ describe("Harness options", () => {
     });
   });
 
+  test("Muse setup copy doesn't send users to a nonexistent guide", () => {
+    const [missing] = harnessOptions(report(probe("muse", "not-installed")), []);
+    const [outdated] = harnessOptions(report(probe("muse", "outdated", "1.4.27")), []);
+
+    expect(missing).toMatchObject({
+      setupLine:
+        "Install Muse Code on this host with Meta's launcher at api.meta.ai/muse-launcher.sh.",
+      docsUrl: null,
+    });
+    expect(outdated?.docsUrl).toBeNull();
+    expect(outdated?.setupLine).toEndWith("Update it on this host.");
+  });
+
   test("needs sign-in carries its own sign-in; outdated says what to do", () => {
     const [signIn, outdated] = harnessOptions(
       report(probe(first.kind, "needs-sign-in"), probe(second.kind, "outdated", "1.4.0")),

@@ -20,7 +20,10 @@ export const choices = (option: P.ConfigOption): ReadonlyArray<SelectOption> =>
 const select = (options: ReadonlyArray<P.ConfigOption>, category: string) =>
   options.find((option) => option.category === category && option.type === "select");
 
-export const modelOption = (options: ReadonlyArray<P.ConfigOption>) => select(options, "model");
+export const modelOption = (options: ReadonlyArray<P.ConfigOption>, id?: string) =>
+  id === undefined
+    ? select(options, "model")
+    : options.find((option) => option.id === id && option.type === "select");
 
 export const effortOption = (options: ReadonlyArray<P.ConfigOption>) =>
   select(options, "thought_level");
@@ -33,10 +36,7 @@ export const toModels = (
   options: ReadonlyArray<P.ConfigOption>,
   modelOptionId?: string
 ): ReadonlyArray<Model> => {
-  const model =
-    modelOptionId === undefined
-      ? modelOption(options)
-      : options.find((option) => option.id === modelOptionId && option.type === "select");
+  const model = modelOption(options, modelOptionId);
 
   if (model === undefined) return [];
   const effort = effortOption(options);

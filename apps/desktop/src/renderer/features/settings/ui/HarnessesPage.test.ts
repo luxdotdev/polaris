@@ -71,7 +71,7 @@ test("only harnesses on some host get a defaults card", () => {
   expect(groups.filter(installedSomewhere).map((g) => g.kind)).toEqual(["claude", "codex"]);
 });
 
-test("unknown sign-in shows defaults but only opening Model requests a listing", async () => {
+const mount = async (harnesses: ReadonlyArray<Plain<HarnessAvailability>>) => {
   const fake = installFakeBridge();
   const local = hostView("defaults-host");
   const away = hostView("offline-host", "offline");
@@ -84,10 +84,7 @@ test("unknown sign-in shows defaults but only opening Model requests a listing",
     ],
   }));
 
-  fake.answerOk("harness.availability", {
-    harnesses: [availability("fx", "unknown"), availability("copilot", "needs-sign-in")],
-    checkedAt: "2026-10-30T00:00:00Z",
-  });
+  fake.answerOk("harness.availability", { harnesses, checkedAt: "2026-10-30T00:00:00Z" });
   fake.refuse("harness.models", { code: "Unavailable", message: "No models from this fixture" });
 
   const page = render(
@@ -111,6 +108,33 @@ test("unknown sign-in shows defaults but only opening Model requests a listing",
   );
 
   await act(async () => undefined);
+
+  return { fake, page };
+};
+
+test.each([
+  ["not-installed", "Install"],
+  ["outdated", "Update"],
+] as const)("Muse Code %s shows host setup text, not an action", async (status, verb) => {
+  const { page } = await mount([availability("muse", status)]);
+  const setup = within(page.getByRole("group", { name: "Harness setup" }));
+
+  expect(setup.getByText("defaults-host").textContent).toBe("defaults-host");
+  expect(setup.queryByText("offline-host")).toBeNull();
+  expect(
+    setup.queryByText(
+      `${verb} Muse Code on this host with Meta's launcher at api.meta.ai/muse-launcher.sh.`
+    )
+  ).not.toBeNull();
+  expect(page.queryByRole("button", { name: /open (muse code's )?setup guide/i })).toBeNull();
+  expect(page.queryByRole("link", { name: /launcher|setup guide/i })).toBeNull();
+});
+
+test("unknown sign-in shows defaults but only opening Model requests a listing", async () => {
+  const { fake, page } = await mount([
+    availability("fx", "unknown"),
+    availability("copilot", "needs-sign-in"),
+  ]);
 
   const fx = within(page.getByLabelText("fx"));
   const copilot = within(page.getByLabelText("GitHub Copilot CLI"));

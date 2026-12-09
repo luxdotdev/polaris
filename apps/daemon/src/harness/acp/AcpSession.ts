@@ -46,6 +46,8 @@ import type { FxCommandOutput } from "./fxCommandResult.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
+import { musePreApprovalServers } from "./museMcp.ts";
+import { requireMuseCursor, requireMuseWorkspace } from "./museTrust.ts";
 import {
   allowOnce,
   approvalKind,
@@ -68,6 +70,7 @@ export interface SessionConfig {
   readonly harness: AcpHarness;
   readonly acquireAgent: (
     settings: SessionSettings,
+    mcpServers: ReadonlyArray<P.McpServerStdio>,
     onSpawn: (stop: Effect.Effect<void>) => Effect.Effect<void>
   ) => Effect.Effect<
     { readonly conn: AgentConnection; readonly path: string },
@@ -363,26 +366,56 @@ export const openSession = (
     // --- Start or resume -------------------------------------------------
     // Rebuilt on every open: a resumed session gets its MCP servers and context again.
     const polaris = yield* acpMcpServers(config.bridge, config.toolServers ?? {}, harness, options);
-    const mcpServers = [...polaris.mcpServers];
 
-    const sessionParams: P.ClientParams["session/new"] = { cwd: options.cwd, mcpServers };
+    const mcpServers = yield* Effect.forEach(polaris.mcpServers, (server) =>
+      harness.mcpLaunch !== undefined && server.env.length > 0
+        ? config.bridge
+            .holdStdio(options.sessionId, server)
+            .pipe(
+              Effect.mapError(() => fail("Could not write the MCP server's private launch file"))
+            )
+        : Effect.succeed(server)
+    );
 
-    if (
-      harness.kind === "fx" &&
-      sessionAttachments(options).some((attachment) => attachment.role === "Worker")
-    )
-      sessionParams._meta = { fx: { profileMcpServers: true } };
+    const sessionParamsFor = (cwd: string): P.ClientParams["session/new"] => ({
+      cwd,
+      mcpServers: harness.mcpLaunch === undefined ? mcpServers : [],
+      ...(harness.kind === "fx" &&
+        sessionAttachments(options).some((attachment) => attachment.role === "Worker") && {
+          _meta: { fx: { profileMcpServers: true } },
+        }),
+    });
 
-    injected = new Set(mcpServers.map((server) => server.name));
+    const injectedNames = mcpServers.map((server) => server.name);
+    const isMuse = harness.kind === "muse";
+    const museWorkspace = isMuse ? requireMuseWorkspace(options.cwd) : Effect.succeed(options.cwd);
 
-    const openOn = (conn: AgentConnection, cursor: string | null, requireResume: boolean) =>
+    const confirmWorkspace = (cwd: string) =>
+      Effect.flatMap(museWorkspace, (current) =>
+        current === cwd ? Effect.void : Effect.fail(fail("This folder changed. Try again."))
+      );
+
+    const prepareOpen = (conn: AgentConnection, cwd: string, cursor: string | null) =>
       Effect.gen(function* () {
+        injected = isMuse ? yield* musePreApprovalServers(injectedNames) : new Set(injectedNames);
+
+        if (!isMuse) return;
+
+        if (cursor !== null) yield* requireMuseCursor(conn, cwd, cursor);
+        yield* confirmWorkspace(cwd);
+      });
+
+    const openOn = (conn: AgentConnection, cwd: string, cursor: string | null) =>
+      Effect.gen(function* () {
+        yield* prepareOpen(conn, cwd, cursor);
+        const sessionParams = sessionParamsFor(cwd);
         const caps = conn.initialize.agentCapabilities;
         const canResume = caps?.sessionCapabilities?.resume != null;
         const canLoad = caps?.loadSession === true;
 
         if (cursor === null || (!canResume && !canLoad)) {
-          if (requireResume) return yield* fail(`${name} cannot resume this session after restart`);
+          if (cursor !== null && (modeOnArgv || isMuse))
+            return yield* fail(`${name} cannot resume this session after restart`);
           const session = yield* newSession(conn, harness, sessionParams);
           yield* route(conn, session.sessionId, () => false);
 
@@ -432,6 +465,7 @@ export const openSession = (
 
     let stopProcess = Effect.void;
     let shuttingDown = false;
+    let modeStopReason: string | null = null;
 
     const signalShutdown = Effect.suspend(() => {
       shuttingDown = true;
@@ -453,8 +487,9 @@ export const openSession = (
         const connectionScope = yield* Scope.fork(scope);
 
         const open = Effect.gen(function* () {
-          const { conn, path } = yield* config.acquireAgent(settings, onSpawn);
-          const session = yield* openOn(conn, cursor, modeOnArgv && cursor !== null);
+          const cwd = yield* museWorkspace;
+          const { conn, path } = yield* config.acquireAgent(settings, mcpServers, onSpawn);
+          const session = yield* openOn(conn, cwd, cursor);
           const { sessionId } = session;
           configOptions = session.configOptions ?? [];
           modes = session.modes ?? null;
@@ -468,11 +503,11 @@ export const openSession = (
 
           // Closing this scope for replacement retires the exit watcher before the process stops.
           yield* Deferred.await(conn.closed).pipe(
-            Effect.tap((reason) => Effect.sync(() => finish(reason))),
+            Effect.tap((reason) => Effect.sync(() => finish(reason ?? modeStopReason))),
             Effect.forkScoped
           );
 
-          return { conn, path, sessionId, settings, scope: connectionScope };
+          return { conn, path, sessionId, settings, cwd, scope: connectionScope };
         });
 
         return yield* Scope.provide(connectionScope)(open).pipe(
@@ -578,6 +613,11 @@ export const openSession = (
               Effect.asVoid
             );
 
+    const missingMode = () =>
+      harness.requireMode
+        ? Effect.fail(fail(`${name} did not offer the ${permissionMode} permission mode`))
+        : Effect.void;
+
     const applyPermissionMode = Effect.suspend(() => {
       const modeConfig = configOptions.find((o) => o.category === "mode" && o.type === "select");
 
@@ -588,7 +628,16 @@ export const openSession = (
           harness
         );
 
-        return setConfig(configChange(modeConfig, id));
+        if (id === null) return missingMode();
+        const change = setConfig(configChange(modeConfig, id));
+
+        return harness.requireMode
+          ? Effect.flatMap(change, () =>
+              configOptions.some((o) => o.id === modeConfig.id && o.currentValue === id)
+                ? Effect.void
+                : Effect.fail(fail(`${name} did not apply the ${permissionMode} permission mode`))
+            )
+          : change;
       }
 
       const id =
@@ -600,7 +649,9 @@ export const openSession = (
               harness
             );
 
-      if (modes === null || id === null || id === modes.currentModeId) return Effect.void;
+      if (id === null) return missingMode();
+
+      if (id === modes?.currentModeId) return Effect.void;
 
       return agent.conn
         .request("session/set_mode", {
@@ -609,9 +660,10 @@ export const openSession = (
         } satisfies P.ClientParams["session/set_mode"])
         .pipe(
           Effect.tap(() =>
-            Effect.sync(() =>
-              translator.update(null, { sessionUpdate: "current_mode_update", currentModeId: id })
-            )
+            Effect.sync(() => {
+              if (modes !== null) modes = { ...modes, currentModeId: id };
+              translator.update(null, { sessionUpdate: "current_mode_update", currentModeId: id });
+            })
           ),
           Effect.asVoid
         );
@@ -620,15 +672,18 @@ export const openSession = (
     /** Model first: a Model's effort choices can change with it. */
     const applyModel = (model: string | null, effort: string | null) =>
       Effect.suspend(() =>
-        modeOnArgv ? Effect.void : setConfig(configChange(modelOption(configOptions), model))
+        modeOnArgv
+          ? Effect.void
+          : setConfig(configChange(modelOption(configOptions, harness.modelOptionId), model))
       ).pipe(
         Effect.andThen(
           Effect.suspend(() => setConfig(configChange(effortOption(configOptions), effort)))
         )
       );
 
-    // A session mode is a second line of defence: Polaris answers requests by the mode anyway.
-    if (!modeOnArgv) yield* Effect.ignore(applyPermissionMode);
+    // Polaris can only answer requests the Harness sends, so some Harnesses require a session mode.
+    if (!modeOnArgv)
+      yield* harness.requireMode ? applyPermissionMode : Effect.ignore(applyPermissionMode);
     yield* applyModel(options.model, options.effort);
 
     // --- Turns -------------------------------------------------------------
@@ -714,7 +769,8 @@ export const openSession = (
         );
 
         const ready = (yield* canDeliver) && !fxRetry?.isStopped();
-        yield* endTurn(input.turnId, ready ? end : interrupted);
+
+        if (modeStopReason === null) yield* endTurn(input.turnId, ready ? end : interrupted);
       });
 
     const sendTurn = (input: TurnInput, delivery?: TurnDelivery) =>
@@ -732,6 +788,8 @@ export const openSession = (
 
           if (finished) return;
           yield* applyModel(input.model, input.effort);
+
+          if (harness.requireMode) yield* applyPermissionMode;
 
           // Read before the Turn starts: nothing waits between its start and `session/prompt`.
           const inlineImages =
@@ -765,6 +823,19 @@ export const openSession = (
         yield* agent.conn.respond(approval.rpcId, approval.resolve(decision));
       });
 
+    const confirmLiveDowngrade = applyPermissionMode.pipe(
+      Effect.timeout("2 seconds"),
+      Effect.catchTag("TimeoutError", () => Effect.fail(fail(`${name} did not confirm auto`))),
+      Effect.tapError(() =>
+        Effect.suspend(() => {
+          if (activeTurn === null) return Effect.void;
+          modeStopReason = `${name} did not confirm auto. Polaris stopped the turn.`;
+
+          return signalShutdown;
+        })
+      )
+    );
+
     return {
       events: Stream.fromQueue(events),
       signalShutdown: harness.processPerSession ? signalShutdown : undefined,
@@ -780,17 +851,30 @@ export const openSession = (
 
           // The Harness's mode and Polaris's answers stay as they were.
           if (refused !== undefined) return Effect.fail(fail(refused));
+
+          const liveDowngrade =
+            harness.kind === "muse" &&
+            activeTurn !== null &&
+            permissionMode === "full-access" &&
+            mode === "auto";
+
           permissionMode = mode;
 
-          return modeOnArgv ? Effect.void : applyPermissionMode;
+          if (modeOnArgv) return Effect.void;
+
+          return liveDowngrade ? confirmLiveDowngrade : applyPermissionMode;
         }),
       ...(modeOnArgv && {
         runningPermissionMode: () =>
           activeTurn === null ? null : { turnId: activeTurn, mode: agent.settings.permissionMode },
       }),
-      terminalCommand:
-        harness.resumeArgs === null
-          ? Effect.fail(fail(`${name} can't reopen this session in its own terminal`))
-          : Effect.succeed([agent.path, ...harness.resumeArgs(agent.sessionId)]),
+      terminalCommand: Effect.gen(function* () {
+        if (harness.resumeArgs === null)
+          return yield* fail(`${name} can't reopen this session in its own terminal`);
+
+        if (isMuse) yield* confirmWorkspace(agent.cwd);
+
+        return [agent.path, ...harness.resumeArgs(agent.sessionId)];
+      }),
     } satisfies HarnessSession;
   });
