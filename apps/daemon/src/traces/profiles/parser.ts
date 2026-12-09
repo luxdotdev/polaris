@@ -80,25 +80,18 @@ export const parseProfile = (
 
   const durationMs = (cpu.endTime - cpu.startTime) / 1000;
   const { samples, timeDeltas } = chronologicalSamples(cpu);
+  const idleOf = idleGaps(timeDeltas);
   const nodes: MutableNode[] = [];
   const stackWeights = new Map<number, number>();
   let active: number[] = [];
   let elapsed = 0;
+  let idleFunction: number | null = null;
 
-  for (let i = 0; i < samples.length; i++) {
-    const sample = samples[i]!;
-    const stack = stackFor(sample, parents, functionOf);
-    let micros = timeDeltas[i]!;
-
-    while (i + 1 < samples.length && samples[i + 1] === sample) {
-      micros += timeDeltas[++i]!;
-    }
-
+  const add = (stack: number[], micros: number) => {
     const ms = micros / 1000;
 
     if (elapsed + ms > durationMs + 1) throw invalidProfile();
     const time = Math.min(ms, Math.max(0, durationMs - elapsed));
-    stackWeights.set(sample, (stackWeights.get(sample) ?? 0) + time);
     functions[stack.at(-1)!]!.selfMs += time;
 
     for (const f of new Set(stack)) functions[f]!.totalMs += time;
@@ -106,6 +99,26 @@ export const parseProfile = (
     elapsed += time;
 
     if (nodes.length > 500_000) throw invalidProfile();
+
+    return time;
+  };
+
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i]!;
+    const idle = idleOf(timeDeltas[i]!);
+
+    if (idle > 0) {
+      idleFunction ??= functions.push(idleFrame()) - 1;
+      add([idleFunction], idle);
+    }
+
+    let micros = timeDeltas[i]! - idle;
+
+    while (i + 1 < samples.length && samples[i + 1] === sample && idleOf(timeDeltas[i + 1]!) === 0)
+      micros += timeDeltas[++i]!;
+
+    const time = add(stackFor(sample, parents, functionOf), micros);
+    stackWeights.set(sample, (stackWeights.get(sample) ?? 0) + time);
   }
 
   const order = functions
@@ -136,6 +149,42 @@ export const parseProfile = (
     nodes,
   };
 };
+
+/** A gap this many typical sampling intervals long, and at least IDLE_MIN_MICROS, was idle. */
+const IDLE_FACTOR = 10;
+
+const IDLE_MIN_MICROS = 10_000;
+
+/** The median sampling interval, from at most 10k evenly spaced positive deltas. */
+const typicalInterval = (deltas: ReadonlyArray<number>) => {
+  const step = Math.max(1, Math.floor(deltas.length / 10_000));
+  const picked: number[] = [];
+
+  for (let i = 0; i < deltas.length; i += step) if (deltas[i]! > 0) picked.push(deltas[i]!);
+  picked.sort((a, b) => a - b);
+
+  return picked[picked.length >> 1] ?? 0;
+};
+
+/**
+ * Bun samples only while JavaScript runs, so a sample after an idle wait carries the whole wait
+ * (ADR 0143). The part of a long gap beyond one interval is idle, not the next frame's time.
+ */
+const idleGaps = (deltas: ReadonlyArray<number>) => {
+  const interval = typicalInterval(deltas);
+  const threshold = Math.max(interval * IDLE_FACTOR, IDLE_MIN_MICROS);
+
+  return (delta: number) => (interval > 0 && delta > threshold ? delta - interval : 0);
+};
+
+/** Where idle gaps go: a root frame named as V8 names its own idle samples. */
+const idleFrame = (): MutableFunction => ({
+  name: "(idle)",
+  file: null,
+  line: null,
+  selfMs: 0,
+  totalMs: 0,
+});
 
 const chronologicalSamples = (cpu: typeof CpuProfile.Type) => {
   if (!cpu.timeDeltas.some((delta) => delta < 0)) return cpu;

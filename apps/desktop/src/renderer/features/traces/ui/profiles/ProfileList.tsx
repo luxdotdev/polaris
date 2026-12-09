@@ -131,12 +131,16 @@ export const ProfileList = ({
   readonly unavailable: string | null;
   readonly latestTurn: number | null;
 }) => {
+  const open = useProfileSelection(at).profile !== null;
+
   if (unavailable !== null)
     return <Quiet>{`${unavailable}. Update it in Settings → Hosts.`}</Quiet>;
 
+  const listed = snapshot.status === "ready" && snapshot.value.profiles.length > 0;
+
   return (
     <div className="flex flex-col gap-0.5" data-testid="profiles-list">
-      <RestartButton at={at} traceId={traceId} />
+      <RestartButton at={at} traceId={traceId} recorded={listed || open} />
       {snapshot.status === "failed" ? <Quiet>{snapshot.error.message}</Quiet> : null}
       {snapshot.status === "ready" && snapshot.value.profiles.length === 0 ? (
         <Quiet>No profiles yet</Quiet>
