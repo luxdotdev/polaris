@@ -13,6 +13,7 @@ import {
   type SessionId,
   Subagent,
   type TurnId,
+  TurnItem,
   Worktree,
 } from "@polaris/protocol";
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
@@ -27,7 +28,11 @@ import {
   ConstellationLiveness,
   type ConstellationLivenessService,
 } from "../constellation/liveness.ts";
-import { foldNavigatorReply, hasNavigatorChannel } from "../constellation/navigator/channel.ts";
+import {
+  foldNavigatorReply,
+  hasNavigatorChannel,
+  isWatchOutput,
+} from "../constellation/navigator/channel.ts";
 import { CommitIdentities } from "../coAuthors/identities.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
@@ -225,7 +230,15 @@ const make = (
     event: HarnessEventOf<"ItemDelta">
   ) {
     // Drivers can emit text deltas before they identify their item (including assistant prose).
-    if (event.field === "text" && hasNavigatorChannel(yield* store.model, sessionId)) return;
+    if (event.field === "text") {
+      const model = yield* store.model;
+
+      if (
+        hasNavigatorChannel(model, sessionId) ||
+        (yield* isWatchOutput(store, model, sessionId, event.turnId))
+      )
+        return;
+    }
 
     yield* store.publishEphemeral(
       LiveItem.Delta({
@@ -297,23 +310,7 @@ const make = (
       TurnStarted: (e) => nativeTurnStarted(rt, turnAliases, sessionId, entry, e, at),
       ItemDelta: () => Effect.void, // handled by onHarnessEvent
       ItemUpdated: (e) => onItemUpdated(sessionId, e),
-      ItemCompleted: (e) =>
-        Effect.suspend(() => {
-          progress.get(sessionId)?.delete(e.item.id);
-
-          return rt.recordFor(sessionId, (_record, model) => [
-            DomainEvent.cases.TurnItemCompleted.make({
-              sessionId,
-              turnId: e.turnId,
-              item: foldNavigatorReply(
-                redact(patchBudgets.take(`${sessionId}:${e.turnId}`, e.item)),
-                model,
-                sessionId
-              ),
-              subagentId: e.subagentId ?? null,
-            }),
-          ]);
-        }),
+      ItemCompleted: (e) => onItemCompleted(sessionId, e),
       ApprovalRequested: (e) =>
         answeredByPolicy(sessionId, entry, e).pipe(
           Effect.flatMap((answered) =>
@@ -412,13 +409,44 @@ const make = (
   ) {
     const items = progress.get(sessionId) ?? new Map<string, Progress>();
     const subagentId = event.subagentId ?? null;
-    const item = foldNavigatorReply(redact(event.item), yield* store.model, sessionId);
+    const model = yield* store.model;
+
+    const fromWatch =
+      TurnItem.guards.AssistantMessage(event.item) &&
+      (yield* isWatchOutput(store, model, sessionId, event.turnId));
+
+    const item = foldNavigatorReply(redact(event.item), model, sessionId, fromWatch);
     items.set(item.id, { turnId: event.turnId, item, subagentId });
     progress.set(sessionId, items);
 
     yield* store.publishEphemeral(
       LiveItem.ItemProgress({ sessionId, turnId: event.turnId, item, subagentId })
     );
+  });
+
+  const onItemCompleted = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    event: HarnessEventOf<"ItemCompleted">
+  ) {
+    progress.get(sessionId)?.delete(event.item.id);
+
+    const fromWatch =
+      TurnItem.guards.AssistantMessage(event.item) &&
+      (yield* isWatchOutput(store, yield* store.model, sessionId, event.turnId));
+
+    yield* rt.recordFor(sessionId, (_record, model) => [
+      DomainEvent.cases.TurnItemCompleted.make({
+        sessionId,
+        turnId: event.turnId,
+        item: foldNavigatorReply(
+          redact(patchBudgets.take(`${sessionId}:${event.turnId}`, event.item)),
+          model,
+          sessionId,
+          fromWatch
+        ),
+        subagentId: event.subagentId ?? null,
+      }),
+    ]);
   });
 
   /** All seats go through the Session machine when a Plan Limit interrupts a Turn. */
