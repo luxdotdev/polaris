@@ -186,6 +186,10 @@ export * from "./sharedMemoryToolOutcome.ts";
 
 export * from "./sharedMemoryRpcs.ts";
 
+export * from "./telemetry.ts";
+
+export * from "./telemetryRpcs.ts";
+
 export * from "./commandAnnotations.ts";
 
 export * from "./sessionGrants.ts";

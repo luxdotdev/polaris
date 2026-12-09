@@ -416,6 +416,14 @@
         "typescript-js": "npm:typescript@6.0.3",
       },
     },
+    "packages/telemetry": {
+      "name": "@polaris/telemetry",
+      "version": "0.0.0",
+      "dependencies": {
+        "@polaris/protocol": "workspace:*",
+        "effect": "4.0.0-rc.118",
+      },
+    },
     "packages/ui": {
       "name": "@polaris/ui",
       "version": "0.0.0",
@@ -1524,6 +1532,8 @@
     "@polaris/spec": ["@polaris/spec@workspace:packages/spec"],
 
     "@polaris/syntax-diff": ["@polaris/syntax-diff@workspace:packages/syntax-diff"],
+
+    "@polaris/telemetry": ["@polaris/telemetry@workspace:packages/telemetry"],
 
     "@polaris/tooling": ["@polaris/tooling@workspace:tooling"],
 

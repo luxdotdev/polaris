@@ -1,0 +1,21 @@
+{
+  "name": "@polaris/telemetry",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fixtures": "./src/fixtures.ts",
+    "./identity": "./src/identity/index.ts",
+    "./query": "./src/query/index.ts"
+  },
+  "scripts": {
+    "typecheck": "bun check -p .",
+    "test": "bun ../../tooling/test/watchdog.ts --pass-with-no-tests"
+  },
+  "dependencies": {
+    "@polaris/protocol": "workspace:*",
+    "effect": "4.0.0-rc.118"
+  }
+}
