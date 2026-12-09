@@ -10,6 +10,7 @@ const HUE_SLUGS = new Map<string, string>([
   ["cursor", "cursor"],
   ["fx", "fx"],
   ["copilot", "copilot"],
+  ["muse", "muse"],
 ]);
 
 /** The hued kinds, in DESIGN.md's order. */

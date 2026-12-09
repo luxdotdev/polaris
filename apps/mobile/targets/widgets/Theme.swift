@@ -45,6 +45,7 @@ struct ThemePalette: Equatable {
   let harnessCursor: ThemeColour
   let harnessFx: ThemeColour
   let harnessCopilot: ThemeColour
+  let harnessMuse: ThemeColour
   /// The foot scene's sky along the hills, then its far and near hills (src/horizon/scene.ts).
   let hillSky: ThemeColour
   let hillFar: ThemeColour
@@ -90,7 +91,8 @@ extension ThemePalette {
     harnessAntigravity: ThemeColour(0x1DCAF7),
     harnessCursor: ThemeColour(0xB394F5),
     harnessFx: ThemeColour(0xFFFFFF),
-    harnessCopilot: ThemeColour(0x6F8FD9),
+    harnessCopilot: ThemeColour(0xB8D94C),
+    harnessMuse: ThemeColour(0x4C8DFF),
     hillSky: ThemeColour(0x040508),
     hillFar: ThemeColour(0x0A0B0F),
     hillNear: ThemeColour(0x040406)
@@ -117,7 +119,8 @@ extension ThemePalette {
     harnessAntigravity: ThemeColour(0x1DCAF7),
     harnessCursor: ThemeColour(0xB394F5),
     harnessFx: ThemeColour(0xFFFFFF),
-    harnessCopilot: ThemeColour(0x6F8FD9),
+    harnessCopilot: ThemeColour(0xB8D94C),
+    harnessMuse: ThemeColour(0x4C8DFF),
     hillSky: ThemeColour(0x1C2542),
     hillFar: ThemeColour(0x141A2C),
     hillNear: ThemeColour(0x0B0F1E)
