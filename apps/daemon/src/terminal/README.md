@@ -28,15 +28,17 @@ The Daemon writes static shims at startup to a private, content-addressed direct
 ## Command Completion
 
 `terminal.completionGenerate` (capability `terminal.completion`, ADR 0143) has the same access as
-`terminal.input`. It resolves an existing directory on the Host, starts argv directly or a string
-through the Host user's shell, and applies `repositoryEnv` when either the Terminal's opening policy
-or the generator's directory requires it. It does not read exported variables from the live shell.
+`terminal.input`. On a cache miss it resolves an existing directory at or below the Terminal's
+starting directory, starts argv directly or a string through the Host user's shell, and uses the
+Terminal's opening policy even in a different directory. It does not read exported variables from
+the live shell. When the Terminal exits or closes, its generators are cancelled.
 
-A generator keeps at most 256 KiB of stdout and has a 1 s deadline by default (5 s maximum).
-The RPC waits for the process reaper to confirm tree retirement (using a Job Object on Windows).
-At most two keys run per Terminal and sixteen per Host; a new request with the same `cacheKey`
-replaces the earlier one after retirement. Successful results are cached by Terminal, canonical cwd,
-script and environment policy for 2 s, with a 32-entry bound and no idle timer.
+A generator keeps at most 256 KiB of stdout and has a 1 s request deadline by default (5 s maximum),
+including cwd resolution and waiting for a replacement slot. The RPC waits for the reaper's attempt
+at tree retirement (using a Job Object on Windows). At most two keys run per Terminal and sixteen
+per Host; an unconfirmed tree still counts and blocks replacements until the reaper confirms its
+retirement. Successful results are cached by Terminal, requested cwd, script and environment policy
+for 2 s, with a 32-entry bound and no idle timer.
 
 ## Across Daemon restarts
 

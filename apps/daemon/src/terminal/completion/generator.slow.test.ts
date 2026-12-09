@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, rmdirSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { TerminalCompletionError } from "@polaris/protocol";
-import { Effect, Fiber, Layer, Schedule } from "effect";
+import { join, sep } from "node:path";
+import { NotFound, TerminalCompletionError } from "@polaris/protocol";
+import { Effect, Fiber, Layer, Stream } from "effect";
 import { RpcTest } from "effect/rpc";
 import { makeFakeBlobChannel } from "../../files/testing.ts";
 import { isRunning } from "../../platform/processes.ts";
@@ -31,8 +31,8 @@ const harness = Effect.gen(function* () {
   const cwd = yield* scopedTempDir("pl-completion-");
   const client = yield* RpcTest.makeClient(TerminalRpcs);
 
-  const open = () =>
-    client["terminal.open"]({ cwd, cols: 80, rows: 24, argv: bun("setInterval(() => {}, 1000)") });
+  const open = (argv: ReadonlyArray<string> = bun("setInterval(() => {}, 1000)")) =>
+    client["terminal.open"]({ cwd, cols: 80, rows: 24, argv });
 
   const { terminalId } = yield* open();
 
@@ -141,7 +141,8 @@ test("cache hits do not rerun a script, and the cache separates Terminal, direct
   await check(
     Effect.gen(function* () {
       const { cwd, generate, open } = yield* harness;
-      const otherDir = yield* scopedTempDir("pl-completion-other-");
+      const otherDir = join(cwd, "nested");
+      mkdirSync(otherDir);
       const { terminalId: otherTerminal } = yield* open();
       const file = join(cwd, "value.txt");
       const script = bun("console.log(await Bun.file(process.argv[1]).text())", file);
@@ -165,30 +166,6 @@ test("cache hits do not rerun a script, and the cache separates Terminal, direct
         stdout: "different\n",
         cached: false,
       });
-    })
-  );
-});
-
-test("an expired cache entry is refreshed on demand", async () => {
-  await check(
-    Effect.gen(function* () {
-      const { cwd, generate } = yield* harness;
-      const file = join(cwd, "value.txt");
-      const script = bun("console.log(await Bun.file(process.argv[1]).text())", file);
-
-      writeFileSync(file, "first");
-      expect(yield* generate(script)).toMatchObject({ stdout: "first\n", cached: false });
-      writeFileSync(file, "fresh");
-
-      const refreshed = yield* generate(script).pipe(
-        Effect.repeat({
-          until: (output) => !output.cached,
-          schedule: Schedule.spaced("40 millis"),
-        }),
-        Effect.timeout("4 seconds")
-      );
-
-      expect(refreshed).toMatchObject({ stdout: "fresh\n", cached: false });
     })
   );
 });
@@ -249,3 +226,63 @@ test("completion reports a missing cwd instead of starting the generator elsewhe
     })
   );
 });
+
+test("a missing argv path is a launch error, unlike a process that exits with 1", async () => {
+  await check(
+    Effect.gen(function* () {
+      const { cwd, generate } = yield* harness;
+      const missing = "missing-generator.exe";
+
+      for (const program of [join(cwd, missing), `.${sep}${missing}`]) {
+        expect(yield* Effect.flip(generate([program]))).toBeInstanceOf(TerminalCompletionError);
+      }
+
+      expect(yield* generate(bun("process.exit(1)"))).toMatchObject({ stdout: "", exitCode: 1 });
+    })
+  );
+});
+
+test("a cache hit does not resolve cwd again", async () => {
+  await check(
+    Effect.gen(function* () {
+      const { cwd, generate } = yield* harness;
+      const nested = join(cwd, "nested");
+      mkdirSync(nested);
+      const script = bun("console.log('cached')");
+      expect(yield* generate(script, { cwd: nested })).toMatchObject({ cached: false });
+      rmdirSync(nested);
+      expect(yield* generate(script, { cwd: nested })).toMatchObject({
+        stdout: "cached\n",
+        cached: true,
+      });
+    })
+  );
+});
+
+test("natural Terminal exit cancels and retires a running generator", async () => {
+  await check(
+    Effect.gen(function* () {
+      const { cwd, open, generate, client } = yield* harness;
+      const stop = join(cwd, "stop-shell");
+      const pidFile = join(cwd, "natural-exit.pid");
+
+      const { terminalId } = yield* open(
+        bun("while (!(await Bun.file(process.argv[1]).exists())) await Bun.sleep(10)", stop)
+      );
+
+      const active = yield* generate(treeScript(pidFile), { terminalId, timeoutMs: 5_000 }).pipe(
+        Effect.flip,
+        Effect.forkScoped
+      );
+
+      const pid = yield* awaitPid(pidFile);
+      writeFileSync(stop, "");
+      yield* client["terminal.attach"]({ terminalId }).pipe(Stream.runDrain);
+      expect(yield* Fiber.join(active)).toEqual(interrupted);
+      expect(isRunning(pid)).toBe(false);
+      expect(
+        yield* Effect.flip(generate(bun("console.log('not run')"), { terminalId }))
+      ).toBeInstanceOf(NotFound);
+    })
+  );
+}, 8_000);

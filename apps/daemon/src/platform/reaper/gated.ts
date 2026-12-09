@@ -1,8 +1,9 @@
+import { writeSync } from "node:fs";
 import * as Option from "effect/Option";
 import { childEnv } from "../../service/childEnv.ts";
 import { executableOf } from "../executable.ts";
 import { DARWIN_OWNER_READY } from "./launchArgs.ts";
-import { decodeControl, type ProcessStart, STOP_PROCESS } from "./messages.ts";
+import { decodeControl, type ProcessStart, PROCESS_STARTED, STOP_PROCESS } from "./messages.ts";
 import type { Child } from "./tree.ts";
 
 interface Invocation {
@@ -29,7 +30,7 @@ const launch = async (
     detached,
     stdin: "inherit",
     stdout: "inherit",
-    stderr: "inherit",
+    stderr: start.reportLaunch ? "ignore" : "inherit",
   });
 
   const cleanup = setup?.(child);
@@ -37,6 +38,14 @@ const launch = async (
   const retire = () => (retirement ??= cleanup?.() ?? Promise.resolve());
 
   stopped.addEventListener("abort", retire, { once: true });
+
+  // With launch reporting, the supervisor owns stderr; the CLI cannot forge the marker.
+  if (start.reportLaunch) {
+    try {
+      writeSync(2, PROCESS_STARTED);
+    } catch {}
+  }
+
   const code = await child.exited;
 
   // The Daemon treats a signalled supervisor as unconfirmed, independent of CLI exit codes.

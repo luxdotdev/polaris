@@ -3,11 +3,14 @@ import { TerminalCompletionError, type TerminalCompletionGenerate } from "@polar
 import { Predicate } from "effect";
 import { pathOf } from "../../platform/executable.ts";
 import { encodePowershell, envValue, shellCommand, system32 } from "../../platform/processes.ts";
-import { collectUntilRetired } from "../../platform/reaper/command.ts";
+import { collectWithRetirement } from "../../platform/reaper/command.ts";
 import { spawnOwnedProcess } from "../../platform/reaper/index.ts";
+import { PROCESS_STARTED } from "../../platform/reaper/messages.ts";
 import { childEnv, repositoryEnv } from "../../service/childEnv.ts";
 import { loginShell, programIn, windowsShell } from "../shell.ts";
 import type { TerminalEnvironment } from "../Terminals.ts";
+import { abortError, failed } from "./errors.ts";
+import type { Retirement } from "./requests.ts";
 
 export type Request = typeof TerminalCompletionGenerate.payloadSchema.Type;
 
@@ -68,17 +71,14 @@ const readOutput = async (
   }
 };
 
-export const interrupted = () =>
-  new TerminalCompletionError({ message: "Generator was interrupted" });
+const retired = (result: Result): Retirement<Result> => ({ retired: true, result });
 
-export const runGenerator = async (
-  request: Request,
-  cwd: string,
-  mode: TerminalEnvironment,
-  signal: AbortSignal
-): Promise<Result> => {
+const launchFailed = () =>
+  new TerminalCompletionError({ message: "Generator executable could not be started" });
+
+const startGenerator = (script: Request["script"], cwd: string, mode: TerminalEnvironment) => {
   const env = commandEnvironment(mode);
-  const execution = command(request.script, env);
+  const execution = command(script, env);
   const [program, ...args] = execution.argv;
   const executable = program ? programIn(cwd, program, env) : null;
 
@@ -88,32 +88,58 @@ export const runGenerator = async (
   if (process.platform === "win32" && /\.(?:bat|cmd)$/i.test(executable))
     return new TerminalCompletionError({ message: "Generator argv requires a native executable" });
 
-  const owned = spawnOwnedProcess([executable, ...args], {
-    cwd,
-    env,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-    windowsVerbatimArguments:
-      "windowsVerbatimArguments" in execution && execution.windowsVerbatimArguments === true,
-  });
+  if ([executable, ...args].some((arg) => arg.includes("\0"))) return launchFailed();
 
+  try {
+    return spawnOwnedProcess([executable, ...args], {
+      cwd,
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      reportLaunch: true,
+      windowsVerbatimArguments:
+        "windowsVerbatimArguments" in execution && execution.windowsVerbatimArguments === true,
+    });
+  } catch {
+    return launchFailed();
+  }
+};
+
+export const runGenerator = async (
+  script: Request["script"],
+  cwd: string,
+  mode: TerminalEnvironment,
+  signal: AbortSignal
+): Promise<Retirement<Result>> => {
+  if (signal.aborted) return retired(abortError(signal));
+  const owned = startGenerator(script, cwd, mode);
+
+  if (owned instanceof TerminalCompletionError) return retired(owned);
   const reader = owned.child.stdout.getReader();
 
   try {
-    return await collectUntilRetired<Result>(
+    const result = await collectWithRetirement<Result>(
       owned,
-      { signal, timeoutMs: Math.min(request.timeoutMs ?? 1_000, 5_000) },
+      { signal },
       async () => {
-        const [output, exitCode] = await Promise.all([
+        const [output, exitCode, status] = await Promise.all([
           readOutput(() => reader.read()),
           owned.child.exited,
+          new Response(owned.child.stderr).text(),
         ]);
 
-        return { ...output, exitCode };
+        return status === PROCESS_STARTED ? { ...output, exitCode } : launchFailed();
       },
-      (reason) => new TerminalCompletionError({ message: `Generator ${reason}` })
+      () => abortError(signal)
     );
+
+    if (!result.retired)
+      return owned.whenRetired === undefined
+        ? { retired: false }
+        : { retired: false, whenRetired: owned.whenRetired() };
+
+    return retired(result.outcome.status === "fulfilled" ? result.outcome.value : failed());
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
