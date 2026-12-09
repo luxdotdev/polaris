@@ -56,9 +56,12 @@ export const reconcile = (
   desktop: ProductTelemetrySettings
 ): ProductTelemetrySettings | null => {
   if (host.explicit) return null;
+
+  // Tiers that can't be checked against the Host's own keep it held until a later connection.
+  if (desktop.explicit && (status === null || status.lockedOff)) return null;
   let next = host;
 
-  if (desktop.explicit && status !== null && !status.lockedOff) {
+  if (desktop.explicit && status !== null) {
     const there = hostTiers(host, status);
 
     const lowered: TelemetryTiers = {

@@ -131,3 +131,28 @@ test("with the page open, a release and a switch leave the switch, the status an
   expect(fact()).toBe("Mac StudioOFF");
   expect(rail("Reports")).toBe("false");
 });
+
+test("a Host whose setting can't be read is never written, not even with a user action", async () => {
+  useChoice(fake, ALL_OFF);
+  liveDaemons(fake, {});
+  fake.refuse("telemetry.hostSetting", { code: "Timeout", message: "no answer" });
+  await mountWith([host("studio", "Mac Studio")], <TelemetryPage />);
+  await settle();
+
+  const sent = within(screen.getByRole("heading", { name: "What's sent" }).closest("section")!);
+  await act(async () => fireEvent.click(sent.getByRole("switch", { name: "CPU profiles" })));
+  await settle();
+
+  expect(fake.sent("telemetry.setHostSetting")).toEqual([]);
+});
+
+test("when a Host's status can't be read its hold isn't released past tiers this app turned off", async () => {
+  useChoice(fake, ALL_OFF);
+  const hosts = liveDaemons(fake, { studio: DEFAULT_PRODUCT_TELEMETRY_SETTINGS });
+  fake.refuse("telemetry.status", { code: "Timeout", message: "no answer" });
+
+  await mountWith([host("studio", "Mac Studio")], <ProductTelemetryPublisher />);
+  await settle();
+
+  expect(hosts.studio).toEqual(DEFAULT_PRODUCT_TELEMETRY_SETTINGS);
+});

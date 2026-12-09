@@ -25,14 +25,20 @@ const writable = (host: HostView) =>
   host.status.state === "connected" &&
   host.status.capabilities.includes(PRODUCT_TELEMETRY_CAPABILITY);
 
-/** The Host's setting and status now; a Host without a stored setting holds the default. */
+/**
+ * The Host's setting and status now, or null when the setting couldn't be read: nothing is
+ * written then. Only a Host with no stored setting reads as the default.
+ */
 const readHost = async (hostKey: string) => {
   const [setting, status] = await Promise.all([
     polaris().request("telemetry.hostSetting", { hostKey }),
     polaris().request("telemetry.status", { hostKey }),
   ]);
 
+  const unset = setting.ok ? setting.value === null : setting.error.code === "NotFound";
   const stored = setting.ok ? decode(setting.value) : Option.none();
+
+  if (Option.isNone(stored) && !unset) return null;
 
   return {
     value: Option.getOrElse(stored, () => DEFAULT_PRODUCT_TELEMETRY_SETTINGS),
@@ -56,7 +62,10 @@ const write = async (
 
 /** Applies one user action to a Host's latest value; false when it couldn't be written. */
 export const applyToHost = async (hostKey: string, action: ConsentAction): Promise<boolean> => {
-  const { value, status } = await readHost(hostKey);
+  const read = await readHost(hostKey);
+
+  if (read === null) return false;
+  const { value, status } = read;
 
   return write(hostKey, value, applyAction(value, hostTiers(value, status), action));
 };
@@ -66,9 +75,12 @@ export const reconcileHost = async (
   hostKey: string,
   desktop: ProductTelemetrySettings
 ): Promise<boolean> => {
-  const { value, status } = await readHost(hostKey);
+  const read = await readHost(hostKey);
 
-  return write(hostKey, value, reconcile(value, status, desktop));
+  // An unreadable setting or status is tried again rather than guessed at.
+  if (read === null || read.status === null) return false;
+
+  return write(hostKey, read.value, reconcile(read.value, read.status, desktop));
 };
 
 /** A user action: saved as this app's choice, then applied to every connected Host. */
