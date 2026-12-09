@@ -9,6 +9,8 @@ export interface PendingInput {
   readonly id: string;
   readonly sessionId: SessionId;
   readonly text: string;
+  /** Worker role, including when a Gate shares the Lead Session. */
+  readonly worker: boolean;
   readonly boundary?: "answer" | "amendment";
   readonly revision?: number;
 }
@@ -67,6 +69,7 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
         sessionId,
         text: operatorText(message),
         revision: message.revision,
+        worker: Predicate.isTagged(target, "Worker") || Predicate.isTagged(target, "All"),
       };
 
       inputs.push(boundary === null ? input : { ...input, boundary });
@@ -82,6 +85,7 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
         id,
         sessionId: target.sessionId,
         revision: peer.revision,
+        worker: true,
         text: `Polaris peer message from ${from?.taskId ?? peer.from}\n\n${peer.text}`,
       });
   }
@@ -89,7 +93,7 @@ export const pendingInputs = (record: ConstellationRecord): ReadonlyArray<Pendin
   for (const attempt of record.graph.attempts) {
     const input = acceptedBlockInput(record, attempt);
 
-    if (input !== null) inputs.push(input);
+    if (input !== null) inputs.push({ ...input, worker: true });
   }
 
   return inputs.filter((i) => !record.inputDeliveries.has(inputDeliveryKey(i.id, i.sessionId)));

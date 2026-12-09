@@ -222,6 +222,10 @@ test("local unblock replay requires a worker Turn in the same committed batch", 
 
   expect(source([f.unblocked, f.delivered])).toContain('cause: "Lead", turn: false');
   expect(source([f.turn, f.unblocked, f.delivered])).toContain('cause: "Lead", turn: true');
+
+  const deferred = E.AttemptUnblocked.make({ ...f.unblocked, queuedInputId: f.message.id });
+
+  expect(source([f.turn, deferred])).toContain('cause: "Lead", turn: true, fresh: true');
 });
 
 test("an answer sent before the block proves a reason-only unblock, not a dependency unblock", () => {

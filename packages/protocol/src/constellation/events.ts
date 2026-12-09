@@ -124,7 +124,13 @@ export const constellationEventFields = {
     reason: Schema.NonEmptyString,
     at: Timestamp,
   },
-  AttemptUnblocked: { ...attempt, cause: Schema.Literals(["Accepted", "Lead"]), at: Timestamp },
+  AttemptUnblocked: {
+    ...attempt,
+    cause: Schema.Literals(["Accepted", "Lead"]),
+    at: Timestamp,
+    /** A same-Host unblock witness that the older batch prefix left queued. */
+    queuedInputId: Schema.optionalKey(Schema.String),
+  },
   AttemptNudged: { ...attempt, at: Timestamp },
   AttemptInterrupted: {
     ...graph,

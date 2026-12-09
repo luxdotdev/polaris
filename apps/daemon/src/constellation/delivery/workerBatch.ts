@@ -1,11 +1,11 @@
-import type { Attempt, DomainEvent } from "@polaris/protocol";
+import type { Attempt, DomainEvent, SessionId } from "@polaris/protocol";
 import { Effect } from "effect";
 import { decideSession } from "../../engine/session.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
 import type { SessionRecord } from "../../store/model.ts";
 import { acceptedBlockInput } from "../blocked.ts";
 import { GraphDecision, refusal } from "../decision.ts";
-import { inputDelivered } from "../journal.delivery.ts";
+import { inputDelivered, unblockForInput } from "../journal.delivery.ts";
 import { journalContext } from "./journal.ts";
 import { pendingInputs, type PendingInput } from "./messages.ts";
 import { newTurn, takesDelivery } from "./turns.ts";
@@ -14,32 +14,31 @@ const MAX_BATCH_ENTRIES = 32;
 
 const MAX_BATCH_CHARS = 32_000;
 
-/** Keep the input that admits the Turn, then add as much of the pending prefix as fits. */
-const workerBatch = (graph: ConstellationRecord, first: PendingInput) => {
+/** Take the oldest worker-role prefix, even when a later input made the Turn eligible. */
+const workerBatch = (graph: ConstellationRecord, sessionId: SessionId) => {
   const queued = pendingInputs(graph)
-    .filter((i) => i.sessionId === first.sessionId && i.id !== first.id)
+    .filter((i) => i.sessionId === sessionId && i.worker)
     .toSorted((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
 
-  const batch = [first];
-  let chars = first.text.length;
+  const batch: PendingInput[] = [];
+  let chars = 0;
 
   for (const input of queued) {
     chars += input.text.length;
 
-    if (batch.length >= MAX_BATCH_ENTRIES || chars > MAX_BATCH_CHARS) break;
+    if (batch.length >= MAX_BATCH_ENTRIES || (batch.length > 0 && chars > MAX_BATCH_CHARS)) break;
     batch.push(input);
   }
 
   return batch;
 };
 
-const batchPrompt = (inputs: ReadonlyArray<PendingInput>, first: PendingInput) => {
+const batchPrompt = (first: PendingInput, inputs: ReadonlyArray<PendingInput>) => {
   if (inputs.length === 1) return first.text;
-  const ordered = inputs.toSorted((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
 
   return [
     "Polaris · queued worker inputs. Each input's authority applies only to that input.",
-    ...ordered.map((input, index) => `Input ${index + 1} of ${ordered.length}\n${input.text}`),
+    ...inputs.map((input, index) => `Input ${index + 1} of ${inputs.length}\n${input.text}`),
   ].join("\n\n---\n\n");
 };
 
@@ -63,9 +62,11 @@ export const deliverWorkerBatch = (
   blocked: Attempt | undefined,
   trigger: PendingInput
 ): Effect.Effect<ReadonlyArray<DomainEvent>, ReturnType<typeof refusal>> => {
-  const first = blocked === undefined ? trigger : (acceptedBlockInput(graph, blocked) ?? trigger);
-  const inputs = workerBatch(graph, first);
-  const turn = newTurn(record.session, batchPrompt(inputs, first), new Date().toISOString());
+  const inputs = workerBatch(graph, trigger.sessionId);
+  const first = inputs[0];
+
+  if (first === undefined) return Effect.succeed([]);
+  const turn = newTurn(record.session, batchPrompt(first, inputs), new Date().toISOString());
 
   if (!takesDelivery(record, turn) && !recoveredBlock(graph, record, blocked))
     return Effect.succeed([]);
@@ -74,7 +75,19 @@ export const deliverWorkerBatch = (
   if (session.rejection !== null) return Effect.succeed([]);
   const d = new GraphDecision(graph, journalContext(graph, turn.startedAt));
 
-  // The first receipt admits the blocked Attempt; the rest share the same Turn.
+  // Synthetic acceptance sorts first and must receipt while the block still exists.
+  if (blocked !== undefined && acceptedBlockInput(graph, blocked) === null) {
+    const deferred = !inputs.some((input) => input.id === trigger.id);
+    unblockForInput(
+      d,
+      { ...trigger, type: "inputDelivered", turnEvents: session.events },
+      blocked,
+      deferred
+    );
+  }
+
+  if (d.findings.length > 0) return Effect.fail(refusal(graph, d.findings));
+
   for (const { id, sessionId } of inputs)
     inputDelivered(d, { type: "inputDelivered", id, sessionId, turnEvents: session.events });
 

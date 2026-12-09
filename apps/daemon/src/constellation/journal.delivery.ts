@@ -31,7 +31,12 @@ export const messageRecipients = (d: GraphDecision, id: string): ReadonlyArray<S
 
 type InputDelivery = Extract<ConstellationJournalInput, { type: "inputDelivered" }>;
 
-const unblockForInput = (d: GraphDecision, input: InputDelivery, attempt: Attempt) => {
+export const unblockForInput = (
+  d: GraphDecision,
+  input: InputDelivery,
+  attempt: Attempt,
+  deferred = false
+) => {
   const acceptance = acceptedBlockInput(d.record, attempt)?.id === input.id;
   const leadMessage = unblocksAttempt(d.record, attempt, input.id);
 
@@ -60,14 +65,18 @@ const unblockForInput = (d: GraphDecision, input: InputDelivery, attempt: Attemp
     return false;
   }
 
+  const fields: Omit<Extract<ConstellationEvent, { _tag: "AttemptUnblocked" }>, "_tag"> = {
+    ...d.fields(),
+    attemptId: attempt.id,
+    attemptRevision: attempt.revision + 1,
+    cause: acceptance ? "Accepted" : "Lead",
+    at: d.ctx.now,
+  };
+
   d.emit(
-    ConstellationEvent.cases.AttemptUnblocked.make({
-      ...d.fields(),
-      attemptId: attempt.id,
-      attemptRevision: attempt.revision + 1,
-      cause: acceptance ? "Accepted" : "Lead",
-      at: d.ctx.now,
-    })
+    ConstellationEvent.cases.AttemptUnblocked.make(
+      deferred ? { ...fields, queuedInputId: input.id } : fields
+    )
   );
 
   return true;

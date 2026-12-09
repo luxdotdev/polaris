@@ -296,25 +296,30 @@ const unblockTurn = (
 const unblockFresh = (
   g: ReplayGroup,
   attemptId: string,
-  companions: ReadonlyArray<import("../../../protocol/src/events.ts").DomainEvent>
+  companions: ReadonlyArray<DomainEvent>,
+  queuedInputId?: string
 ) => {
   const block = g.blocks.get(attemptId);
 
-  return (
-    block !== undefined &&
-    companions.some((e) => {
-      if (
-        !Predicate.isTagged(e, "WorkerInputDelivered") ||
-        e.sessionId !== g.workers.get(attemptId)
-      )
-        return false;
-      const message = g.messages.get(e.id);
+  if (block === undefined) return false;
 
-      return (
-        message?.attemptId === attemptId &&
-        (message.revision > block.revision || (message.answer && block.on.size === 0))
-      );
-    })
+  const provesUnblock = (id: string) => {
+    const message = g.messages.get(id);
+
+    return (
+      message?.attemptId === attemptId &&
+      (message.revision > block.revision || (message.answer && block.on.size === 0))
+    );
+  };
+
+  if (queuedInputId !== undefined)
+    return g.workerHosts.get(attemptId) === g.owner && provesUnblock(queuedInputId);
+
+  return companions.some(
+    (e) =>
+      Predicate.isTagged(e, "WorkerInputDelivered") &&
+      e.sessionId === g.workers.get(attemptId) &&
+      provesUnblock(e.id)
   );
 };
 
@@ -504,9 +509,9 @@ export const mapGraphEvent = (
           `AttemptBlocked({ attempt: ${g.attemptId(attemptId)}, on: Set(${on.map((id) => g.tasks.id(id)).join(", ")}) })`
         );
       },
-      AttemptUnblocked: ({ attemptId, cause }) =>
+      AttemptUnblocked: ({ attemptId, cause, queuedInputId }) =>
         record(
-          `AttemptUnblocked({ attempt: ${g.attemptId(attemptId)}, cause: ${JSON.stringify(cause)}, turn: ${unblockTurn(g, attemptId, companions)}, fresh: ${cause === "Accepted" || unblockFresh(g, attemptId, companions)} })`
+          `AttemptUnblocked({ attempt: ${g.attemptId(attemptId)}, cause: ${JSON.stringify(cause)}, turn: ${unblockTurn(g, attemptId, companions)}, fresh: ${cause === "Accepted" || unblockFresh(g, attemptId, companions, queuedInputId)} })`
         ),
       AttemptNudged: ({ attemptId }) => record(`AttemptNudged(${g.attemptId(attemptId)})`),
       AttemptAccepted: ({ attemptId, mergedHead }) =>
@@ -574,7 +579,11 @@ export const mapGraphEvent = (
         record(
           `MessageRouted({ id: ${g.inputs.id(id)}, session: ${g.sessions.id(sessionId)}, attempt: ${g.attemptId(route.attemptId)} })`
         ),
-      OperatorMessageResolved: () => [],
+      OperatorMessageResolved: ({ id }) => {
+        g.messages.delete(id);
+
+        return [];
+      },
       PeerMessage: () => [],
       NavigatorAttached: ({ sessionId }) => {
         g.navigator = sessionId;

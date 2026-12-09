@@ -114,7 +114,7 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
             return [];
         }
 
-        if (working === undefined && graph.graph.leadSessionId !== input.sessionId)
+        if (working === undefined && input.worker)
           return yield* deliverWorkerBatch(graph, record, blocked, input);
 
         const turn = newTurn(record.session, input.text, new Date().toISOString());
