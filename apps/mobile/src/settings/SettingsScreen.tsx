@@ -24,7 +24,10 @@ import {
   HostsGlyph,
   MotionGlyph,
   NotificationsGlyph,
+  TelemetryGlyph,
 } from "./icons.tsx";
+import { settingLine } from "./telemetry/model.ts";
+import { useTelemetrySetting } from "./telemetry/useProductTelemetry.ts";
 import {
   developerModeLine,
   hostsLine,
@@ -153,9 +156,11 @@ const chooseNotifications = (on: boolean) =>
 export const SettingsScreen = ({
   tabBarHeight,
   onHosts,
+  onTelemetry,
 }: {
   readonly tabBarHeight: number;
   readonly onHosts: () => void;
+  readonly onTelemetry: () => void;
 }) => {
   const insets = useSafeAreaInsets();
   const { colours } = useTheme();
@@ -165,6 +170,7 @@ export const SettingsScreen = ({
 
   const followed = useFollowedHosts();
   const developerMode = developerModeLine(useDeveloperMode(followed));
+  const telemetry = settingLine(useTelemetrySetting(followed).access);
 
   const hosts = hostsLine(
     followed.map(({ connection, status }) => ({
@@ -222,6 +228,12 @@ export const SettingsScreen = ({
             title="Motion"
             line={motionLine(motion)}
             onPress={() => chooseMotion(setMotion)}
+          />
+          <Row
+            Glyph={TelemetryGlyph}
+            title="Product telemetry"
+            line={telemetry}
+            onPress={onTelemetry}
           />
           <Row Glyph={DeveloperModeGlyph} title="Developer mode" line={developerMode} last />
         </View>

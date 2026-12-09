@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNavigation } from "../app/navigation.tsx";
+import { TelemetryNotice } from "../settings/telemetry/TelemetryNotice.tsx";
 import { Celestial, sessionCelestial } from "../celestial";
 import { useAttachments } from "../composer/useAttachments.ts";
 import { steersAttachmentsFor } from "../composer/modelNames.ts";
@@ -574,6 +575,10 @@ export const ThreadScreen = ({
         >
           {away ? <ReconnectingLine host={connection.name} onRetry={connection.retryNow} /> : null}
           {aboveComposer}
+          <TelemetryNotice
+            connection={connection}
+            onWhatsSent={() => navigation.push({ screen: "telemetry" })}
+          />
           <Suggestions items={chips} onPick={pick} />
           <Shared.SendCommentsBar count={shared.sendable.length} onSend={shared.send} />
           <Shared.QueuedTurns shared={shared} />
