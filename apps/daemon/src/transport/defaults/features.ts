@@ -8,7 +8,7 @@ import {
   DeveloperModeRpcs,
   SHARED_MEMORY_CAPABILITY,
   SharedMemoryRpcs,
-  TelemetryNotImplemented,
+  PRODUCT_TELEMETRY_CAPABILITY,
   TelemetryRpcs,
   InspectionRpcs,
   LanguageRpcs,
@@ -167,35 +167,10 @@ export const featureDefaults = Layer.mergeAll(
     "aside.stop": unsupported("session.asides"),
     "aside.clear": unsupported("session.asides"),
   }),
-  // Stubs until D2 implements the Daemon telemetry service (ENG-1382).
   TelemetryRpcs.toLayer({
-    "telemetry.status": () =>
-      Effect.fail(
-        new TelemetryNotImplemented({
-          rpc: "telemetry.status",
-          message: "Product Telemetry RPC is not implemented yet",
-        })
-      ),
-    "telemetry.lastReport": () =>
-      Effect.fail(
-        new TelemetryNotImplemented({
-          rpc: "telemetry.lastReport",
-          message: "Product Telemetry RPC is not implemented yet",
-        })
-      ),
-    "telemetry.installationIds": () =>
-      Effect.fail(
-        new TelemetryNotImplemented({
-          rpc: "telemetry.installationIds",
-          message: "Product Telemetry RPC is not implemented yet",
-        })
-      ),
-    "telemetry.resetInstallationIds": () =>
-      Effect.fail(
-        new TelemetryNotImplemented({
-          rpc: "telemetry.resetInstallationIds",
-          message: "Product Telemetry RPC is not implemented yet",
-        })
-      ),
+    "telemetry.status": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
+    "telemetry.lastReport": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
+    "telemetry.installationIds": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
+    "telemetry.resetInstallationIds": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
   })
 );

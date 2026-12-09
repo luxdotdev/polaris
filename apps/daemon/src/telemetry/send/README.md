@@ -1,0 +1,31 @@
+# Daemon Product Telemetry
+
+`productTelemetry` is a user-only Host Setting. An enrolled Desktop App or a Linked Device can
+write it through `settings.set` with `scope: "host"`. Each Host resolves it against its own build
+and environment. It queues Usage Metrics while notice is pending but makes no network requests.
+Hard overrides do not arm a timer. Turning off Usage Metrics or disabling a Diagnostics tier
+invalidates the pending Reports and aborts an in-flight delivery; one already received by ingest
+cannot be withdrawn.
+
+The scoped Effect schedule wakes after the next UTC hour boundary, plus up to five minutes of
+jitter, then no more than once an hour. It collects completed UTC hours, or at most one daily
+heartbeat covering a completed UTC hour when there is no newer activity. Backoff and
+`Retry-After` are checked on that same schedule, without a retry timer. Held and offline Reports
+stay in the private, atomically replaced `telemetry/reports.json` for at most seven days, bounded
+by 1 MiB on disk. The Daemon sends no more than 12 queued Reports per tick, oldest first.
+
+Installation keys are saved separately with mode 0600. The sender registers the Installation ID
+before its first upload and persists the acknowledgement. A server `not_registered` response
+invalidates that acknowledgement. Reset rotates the keys and discards queued Reports; it does not
+send anything by itself. Linked Devices see a placeholder for `installationId` in `lastReport`;
+local Clients see the exact Report body. Neither preview includes signing keys or signatures.
+
+## Collector wiring
+
+Provide `DaemonTelemetrySource` from `send/index.ts` to `DaemonTelemetryLive` at the
+`TelemetryRpcHandlers.pipe(Layer.provide(...))` site in `transport/serve.ts`. Its `collect(now,
+consent)` supplies `HourlyReportDraft[]` for completed UTC hours, without an Installation ID.
+Return no drafts when there was no activity; the sender supplies the heartbeat in that case.
+The optional `consentChanged` callback runs on initial consent and on Host Setting changes: use it
+to stop the collector and discard in-memory drafts when consent is withdrawn. Nothing on a Turn
+waits for signing, disk queue drainage or ingest.

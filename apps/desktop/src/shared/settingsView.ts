@@ -5,6 +5,8 @@ export interface SettingsView extends Appearance {
   readonly keybindings: import("./keybindingOverrides.ts").KeybindingOverrides;
   /** The title bar's views (Settings → Views), defaults filled in. */
   readonly views: import("./views.ts").ViewsSetting;
+  /** Settings → Product telemetry (ADR 0142), defaults filled in. */
+  readonly productTelemetry: import("@polaris/protocol").ProductTelemetrySettings;
   readonly sessionDefaults: SessionDefaults;
   /** Settings → Sessions, defaults filled in. */
   readonly sessions: SessionPrefs;

@@ -1,0 +1,149 @@
+import type { ShareMeasure, ShareSeries, ShareView } from "../../_lib/views";
+import { fmtCompact, fmtInt, fmtShare } from "../format";
+import { harnessColor, harnessName } from "../labels";
+import { Bar, Panel, Segments, Table } from "../ui";
+
+export const MEASURE_LABELS: Readonly<Record<ShareMeasure, string>> = {
+  outputTokens: "Output tokens",
+  turns: "Turns",
+};
+
+const CHART_HEIGHT = 180;
+
+/** Models of one Harness share its hue; each later one is a step lighter so they stay apart. */
+const seriesColors = (
+  series: ReadonlyArray<ShareSeries>
+): ReadonlyArray<{ color: string; opacity: number }> => {
+  const seen = new Map<string, number>();
+
+  return series.map((entry) => {
+    const index = seen.get(entry.harness) ?? 0;
+
+    seen.set(entry.harness, index + 1);
+
+    return {
+      color: entry.model === "Other" ? "var(--color-text-faint)" : harnessColor(entry.harness),
+      opacity: Math.max(0.35, 1 - index * 0.22),
+    };
+  });
+};
+
+function StackedBars({ view }: { readonly view: ShareView }) {
+  const colors = seriesColors(view.series);
+
+  const totals = view.days.map((_, i) =>
+    view.series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0)
+  );
+
+  const max = Math.max(1, ...totals);
+  const width = 100 / Math.max(1, view.days.length);
+
+  return (
+    <svg
+      role="img"
+      aria-label="Daily share by Model"
+      viewBox={`0 0 100 ${CHART_HEIGHT}`}
+      preserveAspectRatio="none"
+      className="h-[180px] w-full"
+    >
+      {view.days.map((day, i) => {
+        let y = CHART_HEIGHT;
+
+        return (
+          <g key={day}>
+            {view.series.map((entry, s) => {
+              const h = ((entry.values[i] ?? 0) / max) * CHART_HEIGHT;
+
+              y -= h;
+
+              return (
+                <rect
+                  key={entry.model}
+                  x={i * width + width * 0.12}
+                  y={y}
+                  width={width * 0.76}
+                  height={h}
+                  fill={colors[s]?.color}
+                  fillOpacity={colors[s]?.opacity}
+                />
+              );
+            })}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+export function TokensView({
+  view,
+  measure,
+  measureHref,
+}: {
+  readonly view: ShareView;
+  readonly measure: ShareMeasure;
+  readonly measureHref: (measure: ShareMeasure) => string;
+}) {
+  const colors = seriesColors(view.series);
+
+  return (
+    <Panel
+      title={`Model share by ${MEASURE_LABELS[measure].toLowerCase()}`}
+      caption={`${fmtCompact(view.total)} ${MEASURE_LABELS[measure].toLowerCase()} across ${view.days.length} days; the top Models by this measure, the rest as Other.`}
+      action={
+        <Segments
+          label="Measure"
+          options={(["outputTokens", "turns"] as const).map((option) => ({
+            label: MEASURE_LABELS[option],
+            href: measureHref(option),
+            active: option === measure,
+          }))}
+        />
+      }
+    >
+      {view.days.length === 0 ? null : (
+        <div className="flex flex-col gap-1">
+          <StackedBars view={view} />
+          <div className="text-caption text-text-subtle flex justify-between">
+            <span>{view.days[0]}</span>
+            <span>{view.days.at(-1)}</span>
+          </div>
+        </div>
+      )}
+      <Table
+        columns={[
+          {
+            label: "Model",
+            cell: (entry: ShareSeries) => (
+              <span className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className="size-2.5 rounded-[3px]"
+                  style={{
+                    backgroundColor: colors[view.series.indexOf(entry)]?.color,
+                    opacity: colors[view.series.indexOf(entry)]?.opacity,
+                  }}
+                />
+                {entry.model}
+              </span>
+            ),
+          },
+          {
+            label: "Harness",
+            cell: (entry) => (entry.model === "Other" ? "—" : harnessName(entry.harness)),
+          },
+          { label: MEASURE_LABELS[measure], numeric: true, cell: (entry) => fmtInt(entry.total) },
+          { label: "Share", numeric: true, cell: (entry) => fmtShare(entry.share) },
+          {
+            label: "",
+            cell: (entry) => (
+              <Bar share={entry.share} color={colors[view.series.indexOf(entry)]?.color} />
+            ),
+          },
+        ]}
+        rows={view.series}
+        rowKey={(entry) => entry.model}
+      />
+    </Panel>
+  );
+}

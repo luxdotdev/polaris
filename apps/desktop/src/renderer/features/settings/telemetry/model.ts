@@ -1,0 +1,308 @@
+/**
+ * Settings → Product telemetry (ENG-1384, ADR 0142): the consent changes the page and the
+ * transcript notice make, and what each Host's answers read as on the page.
+ */
+import type {
+  ProductTelemetrySettings,
+  TelemetryInstallationIdEntry,
+  TelemetryOffReason,
+  TelemetryTiers,
+} from "@polaris/protocol";
+import { channelDefaults, type TelemetryChannel } from "@polaris/telemetry";
+import type {
+  TelemetryLastReportView,
+  TelemetryStatusView,
+} from "../../../../shared/telemetryContract.ts";
+
+export type TelemetryTier = keyof TelemetryTiers;
+
+/** Shown in the transcript until dismissed, turned off, or the Settings page is opened. */
+export const noticeShown = (settings: ProductTelemetrySettings): boolean =>
+  settings.noticeDismissedAt === null;
+
+/** Dismiss, or opening the page: reports may go from now on. Kept as it was once released. */
+export const releaseHold = (
+  settings: ProductTelemetrySettings,
+  now: string
+): ProductTelemetrySettings =>
+  settings.noticeDismissedAt === null ? { ...settings, noticeDismissedAt: now } : settings;
+
+/** The notice's Turn off: every tier off, by choice, and the notice gone. */
+export const turnOff = (
+  settings: ProductTelemetrySettings,
+  now: string
+): ProductTelemetrySettings =>
+  releaseHold(
+    { ...settings, usageMetrics: false, crashReports: false, cpuProfiles: false, explicit: true },
+    now
+  );
+
+/** The tiers as they apply: the user's choices once made, else the channel's defaults. */
+export const effectiveTiers = (
+  settings: ProductTelemetrySettings,
+  channel: TelemetryChannel
+): TelemetryTiers =>
+  settings.explicit
+    ? {
+        usageMetrics: settings.usageMetrics,
+        crashReports: settings.crashReports,
+        cpuProfiles: settings.cpuProfiles,
+      }
+    : channelDefaults(channel);
+
+/** One switch: the others keep what they show, and the choice now sticks across channels. */
+export const setTier = (
+  settings: ProductTelemetrySettings,
+  channel: TelemetryChannel,
+  tier: TelemetryTier,
+  on: boolean
+): ProductTelemetrySettings => ({
+  ...settings,
+  ...effectiveTiers(settings, channel),
+  [tier]: on,
+  explicit: true,
+});
+
+export const tiersAside = (settings: ProductTelemetrySettings, channel: TelemetryChannel) =>
+  settings.explicit ? "Your choices" : `${channel === "nightly" ? "Nightly" : "Stable"} defaults`;
+
+/** What the page knows of one Host's Product telemetry. */
+export type HostTelemetry =
+  | { readonly kind: "loading" }
+  | { readonly kind: "offline" }
+  | { readonly kind: "older-daemon" }
+  | { readonly kind: "failed"; readonly message: string }
+  | {
+      readonly kind: "ready";
+      readonly status: TelemetryStatusView;
+      readonly lastReport: TelemetryLastReportView | null;
+      readonly ids: ReadonlyArray<TelemetryInstallationIdEntry>;
+    };
+
+export interface TelemetryHost {
+  readonly key: string;
+  readonly name: string;
+  readonly colour: string;
+  readonly telemetry: HostTelemetry;
+}
+
+const ENVIRONMENT: Partial<Record<TelemetryOffReason, string>> = {
+  "do-not-track": "DO_NOT_TRACK",
+  "env-disabled": "POLARIS_TELEMETRY=0",
+  ci: "CI",
+  "development-build": "a development build",
+};
+
+const REASON: Record<TelemetryOffReason, string> = {
+  "do-not-track": "DO_NOT_TRACK is set there",
+  "env-disabled": "POLARIS_TELEMETRY=0 is set there",
+  ci: "it runs in CI",
+  "development-build": "it runs a development build",
+  "user-disabled": "you turned it off",
+  "notice-pending": "it waits for the notice to be dismissed",
+};
+
+/** The environment that forces a Host off, or null when the user's setting decides. */
+export const environmentOff = (status: TelemetryStatusView): string | null =>
+  status.lockedOff && status.reason !== null ? (ENVIRONMENT[status.reason] ?? null) : null;
+
+export type NodeTone = "sending" | "quiet" | "off";
+
+export interface HostNode {
+  readonly key: string;
+  readonly name: string;
+  readonly colour: string;
+  /** The mono fact: the last report's hour, OFF, HELD, OFFLINE… */
+  readonly fact: string;
+  readonly tone: NodeTone;
+}
+
+const node = (host: TelemetryHost, fact: string, tone: NodeTone): HostNode => ({
+  key: host.key,
+  name: host.name,
+  colour: host.colour,
+  fact,
+  tone,
+});
+
+const readyNode = (
+  host: TelemetryHost,
+  status: TelemetryStatusView,
+  hour: (iso: string) => string
+): HostNode => {
+  if (status.state === "off") return node(host, "OFF", "off");
+
+  if (status.state === "held") return node(host, "HELD", "quiet");
+
+  return node(
+    host,
+    status.lastReportHour === null ? "NO REPORT" : hour(status.lastReportHour),
+    "sending"
+  );
+};
+
+export const hostNode = (host: TelemetryHost, hour: (iso: string) => string): HostNode => {
+  const t = host.telemetry;
+
+  switch (t.kind) {
+    case "loading":
+      return node(host, "…", "quiet");
+    case "offline":
+      return node(host, "OFFLINE", "off");
+    case "older-daemon":
+      return node(host, "UPDATE", "off");
+    case "failed":
+      return node(host, "ERROR", "off");
+    case "ready":
+      return readyNode(host, t.status, hour);
+  }
+};
+
+const statusOf = (host: TelemetryHost) =>
+  host.telemetry.kind === "ready" ? host.telemetry.status : null;
+
+/** The card's aside: how many Hosts send, and the newest report's hour. */
+export const whereAside = (hosts: ReadonlyArray<TelemetryHost>, hour: (iso: string) => string) => {
+  const sending = hosts.flatMap((h) => {
+    const status = statusOf(h);
+
+    return status?.state === "sending" ? [status] : [];
+  });
+
+  const hours = sending.flatMap((s) => (s.lastReportHour === null ? [] : [s.lastReportHour]));
+  const newest = hours.toSorted().at(-1);
+  const count = `Sending from ${sending.length} of ${hosts.length}`;
+
+  return newest === undefined ? count : `${count} · last report ${hour(newest)}`;
+};
+
+const offLine = (host: TelemetryHost): string | null => {
+  const status = statusOf(host);
+
+  if (status === null || status.state !== "off" || status.reason === null) return null;
+
+  return `${host.name} sends nothing: ${REASON[status.reason]}.`;
+};
+
+const problemLine = (host: TelemetryHost): string | null => {
+  const t = host.telemetry;
+
+  if (t.kind === "failed") return `Couldn’t read ${host.name}: ${t.message}`;
+
+  if (t.kind === "older-daemon") return `${host.name} needs a newer Daemon to report telemetry.`;
+
+  if (t.kind === "offline") return `${host.name} is offline, so its status is unknown here.`;
+
+  return null;
+};
+
+const heldLine = (host: TelemetryHost): string | null =>
+  statusOf(host)?.state === "held"
+    ? `${host.name} holds its reports until you dismiss the notice.`
+    : null;
+
+const noReportLine = (host: TelemetryHost): string | null => {
+  const status = statusOf(host);
+
+  return status?.state === "sending" && status.lastReportHour === null
+    ? `${host.name} hasn’t sent a report yet; the first goes at the end of the hour.`
+    : null;
+};
+
+const TIER_NAMES: Record<TelemetryTier, string> = {
+  usageMetrics: "usage metrics",
+  crashReports: "crash reports",
+  cpuProfiles: "CPU profiles",
+};
+
+const TIER_ORDER: ReadonlyArray<TelemetryTier> = ["usageMetrics", "crashReports", "cpuProfiles"];
+
+/** A Host whose own choice differs from this app's (a phone changed it while this was away). */
+const differsLine =
+  (wanted: TelemetryTiers) =>
+  (host: TelemetryHost): string | null => {
+    const status = statusOf(host);
+
+    if (status === null || status.lockedOff) return null;
+
+    if (TIER_ORDER.every((tier) => status.tiers[tier] === wanted[tier])) return null;
+    const on = TIER_ORDER.flatMap((tier) => (status.tiers[tier] ? [TIER_NAMES[tier]] : []));
+
+    return on.length === 0
+      ? `${host.name} has every kind turned off there.`
+      : `${host.name} sends ${on.join(" and ")} only, as set there.`;
+  };
+
+/** The footer's one line: the most important thing about a Host that isn't sending as chosen. */
+export const whereStatus = (
+  hosts: ReadonlyArray<TelemetryHost>,
+  wanted: TelemetryTiers
+): string => {
+  if (hosts.length === 0) return "No hosts yet. Each host you add sends its own reports.";
+
+  for (const line of [offLine, problemLine, differsLine(wanted), heldLine, noReportLine]) {
+    const found = hosts.map(line).find((text) => text !== null);
+
+    if (found != null) return found;
+  }
+
+  return "Every host sends once an hour while Polaris runs.";
+};
+
+export interface LastReportPick {
+  readonly host: TelemetryHost;
+  readonly report: TelemetryLastReportView;
+}
+
+/** The newest report any Host produced, sent or still queued. */
+export const latestReport = (hosts: ReadonlyArray<TelemetryHost>): LastReportPick | null =>
+  hosts
+    .flatMap((host) =>
+      host.telemetry.kind === "ready" && host.telemetry.lastReport !== null
+        ? [{ host, report: host.telemetry.lastReport }]
+        : []
+    )
+    .toSorted((a, b) => a.report.hour.localeCompare(b.report.hour))
+    .at(-1) ?? null;
+
+/** `7c1e…a40b`: enough to tell IDs apart and to see that a reset changed them. */
+export const shortId = (id: string) => `${id.slice(0, 4)}…${id.slice(-4)}`;
+
+export interface IdRow {
+  readonly key: string;
+  readonly name: string;
+  readonly colour: string;
+  readonly fact: string;
+  readonly offline: boolean;
+}
+
+const idRowsOf = (host: TelemetryHost): ReadonlyArray<IdRow> => {
+  const base = { name: host.name, colour: host.colour, offline: false };
+  const t = host.telemetry;
+
+  if (t.kind === "offline") return [{ ...base, key: host.key, fact: "", offline: true }];
+
+  if (t.kind === "loading") return [{ ...base, key: host.key, fact: "…" }];
+
+  if (t.kind !== "ready") return [{ ...base, key: host.key, fact: "Unknown" }];
+
+  const env = environmentOff(t.status);
+
+  if (env !== null) return [{ ...base, key: host.key, fact: `Not sent · ${env}` }];
+
+  if (t.ids.length === 0) return [{ ...base, key: host.key, fact: "None yet" }];
+
+  return t.ids.map((entry) => ({
+    ...base,
+    key: `${host.key}:${entry.processKind}`,
+    name: entry.processKind === "client" ? `${host.name} · app` : host.name,
+    fact: shortId(entry.installationId),
+  }));
+};
+
+export const idRows = (hosts: ReadonlyArray<TelemetryHost>): ReadonlyArray<IdRow> =>
+  hosts.flatMap(idRowsOf);
+
+/** The Hosts whose IDs a reset would replace: those that answered and aren't off by environment. */
+export const resettable = (hosts: ReadonlyArray<TelemetryHost>): ReadonlyArray<TelemetryHost> =>
+  hosts.filter((h) => h.telemetry.kind === "ready" && environmentOff(h.telemetry.status) === null);

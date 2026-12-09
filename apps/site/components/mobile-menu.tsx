@@ -2,12 +2,12 @@
 
 import { useId } from "react";
 import { GitHubIcon, MenuIcon } from "./icons";
-import { links, navLinks } from "./links";
+import { links, type NavLink } from "./links";
 
 const item = "flex h-12 items-center gap-2.5 text-[17px] leading-6 text-text-strong";
 
 /** The phone menu: a native popover under the bar, dismissed by a tap outside or a choice. */
-export function MobileMenu() {
+export function MobileMenu({ items }: { readonly items: ReadonlyArray<NavLink> }) {
   const id = useId();
 
   const close = () => document.getElementById(id)?.hidePopover();
@@ -28,7 +28,7 @@ export function MobileMenu() {
         className="border-site-rule bg-site-bar text-site-copy inset-x-0 top-14 m-0 w-full border-b px-5 pt-2 pb-4 md:hidden"
       >
         <ul>
-          {navLinks.map((entry) => (
+          {items.map((entry) => (
             <li key={entry.label}>
               <a href={entry.href} onClick={close} className={item}>
                 {entry.label}

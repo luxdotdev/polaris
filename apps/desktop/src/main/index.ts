@@ -1,7 +1,7 @@
 import { applyKeymap } from "./keymapApply.ts";
 import { followSessionDefaults } from "./hostSessionDefaults.ts";
 import { createCommandInstaller } from "./commandInstall.ts";
-import { desktopClientSettings, publishClientPrediction } from "./clientSettingsSetup.ts";
+import { desktopClientSettings, publishSettingsChanges } from "./clientSettingsSetup.ts";
 import { type ClientSettingsBridge } from "./clientSettings.ts";
 import { writeSecret } from "./secretClipboard.ts";
 import { createMainPredictionPlacement } from "./prediction/placement.ts";
@@ -282,7 +282,7 @@ const start = async () => {
     const before = settings;
     settings = next;
     settingsRelay.current?.changed();
-    publishClientPrediction(before, next);
+    publishSettingsChanges(before, next);
   };
 
   const saveSettings = (patch: Partial<Settings>) =>
@@ -681,7 +681,7 @@ const start = async () => {
       serveFrame: (document) => frames.serve(document),
       revealInFinder: (path) => shell.showItemInFolder(path),
       sshHosts: () => sshAliasNames(env),
-      setWelcomeSeen: () => saveSettings({ welcomeSeen: true }),
+      saveSettings,
       pickFolder,
       pickApp,
       appVersion: app.getVersion(),
