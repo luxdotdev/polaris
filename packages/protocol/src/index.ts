@@ -120,6 +120,8 @@ export * from "./rpc.ts";
 
 export * from "./sessionTerminal.ts";
 
+export * from "./shellIntegration.ts";
+
 export * from "./git.ts";
 
 export * from "./slashCommands.ts";

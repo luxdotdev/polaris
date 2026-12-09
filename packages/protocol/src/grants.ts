@@ -258,6 +258,7 @@ export const RPC_GRANTS = {
   "terminal.attach": "client",
   "terminal.attachBinary": "client",
   "terminal.input": "client",
+  "terminal.completionGenerate": "client",
   "terminal.resize": "client",
   "terminal.close": "client",
   "constellation.answer": "client",

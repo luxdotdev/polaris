@@ -141,6 +141,14 @@ export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
   ...entries,
   [SHARED_MEMORY_ENABLED_KEY, SharedMemoryEnabled],
   [
+    "terminal.shellIntegration",
+    setting(Schema.Boolean, {
+      description: "Enable Shell Integration in new Terminals on this Host.",
+      default: true,
+      userOnly: true,
+    }),
+  ],
+  [
     "sessions.startLimit",
     setting(SessionStartLimit, {
       description:

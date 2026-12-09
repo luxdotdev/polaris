@@ -15,6 +15,10 @@ invalid default. `SettingsRpcs` carries the generated command annotations; set i
 until the change-settings Grant integration. The Daemon's registry and migration are documented
 in [`apps/daemon/src/settings`](../../apps/daemon/src/settings/README.md).
 
+## Terminals (ADR 0143)
+
+[`src/shellIntegration.ts`](src/shellIntegration.ts) defines the OSC wire format shared by Shell Integration and the Client. Clients check `rpcAllowed("terminal.completionGenerate", capabilities)` against the Daemon's `hello` before requesting a generator; the RPC has the same access requirements as `terminal.input`.
+
 ## Generated commands (ADR 0118)
 
 `commands` is derived from `CommandAnnotation` on `DaemonRpcs`. An annotation is an array:

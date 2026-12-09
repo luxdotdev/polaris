@@ -10,6 +10,8 @@ import {
   ReviewCheckoutId,
   ReviewSubject,
   TerminalAttach,
+  TerminalId,
+  Unsupported,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Layer, Stream } from "effect";
@@ -63,6 +65,12 @@ const checkoutAt = (path: string) =>
     updatedAt: at,
   });
 
+const terminalLayer = TerminalRpcsLive.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(TerminalsLive, EventStore.layerSqlite(":memory:"), makeFakeBlobChannel().layer)
+  )
+);
+
 const Attached = TerminalAttach.successSchema.success;
 
 const windows = process.platform === "win32";
@@ -106,21 +114,29 @@ const envIn = (checkout: string, cwds: ReadonlyArray<string>) =>
               .join("");
           })
         );
-      }).pipe(
-        Effect.provide(
-          TerminalRpcsLive.pipe(
-            Layer.provideMerge(
-              Layer.mergeAll(
-                TerminalsLive,
-                EventStore.layerSqlite(":memory:"),
-                makeFakeBlobChannel().layer
-              )
-            )
-          )
-        )
-      )
+      }).pipe(Effect.provide(terminalLayer))
     )
   );
+
+test("completion generation is unavailable while the Daemon only has the stub", async () => {
+  const error = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(TerminalRpcs);
+
+        return yield* Effect.flip(
+          client["terminal.completionGenerate"]({
+            terminalId: TerminalId.make("terminal-1"),
+            cwd: "/repo",
+            script: ["git", "branch"],
+          })
+        );
+      }).pipe(Effect.provide(terminalLayer))
+    )
+  );
+
+  expect(error).toEqual(new Unsupported({ capability: "terminal.completion" }));
+});
 
 describe("terminal.open", () => {
   test("a Review Checkout's terminals get only the allowlist; others keep the user's environment", async () => {

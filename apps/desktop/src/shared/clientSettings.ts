@@ -31,6 +31,10 @@ export const ClientSettingFields = {
     description: "Enable tab completion in the Editor.",
     default: false,
   }),
+  commandCompletionEnabled: setting(Schema.Boolean, {
+    description: "Offer Command Completion at the shell prompt in Terminals.",
+    default: true,
+  }),
   automaticAppUpdates: setting(Schema.Boolean, {
     description: "Download Desktop App updates automatically.",
     default: true,

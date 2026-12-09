@@ -1,31 +1,18 @@
-/**
- * Handlers for `terminal.open/attach/attachBinary/input/resize/close`.
- */
+/** Handlers for the Terminal RPCs. */
 import {
   NotFound,
-  TerminalAttach,
   TerminalAttachBinary,
-  TerminalClose,
   type TerminalId,
-  TerminalInput,
-  TerminalOpen,
-  TerminalResize,
+  TerminalRpcs,
+  Unsupported,
 } from "@polaris/protocol";
 import { Deferred, Effect, Exit, Stream } from "effect";
-import { RpcGroup } from "effect/rpc";
 import { BlobChannel, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { terminalEnvironment } from "./environment.ts";
 import { TerminalItem, type TerminalOutput, Terminals } from "./Terminals.ts";
 
-export class TerminalRpcs extends RpcGroup.make(
-  TerminalOpen,
-  TerminalAttach,
-  TerminalAttachBinary,
-  TerminalInput,
-  TerminalResize,
-  TerminalClose
-) {}
+export { TerminalRpcs };
 
 const BinaryItem = TerminalAttachBinary.successSchema.success;
 
@@ -109,6 +96,8 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
       "terminal.attach": ({ terminalId }) => terminals.attach(terminalId),
       "terminal.attachBinary": ({ terminalId }) => attachBinary(terminals, terminalId),
       "terminal.input": ({ terminalId, data }) => terminals.input(terminalId, data),
+      "terminal.completionGenerate": () =>
+        Effect.fail(new Unsupported({ capability: "terminal.completion" })),
       "terminal.resize": ({ terminalId, cols, rows }) => terminals.resize(terminalId, cols, rows),
       "terminal.close": ({ terminalId }) => terminals.close(terminalId),
     });

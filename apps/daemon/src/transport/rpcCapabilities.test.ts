@@ -51,7 +51,11 @@ const previewServed = new Set<string>(
 const announced = [...TRANSPORT_CAPABILITIES, ...daemonCapabilities];
 
 const conditional = (tag: string) =>
-  languageServed.has(tag) || simulatorServed.has(tag) || previewServed.has(tag);
+  languageServed.has(tag) ||
+  simulatorServed.has(tag) ||
+  previewServed.has(tag) ||
+  // The generator has a typed stub until it is implemented (ADR 0143).
+  (tag === "terminal.completionGenerate" && !announced.includes("terminal.completion"));
 
 test("this Daemon announces the capability of every RPC it serves, so no Client guard refuses it", () => {
   const refused = [...DaemonRpcs.requests.values()].flatMap(({ _tag: tag }) =>

@@ -1,7 +1,7 @@
 /** The Workspace terminal RPCs (one terminal per Workspace, via Bun.Terminal). */
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
-import { NotFound } from "./errors.ts";
+import { NotFound, Unsupported } from "./errors.ts";
 import { FileError } from "./files.ts";
 import { BlobId, TerminalId } from "./ids.ts";
 
@@ -62,11 +62,36 @@ export const TerminalClose = Rpc.make("terminal.close", {
   error: NotFound,
 });
 
+export class TerminalCompletionError extends Schema.TaggedError<TerminalCompletionError>()(
+  "TerminalCompletionError",
+  { message: Schema.String }
+) {}
+
+/** Requires the `terminal.completion` capability and the same access as `terminal.input`. */
+export const TerminalCompletionGenerate = Rpc.make("terminal.completionGenerate", {
+  payload: {
+    terminalId: TerminalId,
+    cwd: Schema.String,
+    /** An executable and its arguments, or shell source from a bundled spec. */
+    script: Schema.Union([Schema.Array(Schema.String), Schema.String]),
+    timeoutMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+    cacheKey: Schema.optionalKey(Schema.String),
+  },
+  success: Schema.Struct({
+    stdout: Schema.String,
+    exitCode: Schema.Int,
+    truncated: Schema.Boolean,
+    cached: Schema.Boolean,
+  }),
+  error: Schema.Union([TerminalCompletionError, NotFound, Unsupported]),
+});
+
 export class TerminalRpcs extends RpcGroup.make(
   TerminalOpen,
   TerminalAttach,
   TerminalAttachBinary,
   TerminalInput,
   TerminalResize,
-  TerminalClose
+  TerminalClose,
+  TerminalCompletionGenerate
 ) {}
