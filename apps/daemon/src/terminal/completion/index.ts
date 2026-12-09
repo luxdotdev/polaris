@@ -1,15 +1,17 @@
-import { realpath, stat } from "node:fs/promises";
 import { TerminalCompletionError, type TerminalCompletionGenerate } from "@polaris/protocol";
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 import { isWithin, resolveHostPath } from "../../files/fs.ts";
 import { runOwnedCommand } from "../../platform/reaper/command.ts";
-import type { Terminals } from "../Terminals.ts";
+import type { ReadModel } from "../../store/model.ts";
+import { terminalEnvironmentForCwd } from "../environment.ts";
+import type { TerminalEnvironment, Terminals } from "../Terminals.ts";
 import {
   type Output,
   type Request,
   type Result as GeneratorResult,
   runGenerator,
 } from "./command.ts";
+import { DirectoryLookups, invalidDirectory, resolveGeneratorDirectory } from "./directories.ts";
 import { abortError, failed, timedOut } from "./errors.ts";
 import { GeneratorRequests } from "./requests.ts";
 
@@ -46,75 +48,80 @@ class GeneratorCache {
   }
 }
 
-const directory = Effect.fnUntraced(function* (cwd: string) {
-  return yield* Effect.tryPromise({
-    try: async (signal) => {
-      const target = await realpath(cwd);
-      signal.throwIfAborted();
-
-      if (!(await stat(target)).isDirectory()) throw new Error("Not a directory");
-
-      return target;
-    },
-    catch: () =>
-      new TerminalCompletionError({
-        message: `Generator cwd is not an existing directory: ${cwd}`,
-      }),
-  });
-});
-
 type Terminal = Effect.Success<ReturnType<Terminals["Service"]["completionContext"]>>;
 
+type Context = Terminal & { readonly reviewModel: ReadModel | undefined };
+
 interface Options {
-  readonly resolveDirectory?: typeof directory;
+  readonly resolveDirectory?: typeof resolveGeneratorDirectory;
   readonly now?: () => number;
 }
+
+const cacheKey = (request: Request, cwd: string, mode: TerminalEnvironment, canonical: boolean) =>
+  JSON.stringify([request.terminalId, cwd, request.script, mode, canonical]);
 
 /** One coordinator per Daemon: only an in-flight request sets a deadline. */
 export const terminalCompletion = (
   terminals: Pick<Terminals["Service"], "completionContext">,
-  { resolveDirectory = directory, now = () => performance.now() }: Options = {}
+  model: Effect.Effect<ReadModel>,
+  { resolveDirectory = resolveGeneratorDirectory, now = () => performance.now() }: Options = {}
 ) => {
   const requests = new GeneratorRequests<GeneratorResult>();
+  const lookups = new DirectoryLookups();
   const cache = new GeneratorCache(now);
   const latest = new Map<string, AbortController>();
 
+  const prepare = async (terminal: Context, path: string, signal: AbortSignal) => {
+    const cwd = await resolveDirectory(terminal.cwd, path, signal);
+
+    if (cwd instanceof TerminalCompletionError) return cwd;
+    signal.throwIfAborted();
+
+    const environment = terminal.reviewModel
+      ? await terminalEnvironmentForCwd(terminal.reviewModel, cwd, signal)
+      : terminal.environment;
+
+    return { cwd, environment };
+  };
+
   const run = async (
     request: Request,
-    terminal: Terminal,
+    terminal: Context,
     slotKey: string,
     signal: AbortSignal
   ): Promise<Response | TerminalCompletionError> => {
     const requestedCwd = resolveHostPath(request.cwd);
 
-    const key = JSON.stringify([
-      request.terminalId,
-      requestedCwd,
-      request.script,
-      terminal.environment,
-    ]);
+    if (!isWithin(terminal.cwd, requestedCwd)) return invalidDirectory();
 
-    const cached = cache.get(key);
+    // A fixed policy can use the cache without touching the filesystem.
+    const fastKey = terminal.reviewModel
+      ? undefined
+      : cacheKey(request, requestedCwd, terminal.environment, false);
+
+    const fastHit = fastKey === undefined ? undefined : cache.get(fastKey);
+
+    if (fastHit !== undefined) return { ...fastHit, cached: true };
+
+    const prepared = await lookups.run(
+      request.terminalId,
+      () => prepare(terminal, requestedCwd, signal),
+      signal
+    );
+
+    if (prepared instanceof TerminalCompletionError) return prepared;
+    const { cwd, environment } = prepared;
+    const key = fastKey ?? cacheKey(request, cwd, environment, true);
+    const cached = fastKey === undefined ? cache.get(key) : undefined;
 
     if (cached !== undefined) return { ...cached, cached: true };
-
-    const prepared = await Effect.runPromise(Effect.result(resolveDirectory(requestedCwd)), {
-      signal,
-    });
-
-    if (Result.isFailure(prepared)) return prepared.failure;
-    const cwd = prepared.success;
-
-    if (!isWithin(terminal.cwd, cwd))
-      return new TerminalCompletionError({
-        message: "Generator cwd is outside the Terminal's start directory",
-      });
 
     const output = await requests.run(
       request.terminalId,
       slotKey,
-      (active) => runGenerator(request.script, cwd, terminal.environment, active),
-      signal
+      (active) => runGenerator(request.script, cwd, environment, active),
+      signal,
+      terminal.ended
     );
 
     if (output instanceof TerminalCompletionError) return output;
@@ -126,7 +133,7 @@ export const terminalCompletion = (
 
   const runRequest = async (
     request: Request,
-    terminal: Terminal,
+    terminal: Context,
     slotKey: string,
     rpc: AbortSignal
   ) => {
@@ -164,9 +171,11 @@ export const terminalCompletion = (
       request.cacheKey === undefined ? `request:${encoded}` : `key:${request.cacheKey}`;
 
     const terminal = yield* terminals.completionContext(request.terminalId);
+    const current = terminal.environment === "user" ? yield* model : undefined;
+    const reviewModel = current?.reviewCheckouts.size ? current : undefined;
 
     const result = yield* runOwnedCommand(
-      (signal) => runRequest(request, terminal, slotKey, signal),
+      (signal) => runRequest(request, { ...terminal, reviewModel }, slotKey, signal),
       failed
     );
 

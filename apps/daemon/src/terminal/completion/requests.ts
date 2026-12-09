@@ -21,6 +21,8 @@ class Slot<A> {
   private pending: Work<A> | undefined;
   private unconfirmed = false;
 
+  constructor(private readonly ended: AbortSignal) {}
+
   submit(run: Work<A>["run"], signal: AbortSignal) {
     if (signal.aborted) return Promise.resolve(abortError(signal));
 
@@ -60,8 +62,21 @@ class Slot<A> {
     work.finish(error);
     this.pending?.finish(error);
     this.pending = undefined;
+
+    if (this.ended.aborted) {
+      retired();
+
+      return;
+    }
+
+    const release = () => {
+      this.ended.removeEventListener("abort", release);
+      retired();
+    };
+
+    this.ended.addEventListener("abort", release, { once: true });
     void whenRetired?.then((confirmed) => {
-      if (confirmed) retired();
+      if (confirmed) release();
     });
   }
 
@@ -92,11 +107,12 @@ export class GeneratorRequests<A> {
   private readonly terminals = new Map<TerminalId, Map<string, Slot<A>>>();
   private size = 0;
 
-  run(id: TerminalId, key: string, run: Work<A>["run"], signal: AbortSignal) {
+  run(id: TerminalId, key: string, run: Work<A>["run"], signal: AbortSignal, ended: AbortSignal) {
+    if (signal.aborted || ended.aborted)
+      return Promise.resolve(abortError(signal.aborted ? signal : ended));
+
     const slots = this.terminals.get(id) ?? new Map<string, Slot<A>>();
     const existing = slots.get(key);
-
-    if (signal.aborted) return Promise.resolve(abortError(signal));
 
     if (existing !== undefined) return existing.submit(run, signal);
 
@@ -105,12 +121,13 @@ export class GeneratorRequests<A> {
         new TerminalCompletionError({ message: "Too many generators are running" })
       );
 
-    const slot = new Slot<A>();
+    const slot = new Slot<A>(ended);
     const result = slot.submit(run, signal);
     slots.set(key, slot);
     this.terminals.set(id, slots);
     this.size++;
     void slot.drain(() => {
+      if (slots.get(key) !== slot) return;
       slots.delete(key);
       this.size--;
 

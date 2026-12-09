@@ -19,7 +19,7 @@ import { makeFakeBlobChannel } from "../files/testing.ts";
 import { removeTempDir, tempDir } from "../git/testing.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
-import { TerminalsLive } from "./Terminals.ts";
+import { Terminals, TerminalsLive } from "./Terminals.ts";
 
 /** Named like the secrets a Daemon may hold; the values are markers, not credentials. */
 const AMBIENT = {
@@ -64,6 +64,22 @@ const checkoutAt = (path: string) =>
     updatedAt: at,
   });
 
+const recordCheckout = (store: EventStore["Service"], checkout: string) =>
+  store.commit({
+    commandId: null,
+    decide: () =>
+      Effect.succeed([
+        DomainEvent.cases.ReviewCheckoutOpened.make({ checkout: checkoutAt(checkout) }),
+      ]),
+  });
+
+const runningTerminal = (cwd: string) => ({
+  cwd,
+  cols: 80,
+  rows: 24,
+  argv: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+});
+
 const terminalLayer = TerminalRpcsLive.pipe(
   Layer.provideMerge(
     Layer.mergeAll(TerminalsLive, EventStore.layerSqlite(":memory:"), makeFakeBlobChannel().layer)
@@ -83,13 +99,7 @@ const envIn = (checkout: string, cwds: ReadonlyArray<string>) =>
     Effect.scoped(
       Effect.gen(function* () {
         const store = yield* EventStore;
-        yield* store.commit({
-          commandId: null,
-          decide: () =>
-            Effect.succeed([
-              DomainEvent.cases.ReviewCheckoutOpened.make({ checkout: checkoutAt(checkout) }),
-            ]),
-        });
+        yield* recordCheckout(store, checkout);
         const client = yield* RpcTest.makeClient(TerminalRpcs);
 
         return yield* Effect.forEach(cwds, (cwd) =>
@@ -117,7 +127,7 @@ const envIn = (checkout: string, cwds: ReadonlyArray<string>) =>
     )
   );
 
-test("completion keeps the Terminal’s opening policy and rejects cwd outside its start directory", async () => {
+test("completion uses the stricter cwd policy and rejects paths outside the Terminal's start directory", async () => {
   Object.assign(process.env, AMBIENT);
   const root = tempDir("polaris-completion-env-");
   cleanup.push(root);
@@ -128,26 +138,14 @@ test("completion keeps the Terminal’s opening policy and rejects cwd outside i
   const escape = join(checkout, "escape");
   symlinkSync(root, escape, "junction");
 
-  const [repositoryInside, userInside, rejectedParent, rejectedLink] = await Effect.runPromise(
+  const results = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const store = yield* EventStore;
-        yield* store.commit({
-          commandId: null,
-          decide: () =>
-            Effect.succeed([
-              DomainEvent.cases.ReviewCheckoutOpened.make({ checkout: checkoutAt(checkout) }),
-            ]),
-        });
+        yield* recordCheckout(store, checkout);
         const client = yield* RpcTest.makeClient(TerminalRpcs);
 
-        const open = (cwd: string) =>
-          client["terminal.open"]({
-            cwd,
-            cols: 80,
-            rows: 24,
-            argv: [process.execPath, "-e", "setInterval(() => {}, 1000)"],
-          });
+        const open = (cwd: string) => client["terminal.open"](runningTerminal(cwd));
 
         const repo = yield* open(checkout);
         const user = yield* open(root);
@@ -156,12 +154,13 @@ test("completion keeps the Terminal’s opening policy and rejects cwd outside i
           process.execPath,
           "--no-env-file",
           "-e",
-          `console.log(JSON.stringify(Object.fromEntries(${JSON.stringify([...Object.keys(AMBIENT), "TERM"])}.map(key => [key, process.env[key]]))))`,
+          'console.log(JSON.stringify({ term: process.env.TERM, marker: "POLARIS_TEST_MARKER" in process.env }))',
         ];
 
         return yield* Effect.all([
           client["terminal.completionGenerate"]({ ...repo, cwd: nested, script }),
           client["terminal.completionGenerate"]({ ...user, cwd: nested, script }),
+          client["terminal.completionGenerate"]({ ...user, cwd: root, script }),
           Effect.flip(client["terminal.completionGenerate"]({ ...repo, cwd: root, script })),
           Effect.flip(client["terminal.completionGenerate"]({ ...repo, cwd: escape, script })),
         ]);
@@ -169,18 +168,69 @@ test("completion keeps the Terminal’s opening policy and rejects cwd outside i
     )
   );
 
-  for (const value of Object.values(AMBIENT)) {
-    expect(repositoryInside.stdout).not.toContain(value);
-    expect(userInside.stdout).toContain(value);
-  }
+  const [repositoryInside, userInside, userOutside, rejectedParent, rejectedLink] = results;
 
-  expect(rejectedParent).toBeInstanceOf(TerminalCompletionError);
-  expect(rejectedLink).toBeInstanceOf(TerminalCompletionError);
-  expect(repositoryInside.stdout).toContain('"TERM":"xterm-256color"');
-  expect(userInside.stdout).toContain('"TERM":"xterm-256color"');
+  expect(repositoryInside.stdout).toBe('{"term":"xterm-256color","marker":false}\n');
+  expect(userInside.stdout).toBe('{"term":"xterm-256color","marker":false}\n');
+  expect(userOutside.stdout).toBe('{"term":"xterm-256color","marker":true}\n');
+
+  expect(rejectedParent).toEqual(new TerminalCompletionError({ message: "Invalid generator cwd" }));
+  expect(rejectedLink).toEqual(rejectedParent);
+});
+
+test("a newly recorded Review Checkout does not reuse results cached before its policy applied", () => {
+  const root = tempDir("polaris-completion-cache-policy-");
+  const checkout = join(root, "review");
+  mkdirSync(checkout);
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        const client = yield* RpcTest.makeClient(TerminalRpcs);
+        const opened = yield* client["terminal.open"](runningTerminal(root));
+
+        const generate = client["terminal.completionGenerate"]({
+          ...opened,
+          cwd: checkout,
+          script: [process.execPath, "--no-env-file", "-e", "console.log('ready')"],
+        });
+
+        expect(yield* generate).toMatchObject({ stdout: "ready\n", cached: false });
+        expect(yield* generate).toMatchObject({ stdout: "ready\n", cached: true });
+        yield* recordCheckout(store, checkout);
+        expect(yield* generate).toMatchObject({ stdout: "ready\n", cached: false });
+      }).pipe(Effect.provide(terminalLayer))
+    )
+  );
 });
 
 describe("terminal.open", () => {
+  test("the environment classifier and Terminal use the same canonical working directory", async () => {
+    const root = tempDir("polaris-open-canonical-");
+    cleanup.push(root);
+    const cwd = join(root, "workspace");
+    const alias = join(root, "shortcut");
+    mkdirSync(cwd);
+    symlinkSync(cwd, alias, "junction");
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const terminals = yield* Terminals;
+
+          const terminalId = yield* terminals.open({
+            ...runningTerminal(alias),
+            environment: (path) => Effect.succeed(path === cwd ? "repository" : "user"),
+          });
+
+          const context = yield* terminals.completionContext(terminalId);
+          expect(context).toMatchObject({ cwd, environment: "repository" });
+        }).pipe(Effect.provide(TerminalsLive))
+      )
+    );
+  });
+
   test("a Review Checkout's terminals get only the allowlist; others keep the user's environment", async () => {
     Object.assign(process.env, AMBIENT);
     const root = tempDir("polaris-review-env-");

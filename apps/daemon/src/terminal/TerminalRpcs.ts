@@ -4,7 +4,7 @@ import { Deferred, Effect, Exit, Stream } from "effect";
 import { BlobChannel, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { terminalCompletion } from "./completion/index.ts";
-import { terminalEnvironment } from "./environment.ts";
+import { terminalEnvironmentForCwd } from "./environment.ts";
 import { TerminalItem, type TerminalOutput, Terminals } from "./Terminals.ts";
 
 export { TerminalRpcs };
@@ -79,16 +79,19 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
   Effect.gen(function* () {
     const terminals = yield* Terminals;
     const store = yield* EventStore;
-    const completion = terminalCompletion(terminals);
+    const completion = terminalCompletion(terminals, store.model);
 
     return TerminalRpcs.of({
       "terminal.open": (payload) =>
-        Effect.gen(function* () {
-          const environment = terminalEnvironment(yield* store.model, payload.cwd);
-          const terminalId = yield* terminals.open({ ...payload, environment });
-
-          return { terminalId };
-        }),
+        terminals
+          .open({
+            ...payload,
+            environment: (cwd) =>
+              Effect.flatMap(store.model, (model) =>
+                Effect.promise((signal) => terminalEnvironmentForCwd(model, cwd, signal))
+              ),
+          })
+          .pipe(Effect.map((terminalId) => ({ terminalId }))),
       "terminal.attach": ({ terminalId }) => terminals.attach(terminalId),
       "terminal.attachBinary": ({ terminalId }) => attachBinary(terminals, terminalId),
       "terminal.input": ({ terminalId, data }) => terminals.input(terminalId, data),

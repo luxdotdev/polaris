@@ -218,11 +218,7 @@ test("completion reports a missing cwd instead of starting the generator elsewhe
 
       expect(
         yield* Effect.flip(generate(bun("console.log('must not run')"), { cwd: missing }))
-      ).toEqual(
-        new TerminalCompletionError({
-          message: `Generator cwd is not an existing directory: ${missing}`,
-        })
-      );
+      ).toEqual(new TerminalCompletionError({ message: "Invalid generator cwd" }));
     })
   );
 });
