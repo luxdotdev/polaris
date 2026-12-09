@@ -16,6 +16,7 @@ Polaris never reads credentials here (ADR 0001); see [ADR 0128](../../../../docs
 | `fx.ts` | fx session logs: deltas paired to model calls, generation deduplication and child attribution. |
 | `antigravity.ts` | Antigravity transcripts: billed planner steps. |
 | `opencode.ts` | Read-only OpenCode SQLite scans: bounded pages, update watermarks and fork filtering. |
+| `muse.ts` | Muse Code's dated session logs: completed model calls, deduped by source run record id. |
 | `indexer.ts` | Source discovery, per-file passes and `indexLogs` with its garbage cadence. |
 | `writer.ts` | Every statement the index runs, plus the bucket keys a pass touched. |
 | `query.ts` | Hourly `UsageBucket`s: a `GROUP BY` joined to the Agent Session map. |
@@ -35,6 +36,7 @@ Polaris never reads credentials here (ADR 0001); see [ADR 0128](../../../../docs
 - **fx**: `${FX_HOME:-~/.fx}/sessions/v2/<id>/log.jsonl` only. Pairs cumulative Usage deltas with model calls, counts compaction separately and ignores replayed generations. Child logs link through the root session id.
 - **Antigravity CLI**: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`. Counts billed planner responses, including errors; never reads the duplicate `transcript_full.jsonl`. Links by conversation id.
 - **OpenCode**: `$OPENCODE_DB`, else `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode*.db` (default and channel databases). Reads SQLite read-only, prefers `session_message` over legacy `message`, and skips copied fork responses. The `time_updated` watermark includes updates to streamed messages; Subagent rows link through the root session id.
+- **Muse Code**: `${XDG_DATA_HOME:-~/.local/share}/muse/sessions/YYYY/MM/DD/<id>/session.jsonl`. Reads complete `model_completed` records from the saved byte offset, not the binary views or the session catalog. The session UUID is the ACP cursor. See [the measured Muse contract](../../../../docs/research/usage-sources.md#muse-code-eng-1420).
 - **Cursor CLI**: not indexed. No per-request token counts were found in `${CURSOR_CONFIG_DIR:-~/.cursor}/acp-sessions` or the CLI transcripts with `cursor-agent` 2026.12.01-2cce722. The saved counts describe the context window, not billed requests.
 
 See [the per-Harness contracts](../../../../docs/research/usage-sources.md#per-harness-usage-contracts-fx-antigravity-opencode-eng-1371) for token field mappings.

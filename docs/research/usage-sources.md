@@ -137,13 +137,14 @@ Researched on 2026-12-09 on a Mac Studio against installed Harnesses (`fx 0.0.19
 
 ### Decided source per Harness
 
-Every one of the three Harnesses writes usable, per-request token usage to disk covering both Polaris Agent Sessions and outside-Polaris work. **None of the three needs the ACP fallback.**
+The three ENG-1371 Harnesses and Muse Code (ENG-1420) write usable, per-request token usage to disk covering both Polaris Agent Sessions and outside-Polaris work. None needs the ACP fallback.
 
 | Harness | Decided source | Format | Incremental scan | `harnessCursor` match | ACP fallback needed? |
 |---|---|---|---|---|---|
 | `fx` | `${FX_HOME:-~/.fx}/sessions/v2/<id>/log.jsonl` | Append-only JSONL | Byte offset + per-file `files.state` | `session_created.parent ?? session_created.id` | No |
 | `antigravity` | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` | Append-only JSONL | Byte offset (`scanLines`) | `<id>` directory UUID (optional parent walk via `conversation_summaries.db`) | No |
 | `opencode` | `$OPENCODE_DB` else `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode*.db` | SQLite WAL (`session_message` + `session_v2`) | Read-only SQL query by `time_updated >= cursor` | `session_message.session_id` (walk `session_v2.parent_id` to root) | No |
+| `muse` | `${XDG_DATA_HOME:-~/.local/share}/muse/sessions/YYYY/MM/DD/<id>/session.jsonl` | Append-only JSONL | Byte offset (`scanLines`) | Session UUID from `stream.id` | No |
 
 Synthetic fixtures for HU2 live under `apps/daemon/src/usage/fixtures/` (`fx-v2-root.jsonl`, `fx-v2-child.jsonl`, `antigravity-transcript.jsonl`, `opencode-v2-rows.json`).
 
@@ -280,6 +281,17 @@ Evidence observed on this Host (2026-12-06 through 2026-12-09):
 - **Native session link and subagents:**
   - `OpenCodeSession.ts` emits `CursorAssigned({ cursor: sessionId })`, matching `session_v2.id` (`ses_...`).
   - Subagent sessions have `session_v2.parent_id` pointing to their parent session (distinct from `fork_session_id`). Walk `parent_id` in `session_v2` to the root session ID (with a cycle guard) for `native` so Subagent usage attributes to the parent Agent Session.
+
+---
+
+### Muse Code (ENG-1420)
+
+Measured on 2026-12-09 with Muse Code 1.4.28 in an isolated home and `XDG_DATA_HOME`. Two real `muse acp --provider echo` Turns confirmed the path, envelope and equality of the ACP `sessionId`, directory UUID and `stream.id`. Echo emits zero tokens. A real `muse exec` Turn against a loopback Responses stub confirmed nonzero usage, including cached input and reasoning, without signing in or spending provider quota. The fixture preserves the relevant lines from both runs.
+
+- **Source:** `${XDG_DATA_HOME:-~/.local/share}/muse/sessions/YYYY/MM/DD/<id>/session.jsonl`. Only regular logs in dated UUID directories count. Do not read the `.msp-view-*` materializations, snapshots, `session-index.db`, or credentials.
+- **Record:** v1 `runtime.session` envelope, `payload.kind = "run"`, `payload.event.kind = "model_completed"`. Each such completion holds one model call, with the Model in `payload.event.model` when available and its timestamp in `recorded_at` (Unix microseconds). Skip the parallel `goal_usage_attribution` records; they repeat the same usage.
+- **Tokens:** `input_tokens` includes cached input; subtract `cache_read_tokens` (fallback `cached_tokens`) and `cache_write_tokens` to get uncached input. `output_tokens` includes `reasoning_tokens`. The loopback fixture gave 100 input (30 cache reads) and 20 output (5 reasoning). No cost was reported. `total_tokens` is not needed.
+- **Incremental:** keep the byte offset of the last newline. On replacement or truncation, the stable `payload.source_run_record_id` deduplicates re-enveloped calls even if the outer record id changes. Reject a record when its stream UUID does not match the directory. The shared session map links `stream.id` to the Polaris Agent Session, or leaves it unlinked for usage outside Polaris. No ACP usage fallback.
 
 ---
 
