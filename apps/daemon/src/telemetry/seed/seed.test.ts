@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { checkPlausible, decodeTelemetryReport } from "@polaris/telemetry/report";
 import type { TelemetryFetch } from "@polaris/telemetry/send";
@@ -69,33 +69,40 @@ describe("telemetry seed upload consent", () => {
       name: "missing settings",
       reason: "notice-pending",
       choice: null,
-      source: false,
+      mainPath: RELEASE_SEED_MAIN,
       action: "Settings → Product telemetry",
     },
     {
       name: "notice not seen",
       reason: "notice-pending",
       choice: { noticeDismissedAt: null },
-      source: false,
+      mainPath: RELEASE_SEED_MAIN,
       action: "Settings → Product telemetry",
     },
     {
       name: "usage metrics off while crash reports are on",
       reason: "user-disabled",
       choice: { explicit: true, usageMetrics: false, crashReports: true },
-      source: false,
+      mainPath: RELEASE_SEED_MAIN,
       action: "Usage metrics",
     },
     {
       name: "source build",
       reason: "development-build",
       choice: {},
-      source: true,
+      mainPath: Bun.main,
+      action: "release build",
+    },
+    {
+      name: "source build in a directory resembling Bun's embedded filesystem",
+      reason: "development-build",
+      choice: {},
+      mainPath: join(import.meta.dir, "~BUN", "root", "polaris.ts"),
       action: "release build",
     },
   ])(
     "refuses $name without requesting registration or ingest",
-    async ({ reason, choice, source, action }) => {
+    async ({ reason, choice, mainPath, action }) => {
       const home = tempDir();
       createSeedFixture({
         stateDbPath: join(home, "state.sqlite"),
@@ -113,7 +120,7 @@ describe("telemetry seed upload consent", () => {
 
       const main = Bun.main;
 
-      if (!source) Reflect.set(Bun, "main", RELEASE_SEED_MAIN);
+      Reflect.set(Bun, "main", mainPath);
 
       try {
         const result = await seedTelemetry({
@@ -131,13 +138,107 @@ describe("telemetry seed upload consent", () => {
 
         if (choice === null) expect(existsSync(join(home, "host-settings.json"))).toBe(false);
       } finally {
-        if (!source) Reflect.set(Bun, "main", main);
+        Reflect.set(Bun, "main", main);
+      }
+    }
+  );
+
+  test.each(["--state-db", "--usage-db"])("requires --dry-run with %s", async (flag) => {
+    const home = tempDir();
+    const otherHome = tempDir();
+
+    for (const root of [home, otherHome]) {
+      createSeedFixture({
+        stateDbPath: join(root, "state.sqlite"),
+        usageDbPath: join(root, "usage.sqlite"),
+      });
+    }
+
+    persistSeedConsent(home);
+    const path = join(otherHome, flag === "--state-db" ? "state.sqlite" : "usage.sqlite");
+    const args = ["seed", "--since", "2026-12-07", "--home", home, flag, path];
+    const attempts: Array<string> = [];
+
+    const request: TelemetryFetch = async (url) => {
+      attempts.push(url);
+
+      return new Response(null, { status: 403 });
+    };
+
+    const overrides = { env: {}, now: () => NOW_MS, request };
+    const live = captureIO();
+    const dry = captureIO();
+    const main = Bun.main;
+    Reflect.set(Bun, "main", RELEASE_SEED_MAIN);
+
+    try {
+      expect(await runTelemetryCommand(args, live.io, overrides)).toBe(1);
+      expect(live.errLines.join("\n")).toContain("--dry-run");
+      expect(await runTelemetryCommand([...args, "--dry-run"], dry.io, overrides)).toBe(0);
+      expect(dry.outLines.join("\n")).toContain("Total: 2 hours, 3 turns");
+      expect(attempts).toEqual([]);
+      expect(existsSync(join(home, "telemetry"))).toBe(false);
+    } finally {
+      Reflect.set(Bun, "main", main);
+    }
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "refuses live upload when a canonical database is a symlink outside the consenting home",
+    async () => {
+      const home = tempDir();
+      const otherHome = tempDir();
+      const stateDbPath = join(home, "state.sqlite");
+      const usageDbPath = join(otherHome, "usage.sqlite");
+      createSeedFixture({ stateDbPath, usageDbPath });
+      symlinkSync(usageDbPath, join(home, "usage.sqlite"));
+      persistSeedConsent(home);
+
+      const main = Bun.main;
+      Reflect.set(Bun, "main", RELEASE_SEED_MAIN);
+
+      try {
+        const result = await seedTelemetry({
+          sinceHour: "2026-12-07T00:00:00Z",
+          home,
+          env: {},
+          now: () => NOW_MS,
+          request: async () => new Response(null, { status: 403 }),
+        });
+
+        expect(result).toMatchObject({ status: "invalid-environment" });
+        expect(existsSync(join(home, "telemetry"))).toBe(false);
+      } finally {
+        Reflect.set(Bun, "main", main);
       }
     }
   );
 });
 
 describe("telemetry seed dry-run, read-only access, and DO_NOT_TRACK", () => {
+  test.each([
+    { sinceHour: "2026-12-07T10:00:00Z", untilHour: "2026-12-07T11:00:00Z", expected: [[]] },
+    { sinceHour: "2026-12-07T11:00:00Z", untilHour: "2026-12-07T12:00:00Z", expected: [] },
+  ] as const)("omits error counters without leaving an empty hour ($sinceHour)", async (window) => {
+    const home = tempDir();
+    createSeedFixture({
+      stateDbPath: join(home, "state.sqlite"),
+      usageDbPath: join(home, "usage.sqlite"),
+      includeErrors: true,
+    });
+
+    const result = await seedTelemetry({
+      sinceHour: window.sinceHour,
+      untilHour: window.untilHour,
+      dryRun: true,
+      home,
+      env: {},
+      now: () => NOW_MS,
+    });
+
+    if (result.status !== "dry-run") throw new Error("expected dry-run result");
+    expect(result.reports.map((report) => report.errors)).toEqual([...window.expected]);
+  });
   test("folds read-only fixture databases into origin: seed Reports without writing disk or sending network", async () => {
     const root = tempDir();
     const stateDbPath = join(root, "state.sqlite");

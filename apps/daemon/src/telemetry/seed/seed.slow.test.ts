@@ -125,7 +125,7 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     const root = tempDir();
     const stateDbPath = join(root, "state.sqlite");
     const usageDbPath = join(root, "usage.sqlite");
-    createSeedFixture({ stateDbPath, usageDbPath });
+    createSeedFixture({ stateDbPath, usageDbPath, includeErrors: true });
 
     // Create a live Daemon identity first to prove seed never shares or mutates it.
     const liveIdentity = identityFiles(join(root, "telemetry"), () => NOW_MS);
@@ -195,7 +195,7 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
     chmodSync(stateDbPath, 0o444);
     chmodSync(usageDbPath, 0o444);
 
-    persistSeedConsent(root);
+    persistSeedConsent(root, { explicit: true, usageMetrics: true, crashReports: false });
     const server = startFakeIngest();
 
     try {
@@ -222,6 +222,7 @@ describe("telemetry seed end-to-end delivery, dedicated seed ID, adaptive 428 Po
 
       for (const envelope of server.received) {
         expect(envelope.report.origin).toBe("seed");
+        expect(envelope.report.kind === "hourly" && envelope.report.errors).toEqual([]);
         expect(envelope.report.installationId).toBe(seedId);
         expect(checkPlausible(envelope.report, { now: NOW_MS }).ok).toBe(true);
       }

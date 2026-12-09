@@ -4,7 +4,7 @@
  * marks Reports `origin: "seed"`, and sends through `@polaris/telemetry/send` using a dedicated
  * seed Installation ID separate from the Host's live Daemon identity.
  */
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { availableParallelism, totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import { TelemetryInstallationId } from "@polaris/protocol";
@@ -219,7 +219,20 @@ const foldHistoricReports = (
 
   if (batchSize !== undefined) foldOpts.batchSize = batchSize;
 
-  return foldStateSqlite(stateDbPath, meta, foldOpts satisfies FoldStateSqliteOptions);
+  return foldStateSqlite(stateDbPath, meta, foldOpts satisfies FoldStateSqliteOptions).flatMap(
+    (report) => {
+      if (report.errors.length === 0) return [report];
+
+      const hasMetrics =
+        report.usage.length > 0 ||
+        report.features.length > 0 ||
+        report.onboarding.length > 0 ||
+        Object.keys(report.histograms).length > 0;
+
+      // Seeding backfills Usage Metrics only, never Diagnostics.
+      return hasMetrics ? [{ ...report, errors: [] }] : [];
+    }
+  );
 };
 
 interface MutableSendOptions {
@@ -284,7 +297,21 @@ const checkEnvironmentAndPaths = (
       readonly stateDbPath: string;
       readonly usageDbPath: string | undefined;
     } => {
-  const stateDbPath = options.stateDbPath ?? join(home, "state.sqlite");
+  const dryRun = options.dryRun === true;
+
+  const { stateDbPath: stateOverride, usageDbPath: usageOverride } = options;
+
+  if (!dryRun && (stateOverride !== undefined || usageOverride != null)) {
+    return {
+      ok: false,
+      result: {
+        status: "invalid-environment",
+        message: "Use --state-db and --usage-db only with --dry-run.",
+      },
+    };
+  }
+
+  const stateDbPath = stateOverride ?? join(home, "state.sqlite");
 
   if (!existsSync(stateDbPath)) {
     return {
@@ -297,7 +324,7 @@ const checkEnvironmentAndPaths = (
     };
   }
 
-  const usage = resolveUsageDbPath(stateDbPath, options.usageDbPath);
+  const usage = resolveUsageDbPath(stateDbPath, usageOverride);
 
   if (usage.missing !== null) {
     return {
@@ -308,6 +335,22 @@ const checkEnvironmentAndPaths = (
         message: `Usage database not found at ${usage.missing}.`,
       },
     };
+  }
+
+  if (!dryRun) {
+    const nonFile = [stateDbPath, usage.path].find(
+      (path) => path !== undefined && lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true
+    );
+
+    if (nonFile !== undefined) {
+      return {
+        ok: false,
+        result: {
+          status: "invalid-environment",
+          message: `Live seeding requires a regular database file at ${nonFile}.`,
+        },
+      };
+    }
   }
 
   if (buildSeedMetadata(PLACEHOLDER_ID, version, channel) === null) {

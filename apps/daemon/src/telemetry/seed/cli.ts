@@ -36,8 +36,8 @@ export const TELEMETRY_USAGE = [
   "  --print-id          Print (generating if needed) this Host's dedicated seed Installation ID and exit",
   "  --json              Emit machine-readable JSON output",
   "  --home <dir>        Override Polaris home directory (default: ~/.polaris)",
-  "  --state-db <path>   Override path to state.sqlite (opened read-only)",
-  "  --usage-db <path>   Override path to usage.sqlite (opened read-only)",
+  "  --state-db <path>   Override path to state.sqlite (only with --dry-run)",
+  "  --usage-db <path>   Override path to usage.sqlite (only with --dry-run)",
   "  --no-usage          Skip reading usage.sqlite token overlays",
   "  --help, -h          Show this help",
 ].join("\n");

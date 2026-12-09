@@ -35,6 +35,7 @@ export const RELEASE_SEED_MAIN = "/$bunfs/root/polaris";
 export interface SeedFixturePaths {
   readonly stateDbPath: string;
   readonly usageDbPath: string;
+  readonly includeErrors?: boolean;
 }
 
 /**
@@ -189,6 +190,20 @@ export const createSeedFixture = (paths: SeedFixturePaths): void => {
         }),
       })
     );
+
+    if (paths.includeErrors === true) {
+      for (const occurredAt of ["2026-12-07T10:06:00.000Z", "2026-12-07T11:06:00.000Z"]) {
+        push(
+          sClaude,
+          occurredAt,
+          DomainEvent.cases.SessionStateChanged.make({
+            sessionId: sClaude,
+            state: "limited",
+            reason: "Rate limit reached",
+          })
+        );
+      }
+    }
 
     // Hour 2: 2026-12-08T14:00:00Z (codex reviewer + custom model)
     push(
