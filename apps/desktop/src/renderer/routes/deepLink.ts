@@ -3,7 +3,12 @@
  * target and its copy come from the registry of places (ADR 0141).
  */
 import type { DeepLink } from "../../shared/deepLink.ts";
-import { PLACES, placeForDeepLink } from "../features/mission-control/places/index.ts";
+import {
+  NO_PLACE_FOR_LINK,
+  PLACES,
+  type PlaceRegistry,
+  placeForDeepLink,
+} from "../features/mission-control/places/index.ts";
 import { type AppStore, hostKeyOf } from "../store/store.ts";
 import type { ShellActions } from "./navigation.ts";
 
@@ -53,14 +58,6 @@ export const DEEP_LINK_OPENERS: DeepLinkOpeners = {
 };
 
 const open = (link: DeepLink, hostKey: string, actions: DeepLinkActions, revision: number) => {
-  const place = placeForDeepLink(PLACES, link);
-
-  if (place === null) {
-    actions.message("This link opens nothing in this version");
-
-    return;
-  }
-
   // SAFETY: the opener is indexed by this link's own target, so its link type matches.
   (DEEP_LINK_OPENERS[link.target] as Opener<DeepLink["target"]>)(link, hostKey, actions, revision);
 };
@@ -70,11 +67,20 @@ export const onDeepLinkEvent = (
   link: DeepLink,
   app: AppStore,
   actions: DeepLinkActions,
-  waitMs = DEEP_LINK_WAIT_MS
+  waitMs = DEEP_LINK_WAIT_MS,
+  registry: PlaceRegistry = PLACES
 ) => {
   cancelPending?.();
   cancelPending = null;
   const revision = ++generation;
+  const place = placeForDeepLink(registry, link);
+
+  if (place === null) {
+    actions.message(NO_PLACE_FOR_LINK);
+
+    return;
+  }
+
   const known = hostFor(link, app, actions);
 
   if (known !== null) {
@@ -99,9 +105,7 @@ export const onDeepLinkEvent = (
 
   const timer = setTimeout(() => {
     stop();
-    actions.message(
-      placeForDeepLink(PLACES, link)?.unreachable ?? "Connect the host to open this link"
-    );
+    actions.message(place.unreachable ?? "Connect the host to open this link");
   }, waitMs);
 
   cancelPending = stop;

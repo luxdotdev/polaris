@@ -29,8 +29,12 @@ import { type ReactNode, useEffect } from "react";
 import { slots } from "../../../app/slots.tsx";
 import type { SettingsRoute, SettingsSection } from "../../../routes/selection.ts";
 import { useShellActions } from "../../../shell/hooks.ts";
-import { PLACES, settingsNav } from "../../mission-control/places/index.ts";
-import { sectionInfo } from "../model/sections.ts";
+import {
+  PLACES,
+  type PlaceRegistry,
+  placeById,
+  settingsNav,
+} from "../../mission-control/places/index.ts";
 import { useSettings } from "../store.ts";
 import { AttachmentsPage } from "../../attachments/index.ts";
 import { DevicesPage } from "../../devices/index.ts";
@@ -126,10 +130,12 @@ const useEscapeCloses = (close: () => void) => {
 
 const NavItem = ({
   section,
+  name,
   selected,
   onSelect,
 }: {
   readonly section: SettingsSection;
+  readonly name: string;
   readonly selected: boolean;
   readonly onSelect: () => void;
 }) => (
@@ -145,17 +151,103 @@ const NavItem = ({
     )}
   >
     {ICONS[section]}
-    {sectionInfo(section).title}
+    {name}
   </button>
 );
 
-/** The nav reads the registry of places (ADR 0141), so it lists exactly what Mission Control finds. */
-const NAV = settingsNav(PLACES);
+/** The foot's About row: the version, or "nightly", and whether an update is ready. */
+const AboutNavItem = ({
+  selected,
+  onSelect,
+}: {
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+}) => {
+  const version = useSettings((s) => s.version);
+  const update = useUpdates((s) => s.view);
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-current={selected ? "page" : undefined}
+      className="px-row-x text-label text-text-default hover:bg-fill-hover rounded-row py-gap flex shrink-0 cursor-default items-center gap-2.5 text-left"
+    >
+      <PixelPolarisIcon size={16} className="text-starlight" />
+      {/* On the dawn ridge the version darkens to keep its contrast (DESIGN.md, the horizon). */}
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex items-baseline gap-2.5">
+          About Polaris
+          {/* A Nightly's version doesn't fit the foot; it reads "nightly" (Paper U2). */}
+          <span
+            className="font-regular font-mono text-[11px] leading-[14px] text-[light-dark(#4a4c52,var(--color-text-subtle))]"
+            title={update?.version ?? version}
+            data-testid="about-nav-version"
+          >
+            {nightlyCore(update?.version ?? version) === null
+              ? (update?.version ?? version)
+              : "nightly"}
+          </span>
+        </span>
+        {update?.phase === "ready" ? (
+          <span className="text-caption font-regular text-[light-dark(#4a4c52,var(--color-text-subtle))]">
+            Update ready
+          </span>
+        ) : null}
+      </span>
+    </button>
+  );
+};
+
+const placeName = (registry: PlaceRegistry, section: SettingsSection) =>
+  placeById(registry, `settings.${section}`)?.name ?? section;
+
+/**
+ * The nav's sections, read from the registry of places (ADR 0141), so it lists exactly what
+ * Mission Control finds. About gets the foot's row only when the registry puts it in the foot.
+ */
+export const SettingsNavList = ({
+  registry = PLACES,
+  current,
+  onSelect,
+}: {
+  readonly registry?: PlaceRegistry;
+  readonly current: SettingsSection;
+  readonly onSelect: (section: SettingsSection) => void;
+}) => {
+  const nav = settingsNav(registry);
+
+  const item = (section: SettingsSection) => (
+    <NavItem
+      key={section}
+      section={section}
+      name={placeName(registry, section)}
+      selected={section === current}
+      onSelect={() => onSelect(section)}
+    />
+  );
+
+  return (
+    <>
+      {/* As the sidebar's list: it fades out above the horizon, so no row sits on its moon. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-96px),transparent_calc(100%-40px))] pb-20">
+        {nav.groups.map((group) => (
+          <div key={group.title} className="pb-panel flex flex-col">
+            <h2 className="text-caption text-text-subtle px-row-x pb-1.5">{group.title}</h2>
+            {group.sections.map(item)}
+          </div>
+        ))}
+        {nav.foot.filter((section) => section !== "about").map(item)}
+      </div>
+      {nav.foot.includes("about") ? (
+        <AboutNavItem selected={current === "about"} onSelect={() => onSelect("about")} />
+      ) : null}
+    </>
+  );
+};
 
 const SettingsNav = ({ current }: { readonly current: SettingsSection }) => {
   const { openSettings, closeSettings } = useShellActions();
-  const version = useSettings((s) => s.version);
-  const update = useUpdates((s) => s.view);
 
   return (
     <nav aria-label="Settings" className="px-gap flex w-[264px] shrink-0 flex-col py-3">
@@ -171,61 +263,7 @@ const SettingsNav = ({ current }: { readonly current: SettingsSection }) => {
         </button>
         <h1 className="text-title text-text-strong font-medium">Settings</h1>
       </div>
-      {/* As the sidebar's list: it fades out above the horizon, so no row sits on its moon. */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-96px),transparent_calc(100%-40px))] pb-20">
-        {NAV.groups.map((group) => (
-          <div key={group.title} className="pb-panel flex flex-col">
-            <h2 className="text-caption text-text-subtle px-row-x pb-1.5">{group.title}</h2>
-            {group.sections.map((section) => (
-              <NavItem
-                key={section}
-                section={section}
-                selected={section === current}
-                onSelect={() => openSettings(section)}
-              />
-            ))}
-          </div>
-        ))}
-        {NAV.foot
-          .filter((section) => section !== "about")
-          .map((section) => (
-            <NavItem
-              key={section}
-              section={section}
-              selected={section === current}
-              onSelect={() => openSettings(section)}
-            />
-          ))}
-      </div>
-      <button
-        type="button"
-        onClick={() => openSettings("about")}
-        aria-current={current === "about" ? "page" : undefined}
-        className="px-row-x text-label text-text-default hover:bg-fill-hover rounded-row py-gap flex shrink-0 cursor-default items-center gap-2.5 text-left"
-      >
-        <PixelPolarisIcon size={16} className="text-starlight" />
-        {/* On the dawn ridge the version darkens to keep its contrast (DESIGN.md, the horizon). */}
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex items-baseline gap-2.5">
-            About Polaris
-            {/* A Nightly's version doesn't fit the foot; it reads "nightly" (Paper U2). */}
-            <span
-              className="font-regular font-mono text-[11px] leading-[14px] text-[light-dark(#4a4c52,var(--color-text-subtle))]"
-              title={update?.version ?? version}
-              data-testid="about-nav-version"
-            >
-              {nightlyCore(update?.version ?? version) === null
-                ? (update?.version ?? version)
-                : "nightly"}
-            </span>
-          </span>
-          {update?.phase === "ready" ? (
-            <span className="text-caption font-regular text-[light-dark(#4a4c52,var(--color-text-subtle))]">
-              Update ready
-            </span>
-          ) : null}
-        </span>
-      </button>
+      <SettingsNavList current={current} onSelect={(section) => openSettings(section)} />
     </nav>
   );
 };

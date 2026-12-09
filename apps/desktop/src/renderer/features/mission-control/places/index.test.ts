@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { HostId, SessionId, WorkspaceId } from "@polaris/protocol";
+import { createStore } from "zustand/vanilla";
 import type { DeepLink } from "../../../../shared/deepLink.ts";
 import { VIEW_IDS } from "../../../../shared/views.ts";
-import { DEEP_LINK_OPENERS } from "../../../routes/deepLink.ts";
+import { DEEP_LINK_OPENERS, onDeepLinkEvent } from "../../../routes/deepLink.ts";
+import { hostView } from "../../../routes/fixtures.testing.ts";
+import type { SessionTarget, WorkspaceTarget } from "../../../routes/navigation.ts";
 import type { SettingsSection } from "../../../routes/selection.ts";
+import { type AppState, initialState } from "../../../store/store.ts";
 import { PULL_TABS } from "../../review/overview/model/tabs.ts";
 import {
   type Place,
   type PlaceKind,
+  NO_PLACE_FOR_LINK,
   PLACES,
   placeById,
   placeForDeepLink,
@@ -106,6 +111,52 @@ describe("the registry of places", () => {
     expect(ids.some((id) => id.startsWith("review."))).toBe(false);
     expect(ids.some((id) => id.startsWith("link."))).toBe(false);
     expect(ids).toContain("settings.hosts");
+  });
+
+  test("a visible Review lists every Review tab in Mission Control", () => {
+    const shown = visiblePlaces(PLACES, { visibleViews: ["orchestrate", "review"], hostKey: null });
+    const ids = shown.map((p) => p.id);
+
+    expect(ids).toContain("view.review");
+    expect(ids.filter((id) => id.startsWith("review."))).toEqual(
+      PULL_TABS.map((tab) => `review.${tab}`)
+    );
+  });
+
+  test("no alias repeats its place's name", () => {
+    for (const place of PLACES.places) {
+      const name = place.name.toLowerCase();
+
+      expect(place.aliases.filter((a) => a.toLowerCase() === name)).toEqual([]);
+    }
+  });
+
+  test("a link with no place fails at once with the registry's copy, without waiting for a Host", () => {
+    // Offline Host: a registered link would wait; an unregistered one must not.
+    const app = createStore<AppState>(() => ({
+      ...initialState,
+      hosts: [hostView("pi", "reconnecting")],
+    }));
+
+    const messages: Array<string> = [];
+    const opened: Array<unknown> = [];
+
+    const actions = {
+      docsHost: () => null,
+      openDocs: (slug: string) => opened.push(slug),
+      message: (text: string) => messages.push(text),
+      selectSession: (target: SessionTarget) => opened.push(target),
+      selectWorkspace: (target: WorkspaceTarget) => opened.push(target),
+    };
+
+    const withoutSessions = {
+      places: PLACES.places.filter((p) => p.id !== "link.session"),
+    };
+
+    onDeepLinkEvent(SAMPLE_LINKS.session, app, actions, 60_000, withoutSessions);
+
+    expect(messages).toEqual([NO_PLACE_FOR_LINK]);
+    expect(opened).toEqual([]);
   });
 
   test("names are product copy and aliases carry Settings keywords", () => {
