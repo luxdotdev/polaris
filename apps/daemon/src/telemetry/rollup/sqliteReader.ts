@@ -4,6 +4,9 @@
  * without ever opening the live store's write path.
  */
 import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   CommandId,
   EventEnvelope,
@@ -83,10 +86,29 @@ const RELEVANT_TURN_ITEM_SQL = `(event_type != 'TurnItemCompleted' OR instr(payl
 const openReadOnlyDb = (dbPath: string): Database => {
   const db = new Database(dbPath, { readonly: true });
 
-  db.run("PRAGMA query_only = ON");
-  db.run("PRAGMA busy_timeout = 5000");
+  try {
+    db.run("PRAGMA query_only = ON");
+    db.run("PRAGMA busy_timeout = 5000");
+    // Probe header readability so WAL-mode snapshots without -wal/-shm trigger the fallback here.
+    db.query("SELECT 1 FROM sqlite_master LIMIT 1").get();
 
-  return db;
+    return db;
+  } catch (error) {
+    db.close();
+
+    // WAL-mode backups and cleanly closed DBs lack -shm; mode=ro cannot create -shm without immutable=1.
+    if (!existsSync(`${dbPath}-wal`) && !existsSync(`${dbPath}-shm`)) {
+      const uri = `${pathToFileURL(resolve(dbPath)).href}?mode=ro&immutable=1`;
+      const immutableDb = new Database(uri, { readonly: true });
+
+      immutableDb.run("PRAGMA query_only = ON");
+      immutableDb.run("PRAGMA busy_timeout = 5000");
+
+      return immutableDb;
+    }
+
+    throw error;
+  }
 };
 
 const decodeRow = (row: RawEventRow): EventEnvelope =>
@@ -170,16 +192,15 @@ export function* iterateStateSqliteEvents(
 
       if (untilHour !== undefined) params.$until = untilHour;
 
-      const rows = query.all(params);
+      let count = 0;
 
-      if (rows.length === 0) break;
-
-      for (const row of rows) {
+      for (const row of query.iterate(params)) {
+        count += 1;
         after = row.sequence;
         yield decodeRow(row);
       }
 
-      if (rows.length < batchSize) break;
+      if (count < batchSize) break;
     }
   } finally {
     db.close();
@@ -217,9 +238,8 @@ export function* iterateUsageSqliteBuckets(
 
     const whereSql = where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`;
 
-    const rows = db
-      .query<RawUsageRow, [UsageQueryParams]>(
-        `
+    const query = db.query<RawUsageRow, [UsageQueryParams]>(
+      `
         SELECT u.hour AS hour, u.harness AS harness, u.model AS model, m.session_id AS session_id,
           SUM(u.input) AS input,
           SUM(u.cache_read) AS cache_read,
@@ -233,10 +253,9 @@ export function* iterateUsageSqliteBuckets(
         GROUP BY u.hour, u.harness, u.model, m.session_id
         ORDER BY u.hour ASC, u.harness ASC, u.model ASC
         `
-      )
-      .all(params);
+    );
 
-    for (const row of rows) {
+    for (const row of query.iterate(params)) {
       yield new UsageBucket({
         hour: new Date(row.hour).toISOString(),
         harness: row.harness,

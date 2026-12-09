@@ -1,0 +1,324 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { checkPlausible, decodeTelemetryReport } from "@polaris/telemetry/report";
+import { Schema } from "effect";
+import { runCommands } from "../../cli/index.ts";
+import { tempDir } from "../../platform/tempDir.testing.ts";
+import { parseSeedArgs, parseSeedDate, runTelemetryCommand, seedTelemetry } from "./index.ts";
+import { createSeedFixture } from "./seed.testing.ts";
+
+const NOW_MS = Date.parse("2026-12-09T12:30:00.000Z");
+
+const captureIO = () => {
+  const out: Array<string> = [];
+  const err: Array<string> = [];
+
+  return {
+    outLines: out,
+    errLines: err,
+    io: {
+      tty: false,
+      stdinTTY: true,
+      readStdin: async () => "",
+      out: (line: string) => {
+        out.push(line);
+      },
+      err: (line: string) => {
+        err.push(line);
+      },
+    },
+  };
+};
+
+describe("telemetry seed argument and date parsing", () => {
+  test("parses YYYY-MM-DD and ISO timestamps with timezone into UTC hours", () => {
+    expect(parseSeedDate("2026-12-01")).toBe("2026-12-01T00:00:00Z");
+    expect(parseSeedDate("2026-12-01T14:45:12Z")).toBe("2026-12-01T14:00:00Z");
+    expect(parseSeedDate("2026-12-01T10:30:00-05:00")).toBe("2026-12-01T15:00:00Z");
+
+    expect(() => parseSeedDate("2026-02-30")).toThrow(/Invalid calendar date/);
+    expect(() => parseSeedDate("not-a-date")).toThrow(/Invalid --since/);
+    expect(() => parseSeedDate("2026-12-01T10:00:00")).toThrow(/Invalid --since/);
+  });
+
+  test("validates required flags and conflicting options", () => {
+    expect(() => parseSeedArgs(["--dry-run"])).toThrow(/--since/);
+    expect(() => parseSeedArgs(["--since", "2026-12-01", "--bogus"])).toThrow(/Unknown flag/);
+    expect(() =>
+      parseSeedArgs(["--since", "2026-12-01", "--usage-db", "/tmp/u.sqlite", "--no-usage"])
+    ).toThrow(/Cannot combine/);
+
+    const parsed = parseSeedArgs(["--since=2026-12-07", "--dry-run", "--json"]);
+    expect(parsed.sinceHour).toBe("2026-12-07T00:00:00Z");
+    expect(parsed.dryRun).toBe(true);
+    expect(parsed.json).toBe(true);
+  });
+});
+
+describe("telemetry seed dry-run, read-only access, and DO_NOT_TRACK", () => {
+  test("folds read-only fixture databases into origin: seed Reports without writing disk or sending network", async () => {
+    const root = tempDir();
+    const stateDbPath = join(root, "state.sqlite");
+    const usageDbPath = join(root, "usage.sqlite");
+    createSeedFixture({ stateDbPath, usageDbPath });
+
+    chmodSync(stateDbPath, 0o444);
+    chmodSync(usageDbPath, 0o444);
+
+    let fetchCalls = 0;
+
+    const failRequest: typeof fetch = Object.assign(
+      async () => {
+        fetchCalls += 1;
+        throw new Error("dry-run must never send network requests");
+      },
+      { preconnect: fetch.preconnect }
+    );
+
+    try {
+      const result = await seedTelemetry({
+        sinceHour: "2026-12-07T00:00:00Z",
+        dryRun: true,
+        home: root,
+        version: "0.14.0",
+        env: {},
+        now: () => NOW_MS,
+        request: failRequest,
+      });
+
+      expect(result.status).toBe("dry-run");
+
+      if (result.status !== "dry-run") throw new Error("expected dry-run result");
+
+      expect(fetchCalls).toBe(0);
+      expect(existsSync(join(root, "telemetry"))).toBe(false);
+      expect(result.installationId).toBeNull();
+      expect(result.untilHour).toBe("2026-12-09T12:00:00Z");
+
+      // Only the two completed hours in [2026-12-07, 2026-12-09T12:00Z) appear; current hour excluded.
+      expect(result.reports.map((r) => r.hour)).toEqual([
+        "2026-12-07T10:00:00Z",
+        "2026-12-08T14:00:00Z",
+      ]);
+
+      for (const report of result.reports) {
+        expect(report.origin).toBe("seed");
+        expect(report.processKind).toBe("daemon");
+        expect(checkPlausible(decodeTelemetryReport(report), { now: NOW_MS }).ok).toBe(true);
+      }
+
+      // Hour 1 includes usage.sqlite token overlay (350 out, 10,000 in) and excludes outside-Polaris 99,000.
+      const h1 = result.reports[0]!;
+      expect(h1.usage).toHaveLength(1);
+      expect(h1.usage[0]).toMatchObject({
+        harness: "claude",
+        model: "claude-opus-5-5",
+        sessionStart: "interactive",
+        turns: 1,
+        inputTokens: 10_000,
+        outputTokens: 350,
+        cacheReadTokens: 40_000,
+        cacheWriteTokens: 2_500,
+        generationMs: 2_500,
+      });
+      expect(h1.features).toEqual([{ feature: "visualizations", count: 1 }]);
+
+      // Hour 2 folds unknown model to "custom" and classifies reviewer origin.
+      const h2 = result.reports[1]!;
+      expect(h2.usage.map((u) => `${u.harness}:${u.model}:${u.sessionStart}:${u.turns}`)).toEqual([
+        "claude:custom:interactive:1",
+        "codex:gpt-6.2-sol:reviewer:1",
+      ]);
+
+      expect(result.summary.hours).toBe(2);
+      expect(result.summary.turns).toBe(3);
+      expect(result.summary.pending).toBe(2);
+      expect(result.summary.alreadySeeded).toBe(0);
+      expect(result.summary.implausible).toBe(0);
+    } finally {
+      chmodSync(stateDbPath, 0o644);
+      chmodSync(usageDbPath, 0o644);
+    }
+  });
+
+  test("reads WAL-mode snapshots lacking -wal/-shm sidecars strictly read-only without creating sidecar files", async () => {
+    const root = tempDir();
+    const stateDbPath = join(root, "state.sqlite");
+    const usageDbPath = join(root, "usage.sqlite");
+    createSeedFixture({ stateDbPath, usageDbPath });
+
+    // Checkpoint and strip -wal/-shm (same state as `sqlite3 .backup` or a cleanly closed WAL store).
+    for (const dbPath of [stateDbPath, usageDbPath]) {
+      const db = new Database(dbPath);
+
+      try {
+        db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      } finally {
+        db.close();
+      }
+
+      rmSync(`${dbPath}-wal`, { force: true });
+      rmSync(`${dbPath}-shm`, { force: true });
+      chmodSync(dbPath, 0o444);
+    }
+
+    try {
+      const result = await seedTelemetry({
+        sinceHour: "2026-12-07T00:00:00Z",
+        dryRun: true,
+        home: root,
+        version: "0.14.0",
+        env: {},
+        now: () => NOW_MS,
+      });
+
+      expect(result.status).toBe("dry-run");
+
+      if (result.status !== "dry-run") throw new Error("expected dry-run");
+      expect(result.summary.hours).toBe(2);
+      expect(result.summary.turns).toBe(3);
+      expect(result.reports[0]?.usage[0]?.inputTokens).toBe(10_000);
+      expect(existsSync(`${stateDbPath}-wal`)).toBe(false);
+      expect(existsSync(`${stateDbPath}-shm`)).toBe(false);
+      expect(existsSync(`${usageDbPath}-wal`)).toBe(false);
+      expect(existsSync(`${usageDbPath}-shm`)).toBe(false);
+    } finally {
+      chmodSync(stateDbPath, 0o644);
+      chmodSync(usageDbPath, 0o644);
+    }
+  });
+
+  test("honors DO_NOT_TRACK and POLARIS_TELEMETRY=0 without reading databases or sending", async () => {
+    const root = tempDir();
+
+    for (const [env, expectedReason] of [
+      [{ DO_NOT_TRACK: "1" }, "do-not-track"],
+      [{ DO_NOT_TRACK: "true" }, "do-not-track"],
+      [{ POLARIS_TELEMETRY: "0" }, "env-disabled"],
+    ] as const) {
+      const res = await seedTelemetry({
+        sinceHour: "2026-12-07T00:00:00Z",
+        dryRun: true,
+        home: root,
+        version: "0.14.0",
+        env,
+        now: () => NOW_MS,
+      });
+
+      expect(res.status).toBe("blocked");
+
+      if (res.status === "blocked") expect(res.reason).toBe(expectedReason);
+    }
+
+    const { io, errLines } = captureIO();
+
+    const code = await runTelemetryCommand(
+      ["seed", "--since", "2026-12-07", "--dry-run", "--home", root],
+      io,
+      { env: { DO_NOT_TRACK: "1" }, now: () => NOW_MS }
+    );
+
+    expect(code).toBe(1);
+    expect(errLines.join("\n")).toContain("DO_NOT_TRACK");
+  });
+
+  test("returns exit 3 when state.sqlite or an explicit usage.sqlite is missing", async () => {
+    const root = tempDir();
+    const missing = captureIO();
+
+    expect(
+      await runTelemetryCommand(
+        ["seed", "--since", "2026-12-07", "--dry-run", "--home", root],
+        missing.io,
+        { env: {}, now: () => NOW_MS }
+      )
+    ).toBe(3);
+
+    createSeedFixture({
+      stateDbPath: join(root, "state.sqlite"),
+      usageDbPath: join(root, "usage.sqlite"),
+    });
+
+    const missingUsage = captureIO();
+
+    expect(
+      await runTelemetryCommand(
+        [
+          "seed",
+          "--since",
+          "2026-12-07",
+          "--dry-run",
+          "--home",
+          root,
+          "--usage-db",
+          join(root, "absent-usage.sqlite"),
+        ],
+        missingUsage.io,
+        { env: {}, now: () => NOW_MS }
+      )
+    ).toBe(3);
+  });
+
+  test("routes `polaris telemetry seed` through apps/daemon/src/cli/index.ts with human and JSON summaries", async () => {
+    const root = tempDir();
+    createSeedFixture({
+      stateDbPath: join(root, "state.sqlite"),
+      usageDbPath: join(root, "usage.sqlite"),
+    });
+
+    const help = captureIO();
+    expect(await runCommands(["telemetry", "--help"], help.io)).toBe(0);
+    expect(help.outLines.join("\n")).toContain("polaris telemetry seed --since <date>");
+
+    const badUsage = captureIO();
+    expect(await runCommands(["telemetry", "seed"], badUsage.io)).toBe(2);
+
+    const human = captureIO();
+
+    expect(
+      await runTelemetryCommand(
+        ["seed", "--since", "2026-12-07", "--dry-run", "--home", root],
+        human.io,
+        { env: {}, now: () => NOW_MS, version: "0.14.0" }
+      )
+    ).toBe(0);
+
+    const humanText = human.outLines.join("\n");
+    expect(humanText).toContain("Dry run: no Telemetry Reports sent.");
+    expect(humanText).toContain("2026-12-07T10:00:00Z");
+    expect(humanText).toContain("2026-12-08T14:00:00Z");
+    expect(humanText).toContain("claude-opus-5-5");
+    expect(humanText).toContain("gpt-6.2-sol");
+    expect(humanText).toContain("Total: 2 hours, 3 turns");
+
+    const jsonCap = captureIO();
+
+    expect(
+      await runTelemetryCommand(
+        ["seed", "--since", "2026-12-07", "--dry-run", "--json", "--home", root],
+        jsonCap.io,
+        { env: {}, now: () => NOW_MS, version: "0.14.0" }
+      )
+    ).toBe(0);
+
+    const parsed = Schema.decodeUnknownSync(
+      Schema.fromJsonString(
+        Schema.Struct({
+          dryRun: Schema.Literal(true),
+          summary: Schema.Struct({ hours: Schema.Number, turns: Schema.Number }),
+          reports: Schema.Array(
+            Schema.Struct({ hour: Schema.String, origin: Schema.Literal("seed") })
+          ),
+        })
+      )
+    )(jsonCap.outLines.join("\n"));
+
+    expect(parsed.summary).toEqual({ hours: 2, turns: 3 });
+    expect(parsed.reports.map((r) => r.hour)).toEqual([
+      "2026-12-07T10:00:00Z",
+      "2026-12-08T14:00:00Z",
+    ]);
+  });
+});
