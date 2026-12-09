@@ -2,8 +2,8 @@
  * Command Completion over a real zsh with the Daemon's injected Shell Integration, in the
  * real app on an isolated profile (build first): node apps/desktop/scripts/terminalCompletionSmoke.ts
  * --out <dir>. In each theme: Enter inserts without running, mid-word offers nothing, a quoted
- * file gets no space, and after `cd` no files are offered until Shell Integration reports the
- * cwd; an OSC 7 a command prints doesn't count (V-159).
+ * file gets no space, and after `cd` the new folder's files are offered from Shell Integration's
+ * own report, while an OSC 7 a background job prints at the prompt doesn't count (V-159).
  */
 import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
@@ -29,6 +29,10 @@ mkdirSync(out, { recursive: true });
 mkdirSync(userData);
 
 mkdirSync(join(workspace, "nested"), { recursive: true });
+
+mkdirSync(join(workspace, "elsewhere"), { recursive: true });
+
+writeFileSync(join(workspace, "elsewhere", "forged.txt"), "forged\n");
 
 writeFileSync(join(workspace, "readme.md"), "# fixture\n");
 
@@ -171,23 +175,34 @@ const flow = async (page: Page, name: string, first: boolean) => {
   step(`${name}: readme.md offered, and inserted inside the quote with no space`);
   await clearLine(page);
 
-  // After `cd`, none of them until Shell Integration reports the cwd; a printed OSC 7 doesn't.
+  // After `cd`, the new folder's files come from Shell Integration's own report of the cwd.
   await page.keyboard.type("cd nested\n");
   await until("back at a prompt", async () => (await lastRow(page, id)).endsWith("%"));
-  await page.keyboard.type(String.raw`printf '\e]7;file://%s%s\a' "$HOST" "$PWD"` + "\n");
-  await until("back at a prompt", async () => (await lastRow(page, id)).endsWith("%"));
-  await page.keyboard.type("cat ");
-  await page.keyboard.type("rea");
-  await page.waitForTimeout(1500);
-  const stale = await options(page);
-
+  await page.keyboard.type("cat no");
+  await until("notes.txt offered", async () => (await options(page)).join().includes("notes.txt"));
+  assert.ok(!(await options(page)).join().includes("readme.md"), "no file from the opening folder");
   await page.screenshot({ path: join(out, `${name}-2-after-cd.png`) });
-  assert.ok(!stale.join().includes("readme.md"), "no stale file from the opening folder");
+  step(`${name}: after cd, notes.txt is offered from the shell's own cwd report`);
+  await clearLine(page);
+
+  // A report that names a third folder, printed at the prompt after the shell's own, is not used.
+  const forged = join(workspace, "elsewhere");
+
+  await page.keyboard.type(
+    `{ sleep 1; printf '\\e]7;file://%s%s\\a' "$HOST" ${JSON.stringify(forged)}; } &!\n`
+  );
+  await until("back at a prompt", async () => (await lastRow(page, id)).endsWith("%"));
+  await page.waitForTimeout(1500);
+  await page.keyboard.type("cat fo");
+  await page.waitForTimeout(1500);
+  assert.ok(!(await options(page)).join().includes("forged.txt"), "a forged OSC 7 isn't used");
   await clearLine(page);
   await page.keyboard.type("cat no");
-  await page.waitForTimeout(1500);
-  assert.ok(!(await options(page)).join().includes("notes.txt"), "a printed OSC 7 isn't trusted");
-  step(`${name}: after cd (and a printed OSC 7), no Host generator files are offered`);
+  await until("notes.txt still offered", async () =>
+    (await options(page)).join().includes("notes.txt")
+  );
+  await page.screenshot({ path: join(out, `${name}-3-forged-ignored.png`) });
+  step(`${name}: a forged OSC 7 naming another folder is ignored; notes.txt still offered`);
   await clearLine(page);
   // Closed, so the next theme starts a shell that hasn't run a command yet.
   await page
@@ -208,7 +223,7 @@ const flow = async (page: Page, name: string, first: boolean) => {
   await page.getByTestId("settings").waitFor({ timeout: 5_000 });
   await page.getByTestId("settings").getByRole("button", { name: "Terminal", exact: true }).click();
   await page.getByRole("switch", { name: /Shell integration on/u }).waitFor({ timeout: 10_000 });
-  await page.screenshot({ path: join(out, `${name}-3-settings-terminal.png`) });
+  await page.screenshot({ path: join(out, `${name}-4-settings-terminal.png`) });
   step(`${name}: Settings → Terminal`);
   await page.keyboard.press("Escape");
 };

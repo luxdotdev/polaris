@@ -12,10 +12,11 @@ import {
   type Suggestion,
 } from "@polaris/command-completion";
 import type { PromptReading, ViewportCell } from "../prompt/index.ts";
-import { decideKey, type KeyLike } from "./keys.ts";
+import { decideKey, insertKeysOf, type InsertKeys, type KeyLike } from "./keys.ts";
 import {
   acceptable,
   acceptInput,
+  BACKSPACE,
   codePointLength,
   replacementOf,
   utf16Index,
@@ -33,9 +34,17 @@ export interface PopupView {
   readonly selected: number;
   /** The cell the replaced word starts at; the popup hangs from it. */
   readonly anchor: ViewportCell | null;
+  /** What Tab and Enter do now, so the announcement says what each key will do. */
+  readonly keys: InsertKeys;
 }
 
-export const closedView: PopupView = { open: false, items: [], selected: 0, anchor: null };
+export const closedView: PopupView = {
+  open: false,
+  items: [],
+  selected: 0,
+  anchor: null,
+  keys: "none",
+};
 
 export interface CompletionDeps {
   readonly reading: () => PromptReading;
@@ -69,6 +78,53 @@ type KeyEventLike = KeyLike & {
   readonly preventDefault: () => void;
 };
 
+interface Caret {
+  readonly text: string;
+  /** In UTF-16 units. */
+  readonly cursor: number;
+}
+
+const dropLastCodePoint = (text: string) => {
+  const code = text.codePointAt(text.length - 2) ?? 0;
+
+  return text.slice(0, code > 0xffff ? -2 : -1);
+};
+
+/** The line once the shell echoes `input`; null unless it's plain typing and backspaces. */
+const typed = (from: Caret, input: string): Caret | null => {
+  let before = from.text.slice(0, from.cursor);
+
+  for (const char of input) {
+    const code = char.codePointAt(0) ?? 0;
+
+    if (char === BACKSPACE || char === "\b") before = dropLastCodePoint(before);
+    else if (code < 0x20 || (code >= 0x7f && code < 0xa0)) return null;
+    else before += char;
+  }
+
+  return { text: before + from.text.slice(from.cursor), cursor: before.length };
+};
+
+/**
+ * How many of `inputs`, oldest first, the line `next` shows (ADR 0143, Keys): typing must
+ * read exactly as echoed; any other key counts as shown once the line changes.
+ */
+const shownInputs = (base: Caret, next: Caret, inputs: ReadonlyArray<string>, moved: boolean) => {
+  let state = base;
+  let shown = 0;
+
+  for (const [index, input] of inputs.entries()) {
+    const after = typed(state, input);
+
+    if (after === null) return index === 0 && moved ? 1 : shown;
+    state = after;
+
+    if (state.text === next.text && state.cursor === next.cursor) shown = index + 1;
+  }
+
+  return shown;
+};
+
 /** Whether completion applies: a command is named and part of the current word is typed. */
 const wantsCompletion = (line: string, cursor: number) => {
   const tokenized = tokenize(line, cursor);
@@ -97,20 +153,20 @@ export const createCompletion = (deps: CompletionDeps) => {
   /** Esc or an insert closed the popup on this line; it stays closed until the line changes. */
   let dismissed: string | null = null;
   let generation = 0;
-  /** Input sent to the shell, counted; `echoed` is the count when the line last changed. */
-  let inputs = 0;
-  let echoed = 0;
+  /** Input sent to the shell that the line doesn't show yet, oldest first, from `echoBase`. */
+  let pending: Array<string> = [];
+  let echoBase: Line | null = null;
   let framePending = false;
   let cancelTimer: (() => void) | null = null;
   let inFlight: AbortController | null = null;
   let swallowing: string | null = null;
-  /** A key that inserted or closed: its auto-repeat must not reach the shell until keyup. */
-  let held: string | null = null;
+  /** Keys that inserted or closed: their auto-repeat must not reach the shell until keyup. */
+  const held = new Set<string>();
   const listeners = new Set<() => void>();
 
   const publish = (next: PopupView) => {
     if (next === view) return;
-    view = next;
+    view = next.open ? { ...next, keys: insertKeysOf(keyState(next)) } : next;
 
     for (const listener of listeners) listener();
   };
@@ -138,7 +194,13 @@ export const createCompletion = (deps: CompletionDeps) => {
     const kept = previous === undefined ? -1 : items.findIndex((i) => i.name === previous);
     const selected = Math.max(0, kept);
 
-    publish({ open: true, items, selected, anchor: wordAnchor(line, items[selected]) });
+    publish({
+      open: true,
+      items,
+      selected,
+      anchor: wordAnchor(line, items[selected]),
+      keys: view.keys,
+    });
   };
 
   const runAsync = (current: Line, ticket: number) => {
@@ -185,11 +247,35 @@ export const createCompletion = (deps: CompletionDeps) => {
     cancelTimer = deps.setTimer(() => runAsync(current, ticket), GENERATOR_DEBOUNCE_MS);
   };
 
+  const forgetInput = () => {
+    pending = [];
+    echoBase = null;
+  };
+
+  const sendInput = (data: string) => {
+    if (line === null) return;
+
+    if (pending.length === 0) echoBase = line;
+    pending.push(data);
+
+    if (view.open && view.keys !== insertKeysOf(keyState(view))) publish({ ...view });
+  };
+
+  const acknowledge = (next: Line, moved: boolean) => {
+    if (echoBase === null || pending.length === 0) return;
+    const shown = shownInputs(echoBase, next, pending, moved);
+
+    if (shown === 0) return;
+    pending = pending.slice(shown);
+    echoBase = next;
+  };
+
   const recompute = () => {
     const reading = deps.reading();
 
     if (!enabled || !reading.atPrompt || reading.anchor === null) {
       line = null;
+      forgetInput();
       generation++;
 
       return close();
@@ -199,14 +285,13 @@ export const createCompletion = (deps: CompletionDeps) => {
     const same = line !== null && line.text === reading.line && line.cursor === cursor;
 
     line = { text: reading.line, cursor, cursorCell: reading.anchor };
+    acknowledge(line, !same);
 
     if (same) {
       if (view.open) publish({ ...view, anchor: wordAnchor(line, view.items[view.selected]) });
 
       return;
     }
-
-    echoed = inputs;
 
     if (dismissed !== null && dismissed !== reading.line) dismissed = null;
 
@@ -236,10 +321,10 @@ export const createCompletion = (deps: CompletionDeps) => {
 
   /**
    * Whether the suggestions still describe the shell's line: the prompt reads as it did
-   * when they were computed, and no input has gone to the shell since. Fails closed.
+   * when they were computed, and it shows every input sent. Fails closed.
    */
   const fresh = () => {
-    if (line === null || inputs > echoed) return false;
+    if (line === null || pending.length > 0) return false;
     const reading = deps.reading();
 
     return (
@@ -261,7 +346,10 @@ export const createCompletion = (deps: CompletionDeps) => {
       return;
     }
 
-    deps.write(acceptInput(line.text, line.cursor, item));
+    const input = acceptInput(line.text, line.cursor, item);
+
+    sendInput(input);
+    deps.write(input);
     dismiss();
   };
 
@@ -272,16 +360,16 @@ export const createCompletion = (deps: CompletionDeps) => {
     publish({ ...view, selected: index, anchor: wordAnchor(line, item) });
   };
 
-  const keyState = () => {
-    const item = view.items[view.selected];
+  function keyState(of: PopupView) {
+    const item = of.items[of.selected];
 
     return {
-      open: view.open,
+      open: of.open,
       wordIsSelection:
         line !== null && item !== undefined && wordIsSelection(line.text, line.cursor, item),
       stale: !fresh(),
     };
-  };
+  }
 
   /** True when the popup took the key, so the terminal must not send it. */
   const handleKey = (event: KeyEventLike): boolean => {
@@ -290,21 +378,25 @@ export const createCompletion = (deps: CompletionDeps) => {
 
       if (event.type === "keyup" && swallowed) swallowing = null;
 
-      if (event.type === "keyup" && event.key === held) held = null;
+      if (event.type === "keyup" && held.delete(event.key)) return true;
 
       return swallowed;
     }
 
-    if (held !== null && event.key === held && event.repeat === true) {
-      event.preventDefault();
-      swallowing = event.key;
+    if (held.has(event.key)) {
+      if (event.repeat === true) {
+        event.preventDefault();
+        swallowing = event.key;
 
-      return true;
+        return true;
+      }
+
+      // A fresh press without auto-repeat: the keyup was lost (focus left), so it's free.
+      held.delete(event.key);
     }
 
-    held = null;
     swallowing = null;
-    const action = decideKey(keyState(), event);
+    const action = decideKey(keyState(view), event);
 
     switch (action.kind) {
       case "pass":
@@ -318,11 +410,11 @@ export const createCompletion = (deps: CompletionDeps) => {
         break;
       case "accept":
         accept(view.selected);
-        held = event.key;
+        held.add(event.key);
         break;
       case "close":
         dismiss();
-        held = event.key;
+        held.add(event.key);
         break;
     }
 
@@ -343,10 +435,8 @@ export const createCompletion = (deps: CompletionDeps) => {
     handleKey,
     select,
     accept,
-    /** The user typed or pasted: the line on screen lags until the shell echoes it. */
-    noteInput: () => {
-      inputs++;
-    },
+    /** The user typed or pasted `data`: the line on screen lags until the shell echoes it. */
+    noteInput: sendInput,
     configure: (next: CompletionConfig) => {
       config = next;
     },
@@ -355,6 +445,7 @@ export const createCompletion = (deps: CompletionDeps) => {
       if (next === enabled) return;
       enabled = next;
       line = null;
+      forgetInput();
       recompute();
     },
     dispose: () => {

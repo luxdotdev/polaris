@@ -43,6 +43,15 @@ const insertKey = (state: PopupKeyState, enter: boolean): KeyAction => {
   return { kind: "accept" };
 };
 
+/** Which keys insert the selection: what the popup tells a screen reader. */
+export type InsertKeys = "tabOrEnter" | "tab" | "none";
+
+export const insertKeysOf = (state: PopupKeyState): InsertKeys => {
+  if (insertKey(state, false).kind !== "accept") return "none";
+
+  return insertKey(state, true).kind === "accept" ? "tabOrEnter" : "tab";
+};
+
 export const decideKey = (state: PopupKeyState, event: KeyLike): KeyAction => {
   if (!state.open || modified(event)) return PASS;
 

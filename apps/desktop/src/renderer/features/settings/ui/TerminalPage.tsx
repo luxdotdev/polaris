@@ -11,7 +11,7 @@ import {
   SettingsToggleRow,
   SettingsWell,
 } from "@polaris/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { HostView } from "../../../../shared/api.ts";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { useApp } from "../../../shell/hooks.ts";
@@ -25,7 +25,12 @@ import { setCommandCompletion, useSettings } from "../store.ts";
  */
 type HostSwitch =
   | { readonly kind: "loading" }
-  | { readonly kind: "value"; readonly on: boolean; readonly refused: string | null }
+  | {
+      readonly kind: "value";
+      readonly on: boolean;
+      /** A save that was refused: the value asked for, and why. */
+      readonly refused: { readonly wanted: boolean; readonly message: string } | null;
+    }
   | { readonly kind: "unsupported" }
   | { readonly kind: "unreadable"; readonly message: string };
 
@@ -42,7 +47,7 @@ export const shellIntegrationFact = (state: HostSwitch) => {
       return `Couldn’t check: ${state.message}`;
     case "value":
       if (state.refused !== null)
-        return `Couldn’t turn it ${state.on ? "off" : "on"}: ${state.refused}`;
+        return `Couldn’t turn it ${state.refused.wanted ? "on" : "off"}: ${state.refused.message}`;
 
       return state.on ? "On for new terminals" : "Off for new terminals";
   }
@@ -74,6 +79,9 @@ const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
   // Each new connection (its epoch) and each Retry is a fresh read, loading until answered.
   const readKey = `${host.status.epoch}:${reads}`;
   const state: HostSwitch = read?.key === readKey ? read.state : { kind: "loading" };
+  /** The value the Host last confirmed, by a read or an accepted save. */
+  const confirmed = useRef<boolean | null>(null);
+  const saves = useRef(0);
 
   useEffect(() => {
     if (!connected) return undefined;
@@ -82,7 +90,11 @@ const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
     void polaris()
       .request("terminal.shellIntegration", { hostKey: host.key })
       .then((result) => {
-        if (current) setRead({ key: readKey, state: switchOf(result) });
+        if (!current) return;
+        const next = switchOf(result);
+
+        confirmed.current = next.kind === "value" ? next.on : null;
+        setRead({ key: readKey, state: next });
       });
 
     return () => {
@@ -90,16 +102,27 @@ const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
     };
   }, [connected, host.key, readKey]);
 
+  // Overlapping saves: only the latest one's answer moves the switch.
   const change = (on: boolean) => {
+    const save = ++saves.current;
+
     setRead({ key: readKey, state: { kind: "value", on, refused: null } });
     void polaris()
       .request("terminal.setShellIntegration", { hostKey: host.key, enabled: on })
       .then((result) => {
-        if (!result.ok)
-          setRead({
-            key: readKey,
-            state: { kind: "value", on: !on, refused: result.error.message },
-          });
+        if (result.ok) confirmed.current = on;
+
+        if (result.ok || save !== saves.current) return;
+        const back = confirmed.current ?? !on;
+
+        setRead({
+          key: readKey,
+          state: {
+            kind: "value",
+            on: back,
+            refused: { wanted: on, message: result.error.message },
+          },
+        });
       });
   };
 

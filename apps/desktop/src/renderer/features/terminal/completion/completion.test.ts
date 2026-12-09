@@ -70,6 +70,12 @@ const harness = (
     reading = { atPrompt: true, line, cursor, anchor: { col: 2 + cursor, row: 3 } };
   };
 
+  /** A command runs: the prompt is gone. */
+  const leave = () => {
+    reading = { atPrompt: false, line: "", cursor: 0, anchor: null };
+    completion.changed();
+  };
+
   /** …and the terminal said so. */
   const show = (line: string, cursor = codePointLength(line)) => {
     draw(line, cursor);
@@ -111,6 +117,7 @@ const harness = (
     completion,
     draw,
     show,
+    leave,
     key,
     advance,
     written,
@@ -262,7 +269,7 @@ describe("keys (ADR 0143)", () => {
     const h = harness();
 
     h.show("git che");
-    h.completion.noteInput();
+    h.completion.noteInput("c");
     h.advance(5000);
 
     expect(h.key("ArrowDown").taken).toBe(true);
@@ -279,7 +286,7 @@ describe("keys (ADR 0143)", () => {
     const h = harness();
 
     h.show("git che");
-    h.completion.noteInput();
+    h.completion.noteInput("c");
     h.advance(5000);
     h.completion.accept(0);
 
@@ -312,6 +319,107 @@ describe("keys (ADR 0143)", () => {
     expect(h.key("Enter", "keydown", { repeat: true }).taken).toBe(true);
     expect(h.key("Enter", "keyup").taken).toBe(true);
     expect(h.key("Enter").taken).toBe(false);
+  });
+
+  test("a held Enter that inserted stays held through other keys until its own keyup", () => {
+    const h = harness();
+
+    h.show("git che");
+    expect(h.key("Enter").taken).toBe(true);
+    h.show("git checkout ");
+    expect(h.key("a").taken).toBe(false);
+    expect(h.key("a", "keyup").taken).toBe(false);
+
+    expect(h.key("Enter", "keydown", { repeat: true }).taken).toBe(true);
+    expect(h.key("Enter", "keydown", { repeat: true }).taken).toBe(true);
+    expect(h.key("Enter", "keyup").taken).toBe(true);
+    expect(h.key("Enter").taken).toBe(false);
+  });
+
+  test("a held Esc that closed stays held through other keys until its own keyup", () => {
+    const h = harness();
+
+    h.show("git che");
+    expect(h.key("Escape").taken).toBe(true);
+    expect(h.key("ArrowLeft").taken).toBe(false);
+    expect(h.key("Escape", "keydown", { repeat: true }).taken).toBe(true);
+    expect(h.key("Escape", "keyup").taken).toBe(true);
+  });
+
+  /** Two keys typed; the shell has echoed only the first. */
+  const partlyEchoed = () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.noteInput("c");
+    h.completion.noteInput("k");
+    h.show("git chec");
+
+    return h;
+  };
+
+  test("Tab doesn't edit while one of two typed keys is still unechoed", () => {
+    const h = partlyEchoed();
+
+    expect(h.key("Tab").taken).toBe(false);
+    expect(h.written).toEqual([]);
+
+    h.show("git check");
+    expect(h.key("Tab").taken).toBe(true);
+    expect(h.written).toEqual([`${BACKSPACE.repeat(5)}checkout `]);
+  });
+
+  test("a click doesn't edit while one of two typed keys is still unechoed", () => {
+    const h = partlyEchoed();
+
+    h.completion.accept(0);
+    expect(h.written).toEqual([]);
+
+    h.show("git check");
+    h.completion.accept(0);
+    expect(h.written).toEqual([`${BACKSPACE.repeat(5)}checkout `]);
+  });
+
+  test("a redraw in between doesn't count as the echo of the keys typed", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.noteInput("c");
+    h.completion.noteInput("k");
+    h.show("");
+    h.show("git chec");
+
+    expect(h.key("Tab").taken).toBe(false);
+  });
+
+  test("an insert, then typing before the shell echoes it, is followed exactly", () => {
+    const h = harness();
+
+    h.show("git che");
+    expect(h.key("Tab").taken).toBe(true);
+    h.key("Tab", "keyup");
+    h.completion.noteInput("-");
+    h.completion.noteInput("-");
+    h.show("git checkout -");
+    expect(h.completion.view().open).toBe(true);
+    h.completion.accept(0);
+    expect(h.written).toHaveLength(1);
+
+    h.show("git checkout --");
+    expect(h.key("Tab").taken).toBe(true);
+    expect(h.written).toHaveLength(2);
+  });
+
+  test("a key the shell never echoes is forgotten when the command runs", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.noteInput("(");
+    h.show("git che()");
+    h.leave();
+    h.show("git che");
+
+    expect(h.key("Tab").taken).toBe(true);
   });
 
   test("mid-word, nothing is offered: accepting would leave the rest of the word", () => {
