@@ -145,7 +145,7 @@ test("holds the persisted heartbeat, then registers and sends a verified envelop
     });
     expect(server.registrations).toEqual([]);
     expect(server.received).toEqual([]);
-    expect(delivery.ids()).toEqual({ ids: [] });
+    expect(await delivery.ids()).toEqual({ ids: [] });
     const preview = delivery.lastReport(true);
 
     if (preview === null) throw new Error("expected a persisted Report");
@@ -193,7 +193,7 @@ test("holds the persisted heartbeat, then registers and sends a verified envelop
       toUtcHour(now - HOUR_MS),
     ]);
 
-    const oldId = reopened.ids().ids[0]?.installationId;
+    const oldId = (await reopened.ids()).ids[0]?.installationId;
     const reset = await reopened.reset();
     const newId = reset.ids[0]?.installationId;
 

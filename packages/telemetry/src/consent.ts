@@ -170,3 +170,9 @@ export const resolveConsent = (
     lockedOff: false,
   };
 };
+
+/** Whether any tier went from on to off: queued Reports and an in-flight upload are dropped. */
+export const telemetryTiersReduced = (before: ResolvedConsent, after: ResolvedConsent) =>
+  (before.tiers.usageMetrics && !after.tiers.usageMetrics) ||
+  (before.tiers.crashReports && !after.tiers.crashReports) ||
+  (before.tiers.cpuProfiles && !after.tiers.cpuProfiles);

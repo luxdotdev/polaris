@@ -7,6 +7,7 @@ import { standInBridge } from "../../bridge.ts";
 import {
   DNT,
   type FakeHost,
+  fakeApp,
   fakeDaemons,
   host,
   id,
@@ -209,4 +210,58 @@ test("Reset IDs confirms in place, cancels with esc, and then replaces each host
 
   expect(fake.sent("telemetry.resetInstallationIds")).toEqual([{ hostKey: "studio" }]);
   expect(card("Installation IDs").textContent).toContain("b204…b204");
+});
+
+test("This Mac · app shows the app's own Installation ID, and Reset IDs replaces it with the hosts'", async () => {
+  useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
+  fakeDaemons(fake, { studio: { ids: ["3f9a"] } });
+  fakeApp(fake, { status: status(), ids: ["c11e"] });
+  fake.answerOk("telemetry.resetInstallationIds", {
+    ids: [
+      { processKind: "daemon", installationId: id("b204"), createdAt: "2026-12-09T15:00:00.000Z" },
+    ],
+  });
+  fake.answerOk("telemetry.client.resetInstallationIds", {
+    ids: [
+      { processKind: "client", installationId: id("d00d"), createdAt: "2026-12-09T15:00:00.000Z" },
+    ],
+  });
+  await mountWith([STUDIO], <TelemetryPage />);
+  const ids = () => within(card("Installation IDs"));
+
+  expect(ids().getByText("This Mac · app")).toBeTruthy();
+  expect(card("Installation IDs").textContent).toContain("c11e…c11e");
+
+  fireEvent.click(ids().getByRole("button", { name: "Reset IDs" }));
+  expect(card("Installation IDs").textContent).toContain("New IDs on 1 host and this app");
+  await act(async () =>
+    fireEvent.click(ids().getAllByRole("button", { name: "Reset IDs" }).at(-1)!)
+  );
+
+  expect(fake.sent("telemetry.client.resetInstallationIds")).toEqual([{}]);
+  expect(fake.sent("telemetry.resetInstallationIds")).toEqual([{ hostKey: "studio" }]);
+  expect(card("Installation IDs").textContent).toContain("d00d…d00d");
+  expect(card("Installation IDs").textContent).toContain("b204…b204");
+});
+
+test("in a development build the app's row says it sends nothing, and only hosts are reset", async () => {
+  useChoice(fake, { noticeDismissedAt: "2026-12-09T10:00:00.000Z" });
+  await mount([STUDIO], { studio: { ids: ["3f9a"] } });
+
+  expect(card("Installation IDs").textContent).toContain(
+    "This Mac · appNot sent · a development build"
+  );
+  fireEvent.click(within(card("Installation IDs")).getByRole("button", { name: "Reset IDs" }));
+  expect(card("Installation IDs").textContent).toContain("New IDs on 1 host;");
+});
+
+test("Every metric opens the generated table on the Product telemetry docs page", async () => {
+  useChoice(fake);
+  await mount([STUDIO], {});
+
+  fireEvent.click(within(card("What’s sent")).getByRole("button", { name: "Every metric" }));
+
+  expect(fake.sent("shell.openExternal")).toEqual([
+    { url: "https://polaris.lux.dev/docs/product-telemetry#every-metric" },
+  ]);
 });
