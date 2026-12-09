@@ -13,6 +13,7 @@ import { decideSession } from "../../engine/session.ts";
 import { serialInput, startupReceipted } from "./boundary.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { GraphDecision } from "../decision.ts";
+import { deliverWorkerBatch } from "./workerBatch.ts";
 import { decideConstellationJournal, type ConstellationJournalInput } from "../journal.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
@@ -24,6 +25,7 @@ import type { ReadModel, SessionRecord } from "../../store/model.ts";
 import { pendingInputs, type PendingInput } from "./messages.ts";
 import { newTurn, startedTurn, takesDelivery, waitForBoundary } from "./turns.ts";
 import { unblocksAttempt } from "../blocked.ts";
+import { needsLeadQuestionBoundary } from "../leadQuestions.ts";
 import { heldWait } from "../waiting.ts";
 import { sessionRestartNote } from "../restartNote.ts";
 
@@ -90,10 +92,12 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
 
         if (target === null) return [];
         const { graph, record, blocked } = target;
-        const turn = newTurn(record.session, input.text, new Date().toISOString());
         const working = record.turns.find((t) => t.status === "working");
 
-        if (mode === "send" && working !== undefined) {
+        if (
+          working !== undefined &&
+          (mode === "send" || !canSteer || input.boundary !== undefined)
+        ) {
           busy = true;
 
           return [];
@@ -110,17 +114,12 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
             return [];
         }
 
-        const proof = blocked === undefined ? undefined : graph.interruptions.get(blocked.id);
+        if (working === undefined && input.worker)
+          return yield* deliverWorkerBatch(graph, record, blocked, input);
 
-        const recoveredBlock =
-          blocked !== undefined &&
-          proof?.eligible === true &&
-          record.pending.size === 0 &&
-          record.session.state === "needs-you" &&
-          record.turns.at(-1)?.id === proof.turnId &&
-          record.turns.at(-1)?.endedAt === proof.at;
+        const turn = newTurn(record.session, input.text, new Date().toISOString());
 
-        if (working === undefined && !takesDelivery(record, turn) && !recoveredBlock) return [];
+        if (working === undefined && !takesDelivery(record, turn)) return [];
 
         const session = decideSession(
           record,
@@ -134,7 +133,7 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
         // A steer is marked delivered only once the Harness takes it (ENG-1156).
         if (working !== undefined) {
           steering = true;
-          steeredInto = leadInputTurn(graph, input, working.id);
+          steeredInto = working.id;
 
           return [];
         }
@@ -155,7 +154,7 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return "skipped";
   const turn = startedTurn(result.envelopes.map((e) => e.event));
 
-  if (turn !== undefined) yield* effects.runTurn(turn, input.text);
+  if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt);
 
   return "delivered";
 });
@@ -203,8 +202,7 @@ const markSteered = Effect.fnUntraced(function* (
     decide: (model) => {
       const graph = model.constellations.get(id);
 
-      return graph === undefined ||
-        !pendingInputs(graph).some((i) => i.id === input.id && i.sessionId === input.sessionId)
+      return graph === undefined
         ? Effect.succeed([])
         : delivered(graph, input, [], new Date().toISOString(), turnId);
     },
@@ -251,7 +249,12 @@ const digest = Effect.fn("Constellation.deliverDigest")(function* (id: Constella
         const items = graph.graph.pendingNotifications.map((n) => n.id);
 
         // A working Lead whose Harness can steer hears the digest inside its live Turn.
-        if (working !== undefined && canSteer && (yield* leadSteerable(store, graph, record))) {
+        if (
+          working !== undefined &&
+          canSteer &&
+          !needsLeadQuestionBoundary(graph.graph.pendingNotifications) &&
+          (yield* leadSteerable(store, graph, record))
+        ) {
           const session = decideSession(record, {
             type: "turn.steer",
             canSteer,
@@ -433,7 +436,7 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
   }
 });
 
-export const deliverLocalInput = (id: ConstellationId, input: PendingInput) =>
+export const deliverLocalInput = (id: ConstellationId, input: PendingInput, waitForTurn = true) =>
   Effect.gen(function* () {
     const store = yield* EventStore;
     const effects = yield* ConstellationSessionEffects;
@@ -450,9 +453,9 @@ export const deliverLocalInput = (id: ConstellationId, input: PendingInput) =>
       record?.turns.some((t) => t.id === `${attempt.id}:start`) === true ||
       (working !== undefined && working.startedAt > attempt.startedAt);
 
-    let mode: DeliveryMode = "any";
+    let mode: DeliveryMode = input.boundary !== undefined ? "send" : "any";
 
-    if (canSteer && working !== undefined && afterStartup) {
+    if (mode !== "send" && canSteer && working !== undefined && afterStartup) {
       const steered = yield* deliverInput(id, input, "steer");
 
       if (steered === "delivered") return;
@@ -460,26 +463,38 @@ export const deliverLocalInput = (id: ConstellationId, input: PendingInput) =>
       if (steered === "busy") mode = "send";
     }
 
-    // A refused steer (no Turn for the Harness to take it) is held for the next Turn (ENG-1156).
-    while (true) {
-      if (mode === "send") yield* waitForBoundary(input.sessionId);
+    yield* sendAtBoundary(id, input, mode, waitForTurn);
+  });
 
-      const result = yield* withWorkerAdmission(
-        store,
-        input.sessionId,
-        serialInput(input.sessionId, deliverInput(id, input, mode))
+/** A refused steer waits outside admission and the Session input gate (ENG-1156). */
+const sendAtBoundary = Effect.fnUntraced(function* (
+  id: ConstellationId,
+  input: PendingInput,
+  mode: DeliveryMode,
+  waitForTurn: boolean
+) {
+  const store = yield* EventStore;
+  let next = mode;
+
+  while (true) {
+    if (next === "send" && waitForTurn) yield* waitForBoundary(input.sessionId);
+
+    const result = yield* withWorkerAdmission(
+      store,
+      input.sessionId,
+      serialInput(input.sessionId, deliverInput(id, input, next))
+    );
+
+    if (result === undefined)
+      return yield* Effect.logError(
+        "Local Constellation input remains queued: worker admission closed",
+        { sessionId: input.sessionId, inputId: input.id }
       );
 
-      if (result === undefined)
-        return yield* Effect.logError(
-          "Local Constellation input remains queued: worker admission closed",
-          { sessionId: input.sessionId, inputId: input.id }
-        );
-
-      if (result !== "busy") return;
-      mode = "send";
-    }
-  });
+    if (result !== "busy" || !waitForTurn) return;
+    next = "send";
+  }
+});
 
 /** True when a digest committed; a busy or paused Lead leaves the window due. */
 export const deliverDigest = (id: ConstellationId) =>

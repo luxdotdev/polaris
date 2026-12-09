@@ -8,7 +8,7 @@ import {
 } from "../store/vulnerabilities.ts";
 import { loopBaseline, loopCountBasis } from "./baseline.ts";
 import { unchangedCode } from "./preExisting.ts";
-import { checkoutOf } from "./scope.ts";
+import { checkoutOf, sameCheckout, sweepInCheckout } from "./scope.ts";
 
 const checkoutPath = (model: ReadModel, graph: Constellation, id: WorktreeId | undefined) => {
   if (id === undefined) return model.workspaces.get(graph.workspaceId)?.path;
@@ -33,7 +33,7 @@ const checkoutsOf = (
     if (sweep === undefined) return undefined;
     const scope = checkoutOf(model, record.workspaceId, sweep.worktreeId);
 
-    if (scope.checkoutGeneration !== sweep.checkoutGeneration) return undefined;
+    if (!sweepInCheckout(sweep, scope)) return undefined;
     ids.add(sweep.worktreeId);
   }
 
@@ -83,8 +83,11 @@ export const loopAttribution = Effect.fnUntraced(function* (
 
       if (cwd === undefined || review === undefined) return Effect.void;
 
+      const scope = checkoutOf(model, graph.workspaceId, id);
+
       return Effect.map(unchangedCode(cwd, review.base, locations, pinned), (classify) => {
-        if (classify !== undefined) verified.set(id, classify);
+        if (classify !== undefined && sameCheckout(scope, checkoutOf(model, graph.workspaceId, id)))
+          verified.set(id, classify);
       });
     },
     { concurrency: 2, discard: true }

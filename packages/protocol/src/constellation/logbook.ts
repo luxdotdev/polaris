@@ -85,6 +85,7 @@ export const LogbookEntry = Schema.TaggedUnion({
     channel: Schema.Literals(["operator", "peer"]),
     peer: Schema.NullOr(TaskId),
     outgoing: Schema.Boolean,
+    amend: Schema.optionalKey(Schema.Literal(true)),
   },
   /** `amends` is the head this Claim replaced while in review; null for a first Claim. */
   Claim: { ...entry, claim: Claim, amends: Schema.NullOr(Schema.String) },

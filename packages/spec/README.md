@@ -462,7 +462,7 @@ Blocking maps `WorkerBlock` to `AttemptBlocked` and a `Blocked` notification.
 unsatisfied acceptance, Gate and transitive wait-cycle rejection, working → blocked → working, and a Turn proof on unblock. `liveBlocks`, `waits`, `reach` and `validGraph` combine live blocked Attempts' targets with inherited dependencies and parent completion edges: mutual blocks are refused by `blockEvents`, and block-closing plan edits by `planEvents`. Accepted Tasks contribute no wait edges. `planGraphValid` validates only newly introduced edges against the resulting graph, so unrelated edits and repair/cancel batches can proceed when an older graph already contains a block cycle. The runtime `constellation/waitGraph.ts` supplies both guards; `E-DEP-CYCLE` names the block edge and reports each directed cycle once, using a rotation-independent key across newly added edges. Cancel drops named targets and queues a Lead notification; an empty set continues waiting for the Lead.
 The real journal commits `AttemptUnblocked` with the Session machine's next Turn;
 acceptance inputs are re-derived from the durable block on startup. Empty target
-sets wait for a Lead message addressed to that worker after the block (Task ids resolve to Worker targets at the tool boundary). Broadcasts remain queued and cannot unblock. The replay `fresh` proof checks both the Worker target and journal order, including messages in the same clock tick. SendBack accepts blocked Attempts and unblock resets the nudge allowance. `constellation/blockCycles.test.ts`, `constellation/blocked.test.ts` and
+sets wait for a direct Lead message addressed to that worker after the block or an undelivered answer addressed to its Attempt (Task ids resolve to Worker targets at the tool boundary). Broadcasts cannot unblock. The replay `fresh` proof checks the Worker target and journal order, including messages in the same clock tick and the reason-only answer exception. SendBack accepts blocked Attempts and unblock resets the nudge allowance. `constellation/blockCycles.test.ts`, `constellation/blocked.test.ts` and
 `constellation/delivery/blocked.test.ts` cover error codes, Turn boundaries,
 metadata clearing, atomic markers, SQLite restart and idempotence. The independent
 reference fold and generated command model retain block metadata; trace replay
@@ -471,6 +471,8 @@ worker Host's earlier Turn with the immutable delivery ID before the owner
 receipt; remote delivery retains its durable receipt handshake.
 `constellation/composition/remoteBlocked.test.ts` exercises separate owner and worker stores with fake Turn runners and an in-process relay: acceptance while the blocking Turn runs leaves the owner blocked; the worker Host's TurnEnded retries delivery, then acknowledgement resumes the owner exactly once without another owner event. `applyWorkerDelivery` keeps the RPC pending on Session events. `RemoteDeliveries.apply` serializes by Session and packet ID, with queue entries released after the final caller; one busy Session cannot hold a Host-wide permit. The Client forks each pending delivery under the worker Connection scope, deduplicates in-flight IDs, and replays Connection observations on worker epoch changes. Owner Connected observations and replayed relay acknowledgements flush failed sends without polling. `composition/remoteBlocked.rpc.test.ts` uses the real transfer service and Unix-socket RPC, with real SQLite and Session machine decisions: acceptance occurs during the blocking Turn, a second Session's delivery completes before TurnEnded, and exactly one owner unblock follows. `transfers/relay.slow.test.ts` also checks the automatic production Client relay while one apply RPC waits. `delivery/remoteRetry.test.ts` injects a failed send and verifies reconnect/ack wakes without an intervening graph event. `verification/constellation.waitGraph.slow.test.ts` compares generated legacy repairs and accepted-edge edits against independent reference guards. These tests use fake Turn runners and temporary Hosts, not a live Harness. The emitted trace places the worker's immutable-ID Turn before the owner acknowledgement. This does not exercise live Hosts or a live Harness.
 The relay resolves the owner's live Connection when acknowledging a worker receipt and wakes its drain when an apply fiber exits. `composition/remoteOwnerReconnect.test.ts` drives the production Client relay through real transfer/RPC services: reconnect during a busy Turn acknowledges on the new owner session, commits exactly one `AttemptUnblocked`, and preserves the durable receipt. Retryable assignment failures get one immediate retry; persistent failures wait for a graph/Connection change or explicit retry. The Constellation delivery adapter constructs `RemoteDeliveryPacket` before durable schema encoding. The standalone `constellation_delivery_relay` module in `constellations.qnt` models these ephemeral transport facts separately from the durable journal. `delivery_relay_test.qnt` covers reconnect, cleanup-triggered retry and retry bounds; its safety simulation witnesses both reconnect acknowledgement and retry. The integration trace supplies the earlier worker Turn and replays against the durable Constellation model. Host provisioning and Turn runners are fake; SQLite, the Session machine, RPC and relay are real.
+
+ADR 0131 keeps the operator-message abstraction: an amendment is conversation targeting one Attempt, expiry has no delivery receipt, and a same-Host batch places one `TurnStarted` before the unblock and individual receipts for the oldest Worker-role prefix. If that prefix excludes the eligible input, `AttemptUnblocked.queuedInputId` names the still-queued witness; the trace mapper checks the input’s destination and freshness without counting it as delivered. A replayed open Lead question has a fresh `NotificationQueued` ID and keeps its runtime question ID and original Logbook entry. `freshLeadQuestionRedeliveryTest` verifies each distinct notification is delivered once; `delivery/workerBoundary.test.ts` verifies the question and receipt identities through the real fold, SQLite and Session machine.
 
 Blocked Attempts skip nudging; a second silent end queues `Stopped` for the Lead.
 
@@ -1061,9 +1063,11 @@ with, a fix the one it was recorded on.
 **Checkout and Round visibility** (ENG-1292, ADR 0129). `ScopedRecord` models the book
 selection separately from the status simulator. `visibleIn` allows the checkout's own records
 and a paired review's published Rounds, not sibling-only in-flight work or unrelated checkout
-history. Checkout identity includes its generation: `vulnerabilities/checkout.test.ts` checks that
-a replacement at the same path starts a separate book after restart. A participating Worktree keeps
-reading published history after acceptance and between Round advancement and dispatch.
+history. Checkout identity includes its generation, which checks the result of replacing a
+Worktree but does not model file identity. `vulnerabilities/checkoutIdentity.slow.test.ts` replaces
+a Worktree with Git and reopens the SQLite journal. A participating Worktree keeps reading and
+confirming published history after acceptance and between Round advancement and dispatch, including
+from a session in its subdirectory.
 `heldBy` also governs `readContents`: replay only visible
 contributions in log order, retaining the last visible suggestion and accumulating visible locations,
 proof, fingerprints and Commit links. `VulnerabilityFound` takes provenance from its Sweep;
@@ -1096,8 +1100,11 @@ a second observation does not replace the original confirmation. `afterFind` cle
 observation is verified as changed. A legacy observation can leave the display label intact but
 permanently withholds the record's observation proof. The runtime persists that proof in the
 SQLite row, without inferring it from capped locations or backfilling old rows.
-`unpairedInLoop` admits a Loop worker's Sweep started in its Attempt's Worktree after the Attempt
-began, even after it ended. `blocksLoop` counts Open records at or above the threshold unless their
+`workerSweepOrigin` stamps the Loop and Round for a worker's Sweep started in its Attempt's
+Worktree, even after the Attempt ended. `unpairedInLoop` uses that stamp, not today's checkout;
+cleanup cannot make a previously counted record disappear. Older unstamped Sweeps resolve their
+historical checkout generation in the runtime, not this model. `blocksLoop` counts Open records
+at or above the threshold unless their
 label has observation proof and is verified for this Loop; `reportedAtExit` includes verified
 Open pre-existing records and Lows. `currentVulnerabilityCount` guards the reading against a
 book change in the serialized decision, including an earlier write in its own EventStore batch.

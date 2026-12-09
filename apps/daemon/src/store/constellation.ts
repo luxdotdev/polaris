@@ -28,6 +28,7 @@ import { acceptanceLoop, dispatchLoop } from "../constellation/loop/model.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
 import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
+import { inspectionPatch } from "./inspectionPatch.ts";
 
 /** A wait a worker declared with the `wait` tool, folded with when it arrived (ENG-742). */
 export interface DeclaredWait {
@@ -62,6 +63,7 @@ export interface ConstellationRecord {
     Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>
   >;
   readonly sentMessages: ConstellationRecord["messages"];
+  readonly broadcastAttempts: ReadonlyMap<string, ReadonlyArray<AttemptId>>;
   readonly messageTargets: ReadonlyMap<string, ReadonlyArray<SessionId>>;
   /** Held operator messages by id, with the route each got once its recipient started. */
   readonly holds: ReadonlyMap<string, MessageHoldState>;
@@ -207,29 +209,6 @@ const INSPECTION_ROUTES = {
   sent_back: "sent_back",
 } as const;
 
-/** The Attempt's Inspection with its outcome, when the event names the one it carries. */
-const inspectionPatch = (
-  record: ConstellationRecord,
-  event: { readonly attemptId: AttemptId; readonly inspectionId: string },
-  outcome: Pick<Inspection, "state" | "reason" | "endedAt"> & { mergeRefusal?: string | null }
-): Partial<typeof Attempt.Type> => {
-  const current = record.graph.attempts.find((a) => a.id === event.attemptId)?.inspection;
-
-  return current == null || current.id !== event.inspectionId
-    ? {}
-    : {
-        inspection: new Inspection({
-          id: current.id,
-          sessionId: current.sessionId,
-          head: current.head,
-          accept: current.accept,
-          startedAt: current.startedAt,
-          mergeRefusal: current.mergeRefusal,
-          ...outcome,
-        }),
-      };
-};
-
 /** The head an in-review Claim had when this Claim amends it. */
 const amendedHead = (record: ConstellationRecord, id: AttemptId) => {
   const current = record.graph.attempts.find((a) => a.id === id);
@@ -244,6 +223,7 @@ const started = (graph: Constellation): ConstellationRecord => ({
   questions: new Map(),
   messages: new Map(),
   sentMessages: new Map(),
+  broadcastAttempts: new Map(),
   messageTargets: new Map(),
   holds: new Map(),
   handoverRequest: null,
@@ -560,7 +540,7 @@ export const foldConstellation = (
         notifications: new Map([...next.notifications, [e.notification.id, e.notification]]),
       };
 
-      if (Predicate.isTagged(e.notification.item, "Question")) {
+      if (e.replayedQuestion !== true && Predicate.isTagged(e.notification.item, "Question")) {
         const { attemptId, question } = e.notification.item;
         graph = new Constellation({
           ...graphData(graph),
@@ -623,18 +603,22 @@ export const foldConstellation = (
       // Navigator messages are covered by NavigatorWatched, not by worker delivery.
       if (Predicate.isTagged(e.target, "Navigator")) return;
 
-      const recipients = graph.attempts
-        .filter(
-          (a) =>
-            (Predicate.isTagged(e.target, "Worker") && a.id === e.target.attemptId) ||
-            (Predicate.isTagged(e.target, "All") &&
-              (a.state === "working" || a.state === "blocked" || a.state === "review"))
-        )
-        .map((a) => a.sessionId);
+      const recipients = graph.attempts.filter(
+        (a) =>
+          (Predicate.isTagged(e.target, "Worker") && a.id === e.target.attemptId) ||
+          (Predicate.isTagged(e.target, "All") &&
+            (a.state === "working" || a.state === "blocked" || a.state === "review"))
+      );
 
-      next = { ...next, messageTargets: new Map([...next.messageTargets, [e.id, recipients]]) };
       next = {
         ...next,
+        broadcastAttempts: Predicate.isTagged(e.target, "All")
+          ? new Map([...next.broadcastAttempts, [e.id, recipients.map((a) => a.id)]])
+          : next.broadcastAttempts,
+        messageTargets: new Map([
+          ...next.messageTargets,
+          [e.id, recipients.map((a) => a.sessionId)],
+        ]),
         messages: new Map([...next.messages, [e.id, e]]),
         sentMessages: new Map([...next.sentMessages, [e.id, e]]),
         stamps: stamped(next, stampKey("message", e.id), at),

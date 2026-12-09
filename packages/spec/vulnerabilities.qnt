@@ -121,9 +121,17 @@ module vulnerabilities_model {
   pure def currentVulnerabilityCount(readingRevision: int, journalRevision: int): bool =
     readingRevision == journalRevision
 
-  pure def unpairedInLoop(attempt: { worker: int, checkout: Checkout, started: int, ended: int },
-                          sweep: { worker: int, checkout: Checkout, started: int }): bool =
-    sweep.worker == attempt.worker and sweep.checkout == attempt.checkout and sweep.started >= attempt.started
+  type LoopOrigin = { constellation: int, loop: int, round: int }
+
+  pure def workerSweepOrigin(attempt: { worker: int, checkout: Checkout, started: int, ended: int, origin: LoopOrigin },
+                             sweep: { worker: int, checkout: Checkout, started: int }): LoopOrigin =
+    if (sweep.worker == attempt.worker and sweep.checkout == attempt.checkout and sweep.started >= attempt.started)
+      attempt.origin
+    else { constellation: 0, loop: 0, round: 0 }
+
+  /** A stamped worker Sweep does not need its checkout once it has been recorded. */
+  pure def unpairedInLoop(origin: LoopOrigin, constellation: int, loop: int): bool =
+    origin.constellation == constellation and origin.loop == loop
 
   pure def blocksLoop(r: ScopedRecord, threshold: int): bool =
     r.open and r.severity >= threshold and not(verifiedLabel(r))
@@ -656,11 +664,21 @@ module vulnerabilities {
     currentVulnerabilityCount(3, 3),
   })
 
-  run workerSweepsCountAfterAnAttemptEndsButNotFromAnotherCheckoutTest = init.expect(and {
-    unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 4 }),
-    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: initial, started: 4 })),
-    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: sibling, started: 0 })),
-    not(unpairedInLoop({ worker: 1, checkout: sibling, started: 1, ended: 3 }, { worker: 1, checkout: { ...sibling, generation: 1 }, started: 4 })),
+  run workerSweepsCountAfterAnAttemptEndsAndItsCheckoutIsReplacedTest = init.expect({
+    val attempt = { worker: 1, checkout: sibling, started: 1, ended: 3,
+                    origin: { constellation: 1, loop: 2, round: 3 } }
+    val sweep = { worker: 1, checkout: sibling, started: 4 }
+    val origin = workerSweepOrigin(attempt, sweep)
+    val replacement = { ...sibling, generation: 1 }
+    and {
+      origin.round == 3,
+      unpairedInLoop(origin, 1, 2),
+      not(unpairedInLoop(origin, 2, 2)),
+      not(unpairedInLoop(origin, 1, 3)),
+      not(unpairedInLoop(workerSweepOrigin(attempt, { ...sweep, checkout: replacement }), 1, 2)),
+      not(unpairedInLoop(workerSweepOrigin(attempt, { ...sweep, checkout: initial }), 1, 2)),
+      not(unpairedInLoop(workerSweepOrigin(attempt, { ...sweep, started: 0 }), 1, 2)),
+    }
   })
 
   run fixedNeedsAnotherModelOrHarnessTest = recorded

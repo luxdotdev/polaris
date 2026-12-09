@@ -7,7 +7,13 @@ import type { ReadModel } from "../../store/model.ts";
 import { emptyBook, listed } from "../../store/vulnerabilities.ts";
 import { loopBaseline, loopCountBasis } from "../../vulnerabilities/baseline.ts";
 import { loopAttribution } from "../../vulnerabilities/loopAttribution.ts";
-import { checkoutOf, countsInLoop, leadWorktree, loopBook } from "../../vulnerabilities/scope.ts";
+import {
+  checkoutOf,
+  countsInLoop,
+  leadWorktree,
+  loopBook,
+  sameCheckout,
+} from "../../vulnerabilities/scope.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { countOpen, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
 
@@ -16,10 +22,22 @@ const source = (model: ReadModel, requested: Constellation, taskId: TaskId) => {
   const all = model.vulnerabilities?.get(graph.workspaceId) ?? emptyBook;
   const worktree = leadWorktree(model, graph);
   const related = countsInLoop(model, graph, taskId);
-  const scope = checkoutOf(model, graph.workspaceId, worktree);
+  const scope = leadScope(model, graph, worktree);
 
-  return { graph, worktree, book: loopBook(all, scope, related) };
+  return { graph, worktree, scope, book: loopBook(all, scope, related) };
 };
+
+const leadScope = (
+  model: ReadModel,
+  graph: Constellation,
+  worktree: ReturnType<typeof leadWorktree>
+) =>
+  checkoutOf(
+    model,
+    graph.workspaceId,
+    worktree,
+    graph.leadCheckout ?? model.sessions.get(graph.leadSessionId)?.session.cwd
+  );
 
 export const loopChecksLayer = Layer.effect(
   LoopChecks,
@@ -40,7 +58,7 @@ export const loopChecksLayer = Layer.effect(
       count: (requested, of, taskId) =>
         Effect.gen(function* () {
           const before = yield* store.model;
-          const { book, graph, worktree } = source(before, requested, taskId);
+          const { book, graph, worktree, scope } = source(before, requested, taskId);
           const { records, basis } = yield* loopAttribution(before, book, graph, taskId, worktree);
           const after = yield* store.model;
 
@@ -51,7 +69,8 @@ export const loopChecksLayer = Layer.effect(
             before.constellations.get(graph.id) !== after.constellations.get(graph.id) ||
             before.worktreeGenerations !== after.worktreeGenerations ||
             before.worktrees !== after.worktrees ||
-            before.workspaces !== after.workspaces
+            before.workspaces !== after.workspaces ||
+            !sameCheckout(scope, leadScope(after, graph, worktree))
           ) {
             const latest = source(after, requested, taskId);
 

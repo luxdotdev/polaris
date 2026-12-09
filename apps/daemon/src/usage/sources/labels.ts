@@ -57,6 +57,9 @@ export const PLANS: ReadonlySet<string> = new Set([
   "API key",
 ]);
 
+export const canonicalPlanName = (provider: string, plan: string): string =>
+  provider === "claude" && (plan === "Ultra" || plan === "Claude Max 20x") ? "ultra" : plan;
+
 export const EXTRA_WINDOWS: ReadonlySet<string> = new Set([
   "Fable",
   "Opus",

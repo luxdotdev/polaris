@@ -24,6 +24,7 @@ import { requestTools } from "./requests.ts";
 import { exposureTool } from "../../exposure/tool.ts";
 import { requestSecretTool } from "./secret.ts";
 import { vulnerabilityTools } from "./vulnerabilities.ts";
+import { usageSnapshotTools } from "./usageSnapshot.ts";
 import {
   toolFactory,
   rejection,
@@ -255,6 +256,7 @@ export const constellationTools = (
         leadLogbookTools(binding, commands, define, submit)
       ),
       readWorkerTool(binding, commands, resolve, sessions),
+      ...usageSnapshotTools(commands),
     ];
   };
 
@@ -271,8 +273,8 @@ export const constellationTools = (
         navigatorHooksFor(commands)
       ),
     Inspector: (bound) => inspectorTools(bound, commands, idsFor(commands)),
-    Worker: (bound) =>
-      workerTools(
+    Worker: (bound) => [
+      ...workerTools(
         bound,
         define,
         submit,
@@ -293,6 +295,8 @@ export const constellationTools = (
             .pipe(Effect.map((result) => result.constellation?.openQuestions ?? [])),
         }
       ),
+      ...usageSnapshotTools(commands),
+    ],
   });
 
   return [

@@ -107,15 +107,22 @@ type ProjectionPatch = VulnerabilityPatch & { readonly retainsAttribution?: bool
 export const originField = (preExisting: Vulnerability["preExisting"]) =>
   preExisting === undefined ? {} : { preExisting };
 
-export type SweepCheckout = Pick<Sweep, "worktreeId" | "checkoutGeneration">;
+export type SweepCheckout = Pick<Sweep, "worktreeId" | "checkoutGeneration" | "checkoutIdentity">;
 
 export const checkoutFields = ({
   worktreeId,
   checkoutGeneration,
+  checkoutIdentity,
 }: SweepCheckout): SweepCheckout => {
   if (worktreeId === undefined) return {};
 
-  return checkoutGeneration === undefined ? { worktreeId } : { worktreeId, checkoutGeneration };
+  const checkout = { worktreeId };
+
+  if (checkoutGeneration !== undefined) Object.assign(checkout, { checkoutGeneration });
+
+  if (checkoutIdentity !== undefined) Object.assign(checkout, { checkoutIdentity });
+
+  return checkout;
 };
 
 export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch): Vulnerability =>
@@ -163,7 +170,7 @@ export const patchSweep = (sweep: Sweep, patch: Partial<typeof Sweep.Type>): Swe
     startedAt: sweep.startedAt,
     endedAt: sweep.endedAt,
     pairing: sweep.pairing,
-    ...patch,
+    ...(sweep.loopOrigin === undefined ? patch : { loopOrigin: sweep.loopOrigin, ...patch }),
   });
 
 const changeVulnerability = (

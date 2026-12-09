@@ -7,7 +7,15 @@ import {
 import { Array as Arr, Option, Schema } from "effect";
 import type { PlanLimitObservation } from "../../services.ts";
 import { accountIdentity, Identity } from "./identity.ts";
-import { AGY_GROUPS, CODEXBAR_PROVIDERS, EXTRA_TITLES, EXTRA_WINDOWS, PLANS } from "./labels.ts";
+import {
+  AGY_GROUPS,
+  canonicalPlanName,
+  CODEXBAR_PROVIDERS,
+  EXTRA_TITLES,
+  EXTRA_WINDOWS,
+  PLANS,
+} from "./labels.ts";
+import { isUnmeasuredPrimary } from "./windows.ts";
 
 export const MAX_CODEXBAR_ACCOUNTS = 64;
 
@@ -199,8 +207,7 @@ const noSessionWindow = (windows: ReadonlyArray<Schema.Json | undefined>) => {
 };
 
 const ultraWindow = (window: RateWindow) =>
-  window.kind !== "five-hour" &&
-  !(window.kind === "primary" && window.scope === null && window.windowMinutes === null);
+  window.kind !== "five-hour" && !isUnmeasuredPrimary(window);
 
 const codexBarProvider = (
   row: typeof Provider.Type,
@@ -215,7 +222,7 @@ const codexBarProvider = (
   const updated = iso(usage.updatedAt) ?? polledAt;
   const observedAt = Date.parse(updated) > Date.parse(polledAt) ? polledAt : updated;
   const labelPlan = label(usage.loginMethod, PLANS);
-  const plan = provider === "claude" && labelPlan === "Claude Max 20x" ? "ultra" : labelPlan;
+  const plan = labelPlan === null ? null : canonicalPlanName(provider, labelPlan);
   const source = "codexbar";
 
   const extras = (usage.extraRateWindows ?? []).map((rawExtra) => decodeExtra(rawExtra));

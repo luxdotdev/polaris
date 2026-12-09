@@ -1,6 +1,7 @@
 /** Checkout books and the shared history of a paired review or Loop (ADR 0129). */
 import { isAbsolute, relative, sep } from "node:path";
 import {
+  type Attempt,
   type Constellation,
   NotFound,
   type SessionId,
@@ -12,13 +13,14 @@ import {
   type WorktreeId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import { enclosingLoop, descendants } from "../constellation/loop/model.ts";
+import { enclosingLoop, descendants, loopOf } from "../constellation/loop/model.ts";
 import { activeAttempt } from "../constellation/projections.ts";
 import { pairOf } from "../constellation/sweeps/declare.ts";
 import { pairingVisibility, reviewRunning } from "../constellation/sweeps/visibility.ts";
 import { worktreeIdFor } from "../engine/decider.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { SweepCheckout, VulnerabilityBook } from "../store/vulnerabilities.ts";
+import { observeWorktreeIdentity } from "./checkoutIdentity.ts";
 
 const belongsTo = (graph: Constellation, tasks: ReadonlySet<TaskId>) => (sweep: Sweep) => {
   if (sweep.pairing != null)
@@ -36,34 +38,55 @@ const belongsTo = (graph: Constellation, tasks: ReadonlySet<TaskId>) => (sweep: 
 export const inLoop = (graph: Constellation, loop: TaskId) =>
   belongsTo(graph, new Set(descendants(graph.tasks, loop).map((task) => task.id)));
 
-/** A worker's unpaired Sweep can count after its Attempt ends, without publishing it to siblings. */
+const removalsOf = (model: ReadModel, workspaceId: WorkspaceId, worktreeId: WorktreeId) =>
+  model.worktreeGenerations?.get(workspaceId)?.get(worktreeId) ?? [];
+
+const attemptCheckout = (model: ReadModel, workspaceId: WorkspaceId, attempt: Attempt) =>
+  attempt.worktree === model.workspaces.get(workspaceId)?.path
+    ? undefined
+    : (worktreeContaining(model, workspaceId, attempt.worktree)?.id ??
+      worktreeIdFor(attempt.worktree));
+
+/** Match an older Sweep against the checkout generation as it was at dispatch. */
+const generationCovered = (
+  model: ReadModel,
+  scope: SweepCheckout,
+  workspaceId: WorkspaceId,
+  at: string
+) => {
+  if (scope.worktreeId === undefined) return true;
+
+  if (scope.checkoutGeneration === undefined) return false;
+  const removals = removalsOf(model, workspaceId, scope.worktreeId);
+
+  return (
+    (removals.findLast(({ removedAt }) => removedAt < at)?.sequence ?? 0) ===
+    scope.checkoutGeneration
+  );
+};
+
+/** A worker's unpaired Sweep can count after its Attempt ends or its Worktree is removed. */
 export const countsInLoop = (model: ReadModel, graph: Constellation, loop: TaskId) => {
-  const tasks = new Set(descendants(graph.tasks, loop).map((task) => task.id));
-  const paired = belongsTo(graph, tasks);
-  const { workspaceId } = graph;
-  const root = model.workspaces.get(workspaceId)?.path;
+  const paired = inLoop(graph, loop);
 
-  const workers = graph.attempts
-    .filter((attempt) => tasks.has(attempt.taskId))
-    .map((attempt) => {
-      const path = attempt.worktree;
-
-      const worktree =
-        path === root
-          ? undefined
-          : (worktreeContaining(model, workspaceId, path)?.id ?? worktreeIdFor(path));
-
-      return { attempt, scope: checkoutOf(model, workspaceId, worktree) };
-    });
+  const workers = graph.attempts.flatMap((attempt) =>
+    attempt.dispatchedInLoop?.taskId === loop
+      ? [{ attempt, id: attemptCheckout(model, graph.workspaceId, attempt) }]
+      : []
+  );
 
   return (sweep: Sweep) => {
     if (sweep.pairing != null) return paired(sweep);
 
+    if (sweep.loopOrigin !== undefined)
+      return sweep.loopOrigin?.constellationId === graph.id && sweep.loopOrigin.taskId === loop;
+
     return workers.some(
-      ({ attempt, scope }) =>
-        attempt.sessionId === sweep.sessionId &&
-        attempt.startedAt <= sweep.startedAt &&
-        sameCheckout(sweep, scope)
+      ({ attempt, id }) =>
+        sweep.sessionId === attempt.sessionId &&
+        sweep.startedAt >= attempt.startedAt &&
+        sweep.worktreeId === id &&
+        generationCovered(model, sweep, graph.workspaceId, attempt.startedAt)
     );
   };
 };
@@ -105,6 +128,44 @@ export const checkoutWorker = (
     .sort((a, b) => b.attempt.startedAt.localeCompare(a.attempt.startedAt))[0];
 };
 
+const attemptUsesCheckout = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  checkout: CheckoutScope,
+  startedAt: string
+) =>
+  generationCovered(model, checkout, workspaceId, startedAt) &&
+  (checkout.checkoutCreatedAtMs === undefined ||
+    checkout.checkoutCreatedAtMs <= Date.parse(startedAt));
+
+/** Unpaired Sweeps stamp the Attempt's Loop and Round before leaving the commit lock. */
+export const loopOriginOf = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId | null,
+  checkout: CheckoutScope
+): Sweep["loopOrigin"] => {
+  if (sessionId === null) return null;
+  const worker = checkoutWorker(model, workspaceId, sessionId);
+
+  if (worker === undefined) return null;
+  const { attempt, graph } = worker;
+  const membership = attempt.dispatchedInLoop;
+
+  if (
+    membership == null ||
+    checkout.worktreeId !== attemptCheckout(model, workspaceId, attempt) ||
+    !attemptUsesCheckout(model, workspaceId, checkout, attempt.startedAt)
+  )
+    return null;
+
+  return {
+    constellationId: graph.id,
+    taskId: membership.taskId,
+    round: loopOf(graph, membership.taskId)?.round ?? membership.round,
+  };
+};
+
 const activeSweeps = (context: ReturnType<typeof workerContext>) => {
   if (context === undefined) return undefined;
   const { graph, attempt } = context;
@@ -120,10 +181,16 @@ const activeSweeps = (context: ReturnType<typeof workerContext>) => {
 };
 
 /** An accepted pair keeps published history in its Worktree before the next dispatch. */
-const acceptedHistory = (model: ReadModel, workspaceId: WorkspaceId, sessionId: SessionId) => {
+const acceptedHistory = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId,
+  checkout: CheckoutScope
+) => {
   const session = model.sessions.get(sessionId)?.session;
 
   if (session?.workspaceId !== workspaceId) return undefined;
+  const cwd = worktreeContaining(model, workspaceId, session.cwd)?.path ?? session.cwd;
   const history = new Map<Constellation["id"], Map<TaskId, boolean>>();
 
   for (const record of model.constellations.values()) {
@@ -133,7 +200,8 @@ const acceptedHistory = (model: ReadModel, workspaceId: WorkspaceId, sessionId: 
       (attempt) =>
         attempt.state === "accepted" &&
         attempt.sessionId === sessionId &&
-        attempt.worktree === session.cwd
+        attempt.worktree === cwd &&
+        attemptUsesCheckout(model, workspaceId, checkout, attempt.startedAt)
     );
 
     if (acceptedHere.length === 0) continue;
@@ -161,11 +229,16 @@ const acceptedHistory = (model: ReadModel, workspaceId: WorkspaceId, sessionId: 
   };
 };
 
-export const relatedSweeps = (model: ReadModel, workspaceId: WorkspaceId, sessionId: SessionId) => {
+export const relatedSweeps = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId,
+  checkout: CheckoutScope
+) => {
   const active = workerContext(model, workspaceId, sessionId);
 
   return active === undefined
-    ? acceptedHistory(model, workspaceId, sessionId)
+    ? acceptedHistory(model, workspaceId, sessionId, checkout)
     : activeSweeps(active);
 };
 
@@ -245,7 +318,7 @@ export const sessionCheckout = Effect.fnUntraced(function* (
   if (worktreeId === undefined && session.cwd !== model.workspaces.get(workspaceId)?.path)
     return yield* unsupportedCheckout("This Agent Session's checkout could not be identified");
 
-  return worktreeId;
+  return checkoutOf(model, workspaceId, worktreeId, session.cwd);
 });
 
 /** The lead branch can live in its own Worktree, not the Lead's session directory. */
@@ -268,20 +341,47 @@ export const leadWorktree = (model: ReadModel, graph: Constellation) => {
   return holder?.id ?? worktreeContaining(model, workspaceId, path)?.id ?? worktreeIdFor(path);
 };
 
+export interface CheckoutScope extends SweepCheckout {
+  readonly checkoutCreatedAtMs?: number;
+}
+
 export const checkoutOf = (
   model: ReadModel,
   workspaceId: WorkspaceId,
-  worktreeId: WorktreeId | undefined
-): SweepCheckout =>
-  worktreeId === undefined
-    ? {}
-    : {
-        worktreeId,
-        checkoutGeneration: model.worktreeGenerations?.get(workspaceId)?.get(worktreeId) ?? 0,
-      };
+  worktreeId: WorktreeId | undefined,
+  fallbackPath?: string
+): CheckoutScope => {
+  if (worktreeId === undefined) return {};
+  const worktree = model.worktrees.get(worktreeId);
+  const path = worktree?.workspaceId === workspaceId ? worktree.path : fallbackPath;
+  const marker = path === undefined ? undefined : observeWorktreeIdentity(path);
 
-const sameCheckout = (sweep: Sweep, scope: SweepCheckout) =>
-  sweep.worktreeId === scope.worktreeId && sweep.checkoutGeneration === scope.checkoutGeneration;
+  const checkout: CheckoutScope = {
+    worktreeId,
+    checkoutGeneration: removalsOf(model, workspaceId, worktreeId).at(-1)?.sequence ?? 0,
+  };
+
+  if (marker !== undefined) Object.assign(checkout, { checkoutIdentity: marker.identity });
+
+  if (marker?.createdAtMs !== undefined)
+    Object.assign(checkout, { checkoutCreatedAtMs: marker.createdAtMs });
+
+  return checkout;
+};
+
+const sameGeneration = (a: SweepCheckout, b: SweepCheckout) =>
+  a.worktreeId === b.worktreeId && a.checkoutGeneration === b.checkoutGeneration;
+
+export const sameCheckout = (a: SweepCheckout, b: SweepCheckout) =>
+  sameGeneration(a, b) && a.checkoutIdentity === b.checkoutIdentity;
+
+/** An older Sweep without an identity can remain if the current marker predates its start. */
+export const sweepInCheckout = (sweep: Sweep, scope: CheckoutScope) =>
+  sameGeneration(sweep, scope) &&
+  (sweep.checkoutIdentity === scope.checkoutIdentity ||
+    (sweep.checkoutIdentity === undefined &&
+      scope.checkoutCreatedAtMs !== undefined &&
+      scope.checkoutCreatedAtMs < Date.parse(sweep.startedAt)));
 
 const selectSweeps = (
   book: VulnerabilityBook,
@@ -303,23 +403,25 @@ const selectSweeps = (
 /** Keep global V-/S- ids, but never match or mutate records outside this checkout and its review. */
 export const checkoutBook = (
   book: VulnerabilityBook,
-  scope: SweepCheckout,
+  scope: CheckoutScope,
   related?: (sweep: Sweep) => boolean
 ): VulnerabilityBook =>
   selectSweeps(
     book,
-    (sweep) => sameCheckout(sweep, scope) || related?.(sweep) === true,
+    (sweep) => sweepInCheckout(sweep, scope) || related?.(sweep) === true,
     scope.worktreeId === undefined
   );
 
 /** Other paired reviews do not count, including legacy Sweeps filed under the Workspace root. */
 export const loopBook = (
   book: VulnerabilityBook,
-  scope: SweepCheckout,
+  scope: CheckoutScope,
   related: (sweep: Sweep) => boolean
 ) =>
   selectSweeps(
     book,
-    (sweep) => related(sweep) || (sweep.pairing == null && sameCheckout(sweep, scope)),
+    (sweep) =>
+      related(sweep) ||
+      (sweep.pairing == null && sweep.loopOrigin == null && sweepInCheckout(sweep, scope)),
     scope.worktreeId === undefined
   );

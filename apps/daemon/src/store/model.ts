@@ -93,7 +93,13 @@ export interface ReadModel {
   readonly workspaces: ReadonlyMap<WorkspaceId, Workspace>;
   readonly worktrees: ReadonlyMap<WorktreeId, Worktree>;
   /** Checkout generations, named by their last WorktreeRemoved sequence. */
-  readonly worktreeGenerations?: ReadonlyMap<WorkspaceId, ReadonlyMap<WorktreeId, number>>;
+  readonly worktreeGenerations?: ReadonlyMap<
+    WorkspaceId,
+    ReadonlyMap<
+      WorktreeId,
+      ReadonlyArray<{ readonly sequence: number; readonly removedAt: string }>
+    >
+  >;
   readonly sessions: ReadonlyMap<SessionId, SessionRecord>;
   /** Review Checkouts not yet removed. Risk Summaries and Verdicts are in SQL only (`review.ts`). */
   readonly reviewCheckouts: ReadonlyMap<ReviewCheckoutId, ReviewCheckout>;
@@ -516,13 +522,16 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
     ({ model }) => ({ ...model, worktrees: withMap(model.worktrees, worktree.id, worktree) }),
   WorktreeRemoved:
     ({ workspaceId, worktreeId }) =>
-    ({ model, sequence }) => ({
+    ({ model, sequence, at }) => ({
       ...model,
       worktrees: withMap(model.worktrees, worktreeId, undefined),
       worktreeGenerations: withMap(
         model.worktreeGenerations ?? new Map(),
         workspaceId,
-        withMap(model.worktreeGenerations?.get(workspaceId) ?? new Map(), worktreeId, sequence)
+        withMap(model.worktreeGenerations?.get(workspaceId) ?? new Map(), worktreeId, [
+          ...(model.worktreeGenerations?.get(workspaceId)?.get(worktreeId) ?? []),
+          { sequence, removedAt: at },
+        ])
       ),
     }),
   SessionCreated: (event) =>

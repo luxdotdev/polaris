@@ -3,6 +3,8 @@ import {
   RemoteDeliveryPacket,
   RemoteDeliveryReceipt,
   type ConstellationTransferError,
+  type ConstellationId,
+  type AttemptId,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Schema, Semaphore, Stream, SubscriptionRef } from "effect";
 import { ConstellationOwner } from "../runtime.ts";
@@ -19,6 +21,9 @@ const encodePacket = Schema.encodeSync(packetCodec);
 const decodePacket = Schema.decodeUnknownSync(packetCodec);
 
 const decodeReceipt = Schema.decodeUnknownSync(receiptCodec);
+
+const expiryKey = (constellationId: ConstellationId, attemptId: AttemptId) =>
+  JSON.stringify(["worker-delivery-expired", constellationId, attemptId]);
 
 const packetHash = (packet: RemoteDeliveryPacket) =>
   createHash("sha256").update(encodePacket(packet)).digest("hex");
@@ -38,10 +43,14 @@ export class RemoteDeliveries extends Context.Service<
   {
     readonly send: (
       packet: RemoteDeliveryPacket
-    ) => Effect.Effect<void, ConstellationTransferError>;
+    ) => Effect.Effect<void | "expired", ConstellationTransferError>;
     readonly apply: (
       packet: RemoteDeliveryPacket
     ) => Effect.Effect<RemoteDeliveryReceipt, ConstellationTransferError>;
+    readonly expire: (
+      constellationId: ConstellationId,
+      attemptId: AttemptId
+    ) => Effect.Effect<void, ConstellationTransferError>;
     readonly ack: (
       receipt: RemoteDeliveryReceipt
     ) => Effect.Effect<void, ConstellationTransferError>;
@@ -79,13 +88,24 @@ export class RemoteDeliveries extends Context.Service<
             })
         );
 
+      const expired = (packet: RemoteDeliveryPacket) =>
+        storage.get("intents", expiryKey(packet.constellationId, packet.attemptId));
+
+      const receipt = (packet: RemoteDeliveryPacket) => storage.get("delivery_receipts", packet.id);
+
+      const settled = Effect.fnUntraced(function* (packet: RemoteDeliveryPacket) {
+        if ((yield* receipt(packet)) !== null) return true;
+
+        return (yield* expired(packet)) !== null;
+      });
+
       const pending = Effect.gen(function* () {
         const result: Array<RemoteDeliveryPacket> = [];
 
         for (const encoded of yield* storage.deliveries) {
           const packet = decodePacket(encoded);
 
-          if ((yield* storage.get("delivery_receipts", packet.id)) === null) result.push(packet);
+          if (!(yield* settled(packet))) result.push(packet);
         }
 
         return result;
@@ -110,6 +130,8 @@ export class RemoteDeliveries extends Context.Service<
         send: Effect.fnUntraced(function* (packet) {
           if (packet.ownerHostId !== hostId)
             return yield* transferError("E-OWNER", "Only the owner can queue this input");
+
+          if ((yield* expired(packet)) !== null) return "expired" as const;
           const encoded = encodePacket(packet);
           const prior = yield* storage.get("deliveries", packet.id);
 
@@ -118,11 +140,20 @@ export class RemoteDeliveries extends Context.Service<
           yield* storage.put("deliveries", packet.id, encoded);
           yield* SubscriptionRef.update(changes, (n) => n + 1);
           yield* SubscriptionRef.changes(changes).pipe(
-            Stream.mapEffect(() => storage.get("delivery_receipts", packet.id)),
-            Stream.filter((value) => value !== null),
+            Stream.mapEffect(() => settled(packet)),
+            Stream.filter((done) => done),
             Stream.take(1),
             Stream.runDrain
           );
+
+          return (yield* receipt(packet)) === null ? ("expired" as const) : undefined;
+        }),
+        expire: Effect.fnUntraced(function* (constellationId, attemptId) {
+          const key = expiryKey(constellationId, attemptId);
+
+          if ((yield* storage.get("intents", key)) !== null) return;
+          yield* storage.put("intents", key, "1");
+          yield* SubscriptionRef.update(changes, (n) => n + 1);
         }),
         apply: (packet) =>
           inQueue(

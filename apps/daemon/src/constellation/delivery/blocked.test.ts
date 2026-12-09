@@ -87,58 +87,74 @@ const acceptFeed = Effect.fnUntraced(function* () {
   );
 });
 
-test("acceptance waits for the worker's Turn boundary, skips nudging and commits unblock with its Turn", async () => {
-  const w = world();
-  await w.run(
-    Effect.gen(function* () {
-      yield* setup();
-      yield* addFeed();
-      yield* send(WORKER);
-      const graphs = yield* Constellations;
-      const delivery = yield* ConstellationDelivery;
-      const store = yield* EventStore;
-      yield* graphs.command(worker, id(), block());
-      yield* delivery.start();
-      yield* acceptFeed();
-      yield* delivery.flush();
-      expect(w.turns).toHaveLength(0);
-      yield* finish(WORKER);
-      yield* wait(() => Effect.succeed(w.turns.length === 1));
-      expect(w.prompts[0]).toBe(
-        "B accepted at feed-head. Merge it into your branch and continue A; call claim when finished, or block again."
-      );
-      const model = yield* store.model;
-      const attempt = model.constellations.get(CID)!.graph.attempts[0]!;
-      expect(attempt).toMatchObject({
-        state: "working",
-        blockedOn: [],
-        blockedReason: null,
-        blockedAt: null,
-        nudgedAt: null,
-      });
+test.each([false, true])(
+  "acceptance commits unblock with the worker's next Turn (with a direct message: %s)",
+  async (withMessage) => {
+    const w = world();
+    await w.run(
+      Effect.gen(function* () {
+        yield* setup();
+        yield* addFeed();
+        yield* send(WORKER);
+        const graphs = yield* Constellations;
+        const delivery = yield* ConstellationDelivery;
+        const store = yield* EventStore;
+        yield* graphs.command(worker, id(), block());
+        yield* delivery.start();
 
-      const events = yield* store.readConstellationEvents({
-        constellationId: CID,
-        after: 0,
-        upTo: model.sequence,
-      });
+        if (withMessage)
+          yield* graphs.command(
+            { kind: "user" },
+            id(),
+            C.Message.make({
+              constellationId: CID,
+              target: MessageTarget.cases.Worker.make({ attemptId: draft().id }),
+              text: "Check the compatibility route too",
+            })
+          );
+        yield* acceptFeed();
+        yield* delivery.flush();
+        expect(w.turns).toHaveLength(0);
+        yield* finish(WORKER);
+        yield* wait(() => Effect.succeed(w.turns.length === 1));
+        expect(w.prompts[0]).toContain(
+          "B accepted at feed-head. Merge it into your branch and continue A; call claim when finished, or block again."
+        );
 
-      const marker = events.findIndex((e) => Predicate.isTagged(e.event, "AttemptUnblocked"));
-      expect(marker).toBeGreaterThanOrEqual(0);
+        if (withMessage) expect(w.prompts[0]).toContain("Check the compatibility route too");
+        const model = yield* store.model;
+        const attempt = model.constellations.get(CID)!.graph.attempts[0]!;
+        expect(attempt).toMatchObject({
+          state: "working",
+          blockedOn: [],
+          blockedReason: null,
+          blockedAt: null,
+          nudgedAt: null,
+        });
 
-      const turns = yield* store.readEvents({
-        after: events[marker]!.sequence - 3,
-        upTo: events[marker]!.sequence,
-        sessionId: WORKER,
-      });
+        const events = yield* store.readConstellationEvents({
+          constellationId: CID,
+          after: 0,
+          upTo: model.sequence,
+        });
 
-      const started = turns.find((e) => Predicate.isTagged(e.event, "TurnStarted"))!;
-      expect(started.occurredAt).toBe(events[marker]!.occurredAt);
-      yield* delivery.flush();
-      expect(w.turns).toHaveLength(1);
-    })
-  );
-});
+        const marker = events.findIndex((e) => Predicate.isTagged(e.event, "AttemptUnblocked"));
+        expect(marker).toBeGreaterThanOrEqual(0);
+
+        const turns = yield* store.readEvents({
+          after: events[marker]!.sequence - 3,
+          upTo: events[marker]!.sequence,
+          sessionId: WORKER,
+        });
+
+        const started = turns.find((e) => Predicate.isTagged(e.event, "TurnStarted"))!;
+        expect(started.occurredAt).toBe(events[marker]!.occurredAt);
+        yield* delivery.flush();
+        expect(w.turns).toHaveLength(1);
+      })
+    );
+  }
+);
 
 test("blocked inputs survive a Daemon restart before delivery and cannot unblock twice", async () => {
   const dir = newTempDir("polaris-blocked-");

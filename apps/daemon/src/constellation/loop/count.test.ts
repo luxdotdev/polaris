@@ -15,6 +15,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Layer, Predicate, Ref } from "effect";
 import { A, B, CID, HOST, LEAD, WS } from "../../engine/constellation.testing.ts";
+import { worktreeIdFor } from "../../engine/decider.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { patchVulnerability } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
@@ -181,6 +182,46 @@ test("a count Loop reads its checkout’s open Vulnerabilities at or above the S
   });
   expect(after).toMatchObject({ status: "running", round: 2 });
 });
+
+test.each(["working", "accepted"])(
+  "an unpaired Sweep started while %s still counts after its Worktree is removed",
+  (state) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { record: fixture, events, planned } = firstRound(noHigh);
+          const attempt = fixture.graph.attempts[0]!;
+          const worktreeId = worktreeIdFor(attempt.worktree);
+          const store = yield* EventStore;
+
+          const commit = (events: ReadonlyArray<DomainEvent>) =>
+            store.commit({ commandId: null, decide: () => Effect.succeed(events) });
+
+          yield* commit([
+            DomainEvent.cases.WorkspaceRegistered.make({ workspace: workspace(WS) }),
+            DomainEvent.cases.SessionCreated.make({
+              session: fixtureSession(attempt.sessionId, WS, "codex", null, {
+                cwd: attempt.worktree,
+                worktreeId,
+              }),
+            }),
+            ...events.slice(0, planned),
+          ]);
+
+          if (state === "accepted") yield* commit(events.slice(planned));
+          yield* start(attempt.sessionId);
+          yield* record(attempt.sessionId, "Worktree finding", "high");
+
+          if (state === "working") yield* commit(events.slice(planned));
+          yield* commit([DomainEvent.cases.WorktreeRemoved.make({ workspaceId: WS, worktreeId })]);
+
+          const after = yield* checked;
+
+          expect(after.rounds[0]).toMatchObject({ reading: { count: 1 }, met: false });
+        }).pipe(Effect.provide(world))
+      )
+    )
+);
 
 test("a label with no verified review base cannot make a count Loop exit", async () => {
   const after = await Effect.runPromise(
