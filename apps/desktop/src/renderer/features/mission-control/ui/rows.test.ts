@@ -43,11 +43,11 @@ describe("the list's rows", () => {
   });
 
   test("↑↓ step one row and stop at the ends", () => {
-    const [first, second, third] = rows.map((r) => r.id);
+    const [first = null, second = null, third = null] = rows.map((r) => r.id);
 
-    expect(stepFocus(rows, first ?? null, -1)).toBe(first);
-    expect(stepFocus(rows, first ?? null, 1)).toBe(second);
-    expect(stepFocus(rows, third ?? null, 1)).toBe(third);
+    expect(stepFocus(rows, first, -1)).toBe(first);
+    expect(stepFocus(rows, first, 1)).toBe(second);
+    expect(stepFocus(rows, third, 1)).toBe(third);
     expect(stepFocus(rows, "gone", 1)).toBe(first);
   });
 });
