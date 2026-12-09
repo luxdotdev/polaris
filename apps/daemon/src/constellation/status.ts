@@ -10,6 +10,7 @@ import {
 import { Match } from "effect";
 import type { SessionRecord } from "../store/model.ts";
 import { graphEvent, type ConstellationRecord } from "../store/constellation.ts";
+import { frameText } from "./delivery/framing.ts";
 import { capacityBlocked, failureKindLabel } from "./failureKind.ts";
 import { transitState } from "./heldMessages.ts";
 import { loopEventLine, loopStatusLines } from "./loop/format.ts";
@@ -30,14 +31,18 @@ import {
   type StatusView,
 } from "./statusView.ts";
 
-export const proposalDetails = (task: TaskDefinition): ReadonlyArray<string> => [
-  `  Kind: ${task.kind} · parent: ${task.parent ?? "none"} · group: ${task.group ?? "none"}`,
+const inline = (text: string) => frameText(text, "inline");
+
+const proposalDetails = (task: TaskDefinition): ReadonlyArray<string> => [
+  `  Kind: ${task.kind} · parent: ${task.parent === null ? "none" : inline(task.parent)} · group: ${task.group === null ? "none" : inline(task.group)}`,
   "  Brief:",
-  ...task.brief.split("\n").map((line) => `    ${line}`),
-  `  Dependencies: ${task.deps.join(", ") || "none"}`,
-  `  Area: ${task.area.join(", ") || "none"}`,
+  ...frameText(task.brief)
+    .split("\n")
+    .map((line) => `    ${line}`),
+  `  Dependencies: ${task.deps.map(inline).join(", ") || "none"}`,
+  `  Area: ${task.area.map(inline).join(", ") || "none"}`,
   "  Criteria:",
-  ...task.criteria.map((criterion) => `    ${criterion}`),
+  ...task.criteria.map((criterion) => `    ${inline(criterion)}`),
 ];
 
 const prefix = (glob: string) => glob.split(/[?*[{]/, 1)[0] ?? "";
@@ -77,11 +82,13 @@ const reviewLines = (
   const lines: Array<string> = [];
 
   if (attempt.approvedByUserAt !== null)
-    lines.push(`  Approved by ${userName(attempt.reviewedBy)} · awaiting merge.`);
+    lines.push(
+      `  Approved by ${frameText(userName(attempt.reviewedBy), "folded")} · awaiting merge.`
+    );
 
   if (attempt.handedUpAt !== null)
     lines.push(
-      `  Handed up to the user${attempt.handedUpReason === null ? "" : `: ${attempt.handedUpReason}`}`
+      `  Handed up to the user${attempt.handedUpReason === null ? "" : `: ${inline(attempt.handedUpReason)}`}`
     );
 
   if (
@@ -98,7 +105,7 @@ const reviewLines = (
 
   if (attempt.state === "blocked")
     lines.push(
-      `  blocked${attempt.blockedOn.length === 0 ? " awaiting the Lead" : ` by ${attempt.blockedOn.join(", ")}`}: ${attempt.blockedReason}`
+      `  blocked${attempt.blockedOn.length === 0 ? " awaiting the Lead" : ` by ${attempt.blockedOn.join(", ")}`}: ${inline(attempt.blockedReason ?? "")}`
     );
 
   return lines;
@@ -107,11 +114,11 @@ const reviewLines = (
 const failureLines = (attempt: Attempt): ReadonlyArray<string> =>
   attempt.failureKind === "capacity"
     ? [
-        `  ${capacityBlocked(attempt.resetsAt)}${attempt.settleReason === null ? "" : `: ${attempt.settleReason.replace(/\s+/g, " ").trim()}`} · not redispatched automatically`,
+        `  ${capacityBlocked(attempt.resetsAt)}${attempt.settleReason === null ? "" : `: ${inline(attempt.settleReason)}`} · not redispatched automatically`,
       ]
     : attempt.state === "failed" || attempt.state === "lost"
       ? [
-          `  ${attempt.state}${attempt.failureKind === null ? "" : ` · ${failureKindLabel(attempt.failureKind)}`}${attempt.settleReason === null ? "" : `: ${attempt.settleReason.replace(/\s+/g, " ").trim()}`}`,
+          `  ${attempt.state}${attempt.failureKind === null ? "" : ` · ${failureKindLabel(attempt.failureKind)}`}${attempt.settleReason === null ? "" : `: ${inline(attempt.settleReason)}`}`,
         ]
       : [];
 
@@ -124,11 +131,11 @@ const rejectionLines = (record: ConstellationRecord, task: Task): ReadonlyArray<
 
   if (previous !== undefined) {
     lines.push(
-      `  Sent back attempt ${previous.id}${previous.rejectedBy === "user" ? ` by ${userName(previous.reviewedBy)}` : ""}${previous.claim === null ? "" : ` · Claim ${previous.claim.head}`}`
+      `  Sent back attempt ${previous.id}${previous.rejectedBy === "user" ? ` by ${frameText(userName(previous.reviewedBy), "folded")}` : ""}${previous.claim === null ? "" : ` · Claim ${previous.claim.head}`}`
     );
 
     if (previous.rejectionReason !== null) {
-      const feedback = previous.rejectionReason.trim().split("\n");
+      const feedback = frameText(previous.rejectionReason.trim()).split("\n");
       lines.push("  Review feedback:", ...feedback.slice(0, 3).map((line) => `    ${line}`));
 
       if (feedback.length > 3) lines.push("    …");
@@ -149,20 +156,20 @@ const attemptLines = (
   const lines: Array<string> = [];
 
   lines.push(
-    `  ${attempt.id} · attempt revision ${attempt.revision}${attempt.round === null ? "" : ` · round ${attempt.round}`} · ${attempt.sessionId} · ${attempt.branch}${projection.stale ? " · host offline" : ""}${retries === undefined ? "" : ` · retried ${retries}× after provider error`}`
+    `  ${attempt.id} · attempt revision ${attempt.revision}${attempt.round === null ? "" : ` · round ${attempt.round}`} · ${attempt.sessionId} · ${inline(attempt.branch)}${projection.stale ? " · host offline" : ""}${retries === undefined ? "" : ` · retried ${retries}× after provider error`}`
   );
 
   lines.push(...reviewLines(record, attempt, sessions?.get(attempt.sessionId), host));
   lines.push(...failureLines(attempt));
 
   for (const finding of attempt.acceptFindings)
-    lines.push(`  Finding ${finding.code}: ${finding.message}: ${finding.fix}`);
+    lines.push(`  Finding ${finding.code}: ${inline(finding.message)}: ${inline(finding.fix)}`);
 
   lines.push(...inspectionLines(attempt));
 
   if (attempt.claim !== null && attempt.state === "review")
     lines.push(
-      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${attempt.claim.summary}`
+      `  Claim ${attempt.claim.head} · ${attempt.claim.receipts.length} receipts · ${attempt.claim.notDone.length} not done${projection.branchFetched ? "" : " · branch not yet fetched"}: ${inline(attempt.claim.summary)}`
     );
 
   return lines;
@@ -182,7 +189,7 @@ const taskLines = (
   const loop = loopOf(graph, task.id);
 
   lines.push(
-    `${task.id} · ${task.title} · ${task.kind}${task.final ? " · final: accepting it completes the Constellation" : ""} · ${projection.state} · task revision ${task.revision}${task.round === null ? "" : ` · round ${task.round}`}${projection.blockedBy.length === 0 ? "" : ` · waiting on ${projection.blockedBy.join(", ")}`}`
+    `${task.id} · ${inline(task.title)} · ${task.kind}${task.final ? " · final: accepting it completes the Constellation" : ""} · ${projection.state} · task revision ${task.revision}${task.round === null ? "" : ` · round ${task.round}`}${projection.blockedBy.length === 0 ? "" : ` · waiting on ${projection.blockedBy.join(", ")}`}`
   );
 
   if (held?.tasks.has(task.id) === true)
@@ -218,9 +225,11 @@ const inspectionLines = (attempt: Attempt): ReadonlyArray<string> => {
       "  Inspection pending: an inspector is reading this Claim; it reaches you with the verdict.",
     ]),
     Match.when("approved", () => [
-      `  Inspector approved: ${inspection.reason ?? ""}${inspection.mergeRefusal == null ? "" : ` · not merged: ${inspection.mergeRefusal}`}`,
+      `  Inspector approved: ${inline(inspection.reason ?? "")}${inspection.mergeRefusal == null ? "" : ` · not merged: ${inline(inspection.mergeRefusal)}`}`,
     ]),
-    Match.when("lost", () => [`  Inspection ended without a verdict: ${inspection.reason ?? ""}`]),
+    Match.when("lost", () => [
+      `  Inspection ended without a verdict: ${inline(inspection.reason ?? "")}`,
+    ]),
     Match.orElse(() => [])
   );
 };
@@ -253,7 +262,7 @@ const treeLines = (
   };
 
   for (const group of groups) {
-    if (group !== null) lines.push(group);
+    if (group !== null) lines.push(`Group: ${inline(group)}`);
 
     for (const root of roots.filter((task) => task.group === group))
       append(root, group === null ? 0 : 1);
@@ -280,7 +289,7 @@ export const statusOutline = (
   const inScope = (attemptId: string) => scope === null || scopedAttempt(record, scope, attemptId);
 
   const lines = [
-    `${graph.name} · ${graph.state} · revision ${graph.revision}`,
+    `${inline(graph.name)} · ${graph.state} · revision ${graph.revision}`,
     `Lead: ${graph.leadSessionId}`,
     ...navigatorDigestLine(record),
   ];
@@ -289,16 +298,15 @@ export const statusOutline = (
 
   if (graph.tasks.length === 0) lines.push("No tasks yet.");
 
-  // A worker writes the question: keep it on its own line of the Lead's status.
-  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-
   for (const { attemptId, question } of graph.openQuestions.filter((q) => inScope(q.attemptId)))
     lines.push(
-      `Question ${oneLine(question.id)} · ${graph.attempts.find((a) => a.id === attemptId)?.taskId ?? attemptId} · to ${question.to}${question.blocking ? " · blocking" : ""}: ${oneLine(question.text)}`
+      `Question ${frameText(question.id, "folded")} · ${graph.attempts.find((a) => a.id === attemptId)?.taskId ?? attemptId} · to ${question.to}${question.blocking ? " · blocking" : ""}: ${inline(question.text)}`
     );
 
   for (const [id, proposal] of [...record.proposals].filter(([, p]) => inScope(p.by))) {
-    lines.push(`Proposal ${id} · ${proposal.task.id} · by ${proposal.by}: ${proposal.task.title}`);
+    lines.push(
+      `Proposal ${id} · ${inline(proposal.task.id)} · by ${proposal.by}: ${inline(proposal.task.title)}`
+    );
     lines.push(...proposalDetails(proposal.task));
   }
 
@@ -309,7 +317,7 @@ export const statusOutline = (
 
   for (const message of record.messages.values())
     lines.push(
-      `Message ${message.id} · ${message.authority} · ${transitState(record, message.id)}: ${message.text}`
+      `Message ${message.id} · ${message.authority} · ${transitState(record, message.id)}:\n${frameText(message.text)}`
     );
   lines.push(...areaWarnings(record).map((warning) => `Area: ${warning}`));
 
@@ -336,7 +344,7 @@ export const statusOutline = (
   return lines.join("\n");
 };
 
-const first = (text: string) => text.split("\n")[0]?.trim() ?? "";
+const first = (text: string) => inline(text.split("\n", 1)[0]?.trim() ?? "");
 
 const sentBackBy = (by: "user" | "lead" | "inspector" | null) =>
   Match.value(by).pipe(
@@ -353,18 +361,18 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     ConstellationStarted: () => "Constellation started.",
     ConstellationStateChanged: (x) => `Constellation ${x.state}.`,
     LeadHandoverRequested: (x) => `Handover requested by ${x.from}.`,
-    LeadHandoverCancelled: (x) => `Handover cancelled: ${x.reason}.`,
+    LeadHandoverCancelled: (x) => `Handover cancelled: ${inline(x.reason)}.`,
     LeadChanged: (x) => `Lead changed to ${x.to}.`,
     LeadTargetChanged: (x) =>
-      `Accepts now merge into ${x.branch}${x.leadCheckout === null ? "" : ` at ${x.leadCheckout}`}.${
+      `Accepts now merge into ${inline(x.branch)}${x.leadCheckout === null ? "" : ` at ${inline(x.leadCheckout)}`}.${
         x.unmerged.length === 0
           ? ""
-          : ` ${x.branch} lacks accepted ${x.unmerged.join(", ")}: merge their branches into it.`
+          : ` ${inline(x.branch)} lacks accepted ${x.unmerged.join(", ")}: merge their branches into it.`
       }`,
-    TaskDeclared: (x) => `${x.task.id} declared · ${x.task.title}.`,
+    TaskDeclared: (x) => `${x.task.id} declared · ${inline(x.task.title)}.`,
     TaskEdited: (x) => `${x.task.id} edited · deps ${x.task.deps.join(", ") || "none"}.`,
     TaskCanceled: (x) => `${x.taskId} canceled.`,
-    TaskProposed: (x) => `${task(x.by)} proposed ${x.task.id} · ${x.task.title}.`,
+    TaskProposed: (x) => `${task(x.by)} proposed ${inline(x.task.id)} · ${inline(x.task.title)}.`,
     ProposalAccepted: (x) => `Proposal accepted: ${x.task.id}.`,
     ProposalDeclined: (x) => `Proposal declined: ${first(x.reason)}.`,
     AttemptStarted: (x) =>
@@ -382,13 +390,14 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     AttemptStale: (x) => `${task(x.attemptId)}: Host offline.`,
     AttemptFresh: (x) => `${task(x.attemptId)}: Host back.`,
     AttemptAccepted: (x) =>
-      `${task(x.attemptId)}: accepted at ${x.mergedHead} (${x.evidence}).${(x.findings ?? []).map((f) => ` ${f.message}: ${f.fix}.`).join("")}`,
+      `${task(x.attemptId)}: accepted at ${x.mergedHead} (${x.evidence}).${(x.findings ?? []).map((f) => ` ${inline(f.message)}: ${inline(f.fix)}.`).join("")}`,
     AttemptRejected: (x) =>
       `${task(x.attemptId)}: sent back${sentBackBy(x.by)} · ${first(x.reason)}.`,
     InspectionStarted: (x) => `${task(x.attemptId)}: inspection started on ${x.head}.`,
     InspectionRecorded: (x) =>
       `${task(x.attemptId)}: inspector ${x.verdict === "approve" ? "approved" : "sent it back"} · ${first(x.reason)}.`,
-    InspectionEnded: (x) => `${task(x.attemptId)}: inspection ended (${x.cause}) · ${x.reason}.`,
+    InspectionEnded: (x) =>
+      `${task(x.attemptId)}: inspection ended (${x.cause}) · ${inline(x.reason)}.`,
     AttemptSettled: (x) =>
       `${task(x.attemptId)}: ${x.outcome}${x.failureKind === null ? "" : ` · ${failureKindLabel(x.failureKind)}`} · ${first(x.reason)}.`,
     GatePromoted: (x) => `Gate ${x.taskId} is ready: every dependency accepted.`,
@@ -476,7 +485,7 @@ export const statusSince = (
   });
 
   return [
-    `${graph.name} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
+    `${inline(graph.name)} · ${graph.state} · revision ${graph.revision} · changes since revision ${since}: ${changes.length}`,
     ...navigatorDigestLine(record),
     ...(changes.length === 0 ? ["Nothing changed."] : changes),
     `In review: ${

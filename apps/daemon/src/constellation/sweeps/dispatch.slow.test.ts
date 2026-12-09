@@ -424,7 +424,7 @@ test("one review Task dispatches a worker per pair, each sweeps without seeing t
             const status = yield* tool(claude, "status", { json });
 
             expect(status).toContain(
-              "SR-1 · Security review · codex daybreak-blue · task · working"
+              'SR-1 · "Security review · codex daybreak-blue" · task · working'
             );
             expect(status).toContain("its work is held from you until SR settles");
             expect(status).toContain("Agreement: held from SR's pairs until it settles.");

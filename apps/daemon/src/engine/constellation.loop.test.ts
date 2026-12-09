@@ -569,7 +569,7 @@ test("a fix Task mapped inside a started Loop belongs to that one Round", () => 
   );
 
   expect(mapped.graph.tasks.find((t) => t.id === F1)?.round).toBe(2);
-  expect(statusOutline(mapped)).toContain("F1 · F1 · task · ready · task revision 0 · round 2");
+  expect(statusOutline(mapped)).toContain('F1 · "F1" · task · ready · task revision 0 · round 2');
 
   // Round 2 is not complete until its fix Task is accepted too.
   const rest = round(mapped);
