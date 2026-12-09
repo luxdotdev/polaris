@@ -15,6 +15,8 @@ Harness Plan Limits can be stale when no Agent Session is running, and not every
 - Keep only the provider, window, percentages, reset times, and plan names needed for Plan Limits. Polaris never receives provider credentials. If the CLI includes account or organization identity, the Daemon derives an opaque account hash at the ingestion boundary and drops the raw identity; raw identities and CLI output never enter storage, logs or the wire.
 - Key readings by `(provider, account, kind, scope)`, regardless of source. Accountless readings match only other accountless readings. A provider without a corresponding Harness carries a null Harness; the source says whether the reading is from a Harness or CodexBar.
 
+The local Polaris MCP’s `usage_snapshot` tool (ENG-1344) lets Leads and workers read the Usage index’s cached windows and persisted named-plan evidence for quota routing. A read never starts or waits for a source refresh, even when the cache is empty; reading times show how old the values are. The result projects only routing fields and opaque account IDs, not credentials or CLI output. It applies [ADR 0130](0130-seats-hold-and-resume-on-plan-limits.md)’s account-specific Ultra rule and is not in the Gateway’s Remote catalog.
+
 ## Consequences
 
 - Clients can distinguish sources, and readings and forecast history for different accounts cannot overwrite one another. Plan Limit cache tables are rebuilt once on upgrade; the token index is preserved.

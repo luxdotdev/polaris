@@ -47,6 +47,7 @@ import { DesktopInspection } from "./inspection/relay.ts";
 import { recentDaemonLogs } from "./inspection/logs.ts";
 import { paths } from "../paths.ts";
 import { DeveloperModeState } from "../developerMode/service.ts";
+import { attachUsageSnapshot } from "./tools/usageSnapshot.ts";
 
 const Message = Schema.Struct({
   jsonrpc: Schema.Literal("2.0"),
@@ -408,6 +409,7 @@ export const mcpHttp = (
       );
     }
 
+    yield* attachUsageSnapshot(commands);
     attachVisualizations(commands, tokens.visualizations);
 
     const active = new Map<string, AbortController>();

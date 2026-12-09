@@ -26,6 +26,8 @@ creates no second store or receiver. See `docs/specs/traces-tools-v1.md` for inp
 16,000-character text caps, structured results and actionable errors. Database Spans use DataSources
 only to name a unique matching target; inspecting a Span never connects to a database or pins a Trace.
 
+`usage_snapshot {}` (ENG-1344) gives local Leads and workers the Host’s last cached Plan Limits for quota-aware routing. It does not run a CLI or fetch from a provider, and is not in the Gateway’s Remote catalog. See `tools/README.md` for the result fields.
+
 Developer Mode inspection (`inspection/`, ENG-1025): `daemon_logs {lines?, stream?}` reads the
 latest 1–200 lines (default 50, stdout; stderr optional) from this Host's service logs. It seeks
 at most 64 KiB and returns at most 12,000 characters with credential syntax scrubbed.
