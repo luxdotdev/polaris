@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { TerminalCompletionError } from "@polaris/protocol";
 import { Deferred, Effect, Fiber } from "effect";
 import { scopedTempDir } from "../../platform/tempDir.testing.ts";
+import { emptyModel } from "../../store/model.ts";
 import { Terminals, TerminalsLive } from "../Terminals.ts";
 import { terminalCompletion } from "./index.ts";
 
@@ -22,14 +23,18 @@ const harness = Effect.gen(function* () {
   const enteredSecond = yield* Deferred.make<void>();
 
   let now = 0;
+  const lookup = Promise.withResolvers<string>();
+  const release = () => lookup.resolve(cwd);
+  yield* Effect.addFinalizer(() => Effect.sync(release));
 
-  const { generate } = terminalCompletion(terminals, {
+  const { generate } = terminalCompletion(terminals, Effect.succeed(emptyModel), {
     now: () => now,
-    resolveDirectory: (path) => {
-      if (path === cwd) return Effect.succeed(cwd);
+    resolveDirectory: async (_root, path) => {
+      if (path === cwd) return cwd;
       const pending = path === join(cwd, "blocked-two") ? enteredSecond : entered;
+      Effect.runSync(Deferred.succeed(pending, undefined));
 
-      return Effect.andThen(Deferred.succeed(pending, undefined), Effect.never);
+      return lookup.promise;
     },
   });
 
@@ -60,10 +65,25 @@ test("generator cwd resolution runs within its deadline", () =>
     })
   ));
 
-test("blocked cwd lookups do not use the Terminal's two process slots", () =>
+test("a directory outside the Terminal scope is rejected without consulting the resolver", () =>
+  check(
+    Effect.gen(function* () {
+      const { generate, entered, request } = yield* harness;
+
+      const result = yield* Effect.flip(
+        generate({ ...request, cwd: join(request.cwd, ".."), timeoutMs: 40 })
+      );
+
+      expect(result).toEqual(new TerminalCompletionError({ message: "Invalid generator cwd" }));
+      expect(yield* Deferred.isDone(entered)).toBe(false);
+    })
+  ));
+
+test("a fixed-policy cache hit still works while the Terminal's cwd lookup slots are busy", () =>
   check(
     Effect.gen(function* () {
       const { generate, entered, enteredSecond, request } = yield* harness;
+      yield* generate(request);
 
       const forkBlocked = (cacheKey: string) =>
         generate({ ...request, cwd: join(request.cwd, cacheKey), cacheKey, timeoutMs: 5_000 }).pipe(
@@ -75,9 +95,29 @@ test("blocked cwd lookups do not use the Terminal's two process slots", () =>
       const second = yield* forkBlocked("blocked-two");
       yield* Deferred.await(enteredSecond);
 
-      expect(yield* generate(request)).toMatchObject({ stdout: "ready\n", exitCode: 0 });
+      expect(yield* generate(request)).toMatchObject({ stdout: "ready\n", cached: true });
       yield* Fiber.interrupt(first);
       yield* Fiber.interrupt(second);
+    })
+  ));
+
+test("cwd lookup capacity is held until the filesystem work settles, even after the deadline", () =>
+  check(
+    Effect.gen(function* () {
+      const { generate, request } = yield* harness;
+
+      for (const path of ["blocked-one", "blocked-two"]) {
+        const stopped = yield* Effect.flip(
+          generate({ ...request, cwd: join(request.cwd, path), timeoutMs: 30 })
+        );
+
+        expect(stopped).toEqual(new TerminalCompletionError({ message: "Generator timed out" }));
+      }
+
+      const full = yield* Effect.flip(generate(request));
+      expect(full).toEqual(
+        new TerminalCompletionError({ message: "Too many generator cwd lookups" })
+      );
     })
   ));
 

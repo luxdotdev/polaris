@@ -12,7 +12,7 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/complet
 - When the process exits, `Exit { code }` is sent (after 200 ms for the PTY to drain) and attach streams end. A signal gives `code: null`. An exited terminal still replays its scrollback and `Exit` until it is closed.
 - `close` sends SIGHUP (as closing a terminal window does), closes the PTY, sends `Exit { code: null }`, and forgets the terminal. Closing the layer's scope (Daemon shutdown) closes every terminal.
 - **On Windows** (ConPTY, docs/adr/0061-windows-process-trees.md): the default shell is `pwsh`, else `powershell`, else `ComSpec` (`shell.ts`), with `-NoLogo`; the spawn gets three stdio entries (ConPTY refuses more); there is no PTY fd to note or hand over (upgrades are off there). `close` runs `taskkill /T /F` on the shell before closing the console, since closing it leaves the shell's children running; Daemon shutdown does the same synchronously.
-- **Handlers**: `TerminalRpcsLive` is a partial `DaemonRpcs` handler layer. It needs `Terminals`: `TerminalsDaemonLive` in `polaris serve` (recorded under `~/.polaris/`, handed across upgrades), `TerminalsLive` (in memory only) in tests. It also needs `EventStore`: a terminal whose cwd is inside a Review Checkout starts with `repositoryEnv` (`environment.ts`, docs/adr/0054-repository-code-gets-an-allowlisted-environment.md).
+- **Handlers**: `TerminalRpcsLive` is a partial `DaemonRpcs` handler layer. It needs `Terminals`: `TerminalsDaemonLive` in `polaris serve` (recorded under `~/.polaris/`, handed across upgrades), `TerminalsLive` (in memory only) in tests. It also needs `EventStore`: a Terminal whose cwd is inside a Review Checkout starts with `repositoryEnv`. The path used to select the policy is the same canonical cwd passed to spawn (`environment.ts`, docs/adr/0054-repository-code-gets-an-allowlisted-environment.md).
 - The login shell (`shell.ts`) comes from `userInfo().shell`, then `/etc/passwd`, then `$SHELL`, then `/bin/sh`. Bun reports `"unknown"` for the passwd shell in some containers (seen in Alpine and Debian), which is why the passwd file is read directly.
 
 ## Shell Integration
@@ -28,17 +28,24 @@ The Daemon writes static shims at startup to a private, content-addressed direct
 ## Command Completion
 
 `terminal.completionGenerate` (capability `terminal.completion`, ADR 0143) has the same access as
-`terminal.input`. On a cache miss it resolves an existing directory at or below the Terminal's
-starting directory, starts argv directly or a string through the Host user's shell, and uses the
-Terminal's opening policy even in a different directory. It does not read exported variables from
-the live shell. When the Terminal exits or closes, its generators are cancelled.
+`terminal.input`. The requested cwd must be at or below the Terminal's canonical starting directory
+both before any filesystem lookup and after resolving symlinks. A generator runs argv directly or a
+string through the Host user's shell. It uses the allowlisted environment if either the Terminal
+opened with that policy or the resolved cwd is inside a Review Checkout. It does not read exports
+from the live shell.
 
 A generator keeps at most 256 KiB of stdout and has a 1 s request deadline by default (5 s maximum),
-including cwd resolution and waiting for a replacement slot. The RPC waits for the reaper's attempt
-at tree retirement (using a Job Object on Windows). At most two keys run per Terminal and sixteen
-per Host; an unconfirmed tree still counts and blocks replacements until the reaper confirms its
-retirement. Successful results are cached by Terminal, requested cwd, script and environment policy
-for 2 s, with a 32-entry bound and no idle timer.
+including cwd resolution and waiting for a replacement slot. The limits are two per Terminal and
+sixteen per Host, tracked separately for outstanding cwd lookups and generator keys. A timed-out
+filesystem lookup counts until the underlying operation returns. When the Terminal exits or closes,
+its generators are cancelled. The RPC still waits for the reaper's attempt at tree retirement (using
+a Job Object on Windows). An unconfirmed tree counts and blocks replacements while its Terminal is
+alive, until the reaper confirms retirement. Ending the Terminal releases that accounting without
+stopping the reaper.
+
+Successful results are cached by Terminal, cwd, script and effective environment policy for 2 s,
+with a 32-entry bound and no idle timer. When the cwd could change the environment policy, the
+Daemon resolves it before using the cache; otherwise a hit needs no filesystem lookup.
 
 ## Across Daemon restarts
 

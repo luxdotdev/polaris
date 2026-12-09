@@ -120,18 +120,22 @@ const pendingOutput = (): PendingOutput => ({
 /** Whose environment a terminal starts with: the user's, or the allowlist for repository code. */
 export type TerminalEnvironment = "user" | "repository";
 
+interface OpenOptions {
+  readonly cwd: string;
+  readonly cols: number;
+  readonly rows: number;
+  readonly argv: ReadonlyArray<string> | null;
+  /** A fixed policy or a classifier for the canonical cwd; defaults to the user's environment. */
+  readonly environment?:
+    | TerminalEnvironment
+    | ((cwd: string) => Effect.Effect<TerminalEnvironment>);
+}
+
 export class Terminals extends Context.Service<
   Terminals,
   {
     /** Starts the user's login shell (or `argv`) in `cwd`. */
-    readonly open: (options: {
-      readonly cwd: string;
-      readonly cols: number;
-      readonly rows: number;
-      readonly argv: ReadonlyArray<string> | null;
-      /** `repository` starts it with `repositoryEnv`; the user's environment by default. */
-      readonly environment?: TerminalEnvironment;
-    }) => Effect.Effect<TerminalId, FileError>;
+    readonly open: (options: OpenOptions) => Effect.Effect<TerminalId, FileError>;
     /** Scrollback first, then live output; ends after `Exit`. */
     readonly attach: (id: TerminalId) => Stream.Stream<TerminalItem, NotFound>;
     readonly input: (id: TerminalId, data: Uint8Array) => Effect.Effect<void, NotFound>;
@@ -638,13 +642,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       })
     );
 
-    const open = Effect.fn("Terminals.open")(function* (openOptions: {
-      readonly cwd: string;
-      readonly cols: number;
-      readonly rows: number;
-      readonly argv: ReadonlyArray<string> | null;
-      readonly environment?: TerminalEnvironment;
-    }) {
+    const open = Effect.fn("Terminals.open")(function* (openOptions: OpenOptions) {
       const requestedCwd = resolveHostPath(openOptions.cwd);
 
       const cwd = yield* Effect.tryPromise({
@@ -669,6 +667,10 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
         },
       });
 
+      const environment = Predicate.isFunction(openOptions.environment)
+        ? yield* openOptions.environment(cwd)
+        : (openOptions.environment ?? "user");
+
       const explicit = openOptions.argv?.length ? openOptions.argv : null;
       const argv = explicit === null ? (options.shellArgv ?? defaultShellArgv)() : [...explicit];
 
@@ -689,7 +691,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
           const colors = { TERM: "xterm-256color", COLORTERM: "truecolor" };
 
           const env =
-            openOptions.environment === "repository"
+            environment === "repository"
               ? repositoryEnv(process.env, {
                   ...colors,
                   ...traceEndpointEnvironment(process.env),
@@ -751,7 +753,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
 
       const live: Live = {
         info: { id, cwd, argv, pid: spawned.proc.pid },
-        environment: openOptions.environment ?? "user",
+        environment,
         completionLifetime: new AbortController(),
         pty: {
           write: (data) => {
