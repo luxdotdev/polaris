@@ -24,14 +24,24 @@ import {
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Clock, Context, Effect, Fiber, Layer, Option, Predicate, Semaphore } from "effect";
+import {
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Predicate,
+  Semaphore,
+} from "effect";
 import { sharedRevertRefusal } from "../accept/reactor.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { isSessionShared } from "../shares/shared.ts";
 import { PairingBook, queueAccess, teammateApproves } from "./queueAccess.ts";
 import { CommitResult } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
-import { isResetReceipt } from "../store/resetReceipt.ts";
+import { reservedReceiptNamespace } from "../store/receiptNamespace.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
@@ -101,6 +111,8 @@ const TURN_COMMANDS = [
   "RunShellCommand",
   "CompactSession",
 ] as const;
+
+const RESET_HANDOFF_TIMEOUT = Duration.minutes(2);
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
 
@@ -313,7 +325,7 @@ const make = Effect.gen(function* () {
       );
     });
 
-  // The limit covers active automatic Continues through the Harness handoff.
+  // Bound concurrent automatic Continues through the Harness handoff (ADR 0130).
   const resetStarts = yield* Semaphore.make(2);
 
   const ownsReset = (
@@ -345,14 +357,19 @@ const make = Effect.gen(function* () {
       Effect.ensuring(Effect.sync(() => steering.delete(commandId)))
     );
 
-    const fiber = yield* Effect.forkIn(
-      sessionId === null ? reaction : rt.serially(sessionId)(reaction),
-      rt.engineScope
-    );
+    const handoff = sessionId === null ? reaction : rt.serially(sessionId)(reaction);
+
+    if (waitForHandoff)
+      return yield* handoff.pipe(
+        Effect.timeoutOrElse({
+          duration: RESET_HANDOFF_TIMEOUT,
+          orElse: () => Effect.logWarning(`Reset Continue handoff timed out for ${sessionId}`),
+        })
+      );
+
+    const fiber = yield* Effect.forkIn(handoff, rt.engineScope);
 
     if (Predicate.isTagged(command, "Steer")) steering.set(commandId, fiber);
-
-    if (waitForHandoff) yield* Fiber.join(fiber);
   });
 
   const commitPrepared = Effect.fnUntraced(function* (
@@ -373,7 +390,7 @@ const make = Effect.gen(function* () {
     const result = yield* store
       .commit({
         commandId,
-        ...(reset && { internalReset: true }),
+        internalReceipt: reset === undefined ? undefined : "reset",
         readTurnAssignment: reset?.sessionId,
         recordRejection: reset === undefined,
         decide: (model, _staged, assigned) => {
@@ -519,7 +536,7 @@ const make = Effect.gen(function* () {
     );
 
   const dispatch: Dispatch = (input) => {
-    if (isResetReceipt(input.commandId))
+    if (reservedReceiptNamespace(input.commandId) !== undefined)
       return Effect.fail(
         new CommandRejected({ commandId: input.commandId, reason: "This command id is reserved" })
       );

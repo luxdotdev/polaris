@@ -22,6 +22,7 @@ import {
   TaskId,
   WorkerPlacement,
 } from "@polaris/protocol";
+import { Predicate } from "effect";
 import fc from "fast-check";
 import {
   canReadLogbook,
@@ -67,13 +68,14 @@ interface RefAttempt {
   revision: number;
   /** Ids of its questions nobody has answered. */
   readonly open: Array<string>;
-  /** Messages sent after it was lost, held for the Task's next Attempt (ENG-1145). */
-  held: number;
 }
 
-/** The reference: Attempts in the order they started, and the rows each command should add. */
+type RefMessage = { readonly heldFor: TaskId } | { readonly recipients: ReadonlyArray<RefAttempt> };
+
+/** The reference: Attempts and undelivered messages in order, and the rows each command adds. */
 interface Reference {
   readonly attempts: Array<RefAttempt>;
+  messages: Array<RefMessage>;
   readonly rows: Array<string>;
 }
 
@@ -88,6 +90,20 @@ const live = (attempt: RefAttempt | undefined): attempt is RefAttempt =>
   attempt !== undefined && (attempt.state === "working" || attempt.state === "review");
 
 const done = (ref: Reference, taskId: TaskId) => latest(ref, taskId)?.state === "accepted";
+
+// ADR 0131: with no delivery receipts in this model, expiry waits for every recipient to settle.
+const expireMessages = (ref: Reference) => {
+  const pending: Array<RefMessage> = [];
+
+  for (const message of ref.messages) {
+    if ("heldFor" in message || message.recipients.some(live)) pending.push(message);
+    else
+      for (const recipient of message.recipients)
+        ref.rows.push(row(recipient.task, "Note", "polaris", recipient.number));
+  }
+
+  ref.messages = pending;
+};
 
 const user: ConstellationBinding = { kind: "user" };
 
@@ -160,7 +176,7 @@ const start = (
     draft: draft(taskId, `a-${index}`, session, cause),
     session,
     apply: () => {
-      ref.attempts.push({
+      const attempt: RefAttempt = {
         id: `a-${index}`,
         task: taskId,
         number,
@@ -169,8 +185,12 @@ const start = (
         head: null,
         revision: 0,
         open: [],
-        held: 0,
-      });
+      };
+
+      ref.attempts.push(attempt);
+      ref.messages = ref.messages.map((message) =>
+        "heldFor" in message && message.heldFor === taskId ? { recipients: [attempt] } : message
+      );
     },
   };
 };
@@ -288,8 +308,10 @@ const answer = (ref: Reference, taskId: TaskId, index: number): Step => {
     context: ctx({ binding: by.binding }),
     allowed: questionId !== undefined,
     apply: () => {
-      attempt?.open.shift();
-      ref.rows.push(row(taskId, "Answer", by.role, attempt?.number ?? null));
+      if (attempt === undefined) return;
+      attempt.open.shift();
+      ref.messages.push({ recipients: [attempt] });
+      ref.rows.push(row(taskId, "Answer", by.role, attempt.number));
     },
   };
 };
@@ -331,6 +353,7 @@ const accept = (ref: Reference, taskId: TaskId, index: number): Step =>
       attempt.state = "accepted";
       // The Lead merges and accepts, also when the user asked for it.
       ref.rows.push(row(taskId, "Review", "lead", attempt.number));
+      expireMessages(ref);
     }
   );
 
@@ -351,6 +374,7 @@ const sendBack = (ref: Reference, taskId: TaskId, index: number): Step => {
       attempt.state = "rejected";
       ref.rows.push(row(taskId, "Review", by.role, attempt.number));
       next.apply();
+      expireMessages(ref);
     },
     { attempts: [next.draft] }
   );
@@ -373,6 +397,7 @@ const stop = (ref: Reference, taskId: TaskId): Step => {
       if (attempt === undefined) return;
       attempt.state = "lost";
       ref.rows.push(row(taskId, "Lost", "polaris", attempt.number));
+      expireMessages(ref);
     },
   };
 };
@@ -395,6 +420,7 @@ const note = (ref: Reference, taskId: TaskId, binding: ConstellationBinding): St
 const message = (ref: Reference, taskId: TaskId, index: number): Step => {
   const attempt = latest(ref, taskId);
   const by = operator(index);
+  const held = ref.messages.filter((m) => "heldFor" in m && m.heldFor === taskId).length;
 
   return {
     command: C.Message.make({
@@ -404,10 +430,11 @@ const message = (ref: Reference, taskId: TaskId, index: number): Step => {
     }),
     context: ctx({ binding: by.binding }),
     // A lost Attempt's Task holds up to 5 messages for its next Attempt.
-    allowed: (attempt?.state === "lost" && attempt.held < 5) || live(attempt),
+    allowed: (attempt?.state === "lost" && held < 5) || live(attempt),
     apply: () => {
-      if (attempt?.state === "lost") attempt.held += 1;
-      ref.rows.push(row(taskId, "Message", by.role, attempt?.number ?? null));
+      if (attempt === undefined) return;
+      ref.messages.push(attempt.state === "lost" ? { heldFor: taskId } : { recipients: [attempt] });
+      ref.rows.push(row(taskId, "Message", by.role, attempt.number));
     },
   };
 };
@@ -425,7 +452,11 @@ const broadcast = (ref: Reference, index: number): Step => {
     context: ctx({ binding: by.binding }),
     allowed: true,
     apply: () => {
-      for (const attempt of ref.attempts.filter(live))
+      const recipients = ref.attempts.filter(live);
+
+      if (recipients.length > 0) ref.messages.push({ recipients });
+
+      for (const attempt of recipients)
         ref.rows.push(row(attempt.task, "Message", by.role, attempt.number));
     },
   };
@@ -506,9 +537,12 @@ const checkFold = (
 
   for (const taskId of TASKS) {
     const own = entries.filter((e) => e.taskId === taskId);
-    const numbers = own.map((e) => e.attempt ?? 0);
 
-    // Attempt boundaries hold: no entry is filed under an Attempt earlier than the one before it.
+    // Expiry is filed under the original recipient, even if it already has a successor (ADR 0131).
+    const numbers = own.flatMap((e) =>
+      Predicate.isTagged(e, "Note") && e.author === "polaris" ? [] : [e.attempt ?? 0]
+    );
+
     expect(numbers).toEqual([...numbers].sort((x, y) => x - y));
     expect(own.map((e) => e.sequence)).toEqual(own.map((e) => e.sequence).sort((x, y) => x - y));
   }
@@ -556,7 +590,13 @@ const run = (operations: ReadonlyArray<number>) => {
   );
 
   let record: ConstellationRecord = foldDecision(undefined, plan.events);
-  const ref: Reference = { attempts: [], rows: TASKS.map((t) => row(t, "Brief", "lead", null)) };
+
+  const ref: Reference = {
+    attempts: [],
+    messages: [],
+    rows: TASKS.map((t) => row(t, "Brief", "lead", null)),
+  };
+
   const envelopes: Array<LogbookEvent> = [];
   const stepped: Array<LogbookEntry> = [];
   const batches: Array<Batch> = [];
@@ -617,14 +657,16 @@ const run = (operations: ReadonlyArray<number>) => {
 
   // Folding event by event and folding the whole log give the same Logbook.
   expect(stepped).toEqual(foldLogbook(envelopes).entries);
-  expect(stepped.map(shown)).toEqual(ref.rows);
+  const rows = stepped.map(shown);
+
+  expect(rows).toEqual(ref.rows);
   expect([...fold.ordinals].map(([id, o]) => `${id} ${o.taskId} ${o.number}`)).toEqual(
     ref.attempts.map((a) => `${a.id} ${a.task} ${a.number}`)
   );
   checkFold(envelopes, stepped);
   writeTrace(batches);
 
-  return { rows: ref.rows, ref };
+  return { rows, ref };
 };
 
 const RUNS = pbtRuns(100);
@@ -655,6 +697,37 @@ test("a sent-back Attempt's worker stops writing, and its successor's entries fo
     "A Claim worker #1",
     "A Review you #1",
     "A Note worker #2",
+  ]);
+});
+
+test("a broadcast expires only after its original recipients settle", () => {
+  // Dispatch A and X, broadcast, stop A, retry A and write a note, then stop X.
+  const { rows } = run([0, 2, 27, 15, 0, 33, 17]);
+
+  expect(rows.slice(3)).toEqual([
+    "A Message lead #1",
+    "X Message lead #1",
+    "A Lost polaris #1",
+    "A Note worker #2",
+    "X Lost polaris #1",
+    "A Note polaris #1",
+    "X Note polaris #1",
+  ]);
+});
+
+test("a routed message and an answer expire on the Attempt that would have received them", () => {
+  // Dispatch and stop A, hold a message, retry A, ask and answer, claim, then send back.
+  const { rows } = run([0, 15, 24, 0, 18, 21, 6, 12]);
+
+  expect(rows.slice(3)).toEqual([
+    "A Lost polaris #1",
+    "A Message lead #1",
+    "A Question worker #2",
+    "A Answer you #2",
+    "A Claim worker #2",
+    "A Review you #2",
+    "A Note polaris #2",
+    "A Note polaris #2",
   ]);
 });
 

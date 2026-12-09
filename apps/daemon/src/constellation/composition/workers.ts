@@ -257,6 +257,7 @@ const launch = Effect.fnUntraced(function* (
           const result = yield* store
             .commit({
               recordRejection: false,
+              internalReceipt: "startup",
               commandId: CommandId.make(`${attempt.id}:start`),
               decide: (current) =>
                 Effect.gen(function* () {

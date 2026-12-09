@@ -21,7 +21,7 @@ import {
   TurnId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { type Context, Duration, Effect, Exit, Layer, Scope } from "effect";
+import { Clock, type Context, Duration, Effect, Exit, Layer, Scope } from "effect";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -41,8 +41,10 @@ import {
   observe,
   observeModel,
   pathsFor,
+  AT,
   BACKGROUND_COMMAND,
-  RESETS_AT,
+  REJECTED_RESET_HINTS,
+  resetHintOf,
   SESSION,
   type Step,
   stepModel,
@@ -63,6 +65,22 @@ const PARENT = SessionId.make("s-parent");
 const INTERRUPT_GRACE = Duration.millis(250);
 
 type Env = Engine | EventStore;
+
+/** Use the model's wall time without freezing the Engine's timers. */
+const replayClock = (live: Clock.Clock): Clock.Clock => {
+  const millis = Date.parse(AT);
+  const nanos = BigInt(millis) * 1_000_000n;
+
+  return {
+    currentTimeMillisUnsafe: () => millis,
+    currentTimeMillis: Effect.succeed(millis),
+    currentTimeNanosUnsafe: () => nanos,
+    currentTimeNanos: Effect.succeed(nanos),
+    monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: live.monotonicTimeNanos,
+    sleep: (duration) => live.sleep(duration),
+  };
+};
 
 /** Replays `steps` against a fresh Engine, checking it against the model after each. */
 const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
@@ -89,6 +107,8 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
 
     let beforeNextCommit: Effect.Effect<void, ServiceError> | null = null;
 
+    const clock = replayClock(yield* Clock.Clock);
+
     const layer = engineLayer({
       filename: join(tempDir(), "state.sqlite"),
       fakes: makeFakes(),
@@ -105,7 +125,7 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
             : first.pipe(Effect.andThen(store.commit(input)));
         },
       }),
-    });
+    }).pipe(Layer.provide(Layer.succeed(Clock.Clock)(clock)));
 
     let scope = yield* Scope.make();
     let services: Context.Context<Env> = yield* Layer.buildWithScope(layer, scope);
@@ -439,7 +459,7 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
                 turnId: yield* working(),
                 status: "failed",
                 error: "usage limit",
-                limit: { resetsAt: RESETS_AT },
+                limit: resetHintOf(options),
               })
             );
           }
@@ -451,7 +471,7 @@ const replay = (options: ModelOptions, steps: ReadonlyArray<Step>) =>
                 turnId: yield* working(),
                 status: "failed",
                 error: "usage limit",
-                limit: { resetsAt: RESETS_AT },
+                limit: resetHintOf(options),
               })
             );
           case "exit":
@@ -531,6 +551,20 @@ test("a usage hold keeps its reset across restart and Continue clears it", async
     ])
   );
 });
+
+test.each(REJECTED_RESET_HINTS)(
+  "the Engine drops a %s reset hint without dropping the hold",
+  async (_, resetHint) => {
+    await Effect.runPromise(
+      replay({ harness: "claude", liveCoAttach: false, switchModel: true, resetHint }, [
+        { type: "start" },
+        { type: "limitTurn" },
+        { type: "restart" },
+        { type: "continue" },
+      ])
+    );
+  }
+);
 
 test("a persisted Stop wins a racing quota report", async () => {
   await Effect.runPromise(

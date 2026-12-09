@@ -99,6 +99,7 @@ module worker_admission {
     slots' = if (slots.resetPending) { ...withdrawReset(slots), paused: true } else { ...slots, paused: true },
   }
   action fillResetHandoffs = all { not(slots.handoffFull), slots' = { ...slots, handoffFull: true } }
+  // A completed or locally canceled handoff frees capacity without undoing its Continue.
   action drainResetHandoffs = all { slots.handoffFull, slots' = { ...slots, handoffFull: false } }
   action yieldResetAdmission = all {
     slots.resetPending, slots.inputGate, slots.holders.contains(0), slots.handoffFull,
