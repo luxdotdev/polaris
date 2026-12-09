@@ -23,7 +23,8 @@ import { drawFlame, LEVEL, MARK_STRIP, type Palette, paletteOf } from "./flameDr
 /** Levels shown at once; deeper stacks scroll. */
 export const FLAME_ROWS = 6;
 
-const HEIGHT = MARK_STRIP + FLAME_ROWS * LEVEL - 2;
+/** The chart's fixed height; the hot functions beside it scroll within the same height. */
+export const FLAME_HEIGHT = MARK_STRIP + FLAME_ROWS * LEVEL - 2;
 
 const DRAG_PX = 3;
 
@@ -282,7 +283,7 @@ export const FlameChart = (props: FlameChartProps) => {
       onDoubleClick={onDoubleClick}
       onKeyDown={(event) => onKey(event, props)}
       className="focus-visible:ring-starlight rounded-control relative min-w-0 flex-1 cursor-default touch-none outline-none focus-visible:ring-2"
-      style={{ height: HEIGHT }}
+      style={{ height: FLAME_HEIGHT }}
     >
       <span ref={probe} aria-hidden className="invisible absolute font-mono" />
       <canvas ref={canvas} className="pointer-events-none absolute inset-0 size-full" />

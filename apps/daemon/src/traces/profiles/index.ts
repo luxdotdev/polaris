@@ -33,6 +33,7 @@ import { traceEndpointEnvironment } from "../environment.ts";
 import { profileDirectory, profileJob } from "./workerClient.ts";
 import type { ProfileJob, ProfileReply } from "./workerProtocol.ts";
 import { ownedExitModule, ownedExitPreload, spawnOwned, resumeOwned, stopOwned } from "./stop.ts";
+import { selfProfiler } from "./self.ts";
 
 const unavailable = () =>
   new ProfileError({
@@ -519,6 +520,8 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
               }).pipe(Effect.ignore)
         );
 
+      const self = selfProfiler(record);
+
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
           closed = true;
@@ -541,6 +544,7 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
 
       return Profiles.of({
         record,
+        self,
         attach: (id, pid, seconds = 5) =>
           Effect.scoped(
             Effect.gen(function* () {

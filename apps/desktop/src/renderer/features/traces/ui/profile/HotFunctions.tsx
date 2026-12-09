@@ -6,6 +6,7 @@
 import type { ProfileDetail, ProfileFunction } from "@polaris/protocol";
 import { cn } from "@polaris/ui";
 import { opensInEditor, placeLabel, shareLabel } from "../../model/profile/labels.ts";
+import { FLAME_HEIGHT } from "./FlameChart.tsx";
 
 const SHOWN = 30;
 
@@ -65,11 +66,18 @@ export const HotFunctions = ({
   readonly checkout: string | null;
   readonly onOpen: (fn: ProfileFunction) => void;
 }) => (
-  <section aria-label="Hot functions" className="flex w-[340px] shrink-0 flex-col gap-1.5">
+  <section
+    aria-label="Hot functions"
+    className="flex w-[340px] shrink-0 flex-col gap-1.5"
+    style={{ height: FLAME_HEIGHT }}
+  >
     <h3 className="text-text-subtle pb-0.5 font-mono text-[11px] leading-[14px] font-medium tracking-[0.06em]">
       HOT FUNCTIONS · TOTAL TIME
     </h3>
-    <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+    <div
+      className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto"
+      data-testid="hot-functions-scroll"
+    >
       {detail.hotFunctions.slice(0, SHOWN).map((fn, i) => (
         <Row
           key={i}

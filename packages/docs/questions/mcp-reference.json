@@ -243,14 +243,14 @@
     ]
   },
   "profile": {
-    "hash": "2e350984759495cc",
+    "hash": "b7571f69a0d798e0",
     "questions": [
       "how do i find out why my node script is using so much cpu",
       "get a flame graph of a bun command",
       "can an agent attach to a node process that's already running",
       "profile says process not registered",
-      "profiling a long running server never finishes",
-      "how to read a cpu recording after the command exits",
+      "how to cpu profile the running polaris daemon without restarting",
+      "profile self E-PROFILE-BUSY or E-DEVELOPER-MODE",
       "does profiling open a debug port",
       "rerun the same profile without running the command twice"
     ]
@@ -714,16 +714,14 @@
     ]
   },
   "paired-sweeps": {
-    "hash": "1867584dc6f74e9f",
+    "hash": "5b3a23e072f927dd",
     "questions": [
-      "have two different models audit the same code for security",
-      "compare security findings from claude and codex",
-      "E-SWEEP-PAIRS fewer than 2",
-      "why can't the security worker see what the other one found",
-      "E-SWEEP-INDEPENDENT reading another session",
-      "E-SWEEP-WORKTREE two pairs share a branch",
-      "split the code between the reviewers in a paired audit",
-      "second opinion security review from another model"
+      "run two models to security review the same code independently",
+      "why did a security worker get E-SWEEP-INDEPENDENT",
+      "what tools are blocked during paired sweeps",
+      "can two sweep workers share a worktree or session",
+      "how to declare a paired sweep review task in plan",
+      "E-SWEEP-PAIR or E-SWEEP-PAIRS error"
     ]
   },
   "inspector": {

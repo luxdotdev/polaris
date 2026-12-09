@@ -173,6 +173,7 @@ export const lazyTracesAt = (options: Omit<ReceiverOptions, "handler"> = {}) =>
           Profiles.of({
             attachUser: (...args) => Effect.flatMap(profiles, (s) => s.attachUser(...args)),
             attach: (...args) => Effect.flatMap(profiles, (s) => s.attach(...args)),
+            self: (...args) => Effect.flatMap(profiles, (s) => s.self(...args)),
             record: (...args) => Effect.flatMap(profiles, (s) => s.record(...args)),
             capture: (...args) => Effect.flatMap(profiles, (s) => s.capture(...args)),
             restart: (...args) => Effect.flatMap(profiles, (s) => s.restart(...args)),

@@ -7,7 +7,7 @@ import { TEST_SESSION, TRACE_ID, traceFixture, spanFixture } from "../../traces/
 import { TraceSessions, TraceStore } from "../../traces/index.ts";
 import { sessionProfileTools } from "../sessions/profiles.ts";
 import { unavailableSessions } from "../sessions/index.ts";
-import { profileTool, profileView } from "./profile.ts";
+import { profileTool, profileView, ProfileRefusal } from "./profile.ts";
 import { attachSessionTools, constellationTools } from "./index.ts";
 import { everyServiceSessions, fakeCommands } from "../testing.ts";
 import { bindings } from "./data.testing.ts";
@@ -34,9 +34,22 @@ test("profile is available on every binding with strict selectors and execution 
       { attach: 1, seconds: 31 },
       { attach: 1, waitSeconds: 1 },
       { command: ["node"], seconds: 1 },
+      { self: false },
+      { self: true, seconds: 0 },
+      { self: true, seconds: 31 },
+      { self: true, waitSeconds: 1 },
+      { self: true, command: ["bun"] },
+      { self: true, attach: 1 },
+      { self: true, process: 1 },
+      { self: true, id: "x" },
+      { seconds: 5 },
       { command: ["bun"], sessionId: "forged" },
     ])
       expect((await tool.call(input)).structuredContent?.code).toBe("E-INPUT");
+
+    expect((await tool.call({ self: true, waitSeconds: 1 })).structuredContent?.fix).toContain(
+      "seconds only to attach or self"
+    );
   }
 
   const unattached = profileTool(TEST_SESSION, unavailableSessions);
@@ -281,29 +294,97 @@ test("P4-5: MCP profile summaries bound UTF-8 JSON, retain top frames and leave 
 });
 
 test.each([
-  ["attach", true],
-  ["restart", false],
-  ["command", false],
-] as const)("an MCP profile made by %s names the late-attach limit: %p", (origin, noted) => {
-  const profile = Profile.make({
-    id: ProfileId.make("p1"),
-    command: "node server.js",
-    runtime: "node",
-    pid: 42,
+  ["attach", "node", true],
+  ["attach", "bun", false],
+  ["restart", "node", false],
+  ["command", "node", false],
+] as const)(
+  "an MCP profile made by %s on %s names the late-attach limit: %p",
+  (origin, runtime, noted) => {
+    const profile = Profile.make({
+      id: ProfileId.make("p1"),
+      command: runtime === "bun" ? "polaris daemon" : "node server.js",
+      runtime,
+      pid: 42,
+      turn: null,
+      startedAt: Timestamp.make(new Date().toISOString()),
+      durationMs: 5000,
+      path: "/profiles/p1.cpuprofile",
+      status: "completed",
+      origin,
+    });
+
+    const output = profileView(
+      { profile, hotFunctions: [], hotPath: [], nodes: [] },
+      { traces: [], total: 0 }
+    );
+
+    expect(output.includes(LATE_ATTACH_LIMIT)).toBe(noted);
+  }
+);
+
+test("profile self keeps requestId idempotency and still checks Developer Mode at call time (ENG-1394)", async () => {
+  let runs = 0;
+  let allowed = true;
+
+  const completed = Profile.make({
+    id: ProfileId.make("p-self"),
+    command: "polaris daemon",
+    runtime: "bun",
+    pid: process.pid,
     turn: null,
     startedAt: Timestamp.make(new Date().toISOString()),
-    durationMs: 5000,
-    path: "/profiles/p1.cpuprofile",
+    durationMs: 1000,
+    path: "/profiles/self.cpuprofile",
     status: "completed",
-    origin,
+    origin: "attach",
+    service: "polaris-daemon",
   });
 
-  const output = profileView(
-    { profile, hotFunctions: [], hotPath: [], nodes: [] },
-    { traces: [], total: 0 }
-  );
+  const detail = { profile: completed, hotFunctions: [], hotPath: [], nodes: [] };
 
-  expect(output.includes(LATE_ATTACH_LIMIT)).toBe(noted);
+  const gate = () =>
+    allowed
+      ? Effect.void
+      : Effect.fail(
+          new ProfileRefusal({
+            code: "E-DEVELOPER-MODE",
+            message: "Developer Mode is off.",
+            fix: "Turn on Developer Mode in Settings.",
+          })
+        );
+
+  const tool = profileTool(TEST_SESSION, {
+    ...unavailableSessions,
+    profiles: {
+      capture: () => Effect.die("unused"),
+      restart: () => Effect.die("unused"),
+      selfGate: gate,
+      self: () =>
+        Effect.gen(function* () {
+          yield* gate();
+          runs += 1;
+
+          return completed;
+        }),
+      get: () => Effect.succeed(detail),
+      overlapping: () => Effect.succeed({ traces: [], total: 0 }),
+    },
+  });
+
+  const input = { self: true, seconds: 1, requestId: "self-1" };
+  const first = await tool.call(input);
+
+  expect(first.isError).not.toBe(true);
+  expect(text(await tool.call(input))).toBe(text(first));
+  expect(runs).toBe(1);
+
+  // Turning Developer Mode off refuses even a cached requestId retry.
+  allowed = false;
+  const refused = await tool.call(input);
+
+  expect(refused.isError).toBe(true);
+  expect(refused.structuredContent?.code).toBe("E-DEVELOPER-MODE");
 });
 
 test("a retry with the same requestId gets a recording that failed after its command ran, without running it again (ENG-1238)", async () => {

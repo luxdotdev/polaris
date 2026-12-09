@@ -25,7 +25,7 @@ import { selectTrace, useTracesSelection } from "../../model/store.ts";
 import { fixtureAppState, HOST, host } from "../../preview/appState.ts";
 import { fixturePid } from "../../preview/build.ts";
 import { fixtureTracesApi } from "../../preview/fixtureApi.ts";
-import { BIG_TRACE, FIXTURE_SESSION } from "../../preview/fixtures.ts";
+import { BIG_TRACE, FIXTURE_SESSION, type TracesScene } from "../../preview/fixtures.ts";
 import { fixtureProfilesApi } from "../../preview/profiles.ts";
 import { TracesSidebar } from "../Sidebar.tsx";
 import { SpanPanel } from "../SpanPanel.tsx";
@@ -105,7 +105,12 @@ const Slots = ({ at }: { readonly at: TracesSessionKey }) => {
 export const mountProfiles = ({
   profiles = fixtureProfilesApi({ owned: [LEDGER_PID] }),
   shown = host,
-}: { readonly profiles?: ProfilesApi; readonly shown?: HostView } = {}) => {
+  scene = "traces",
+}: {
+  readonly profiles?: ProfilesApi;
+  readonly shown?: HostView;
+  readonly scene?: TracesScene;
+} = {}) => {
   const store = createStore<AppState>(() => ({ ...fixtureAppState(shown), density: "calm" }));
   const navigation = createNavigation({ app: store, storage: null });
   const commands = createCommandRegistry({ platform: "mac" });
@@ -134,7 +139,7 @@ export const mountProfiles = ({
     >
       <TooltipProvider>
         <DataLayer api={fixtureDataApi()}>
-          <TracesLayer api={fixtureTracesApi()}>
+          <TracesLayer api={fixtureTracesApi(scene)}>
             <ProfilesLayer api={profiles}>
               <Slots at={AT} />
             </ProfilesLayer>

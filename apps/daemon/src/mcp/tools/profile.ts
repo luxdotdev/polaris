@@ -15,11 +15,22 @@ import { idempotency, RequestId, type Idempotency } from "./idempotency.ts";
 import { duration, inline, TRACE_CAP } from "./traceFormat.ts";
 import { profileMetadata, profileSummary } from "./profileSummary.ts";
 
+export class ProfileRefusal extends Schema.TaggedError<ProfileRefusal>()("ProfileRefusal", {
+  code: Schema.Literals(["E-DEVELOPER-MODE", "E-SWEEP-INDEPENDENT"]),
+  message: Schema.String,
+  fix: Schema.String,
+}) {}
+
 export interface ProfileSessionTools extends Pick<
   Profiles["Service"],
   "capture" | "restart" | "get"
 > {
   readonly attach?: Profiles["Service"]["attach"];
+  readonly self?: (
+    sessionId: SessionId,
+    seconds?: number
+  ) => Effect.Effect<Profile, ProfileError | ProfileRefusal>;
+  readonly selfGate?: (sessionId: SessionId) => Effect.Effect<void, ProfileError | ProfileRefusal>;
   readonly overlapping: (
     session: SessionId,
     profile: Profile
@@ -42,9 +53,15 @@ export const ProfileInput = Schema.Struct({
         "The pid of a registered Node process to attach to; the user approves first. It can miss loops optimised before it, so prefer process or command for those.",
     })
   ),
+  self: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description:
+        "Profile this running Daemon in-process without restarting it; requires Developer Mode on in the Polaris Workspace.",
+    })
+  ),
   seconds: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 })).annotate({
-      description: "With attach: seconds to record, 1 to 30, default 5.",
+      description: "With attach or self: seconds to record, 1 to 30, default 5.",
     })
   ),
   process: Schema.optionalKey(
@@ -101,7 +118,7 @@ export const profileView = (
   overlap: { traces: ReadonlyArray<TraceSummary>; total: number }
 ): string => {
   const { profile, hotFunctions, hotPath } = detail;
-  const header = `${profile.status} · ${profile.runtime} · ${duration(profile.durationMs)} · profile ${profile.id} · pid ${profile.pid}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\nArtifact: ${inline(profile.path ?? "none")}\nLabels over 256 characters are clipped; open the full recording in Traces (⌘5) for full details.${profile.origin === "attach" ? `\n${LATE_ATTACH_LIMIT}` : ""}`;
+  const header = `${profile.status} · ${profile.runtime} · ${duration(profile.durationMs)} · profile ${profile.id} · pid ${profile.pid}${profile.cwd === undefined ? "" : `\nDirectory: ${inline(profile.cwd)}`}\nArtifact: ${inline(profile.path ?? "none")}\nLabels over 256 characters are clipped; open the full recording in Traces (⌘5) for full details.${profile.origin === "attach" && profile.runtime === "node" ? `\n${LATE_ATTACH_LIMIT}` : ""}`;
 
   const location = (f: ProfileDetail["hotFunctions"][number]) =>
     `${inline(f.name).slice(0, 256)}${f.file === null ? "" : `  ${inline(f.file).slice(0, 256)}${f.line === null ? "" : `:${f.line}`}`}`;
@@ -153,20 +170,31 @@ export const profileView = (
 type ProfileInput = Omit<typeof ProfileInput.Type, "requestId">;
 
 const validSelector = (value: ProfileInput) =>
-  [value.command, value.process, value.attach, value.id].filter((v) => v !== undefined).length ===
-    1 &&
+  [value.command, value.process, value.attach, value.self, value.id].filter((v) => v !== undefined)
+    .length === 1 &&
   (value.waitSeconds === undefined || value.command !== undefined) &&
-  (value.seconds === undefined || value.attach !== undefined);
+  (value.seconds === undefined || value.attach !== undefined || value.self !== undefined);
 
 const recordingFor = Effect.fnUntraced(function* (
   profiles: ProfileSessionTools,
   sessionId: SessionId,
   value: ProfileInput
-): Effect.fn.Return<{ profile: Profile; retained?: ProfileDetail }, ProfileError> {
+): Effect.fn.Return<{ profile: Profile; retained?: ProfileDetail }, ProfileError | ProfileRefusal> {
   if (value.id !== undefined) {
     const retained = yield* profiles.get(sessionId, value.id);
 
     return { profile: retained.profile, retained };
+  }
+
+  if (value.self === true) {
+    if (!profiles.self)
+      return yield* new ProfileError({
+        code: "E-PROFILE-UNAVAILABLE",
+        message: "Daemon self-profiling is unavailable.",
+        fix: "Check Traces (⌘5) on the host and retry.",
+      });
+
+    return { profile: yield* profiles.self(sessionId, value.seconds) };
   }
 
   if (value.attach !== undefined) {
@@ -199,7 +227,7 @@ export const profileTool = (
 ): BoundTool => ({
   name: "profile",
   description:
-    "Profile CPU time: run a Node or Bun command, restart a process Polaris launched, attach to a registered Node process, or read a recording by id. Give exactly one of command, process, attach or id. Returns hot functions, the hot path and overlapping traces once the recording completes. Unregistered processes are refused.",
+    "Profile CPU time: run a Node or Bun command, restart a process Polaris launched, attach to a registered Node process, read a recording by id, or, with Developer Mode on in the Polaris Workspace, profile this Daemon itself. Give exactly one of command, process, attach, self or id. Returns hot functions, the hot path and overlapping traces once the recording completes. Unregistered processes are refused.",
   inputSchema: jsonSchema(ProfileInput),
   annotations: { readOnlyHint: false },
   call: (input, signal) =>
@@ -211,7 +239,7 @@ export const profileTool = (
           return failure(
             "E-INPUT",
             decoded.failure.message,
-            `${decoded.failure.fix} Use exactly one of command, process, attach or id.`
+            `${decoded.failure.fix} Use exactly one of command, process, attach, self or id.`
           );
         const { requestId, ...value } = decoded.success;
 
@@ -219,7 +247,7 @@ export const profileTool = (
           return failure(
             "E-INPUT",
             "Invalid profile selector.",
-            "Use exactly one of command, process, attach or id; waitSeconds applies only to command and seconds only to attach."
+            "Use exactly one of command, process, attach, self or id; waitSeconds applies only to command and seconds only to attach or self."
           );
 
         if (sessions.profiles === undefined)
@@ -229,6 +257,9 @@ export const profileTool = (
             "Check Traces (⌘5) on the host and retry."
           );
         const profiles = sessions.profiles;
+
+        if (value.self === true && profiles.selfGate !== undefined)
+          yield* profiles.selfGate(sessionId);
         const record = recordingFor(profiles, sessionId, value);
 
         // A retry with the same requestId joins or returns the first recording; reads need no key.
@@ -259,7 +290,10 @@ export const profileTool = (
           structuredContent: profileSummary(detail, overlap),
         } satisfies McpToolResult;
       }).pipe(
-        Effect.catchTag("ProfileError", (e) => Effect.succeed(failure(e.code, e.message, e.fix)))
+        Effect.catchTags({
+          ProfileError: (e) => Effect.succeed(failure(e.code, e.message, e.fix)),
+          ProfileRefusal: (e) => Effect.succeed(failure(e.code, e.message, e.fix)),
+        })
       ),
       { signal }
     ),

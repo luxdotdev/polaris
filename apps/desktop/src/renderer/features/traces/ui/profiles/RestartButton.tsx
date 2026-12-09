@@ -34,9 +34,12 @@ const useTargetTrace = (at: TracesSessionKey, traceId: string | null): TraceDeta
 export const RestartButton = ({
   at,
   traceId,
+  recorded,
 }: {
   readonly at: TracesSessionKey;
   readonly traceId: string | null;
+  /** A recording is listed or open, so a missing target needs no explaining. */
+  readonly recorded: boolean;
 }) => {
   const api = useProfilesApi();
   const target = restartTarget(useTargetTrace(at, traceId));
@@ -44,7 +47,7 @@ export const RestartButton = ({
   const { connected } = useConnectionOf(at.hostKey);
 
   if (target === null)
-    return (
+    return recorded ? null : (
       <p className="text-caption text-text-subtle px-2 py-1" data-testid="profiles-no-target">
         Restart with profiling needs a trace from the running service
       </p>
