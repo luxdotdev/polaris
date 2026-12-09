@@ -31,6 +31,7 @@ const targetOf = (m: OperatorMessage, record: ConstellationRecord) =>
     Match.tagsExhaustive({
       Lead: () => "lead",
       All: () => "all",
+      Navigator: () => "navigator",
       Worker: ({ attemptId }) =>
         record.constellation.attempts.find((a) => a.id === attemptId)?.taskId ?? "worker",
     })
