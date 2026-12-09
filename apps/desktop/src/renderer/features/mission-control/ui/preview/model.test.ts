@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { TaskId } from "@polaris/protocol";
+import { Attempt, TaskId } from "@polaris/protocol";
+import { merged } from "../../../constellation/model/fold.ts";
 import {
   APPROVING,
   ASKING,
@@ -7,8 +8,10 @@ import {
   fixtureSessions,
   HANDED,
 } from "../../constellation/fixture.ts";
-import { NO_SESSIONS } from "../../constellation/rail.ts";
-import { groupView, leadPreview, taskPreview } from "./model.ts";
+import type { TaskRow } from "../../../constellation/model/index.ts";
+import { segmentsOf } from "../../constellation/groups.ts";
+import { countedTasks, NO_SESSIONS, railOf } from "../../constellation/rail.ts";
+import { groupBar, groupView, inPlayView, leadPreview, taskPreview } from "./model.ts";
 
 const texts = (counts: ReadonlyArray<{ readonly text: string }>) => counts.map((c) => c.text);
 
@@ -104,5 +107,111 @@ describe("a Task in the drill-in preview", () => {
 
   test("a Task the graph doesn't hold has no preview", () => {
     expect(taskPreview(record, NO_SESSIONS, "Z9")).toBeNull();
+  });
+});
+
+describe("RV-V's fixes to the preview model", () => {
+  const record = fixtureRecord();
+
+  test("an approved hand-up no longer says handed to you, and says the user approved", () => {
+    const handed = record.constellation.attempts.find((a) => a.taskId === HANDED);
+
+    if (handed === undefined) throw new Error("No handed-up Attempt in the fixture");
+
+    const approved = fixtureRecord({
+      attempts: [new Attempt(merged(handed, { approvedByUserAt: "2026-12-01T00:00:00.000Z" }))],
+    });
+
+    const task = taskPreview(approved, NO_SESSIONS, HANDED);
+
+    expect(task?.kicker).toBe("claim · in review");
+    expect(task?.handed).toBe(false);
+    expect(task?.approved).toBe(true);
+    expect(task?.reason).toBeNull();
+  });
+
+  test("a worker's open question to the user is in its Task preview, with its text", () => {
+    const task = taskPreview(record, fixtureSessions(), ASKING);
+
+    expect(task?.question?.question.text).toBe("Revoke on archive or on Attempt end?");
+  });
+
+  test("a group's bar puts a worker between Turns and one setting up where the strip does", () => {
+    const rows = countedTasks(railOf(record, NO_SESSIONS));
+    const working = rows.find((r) => r.projection.state === "working");
+    const ready = rows.find((r) => r.projection.state === "waiting");
+
+    if (working === undefined || ready === undefined) throw new Error("No such Tasks");
+
+    // As the rail looks them: an idle worker waits; a Task setting up counts as working.
+    const idle = {
+      ...working,
+      look: { ...working.look, glyph: "waiting" as const, bucket: "waiting" as const },
+    };
+
+    const setup = {
+      ...ready,
+      look: { ...ready.look, glyph: "waiting" as const, bucket: "working" as const },
+    };
+
+    const bar = (row: TaskRow) =>
+      groupBar({
+        kind: "group",
+        id: TaskId.make("all"),
+        name: "all",
+        segments: segmentsOf([row]),
+        done: 0,
+        total: 1,
+      }).map((p) => p.tone);
+
+    expect(bar(idle)).toEqual(["waiting"]);
+    expect(bar(setup)).toEqual(["working"]);
+  });
+
+  test("a worker still starting reads waiting, as its glyph shows", () => {
+    const row = countedTasks(railOf(record, NO_SESSIONS)).find(
+      (r) => r.projection.state === "working"
+    );
+
+    if (row === undefined) throw new Error("No working Task in the fixture");
+    const starting = { ...row, look: { ...row.look, glyph: "waiting" as const } };
+
+    const view = inPlayView(
+      { taskId: row.task.id, title: row.task.title, state: "working", sessionId: null },
+      starting
+    );
+
+    expect(view.word).toBe("waiting");
+  });
+
+  test("a blocked line names what it waits on", () => {
+    const sessions = fixtureSessions();
+    const rows = countedTasks(railOf(record, sessions));
+    const blocked = rows.find((r) => r.look.bucket === "blocked");
+
+    if (blocked === undefined) throw new Error("No blocked Task in the fixture");
+
+    const view = inPlayView(
+      { taskId: blocked.task.id, title: blocked.task.title, state: "blocked", sessionId: null },
+      blocked
+    );
+
+    expect(view.word).toBe(`blocked ← ${APPROVING}`);
+  });
+});
+
+describe("a group's tally", () => {
+  const line = (segments: Record<string, number>, done: number, total: number) =>
+    groupView({ kind: "group", id: TaskId.make("A1"), name: "A", segments, done, total });
+
+  const tally = (view: ReturnType<typeof groupView>) =>
+    view.kind === "group" ? view.tally.map((c) => [c.tone, c.text]) : null;
+
+  test("a group that hasn't started stays neutral, not done's tone", () => {
+    expect(tally(line({ waiting: 20 }, 0, 20))).toEqual([["waiting", "0/20 done"]]);
+  });
+
+  test("failed Tasks surface instead of hiding behind done", () => {
+    expect(tally(line({ done: 15, failed: 5 }, 15, 20))).toEqual([["failed", "5 failed"]]);
   });
 });

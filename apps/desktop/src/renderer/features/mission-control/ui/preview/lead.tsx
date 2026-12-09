@@ -7,7 +7,8 @@ import { useMemo } from "react";
 import { age, plural } from "../../../../shell/copy.ts";
 import { useApp, useShellActions } from "../../../../shell/hooks.ts";
 import { useNow } from "../../../../shell/useNow.ts";
-import { useAllConstellations, useConstellationActions } from "../../../constellation/hooks.ts";
+import type { SessionTarget } from "../../../../routes/navigation.ts";
+import { unfocusTask, useAllConstellations } from "../../../constellation/hooks.ts";
 import { showLeadTab } from "../../../constellation/leadTab.ts";
 import type { ConstellationView } from "../../../constellation/model/index.ts";
 import { TaskGlyph } from "../../../constellation/ui/glyphs.tsx";
@@ -35,10 +36,11 @@ const InPlayLine = ({ line }: { readonly line: InPlayView }) => (
   <li className="gap-gap flex h-5 items-center" data-testid="lead-preview-in-play">
     <TaskGlyph glyph={line.glyph} harness={line.harness} size={14} />
     <span
+      title={line.taskId}
       className={
         line.needsYou
-          ? "text-needs-you-text w-12 shrink-0 font-mono text-[12px]"
-          : "text-text-subtle w-12 shrink-0 font-mono text-[12px]"
+          ? "text-needs-you-text w-12 shrink-0 truncate font-mono text-[12px]"
+          : "text-text-subtle w-12 shrink-0 truncate font-mono text-[12px]"
       }
     >
       {line.taskId}
@@ -121,15 +123,25 @@ export interface LeadPreviewProps {
   readonly onDrillIn?: () => void;
 }
 
+/**
+ * Answer opens the Lead's own chat, where its questions are pinned above the composer: never a
+ * worker's transcript, whose composer steers rather than answers (DESIGN.md, Constellation).
+ */
+export const openLeadQuestions = (
+  lead: SessionTarget,
+  selectSession: (target: SessionTarget) => void
+) => {
+  unfocusTask({ hostKey: lead.hostKey, leadSessionId: lead.sessionId });
+  selectSession(lead);
+};
+
 const useLeadActions = ({ item, onClose, onDrillIn }: LeadPreviewProps) => {
   const { selectSession } = useShellActions();
-  const constellation = useConstellationActions();
-  const target = { hostKey: item.hostKey, leadSessionId: item.sessionId };
 
   return {
-    answer: (taskId: string) => {
+    answer: () => {
       onClose();
-      constellation.focusTask({ ...target, taskId });
+      openLeadQuestions({ hostKey: item.hostKey, sessionId: item.sessionId }, selectSession);
     },
     open: () => {
       onClose();
@@ -197,7 +209,7 @@ export const LeadPreviewPane = (props: LeadPreviewProps) => {
   const actions = useLeadActions(props);
   const question = preview?.question ?? null;
 
-  usePreviewPrimary(question === null ? null : () => actions.answer(question.taskId));
+  usePreviewPrimary(question === null ? null : actions.answer);
 
   if (view === null || preview === null) return null;
 
@@ -220,7 +232,7 @@ export const LeadPreviewPane = (props: LeadPreviewProps) => {
               primary
               label={`Answer ${question.taskId}`}
               keys="⌘↵"
-              onClick={() => actions.answer(question.taskId)}
+              onClick={actions.answer}
               testId="lead-preview-answer"
             />
           )}

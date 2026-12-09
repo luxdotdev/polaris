@@ -104,12 +104,14 @@ export const pendingQuestionOf = (view: ConstellationView): PendingQuestion | nu
 };
 
 /** The Lead preview; `sessions` (the Lead's Host's) adds the approvals its workers wait on. */
-export const leadSummary = (
-  view: ConstellationView,
-  sessions: Sessions = NO_SESSIONS
-): LeadSummary => {
-  const rows = countedTasks(railOf(view, sessions));
+export const leadSummary = (view: ConstellationView, sessions: Sessions = NO_SESSIONS) =>
+  leadSummaryOf(view, countedTasks(railOf(view, sessions)));
 
+/** The summary from rows already built, so a caller holding the rail doesn't build it twice. */
+export const leadSummaryOf = (
+  view: ConstellationView,
+  rows: ReadonlyArray<TaskRow>
+): LeadSummary => {
   if (rows.length === 0) return { ...EMPTY_LEAD_SUMMARY, pendingQuestion: pendingQuestionOf(view) };
   const play = inPlayOf(rows);
   const groups = cappedGroups(view.constellation, rows);

@@ -78,7 +78,8 @@ const AnswerField = ({
   );
 };
 
-const Question = (props: QuestionProps) => {
+/** One question with its Answer field (Mission Control's Task preview shows it too). */
+export const Question = (props: QuestionProps) => {
   const [answering, setAnswering] = useState(false);
   const { asked } = props;
 

@@ -4,6 +4,7 @@
  */
 import type { HarnessKind, Severity, TaskState } from "@polaris/protocol";
 import type { Attention } from "../../../constellation/model/look.ts";
+import { type AskedQuestion, leadQuestions } from "../../../constellation/model/questions.ts";
 import {
   type AttemptData,
   type BarPart,
@@ -16,7 +17,7 @@ import {
   type TaskRow,
 } from "../../../constellation/model/index.ts";
 import { countedTasks, factsFrom, railOf, type Sessions } from "../../constellation/rail.ts";
-import { leadSummary } from "../../constellation/summary.ts";
+import { leadSummaryOf } from "../../constellation/summary.ts";
 import {
   groupsOverflowLine,
   groupTally,
@@ -70,7 +71,14 @@ const COUNT_WORD: Readonly<Record<StripTone, string>> = {
 /** The strip's order (needs you, in review, working, blocked, done); waiting is left out. */
 const COUNTED: ReadonlyArray<StripTone> = ["needs-you", "review", "working", "blocked", "accepted"];
 
-const ATTENTION_TONES: ReadonlyArray<StripTone> = ["needs-you", "review", "working", "blocked"];
+/** A group's tally: what needs attention, and failed Tasks so a finished-looking group can't hide them. */
+const TALLY_TONES: ReadonlyArray<StripTone> = [
+  "needs-you",
+  "review",
+  "working",
+  "blocked",
+  "failed",
+];
 
 const countsOf = (
   tally: ReadonlyMap<StripTone, number>,
@@ -160,7 +168,8 @@ export const groupView = (line: GroupsLine): GroupView => {
     };
   }
 
-  const tally = countsOf(segmentTally(line), ATTENTION_TONES);
+  const tally = countsOf(segmentTally(line), TALLY_TONES);
+  const finished = line.total > 0 && line.done === line.total;
 
   return {
     kind: "group",
@@ -168,7 +177,10 @@ export const groupView = (line: GroupsLine): GroupView => {
     name: line.name,
     total: line.total,
     bar: groupBar(line),
-    tally: tally.length === 0 ? [{ tone: "accepted", text: groupTally(line) }] : tally,
+    tally:
+      tally.length > 0
+        ? tally
+        : [{ tone: finished ? "accepted" : "waiting", text: groupTally(line) }],
   };
 };
 
@@ -177,23 +189,33 @@ export interface InPlayView {
   readonly title: string;
   readonly glyph: TaskGlyphKind;
   readonly harness: HarnessKind | null;
-  /** The tab's words: "asks you", "handed to you", "in review", "blocked". */
+  /** The tab's words: "asks you", "handed to you", "in review", "blocked ← R3", "waiting". */
   readonly word: string;
   readonly needsYou: boolean;
 }
 
-const inPlayView = (task: InPlayTask, row: TaskRow | undefined): InPlayView => {
+/** The line's word agrees with its glyph: a worker still setting up is waiting, not working. */
+const wordOf = (task: InPlayTask, row: TaskRow | undefined, glyph: TaskGlyphKind): string => {
   const attention = row?.look.attention ?? null;
+
+  if (task.state === "needs-you" && attention !== null) return attentionWord(attention);
+
+  if (task.state === "working" && glyph === "waiting") return COUNT_WORD.waiting;
+
+  const on = task.state === "blocked" ? (row?.attempt?.blockedOn ?? []) : [];
+
+  return on.length === 0 ? IN_PLAY_WORD[task.state] : `${IN_PLAY_WORD.blocked} ← ${on.join(", ")}`;
+};
+
+export const inPlayView = (task: InPlayTask, row: TaskRow | undefined): InPlayView => {
+  const glyph = row?.look.glyph ?? "waiting";
 
   return {
     taskId: task.taskId,
     title: task.title,
-    glyph: row?.look.glyph ?? "waiting",
+    glyph,
     harness: row?.harness ?? null,
-    word:
-      task.state === "needs-you" && attention !== null
-        ? attentionWord(attention)
-        : IN_PLAY_WORD[task.state],
+    word: wordOf(task, row, glyph),
     needsYou: task.state === "needs-you",
   };
 };
@@ -226,7 +248,7 @@ export interface LeadPreview {
 export const leadPreview = (view: ConstellationView, sessions: Sessions): LeadPreview => {
   const rows = countedTasks(railOf(view, sessions));
   const byId = new Map(rows.map((r) => [r.task.id, r]));
-  const summary = leadSummary(view, sessions);
+  const summary = leadSummaryOf(view, rows);
   const tally = new Map<StripTone, number>();
 
   for (const row of rows)
@@ -259,12 +281,17 @@ export interface TaskPreview {
   readonly attempt: AttemptData | null;
   /** "CLAIM · HANDED TO YOU", "CLAIM · IN REVIEW", "WORKING". */
   readonly kicker: string;
+  /** Handed up and not yet approved: the user's to review. */
   readonly handed: boolean;
+  /** The user approved the Claim; the Lead merges it. */
+  readonly approved: boolean;
   /** "codex · gpt-6.2-sol · attempt 2 · 3f9c2e1" */
   readonly meta: string;
   readonly checks: ReadonlyArray<ReceiptView>;
   readonly notDone: ReadonlyArray<string>;
   readonly reason: string | null;
+  /** The worker's open question to the user (mcp__polaris__ask), answered here. */
+  readonly question: AskedQuestion | null;
   readonly actions: TaskActions;
 }
 
@@ -312,7 +339,9 @@ export const taskPreview = (
   if (row === undefined) return null;
   const { attempt } = row;
   const claim = attempt?.claim ?? null;
-  const handed = attempt?.state === "review" && attempt.handedUpAt != null;
+  const review = attempt?.state === "review";
+  const approved = review && attempt.approvedByUserAt != null;
+  const handed = review && !approved && attempt.handedUpAt != null;
 
   const meta = [
     row.actor,
@@ -325,10 +354,15 @@ export const taskPreview = (
     attempt,
     kicker: kickerOf(row, handed),
     handed,
+    approved,
     meta: meta.join(" · "),
     checks: claim === null ? [] : claim.receipts.map((r) => receiptView(r, facts)),
     notDone: claim?.notDone ?? [],
     reason: handed ? (attempt?.handedUpReason ?? null) : null,
+    question:
+      attempt === null
+        ? null
+        : (leadQuestions(view.constellation).find((q) => q.attemptId === attempt.id) ?? null),
     actions: actionsOf(attempt),
   };
 };
