@@ -1,14 +1,21 @@
 import type { Fetcher } from "./http";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import {
-  InstallationPublicKeys,
+  type InstallationPublicKeys,
   RegistrationDifficulty,
   type InstallationId,
 } from "@polaris/telemetry/identity";
 import { Schema } from "effect";
 import { sourceIdentity } from "../../../email/_lib/limiter";
 import type { Admission } from "./http";
-import { ADMIT, CLAIM_PROFILE, FINISH, REGISTER, RESERVE } from "./store-scripts";
+import {
+  ADMIT,
+  CLAIM_PROFILE,
+  FINISH,
+  REGISTER,
+  RESERVE,
+  registrationWindowDays,
+} from "./store-scripts";
 
 export type Dataset = "telemetry-reports" | "telemetry-crashes";
 
@@ -70,9 +77,20 @@ export interface ReleaseHistory {
   isFresh(): Promise<boolean>;
 }
 
-const Pin = Schema.Struct({ publicKeys: InstallationPublicKeys, registeredAt: Schema.Int });
+const Pin = Schema.Tuple([
+  Schema.Int,
+  Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)),
+  Schema.Array(Schema.Int),
+]);
 
-type Registration = typeof Pin.Type & { readonly registrationDay: string };
+type Registration = {
+  readonly keyDigest: string;
+  readonly registeredAt: number;
+  readonly registrationDay: string;
+};
+
+export const pinDigest = (keys: InstallationPublicKeys) =>
+  createHash("sha256").update(keys.ed25519).update(":").update(keys.mlDsa44).digest("base64url");
 
 const decodePin = Schema.decodeUnknownSync(Schema.fromJsonString(Pin), {
   onExcessProperty: "error",
@@ -86,12 +104,17 @@ const releaseRefreshKey = `${keyPrefix}:release-history:refresh`;
 
 const releaseRefreshSeconds = 300;
 
-const identityKey = (id: InstallationId) => `${keyPrefix}:registration:pin:${id}`;
+const registrationPrefix = `${keyPrefix}:registration:v2`;
 
-const pinIndex = `${keyPrefix}:registration:expiry`;
+const pinPrefix = `${registrationPrefix}:pin:`;
 
-// Older pins without an entry here are protected until they expire.
-const unprovenIndex = `${keyPrefix}:registration:unproven`;
+const identityKey = (id: InstallationId) => `${pinPrefix}${id}`;
+
+const pinIndex = `${registrationPrefix}:expiry`;
+
+const unprovenIndex = `${registrationPrefix}:unproven`;
+
+const confirmedIndex = `${registrationPrefix}:confirmed`;
 
 const reportKey = (r: Reservation) => `${keyPrefix}:${r.dataset}:${r.reportId}`;
 
@@ -105,7 +128,7 @@ const dayMs = 24 * hourMs;
 
 export const profileMinRegistrationAgeMs = 7 * dayMs;
 
-const pinLifetimeMs = 30 * dayMs;
+const pinLifetimeMs = registrationWindowDays * dayMs;
 
 function reservationBudgets(r: Reservation) {
   const global = `${keyPrefix}:budget:${r.dataset}:${minute(r.receivedAt)}`;
@@ -135,7 +158,7 @@ const flagResult = resultOf(Schema.Literals([0, 1]));
 const sourceLimits = { register: 60, reports: 240, profiles: 15, crashes: 60 } as const;
 
 const productionLimits = {
-  registrations: 25_000,
+  registrations: 250_000,
   registrationsPerNetworkDay: 120,
   registrationsFloodCeilingPerDay: 12_000,
   profilesPerDay: 128,
@@ -144,6 +167,8 @@ const productionLimits = {
   crashStacksPerInstallationDay: 5,
 };
 
+export type TelemetryLimits = Partial<typeof productionLimits>;
+
 type StoreConfig = {
   url: string;
   token: string;
@@ -151,7 +176,7 @@ type StoreConfig = {
   vercel: boolean;
   now?: () => number;
   fetcher?: Fetcher;
-  limits?: Partial<typeof productionLimits>;
+  limits?: TelemetryLimits;
 };
 
 export function upstashTelemetry({
@@ -212,9 +237,9 @@ export function upstashTelemetry({
       const { result } = getResult(await run(["GET", identityKey(id)]));
 
       if (result === null) return null;
-      const pin = decodePin(result);
+      const [registeredAt, keyDigest] = decodePin(result);
 
-      return { ...pin, registrationDay: day(pin.registeredAt) };
+      return { keyDigest, registeredAt, registrationDay: day(registeredAt) };
     },
     register: async (id, publicKeys, headers, provedBits) => {
       const time = now();
@@ -232,6 +257,7 @@ export function upstashTelemetry({
         `${todayKey}:hourly`,
         `${yesterdayKey}:hourly`,
         unprovenIndex,
+        confirmedIndex,
       ];
 
       return registerResult(
@@ -239,13 +265,16 @@ export function upstashTelemetry({
           REGISTER,
           keys,
           time + pinLifetimeMs,
-          JSON.stringify({ publicKeys, registeredAt: time }),
+          JSON.stringify([time, pinDigest(publicKeys), []]),
           budgets.registrationsPerNetworkDay,
           budgets.registrationsFloodCeilingPerDay,
           budgets.registrations,
           provedBits,
           Math.floor(time / hourMs) % 24,
-          (Math.floor(time / dayMs) + 2) * dayMs
+          (Math.floor(time / dayMs) + 2) * dayMs,
+          Math.floor(time / dayMs),
+          id,
+          pinPrefix
         )
       ).result;
     },
@@ -279,12 +308,15 @@ export function upstashTelemetry({
             identityKey(r.installationId),
             pinIndex,
             unprovenIndex,
+            confirmedIndex,
             ...reservationBudgets(r),
           ],
           r.digest,
           Number(confirmed),
           r.registeredAt,
-          r.renewRegistration ? now() + pinLifetimeMs : ""
+          r.renewRegistration ? now() + pinLifetimeMs : "",
+          r.installationId,
+          Math.floor(r.receivedAt / dayMs)
         )
       );
 
@@ -307,7 +339,8 @@ export function upstashTelemetry({
           digest,
           registeredAt,
           expiresAt,
-          budgets.profilesPerDay
+          budgets.profilesPerDay,
+          installationId
         )
       ).result;
     },
