@@ -4,19 +4,7 @@
  * number of Clients can attach at once, and a late attacher first gets the
  * recent scrollback replayed.
  *
- * Across a Daemon restart:
- * - **execve upgrade**: terminals keep running. Before the exec, each PTY
- *   master fd is kept open (close-on-exec cleared) and the shells stay our
- *   children (same PID). The new image re-adopts the master fd (read with
- *   `Bun.file(fd).stream()`, written with `writeSync`, resized with `stty` on
- *   the slave side) and reaps the shell itself. Scrollback and exit states
- *   travel in `~/.polaris/terminals-handoff.json`.
- * - **crash, service restart, reboot**: the PTY master closes with the
- *   process, so the shells get SIGHUP and the terminals end. Every open
- *   terminal is recorded in `~/.polaris/terminals.json`; the next Daemon
- *   lists those as ended (`endedBy: "daemon-restart"`), so a Client that
- *   re-attaches gets `Exit { code: null }` instead of NotFound, and can open
- *   a new terminal in the same `cwd`.
+ * Shells survive execve upgrades, but not crashes or service restarts. See README.md.
  */
 import { childEnv, repositoryEnv } from "../service/childEnv.ts";
 import { TraceRuntime } from "../traces/runtimeService.ts";
@@ -42,6 +30,11 @@ import { registerHandoffContributor, takeHandoff } from "../service/upgrade.ts";
 import { executableOf } from "../platform/executable.ts";
 import { killTree, killTreeSync } from "../platform/processes.ts";
 import { defaultShellArgv, programIn } from "./shell.ts";
+import {
+  prepareShellIntegration,
+  shellIntegrationEnabled,
+  shellLaunch,
+} from "./shellIntegration.ts";
 
 /** Scrollback kept per terminal for replay to late attachers. */
 export const SCROLLBACK_BYTES = 256 * 1024;
@@ -283,6 +276,7 @@ export interface TerminalsOptions {
    * upgrade either.
    */
   readonly stateDir: string | null;
+  readonly shellArgv?: typeof defaultShellArgv;
 }
 
 // ── PTY backends ───────────────────────────────────────────────────────────
@@ -442,7 +436,10 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
   Effect.gen(function* () {
     const traces = yield* Effect.serviceOption(TraceRuntime);
     const terminals = new Map<string, Live>();
-    const recordsFile = options.stateDir === null ? null : join(options.stateDir, "terminals.json");
+    const stateDir = options.stateDir;
+    const integration = prepareShellIntegration(stateDir);
+    const integrationEnabled = () => stateDir !== null && shellIntegrationEnabled(stateDir);
+    const recordsFile = stateDir === null ? null : join(stateDir, "terminals.json");
 
     const handoffFile =
       options.stateDir === null ? null : join(options.stateDir, "terminals-handoff.json");
@@ -690,10 +687,8 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
         },
       });
 
-      const argv =
-        openOptions.argv !== null && openOptions.argv.length > 0
-          ? [...openOptions.argv]
-          : defaultShellArgv();
+      const explicit = openOptions.argv?.length ? openOptions.argv : null;
+      const argv = explicit === null ? (options.shellArgv ?? defaultShellArgv)() : [...explicit];
 
       const id = TerminalId.make(`term_${randomUUID()}`);
       const cols = clampSize(openOptions.cols, 80);
@@ -718,19 +713,27 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
                   ...traceEndpointEnvironment(process.env),
                   ...traceEnv,
                 })
-              : childEnv({ ...process.env, ...colors, ...traceEnv });
+              : { ...process.env, ...colors, ...traceEnv };
 
           // By its absolute path; the gate's sh would report a missing one only in the terminal.
           const program = programIn(cwd, argv[0]!, env);
 
           if (program === null)
             throw Object.assign(new Error(`no such command: ${argv[0]}`), { code: "ENOENT" });
-          const command = [program, ...argv.slice(1)];
+
+          const launch = shellLaunch(
+            { command: [program, ...argv.slice(1)], env },
+            explicit === null,
+            integration,
+            integrationEnabled
+          );
+
+          const { command } = launch;
           const before = handoffFile === null || windows ? null : openFdsOrNull();
 
           const proc = Bun.spawn(gateSpawns ? [...SPAWN_GATE, ...command] : command, {
             cwd,
-            env,
+            env: childEnv(launch.env),
             stdio: spawnStdio(),
             terminal: {
               cols,
@@ -865,6 +868,9 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       ),
     });
   });
+
+export const terminalsLayer = (options: TerminalsOptions) =>
+  Layer.effect(Terminals, makeTerminalsWith(options));
 
 /** In-memory terminals, killed when this layer's scope closes. For tests and embedding. */
 export const makeTerminals = makeTerminalsWith({ stateDir: null });

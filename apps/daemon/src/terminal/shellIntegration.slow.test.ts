@@ -1,0 +1,261 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Effect, Stream } from "effect";
+import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
+import { childEnv } from "../service/childEnv.ts";
+import { hostSettings } from "../settings/index.ts";
+import { makeTerminalsWith, TerminalItem, type Terminals } from "./Terminals.ts";
+
+const mark = (value: string) => `\x1b]133;${value}\x07`;
+
+const buffer = (text: string, cursor: number) =>
+  `\x1b]6973;buffer;${cursor};${Buffer.from(text).toString("base64")}\x07`;
+
+const zsh = Bun.which("zsh");
+
+const bash = Bun.which("bash");
+
+const fish = Bun.which("fish");
+
+const withShell = async (
+  program: string,
+  run: (terminals: Terminals["Service"], root: string) => Effect.Effect<void, unknown, never>
+) => {
+  const root = newTempDir("polaris shell '");
+  const home = join(root, "home");
+  const rc = join(root, "custom zsh");
+  const nextRc = join(rc, "next");
+
+  const oldEnv = {
+    HOME: process.env.HOME,
+    ZDOTDIR: process.env.ZDOTDIR,
+    XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
+    XDG_DATA_HOME: process.env.XDG_DATA_HOME,
+    fish_features: process.env.fish_features,
+    BASH_SILENCE_DEPRECATION_WARNING: process.env.BASH_SILENCE_DEPRECATION_WARNING,
+    LC_ALL: process.env.LC_ALL,
+  };
+
+  try {
+    mkdirSync(home);
+    mkdirSync(nextRc, { recursive: true });
+    Object.assign(process.env, {
+      HOME: home,
+      ZDOTDIR: rc,
+      XDG_CONFIG_HOME: home,
+      XDG_DATA_HOME: home,
+      fish_features: "no-query-term",
+      BASH_SILENCE_DEPRECATION_WARNING: "1",
+      LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8",
+    });
+    writeFileSync(join(rc, ".zshenv"), 'FROM_RC=env; ZDOTDIR="$ZDOTDIR/next"; RCS_DIR=$ZDOTDIR\n');
+    writeFileSync(join(nextRc, ".zprofile"), "FROM_RC=$FROM_RC-profile\n");
+    writeFileSync(
+      join(nextRc, ".zshrc"),
+      'FROM_RC=$FROM_RC-rc; PROMPT="zsh-fixture> "; bindkey -e; precmd() { printf "[user-hook]"; }; false\n'
+    );
+    writeFileSync(join(nextRc, ".zlogin"), "FROM_RC=$FROM_RC-login\n");
+    writeFileSync(join(home, ".bash_profile"), 'FROM_RC=profile; source "$HOME/.bashrc"\n');
+    writeFileSync(join(home, ".bash_login"), "FROM_RC=wrong-profile\n");
+    writeFileSync(
+      join(home, ".bashrc"),
+      'FROM_RC=$FROM_RC-rc; PROMPT_COMMAND=fixture_prompt; fixture_prompt() { printf "[pc]"; PS1="bash-fixture> "; }; HISTFILE=/dev/null; false\n'
+    );
+    mkdirSync(join(home, "fish"));
+    writeFileSync(
+      join(home, "fish/config.fish"),
+      'set -g FROM_RC fish-config; function fish_prompt; printf "fish-fixture> "; end; false\n'
+    );
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const terminals = yield* makeTerminalsWith({
+          stateDir: root,
+          shellArgv: () => [program, "-l"],
+        });
+
+        yield* run(terminals, root);
+      }).pipe(Effect.scoped)
+    );
+  } finally {
+    for (const [key, value] of Object.entries(oldEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+
+    await removeTempDirSettled(root);
+  }
+};
+
+const interact = Effect.fnUntraced(function* (
+  terminals: Terminals["Service"],
+  cwd: string,
+  argv: Array<string> | null = null
+) {
+  const id = yield* terminals.open({ cwd, cols: 100, rows: 24, argv });
+  const decoder = new TextDecoder();
+  let output = "";
+  yield* terminals.attach(id).pipe(
+    Stream.runForEach((item) =>
+      Effect.sync(() =>
+        TerminalItem.match(item, {
+          Output: ({ data }) => {
+            output += decoder.decode(data, { stream: true });
+          },
+          Exit: ({ code }) => {
+            output += `<exit ${code}>`;
+          },
+        })
+      )
+    ),
+    Effect.forkChild
+  );
+
+  const waitFor = (text: string, from = 0) =>
+    Effect.gen(function* () {
+      for (let i = 0; i < 150; i++) {
+        if (output.includes(text, from)) return output.slice(from);
+        yield* Effect.sleep("20 millis");
+      }
+
+      throw new Error(`Missing ${JSON.stringify(text)} in ${JSON.stringify(output.slice(from))}`);
+    });
+
+  return {
+    send: (text: string) => terminals.input(id, new TextEncoder().encode(text)),
+    waitFor,
+    length: () => output.length,
+  };
+});
+
+const command = `printf 'VALUE=<%s>\\n' "$FROM_RC"`;
+
+const expectCommand = (output: string, value: string, done: string) => {
+  const start = output.indexOf(mark("C"));
+  const result = output.indexOf(`VALUE=<${value}>`);
+  const end = output.indexOf(mark(done));
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(result).toBeGreaterThan(start);
+  expect(end).toBeGreaterThan(result);
+  expect(output.indexOf(mark("A"), end)).toBeGreaterThan(end);
+};
+
+const checkEdits = (pty: Effect.Success<ReturnType<typeof interact>>) =>
+  Effect.gen(function* () {
+    const text = "é🙂";
+    yield* pty.send(text);
+    yield* pty.waitFor(buffer(text, 2));
+    yield* pty.send("\x1b[D");
+    yield* pty.waitFor(buffer(text, 1));
+    const offset = pty.length();
+    yield* pty.send("\x1b[C\x7f\x7f");
+    yield* pty.waitFor(buffer("", 0), offset);
+  });
+
+test.skipIf(process.platform === "win32" || !zsh)(
+  "zsh runs the four user startup files and reports Unicode edits and command boundaries",
+  () =>
+    withShell(zsh!, (terminals, root) =>
+      Effect.gen(function* () {
+        const pty = yield* interact(terminals, root);
+        const prompt = yield* pty.waitFor(mark("B"));
+        expect(prompt).toContain("[user-hook]");
+        expect(prompt).toContain(`${mark("A")}zsh-fixture> ${mark("B")}`);
+        yield* checkEdits(pty);
+        const offset = pty.length();
+        yield* pty.send(
+          `${command}; [[ $ZDOTDIR == "$RCS_DIR" && ! -v POLARIS_ZSH_ZDOTDIR ]] && (exit 7)\r`
+        );
+        expectCommand(yield* pty.waitFor(mark("B"), offset), "env-profile-rc-login", "D;7");
+      })
+    )
+);
+
+const checkBash = (program: string) =>
+  withShell(program, (terminals, root) =>
+    Effect.gen(function* () {
+      const pty = yield* interact(terminals, root);
+      const prompt = yield* pty.waitFor(mark("B"));
+      expect(prompt).toContain("[pc]");
+      expect(prompt).toContain(`${mark("A")}bash-fixture> ${mark("B")}`);
+      const offset = pty.length();
+      yield* pty.send(`${command}\r`);
+      expectCommand(yield* pty.waitFor(mark("B"), offset), "profile-rc", "D");
+    })
+  );
+
+test.skipIf(process.platform === "win32" || !bash)(
+  "bash runs the first login profile and keeps PROMPT_COMMAND",
+  () => checkBash(bash!)
+);
+
+test.skipIf(process.platform !== "darwin" || bash === "/bin/bash")(
+  "system bash uses command marks without PS0",
+  () => checkBash("/bin/bash")
+);
+
+const checkSilentRead = (pty: Effect.Success<ReturnType<typeof interact>>) =>
+  Effect.gen(function* () {
+    const offset = pty.length();
+    yield* pty.send(
+      "read -s -P 'silent-fixture> ' fixture_value; test \"$fixture_value\" = private-fixture\r"
+    );
+    const started = yield* pty.waitFor(mark("C"), offset);
+    yield* pty.waitFor("silent-fixture> ", offset + started.indexOf(mark("C")));
+    const reading = pty.length();
+    yield* pty.send("private-fixture\r");
+    const output = yield* pty.waitFor(mark("D;0"), reading);
+    expect(output).not.toContain("\x1b]6973;");
+    expect(output).not.toContain("private-fixture");
+  });
+
+test.skipIf(process.platform === "win32" || !fish)(
+  "fish keeps its config and marks commands, with edit reports only on fish 4+",
+  () =>
+    withShell(fish!, (terminals, root) =>
+      Effect.gen(function* () {
+        const pty = yield* interact(terminals, root);
+        const prompt = yield* pty.waitFor(mark("B"));
+        expect(prompt).toContain("fish-fixture> ");
+        expect(prompt).toContain(mark("A"));
+        const version = Bun.spawnSync([fish!, "--version"], { env: childEnv() }).stdout.toString();
+
+        const supportsEdits = !/^fish, version [1-3]\./.test(version);
+
+        if (supportsEdits) yield* checkEdits(pty);
+
+        const offset = pty.length();
+        yield* pty.send(`${command}; false\r`);
+        const result = yield* pty.waitFor(mark("D;1"), offset);
+        const nextPrompt = offset + result.indexOf(mark("D;1"));
+        yield* pty.waitFor(mark("B"), nextPrompt);
+        const output = yield* pty.waitFor(mark("C"), offset);
+        expectCommand(output, "fish-config", "D;1");
+
+        if (supportsEdits) yield* checkSilentRead(pty);
+        else expect(output).not.toContain("\x1b]6973;");
+      })
+    )
+);
+
+test.skipIf(process.platform === "win32" || !zsh)(
+  "turning off the Host setting and passing explicit argv both keep the original shell",
+  () =>
+    withShell(zsh!, (terminals, root) =>
+      Effect.gen(function* () {
+        const settings = hostSettings(join(root, "host-settings.json"));
+        const explicit = yield* interact(terminals, root, [zsh!, "-l"]);
+        settings.set("terminal.shellIntegration", false);
+        const disabled = yield* interact(terminals, root);
+
+        for (const pty of [explicit, disabled]) {
+          yield* pty.waitFor("zsh-fixture> ");
+          yield* pty.send(`${command}; exit\r`);
+          const output = yield* pty.waitFor("<exit 0>");
+          expect(output).toContain("VALUE=<env-profile-rc-login>");
+          expect(output).not.toContain("\x1b]133;");
+          expect(output).not.toContain("\x1b]6973;");
+        }
+      })
+    )
+);

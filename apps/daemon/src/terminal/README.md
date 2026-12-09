@@ -15,6 +15,16 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/resize/
 - **Handlers**: `TerminalRpcsLive` is a partial `DaemonRpcs` handler layer. It needs `Terminals`: `TerminalsDaemonLive` in `polaris serve` (recorded under `~/.polaris/`, handed across upgrades), `TerminalsLive` (in memory only) in tests. It also needs `EventStore`: a terminal whose cwd is inside a Review Checkout starts with `repositoryEnv` (`environment.ts`, docs/adr/0054-repository-code-gets-an-allowlisted-environment.md).
 - The login shell (`shell.ts`) comes from `userInfo().shell`, then `/etc/passwd`, then `$SHELL`, then `/bin/sh`. Bun reports `"unknown"` for the passwd shell in some containers (seen in Alpine and Debian), which is why the passwd file is read directly.
 
+## Shell Integration
+
+[ADR 0143](../../../../docs/adr/0143-command-completion-reads-the-prompt-through-shell-integration.md) adds Shell Integration to implicit zsh, bash and fish login shells. Explicit commands are untouched. The Host setting `terminal.shellIntegration` defaults on and applies to new Terminals; turning it off leaves the original argv and environment unchanged.
+
+- **zsh** temporarily redirects `ZDOTDIR` during startup. The shims source the user's `.zshenv`, `.zprofile`, `.zshrc` and `.zlogin` in order, including a `ZDOTDIR` changed by those files, and restore it. The added prompt, preexec and ZLE hooks emit command marks and edit reports.
+- **bash** reads `/etc/profile` and the first readable user login profile through `--rcfile`. Bash does not honor `--rcfile` itself in login mode, so the shell's `login_shell` flag and native logout hook are not set. Existing `PROMPT_COMMAND` entries are kept; bash-preexec takes its own hook arrays. Bash 3 leaves an unrelated DEBUG trap alone rather than replacing it to add command marks.
+- **fish** loads its usual config before `--init-command`. Polaris uses fish events for the agreed BEL-terminated prompt marks instead of the newer fish native marks, and wraps the existing left prompt to mark its end. Fish 4 and later report edits from a few stock bindings; customized bindings and fish 3's bindings are left alone. On those edits the Client can still read the line after OSC 133;B.
+
+The Daemon writes static shims at startup to a private, content-addressed directory under `POLARIS_HOME` (0700 directory, 0600 files). It falls back to the original shell if shims cannot be installed safely. Nothing is added to the user's startup files or the Daemon's idle loop. Running shells retain their hooks across an execve upgrade, and the previous shims remain available to shells still starting.
+
 ## Across Daemon restarts
 
 | Event | Terminals |

@@ -22,7 +22,7 @@ import {
   listenerFd,
   serveUpgrades,
 } from "../../service/upgrade.ts";
-import { type TerminalInfo, TerminalItem, Terminals, TerminalsDaemonLive } from "../Terminals.ts";
+import { terminalsLayer, type TerminalInfo, TerminalItem, Terminals } from "../Terminals.ts";
 
 const version = process.argv[process.argv.indexOf("--as") + 1] ?? "unknown";
 
@@ -59,7 +59,14 @@ type Reply = string | Info | ReadonlyArray<TerminalInfo> | BadRequest;
 const program = Effect.gen(function* () {
   const adopted = yield* adoptListener();
   // Built in this scope (after adopting the listener), as the Daemon's own layer.
-  const terminals = Context.get(yield* Layer.build(TerminalsDaemonLive), Terminals);
+  const shell = process.env.POLARIS_TEST_TERMINAL_SHELL;
+
+  const layer = terminalsLayer({
+    stateDir: paths().root,
+    shellArgv: () => [shell ?? "/bin/sh", "-l"],
+  });
+
+  const terminals = Context.get(yield* Layer.build(layer), Terminals);
 
   const read = (id: TerminalId) =>
     Effect.gen(function* () {
@@ -86,7 +93,9 @@ const program = Effect.gen(function* () {
   const handle = Request.match({
     info: () => Effect.succeed({ version, pid: process.pid, adopted: adopted !== null }),
     open: ({ cwd }) =>
-      terminals.open({ cwd, cols: 80, rows: 24, argv: ["/bin/sh"] }).pipe(Effect.orDie),
+      terminals
+        .open({ cwd, cols: 80, rows: 24, argv: shell === undefined ? ["/bin/sh"] : null })
+        .pipe(Effect.orDie),
     input: ({ id, text }) =>
       terminals.input(id, new TextEncoder().encode(text)).pipe(Effect.as("ok"), Effect.orDie),
     resize: ({ id, cols, rows }) =>

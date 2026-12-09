@@ -108,12 +108,12 @@ const waitFor = async (condition: () => boolean | Promise<boolean>, timeoutMs = 
   }
 };
 
-const readUntil = async (id: string, needle: string | RegExp) => {
+const readUntil = async (id: string, needle: string | RegExp, from = 0) => {
   let text = "";
   await waitFor(async () => {
     text = await call({ op: "read", id }, Schema.String);
 
-    return needle instanceof RegExp ? needle.test(text) : text.includes(needle);
+    return needle instanceof RegExp ? needle.test(text.slice(from)) : text.includes(needle, from);
   }).catch(() => {
     throw new Error(`timed out waiting for ${needle}; got ${JSON.stringify(text)}`);
   });
@@ -121,9 +121,14 @@ const readUntil = async (id: string, needle: string | RegExp) => {
   return text;
 };
 
-const start = async (version: string) => {
+const start = async (version: string, shell?: string) => {
   daemon = Bun.spawn([process.execPath, fixture, "--as", version], {
-    env: { ...process.env, POLARIS_HOME: home },
+    env: {
+      ...process.env,
+      POLARIS_HOME: home,
+      POLARIS_TEST_TERMINAL_SHELL: shell,
+      ZDOTDIR: home,
+    },
     stdio: ["ignore", "inherit", "inherit"],
   });
   await waitFor(() => existsSync(socketPath()) && runningDaemonPid() !== null);
@@ -139,8 +144,13 @@ describe("terminals across Daemon restarts", () => {
   posixTest("execve, which Windows upgrades don't use (ADR 0060)")(
     "an execve upgrade keeps the shell, its scrollback, input, resize and exit code",
     async () => {
-      await start("1.0.0");
+      const zsh = Bun.which("zsh");
+      const markedPrompt = "\x1b]133;B\x07";
+      await start("1.0.0", zsh ?? undefined);
       const id = await call({ op: "open", cwd: home }, Schema.String);
+
+      if (zsh !== null) await readUntil(id, markedPrompt);
+
       await call({ op: "input", id, text: "X=kept; echo ready-$$\n" }, Ok);
       const before = await readUntil(id, /ready-\d+/);
       const shellPid = before.match(/ready-(\d+)/)![1];
@@ -167,7 +177,13 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
       // Same terminal id, scrollback replayed, same shell with its variables.
       expect(await call({ op: "read", id }, Schema.String)).toContain(`ready-${shellPid}`);
       await call({ op: "input", id, text: "echo $X-after-$$\n" }, Ok);
-      await readUntil(id, `kept-after-${shellPid}`);
+      const after = await readUntil(id, `kept-after-${shellPid}`);
+
+      if (zsh !== null) {
+        const commandOutput = `\x1b]133;C\x07kept-after-${shellPid}`;
+        expect(after).toContain(commandOutput);
+        await readUntil(id, markedPrompt, after.indexOf(commandOutput) + commandOutput.length);
+      }
 
       await call({ op: "resize", id, cols: 100, rows: 40 }, Ok);
       await Bun.sleep(200); // the adopted PTY resizes through stty
