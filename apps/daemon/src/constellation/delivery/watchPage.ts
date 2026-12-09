@@ -11,7 +11,11 @@ export const WATCH_PROMPT_BYTES = 128 * 1024;
 const encodedBytes = (value: string) => Buffer.byteLength(JSON.stringify(value)) - 2;
 
 class PageBudget {
-  constructor(private left: number) {}
+  private left: number;
+
+  constructor(readonly capacity: number) {
+    this.left = capacity;
+  }
 
   take<T>(items: ReadonlyArray<T>, cost: (item: T) => number): T[] {
     const page: T[] = [];
@@ -59,15 +63,24 @@ interface PageInput {
   readonly steered: boolean;
 }
 
+const oversizedQuestionExcerpt = (text: string) =>
+  `${watchMessageExcerpt(text)} [Question text truncated]`;
+
 const questionItems = (record: ConstellationRecord, input: PageInput, budget: PageBudget) => {
   const items = input.pending.questions.map((question) => {
     const key = userQuestionKey(question.attemptId, question.question.id);
     const recovered = input.recovery?.questionKeys.has(key) === true;
+    const whole = watchQuestion(record, question, recovered);
 
-    return { key, recovered, text: watchQuestion(record, question, recovered) };
+    // Shorten only questions that cannot fit even on a page of their own.
+    const text =
+      entryBytes(whole, key) > budget.capacity
+        ? watchQuestion(record, question, recovered, oversizedQuestionExcerpt)
+        : whole;
+
+    return { key, recovered, text };
   });
 
-  // Leave a question owed if its full text cannot fit on this page.
   return budget.take(items, ({ key, text }) => entryBytes(text, key));
 };
 

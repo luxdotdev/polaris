@@ -80,6 +80,46 @@ test("a typed question that does not fit stays pending until a Watch renders it 
   );
 });
 
+test("a question too large for an empty Watch does not block the next question", async () => {
+  const w = world(":memory:", { canSteer: false });
+  const head = "Start of the rollout context. ";
+  const tail = " Should we proceed with the migration?";
+  const oversized = `${head}${"a".repeat(200 * 1024 - head.length - tail.length)}${tail}`;
+  const next = "Which backup should we use?";
+
+  await w.run(
+    Effect.gen(function* () {
+      yield* kickoff;
+      yield* ask("oversized-question", oversized);
+      yield* ask("normal-question", next);
+      const store = yield* EventStore;
+      yield* (yield* ConstellationDelivery).start();
+      yield* advance(0);
+      expect(watches(w)).toHaveLength(1);
+      const first = watches(w)[0]!.prompt;
+
+      expect(first).toContain(head);
+      expect(first).toContain(tail.trim());
+      expect(first).toContain("[Question text truncated]");
+      yield* finish(NAV, "completed", yield* now);
+      yield* advance(0);
+      const pages = watches(w);
+
+      expect(pages.length).toBeLessThanOrEqual(2);
+      expect(pages.some(({ prompt }) => prompt.includes(next))).toBe(true);
+
+      for (const { prompt } of pages)
+        expect(Buffer.byteLength(JSON.stringify(prompt))).toBeLessThanOrEqual(128 * 1024);
+
+      const record = (yield* store.model).constellations.get(CID);
+
+      if (record === undefined) throw new Error("Missing Constellation");
+
+      expect(pendingUserQuestions(record)).toEqual([]);
+    })
+  );
+});
+
 test("a Watch receipts only the bounded page of signals it renders", async () => {
   const w = world(":memory:", { canSteer: false });
   const labels = Array.from({ length: 1_500 }, (_, index) => `Budget item ${index}:`);
