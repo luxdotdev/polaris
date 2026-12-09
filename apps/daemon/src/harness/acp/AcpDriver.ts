@@ -16,12 +16,15 @@ import type { ToolServers } from "../toolServers.ts";
 import { type AgentConnection, spawnAgent } from "./AgentConnection.ts";
 import { bridgeFiles } from "./bridgeFiles.ts";
 import type { AcpHarness } from "./harnesses.ts";
+import type { PlanLimitReporter } from "../limits/PlanLimitReporter.ts";
 import { toModels } from "./models.ts";
+import { museLimitReader } from "./museLimits.ts";
 import { guardMuseWorkspace } from "./museMcp.ts";
 import type * as P from "./protocol.ts";
 
 export interface AcpDriverOptions extends ToolServers {
   readonly harness: AcpHarness;
+  readonly planLimits?: PlanLimitReporter["Service"];
   /** The Harness binary, looked up each time the agent starts (it may be installed later). */
   readonly binaryPath: () => string | null;
   /** Reported to the agent as `clientInfo.version`. */
@@ -62,6 +65,12 @@ export const makeAcpDriver = (
 ): Effect.Effect<HarnessDriver, never, Scope.Scope> =>
   Effect.gen(function* () {
     const { harness } = options;
+
+    const limits =
+      harness.kind === "muse" && options.planLimits !== undefined
+        ? museLimitReader(options.planLimits, yield* Effect.scope)
+        : undefined;
+
     const name = harnessEntry(harness.kind)?.name ?? harness.kind;
     const fail = (message: string) => new HarnessError({ harness: harness.kind, message });
 
@@ -191,7 +200,7 @@ export const makeAcpDriver = (
           yield* refusedMode(openOptions.permissionMode);
 
           return yield* openSession(
-            { harness, acquireAgent, sole, commands, bridge, toolServers },
+            { harness, acquireAgent, sole, commands, bridge, toolServers, limits },
             openOptions
           );
         }),
