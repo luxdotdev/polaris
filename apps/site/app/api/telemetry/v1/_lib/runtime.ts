@@ -28,11 +28,11 @@ function getR2(env: Env) {
   return { accountId, bucket, accessKeyId, secretAccessKey };
 }
 
-function getStore(env: Env, fetcher: Fetcher, now: () => number) {
+function getStore(env: Env, fetcher: Fetcher, now: () => number, sourceSecret = "") {
   const url = (env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL)?.trim();
   const token = (env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN)?.trim();
 
-  if (!url?.startsWith("https://") || !token) return null;
+  if (!url?.startsWith("https://") || !token || sourceSecret === token) return null;
 
   const profileLimit = env.TELEMETRY_PROFILE_DAILY_LIMIT?.trim() ?? "";
   const profilesPerDay = Number(profileLimit);
@@ -40,7 +40,15 @@ function getStore(env: Env, fetcher: Fetcher, now: () => number) {
   const limits =
     /^[1-9]\d{0,2}$/.test(profileLimit) && profilesPerDay <= 512 ? { profilesPerDay } : {};
 
-  return upstashTelemetry({ url, token, vercel: env.VERCEL === "1", now, fetcher, limits });
+  return upstashTelemetry({
+    url,
+    token,
+    sourceSecret,
+    vercel: env.VERCEL === "1",
+    now,
+    fetcher,
+    limits,
+  });
 }
 
 export function createTelemetryReleaseRefresh(env: Env, fetcher: Fetcher = fetch, now = Date.now) {
@@ -54,7 +62,8 @@ export function createTelemetryReleaseRefresh(env: Env, fetcher: Fetcher = fetch
 }
 
 export function createTelemetryRoutes(env: Env, fetcher: Fetcher = fetch, now = Date.now) {
-  const store = getStore(env, fetcher, now);
+  const sourceSecret = env.TELEMETRY_RATE_LIMIT_SECRET?.trim();
+  const store = sourceSecret && getStore(env, fetcher, now, sourceSecret);
 
   if (env.TELEMETRY_INGEST_ENABLED !== "1" || !store) {
     return { register: disabled, reports: disabled, profiles: disabled, crashes: disabled };

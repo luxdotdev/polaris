@@ -19,19 +19,31 @@ end
 
 export const ADMIT = `${counters}
 if full(KEYS[1], ARGV[1]) or full(KEYS[2], ARGV[2]) then return 0 end
-spend(KEYS[1], 120)
-spend(KEYS[2], 120)
+local expiry = (math.floor(tonumber(redis.call('TIME')[1]) / 60) + 2) * 60
+for i = 1, 2 do
+  if redis.call('INCR', KEYS[i]) == 1 then redis.call('EXPIREAT', KEYS[i], expiry) end
+end
 return 1
 `;
 
-// The registration history stores timestamps and per-day ordinals, never Installation IDs.
+// Registration history stores only counts by UTC hour, with a fixed UTC expiry.
 export const REGISTER = `${counters}
 if redis.call('EXISTS', KEYS[1]) == 1 then return 'existing' end
 if full(KEYS[3], ARGV[3]) or full(KEYS[4], ARGV[4]) then return 'limited' end
 
-local since = '(' .. ARGV[8]
-local today = redis.call('ZCARD', KEYS[5])
-local recent = today + redis.call('ZCOUNT', KEYS[6], since, '+inf')
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
+redis.call('ZREMRANGEBYSCORE', KEYS[7], '-inf', now)
+local toEvict = redis.call('ZCARD', KEYS[2]) - tonumber(ARGV[5]) + 1
+if toEvict > 0 and redis.call('ZCARD', KEYS[7]) < toEvict then return 'limited' end
+
+local hour = tonumber(ARGV[7])
+local recent = tonumber(redis.call('GET', KEYS[3]) or '0')
+local yesterday = redis.call('HGETALL', KEYS[6])
+for i = 1, #yesterday, 2 do
+  if tonumber(yesterday[i]) >= hour then recent = recent + tonumber(yesterday[i+1]) end
+end
 local required = ${INSTALLATION_POW_DIFFICULTY_BITS}
 local cap = ${MAX_REGISTRATION_POW_DIFFICULTY_BITS}
 local threshold = 8
@@ -41,20 +53,20 @@ while recent >= threshold and required < cap do
 end
 if tonumber(ARGV[6]) < required then return required end
 
-local clock = redis.call('TIME')
-local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
-redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
-local toEvict = redis.call('ZCARD', KEYS[2]) - tonumber(ARGV[5]) + 1
 if toEvict > 0 then
-  local oldest = redis.call('ZPOPMIN', KEYS[2], toEvict)
-  for i = 1, #oldest, 2 do redis.call('DEL', oldest[i]) end
+  local oldest = redis.call('ZPOPMIN', KEYS[7], toEvict)
+  for i = 1, #oldest, 2 do
+    redis.call('ZREM', KEYS[2], oldest[i])
+    redis.call('DEL', oldest[i])
+  end
 end
 
-local ordinal = spend(KEYS[3], 172800)
-spend(KEYS[4], 172800)
-redis.call('ZADD', KEYS[5], ARGV[7], ordinal)
-if today == 0 then redis.call('EXPIRE', KEYS[5], 172800) end
+redis.call('INCR', KEYS[3])
+redis.call('INCR', KEYS[4])
+redis.call('HINCRBY', KEYS[5], ARGV[7], 1)
+for i = 3, 5 do redis.call('PEXPIREAT', KEYS[i], ARGV[8]) end
 redis.call('ZADD', KEYS[2], ARGV[1], KEYS[1])
+redis.call('ZADD', KEYS[7], ARGV[1], KEYS[1])
 redis.call('SET', KEYS[1], ARGV[2], 'PXAT', ARGV[1])
 return 'new'
 `;
@@ -83,13 +95,14 @@ return 'new'
 export const FINISH = `${counters}${hasPin}
 if redis.call('GET', KEYS[1]) ~= 'p:' .. ARGV[1] then return 0 end
 if ARGV[2] == '0' then
-  refund(KEYS[4])
-  if KEYS[5] then refund(KEYS[5]) end
+  refund(KEYS[5])
+  if KEYS[6] then refund(KEYS[6]) end
   redis.call('DEL', KEYS[1])
   return 1
 end
 redis.call('SET', KEYS[1], 'c:' .. ARGV[1], 'KEEPTTL')
 if ARGV[4] ~= '' and pinMatches(KEYS[2], ARGV[3]) then
+  redis.call('ZREM', KEYS[4], KEYS[2])
   local prior = tonumber(redis.call('ZSCORE', KEYS[3], KEYS[2]) or '0')
   if prior < tonumber(ARGV[4]) then
     redis.call('ZADD', KEYS[3], ARGV[4], KEYS[2])

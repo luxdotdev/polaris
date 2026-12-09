@@ -90,13 +90,18 @@ const identityKey = (id: InstallationId) => `${keyPrefix}:registration:pin:${id}
 
 const pinIndex = `${keyPrefix}:registration:expiry`;
 
+// Older pins without an entry here are protected until they expire.
+const unprovenIndex = `${keyPrefix}:registration:unproven`;
+
 const reportKey = (r: Reservation) => `${keyPrefix}:${r.dataset}:${r.reportId}`;
 
 const minute = (time: number) => Math.floor(time / 60_000);
 
 const day = (time: number) => new Date(time).toISOString().slice(0, 10);
 
-const dayMs = 86_400_000;
+const hourMs = 3_600_000;
+
+const dayMs = 24 * hourMs;
 
 export const profileMinRegistrationAgeMs = 7 * dayMs;
 
@@ -142,6 +147,7 @@ const productionLimits = {
 type StoreConfig = {
   url: string;
   token: string;
+  sourceSecret: string;
   vercel: boolean;
   now?: () => number;
   fetcher?: Fetcher;
@@ -151,6 +157,7 @@ type StoreConfig = {
 export function upstashTelemetry({
   url,
   token,
+  sourceSecret,
   vercel,
   now = Date.now,
   fetcher = fetch,
@@ -176,7 +183,7 @@ export function upstashTelemetry({
   const sourceKey = (prefix: string, ip: string | undefined) =>
     ip === undefined
       ? "unknown"
-      : createHmac("sha256", token).update(`${prefix}:${ip}`).digest("hex");
+      : createHmac("sha256", sourceSecret).update(`${prefix}:${ip}`).digest("hex");
 
   const evalScript = (
     script: string,
@@ -211,9 +218,8 @@ export function upstashTelemetry({
     },
     register: async (id, publicKeys, headers, provedBits) => {
       const time = now();
-      const since = time - dayMs;
       const prefix = `${keyPrefix}:registration:day:${day(time)}`;
-      const previous = `${keyPrefix}:registration:day:${day(since)}`;
+      const previous = `${keyPrefix}:registration:day:${day(time - dayMs)}`;
       const network = sourceIdentity(headers, vercel)?.network;
       const todayKey = `${prefix}:network:${sourceKey(prefix, network)}`;
       const yesterdayKey = `${previous}:network:${sourceKey(previous, network)}`;
@@ -223,8 +229,9 @@ export function upstashTelemetry({
         pinIndex,
         todayKey,
         `${prefix}:total`,
-        `${todayKey}:history`,
-        `${yesterdayKey}:history`,
+        `${todayKey}:hourly`,
+        `${yesterdayKey}:hourly`,
+        unprovenIndex,
       ];
 
       return registerResult(
@@ -237,8 +244,8 @@ export function upstashTelemetry({
           budgets.registrationsFloodCeilingPerDay,
           budgets.registrations,
           provedBits,
-          time,
-          since
+          Math.floor(time / hourMs) % 24,
+          (Math.floor(time / dayMs) + 2) * dayMs
         )
       ).result;
     },
@@ -267,7 +274,13 @@ export function upstashTelemetry({
       const { result } = flagResult(
         await evalScript(
           FINISH,
-          [reportKey(r), identityKey(r.installationId), pinIndex, ...reservationBudgets(r)],
+          [
+            reportKey(r),
+            identityKey(r.installationId),
+            pinIndex,
+            unprovenIndex,
+            ...reservationBudgets(r),
+          ],
           r.digest,
           Number(confirmed),
           r.registeredAt,

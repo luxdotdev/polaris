@@ -74,6 +74,7 @@ const releaseEnv = { KV_REST_API_URL: redisUrl, KV_REST_API_TOKEN: "test-redis" 
 
 function lookup(fetcher: Fetcher, now: () => number) {
   const { releaseHistory } = upstashTelemetry({
+    sourceSecret: "test-source-secret",
     url: redisUrl,
     token: "test-redis",
     vercel: false,

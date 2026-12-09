@@ -14,6 +14,7 @@ import type {
 } from "../schema.ts";
 import type { SenderIdentity } from "./identity.ts";
 import { postRegistration, postTelemetry, type TelemetryFetch } from "./http.ts";
+import { queuedRegistration } from "./registration.ts";
 import { type QueuedReport, queuedReportKey, reportQueue } from "./queue.ts";
 
 export const HOUR_MS = 60 * 60 * 1000;
@@ -125,12 +126,17 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   const register = async (keys: InstallationKeyPair, signal: AbortSignal) => {
     if (identity.registered(keys.installationId)) return true;
 
+    const work = queuedRegistration(queue, keys, now, signal);
+
+    if (work.deferred) return false;
+
     const result = await postRegistration(
       request,
       options.registrationUrl ?? TELEMETRY_REGISTER_URL,
       keys,
       signal,
-      now
+      now,
+      work
     );
 
     if (signal.aborted) return false;

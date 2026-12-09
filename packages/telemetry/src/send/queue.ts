@@ -5,6 +5,8 @@ import {
   TELEMETRY_QUEUE_MAX_AGE_MS,
   TELEMETRY_QUEUE_MAX_BYTES,
 } from "../constants.ts";
+import { RegistrationDifficulty } from "../identity/difficulty.ts";
+import { InstallationId, InstallationProofOfWork } from "../identity/wire.ts";
 import { HeartbeatTelemetryReport, HourlyTelemetryReport, UtcHour } from "../schema.ts";
 import { readPrivateFile, replacePrivateFile } from "./files.ts";
 
@@ -28,7 +30,21 @@ export type QueuedReport = typeof QueuedReport.Type;
 
 const decodeQueuedReport = Schema.decodeUnknownSync(QueuedReport, { onExcessProperty: "error" });
 
+const Registration = Schema.Struct({
+  installationId: InstallationId,
+  pow: Schema.optionalKey(
+    Schema.Struct({
+      ...InstallationProofOfWork.fields,
+      difficultyBits: RegistrationDifficulty,
+    })
+  ),
+  retryAt: Schema.optionalKey(Schema.Int),
+});
+
+type Registration = typeof Registration.Type;
+
 const QueueState = Schema.Struct({
+  registration: Schema.optionalKey(Registration),
   reports: Schema.Array(QueuedReport),
   last: Schema.NullOr(
     Schema.Struct({ report: QueuedReport, sentAt: Schema.NullOr(Schema.String) })
@@ -108,6 +124,9 @@ export const reportQueue = (path: string) => {
 
   return {
     read,
+    saveRegistration: (registration: Registration, now: number) => {
+      persist(fit({ ...load(), registration }, now));
+    },
     enqueue: (input: QueuedReport, now: number) => {
       const report = decodeQueuedReport(input);
       const state = load();

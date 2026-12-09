@@ -4,7 +4,7 @@ import {
   REGISTRATION_POW_STATUS,
   RegistrationDifficulty,
 } from "../identity/difficulty.ts";
-import type { InstallationIdentityPublic } from "../identity/wire.ts";
+import type { InstallationIdentityPublic, InstallationProofOfWork } from "../identity/wire.ts";
 
 const notRegistered = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ code: Schema.Literal("not_registered") }))
@@ -121,18 +121,29 @@ const isRegistrationDifficulty = Schema.is(RegistrationDifficulty);
 
 type StrongerProof = { readonly outcome: "stronger-proof"; readonly bits: number };
 
-/** Register with the saved proof, retrying once with a bounded server-requested target. */
+interface RegistrationWork {
+  readonly savedProof: InstallationProofOfWork | undefined;
+  readonly solve: (bits: number) => Promise<InstallationProofOfWork | undefined>;
+}
+
+/** Diagnostics can register with the base proof; only the Report queue starts raised work. */
 export const postRegistration = async (
   request: TelemetryFetch,
   url: string,
   { installationId, publicKeys, pow }: InstallationIdentityPublic,
   signal: AbortSignal,
-  now: () => number
+  now: () => number,
+  work?: RegistrationWork
 ): Promise<DeliveryResult> => {
+  const proof = work?.savedProof ?? pow;
+
+  const body = (candidate: InstallationProofOfWork) =>
+    JSON.stringify({ installationId, publicKeys, pow: candidate });
+
   const first = await postJson<DeliveryResult | StrongerProof>(
     request,
     url,
-    JSON.stringify({ installationId, publicKeys, pow }),
+    body(proof),
     signal,
     (response) => {
       const bits = Number(response.headers.get(REGISTRATION_POW_HEADER));
@@ -140,7 +151,7 @@ export const postRegistration = async (
       if (
         response.status === REGISTRATION_POW_STATUS &&
         isRegistrationDifficulty(bits) &&
-        bits > pow.difficultyBits
+        bits > proof.difficultyBits
       )
         return { outcome: "stronger-proof", bits };
 
@@ -150,19 +161,10 @@ export const postRegistration = async (
 
   if (first.outcome !== "stronger-proof") return first;
 
-  try {
-    signal.throwIfAborted();
-    const { solveRegistrationProof } = await import("../identity/installation.ts");
-    const stronger = await solveRegistrationProof(publicKeys, first.bits, signal);
+  if (work === undefined || signal.aborted) return retry();
+  const stronger = await work.solve(first.bits);
 
-    return postTelemetry(
-      request,
-      url,
-      JSON.stringify({ installationId, publicKeys, pow: stronger }),
-      signal,
-      now()
-    );
-  } catch {
-    return retry();
-  }
+  return stronger === undefined
+    ? retry()
+    : postTelemetry(request, url, body(stronger), signal, now());
 };

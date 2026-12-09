@@ -26,8 +26,26 @@ test("telemetry is unavailable without a shared store rather than relying on eph
   for (const route of Object.values(routes)) expect((await route(inputRequest())).status).toBe(503);
 });
 
+test.each([undefined, "test-token"])(
+  "telemetry requires a rate-limit secret separate from the Redis token (%s)",
+  async (sourceSecret) => {
+    const { register } = createTelemetryRoutes(
+      {
+        TELEMETRY_INGEST_ENABLED: "1",
+        TELEMETRY_RATE_LIMIT_SECRET: sourceSecret,
+        KV_REST_API_URL: "https://redis.test",
+        KV_REST_API_TOKEN: "test-token",
+      },
+      async () => Response.json({ result: 1 })
+    );
+
+    expect((await register(inputRequest())).status).toBe(503);
+  }
+);
+
 test("an Upstash error is sanitized even when a backend includes the IP in its response", async () => {
   const store = upstashTelemetry({
+    sourceSecret: "test-source-secret",
     url: "https://redis.test",
     token: "test-token",
     vercel: true,
