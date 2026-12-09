@@ -300,15 +300,8 @@ export const translatorFor = (
     if (call === undefined) return;
     call.input = p.input;
 
-    // OpenCode's to-do tool is the plan of its Turn or Subagent, not a tool row.
-    if (call.name === TODOWRITE) {
-      const turnId = turnOf(scope);
-      const plan = plans.set(scope.own ? turnId : scope.subagentId, p.input);
-
-      if (plan !== null) emit(HarnessEvent.ItemUpdated({ turnId, item: plan, ...asking(scope) }));
-
-      return;
-    }
+    // OpenCode's to-do tool updates the Plan only after it succeeds, without a tool row.
+    if (call.name === TODOWRITE) return;
 
     if (call.name === "subagent")
       spawning.set(p.sessionID, [...(spawning.get(p.sessionID) ?? []), p.id]);
@@ -336,7 +329,16 @@ export const translatorFor = (
     if (call === undefined) return;
     calls.delete(key);
 
-    if (call.name === TODOWRITE) return;
+    if (call.name === TODOWRITE) {
+      if (rest.status !== "completed") return;
+      const turnId = turnOf(scope);
+      const plan = plans.set(scope.own ? turnId : scope.subagentId, call.input);
+
+      if (plan !== null) emit(HarnessEvent.ItemUpdated({ turnId, item: plan, ...asking(scope) }));
+
+      return;
+    }
+
     call.metadata = { ...call.metadata, ...p.metadata };
     completed(scope, toolCall(p.id, call, rest));
   };

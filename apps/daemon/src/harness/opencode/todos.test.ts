@@ -61,6 +61,35 @@ test("todowrite is the Turn's to-do list, completed with its last state, and no 
   expect(completed.map(planOf)).toEqual([plan("turn-1", 2)]);
 });
 
+test("a rejected todowrite does not replace the last successful list", async () => {
+  const { events } = await withSession(({ session, emit, waitFor }) =>
+    Effect.gen(function* () {
+      yield* session.sendTurn(turnInput("turn-1", "go"));
+      emit(
+        ev.started(),
+        ...ev.toolCalled("c1", "todowrite", {
+          todos: [{ content: "Accepted task", status: "in_progress" }],
+        }),
+        ev.toolSuccess("c1", "updated"),
+        ...ev.toolCalled("c2", "todowrite", {
+          todos: [{ content: "Rejected task", status: "pending" }],
+        }),
+        ev.toolFailed("c2", "permission.rejected", "Denied"),
+        ev.succeeded()
+      );
+      yield* waitFor("TurnEnded");
+    })
+  );
+
+  const accepted: Pick<Extract<TurnItem, { _tag: "Plan" }>, "id" | "steps"> = {
+    id: "plan:turn-1",
+    steps: [{ text: "Accepted task", status: "in-progress", detail: null }],
+  };
+
+  expect(ofTag(events, "ItemUpdated").map((e) => planOf(e.item))).toEqual([accepted]);
+  expect(ofTag(events, "ItemCompleted").map((e) => planOf(e.item))).toEqual([accepted]);
+});
+
 test("a Subagent's todowrite is its own list, completed when it ends", async () => {
   const child = eventsFor("ses_child");
 
