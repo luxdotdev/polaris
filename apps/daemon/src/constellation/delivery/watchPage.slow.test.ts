@@ -4,6 +4,7 @@ import {
   DomainEvent,
   encodeJsonFrame,
   HostStreamItem,
+  LEAD_QUESTION_ATTEMPT_ID,
   MessageTarget,
   SetConstellationStateAction,
   watchTriggered,
@@ -13,7 +14,7 @@ import { TestClock } from "effect/testing";
 import { C, CID, HOST } from "../../engine/constellation.testing.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import { commandId, NAV } from "../navigator/navigator.testing.ts";
+import { commandId, NAV, navigator } from "../navigator/navigator.testing.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationDelivery } from "./index.ts";
@@ -116,6 +117,40 @@ test("a question too large for an empty Watch does not block the next question",
       if (record === undefined) throw new Error("Missing Constellation");
 
       expect(pendingUserQuestions(record)).toEqual([]);
+    })
+  );
+});
+
+test("an oversized open context question does not hide a later escalation", async () => {
+  const w = world(":memory:", { canSteer: false });
+  const first = `First question context ${"a".repeat(200 * 1024)} Which migration window?`;
+  const second = "Which backup should we retain?";
+
+  await w.run(
+    Effect.gen(function* () {
+      yield* kickoff;
+      yield* ask("context-first", first);
+      yield* ask("context-second", second);
+      yield* (yield* ConstellationDelivery).start();
+      yield* advance(0);
+      expect(watches(w)).toHaveLength(1);
+      expect(watches(w)[0]?.prompt).toContain("Which migration window?");
+      expect(watches(w)[0]?.prompt).toContain(second);
+      yield* finish(NAV, "completed", yield* now);
+      yield* (yield* Constellations).command(
+        navigator,
+        commandId("escalate-second"),
+        C.Escalate.make({
+          constellationId: CID,
+          attemptId: LEAD_QUESTION_ATTEMPT_ID,
+          questionId: "q2",
+        })
+      );
+      yield* advance(2000);
+      expect(watches(w)).toHaveLength(2);
+      expect(watches(w)[1]?.prompt).toContain(
+        `questionId q2, blocking, escalated: only the user answers): ${second}`
+      );
     })
   );
 });

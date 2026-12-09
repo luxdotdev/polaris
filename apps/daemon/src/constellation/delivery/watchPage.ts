@@ -139,7 +139,7 @@ const contextQuestions = (record: ConstellationRecord, input: PageInput, budget:
   );
 
   return budget.take(
-    context.map((q) => watchQuestion(record, q)),
+    context.map((q) => watchQuestion(record, q, false, watchMessageExcerpt)),
     (text) => entryBytes(text)
   );
 };
