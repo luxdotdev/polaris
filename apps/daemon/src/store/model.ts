@@ -34,6 +34,7 @@ import {
   type WorkspaceId,
   type Worktree,
   type WorktreeId,
+  watchTriggered,
 } from "@polaris/protocol";
 
 import { emptyResources, foldResources, type ResourcesModel } from "../resources/model.ts";
@@ -315,7 +316,9 @@ const recordTurn =
 
       const kept = patchTurn(withAttempt, {
         userTurnNumber: known?.userTurnNumber ?? opened?.number ?? turn.userTurnNumber,
-        replyPreview: known?.replyPreview ?? turn.replyPreview,
+        replyPreview: watchTriggered(turn.trigger)
+          ? null
+          : (known?.replyPreview ?? turn.replyPreview),
         checkpointAfterCommit: checkpointCommit(turn, known),
         // Who sent it: the TurnStarted's Actor, kept through the Turn's later events.
         actor: known?.actor ?? actor ?? turn.actor,
@@ -349,7 +352,7 @@ const recordReply =
     const turn = record?.turns.find((t) => t.id === event.turnId && t.status === "working");
     const preview = text === null || turn === undefined ? null : replyPreview(text);
 
-    if (record === undefined || turn === undefined) return model;
+    if (record === undefined || turn === undefined || watchTriggered(turn.trigger)) return model;
 
     if (preview === null) {
       if (record.unpreviewedReply === turn.id || turn.replyPreview != null || text?.trim() === "")

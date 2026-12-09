@@ -22,7 +22,8 @@ Lead. [ADR 0130](0130-seats-hold-and-resume-on-plan-limits.md) chooses the fresh
 Constellation view. v1 has one Navigator per Constellation. When the Constellation finishes or
 is canceled, the Navigator becomes a plain session again.
 
-**What the user sees depends on how a Turn started.** A Turn the user starts shows as usual.
+**An attached Navigator speaks through a typed channel.** A Turn the user starts keeps its prompt
+and explicit updates and questions. The Navigator’s plain reply stays folded, even on that Turn.
 A routine Lead Turn joins the Navigator's digest instead of starting a Watch Turn. `status`
 shows the pending count. The next wake takes the pending Lead Turns, the last assistant message,
 and the changes since the previous watch. If no signal arrives, the first pending Turn sets a
@@ -57,8 +58,8 @@ finds no question records its disposition. If the preview omitted readable prose
 restores the reply's routine eligibility using its original end time. Markdown without readable
 text adds nothing. Startup only scans outstanding checks, in bounded batches.
 The check is conservative about losing questions: an occasional unnecessary wake is acceptable.
-A plain Lead keeps its existing way of asking the user. Watch Turns while attached reach the user
-only through `message_user`:
+A plain Lead keeps its existing way of asking the user. An attached Navigator reaches the user
+through Polaris questions and `message_user`:
 
 - `update`: shown in the transcript, with no notification.
 - `decision`: puts the Navigator in Needs You and notifies the user.
@@ -78,7 +79,9 @@ A routine Watch cannot send `notify`, even if the tool is listed in a cached cat
 never sends a generic Turn-ended alert; the released Navigator's final `notify` is the one
 outcome alert, keyed by its Turn ID even if retried just after that Turn ends.
 
-The rest folds into a disclosure. In Developer Mode, both full transcripts show. Session State
+Watch Turns fold into a disclosure. Navigator prose does not generate a reply preview. If it lists
+lettered or numbered choices, Polaris queues one private corrective Watch Turn telling it to re-ask
+with structured `options`; a corrective Turn cannot queue another. In Developer Mode, both full transcripts show. Session State
 stays truthful (Working during a Watch Turn), and only the view hides it.
 
 **The Navigator holds the user's intent, not their authority over approvals.** It answers

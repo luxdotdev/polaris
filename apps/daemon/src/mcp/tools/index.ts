@@ -316,7 +316,7 @@ export const constellationTools = (
       ? []
       : [profileTool(binding.sessionId, sessions, idsFor(commands))]),
     ...vulnerabilityTools({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions),
-    ...(options.visualize === false
+    ...(options.visualize === false || McpBinding.isAnyOf(["Navigator"])(binding)
       ? []
       : [visualizeTool(binding.sessionId, visualizationsFor(commands))]),
   ];

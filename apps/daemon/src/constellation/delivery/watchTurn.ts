@@ -129,14 +129,20 @@ const capture = Effect.fnUntraced(function* (
 
 type WatchSnapshot = NonNullable<Effect.Success<ReturnType<typeof capture>>>;
 
-interface FinalTriggerField {
+interface WatchTriggerFields {
   final?: true;
+  reask?: true;
 }
 
 interface RecoveryReceiptField {
   preparedRevision?: number;
   more?: true;
 }
+
+const coversReask = (record: ConstellationRecord, page: ReturnType<typeof watchPage>) =>
+  page.prefix.signalRevisions.some(
+    (revision) => record.watch?.signals.get(revision)?.cause === "Navigator re-ask"
+  );
 
 const startWatch = Effect.fnUntraced(function* (
   navigatorId: SessionId,
@@ -148,10 +154,12 @@ const startWatch = Effect.fnUntraced(function* (
   const id = record.graph.id;
   const leadTurnIds = page.prefix.turnEnds.map(({ turnId }) => turnId);
 
-  const triggerFields: FinalTriggerField = {};
+  const triggerFields: WatchTriggerFields = {};
   const receiptFields: RecoveryReceiptField = {};
 
   if (page.final) triggerFields.final = true;
+
+  if (!final && coversReask(record, page)) triggerFields.reask = true;
 
   if (recovery !== undefined) receiptFields.preparedRevision = recovery.revision;
 
@@ -239,6 +247,8 @@ const watch = Effect.fn("Constellation.deliverWatch")(function* (
     return null;
 
   if (route === "turn") return yield* startWatch(navigatorId, snapshot, page);
+
+  if (coversReask(record, page)) return null;
 
   const working =
     route === "steer" ? navigator?.turns.find((t) => t.status === "working") : undefined;

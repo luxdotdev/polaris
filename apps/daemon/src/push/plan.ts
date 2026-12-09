@@ -10,6 +10,7 @@ import {
   type ConstellationListings,
   constellationListings,
   foldConstellationListings,
+  isAttachedNavigator,
   navigatedLeads,
   requestNotifies,
   sessionNeedsYou,
@@ -225,6 +226,7 @@ const withTasks =
 const endTurn = (state: PlanState, turn: Turn, now: number): PlanState => {
   const quiet =
     !turnNotifies(state.quietLeads.has(turn.sessionId), watchTriggered(turn.trigger)) ||
+    (turn.status === "completed" && isAttachedNavigator(state.listings, turn.sessionId)) ||
     (state.digestTurns.has(turn.id) && turn.status === "completed") ||
     state.sessions.get(turn.sessionId)?.worker === true ||
     turn.idleCompaction === true;

@@ -672,6 +672,13 @@ export const mapGraphEvent = (
             return record(`NavigatorProseQuestion(${g.turns.id(message.detectedQuestion.turnId)})`);
           }
 
+          if (message.navigatorReask === true) {
+            if (message.by != null)
+              throw new Error("A Navigator re-ask note comes from the Daemon");
+
+            return record("NavigatorMessaged");
+          }
+
           if (message.by !== "lead") throw new Error("Only the Lead sends a Navigator message");
 
           return record("NavigatorMessaged");

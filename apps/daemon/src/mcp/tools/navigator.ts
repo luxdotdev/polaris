@@ -7,6 +7,7 @@ import {
   type ConstellationResult,
 } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
+import { hasProseChoices } from "../../constellation/navigator/proseQuestion.ts";
 import type { McpBinding } from "../binding.ts";
 import {
   type BoundTool,
@@ -162,9 +163,18 @@ export const navigatorTools = (
   ),
   define(
     "message_user",
-    "Reach the user. It is the only way out of a Watch Turn, where everything else you write stays folded away; a Turn the user started may use it too. kind update shows text in the transcript and notifies no one. kind decision puts you in Needs You, notifies the user with text and optional options [{label, description?}] as choices, and waits: the user's answer is this call's result.",
+    "Speak to the user; your plain Turn text stays folded, even when the user started the Turn. Use kind update for a quiet transcript update. Use kind decision to put a question in Needs You and wait for the user's answer. Put choices in options [{label, description?}], never lettered or numbered in text. Use escalate for an existing question from the Lead or a worker.",
     NavigatorMessageUser,
-    (input) => hooks.messageUser(input, context),
+    (input) =>
+      hasProseChoices(input.text)
+        ? Effect.fail(
+            rejection(
+              "E-PROSE-CHOICES",
+              "Choices in message text were not sent",
+              "Re-ask with message_user (kind decision). Put the question in text and each choice in options."
+            )
+          )
+        : hooks.messageUser(input, context),
     { mutates: true, revision: false }
   ),
   define(

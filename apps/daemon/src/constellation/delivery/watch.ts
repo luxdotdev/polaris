@@ -172,9 +172,15 @@ export const watchPrompt = (
   const title =
     input.final === true ? "the Constellation ended" : wake || "a question for the user";
 
-  const direct = signals.flatMap(({ text }) =>
-    text === undefined ? [] : [watchMessageExcerpt(text)]
+  const direct = signals.flatMap(({ cause, text }) =>
+    text === undefined || cause === "Navigator re-ask" ? [] : [watchMessageExcerpt(text)]
   );
+
+  const corrections = signals.flatMap(({ cause, text }) => {
+    if (cause !== "Navigator re-ask" || text === undefined) return [];
+
+    return [input.released === true ? "Navigator re-ask withdrawn on release." : text];
+  });
 
   const questions =
     input.questionLines ??
@@ -202,6 +208,7 @@ export const watchPrompt = (
     ...(wake === "" ? [] : [`Wake: ${wake}.`]),
     ...(questions.length === 0 ? [] : ["", "Questions waiting on the user:", ...questions]),
     ...(direct.length === 0 ? [] : ["Lead messages and questions from its Turn text:", ...direct]),
+    ...corrections,
     ...(input.signalLines ?? []),
     input.status,
     ...(input.replyLines ?? []),
@@ -210,6 +217,6 @@ export const watchPrompt = (
       ? "The Constellation ended. Write a short, self-contained outcome summary as your reply. Call notify exactly once with that outcome so the user receives it. You no longer act on the Constellation’s behalf."
       : input.released === true
         ? "More updates are owed. You no longer act on the Constellation’s behalf."
-        : "Next: answer what the user's instructions already settle, message the Lead if it needs steering, and tell the user only what needs them, with message_user.",
+        : "Next: answer what the user's instructions already settle, message the Lead if it needs steering, and tell the user only what needs them, with message_user. Put choices in options, not in your Turn text.",
   ].join("\n");
 };

@@ -27,6 +27,7 @@ import {
   ConstellationLiveness,
   type ConstellationLivenessService,
 } from "../constellation/liveness.ts";
+import { foldNavigatorReply, hasNavigatorChannel } from "../constellation/navigator/channel.ts";
 import { CommitIdentities } from "../coAuthors/identities.ts";
 import { LiveItem } from "../store/EventStore.ts";
 import { workingTurn } from "../store/model.ts";
@@ -219,28 +220,32 @@ const make = (
   const endsTurn = HarnessEvent.$is("TurnEnded");
   const endsSubagent = HarnessEvent.$is("SubagentEnded");
 
+  const publishDelta = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    event: HarnessEventOf<"ItemDelta">
+  ) {
+    // Drivers can emit text deltas before they identify their item (including assistant prose).
+    if (event.field === "text" && hasNavigatorChannel(yield* store.model, sessionId)) return;
+
+    yield* store.publishEphemeral(
+      LiveItem.Delta({
+        sessionId,
+        turnId: event.turnId,
+        itemId: event.itemId,
+        field: event.field,
+        text: redactText(event.text),
+        subagentId: event.subagentId ?? null,
+      })
+    );
+  });
+
   const onHarnessEvent = (
     sessionId: SessionId,
     entry: EventSource,
     event: HarnessEvent
   ): Effect.Effect<void, ServiceError> =>
-    // Deltas are most of what a Harness emits: publish them without the rest.
     isDelta(event)
-      ? Effect.suspend(() =>
-          entry.stopping
-            ? Effect.void
-            : store.publishEphemeral(
-                LiveItem.Delta({
-                  sessionId,
-                  turnId: event.turnId,
-                  itemId: event.itemId,
-                  field: event.field,
-                  // Only a secret whole within one delta; the completed item is redacted in full.
-                  text: redactText(event.text),
-                  subagentId: event.subagentId ?? null,
-                })
-              )
-        )
+      ? Effect.suspend(() => (entry.stopping ? Effect.void : publishDelta(sessionId, event)))
       : recorded(sessionId, entry, (at) => onHarnessRecord(sessionId, entry, event, at));
 
   const observed = (sessionId: SessionId, entry: EventSource, event: HarnessEvent) => {
@@ -296,11 +301,15 @@ const make = (
         Effect.suspend(() => {
           progress.get(sessionId)?.delete(e.item.id);
 
-          return rt.recordFor(sessionId, () => [
+          return rt.recordFor(sessionId, (_record, model) => [
             DomainEvent.cases.TurnItemCompleted.make({
               sessionId,
               turnId: e.turnId,
-              item: redact(patchBudgets.take(`${sessionId}:${e.turnId}`, e.item)),
+              item: foldNavigatorReply(
+                redact(patchBudgets.take(`${sessionId}:${e.turnId}`, e.item)),
+                model,
+                sessionId
+              ),
               subagentId: e.subagentId ?? null,
             }),
           ]);
@@ -397,18 +406,20 @@ const make = (
       Exited: (e) => onExited(sessionId, entry, e.error, at),
     }).pipe(Effect.asVoid);
 
-  const onItemUpdated = (sessionId: SessionId, event: HarnessEventOf<"ItemUpdated">) =>
-    Effect.suspend(() => {
-      const items = progress.get(sessionId) ?? new Map<string, Progress>();
-      const subagentId = event.subagentId ?? null;
-      const item = redact(event.item);
-      items.set(item.id, { turnId: event.turnId, item, subagentId });
-      progress.set(sessionId, items);
+  const onItemUpdated = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    event: HarnessEventOf<"ItemUpdated">
+  ) {
+    const items = progress.get(sessionId) ?? new Map<string, Progress>();
+    const subagentId = event.subagentId ?? null;
+    const item = foldNavigatorReply(redact(event.item), yield* store.model, sessionId);
+    items.set(item.id, { turnId: event.turnId, item, subagentId });
+    progress.set(sessionId, items);
 
-      return store.publishEphemeral(
-        LiveItem.ItemProgress({ sessionId, turnId: event.turnId, item, subagentId })
-      );
-    });
+    yield* store.publishEphemeral(
+      LiveItem.ItemProgress({ sessionId, turnId: event.turnId, item, subagentId })
+    );
+  });
 
   /** All seats go through the Session machine when a Plan Limit interrupts a Turn. */
   const limitOf = (sessionId: SessionId, event: HarnessEventOf<"TurnEnded">, at: string) =>

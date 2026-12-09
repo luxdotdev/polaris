@@ -55,7 +55,7 @@ const decodeText = Schema.decodeUnknownOption(MessageUserInput);
 
 type ToolCall = Extract<TurnItem, { readonly _tag: "ToolCall" }>;
 
-const isMessageUser = (item: TurnItem | null): item is ToolCall =>
+export const isMessageUser = (item: TurnItem | null): item is ToolCall =>
   item !== null &&
   Predicate.isTagged(item, "ToolCall") &&
   polarisTool(item.name) === "message_user";
@@ -70,8 +70,16 @@ export interface MessageToUser {
   readonly item: ItemView;
 }
 
-const textOf = (call: ToolCall): string =>
-  Option.match(decodeText(call.input), { onNone: () => "", onSome: (input) => input.text.trim() });
+export const messageUserItem = (call: ToolCall): ItemView | null => {
+  if (call.status !== "completed") return null;
+
+  const text = Option.match(decodeText(call.input), {
+    onNone: () => "",
+    onSome: (input) => input.text.trim(),
+  });
+
+  return text === "" ? null : { kind: "message", id: call.id, live: false, text };
+};
 
 /**
  * What the Navigator said to the user in a shown Turn (`message_user`, D5), as its replies: the
@@ -80,12 +88,9 @@ const textOf = (call: ToolCall): string =>
 export const messagesToUser = (group: TurnGroup): ReadonlyArray<MessageToUser> =>
   group.views.flatMap((view) =>
     viewItems(view).flatMap((item): Array<MessageToUser> => {
-      if (!isMessageUser(item) || item.status === "declined") return [];
-      const text = textOf(item);
+      const said = isMessageUser(item) ? messageUserItem(item) : null;
 
-      return text === ""
-        ? []
-        : [{ partId: view.turn.id, item: { kind: "message", id: item.id, live: false, text } }];
+      return said === null ? [] : [{ partId: view.turn.id, item: said }];
     })
   );
 

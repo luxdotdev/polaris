@@ -77,6 +77,21 @@ export const navigatedLeads = (listings: ConstellationListings): ReadonlySet<str
   return leads;
 };
 
+export const isAttachedNavigator = (
+  listings: ConstellationListings,
+  sessionId: string
+): boolean => {
+  for (const graph of listings.values())
+    if (
+      graph.navigatorSessionId === sessionId &&
+      graph.state !== "completed" &&
+      graph.state !== "archived"
+    )
+      return true;
+
+  return false;
+};
+
 export const requestNotifies = (quietLead: boolean, kind: ApprovalKind) =>
   !quietLead || kind !== "question";
 

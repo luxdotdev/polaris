@@ -3,7 +3,7 @@
  * prompt or what woke a Turn the Harness started, each item, and how it ended. Cached
  * per Turn view, so a streaming Turn rebuilds only its own rows each frame.
  */
-import type { TurnId, TurnItem } from "@polaris/protocol";
+import { type TurnId, TurnItem } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { entriesInStartOrder, type TurnEntry, type TurnView } from "../../../store/sessionModel.ts";
 import { quietOpening } from "./idleCompaction.ts";
@@ -12,6 +12,7 @@ import { completedItemView, isUserShell, liveItemView, type ShellView } from "./
 import { withLiveWell } from "./liveWell.ts";
 import { type Entry, groupItems } from "./runs.ts";
 import { subagentCard } from "./subagents.ts";
+import { isMessageUser, messageUserItem } from "./watchRuns.ts";
 import { noTitles, type SubagentTitles, withSubagentTitle } from "./subagentTitles.ts";
 
 /** Where a Daemon Turn sits in the Turn the UI shows. */
@@ -28,6 +29,7 @@ export interface Part {
   readonly isLast: boolean;
   /** The session's Subagents by handle: a message to one reads its title. */
   readonly titles?: SubagentTitles;
+  readonly inspectFolded?: boolean;
 }
 
 type ToolCallItem = Extract<TurnItem, { readonly _tag: "ToolCall" }>;
@@ -62,8 +64,22 @@ const shellOf = (view: TurnView): ShellView | null => {
   };
 };
 
+const channelItem = (entry: TurnEntry, inspectFolded: boolean) => {
+  const item = itemOf(entry);
+
+  if (isUserShell(item)) return null;
+
+  if (!inspectFolded && item !== null) {
+    if (TurnItem.guards.AssistantMessage(item) && item.folded === true) return null;
+
+    if (isMessageUser(item)) return messageUserItem(item);
+  }
+
+  return entryView(entry);
+};
+
 /** The Turn's items with each Subagent in place of the call that spawned it (else at the end). */
-const turnEntries = (view: TurnView, titles: SubagentTitles): ReadonlyArray<Entry> => {
+const turnEntries = (view: TurnView, part: Part): ReadonlyArray<Entry> => {
   const byParent = new Map(
     view.subagents.map((s) => [s.subagent.parentItemId ?? s.subagent.id, s])
   );
@@ -77,9 +93,11 @@ const turnEntries = (view: TurnView, titles: SubagentTitles): ReadonlyArray<Entr
   );
 
   // In the order the model started them (H2), so a running command stays where it began.
-  const items = entriesInStartOrder(view)
-    .filter((entry) => !isUserShell(itemOf(entry)))
-    .map((entry) => withSubagentTitle(entryView(entry), titles));
+  const items = entriesInStartOrder(view).flatMap((entry) => {
+    const item = channelItem(entry, part.inspectFolded === true);
+
+    return item === null ? [] : [withSubagentTitle(item, part.titles ?? noTitles)];
+  });
 
   const entries = groupItems(items).map((entry): Entry => {
     const sub = entry.kind === "item" ? byParent.get(entry.item.id) : undefined;
@@ -147,11 +165,7 @@ const liftSources = (entries: ReadonlyArray<Entry>) => {
 const itemRows = (view: TurnView, part: Part): ReadonlyArray<Row> => {
   const partId = view.turn.id;
 
-  const {
-    rest: entries,
-    carrier,
-    sources,
-  } = liftSources(turnEntries(view, part.titles ?? noTitles));
+  const { rest: entries, carrier, sources } = liftSources(turnEntries(view, part));
 
   const starts = itemStarts(view);
 
@@ -229,7 +243,7 @@ interface Cached {
 const cache = new WeakMap<TurnView, Cached>();
 
 const partKey = (part: Part) =>
-  `${part.turnId}:${part.number}:${part.opens}:${part.latest}:${part.isLast}:${part.titles?.key ?? ""}`;
+  `${part.turnId}:${part.number}:${part.opens}:${part.latest}:${part.isLast}:${part.inspectFolded === true}:${part.titles?.key ?? ""}`;
 
 /** One Daemon Turn's rows, open; the same array while its view and place are unchanged. */
 export const partRows = (view: TurnView, part: Part): ReadonlyArray<Row> => {

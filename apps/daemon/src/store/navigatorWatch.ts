@@ -96,7 +96,8 @@ export interface NavigatorSignal {
     | "handover"
     | "Lead message"
     | "Loop stopped"
-    | "apparent user question";
+    | "apparent user question"
+    | "Navigator re-ask";
   readonly at: string;
   readonly text?: string;
   readonly immediate?: boolean;
@@ -113,10 +114,13 @@ const signalOf = (event: ConstellationEvent, at: string): NavigatorSignal | null
 
   if (
     Predicate.isTagged(event, "OperatorMessageSent") &&
-    event.by === "lead" &&
-    Predicate.isTagged(event.target, "Navigator")
-  )
-    return { cause: "Lead message", at, text: event.text };
+    MessageTarget.guards.Navigator(event.target)
+  ) {
+    if (event.navigatorReask === true)
+      return { cause: "Navigator re-ask", at, text: event.text, immediate: true };
+
+    if (event.by === "lead") return { cause: "Lead message", at, text: event.text };
+  }
 
   return Predicate.isTagged(event, "QuestionEscalated") ||
     Predicate.isTagged(event, "ClaimHandedUp") ||

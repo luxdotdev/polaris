@@ -26,6 +26,8 @@ export const TurnTrigger = Schema.TaggedUnion({
     sinceRevision: Revision,
     /** A released Navigator's standalone outcome Turn (ADR 0124). */
     final: Schema.optionalKey(Schema.Boolean),
+    /** This Watch already gives the Navigator a chance to re-ask in the right channel. */
+    reask: Schema.optionalKey(Schema.Literal(true)),
   },
 });
 

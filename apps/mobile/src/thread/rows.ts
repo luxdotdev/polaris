@@ -21,7 +21,7 @@ import type { OutgoingSteer } from "./outbox.ts";
 import type { OutgoingSend } from "./sends.ts";
 import { runKind, runSummary, toolLabel } from "./steps.ts";
 import { type Visualization, visualizationOf } from "../visualization/model.ts";
-import { foldWatchTurns } from "./watch.ts";
+import { foldWatchTurns, isMessageUser, messageText } from "./watch.ts";
 
 /** What a finished Turn's long-press menu needs (MX-J). */
 export interface TurnFacts {
@@ -221,10 +221,11 @@ type Piece =
   | { readonly kind: "visualization"; readonly visualization: Visualization }
   | null;
 
-const pieceOf = (item: TurnItem): Piece =>
+const pieceOf = (item: TurnItem, inspectFolded: boolean): Piece =>
   Match.value(item).pipe(
     Match.tagsExhaustive({
-      AssistantMessage: ({ text }): Piece => ({ kind: "text", row: "reply", text }),
+      AssistantMessage: ({ text, folded }): Piece =>
+        folded === true && !inspectFolded ? null : { kind: "text", row: "reply", text },
       UserMessage: ({ text, attachments = [] }): Piece => ({ kind: "steered", text, attachments }),
       Error: ({ message }): Piece => ({ kind: "text", row: "error", text: message }),
       // Thinking stays out of the phone's thread.
@@ -232,6 +233,12 @@ const pieceOf = (item: TurnItem): Piece =>
       CommandExecution: commandStep,
       FileChange: fileStep,
       ToolCall: (call): Piece => {
+        if (!inspectFolded && isMessageUser(call)) {
+          const text = messageText(call);
+
+          return text === null ? null : { kind: "text", row: "reply", text };
+        }
+
         const visualization = visualizationOf(call);
 
         return visualization === null ? toolStep(call) : { kind: "visualization", visualization };
@@ -264,7 +271,7 @@ const settled = (piece: Piece, item: TurnItem): Piece => {
 };
 
 /** Its items in order, then what is still live, then text streaming into no item yet. */
-const placedOf = (entry: TurnEntry): ReadonlyArray<Placed> => {
+const placedOf = (entry: TurnEntry, inspectFolded: boolean): ReadonlyArray<Placed> => {
   const live = new Set(entry.live.map((item) => item.id));
   const items = [...entry.items, ...entry.live];
 
@@ -280,7 +287,8 @@ const placedOf = (entry: TurnEntry): ReadonlyArray<Placed> => {
 
   return [
     ...items.flatMap((item) => {
-      const piece = ended ? settled(pieceOf(item), item) : pieceOf(item);
+      const view = pieceOf(item, inspectFolded);
+      const piece = ended ? settled(view, item) : view;
 
       // A live item is still running whatever its status says: never folded.
       return piece === null ? [] : [{ id: item.id, item: live.has(item.id) ? null : item, piece }];
@@ -316,7 +324,8 @@ const segments = (placed: ReadonlyArray<Placed>) => {
 /** The rows of one opened Turn: its prompt, then its items, each run folded unless `isOpen`. */
 const openRows = (
   entry: TurnEntry,
-  isOpen: (runKey: string) => boolean
+  isOpen: (runKey: string) => boolean,
+  inspectFolded = false
 ): ReadonlyArray<ThreadRow> => {
   const { turn } = entry;
   const rows: Array<ThreadRow> = [];
@@ -380,7 +389,7 @@ const openRows = (
     );
   };
 
-  for (const segment of segments(placedOf(entry))) {
+  for (const segment of segments(placedOf(entry, inspectFolded))) {
     if ("one" in segment) {
       place(segment.one, true);
       continue;
@@ -499,12 +508,12 @@ const openRuns = (entry: TurnEntry, expanded: ReadonlySet<string>) => {
   return [...expanded].filter((key) => key.startsWith(prefix)).join("\n");
 };
 
-const cachedOpen = (entry: TurnEntry, expanded: ReadonlySet<string>) => {
-  const runs = openRuns(entry, expanded);
+const cachedOpen = (entry: TurnEntry, expanded: ReadonlySet<string>, inspectFolded: boolean) => {
+  const runs = `${inspectFolded}:${openRuns(entry, expanded)}`;
   const held = opened.get(entry);
 
   if (held !== undefined && held.runs === runs) return held.rows;
-  const rows = openRows(entry, (key) => expanded.has(key));
+  const rows = openRows(entry, (key) => expanded.has(key), inspectFolded);
   opened.set(entry, { runs, rows });
 
   return rows;
@@ -519,9 +528,10 @@ export const threadRows = (
   expanded: ReadonlySet<string>,
   unfold = false
 ): ReadonlyArray<ThreadRow> => {
-  const rowsOf = (entry: TurnEntry) => cachedOpen(entry, expanded);
+  const rowsOf = (entry: TurnEntry, inspectFolded = unfold) =>
+    cachedOpen(entry, expanded, inspectFolded);
 
-  return unfold ? turns.flatMap(rowsOf) : foldWatchTurns(turns, expanded, rowsOf);
+  return unfold ? turns.flatMap((entry) => rowsOf(entry)) : foldWatchTurns(turns, expanded, rowsOf);
 };
 
 /** Steers, then queued follow-ups, still on their way, oldest first, for the thread's foot. */

@@ -10,9 +10,14 @@ import type { ThreadRow } from "./rows.ts";
 
 const MESSAGE_USER = /^(?:mcp__polaris(?:_\d+)?__|polaris(?:_\d+)?\.)message_user$/;
 
+export const isMessageUser = (
+  item: TurnItem
+): item is Extract<TurnItem, { readonly _tag: "ToolCall" }> =>
+  Predicate.isTagged(item, "ToolCall") && MESSAGE_USER.test(item.name);
+
 /** What a `message_user` call said, or null for any other item. */
 export const messageText = (item: TurnItem): string | null => {
-  if (!Predicate.isTagged(item, "ToolCall") || !MESSAGE_USER.test(item.name)) return null;
+  if (!isMessageUser(item) || item.status !== "completed") return null;
   const text = Predicate.hasProperty(item.input, "text") ? item.input.text : null;
 
   return Predicate.isString(text) && text.trim() !== "" ? text : null;
@@ -54,7 +59,7 @@ const messageRows = (entry: TurnEntry): ReadonlyArray<ThreadRow> => {
 const groupRows = (
   group: ReadonlyArray<TurnEntry>,
   expanded: ReadonlySet<string>,
-  rowsOf: (entry: TurnEntry) => ReadonlyArray<ThreadRow>
+  rowsOf: (entry: TurnEntry, inspectFolded?: boolean) => ReadonlyArray<ThreadRow>
 ): ReadonlyArray<ThreadRow> => {
   const [first] = group;
 
@@ -70,14 +75,14 @@ const groupRows = (
     open,
   };
 
-  return [head, ...group.flatMap(open ? rowsOf : messageRows)];
+  return [head, ...group.flatMap((entry) => (open ? rowsOf(entry, true) : messageRows(entry)))];
 };
 
 /** Every Turn's rows in order, each run of Watch Turns behind its disclosure. */
 export const foldWatchTurns = (
   turns: ReadonlyArray<TurnEntry>,
   expanded: ReadonlySet<string>,
-  rowsOf: (entry: TurnEntry) => ReadonlyArray<ThreadRow>
+  rowsOf: (entry: TurnEntry, inspectFolded?: boolean) => ReadonlyArray<ThreadRow>
 ): ReadonlyArray<ThreadRow> => {
   const rows: Array<ThreadRow> = [];
   let group: Array<TurnEntry> = [];

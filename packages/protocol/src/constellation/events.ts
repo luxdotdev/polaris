@@ -245,6 +245,8 @@ export const constellationEventFields = {
     by: optionalNullable(Schema.Literals(["user", "lead", "navigator"])),
     /** The Daemon identified an unfiled user question in this ended Lead Turn. */
     detectedQuestion: Schema.optionalKey(Schema.Struct({ turnId: TurnId, endedAt: Timestamp })),
+    /** An internal correction for choices the Navigator put in Turn text. */
+    navigatorReask: Schema.optionalKey(Schema.Literal(true)),
     amend: Schema.optionalKey(Schema.Literal(true)),
   },
   WorkerInputDelivered: {

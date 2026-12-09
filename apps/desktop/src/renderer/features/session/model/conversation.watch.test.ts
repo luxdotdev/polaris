@@ -99,6 +99,29 @@ const texts = (rows: ReadonlyArray<Row>) =>
     return row.kind;
   });
 
+test("a user-started Navigator Turn keeps the prompt and the message_user update, not plain prose", () => {
+  const privateReply = I.AssistantMessage.make({
+    id: "private",
+    text: "A) Cedar\nB) Birch",
+    folded: true,
+  });
+
+  const turns = [view(0, [privateReply, said("update", "update", "The build passed.")])];
+
+  expect(texts(conversationRows({ turns, approvals: [] }))).toEqual([
+    "prompt",
+    "said: The build passed.",
+  ]);
+  expect(texts(conversationRows({ turns, approvals: [], developerMode: true }))).toContain(
+    "said: A) Cedar\nB) Birch"
+  );
+
+  const folds: Folds = { chosen: new Map([["t0", false]]), openFrom: "t0" };
+  expect(
+    conversationRows({ turns, approvals: [], folds }).find((r) => r.kind === "summary")
+  ).toMatchObject({ summary: "prompt 0" });
+});
+
 describe("a Navigator's Watch Turns fold into one disclosure per run", () => {
   test("each run is one row, and only what message_user said shows under it", () => {
     expect(texts(conversationRows({ turns, approvals: [], folds: allOpen }))).toEqual([
