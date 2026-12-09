@@ -17,11 +17,18 @@ export const DASHBOARDS = [
   { slug: "onboarding", title: "Onboarding" },
   { slug: "crashes", title: "Crashes" },
   { slug: "regressions", title: "Regressions" },
+  { slug: "stats", title: "Public stats" },
 ] as const;
 
 export type DashboardSlug = (typeof DASHBOARDS)[number]["slug"];
 
 export const dashboardPath = (slug: DashboardSlug): string => `/telemetry/${slug}`;
+
+/** Public stats keeps its own origin default (Both), so the dashboards' filters don't follow it. */
+const navHref = (slug: DashboardSlug, filters: DashboardFilters | null): string =>
+  slug === "stats" || filters === null
+    ? dashboardPath(slug)
+    : hrefWith(dashboardPath(slug), filters, {}, {});
 
 const ORIGIN_LABELS = { live: "Live", seed: "Seed", both: "Both" } as const;
 
@@ -52,6 +59,54 @@ export function Shell({
     hrefWith(path, filters, extra, changes);
 
   return (
+    <ShellFrame active={active} filters={filters} source={source}>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <Segments
+          label="Origin"
+          options={ORIGIN_CHOICES.map((origin) => ({
+            label: ORIGIN_LABELS[origin],
+            href: link({ origin }),
+            active: filters.origin === origin,
+          }))}
+        />
+        <Segments
+          label="Range"
+          options={RANGE_CHOICES.map((range) => ({
+            label: `${range} days`,
+            href: link({ range: String(range) }),
+            active: filters.range === range,
+          }))}
+        />
+        {channelFilter ? (
+          <Segments
+            label="Channel"
+            options={CHANNEL_CHOICES.map((channel) => ({
+              label: CHANNEL_LABELS[channel],
+              href: link({ channel }),
+              active: filters.channel === channel,
+            }))}
+          />
+        ) : null}
+      </div>
+      <main className="flex flex-col gap-2">{children}</main>
+    </ShellFrame>
+  );
+}
+
+/** The title and the dashboards' tabs, above whatever a page puts under them. */
+export function ShellFrame({
+  active,
+  filters,
+  source,
+  children,
+}: {
+  readonly active: DashboardSlug;
+  /** The current dashboard filters, which the other tabs keep. */
+  readonly filters: DashboardFilters | null;
+  readonly source: "axiom" | "fixtures" | null;
+  readonly children: ReactNode;
+}) {
+  return (
     <div className="bg-ground text-body text-text-default min-h-screen font-sans">
       <div className="mx-auto flex max-w-[1240px] flex-col gap-3 px-4 py-5 sm:px-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
@@ -71,7 +126,7 @@ export function Shell({
           {DASHBOARDS.map((dashboard) => (
             <a
               key={dashboard.slug}
-              href={hrefWith(dashboardPath(dashboard.slug), filters, {}, {})}
+              href={navHref(dashboard.slug, filters)}
               aria-current={dashboard.slug === active ? "page" : undefined}
               className={
                 dashboard.slug === active
@@ -83,35 +138,7 @@ export function Shell({
             </a>
           ))}
         </nav>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <Segments
-            label="Origin"
-            options={ORIGIN_CHOICES.map((origin) => ({
-              label: ORIGIN_LABELS[origin],
-              href: link({ origin }),
-              active: filters.origin === origin,
-            }))}
-          />
-          <Segments
-            label="Range"
-            options={RANGE_CHOICES.map((range) => ({
-              label: `${range} days`,
-              href: link({ range: String(range) }),
-              active: filters.range === range,
-            }))}
-          />
-          {channelFilter ? (
-            <Segments
-              label="Channel"
-              options={CHANNEL_CHOICES.map((channel) => ({
-                label: CHANNEL_LABELS[channel],
-                href: link({ channel }),
-                active: filters.channel === channel,
-              }))}
-            />
-          ) : null}
-        </div>
-        <main className="flex flex-col gap-2">{children}</main>
+        {children}
       </div>
     </div>
   );
