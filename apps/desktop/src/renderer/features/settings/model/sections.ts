@@ -126,6 +126,22 @@ const GROUPS: ReadonlyArray<GroupSource> = [
         ],
       },
       {
+        id: "terminal",
+        title: "Terminal",
+        blurb: "Command completion and shell integration in terminals.",
+        keywords: [
+          "shell",
+          "zsh",
+          "bash",
+          "fish",
+          "command completion",
+          "completion",
+          "shell integration",
+          "prompt",
+          "fig",
+        ],
+      },
+      {
         id: "traces",
         title: "Traces",
         blurb: "Where each workspace's traces go, and how commands run there are instrumented.",

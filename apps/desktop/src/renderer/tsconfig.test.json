@@ -6,7 +6,8 @@
     "**/*.test.tsx",
     "**/*.testing.ts",
     "**/*.testing.tsx",
-    "global.d.ts"
+    "global.d.ts",
+    "../../../../packages/command-completion/src/vendored.d.ts"
   ],
   "exclude": []
 }
