@@ -396,13 +396,15 @@ const eventLine = (record: ConstellationRecord, e: ConstellationEvent): string |
     LeadNotified: (x) =>
       `Digest ${x.steered ? "steered into your Turn" : "delivered"} · ${x.items.length} item(s)${x.audit === null ? "" : " · stall audit"}.`,
     OperatorMessageSent: (x) =>
-      `Message ${x.id} to ${Match.value(x.target).pipe(
-        Match.tag("Lead", () => "you"),
-        Match.tag("Navigator", () => "the Navigator"),
-        Match.tag("All", () => "all workers"),
-        Match.tag("Worker", (t) => task(t.attemptId)),
-        Match.exhaustive
-      )} · ${first(x.text)}.`,
+      x.navigatorReask === true
+        ? null
+        : `Message ${x.id} to ${Match.value(x.target).pipe(
+            Match.tag("Lead", () => "you"),
+            Match.tag("Navigator", () => "the Navigator"),
+            Match.tag("All", () => "all workers"),
+            Match.tag("Worker", (t) => task(t.attemptId)),
+            Match.exhaustive
+          )} · ${first(x.text)}.`,
     WorkerInputDelivered: () => null,
     OperatorMessageHeld: () => null,
     OperatorMessageRouted: () => null,

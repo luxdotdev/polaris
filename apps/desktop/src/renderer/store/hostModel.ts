@@ -8,6 +8,7 @@ import {
   constellationListings,
   foldConstellationListings,
   harnessTriggered,
+  isAttachedNavigator,
   navigatedLeads,
   turnNotifies,
   watchTriggered,
@@ -176,7 +177,7 @@ const onSession =
     updateSession({ model, sessionId, at, change });
 
 type TurnFacts = Pick<Turn, "id" | "sessionId" | "index" | "prompt" | "startedAt"> &
-  Partial<Pick<Turn, "trigger" | "userTurnNumber" | "replyPreview" | "idleCompaction">>;
+  Partial<Pick<Turn, "trigger" | "userTurnNumber" | "replyPreview" | "idleCompaction" | "status">>;
 
 /** The Daemon's user Turn (`session.user-turns`): a Turn with a higher number opens the next one. */
 const currentUserTurn = (session: SessionData, turn: TurnFacts): CurrentUserTurn | null => {
@@ -206,13 +207,15 @@ const onCompactionTurn = (turn: TurnFacts) =>
     },
   }));
 
-const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean) =>
+const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean, quietNavigator: boolean) =>
   onSession(turn.sessionId, (entry) => ({
     ...entry,
     lastTurnPreview: turn.prompt.slice(0, 140),
     lastTurnId: turn.id,
     watchTurn: watchTriggered(turn.trigger),
-    quietTurnEnd: ended && !turnNotifies(entry.quietLead === true, watchTriggered(turn.trigger)),
+    quietTurnEnd:
+      ended &&
+      (quietNavigator || !turnNotifies(entry.quietLead === true, watchTriggered(turn.trigger))),
     userTurn: !harnessTriggered(turn.trigger)
       ? { id: turn.id, startedAt: turn.startedAt, prompt: turn.prompt.slice(0, 140) }
       : entry.userTurn,
@@ -229,8 +232,16 @@ const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean) =>
     },
   }));
 
-const onTurn = (turn: TurnFacts, ended: boolean) =>
-  turn.idleCompaction === true ? onCompactionTurn(turn) : onUserOrHarnessTurn(turn, ended);
+const onTurn =
+  (turn: TurnFacts, ended: boolean): Fold =>
+  (model, at) => {
+    if (turn.idleCompaction === true) return onCompactionTurn(turn)(model, at);
+
+    const quietNavigator =
+      ended && turn.status === "completed" && isAttachedNavigator(model.listings, turn.sessionId);
+
+    return onUserOrHarnessTurn(turn, ended, quietNavigator)(model, at);
+  };
 
 const removeWorkspace =
   (workspaceId: string): Fold =>

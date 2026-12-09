@@ -13,6 +13,7 @@ import {
   type TurnId,
 } from "@polaris/protocol";
 import { Data, Effect, Predicate } from "effect";
+import { hasNavigatorChannel } from "../../constellation/navigator/channel.ts";
 import { ServiceError } from "../../services.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import { lastTurn, type ReadModel, workingTurn } from "../../store/model.ts";
@@ -105,6 +106,7 @@ const canNotify = (model: ReadModel, sessionId: SessionId) => {
   return (
     session !== undefined &&
     session.state !== "archived" &&
+    !hasNavigatorChannel(model, sessionId) &&
     agentNotifies(quietLead(model, sessionId), notifyTurn(model, sessionId)?.trigger)
   );
 };

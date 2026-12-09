@@ -473,6 +473,8 @@ export const TurnItem = Schema.TaggedUnion({
     id: Schema.String,
     text: Schema.String,
     startedAt,
+    /** Navigator prose is inspectable, but not a reply to the user. */
+    folded: Schema.optionalKey(Schema.Literal(true)),
     /** Set once the model call ends, when the Harness reports its usage. */
     stats: optionalNullable(ReplyStats),
   },

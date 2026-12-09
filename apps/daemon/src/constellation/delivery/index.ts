@@ -27,6 +27,7 @@ import { EventStore } from "../../store/EventStore.ts";
 import { UsageIndex } from "../../usage/index.ts";
 import { graphEvent, type ConstellationRecord } from "../../store/constellation.ts";
 import { checkLeadQuestions, LEAD_PROSE_BATCH } from "../navigator/proseBackstop.ts";
+import { reaskNavigator } from "../navigator/reask.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationLiveness } from "../liveness.ts";
 import { performHandover } from "../handover/index.ts";
@@ -484,12 +485,26 @@ const make = Effect.gen(function* () {
     if (batch.length > 0) yield* inspectLead(record, batch);
   });
 
+  const inspectNavigator = (
+    record: ConstellationRecord,
+    turn: Extract<DomainEvent, { _tag: "TurnEnded" }>["turn"]
+  ) =>
+    reaskNavigator(record, turn).pipe(
+      Effect.provideService(EventStore, store),
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not check the Navigator's reply for choices", cause)
+      )
+    );
+
   const onTurnEnded = Effect.fnUntraced(function* (
     turn: Extract<DomainEvent, { _tag: "TurnEnded" }>["turn"]
   ) {
     for (const record of (yield* store.model).constellations.values()) {
       if (record.graph.hostId === owner && record.watch?.proseCandidates.has(turn.id))
         yield* inspectLead(record, [turn.id]);
+
+      if (record.graph.hostId === owner && record.graph.navigatorSessionId === turn.sessionId)
+        yield* inspectNavigator(record, turn);
 
       if (turn.status === "failed")
         yield* settleFailedWorker(
@@ -563,6 +578,22 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const resumeNavigatorChecks = Effect.fnUntraced(function* () {
+    const { constellations, sessions } = yield* store.model;
+
+    for (const record of constellations.values()) {
+      const { hostId, navigatorSessionId } = record.graph;
+
+      if (hostId !== owner || navigatorSessionId == null) continue;
+
+      const turn = sessions
+        .get(navigatorSessionId)
+        ?.turns.findLast((candidate) => candidate.status === "completed");
+
+      if (turn !== undefined) yield* inspectNavigator(record, turn);
+    }
+  });
+
   const start = Effect.fn("ConstellationDelivery.start")(function* () {
     if (running) return;
     running = true;
@@ -595,6 +626,7 @@ const make = Effect.gen(function* () {
         } else {
           for (const record of (yield* store.model).constellations.values())
             yield* resumeProseChecks(record);
+          yield* resumeNavigatorChecks();
         }
 
         if (sequence === 0) yield* resumeDelivery();

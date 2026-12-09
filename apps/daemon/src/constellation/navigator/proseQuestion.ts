@@ -112,13 +112,12 @@ const option = (line: string, context: string) => {
   };
 };
 
-/** Best-effort detection of choices or a question that asks the user for a decision. */
-export const isProseUserQuestion = (text: string): boolean => {
+const detect = (text: string, questions: boolean): boolean => {
   let context = "";
   let previous: ReturnType<typeof option> = null;
 
   for (const line of proseLines(text)) {
-    if (addressesUser(line) || inlineChoice(line)) return true;
+    if ((questions && addressesUser(line)) || inlineChoice(line)) return true;
 
     if (line === "") continue;
     const entry = option(line, context);
@@ -139,3 +138,8 @@ export const isProseUserQuestion = (text: string): boolean => {
 
   return false;
 };
+
+/** Best-effort detection of choices or a question that asks the user for a decision. */
+export const isProseUserQuestion = (text: string): boolean => detect(text, true);
+
+export const hasProseChoices = (text: string): boolean => detect(text, false);

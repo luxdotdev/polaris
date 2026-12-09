@@ -77,7 +77,10 @@ const capture = Effect.fnUntraced(function* (
   const pending = watchPending(record);
   const final = pending.final !== null;
   const recovery = recoveryPrefix(record);
-  const canSteer = !final && recovery === undefined && (yield* effects.canSteer(navigatorId));
+  const reask = pending.signals.some(({ cause }) => cause === "Navigator re-ask");
+
+  const canSteer =
+    !final && !reask && recovery === undefined && (yield* effects.canSteer(navigatorId));
 
   // A held window leaves the digest unread until a Session event refreshes it.
   if (watchRoute(model.sessions.get(navigatorId), canSteer, final) === null) return null;
@@ -114,6 +117,7 @@ const capture = Effect.fnUntraced(function* (
     since,
     pending,
     final,
+    reask,
     recovery,
     canSteer,
     now: new Date(currentTime).toISOString(),
@@ -134,8 +138,9 @@ const capture = Effect.fnUntraced(function* (
 
 type WatchSnapshot = NonNullable<Effect.Success<ReturnType<typeof capture>>>;
 
-interface FinalTriggerField {
+interface WatchTriggerFields {
   final?: true;
+  reask?: true;
 }
 
 interface RecoveryReceiptField {
@@ -144,7 +149,7 @@ interface RecoveryReceiptField {
 
 const startWatch = Effect.fnUntraced(function* (navigatorId: SessionId, snapshot: WatchSnapshot) {
   const store = yield* EventStore;
-  const { record, pending, matches, since, final, canSteer, recovery, now, said } = snapshot;
+  const { record, pending, matches, since, final, reask, canSteer, recovery, now, said } = snapshot;
   const id = record.graph.id;
   const { turnIds: leadTurnIds } = pending;
   const summary = watchPrompt(recovery?.remainingRecord ?? record, { ...said, steered: false });
@@ -154,10 +159,12 @@ const startWatch = Effect.fnUntraced(function* (navigatorId: SessionId, snapshot
       ? summary
       : recoveredWatchPrompt(id, recovery, snapshot.message, summary);
 
-  const triggerFields: FinalTriggerField = {};
+  const triggerFields: WatchTriggerFields = {};
   const receiptFields: RecoveryReceiptField = {};
 
   if (final) triggerFields.final = true;
+
+  if (!final && reask) triggerFields.reask = true;
 
   if (recovery !== undefined) receiptFields.preparedRevision = recovery.revision;
 

@@ -148,9 +148,11 @@ export const watchPrompt = (
     input.final === true ? "the Constellation ended" : wake || "a question for the user";
 
   // All captured signals are receipted, so each text signal needs an excerpt here.
-  const direct = signals.flatMap(({ text }) =>
-    text === undefined ? [] : [watchMessageExcerpt(text)]
+  const direct = signals.flatMap(({ cause, text }) =>
+    text === undefined || cause === "Navigator re-ask" ? [] : [watchMessageExcerpt(text)]
   );
+
+  const notes = signals.find(({ cause }) => cause === "Navigator re-ask")?.text;
 
   const questions = record.graph.openQuestions.filter((q) => q.question.to === "user");
 
@@ -179,6 +181,7 @@ export const watchPrompt = (
     "",
     ...(wake === "" ? [] : [`Wake: ${wake}.`]),
     ...(direct.length === 0 ? [] : ["Lead messages and questions from its Turn text:", ...direct]),
+    ...(notes === undefined || input.final === true ? [] : [notes]),
     input.status,
     ...(questions.length === 0
       ? []
@@ -193,6 +196,6 @@ export const watchPrompt = (
     "",
     input.final === true
       ? "The Constellation ended. Write a short, self-contained outcome summary as your reply. Call notify exactly once with that outcome so the user receives it. You no longer act on the Constellation’s behalf."
-      : "Next: answer what the user's instructions already settle, message the Lead if it needs steering, and tell the user only what needs them, with message_user.",
+      : "Next: answer what the user's instructions already settle, message the Lead if it needs steering, and tell the user only what needs them, with message_user. Put choices in options, not in your Turn text.",
   ].join("\n");
 };

@@ -58,6 +58,25 @@ test("previewless apparent questions wake without admitting a routine digest end
   ]);
 });
 
+test("an internal re-ask supplies a Watch signal without a Lead question", async () => {
+  const reask = E.OperatorMessageSent.make({
+    ...graph,
+    id: "navigator-reask",
+    authority: "conversation",
+    target: MessageTarget.cases.Navigator.make({}),
+    text: "Use message_user with structured options.",
+    navigatorReask: true,
+  });
+
+  const start = batch([...started, attached]);
+  const receipt = batch(watch("correction", [], true, time));
+
+  await expectVerdicts([
+    ["no trigger", trace([start, receipt]), false],
+    ["re-ask note", trace([start, batch([reask]), receipt]), true],
+  ]);
+});
+
 test("late Navigator receipts only promote the matching empty Lead end", async () => {
   const empty = E.TurnEnded.make({
     replyPreviewKnown: true,

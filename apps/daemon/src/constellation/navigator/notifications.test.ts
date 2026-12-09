@@ -6,7 +6,7 @@ import { C, CID } from "../../engine/constellation.testing.ts";
 import { notifier } from "../../mcp/sessions/notify.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationDelivery } from "../delivery/index.ts";
-import { finish, world } from "../delivery/testing.ts";
+import { finish, send, world } from "../delivery/testing.ts";
 import { clock, commandId, LEAD, NAV, navigated } from "../delivery/watch.testing.ts";
 import { Constellations } from "../service.ts";
 
@@ -46,6 +46,31 @@ test("direct notify cannot bypass the Navigator from its Lead or a routine Watch
       });
 
       expect(events).toEqual([]);
+    })
+  );
+});
+
+test("notify cannot bypass message_user on a user-started Navigator Turn", async () => {
+  await world().run(
+    Effect.gen(function* () {
+      yield* navigated;
+      yield* send(NAV, "How is the work going?");
+      const store = yield* EventStore;
+      yield* notifier(store).notify(
+        NAV,
+        { title: "Update", body: "Direct notification" },
+        commandId()
+      );
+      const { sequence } = yield* store.model;
+
+      expect(
+        yield* store.readEvents({
+          after: 0,
+          upTo: sequence,
+          sessionId: NAV,
+          eventTypes: ["SessionNotified"],
+        })
+      ).toEqual([]);
     })
   );
 });
