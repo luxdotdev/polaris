@@ -195,7 +195,6 @@ const lowUsage = (scene: (typeof LOW_USAGE_SCENES)[number]): SessionModel => {
 
 const SCENES = {
   session: planning,
-  "todos-antigravity": todosAntigravity,
   items: itemsScene,
   tools: toolsScene,
   approval,
@@ -229,6 +228,7 @@ const SCENES = {
   "traces-output": tracesOutput,
   shared,
   "shared-recall": sharedRecall,
+  "todos-antigravity": todosAntigravity,
   "low-usage": () => lowUsage("low-usage"),
   "low-usage-context": () => lowUsage("low-usage-context"),
   "low-usage-status": () => lowUsage("low-usage-status"),
@@ -268,6 +268,7 @@ const SCENE_NAMES = [
   "traces-output",
   "shared",
   "shared-recall",
+  "todos-antigravity",
   ...LOW_USAGE_SCENES,
   "new",
   "new-docs",
