@@ -1,12 +1,13 @@
 {
   "": {
-    "hash": "bd9e975aac176ad8",
+    "hash": "85ae91d56b22484e",
     "questions": [
       "review agent changes on my phone",
-      "read a diff on iphone",
-      "can I review pull requests in the mobile app",
-      "approve code changes from my phone",
-      "follow a big multi-agent job on mobile"
+      "can i review pull requests on mobile",
+      "accept a worker's claim from iphone",
+      "see a diff on the mobile app",
+      "follow a multi agent run on the go",
+      "what are findings and severity in mobile review"
     ]
   },
   "the-review-tab": {

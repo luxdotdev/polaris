@@ -1,4 +1,4 @@
-An agent says that the migration worked. Before you accept the change, you want to see the rows. Data, Traces and Requests let you check what the code did, not only what the agent says that it did:
+An agent says that the migration worked. Before you accept the change, you want to see the rows. Data, Traces and Requests let you check what the code did:
 
 - **Data** (<Kbd>⌘4</Kbd>) queries the databases that the code uses.
 - **Traces** (<Kbd>⌘5</Kbd>) follows one request through the app as a trace.
@@ -89,7 +89,7 @@ Requests is an HTTP client inside the checkout. Polaris saves each request in a 
 | <Kbd>⌘↵</Kbd> | Send the request. |
 | <Kbd>⌘S</Kbd> | Save the request. |
 
-Polaris sends each request from the host of the checkout, not from your Mac. Thus `localhost` means the host. For each send, Polaris records the response, the timing, who sent the request and the trace that the request started. The send log keeps every send, so you can examine a send or send it again.
+Polaris sends each request from the host of the checkout, so `localhost` means that host. For each send, Polaris records the response, the timing, who sent the request and the trace that the request started. The send log keeps every send, so you can examine a send or send it again.
 
 The figure below shows a saved request and its send. Choose the environment and who sends the request. The `dev` environment points to the host itself. The `staging` environment points to another server, so an agent's send waits for your approval.
 

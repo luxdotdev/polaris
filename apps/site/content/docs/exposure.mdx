@@ -51,7 +51,7 @@ In the app, the route's detail also has <Ui>Open in Edit</Ui> for its handler, <
 
 ## Code says vs probe says
 
-A probe's answer outranks the code. The code can only suggest. A guard's name, such as `requireAuth`, or a handler that reads a session is a hint, not proof. Only Next.js middleware that Polaris can read completely makes the code say "signed in". A session cookie proves nothing either, because anyone can send one.
+A probe's answer outranks the code. The code can only suggest. A guard's name, such as `requireAuth`, or a handler that reads a session is only a hint. Only Next.js middleware that Polaris can read completely makes the code say "signed in". A session cookie proves nothing either, because anyone can send one.
 
 Step through the cases to see where each route lands:
 

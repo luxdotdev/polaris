@@ -1,21 +1,18 @@
 /** Pieces the claim and stats sheets share (Paper MX-AA, MX-AB): the kicker head and close. */
-import { mobileFont } from "@polaris/ui/tokens";
 import type { ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { themedStyles, useTheme } from "../../theme/index.ts";
-import { CHROME_TEXT_SCALE } from "../../theme/textScale.ts";
+import { SectionHeader } from "../../typography/SectionHeader.tsx";
 
-/** Mono caps over the sheet's subject ("CLAIM · B3 · ATTEMPT 2"), with a dot before it if given. */
+/** The header over the sheet's subject ("Claim · B3 · attempt 2"), after a dot if given. */
 export const Kicker = ({ text, dot }: { readonly text: string; readonly dot?: string }) => {
   const styles = useStyles();
 
   return (
     <View style={styles.kickerRow}>
       {dot === undefined ? null : <View style={[styles.dot, { backgroundColor: dot }]} />}
-      <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.kicker}>
-        {text.toUpperCase()}
-      </Text>
+      <SectionHeader>{text}</SectionHeader>
     </View>
   );
 };
@@ -57,14 +54,6 @@ export const SheetHead = ({
 const useStyles = themedStyles((colours) => ({
   kickerRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    color: colours.textSubtle,
-  },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   subject: { flex: 1, minWidth: 0, gap: 4 },
   close: {

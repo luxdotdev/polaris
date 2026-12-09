@@ -5,7 +5,7 @@ import type { AccountsConfig } from "../config.ts";
 import type { Database } from "../db/index.ts";
 import { oauthClient } from "../db/oauth.ts";
 import { escape, html, startSignIn } from "../server/pages.ts";
-import { OAUTH_CONSENT_PATH, OAUTH_SIGN_IN_PATH } from "./plugin.ts";
+import { ACCESS_TOKEN_TTL_S, OAUTH_CONSENT_PATH, OAUTH_SIGN_IN_PATH } from "./plugin.ts";
 import { listAgents, revokeAgent } from "./store.ts";
 
 const REMOTE_AGENTS_PATH = "/remote-agents";
@@ -60,8 +60,67 @@ const answerConsent = async (config: AccountsConfig, auth: Auth, request: Reques
   });
 };
 
-/** The client as the consent page shows it: its own name beside the host it is really served from. */
-const clientCard = async (db: Database, clientId: string, redirectUri: string | null) => {
+export interface ConsentView {
+  readonly name: string;
+  readonly host: string;
+  readonly logo: string | null;
+  readonly redirectUri: string | null;
+  readonly login: string;
+  readonly gateways: readonly string[];
+  /** Whether the authorization asked for `offline_access`, the only way it gets a refresh token. */
+  readonly renews: boolean;
+}
+
+/** True when a space-separated OAuth `scope` asks for `offline_access`. */
+export const asksOffline = (scope: string | null) =>
+  (scope ?? "").split(" ").includes("offline_access");
+
+const TOKEN_MINUTES = ACCESS_TOKEN_TTL_S / 60;
+
+const TOKEN_LINGERS =
+  "the access token it already holds keeps working until it expires, plus a short allowance for clock differences. Agent sessions it started keep running.";
+
+const WEB_SCHEMES = new Set(["http:", "https:"]);
+
+/** Where the browser goes after Connect or Cancel: a web host, an app on this computer, or a scheme's app. */
+const returnsTo = (redirectUri: string | null) => {
+  if (redirectUri === null || !URL.canParse(redirectUri)) return "";
+  const back = new URL(redirectUri);
+
+  if (!WEB_SCHEMES.has(back.protocol))
+    return `<p>After you choose, this browser opens an app that handles <strong>${escape(back.protocol)}</strong> links.</p>`;
+
+  const where = LOOPBACK.has(back.hostname)
+    ? `an app on this computer (<strong>${escape(back.host)}</strong>)`
+    : `<strong>${escape(back.host)}</strong>`;
+
+  return `<p>After you choose, this browser goes back to ${where}.</p>`;
+};
+
+/** Names each gateway host in bold: "a", "a and b", "a, b and c". */
+const listed = (hosts: readonly string[]) => {
+  const bold = hosts.map((host) => `<strong>${escape(host)}</strong>`);
+  const last = bold.pop();
+
+  return bold.length === 0 ? (last ?? "") : `${bold.join(", ")} and ${last}`;
+};
+
+const gatewayReads = (gateways: readonly string[]) =>
+  gateways.length === 0
+    ? "<p>Its calls and their results pass through the Polaris gateway, which can read them.</p>"
+    : `<p>Its calls and their results pass through the Polaris gateway, so ${listed(gateways)} can read them.</p>`;
+
+const tokenLife = (renews: boolean) =>
+  renews
+    ? `<p>Its access token lasts ${TOKEN_MINUTES} minutes, and the agent can renew it without asking you again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: it can't renew its access after that, and ${TOKEN_LINGERS}</p>`
+    : `<p>Its access token lasts ${TOKEN_MINUTES} minutes; after that the agent has to connect again. Disconnect it any time on <a href="${REMOTE_AGENTS_PATH}">Remote agents</a>: ${TOKEN_LINGERS}</p>`;
+
+/** The consent page's body: the client by its own name beside its real host, the gateway and the token's life. */
+export const consentBody = (view: ConsentView) =>
+  `${view.logo === null ? "" : `<img src="${escape(view.logo)}" alt="" width="48" height="48" referrerpolicy="no-referrer">`}<h1>Connect ${escape(view.name)} to Polaris?</h1><p>From <strong>${escape(view.host)}</strong>. The name is the agent's own; check the address.</p><p>Signed in as @${escape(view.login)}.</p><p>This agent can start and follow agent sessions on the hosts where you turned remote agents on.</p>${gatewayReads(view.gateways)}${tokenLife(view.renews)}${returnsTo(view.redirectUri)}<form method="post"><button name="action" value="accept">Connect</button><button name="action" value="deny">Cancel</button></form>`;
+
+/** The client as the consent page shows it, or undefined when it isn't registered. */
+const clientOf = async (db: Database, clientId: string) => {
   const [client] = await db
     .select({ name: oauthClient.name, icon: oauthClient.icon })
     .from(oauthClient)
@@ -69,19 +128,19 @@ const clientCard = async (db: Database, clientId: string, redirectUri: string | 
 
   if (client === undefined) return undefined;
   const host = hostOf(clientId);
-  const back = redirectUri === null || !URL.canParse(redirectUri) ? null : new URL(redirectUri);
-  const logo = client.icon?.startsWith("https://") === true ? client.icon : null;
 
-  const returns =
-    back === null
-      ? ""
-      : LOOPBACK.has(back.hostname)
-        ? "<p>It finishes in an app on this computer.</p>"
-        : back.host === host
-          ? ""
-          : `<p>It finishes at <strong>${escape(back.host)}</strong>.</p>`;
+  return {
+    name: client.name ?? host,
+    host,
+    logo: client.icon?.startsWith("https://") === true ? client.icon : null,
+  };
+};
 
-  return `${logo === null ? "" : `<img src="${escape(logo)}" alt="" width="48" height="48" referrerpolicy="no-referrer">`}<h1>Connect ${escape(client.name ?? host)} to Polaris?</h1><p>From <strong>${escape(host)}</strong>. The name is the agent's own; check the address.</p>${returns}`;
+/** The hosts of every requested resource, deduplicated; every configured one when none is named. */
+export const gatewaysOf = (resources: readonly string[], configured: readonly string[]) => {
+  const requested = resources.length === 0 ? configured : resources;
+
+  return [...new Set(requested.map(hostOf).filter((host) => host !== ""))];
 };
 
 /** `/oauth/consent`: names the client, its host and the gateway; a POST records the answer. */
@@ -95,18 +154,45 @@ const consentPage = async (
   if (request.method === "POST") return answerConsent(config, auth, request, url);
   const session = await auth.api.getSession({ headers: request.headers });
   const query = url.searchParams;
-  const card = await clientCard(db, query.get("client_id") ?? "", query.get("redirect_uri"));
+  const client = await clientOf(db, query.get("client_id") ?? "");
 
-  if (session === null || card === undefined) return startAgain();
-  const gateway = hostOf(query.get("resource") ?? config.mcpResources[0] ?? null);
+  if (session === null || client === undefined) return startAgain();
 
   return html(
     "Connect a remote agent",
-    `${card}<p>Signed in as @${escape(session.user.login)}.</p><p>This agent can start and follow agent sessions on the hosts where you turned remote agents on, and <strong>${escape(gateway)}</strong> can read what it sends and receives.</p><form method="post"><button name="action" value="accept">Connect</button><button name="action" value="deny">Refuse</button></form>`
+    consentBody({
+      ...client,
+      redirectUri: query.get("redirect_uri"),
+      login: session.user.login,
+      gateways: gatewaysOf(query.getAll("resource"), config.mcpResources),
+      renews: asksOffline(query.get("scope")),
+    })
   );
 };
 
 const when = (date: Date | null) => (date === null ? "never" : date.toISOString().slice(0, 10));
+
+interface AgentRow {
+  readonly agentId: string;
+  readonly clientId: string;
+  readonly name: string;
+  readonly connectedAt: Date | null;
+  readonly lastUsedAt: Date | null;
+}
+
+/** The remote agents page's body: each agent with Disconnect, or the empty state. */
+export const agentsBody = (login: string, agents: readonly AgentRow[]) => {
+  const rows = agents.map(
+    (agent) =>
+      `<li><strong>${escape(agent.name)}</strong> <span class="subtle">${escape(hostOf(agent.clientId))}</span><br><span class="subtle">Connected ${when(agent.connectedAt)} · last used ${when(agent.lastUsedAt)}</span><form method="post"><button name="agent" value="${escape(agent.agentId)}">Disconnect</button></form></li>`
+  );
+
+  return `<h1>Remote agents</h1><p>Signed in as @${escape(login)}.</p>${
+    rows.length === 0
+      ? "<p>No remote agents are connected.</p>"
+      : `<ul>${rows.join("")}</ul><p class="subtle">A disconnected agent can't renew its access, and ${TOKEN_LINGERS}</p>`
+  }`;
+};
 
 /** `/remote-agents`: the person's connected Remote Agents, each with Disconnect. */
 const agentsPage = async (config: AccountsConfig, auth: Auth, db: Database, request: Request) => {
@@ -124,19 +210,7 @@ const agentsPage = async (config: AccountsConfig, auth: Auth, db: Database, requ
 
   const agents = await listAgents(db, session.user.id);
 
-  const rows = agents.map(
-    (agent) =>
-      `<li><strong>${escape(agent.name)}</strong> <span class="subtle">${escape(hostOf(agent.clientId))}</span><br><span class="subtle">Connected ${when(agent.connectedAt)} · last used ${when(agent.lastUsedAt)}</span><form method="post"><button name="agent" value="${escape(agent.agentId)}">Disconnect</button></form></li>`
-  );
-
-  return html(
-    "Remote agents",
-    `<h1>Remote agents</h1><p>Signed in as @${escape(session.user.login)}.</p>${
-      rows.length === 0
-        ? "<p>No remote agents are connected.</p>"
-        : `<ul>${rows.join("")}</ul><p class="subtle">A disconnected agent stops within 15 minutes.</p>`
-    }`
-  );
+  return html("Remote agents", agentsBody(session.user.login, agents));
 };
 
 /**

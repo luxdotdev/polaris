@@ -66,7 +66,13 @@ export const Evidence = ({
     ),
     Reasoned: () => (
       <section className="flex flex-col gap-2" aria-label="Evidence">
-        <Kicker>Evidence · reasoned from the code</Kicker>
+        <Kicker
+          trailing={
+            <span className="text-caption text-text-subtle shrink-0">Reasoned from the code</span>
+          }
+        >
+          Evidence
+        </Kicker>
         <p className="text-body text-text-default">{v.attackScenario}</p>
         <p className="text-caption text-text-subtle">
           Nothing shows it happening yet: a failing test or a reproduction would make it Proved.

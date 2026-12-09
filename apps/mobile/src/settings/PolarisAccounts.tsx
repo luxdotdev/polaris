@@ -4,7 +4,7 @@
  * names their own server. GitHub accounts for pull requests are a separate thing.
  */
 import type { DeviceSignIn } from "@polaris/client/accounts";
-import { mobileFont, mobileType } from "@polaris/ui/tokens";
+import { mobileType } from "@polaris/ui/tokens";
 import { ActionSheetIOS, Alert, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import {
   type AccountRow,
@@ -14,6 +14,7 @@ import {
 } from "../accounts/index.ts";
 import { useTheme } from "../theme";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 const report = (title: string) => (failure: string | null) => {
   if (failure !== null) Alert.alert(title, failure);
@@ -177,14 +178,9 @@ export const PolarisAccountsPanel = ({ accounts }: { readonly accounts: PolarisA
 
   return (
     <View style={[styles.panel, { backgroundColor: colours.panel, borderColor: colours.hairline }]}>
-      <Text
-        style={[styles.kicker, { color: colours.textSubtle }]}
-        accessibilityRole="header"
-        accessibilityLabel="Polaris accounts"
-        maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-      >
-        POLARIS ACCOUNTS
-      </Text>
+      <SectionHeader style={styles.kicker} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        Polaris accounts
+      </SectionHeader>
       {rows.map((row) => (
         <Line
           key={row.id}
@@ -221,14 +217,7 @@ export const PolarisAccountsPanel = ({ accounts }: { readonly accounts: PolarisA
 
 const styles = StyleSheet.create({
   panel: { borderRadius: 22, borderWidth: 1, paddingHorizontal: 12, paddingTop: 12 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    paddingHorizontal: 4,
-  },
+  kicker: { paddingHorizontal: 4 },
   row: {
     flexDirection: "row",
     alignItems: "center",

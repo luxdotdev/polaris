@@ -1,7 +1,6 @@
 import { links, site } from "../components/links";
 import {
   EmailButton,
-  EmailLink,
   EmailNote,
   EmailScene,
   EmailShell,
@@ -18,19 +17,10 @@ export function DownloadEmail() {
       <EmailScene />
       <EmailTitle>Polaris for Mac</EmailTitle>
       <EmailText>
-        Here&apos;s the download you asked for. Open this email on your Mac to install Polaris.
+        Here is the download link you asked for. Open this email on your Mac to install Polaris.
       </EmailText>
       <EmailButton href={`${site.origin}${links.download}`}>Download for macOS</EmailButton>
       <EmailNote>For Macs with Apple silicon.</EmailNote>
-      <EmailText>
-        Polaris runs Claude Code and Codex side by side, on your Mac or any machine you can reach
-        over SSH. It shows what every agent is doing, calls you only when one is stuck, and puts the
-        riskiest changes first.
-      </EmailText>
-      <EmailText>
-        It&apos;s free and open source:{" "}
-        <EmailLink href={links.source}>view the source on GitHub</EmailLink>.
-      </EmailText>
     </EmailShell>
   );
 }

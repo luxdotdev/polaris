@@ -15,7 +15,7 @@ export const NoServices = ({ workspace }: { readonly workspace: string }) => (
       <p className="text-caption text-text-default">
         No recognised web framework was found in this checkout.
       </p>
-      <div className="bg-well ring-hairline rounded-row flex flex-col gap-2 px-3 py-2.5 ring-1 ring-inset">
+      <div className="bg-well rounded-row flex flex-col gap-2 px-3 py-2.5">
         <Kicker>Recognised frameworks</Kicker>
         <p className="text-code-inline text-text-default font-mono">
           {RECOGNISED.map((f) => FRAMEWORKS[f]).join(" · ")}

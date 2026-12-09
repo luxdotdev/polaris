@@ -1,15 +1,16 @@
 /**
  * The task sheet (Paper MX-Z): a tapped star's task as a one-column instrument layout, with
- * status, attempt, claim and worker readouts, then Open worker and Review claim.
+ * status, attempt, claim and worker as hairline-divided key-value rows, then the actions.
  */
-import { mobileFont } from "@polaris/ui/tokens";
-import { Pressable, Text, View } from "react-native";
+import { mobileFont, mobileType, mobileWeight } from "@polaris/ui/tokens";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { harnessColour } from "../../celestial/tones.ts";
 import { InstrumentSheet } from "../../sheet/index.tsx";
 import type { StarState } from "../../starChart/index.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 import { type MobileColours, themedStyles, useTheme } from "../../theme/index.ts";
+import { SectionHeader } from "../../typography/SectionHeader.tsx";
 import type { Readout, TaskDetail } from "./detail.ts";
 
 const stateColour = (colours: MobileColours, state: StarState): string => {
@@ -25,43 +26,52 @@ const stateColour = (colours: MobileColours, state: StarState): string => {
   return byState[state];
 };
 
-const Instrument = ({
+const Row = ({
   label,
   readout,
   dot,
   mono = false,
+  first = false,
 }: {
   readonly label: string;
   readonly readout: Readout;
   readonly dot?: { readonly color: string; readonly round: boolean };
   readonly mono?: boolean;
+  readonly first?: boolean;
 }) => {
   const styles = useStyles();
+  const spoken = [label, readout.value, readout.detail].filter((part) => part !== null);
 
   return (
-    <View style={styles.instrument} accessible accessibilityLabel={`${label}, ${readout.value}`}>
-      <Text style={styles.label} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-        {label.toUpperCase()}
+    <View
+      style={[styles.row, first ? null : styles.divided]}
+      accessible
+      accessibilityLabel={spoken.join(", ")}
+    >
+      <Text style={styles.key} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        {label}
       </Text>
-      <View style={styles.valueRow}>
-        {dot === undefined ? null : (
-          <View
-            style={[styles.dot, { backgroundColor: dot.color }, dot.round && styles.dotRound]}
-          />
+      <View style={styles.readout}>
+        <View style={styles.valueRow}>
+          {dot === undefined ? null : (
+            <View
+              style={[styles.dot, { backgroundColor: dot.color }, dot.round && styles.dotRound]}
+            />
+          )}
+          <Text style={styles.value} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+            {readout.value}
+          </Text>
+        </View>
+        {readout.detail === null ? null : (
+          <Text
+            style={[styles.detail, mono && styles.mono]}
+            numberOfLines={2}
+            maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+          >
+            {readout.detail}
+          </Text>
         )}
-        <Text style={styles.value} numberOfLines={1} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-          {readout.value}
-        </Text>
       </View>
-      {readout.detail === null ? null : (
-        <Text
-          style={[styles.detail, mono && styles.mono]}
-          numberOfLines={2}
-          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
-        >
-          {readout.detail}
-        </Text>
-      )}
     </View>
   );
 };
@@ -150,9 +160,7 @@ const Body = ({
     <View style={styles.body}>
       <View style={styles.head}>
         <View style={styles.titles}>
-          <Text style={styles.kicker} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
-            {detail.kicker.toUpperCase()}
-          </Text>
+          <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>{detail.kicker}</SectionHeader>
           <Text
             accessibilityRole="header"
             style={styles.title}
@@ -163,15 +171,16 @@ const Body = ({
         </View>
         <Close onClose={onClose} />
       </View>
-      <View style={styles.grid}>
-        <Instrument
+      <View style={styles.rows}>
+        <Row
+          first
           label="Status"
           readout={detail.status}
           dot={{ color: stateColour(colours, detail.state), round: true }}
         />
-        <Instrument label="Attempt" readout={detail.attempt} />
-        <Instrument label="Claim" readout={detail.claim} mono />
-        <Instrument
+        <Row label="Attempt" readout={detail.attempt} />
+        <Row label="Claim" readout={detail.claim} mono />
+        <Row
           label="Worker"
           readout={detail.worker}
           {...(harness === null
@@ -229,14 +238,6 @@ const useStyles = themedStyles((colours) => ({
   body: { gap: 16, paddingHorizontal: 8, paddingBottom: 8 },
   head: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   titles: { flex: 1, minWidth: 0, gap: 4 },
-  kicker: {
-    ...mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-    color: colours.textSubtle,
-  },
   title: {
     fontFamily: mobileFont.sans,
     fontSize: 20,
@@ -253,37 +254,26 @@ const useStyles = themedStyles((colours) => ({
     backgroundColor: colours.raised,
   },
   pressed: { opacity: 0.7 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  instrument: {
-    flexBasis: "47%",
-    flexGrow: 1,
-    gap: 4,
-    padding: 12,
-    borderRadius: 16,
-    borderWidth: 1,
+  rows: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: colours.hairline,
-    backgroundColor: colours.well,
   },
-  label: {
-    ...mono,
-    fontSize: 10,
-    lineHeight: 13,
-    fontWeight: "500",
-    letterSpacing: 0.8,
-    color: colours.textFaint,
-  },
+  row: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 11 },
+  divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colours.hairline },
+  key: { ...mobileType.subhead, width: 76, paddingTop: 1, color: colours.textSubtle },
+  readout: { flex: 1, minWidth: 0, gap: 2 },
   valueRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 2 },
   dotRound: { borderRadius: 4 },
   value: {
-    fontFamily: mobileFont.sans,
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: "500",
+    ...mobileType.subhead,
+    lineHeight: 20,
+    fontWeight: mobileWeight.medium,
     flexShrink: 1,
     color: colours.textStrong,
   },
-  detail: { fontFamily: mobileFont.sans, fontSize: 12, lineHeight: 16, color: colours.textSubtle },
+  detail: { ...mobileType.footnote, color: colours.textSubtle },
   mono,
   notes: { gap: 2, paddingHorizontal: 2 },
   branch: { ...mono, fontSize: 12, lineHeight: 17, color: colours.textFaint },

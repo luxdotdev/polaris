@@ -129,7 +129,7 @@ const SourceLine = ({ write, source }: Pick<WriteApprovalCardProps, "write" | "s
   );
 };
 
-/** "Dry run · rolled back · 214 rows"; unpreviewed, its reason in the needs-you tone and what it can't show. */
+/** "Dry run · rolled back · 214 rows"; unpreviewed, its reason as a needs-you caption and what it can't show. */
 const Kicker = ({
   write,
   showing,
@@ -141,7 +141,7 @@ const Kicker = ({
     <div className="flex flex-col gap-1" data-testid="data-write-unpreviewed">
       <span className="flex items-center gap-1.5">
         <PixelAlertIcon size={12} className="text-needs-you shrink-0" aria-hidden />
-        <span className={cn(KICKER, "text-needs-you-text")} data-testid="data-write-kicker">
+        <span className="text-caption text-needs-you-text" data-testid="data-write-kicker">
           {dryRunKicker(write)}
         </span>
       </span>

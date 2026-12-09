@@ -88,3 +88,11 @@ test("without an app on the request, the card says 'an app' and shows the title"
   expect(page.getByText("Codex wants to use an app")).toBeTruthy();
   expect(page.getByText("Use Simulator")).toBeTruthy();
 });
+
+test("the app's well is a tonal inset with no hairline inside the bordered card (Q3-A)", () => {
+  const { page } = show("app");
+  const well = page.getByText("Claude Code wants to use Simulator").closest(".bg-well");
+
+  expect(well).not.toBeNull();
+  expect(well?.className).not.toMatch(/(^|\s)(border|ring-1)(\s|$)/);
+});

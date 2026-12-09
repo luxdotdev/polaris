@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { windowsDownloadArch } from "../app/api/update/_lib/windows.ts";
 import { links } from "./links";
-import { defaultPlatform, detectPlatform, downloadOffer, windowsNote } from "./platform";
+import { defaultPlatform, detectPlatform, downloadOffer, windowsNotes } from "./platform";
 
 const ua = {
   mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
@@ -81,7 +81,7 @@ describe("downloadOffer", () => {
       href: links.windows[arch],
       label: "Download for Windows",
       experimental: true,
-      note: windowsNote,
+      note: windowsNotes[arch],
     });
     expect(offer.others).toEqual([
       { label: `Windows ${other}`, href: links.windows[other] },
@@ -94,11 +94,15 @@ describe("downloadOffer", () => {
 
     expect(offer.href).toBe(links.windows.x64);
     expect(offer.others[0]?.href).toBe(links.windows.arm64);
+    expect(offer.note).not.toContain("on this PC");
   });
 
-  test("the Windows note names SmartScreen and remote hosts", () => {
-    expect(windowsNote).toContain("SmartScreen");
-    expect(windowsNote).toContain("hosts over SSH");
+  test("the Windows note warns of SmartScreen and says where agents run on each arch", () => {
+    for (const note of Object.values(windowsNotes)) expect(note).toContain("SmartScreen");
+    expect(windowsNotes.x64).toContain("on this PC");
+    expect(windowsNotes.arm64).not.toContain("on this PC");
+    expect(windowsNotes.arm64).toContain("WSL 2 or over SSH");
+    expect(windowsNotes.unknown).toContain("Arm");
   });
 });
 

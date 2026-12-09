@@ -36,6 +36,7 @@ import { SeverityPager } from "./ReviewView/Pager.tsx";
 import { usePager } from "./ReviewView/usePager.ts";
 import { walkthroughLine } from "./ReviewView/walkthrough.ts";
 import { WalkthroughSheet } from "./ReviewView/WalkthroughSheet.tsx";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 export interface ReviewViewProps {
   /** The agent session, `hostId/sessionId`, which keeps what Accept was confirmed despite. */
@@ -104,11 +105,7 @@ const Header = ({ props }: { readonly props: ReviewViewProps }) => {
 const Kicker = ({ text }: { readonly text: string }) => {
   const styles = useStyles();
 
-  return (
-    <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.kicker}>
-      {text.toUpperCase()}
-    </Text>
-  );
+  return <SectionHeader style={styles.kicker}>{text}</SectionHeader>;
 };
 
 /** The sheets and screens that open over the Review: which one, and for what. */
@@ -291,17 +288,7 @@ const useStyles = themedStyles((colours) => ({
     paddingTop: 12,
     paddingHorizontal: 8,
   },
-  kicker: {
-    ...mobileType.index,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.9,
-    color: colours.textSubtle,
-    paddingTop: 18,
-    paddingBottom: 4,
-    paddingHorizontal: 8,
-  },
+  kicker: { paddingTop: 18, paddingBottom: 4, paddingHorizontal: 8 },
   pinned: {
     position: "absolute",
     top: 0,

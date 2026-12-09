@@ -50,8 +50,13 @@ export interface DownloadOffer {
   readonly others: readonly DownloadLink[];
 }
 
-export const windowsNote =
-  "Unsigned, so SmartScreen will warn · Agents run on Mac or Linux hosts over SSH";
+/** Windows x64 runs a local daemon; Windows on Arm has no daemon build yet (ADR 0059). */
+export const windowsNotes = {
+  x64: "Unsigned, so SmartScreen will warn · Agents run on this PC or over SSH",
+  arm64:
+    "Unsigned, so SmartScreen will warn · No daemon for Arm yet: agents run in WSL 2 or over SSH",
+  unknown: "Unsigned, so SmartScreen will warn · On Arm PCs, agents run in WSL 2 or over SSH",
+} as const;
 
 const otherArch = { x64: "arm64", arm64: "x64" } as const;
 
@@ -78,7 +83,7 @@ export function downloadOffer(platform: Platform): DownloadOffer {
     href: links.windows[arch],
     label: "Download for Windows",
     experimental: true,
-    note: windowsNote,
+    note: windowsNotes[platform.arch ?? "unknown"],
     othersLabel: "Also:",
     others: [
       { label: `Windows ${other}`, href: links.windows[other] },

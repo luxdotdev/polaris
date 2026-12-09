@@ -77,14 +77,14 @@
     ]
   },
   "1830-close-the-laptop-while-devbox-keeps-working": {
-    "hash": "dd1809433a14a440",
+    "hash": "32996162e763e20b",
     "questions": [
-      "do agents keep working when i close my laptop",
-      "agent hit usage limit and stopped",
-      "automatically continue when my plan limit resets",
-      "agents paused when mac went to sleep",
-      "is the usage limit an error",
-      "keep agents running overnight"
+      "agent hit usage limit what now",
+      "resume automatically when my plan resets",
+      "usage limit resets 21:00 message",
+      "agents on my mac stopped when i closed the lid",
+      "is out of credits the same as failed",
+      "get notified at night if an agent needs me"
     ]
   },
   "the-next-morning-reconnect-and-catch-up": {

@@ -31,6 +31,7 @@ import {
 import { MonitorSky, useMinute } from "./MonitorSky.tsx";
 import type { Rect } from "./posture.ts";
 import { useEdgeInsets } from "./useEdgeInsets.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 /** MX-AF's hero edge and lift, as Home's (MX-C). */
 const HERO_EDGE = "#ffffff1f";
@@ -355,9 +356,9 @@ export const Monitor = ({ top, bottom, division, onReply }: MonitorProps) => {
           )
         ) : (
           <>
-            <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.kicker}>
+            <SectionHeader maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
               Needs you · {home.needsYou}
-            </Text>
+            </SectionHeader>
             {targets.map((row, index) => (
               <Target
                 key={row.key}
@@ -393,15 +394,6 @@ const useStyles = themedStyles((c) => ({
   night: { opacity: 0.55 },
   bottom: { gap: 12, paddingHorizontal: 24, paddingTop: 28, paddingBottom: 32 },
   calm: { ...mobileType.callout, color: c.textSubtle, alignSelf: "center", paddingTop: 80 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: mobileWeight.medium,
-    letterSpacing: 0.88,
-    textTransform: "uppercase",
-    color: c.textSubtle,
-  },
   hero: {
     gap: 12,
     padding: 18,

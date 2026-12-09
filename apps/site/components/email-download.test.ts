@@ -21,7 +21,7 @@ describe("email form request", () => {
       preview: false,
       invalid: false,
       message:
-        "Check your inbox for the Mac download. Not there? Download it on your Mac at polaris.lux.dev.",
+        "Open the email on your Mac to download Polaris. If it hasn't arrived, go to polaris.lux.dev on your Mac.",
     });
   });
 

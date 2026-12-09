@@ -16,6 +16,7 @@ import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import type { AsideState } from "./controller.ts";
 import { Exchange } from "./Exchange.tsx";
 import { type AsideView, clearedLine, failureLine, fieldPlaceholder } from "./model.ts";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 
 export interface AsideSheetProps {
   readonly open: boolean;
@@ -147,12 +148,13 @@ const Foot = ({
 
 const Earlier = ({ props }: { readonly props: AsideSheetProps }) => {
   const styles = useStyles();
+  const { colours } = useTheme();
 
   return props.view.earlier.map((aside) => (
     <View key={aside.id} style={styles.earlier}>
-      <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.cleared}>
-        {clearedLine(aside).toUpperCase()}
-      </Text>
+      <SectionHeader color={colours.textFaint} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        {clearedLine(aside)}
+      </SectionHeader>
       {aside.entries.map((entry) => (
         <Exchange
           key={entry.id}
@@ -212,13 +214,6 @@ const useStyles = themedStyles((colours) => ({
     borderBottomWidth: 1,
     borderBottomColor: colours.hairline,
     opacity: 0.75,
-  },
-  cleared: {
-    ...mobileType.index,
-    fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 0.9,
-    color: colours.textFaint,
   },
   foot: { flex: 1, gap: 10 },
   away: { ...mobileType.footnote, color: colours.textSubtle },

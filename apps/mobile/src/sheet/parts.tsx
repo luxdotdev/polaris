@@ -1,12 +1,13 @@
 /**
  * The instrument sheet's layout parts (DESIGN.md, Menus and popovers: instrument cards; Paper
- * MX-H): a header with at most one control, a hero well, wells, mono kickers, a status footer.
+ * MX-H): a header with at most one control, a hero well, wells, section headers, a status footer.
  */
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useTheme } from "../theme";
+import { SectionHeader } from "../typography/SectionHeader.tsx";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 
 const CloseGlyph = ({ color }: { readonly color: string }) => (
@@ -129,30 +130,15 @@ export const HeroWell = ({ children, style }: WellProps) => {
 export const Well = ({ children, style }: WellProps) => {
   const { colours } = useTheme();
 
-  return (
-    <View
-      style={[styles.well, { backgroundColor: colours.well, borderColor: colours.hairline }, style]}
-    >
-      {children}
-    </View>
-  );
+  return <View style={[styles.well, { backgroundColor: colours.well }, style]}>{children}</View>;
 };
 
-/** Mono caps with `·` between parts, for data labels only ("ALSO WAITING ON YOU · 1"). */
-export const SheetKicker = ({ parts }: { readonly parts: ReadonlyArray<string | number> }) => {
-  const { colours } = useTheme();
-
-  return (
-    <View style={styles.kickerRow}>
-      <Text
-        maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-        style={[styles.kicker, { color: colours.textSubtle }]}
-      >
-        {parts.join(" · ").toUpperCase()}
-      </Text>
-    </View>
-  );
-};
+/** A section header in sentence case with `·` between parts ("Up next · 1"). */
+export const SheetKicker = ({ parts }: { readonly parts: ReadonlyArray<string | number> }) => (
+  <View style={styles.kickerRow}>
+    <SectionHeader>{parts.join(" · ")}</SectionHeader>
+  </View>
+);
 
 export interface StatusFooterProps {
   /** The mono status line as text. */
@@ -251,19 +237,11 @@ const styles = StyleSheet.create({
   hero: { borderRadius: 18, borderWidth: 1, padding: 14 },
   well: {
     borderRadius: 16,
-    borderWidth: 1,
     paddingVertical: 12,
     paddingHorizontal: 14,
     gap: 8,
   },
   kickerRow: { paddingHorizontal: 8, paddingTop: 6 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: "500",
-    letterSpacing: 0.88,
-  },
   footer: {
     flexDirection: "row",
     alignItems: "center",

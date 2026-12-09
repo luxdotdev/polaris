@@ -13,12 +13,15 @@
     ]
   },
   "how-a-loop-runs-round-by-round": {
-    "hash": "a51695caad1c28b1",
+    "hash": "bee81b5c189c7a36",
     "questions": [
-      "when does the next pass of repeated work begin?",
-      "why did my fix task not run again?",
-      "can I add fixes while a repeated review is running?",
-      "why did the checks start before I added the fixes?"
+      "repeat tasks until tests pass",
+      "how does the lead rerun tasks after fixes",
+      "my fix tasks didn't run in the next pass",
+      "loop stopped and is waiting on the lead",
+      "add fix tasks before accepting the last claim",
+      "when does a repeating task group end",
+      "what happens when the max number of passes is reached"
     ]
   },
   "loop-terms": {
@@ -74,13 +77,15 @@
       "keyboard shortcut to go back one round"
     ]
   },
-  "how-a-reading-is-fenced-to-its-round": {
-    "hash": "31b8e9e3bc685c38",
+  "when-the-round-changes-during-a-check": {
+    "hash": "a4c3ba81764e87c4",
     "questions": [
-      "what happens if a commit changes during the exit check?",
-      "can an old successful check end the next round?",
-      "why did the daemon rerun the same command?",
-      "does a check interrupted by a restart count?"
+      "exit check shows not run",
+      "commit changed while the check command was running",
+      "daemon restarted during loop check",
+      "check ran on old code",
+      "why did the loop check run again",
+      "task accepted while the exit command was running"
     ]
   },
   "related-pages": {

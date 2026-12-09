@@ -1,12 +1,14 @@
 {
   "": {
-    "hash": "feafb91ff4f799ab",
+    "hash": "d2c20c5b34fa3d71",
     "questions": [
-      "check what the agent's code actually did",
-      "verify the migration worked before accepting",
-      "send the database rows to the agent",
-      "inspect database, traces and http calls",
-      "which folder do data and traces look at"
+      "check the database rows after the agent's migration",
+      "see what the code actually did before accepting changes",
+      "show the agent the bad rows without explaining",
+      "inspect database from polaris",
+      "follow a request through my app",
+      "which folder do the data views use for a session",
+      "debug the agent's change with real data"
     ]
   },
   "data-query-the-databases-of-the-checkout": {
@@ -77,15 +79,16 @@
     ]
   },
   "requests-send-http-requests-from-the-host": {
-    "hash": "18a9b55271c7aed0",
+    "hash": "31f405b30fb344bd",
     "questions": [
       "postman inside polaris",
-      "send an http request to my api",
-      "where are saved requests stored",
-      "localhost points to the server not my mac",
-      "send a request again from history",
-      "use .http files",
-      "switch between dev and staging environment"
+      "send an http request to my local server",
+      "where are saved api requests stored",
+      "commit my api calls with the code",
+      "localhost points to the wrong machine",
+      "resend a previous request",
+      "why does the agent's request to staging need my approval",
+      "keyboard shortcut to send request"
     ]
   },
   "what-agents-can-send": {

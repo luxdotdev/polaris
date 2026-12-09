@@ -29,7 +29,7 @@ type Dependencies = {
 
 /** The one public reply to every well-formed submission, whatever happens to it. */
 export const ACKNOWLEDGEMENT =
-  "Check your inbox for the Mac download. Not there? Download it on your Mac at polaris.lux.dev.";
+  "Open the email on your Mac to download Polaris. If it hasn't arrived, go to polaris.lux.dev on your Mac.";
 
 function reply(status: number, message: string) {
   return Response.json({ message }, { status, headers: { "Cache-Control": "no-store" } });

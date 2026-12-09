@@ -1,6 +1,6 @@
 /** The route gives every well-formed address this same reply, sent or not. */
 export const requestedMessage =
-  "Check your inbox for the Mac download. Not there? Download it on your Mac at polaris.lux.dev.";
+  "Open the email on your Mac to download Polaris. If it hasn't arrived, go to polaris.lux.dev on your Mac.";
 
 export async function requestDownload(
   email: string,
@@ -26,14 +26,13 @@ export async function requestDownload(
       };
     }
 
-    let message = "The email could not be sent. Please try again later.";
+    let message = "The email could not be sent. Try again later.";
 
     if (response.status === 400) message = "Enter a valid email address.";
 
-    if (response.status === 403)
-      message = "This request was blocked. Please try again from your browser.";
+    if (response.status === 403) message = "This request was blocked. Try again from your browser.";
 
-    if (response.status === 503) message = "Email is unavailable. Please try again later.";
+    if (response.status === 503) message = "Email is unavailable right now. Try again later.";
 
     return { ok: false, preview: false, invalid: response.status === 400, message };
   } catch {

@@ -93,6 +93,10 @@ test("a refused connection names the address and the Host, and where the URL cam
   expect(screen.getByTestId("requests-send-failure-sent").textContent).toContain(
     "Mac Studio · ECONNREFUSED"
   );
+  // ENG-1283 Q3-A: on the unbordered panel, the sent well keeps its own hairline.
+  expect(screen.getByTestId("requests-send-failure-sent").className).toMatch(
+    /(^|\s)border-hairline(\s|$)/
+  );
 });
 
 test("Send again sends, and Open a terminal opens one in the Send's checkout", async () => {

@@ -1,13 +1,13 @@
 {
   "": {
-    "hash": "7531fde489d023e6",
+    "hash": "e3724459d6dfbaf6",
     "questions": [
-      "polaris plugins",
-      "approve agent requests from other apps",
-      "use polaris from outside the app",
-      "integrations with other tools",
-      "control my agents from raycast or glasses",
-      "what are add-ons in polaris"
+      "what are polaris extensions",
+      "use my agents from other apps",
+      "control what a third party tool can do with my agents",
+      "build my own integration for polaris",
+      "plugins for polaris",
+      "approve agent commands outside the app"
     ]
   },
   "extensions-that-ship-with-polaris": {
@@ -21,14 +21,16 @@
     ]
   },
   "how-an-extension-reaches-your-hosts": {
-    "hash": "472049a850df31be",
+    "hash": "ef0b87e418d5cbc5",
     "questions": [
-      "does the plugin work when the app is closed",
-      "extension on my phone can't connect to my mac",
-      "use an extension from another device over the network",
-      "turn on tailscale for extensions",
-      "local socket vs network connection for integrations",
-      "what permissions does raycast need"
+      "does raycast work when the desktop app is closed",
+      "connect a phone app to my server",
+      "turn on tailscale for a host",
+      "polaris tailscale on command",
+      "extension can't reach my host over the network",
+      "what permissions does the glasses app need",
+      "local socket vs network for extensions",
+      "revoke an extension's access"
     ]
   },
   "pairings-and-grants": {

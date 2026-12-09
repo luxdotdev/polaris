@@ -10,7 +10,8 @@ import { age } from "../../home/model/format.ts";
 import { titleOf } from "../../home/ui/NeedsYouCard.tsx";
 import { LongPressMenu, type MenuAction, sessionMenu } from "../../menus/index.ts";
 import { themedStyles, useTheme } from "../../theme/index.ts";
-import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
+import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
+import { SectionHeader } from "../../typography/SectionHeader.tsx";
 import { SEVERITIES } from "../model.ts";
 import { SeverityGlyph, severityText } from "../severity.tsx";
 import { QueueAccept } from "./actions.tsx";
@@ -148,13 +149,7 @@ export const LaneHead = ({ label }: { readonly label: string }) => {
 
   return (
     <View style={styles.head}>
-      <Text
-        maxFontSizeMultiplier={CHROME_TEXT_SCALE}
-        style={styles.kicker}
-        accessibilityRole="header"
-      >
-        {label}
-      </Text>
+      <SectionHeader>{label}</SectionHeader>
     </View>
   );
 };
@@ -200,13 +195,4 @@ const useStyles = themedStyles((c) => ({
   countText: { ...mono, fontVariant: ["tabular-nums"] },
   note: { ...mono, color: c.textFaint },
   head: { paddingTop: 12, paddingBottom: 4, paddingHorizontal: 8 },
-  kicker: {
-    fontFamily: mobileFont.mono,
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: mobileWeight.medium,
-    letterSpacing: 0.88,
-    textTransform: "uppercase",
-    color: c.textSubtle,
-  },
 }));

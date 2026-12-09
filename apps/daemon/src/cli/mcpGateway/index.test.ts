@@ -15,7 +15,11 @@ afterEach(async () => {
 });
 
 const STATUS_DESCRIPTION =
-  "The Constellation's state: Tasks, Attempts and Claims. Use it before planning.\nLong detail follows.";
+  "The Constellation's state: Tasks, Attempts and Claims. Use it before planning.\nLong detail follows: read it before dispatch.";
+
+const DISPATCH_DESCRIPTION = "Start the Constellation's ready Tasks.";
+
+const DISPATCH_RESULT = "Dispatched Task A1.";
 
 const ASSIGN_SCHEMA = {
   type: "object",
@@ -23,14 +27,27 @@ const ASSIGN_SCHEMA = {
   required: ["task"],
 };
 
+interface DaemonOptions {
+  readonly statusDescription?: string;
+  readonly holdRefresh?: (request: Request, method: string) => Promise<void>;
+}
+
 /** A Daemon MCP endpoint: `together` answers once two are in flight, `slow` only when aborted. */
-const daemon = () => {
+const daemon = (options: DaemonOptions = {}) => {
   const cancelled: Array<Json> = [];
   const aborted: Array<string> = [];
   const waiting: Array<() => void> = [];
+  let lists = 0;
+  let dispatchAdded = false;
+
+  const dispatch = { name: "dispatch", description: DISPATCH_DESCRIPTION, inputSchema: {} };
 
   const tools = [
-    { name: "status", description: STATUS_DESCRIPTION, inputSchema: { type: "object" } },
+    {
+      name: "status",
+      description: options.statusDescription ?? STATUS_DESCRIPTION,
+      inputSchema: { type: "object" },
+    },
     { name: "together", description: "Answers alongside another.", inputSchema: {} },
     { name: "slow", description: "Never answers.", inputSchema: {} },
     { name: "assign", description: "Assigns a Task.", inputSchema: ASSIGN_SCHEMA },
@@ -38,6 +55,9 @@ const daemon = () => {
 
   const answer = async (request: Request, name: string | null): Promise<JsonObject> => {
     if (name === "status") return { content: [{ type: "text", text: "status: 2 Tasks" }] };
+
+    if (name === "dispatch" && dispatchAdded)
+      return { content: [{ type: "text", text: DISPATCH_RESULT }] };
 
     if (name === "assign")
       return {
@@ -77,13 +97,21 @@ const daemon = () => {
       const method = stringOf(message.method);
       const params = isObject(message.params) ? message.params : {};
 
-      if (method === "notifications/cancelled") cancelled.push(params.requestId ?? null);
+      if (method === "notifications/cancelled") {
+        cancelled.push(params.requestId ?? null);
+        await options.holdRefresh?.(request, method);
+      }
 
       if (message.id === undefined) return new Response(null, { status: 202 });
 
       let result: JsonObject = { protocolVersion: "2025-06-18", capabilities: { tools: {} } };
 
-      if (method === "tools/list") result = { tools };
+      if (method === "tools/list") {
+        lists++;
+
+        if (lists === 2) await options.holdRefresh?.(request, method);
+        result = { tools: dispatchAdded ? [...tools, dispatch] : tools };
+      }
 
       if (method === "tools/call") result = await answer(request, stringOf(params.name));
 
@@ -93,7 +121,15 @@ const daemon = () => {
 
   stops.push(() => server.stop(true));
 
-  return { url: `http://127.0.0.1:${server.port}/mcp/token`, cancelled, aborted };
+  return {
+    url: `http://127.0.0.1:${server.port}/mcp/token`,
+    cancelled,
+    aborted,
+    lists: () => lists,
+    addDispatch: () => {
+      dispatchAdded = true;
+    },
+  };
 };
 
 const FAKE_SERVER = join(import.meta.dir, "testing", "fakeServer.ts");
@@ -113,11 +149,11 @@ const gatewayFile = (backends: ReadonlyArray<BackendSpec>) => {
 };
 
 /** A running gateway over `backends`; `ask` sends a request and waits for its answer. */
-const start = (backends: ReadonlyArray<BackendSpec>) => {
+const start = (backends: ReadonlyArray<BackendSpec>, startTimeoutMs = 5_000) => {
   const io = pipes();
 
   const exit = runMcpGateway([gatewayFile(backends)], io.io, {
-    backend: { startTimeoutMs: 5_000, retryAfterMs: 0 },
+    backend: { startTimeoutMs, retryAfterMs: 0 },
   });
 
   let next = 0;
@@ -189,8 +225,127 @@ test("search finds tools on every backend as server.tool with one line, and name
   expect(scoped).not.toContain("polaris_browser");
 });
 
+const DISCOVERY_TOOLS = ["search", "describe", "call"] as const;
+
+type DiscoveryTool = (typeof DISCOVERY_TOOLS)[number];
+
+test.each([...DISCOVERY_TOOLS])(
+  "%s finds a tool added after the stateless backend's first list",
+  async (first: DiscoveryTool) => {
+    const mcp = daemon();
+    const gateway = start([{ name: "polaris", url: mcp.url }]);
+    const initial = textOf(await gateway.tool("search", { query: "" }));
+    expect(initial).toContain("polaris.status");
+    expect(initial).not.toContain("polaris.dispatch");
+    expect(mcp.lists()).toBe(1);
+    mcp.addDispatch();
+
+    const checks = {
+      search: { args: { query: "dispatch", server: "polaris" }, expected: DISPATCH_DESCRIPTION },
+      describe: { args: { tools: ["polaris.dispatch"] }, expected: DISPATCH_DESCRIPTION },
+      call: { args: { calls: [{ tool: "polaris.dispatch" }] }, expected: DISPATCH_RESULT },
+    };
+
+    for (const name of [first, ...DISCOVERY_TOOLS.filter((name) => name !== first)]) {
+      const check = checks[name];
+      const result = textOf(await gateway.tool(name, check.args));
+      expect(result).toContain("polaris.dispatch");
+      expect(result).toContain(check.expected);
+    }
+
+    expect(mcp.lists()).toBe(2);
+  }
+);
+
+test("a server qualifier alone doesn't make a multiword search use an old listing", async () => {
+  const mcp = daemon({ statusDescription: "Shows Polaris's current Constellation." });
+  const gateway = start([{ name: "polaris", url: mcp.url }]);
+  await gateway.tool("search", { query: "" });
+  mcp.addDispatch();
+
+  const matched = textOf(await gateway.tool("search", { query: "polaris dispatch" }));
+
+  expect(matched.split("\n")[0]).toBe(`polaris.dispatch: ${DISPATCH_DESCRIPTION}`);
+  expect(mcp.lists()).toBe(2);
+
+  const qualified = textOf(await gateway.tool("search", { query: "polaris polaris.dispatch" }));
+  expect(qualified.split("\n")[0]).toBe(`polaris.dispatch: ${DISPATCH_DESCRIPTION}`);
+  expect(mcp.lists()).toBe(2);
+});
+
+test("a warm HTTP refresh times out even when its cancellation response stalls", async () => {
+  const disconnected = new Set<string>();
+  const bothDisconnected = Promise.withResolvers<void>();
+
+  const mcp = daemon({
+    holdRefresh: (request, method) =>
+      new Promise<void>((resolve) => {
+        const done = () => {
+          disconnected.add(method);
+
+          if (disconnected.size === 2) bothDisconnected.resolve();
+          resolve();
+        };
+
+        if (request.signal.aborted) done();
+        else request.signal.addEventListener("abort", done, { once: true });
+      }),
+  });
+
+  const gateway = start([{ name: "polaris", url: mcp.url }], 300);
+  expect(textOf(await gateway.tool("search", { query: "" }))).toContain("polaris.status");
+  const refresh = gateway.tool("describe", { tools: ["polaris.dispatch"] });
+
+  const deadline = new Promise<null>((resolve) => {
+    AbortSignal.timeout(1_500).addEventListener("abort", () => resolve(null), { once: true });
+  });
+
+  const outcome = await Promise.race([Promise.all([refresh, bothDisconnected.promise]), deadline]);
+
+  expect(textOf(outcome?.[0] ?? null)).toContain("polaris is unavailable: Cancelled");
+  expect(mcp.cancelled).toHaveLength(1);
+  mcp.addDispatch();
+  expect(textOf(await gateway.tool("describe", { tools: ["polaris.dispatch"] }))).toContain(
+    DISPATCH_DESCRIPTION
+  );
+});
+
+test("concurrent misses share one refresh before reporting tools that are still missing", async () => {
+  const mcp = daemon();
+  const gateway = start([{ name: "polaris", url: mcp.url }]);
+  await gateway.tool("search", { query: "" });
+
+  const described = parseJson(
+    textOf(await gateway.tool("describe", { tools: ["polaris.first", "polaris.second"] }))
+  );
+
+  expect(described).toEqual([
+    { tool: "polaris.first", error: "polaris has no tool first; search for it" },
+    { tool: "polaris.second", error: "polaris has no tool second; search for it" },
+  ]);
+  expect(mcp.lists()).toBe(2);
+});
+
+test("a stdio list_changed notification refreshes an already cached tool", async () => {
+  const log = join(tempDir("polaris-gateway-"), "log");
+  const gateway = start([browser(log)]);
+
+  const describe = async () =>
+    textOf(await gateway.tool("describe", { tools: ["polaris_browser.get_title"] }));
+
+  expect(await describe()).toContain("The page's title.");
+  expect(textOf(await gateway.tool("call", { calls: [{ tool: "polaris_browser.update" }] }))).toBe(
+    "#1 polaris_browser.update: ok"
+  );
+  const refreshed = await describe();
+  expect(refreshed).toContain("Reads the active tab.");
+  expect(await describe()).toBe(refreshed);
+  expect(readFileSync(log, "utf8").match(/^tools\/list$/gm)?.length).toBe(2);
+});
+
 test("describe and call take Claude Code's mcp__server__tool names, numbered servers too", async () => {
-  const gateway = start([{ name: "polaris_1", url: daemon().url }]);
+  const mcp = daemon();
+  const gateway = start([{ name: "polaris_1", url: mcp.url }]);
 
   const described = parseJson(
     textOf(await gateway.tool("describe", { tools: ["mcp__polaris_1__status", "polaris_1.nope"] }))
@@ -208,6 +363,7 @@ test("describe and call take Claude Code's mcp__server__tool names, numbered ser
   const called = await gateway.tool("call", { calls: [{ tool: "mcp__polaris_1__status" }] });
 
   expect(textOf(called)).toBe("#1 mcp__polaris_1__status: ok\nstatus: 2 Tasks");
+  expect(mcp.lists()).toBe(1);
 });
 
 test("calls run side by side and come back in order, each with its own error; images pass through", async () => {

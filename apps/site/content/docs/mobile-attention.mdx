@@ -1,9 +1,7 @@
 import { PhoneLockApproval } from "../../components/docs/diagrams/phone-lock";
 import { PhoneSurfaces } from "../../components/docs/diagrams/phone-surfaces";
 
-You are in a coffee line when your phone buzzes. The lock screen says "Claude Code needs you", then "mac-studio · Migrate billing schema", then the command the agent wants to run. You press and hold the notification, tap <Ui>Approve</Ui>, and look at the phone for Face ID. The app does not open. The migration runs while you order.
-
-The Mobile App lets you answer an agent from the lock screen in a few seconds. This page covers notifications, the needs you inbox, the Live Activity and the widgets.
+The Mobile App lets you approve a request from the lock screen in a few seconds: press and hold the notification, tap <Ui>Approve</Ui>, and confirm with Face ID or your passcode, without opening the app. This page covers notifications, the needs you inbox, the Live Activity and the widgets.
 
 Some terms used on this page:
 
@@ -14,7 +12,7 @@ Some terms used on this page:
 
 ## How a notification reaches your phone
 
-The host decides what to tell you, not a server. When an agent session needs you, the steps are:
+Your host decides what to tell you. When an agent session needs you, the steps are:
 
 1. The host's daemon writes the notification.
 2. The daemon seals the notification to a key that only your phone holds.
@@ -103,7 +101,7 @@ You do not always need a notification. The lock screen, the Dynamic Island and t
 
 ### The Live Activity
 
-The Live Activity shows the work on all your hosts on the lock screen and in the Dynamic Island. Polaris shows one Live Activity for all hosts, not one for each agent session. It shows:
+The Live Activity shows the work on all your hosts on the lock screen and in the Dynamic Island. Polaris shows one Live Activity that covers all your hosts and agent sessions. It shows:
 
 - The celestials of the working agent sessions. A celestial is the planet or star that identifies an agent session.
 - How many agents work, and for how long.
