@@ -1,0 +1,182 @@
+{
+  "": {
+    "hash": "d35c48e2670843b8",
+    "questions": [
+      "does polaris track me",
+      "polaris analytics privacy",
+      "difference between usage tracking and token cost",
+      "is self-trace sent to polaris",
+      "disable analytics across all servers",
+      "does polaris collect anonymous stats"
+    ]
+  },
+  "what-is-sent-and-when": {
+    "hash": "55c0e01061f980d0",
+    "questions": [
+      "how often does polaris phone home",
+      "what crash logs get uploaded",
+      "does polaris send my custom model name or private endpoint",
+      "why is polaris uploading cpu profiles",
+      "does an idle daemon send heartbeat pings",
+      "are my installed plugins or extensions reported",
+      "does polaris upload my api spend or billing"
+    ]
+  },
+  "channel-defaults": {
+    "hash": "83d0e86f58e3ed19",
+    "questions": [
+      "is tracking enabled by default on stable",
+      "why are cpu profiles turned on in nightly",
+      "do my privacy settings reset if i switch from beta to stable",
+      "opt-in defaults for crash reporting",
+      "differences in analytics between nightly and stable"
+    ]
+  },
+  "the-notice-and-the-hold": {
+    "hash": "70005d5373a2f639",
+    "questions": [
+      "does polaris send anything before i dismiss the banner",
+      "where are queued analytics events stored offline",
+      "how do i get rid of the anonymous metrics notice",
+      "what happens if i click turn off on the telemetry prompt",
+      "why is there a telemetry/reports.json file on disk",
+      "how long do unsent beacons queue while offline"
+    ]
+  },
+  "turn-product-telemetry-off": {
+    "hash": "e43f2edaef32a60b",
+    "questions": [
+      "opt out of polaris tracking",
+      "how to stop sending analytics completely",
+      "disable error reporting on one machine only",
+      "can i block all telemetry permanently",
+      "turn off anonymous stats globally"
+    ]
+  },
+  "from-the-notice-or-settings": {
+    "hash": "457876d7bf516533",
+    "questions": [
+      "where is the toggle to disable crash reporting",
+      "can i disable analytics from my phone",
+      "can an agent or extension re-enable tracking",
+      "if i turn off analytics does it clear queued reports",
+      "turn off cpu profiling without disabling crash logs",
+      "does turning off telemetry on my mac disable it on remote boxes"
+    ]
+  },
+  "per-host-environment-overrides-and-builds-that-never-send": {
+    "hash": "4dcf48022b475d28",
+    "questions": [
+      "DO_NOT_TRACK environment variable",
+      "set POLARIS_TELEMETRY off in env",
+      "does polaris send analytics in ci pipelines",
+      "why is a server greyed out or dashed in telemetry settings",
+      "do local source builds or dev versions phone home",
+      "lock off tracking on a work linux box with an env var"
+    ]
+  },
+  "installation-ids-and-inspecting-reports": {
+    "hash": "da48bcf6797d6554",
+    "questions": [
+      "see what data polaris is actually sending",
+      "can i audit my analytics payload",
+      "rotate my anonymous device id",
+      "check and reset telemetry identifiers"
+    ]
+  },
+  "inspect-the-last-report": {
+    "hash": "4823f8f52e332b53",
+    "questions": [
+      "view the raw json polaris sent",
+      "copy last analytics payload",
+      "why does installationId say shown on your computer on iphone",
+      "preview queued telemetry event before it uploads",
+      "are signing keys visible in the report preview"
+    ]
+  },
+  "installation-ids-and-resetting-them": {
+    "hash": "1803c4a53aa62ae9",
+    "questions": [
+      "how to reset my anonymous device id",
+      "can i request deletion of my historical analytics data",
+      "is my user id linked to my github account or hostname",
+      "how is the installation id generated and stored",
+      "what happens to queued events when i reset ids",
+      "gdpr delete my telemetry history"
+    ]
+  },
+  "what-is-never-sent": {
+    "hash": "082490b2bfd0f1bf",
+    "questions": [
+      "does polaris send my source code or prompts",
+      "are repo names or file paths ever uploaded",
+      "does crash reporting upload minidumps or heap snapshots",
+      "are my ip address and email logged",
+      "could secrets or environment variables leak in error reports",
+      "are free text error messages or urls collected"
+    ]
+  },
+  "where-telemetry-goes-and-anti-abuse-checks": {
+    "hash": "d8c8b6fb8a263ef3",
+    "questions": [
+      "what endpoints does polaris send analytics to",
+      "which domains to block in firewall for telemetry",
+      "does polaris use google analytics or third party sdks",
+      "where are crash logs and cpu profiles hosted",
+      "is my ip address stored on polaris servers",
+      "how does cloudflare r2 and axiom store diagnostics"
+    ]
+  },
+  "anti-abuse-checks": {
+    "hash": "5979ed79702fc31a",
+    "questions": [
+      "how does polaris stop fake or spam telemetry",
+      "why does registration use proof of work",
+      "why did my custom build get rejected by telemetry ingest",
+      "how are analytics payloads signed and verified",
+      "what plausibility limits reject abnormal reports"
+    ]
+  },
+  "retention": {
+    "hash": "f26bea99dc6fcc37",
+    "questions": [
+      "how long does polaris keep my crash logs",
+      "when are raw analytics reports deleted",
+      "cpu profile storage expiry time",
+      "local telemetry queue size and age limit",
+      "do daily aggregates keep installation ids after 90 days"
+    ]
+  },
+  "public-statistics-on-stats": {
+    "hash": "aa5e9763478558f6",
+    "questions": [
+      "where can i see popular models used in polaris",
+      "download polaris public benchmark data as csv or json",
+      "what is the license for polaris stats data",
+      "difference between reach and preference on /stats",
+      "why is a niche model grouped under other on stats page",
+      "compare llm adoption and tokens per second across hosts"
+    ]
+  },
+  "every-metric": {
+    "hash": "9a91626b1f1e14fc",
+    "questions": [
+      "list of all analytics fields polaris collects",
+      "exact json schema for telemetry reports",
+      "what histogram buckets are used for ttft and frame budget",
+      "what does environment.performanceClass mean",
+      "which fields are in a daemon heartbeat",
+      "what does usage[].sessionStart track",
+      "does polaris measure dropped frames and event loop lag"
+    ]
+  },
+  "next-steps": {
+    "hash": "5aa2a482f37a2504",
+    "questions": [
+      "where is the polaris privacy policy",
+      "related privacy and update docs",
+      "learn more about release channels and daemon updates",
+      "docs for configuring telemetry in settings"
+    ]
+  }
+}

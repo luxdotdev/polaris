@@ -14,12 +14,14 @@
   },
   "scripts": {
     "build": "bun scripts/build-bundle.ts",
+    "telemetry-table": "bun scripts/sync-telemetry-table.ts",
     "questions": "bun scripts/questions.ts",
     "benchmark": "bun scripts/benchmark.ts",
     "typecheck": "bun check -p .",
     "test": "bun ../../tooling/test/watchdog.ts"
   },
   "dependencies": {
+    "@polaris/telemetry": "workspace:*",
     "effect": "4.0.0-rc.118",
     "remark-gfm": "4.0.1",
     "remark-mdx": "3.1.1",
