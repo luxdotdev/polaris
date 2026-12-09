@@ -6,7 +6,6 @@ import {
   type Actor,
   actorFor,
   type AgentSession,
-  SessionSummary,
   type Starter,
   starterFor,
   type Capability,
@@ -21,6 +20,7 @@ import {
   TurnPage,
 } from "@polaris/protocol";
 import { patchComment } from "../store/comments.ts";
+import { withSession } from "./summary.ts";
 import { patchQueuedTurn, patchSession, patchTurn } from "../store/patch.ts";
 
 interface Rewrite {
@@ -179,14 +179,7 @@ export const actorHostItemsFor = (capabilities: ReadonlyArray<Capability>) => {
             sessions: s.sessions.map((summary) => {
               const session = sessionFor(summary.session, rewrite);
 
-              return session === summary.session
-                ? summary
-                : new SessionSummary({
-                    session,
-                    pendingApprovals: summary.pendingApprovals,
-                    lastTurnPreview: summary.lastTurnPreview,
-                    subagents: summary.subagents,
-                  });
+              return session === summary.session ? summary : withSession(summary, session);
             }),
           }),
       },

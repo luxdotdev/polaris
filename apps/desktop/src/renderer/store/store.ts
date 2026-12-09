@@ -81,16 +81,24 @@ const groupBy = <A>(items: ReadonlyArray<A>, key: (a: A) => string) => {
 interface GroupFold<M, I> {
   readonly current: Readonly<Record<string, M>>;
   readonly groups: ReadonlyMap<string, ReadonlyArray<I>>;
-  readonly apply: (model: M | undefined, group: ReadonlyArray<I>) => M;
+  readonly apply: (model: M | undefined, group: ReadonlyArray<I>, key: string) => M;
 }
 
 /** A new record with each group folded in; the same record when there is nothing to fold. */
 const foldGroups = <M, I>({ current, groups, apply }: GroupFold<M, I>) => {
   if (groups.size === 0) return current;
-  const folded = [...groups].map(([key, group]): [string, M] => [key, apply(current[key], group)]);
+
+  const folded = [...groups].map(([key, group]): [string, M] => [
+    key,
+    apply(current[key], group, key),
+  ]);
 
   return { ...current, ...Object.fromEntries(folded) };
 };
+
+/** What the Host announced, once connected; none while it isn't listed. */
+const capabilitiesOf = (hosts: ReadonlyArray<HostView>, hostKey: string) =>
+  hosts.find((h) => h.key === hostKey)?.status.capabilities ?? [];
 
 /** Folds one frame's updates into the state; pure, so it is unit-tested. */
 export const reduceUpdates = (state: AppState, updates: ReadonlyArray<Update>): AppState => {
@@ -112,10 +120,11 @@ export const reduceUpdates = (state: AppState, updates: ReadonlyArray<Update>): 
   const hostModels = foldGroups({
     current: state.hostModels,
     groups: groupBy(hostItems, (h) => h.hostKey),
-    apply: (model, group) =>
+    apply: (model, group, hostKey) =>
       applyHostItems(
         model ?? emptyHostModel,
-        group.map((g) => g.item)
+        group.map((g) => g.item),
+        capabilitiesOf([...hosts, ...sharedHosts], hostKey)
       ),
   });
 
