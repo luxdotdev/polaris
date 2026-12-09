@@ -20,7 +20,7 @@ import {
   TurnDurationHistogram,
   WorkspaceSwitchHistogram,
 } from "./histograms.ts";
-import { InstallationIdentityPublic, ReportSignatures } from "./identity/index.ts";
+import { InstallationIdentityPublic, ReportSignatures } from "./identity/wire.ts";
 import { TelemetryHarness, TelemetryModel } from "./models.ts";
 import { PerformanceClass } from "./performanceClass.ts";
 
@@ -465,9 +465,9 @@ const ReportBaseFields = {
   }),
   installationId: metricField(TelemetryInstallationId, {
     description:
-      "Random per-process Installation ID (SHA3-256 of hybrid public key), unlinked to any Account or Host name.",
+      "Random per-process Installation ID (truncated SHA3-256 of hybrid public keys), unlinked to any Account or Host name.",
     tier: "usageMetrics",
-    format: "sha3-256 hex (64 chars)",
+    format: "128-bit hex (32 chars)",
   }),
   channel: metricField(TelemetryChannel, {
     description: "Release Channel of the Polaris binary (stable or nightly).",

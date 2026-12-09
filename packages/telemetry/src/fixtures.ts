@@ -110,7 +110,7 @@ const makeInstallationId = (rng: Prng): TelemetryInstallationId => {
   const hexChars = "0123456789abcdef";
   let out = "";
 
-  for (let i = 0; i < 64; i += 1) {
+  for (let i = 0; i < 32; i += 1) {
     out += hexChars[Math.floor(rng.next() * 16)] ?? "0";
   }
 

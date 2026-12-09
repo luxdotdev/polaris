@@ -6,7 +6,7 @@ import type { HourlyTelemetryReport } from "./schema.ts";
 
 const NOW = Date.parse("2026-12-09T12:00:00Z");
 
-const INSTALL_ID = TelemetryInstallationId.make("b".repeat(64));
+const INSTALL_ID = TelemetryInstallationId.make("b".repeat(32));
 
 const validReport = (): HourlyTelemetryReport => ({
   schemaVersion: 1,

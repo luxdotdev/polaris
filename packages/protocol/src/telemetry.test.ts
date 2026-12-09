@@ -84,7 +84,7 @@ describe("productTelemetry setting and RPCs", () => {
 
     expect(Schema.decodeUnknownSync(TelemetryLastReport)(lastReport)).toEqual(lastReport);
 
-    const idHex = "a".repeat(64);
+    const idHex = "a".repeat(32);
 
     const ids = {
       ids: [
@@ -97,6 +97,9 @@ describe("productTelemetry setting and RPCs", () => {
     };
 
     expect(Schema.decodeUnknownSync(TelemetryInstallationIds)(ids)).toEqual(ids);
-    expect(() => Schema.decodeUnknownSync(TelemetryInstallationId)("not-a-sha3-hex")).toThrow();
+    const decodeInstallationId = Schema.decodeUnknownSync(TelemetryInstallationId);
+
+    expect(() => decodeInstallationId("not-a-sha3-hex")).toThrow();
+    expect(() => decodeInstallationId("a".repeat(64))).toThrow();
   });
 });
