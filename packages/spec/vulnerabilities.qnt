@@ -131,6 +131,12 @@ module vulnerabilities_model {
   pure def reportedAtExit(r: ScopedRecord): bool =
     r.open and (r.severity == 1 or verifiedLabel(r))
 
+  type AcceptedChange = { loop: int, round: int, base: int, head: int }
+
+  /** Replay freezes membership at Accept, including for events written before it was stamped. */
+  pure def acceptedChanges(acceptances: Set[AcceptedChange], loop: int): Set[(int, int)] =
+    acceptances.filter(a => a.loop == loop and a.base != a.head).map(a => (a.base, a.head))
+
   pure val MAX_SWEEPS = 6
   pure val MAX_FIXES = 2
 
@@ -626,6 +632,16 @@ module vulnerabilities {
     blocksLoop(afterFind(afterFind(previous, false, true), true, true), 2),
     reportedAtExit({ ...previous, preExisting: false, severity: 1 }),
     not(reportedAtExit({ ...previous, open: false })),
+  })
+
+  run countUsesAcceptanceMembershipAcrossRoundsTest = init.expect({
+    val accepted = Set(
+      { loop: 1, round: 1, base: 10, head: 11 },
+      { loop: 1, round: 2, base: 12, head: 13 },
+      { loop: 1, round: 2, base: 13, head: 13 },
+      { loop: 2, round: 1, base: 20, head: 21 },
+    )
+    acceptedChanges(accepted, 1) == Set((10, 11), (12, 13))
   })
 
   run legacyObservationsCannotExemptALabelledRecordTest = init.expect(and {

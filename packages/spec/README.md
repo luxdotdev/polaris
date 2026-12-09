@@ -766,7 +766,7 @@ The `turn.deliver` engine signal decides deferred input through the Session mach
 
 `worker-admission.qnt` models capacity-one blocked waits separately from the durable graph: a retained assignment/binding owns replaceable FIFO admission. A blocked worker releases only after foreground work, live background tasks and the reporting continuation end. Empty background membership alone cannot release admission: Claude may start its native reporting Turn later. Any completed TurnEnded with no live tasks or Subagents clears reporting, including an inline report in a user Turn. Harness failure, Dormancy or restart clears that native continuation reservation. Existing idle unclaimed working Attempts retain admission.
 
-ADR 0130 adds a Limited hold without a dependency block or settlement (`limit`). A quiescent worker releases admission (`releaseLimited`); a known reset (`resetDue`) joins the Host FIFO. `applyReset` checks the owner again after admission and the input gate. `stopWhileResetIsQueuedTest` covers Review Stop retiring that admission. The clock, provider readings and local/remote admission restoration are outside this model.
+ADR 0130 adds a Limited hold without a dependency block or settlement (`limit`). A quiescent worker releases admission (`releaseLimited`); a known reset (`resetDue`) joins the Host FIFO. `applyReset` checks the owner again after admission and the input gate. `stopWhileResetIsQueuedTest` covers Review Stop retiring that admission. The clock, provider readings and local/remote admission restoration are outside this model. A Limited event can carry the evidence time for an inferred Claude five-hour-only hold. `constellation/liveness/quota.test.ts` checks that metadata at preflight across a SQLite reopen; `startupQuota.test.ts` exercises the same decision at explicit startup, including a weekly limit arriving before commit. `startupQuotaSlot.test.ts` covers release and FIFO reacquisition for a New worker blocked by quota before readiness or at the first-Turn commit. These checks do not change the modeled Session transitions or schedule a Continue.
 
 `quota-ownership.qnt` distinguishes `AttemptStamp(id)`, `Standalone` (explicit null) and `MissingStamp` on the stopped Turn. They map to `Turn.workerAttemptId`, not to the Session's latest role, local graph or mirror history. Fresh Turns get the current Attempt or explicit null at commit; Continue keeps the same stamp, even when absent. `resetEligible` needs the same current, eligible worker registration for an Attempt. A standalone Turn needs an eligible Lead/Navigator seat or the user's Resume at reset opt-in, and must still have no live worker assignment at commit. An assignment already recorded without a controller also bars the timer. An unstamped Turn can only Continue manually: restart, opt-in, a coordinator role and a subsequent limit cannot assign it an owner.
 
@@ -1105,8 +1105,16 @@ Open pre-existing records and Lows. `currentVulnerabilityCount` guards the readi
 book change in the serialized decision, including an earlier write in its own EventStore batch.
 It refuses a stale reading so the runner reads the new book. The spec receives per-finding
 verification as a fact: it does not model Git comparisons, index modes or flags, literal-based
-file reach, or validation of the accepted Claim commit and its ancestry. The Count reading journals
-that commit in `LoopBasis.head`; command checks continue to record the checkout head they ran on.
+file reach, or validation of accepted Claim commits and their ancestry. The Count reading journals
+the original dependency's commit in `LoopBasis.head` and the Loop's internal accepted base/head
+pairs in `LoopBasis.acceptedChanges`; command checks continue to record the checkout head they ran
+on. `acceptedChanges` selects by the Loop stamped on `AttemptAccepted`, not by the current Plan.
+`vulnerabilities/loopPins.slow.test.ts` checks real Git and journal behavior across Rounds and after a
+Plan moves and cancels an accepted Task. The runtime takes the Loop and Round together at dispatch;
+legacy acceptances recover the same pair from historical dispatch. `constellation/loop/plan.test.ts`
+checks the active Attempt membership guard (`loopsFrozen`), including when the same Plan cancels
+its source Loop or declares its destination Loop. The model does not track the dispatch stamp or
+legacy replay.
 The runtime maps these in `vulnerabilities/scope.ts`, `baseline.ts`, `preExisting.ts`,
 `loopAttribution.ts`, `store/vulnerabilities.ts`, `store/vulnerabilityRows.ts`,
 `constellation/loop/runner.ts`, `constellation/delivery/journal.ts`,

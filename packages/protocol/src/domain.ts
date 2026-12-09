@@ -295,6 +295,8 @@ export class AgentSession extends Schema.Class<AgentSession>("AgentSession")({
   pinnedAt: optionalNullable(Timestamp),
   /** While Limited: when the usage limit resets; null when the Harness didn't say. */
   limitResetsAt: optionalNullable(Timestamp),
+  /** While Limited: newest evidence for a hold inferred only from Claude five-hour windows. */
+  fiveHourLimitAt: Schema.optional(Timestamp),
   /** Continue a Limited session on its own at the reset (`SetResumeAtReset`); off by default. */
   resumeAtReset: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false)),

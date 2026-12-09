@@ -42,6 +42,7 @@ export const settle = (
     readonly reason?: string | null;
     readonly resetsAt?: string | null;
     readonly resetSeat?: string | null;
+    readonly fiveHourLimitAt?: string;
   }
 ) => {
   const sessionId =
@@ -52,7 +53,14 @@ export const settle = (
   const all = enter
     ? [
         ...events,
-        stateChanged(sessionId, enter.state, enter.reason, enter.resetsAt, enter.resetSeat),
+        stateChanged(
+          sessionId,
+          enter.state,
+          enter.reason,
+          enter.resetsAt,
+          enter.resetSeat,
+          enter.fiveHourLimitAt
+        ),
       ]
     : events;
 

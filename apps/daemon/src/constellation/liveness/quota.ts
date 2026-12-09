@@ -2,10 +2,19 @@ import { harnessEntry, type AgentSession, type Task } from "@polaris/protocol";
 import { Clock, Effect, Option } from "effect";
 import { Availability } from "../../harness/availability/Availability.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import { UsageIndex } from "../../usage/service.ts";
+import { emptyQuota, readQuota, UsageIndex } from "../../usage/service.ts";
 import { finding, refusal } from "../decision.ts";
 import { pairOf } from "../sweeps/declare.ts";
-import { reachedWindows, resetOf } from "./limitWindows.ts";
+import { resetOf } from "./limitWindows.ts";
+import { decideSeatQuota } from "./seatQuota.ts";
+
+export const cachedProviders = (availability: Option.Option<Availability["Service"]>) =>
+  Option.isNone(availability)
+    ? Effect.succeed(null)
+    : Effect.map(
+        availability.value.get("cache-only"),
+        ({ harnesses }) => harnesses.find((row) => row.harness === "fx")?.connectedProviders ?? null
+      );
 
 export const checkPairQuotas = Effect.fnUntraced(function* (
   record: ConstellationRecord,
@@ -23,18 +32,12 @@ export const checkPairQuotas = Effect.fnUntraced(function* (
   if (pairs.length === 0) return;
   const usage = yield* Effect.serviceOption(UsageIndex);
 
-  const limits = Option.isSome(usage)
-    ? yield* usage.value.cachedPlanLimits ?? usage.value.planLimits
-    : [];
-
+  const snapshot = Option.isSome(usage) ? yield* readQuota(usage.value) : emptyQuota;
   const availability = yield* Effect.serviceOption(Availability);
 
   const connected =
-    limits.length > 0 &&
-    Option.isSome(availability) &&
-    pairs.some(({ pair }) => pair.harness === "fx")
-      ? ((yield* availability.value.get("cache-only")).harnesses.find((row) => row.harness === "fx")
-          ?.connectedProviders ?? null)
+    snapshot.limits.length > 0 && pairs.some(({ pair }) => pair.harness === "fx")
+      ? yield* cachedProviders(availability)
       : null;
 
   const now = yield* Clock.currentTimeMillis;
@@ -43,11 +46,9 @@ export const checkPairQuotas = Effect.fnUntraced(function* (
     const name = harnessEntry(pair.harness)?.name ?? pair.harness;
     const label = `${taskId} (${name} · ${pair.model})`;
 
-    if (
-      existing?.state === "limited" &&
-      existing.harness === pair.harness &&
-      existing.model === pair.model
-    )
+    const { hold, windows } = decideSeatQuota(pair, existing, snapshot, now, connected);
+
+    if (hold && existing !== undefined)
       return [
         finding(
           "E-PLAN-LIMIT",
@@ -55,8 +56,6 @@ export const checkPairQuotas = Effect.fnUntraced(function* (
           "Continue the existing session once capacity returns, or select a different session when the plan has capacity."
         ),
       ];
-
-    const windows = reachedWindows(pair, limits, now, connected);
 
     if (windows.length === 0) return [];
     const reset = resetOf(windows);

@@ -3,7 +3,13 @@
  * those covering the session's providers and Model, nearest its limit once 10% or less is left
  * or the Harness says it is near or at it.
  */
-import { type PlanLimit, planLimitKey, scopeCovers } from "@polaris/protocol";
+import {
+  type PlanLimit,
+  planLimitKey,
+  planLimitResetPassed,
+  planLimitWindowAbsent,
+  scopeCovers,
+} from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
 
 export { scopeCovers };
@@ -57,44 +63,6 @@ const low = (limit: Limit, key: string): UsageLow | null => {
   return reached || near ? { limit, left, reached, key } : null;
 };
 
-const expired = (limit: Limit, now: number) =>
-  limit.resetsAt !== null && Date.parse(limit.resetsAt) <= now;
-
-const accountOf = (limit: Limit) => JSON.stringify([limit.provider, limit.account]);
-
-/** Plans with no 5-hour window, by provider (Claude Ultra, formerly Max 20x). */
-const NO_FIVE_HOUR = new Map([["claude", new Set(["ultra"])]]);
-
-const noFiveHour = (l: Limit) =>
-  l.plan !== null && (NO_FIVE_HOUR.get(l.provider)?.has(l.plan) ?? false);
-
-/** The newer reading; on a tie, the one whose plan has no 5-hour window, so a tie never warns. */
-const newer = (a: Limit, b: Limit) => {
-  const diff = Date.parse(a.observedAt) - Date.parse(b.observedAt);
-
-  return diff > 0 || (diff === 0 && noFiveHour(a)) ? a : b;
-};
-
-/**
- * A 5-hour window an account's plan doesn't have: its plan is the one its newest reading of any
- * kind names, and a 5-hour row labelled with a plan without one is a placeholder.
- */
-const lacksWindow = (limits: ReadonlyArray<Limit>) => {
-  const latest = new Map<string, Limit>();
-
-  for (const l of limits) {
-    const seen = latest.get(accountOf(l));
-
-    if (l.plan !== null) latest.set(accountOf(l), seen === undefined ? l : newer(l, seen));
-  }
-
-  return (l: Limit) => {
-    const plan = latest.get(accountOf(l));
-
-    return l.kind === "five-hour" && (noFiveHour(l) || (plan !== undefined && noFiveHour(plan)));
-  };
-};
-
 type View = Omit<UsageLowInput, "dismissed">;
 
 const drawsOn = (l: Limit, view: View) =>
@@ -104,13 +72,13 @@ const drawsOn = (l: Limit, view: View) =>
 
 /** The windows this session draws on, read now. */
 const candidates = (view: View): ReadonlyArray<Limit> => {
-  const absent = lacksWindow(view.limits);
+  const absent = planLimitWindowAbsent(view.limits);
 
   return view.limits.filter(
     (l) =>
       drawsOn(l, view) &&
       !absent(l) &&
-      !expired(l, view.now) &&
+      !planLimitResetPassed(l.resetsAt, view.now) &&
       (l.scope === null || scopeCovers(l.scope, view.model))
   );
 };

@@ -28,6 +28,16 @@ export const enclosingLoop = (tasks: ReadonlyArray<Task>, id: TaskId): Task | un
   return tasks.find((task) => task.loop !== null && lineage.has(task.id));
 };
 
+/** Capture both fields from the same Loop when an Attempt is dispatched (ADR 0129). */
+export const dispatchLoop = (graph: Constellation, taskId: TaskId) => {
+  const holder = enclosingLoop(graph.tasks, taskId);
+  const loop = holder === undefined ? undefined : loopOf(graph, holder.id);
+
+  return loop === undefined ? null : { taskId: loop.taskId, round: loop.round };
+};
+
+export const acceptanceLoop = (attempt: Attempt | undefined) => attempt?.dispatchedInLoop ?? null;
+
 /** Every Task under `id`, to any depth. */
 export const descendants = (tasks: ReadonlyArray<Task>, id: TaskId): ReadonlyArray<Task> =>
   tasks.filter((task) => ancestors(tasks, task.id).has(id));

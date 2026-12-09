@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { PlanLimit } from "@polaris/protocol";
-import { Context, Effect, Layer, Scope, Stream } from "effect";
+import { Context, Effect, Layer, Scope, Stream, SubscriptionRef } from "effect";
 import { paths } from "../paths.ts";
 import { type PlanLimitObservation, PlanLimitSink } from "../services.ts";
-import { UsageIndex } from "../usage/service.ts";
+import { emptyQuota, readQuota, UsageIndex } from "../usage/service.ts";
 import type { UsageSessions } from "../usage/sessions.ts";
 import { LimitSourceCache, type SourceInventory } from "../usage/sources/cache.ts";
 import { type LimitSourceOptions, startLimitSources } from "../usage/sources/index.ts";
@@ -21,6 +21,7 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
       const context = yield* Effect.context<UsageSessions>();
       // Shutdown stops source refreshes before closing the Usage database.
       const indexScope = yield* Scope.fork(scope);
+      const quotaVersion = yield* SubscriptionRef.make(0);
       let loaded: UsageIndex["Service"] | null = null;
 
       let external:
@@ -42,7 +43,7 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
                 };
 
           const built = yield* Layer.buildWithMemoMap(
-            module.UsageIndexLive(usageOptions),
+            module.UsageIndexLive({ ...usageOptions, quotaVersion }),
             memoMap,
             indexScope
           ).pipe(Effect.provide(context), Effect.orDie);
@@ -58,6 +59,12 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
       );
 
       const report = (limit: PlanLimit) => Effect.flatMap(load, ({ sink }) => sink.report(limit));
+
+      const reportSnapshot: PlanLimitSink["Service"]["reportSnapshot"] = (
+        windows,
+        absence,
+        plans
+      ) => Effect.flatMap(load, ({ sink }) => sink.reportSnapshot(windows, absence, plans));
 
       const noFiveHour = (observation: PlanLimitObservation) =>
         Effect.flatMap(load, ({ sink }) => sink.noFiveHour(observation));
@@ -93,10 +100,18 @@ export const lazyUsage = (options: UsageIndexOptions, sources?: LimitSourceOptio
               ? Effect.flatMap(load, ({ index }) => index.cachedPlanLimits ?? index.planLimits)
               : Effect.succeed([]);
           }),
+          cachedQuota: Effect.suspend(() => {
+            if (loaded !== null) return readQuota(loaded);
+
+            return existsSync(options.dbPath ?? join(paths().root, "usage.sqlite"))
+              ? Effect.flatMap(load, ({ index }) => readQuota(index))
+              : Effect.succeed(emptyQuota);
+          }),
+          quotaVersion,
           planLimits: Effect.suspend(() =>
             loaded === null ? Effect.succeed([]) : loaded.planLimits
           ),
         })
-      ).pipe(Context.add(PlanLimitSink, PlanLimitSink.of({ report, noFiveHour })));
+      ).pipe(Context.add(PlanLimitSink, PlanLimitSink.of({ report, reportSnapshot, noFiveHour })));
     })
   );

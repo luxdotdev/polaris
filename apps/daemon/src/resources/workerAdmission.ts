@@ -14,6 +14,8 @@ export interface ResetAdmission {
 interface Admission {
   readonly resetAdmission: (purpose?: "native" | "reset") => ResetAdmission | null;
   readonly pin: Effect.Effect<void>;
+  readonly pinStartup: Effect.Effect<void>;
+  readonly waitForStartupQuota: Effect.Effect<void>;
   readonly pinReady: Effect.Effect<boolean>;
   readonly enter: Effect.Effect<boolean>;
   readonly leave: Effect.Effect<void>;
@@ -22,6 +24,8 @@ interface Admission {
 const closedAdmission: Admission = {
   resetAdmission: () => null,
   pin: Effect.void,
+  pinStartup: Effect.void,
+  waitForStartupQuota: Effect.void,
   pinReady: Effect.succeed(false),
   enter: Effect.succeed(false),
   leave: Effect.void,
@@ -174,6 +178,7 @@ export const registerWorkerAdmission = <E>(
     let slot: { scope: Scope.Closeable; ready: Deferred.Deferred<boolean, E> } | undefined;
     let closed = false;
     let pins = 0;
+    let startupWaiting = false;
 
     const record = (yield* store.model).sessions.get(sessionId);
 
@@ -195,7 +200,14 @@ export const registerWorkerAdmission = <E>(
 
     const suspend = gate.withPermit(
       Effect.gen(function* () {
-        if (pins === 0 && !reportsPending && (yield* mayRelease)) yield* release;
+        if (pins !== 0 || reportsPending) return;
+
+        const quiescentStartup =
+          startupWaiting &&
+          slot !== undefined &&
+          !(yield* Effect.map(store.model, (model) => workerBusy(model.sessions.get(sessionId))));
+
+        if (quiescentStartup || (yield* mayRelease)) yield* release;
       })
     );
 
@@ -237,6 +249,13 @@ export const registerWorkerAdmission = <E>(
       pin: Effect.sync(() => {
         pins++;
       }),
+      pinStartup: Effect.sync(() => {
+        startupWaiting = false;
+        pins++;
+      }),
+      waitForStartupQuota: Effect.sync(() => {
+        startupWaiting = true;
+      }).pipe(Effect.andThen(suspend), Effect.uninterruptible),
       pinReady: gate.withPermit(
         Effect.gen(function* () {
           if (closed || slot === undefined) return false;
@@ -383,18 +402,58 @@ export const withNativeWorkerAdmission = <E>(
     );
   });
 
-/** Pin admission through the atomic delivery commit and its execution side effect. */
-export const withWorkerAdmission = <A, E, R>(
+type StartupReadiness<E, R> = (onQuota: Effect.Effect<void>) => Effect.Effect<boolean, E, R>;
+
+const runPinned = <A, E, R>(
+  admission: Admission,
+  effect: Effect.Effect<A, E, R>,
+  waitsForQuota?: (result: A) => boolean
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const run =
+        waitsForQuota === undefined
+          ? restore(effect)
+          : restore(effect).pipe(
+              Effect.tap((result) =>
+                waitsForQuota(result) ? admission.waitForStartupQuota : Effect.void
+              )
+            );
+
+      yield* waitsForQuota === undefined ? admission.pin : admission.pinStartup;
+
+      return yield* restore(admission.enter).pipe(
+        Effect.flatMap((ready): Effect.Effect<A | void, E, R> => (ready ? run : Effect.void)),
+        Effect.ensuring(admission.leave)
+      );
+    })
+  );
+
+const withAdmission = <A, E, R>(
   store: Store,
   sessionId: SessionId,
   effect: Effect.Effect<A, E, R>,
-  waitForRegistration = false
-): Effect.Effect<A | void, E, R> =>
-  Effect.suspend(() => {
-    if (!waitForRegistration && unassigned(store, sessionId)) return effect;
+  waitForRegistration: boolean,
+  startup?: { waitsForQuota: (result: A) => boolean; ready: StartupReadiness<E, R> | undefined }
+): Effect.Effect<A | void, E, R> => {
+  const run = (admission?: Admission) => {
+    const pinned =
+      admission === undefined ? effect : runPinned(admission, effect, startup?.waitsForQuota);
+
+    const ready = startup?.ready?.(admission?.waitForStartupQuota ?? Effect.void);
+
+    return ready === undefined
+      ? pinned
+      : Effect.flatMap(ready, (ready): Effect.Effect<A | void, E, R> =>
+          ready ? pinned : Effect.void
+        );
+  };
+
+  return Effect.suspend(() => {
+    if (!waitForRegistration && unassigned(store, sessionId)) return run();
 
     return Effect.gen(function* () {
-      if (yield* clearClosedWorkerAdmission(store, sessionId)) return yield* effect;
+      if (yield* clearClosedWorkerAdmission(store, sessionId)) return yield* run();
 
       const admission =
         admissions.get(store)?.get(sessionId) ??
@@ -402,19 +461,24 @@ export const withWorkerAdmission = <A, E, R>(
           ? yield* awaitRegistration(store, sessionId)
           : undefined);
 
-      if (admission === undefined) return yield* effect;
-
-      return yield* Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          yield* admission.pin;
-
-          return yield* restore(admission.enter).pipe(
-            Effect.flatMap((ready): Effect.Effect<A | void, E, R> =>
-              ready ? restore(effect) : Effect.void
-            ),
-            Effect.ensuring(admission.leave)
-          );
-        })
-      );
+      return yield* run(admission);
     });
   });
+};
+
+/** Pin admission through the atomic delivery commit and its execution side effect. */
+export const withWorkerAdmission = <A, E, R>(
+  store: Store,
+  sessionId: SessionId,
+  effect: Effect.Effect<A, E, R>,
+  waitForRegistration = false
+) => withAdmission(store, sessionId, effect, waitForRegistration);
+
+/** Readiness and the pinned commit both yield a quiescent slot on quota (ADR 0130). */
+export const withWorkerStartupAdmission = <A, E, R>(
+  store: Store,
+  sessionId: SessionId,
+  effect: Effect.Effect<A, E, R>,
+  waitsForQuota: (result: A) => boolean,
+  ready?: StartupReadiness<E, R>
+) => withAdmission(store, sessionId, effect, false, { waitsForQuota, ready });
