@@ -5,7 +5,10 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS } from "@polaris/protocol";
+import {
+  DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+  PRODUCT_TELEMETRY_SETTING_KEY,
+} from "@polaris/protocol";
 import {
   PROFILE_CONTENT_TYPE,
   PROFILE_MAX_TTL_SECONDS,
@@ -24,13 +27,16 @@ import {
   verifyIdentity,
   verifySignatures,
 } from "@polaris/telemetry/identity";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { tempDir } from "../../platform/tempDir.testing.ts";
+import { hostSettings } from "../../settings/index.ts";
 import { parseProfile } from "../../traces/profiles/parser.ts";
 import { daemonTelemetryBuild } from "../consent/index.ts";
 import {
   captureInspectorCpuProfile,
   createDaemonDiagnostics,
+  DaemonDiagnostics,
+  daemonDiagnosticsLayer,
   installProcessCrashHooks,
   scrubCpuProfile,
   type RawCpuProfile,
@@ -600,6 +606,89 @@ test("Daemon re-registers on 401 not_registered and aborts in-flight CPU Profile
     expect(server.uploadedBlobs).toHaveLength(0);
   } finally {
     diag.stop();
+    await server.close();
+  }
+}, 20_000);
+
+function raisePolarisCrash(): Error {
+  return new Error(`secret user path ${homedir()}/private-repo/.env token=sk_secret`);
+}
+
+test("wired DaemonDiagnostics layer delivers a real Polaris crash to /crashes and sends nothing when disabled or POLARIS_TELEMETRY=no", async () => {
+  const server = fakeServer();
+
+  const runScenario = async (scenario: {
+    readonly crashReports: boolean;
+    readonly env: { readonly POLARIS_TELEMETRY?: string; readonly DO_NOT_TRACK?: string };
+  }) => {
+    const root = tempDir();
+    const settingsPath = join(root, "host-settings.json");
+
+    hostSettings(settingsPath).set(PRODUCT_TELEMETRY_SETTING_KEY, {
+      ...DISMISSED,
+      explicit: true,
+      usageMetrics: true,
+      crashReports: scenario.crashReports,
+      cpuProfiles: false,
+    });
+
+    const emitter = new EventEmitter();
+
+    const layer = daemonDiagnosticsLayer({
+      telemetryDir: join(root, "telemetry"),
+      settingsPath,
+      env: scenario.env,
+      build: STABLE_BUILD,
+      version: VERSION,
+      registrationUrl: server.registrationUrl,
+      crashUrl: server.crashUrl,
+      profileUrl: server.profileUrl,
+      processTarget: emitter,
+    });
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const diagnostics = yield* DaemonDiagnostics;
+
+          emitter.emit("uncaughtException", raisePolarisCrash());
+          yield* Effect.promise(() => diagnostics.flushCrashes());
+        }).pipe(Effect.provide(layer))
+      )
+    );
+  };
+
+  try {
+    // 1. crashReports off: nothing sent.
+    await runScenario({ crashReports: false, env: {} });
+    expect(server.crashes).toHaveLength(0);
+    expect(server.registered.size).toBe(0);
+
+    // 2. POLARIS_TELEMETRY=no (C4 override): nothing sent even when crashReports is on.
+    await runScenario({ crashReports: true, env: { POLARIS_TELEMETRY: "no" } });
+    expect(server.crashes).toHaveLength(0);
+    expect(server.registered.size).toBe(0);
+
+    // 3. Enabled & dismissed: real Polaris crash reaches /crashes verified and scrubbed.
+    await runScenario({ crashReports: true, env: {} });
+    expect(server.crashes).toHaveLength(1);
+    const received = server.crashes[0]!;
+    const wire = JSON.stringify(received);
+
+    expect(wire).not.toContain(homedir());
+    expect(wire).not.toContain("private-repo");
+    expect(wire).not.toContain("sk_secret");
+    expect(received.report.tag).toBe("crash-uncaught");
+    expect(received.report.processKind).toBe("daemon");
+    expect(
+      received.report.frames.some(
+        (frame) =>
+          frame.package === "@polaris/daemon" &&
+          frame.file === "src/telemetry/diagnostics/diagnostics.slow.test.ts" &&
+          frame.line > 0
+      )
+    ).toBe(true);
+  } finally {
     await server.close();
   }
 }, 20_000);

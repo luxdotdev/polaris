@@ -28,11 +28,12 @@ Scrubbed crash reports and opt-in CPU Profiles for the Daemon (ADR 0142, ENG-138
 - `takeUploadedProfileId(hour)` yields the uploaded `ProfileId` only after the R2 PUT succeeds,
   for attachment to the hourly `TelemetryReport.cpuProfileId`.
 
-## Wiring seams
+## Wiring
 
-Provide `DaemonDiagnosticsLive` alongside `DaemonTelemetryLive`:
+`DaemonDiagnosticsLive` is mounted in `apps/daemon/src/transport/serve.ts` alongside
+`DaemonTelemetryLive` (attaching process crash hooks and flushing queued crashes on the hourly
+schedule when telemetry is not locked off). Remaining collector seams:
 
-- Call `diagnostics.flushCrashes()` on D2's hourly tick (no separate idle timer).
 - Call `diagnostics.takeUploadedProfileId(hour)` when building an hourly `HourlyReportDraft`.
+- Call `diagnostics.reportBudgetBreach({ metric, observedMs })` on Turn latency budget breaches.
 - Call `diagnostics.reset()` when `telemetry.resetInstallationIds` rotates keys.
-- Attach `installProcessCrashHooks(diagnostics)` at `polaris serve` startup.

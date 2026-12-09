@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { DEFAULT_PRODUCT_TELEMETRY_SETTINGS } from "@polaris/protocol";
@@ -22,9 +22,10 @@ import {
   verifyIdentity,
   verifySignatures,
 } from "@polaris/telemetry/identity";
-import { Schema } from "effect";
+import { Schema, Tracer } from "effect";
 import { crashRecorder } from "../../crashes/index.ts";
 import type { InternetFetch } from "../../net.ts";
+import { startDesktopDiagnostics, type ElectronDiagnosticsApp } from "./electron.ts";
 import {
   createDesktopDiagnostics,
   desktopTelemetryBuild,
@@ -326,5 +327,98 @@ test("Desktop main diagnostics wires into crashRecorder, signs client CrashRepor
     diag.dispose();
     await server.close();
     rmSync(userDataDir, { recursive: true, force: true });
+  }
+}, 20_000);
+
+function raiseDesktopPolarisCrash(): Error {
+  return new Error(`secret desktop path ${homedir()}/private-repo/.env token=sk_desktop`);
+}
+
+test("wired startDesktopDiagnostics delivers a real Polaris crash to /crashes and sends nothing when disabled or POLARIS_TELEMETRY=no", async () => {
+  const server = fakeIngest();
+
+  const runWired = async (scenario: {
+    readonly crashReports: boolean;
+    readonly env: { readonly POLARIS_TELEMETRY?: string; readonly DO_NOT_TRACK?: string };
+  }) => {
+    const userData = mkdtempSync(join(tmpdir(), "polaris-desktop-wired-"));
+    const logsDir = join(userData, "logs");
+    const appEvents = new EventEmitter();
+    const processTarget = new EventEmitter();
+
+    const fakeApp: ElectronDiagnosticsApp = {
+      isPackaged: true,
+      getVersion: () => "0.14.0",
+      getPath: () => logsDir,
+      once: (event, listener) => {
+        appEvents.once(event, listener);
+
+        return fakeApp;
+      },
+    };
+
+    const wired = startDesktopDiagnostics({
+      app: fakeApp,
+      userData,
+      dev: false,
+      settings: {
+        appUpdateChannel: "stable",
+        productTelemetry: {
+          ...DISMISSED,
+          explicit: true,
+          usageMetrics: true,
+          crashReports: scenario.crashReports,
+          cpuProfiles: false,
+        },
+      },
+      env: scenario.env,
+      tracer: Tracer.nativeTracer,
+      request: testFetch,
+      now: () => START,
+      registrationUrl: server.registrationUrl,
+      crashUrl: server.crashUrl,
+      profileUrl: server.profileUrl,
+      processTarget,
+    });
+
+    try {
+      processTarget.emit("uncaughtException", raiseDesktopPolarisCrash());
+      await wired.diagnostics.flushCrashes();
+    } finally {
+      appEvents.emit("will-quit");
+      rmSync(userData, { recursive: true, force: true });
+    }
+  };
+
+  try {
+    // 1. crashReports off: nothing sent.
+    await runWired({ crashReports: false, env: {} });
+    expect(server.crashes).toHaveLength(0);
+
+    // 2. POLARIS_TELEMETRY=no (C4 override): nothing sent.
+    await runWired({ crashReports: true, env: { POLARIS_TELEMETRY: "no" } });
+    expect(server.crashes).toHaveLength(0);
+
+    // 3. Enabled & dismissed: real Polaris crash reaches /crashes verified and scrubbed.
+    await runWired({ crashReports: true, env: {} });
+    expect(server.crashes).toHaveLength(1);
+    const received = server.crashes[0]!;
+    const wire = JSON.stringify(received);
+
+    expect(wire).not.toContain(homedir());
+    expect(wire).not.toContain("private-repo");
+    expect(wire).not.toContain("sk_desktop");
+    expect(received.report.tag).toBe("crash-uncaught");
+    expect(received.report.processKind).toBe("client");
+    expect(
+      received.report.frames.some(
+        (frame) =>
+          frame.package === "@polaris/desktop" &&
+          frame.file === "src/main/telemetry/diagnostics/diagnostics.slow.test.ts" &&
+          frame.line > 0
+      )
+    ).toBe(true);
+  } finally {
+    await server.close();
   }
 }, 20_000);

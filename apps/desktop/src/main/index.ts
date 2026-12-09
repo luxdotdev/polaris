@@ -67,13 +67,8 @@ import { registerIpc } from "./ipc/index.ts";
 import { createDesktopSelfTraces } from "./selfTraces/index.ts";
 import { connectSelfTraces } from "./selfTraces/electron.ts";
 import { developerModeSource } from "./selfTraces/adapter.ts";
-import {
-  crashRecorder,
-  crashSpans,
-  createCrashLog,
-  rendererCrashEntry,
-  watchWindowCrashes,
-} from "./crashes/index.ts";
+import { rendererCrashEntry, watchWindowCrashes } from "./crashes/index.ts";
+import { wireDiagnostics } from "./telemetry/diagnostics/electron.ts";
 import { diagnosticsSaver } from "./diagnostics/saver.ts";
 import { type Browsers, createBrowsers } from "./browser/index.ts";
 import { cdpTabsOf, electronCdpVersions, hostBrowsers } from "./browserCdp/index.ts";
@@ -268,6 +263,7 @@ const start = async () => {
 
   interface SettingsRelay {
     current?: ClientSettingsBridge;
+    diagnostics?: (next: Settings) => void;
   }
 
   const settingsRelay: SettingsRelay = {};
@@ -283,6 +279,7 @@ const start = async () => {
     settings = next;
     settingsRelay.current?.changed();
     publishSettingsChanges(before, next);
+    settingsRelay.diagnostics?.(next);
   };
 
   const saveSettings = (patch: Partial<Settings>) =>
@@ -514,10 +511,9 @@ const start = async () => {
     source: developerModeSource(LOCAL_HOST_KEY, hostDeveloperModes),
   });
 
-  const recordCrash = crashRecorder(
-    createCrashLog({ dir: app.getPath("logs"), version: app.getVersion() }).write,
-    crashSpans(selfTraces.tracer)
-  );
+  const diag = wireDiagnostics(app, userData, dev, settings, selfTraces.tracer, internetFetch);
+  settingsRelay.diagnostics = diag.syncSettings;
+  const { recordCrash } = diag;
 
   runtime = startClientRuntime(
     {

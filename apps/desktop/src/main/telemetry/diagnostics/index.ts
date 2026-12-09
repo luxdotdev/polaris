@@ -88,7 +88,9 @@ export const desktopTelemetryBuild = (options: {
   readonly isPackaged: boolean;
   readonly dev: boolean;
 }): TelemetryBuildContext => ({
-  channel: options.channel ?? (/-nightly\.\d+$/.test(options.version) ? "nightly" : "stable"),
+  channel:
+    options.channel ??
+    (/-nightly\.20\d{2}[01]\d[0-3]\d$/.test(options.version) ? "nightly" : "stable"),
   isDevelopment: options.dev || !options.isPackaged || /-dev(?:\.|$)/.test(options.version),
 });
 
@@ -260,5 +262,112 @@ export const installDesktopCrashHooks = (
   return () => {
     target.off("uncaughtException", onUncaught);
     target.off("unhandledRejection", onRejection);
+  };
+};
+
+const DESKTOP_FLUSH_INTERVAL_MS = 60 * 60 * 1_000;
+
+export interface StartDesktopMainDiagnosticsOptions {
+  readonly userDataDir: string;
+  readonly appVersion: string;
+  readonly channel?: TelemetryChannel;
+  readonly isPackaged: boolean;
+  readonly dev: boolean;
+  readonly settings: ProductTelemetrySettings | null | undefined;
+  readonly env: TelemetryEnv;
+  readonly request: InternetFetch;
+  readonly now?: () => number;
+  readonly crashUrl?: string;
+  readonly profileUrl?: string;
+  readonly registrationUrl?: string;
+  readonly identity?: DesktopIdentityProvider;
+  readonly budgets?: DesktopProfileBudgets;
+  readonly captureProfile?: DesktopProfileCaptureFn;
+  readonly processTarget?: DesktopProcessErrorTarget;
+}
+
+export interface StartedDesktopDiagnostics extends DesktopDiagnostics {
+  /** Recomputes effective consent after `settings.json` updates. */
+  readonly syncSettings: (
+    nextSettings: ProductTelemetrySettings | null | undefined,
+    nextChannel?: TelemetryChannel
+  ) => void;
+}
+
+/** Starts Desktop main-process crash & CPU Profile diagnostics with process hooks and hourly flush. */
+export const startDesktopMainDiagnostics = (
+  options: StartDesktopMainDiagnosticsOptions
+): StartedDesktopDiagnostics => {
+  const resolveFor = (
+    settings: ProductTelemetrySettings | null | undefined,
+    channel: TelemetryChannel | undefined
+  ) => {
+    const buildInput: Mutable<{
+      version: string;
+      channel?: TelemetryChannel;
+      isPackaged: boolean;
+      dev: boolean;
+    }> = {
+      version: options.appVersion,
+      isPackaged: options.isPackaged,
+      dev: options.dev,
+    };
+
+    if (channel !== undefined) buildInput.channel = channel;
+
+    const build = desktopTelemetryBuild(buildInput);
+
+    return { build, consent: resolveDesktopTelemetryConsent(settings, options.env, build) };
+  };
+
+  const initial = resolveFor(options.settings, options.channel);
+
+  const diagOptions: Mutable<DesktopDiagnosticsOptions> = {
+    userDataDir: options.userDataDir,
+    appVersion: options.appVersion,
+    channel: initial.build.channel,
+    request: options.request,
+  };
+
+  if (options.now !== undefined) diagOptions.now = options.now;
+
+  if (options.crashUrl !== undefined) diagOptions.crashUrl = options.crashUrl;
+
+  if (options.profileUrl !== undefined) diagOptions.profileUrl = options.profileUrl;
+
+  if (options.registrationUrl !== undefined) diagOptions.registrationUrl = options.registrationUrl;
+
+  if (options.identity !== undefined) diagOptions.identity = options.identity;
+
+  if (options.budgets !== undefined) diagOptions.budgets = options.budgets;
+
+  if (options.captureProfile !== undefined) diagOptions.captureProfile = options.captureProfile;
+
+  const diagnostics = createDesktopDiagnostics(diagOptions, initial.consent);
+  const detachHooks = installDesktopCrashHooks(diagnostics, options.processTarget ?? process);
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  if (!initial.consent.lockedOff) {
+    if (initial.consent.send && diagnostics.pendingCrashCount() > 0) {
+      void diagnostics.flushCrashes();
+    }
+
+    timer = setInterval(() => {
+      void diagnostics.flushCrashes();
+    }, DESKTOP_FLUSH_INTERVAL_MS);
+    timer.unref();
+  }
+
+  return {
+    ...diagnostics,
+    syncSettings: (nextSettings, nextChannel) => {
+      diagnostics.updateConsent(resolveFor(nextSettings, nextChannel).consent);
+    },
+    dispose: () => {
+      detachHooks();
+
+      if (timer !== undefined) clearInterval(timer);
+      diagnostics.dispose();
+    },
   };
 };

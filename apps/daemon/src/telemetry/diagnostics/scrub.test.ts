@@ -151,20 +151,39 @@ test("scrubStack parses JSC/Bun @ frames and caps frames at 64", () => {
   expect(JSON.stringify(frames)).not.toContain("secretUserFn");
 });
 
-test("mapLocationToPackage rejects unknown packages and non-semver CrashReport versions return null", () => {
+test("mapLocationToPackage rejects unknown packages and non-release C4 AppVersions return null", () => {
   expect(mapLocationToPackage("/Users/alice/polaris/extensions/raycast/src/index.ts")).toBeNull();
   expect(mapLocationToPackage("bun:sqlite")).toBeNull();
   expect(mapLocationToPackage("node:fs")).toBeNull();
+
+  for (const rejected of [
+    "not-a-semver",
+    "0.14.0-dev.1.deadbeef",
+    "0.14.0-rc.1",
+    "0.14.0+build123",
+  ]) {
+    expect(
+      buildCrashReport({
+        tag: "crash-uncaught",
+        stack: "at apps/daemon/src/main.ts:1:1",
+        processKind: "daemon",
+        appVersion: rejected,
+        channel: "stable",
+        nowMs: Date.parse("2026-12-09T14:00:00Z"),
+      })
+    ).toBeNull();
+  }
+
   expect(
     buildCrashReport({
       tag: "crash-uncaught",
       stack: "at apps/daemon/src/main.ts:1:1",
       processKind: "daemon",
-      appVersion: "not-a-semver",
-      channel: "stable",
+      appVersion: "0.15.0-nightly.20261209",
+      channel: "nightly",
       nowMs: Date.parse("2026-12-09T14:00:00Z"),
-    })
-  ).toBeNull();
+    })?.appVersion
+  ).toBe("0.15.0-nightly.20261209");
 });
 
 test("scrubCpuProfile strips home paths, third-party names and deoptReason, and parses with Traces parser", () => {

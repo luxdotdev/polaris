@@ -12,12 +12,13 @@ import type {
   TelemetryEnv,
   UtcHour,
 } from "@polaris/telemetry";
-import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
+import { Clock, Context, Effect, Layer, Option, Schedule, Schema } from "effect";
 import { polarisHome } from "../../paths.ts";
 import { VERSION } from "../../service/platform.ts";
 import { hostSettingsPath } from "../../settings/index.ts";
 import { daemonTelemetryBuild, hostTelemetryConsent } from "../consent/index.ts";
 import { identityFiles } from "../send/identity.ts";
+import { firstTelemetryDelay } from "../send/index.ts";
 import {
   createCrashSender,
   type CrashIdentityProvider,
@@ -357,10 +358,19 @@ export class DaemonDiagnostics extends Context.Service<
   DaemonDiagnosticsController
 >()("polaris/daemon/DaemonDiagnostics") {}
 
-interface DaemonDiagnosticsLayerOptions extends Omit<DaemonDiagnosticsOptions, "now" | "channel"> {
+const HOUR_MS = 3_600_000;
+
+const JITTER_LIMIT_MS = 5 * 60_000;
+
+export interface DaemonDiagnosticsLayerOptions extends Omit<
+  DaemonDiagnosticsOptions,
+  "now" | "channel"
+> {
   readonly settingsPath: string;
   readonly env: TelemetryEnv;
   readonly build: TelemetryBuildContext;
+  readonly processTarget?: ProcessErrorTarget;
+  readonly jitterMs?: number;
 }
 
 export const daemonDiagnosticsLayer = (options: DaemonDiagnosticsLayerOptions) =>
@@ -376,13 +386,30 @@ export const daemonDiagnosticsLayer = (options: DaemonDiagnosticsLayerOptions) =
         settings.current()
       );
 
+      const detachHooks = installProcessCrashHooks(controller, options.processTarget ?? process);
       const unsubscribe = settings.subscribe(controller.updateConsent);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
+          detachHooks();
           unsubscribe();
           controller.stop();
         })
       );
+
+      if (!settings.current().lockedOff) {
+        const flush = Effect.tryPromise({
+          try: () => controller.flushCrashes(),
+          catch: () => undefined,
+        }).pipe(Effect.ignore);
+
+        const jitter = options.jitterMs ?? Math.floor(Math.random() * JITTER_LIMIT_MS);
+
+        yield* Effect.gen(function* () {
+          if (controller.pendingCrashCount() > 0) yield* flush;
+          yield* Effect.sleep(firstTelemetryDelay(now(), jitter));
+          yield* Effect.repeat(flush, Schedule.spaced(HOUR_MS));
+        }).pipe(Effect.forkScoped);
+      }
 
       return DaemonDiagnostics.of(controller);
     })

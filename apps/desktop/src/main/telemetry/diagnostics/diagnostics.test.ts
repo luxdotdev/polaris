@@ -72,6 +72,16 @@ test("desktopTelemetryBuild locks dev and unpackaged builds off, and follows Cha
 
   expect(dnt.state).toBe("off");
   expect(dnt.reason).toBe("do-not-track");
+
+  const envNo = resolveDesktopTelemetryConsent(
+    dismissed,
+    { POLARIS_TELEMETRY: "no" },
+    desktopTelemetryBuild({ version: "0.15.0-nightly.20261209", isPackaged: true, dev: false })
+  );
+
+  expect(envNo.state).toBe("off");
+  expect(envNo.reason).toBe("env-disabled");
+  expect(envNo.lockedOff).toBe(true);
 });
 
 test("crashReportFromEntry maps Desktop renderer, preload and native crashes without leaking messages or home paths", () => {
@@ -166,6 +176,16 @@ test("crashReportFromEntry maps Desktop renderer, preload and native crashes wit
   expect(
     crashReportFromEntry({ process: "main", kind: "unresponsive", message: "hung" }, meta)
   ).toBeNull();
+
+  // C4 tightened AppVersion: dev, rc and build-metadata versions are rejected.
+  for (const rejected of ["0.14.0-dev.1.abc", "0.14.0-rc.1", "0.14.0+build"]) {
+    expect(
+      crashReportFromEntry(
+        { process: "renderer", kind: "error", message: "boom", stack: "at app://polaris/a.js:1:1" },
+        { ...meta, appVersion: rejected }
+      )
+    ).toBeNull();
+  }
 });
 
 test("scrubDesktopCpuProfile removes home paths, external names and deoptReason", () => {
