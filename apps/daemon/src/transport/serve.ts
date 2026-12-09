@@ -1,6 +1,8 @@
 import { SessionStartRpcHandlers } from "../mcp/sessions/startRpc.ts";
 import { codexBarSettings } from "../usage/sources/settings.ts";
 import { SettingsRpcHandlers } from "../settings/rpc.ts";
+import { TelemetryRpcHandlers } from "../rpc/telemetry.ts";
+import { DaemonTelemetryLive } from "../telemetry/send/index.ts";
 import { SharedMemoryRpcHandlers } from "../sharedMemory/rpc.ts";
 import { lazySharedMemory } from "./lazySharedMemory.ts";
 import { ClientSettings, ClientSettingsRpcHandlers } from "../clientSettings/index.ts";
@@ -36,7 +38,12 @@ import { supportsTrash } from "../files/trash.ts";
 import { hostPlatform } from "../platform/index.ts";
 import { simulatorCapable } from "../simulator/service.ts";
 import { lazySimulator, SimulatorRpcHandlers } from "./lazySimulator.ts";
-import { type Capability, HARNESS_CATALOGUE, SHARED_MEMORY_CAPABILITY } from "@polaris/protocol";
+import {
+  type Capability,
+  HARNESS_CATALOGUE,
+  PRODUCT_TELEMETRY_CAPABILITY,
+  SHARED_MEMORY_CAPABILITY,
+} from "@polaris/protocol";
 import { selfTraceLogger } from "@polaris/client/selfTraces/logger";
 import { Deferred, Effect, Layer, Logger } from "effect";
 import { AttachmentRpcsLive } from "../attachments/AttachmentRpcs.ts";
@@ -296,6 +303,7 @@ export const daemonHandlers = Layer.mergeAll(
   SessionStartRpcHandlers,
   VisualsRpcHandlers,
   SettingsRpcHandlers,
+  TelemetryRpcHandlers.pipe(Layer.provide(DaemonTelemetryLive)),
   SharedMemoryRpcHandlers,
   DeveloperModeRpcHandlers,
   InspectionRpcHandlers,
@@ -357,6 +365,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "approval.secret",
   "developer-mode",
   "developer-mode.inspection",
+  PRODUCT_TELEMETRY_CAPABILITY,
   "data",
   "data.writes",
   "data.schemaDiff",

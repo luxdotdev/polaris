@@ -1,0 +1,158 @@
+import type { Fetcher } from "./http";
+import { createHmac } from "node:crypto";
+import { InstallationPublicKeys, type InstallationId } from "@polaris/telemetry/identity";
+import { Schema } from "effect";
+import { sourceIdentity } from "../../../email/_lib/limiter";
+import type { Admission } from "./http";
+
+export type Dataset = "telemetry-reports" | "telemetry-crashes";
+
+export interface Reservation {
+  readonly dataset: Dataset;
+  readonly reportId: string;
+  readonly digest: string;
+  readonly ttlSeconds: number;
+}
+
+export interface TelemetryStore {
+  getKeys(id: InstallationId): Promise<InstallationPublicKeys | null>;
+  register(id: InstallationId, keys: InstallationPublicKeys): Promise<boolean>;
+  reserve(reservation: Reservation): Promise<"new" | "pending" | "committed" | "conflict">;
+  finish(reservation: Reservation, confirmed: boolean): Promise<void>;
+  claimProfileDay(id: InstallationId, day: string, digest: string): Promise<boolean>;
+}
+
+const decodeKeys = Schema.decodeUnknownSync(Schema.fromJsonString(InstallationPublicKeys), {
+  onExcessProperty: "error",
+});
+
+const Result = Schema.Literals(["new", "pending", "committed", "conflict"]);
+
+const keyPrefix = "polaris:product-telemetry:v1";
+
+const identityKey = (id: InstallationId) => `${keyPrefix}:identity:${id}`;
+
+const reportKey = (r: Reservation) => `${keyPrefix}:${r.dataset}:${r.reportId}`;
+
+const RESERVE = `
+local prior = redis.call('GET', KEYS[1])
+if prior == 'p:' .. ARGV[1] then return 'pending' end
+if prior == 'c:' .. ARGV[1] then return 'committed' end
+if prior then return 'conflict' end
+redis.call('SET', KEYS[1], 'p:' .. ARGV[1], 'EX', ARGV[2])
+return 'new'
+`;
+
+const FINISH = `
+if redis.call('GET', KEYS[1]) ~= 'p:' .. ARGV[1] then return 0 end
+if ARGV[2] == '1' then
+  redis.call('SET', KEYS[1], 'c:' .. ARGV[1], 'KEEPTTL')
+else
+  redis.call('DEL', KEYS[1])
+end
+return 1
+`;
+
+const ADMIT = `
+local total = redis.call('INCR', KEYS[1])
+if total == 1 then redis.call('EXPIRE', KEYS[1], 60) end
+if total > tonumber(ARGV[1]) then return 0 end
+local source = redis.call('INCR', KEYS[2])
+if source == 1 then redis.call('EXPIRE', KEYS[2], 60) end
+if source > tonumber(ARGV[2]) then return 0 end
+return 1
+`;
+
+const resultOf = <A>(schema: Schema.Codec<A, unknown>) =>
+  Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ result: schema })));
+
+const setResult = resultOf(Schema.NullOr(Schema.Literal("OK")));
+
+const getResult = resultOf(Schema.NullOr(Schema.String));
+
+const stateResult = resultOf(Result);
+
+const flagResult = resultOf(Schema.Literals([0, 1]));
+
+const sourceLimits = { register: 60, reports: 240, profiles: 15, crashes: 60 } as const;
+
+type StoreConfig = {
+  url: string;
+  token: string;
+  vercel: boolean;
+  now?: () => number;
+  fetcher?: Fetcher;
+};
+
+export function upstashTelemetry({
+  url,
+  token,
+  vercel,
+  now = Date.now,
+  fetcher = fetch,
+}: StoreConfig): TelemetryStore & { admit: Admission } {
+  const run = async (command: ReadonlyArray<string | number>) => {
+    const response = await fetcher(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(command),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(2_000),
+    });
+
+    if (!response.ok) throw new Error("Product Telemetry store refused a command");
+
+    return response.text();
+  };
+
+  return {
+    getKeys: async (id) => {
+      const { result } = getResult(await run(["GET", identityKey(id)]));
+
+      return result === null ? null : decodeKeys(result);
+    },
+    register: async (id, keys) => {
+      const { result } = setResult(await run(["SET", identityKey(id), JSON.stringify(keys), "NX"]));
+
+      return result === "OK";
+    },
+    reserve: async (r) =>
+      stateResult(await run(["EVAL", RESERVE, 1, reportKey(r), r.digest, r.ttlSeconds])).result,
+    finish: async (r, confirmed) => {
+      const { result } = flagResult(
+        await run(["EVAL", FINISH, 1, reportKey(r), r.digest, Number(confirmed)])
+      );
+
+      if (result !== 1) throw new Error("Product Telemetry reservation is no longer held");
+    },
+    claimProfileDay: async (id, day, digest) => {
+      const key = `${keyPrefix}:profile-day:${day}:${id}`;
+      const { result } = setResult(await run(["SET", key, digest, "NX", "EX", 86_400]));
+
+      return result === "OK" || getResult(await run(["GET", key])).result === digest;
+    },
+    admit: async (headers, route) => {
+      const window = Math.floor(now() / 60_000);
+      const prefix = `${keyPrefix}:limit:${window}`;
+      const ip = sourceIdentity(headers, vercel)?.host;
+
+      const source =
+        ip === undefined
+          ? "unknown"
+          : createHmac("sha256", token).update(`${prefix}:${route}:${ip}`).digest("hex");
+
+      const command = [
+        "EVAL",
+        ADMIT,
+        2,
+        `${prefix}:total`,
+        `${prefix}:${route}:${source}`,
+        6_000,
+        sourceLimits[route],
+      ];
+
+      return flagResult(await run(command)).result === 1;
+    },
+  };
+}

@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./consent": "./src/consent.ts",
     "./fixtures": "./src/fixtures.ts",
     "./identity": "./src/identity/index.ts",
     "./query": "./src/query/index.ts"

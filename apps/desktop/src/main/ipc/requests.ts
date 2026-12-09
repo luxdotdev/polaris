@@ -19,7 +19,12 @@ import type { PredictionOutcomes } from "../prediction/outcomes.ts";
 import { predictionPreferenceView } from "../../shared/predictionPlacement.ts";
 import { clientCopy } from "../../shared/clientCopy.ts";
 import type { HostConnection, LiveSession } from "@polaris/client";
-import { DEFAULT_PERMISSION_MODE, FileContent, FileVersion } from "@polaris/protocol";
+import {
+  DEFAULT_PERMISSION_MODE,
+  DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+  FileContent,
+  FileVersion,
+} from "@polaris/protocol";
 import { Effect, flow, Match, Schema } from "effect";
 import type {
   FileVersionView,
@@ -54,6 +59,7 @@ import { linkedDevicesHandlers } from "./linkedDevices.ts";
 import { MemoryRequestInputs } from "../../shared/memoryContract.ts";
 import { memoryHandlers } from "./memory.ts";
 import { userAccessHandlers } from "./userAccess.ts";
+import { telemetryHandlers } from "./telemetry.ts";
 import { vulnerabilitiesHandlers } from "./vulnerabilities.ts";
 import { exposureHandlers } from "./exposure.ts";
 import { voiceHandlers } from "./voice.ts";
@@ -112,7 +118,8 @@ export interface RequestContext {
   readonly proofWorkspace: () => string | null;
   /** The literal Host aliases in `~/.ssh/config`. */
   readonly sshHosts: () => ReadonlyArray<string>;
-  readonly setWelcomeSeen: () => void;
+  /** Merges into the settings file; windows hear the changes that concern them. */
+  readonly saveSettings: (patch: Partial<Settings>) => void;
   readonly appVersion: string;
   /** Polaris Dev (`dev` in main): Developer Mode comes from its leases, not the setting. */
   readonly developmentBuild: boolean;
@@ -325,6 +332,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   ...computerUseHandlers,
   ...linkedDevicesHandlers,
   ...userAccessHandlers,
+  ...telemetryHandlers,
   ...memoryHandlers,
   ...vulnerabilitiesHandlers,
   ...exposureHandlers,
@@ -356,6 +364,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
         ...appearanceOf(settings),
         keybindings: settings.keybindings ?? {},
         views: settings.views ?? DEFAULT_VIEWS,
+        productTelemetry: settings.productTelemetry ?? DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
         sessionDefaults: {},
         sessions: sessionPrefsOf(settings),
         version: ctx.appVersion,
@@ -422,6 +431,8 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
       })
     ).pipe(done),
   "settings.setSessions": ({ patch }) => Effect.sync(() => ctx.setSessions(patch)).pipe(done),
+  "settings.setProductTelemetry": ({ value }) =>
+    Effect.sync(() => ctx.saveSettings({ productTelemetry: value })).pipe(done),
   "shell.openExternal": ({ url }) => {
     // Checked again here, so no path into this handler reaches the OS with another scheme.
     const target = externalUrl(url);
@@ -720,7 +731,8 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
   "app.menu": () => Effect.sync(ctx.showAppMenu).pipe(done),
   "onboarding.found": () =>
     Effect.sync(() => ({ sshHosts: ctx.sshHosts(), version: ctx.appVersion })),
-  "onboarding.welcomeSeen": () => Effect.sync(ctx.setWelcomeSeen).pipe(done),
+  "onboarding.welcomeSeen": () =>
+    Effect.sync(() => ctx.saveSettings({ welcomeSeen: true })).pipe(done),
   "dialog.pickFolder": () => Effect.promise(ctx.pickFolder).pipe(Effect.map((path) => ({ path }))),
   "computerUse.pickApp": () => Effect.promise(ctx.pickApp),
   "editor.publishDirty": ({ files }) =>
