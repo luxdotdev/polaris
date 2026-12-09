@@ -4,7 +4,13 @@ import { Option, Schema } from "effect";
 import { writeInSlices, yieldToLoop } from "./scan.ts";
 import type { FileRecord, UsageRow, UsageWriter } from "./writer.ts";
 
-const count = Schema.optional(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))));
+const nonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+const count = Schema.optional(Schema.NullOr(nonNegativeInt));
+
+const isClockMs = Schema.is(nonNegativeInt);
+
+const CLOCK_SKEW_MS = 86_400_000;
 
 const maybeId = Schema.optional(Schema.NullOr(Schema.String));
 
@@ -38,7 +44,7 @@ const decodeWatermark = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       table: Schema.Literals(["session_message", "message"]),
-      lastUpdatedMs: Schema.Int,
+      lastUpdatedMs: nonNegativeInt,
     })
   )
 );
@@ -160,11 +166,18 @@ const forkFilter = (db: Database, table: Table, session: SessionInfo) => {
   };
 };
 
-const parse = (message: Message, table: Table, session: SessionInfo): UsageRow | undefined => {
+const parse = (
+  message: Message,
+  table: Table,
+  session: SessionInfo,
+  latest: number
+): UsageRow | undefined => {
   const data = Option.getOrUndefined(decodeMessage(message.data));
 
   if (data === undefined) return undefined;
-  const { tokens } = data;
+  const { time, tokens } = data;
+
+  if (Math.max(time?.completed ?? 0, time?.created ?? 0) > latest) return undefined;
   const input = tokens.input ?? 0;
   const cacheRead = tokens.cache?.read ?? 0;
   const cacheWrite = tokens.cache?.write ?? 0;
@@ -180,7 +193,7 @@ const parse = (message: Message, table: Table, session: SessionInfo): UsageRow |
   return {
     harness: "opencode",
     native: rootSession(session, message.session_id),
-    ts: data.time?.completed ?? data.time?.created ?? message.time_created,
+    ts: time?.completed ?? time?.created ?? message.time_created,
     model: id && provider ? `${provider}/${id}` : id || "unknown",
     input,
     cacheRead,
@@ -197,7 +210,7 @@ const readMessages = async (
   db: Database,
   writer: UsageWriter,
   table: Table,
-  since: number,
+  { since, latest }: { since: number; latest: number },
   immutable: boolean
 ) => {
   const page = pages(db, table);
@@ -213,13 +226,19 @@ const readMessages = async (
     if (last === undefined) return lastUpdatedMs;
     afterRow = last.rowid;
     await writeInSlices(rows, writer.transaction, (message) => {
-      if (message.data === null) return;
-      lastUpdatedMs = Math.max(lastUpdatedMs, message.time_updated);
+      if (
+        message.data === null ||
+        !isClockMs(message.time_updated) ||
+        !isClockMs(message.time_created) ||
+        Math.max(message.time_updated, message.time_created) > latest
+      )
+        return;
 
       if (message.seq <= forkThrough(message.session_id)) return;
-      const row = parse(message, table, session);
+      const row = parse(message, table, session, latest);
 
       if (row === undefined) return;
+      lastUpdatedMs = Math.max(lastUpdatedMs, message.time_updated);
       const key = `opencode\u0000${message.id}`;
 
       // A checkpoint-only fallback may be older than a row already read from the WAL.
@@ -232,15 +251,17 @@ const readMessages = async (
 const scanDatabase = async (writer: UsageWriter, file: FileRecord, immutable: boolean) => {
   const filename = immutable ? `${pathToFileURL(file.path).href}?mode=ro&immutable=1` : file.path;
   using db = new Database(filename, { readonly: true });
-  db.run("PRAGMA busy_timeout = 2000");
+  // Never wait synchronously for OpenCode's WAL lock; the next pass can retry (ADR 0009).
+  db.run("PRAGMA busy_timeout = 0");
   // Keep one read snapshot, so updates during a yielding scan are left for the next pass.
   db.run("BEGIN");
   const table = tableOf(db);
 
   if (table === null) return;
   const saved = Option.getOrUndefined(decodeWatermark(file.state));
-  const since = saved?.table === table ? saved.lastUpdatedMs : 0;
-  const lastUpdatedMs = await readMessages(db, writer, table, since, immutable);
+  const latest = Date.now() + CLOCK_SKEW_MS;
+  const since = saved?.table === table && saved.lastUpdatedMs <= latest ? saved.lastUpdatedMs : 0;
+  const lastUpdatedMs = await readMessages(db, writer, table, { since, latest }, immutable);
 
   if (!immutable) writer.putFile({ ...file, state: JSON.stringify({ table, lastUpdatedMs }) });
 };
