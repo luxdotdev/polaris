@@ -259,7 +259,7 @@ const Footer = ({ caption }: { readonly caption: string }) => {
     <div className="pl-panel flex h-12 shrink-0 items-center gap-2 pr-2">
       <button type="button" onClick={openJump} className="flex cursor-default items-center gap-2">
         <Kbd>K</Kbd>
-        <span className="text-caption text-text-subtle">Jump</span>
+        <span className="text-caption text-text-subtle">Go anywhere</span>
       </button>
       <span className="flex-1" />
       {/* On the dawn ridge the subtle line darkens to stay legible (DESIGN.md, The horizon). */}

@@ -9,6 +9,7 @@ import { recentKey } from "../../../routes/selection.ts";
 import {
   decodeVisitLog,
   dwellDeadline,
+  type DwellEvent,
   type DwellState,
   encodeVisitLog,
   INITIAL_DWELL,
@@ -94,37 +95,52 @@ export interface ViewedSession {
   readonly sessionId: SessionId;
 }
 
+/** The session in view's dwell, kept across renders; `nextDwell` alone decides what a visit is. */
+let dwell: DwellState = INITIAL_DWELL;
+
+let viewedSession: ViewedSession | null = null;
+
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+const settle = (event: DwellEvent) => {
+  const step = nextDwell(dwell, event);
+
+  dwell = step.state;
+
+  if (step.visit !== null) {
+    noteRecent(step.visit, event.at, true);
+    if (viewedSession !== null) markSessionSeen(viewedSession.hostKey, viewedSession.sessionId);
+  }
+
+  if (timer !== null) clearTimeout(timer);
+  const deadline = dwellDeadline(dwell);
+
+  timer =
+    deadline === null
+      ? null
+      : setTimeout(() => settle({ type: "tick", at: Date.now() }), Math.max(0, deadline - Date.now()));
+};
+
 /**
- * Runs the dwell timer on the session in view: once it stays ~5s (and the window is visible,
- * Mission Control closed), it is a visit: Frequent and Recent take it, and it is marked seen.
+ * Runs the dwell timer on the session in view: once it stays ~5s it is a visit, so Frequent and
+ * Recent take it and it is marked seen. Nothing is in view while the window is hidden or
+ * Mission Control is open.
  */
-export const useVisitTracker = (viewed: ViewedSession | null, paused: boolean) => {
+export const useVisitTracker = (viewed: ViewedSession | null, covered: boolean) => {
   const hostKey = viewed?.hostKey ?? null;
   const sessionId = viewed?.sessionId ?? null;
 
   useEffect(() => {
-    if (paused || hostKey === null || sessionId === null) return;
+    const shown = covered || hostKey === null || sessionId === null ? null : { hostKey, sessionId };
 
-    const id = recentKey("session", hostKey, sessionId);
-    let state: DwellState = nextDwell(INITIAL_DWELL, { type: "view", id, at: Date.now() }).state;
-
-    const tick = () => {
-      const step = nextDwell(state, { type: "tick", at: Date.now() });
-
-      state = step.state;
-
-      if (step.visit === null) return;
-      noteRecent(step.visit, Date.now(), true);
-      markSessionSeen(hostKey, sessionId);
-    };
-
-    const deadline = dwellDeadline(state);
-    const timer = deadline === null ? null : setTimeout(tick, Math.max(0, deadline - Date.now()));
-
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-    };
-  }, [hostKey, sessionId, paused]);
+    // The stay that ends is settled for the session it was on, before the next one starts.
+    settle({
+      type: "view",
+      id: shown === null ? null : recentKey("session", shown.hostKey, shown.sessionId),
+      at: Date.now(),
+    });
+    if (shown !== null) viewedSession = shown;
+  }, [hostKey, sessionId, covered]);
 };
 
 const subscribeVisibility = (listener: () => void) => {
