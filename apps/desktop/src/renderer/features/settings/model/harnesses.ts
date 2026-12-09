@@ -4,7 +4,13 @@
  * most one action. Polaris never installs a Harness: a missing or outdated one
  * links its setup guide when available, and sign-in runs the Harness's own command.
  */
-import { HARNESS_CATALOGUE, type HarnessStatus, type HostHarnesses } from "@polaris/protocol";
+import {
+  HARNESS_CATALOGUE,
+  type HarnessEntry,
+  type HarnessStatus,
+  type HostHarnesses,
+  manualHarnessSetup,
+} from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
 import { olderThanTestedNote } from "../../harness/model/options.ts";
 
@@ -44,6 +50,7 @@ export interface HostRow {
   readonly ready: boolean;
   /** Still waiting for the Host's first report: counted apart in the summary. */
   readonly checking: boolean;
+  readonly setupInstruction: string | null;
   readonly action: RowAction | null;
 }
 
@@ -73,25 +80,20 @@ const NOT_REPORTED: Readonly<Record<Exclude<HostProbe["kind"], "reported">, stri
   failed: "Couldn't check",
 };
 
-interface Entry {
-  readonly kind: string;
-  readonly docsUrl: string | undefined;
-}
-
-const setupGuide = ({ docsUrl }: Entry): RowAction | null =>
-  docsUrl === undefined ? null : { kind: "setup-guide", url: docsUrl };
+const setupGuide = ({ setup }: HarnessEntry): RowAction | null =>
+  setup.docsUrl === undefined ? null : { kind: "setup-guide", url: setup.docsUrl };
 
 const STATUS_ROW: Readonly<
   Record<
     HarnessStatus,
     (
-      entry: Entry,
+      entry: HarnessEntry,
       found: {
         minVersion: string;
         signInArgv: ReadonlyArray<string> | null;
         signInKind?: string | null;
       }
-    ) => Omit<HostRow, "hostKey" | "hostLabel" | "version" | "note" | "checking">
+    ) => Pick<HostRow, "glyph" | "text" | "ready" | "action">
   >
 > = {
   // DESIGN.md S1: "ready with its sign-in kind" ("Ready · Claude Max") when the Harness says.
@@ -122,11 +124,12 @@ const STATUS_ROW: Readonly<
   unknown: () => ({ glyph: "unknown", text: "Couldn't tell", ready: false, action: null }),
 };
 
-const hostRow = (entry: Entry, host: ProbedHost): HostRow => {
+const hostRow = (entry: HarnessEntry, host: ProbedHost): HostRow => {
   const base = {
     hostKey: host.hostKey,
     hostLabel: host.label,
     checking: host.probe.kind === "checking",
+    setupInstruction: null,
   };
 
   if (host.probe.kind !== "reported") {
@@ -159,6 +162,7 @@ const hostRow = (entry: Entry, host: ProbedHost): HostRow => {
     ...base,
     version: found.version,
     note: olderThanTestedNote(found.olderThanTested),
+    setupInstruction: manualHarnessSetup(entry.setup, found.status),
     ...STATUS_ROW[found.status](entry, found),
   };
 };
@@ -197,9 +201,7 @@ const summary = (rows: ReadonlyArray<HostRow>, ready: number): string => {
 /** Every catalogue Harness, in catalogue order, across the given Hosts. */
 export const harnessGroups = (hosts: ReadonlyArray<ProbedHost>): ReadonlyArray<HarnessGroup> =>
   HARNESS_CATALOGUE.map((entry) => {
-    const rows = hosts.map((host) =>
-      hostRow({ kind: entry.kind, docsUrl: entry.setup.docsUrl }, host)
-    );
+    const rows = hosts.map((host) => hostRow(entry, host));
 
     const ready = rows.filter((r) => r.ready).length;
 
