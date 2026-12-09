@@ -468,6 +468,12 @@ Mocked 2026-12-09, awaiting sign-off (ENG-1381). Paper file "Polaris — Product
   - the Harness, Host OS and Performance Class mix;
   - a footer with CC BY 4.0 and "How we collect this".
   - Models under the 25-Host floor fold into Other. Model colours follow each provider's Harness hue; Other is `#3A3F55`.
+- **T3b `/stats` views.** Tabs under the header: Models (T3), Labs, Harnesses, About this data; the range control and exports are shared across them. These views come from Vercel AI Gateway's leaderboards, limited to what Polaris already collects:
+  - **Labs:** the share held by each company that made the Models, derived on the server from the Model catalogue. Toggles: Output tokens | Turns | Est. spend, and Stacked | Lines.
+  - **Harnesses:** this week's ranked list (the counterpart of Vercel's Apps), with top Model, output tokens, Turns and Reach.
+  - **About this data:** who's counted, how it's measured, what Polaris can't show, and rounding.
+  - Not built: serving providers (Bedrock, Vertex and the like) and geography or organisation type. Polaris doesn't collect any of them: IPs are dropped and there are no accounts.
+  - The 25-Host floor applies to every grouping.
 
 ## Colors
 
