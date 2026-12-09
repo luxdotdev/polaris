@@ -46,7 +46,8 @@ import type { FxCommandOutput } from "./fxCommandResult.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
 import { choices, configChange, effortOption, modelOption } from "./models.ts";
-import { guardMuseWorkspace, musePreApprovalServers } from "./museMcp.ts";
+import { musePreApprovalServers } from "./museMcp.ts";
+import { requireMuseCursor, requireMuseWorkspace } from "./museTrust.ts";
 import {
   allowOnce,
   approvalKind,
@@ -376,32 +377,45 @@ export const openSession = (
         : Effect.succeed(server)
     );
 
-    const sessionParams: P.ClientParams["session/new"] = {
-      cwd: options.cwd,
+    const sessionParamsFor = (cwd: string): P.ClientParams["session/new"] => ({
+      cwd,
       mcpServers: harness.mcpLaunch === undefined ? mcpServers : [],
-    };
-
-    if (
-      harness.kind === "fx" &&
-      sessionAttachments(options).some((attachment) => attachment.role === "Worker")
-    )
-      sessionParams._meta = { fx: { profileMcpServers: true } };
+      ...(harness.kind === "fx" &&
+        sessionAttachments(options).some((attachment) => attachment.role === "Worker") && {
+          _meta: { fx: { profileMcpServers: true } },
+        }),
+    });
 
     const injectedNames = mcpServers.map((server) => server.name);
+    const isMuse = harness.kind === "muse";
+    const museWorkspace = isMuse ? requireMuseWorkspace(options.cwd) : Effect.succeed(options.cwd);
 
-    const openOn = (conn: AgentConnection, cursor: string | null, requireResume: boolean) =>
+    const confirmWorkspace = (cwd: string) =>
+      Effect.flatMap(museWorkspace, (current) =>
+        current === cwd ? Effect.void : Effect.fail(fail("This folder changed. Try again."))
+      );
+
+    const prepareOpen = (conn: AgentConnection, cwd: string, cursor: string | null) =>
       Effect.gen(function* () {
-        if (harness.kind === "muse") {
-          injected = yield* musePreApprovalServers(injectedNames);
-          yield* guardMuseWorkspace(options.cwd);
-        } else injected = new Set(injectedNames);
+        injected = isMuse ? yield* musePreApprovalServers(injectedNames) : new Set(injectedNames);
 
+        if (!isMuse) return;
+
+        if (cursor !== null) yield* requireMuseCursor(conn, cwd, cursor);
+        yield* confirmWorkspace(cwd);
+      });
+
+    const openOn = (conn: AgentConnection, cwd: string, cursor: string | null) =>
+      Effect.gen(function* () {
+        yield* prepareOpen(conn, cwd, cursor);
+        const sessionParams = sessionParamsFor(cwd);
         const caps = conn.initialize.agentCapabilities;
         const canResume = caps?.sessionCapabilities?.resume != null;
         const canLoad = caps?.loadSession === true;
 
         if (cursor === null || (!canResume && !canLoad)) {
-          if (requireResume) return yield* fail(`${name} cannot resume this session after restart`);
+          if (cursor !== null && (modeOnArgv || isMuse))
+            return yield* fail(`${name} cannot resume this session after restart`);
           const session = yield* newSession(conn, harness, sessionParams);
           yield* route(conn, session.sessionId, () => false);
 
@@ -473,9 +487,9 @@ export const openSession = (
         const connectionScope = yield* Scope.fork(scope);
 
         const open = Effect.gen(function* () {
-          if (harness.kind === "muse") yield* guardMuseWorkspace(options.cwd);
+          const cwd = yield* museWorkspace;
           const { conn, path } = yield* config.acquireAgent(settings, mcpServers, onSpawn);
-          const session = yield* openOn(conn, cursor, modeOnArgv && cursor !== null);
+          const session = yield* openOn(conn, cwd, cursor);
           const { sessionId } = session;
           configOptions = session.configOptions ?? [];
           modes = session.modes ?? null;
@@ -493,7 +507,7 @@ export const openSession = (
             Effect.forkScoped
           );
 
-          return { conn, path, sessionId, settings, scope: connectionScope };
+          return { conn, path, sessionId, settings, cwd, scope: connectionScope };
         });
 
         return yield* Scope.provide(connectionScope)(open).pipe(
@@ -854,9 +868,13 @@ export const openSession = (
         runningPermissionMode: () =>
           activeTurn === null ? null : { turnId: activeTurn, mode: agent.settings.permissionMode },
       }),
-      terminalCommand:
-        harness.resumeArgs === null
-          ? Effect.fail(fail(`${name} can't reopen this session in its own terminal`))
-          : Effect.succeed([agent.path, ...harness.resumeArgs(agent.sessionId)]),
+      terminalCommand: Effect.gen(function* () {
+        if (harness.resumeArgs === null)
+          return yield* fail(`${name} can't reopen this session in its own terminal`);
+
+        if (isMuse) yield* confirmWorkspace(agent.cwd);
+
+        return [agent.path, ...harness.resumeArgs(agent.sessionId)];
+      }),
     } satisfies HarnessSession;
   });

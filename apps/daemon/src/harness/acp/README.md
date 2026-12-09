@@ -204,7 +204,9 @@ Availability probes `fx --version` without a scratch home. fx uses `$FX_HOME` or
 
 ## Muse Code
 
-Each Muse Code Agent Session gets a dedicated `muse acp --trust-workspace` process. Muse 1.4.28 ignores ACP `mcpServers`; the trust flag is required to load servers passed as `-c mcpServers.<name>.command=<JSON string>` and `.args=<JSON array>`. It also loads the Workspace's skills and rules. Working startup servers do **not** replace servers from `.mcp.json` or the user's settings. Polaris refuses to open or resume if it sees a `.mcp.json` in the Workspace or an ancestor; Muse otherwise loads the user's own settings servers, including their env, natively. Model listing runs separately without `--trust-workspace` or session MCP entries.
+Each Muse Code Agent Session gets a dedicated `muse acp --trust-workspace` process, but only for a folder Muse already trusts. Muse 1.4.28 checks the canonical folder first, then its Git checkout root; a linked worktree has a separate root, and an explicit folder decision overrides the root. Polaris reads Muse's `trust.json` at each start and never writes it. Saved cursors must belong to the checked folder. Model listing runs separately without `--trust-workspace` or session MCP entries.
+
+Muse ignores ACP `mcpServers`; the trust flag is required to load servers passed as `-c mcpServers.<name>.command=<JSON string>` and `.args=<JSON array>`. It also enables workspace hooks, skills, rules, and plugin configuration. Startup servers do **not** replace servers from `.mcp.json` or the user's settings. Polaris refuses to open or resume if it sees a `.mcp.json` in the Workspace or an ancestor. Muse loads the user's own settings servers natively.
 
 Polaris MCP, Simulator and desktop URLs stay in private bridge files; only the paths reach argv. A stdio server with its own env starts through `polaris mcp-stdio <file>`. The private file holds its argv and env, so Muse and its shell commands don't inherit the values Polaris set for that server. This does not sandbox files or change the Host environment Muse already inherits.
 

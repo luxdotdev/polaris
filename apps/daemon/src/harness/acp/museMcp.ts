@@ -16,9 +16,9 @@ const exists = (path: string) =>
     }
   );
 
-const firstProjectConfig = async (cwd: string): Promise<string | null> => {
+const firstProjectConfig = async (cwd: string, canonical: string): Promise<string | null> => {
   // Cover nested workspaces and symlinked paths, regardless of how Muse locates the Git root.
-  for (const base of new Set([resolve(cwd), await realpath(cwd)])) {
+  for (const base of new Set([resolve(cwd), canonical])) {
     for (let dir = base; ; dir = dirname(dir)) {
       const file = join(dir, ".mcp.json");
 
@@ -33,8 +33,12 @@ const firstProjectConfig = async (cwd: string): Promise<string | null> => {
 
 /** Muse 1.4.28 combines project and startup servers in trusted workspaces. */
 export const guardMuseWorkspace = Effect.fnUntraced(function* (cwd: string) {
-  const config = yield* Effect.tryPromise({
-    try: () => firstProjectConfig(cwd),
+  const { canonical, config } = yield* Effect.tryPromise({
+    try: async () => {
+      const canonical = await realpath(cwd);
+
+      return { canonical, config: await firstProjectConfig(cwd, canonical) };
+    },
     catch: () =>
       new HarnessError({
         harness: "muse",
@@ -46,8 +50,10 @@ export const guardMuseWorkspace = Effect.fnUntraced(function* (cwd: string) {
     return yield* new HarnessError({
       harness: "muse",
       message:
-        "Muse Code would load this workspace's .mcp.json without asking. Remove the file or choose another harness.",
+        "Muse Code would load this workspace's .mcp.json without asking. Remove the file or choose another Harness.",
     });
+
+  return canonical;
 });
 
 const decodeSettings = Schema.decodeUnknownOption(
@@ -70,7 +76,8 @@ const userServerNames = async () => {
   }
 };
 
-const flattenedPrefix = (name: string) => `${name.replaceAll("-", "_")}__`;
+// Muse 1.4.28 preserves ASCII letters, digits and underscores in MCP names.
+const flattenedPrefix = (name: string) => `${name.replace(/[^A-Za-z0-9_]/gu, "_")}__`;
 
 /** Muse reports flattened names, not a structured MCP server identity. */
 export const musePreApprovalServers = Effect.fnUntraced(function* (

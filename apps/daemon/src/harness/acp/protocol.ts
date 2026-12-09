@@ -121,6 +121,11 @@ export const NewSessionResponse = Schema.Struct({ sessionId: Schema.String, ...S
 /** `session/load` and `session/resume` answer with the same setup, minus the id. */
 export const LoadSessionResponse = Schema.Struct(SessionSetup);
 
+export const SessionListResponse = Schema.Struct({
+  sessions: Schema.Array(Schema.Struct({ sessionId: Schema.String, cwd: Schema.String })),
+  nextCursor: OptionalNullableString,
+});
+
 export const SetConfigOptionResponse = Schema.Struct({
   configOptions: Schema.Array(ConfigOption),
 });
@@ -350,6 +355,7 @@ export interface ClientParams {
   readonly "session/new": Acp.NewSessionRequest;
   readonly "session/load": Acp.LoadSessionRequest;
   readonly "session/resume": Acp.ResumeSessionRequest;
+  readonly "session/list": Acp.ListSessionsRequest;
   readonly "session/close": Acp.CloseSessionRequest;
   readonly "session/prompt": Acp.PromptRequest;
   readonly "session/cancel": Acp.CancelNotification;

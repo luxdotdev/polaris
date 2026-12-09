@@ -11,6 +11,21 @@ import { makeAcpDriver } from "./AcpDriver.ts";
 import { ACP_HARNESSES, MUSE } from "./harnesses.ts";
 import { musePreApprovalServers } from "./museMcp.ts";
 import { fakeBinary } from "./testing/harness.ts";
+import { scratchMuseConfig } from "./testing/museTrust.ts";
+
+const trustedFake = (scenario: Parameters<typeof fakeBinary>[0]) => {
+  const fake = fakeBinary(scenario);
+  const config = scratchMuseConfig(fake.dir);
+  config.trust(fake.dir);
+
+  return {
+    ...fake,
+    remove: () => {
+      config.restore();
+      fake.remove();
+    },
+  };
+};
 
 const sessionId = SessionId.make("muse-test");
 
@@ -61,7 +76,7 @@ test("Muse is registered and refuses unsupported modes before starting any proce
 });
 
 test("Muse refuses a session whose ACP server cannot set its permission mode", async () => {
-  const fake = fakeBinary({});
+  const fake = trustedFake({});
 
   try {
     const error = await Effect.runPromise(
@@ -83,7 +98,7 @@ test("Muse refuses a session whose ACP server cannot set its permission mode", a
 });
 
 test("Muse does not send a Turn after it fails to leave full access", async () => {
-  const fake = fakeBinary({
+  const fake = trustedFake({
     setup: { configOptions: [{ ...modeConfig, currentValue: "allowAll" }] },
     refuseConfigValue: "onRequest",
   });
@@ -120,54 +135,60 @@ test("Muse does not send a Turn after it fails to leave full access", async () =
   }
 });
 
-test("Muse stops a working turn when it rejects a switch from full access to auto", async () => {
-  const fake = fakeBinary({
-    setup: { configOptions: [{ ...modeConfig, currentValue: "allowAll" }] },
-    refuseConfigValue: "onRequest",
-    prompts: [{ steps: [{ waitForCancel: true }] }],
-  });
+test.each(["refuseConfigValue", "staleConfigValue"] as const)(
+  "Muse stops a working turn when a switch from full access to auto is unconfirmed (%s)",
+  async (response) => {
+    const fake = trustedFake({
+      setup: { configOptions: [{ ...modeConfig, currentValue: "allowAll" }] },
+      [response]: "onRequest",
+      prompts: [{ steps: [{ waitForCancel: true }] }],
+    });
 
-  try {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const driver = yield* makeAcpDriver({ harness: MUSE, binaryPath: () => fake.binary });
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const driver = yield* makeAcpDriver({ harness: MUSE, binaryPath: () => fake.binary });
 
-          const session = yield* driver.open({
-            ...options,
-            cwd: fake.dir,
-            permissionMode: "full-access",
-          });
+            const session = yield* driver.open({
+              ...options,
+              cwd: fake.dir,
+              permissionMode: "full-access",
+            });
 
-          yield* session.sendTurn({
-            turnId: TurnId.make("working-in-full-access"),
-            prompt: "Wait for the test",
-            attachments: [],
-            model: null,
-            effort: null,
-          });
-          yield* Stream.runHead(
-            session.events.pipe(Stream.filter(HarnessEvent.$is("TurnStarted")))
-          );
-          yield* Effect.flip(session.setPermissionMode("auto"));
+            yield* session.sendTurn({
+              turnId: TurnId.make("working-in-full-access"),
+              prompt: "Wait for the test",
+              attachments: [],
+              model: null,
+              effort: null,
+            });
+            yield* Stream.runHead(
+              session.events.pipe(Stream.filter(HarnessEvent.$is("TurnStarted")))
+            );
+            const refused = yield* Effect.flip(session.setPermissionMode("auto"));
 
-          const exited = yield* Stream.runHead(
-            session.events.pipe(Stream.filter(HarnessEvent.$is("Exited")))
-          );
+            if (response === "staleConfigValue")
+              expect(refused.message).toBe("Muse Code did not apply the auto permission mode");
 
-          expect(exited).toMatchObject({
-            value: { error: "Muse Code did not confirm auto. Polaris stopped the turn." },
-          });
-        })
-      ).pipe(Effect.timeout("1500 millis"))
-    );
-  } finally {
-    fake.remove();
+            const exited = yield* Stream.runHead(
+              session.events.pipe(Stream.filter(HarnessEvent.$is("Exited")))
+            );
+
+            expect(exited).toMatchObject({
+              value: { error: "Muse Code did not confirm auto. Polaris stopped the turn." },
+            });
+          })
+        ).pipe(Effect.timeout("1500 millis"))
+      );
+    } finally {
+      fake.remove();
+    }
   }
-});
+);
 
 test("Muse gives each session its own ACP process and selects modes and the exact model option", async () => {
-  const fake = fakeBinary({
+  const fake = trustedFake({
     oneSessionPerConnection: true,
     setup: {
       configOptions: [
