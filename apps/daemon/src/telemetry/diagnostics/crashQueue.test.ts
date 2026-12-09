@@ -112,19 +112,21 @@ test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at s
         noble: keys.filter((k) => k.includes("@noble")).length,
         inspector: keys.some((k) => k.includes("inspector")),
         runtime: keys.some((k) => k.endsWith("/telemetry/diagnostics/index.ts")),
+        fatalMonitor: keys.some((k) => k.endsWith("/telemetry/diagnostics/fatal.ts")),
+        crashStack: keys.some((k) => k.endsWith("/telemetry/src/crashStack.ts")),
       };
     };
 
     const afterImports = loaded();
 
-    const run = async (name, crashReports, isDevelopment) => {
+    const run = async (name, crashReports, isDevelopment, noticeDismissedAt = "2026-12-09T12:00:00Z") => {
       const settingsPath = ${JSON.stringify(root)} + "/" + name + "-settings.json";
       hostSettings(settingsPath).set(PRODUCT_TELEMETRY_SETTING_KEY, {
         explicit: true,
         usageMetrics: crashReports,
         crashReports,
         cpuProfiles: false,
-        noticeDismissedAt: "2026-12-09T12:00:00Z",
+        noticeDismissedAt,
       });
       const layer = daemonDiagnosticsLayer({
         telemetryDir: ${JSON.stringify(root)} + "/" + name + "-telemetry",
@@ -155,9 +157,10 @@ test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at s
 
     const afterOff = await run("off", false, false);
     const afterDev = await run("dev", true, true);
+    const afterHeld = await run("held", true, false, null);
     const afterIdleEnabled = await run("idle", true, false);
 
-    console.log(JSON.stringify({ afterImports, afterOff, afterDev, afterIdleEnabled }));
+    console.log(JSON.stringify({ afterImports, afterOff, afterDev, afterHeld, afterIdleEnabled }));
   `;
 
   const proc = Bun.spawnSync(["bun", "-e", script], {
@@ -174,6 +177,8 @@ test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at s
     noble: Schema.Number,
     inspector: Schema.Boolean,
     runtime: Schema.Boolean,
+    fatalMonitor: Schema.Boolean,
+    crashStack: Schema.Boolean,
   });
 
   const Probe = Schema.fromJsonString(
@@ -181,15 +186,24 @@ test("lazy DaemonDiagnostics loads neither @noble crypto nor node:inspector at s
       afterImports: Snapshot,
       afterOff: Snapshot,
       afterDev: Snapshot,
+      afterHeld: Snapshot,
       afterIdleEnabled: Snapshot,
     })
   );
 
   const out = Schema.decodeUnknownSync(Probe)(proc.stdout.toString().trim());
-  const clean = { noble: 0, inspector: false, runtime: false };
+
+  const clean = {
+    noble: 0,
+    inspector: false,
+    runtime: false,
+    fatalMonitor: false,
+    crashStack: false,
+  };
 
   expect(out.afterImports).toEqual(clean);
   expect(out.afterOff).toEqual(clean);
   expect(out.afterDev).toEqual(clean);
-  expect(out.afterIdleEnabled).toEqual(clean);
+  expect(out.afterHeld).toEqual(clean);
+  expect(out.afterIdleEnabled).toEqual({ ...clean, fatalMonitor: true, crashStack: true });
 });

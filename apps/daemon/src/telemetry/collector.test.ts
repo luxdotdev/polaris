@@ -509,15 +509,24 @@ describe("live DaemonTelemetrySource collector", () => {
     );
   });
 
-  test("keeps @noble crypto and the rollup accumulator unloaded at startup, while idle, and during held queuing", () => {
+  test("defers the collector while locked off, and keeps crypto and rollups out of idle and held queuing", () => {
     const dir = tempDir();
 
     const script = `
+      await import("./src/transport/serve.ts");
       const { Effect, Layer } = await import("effect");
       const { EventStore } = await import("./src/store/EventStore.ts");
-      const { daemonTelemetrySourceLayer } = await import("./src/telemetry/collector.ts");
-      const { DaemonTelemetry, daemonTelemetryLayer } = await import("./src/telemetry/send/index.ts");
+      const { DaemonTelemetry, DaemonTelemetryLive, daemonTelemetryLayer } = await import("./src/telemetry/send/index.ts");
       const { resolveConsent } = await import("@polaris/telemetry/consent");
+      const afterLockedOff = await Effect.runPromise(
+        Effect.gen(function* () {
+          const telemetry = yield* DaemonTelemetry;
+          const { state, reason, lockedOff } = yield* telemetry.status;
+          const collector = Object.keys(require.cache).some((k) => k.endsWith("/telemetry/collector.ts"));
+          return { state, reason, lockedOff, collector };
+        }).pipe(Effect.provide(DaemonTelemetryLive.pipe(Layer.provide(EventStore.layerSqlite(":memory:")))))
+      );
+      const { daemonTelemetrySourceLayer } = await import("./src/telemetry/collector.ts");
 
       const loaded = () => {
         const keys = Object.keys(require.cache);
@@ -571,11 +580,12 @@ describe("live DaemonTelemetrySource collector", () => {
       });
       const afterHeldTick = loaded();
 
-      console.log(JSON.stringify({ afterImports, afterIdleRpcs, afterHeldTick, queued: delivery.status().queuedReports }));
+      console.log(JSON.stringify({ afterLockedOff, afterImports, afterIdleRpcs, afterHeldTick, queued: delivery.status().queuedReports }));
     `;
 
     const proc = Bun.spawnSync(["bun", "-e", script], {
       cwd: join(import.meta.dir, "../.."),
+      env: { ...process.env, POLARIS_HOME: dir, DO_NOT_TRACK: "", POLARIS_TELEMETRY: "0" },
       stderr: "pipe",
       stdout: "pipe",
     });
@@ -590,6 +600,12 @@ describe("live DaemonTelemetrySource collector", () => {
 
     const ProbeOutput = Schema.fromJsonString(
       Schema.Struct({
+        afterLockedOff: Schema.Struct({
+          state: Schema.String,
+          reason: Schema.NullOr(Schema.String),
+          lockedOff: Schema.Boolean,
+          collector: Schema.Boolean,
+        }),
         afterImports: LoadSnapshot,
         afterIdleRpcs: LoadSnapshot,
         afterHeldTick: LoadSnapshot,
@@ -599,6 +615,12 @@ describe("live DaemonTelemetrySource collector", () => {
 
     const out = Schema.decodeUnknownSync(ProbeOutput)(proc.stdout.toString().trim());
 
+    expect(out.afterLockedOff).toEqual({
+      state: "off",
+      reason: "env-disabled",
+      lockedOff: true,
+      collector: false,
+    });
     expect(out.afterImports).toEqual({ noble: 0, rollupAcc: false, delivery: false });
     expect(out.afterIdleRpcs).toEqual({ noble: 0, rollupAcc: false, delivery: false });
     expect(out.afterHeldTick).toEqual({ noble: 0, rollupAcc: false, delivery: true });

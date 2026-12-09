@@ -24,9 +24,9 @@ local Clients see the exact Report body. Neither preview includes signing keys o
 
 ## Collector wiring
 
-Provide `DaemonTelemetrySource` from `send/index.ts` to `DaemonTelemetryLive` at the
-`TelemetryRpcHandlers.pipe(Layer.provide(...))` site in `transport/serve.ts`. Its `collect(now,
-consent)` supplies `HourlyReportDraft[]` for completed UTC hours, without an Installation ID.
+`DaemonTelemetryLive` loads the `DaemonTelemetrySource` only when the Host isn't locked off.
+The layer is ready to start collection synchronously on a Host Setting change. Its
+`collect(now, consent)` supplies `HourlyReportDraft[]` for completed UTC hours, without an Installation ID.
 Return no drafts when there was no activity; the sender supplies the heartbeat in that case.
 The optional `consentChanged` callback runs on initial consent and on Host Setting changes: use it
 to stop the collector and discard in-memory drafts when consent is withdrawn. Nothing on a Turn
