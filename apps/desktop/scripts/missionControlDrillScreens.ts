@@ -17,6 +17,10 @@ import { seenUserData } from "./lib/userData.ts";
 
 const out = process.argv[2] ?? join(tmpdir(), "polaris-mission-control-drill");
 
+/** `--density=calm|balanced|compact`; balanced by default. */
+const density =
+  process.argv.find((a) => a.startsWith("--density="))?.slice("--density=".length) ?? "balanced";
+
 const LEAD = "Mission Control at scale";
 
 const step = (message: string) => console.log(`mc-drill: ${message}`);
@@ -48,7 +52,7 @@ const app = await electron.launch({
 
 const theme = async (page: Page, name: "dark" | "light") => {
   await page.evaluate(
-    `window.polaris.request("settings.setAppearance", { patch: { theme: "${name}", density: "balanced" } })`
+    `window.polaris.request("settings.setAppearance", { patch: { theme: "${name}", density: "${density}" } })`
   );
   await page.locator(`html[data-theme="${name}"]`).waitFor({ state: "attached" });
   await page.waitForTimeout(300);
@@ -57,7 +61,7 @@ const theme = async (page: Page, name: "dark" | "light") => {
 const card = (page: Page) => page.getByTestId("mission-control");
 
 const shoot = async (page: Page, name: string) => {
-  const path = join(out, `${name}.png`);
+  const path = join(out, density === "balanced" ? `${name}.png` : `${name}-${density}.png`);
 
   await card(page).screenshot({ path, animations: "disabled" });
   step(path);
