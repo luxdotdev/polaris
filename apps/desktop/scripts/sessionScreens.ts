@@ -374,11 +374,14 @@ const keyTodos = async (page: Page) => {
     end: number;
     viewport: number;
     content: number;
+    ring: string;
   }>(`(() => {
     const el = document.querySelector('[data-testid="todo-list"]');
+    const style = getComputedStyle(el);
 
     return {
       focused: el.contains(document.activeElement),
+      ring: el.matches(":focus-visible") ? style.outlineStyle + " " + style.outlineWidth : "none",
       scrollTop: el.scrollTop,
       end: el.scrollHeight - el.clientHeight,
       viewport: el.clientHeight,
@@ -386,7 +389,7 @@ const keyTodos = async (page: Page) => {
     };
   })()`);
 
-  if (!at.focused || at.end <= 0 || at.scrollTop < at.end)
+  if (!at.focused || at.ring !== "solid 2px" || at.end <= 0 || at.scrollTop < at.end)
     throw new Error(`checklist keyboard path: ${JSON.stringify(at)}`);
   console.log(`screens: checklist keyboard ${JSON.stringify(at)}`);
 };

@@ -229,7 +229,7 @@ const Checklist = ({ list, harness }: { readonly list: TodoList; readonly harnes
     align="start"
     sideOffset={8}
     aria-label={`To-do list, ${list.count}`}
-    className="w-(--radix-popover-trigger-width) p-1.5"
+    className="focus-visible:outline-starlight w-(--radix-popover-trigger-width) p-1.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid"
     onKeyDown={scrollByKey}
     data-testid="todo-list"
   >
