@@ -24,9 +24,9 @@ import {
   newCodexState,
 } from "./codex.ts";
 import { FX_SESSION_ID, indexFxFile } from "./fx.ts";
-import { discoverMuseLogs, indexMuseFile } from "./muse.ts";
+import { discoverMuseLogs, indexMuseFile, MUSE_INVENTORY_BATCH } from "./muse.ts";
 import { indexOpenCode } from "./opencode.ts";
-import { scanLines, writeInSlices } from "./scan.ts";
+import { scanLines, writeInSlices, yieldToLoop } from "./scan.ts";
 import type { UsageWriter } from "./writer.ts";
 
 export const HARNESSES = ["claude", "codex", "fx", "antigravity", "opencode", "muse"] as const;
@@ -132,7 +132,10 @@ const codexRollouts = (env: Env): Array<LogSource> => {
 };
 
 /** Every usage source, in ccusage's order (by path). */
-export const discoverLogs = (env: Env, harnesses: ReadonlyArray<UsageHarness>): Array<LogFile> => {
+export const discoverLogs = async (
+  env: Env,
+  harnesses: ReadonlyArray<UsageHarness>
+): Promise<Array<LogFile>> => {
   const files: Array<LogFile> = [];
 
   if (harnesses.includes("claude")) {
@@ -160,7 +163,7 @@ export const discoverLogs = (env: Env, harnesses: ReadonlyArray<UsageHarness>): 
   if (harnesses.includes("muse")) {
     const root = museRoot(env);
 
-    for (const path of discoverMuseLogs(root))
+    for await (const path of discoverMuseLogs(root))
       files.push({ harness: "muse", root, path, native: basename(dirname(path)) });
   }
 
@@ -282,6 +285,7 @@ export const indexLogs = async (
 ): Promise<number> => {
   let total = 0;
   let sinceGc = 0;
+  let museFiles = 0;
 
   for (const file of files) {
     const read = await indexFile(writer, file);
@@ -294,6 +298,8 @@ export const indexLogs = async (
     }
 
     afterFile();
+
+    if (file.harness === "muse" && ++museFiles % MUSE_INVENTORY_BATCH === 0) await yieldToLoop();
   }
 
   return total;

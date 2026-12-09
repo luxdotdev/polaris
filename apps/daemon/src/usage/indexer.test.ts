@@ -50,7 +50,7 @@ const index = (host: FixtureHost) => {
     pass: async () => {
       let read = 0;
 
-      for (const file of discoverLogs(host.env, ["claude", "codex"]))
+      for (const file of await discoverLogs(host.env, ["claude", "codex"]))
         read += await indexFile(writer, file);
 
       return read;
