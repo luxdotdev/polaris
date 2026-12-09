@@ -128,6 +128,15 @@ describe("the proxy's check", () => {
     expect(hideFromVisitor("/telemetry/sign-in", undefined, unsigned, NOW)).toBe(true);
     expect(hideFromVisitor("/telemetry/sign-in/start", undefined, nobody, NOW)).toBe(true);
   });
+
+  test("TELEMETRY_DEV_ADMIN opens nothing in production", () => {
+    const bypass = env({ TELEMETRY_DEV_ADMIN: "1" });
+
+    expect(hideFromVisitor("/telemetry/latency", undefined, bypass, NOW)).toBe(true);
+    expect(
+      hideFromVisitor("/telemetry/latency", undefined, { ...bypass, NODE_ENV: "development" }, NOW)
+    ).toBe(false);
+  });
 });
 
 describe("requireAdmin", () => {
