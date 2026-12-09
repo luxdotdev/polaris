@@ -7,12 +7,14 @@ import {
   VulnerabilityEvidence,
   VulnerabilityLink,
   Workspace,
+  Worktree,
   type SessionId,
   type Vulnerability,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { CID, LEAD, WS, draft } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
+import { worktreeIdFor } from "../../engine/decider.ts";
 import { unavailableSessions } from "../../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../../mcp/sessions/vulnerabilities.ts";
 import { idempotency } from "../../mcp/tools/idempotency.ts";
@@ -50,7 +52,7 @@ const commit = (events: ReadonlyArray<DomainEvent>) =>
     store.commit({ commandId: null, decide: () => Effect.succeed(events) })
   );
 
-const seed = (events: ReadonlyArray<DomainEvent>, sharedCheckout?: string) =>
+const seed = (events: ReadonlyArray<DomainEvent>, sharedCheckout?: string, nested = false) =>
   commit([
     DomainEvent.cases.WorkspaceRegistered.make({
       workspace: new Workspace({
@@ -69,8 +71,27 @@ const seed = (events: ReadonlyArray<DomainEvent>, sharedCheckout?: string) =>
     DomainEvent.cases.SessionCreated.make({
       session: worker(ONE, sharedCheckout ?? one.worktree, "codex"),
     }),
+    ...(nested
+      ? [
+          DomainEvent.cases.WorktreeDetected.make({
+            worktree: new Worktree({
+              id: worktreeIdFor(two.worktree),
+              workspaceId: WS,
+              path: two.worktree,
+              branch: two.branch,
+              head: two.base,
+              createdBySessionId: TWO,
+              isMain: false,
+            }),
+          }),
+        ]
+      : []),
     DomainEvent.cases.SessionCreated.make({
-      session: worker(TWO, sharedCheckout ?? two.worktree, "claude"),
+      session: worker(
+        TWO,
+        nested ? `${two.worktree}/src` : (sharedCheckout ?? two.worktree),
+        "claude"
+      ),
     }),
     ...events,
   ]);
@@ -221,6 +242,54 @@ const accept = (attempt: typeof one) =>
 
     yield* decide(...acceptOf(attempt, revision));
   });
+
+test.each([false, true])(
+  "a Round 3 pair confirms published history after acceptance in its reused Worktree (subdirectory: %p)",
+  (nested) =>
+    run(
+      Effect.gen(function* () {
+        const second = loopedReview(2, undefined, true);
+        const third = loopedReview(3, undefined, true);
+        yield* seed(second.events.slice(0, second.firstDispatch), undefined, nested);
+        yield* start(ONE);
+        yield* record(ONE, "Earlier finding");
+        yield* finish(ONE);
+        yield* commit(second.events.slice(second.firstDispatch));
+        yield* fix(ONE, v(1));
+        yield* commit(third.events.slice(second.events.length));
+        yield* start(TWO);
+        yield* start(ONE);
+        yield* record(ONE, "In-flight record", "src/new.ts");
+        const accepted = third.record.graph.attempts.findLast((attempt) => attempt.taskId === SR2)!;
+        yield* accept(accepted);
+        const service = yield* Vulnerabilities;
+
+        const tools = vulnerabilityTools(
+          { sessionId: TWO, ids: idempotency() },
+          { ...unavailableSessions, vulnerabilities: sessionVulnerabilityTools(service) }
+        );
+
+        const query = tools.find(({ name }) => name === "vulnerabilities")!;
+        const finishTool = tools.find(({ name }) => name === "sweep_finish")!;
+        const prior = yield* Effect.promise(() => query.call({ id: v(1) }));
+        const hidden = yield* Effect.promise(() => query.call({ id: v(2) }));
+
+        const denied = yield* Effect.promise(() =>
+          finishTool.call({ clean: [], notChecked: [], noLongerFinds: [v(2)] })
+        );
+
+        const confirmed = yield* Effect.promise(() =>
+          finishTool.call({ clean: [], notChecked: [], noLongerFinds: [v(1)] })
+        );
+
+        expect(prior.content.map((part) => part.text).join("\n")).toContain("V-1 · High");
+        expect(hidden.content.map((part) => part.text).join("\n")).toContain("E-UNKNOWN");
+        expect(denied.content.map((part) => part.text).join("\n")).toContain("E-UNKNOWN");
+        expect(confirmed.content.map((part) => part.text).join("\n")).toContain("made 1 Fixed");
+        expect((yield* reading(TWO)).book.vulnerabilities.get(v(1))?.status).toBe("fixed");
+      })
+    )
+);
 
 const write = (session: SessionId, name: string, command: VulnerabilityCommand) =>
   Vulnerabilities.use((service) =>

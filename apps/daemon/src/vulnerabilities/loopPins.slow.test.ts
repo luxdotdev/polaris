@@ -190,8 +190,8 @@ test.each([
   "a Count includes the finding when an accepted Round fix is $history",
   ({ history, moved, legacy }) =>
     repo(async (root, outside, base) => {
-      write(root, "README.md", "Accepted notes\n");
-      const original = await commitAll(root, "Review the notes");
+      write(root, "settings.ts", "export const limit = 12;\n");
+      const original = await commitAll(root, "Review the settings");
 
       await Effect.runPromise(
         Effect.gen(function* () {
@@ -257,9 +257,9 @@ test.each([
           yield* apply(...dispatchOf(again));
 
           const second = yield* Effect.promise(() => {
-            write(root, "notes.txt", "Round 2 notes\n");
+            write(root, "limits.ts", "export const maximum = 24;\n");
 
-            return commitAll(root, "Record the second Round's notes");
+            return commitAll(root, "Record the second Round's settings");
           });
 
           yield* accept(again, second);

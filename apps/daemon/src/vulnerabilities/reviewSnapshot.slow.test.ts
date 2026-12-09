@@ -27,8 +27,8 @@ test(
   "V-76: a sibling history cannot exempt a finding verified on the accepted review commit",
   () =>
     repo(async (root, outside, base) => {
-      write(root, "README.md", "Accepted notes\n");
-      const accepted = await commitAll(root, "Update the reviewed notes");
+      write(root, "settings.ts", "export const limit = 12;\n");
+      const accepted = await commitAll(root, "Update the reviewed settings");
 
       await run(
         Effect.gen(function* () {
@@ -39,8 +39,8 @@ test(
 
           yield* Effect.promise(async () => {
             await gitText(root, ["switch", "--detach", base]);
-            write(root, "README.md", "Independent notes\n");
-            await commitAll(root, "Update notes independently");
+            write(root, "settings.ts", "export const limit = 24;\n");
+            await commitAll(root, "Update settings independently");
           });
           expect((yield* count)?.count).toBe(1);
         })
@@ -98,7 +98,7 @@ test.skipIf(process.platform === "win32").each([
           expect({
             inherited: result.vulnerabilities.get(v(1))?.preExisting === true,
             count: (yield* count)?.count,
-          }).toEqual({ inherited: true, count: 1 });
+          }).toEqual({ inherited: false, count: 2 });
         })
       );
     }),

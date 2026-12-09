@@ -1,5 +1,5 @@
 ---
-status: accepted (ENG-1292)
+status: accepted (ENG-1292, ENG-1345)
 ---
 
 # Vulnerabilities are scoped per Worktree
@@ -22,12 +22,15 @@ Agent Session and do not accept it as input. A session in a subdirectory uses th
 The Workspace book is available to Agent Sessions working in its directory. Review Checkouts and
 unidentified checkouts are refused with `E-CHECKOUT-UNSUPPORTED`; neither falls back to that book.
 
-The public Worktree id still names its path. A Sweep also records the checkout generation: zero
-until the first recorded removal, then the sequence of the last `WorktreeRemoved` event. Removal
-closes that generation, even when the next checkout has the same path, branch and HEAD. A watch
-on that Worktree resets to a new snapshot. Unstamped Worktree Sweeps are not migrated into a live
-checkout book. The numbered records stay in the Workspace's log and published paired review
-history remains visible through the separately authorized review scope.
+The public Worktree id still names its path. A Sweep also records the checkout generation and the
+identity of the linked Worktree's `.git` file. The generation is zero until the first recorded
+removal, then the sequence of the last `WorktreeRemoved` event. A manual removal and recreation
+changes the Git marker's identity even when the path, branch and HEAD stay the same. Changing
+branch or HEAD in place does not reset the book. A watch resets to a new snapshot on the next
+relevant journal event. An older Sweep with a recorded generation but no identity can stay in the
+book when the current Git marker's creation time predates its start. If it cannot establish this
+continuity, it keeps only its numbered place in the Workspace's log and any independently
+authorized published paired review history.
 
 `preExisting: true` labels a record only when the Daemon can establish attribution to the review
 base. A Loop uses the change dependency's accepted Claim commit and recorded Attempt base, not
@@ -47,19 +50,19 @@ Attribution is per Vulnerability, not per checkout. Each Code location must cite
 file that is unchanged, with a range inside that file when lines are given. The changed set includes
 changes between each pinned Attempt base and its accepted commit, changes at the observed HEAD,
 working-tree edits relative to that HEAD, and paths marked assume-unchanged or skip-worktree. A
-restoration to base in a later commit or working tree does not hide an earlier accepted change. The Daemon reads committed sources from
-Git objects and checks each changed version against its own tree or index. It reads flagged JS/TS
-files from the checkout within the same byte budget. Snapshot entries retain modes: a resolution
-through a tracked symlink leaves JS/TS reach unverified rather than following the link.
-Every relative string literal in a changed JS/TS file is a candidate dependency, regardless of
-loader or use. Resolution includes emitted `.js`, `.mjs`, and `.cjs` names for TypeScript sources.
-A resolved literal reaches its target file, not other files; competing targets all count. A relative
-template prefix or an unbounded target leaves JS/TS reach unverified, as do unreadable sources or
-exhausted scan budgets. Independently verified locations can still earn the label. The check does
-not resolve package aliases or follow arbitrary transitive reach. Sweeps can cite those changed
-entry points directly. Route locations
-without verifiable code withhold the label. A later Sweep or import finding the record without
-establishing attribution clears the label, whether it matched by id or fingerprint. A repeat never
+restoration to base in a later commit or working tree does not hide an earlier accepted change.
+The Daemon reads committed sources from Git objects and staged sources from the index. It checks
+working copies separately, including flagged JS/TS files. Snapshot entries retain modes:
+resolution through a tracked symlink withholds attribution rather than following the link.
+Every relative string literal is a candidate dependency, regardless of use. Resolution includes
+emitted `.js`, `.mjs` and `.cjs` names for TypeScript sources and tracked relative JSON targets.
+The scan follows relative references through unchanged modules as well as changed ones. If the
+Daemon cannot prove a cited location unreachable from the changes, the record counts. This
+includes unresolved aliases and loaders, missing or unreadable dependencies, unsupported changed
+file kinds, and exhausted scan budgets. Unresolved reach withholds the label even on unchanged
+non-JS/TS files. Route locations without verifiable code also withhold the label. A later Sweep
+or import finding the record without establishing attribution clears the label, whether it
+matched by id or fingerprint. A repeat never
 promotes an unlabelled record, and an explicit merge keeps the label only when both records have
 it. Older payloads can omit it.
 
@@ -74,7 +77,9 @@ visible when their authors start another Sweep. Existing Sweeps infer their Roun
 Attempt; an existing fix with no Round is released during a later review when a published Sweep
 of its author covers the fix. Unknown provenance does not release a sibling's in-flight work.
 An accepted pair's Agent Session in the same Worktree keeps access to that published history,
-including after a new Round starts and before its workers are dispatched.
+including after a new Round starts and before its workers are dispatched. This applies when the
+session runs in a subdirectory of the Worktree, as it does at the Worktree root. By-id reads,
+recording fixes and `sweep_finish` resolve through the same projected book.
 
 A contribution to a shared record follows the same rule as a new record. A re-find names its
 Sweep; a Sweep start, update, dismissal proposal or merge stamps the session's worker Task and
@@ -116,8 +121,11 @@ no longer finds the Vulnerability, but it does not replace the original confirma
 status tools keep the independent-review rules of ADR 0123.
 
 A count Loop reads its own workers' records and the Lead's checkout history (not other paired
-reviews). An unpaired Sweep from a worker still counts in its Attempt's Worktree after that
-Attempt ends, without publishing the Sweep to sibling pairs. The Loop counts Open Vulnerabilities
+reviews). An unpaired Sweep stamps its Constellation, Loop and Round while the journal decides the
+start or import. It can stamp the original Worktree after the Attempt ends. The Count uses this
+stamp even after the Worktree is cleaned up, without publishing the Sweep to sibling pairs. Older
+Sweeps use the checkout generation at the Attempt's dispatch, not its current generation. The
+Loop counts Open Vulnerabilities
 at or above its chosen Severity unless it can verify the label on the Lead's and the credited
 Sweeps' checkouts against this Loop's baseline. Every recorded observation must also carry
 verification: an older label can still be displayed, but legacy rows and unverified observations

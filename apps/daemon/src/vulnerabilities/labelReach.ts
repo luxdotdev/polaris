@@ -1,6 +1,6 @@
 import type { SgNode } from "@ast-grep/napi";
 import { posix } from "node:path";
-import { named } from "../exposure/routes/ast.ts";
+import { argumentsOf, isIdentifier, isMember, kindOf, named } from "../exposure/routes/ast.ts";
 import {
   decodeLiteral,
   SOURCE_EXTENSIONS,
@@ -19,47 +19,40 @@ const EMITTED = new Map([
   [".cjs", [".cts"]],
 ]);
 
-type Resolution =
-  | { readonly kind: "resolved"; readonly path: string }
-  | { readonly kind: "uncertain"; readonly candidates: ReadonlyArray<string> }
-  | { readonly kind: "outside" };
-
 const relative = (specifier: string) =>
   specifier === "." ||
   specifier === ".." ||
   specifier.startsWith("./") ||
   specifier.startsWith("../");
 
+export const jsonTarget = (path: string) => posix.extname(path) === ".json";
+
+const extensions = [...SOURCE_EXTENSIONS, ".json"];
+
 const candidatePaths = (path: string) => {
   const ext = posix.extname(path);
 
   if (ext === "")
-    return SOURCE_EXTENSIONS.flatMap((ext) => [`${path}${ext}`, posix.join(path, `index${ext}`)]);
-
-  if (!sourcePath(path)) return [];
+    return [
+      path,
+      ...extensions.flatMap((ext) => [`${path}${ext}`, posix.join(path, `index${ext}`)]),
+    ];
   const stem = path.slice(0, -ext.length);
 
   return [path, ...(EMITTED.get(ext) ?? []).map((suffix) => `${stem}${suffix}`)];
 };
 
-const resolveImport = (from: string, specifier: string | undefined, paths: Modes): Resolution => {
-  if (specifier === undefined) return { kind: "uncertain", candidates: [] };
-
-  if (!relative(specifier)) return { kind: "outside" };
+const resolveImport = (from: string, specifier: string, paths: Modes) => {
   const raw = `${posix.dirname(from)}/${specifier}`;
   const candidates = candidatePaths(posix.normalize(raw));
 
   if (throughSymlink(paths, raw) || candidates.some((path) => throughSymlink(paths, path)))
-    return { kind: "uncertain", candidates: [] };
+    return undefined;
   const tracked = candidates.filter((path) => paths.has(path));
 
-  if (tracked.some((path) => !regularMode(paths.get(path))))
-    return { kind: "uncertain", candidates: [] };
-  const [only, ...others] = tracked;
-
-  return only !== undefined && others.length === 0
-    ? { kind: "resolved", path: only }
-    : { kind: "uncertain", candidates: tracked };
+  return tracked.length > 0 && tracked.every((path) => regularMode(paths.get(path)))
+    ? tracked
+    : undefined;
 };
 
 const uncertainTemplate = (node: SgNode) => {
@@ -75,6 +68,37 @@ const uncertainTemplate = (node: SgNode) => {
   return decoded === undefined || relative(decoded);
 };
 
+const loader = (callee: SgNode | null) => {
+  while (kindOf(callee) === "parenthesized_expression" && callee !== null)
+    callee = named(callee)[0] ?? null;
+
+  return (
+    kindOf(callee) === "import" ||
+    isIdentifier(callee, "require") ||
+    isMember(callee, "module", "require") ||
+    (kindOf(callee) === "subscript_expression" &&
+      isIdentifier(callee?.field("object"), "module") &&
+      stringValue(callee?.field("index")) === "require")
+  );
+};
+
+const relativeOperand = (node: SgNode | null | undefined) => {
+  const specifier = stringValue(node);
+
+  return specifier !== undefined && relative(specifier);
+};
+
+const unboundedLoader = (call: SgNode) =>
+  loader(call.field("function")) && !relativeOperand(argumentsOf(call)[0]);
+
+const unboundedModule = (node: SgNode) => {
+  const operand = node.field("source");
+
+  return operand !== null && !relativeOperand(operand);
+};
+
+const moduleStatements = ["import_statement", "export_statement", "import_require_clause"];
+
 /** Candidate modules from relative literals, or undefined when reach cannot be bounded. */
 export const referencedModules = (
   api: Awaited<ReturnType<typeof loadAstGrep>>,
@@ -87,21 +111,28 @@ export const referencedModules = (
   if (root.find({ rule: { kind: "ERROR" } }) !== null) return undefined;
 
   if (root.findAll({ rule: { kind: "template_string" } }).some(uncertainTemplate)) return undefined;
+
+  if (root.findAll({ rule: { kind: "call_expression" } }).some(unboundedLoader)) return undefined;
+
+  if (
+    root
+      .findAll({ rule: { any: moduleStatements.map((kind) => ({ kind })) } })
+      .some(unboundedModule)
+  )
+    return undefined;
   const modules = new Set<string>();
 
   for (const literal of root.findAll({ rule: { kind: "string" } })) {
-    const resolution = resolveImport(path, stringValue(literal), paths);
+    const specifier = stringValue(literal);
 
-    if (resolution.kind === "outside") continue;
+    if (specifier === undefined) return undefined;
 
-    if (resolution.kind === "resolved") {
-      modules.add(resolution.path);
-      continue;
-    }
+    if (!relative(specifier)) continue;
+    const targets = resolveImport(path, specifier, paths);
 
-    if (resolution.candidates.length === 0) return undefined;
+    if (targets === undefined) return undefined;
 
-    for (const candidate of resolution.candidates) modules.add(candidate);
+    for (const target of targets) modules.add(target);
   }
 
   return modules;

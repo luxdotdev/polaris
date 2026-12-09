@@ -285,6 +285,7 @@ export const decideImport = (
         model: null,
         source: report.source,
         pairing: d.paired.pairing,
+        loopOrigin: d.loopOrigin ?? null,
         scope: report.scope,
         coverage: null,
         found: [],
