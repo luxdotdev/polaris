@@ -1,5 +1,5 @@
 import "../../../test/dom.testing.ts";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ApprovalRequest, SubagentId } from "@polaris/protocol";
 import { subagentMoon } from "@polaris/ui";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -75,6 +75,70 @@ describe("the todo list in the notice strip", () => {
     expect(strip.contains(list)).toBe(false);
     expect(list.textContent).toContain("Read the notice strip");
     expect(list.textContent).toContain("Run the checks");
+  });
+
+  test("the keyboard opens an overflowing checklist, scrolls it to its last item, and Escape returns to the line", async () => {
+    const steps = Array.from({ length: 40 }, (_, n) => ({
+      text: `Step ${n + 1} of the long synthetic list`,
+      status:
+        n < 20
+          ? ("completed" as const)
+          : n === 20
+            ? ("in-progress" as const)
+            : ("pending" as const),
+      detail: null,
+    }));
+
+    let stops = 0;
+
+    render(
+      <NoticeStrip
+        harness="claude"
+        notices={notices({
+          ...quiet,
+          working: true,
+          todo: { ...todo, steps, current: 20, count: "21 of 40" },
+        })}
+        working={{ elapsed: "1m 12s", onStop: () => (stops += 1) }}
+        onUnqueue={() => undefined}
+        onCompact={null}
+        onDismissContext={() => undefined}
+        onSwitchModel={() => undefined}
+      />
+    );
+
+    const toggle = screen.getByTestId("todo-toggle");
+
+    toggle.focus();
+    fireEvent.click(toggle);
+
+    const list = screen.getByRole("dialog", { name: "To-do list, 21 of 40" });
+
+    expect(list.contains(document.activeElement)).toBe(true);
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 611 });
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 1388 });
+
+    fireEvent.keyDown(document.activeElement ?? list, { key: "PageDown" });
+    expect(list.scrollTop).toBe(571);
+    fireEvent.keyDown(document.activeElement ?? list, { key: "PageDown" });
+    fireEvent.keyDown(document.activeElement ?? list, { key: "ArrowDown" });
+    expect(list.scrollTop).toBe(1388 - 611);
+    fireEvent.keyDown(document.activeElement ?? list, { key: "Home" });
+    expect(list.scrollTop).toBe(0);
+
+    fireEvent.keyDown(document.activeElement ?? list, { key: "Escape" });
+
+    expect(screen.queryByTestId("todo-list")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(toggle));
+    expect(stops).toBe(0);
+  });
+
+  test("hovering the line shows the whole item in progress", () => {
+    const label = "Rewrite the synthetic importer so every long field survives a narrow window";
+
+    show({ working: true, todo: { ...todo, label } });
+
+    expect(screen.getByTestId("todo-toggle").getAttribute("title")).toBe(label);
   });
 
   test("waits behind an approval's +n", () => {

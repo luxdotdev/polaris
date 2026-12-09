@@ -75,7 +75,7 @@ import {
 import { pickTab } from "../output/front/index.ts";
 import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
-import { todosAntigravity } from "./todosScene.ts";
+import { todosAntigravity, todosLong } from "./todosScene.ts";
 import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
 import { showOutput } from "../output/actions.ts";
 import { dataApproval } from "./dataApprovalScene.ts";
@@ -228,7 +228,8 @@ const SCENES = {
   "traces-output": tracesOutput,
   shared,
   "shared-recall": sharedRecall,
-  "todos-antigravity": todosAntigravity,
+  "todos-antigravity": () => todosAntigravity(),
+  "todos-long": todosLong,
   "low-usage": () => lowUsage("low-usage"),
   "low-usage-context": () => lowUsage("low-usage-context"),
   "low-usage-status": () => lowUsage("low-usage-status"),
@@ -269,6 +270,7 @@ const SCENE_NAMES = [
   "shared",
   "shared-recall",
   "todos-antigravity",
+  "todos-long",
   ...LOW_USAGE_SCENES,
   "new",
   "new-docs",
