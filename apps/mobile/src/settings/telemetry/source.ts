@@ -1,6 +1,6 @@
 /**
- * The Product telemetry Client Setting and per-Host status, from the phone. The setting is the
- * Desktop App's (`productTelemetry`); a Host relays it with `settings.get/set { scope: "client" }`.
+ * Product telemetry consent and per-Host status, from the phone. Each Host's Daemon holds the
+ * `productTelemetry` Host Setting; the phone writes it to every Host, as the Desktop App does.
  */
 import {
   PRODUCT_TELEMETRY_SETTING_KEY,
@@ -13,7 +13,7 @@ import {
 import { Cause, Effect, Option, Schema } from "effect";
 import type { RpcClient, RpcGroup } from "effect/rpc";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
-import type { HostTelemetry } from "./model.ts";
+import type { HostTelemetry, SettingAccess } from "./model.ts";
 
 /** The RPCs this page calls, behind the user gate as on `DaemonRpcs`; a `DaemonClient` is one. */
 export const TelemetryPageRpcs = gateUserRpcs(SettingsRpcs.merge(TelemetryRpcs));
@@ -27,20 +27,71 @@ const decodeSetting = Schema.decodeUnknownEffect(ProductTelemetrySettings);
 
 const encodeSetting = Schema.encodeEffect(ProductTelemetrySettings);
 
-/** The setting as the Desktop App on this Host holds it; fails without one connected. */
+const sameSetting = Schema.toEquivalence(ProductTelemetrySettings);
+
+/** The setting as this Host's Daemon holds it; an older Daemon answers NotFound. */
 export const readSetting = (client: TelemetryClient) =>
-  client["settings.get"]({ key: PRODUCT_TELEMETRY_SETTING_KEY, scope: "client" }).pipe(
+  client["settings.get"]({ key: PRODUCT_TELEMETRY_SETTING_KEY, scope: "host" }).pipe(
     Effect.flatMap((entry) => decodeSetting(entry.value))
   );
 
-/** Writes the whole value; the Desktop App validates it and answers with what it kept. */
+/** Writes the whole value; the Daemon validates it and answers with what it kept. */
 export const writeSetting = (client: TelemetryClient, value: ProductTelemetrySettings) =>
   encodeSetting(value).pipe(
     Effect.flatMap((json) =>
-      client["settings.set"]({ key: PRODUCT_TELEMETRY_SETTING_KEY, scope: "client", value: json })
+      client["settings.set"]({ key: PRODUCT_TELEMETRY_SETTING_KEY, scope: "host", value: json })
     ),
     Effect.flatMap((entry) => decodeSetting(entry.value))
   );
+
+/** Runs `use` on one Host's live client; rejects when it isn't connected (`HostConnection.run`). */
+export type HostRun = <A, E>(call: (client: TelemetryClient) => Effect.Effect<A, E>) => Promise<A>;
+
+export interface SettingHost {
+  readonly hostId: string;
+  readonly run: HostRun;
+}
+
+/** Writes `value` to every Host given; one that fails gets it on its next connection. */
+export const writeEverywhere = async (
+  hosts: ReadonlyArray<SettingHost>,
+  value: ProductTelemetrySettings
+): Promise<void> => {
+  await Promise.all(
+    hosts.map((host) => host.run((client) => writeSetting(client, value)).catch(() => undefined))
+  );
+};
+
+/**
+ * The setting across the connected Hosts: the first that holds it, or the phone's own `chosen`
+ * value, which then reaches every Host holding another (one that was offline when it was made).
+ */
+export const settleSetting = async (
+  hosts: ReadonlyArray<SettingHost>,
+  chosen: ProductTelemetrySettings | null
+): Promise<SettingAccess> => {
+  const read = await Promise.all(
+    hosts.map((host) =>
+      host
+        .run((client) => readSetting(client))
+        .then(
+          (value) => ({ host, value }),
+          () => null
+        )
+    )
+  );
+
+  const held = read.flatMap((entry) => (entry === null ? [] : [entry]));
+  const [first] = held;
+
+  if (first === undefined) return { kind: "unavailable" };
+
+  if (chosen === null) return { kind: "ready", value: first.value };
+  const behind = held.flatMap((entry) => (sameSetting(entry.value, chosen) ? [] : [entry.host]));
+  await writeEverywhere(behind, chosen);
+
+  return { kind: "ready", value: chosen };
+};
 
 const UNSUPPORTED = ["TelemetryNotImplemented", "Unsupported"] as const;
 

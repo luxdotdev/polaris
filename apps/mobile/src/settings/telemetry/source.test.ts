@@ -4,13 +4,15 @@ import {
   type TelemetryStatus,
   Timestamp,
 } from "@polaris/protocol";
-import { Effect, Exit, type Scope } from "effect";
+import { Effect, type Scope } from "effect";
 import { fakeTelemetryHost } from "./daemon.testing.ts";
-import { dismissed, withTier } from "./model.ts";
-import { readHostTelemetry, readLastReport, readSetting, writeSetting } from "./source.ts";
+import { dismissed, turnedOff, withTier } from "./model.ts";
+import { readHostTelemetry, readLastReport, settleSetting, writeEverywhere } from "./source.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(effect));
+
+const at = "2026-12-09T14:05:00.000Z";
 
 const status: TelemetryStatus = {
   state: "off",
@@ -21,57 +23,80 @@ const status: TelemetryStatus = {
   queuedReports: 0,
 };
 
-describe("the productTelemetry Client Setting through a Host", () => {
-  test("a switch the phone flips is what the Desktop App then holds", async () => {
-    const stored = await run(
+describe("the productTelemetry Host Setting", () => {
+  test("a switch flipped on the phone reaches every connected Host", async () => {
+    const held = await run(
       Effect.gen(function* () {
-        const host = yield* fakeTelemetryHost();
-        const before = yield* readSetting(host.client);
-        yield* writeSetting(host.client, withTier(before, "cpuProfiles", true));
+        const a = yield* fakeTelemetryHost("a");
+        const b = yield* fakeTelemetryHost("b");
+        const hosts = [a.host, b.host];
+        const read = yield* Effect.promise(() => settleSetting(hosts, null));
 
-        return host.stored();
+        if (read.kind !== "ready") return [];
+        yield* Effect.promise(() =>
+          writeEverywhere(hosts, withTier(read.value, "cpuProfiles", true))
+        );
+
+        return [a.stored(), b.stored()];
       })
     );
 
-    expect(stored).toEqual({
-      ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
-      cpuProfiles: true,
-      explicit: true,
-    });
+    const expected = { ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS, cpuProfiles: true, explicit: true };
+    expect(held).toEqual([expected, expected]);
+  });
+
+  test("a Host that was offline for Turn off is brought to it when it connects", async () => {
+    const off = turnedOff(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, at);
+
+    const result = await run(
+      Effect.gen(function* () {
+        const online = yield* fakeTelemetryHost("online");
+        const late = yield* fakeTelemetryHost("late");
+        yield* Effect.promise(() => writeEverywhere([online.host], off));
+        const access = yield* Effect.promise(() => settleSetting([online.host, late.host], off));
+
+        return { access, late: late.stored(), writes: online.writes() };
+      })
+    );
+
+    expect(result).toEqual({ access: { kind: "ready", value: off }, late: off, writes: 1 });
   });
 
   test("dismissing the notice writes when it was dismissed", async () => {
-    const at = "2026-12-09T14:05:00.000Z";
-
     const stored = await run(
       Effect.gen(function* () {
-        const host = yield* fakeTelemetryHost();
-        yield* writeSetting(host.client, dismissed(yield* readSetting(host.client), at));
+        const a = yield* fakeTelemetryHost("a");
+        yield* Effect.promise(() =>
+          writeEverywhere([a.host], dismissed(DEFAULT_PRODUCT_TELEMETRY_SETTINGS, at))
+        );
 
-        return host.stored();
+        return a.stored();
       })
     );
 
     expect(stored?.noticeDismissedAt).toBe(Timestamp.make(at));
   });
 
-  test("without a Desktop App on the Host the setting can't be read", async () => {
-    const exit = await run(
+  test("a Daemon before the setting is skipped; with none that holds it, it is unavailable", async () => {
+    const result = await run(
       Effect.gen(function* () {
-        const host = yield* fakeTelemetryHost({ setting: null });
+        const old = yield* fakeTelemetryHost("old", { setting: null });
+        const current = yield* fakeTelemetryHost("current");
+        const mixed = yield* Effect.promise(() => settleSetting([old.host, current.host], null));
+        const none = yield* Effect.promise(() => settleSetting([old.host], null));
 
-        return yield* Effect.exit(readSetting(host.client));
+        return [mixed.kind, none.kind];
       })
     );
 
-    expect(Exit.isFailure(exit)).toBe(true);
+    expect(result).toEqual(["ready", "unavailable"]);
   });
 });
 
 describe("a Host's status", () => {
   test("a Daemon still on the stub handlers reads as needing a newer Polaris", async () => {
     const host = await run(
-      Effect.flatMap(fakeTelemetryHost({ status: "not-implemented" }), (h) =>
+      Effect.flatMap(fakeTelemetryHost("a", { status: "not-implemented" }), (h) =>
         readHostTelemetry(h.client)
       )
     );
@@ -81,7 +106,7 @@ describe("a Host's status", () => {
 
   test("an environment override comes through with its reason", async () => {
     const host = await run(
-      Effect.flatMap(fakeTelemetryHost({ status }), (h) => readHostTelemetry(h.client))
+      Effect.flatMap(fakeTelemetryHost("a", { status }), (h) => readHostTelemetry(h.client))
     );
 
     expect(host).toEqual({ kind: "status", status });
@@ -89,9 +114,11 @@ describe("a Host's status", () => {
 });
 
 describe("the last report", () => {
-  test("a Host that keeps it to its own Clients says it is elsewhere", async () => {
+  test("a Host that refuses a Linked Device says it is elsewhere", async () => {
     const result = await run(
-      Effect.flatMap(fakeTelemetryHost({ lastReport: "refused" }), (h) => readLastReport(h.client))
+      Effect.flatMap(fakeTelemetryHost("a", { lastReport: "refused" }), (h) =>
+        readLastReport(h.client)
+      )
     );
 
     expect(result).toEqual({ kind: "elsewhere" });
@@ -102,7 +129,9 @@ describe("the last report", () => {
 
     const result = await run(
       Effect.flatMap(
-        fakeTelemetryHost({ lastReport: { hour, sentAt: hour, report: { views: { review: 9 } } } }),
+        fakeTelemetryHost("a", {
+          lastReport: { hour, sentAt: hour, report: { views: { review: 9 } } },
+        }),
         (h) => readLastReport(h.client)
       )
     );

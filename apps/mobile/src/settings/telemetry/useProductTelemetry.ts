@@ -1,13 +1,13 @@
 /**
- * The Product telemetry setting and each Host's status as React state. The setting is read through
- * the first connected Host that relays it; a write anywhere re-reads it everywhere on the phone.
+ * The Product telemetry setting and each Host's status as React state. The setting is each Host's;
+ * a change goes to every connected Host and re-reads it everywhere on the phone.
  */
 import { PRODUCT_TELEMETRY_CAPABILITY, type ProductTelemetrySettings } from "@polaris/protocol";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { HostConnection, HostStatus } from "../../runtime/hostConnection.ts";
 import { devTelemetry, useDevTelemetry } from "./dev.ts";
 import type { HostTelemetry, SettingAccess } from "./model.ts";
-import { readHostTelemetry, readSetting, writeSetting } from "./source.ts";
+import { readHostTelemetry, type SettingHost, settleSetting, writeEverywhere } from "./source.ts";
 
 export interface TelemetryHost {
   readonly connection: HostConnection;
@@ -16,6 +16,9 @@ export interface TelemetryHost {
 
 /** Bumped after every write, so each reader on the phone reads the setting again. */
 let revision = 0;
+
+/** The choice made on this phone, for this app's life: a Host that reconnects is brought to it. */
+let chosen: ProductTelemetrySettings | null = null;
 
 const listeners = new Set<() => void>();
 
@@ -38,23 +41,12 @@ const reachable = (hosts: ReadonlyArray<TelemetryHost>) =>
 const keyOf = (hosts: ReadonlyArray<TelemetryHost>) =>
   hosts.map((h) => `${h.connection.hostId}:${h.status.epoch}`).join(",");
 
-const firstReadable = async (hosts: ReadonlyArray<TelemetryHost>): Promise<SettingAccess> => {
-  for (const host of hosts) {
-    try {
-      const value = await host.connection.run((client) => readSetting(client));
-
-      return { kind: "ready", value, hostId: host.connection.hostId };
-    } catch {
-      // This Host has no Desktop App to relay to; the next one may.
-    }
-  }
-
-  return { kind: "unavailable" };
-};
+const settingHosts = (hosts: ReadonlyArray<TelemetryHost>): ReadonlyArray<SettingHost> =>
+  hosts.map(({ connection }) => ({ hostId: connection.hostId, run: connection.run }));
 
 export interface TelemetrySetting {
   readonly access: SettingAccess;
-  /** Writes `change(current)` through the Host it was read from; no-op until it is ready. */
+  /** Writes `change(current)` to every connected Host; no-op until the setting is read. */
   readonly update: (
     change: (value: ProductTelemetrySettings) => ProductTelemetrySettings
   ) => Promise<void>;
@@ -66,7 +58,7 @@ export const useTelemetrySetting = (hosts: ReadonlyArray<TelemetryHost>): Teleme
   const key = keyOf(live);
   const seen = useSyncExternalStore(subscribe, () => revision);
   const [access, setAccess] = useState<SettingAccess>({ kind: "loading" });
-  const read = useEffectEvent(() => firstReadable(live));
+  const read = useEffectEvent(() => settleSetting(settingHosts(live), chosen));
 
   useEffect(() => {
     let current = true;
@@ -82,12 +74,10 @@ export const useTelemetrySetting = (hosts: ReadonlyArray<TelemetryHost>): Teleme
 
   const update: TelemetrySetting["update"] = async (change) => {
     if (access.kind !== "ready") return;
-    const host = live.find((h) => h.connection.hostId === access.hostId);
-
-    if (host === undefined) return;
     const value = change(access.value);
-    setAccess({ ...access, value });
-    await host.connection.run((client) => writeSetting(client, value)).catch(() => undefined);
+    chosen = value;
+    setAccess({ kind: "ready", value });
+    await writeEverywhere(settingHosts(live), value);
     changed();
   };
 

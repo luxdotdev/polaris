@@ -67,17 +67,17 @@ export const NEVER_SENT: ReadonlyArray<string> = [
 /** Where the setting can be changed from the phone (see `source.ts`). */
 export type SettingAccess =
   | { readonly kind: "loading" }
-  /** No connected Host relays a Desktop App's Client Settings to the phone right now. */
+  /** No connected Host holds the setting yet (none connected, or each Daemon predates it). */
   | { readonly kind: "unavailable" }
-  | { readonly kind: "ready"; readonly value: ProductTelemetrySettings; readonly hostId: string };
+  | { readonly kind: "ready"; readonly value: ProductTelemetrySettings };
 
-export const SETTING_UNAVAILABLE = "Change these in Polaris on your computer.";
+export const SETTING_UNAVAILABLE = "Change these once a host with a newer Polaris is connected.";
 
 /** Settings' row line: which tiers are on, for every Host. */
 export const settingLine = (access: SettingAccess): string => {
   if (access.kind === "loading") return "Checking…";
 
-  if (access.kind === "unavailable") return "Set in Polaris on your computer";
+  if (access.kind === "unavailable") return "No host to set it on";
   const on = TIERS.flatMap(({ tier, title }) => (access.value[tier] ? [title] : []));
 
   if (on.length === 0) return "Off";

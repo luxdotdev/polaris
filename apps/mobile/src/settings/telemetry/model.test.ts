@@ -19,7 +19,6 @@ import {
 const ready = (value = DEFAULT_PRODUCT_TELEMETRY_SETTINGS): SettingAccess => ({
   kind: "ready",
   value,
-  hostId: "h-1",
 });
 
 const at = Timestamp.make("2026-12-09T14:05:00.000Z");
@@ -60,7 +59,7 @@ describe("the notice", () => {
       false,
     ],
     ["the setting still loading", { kind: "loading" }, false],
-    ["no Desktop App to hold the setting", { kind: "unavailable" }, false],
+    ["no Host to hold the setting", { kind: "unavailable" }, false],
   ])("%s: shows %#", (_, access, shows) => {
     expect(noticeShows(access)).toBe(shows);
   });
@@ -164,7 +163,7 @@ test.each<[string, SettingAccess, string]>([
     }),
     "CPU profiles",
   ],
-  ["no Desktop App", { kind: "unavailable" }, "Set in Polaris on your computer"],
+  ["no Host holds it", { kind: "unavailable" }, "No host to set it on"],
 ])("Settings' row line, %s", (_, access, line) => {
   expect(settingLine(access)).toBe(line);
 });

@@ -75,7 +75,6 @@ const initial = (mode: DevTelemetry): DevState =>
     : {
         access: {
           kind: "ready",
-          hostId: "dev",
           value:
             mode === "held"
               ? DEFAULT_PRODUCT_TELEMETRY_SETTINGS
