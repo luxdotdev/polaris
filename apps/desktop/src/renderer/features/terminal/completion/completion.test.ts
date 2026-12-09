@@ -419,7 +419,7 @@ describe("keys (ADR 0143)", () => {
     h.completion.noteInput("\r");
 
     for (const mark of ["commandStart", "promptStart", "inputStart"] as const)
-      h.completion.promptBoundary(mark);
+      h.completion.promptBoundary(mark, true);
     h.show("git che");
     expect(h.key("Tab").taken).toBe(true);
     expect(h.written).toEqual([`${BACKSPACE.repeat(3)}checkout `]);
@@ -470,18 +470,18 @@ describe("keys (ADR 0143)", () => {
     expect(h.written).toEqual([`${BACKSPACE.repeat(3)}checkout `]);
   });
 
-  test("a key the shell never echoes is forgotten when the command runs", () => {
+  test("a prompt without a submitted line cannot retire a key the shell never echoed", () => {
     const h = harness();
 
     h.show("git che");
     h.completion.noteInput("(");
     h.show("git che()");
-    h.completion.promptBoundary("commandStart");
+    h.completion.promptBoundary("commandStart", true);
     h.leave();
-    h.completion.promptBoundary("inputStart");
+    h.completion.promptBoundary("inputStart", true);
     h.show("git che");
 
-    expect(h.key("Tab").taken).toBe(true);
+    expect(h.key("Tab").taken).toBe(false);
   });
 
   test("mid-word, nothing is offered: accepting would leave the rest of the word", () => {

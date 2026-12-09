@@ -88,6 +88,8 @@ const output = (feed: Feed, text: string, shellIntegrationNonce?: string) => {
 
 const nonce = "0123456789abcdef0123456789abcdef";
 
+const commandStart = `\x1b]133;C;polaris-nonce=${nonce}\x07`;
+
 const shellPrompt = (line: string, authenticated: boolean) => {
   const suffix = authenticated ? `;polaris-nonce=${nonce}` : "";
   const osc = (type: number, data: string) => `\x1b]${type};${data}${suffix}\x07`;
@@ -270,6 +272,23 @@ describe("Shell Integration", () => {
 });
 
 describe("input", () => {
+  test("typeahead after Ctrl+C is not lost when the first redraw shows only a prefix", async () => {
+    const id = "t-review-interrupt-typeahead";
+    const { container } = mount("host", id);
+    const feed = latestFeed(id);
+    output(feed, shellPrompt("git status", true), nonce);
+    await until(() => screen(id)?.includes("git status") === true, "old editable prompt");
+    press(container, { key: "c", keyCode: 67, ctrlKey: true });
+    type(container, "git chek");
+    await until(() => typed(id).join("") === "\x03git chek", "typeahead reaches Host");
+    output(feed, `^C\r\n${shellPrompt("git che", true)}`);
+    await until(() => screen(id)?.includes("git che") === true, "partial live echo");
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    press(container, { key: "Tab", keyCode: 9 });
+    expect(typed(id).join("")).toBe("\x03git chek\t");
+  });
+
   test("keystrokes reach the PTY in order, batched behind the request in flight", async () => {
     let finish = () => {};
 
@@ -340,6 +359,27 @@ describe("reattaching", () => {
     expect(feedsOf("t-drop")).toHaveLength(2);
   });
 
+  test("acknowledged pre-drop typeahead must not authorize edits on partial live echo", async () => {
+    const id = "t-partial-typeahead";
+    const { container } = mount("host", id);
+    const first = latestFeed(id);
+    output(first, `${shellPrompt("sleep 1", true)}\r\n${commandStart}running`, nonce);
+    await until(() => screen(id)?.includes("running") === true, "running command");
+    type(container, "git chek");
+    await until(() => typed(id).join("") === "git chek", "typeahead reaches Host");
+    await new Promise(requestAnimationFrame);
+    first.listener.end?.(dropped);
+    reattachDropped("host");
+    const feed = latestFeed(id);
+    output(feed, "replayed output\r\n", nonce);
+    await until(() => screen(id)?.includes("replayed output") === true, "replayed output");
+    output(feed, shellPrompt("git che", true));
+    await until(() => screen(id)?.includes("git che") === true, "partial live echo");
+    await new Promise(requestAnimationFrame);
+    press(container, { key: "Tab", keyCode: 9 });
+    expect(typed(id).join("")).toBe("git chek\t");
+  });
+
   test("replayed prompts and live prompts before input drains cannot reenable completion", async () => {
     const id = "t-replay-barrier";
     const { container } = mount("host", id);
@@ -379,10 +419,35 @@ describe("reattaching", () => {
     output(feed, `\r\n${shellPrompt("git checkou", false)}`);
     await parsed("git checkou");
     expect(open()).toBe(false);
-    output(feed, `\r\n${shellPrompt("git che", true)}`);
-    await until(open, "first live prompt after input drained");
+    output(feed, `\r\n$ \x1b]133;B;polaris-nonce=${nonce}\x07git ch`);
+    await parsed("$ git ch\n");
+    expect(open()).toBe(false);
+
+    press(container, { key: "Enter", keyCode: 13 });
+    await new Promise(requestAnimationFrame);
+    output(feed, `\r\n${commandStart}running next command`);
+    await parsed("running next command");
+    type(container, "git che");
+    await until(() => typed(id).join("") === "cx\rgit che", "post-command-start typeahead");
+    output(feed, `\r\n${shellPrompt("git ch", true)}`);
+    await parsed("running next command\n$ git ch\n");
+    expect(completionOf("host", id)?.accept(0)).toBe(false);
+    output(feed, "e");
+    await parsed("running next command\n$ git che\n");
+    expect(open()).toBe(false);
+
+    press(container, { key: "Enter", keyCode: 13 });
+    await new Promise(requestAnimationFrame);
+    output(feed, `\r\n${commandStart}typeahead submitted\r\n${shellPrompt("", true)}`);
+    await parsed("typeahead submitted\n$");
+    type(container, "git che");
+    output(feed, "git che");
+    await until(
+      () => open() && completionOf("host", id)?.view().keys === "tabOrEnter",
+      "fresh prompt after typeahead submission"
+    );
     press(container, { key: "Tab", keyCode: 9 });
-    expect(typed()).toEqual(["c", "x", "\x7f\x7f\x7fcheckout "]);
+    expect(typed(id).join("")).toBe("cx\rgit che\rgit che\x7f\x7f\x7fcheckout ");
   });
 
   test.each([

@@ -17,6 +17,7 @@ import { writeClipboard } from "../clipboard.ts";
 import { clipboardKey } from "./clipboardKeys.ts";
 import { type LinkHint, linkHinter, linkToOpen } from "./links.ts";
 import { loaded } from "./loaded.ts";
+import { createPromptRecovery, type PromptRecovery } from "./completion/recovery.ts";
 import { attachCompletion } from "./completion/index.ts";
 import { registerPromptReader } from "./prompt/index.ts";
 import { applyStatus } from "./store.ts";
@@ -60,6 +61,7 @@ interface Instance {
   stopPromptReader: (() => void) | null;
   /** Keys taken by Command Completion stay held when a reconnect replaces its controller. */
   readonly heldKeys: Set<string>;
+  readonly recovery: PromptRecovery;
   readonly hostName: () => string | null;
   /** Its Command Completion: the popup's keys, and the stop. */
   completion: ReturnType<typeof attachCompletion> | null;
@@ -129,11 +131,12 @@ const attach = (inst: Instance) => {
     (text) => send(inst, encoder.encode(text)),
     {
       heldKeys: inst.heldKeys,
+      recovery: inst.recovery,
       hostName: inst.hostName,
       canStartPrompt: () =>
         !inst.dropped &&
-        (!reattaching ||
-          (replayParsed && nonce !== undefined && !inst.sending && inst.pending.length === 0)),
+        replayParsed &&
+        (!inst.recovery.suspended() || (!inst.sending && inst.pending.length === 0)),
     }
   );
 
@@ -254,6 +257,7 @@ const create = (hostKey: string, terminalId: string, hostName: () => string | nu
     resizeTimer: null,
     stopPromptReader: null,
     heldKeys: new Set(),
+    recovery: createPromptRecovery(),
     hostName,
     completion: null,
   };

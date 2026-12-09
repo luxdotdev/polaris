@@ -12,6 +12,7 @@ import {
   type Suggestion,
 } from "@polaris/command-completion";
 import type { PromptReading, ViewportCell } from "../prompt/index.ts";
+import { createPromptRecovery, type PromptRecovery } from "./recovery.ts";
 import { decideKey, insertKeysOf, type InsertKeys, type KeyLike } from "./keys.ts";
 import {
   acceptable,
@@ -61,6 +62,7 @@ export interface CompletionDeps {
   readonly setTimer: (fn: () => void, ms: number) => () => void;
   readonly terminalId: string;
   readonly heldKeys?: Set<string>;
+  readonly recovery?: PromptRecovery;
   readonly canStartPrompt?: () => boolean;
   readonly registry?: SpecRegistry;
 }
@@ -176,7 +178,7 @@ export const createCompletion = (deps: CompletionDeps) => {
   let origin: "unknown" | "signedPrompt" | "userInput" = "unknown";
   let betweenPrompts = false;
   let disposed = false;
-  let suspended = false;
+  const recovery = deps.recovery ?? createPromptRecovery();
   let framePending = false;
   let cancelTimer: (() => void) | null = null;
   let inFlight: AbortController | null = null;
@@ -300,6 +302,9 @@ export const createCompletion = (deps: CompletionDeps) => {
   };
 
   const sendInput = (data: string) => {
+    recovery.sent(data);
+
+    if (recovery.suspended()) return;
     const current = deps.reading();
 
     if (current.atPrompt) {
@@ -323,15 +328,15 @@ export const createCompletion = (deps: CompletionDeps) => {
   ) => {
     origin = authenticated && kind === "inputStart" ? "signedPrompt" : "unknown";
 
-    if (!betweenPrompts) {
-      const enter = pending.findIndex(isEnter);
-      // Bytes typed ahead after Enter belong to the next prompt, not the one that just ran.
-      pending = enter < 0 ? [] : pending.slice(enter + 1);
+    if (pending.length > 0) {
+      // A mark is not an echo. Transfer the uncertainty to the Terminal's submission ledger.
+      recovery.suspend();
+      pending = [];
     }
 
     betweenPrompts = kind !== "inputStart";
 
-    if (suspended && kind === "inputStart" && deps.canStartPrompt?.() === true) suspended = false;
+    if (authenticated && (deps.canStartPrompt?.() ?? true)) recovery.mark(kind);
     echoBase = emptyCaret;
     line = null;
     dismissed = null;
@@ -343,7 +348,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     if (disposed) return;
     const reading = deps.reading();
 
-    if (suspended || betweenPrompts || !reading.atPrompt || reading.anchor === null) {
+    if (recovery.suspended() || betweenPrompts || !reading.atPrompt || reading.anchor === null) {
       line = null;
       generation++;
 
@@ -398,7 +403,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     if (
       disposed ||
       !enabled ||
-      suspended ||
+      recovery.suspended() ||
       framePending ||
       betweenPrompts ||
       line === null ||
@@ -517,7 +522,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     changed,
     promptBoundary,
     suspend: () => {
-      suspended = true;
+      recovery.suspend();
       line = null;
       generation++;
       close();
