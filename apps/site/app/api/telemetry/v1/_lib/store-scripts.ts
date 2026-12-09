@@ -1,9 +1,16 @@
+import {
+  INSTALLATION_POW_DIFFICULTY_BITS,
+  MAX_REGISTRATION_POW_DIFFICULTY_BITS,
+} from "@polaris/telemetry/identity";
+
 const counters = `
 local function full(key, limit)
   return tonumber(redis.call('GET', key) or '0') >= tonumber(limit)
 end
 local function spend(key, ttl)
-  if redis.call('INCR', key) == 1 then redis.call('EXPIRE', key, ttl) end
+  local count = redis.call('INCR', key)
+  if count == 1 then redis.call('EXPIRE', key, ttl) end
+  return count
 end
 local function refund(key)
   if full(key, 1) then redis.call('DECR', key) end
@@ -17,15 +24,36 @@ spend(KEYS[2], 120)
 return 1
 `;
 
+// The registration history stores timestamps and per-day ordinals, never Installation IDs.
 export const REGISTER = `${counters}
 if redis.call('EXISTS', KEYS[1]) == 1 then return 'existing' end
 if full(KEYS[3], ARGV[3]) or full(KEYS[4], ARGV[4]) then return 'limited' end
+
+local since = '(' .. ARGV[8]
+local today = redis.call('ZCARD', KEYS[5])
+local recent = today + redis.call('ZCOUNT', KEYS[6], since, '+inf')
+local required = ${INSTALLATION_POW_DIFFICULTY_BITS}
+local cap = ${MAX_REGISTRATION_POW_DIFFICULTY_BITS}
+local threshold = 8
+while recent >= threshold and required < cap do
+  required = math.min(required + 2, cap)
+  threshold = threshold * 2
+end
+if tonumber(ARGV[6]) < required then return required end
+
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', now)
-if redis.call('ZCARD', KEYS[2]) >= tonumber(ARGV[5]) then return 'capacity' end
-spend(KEYS[3], 172800)
+local toEvict = redis.call('ZCARD', KEYS[2]) - tonumber(ARGV[5]) + 1
+if toEvict > 0 then
+  local oldest = redis.call('ZPOPMIN', KEYS[2], toEvict)
+  for i = 1, #oldest, 2 do redis.call('DEL', oldest[i]) end
+end
+
+local ordinal = spend(KEYS[3], 172800)
 spend(KEYS[4], 172800)
+redis.call('ZADD', KEYS[5], ARGV[7], ordinal)
+if today == 0 then redis.call('EXPIRE', KEYS[5], 172800) end
 redis.call('ZADD', KEYS[2], ARGV[1], KEYS[1])
 redis.call('SET', KEYS[1], ARGV[2], 'PXAT', ARGV[1])
 return 'new'

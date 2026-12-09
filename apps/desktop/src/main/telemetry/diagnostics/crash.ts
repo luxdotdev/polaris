@@ -18,6 +18,7 @@ import {
   type TelemetryChannel,
 } from "@polaris/telemetry";
 import { sign, toInstallationIdentityPublic } from "@polaris/telemetry/identity";
+import { postRegistration } from "@polaris/telemetry/send";
 import { Option, Schema } from "effect";
 import type { CrashEntry, CrashSink } from "../../crashes/index.ts";
 import type { InternetFetch } from "../../net.ts";
@@ -220,12 +221,12 @@ export const createDesktopCrashDiagnostics = (
   ): Promise<boolean> => {
     if (identity.registered(keys.installationId)) return true;
 
-    const result = await postTelemetryJson(
+    const result = await postRegistration(
       request,
       options.registrationUrl ?? TELEMETRY_REGISTER_URL,
-      JSON.stringify(toInstallationIdentityPublic(keys)),
+      keys,
       signal,
-      now()
+      now
     );
 
     if (signal.aborted) return false;

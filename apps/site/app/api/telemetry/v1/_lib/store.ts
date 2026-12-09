@@ -1,6 +1,10 @@
 import type { Fetcher } from "./http";
 import { createHmac } from "node:crypto";
-import { InstallationPublicKeys, type InstallationId } from "@polaris/telemetry/identity";
+import {
+  InstallationPublicKeys,
+  RegistrationDifficulty,
+  type InstallationId,
+} from "@polaris/telemetry/identity";
 import { Schema } from "effect";
 import { sourceIdentity } from "../../../email/_lib/limiter";
 import type { Admission } from "./http";
@@ -27,7 +31,10 @@ interface ProfileClaim {
   readonly digest: string;
 }
 
-const RegisterResult = Schema.Literals(["new", "existing", "limited", "capacity"]);
+const RegisterResult = Schema.Union([
+  Schema.Literals(["new", "existing", "limited"]),
+  RegistrationDifficulty,
+]);
 
 const ReserveResult = Schema.Literals([
   "new",
@@ -46,7 +53,8 @@ export interface TelemetryStore {
   register(
     id: InstallationId,
     keys: InstallationPublicKeys,
-    headers: Headers
+    headers: Headers,
+    provedBits: number
   ): Promise<typeof RegisterResult.Type>;
   replay(reservation: Reservation): Promise<"pending" | "committed" | null>;
   reserve(reservation: Reservation): Promise<typeof ReserveResult.Type>;
@@ -124,7 +132,7 @@ const sourceLimits = { register: 60, reports: 240, profiles: 15, crashes: 60 } a
 const productionLimits = {
   registrations: 25_000,
   registrationsPerNetworkDay: 120,
-  registrationsPerDay: 1_000,
+  registrationsFloodCeilingPerDay: 12_000,
   profilesPerDay: 128,
   reportsPerMinute: 6_000,
   crashesPerMinute: 600,
@@ -201,11 +209,23 @@ export function upstashTelemetry({
 
       return { ...pin, registrationDay: day(pin.registeredAt) };
     },
-    register: async (id, publicKeys, headers) => {
+    register: async (id, publicKeys, headers, provedBits) => {
       const time = now();
+      const since = time - dayMs;
       const prefix = `${keyPrefix}:registration:day:${day(time)}`;
-      const network = sourceKey(prefix, sourceIdentity(headers, vercel)?.network);
-      const keys = [identityKey(id), pinIndex, `${prefix}:network:${network}`, `${prefix}:total`];
+      const previous = `${keyPrefix}:registration:day:${day(since)}`;
+      const network = sourceIdentity(headers, vercel)?.network;
+      const todayKey = `${prefix}:network:${sourceKey(prefix, network)}`;
+      const yesterdayKey = `${previous}:network:${sourceKey(previous, network)}`;
+
+      const keys = [
+        identityKey(id),
+        pinIndex,
+        todayKey,
+        `${prefix}:total`,
+        `${todayKey}:history`,
+        `${yesterdayKey}:history`,
+      ];
 
       return registerResult(
         await evalScript(
@@ -214,8 +234,11 @@ export function upstashTelemetry({
           time + pinLifetimeMs,
           JSON.stringify({ publicKeys, registeredAt: time }),
           budgets.registrationsPerNetworkDay,
-          budgets.registrationsPerDay,
-          budgets.registrations
+          budgets.registrationsFloodCeilingPerDay,
+          budgets.registrations,
+          provedBits,
+          time,
+          since
         )
       ).result;
     },

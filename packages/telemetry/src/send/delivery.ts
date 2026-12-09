@@ -6,14 +6,14 @@ import {
   TELEMETRY_MAX_REPORT_BYTES,
   TELEMETRY_REGISTER_URL,
 } from "../constants.ts";
-import type { InstallationIdentityPublic, InstallationKeyPair } from "../identity/wire.ts";
+import type { InstallationKeyPair } from "../identity/wire.ts";
 import type {
   HeartbeatTelemetryReport,
   HourlyTelemetryReport,
   TelemetryReport,
 } from "../schema.ts";
 import type { SenderIdentity } from "./identity.ts";
-import { postTelemetry, type TelemetryFetch } from "./http.ts";
+import { postRegistration, postTelemetry, type TelemetryFetch } from "./http.ts";
 import { type QueuedReport, queuedReportKey, reportQueue } from "./queue.ts";
 
 export const HOUR_MS = 60 * 60 * 1000;
@@ -53,12 +53,6 @@ export interface DeliveryOptions {
 }
 
 const reportJson = Schema.decodeUnknownSync(Schema.Json);
-
-const toPublicIdentity = (keys: InstallationKeyPair): InstallationIdentityPublic => ({
-  installationId: keys.installationId,
-  publicKeys: keys.publicKeys,
-  pow: keys.pow,
-});
 
 const withInstallationId = (
   report: QueuedReport,
@@ -131,12 +125,12 @@ export const createDelivery = (options: DeliveryOptions, initial: ResolvedConsen
   const register = async (keys: InstallationKeyPair, signal: AbortSignal) => {
     if (identity.registered(keys.installationId)) return true;
 
-    const result = await postTelemetry(
+    const result = await postRegistration(
       request,
       options.registrationUrl ?? TELEMETRY_REGISTER_URL,
-      JSON.stringify(toPublicIdentity(keys)),
+      keys,
       signal,
-      now()
+      now
     );
 
     if (signal.aborted) return false;

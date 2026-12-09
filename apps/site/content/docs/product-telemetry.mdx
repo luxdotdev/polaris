@@ -148,6 +148,8 @@ Every range (7, 30 or 90 days) downloads as JSON or CSV. Seed reports (one-time 
 
 **25-host floor:** new installs count after a week and once we've received reports on three different UTC days. Until then, their usage still counts in totals, under **Other**. Any model, lab or harness used by fewer than **25 eligible active hosts** in a day (or over the selected range, for tables) also folds into **Other**. The floor applies to each grouping on its own: subtracting one grouping from another — such as a lab's total minus its listed models, or one scope minus another — can reveal totals for a group smaller than 25 hosts, though never a model name or a host.
 
+Installations are anonymous. Someone who keeps enough fake installs active until they qualify can still push a small group above the floor.
+
 **Licence:** the public `/stats` aggregates and downloads are published under **CC BY 4.0** (Creative Commons Attribution 4.0 International).
 
 ## Every metric

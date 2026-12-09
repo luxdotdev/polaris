@@ -21,7 +21,7 @@ import {
   type InstallationKeyPair,
 } from "@polaris/telemetry/identity";
 import { Option, Schema } from "effect";
-import { postTelemetry } from "@polaris/telemetry/send";
+import { postRegistration } from "@polaris/telemetry/send";
 import type { CrashIdentityProvider } from "./crashSender.ts";
 import type { ScrubbedCpuProfile } from "./profileScrub.ts";
 
@@ -114,13 +114,7 @@ const ensureRegistered = async (
 ): Promise<boolean> => {
   if (identity.registered(keys.installationId)) return true;
 
-  const result = await postTelemetry(
-    request,
-    registrationUrl,
-    JSON.stringify(toInstallationIdentityPublic(keys)),
-    signal,
-    now()
-  );
+  const result = await postRegistration(request, registrationUrl, keys, signal, now);
 
   if (signal.aborted || result.outcome !== "accepted") return false;
   identity.markRegistered(keys.installationId);

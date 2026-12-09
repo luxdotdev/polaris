@@ -1,10 +1,15 @@
 import { type Keccak, sha3_256 } from "@noble/hashes/sha3.js";
+import { Schema } from "effect";
+import { INSTALLATION_POW_DIFFICULTY_BITS, RegistrationDifficulty } from "./difficulty.ts";
 import type { InstallationProofOfWork } from "./wire.ts";
 
-/** Protocol v1 target: a SHA3-256 digest with at least 17 leading zero bits. */
-export const INSTALLATION_POW_DIFFICULTY_BITS = 17;
-
 const NONCES_PER_BATCH = 4096;
+
+const ADAPTIVE_NONCES_PER_BATCH = 512;
+
+const REGISTRATION_CONTEXT = new TextEncoder().encode("polaris.telemetry.registration-pow.v1\0");
+
+const isRegistrationDifficulty = Schema.is(RegistrationDifficulty);
 
 const meetsTarget = (digest: Uint8Array, difficultyBits: number): boolean => {
   const bytes = Math.floor(difficultyBits / 8);
@@ -16,10 +21,15 @@ const meetsTarget = (digest: Uint8Array, difficultyBits: number): boolean => {
   return (digest[bytes] ?? 0) >>> (8 - (difficultyBits % 8)) === 0;
 };
 
-// SHA3-256(raw Ed25519 key || raw ML-DSA-44 key || uint64-BE nonce).
-const nonceHasher = (publicKeys: Uint8Array) => {
+const nonceHasher = (publicKeys: Uint8Array, difficultyBits: number) => {
   // SAFETY: Noble's SHA3-256 factory creates a Keccak instance; CHash erases its concrete type.
-  const prefix = sha3_256.create().update(publicKeys) as Keccak;
+  const prefix = sha3_256.create() as Keccak;
+
+  // Keep the original 17-bit preimage; higher registration targets each have their own domain.
+  if (difficultyBits !== INSTALLATION_POW_DIFFICULTY_BITS)
+    prefix.update(REGISTRATION_CONTEXT).update(Uint8Array.of(difficultyBits));
+  prefix.update(publicKeys);
+
   const bytes = new Uint8Array(8);
   const view = new DataView(bytes.buffer);
   const digest = new Uint8Array(sha3_256.outputLen);
@@ -34,17 +44,27 @@ const nonceHasher = (publicKeys: Uint8Array) => {
 };
 
 export const solveProofOfWork = async (
-  publicKeys: Uint8Array
+  publicKeys: Uint8Array,
+  difficultyBits = INSTALLATION_POW_DIFFICULTY_BITS,
+  signal?: AbortSignal
 ): Promise<InstallationProofOfWork> => {
-  const difficultyBits = INSTALLATION_POW_DIFFICULTY_BITS;
-  const hash = nonceHasher(publicKeys);
+  if (!isRegistrationDifficulty(difficultyBits)) throw new Error("Invalid proof-of-work target");
+  signal?.throwIfAborted();
+
+  const hash = nonceHasher(publicKeys, difficultyBits);
+
+  const batch =
+    difficultyBits === INSTALLATION_POW_DIFFICULTY_BITS
+      ? NONCES_PER_BATCH
+      : ADAPTIVE_NONCES_PER_BATCH;
 
   for (let nonce = 0; nonce <= Number.MAX_SAFE_INTEGER; nonce++) {
     if (meetsTarget(hash(nonce), difficultyBits)) return { nonce, difficultyBits };
 
-    // Let the caller's event loop run during first-time setup or reset.
-    if ((nonce + 1) % NONCES_PER_BATCH === 0) {
+    // Let the caller's event loop run, including cancellation when consent is withdrawn.
+    if ((nonce + 1) % batch === 0) {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      signal?.throwIfAborted();
     }
   }
 
@@ -52,5 +72,5 @@ export const solveProofOfWork = async (
 };
 
 export const verifyProofOfWork = (publicKeys: Uint8Array, pow: InstallationProofOfWork): boolean =>
-  pow.difficultyBits === INSTALLATION_POW_DIFFICULTY_BITS &&
-  meetsTarget(nonceHasher(publicKeys)(pow.nonce), INSTALLATION_POW_DIFFICULTY_BITS);
+  isRegistrationDifficulty(pow.difficultyBits) &&
+  meetsTarget(nonceHasher(publicKeys, pow.difficultyBits)(pow.nonce), pow.difficultyBits);

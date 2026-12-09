@@ -82,3 +82,5 @@ own route, which drops the IP address.**
   after live Daemon Reports have arrived on three distinct UTC days. Earlier usage folds into Other.
 - The 25-Host floor applies to each grouping alone: subtracting groupings (lab minus Models, scopes,
   range minus daily) can reveal <25-Host totals, never a Model name or Host. Accepted 2026-12-09.
+- Patient operators of fake installs can still lift a small group above the public floor: anonymous
+  Installation IDs can qualify over time but do not prove distinct people or Hosts.

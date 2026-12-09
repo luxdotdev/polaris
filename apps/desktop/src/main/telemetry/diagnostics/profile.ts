@@ -24,11 +24,11 @@ import {
   toInstallationIdentityPublic,
   type InstallationKeyPair,
 } from "@polaris/telemetry/identity";
+import { postRegistration } from "@polaris/telemetry/send";
 import { Option, Schema } from "effect";
 import type { InternetFetch } from "../../net.ts";
 import {
   desktopIdentityFiles,
-  postTelemetryJson,
   readBoundedResponseText,
   readPrivateFile,
   replacePrivateFile,
@@ -388,13 +388,7 @@ export const createDesktopProfileDiagnostics = (
   ): Promise<boolean> => {
     if (identity.registered(keys.installationId)) return true;
 
-    const result = await postTelemetryJson(
-      request,
-      registrationUrl,
-      JSON.stringify(toInstallationIdentityPublic(keys)),
-      signal,
-      now()
-    );
+    const result = await postRegistration(request, registrationUrl, keys, signal, now);
 
     if (signal.aborted || result.outcome !== "accepted") return false;
     identity.markRegistered(keys.installationId);

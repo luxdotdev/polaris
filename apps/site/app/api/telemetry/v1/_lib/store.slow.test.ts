@@ -1,4 +1,5 @@
 import { RedisClient } from "bun";
+import { createHmac } from "node:crypto";
 import { expect, test } from "bun:test";
 import {
   InstallationId,
@@ -8,11 +9,14 @@ import {
   profileSigningBytes,
   sign,
 } from "@polaris/telemetry";
+import { postRegistration } from "@polaris/telemetry/send";
 import { Schema } from "effect";
+import { sourceIdentity } from "../../../email/_lib/limiter";
 import { crashesRoute } from "./crashes";
 import { reportsRoute } from "./reports";
 import { createTelemetryRoutes } from "./runtime";
 import type { Fetcher } from "./http";
+import { registerRoute } from "./identity";
 import { upstashTelemetry, type Reservation } from "./store";
 import { fakeAxiom, identity, registration, request, signReport } from "./test-fixtures";
 
@@ -111,7 +115,7 @@ const register = (
   store: ReturnType<typeof upstashTelemetry>,
   n = registration.installationId,
   ip?: string
-) => store.register(n, registration.publicKeys, headers(ip));
+) => store.register(n, registration.publicKeys, headers(ip), registration.pow.difficultyBits);
 
 redisTest(
   "racing Redis reservations can be refused and retried; pin renewal and replay expiry are independent",
@@ -171,43 +175,186 @@ redisTest(
   }
 );
 
-redisTest("registration pins are immutable, expire and free an atomic capacity slot", async () => {
+redisTest(
+  "a full registry evicts the least recently renewed pin and keeps allocation atomic",
+  async () => {
+    const f = redisFixture();
+    let time = Date.now();
+    const options = { now: () => time, limits: { registrations: 2 } };
+    const one = f.adapter(options);
+    const two = f.adapter(options, f.other);
+    const renewed = id(1);
+    const older = id(2);
+    const newcomer = id(3);
+
+    try {
+      const registeredAt = time;
+      expect(await register(one, renewed)).toBe("new");
+      const expiry = await f.expiry(pinKey(renewed));
+      time += 1_000;
+      expect(await register(two, older)).toBe("new");
+      const keys = { ...registration.publicKeys, ed25519: "A".repeat(43) };
+
+      expect(await two.register(renewed, keys, headers(), 17)).toBe("existing");
+      expect(await two.getRegistration(renewed)).toMatchObject({
+        publicKeys: registration.publicKeys,
+        registeredAt,
+      });
+      expect(expiry).toBe(registeredAt + 30 * dayMs);
+      expect(await f.expiry(pinKey(renewed))).toBe(expiry);
+
+      time += 1_000;
+
+      const reservation: Reservation = {
+        dataset: "telemetry-reports",
+        installationId: renewed,
+        registeredAt,
+        receivedAt: time,
+        renewRegistration: true,
+        reportId: crypto.randomUUID(),
+        digest: "original",
+        ttlSeconds: 60,
+      };
+
+      expect(await one.reserve(reservation)).toBe("new");
+      await two.finish(reservation, true);
+      time += 1_000;
+      expect(await register(two, newcomer)).toBe("new");
+      expect(await one.getRegistration(older)).toBeNull();
+      expect(await one.getRegistration(renewed)).toMatchObject({ registeredAt });
+      expect(await one.replay(reservation)).toBe("committed");
+
+      const newer = id(4);
+      const newest = id(5);
+      time += 1_000;
+      expect(await Promise.all([register(one, newer), register(two, newest)])).toEqual([
+        "new",
+        "new",
+      ]);
+      expect(await two.getRegistration(renewed)).toBeNull();
+      expect(await two.getRegistration(newcomer)).toBeNull();
+      expect(await f.redis.send("ZCARD", [index])).toBe(2);
+    } finally {
+      await f.close();
+    }
+  }
+);
+
+const registrationDay = (at: number) =>
+  `${prefix}:registration:day:${new Date(at).toISOString().slice(0, 10)}`;
+
+async function seedNetworkDay(
+  f: ReturnType<typeof redisFixture>,
+  source: Headers,
+  at: number,
+  count: number
+) {
+  const date = registrationDay(at);
+  const network = sourceIdentity(source, true)?.network;
+
+  if (network === undefined) throw new Error("Expected a test network");
+  const digest = createHmac("sha256", "test-token").update(`${date}:${network}`).digest("hex");
+  const networkKey = `${date}:network:${digest}`;
+  const history = `${networkKey}:history`;
+  const total = `${date}:total`;
+
+  for (const key of [networkKey, history, total]) f.touched.add(key);
+  await f.redis.send("INCRBY", [total, String(count)]);
+  await f.redis.send("SET", [networkKey, String(count)]);
+  await f.redis.send("ZADD", [
+    history,
+    ...Array.from({ length: count }, (_, i) => [String(at), String(i + 1)]).flat(),
+  ]);
+}
+
+redisTest("nine exhausted IPv4 shares leave room for a new Host on a tenth network", async () => {
   const f = redisFixture();
-  const time = Date.now();
-  const options = { now: () => time, limits: { registrations: 1 } };
-  const one = f.adapter(options);
-  const two = f.adapter(options, f.other);
-  const winner = id(1);
-  const other = id(2);
+  const now = () => receivedAt;
+  const store = f.adapter({ now });
+  const post = registerRoute(store.admit, store, now);
 
   try {
-    expect(await register(one, winner)).toBe("new");
-    const expiry = await f.expiry(pinKey(winner));
-    const keys = { ...registration.publicKeys, ed25519: "A".repeat(43) };
+    for (let i = 0; i < 9; i++) await seedNetworkDay(f, headers(`198.51.${i}.3`), now(), 120);
 
-    expect(await two.register(winner, keys, headers())).toBe("existing");
-    expect(await two.getRegistration(winner)).toMatchObject({
-      publicKeys: registration.publicKeys,
-      registeredAt: time,
+    expect((await post(request(registration, headers("198.51.8.9")))).status).toBe(429);
+    expect((await post(request(registration, headers("198.51.9.9")))).status).toBe(204);
+    expect(await store.getRegistration(registration.installationId)).toMatchObject({
+      registeredAt: now(),
     });
-    expect(expiry).toBe(time + 30 * dayMs);
-    expect(await f.expiry(pinKey(winner))).toBe(expiry);
-    expect(await register(two, other)).toBe("capacity");
-    expect(await two.getRegistration(other)).toBeNull();
-
-    // Move this test pin's expiry to the past in both the native TTL and capacity index.
-    await f.redis.send("ZADD", [index, String(time - 1), pinKey(winner)]);
-    await f.redis.send("PEXPIREAT", [pinKey(winner), String(time - 1)]);
-    expect(await one.getRegistration(winner)).toBeNull();
-    expect((await Promise.all([register(one, other), register(two, id(3))])).sort()).toEqual([
-      "capacity",
-      "new",
-    ]);
-    expect(await f.redis.send("ZCARD", [index])).toBe(1);
   } finally {
     await f.close();
   }
 });
+
+redisTest("the 50th registration shares a /48's rolling target across UTC days", async () => {
+  const f = redisFixture();
+  let time = today + hourMs;
+  const now = () => time;
+  const store = f.adapter({ now });
+  const post = registerRoute(store.admit, store, now);
+  const source = headers("2001:db8:1:ab::2");
+
+  try {
+    await seedNetworkDay(f, headers("2001:db8:1:7::1"), today - hourMs, 49);
+    const challenge = await post(request(registration, source));
+
+    expect(challenge.status).toBe(428);
+    expect(challenge.headers.get("Telemetry-PoW-Bits")).toBe("23");
+    expect(await challenge.json()).toMatchObject({ code: "proof_required" });
+    expect(await store.getRegistration(registration.installationId)).toBeNull();
+
+    time += dayMs - 2 * hourMs;
+    expect((await post(request(registration, source))).status).toBe(204);
+    expect(await store.getRegistration(registration.installationId)).toMatchObject({
+      registeredAt: time,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+redisTest(
+  "the sender solves the first raised target, and replay does not renew the pin",
+  async () => {
+    const f = redisFixture();
+    const now = () => receivedAt;
+    const store = f.adapter({ now });
+    const post = registerRoute(store.admit, store, now);
+    const attempts: number[] = [];
+
+    try {
+      for (let i = 1; i <= 8; i++) expect(await register(store, id(i))).toBe("new");
+
+      const result = await postRegistration(
+        async (_url, init) => {
+          const source = new Headers(init.headers);
+          source.set("x-vercel-forwarded-for", "203.0.113.178");
+
+          const res = await post(
+            new Request("https://telemetry.test/api", { ...init, headers: source })
+          );
+
+          attempts.push(res.status);
+
+          return res;
+        },
+        "https://telemetry.test/api",
+        registration,
+        new AbortController().signal,
+        now
+      );
+
+      expect(result.outcome).toBe("accepted");
+      expect(attempts).toEqual([428, 204]);
+      const expiry = await f.expiry(pinKey(registration.installationId));
+      expect((await post(request(registration))).status).toBe(204);
+      expect(await f.expiry(pinKey(registration.installationId))).toBe(expiry);
+    } finally {
+      await f.close();
+    }
+  },
+  60_000
+);
 
 redisTest(
   "new registrations spend the /48 and deployment daily budgets, not replays or refusals",
@@ -218,7 +365,7 @@ redisTest(
 
     const store = f.adapter({
       now: () => clock,
-      limits: { registrationsPerNetworkDay: 1, registrationsPerDay: 2 },
+      limits: { registrationsPerNetworkDay: 1, registrationsFloodCeilingPerDay: 2 },
     });
 
     try {

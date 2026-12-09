@@ -18,7 +18,7 @@ import {
   type InstallationKeyPair,
 } from "@polaris/telemetry/identity";
 import { Schema } from "effect";
-import { identityFiles, postTelemetry } from "@polaris/telemetry/send";
+import { identityFiles, postRegistration, postTelemetry } from "@polaris/telemetry/send";
 import { crashQueue } from "./crashQueue.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -99,12 +99,12 @@ export const createCrashSender = (
   const register = async (keys: InstallationKeyPair, signal: AbortSignal): Promise<boolean> => {
     if (identity.registered(keys.installationId)) return true;
 
-    const result = await postTelemetry(
+    const result = await postRegistration(
       request,
       options.registrationUrl ?? TELEMETRY_REGISTER_URL,
-      JSON.stringify(toInstallationIdentityPublic(keys)),
+      keys,
       signal,
-      now()
+      now
     );
 
     if (signal.aborted) return false;

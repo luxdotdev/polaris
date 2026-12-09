@@ -200,7 +200,9 @@ test("a CPU Profile needs seven full days of registration age", async () => {
     presign: async () => ({ url: "https://r2.test", headers: {} }),
   });
 
-  expect(await store.register(installationId, publicKeys, new Headers())).toBe("new");
+  expect(
+    await store.register(installationId, publicKeys, new Headers(), registration.pow.difficultyBits)
+  ).toBe("new");
   time = NOW - 1;
   const early = await post(request(signed));
 

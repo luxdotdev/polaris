@@ -1,10 +1,15 @@
 import {
   InstallationIdentityPublic,
+  REGISTRATION_POW_HEADER,
+  REGISTRATION_POW_STATUS,
+  RegistrationDifficulty,
   verifyIdentity,
   verifySignatures,
   type InstallationPublicKeys,
   type ReportSignatures,
 } from "@polaris/telemetry/identity";
+import { Schema } from "effect";
+import { apiError } from "../../../../../lib/api-error";
 import {
   accepted,
   badSignature,
@@ -18,6 +23,17 @@ import {
   type Admission,
 } from "./http";
 import type { TelemetryStore } from "./store";
+
+const isDifficulty = Schema.is(RegistrationDifficulty);
+
+const proofRequired = (bits: number) =>
+  apiError({
+    status: REGISTRATION_POW_STATUS,
+    code: "proof_required",
+    error: "This network needs a stronger registration proof.",
+    fix: `Retry with the proof-of-work difficulty in ${REGISTRATION_POW_HEADER}.`,
+    headers: { [REGISTRATION_POW_HEADER]: String(bits) },
+  });
 
 export const sameKeys = (a: InstallationPublicKeys, b: InstallationPublicKeys) =>
   a.ed25519 === b.ed25519 && a.mlDsa44 === b.mlDsa44;
@@ -48,7 +64,7 @@ export const registerRoute = (admit: Admission, store: TelemetryStore, now = Dat
 
     if (identity instanceof Response) return identity;
 
-    if (!verifyIdentity(identity)) {
+    if (!verifyIdentity(identity, { registration: true })) {
       return rejected(
         400,
         "invalid_identity",
@@ -57,15 +73,21 @@ export const registerRoute = (admit: Admission, store: TelemetryStore, now = Dat
       );
     }
 
-    const { installationId, publicKeys } = identity;
+    const { installationId, publicKeys, pow } = identity;
 
-    const result = await store.register(installationId, publicKeys, request.headers);
+    const result = await store.register(
+      installationId,
+      publicKeys,
+      request.headers,
+      pow.difficultyBits
+    );
 
     if (result === "new") return accepted();
 
     if (result === "limited") return rateLimited(secondsUntilTomorrow(now()));
 
-    if (result === "capacity") return unavailable();
+    if (isDifficulty(result)) return proofRequired(result);
+
     const pinned = await store.getRegistration(installationId);
 
     if (!pinned) return unavailable();

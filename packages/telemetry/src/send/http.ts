@@ -1,4 +1,10 @@
 import { Option, Schema } from "effect";
+import {
+  REGISTRATION_POW_HEADER,
+  REGISTRATION_POW_STATUS,
+  RegistrationDifficulty,
+} from "../identity/difficulty.ts";
+import type { InstallationIdentityPublic } from "../identity/wire.ts";
 
 const notRegistered = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ code: Schema.Literal("not_registered") }))
@@ -46,14 +52,34 @@ const decodeChunk = Schema.decodeUnknownSync(Schema.Uint8Array);
 
 const permanentFailure = new Set([400, 401, 403, 409, 413, 422]);
 
-export const postTelemetry = async (
+const retry = (response?: Response, now = 0): DeliveryResult => ({
+  outcome: "retry",
+  rateLimited: response?.status === 429,
+  retryAfterMs: retryAfter(response?.headers.get("retry-after") ?? null, now),
+});
+
+const classify = async (
+  response: Response,
+  now: number,
+  checkRegistration: boolean
+): Promise<DeliveryResult> => {
+  if (checkRegistration && response.status === 401 && (await missingRegistration(response)))
+    return { outcome: "not-registered" };
+
+  if (response.status === 204) return { outcome: "accepted" };
+
+  if (permanentFailure.has(response.status)) return { outcome: "discard" };
+
+  return retry(response, now);
+};
+
+const postJson = async <A>(
   request: TelemetryFetch,
   url: string,
   body: string,
   signal: AbortSignal,
-  now: number,
-  checkRegistration = false
-): Promise<DeliveryResult> => {
+  interpret: (response: Response) => A | Promise<A>
+): Promise<A | DeliveryResult> => {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), 10_000);
 
@@ -69,23 +95,74 @@ export const postTelemetry = async (
       signal: AbortSignal.any([signal, timeout.signal]),
     });
 
-    if (checkRegistration && response.status === 401 && (await missingRegistration(response)))
-      return { outcome: "not-registered" };
-
-    if (!response.bodyUsed) void response.body?.cancel().catch(() => {});
-
-    if (response.status === 204) return { outcome: "accepted" };
-
-    if (permanentFailure.has(response.status)) return { outcome: "discard" };
-
-    return {
-      outcome: "retry",
-      rateLimited: response.status === 429,
-      retryAfterMs: retryAfter(response.headers.get("retry-after"), now),
-    };
+    try {
+      return await interpret(response);
+    } finally {
+      if (!response.bodyUsed) void response.body?.cancel().catch(() => {});
+    }
   } catch {
-    return { outcome: "retry", retryAfterMs: 0, rateLimited: false };
+    return retry();
   } finally {
     clearTimeout(timer);
+  }
+};
+
+export const postTelemetry = (
+  request: TelemetryFetch,
+  url: string,
+  body: string,
+  signal: AbortSignal,
+  now: number,
+  checkRegistration = false
+): Promise<DeliveryResult> =>
+  postJson(request, url, body, signal, (response) => classify(response, now, checkRegistration));
+
+const isRegistrationDifficulty = Schema.is(RegistrationDifficulty);
+
+type StrongerProof = { readonly outcome: "stronger-proof"; readonly bits: number };
+
+/** Register with the saved proof, retrying once with a bounded server-requested target. */
+export const postRegistration = async (
+  request: TelemetryFetch,
+  url: string,
+  { installationId, publicKeys, pow }: InstallationIdentityPublic,
+  signal: AbortSignal,
+  now: () => number
+): Promise<DeliveryResult> => {
+  const first = await postJson<DeliveryResult | StrongerProof>(
+    request,
+    url,
+    JSON.stringify({ installationId, publicKeys, pow }),
+    signal,
+    (response) => {
+      const bits = Number(response.headers.get(REGISTRATION_POW_HEADER));
+
+      if (
+        response.status === REGISTRATION_POW_STATUS &&
+        isRegistrationDifficulty(bits) &&
+        bits > pow.difficultyBits
+      )
+        return { outcome: "stronger-proof", bits };
+
+      return classify(response, now(), false);
+    }
+  );
+
+  if (first.outcome !== "stronger-proof") return first;
+
+  try {
+    signal.throwIfAborted();
+    const { solveRegistrationProof } = await import("../identity/installation.ts");
+    const stronger = await solveRegistrationProof(publicKeys, first.bits, signal);
+
+    return postTelemetry(
+      request,
+      url,
+      JSON.stringify({ installationId, publicKeys, pow: stronger }),
+      signal,
+      now()
+    );
+  } catch {
+    return retry();
   }
 };
