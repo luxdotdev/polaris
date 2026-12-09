@@ -5,22 +5,28 @@ import type {
   FigFilterStrategy,
   FigLoadSpec,
   FigOption,
-  FigSingleOrArray,
   FigSpecLocation,
   FigSubcommand,
-  FigSuggestion,
-  FigSuggestionType,
 } from "./figTypes.ts";
 import type { RawCandidate } from "./rank.ts";
-import type { SpecRegistry, SuggestionKind, TokenizedCommand } from "./types.ts";
+import {
+  type ActiveArgTarget,
+  availableOptions,
+  type CandidateScope,
+  isReadonlyArray,
+  normalizeArray,
+  normalizeNames,
+  optionCanRepeat,
+  optionRequiresSeparator,
+  pushArgCandidates,
+  pushFigSuggestion,
+  pushOptionCandidates,
+  pushSubcommandCandidates,
+} from "./resolverCandidates.ts";
+import { scanRawToken } from "./shellQuote.ts";
+import type { SpecRegistry, TokenizedCommand } from "./types.ts";
 
-export interface ActiveArgTarget {
-  readonly arg: FigArg;
-  readonly query: string;
-  readonly replaceStart: number;
-  readonly replaceEnd: number;
-  readonly filterStrategy: FigFilterStrategy;
-}
+export { type ActiveArgTarget, normalizeArray, normalizeNames } from "./resolverCandidates.ts";
 
 export interface ResolutionState {
   readonly subcommand: FigSubcommand;
@@ -30,71 +36,10 @@ export interface ResolutionState {
   readonly tokens: ReadonlyArray<string>;
 }
 
-const isReadonlyArray = <T>(value: T | ReadonlyArray<T>): value is ReadonlyArray<T> =>
-  Array.isArray(value);
-
-export const normalizeArray = <T>(value: FigSingleOrArray<T> | undefined): ReadonlyArray<T> => {
-  if (value === undefined) return [];
-
-  return isReadonlyArray(value) ? value : [value];
-};
-
-export const normalizeNames = (name: FigSingleOrArray<string> | undefined): ReadonlyArray<string> =>
-  normalizeArray(name).filter((entry) => entry.length > 0);
-
-const mapSuggestionKind = (
-  type: FigSuggestionType | undefined,
-  fallback: SuggestionKind
-): SuggestionKind => {
-  if (type === undefined || type === "mixin") return fallback;
-
-  return type;
-};
-
 const getSeparators = (subcommand: FigSubcommand): ReadonlyArray<string> => {
   const configured = normalizeArray(subcommand.parserDirectives?.optionArgSeparators);
 
   return configured.length > 0 ? configured : ["="];
-};
-
-const optionRepeatLimit = (option: FigOption): number => {
-  if (option.isRepeatable === true) return Number.POSITIVE_INFINITY;
-
-  if (Predicate.isNumber(option.isRepeatable)) return option.isRepeatable;
-
-  return 1;
-};
-
-const optionCanRepeat = (option: FigOption, used: ReadonlyMap<FigOption, number>): boolean =>
-  (used.get(option) ?? 0) < optionRepeatLimit(option);
-
-const optionRequiresSeparator = (option: FigOption): string | null => {
-  if (Predicate.isString(option.requiresSeparator)) return option.requiresSeparator;
-
-  if (option.requiresSeparator === true || option.requiresEquals === true) return "=";
-
-  return null;
-};
-
-const availableOptions = (
-  subcommand: FigSubcommand,
-  persistent: ReadonlyArray<FigOption>
-): ReadonlyArray<FigOption> => {
-  const local = subcommand.options ?? [];
-
-  if (persistent.length === 0) return local;
-
-  const seenNames = new Set<string>();
-
-  for (const opt of local) {
-    for (const name of normalizeNames(opt.name)) seenNames.add(name);
-  }
-
-  const inherited = persistent.filter(
-    (opt) => !normalizeNames(opt.name).some((name) => seenNames.has(name))
-  );
-
-  return [...local, ...inherited];
 };
 
 const findOptionByName = (options: ReadonlyArray<FigOption>, flag: string): FigOption | undefined =>
@@ -148,6 +93,7 @@ const recordOptionUse = (used: Map<FigOption, number>, option: FigOption): void 
 interface PendingOption {
   readonly option: FigOption;
   argIndex: number;
+  consumed: number;
 }
 
 interface WalkContext {
@@ -181,6 +127,59 @@ const collectPersistent = (
   const added = (subcommand.options ?? []).filter((opt) => opt.isPersistent === true);
 
   return added.length > 0 ? [...existing, ...added] : [...existing];
+};
+
+const retainPersistentUses = (
+  used: ReadonlyMap<FigOption, number>,
+  persistent: ReadonlyArray<FigOption>
+): Map<FigOption, number> => {
+  const persistentSet = new Set(persistent);
+  const retained = new Map<FigOption, number>();
+
+  for (const [opt, count] of used) {
+    if (persistentSet.has(opt)) retained.set(opt, count);
+  }
+
+  return retained;
+};
+
+const commandBasename = (rawCommand: string): string => {
+  const slash = rawCommand.lastIndexOf("/");
+
+  return slash >= 0 ? rawCommand.slice(slash + 1) : rawCommand;
+};
+
+const argDelegates = (arg: FigArg | undefined): boolean =>
+  arg !== undefined && (arg.isCommand === true || arg.loadSpec !== undefined);
+
+const findOptionalDelegatedArg = (
+  subArgs: ReadonlyArray<FigArg>,
+  startIndex: number
+): FigArg | null => {
+  for (let i = startIndex; i < subArgs.length; i++) {
+    const arg = subArgs[i];
+
+    if (arg === undefined) break;
+
+    if (argDelegates(arg)) return arg;
+
+    if (arg.isOptional !== true) break;
+  }
+
+  return null;
+};
+
+const canOptionBreakPending = (ctx: WalkContext): boolean => {
+  if (ctx.pendingOption === null) return true;
+
+  const pendingArg = normalizeArray(ctx.pendingOption.option.args)[ctx.pendingOption.argIndex];
+
+  if (pendingArg === undefined) return true;
+
+  return (
+    pendingArg.isOptional === true ||
+    (pendingArg.isVariadic === true && pendingArg.optionsCanBreakVariadicArg !== false)
+  );
 };
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -238,53 +237,65 @@ const consumeShortOptionChain = (
   const last = matched[matched.length - 1];
 
   if (last !== undefined && !hasAttachedArg && normalizeArray(last.args).length > 0) {
-    ctx.pendingOption = { option: last, argIndex: 0 };
+    ctx.pendingOption = { option: last, argIndex: 0, consumed: 0 };
   }
 
   return true;
 };
 
-const consumeOptionToken = (token: string, ctx: WalkContext): boolean => {
+const consumeSeparatorOption = (
+  withSep: SplitOptionToken,
+  index: number,
+  ctx: WalkContext
+): StepResult | null => {
+  if (!optionCanRepeat(withSep.option, ctx.usedOptions) && withSep.option.isRepeatable === false) {
+    return null;
+  }
+
+  recordOptionUse(ctx.usedOptions, withSep.option);
+  const args = normalizeArray(withSep.option.args);
+  const firstArg = args[0];
+
+  if (firstArg !== undefined && argDelegates(firstArg)) {
+    return { kind: "delegateArg", arg: firstArg, token: withSep.value, tokenIndex: index };
+  }
+
+  if (args.length > 1) ctx.pendingOption = { option: withSep.option, argIndex: 1, consumed: 0 };
+
+  return { kind: "done" };
+};
+
+const consumeOptionToken = (token: string, index: number, ctx: WalkContext): StepResult | null => {
   const options = availableOptions(ctx.subcommand, ctx.persistentOptions);
   const separators = getSeparators(ctx.subcommand);
   const withSep = matchOptionWithSeparator(token, options, separators);
 
-  if (withSep !== null) {
-    if (
-      !optionCanRepeat(withSep.option, ctx.usedOptions) &&
-      withSep.option.isRepeatable === false
-    ) {
-      return false;
-    }
-
-    recordOptionUse(ctx.usedOptions, withSep.option);
-    const args = normalizeArray(withSep.option.args);
-
-    if (args.length > 1) ctx.pendingOption = { option: withSep.option, argIndex: 1 };
-
-    return true;
-  }
+  if (withSep !== null) return consumeSeparatorOption(withSep, index, ctx);
 
   const exact = findOptionByName(options, token);
 
   if (exact !== undefined) {
-    if (!optionCanRepeat(exact, ctx.usedOptions) && exact.isRepeatable === false) return false;
+    if (!optionCanRepeat(exact, ctx.usedOptions) && exact.isRepeatable === false) return null;
 
     recordOptionUse(ctx.usedOptions, exact);
     const args = normalizeArray(exact.args);
 
     if (args.length > 0 && optionRequiresSeparator(exact) === null) {
-      ctx.pendingOption = { option: exact, argIndex: 0 };
+      ctx.pendingOption = { option: exact, argIndex: 0, consumed: 0 };
     }
 
-    return true;
+    return { kind: "done" };
   }
 
-  return consumeShortOptionChain(token, options, ctx);
+  return consumeShortOptionChain(token, options, ctx) ? { kind: "done" } : null;
 };
 
-const consumePendingOptionArg = (token: string, ctx: WalkContext): boolean => {
-  if (ctx.pendingOption === null) return false;
+const consumePendingOptionArg = (
+  token: string,
+  index: number,
+  ctx: WalkContext
+): StepResult | null => {
+  if (ctx.pendingOption === null) return null;
 
   const args = normalizeArray(ctx.pendingOption.option.args);
   const currentArg = args[ctx.pendingOption.argIndex];
@@ -292,258 +303,31 @@ const consumePendingOptionArg = (token: string, ctx: WalkContext): boolean => {
   if (currentArg === undefined) {
     ctx.pendingOption = null;
 
-    return false;
+    return null;
   }
 
   const looksLikeOption = !ctx.afterDoubleDash && token.startsWith("-") && token !== "-";
 
-  const canBreak =
-    currentArg.isOptional === true ||
-    (currentArg.isVariadic === true && currentArg.optionsCanBreakVariadicArg !== false);
-
-  if (looksLikeOption && canBreak) {
+  if (looksLikeOption && canOptionBreakPending(ctx)) {
     ctx.pendingOption = null;
 
-    return false;
+    return null;
   }
 
-  if (!currentArg.isVariadic) {
+  if (currentArg.isVariadic) {
+    ctx.pendingOption.consumed += 1;
+  } else {
     ctx.pendingOption.argIndex += 1;
+    ctx.pendingOption.consumed = 0;
 
     if (ctx.pendingOption.argIndex >= args.length) ctx.pendingOption = null;
   }
 
-  return true;
-};
-
-const isExcluded = (option: FigOption, used: ReadonlyMap<FigOption, number>): boolean => {
-  const names = normalizeNames(option.name);
-  const ownExclusions = new Set(option.exclusiveOn ?? []);
-
-  for (const usedOpt of used.keys()) {
-    const usedNames = normalizeNames(usedOpt.name);
-
-    if (usedNames.some((name) => ownExclusions.has(name))) return true;
-
-    const usedExclusions = usedOpt.exclusiveOn ?? [];
-
-    if (names.some((name) => usedExclusions.includes(name))) return true;
+  if (currentArg !== undefined && argDelegates(currentArg)) {
+    return { kind: "delegateArg", arg: currentArg, token, tokenIndex: index };
   }
 
-  return false;
-};
-
-const hasUnmetDependency = (option: FigOption, used: ReadonlyMap<FigOption, number>): boolean => {
-  const usedNames = new Set<string>();
-
-  for (const usedOpt of used.keys()) {
-    for (const name of normalizeNames(usedOpt.name)) usedNames.add(name);
-  }
-
-  for (const usedOpt of used.keys()) {
-    const deps = usedOpt.dependsOn ?? [];
-
-    if (deps.length === 0) continue;
-
-    const optNames = normalizeNames(option.name);
-
-    if (optNames.some((name) => deps.includes(name) && !usedNames.has(name))) return true;
-  }
-
-  return false;
-};
-
-interface CandidateScope {
-  readonly query: string;
-  readonly replaceStart: number;
-  readonly replaceEnd: number;
-  readonly filterStrategy: FigFilterStrategy;
-}
-
-interface MutableCandidate {
-  name: string;
-  displayName: string;
-  insertValue: string;
-  kind: SuggestionKind;
-  priority: number;
-  replaceStart: number;
-  replaceEnd: number;
-  query: string;
-  filterStrategy?: FigFilterStrategy;
-  description?: string;
-  hidden?: boolean;
-  isDangerous?: boolean;
-  deprecated?: boolean;
-}
-
-interface CandidateMeta {
-  readonly description?: string;
-  readonly hidden?: boolean;
-  readonly isDangerous?: boolean;
-  readonly deprecated?: boolean | object;
-}
-
-const applyCandidateMeta = (target: MutableCandidate, meta: CandidateMeta): RawCandidate => {
-  if (meta.description !== undefined) target.description = meta.description;
-
-  if (meta.hidden) target.hidden = true;
-
-  if (meta.isDangerous) target.isDangerous = true;
-
-  if (meta.deprecated) target.deprecated = true;
-
-  return target;
-};
-
-const pushFigSuggestion = (
-  out: Array<RawCandidate>,
-  entry: string | FigSuggestion,
-  fallbackKind: SuggestionKind,
-  scope: CandidateScope
-): void => {
-  if (Predicate.isString(entry)) {
-    out.push({
-      name: entry,
-      displayName: entry,
-      insertValue: entry,
-      kind: fallbackKind,
-      priority: 50,
-      replaceStart: scope.replaceStart,
-      replaceEnd: scope.replaceEnd,
-      query: scope.query,
-      filterStrategy: scope.filterStrategy,
-    });
-
-    return;
-  }
-
-  const names = normalizeNames(entry.name);
-  const kind = mapSuggestionKind(entry.type, fallbackKind);
-
-  for (const name of names) {
-    out.push(
-      applyCandidateMeta(
-        {
-          name,
-          displayName: entry.displayName ?? name,
-          insertValue: entry.insertValue ?? name,
-          kind,
-          priority: entry.priority ?? 50,
-          replaceStart: scope.replaceStart,
-          replaceEnd: scope.replaceEnd,
-          query: scope.query,
-          filterStrategy: scope.filterStrategy,
-        },
-        entry
-      )
-    );
-  }
-};
-
-const pushArgCandidates = (
-  out: Array<RawCandidate>,
-  activeArgs: Array<ActiveArgTarget>,
-  arg: FigArg,
-  scope: CandidateScope
-): void => {
-  const strategy = arg.filterStrategy ?? scope.filterStrategy;
-  const argScope: CandidateScope = { ...scope, filterStrategy: strategy };
-
-  activeArgs.push({
-    arg,
-    query: scope.query,
-    replaceStart: scope.replaceStart,
-    replaceEnd: scope.replaceEnd,
-    filterStrategy: strategy,
-  });
-
-  for (const entry of arg.suggestions ?? []) {
-    pushFigSuggestion(out, entry, "arg", argScope);
-  }
-
-  if (arg.suggestCurrentToken && scope.query.length > 0) {
-    out.push({
-      name: scope.query,
-      displayName: scope.query,
-      insertValue: scope.query,
-      kind: "arg",
-      priority: 75,
-      replaceStart: scope.replaceStart,
-      replaceEnd: scope.replaceEnd,
-      query: scope.query,
-      filterStrategy: "prefix",
-    });
-  }
-};
-
-const pushSubcommandCandidates = (
-  out: Array<RawCandidate>,
-  subcommand: FigSubcommand,
-  scope: CandidateScope
-): void => {
-  for (const child of subcommand.subcommands ?? []) {
-    for (const name of normalizeNames(child.name)) {
-      out.push(
-        applyCandidateMeta(
-          {
-            name,
-            displayName: child.displayName ?? name,
-            insertValue: child.insertValue ?? name,
-            kind: "subcommand",
-            priority: child.priority ?? 50,
-            replaceStart: scope.replaceStart,
-            replaceEnd: scope.replaceEnd,
-            query: scope.query,
-            filterStrategy: scope.filterStrategy,
-          },
-          child
-        )
-      );
-    }
-  }
-};
-
-const pushSingleOption = (
-  out: Array<RawCandidate>,
-  option: FigOption,
-  usedOptions: ReadonlyMap<FigOption, number>,
-  scope: CandidateScope
-): void => {
-  if (!optionCanRepeat(option, usedOptions) || isExcluded(option, usedOptions)) return;
-
-  const sep = optionRequiresSeparator(option);
-  const priority = (option.priority ?? 50) + (hasUnmetDependency(option, usedOptions) ? 15 : 0);
-
-  for (const name of normalizeNames(option.name)) {
-    const insertValue = option.insertValue ?? (sep !== null ? `${name}${sep}` : name);
-
-    out.push(
-      applyCandidateMeta(
-        {
-          name,
-          displayName: option.displayName ?? name,
-          insertValue,
-          kind: "option",
-          priority,
-          replaceStart: scope.replaceStart,
-          replaceEnd: scope.replaceEnd,
-          query: scope.query,
-          filterStrategy: scope.filterStrategy,
-        },
-        option
-      )
-    );
-  }
-};
-
-const pushOptionCandidates = (
-  out: Array<RawCandidate>,
-  ctx: WalkContext,
-  scope: CandidateScope
-): void => {
-  for (const option of availableOptions(ctx.subcommand, ctx.persistentOptions)) {
-    pushSingleOption(out, option, ctx.usedOptions, scope);
-  }
+  return { kind: "done" };
 };
 
 const resolveSeparatorOptionAtCursor = (
@@ -551,7 +335,7 @@ const resolveSeparatorOptionAtCursor = (
   tokenized: TokenizedCommand,
   strategy: FigFilterStrategy
 ): ResolutionState | null => {
-  if (ctx.afterDoubleDash) return null;
+  if (ctx.afterDoubleDash || !canOptionBreakPending(ctx)) return null;
 
   const current = tokenized.currentToken;
   const options = availableOptions(ctx.subcommand, ctx.persistentOptions);
@@ -563,15 +347,26 @@ const resolveSeparatorOptionAtCursor = (
 
   if (firstArg === undefined) return null;
 
+  const scanned = scanRawToken(current.raw);
+  const sepLastIdx = withSep.valueOffset - 1;
+  const rawValueOffset = scanned.charRawEnd[sepLastIdx] ?? withSep.valueOffset;
+  const initialQuote = scanned.quoteAfterChar[sepLastIdx] ?? null;
+
   const staticCandidates: Array<RawCandidate> = [];
   const activeArgs: Array<ActiveArgTarget> = [];
 
-  pushArgCandidates(staticCandidates, activeArgs, firstArg, {
+  const scope: Mutable<CandidateScope> = {
     query: withSep.value,
-    replaceStart: current.start + withSep.valueOffset,
+    replaceStart: current.start + rawValueOffset,
     replaceEnd: current.end,
     filterStrategy: firstArg.filterStrategy ?? strategy,
-  });
+    rawPrefix: current.raw.slice(rawValueOffset),
+    initialQuote,
+  };
+
+  if (current.rawSuffix !== undefined) scope.rawSuffix = current.rawSuffix;
+
+  pushArgCandidates(staticCandidates, activeArgs, firstArg, scope);
 
   return {
     subcommand: ctx.subcommand,
@@ -600,7 +395,15 @@ const collectNormalCursorCandidates = (
     !ctx.afterDoubleDash &&
     !(ctx.hasSeenPositionalArg && ctx.subcommand.parserDirectives?.optionsMustPrecedeArguments);
 
-  if (allowOptions) pushOptionCandidates(staticCandidates, ctx, scope);
+  if (allowOptions) {
+    pushOptionCandidates(
+      staticCandidates,
+      ctx.subcommand,
+      ctx.persistentOptions,
+      ctx.usedOptions,
+      scope
+    );
+  }
 
   const positional = normalizeArray(ctx.subcommand.args)[ctx.positionalArgIndex];
 
@@ -617,28 +420,54 @@ const finalizeCursor = (ctx: WalkContext, tokenized: TokenizedCommand): Resoluti
 
   const current = tokenized.currentToken;
 
-  const scope: CandidateScope = {
+  const scope: Mutable<CandidateScope> = {
     query: current.value,
     replaceStart: current.start,
     replaceEnd: current.end,
     filterStrategy: strategy,
+    rawPrefix: current.raw,
+    initialQuote: null,
   };
+
+  if (current.rawSuffix !== undefined) scope.rawSuffix = current.rawSuffix;
 
   const staticCandidates: Array<RawCandidate> = [];
   const activeArgs: Array<ActiveArgTarget> = [];
-  let blockSubcommandSuggestions = false;
+  let blockNormalCandidates = false;
+  let allowOptionsBreak = false;
 
   if (ctx.pendingOption !== null) {
     const pendingArg = normalizeArray(ctx.pendingOption.option.args)[ctx.pendingOption.argIndex];
 
     if (pendingArg !== undefined) {
       pushArgCandidates(staticCandidates, activeArgs, pendingArg, scope);
-      blockSubcommandSuggestions = pendingArg.isOptional !== true;
+      blockNormalCandidates = pendingArg.isOptional !== true;
+
+      if (
+        blockNormalCandidates &&
+        pendingArg.isVariadic === true &&
+        pendingArg.optionsCanBreakVariadicArg !== false &&
+        (current.value.startsWith("-") || ctx.pendingOption.consumed > 0)
+      ) {
+        allowOptionsBreak = true;
+      }
     }
   }
 
-  if (!blockSubcommandSuggestions) {
+  if (!blockNormalCandidates) {
     collectNormalCursorCandidates(ctx, scope, staticCandidates, activeArgs);
+  } else if (
+    allowOptionsBreak &&
+    !ctx.afterDoubleDash &&
+    !(ctx.hasSeenPositionalArg && ctx.subcommand.parserDirectives?.optionsMustPrecedeArguments)
+  ) {
+    pushOptionCandidates(
+      staticCandidates,
+      ctx.subcommand,
+      ctx.persistentOptions,
+      ctx.usedOptions,
+      scope
+    );
   }
 
   return {
@@ -703,13 +532,43 @@ const resolveLoadSpecAsync = async (
 type StepResult =
   | { readonly kind: "done" }
   | { readonly kind: "descended"; readonly child: FigSubcommand; readonly token: string }
-  | { readonly kind: "delegateCommand"; readonly command: string; readonly tokenIndex: number }
   | {
-      readonly kind: "delegateLoadSpec";
-      readonly loadSpec: FigLoadSpec;
+      readonly kind: "delegateArg";
+      readonly arg: FigArg;
       readonly token: string;
       readonly tokenIndex: number;
+      readonly onMissAdvancePositional?: boolean;
     };
+
+const stepPositionalToken = (token: string, index: number, ctx: WalkContext): StepResult => {
+  const subArgs = normalizeArray(ctx.subcommand.args);
+  const currentArg = subArgs[ctx.positionalArgIndex];
+  ctx.hasSeenPositionalArg = true;
+
+  if (currentArg !== undefined && argDelegates(currentArg)) {
+    return { kind: "delegateArg", arg: currentArg, token, tokenIndex: index };
+  }
+
+  if (currentArg?.isOptional === true) {
+    const nextDelegate = findOptionalDelegatedArg(subArgs, ctx.positionalArgIndex + 1);
+
+    if (nextDelegate !== null) {
+      return {
+        kind: "delegateArg",
+        arg: nextDelegate,
+        token,
+        tokenIndex: index,
+        onMissAdvancePositional: !currentArg.isVariadic,
+      };
+    }
+  }
+
+  if (currentArg !== undefined && !currentArg.isVariadic) {
+    ctx.positionalArgIndex += 1;
+  }
+
+  return { kind: "done" };
+};
 
 const stepCompletedToken = (token: string, index: number, ctx: WalkContext): StepResult => {
   if (!ctx.afterDoubleDash && token === "--") {
@@ -719,12 +578,12 @@ const stepCompletedToken = (token: string, index: number, ctx: WalkContext): Ste
     return { kind: "done" };
   }
 
-  if (consumePendingOptionArg(token, ctx)) return { kind: "done" };
+  const pendingOutcome = consumePendingOptionArg(token, index, ctx);
+
+  if (pendingOutcome !== null) return pendingOutcome;
 
   if (!ctx.afterDoubleDash && token.startsWith("-") && token !== "-") {
-    consumeOptionToken(token, ctx);
-
-    return { kind: "done" };
+    return consumeOptionToken(token, index, ctx) ?? { kind: "done" };
   }
 
   if (!ctx.hasSeenPositionalArg && !ctx.afterDoubleDash) {
@@ -734,7 +593,7 @@ const stepCompletedToken = (token: string, index: number, ctx: WalkContext): Ste
       ctx.persistentOptions = collectPersistent(ctx.persistentOptions, ctx.subcommand);
       ctx.parentSubcommand = ctx.subcommand;
       ctx.subcommand = child;
-      ctx.usedOptions = new Map();
+      ctx.usedOptions = retainPersistentUses(ctx.usedOptions, ctx.persistentOptions);
       ctx.positionalArgIndex = 0;
       ctx.pendingOption = null;
       ctx.hasSeenPositionalArg = false;
@@ -743,23 +602,40 @@ const stepCompletedToken = (token: string, index: number, ctx: WalkContext): Ste
     }
   }
 
-  const subArgs = normalizeArray(ctx.subcommand.args);
-  const currentArg = subArgs[ctx.positionalArgIndex];
-  ctx.hasSeenPositionalArg = true;
+  return stepPositionalToken(token, index, ctx);
+};
 
-  if (currentArg?.isCommand) {
-    return { kind: "delegateCommand", command: token, tokenIndex: index };
+const resolveDelegatedArgSync = (
+  arg: FigArg,
+  token: string,
+  registry: SpecRegistry
+): FigSubcommand | null => {
+  if (arg.loadSpec !== undefined) {
+    const loaded = resolveLoadSpecSync(arg.loadSpec, registry);
+
+    if (loaded !== null) return loaded;
   }
 
-  if (currentArg?.loadSpec !== undefined) {
-    return { kind: "delegateLoadSpec", loadSpec: currentArg.loadSpec, token, tokenIndex: index };
+  if (arg.isCommand === true) return registry.getCached(commandBasename(token));
+
+  return null;
+};
+
+const resolveDelegatedArgAsync = async (
+  arg: FigArg,
+  token: string,
+  registry: SpecRegistry,
+  executeCommand: FigExecuteCommandFunction | null
+): Promise<FigSubcommand | null> => {
+  if (arg.loadSpec !== undefined) {
+    const loaded = await resolveLoadSpecAsync(arg.loadSpec, token, registry, executeCommand);
+
+    if (loaded !== null) return loaded;
   }
 
-  if (currentArg !== undefined && !currentArg.isVariadic) {
-    ctx.positionalArgIndex += 1;
-  }
+  if (arg.isCommand === true) return registry.load(commandBasename(token));
 
-  return { kind: "done" };
+  return null;
 };
 
 /** Synchronously resolve a command line against a loaded spec (no dynamic I/O). */
@@ -778,14 +654,14 @@ export const resolveSpecSync = (
       const loaded = resolveLoadSpecSync(outcome.child.loadSpec, registry);
 
       if (loaded !== null) ctx.subcommand = mergeLoadedSpec(outcome.child, loaded);
-    } else if (outcome.kind === "delegateCommand") {
-      const delegated = registry.getCached(outcome.command);
+    } else if (outcome.kind === "delegateArg") {
+      const delegated = resolveDelegatedArgSync(outcome.arg, outcome.token, registry);
 
-      if (delegated !== null) ctx = createWalkContext(delegated, outcome.tokenIndex);
-    } else if (outcome.kind === "delegateLoadSpec") {
-      const delegated = resolveLoadSpecSync(outcome.loadSpec, registry);
-
-      if (delegated !== null) ctx = createWalkContext(delegated, outcome.tokenIndex);
+      if (delegated !== null) {
+        ctx = createWalkContext(delegated, outcome.tokenIndex);
+      } else if (outcome.onMissAdvancePositional) {
+        ctx.positionalArgIndex += 1;
+      }
     }
   }
 
@@ -814,19 +690,19 @@ export const resolveSpecAsync = async (
       );
 
       if (loaded !== null) ctx.subcommand = mergeLoadedSpec(outcome.child, loaded);
-    } else if (outcome.kind === "delegateCommand") {
-      const delegated = await registry.load(outcome.command);
-
-      if (delegated !== null) ctx = createWalkContext(delegated, outcome.tokenIndex);
-    } else if (outcome.kind === "delegateLoadSpec") {
-      const delegated = await resolveLoadSpecAsync(
-        outcome.loadSpec,
+    } else if (outcome.kind === "delegateArg") {
+      const delegated = await resolveDelegatedArgAsync(
+        outcome.arg,
         outcome.token,
         registry,
         executeCommand
       );
 
-      if (delegated !== null) ctx = createWalkContext(delegated, outcome.tokenIndex);
+      if (delegated !== null) {
+        ctx = createWalkContext(delegated, outcome.tokenIndex);
+      } else if (outcome.onMissAdvancePositional) {
+        ctx.positionalArgIndex += 1;
+      }
     }
   }
 

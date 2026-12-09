@@ -11,6 +11,8 @@ export interface Token {
   readonly end: number;
   readonly quote: QuoteKind;
   readonly hasQuotedEquals?: boolean;
+  /** Raw token characters after the cursor when the cursor sits mid-token. */
+  readonly rawSuffix?: string;
 }
 
 /** A leading `NAME=value` environment assignment before the command word. */
@@ -40,6 +42,8 @@ export interface TokenizedCommand {
   readonly segmentStart: number;
   /** True when the cursor is still on the command word itself (index 0). */
   readonly atCommandPosition: boolean;
+  /** True when the cursor is awaiting or editing a redirection target (e.g. `>out`). */
+  readonly atRedirectOperand?: boolean;
 }
 
 /** Request passed to `runGenerator`, mirroring `terminal.completionGenerate` in `@polaris/protocol`. */

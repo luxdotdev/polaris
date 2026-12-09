@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -55,13 +56,45 @@ interface PreparedRepo {
   readonly cleanup: boolean;
 }
 
+/**
+ * Verify that `fromPath` is a clean git repository root checked out at `expectedCommit`,
+ * refusing modified, staged, untracked, or ignored files under `src/` or `LICENSE`.
+ */
+export const assertCleanPinnedRepo = (
+  fromPath: string,
+  expectedCommit: string = WITHFIG_COMMIT
+): void => {
+  const topLevel = runGit(["rev-parse", "--show-toplevel"], fromPath);
+
+  if (realpathSync(topLevel) !== realpathSync(fromPath)) {
+    throw new Error(`Expected git repository root at ${fromPath}, found ${topLevel}`);
+  }
+
+  const head = runGit(["rev-parse", "HEAD"], fromPath);
+
+  if (head !== expectedCommit) {
+    throw new Error(`Expected ${expectedCommit} in ${fromPath}, found ${head}`);
+  }
+
+  const dirty = runGit(["status", "--porcelain=v1", "--untracked-files=all"], fromPath);
+
+  if (dirty.length > 0) {
+    throw new Error(`Refusing dirty source checkout at ${fromPath}:\n${dirty}`);
+  }
+
+  const ignored = runGit(
+    ["status", "--porcelain=v1", "--ignored=matching", "--", "LICENSE", "src"],
+    fromPath
+  );
+
+  if (ignored.length > 0) {
+    throw new Error(`Refusing ignored files under LICENSE or src/ in ${fromPath}:\n${ignored}`);
+  }
+};
+
 const prepareSourceRepo = (fromPath: string | null): PreparedRepo => {
   if (fromPath !== null) {
-    const head = runGit(["rev-parse", "HEAD"], fromPath);
-
-    if (head !== WITHFIG_COMMIT) {
-      throw new Error(`Expected ${WITHFIG_COMMIT} in ${fromPath}, found ${head}`);
-    }
+    assertCleanPinnedRepo(fromPath, WITHFIG_COMMIT);
 
     return { dir: fromPath, cleanup: false };
   }
@@ -71,6 +104,7 @@ const prepareSourceRepo = (fromPath: string | null): PreparedRepo => {
   runGit(["remote", "add", "origin", WITHFIG_REPO], dir);
   runGit(["fetch", "--depth", "1", "origin", WITHFIG_COMMIT], dir);
   runGit(["checkout", "FETCH_HEAD"], dir);
+  assertCleanPinnedRepo(dir, WITHFIG_COMMIT);
 
   return { dir, cleanup: true };
 };
@@ -107,9 +141,12 @@ const compileAllSpecs = async (
   commands: ReadonlyArray<string>
 ): Promise<CompileSummary> => {
   const entrypoints = commands.map((cmd) => {
-    const entry = join(sourceDir, "src", `${cmd}.ts`);
+    const relPath = `src/${cmd}.ts`;
+    const entry = join(sourceDir, relPath);
 
     if (!existsSync(entry)) throw new Error(`Missing upstream spec: ${entry}`);
+
+    runGit(["ls-files", "--error-unmatch", relPath], sourceDir);
 
     return entry;
   });
@@ -184,6 +221,7 @@ const main = async (): Promise<void> => {
   const { dir, cleanup } = prepareSourceRepo(parseFromArg(process.argv.slice(2)));
 
   try {
+    runGit(["ls-files", "--error-unmatch", "LICENSE"], dir);
     mkdirSync(VENDOR_DIR, { recursive: true });
     writeFileSync(join(VENDOR_DIR, "LICENSE"), readFileSync(join(dir, "LICENSE"), "utf8"));
 
@@ -200,4 +238,4 @@ const main = async (): Promise<void> => {
   }
 };
 
-await main();
+if (import.meta.main) await main();

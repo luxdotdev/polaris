@@ -104,5 +104,18 @@ describe("lazy loading, ranking and sync latency", () => {
     const loaded = await Promise.all(registry.list().map((command) => registry.load(command)));
 
     expect(loaded.every((spec) => spec !== null)).toBe(true);
+
+    const figTypesHeader = readFileSync(join(import.meta.dir, "figTypes.ts"), "utf8").split(
+      "\n"
+    )[0];
+
+    const figGenHeader = readFileSync(join(import.meta.dir, "figGenerators.ts"), "utf8").split(
+      "\n"
+    )[0];
+
+    expect(figTypesHeader).toBe(
+      "// Portions adapted from withfig/autocomplete-tools@18e5c67 (MIT)"
+    );
+    expect(figGenHeader).toBe("// Portions adapted from withfig/autocomplete-tools@52e96b6 (MIT)");
   });
 });
