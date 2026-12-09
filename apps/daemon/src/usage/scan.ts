@@ -32,6 +32,8 @@ export interface ScanResult {
 
 const decoder = new TextDecoder();
 
+const unopened = () => null;
+
 /**
  * Lets the rest of the process run: a pass does at most a chunk's work
  * between these, so on the Daemon's thread it never holds up a stream.
@@ -167,7 +169,7 @@ export const scanLines = async (
 
   const handle = options.regularFileOnly
     ? await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
-        () => null
+        unopened
       )
     : await open(path, "r");
 
