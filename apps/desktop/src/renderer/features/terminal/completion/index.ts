@@ -68,7 +68,11 @@ export const attachCompletion = (
     },
   });
 
-  const entry: Entry = { completion, term, cwd: trackCwd(term) };
+  const entry: Entry = {
+    completion,
+    term,
+    cwd: trackCwd(term, () => placements.get(key)?.hostName ?? null),
+  };
 
   completion.setEnabled(settingsStore.getState().commandCompletion);
 
@@ -105,6 +109,8 @@ export const attachCompletion = (
 interface Placement {
   readonly canGenerate: boolean;
   readonly openedIn: string;
+  /** The Host's machine name, the only host an OSC 7 report may name besides localhost. */
+  readonly hostName: string | null;
 }
 
 const placements = new Map<string, Placement>();
