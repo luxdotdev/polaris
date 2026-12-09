@@ -1,8 +1,9 @@
 /**
  * The Constellation tab's rail, read for Mission Control: worker facts from the Host's sessions
- * and the leaf Tasks with the tab's own looks, so counts and words match the tab.
+ * and the Daemon's liveness, as the tab reads them, so counts and words match the tab.
  */
 import type { SessionEntry } from "../../../store/hostModel.ts";
+import { contextPercentOf, observedOver, sessionFactsOf } from "../../constellation/liveFacts.ts";
 import {
   buildRail,
   type ConstellationRecord,
@@ -10,6 +11,7 @@ import {
   type Facts,
   NO_FACTS,
   plainFacts,
+  type ProjectionData,
   type Rail,
   type RailOptions,
   type TaskRow,
@@ -19,16 +21,37 @@ export type Sessions = ReadonlyMap<string, SessionEntry>;
 
 export const NO_SESSIONS: Sessions = new Map();
 
-/** Worker facts the Host's session summaries carry: the approval each worker waits on. */
-export const factsFrom = (sessions: Sessions, now = Date.now()): Facts =>
-  plainFacts({
-    now,
-    worker: (attempt) => {
-      const since = sessions.get(attempt.sessionId)?.pendingApprovals[0]?.openedAt ?? null;
+/**
+ * Worker facts the Host's session summaries and the Daemon's liveness carry; what only an open
+ * feed or another Host knows (activity, slots, remote Hosts) stays unknown.
+ */
+export const factsFrom = (
+  sessions: Sessions,
+  now = Date.now(),
+  view: Pick<ConstellationView, "constellation" | "projections"> | null = null
+): Facts => {
+  const observed = new Map<string, ProjectionData["liveness"]>(
+    (view?.projections ?? []).flatMap((p) =>
+      p.latestAttemptId === null ? [] : [[p.latestAttemptId, p.liveness] as const]
+    )
+  );
 
-      return since === null ? NO_FACTS : { ...NO_FACTS, approvalSince: since };
+  const lead = view === null ? undefined : sessions.get(view.constellation.leadSessionId)?.session;
+
+  return plainFacts({
+    now,
+    worker: (attempt) =>
+      observedOver(
+        { ...NO_FACTS, ...sessionFactsOf(attempt, sessions.get(attempt.sessionId)) },
+        observed.get(attempt.id) ?? null
+      ),
+    lead: {
+      harness: lead?.harness ?? null,
+      model: lead?.model ?? null,
+      contextPercent: contextPercentOf(lead ?? null),
     },
   });
+};
 
 /** A view as the rail reads it; a full record passes through with its handovers and proposals. */
 export const recordOf = (view: ConstellationView | ConstellationRecord): ConstellationRecord =>
@@ -51,7 +74,7 @@ export const railOf = (
   view: ConstellationView,
   sessions: Sessions,
   options: RailOptions = EMPTY_OPTIONS
-): Rail => buildRail(recordOf(view), factsFrom(sessions), options);
+): Rail => buildRail(recordOf(view), factsFrom(sessions, Date.now(), view), options);
 
 /** Leaf Tasks that count: canceled ones are out, as on the tab's strip. */
 export const countedTasks = (rail: Rail): ReadonlyArray<TaskRow> =>

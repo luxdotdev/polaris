@@ -40,6 +40,20 @@ describe("the drill-in into a Lead", () => {
     });
   });
 
+  test("it carries the rail's wells, depth, id lane and leaf Tasks, so the tab's rail draws", () => {
+    const folds = new Map([
+      [LOOP_GROUP, true],
+      [parentFold(LOOP_TASK), true],
+    ]);
+
+    const tree = drillIn(fixtureRecord(), fixtureSessions(), { folds });
+
+    expect(tree.ids).toHaveLength(120);
+    expect(tree.tasks).toHaveLength(116);
+    expect(tree.depth).toBe(2);
+    expect([...tree.wells.keys()]).toContain("task:S1");
+  });
+
   test("a query lists the matching Tasks flat, without groups or parents", () => {
     const found = drillIn(fixtureRecord(), fixtureSessions(), { query: " revoke " });
 

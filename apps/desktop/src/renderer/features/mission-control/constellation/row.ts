@@ -35,7 +35,11 @@ export const leadItem = (
     .flatMap((row) => {
       const ask = askOf(row);
 
-      return ask === null || row.attempt === null
+      // Gates are the Lead's own Attempts: the Lead never nests under itself.
+      return ask === null ||
+        row.attempt === null ||
+        row.task.kind === "gate" ||
+        row.attempt.sessionId === c.leadSessionId
         ? []
         : [{ row, ask, sessionId: row.attempt.sessionId }];
     })
