@@ -376,6 +376,16 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
         ),
     });
 
+  const serialize = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.suspend(() => targets.publication?.serialize(effect) ?? effect);
+
+  const checkMemory = (target: ShareTarget) => targets.publication?.check(target) ?? Effect.void;
+
+  const shareForInvite = (input: { issuer: string; inviteId: StoredShare["inviteId"] }) =>
+    live().find(
+      ({ share, inviteId }) => share.issuer === input.issuer && inviteId === input.inviteId
+    );
+
   const find = (id: ShareId) =>
     Effect.suspend(() => {
       const stored = shares.get(id);
@@ -426,9 +436,7 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
       yield* checkTarget(input.target);
 
       // Asking twice for one Invite answers the Share it already made.
-      const existing = live().find(
-        ({ share, inviteId }) => share.issuer === input.issuer && inviteId === input.inviteId
-      );
+      const existing = shareForInvite(input);
 
       if (existing !== undefined) return existing.share;
       const capability = Redacted.value(input.hostCapability);
@@ -472,58 +480,76 @@ const makeShares = Effect.fn("makeShares")(function* (options: SharesOptions) {
 
       const stored = { share, inviteId: input.inviteId, accepted: false, expiredLogged: false };
 
-      yield* Effect.orDie(secrets.set(capabilityKey(share.id), input.hostCapability));
-      capabilities.set(share.id, capability);
-      yield* Effect.orDie(
-        store.create(
-          stored,
-          ShareLogEntry.cases.Invited.make({
-            shareId: share.id,
-            at: share.createdAt,
-            actor: by,
-            role: share.role,
-            expiresAt,
-          })
-        )
+      return yield* serialize(
+        Effect.gen(function* () {
+          const duplicate = shareForInvite(input);
+
+          if (duplicate !== undefined) return duplicate.share;
+          yield* checkTarget(share.target);
+          yield* checkMemory(share.target);
+          yield* Effect.orDie(secrets.set(capabilityKey(share.id), input.hostCapability));
+          capabilities.set(share.id, capability);
+          yield* Effect.orDie(
+            store.create(
+              stored,
+              ShareLogEntry.cases.Invited.make({
+                shareId: share.id,
+                at: share.createdAt,
+                actor: by,
+                role: share.role,
+                expiresAt,
+              })
+            )
+          );
+          shares.set(share.id, stored);
+          settle();
+
+          return share;
+        })
       );
-      shares.set(share.id, stored);
-      settle();
-
-      return share;
     }, Effect.uninterruptible),
-    renew: Effect.fn("Shares.renew")(function* (id, requested, by) {
-      const stored = yield* find(id);
+    renew: Effect.fn("Shares.renew")(
+      function* (id, requested, by) {
+        const stored = yield* find(id);
 
-      if (stored.share.revokedAt !== null) return yield* refused("ended");
-      const expiresAt = shareExpiry(now(), requested);
+        if (stored.share.revokedAt !== null) return yield* refused("ended");
+        const expiresAt = shareExpiry(now(), requested);
 
-      if (expiresAt === null) return yield* refused("expiry");
-      const share = withShare(stored.share, { expiresAt });
+        if (expiresAt === null) return yield* refused("expiry");
+        yield* checkMemory(stored.share.target);
+        const share = withShare(stored.share, { expiresAt });
 
-      yield* write(
-        { ...stored, share, expiredLogged: false },
-        ShareLogEntry.cases.Renewed.make({ shareId: id, at: stamp(), actor: by, expiresAt })
-      );
-      settle();
+        yield* write(
+          { ...stored, share, expiredLogged: false },
+          ShareLogEntry.cases.Renewed.make({ shareId: id, at: stamp(), actor: by, expiresAt })
+        );
+        settle();
 
-      return share;
-    }, Effect.uninterruptible),
-    revoke: Effect.fn("Shares.revoke")(function* (id, by) {
-      const stored = yield* find(id);
+        return share;
+      },
+      serialize,
+      Effect.uninterruptible
+    ),
+    revoke: Effect.fn("Shares.revoke")(
+      function* (id, by) {
+        const stored = yield* find(id);
 
-      if (stored.share.revokedAt !== null) return stored.share;
-      const share = withShare(stored.share, { revokedAt: stamp() });
+        if (stored.share.revokedAt !== null) return stored.share;
+        const share = withShare(stored.share, { revokedAt: stamp() });
 
-      yield* write(
-        { ...stored, share },
-        ShareLogEntry.cases.Revoked.make({ shareId: id, at: stamp(), actor: by })
-      );
-      endSessions(ofPerson(share));
-      settle();
-      runFork(forget(stored));
+        yield* write(
+          { ...stored, share },
+          ShareLogEntry.cases.Revoked.make({ shareId: id, at: stamp(), actor: by })
+        );
+        endSessions(ofPerson(share));
+        settle();
+        runFork(forget(stored));
 
-      return share;
-    }, Effect.uninterruptible),
+        return share;
+      },
+      serialize,
+      Effect.uninterruptible
+    ),
     list: (target) =>
       Effect.forEach(
         [...shares.values()]

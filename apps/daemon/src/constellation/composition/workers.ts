@@ -15,19 +15,15 @@ import { Engine } from "../../engine/Engine.ts";
 import { decideSession } from "../../engine/session.ts";
 import { withSessionInput, withSessionBoundary } from "../../engine/sessionBoundary.ts";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
-import { workerBrief } from "../../harness/constellation/index.ts";
 import type { ReadModel } from "../../store/model.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationSessionEffects } from "../delivery/inputs.ts";
-import { firstTurnDigest } from "../delivery/logbook.ts";
 import { newTurn, startedTurn, waitForDeliveryReady } from "../delivery/turns.ts";
-import { acceptedDependencyClaims, effectiveDeps } from "../parents.ts";
 import { recoverAttempt } from "../recovery.ts";
 import { recordAbandonedStartup, recordStartupFailure, runStartupSetup } from "./startupSetup.ts";
-import { mergeFirst, reviewFeedback } from "./feedback.ts";
+import { prepareStartupPrompt } from "./startupPrompt.ts";
 import { StartupAbandoned } from "./startupAbandoned.ts";
 import { ConstellationHarness } from "./attachments.ts";
-import { sessionRestartNote } from "../restartNote.ts";
 import { refusal } from "../decision.ts";
 import { fxWorkerModeFinding } from "../permissionCeiling.ts";
 import { setupInterrupted } from "../../engine/session.setup.ts";
@@ -74,20 +70,6 @@ const startupAllowed = (graph: Constellation, attempt: Attempt, model: ReadModel
 
   return canStartAttempt(local?.graph ?? graph, attempt) && !local?.stale.has(attempt.id);
 };
-
-/** Work a restart stopped in this Session, or in the Session of the Attempt this one follows. */
-const restartNotes = Effect.fnUntraced(function* (graph: Constellation, attempt: Attempt) {
-  const store = yield* EventStore;
-
-  const previous = Predicate.isTagged(attempt.cause, "Initial")
-    ? undefined
-    : graph.attempts.find((a) => "ref" in attempt.cause && a.id === attempt.cause.ref);
-
-  const sessions = [...new Set([attempt.sessionId, ...(previous ? [previous.sessionId] : [])])];
-  const notes = yield* Effect.forEach(sessions, (id) => sessionRestartNote(store, id));
-
-  return notes.filter((note): note is string => note !== null);
-});
 
 /** A worker whose Polaris tools cannot answer would run its whole brief blind: refuse to start it. */
 const requireEndpoint = Effect.fnUntraced(function* (attempt: Attempt) {
@@ -186,30 +168,9 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
   yield* setupAtBoundary;
   // Reopen at the boundary so Existing and Gate Sessions retain their Lead attachment and gain Worker tools.
   yield* effects.retire(attempt.sessionId);
-  const model = yield* store.model;
-  const session = model.sessions.get(attempt.sessionId)?.session;
 
-  if (session === undefined) return;
-
-  const brief = workerBrief({
-    constellationId: graph.id,
-    workspaceId: graph.workspaceId,
-    task,
-    attempt,
-    selection: session,
-    permissionMode: session.permissionMode,
-    ...reviewFeedback(graph, attempt),
-    acceptedDeps: acceptedDependencyClaims(graph, effectiveDeps(graph.tasks, task.id)),
-  });
-
-  const prompt = [
-    mergeFirst(attempt),
-    ...(yield* restartNotes(graph, attempt)),
-    brief,
-    yield* firstTurnDigest(graph, attempt),
-  ]
-    .filter((text) => text !== "")
-    .join("\n\n");
+  if (!(yield* store.model).sessions.has(attempt.sessionId)) return;
+  const renderPrompt = yield* prepareStartupPrompt(graph, attempt);
 
   while (true) {
     const done = yield* Effect.scoped(
@@ -221,7 +182,7 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
             .commit({
               recordRejection: false,
               commandId: CommandId.make(`${attempt.id}:start`),
-              decide: (current) =>
+              decide: (current, protect) =>
                 Effect.gen(function* () {
                   const record = current.sessions.get(attempt.sessionId);
 
@@ -236,6 +197,15 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                     });
 
                   yield* checkLocalStartupMode(graph, record.session.harness, current);
+                  const local = graph.hostId === attempt.hostId;
+                  const owner = local ? current.constellations.get(graph.id) : undefined;
+
+                  const { prompt, title } = yield* renderPrompt(
+                    owner,
+                    task,
+                    record.session,
+                    protect
+                  );
 
                   const decision = decideSession(record, {
                     type: "turn.send",
@@ -247,7 +217,11 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                     ),
                   });
 
-                  if (decision.rejection !== null)
+                  // A local startup must not commit a fence or protected text to the input queue.
+                  if (
+                    decision.rejection !== null ||
+                    (local && startedTurn(decision.events) === undefined)
+                  )
                     return yield* new CommandRejected({
                       commandId: CommandId.make(`${attempt.id}:start`),
                       reason: "Worker startup is queued",
@@ -256,7 +230,7 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
                   return [
                     DomainEvent.cases.SessionRenamed.make({
                       sessionId: attempt.sessionId,
-                      title: `${task.id} · ${task.title}`,
+                      title,
                     }),
                     ...decision.events,
                   ];
@@ -288,7 +262,7 @@ const start = Effect.fn("Constellation.startAttempt")(function* (
             const turn = startedTurn(result.envelopes.map((e) => e.event));
 
             if (turn !== undefined) {
-              yield* effects.runTurn(turn, prompt);
+              yield* effects.runTurn(turn, turn.prompt, "new-turn");
               yield* store.markQueuedInput(attempt.sessionId);
             }
           }

@@ -21,10 +21,19 @@ import {
   type TurnId,
   Task,
 } from "@polaris/protocol";
+import {
+  planSources,
+  proposalSources,
+  updatedTaskSources,
+  type TaskSources,
+} from "../constellation/taskSources.ts";
+import { initialRecord } from "../constellation/initialRecord.ts";
 import { attemptData, declaredTaskData, graphData } from "../constellation/data.ts";
 import { foldLoop, syncLoops } from "../constellation/loop/fold.ts";
 import { projectTasks } from "../constellation/projections.ts";
 import { Predicate } from "effect";
+import { reviewSources, settlementSources } from "../constellation/logbookSources.ts";
+import { answerNotificationSources, operatorSources } from "./operatorSources.ts";
 import { foldNavigatorWatch, type NavigatorWatch } from "./navigatorWatch.ts";
 
 /** A wait a worker declared with the `wait` tool, folded with when it arrived (ENG-742). */
@@ -38,6 +47,7 @@ export interface GraphQuestion {
   readonly attemptId: AttemptId;
   readonly question: ConstellationQuestion;
   readonly answer: string | null;
+  readonly answerMessageId?: string;
   /** The Navigator passed it up: it waits on the user, who alone may answer it (ADR 0124). */
   readonly escalated: boolean;
 }
@@ -49,6 +59,10 @@ export interface MessageHoldState {
 
 export interface ConstellationRecord {
   readonly graph: Constellation;
+  readonly taskSources: TaskSources;
+  /** Inspector at each Inspection start, including those superseded on the same Attempt. */
+  readonly inspectors: ReadonlyMap<string, SessionId>;
+  readonly handUpAuthors: ReadonlyMap<AttemptId, SessionId>;
   readonly promoted: ReadonlySet<TaskId>;
   readonly proposals: ReadonlyMap<
     string,
@@ -60,6 +74,8 @@ export interface ConstellationRecord {
     Extract<ConstellationEvent, { _tag: "OperatorMessageSent" }>
   >;
   readonly sentMessages: ConstellationRecord["messages"];
+  readonly outcomeSources: ReadonlyMap<AttemptId, ReadonlyArray<SessionId> | undefined>;
+  readonly operatorSources: ReadonlyMap<string, ReadonlyArray<SessionId> | undefined>;
   readonly messageTargets: ReadonlyMap<string, ReadonlyArray<SessionId>>;
   /** Held operator messages by id, with the route each got once its recipient started. */
   readonly holds: ReadonlyMap<string, MessageHoldState>;
@@ -235,43 +251,13 @@ const amendedHead = (record: ConstellationRecord, id: AttemptId) => {
   return current?.state === "review" ? (current.claim?.head ?? null) : null;
 };
 
-const started = (graph: Constellation): ConstellationRecord => ({
-  graph,
-  promoted: new Set(),
-  proposals: new Map(),
-  questions: new Map(),
-  messages: new Map(),
-  sentMessages: new Map(),
-  messageTargets: new Map(),
-  holds: new Map(),
-  handoverRequest: null,
-  peers: new Map(),
-  inputDeliveries: new Set(),
-  blockRevisions: new Map(),
-  stale: new Map(),
-  delivered: new Set(),
-  recoveries: new Set(),
-  interruptions: new Map(),
-  handoverStopped: new Set(),
-  progress: new Map(),
-  waits: new Map(),
-  stamps: new Map(),
-  notifications: new Map(),
-  digests: [],
-  steeredDigests: new Set(),
-  lastAudit: null,
-  slotStalls: new Set(),
-  handovers: [],
-  watch: null,
-});
-
 /** Fold durable graph and delivery metadata; no lifecycle or readiness is inferred here. */
 export const foldConstellation = (
   record: ConstellationRecord | undefined,
   event: ConstellationEvent,
   at: string
 ): ConstellationRecord | undefined => {
-  if (Predicate.isTagged(event, "ConstellationStarted")) return started(event.constellation);
+  if (Predicate.isTagged(event, "ConstellationStarted")) return initialRecord(event.constellation);
 
   if (record === undefined) return undefined;
   let next = record;
@@ -281,6 +267,12 @@ export const foldConstellation = (
     revision: event.revision,
     updatedAt: at,
   });
+
+  const declarePlan = (e: Extract<ConstellationEvent, { _tag: "TaskDeclared" | "TaskEdited" }>) => {
+    const sources = updatedTaskSources(record.taskSources, e.task, planSources(record.graph, e.by));
+    next = { ...next, taskSources: sources };
+    graph = declared(graph, e.task, at);
+  };
 
   ConstellationEvent.match(event, {
     ConstellationStarted: () => {},
@@ -306,12 +298,8 @@ export const foldConstellation = (
         leadCheckout: e.leadCheckout ?? graph.leadCheckout,
       });
     },
-    TaskDeclared: (e) => {
-      graph = declared(graph, e.task, at);
-    },
-    TaskEdited: (e) => {
-      graph = declared(graph, e.task, at);
-    },
+    TaskDeclared: (e) => declarePlan(e),
+    TaskEdited: (e) => declarePlan(e),
     TaskCanceled: (e) => {
       graph = new Constellation({
         ...graphData(graph),
@@ -340,7 +328,15 @@ export const foldConstellation = (
     ProposalAccepted: (e) => {
       const proposals = new Map(next.proposals);
       proposals.delete(e.proposalId);
-      next = { ...next, proposals };
+      next = {
+        ...next,
+        proposals,
+        taskSources: updatedTaskSources(
+          record.taskSources,
+          e.task,
+          proposalSources(record, e.proposalId)
+        ),
+      };
       graph = declared(graph, e.task, at);
     },
     ProposalDeclined: (e) => {
@@ -391,6 +387,10 @@ export const foldConstellation = (
       });
     },
     ClaimHandedUp: (e) => {
+      next = {
+        ...next,
+        handUpAuthors: new Map(next.handUpAuthors).set(e.attemptId, graph.leadSessionId),
+      };
       graph = new Constellation({
         ...graphData(graph),
         attempts: patchAttempt(next, e, { handedUpAt: e.at, handedUpReason: e.reason }),
@@ -455,6 +455,10 @@ export const foldConstellation = (
       });
     },
     AttemptRejected: (e) => {
+      next = {
+        ...next,
+        outcomeSources: new Map(next.outcomeSources).set(e.attemptId, reviewSources(record, e)),
+      };
       graph = new Constellation({
         ...graphData(graph),
         attempts: patchAttempt(next, e, {
@@ -467,6 +471,7 @@ export const foldConstellation = (
       });
     },
     InspectionStarted: (e) => {
+      next = { ...next, inspectors: new Map(next.inspectors).set(e.inspectionId, e.sessionId) };
       graph = new Constellation({
         ...graphData(graph),
         attempts: patchAttempt(next, e, {
@@ -513,6 +518,11 @@ export const foldConstellation = (
       });
     },
     AttemptSettled: (e) => {
+      next = {
+        ...next,
+        outcomeSources: new Map(next.outcomeSources).set(e.attemptId, settlementSources(graph, e)),
+      };
+
       if (e.reason === "stopped by handover")
         next = { ...next, handoverStopped: new Set([...next.handoverStopped, e.attemptId]) };
       graph = new Constellation({
@@ -545,6 +555,7 @@ export const foldConstellation = (
       next = {
         ...next,
         notifications: new Map([...next.notifications, [e.notification.id, e.notification]]),
+        operatorSources: answerNotificationSources(next, e.notification),
       };
 
       if (Predicate.isTagged(e.notification.item, "Question")) {
@@ -621,6 +632,7 @@ export const foldConstellation = (
         ...next,
         messages: new Map([...next.messages, [e.id, e]]),
         sentMessages: new Map([...next.sentMessages, [e.id, e]]),
+        operatorSources: new Map([...next.operatorSources, [e.id, operatorSources(record, e)]]),
         stamps: stamped(next, stampKey("message", e.id), at),
       };
 
@@ -638,7 +650,10 @@ export const foldConstellation = (
         if (question !== undefined)
           next = {
             ...next,
-            questions: new Map([...next.questions, [key, { ...question, answer: e.text }]]),
+            questions: new Map([
+              ...next.questions,
+              [key, { ...question, answer: e.text, answerMessageId: e.id }],
+            ]),
           };
       }
     },

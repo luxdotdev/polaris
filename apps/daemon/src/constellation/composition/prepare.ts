@@ -102,6 +102,10 @@ const validateWorkerHarness = Effect.fnUntraced(function* (
   );
 });
 
+// Local assignment text is admitted with the first Turn, not while provisioning.
+const provisionedTitle = (input: WorkerPreparation, hostId: HostId) =>
+  hostId === input.graph.hostId ? input.task.id : `${input.task.id} · ${input.task.title}`;
+
 /** Provision only the Session; the committed Attempt's acquired startup hook owns its first Turn. */
 export const prepareSession = Effect.fn("Constellation.prepareSession")(function* (
   input: WorkerPreparation,
@@ -162,7 +166,7 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
       ...selection,
       cwd: input.worktree.worktree,
       worktreeId: null,
-      title: `${input.task.id} · ${input.task.title}`,
+      title: provisionedTitle(input, hostId),
       state: "dormant",
       permissionMode: workerMode(ceiling),
       celestial: pickCelestial(model.sessions.values(), {

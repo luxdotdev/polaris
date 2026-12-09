@@ -81,7 +81,7 @@ export const draft = (
     startedAt: AT,
   });
 
-export const report = (branch = "polaris/A", head = "head") =>
+export const report = (branch = "polaris/A", head = "head", summary = "Implemented the task.") =>
   new Claim({
     branch,
     head,
@@ -92,7 +92,7 @@ export const report = (branch = "polaris/A", head = "head") =>
     questions: [],
     outsideArea: [],
     decisions: [],
-    summary: "Implemented the task.",
+    summary,
   });
 
 export const foldDecision = (

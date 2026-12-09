@@ -73,6 +73,7 @@ const joinsWell = (item: ItemView): boolean => {
 const inWell = (entry: Entry): boolean => {
   switch (entry.kind) {
     case "run":
+      return entry.memory !== true;
     case "sources":
       return true;
     case "item": {

@@ -5,7 +5,13 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Command, SessionId, SessionPlacement, type Workspace } from "@polaris/protocol";
+import {
+  Command,
+  SessionId,
+  SessionPlacement,
+  ShareTarget,
+  type Workspace,
+} from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { CheckpointsLive } from "../../git/Checkpoints.ts";
 import { gitText } from "../../git/git.ts";
@@ -23,6 +29,7 @@ import {
 } from "../../engine/testing.ts";
 import { Origins, OriginsConfig } from "../../origins/index.ts";
 import { EventStore } from "../../store/EventStore.ts";
+import { privacyRecords } from "../../sharedMemory/crossSession.testing.ts";
 import { turnKey } from "../../store/origins.ts";
 import { sessionOriginTools, sessionTools } from "../sessions/index.ts";
 import { historyTools } from "./history.ts";
@@ -201,6 +208,20 @@ test("origins names the session and Turn behind agent lines, committed or not, a
       expect(turn.text).toContain(`Turn ${turnId} is Turn 1 of 1`);
       expect(turn.text).toContain(`Prompt: ${PROMPT}`);
       expect(turn.text).toContain(`Assistant: re: ${PROMPT}`);
+
+      const { expose, publish } = privacyRecords(yield* EventStore);
+      yield* expose(AGENT);
+      expect(yield* publish(ShareTarget.cases.Session.make({ sessionId: READER }), "revoked")).toBe(
+        true
+      );
+
+      for (const query of [{ path: "src/total.ts" }, { commit: sha }]) {
+        const hidden = yield* call("origins", query);
+        expect(hidden.error).toBe(false);
+        expect(hidden.text).not.toContain(AGENT);
+        expect(hidden.text).not.toContain(turnId);
+        expect(hidden.text).not.toContain(PROMPT);
+      }
     }).pipe(Effect.provide(layer(repo)))
   );
 }, 30_000);

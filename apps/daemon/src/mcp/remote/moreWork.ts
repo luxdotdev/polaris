@@ -76,7 +76,7 @@ export const moreWork = Effect.fn("remote.moreWork")(function* (
 ) {
   const host = caller.config.hostName;
   const model = yield* ports.store.model;
-  const named = sessionsNamed(model, input.session);
+  const named = sessionsNamed(model, input.session, ports.store.memoryPrivacy.exposed);
 
   if (named.length !== 1)
     return named.length === 0

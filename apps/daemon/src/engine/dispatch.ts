@@ -11,7 +11,7 @@ import {
   type CommandId,
   CommandRejected,
   DomainEvent,
-  type NotFound,
+  NotFound,
   type NotGranted,
   type Grant,
   type SessionId,
@@ -23,19 +23,23 @@ import {
   TurnId,
   WorkspaceId,
 } from "@polaris/protocol";
-import { Clock, Context, Effect, Fiber, Layer, Option, Predicate } from "effect";
+import { Clock, Context, Effect, Fiber, Layer, Match, Option, Predicate } from "effect";
 import { sharedRevertRefusal } from "../accept/reactor.ts";
 import { ShareBook } from "../shares/identities.ts";
 import { isSessionShared } from "../shares/shared.ts";
 import { PairingBook, queueAccess, teammateApproves } from "./queueAccess.ts";
-import { CommitResult } from "../store/EventStore.ts";
+import { admitAttributedText } from "../store/attributedText.ts";
+import { CommitResult, type ProtectTransfer } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import { SessionGrants } from "./sessionGrants.ts";
 import { Reactors } from "./reactors.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
+import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
+import { admitSessionControl } from "../sharedMemory/crossSession.ts";
+import { sessionActionGrant } from "./sessionGrantPolicy.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 
@@ -53,6 +57,8 @@ export interface DispatchInput {
   readonly agentAuthorized?: boolean;
   /** A Teammate's Share role on the session (`DecideContext.shareRole`). */
   readonly shareRole?: ShareRole | null;
+  /** Trusted, live enrolled Desktop authority; never decoded from an RPC payload. */
+  readonly memoryOwner?: (() => boolean) | undefined;
 }
 
 export type Dispatch = (
@@ -89,6 +95,41 @@ const TURN_COMMANDS = [
 ] as const;
 
 const sessionOfCommand = (command: Command) => ("sessionId" in command ? command.sessionId : null);
+
+type PromptControl = Extract<
+  Command,
+  { readonly sessionId: SessionId } & ({ readonly prompt: string } | { readonly text: string })
+>;
+
+const carriesPrompt = (command: PromptControl, edited: () => boolean) =>
+  Match.valueTags(command, {
+    StartSession: (c) => c.prompt.length > 0 || c.attachments.length > 0,
+    SendTurn: (c) => c.prompt.length > 0 || c.attachments.length > 0,
+    Steer: (c) => c.text.length > 0 || (c.attachments?.length ?? 0) > 0,
+    EditQueuedTurn: edited,
+  });
+
+const controlDelivery = (
+  caller: SessionId | null | undefined,
+  command: Command,
+  edited: () => boolean
+) => {
+  if (
+    caller == null ||
+    !("sessionId" in command && ("prompt" in command || "text" in command)) ||
+    caller === command.sessionId
+  )
+    return undefined;
+
+  return (protect: ProtectTransfer) =>
+    admitAttributedText([caller], command.sessionId, protect, carriesPrompt(command, edited)).pipe(
+      Effect.flatMap((admitted) =>
+        admitted
+          ? Effect.void
+          : Effect.fail(new NotFound({ what: "session", id: command.sessionId }))
+      )
+    );
+};
 
 const make = Effect.gen(function* () {
   const rt = yield* EngineRuntime;
@@ -304,14 +345,48 @@ const make = Effect.gen(function* () {
     ctx: DecideContext,
     argvSession: SessionId | null
   ) {
-    const { commandId, command } = input;
+    const { commandId, command, agentSessionId } = input;
+    const target = sessionOfCommand(command);
+
+    const caller = Predicate.isTagged(ctx.actor, "RemoteAgent") ? null : agentSessionId;
+
+    const guarded =
+      caller !== undefined &&
+      target !== null &&
+      caller !== target &&
+      (sessionActionGrant({ rpc: "dispatch", command }) === "turn" ||
+        Predicate.isTagged(command, "StartSession"));
+
     let before: ReadModel | null = null;
+    let editedQueue = false;
+    const admitDelivery = controlDelivery(caller, command, () => editedQueue);
 
     const result = yield* store
       .commit({
         commandId,
+        authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
+        admitDelivery,
         decide: (model) => {
           before = model;
+
+          if (
+            Predicate.isTagged(command, "RespondToApproval") &&
+            isMemoryDecision(command.requestId) &&
+            !authorizeMemoryDecision(
+              store,
+              model,
+              command.requestId,
+              command.sessionId,
+              input.memoryOwner
+            )
+          )
+            return Effect.fail(
+              new CommandRejected({
+                commandId,
+                reason:
+                  "Only an enrolled desktop app can answer this pending Shared Memory approval.",
+              })
+            );
 
           if (argvSession !== null) {
             const running =
@@ -321,7 +396,18 @@ const make = Effect.gen(function* () {
             return decide(model, command, { ...ctx, argvMode: { running: running ?? null } });
           }
 
-          return decide(model, command, ctx);
+          const decision = decide(model, command, ctx);
+
+          if (admitDelivery === undefined || !Predicate.isTagged(command, "EditQueuedTurn"))
+            return decision;
+
+          return decision.pipe(
+            Effect.map((events) => {
+              editedQueue = events.some(DomainEvent.guards.QueuedTurnEdited);
+
+              return events;
+            })
+          );
         },
       })
       .pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));

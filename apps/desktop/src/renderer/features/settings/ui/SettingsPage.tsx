@@ -40,6 +40,7 @@ import { AboutPage } from "./AboutPage.tsx";
 import { AppearancePage } from "./AppearancePage.tsx";
 import { GitHubPage } from "./GitHubPage.tsx";
 import { PolarisAccountsPage } from "./PolarisAccountsPage.tsx";
+import { MemoryPage } from "../memory/MemoryPage.tsx";
 import { HarnessesPage } from "./HarnessesPage.tsx";
 import { ReviewerPage } from "./ReviewerPage.tsx";
 import { SessionsPage } from "./SessionsPage.tsx";
@@ -88,6 +89,7 @@ const ICONS: Readonly<Record<SettingsSection, ReactNode>> = {
   editor: <CommandIcon />,
   traces: <WaterfallGlyph />,
   harnesses: <GridIcon />,
+  memory: <FolderIcon />,
   constellations: <ConstellationMark size={16} className="opacity-90" />,
   usage: <ChartColumnIcon />,
   hosts: <ServerIcon />,
@@ -234,6 +236,8 @@ const Page = ({ route }: { readonly route: SettingsRoute }) => {
       return <EditorPage />;
     case "traces":
       return <TracesPage />;
+    case "memory":
+      return <MemoryPage />;
     case "harnesses":
       return <HarnessesPage />;
     case "constellations":

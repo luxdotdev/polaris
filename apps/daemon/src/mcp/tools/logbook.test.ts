@@ -2,13 +2,16 @@ import { expect, test } from "bun:test";
 import {
   AgentSession,
   AttemptId,
+  Claim,
   CommandId,
   type ConstellationCommand,
+  ConstellationQuestion,
   ConstellationSettings,
   DomainEvent,
   PlanOperation,
   ReviewAction,
   SessionId,
+  ShareTarget,
   TaskId,
   WorkerPlacement,
   Workspace,
@@ -28,6 +31,7 @@ import {
   report,
   task,
 } from "../../engine/constellation.testing.ts";
+import { privacyRecords } from "../../sharedMemory/crossSession.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationOwner, ConstellationRuntime } from "../../constellation/runtime.ts";
 import { Constellations } from "../../constellation/service.ts";
@@ -169,12 +173,12 @@ const call = (
   graphs: Constellations["Service"],
   binding: McpBinding,
   name: string,
-  input: { readonly task?: string; readonly since?: number; readonly text?: string }
+  input: Schema.Json
 ) =>
   Effect.promise(() =>
     constellationTools(binding, graphs)
       .find((tool) => tool.name === name)!
-      .call(Schema.decodeUnknownSync(Schema.Json)(input))
+      .call(input)
   );
 
 const text = (result: { readonly content: ReadonlyArray<{ readonly text: string }> }) =>
@@ -316,5 +320,197 @@ test("a refused note carries its finding and no graph, whether the command, the 
         expect(result.structuredContent?.graph).toBeNull();
         expect(result.structuredContent?.revision).toBe(0);
       }
+    })
+  ));
+
+const SAMPLE_SUMMARY = "The sample panel uses a second inset.";
+
+const SAMPLE_DETAIL = "The sample caption still needs spacing.";
+
+const SAMPLE_NOTE = "The sample uses twelve columns.";
+
+const directShare = (sessionId: SessionId) => ShareTarget.cases.Session.make({ sessionId });
+
+const claimed = Effect.fnUntraced(function* (
+  summary: string = SAMPLE_SUMMARY,
+  protect: boolean = true
+) {
+  const fixture = yield* world;
+  const store = yield* EventStore;
+  const privacy = privacyRecords(store);
+  const attemptId = AttemptId.make("a1");
+  const author = { kind: "session", sessionId: WORKER } as const;
+
+  const claim = new Claim({
+    branch: "polaris/A",
+    head: "head",
+    commits: ["head"],
+    receipts: [],
+    questions: [],
+    outsideArea: [],
+    decisions: [],
+    followups: [],
+    notDone: [SAMPLE_DETAIL],
+    summary,
+  });
+
+  const owner = { kind: "user" } as const;
+
+  if (protect) yield* privacy.expose(WORKER);
+
+  yield* fixture.send(
+    author,
+    C.WorkerProgress.make({ constellationId: CID, attemptId, note: SAMPLE_NOTE })
+  );
+  yield* call(fixture.graphs, worker(WORKER, "a1"), "logbook_note", { text: SAMPLE_NOTE });
+  const beforeClaim = (yield* fixture.graphs.status(owner, CID, false)).revision;
+  yield* fixture.send(author, C.WorkerClaim.make({ constellationId: CID, attemptId, claim }));
+
+  return { ...fixture, store, privacy, owner, beforeClaim, attemptId };
+});
+
+test.each(["already shared", "private"])(
+  "a %s dependent Worker reads the dependency's Logbook with its privacy boundary",
+  (reader) =>
+    run(
+      Effect.gen(function* () {
+        const { graphs, store, privacy, send, dispatch, owner, attemptId } = yield* claimed();
+
+        const accepted = yield* send(
+          owner,
+          C.Review.make({
+            constellationId: CID,
+            attemptId,
+            revision: (yield* graphs.status(owner, CID, true)).constellation!.attempts[0]!.revision,
+            action: ReviewAction.cases.Accept.make({ mergedHead: "head", receipts: [] }),
+          })
+        );
+
+        expect(accepted.constellation?.attempts[0]?.claim?.summary).toBe(SAMPLE_SUMMARY);
+        yield* dispatch(D, DEPENDENT);
+        const restricted = reader === "already shared";
+
+        if (restricted) expect(yield* privacy.publish(directShare(DEPENDENT))).toBe(true);
+
+        const read = text(
+          yield* call(graphs, worker(DEPENDENT, "d1"), "logbook_read", { task: "A" })
+        );
+
+        expect(read).toContain("A Attempt 1 (a1) · Initial · accepted");
+        expect(read).toContain("claims head");
+        expect(read.includes(SAMPLE_SUMMARY)).toBe(!restricted);
+        expect(read.includes(SAMPLE_NOTE)).toBe(!restricted);
+        expect(store.memoryPrivacy.exposed(DEPENDENT)).toBe(!restricted);
+
+        if (!restricted) expect(yield* privacy.publish(directShare(DEPENDENT))).toBe(false);
+        const ownerPage = yield* graphs.logbook.read(owner, { constellationId: CID, taskId: A });
+        expect(JSON.stringify(ownerPage)).toContain(SAMPLE_DETAIL);
+      })
+    )
+);
+
+test("a peer message in the recipient's Logbook is attributed to the sending Worker", () =>
+  run(
+    Effect.gen(function* () {
+      const { graphs } = yield* world;
+      const store = yield* EventStore;
+      const privacy = privacyRecords(store);
+      yield* privacy.expose(WORKER);
+      expect(yield* privacy.publish(directShare(PEER))).toBe(true);
+
+      const sent = yield* call(graphs, worker(WORKER, "a1"), "message", {
+        to: "B",
+        text: SAMPLE_NOTE,
+      });
+
+      expect(sent.isError).toBeUndefined();
+
+      const read = text(yield* call(graphs, worker(PEER, "b1"), "logbook_read", { task: "B" }));
+      expect(read).toContain("worker · from A:");
+      expect(read).not.toContain(SAMPLE_NOTE);
+      expect(store.memoryPrivacy.exposed(PEER)).toBe(false);
+    })
+  ));
+
+test("a shared Lead gets Claim state without Worker prose in each status view and refusal slice", () =>
+  run(
+    Effect.gen(function* () {
+      const { graphs, privacy, store, beforeClaim, owner, send, attemptId } = yield* claimed();
+      const question = "Should the sample use a blue border?";
+      yield* send(
+        { kind: "session", sessionId: WORKER },
+        C.WorkerAsk.make({
+          constellationId: CID,
+          attemptId,
+          question: new ConstellationQuestion({
+            id: "q1",
+            text: question,
+            to: "lead",
+            blocking: true,
+          }),
+        })
+      );
+      expect(yield* privacy.publish(directShare(LEAD), "expired")).toBe(true);
+
+      for (const options of [{}, { since: 0 }, { json: true }, { json: true, graph: true }]) {
+        const result = yield* call(graphs, lead, "status", { task: "A", ...options });
+        const outline = text(result);
+        expect(result.isError).toBeUndefined();
+        expect(outline).toContain("head");
+        expect(outline).not.toContain(SAMPLE_SUMMARY);
+        expect(outline).not.toContain(SAMPLE_DETAIL);
+        expect(outline).not.toContain(SAMPLE_NOTE);
+        expect(outline).not.toContain(question);
+      }
+
+      const refused = yield* call(graphs, lead, "status", { task: "Z" });
+      expect(refused.structuredContent?.findings?.[0]?.code).toBe("E-TASK-UNKNOWN");
+      expect(refused.structuredContent?.graph?.attempts[0]?.claim?.head).toBe("head");
+      expect(JSON.stringify(refused)).not.toContain(SAMPLE_DETAIL);
+      expect(store.memoryPrivacy.exposed(LEAD)).toBe(false);
+      expect((yield* graphs.status(owner, CID, true, { since: beforeClaim })).summary).toContain(
+        SAMPLE_SUMMARY
+      );
+    })
+  ));
+
+test("status fences a private reader only when its view delivers protected Worker prose", () =>
+  run(
+    Effect.gen(function* () {
+      const { graphs, privacy, store } = yield* claimed("");
+      const refused = yield* call(graphs, worker(DEPENDENT, "d1"), "status", { json: true });
+      expect(refused.structuredContent?.findings?.[0]?.code).toBe("E-AUTHORITY");
+      expect(JSON.stringify(refused)).not.toContain(SAMPLE_DETAIL);
+      expect(store.memoryPrivacy.exposed(DEPENDENT)).toBe(false);
+
+      const note = yield* call(graphs, lead, "logbook_note", {
+        task: "A",
+        text: "Check the caption.",
+      });
+
+      expect(note.isError).toBeUndefined();
+      expect(store.memoryPrivacy.exposed(LEAD)).toBe(false);
+
+      const outline = yield* call(graphs, lead, "status", { task: "A" });
+      expect(text(outline)).toContain("Claim head");
+      expect(store.memoryPrivacy.exposed(LEAD)).toBe(false);
+
+      const json = yield* call(graphs, lead, "status", { json: true, task: "A" });
+      expect(text(json)).toContain(SAMPLE_DETAIL);
+      expect(store.memoryPrivacy.exposed(LEAD)).toBe(true);
+      expect(yield* privacy.publish(directShare(LEAD))).toBe(false);
+    })
+  ));
+
+test("a shared reader still sees an ordinary Claim without fencing the reader", () =>
+  run(
+    Effect.gen(function* () {
+      const { graphs, privacy, store } = yield* claimed(SAMPLE_SUMMARY, false);
+      expect(yield* privacy.publish(directShare(LEAD))).toBe(true);
+
+      const status = yield* call(graphs, lead, "status", { json: true, task: "A" });
+      expect(text(status)).toContain(SAMPLE_SUMMARY);
+      expect(text(status)).toContain(SAMPLE_DETAIL);
+      expect(store.memoryPrivacy.exposed(LEAD)).toBe(false);
     })
   ));

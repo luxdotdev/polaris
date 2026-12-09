@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { TurnItem, type TurnId } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { polarisPreamble, sessionAttachments } from "../../constellation/skills/preamble.ts";
@@ -47,9 +48,15 @@ export const toolProbe = Effect.fnUntraced(function* (
   const [, name = "", json = "{}"] = TOOL_PROBE.exec(prompt.trim()) ?? [];
   const input = Schema.decodeUnknownSync(ToolInput)(json);
 
-  const tool = sessionAttachments(options)
-    .flatMap((attachment) => attachment.tools)
-    .find((candidate) => candidate.name === name);
+  const tools = yield* Effect.promise(() =>
+    Promise.all(
+      sessionAttachments(options).map((attachment) =>
+        Promise.resolve(attachment.listTools?.() ?? attachment.tools)
+      )
+    )
+  );
+
+  const tool = tools.flat().find((candidate) => candidate.name === name);
 
   if (tool === undefined)
     return TurnItem.cases.AssistantMessage.make({
@@ -67,3 +74,28 @@ export const toolProbe = Effect.fnUntraced(function* (
     status: result.isError === true ? "failed" : "completed",
   });
 });
+
+const isStartupBriefProbe = (prompt: string) => prompt === "report test startup brief digest";
+
+export const isHarnessProbe = (prompt: string) =>
+  isPreambleProbe(prompt) || isToolProbe(prompt) || isStartupBriefProbe(prompt);
+
+/** Check the exact private brief at the scripted Harness boundary without echoing it. */
+export const harnessProbe = (
+  options: OpenOptions,
+  turnId: TurnId,
+  prompt: string,
+  brief: string | undefined
+) => {
+  if (isToolProbe(prompt)) return toolProbe(options, turnId, prompt);
+
+  if (!isStartupBriefProbe(prompt)) return preambleProbe(options, turnId);
+  const digest = brief === undefined ? "none" : createHash("sha256").update(brief).digest("hex");
+
+  return Effect.succeed(
+    TurnItem.cases.AssistantMessage.make({
+      id: `${turnId}-startup-brief`,
+      text: `Startup brief digest: ${digest}`,
+    })
+  );
+};

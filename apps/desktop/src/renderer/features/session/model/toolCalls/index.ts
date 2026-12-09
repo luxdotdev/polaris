@@ -44,6 +44,18 @@ export const toolWords = (tool: string): string => words(tool).toLowerCase() || 
 
 const CLAUDE_MCP = /^mcp__(.+?)__(.+)$/;
 
+const POLARIS_TOOL = /^(?:mcp__polaris(?:_\d+)?__|polaris(?:_\d+)?\.)(.+)$/;
+
+/** Claude Code's `mcp__polaris__claim`, Codex's `polaris.claim`. */
+export const polarisTool = (name: string): string | null => POLARIS_TOOL.exec(name)?.[1] ?? null;
+
+/** A normalized Polaris MCP identity, with a name fallback for older Tool Calls. */
+export const polarisMcpTool = (item: ToolCallItem): string | null => {
+  if (item.mcp === null) return polarisTool(item.name);
+
+  return /^polaris(?:_\d+)?$/.test(item.mcp.server) ? item.mcp.tool : null;
+};
+
 /** The MCP tool a call names; older items, from before drivers said so, parse Claude's name. */
 export const mcpName = (mcp: McpTool | null, name: string): McpName | null => {
   if (mcp !== null) return { server: serverName(mcp.server), tool: toolWords(mcp.tool) };

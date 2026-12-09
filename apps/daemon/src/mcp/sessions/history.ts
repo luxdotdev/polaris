@@ -15,6 +15,7 @@ import type { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
 import type { ServiceError } from "../../services.ts";
 import { readTranscript } from "./read.ts";
+import { type SessionReadAccess, readWithSessionPrivacy } from "../../sharedMemory/crossSession.ts";
 
 export type HistoryScope = "session" | "workspace" | "host";
 
@@ -161,6 +162,7 @@ const byRecent = (a: AgentSession, b: AgentSession) => b.updatedAt.localeCompare
 interface Reader {
   readonly session: AgentSession;
   readonly visibility: PairingVisibility;
+  readonly privacy: SessionReadAccess;
 }
 
 /** The sessions a scope covers that the reader may read, most recently updated first. */
@@ -168,6 +170,7 @@ const inScope = (model: ReadModel, reader: Reader, scope: Exclude<HistoryScope, 
   [...model.sessions.values()]
     .flatMap(({ session }) =>
       (scope === "host" || session.workspaceId === reader.session.workspaceId) &&
+      !reader.privacy.hides(session.id) &&
       !reader.visibility.hidesSession(session.id)
         ? [session]
         : []
@@ -212,7 +215,10 @@ const named = (sessions: ReadonlyArray<AgentSession>, reference: string) => {
 const resolveSession = (model: ReadModel, reader: Reader, reference: string | null) => {
   if (reference === null) return Effect.succeed(reader.session);
 
-  const sessions = [...model.sessions.values()].map((record) => record.session);
+  const sessions = [...model.sessions.values()].flatMap(({ session }) =>
+    reader.privacy.hides(session.id) ? [] : [session]
+  );
+
   const exact = sessions.find((session) => session.id === reference);
 
   if (exact !== undefined) return readable(reader, exact, reference);
@@ -331,6 +337,8 @@ const search = Effect.fnUntraced(function* (
     yield* scanSession(store, session, terms, options.limit, scan);
   }
 
+  for (const hit of scan.hits.slice(0, options.limit)) reader.privacy.copies(hit.session.id);
+
   return HistoryOutcome.Text({ text: searchText(options, scan) });
 });
 
@@ -377,7 +385,9 @@ const sessionsWithTurn = Effect.fnUntraced(function* (
   const model = yield* store.model;
 
   const ids = yield* store.readTurnIds(
-    [...model.sessions.keys()].filter((id) => !reader.visibility.hidesSession(id))
+    [...model.sessions.keys()].filter(
+      (id) => !reader.privacy.hides(id) && !reader.visibility.hidesSession(id)
+    )
   );
 
   return [...ids].flatMap(([sessionId, turnIds]) => {
@@ -403,10 +413,13 @@ const locateTurn = Effect.fnUntraced(function* (
 
   const [only] = holders;
 
-  if (holders.length > 1)
+  if (holders.length > 1) {
+    const candidates = holders.sort(byRecent);
+
     return yield* new Unresolved({
-      outcome: HistoryOutcome.Ambiguous({ reference, candidates: holders.sort(byRecent) }),
+      outcome: HistoryOutcome.Ambiguous({ reference, candidates }),
     });
+  }
 
   const turn = only === undefined ? null : yield* store.readTurn({ sessionId: only.id, turnId });
 
@@ -434,6 +447,8 @@ const read = Effect.fnUntraced(function* (
 
   if (transcript === null) return HistoryOutcome.NotFound({ reference: session.id });
 
+  if (transcript.hasContent) reader.privacy.copies(session.id);
+
   const paging =
     turn === null
       ? []
@@ -442,7 +457,7 @@ const read = Effect.fnUntraced(function* (
         ];
 
   return HistoryOutcome.Text({
-    text: [`Session ${session.id}`, ...paging, transcript].join("\n"),
+    text: [`Session ${session.id}`, ...paging, transcript.text].join("\n"),
   });
 });
 
@@ -465,8 +480,12 @@ const asCaller =
       // A pair's worker of running paired Sweeps reads its own pair's sessions only (ENG-1102).
       const visibility = pairingVisibility(model.constellations, callerId);
 
-      return yield* run(store, { session, visibility }, options);
-    }).pipe(Effect.catchTag("Unresolved", (error) => Effect.succeed(error.outcome)));
+      return yield* readWithSessionPrivacy(store, callerId, (privacy) =>
+        run(store, { session, visibility, privacy }, options).pipe(
+          Effect.catchTag("Unresolved", (error) => Effect.succeed(error.outcome))
+        )
+      );
+    });
 
 export const history = (store: EventStore["Service"]) => ({
   listSessions: asCaller(store, list),

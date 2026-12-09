@@ -13,7 +13,10 @@
 
 import { harnessEnv } from "../environment.ts";
 import { sessionTraceEnvironment } from "../../traces/environment.ts";
-import { defaultRunVersion } from "./version.ts";
+import { claudeProbe } from "./version.ts";
+
+export { parseVersion } from "./version.ts";
+
 import { join } from "node:path";
 import {
   type CanUseTool,
@@ -34,25 +37,15 @@ import {
   TurnTrigger,
   TurnItem,
 } from "@polaris/protocol";
-import {
-  type Cause,
-  Deferred,
-  Effect,
-  Fiber,
-  Inspectable,
-  Option,
-  Queue,
-  Scope,
-  Stream,
-} from "effect";
+import { type Cause, Deferred, Effect, Fiber, Inspectable, Queue, Scope, Stream } from "effect";
 import { paths } from "../../paths.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
+import { startupMemory, withMemoryPrecedence } from "../sharedMemoryBrief.ts";
 import {
   type HarnessDriver,
   HarnessError,
   recordedError,
   HarnessEvent,
-  type HarnessProbe,
   type HarnessSession,
   type OpenOptions,
   type TurnInput,
@@ -70,6 +63,7 @@ import { applyClaudeTraceHooks } from "./traces.ts";
 import { applyCommandChangeHooks } from "./commandChanges.ts";
 import { Inbox } from "./inbox.ts";
 import { buildUserMessage, landedSteer, type SteerInput, type SteerSent } from "./input.ts";
+import { startupMemoryDocument } from "./startupMemory.ts";
 import { shellCommandMessage } from "./shellInput.ts";
 import { CLAUDE_CAPABILITIES } from "./capabilities.ts";
 import { type RecallOptions, recallSteer } from "./recall.ts";
@@ -104,7 +98,7 @@ import { which } from "../../service/userPath.ts";
 import { messageAutoFallback, validateClaudePermissionMode } from "./autoMode.ts";
 import { claudeExecutable } from "./executable.ts";
 import { trackClaudeProcess } from "./processIdentity.ts";
-import { claudeNotFound, claudeNotInstalled } from "./notInstalled.ts";
+import { claudeNotInstalled } from "./notInstalled.ts";
 
 export type QueryFn = (params: {
   prompt: string | AsyncIterable<SDKUserMessage>;
@@ -147,10 +141,6 @@ const harnessError = (message: string, cause?: unknown) =>
 
 const unknownEffort = (effort: string) =>
   harnessError(`Claude Code has no "${effort}" effort level`);
-
-/** `2.1.283 (Claude Code)` → `2.1.283`. */
-export const parseVersion = (stdout: string): string | null =>
-  /(\d+\.\d+\.\d+[^\s]*)/.exec(stdout)?.[1] ?? null;
 
 interface PendingApproval {
   readonly toolName: string;
@@ -212,6 +202,7 @@ const openSession = Effect.fnUntraced(function* (
   });
 
   const inbox = new Inbox<SDKUserMessage>();
+  const memory = startupMemory(options);
   const approvals = new Map<RequestId, PendingApproval>();
   /** Steer messages an interrupt cancelled; if Claude starts on one anyway, interrupt again. */
   const cancelled = new Set<string>();
@@ -333,8 +324,7 @@ const openSession = Effect.fnUntraced(function* (
     permissionMode: toClaudePermissionMode(options.permissionMode),
     // Only makes `bypassPermissions` selectable later (full-access); it does not enable it.
     allowDangerouslySkipPermissions: true,
-    // Registered even in full-access, so prompts still work after a later mode change; the
-    // SDK's CLAUDE_SDK_CAN_USE_TOOL_SHADOWED warning is expected. See this driver's README.
+    // Registered in full-access for later mode changes; the SDK's shadowed warning is expected.
     canUseTool,
     includePartialMessages: true,
     ...suggestions.option(),
@@ -344,7 +334,11 @@ const openSession = Effect.fnUntraced(function* (
     forwardSubagentText: true,
     // Claude Code's own title for the session (title.ts); a reviewer's options replace it.
     hooks: titleHooks(emit),
-    systemPrompt: { type: "preset", preset: "claude_code", append: polarisInstructions(options) },
+    systemPrompt: {
+      type: "preset",
+      preset: "claude_code",
+      append: withMemoryPrecedence(polarisInstructions(options), memory.enabled),
+    },
     settingSources: ["user", "project", "local"],
     additionalDirectories: [join(driver.stagingDir ?? paths().staging, options.sessionId)],
     env: harnessEnv({
@@ -630,6 +624,8 @@ const openSession = Effect.fnUntraced(function* (
   });
 
   const sendTurn = Effect.fn("ClaudeSession.sendTurn")(function* (input: TurnInput) {
+    const readMemory = memory.take(input.turnId, input.admitsStartupMemory);
+
     if (exited || closing) return yield* harnessError("The Claude session has ended");
 
     if (active && (active.autonomous || active.turnId === input.turnId) && !active.interrupting)
@@ -658,6 +654,15 @@ const openSession = Effect.fnUntraced(function* (
       if (leftPlan && permissionMode === "plan") yield* setPermissionMode("plan");
       yield* switchTo(input.model, input.effort);
       const { message } = yield* send(input.prompt, input, reserved, uuid);
+
+      // Native commands may not query: don't queue a document for some later Turn.
+      if (input.shellCommand === undefined && !input.prompt.trimStart().startsWith("/")) {
+        const markdown = yield* readMemory;
+
+        if (markdown !== undefined && !reserved.interrupting && active === reserved)
+          inbox.push(startupMemoryDocument(markdown));
+      }
+
       inbox.push(message);
     }).pipe(
       Effect.onError((cause) =>
@@ -826,19 +831,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HarnessDriv
       : null,
   };
 
-  const runVersion = options.runVersion ?? defaultRunVersion;
-
-  const probe: Effect.Effect<HarnessProbe> = Effect.gen(function* () {
-    const path = driver.claudePath();
-
-    if (path === null) return { available: false, version: null, detail: claudeNotFound() };
-    const result = yield* Effect.tryPromise(() => runVersion(path)).pipe(Effect.option);
-
-    if (Option.isNone(result) || result.value.exitCode !== 0)
-      return { available: false, version: null, detail: `\`${path} --version\` failed` };
-
-    return { available: true, version: parseVersion(result.value.stdout), detail: path };
-  }).pipe(Effect.withSpan("ClaudeDriver.probe"));
+  const probe = claudeProbe(driver.claudePath, options.runVersion);
 
   const hooks = options.hookReceiver;
 
@@ -846,6 +839,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HarnessDriv
     kind: "claude",
     capabilities: CLAUDE_CAPABILITIES,
     probe,
+    canAttachSharedMemory: Effect.map(
+      probe,
+      ({ version }) => version !== null && Bun.semver.satisfies(version, ">=2.1.283")
+    ),
     listModels: listClaudeModels(driver),
     listModelAccess: listClaudeModelAccess(driver),
     accountKey: Effect.sync(() => claudeAccountKey(claudeConfigFile())),

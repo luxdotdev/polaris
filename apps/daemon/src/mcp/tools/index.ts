@@ -1,3 +1,4 @@
+import { availableMemoryTools, type LiveMemoryBinding } from "./memory.ts";
 import { inspectionTools } from "../inspection/catalog.ts";
 import { settingsTool } from "./settings.ts";
 import { CommandId, Revision, TaskId } from "@polaris/protocol";
@@ -51,10 +52,10 @@ export {
 } from "./navigator.ts";
 
 const LEAD_STATUS =
-  "Read the graph as a tree by group and parent, with Claims, questions and ready Tasks. Narrow it with task (that Task and its children), openOnly (hide done and canceled Tasks) or since (what changed after a graph revision, then where things stand). json adds `tasks`, one entry per shown Task with its state, revision and latest Attempt (its revision for review, Claim head, branch, checks and notDone, Inspection verdict), and proposals; graph: true also adds the graph with each Task's latest Attempt and the one it follows. Text is capped near 16,000 characters; a cut says how to narrow. Do not poll; updates arrive as Lead Turns.";
+  "Read the graph as a tree by group and parent, with Claims, questions and ready Tasks. Narrow it with task (that Task and its children), openOnly (hide done and canceled Tasks) or since (what changed after a graph revision, then where things stand). json adds `tasks`, one entry per shown Task with its state, revision and latest Attempt (its revision for review, Claim head, branch, checks and notDone, Inspection verdict), and proposals; graph: true also adds the graph with each Task's latest Attempt and the one it follows. Private Worker text may be withheld. Text is capped near 16,000 characters; a cut says how to narrow. Do not poll; updates arrive as Lead Turns.";
 
 const WORKER_STATUS =
-  "Read your Constellation's graph: Tasks, their states, Claims and questions, and what you depend on. Narrow it with task (a Task and its children), openOnly or since (what changed after a graph revision). json adds `tasks` per Task. Text is capped near 16,000 characters. Its Next line is your own next step. Do not poll; acceptance, answers and messages arrive as Turns.";
+  "Read your Constellation's graph: Tasks, their states, Claims and questions, and what you depend on. Narrow it with task (a Task and its children), openOnly or since (what changed after a graph revision). json adds `tasks` per Task. Private Worker text may be withheld. Text is capped near 16,000 characters. Its Next line is your own next step. Do not poll; acceptance, answers and messages arrive as Turns.";
 
 /** Each Daemon's commands keep their own recent implicit ids. */
 const idsByCommands = new WeakMap<ConstellationCommands, Idempotency>();
@@ -96,6 +97,7 @@ const visualizationsFor = (commands: ConstellationCommands) => {
 export interface CatalogOptions {
   /** False when the Visuals setting was `off` as the session opened: no `visualize`. */
   readonly visualize?: boolean;
+  readonly liveMemoryBinding?: LiveMemoryBinding;
 }
 
 /** A closed Lead binding starts its `next` Constellation; any other starts its own id. */
@@ -110,20 +112,22 @@ const startTarget = (
 
   const workspaceId = McpBinding.isAnyOf(["Plain", "Navigator"])(binding)
     ? Effect.succeed(binding.workspaceId)
-    : commands.status(sessionBinding(binding), binding.constellationId, true).pipe(
-        Effect.map((result) => result.constellation?.workspaceId),
-        Effect.flatMap((id) =>
-          id === undefined
-            ? Effect.fail(
-                rejection(
-                  "E-LEAD",
-                  "This session's Workspace is unknown",
-                  "Pass start.workspaceId."
+    : commands
+        .status(sessionBinding(binding), binding.constellationId, true, { metadataOnly: true })
+        .pipe(
+          Effect.map((result) => result.constellation?.workspaceId),
+          Effect.flatMap((id) =>
+            id === undefined
+              ? Effect.fail(
+                  rejection(
+                    "E-LEAD",
+                    "This session's Workspace is unknown",
+                    "Pass start.workspaceId."
+                  )
                 )
-              )
-            : Effect.succeed(id)
-        )
-      );
+              : Effect.succeed(id)
+          )
+        );
 
   return {
     constellationId,
@@ -184,7 +188,7 @@ export const constellationTools = (
 
   /** The worker's own Attempt, as the graph it may read holds it. */
   const ownAttempt = (bound: Extract<McpBinding, { _tag: "Worker" }>) =>
-    commands.status(caller, binding.constellationId, true).pipe(
+    commands.status(caller, binding.constellationId, true, { metadataOnly: true }).pipe(
       Effect.flatMap((result) => {
         const attempt = result.constellation?.attempts.find((a) => a.id === bound.attemptId);
 
@@ -275,7 +279,7 @@ export const constellationTools = (
           draft: commands.claimDraft,
           caller,
           questions: commands
-            .status(caller, binding.constellationId, true)
+            .status(caller, binding.constellationId, true, { metadataOnly: true })
             .pipe(Effect.map((result) => result.constellation?.openQuestions ?? [])),
         }
       ),
@@ -310,4 +314,5 @@ export const availableConstellationTools = async (
 ): Promise<ReadonlyArray<BoundTool>> => [
   ...constellationTools(...args),
   ...(await inspectionTools(args[1], args[0].sessionId)),
+  ...(await availableMemoryTools(args[1], args[0], args[3]?.liveMemoryBinding)),
 ];

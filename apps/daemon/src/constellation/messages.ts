@@ -294,6 +294,7 @@ export const answer = (d: GraphDecision, command: GraphCommand<"Answer">) => {
           ...d.fields(),
           proposalId: command.action.proposalId,
           reason: command.action.reason,
+          authorSessionId: d.ctx.binding.kind === "session" ? d.ctx.binding.sessionId : null,
         })
       );
 

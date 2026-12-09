@@ -1,0 +1,38 @@
+import type { Constellation } from "@polaris/protocol";
+import type { ConstellationRecord } from "../store/constellation.ts";
+import { initialTaskSources } from "./taskSources.ts";
+
+export const initialRecord = (graph: Constellation): ConstellationRecord => ({
+  graph,
+  taskSources: initialTaskSources(graph),
+  inspectors: new Map(),
+  handUpAuthors: new Map(),
+  promoted: new Set(),
+  proposals: new Map(),
+  questions: new Map(),
+  messages: new Map(),
+  sentMessages: new Map(),
+  outcomeSources: new Map(),
+  operatorSources: new Map(),
+  messageTargets: new Map(),
+  holds: new Map(),
+  handoverRequest: null,
+  peers: new Map(),
+  inputDeliveries: new Set(),
+  blockRevisions: new Map(),
+  stale: new Map(),
+  delivered: new Set(),
+  recoveries: new Set(),
+  interruptions: new Map(),
+  handoverStopped: new Set(),
+  progress: new Map(),
+  waits: new Map(),
+  stamps: new Map(),
+  notifications: new Map(),
+  digests: [],
+  steeredDigests: new Set(),
+  lastAudit: null,
+  slotStalls: new Set(),
+  handovers: [],
+  watch: null,
+});

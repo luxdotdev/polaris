@@ -66,6 +66,23 @@ export const queries = Effect.gen(function* () {
     return { checkout: record.session.cwd, author };
   });
 
+  const admitStateSource = (input: { readonly tool?: unknown }, source: DataSource) =>
+    Effect.suspend(() =>
+      input.tool !== undefined &&
+      source.foundIn.kind === "daemon" &&
+      source.foundIn.file === "state.sqlite" &&
+      store.memoryPrivacy.hasExposures()
+        ? Effect.fail(
+            new DataError({
+              code: "E-DATA-DENIED",
+              message:
+                "The Daemon state database is not available to agents while it holds private session context.",
+              fix: "Ask the user to run this query in Data, or choose a different source.",
+            })
+          )
+        : Effect.void
+    );
+
   /** A pair's worker of running paired Sweeps reads no Daemon Source: it holds every pair's work. */
   const alone = Effect.fnUntraced(function* (
     input: { readonly sessionId: SessionId; readonly tool?: unknown },
@@ -108,6 +125,7 @@ export const queries = Effect.gen(function* () {
       const resolved = yield* resolveReadSource(sources, input);
       yield* annotateSource(resolved.source);
       yield* alone(input, resolved.source);
+      yield* admitStateSource(input, resolved.source);
       const known = knownCredentials(resolved.connection);
       entry = new QueryLogEntry({
         ...Schema.decodeUnknownSync(Schema.Struct(QueryLogEntry.fields))(entry),
@@ -163,6 +181,8 @@ export const queries = Effect.gen(function* () {
         })
       );
 
+      yield* admitStateSource(input, resolved.source);
+
       return {
         queryId: entry.id,
         columns: result.columns,
@@ -212,6 +232,7 @@ export const queries = Effect.gen(function* () {
     const resolved = yield* resolveReadSource(sources, input);
     yield* annotateSource(resolved.source, input.table);
     yield* alone(input, resolved.source);
+    yield* admitStateSource(input, resolved.source);
 
     if (input.tool !== undefined)
       yield* approvals.require(input.sessionId, resolved.source, input.turn, input.approvalId);
@@ -233,6 +254,8 @@ export const queries = Effect.gen(function* () {
     const result = yield* readCatalog(pools, resolved, input.table);
     const tree = result instanceof SchemaTree;
     yield* annotateDescribed(tree ? "tree" : "table");
+
+    yield* admitStateSource(input, resolved.source);
 
     if (tree) return result;
 

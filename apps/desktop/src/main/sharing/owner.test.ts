@@ -44,6 +44,7 @@ const refusingHost = (refusal: ShareRefused) => {
 test.each([
   new ShareRefused({ reason: "worker" }),
   new ShareRefused({ reason: "issuer-unreachable" }),
+  new ShareRefused({ reason: "private-context" }),
 ])("a Share the Host refuses leaves no Invite anyone can accept: %p", async (refusal) => {
   const server = fakeAccountServer("https://auth.team.dev");
 

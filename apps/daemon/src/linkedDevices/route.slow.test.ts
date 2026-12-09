@@ -15,6 +15,8 @@ import {
   Command,
   DaemonRpcs,
   ExtensionDaemonRpcs,
+  LessonId,
+  LessonRevision,
   type LinkedDevice,
   type RelayRouteStatus,
   SessionId,
@@ -277,6 +279,22 @@ test("a linked device reaches the Daemon with Client power and is recorded as th
         ]);
 
         expect(new Set(refusals.map((error) => error._tag))).toEqual(new Set(["NotGranted"]));
+
+        const memory = yield* Effect.all([
+          Effect.flip(open.client["memory.preview"]({ workspaceId: null })),
+          Effect.flip(
+            open.client["memory.forget"]({
+              id: LessonId.make("L-1"),
+              expectedRevision: LessonRevision.make(1),
+            })
+          ),
+        ]);
+
+        expect(memory.map((error) => error._tag)).toEqual(["NotGranted", "NotGranted"]);
+        expect(memory.map((error) => ("what" in error ? error.what : null))).toEqual([
+          "memory.preview",
+          "memory.forget",
+        ]);
 
         // ENG-846: the last preview frame is user-only on the socket, and still a Linked Device's.
         const frame = yield* Effect.flip(

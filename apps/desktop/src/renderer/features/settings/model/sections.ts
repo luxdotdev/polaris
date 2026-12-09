@@ -157,6 +157,13 @@ const GROUPS: ReadonlyArray<GroupSource> = [
         keywords: ["claude", "codex", "opencode", "sign in", "model", "effort", "permissions"],
       },
       {
+        id: "memory",
+        title: "Shared memory",
+        blurb:
+          "Review lessons shared across harnesses on one host. Lessons never sync between hosts.",
+        keywords: ["memory.md", "lessons", "recall", "forget", "experimental"],
+      },
+      {
         id: "constellations",
         title: "Constellations",
         blurb: "Default harness and model for constellation workers.",

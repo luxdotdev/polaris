@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { BlobId } from "@polaris/protocol";
-import { Cause, Effect, Fiber, Exit, Layer, Scope, Schema, Stream } from "effect";
+import { BlobId, SHARED_MEMORY_ENABLED_KEY } from "@polaris/protocol";
+import { Cause, Deferred, Effect, Fiber, Exit, Layer, Scope, Schema, Stream } from "effect";
 import { Headers } from "effect/http";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { RequestId } from "effect/rpc/RpcMessage";
@@ -9,7 +9,15 @@ import { BlobChannel } from "../services.ts";
 import { ConnectionBlobs } from "./rpcs.ts";
 import { ConnectionActor } from "./actor.ts";
 import { cacheDaemonBuild, lazyRpcLayer } from "./lazy.ts";
-import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
+import { seedDataSession, started } from "../data/approvals.testing.ts";
+import { newTempDir, removeTempDir, tempDir } from "../platform/tempDir.testing.ts";
+import { hostSettings } from "../settings/index.ts";
+import { SharedMemoryEligibility } from "../sharedMemory/eligibility.ts";
+import {
+  MemorySessionPrivacy,
+  sharedMemoryEligibilityLayerAt,
+} from "../sharedMemory/sessionEligibility.ts";
+import { EventStore } from "../store/EventStore.ts";
 
 test("Daemon startup does not import the language runtime, catalog, installer or preview media", async () => {
   const child = Bun.spawn(
@@ -69,6 +77,58 @@ test("Daemon startup imports only the interfaces of Vulnerabilities, Exposure an
       .map((path) => path.split("/apps/daemon/src/")[1] ?? path)
       .toSorted((a, b) => a.localeCompare(b))
   ).toEqual(["exposure/service.ts", "vulnerabilities/service.ts"]);
+});
+
+test("Shared Memory refuses exposure if the user opts out during a privacy read", async () => {
+  const settingsPath = join(tempDir("polaris-lazy-memory-"), "host-settings.json");
+  const settings = hostSettings(settingsPath);
+  const { id } = started.session;
+  settings.set(SHARED_MEMORY_ENABLED_KEY, true);
+
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+
+      const privacy = Layer.effect(
+        MemorySessionPrivacy,
+        Effect.map(EventStore, ({ memoryPrivacy }) => ({
+          serialize: memoryPrivacy.serialize,
+          isPrivate: (sessionId) =>
+            Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+              Effect.andThen(memoryPrivacy.isPrivate(sessionId))
+            ),
+          recordExposure: memoryPrivacy.recordExposure,
+        }))
+      );
+
+      yield* Effect.gen(function* () {
+        yield* seedDataSession;
+        const { memoryPrivacy } = yield* EventStore;
+        memoryPrivacy.bindShares(Effect.succeed([]));
+        const eligibility = yield* SharedMemoryEligibility;
+
+        const exposure = yield* Effect.forkScoped(
+          eligibility.recordExposure(id).pipe(
+            Effect.as("admitted"),
+            Effect.catch((error) => Effect.succeed(error.reason))
+          )
+        );
+
+        yield* Deferred.await(reading);
+        settings.set(SHARED_MEMORY_ENABLED_KEY, false);
+        yield* Deferred.succeed(resume, undefined);
+
+        expect(yield* Fiber.join(exposure)).toBe("disabled");
+        expect(memoryPrivacy.exposed(id)).toBe(false);
+      }).pipe(
+        Effect.provide(
+          sharedMemoryEligibilityLayerAt(() => settingsPath).pipe(Layer.provide(privacy))
+        )
+      );
+    }).pipe(Effect.scoped, Effect.provide(EventStore.layerSqlite(":memory:")))
+  );
 });
 
 const rpcs = RpcGroup.make(

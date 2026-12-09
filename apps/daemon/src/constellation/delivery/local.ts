@@ -4,24 +4,21 @@ import {
   type DomainEvent,
   type HostId,
   type TurnId,
-  TurnTrigger,
 } from "@polaris/protocol";
 import { Clock, Effect, Predicate } from "effect";
-import { emptyResources } from "../../resources/model.ts";
 import { withWorkerAdmission } from "../../resources/workerAdmission.ts";
 import { decideSession } from "../../engine/session.ts";
 import { serialInput, startupReceipted } from "./boundary.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { GraphDecision } from "../decision.ts";
-import { decideConstellationJournal, type ConstellationJournalInput } from "../journal.ts";
+import { decideConstellationJournal } from "../journal.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationSessionEffects } from "./inputs.ts";
 import { journalContext } from "./journal.ts";
-import { digestPrompt, steeredDigestPrompt } from "./format.ts";
-import { dueAudit } from "../stall.ts";
 import type { ConstellationRecord } from "../../store/constellation.ts";
-import type { ReadModel, SessionRecord } from "../../store/model.ts";
+import type { ReadModel } from "../../store/model.ts";
 import { pendingInputs, type PendingInput } from "./messages.ts";
+import { localInputText, withholdTransfer } from "./privateResults.ts";
 import { newTurn, startedTurn, takesDelivery, waitForBoundary } from "./turns.ts";
 import { unblocksAttempt } from "../blocked.ts";
 import { heldWait } from "../waiting.ts";
@@ -78,18 +75,18 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   const effects = yield* ConstellationSessionEffects;
   const owner = yield* ConstellationOwner;
   const canSteer = yield* effects.canSteer(input.sessionId);
-  let steering = false;
+  let steerText: string | undefined;
   let busy = false;
 
   const result = yield* store.commit({
     commandId: null,
-    decide: (model) =>
+    decide: (model, protect = withholdTransfer) =>
       Effect.gen(function* () {
         const target = deliveryTarget(model, id, input, owner);
 
         if (target === null) return [];
         const { graph, record, blocked } = target;
-        const turn = newTurn(record.session, input.text, new Date().toISOString());
+        const turn = newTurn(record.session, "", new Date().toISOString());
         const working = record.turns.some((t) => t.status === "working");
 
         if (mode === "send" && working) {
@@ -121,30 +118,34 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
 
         if (!working && !takesDelivery(record, turn) && !recoveredBlock) return [];
 
-        const session = decideSession(
-          record,
-          working
-            ? { type: "turn.steer", canSteer, takesAttachments: true }
-            : { type: "turn.send", turn }
-        );
-
-        if (session.rejection !== null) return [];
-
-        // A steer is marked delivered only once the Harness takes it (ENG-1156).
         if (working) {
-          steering = true;
+          const session = decideSession(record, {
+            type: "turn.steer",
+            canSteer,
+            takesAttachments: true,
+          });
+
+          if (session.rejection !== null) return [];
+          // A steer is marked delivered only once the Harness takes it (ENG-1156).
+          steerText = yield* localInputText(graph, input, protect);
 
           return [];
         }
 
-        return yield* delivered(graph, input, session.events, turn.startedAt);
+        const prompt = yield* localInputText(graph, input, protect);
+        const queued = newTurn(record.session, prompt, turn.startedAt, turn.id);
+        const session = decideSession(record, { type: "turn.send", turn: queued });
+
+        return session.rejection === null
+          ? yield* delivered(graph, input, session.events, turn.startedAt)
+          : [];
       }),
   });
 
   if (busy) return "busy" satisfies DeliveryResult;
 
-  if (steering) {
-    if (!(yield* effects.steer(input.sessionId, input.text))) return "busy";
+  if (steerText !== undefined) {
+    if (!(yield* effects.steer(input.sessionId, steerText))) return "busy";
     yield* markSteered(id, input);
 
     return "delivered";
@@ -153,7 +154,7 @@ const deliverInput = Effect.fn("Constellation.deliverLocalInput")(function* (
   if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return "skipped";
   const turn = startedTurn(result.envelopes.map((e) => e.event));
 
-  if (turn !== undefined) yield* effects.runTurn(turn, input.text);
+  if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn");
 
   return "delivered";
 });
@@ -191,140 +192,6 @@ const markSteered = Effect.fnUntraced(function* (id: ConstellationId, input: Pen
     },
   });
 });
-
-const digest = Effect.fn("Constellation.deliverDigest")(function* (id: ConstellationId) {
-  const store = yield* EventStore;
-  const effects = yield* ConstellationSessionEffects;
-  const owner = yield* ConstellationOwner;
-  const leadSessionId = (yield* store.model).constellations.get(id)?.graph.leadSessionId;
-  const canSteer = leadSessionId === undefined ? false : yield* effects.canSteer(leadSessionId);
-  // The runner's clock, so a slot stall reads the same here as when its wake was armed.
-  const clock = yield* Clock.currentTimeMillis;
-
-  const result = yield* store.commit({
-    commandId: null,
-    decide: (model) =>
-      Effect.gen(function* () {
-        const graph = model.constellations.get(id);
-
-        if (
-          graph === undefined ||
-          graph.graph.hostId !== owner ||
-          graph.graph.state !== "running" ||
-          graph.handoverRequest !== null
-        )
-          return [];
-        const record = model.sessions.get(graph.graph.leadSessionId);
-
-        const audit = dueAudit(graph, model.sessions, {
-          hostId: owner,
-          resources: model.hostResources ?? emptyResources(),
-          now: clock,
-        });
-
-        if (
-          record === undefined ||
-          (graph.graph.pendingNotifications.length === 0 && audit === null)
-        )
-          return [];
-        const now = new Date().toISOString();
-        const working = record.turns.find((t) => t.status === "working");
-        const items = graph.graph.pendingNotifications.map((n) => n.id);
-
-        // A working Lead whose Harness can steer hears the digest inside its live Turn.
-        if (working !== undefined && canSteer && (yield* leadSteerable(store, graph, record))) {
-          const session = decideSession(record, {
-            type: "turn.steer",
-            canSteer,
-            takesAttachments: true,
-          });
-
-          if (session.rejection !== null) return [];
-
-          return yield* journal(
-            graph,
-            {
-              type: "notified",
-              leadSessionId: record.session.id,
-              turnId: working.id,
-              items,
-              turnEvents: session.events,
-              steered: true,
-              audit,
-            },
-            now
-          );
-        }
-
-        const turn = newTurn(
-          record.session,
-          digestPrompt(graph, audit),
-          now,
-          undefined,
-          TurnTrigger.cases.ConstellationDigest.make({ constellationId: id })
-        );
-
-        if (!takesDelivery(record, turn)) return [];
-        const session = decideSession(record, { type: "turn.send", turn });
-
-        return yield* journal(
-          graph,
-          {
-            type: "notified",
-            leadSessionId: turn.sessionId,
-            turnId: turn.id,
-            items,
-            turnEvents: session.events,
-            audit,
-          },
-          now
-        );
-      }),
-  });
-
-  if (!Predicate.isTagged(result, "Committed") || result.envelopes.length === 0) return false;
-  const events = result.envelopes.map((e) => e.event);
-  const turn = startedTurn(events);
-
-  if (turn !== undefined) {
-    yield* effects.runTurn(turn, turn.prompt);
-
-    return true;
-  }
-
-  const notified = events.find((e) => Predicate.isTagged(e, "LeadNotified"));
-  const record = (yield* store.model).constellations.get(id);
-
-  if (notified !== undefined && record !== undefined)
-    yield* effects.steer(notified.leadSessionId, steeredDigestPrompt(record, notified));
-
-  return true;
-});
-
-/** A Lead carrying a Gate Attempt hears digests only once that Attempt's brief has a receipt. */
-const leadSteerable = Effect.fnUntraced(function* (
-  store: EventStore["Service"],
-  graph: ConstellationRecord,
-  record: SessionRecord
-) {
-  const attempt = graph.graph.attempts.findLast(
-    (a) => a.sessionId === record.session.id && a.state !== "accepted"
-  );
-
-  return attempt === undefined || (yield* startupReceipted(store, attempt.id));
-});
-
-const journal = (
-  graph: ConstellationRecord,
-  input: Extract<ConstellationJournalInput, { type: "notified" }>,
-  now: string
-) => {
-  const decision = decideConstellationJournal(graph, input, journalContext(graph, now));
-
-  return decision.rejection === null
-    ? Effect.succeed(decision.events)
-    : Effect.fail(decision.rejection);
-};
 
 const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
   id: ConstellationId,
@@ -410,7 +277,7 @@ const nudge = Effect.fn("Constellation.nudgeSilentWorker")(function* (
   if (Predicate.isTagged(result, "Committed")) {
     const turn = startedTurn(result.envelopes.map((e) => e.event));
 
-    if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt);
+    if (turn !== undefined) yield* effects.runTurn(turn, turn.prompt, "new-turn");
   }
 });
 
@@ -460,15 +327,6 @@ export const deliverLocalInput = (id: ConstellationId, input: PendingInput) =>
       if (result !== "busy") return;
       mode = "send";
     }
-  });
-
-/** True when a digest committed; a busy or paused Lead leaves the window due. */
-export const deliverDigest = (id: ConstellationId) =>
-  Effect.gen(function* () {
-    const store = yield* EventStore;
-    const sessionId = (yield* store.model).constellations.get(id)?.graph.leadSessionId;
-
-    return sessionId === undefined ? false : yield* serialInput(sessionId, digest(id));
   });
 
 export const nudgeSilentWorker = (

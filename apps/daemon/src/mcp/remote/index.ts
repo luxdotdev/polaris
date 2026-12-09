@@ -149,8 +149,21 @@ export const remoteSummary = Effect.fn("remote.summary")(function* (
   ports: RemotePorts,
   caller: RemoteCaller
 ) {
+  const harnesses = (yield* ports.harnesses()).filter((harness) => harness.ready);
+
+  const withModels = yield* Effect.forEach(harnesses, (harness, index) =>
+    Effect.map(ports.models(harness.kind, false), (models) => ({
+      kind: harness.kind,
+      isDefault: index === 0,
+      models: models.slice(0, REMOTE_SUMMARY_MAX_MODELS),
+    }))
+  );
+
   const model = yield* ports.store.model;
-  const sessions = [...model.sessions.values()].map((record) => record.session);
+
+  const sessions = [...model.sessions.values()].flatMap(({ session }) =>
+    ports.store.memoryPrivacy.exposed(session.id) ? [] : [session]
+  );
 
   const lastUsed = new Map<string, string>();
 
@@ -174,16 +187,6 @@ export const remoteSummary = Effect.fn("remote.summary")(function* (
         Number(startedBy(b.starter, caller.agent)) - Number(startedBy(a.starter, caller.agent)) ||
         b.updatedAt.localeCompare(a.updatedAt)
     );
-
-  const harnesses = (yield* ports.harnesses()).filter((harness) => harness.ready);
-
-  const withModels = yield* Effect.forEach(harnesses, (harness, index) =>
-    Effect.map(ports.models(harness.kind, false), (models) => ({
-      kind: harness.kind,
-      isDefault: index === 0,
-      models: models.slice(0, REMOTE_SUMMARY_MAX_MODELS),
-    }))
-  );
 
   return new RemoteHostSummary({
     version: ports.version,

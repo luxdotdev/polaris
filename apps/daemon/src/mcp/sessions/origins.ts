@@ -16,6 +16,7 @@ import { pairingVisibility, type PairingVisibility } from "../../constellation/s
 import type { Blamed, Origins } from "../../origins/index.ts";
 import type { ServiceError } from "../../services.ts";
 import type { EventStore } from "../../store/EventStore.ts";
+import { type SessionReadAccess, readWithSessionPrivacy } from "../../sharedMemory/crossSession.ts";
 
 export type OriginsQuery =
   | {
@@ -111,10 +112,32 @@ const sessionHead = (origin: OriginSession, session: AgentSession | undefined) =
     ...(session?.worktreeId == null ? [] : ["in a Worktree"]),
   ].join(" · ");
 
+const describeTurn = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  sessionId: SessionId,
+  origin: OriginSession["turns"][number],
+  items: ReadonlyArray<TurnItem>,
+  privacy: SessionReadAccess
+) {
+  const { turnId, time, prompt } = origin;
+  const turn = yield* store.readTurn({ sessionId, turnId });
+  const reply = finalReply(items);
+  const number = turn === null ? "Turn" : `Turn ${turn.index + 1}`;
+
+  if (prompt.trim() !== "" || (reply !== null && reply.trim() !== "")) privacy.copies(sessionId);
+
+  return [
+    `  - ${number} · ${turnId} · ${when(time)}`,
+    `    prompt: "${excerpt(prompt)}"`,
+    ...(reply === null ? [] : [`    reply: "${excerpt(reply)}"`]),
+  ];
+});
+
 /** The sessions with their newest Turns: number, id, time, prompt and final reply. */
 const describeSessions = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   sessions: ReadonlyArray<OriginSession>,
+  privacy: SessionReadAccess,
   linesOf: (sessionId: SessionId) => string | null
 ) {
   const model = yield* store.model;
@@ -138,15 +161,16 @@ const describeSessions = Effect.fnUntraced(function* (
 
     if (earlier > 0) blocks.push(`  (${earlier} earlier Turns of it also wrote them)`);
 
-    for (const { turnId, time, prompt } of turnsOf(origin)) {
-      const turn = yield* store.readTurn({ sessionId: origin.sessionId, turnId });
-      const reply = finalReply(items.get(turnId) ?? []);
-      const number = turn === null ? "Turn" : `Turn ${turn.index + 1}`;
-
-      blocks.push(`  - ${number} · ${turnId} · ${when(time)}`, `    prompt: "${excerpt(prompt)}"`);
-
-      if (reply !== null) blocks.push(`    reply: "${excerpt(reply)}"`);
-    }
+    for (const source of turnsOf(origin))
+      blocks.push(
+        ...(yield* describeTurn(
+          store,
+          origin.sessionId,
+          source,
+          items.get(source.turnId) ?? [],
+          privacy
+        ))
+      );
   }
 
   if (sessions.length > shown.length)
@@ -164,13 +188,22 @@ const nextHint = (sessions: ReadonlyArray<OriginSession>) => {
 };
 
 /** The sessions the caller may read, and a line for those a running paired review holds from it. */
-const readable = (visibility: PairingVisibility, sessions: ReadonlyArray<OriginSession>) => {
-  const shown = sessions.filter((origin) => !visibility.hidesSession(origin.sessionId));
-  const held = sessions.length - shown.length;
+const readable = (
+  visibility: PairingVisibility,
+  privacy: SessionReadAccess,
+  sessions: ReadonlyArray<OriginSession>
+) => {
+  const visible = sessions.filter((origin) => !privacy.hides(origin.sessionId));
+  const shown = visible.filter((origin) => !visibility.hidesSession(origin.sessionId));
+  const held = visible.length - shown.length;
+
+  for (const origin of shown.slice(0, SESSIONS_SHOWN))
+    if (origin.turns.length > 0) privacy.copies(origin.sessionId);
   const reviews = visibility.sides.map((side) => side.review).join(", ");
 
   return {
     shown,
+    none: visible.length === 0,
     held:
       held === 0
         ? []
@@ -224,23 +257,26 @@ const forLines = Effect.fnUntraced(function* (
   const first = blamed.lines[0]!.line;
   const last = blamed.lines.at(-1)!.line;
 
-  const { shown, held } = readable(visibility, matched.sessions);
+  return yield* readWithSessionPrivacy(store, caller.id, (privacy) =>
+    Effect.gen(function* () {
+      const { shown, held, none } = readable(visibility, privacy, matched.sessions);
 
-  const body =
-    matched.sessions.length === 0
-      ? [NONE_HERE]
-      : [
-          `Origins: the Agent Sessions on this Host that wrote these lines, with their Turns:`,
-          ...(yield* describeSessions(store, shown, sessionLines(matched.lines))),
-          ...held,
-          ...nextHint(shown),
-        ];
+      const body = none
+        ? [NONE_HERE]
+        : [
+            `Origins: the Agent Sessions on this Host that wrote these lines, with their Turns:`,
+            ...(yield* describeSessions(store, shown, privacy, sessionLines(matched.lines))),
+            ...held,
+            ...nextHint(shown),
+          ];
 
-  return OriginsOutcome.Text({
-    text: [`${path} lines ${first}-${last}`, "Commits:", ...commitLines(blamed), ...body].join(
-      "\n"
-    ),
-  });
+      return OriginsOutcome.Text({
+        text: [`${path} lines ${first}-${last}`, "Commits:", ...commitLines(blamed), ...body].join(
+          "\n"
+        ),
+      });
+    })
+  );
 });
 
 const forCommit = Effect.fnUntraced(function* (
@@ -251,19 +287,23 @@ const forCommit = Effect.fnUntraced(function* (
   sha: string
 ) {
   const sessions = yield* origins.forCommit(caller.workspaceId, sha);
-  const { shown, held } = readable(visibility, sessions);
 
-  const body =
-    sessions.length === 0
-      ? [NONE_HERE.replace("these lines", "the lines this commit added")]
-      : [
-          `Origins: the Agent Sessions on this Host that wrote lines this commit added, with their Turns:`,
-          ...(yield* describeSessions(store, shown, () => null)),
-          ...held,
-          ...nextHint(shown),
-        ];
+  return yield* readWithSessionPrivacy(store, caller.id, (privacy) =>
+    Effect.gen(function* () {
+      const { shown, held, none } = readable(visibility, privacy, sessions);
 
-  return OriginsOutcome.Text({ text: [`Commit ${sha}`, ...body].join("\n") });
+      const body = none
+        ? [NONE_HERE.replace("these lines", "the lines this commit added")]
+        : [
+            `Origins: the Agent Sessions on this Host that wrote lines this commit added, with their Turns:`,
+            ...(yield* describeSessions(store, shown, privacy, () => null)),
+            ...held,
+            ...nextHint(shown),
+          ];
+
+      return OriginsOutcome.Text({ text: [`Commit ${sha}`, ...body].join("\n") });
+    })
+  );
 });
 
 export const sessionOriginTools = (

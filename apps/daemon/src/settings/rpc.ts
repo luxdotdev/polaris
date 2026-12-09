@@ -9,6 +9,8 @@ import {
   AutoArchiveSettings,
   IdleCompactionSettings,
   SuggestedReplySettings,
+  SHARED_MEMORY_ENABLED_KEY,
+  NotGranted,
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
 import { authorizeSetting } from "./authority.ts";
@@ -138,6 +140,13 @@ export const settingsAccessAt = (path: () => string) =>
     ) {
       const { key, value, ifUnset } = input;
       const scope = input.scope ?? "host";
+
+      if (scope === "host" && key === SHARED_MEMORY_ENABLED_KEY && !user)
+        return yield* new NotGranted({
+          what: "settings.set",
+          needed: null,
+          reason: "Change shared memory from a Desktop App enrolled on this host.",
+        });
       const caller = actor.kind === "agentSession" ? actor.sessionId : undefined;
       const before = yield* read(key, scope, caller);
       yield* authorizeSetting(

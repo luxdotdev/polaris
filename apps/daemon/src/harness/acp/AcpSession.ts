@@ -606,7 +606,7 @@ export const openSession = (
         emit(HarnessEvent.TurnEnded({ turnId, ...end }));
       });
 
-    let preamblePending = true;
+    let preamble: P.PromptBlock[] = [{ type: "text", text: polaris.context }];
 
     const runPrompt = (
       input: TurnInput,
@@ -617,9 +617,8 @@ export const openSession = (
         if (!ready || shuttingDown)
           return endTurn(input.turnId, { status: "interrupted", error: null });
 
-        const context = preamblePending ? [{ type: "text" as const, text: polaris.context }] : [];
-
-        preamblePending = false;
+        const context = preamble;
+        preamble = [];
         emit(HarnessEvent.TurnStarted({ turnId: input.turnId, prompt: input.prompt }));
 
         return agent.conn

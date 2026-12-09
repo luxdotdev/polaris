@@ -16,6 +16,7 @@ import {
   type SearchOptions,
 } from "./history.ts";
 import { readTranscript } from "./read.ts";
+import { readWithSessionPrivacy } from "../../sharedMemory/crossSession.ts";
 import { WaitOutcome, waitForCommand } from "./wait.ts";
 import { SecretOutcome, type SecretRequestInput } from "../../secrets/requests.ts";
 
@@ -104,6 +105,7 @@ export interface SessionTools {
   readonly vulnerabilities?: VulnerabilitySessionTools;
   /** The session's Turns as text; null when this Daemon doesn't hold the session. */
   readonly transcript: (
+    caller: SessionId,
     sessionId: SessionId,
     options: TranscriptOptions
   ) => Effect.Effect<string | null, ServiceError>;
@@ -156,6 +158,15 @@ export const sessionTools = (
   ...history(store),
   requestSecret,
   notify: notifications.notify,
-  transcript: (sessionId, options) => readTranscript(store, sessionId, options),
+  transcript: (caller, sessionId, options) =>
+    readWithSessionPrivacy(store, caller, ({ hides, copies }) => {
+      if (hides(sessionId)) return Effect.succeed(null);
+
+      return Effect.map(readTranscript(store, sessionId, options), (transcript) => {
+        if (transcript?.hasContent === true) copies(sessionId);
+
+        return transcript?.text ?? null;
+      });
+    }),
   waitForCommand: (sessionId, options) => waitForCommand(store, sessionId, options),
 });

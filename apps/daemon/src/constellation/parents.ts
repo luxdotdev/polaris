@@ -181,7 +181,7 @@ export const acceptedDependencyClaims = (graph: Constellation, deps: ReadonlyArr
 
   return graph.attempts.flatMap((attempt) =>
     attempt.state === "accepted" && attempt.claim !== null && ids.has(attempt.taskId)
-      ? [{ taskId: attempt.taskId, claim: attempt.claim }]
+      ? [{ taskId: attempt.taskId, claim: attempt.claim, attempt }]
       : []
   );
 };

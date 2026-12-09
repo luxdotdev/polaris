@@ -30,9 +30,12 @@ import {
 import { Context, Effect, Layer, Option, Stream, Predicate } from "effect";
 import type { Rpc } from "effect/rpc";
 import { actorOf as connectionActorOf } from "../transport/actor.ts";
+import { deviceOf } from "../linkedDevices/connection.ts";
 import { actorOf, pairingOf } from "../extensions/connection.ts";
 import { RequestShare, teammateOf } from "../shares/connection.ts";
 import { Engine } from "./Engine.ts";
+import { hasMemoryOwnerAuthority } from "../sharedMemory/ownerApproval.ts";
+import { isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { hostItemsFor, sessionItemsFor } from "./limitedCompat.ts";
 import { actorHostItemsFor, actorSessionItemsFor, actorTurnPageFor } from "./actorCompat.ts";
 import { planHostItemsFor, planSessionItemsFor } from "./planCompat.ts";
@@ -121,6 +124,15 @@ export const dispatchForClient = (
       actor: share?.actor ?? actorOf(client),
       extensionGrant: share?.grant ?? pairingOf(client)?.grant ?? null,
       shareRole: share?.role ?? null,
+      memoryOwner:
+        Predicate.isTagged(command, "RespondToApproval") && isMemoryDecision(command.requestId)
+          ? () =>
+              share === null &&
+              pairingOf(client) === null &&
+              teammateOf(client) === null &&
+              deviceOf(client) === null &&
+              hasMemoryOwnerAuthority(client.annotations)
+          : undefined,
     });
   });
 

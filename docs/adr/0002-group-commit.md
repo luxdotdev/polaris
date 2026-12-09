@@ -19,3 +19,7 @@ The microtask is what makes batching free when idle: it runs once the fibers run
 - A duplicate command id within one batch is answered from the batch's own receipts, since they are not yet visible in SQL.
 - If a batch's transaction fails, nothing of it was written; its commands are retried one by one, so one bad command (or a transient error) only fails itself.
 - The Quint spec models this as `commitBatch` (`packages/spec/polaris.qnt`); the model-based tests in `apps/daemon/src/verification/` check the real store against it.
+
+## Committed privacy authorization (ENG-1278)
+
+An agent control command with a privacy admission check is a batch boundary. Flush preceding commands first, then check admission before reading even a receipt. This lets the check see the durable fence and historical Share membership written by earlier commands, rather than making it authorize against staged projections. The guarded command and permission check share the writer lock with Share publication. Ordinary commits still group, and only the guarded command commits by itself.

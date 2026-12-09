@@ -2,14 +2,97 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { ApprovalDecision, SessionId, TurnId, TurnItem } from "@polaris/protocol";
-import { Effect, Stream } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { harnessBinary } from "../availability/probe.ts";
 import { DesktopMcp } from "../desktop/service.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
-import { FX } from "./harnesses.ts";
-import { fakeBinary } from "./testing/harness.ts";
+import { polarisInstructions } from "../../constellation/skills/preamble.ts";
+import { COPILOT, FX } from "./harnesses.ts";
+import { collect, fakeBinary } from "./testing/harness.ts";
+
+const promptText = Schema.decodeUnknownSync(
+  Schema.Array(Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }))
+);
+
+test.each([
+  ["fresh fx", FX, null],
+  ["resumed fx", FX, "saved-acp-session"],
+  ["fresh Copilot", COPILOT, null],
+] as const)(
+  "ACP does not embed Shared Memory in the authored message: %s",
+  async (_name, harness, resumeCursor) => {
+    const fake = fakeBinary({
+      initialize: {
+        protocolVersion: 1,
+        agentCapabilities: { sessionCapabilities: { resume: {} } },
+      },
+    });
+
+    const markdown = "## Synthetic reference\nFixture ID: M-016";
+    const prompts = ["Run the check", "Continue"] as const;
+
+    try {
+      const started = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const driver = yield* makeAcpDriver({ harness, binaryPath: () => fake.binary });
+
+            const session = yield* driver.open({
+              sessionId: SessionId.make("startup-memory"),
+              cwd: fake.dir,
+              permissionMode: "supervised",
+              model: null,
+              effort: null,
+              resumeCursor,
+              sharedMemoryStartup: {
+                turnId: TurnId.make("memory-0"),
+                read: Effect.succeed(markdown),
+              },
+            });
+
+            const { events, waitFor } = collect(session);
+
+            for (const [i, prompt] of prompts.entries()) {
+              yield* session.sendTurn({
+                turnId: TurnId.make(`memory-${i}`),
+                prompt,
+                attachments: [],
+                model: null,
+                effort: null,
+              });
+              yield* Effect.promise(() => waitFor("TurnEnded", i + 1));
+            }
+
+            return events.filter(HarnessEvent.$is("TurnStarted")).map((event) => event.prompt);
+          })
+        ).pipe(Effect.timeout("4 seconds"))
+      );
+
+      if (resumeCursor !== null) expect(fake.methods()).toContain("session/resume");
+
+      const actual = fake
+        .received()
+        .flatMap((message) =>
+          message.method === "session/prompt" ? [promptText(message.params?.prompt)] : []
+        );
+
+      expect(actual).toHaveLength(2);
+      const [first, second] = actual;
+
+      expect(first).toEqual([
+        { type: "text", text: polarisInstructions({}) },
+        { type: "text", text: prompts[0] },
+      ]);
+      expect(JSON.stringify(fake.received())).not.toContain("Fixture ID: M-016");
+      expect(second).toEqual([{ type: "text", text: prompts[1] }]);
+      expect(started).toEqual([...prompts]);
+    } finally {
+      fake.remove();
+    }
+  }
+);
 
 const binary = harnessBinary("fx", process.env);
 

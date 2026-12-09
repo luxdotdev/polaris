@@ -137,6 +137,12 @@ _Avoid_: Project, folder, repo (when meaning the registered directory)
 One durable conversation with one Harness in one Workspace, as supervised by Polaris; it outlives the Harness process and Daemon restarts, and never changes Harness.
 _Avoid_: Thread, chat, run
 
+**Shared Memory** (experimental):
+The collection of Lessons available to the user's Agent Sessions across Harnesses on one Host.
+
+**Lesson** (experimental):
+A durable preference, correction, decision, or verified discovery that can guide later work. Its scope is a Workspace or the whole Host.
+
 **Starter**:
 Who started an Agent Session: the user, another Agent Session, an Extension, a Remote Agent, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget.
 _Avoid_: Origin (that is the session that wrote code), parent (that is a Subagent's or a Task's), creator, requester

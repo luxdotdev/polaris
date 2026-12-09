@@ -387,12 +387,25 @@ export const stepLogbook = (fold: LogbookFold, envelope: LogbookEvent): LogbookS
 };
 
 /** Fold a whole log, oldest first. */
-export const foldLogbook = (envelopes: Iterable<LogbookEvent>) => {
+export const foldLogbook = (
+  envelopes: Iterable<LogbookEvent>,
+  observe?: (
+    before: ConstellationRecord,
+    envelope: LogbookEvent,
+    entries: ReadonlyArray<LogbookEntry>,
+    after: ConstellationRecord
+  ) => void
+) => {
   let fold = emptyLogbook;
   const entries: Array<LogbookEntry> = [];
 
   for (const envelope of envelopes) {
     const step = stepLogbook(fold, envelope);
+
+    const after = step.fold.record;
+
+    if (observe !== undefined && after !== undefined)
+      observe(fold.record ?? after, envelope, step.entries, after);
     fold = step.fold;
     entries.push(...step.entries);
   }

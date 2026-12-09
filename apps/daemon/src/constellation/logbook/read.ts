@@ -1,12 +1,14 @@
 /** Reading a Logbook from the store: one page, or a feed of pages as it grows. */
-import type { ConstellationFinding, LogbookPage } from "@polaris/protocol";
+import { type ConstellationFinding, type LogbookEntry, type LogbookPage } from "@polaris/protocol";
 import { Effect, Predicate, Stream } from "effect";
 import type { ConstellationBinding } from "../../engine/constellation.inputs.ts";
 import { type ConstellationRecord, graphEvent } from "../../store/constellation.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import { finding, refusal } from "../decision.ts";
 import { foldLogbook, type LogbookEvent, type LogbookFold, stepLogbook } from "./fold.ts";
-import { logbookPage, logbookRefusal, type LogbookScope } from "./page.ts";
+import { withWorkerText } from "../statusPrivacy.ts";
+import { projectEntry } from "./privacy.ts";
+import { inScope, logbookPage, logbookRefusal, type LogbookScope } from "./page.ts";
 
 type Store = EventStore["Service"];
 
@@ -34,7 +36,8 @@ const admit = (
 const folded = Effect.fn("Logbook.fold")(function* (
   store: Store,
   binding: ConstellationBinding,
-  scope: LogbookScope
+  scope: LogbookScope,
+  observe?: Parameters<typeof foldLogbook>[1]
 ) {
   const model = yield* store.model;
   const record = yield* admit(binding, model.constellations.get(scope.constellationId), scope);
@@ -59,19 +62,53 @@ const folded = Effect.fn("Logbook.fold")(function* (
       : [{ sequence: envelope.sequence, occurredAt: envelope.occurredAt, event }];
   });
 
-  return { ...foldLogbook(events), cut: model.sequence, sessions: model.sessions };
+  return { ...foldLogbook(events, observe), cut: model.sequence, sessions: model.sessions };
 });
 
 /** One page: every Attempt boundary, and the entries after `scope.since`. */
 export const readLogbook = Effect.fn("Logbook.read")(function* (
   store: Store,
   binding: ConstellationBinding,
-  scope: LogbookScope
+  scope: LogbookScope,
+  observe?: Parameters<typeof foldLogbook>[1]
 ) {
-  const { fold, entries, cut, sessions } = yield* folded(store, binding, scope);
+  const { fold, entries, cut, sessions } = yield* folded(store, binding, scope, observe);
 
   return logbookPage(fold, entries, scope, cut, sessions);
 });
+
+/** Admit only rows in the page, preserving the source at the event that wrote each row. */
+const boundPage = (store: Store, binding: ConstellationBinding, scope: LogbookScope) =>
+  withWorkerText(store, binding, (allow) => {
+    const projected: Array<LogbookEntry> = [];
+
+    const observe: Parameters<typeof foldLogbook>[1] =
+      allow === undefined
+        ? undefined
+        : (before, { event }, entries, after) => {
+            for (const entry of inScope(entries, scope))
+              projected.push(projectEntry(allow, before, after, event, entry));
+          };
+
+    const result = Effect.map(
+      folded(store, binding, scope, observe),
+      ({ fold, entries, cut, sessions }) => ({
+        fold,
+        cut,
+        page: logbookPage(fold, allow === undefined ? entries : projected, scope, cut, sessions),
+      })
+    );
+
+    return allow === undefined
+      ? result
+      : result.pipe(Effect.mapError((error) => refusal(undefined, error.findings)));
+  });
+
+export const readBoundLogbook = (
+  store: Store,
+  binding: ConstellationBinding,
+  scope: LogbookScope
+) => Effect.map(boundPage(store, binding, scope), (start) => start.page);
 
 /** What a boundary list looks like, to tell whether a later one differs. */
 const boundaryKey = (page: LogbookPage) =>
@@ -94,14 +131,15 @@ export const subscribeLogbook = (
           graphEvent(item.envelope.event)?.constellationId === scope.constellationId,
       });
 
-      const start = yield* folded(store, binding, scope);
-      const first = logbookPage(start.fold, start.entries, scope, start.cut, start.sessions);
+      const start = yield* boundPage(store, binding, scope);
+      const first = start.page;
 
       // One consumer drains this stream in order, so the fold it carries is kept here.
       let fold: LogbookFold = start.fold;
       let boundaries = boundaryKey(first);
 
       const next = Effect.fn("Logbook.next")(function* (envelope: LogbookEvent) {
+        const before = fold.record;
         const step = stepLogbook(fold, envelope);
         fold = step.fold;
 
@@ -113,7 +151,23 @@ export const subscribeLogbook = (
         const model = yield* store.model;
 
         // Only what this event added, and still nothing at or before a `since` ahead of the log.
-        const page = logbookPage(fold, step.entries, scope, envelope.sequence, model.sessions);
+        const entries = inScope(step.entries, scope);
+
+        const page = yield* withWorkerText(store, binding, (allow) =>
+          Effect.sync(() =>
+            logbookPage(
+              fold,
+              allow === undefined || record === undefined
+                ? entries
+                : entries.map((row) =>
+                    projectEntry(allow, before ?? record, record, envelope.event, row)
+                  ),
+              scope,
+              envelope.sequence,
+              model.sessions
+            )
+          )
+        );
 
         const key = boundaryKey(page);
 

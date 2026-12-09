@@ -295,7 +295,8 @@ module polaris {
         else Refuse
       | Respond(x) =>
         // First answer wins: a request no longer pending is rejected.
-        if (v.pending.contains(x.req))
+        if (v.pending.contains(x.req)
+          and (x.req != "memory" or (client == "mac" and v.turn == "working" and not(v.stopAsked))))
           Accept([ApprovalResolved({ req: x.req, by: client })].concat(backToWork(v, x.req)))
         else Refuse
       | Archive(_) =>
@@ -356,7 +357,7 @@ module polaris {
   pure def decideHarness(v: SessionView, ev: HarnessEvent, turn: int): List[EventKind] =
     match ev {
       | HRequest(r) =>
-        if (v.state == "archived" or not(RECORDS_LATE_REQUESTS or inFlight(v, turn))) []
+        if (v.state == "archived" or not(RECORDS_LATE_REQUESTS or inFlight(v, turn)) or (r == "memory" and v.stopAsked)) []
         else
           [ApprovalRequested(r)].concat(
             if (v.state != "needs-you") [StateChanged("needs-you")] else []
@@ -2002,6 +2003,216 @@ module fork_permission_mode {
     .expect(s.rejected and s.childMode == "")
   run compatibleForkInheritsLatestModeTest = init.then(setMode("plan")).then(setMode("auto")).then(fork(fxRefusals))
     .expect(not(s.rejected) and s.childMode == "auto")
+}
+
+// Content-free durable metadata, serialized with Share publication and Fork creation (ENG-1278).
+module shared_memory_privacy {
+  type State = {
+    fenced: Set[int], shared: Set[int], published: Set[int], previouslyShared: Set[int], opened: Set[int],
+    resultStates: Set[int], resultText: Set[int], controlReceipts: Set[int], descriptionAuthor: int, declineAuthor: int,
+    enabled: bool, childExists: bool, childHasAncestor: bool, childContextContainsLesson: bool, refused: bool
+  }
+  var s: State
+  def lineage(id: int): Set[int] = if (id == 1 and s.childHasAncestor) Set(0, 1) else Set(id)
+  def protected = if (s.fenced.contains(1)) s.fenced.union(lineage(1)) else s.fenced
+  def safety = protected.intersect(s.shared) == Set()
+    and protected.intersect(s.published) == Set()
+    and s.opened.subseteq(s.fenced)
+    and s.resultText.subseteq(s.fenced.intersect(s.resultStates))
+    and (not(s.childContextContainsLesson) or s.fenced.contains(1))
+
+  action init = s' = {
+    fenced: Set(), shared: Set(), published: Set(), previouslyShared: Set(), opened: Set(), enabled: true,
+    resultStates: Set(), resultText: Set(), controlReceipts: Set(), descriptionAuthor: -1, declineAuthor: -1,
+    childExists: false, childHasAncestor: false, childContextContainsLesson: false, refused: false
+  }
+
+  action expose(id: int, nonempty: bool): bool =
+    if (not(s.enabled) or s.previouslyShared.intersect(lineage(id)) != Set() or (id == 1 and not(s.childExists)))
+      s' = { ...s, refused: true }
+    else if (not(nonempty)) s' = { ...s, refused: false }
+    else s' = { ...s, fenced: s.fenced.union(Set(id)), opened: s.opened.union(Set(id)), refused: false }
+
+  // `targets` is the effective session coverage at commit, including graph expansion.
+  action share(targets: Set[int]): bool =
+    if (protected.intersect(targets) != Set() or (targets.contains(1) and not(s.childExists)))
+      s' = { ...s, refused: true }
+    else s' = { ...s, shared: s.shared.union(targets), published: s.published.union(targets),
+      previouslyShared: s.previouslyShared.union(targets), refused: false }
+
+  // An expired publication can be revived by the Host clock; membership expands the publication itself.
+  action expire = s' = { ...s, shared: Set() }
+  action expand(id: int): bool =
+    if (protected.contains(id)) s' = { ...s, refused: true }
+    else s' = { ...s, published: s.published.union(Set(id)),
+      previouslyShared: s.previouslyShared.union(Set(id)), refused: false }
+  action rollbackClock = s' = { ...s, shared: s.published }
+  action revoke(id: int): bool = s' = { ...s, shared: s.shared.exclude(Set(id)),
+    published: s.published.exclude(Set(id)) }
+  action fork = all {
+    not(s.childExists),
+    s' = { ...s, childExists: true, childHasAncestor: true, childContextContainsLesson: s.fenced.contains(0),
+      fenced: if (s.fenced.contains(0)) s.fenced.union(Set(1)) else s.fenced }
+  }
+  action startChild = all {
+    not(s.childExists),
+    s' = { ...s, childExists: true, childHasAncestor: true, refused: false }
+  }
+  action transfer =
+    if (s.fenced.contains(0) and s.previouslyShared.intersect(lineage(1)) != Set())
+      s' = { ...s, refused: true }
+    else s' = { ...s, childExists: true, refused: false,
+      childContextContainsLesson: s.childContextContainsLesson or s.fenced.contains(0),
+      fenced: if (s.fenced.contains(0)) s.fenced.union(Set(1)) else s.fenced }
+  action handover = transfer
+  action watch(hasLeadTurns: bool): bool = if (hasLeadTurns) transfer else s' = s
+  def crossSessionRefused(source: int, recipient: int): bool =
+    source != recipient and s.fenced.contains(source) and s.previouslyShared.intersect(lineage(recipient)) != Set()
+
+  action readSession(source: int, recipient: int, content: bool): bool =
+    if (crossSessionRefused(source, recipient)) s' = { ...s, refused: true }
+    else if (content and s.fenced.contains(source))
+      s' = { ...s, refused: false, fenced: s.fenced.union(Set(recipient)), opened: s.opened.union(Set(recipient)) }
+    else s' = { ...s, refused: false }
+
+  action controlSession(source: int, recipient: int): bool =
+    s' = { ...s, refused: crossSessionRefused(source, recipient) }
+
+  // 3 stands for a restricted recipient (external Starter lineage or Inspector). Only a nonempty attributed copy can carry a fence.
+  def deniedIngress(source: int, recipient: int, hasText: bool): bool =
+    hasText and source != recipient and s.fenced.contains(source) and
+      (recipient == 3 or crossSessionRefused(source, recipient))
+
+  def delivered(source: int, recipient: int, hasText: bool): State = {
+    val copiesPrivate = hasText and s.fenced.contains(source) and not(deniedIngress(source, recipient, hasText))
+    { ...s, refused: false, resultStates: s.resultStates.union(Set(recipient)),
+      resultText: if (copiesPrivate) s.resultText.union(Set(recipient)) else s.resultText,
+      fenced: if (copiesPrivate) s.fenced.union(Set(recipient)) else s.fenced }
+  }
+
+  // Local Start, Send, Steer and queue edits share the writer. A no-op edit writes only a receipt.
+  action dispatchControl(source: int, recipient: int, id: int, changes: bool, hasContent: bool): bool = {
+    if (source >= 0 and crossSessionRefused(recipient, source)) s' = { ...s, refused: true }
+    else if (s.controlReceipts.contains(id)) s' = { ...s, refused: false }
+    else if (changes and deniedIngress(source, recipient, hasContent)) s' = { ...s, refused: true }
+    else {
+      val deliveredState = if (changes) delivered(source, recipient, hasContent) else { ...s, refused: false }
+      s' = { ...deliveredState, controlReceipts: s.controlReceipts.union(Set(id)) }
+    }
+  }
+
+  // Projected deliveries retain safe assignment/review state even if their text cannot travel.
+  action deliverResult(source: int, recipient: int, hasText: bool): bool = s' = delivered(source, recipient, hasText)
+  action describe(source: int): bool = s' = { ...s, descriptionAuthor: source }
+  action deliverDescription(recipient: int): bool = deliverResult(s.descriptionAuthor, recipient, true)
+  action decline(author: int): bool = s' = { ...s, declineAuthor: author }
+  action deliverDecline(recipient: int): bool = deliverResult(s.declineAuthor, recipient, true)
+
+  // Owner input does not transfer a fence, but the generated brief can still copy the Navigator title.
+  action startNavigatorLead(fromNavigator: bool, includesNavigatorTitle: bool): bool = all {
+    not(s.childExists),
+    val copiesPrivate = (fromNavigator or includesNavigatorTitle) and s.fenced.contains(0)
+    if (copiesPrivate and s.previouslyShared.intersect(Set(0, 1)) != Set()) s' = { ...s, refused: true }
+    else s' = { ...s, childExists: true, childHasAncestor: true, childContextContainsLesson: copiesPrivate,
+      fenced: if (copiesPrivate) s.fenced.union(Set(1)) else s.fenced, refused: false }
+  }
+
+  action disable = s' = { ...s, enabled: false }
+  action restart = s' = { ...s, opened: Set() }
+
+  run emptyDoesNotFenceTest = init.then(expose(0, false)).then(share(Set(0)))
+    .expect(not(s.refused) and s.fenced == Set() and safety)
+  run shareWinsExposureTest = init.then(share(Set(0))).then(revoke(0)).then(expose(0, true))
+    .expect(s.refused and s.opened == Set() and safety)
+  run exposureWinsExpansionTest = init.then(expose(0, true)).then(fork).then(disable).then(restart)
+    .then(share(Set(1)))
+    .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run expiryAloneCannotAuthorizeExpansionTest = init.then(share(Set(2))).then(expire)
+    .then(expose(0, true)).then(expand(0)).then(rollbackClock)
+    .expect(s.refused and s.shared == Set(2) and safety)
+  run privateHandoverFencesSuccessorTest = init.then(expose(0, true)).then(handover).then(share(Set(1)))
+    .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run handoverCannotReusePreviouslySharedSuccessorTest = init.then(fork).then(share(Set(1))).then(revoke(1))
+    .then(expose(0, true)).then(handover)
+    .expect(s.refused and not(s.childContextContainsLesson) and safety)
+  run watchCopyFencesNavigatorTest = init.then(expose(0, true)).then(watch(true)).then(share(Set(1)))
+    .expect(s.refused and s.fenced == Set(0, 1) and safety)
+  run watchWithoutLeadTurnsDoesNotFenceTest = init.then(fork).then(expose(0, true)).then(watch(false))
+    .then(share(Set(1))).expect(not(s.refused) and s.fenced == Set(0) and safety)
+  run preExposureForkPinsContextTest = init.then(fork).then(expose(0, true)).then(share(Set(1)))
+    .expect(not(s.refused) and not(s.childContextContainsLesson) and safety)
+  run historicalStarterPrecludesExposureTest = init.then(share(Set(0))).then(revoke(0))
+    .then(startChild).then(expose(1, true)).expect(s.refused and s.fenced == Set() and safety)
+  run shareOfParentPrecludesExposureTest = init.then(fork).then(share(Set(0))).then(expose(1, true))
+    .expect(s.refused and s.fenced == Set() and safety)
+  run descendantExposureBlocksStarterShareTest = init.then(startChild).then(expose(1, true))
+    .then(restart).then(share(Set(0))).expect(s.refused and s.fenced == Set(1) and safety)
+    .then(share(Set(2))).expect(not(s.refused) and safety)
+  run descendantExposureBlocksExpansionAfterExpiryTest = init.then(share(Set(2))).then(expire)
+    .then(fork).then(expose(1, true)).then(expand(0)).then(rollbackClock)
+    .expect(s.refused and s.shared == Set(2) and s.fenced == Set(1) and safety)
+  run shareFirstWithholdsFencedReadAndControlTest = init.then(expose(0, true))
+    .then(share(Set(2))).then(revoke(2)).then(readSession(0, 2, true))
+    .expect(s.refused and s.fenced == Set(0)).then(controlSession(0, 2)).expect(s.refused and safety)
+  run historicalAncestorWithholdsFencedReadAndControlTest = init.then(share(Set(0))).then(revoke(0))
+    .then(startChild).then(expose(2, true)).then(readSession(2, 1, true))
+    .expect(s.refused and s.fenced == Set(2)).then(controlSession(2, 1)).expect(s.refused and safety)
+  run fencedReadFirstPreventsShareTest = init.then(expose(0, true)).then(readSession(0, 2, true))
+    .expect(not(s.refused) and s.fenced == Set(0, 2)).then(share(Set(2))).expect(s.refused and safety)
+  run metadataAndControlDoNotTransferFenceTest = init.then(expose(0, true)).then(readSession(0, 2, false))
+    .then(controlSession(0, 2)).then(share(Set(2))).expect(not(s.refused) and s.fenced == Set(0) and safety)
+  run sharedLeadStillHearsClaimStateTest = init.then(expose(0, true)).then(share(Set(2)))
+    .then(deliverResult(0, 2, true)).expect(s.resultStates.contains(2) and s.resultText == Set() and safety)
+  run questionOnlyWatchCanFenceNavigatorTest = init.then(startChild).then(expose(0, true))
+    .then(deliverResult(0, 1, true)).then(restart).then(share(Set(1)))
+    .expect(s.refused and s.resultText.contains(1) and safety)
+  run steerWithContentFencesBeforeReceiptAndShareTest = init.then(startChild).then(expose(0, true))
+    .then(dispatchControl(0, 1, 0, true, true)).then(restart).then(share(Set(1)))
+    .expect(s.refused and s.resultText == Set(1) and s.controlReceipts == Set(0) and safety)
+  run historicalShareRefusesQueueEditWithoutReceiptTest = init.then(expose(0, true))
+    .then(share(Set(2))).then(revoke(2)).then(dispatchControl(0, 2, 0, true, true))
+    .expect(s.refused and s.resultStates == Set() and s.controlReceipts == Set() and safety)
+  run unchangedQueueEditAndOwnerEditDoNotTransferFenceTest = init.then(expose(0, true))
+    .then(share(Set(2))).then(dispatchControl(0, 2, 0, false, true))
+    .expect(not(s.refused) and s.resultStates == Set() and s.controlReceipts == Set(0) and safety)
+    .then(dispatchControl(-1, 2, 1, true, true))
+    .expect(not(s.refused) and s.resultText == Set() and s.resultStates == Set(2) and safety)
+  run retryDoesNotRedeliverAfterSourceExposureTest = init.then(dispatchControl(0, 2, 0, true, true))
+    .then(expose(0, true)).then(share(Set(2))).then(dispatchControl(0, 2, 0, true, true))
+    .expect(not(s.refused) and s.resultText == Set() and s.controlReceipts == Set(0) and safety)
+  run receiptCannotBypassTargetFenceTest = init.then(dispatchControl(0, 2, 0, true, true))
+    .then(expose(2, true)).then(share(Set(0))).then(dispatchControl(0, 2, 0, true, true))
+    .expect(s.refused and s.controlReceipts == Set(0) and safety)
+  run externalProjectionKeepsAssignmentIdsTest = init.then(describe(0)).then(expose(0, true))
+    .then(deliverDescription(3)).expect(not(s.refused) and s.resultStates == Set(3) and s.resultText == Set() and safety)
+  run delayedDescriptionUsesOriginalAuthorTest = init.then(describe(0)).then(expose(0, true))
+    .then(disable).then(deliverDescription(2)).then(deliverResult(2, 1, true))
+    .expect(s.resultText == Set(1, 2) and s.fenced == Set(0, 1, 2) and safety)
+    .then(deliverResult(2, 3, true)).expect(s.resultStates.contains(3) and not(s.resultText.contains(3)) and safety)
+  run contentFreeResultStillAllowsShareTest = init.then(expose(0, true)).then(deliverResult(0, 2, false))
+    .then(share(Set(2))).expect(not(s.refused) and s.resultStates.contains(2) and s.resultText == Set() and safety)
+  run declineRetainsStateButWithholdsReasonFromSharedNavigatorTest = init.then(decline(0))
+    .then(share(Set(2))).then(expose(0, true)).then(deliverDecline(2))
+    .expect(s.resultStates.contains(2) and s.resultText == Set() and safety)
+  run privateDeclineFencesNavigatorButUserDeclineDoesNotTest = init.then(expose(0, true))
+    .then(decline(-1)).then(deliverDecline(2)).expect(s.fenced == Set(0) and safety)
+    .then(decline(0)).then(deliverDecline(2)).then(share(Set(2)))
+    .expect(s.refused and s.fenced == Set(0, 2) and safety)
+  run navigatorStartCommitsLeadAndFenceTogetherTest = init.then(expose(0, true))
+    .then(startNavigatorLead(true, false)).then(restart).then(share(Set(1)))
+    .expect(s.refused and s.childExists and s.childContextContainsLesson and safety)
+  run navigatorStartRefusalLeavesLeadAbsentTest = init.then(expand(1)).then(revoke(1))
+    .then(expose(0, true)).then(startNavigatorLead(true, false))
+    .expect(s.refused and not(s.childExists) and s.fenced == Set(0) and safety)
+  run explicitUserBriefDoesNotCopyNavigatorFenceTest = init.then(expose(0, true))
+    .then(startNavigatorLead(false, false)).then(share(Set(1)))
+    .expect(not(s.refused) and s.childExists and s.fenced == Set(0) and safety)
+  run generatedUserBriefWithNavigatorTitleFencesLeadTest = init.then(expose(0, true))
+    .then(startNavigatorLead(false, true)).then(share(Set(1)))
+    .expect(s.refused and s.childExists and s.fenced == Set(0, 1) and safety)
+  run generatedUserBriefWithNavigatorTitleRefusesPreviouslySharedLeadTest = init.then(expand(1))
+    .then(revoke(1)).then(expose(0, true)).then(startNavigatorLead(false, true))
+    .expect(s.refused and not(s.childExists) and s.fenced == Set(0) and safety)
 }
 
 // An argv-mode Harness keeps its process mode for the current Turn.
