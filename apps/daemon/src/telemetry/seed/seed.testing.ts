@@ -2,9 +2,13 @@
  * Shared fixture builders for `telemetry/seed` unit and slow tests (ENG-1393).
  */
 import { Database } from "bun:sqlite";
+import { join } from "node:path";
 import {
   AgentSession,
+  DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
   DomainEvent,
+  PRODUCT_TELEMETRY_SETTING_KEY,
+  type ProductTelemetrySettings,
   ReplyStats,
   SessionId,
   Turn,
@@ -12,8 +16,21 @@ import {
   TurnItem,
   WorkspaceId,
 } from "@polaris/protocol";
+import { hostSettings } from "../../settings/index.ts";
 import { EventJson } from "../../store/eventJson.ts";
 import { openUsageDb } from "../../usage/db.ts";
+
+export const persistSeedConsent = (
+  home: string,
+  overrides: Partial<ProductTelemetrySettings> = {}
+) =>
+  hostSettings(join(home, "host-settings.json")).set(PRODUCT_TELEMETRY_SETTING_KEY, {
+    ...DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+    noticeDismissedAt: "2026-12-09T12:00:00.000Z",
+    ...overrides,
+  });
+
+export const RELEASE_SEED_MAIN = "/$bunfs/root/polaris";
 
 export interface SeedFixturePaths {
   readonly stateDbPath: string;

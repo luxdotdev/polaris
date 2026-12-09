@@ -8,7 +8,7 @@ import { Schema } from "effect";
 import { runCommands } from "../../cli/index.ts";
 import { tempDir } from "../../platform/tempDir.testing.ts";
 import { parseSeedArgs, parseSeedDate, runTelemetryCommand, seedTelemetry } from "./index.ts";
-import { createSeedFixture } from "./seed.testing.ts";
+import { createSeedFixture, persistSeedConsent, RELEASE_SEED_MAIN } from "./seed.testing.ts";
 
 const NOW_MS = Date.parse("2026-12-09T12:30:00.000Z");
 
@@ -61,6 +61,80 @@ describe("telemetry seed argument and date parsing", () => {
     expect(printOnly.sinceHour).toBeNull();
     expect(printOnly.json).toBe(true);
   });
+});
+
+describe("telemetry seed upload consent", () => {
+  test.each([
+    {
+      name: "missing settings",
+      reason: "notice-pending",
+      choice: null,
+      source: false,
+      action: "Settings → Product telemetry",
+    },
+    {
+      name: "notice not seen",
+      reason: "notice-pending",
+      choice: { noticeDismissedAt: null },
+      source: false,
+      action: "Settings → Product telemetry",
+    },
+    {
+      name: "usage metrics off while crash reports are on",
+      reason: "user-disabled",
+      choice: { explicit: true, usageMetrics: false, crashReports: true },
+      source: false,
+      action: "Usage metrics",
+    },
+    {
+      name: "source build",
+      reason: "development-build",
+      choice: {},
+      source: true,
+      action: "release build",
+    },
+  ])(
+    "refuses $name without requesting registration or ingest",
+    async ({ reason, choice, source, action }) => {
+      const home = tempDir();
+      createSeedFixture({
+        stateDbPath: join(home, "state.sqlite"),
+        usageDbPath: join(home, "usage.sqlite"),
+      });
+
+      if (choice !== null) persistSeedConsent(home, choice);
+      const requests: Array<string> = [];
+
+      const request: TelemetryFetch = async (url) => {
+        requests.push(url);
+
+        return new Response(null, { status: 204 });
+      };
+
+      const main = Bun.main;
+
+      if (!source) Reflect.set(Bun, "main", RELEASE_SEED_MAIN);
+
+      try {
+        const result = await seedTelemetry({
+          sinceHour: "2026-12-07T00:00:00Z",
+          home,
+          env: {},
+          now: () => NOW_MS,
+          request,
+        });
+
+        expect(requests).toEqual([]);
+        expect(result).toMatchObject({ status: "blocked", reason });
+        expect(result.status === "blocked" && result.message).toContain(action);
+        expect(existsSync(join(home, "telemetry"))).toBe(false);
+
+        if (choice === null) expect(existsSync(join(home, "host-settings.json"))).toBe(false);
+      } finally {
+        if (!source) Reflect.set(Bun, "main", main);
+      }
+    }
+  );
 });
 
 describe("telemetry seed dry-run, read-only access, and DO_NOT_TRACK", () => {

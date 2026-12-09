@@ -36,6 +36,7 @@ export interface SeedSendOptions {
   readonly ledger: SeedLedger;
   readonly registrationStatePath: string;
   readonly now: () => number;
+  readonly checkConsent: () => string | null;
   readonly request?: TelemetryFetch;
   readonly reportUrl?: string;
   readonly registrationUrl?: string;
@@ -61,18 +62,22 @@ const defaultSleep = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-const observeStatus = (request: TelemetryFetch) => {
+const observeStatus = (request: TelemetryFetch, checkConsent: () => string | null) => {
   let status: number | null = null;
+  let blocked: string | null = null;
 
   const wrapped: TelemetryFetch = async (url, init): Promise<Response> => {
     status = null;
+    blocked = checkConsent();
+
+    if (blocked !== null) throw new Error(blocked);
     const response = await request(url, init);
     status = response.status;
 
     return response;
   };
 
-  return { fetch: wrapped, lastStatus: () => status };
+  return { fetch: wrapped, lastStatus: () => status, blocked: () => blocked };
 };
 
 const retryDelay = (attempt: number, retryAfterMs: number): number =>
@@ -118,6 +123,10 @@ const ensureRegistered = async (
       ctx.now,
       work
     );
+
+    const blocked = ctx.observed.blocked();
+
+    if (blocked !== null) return blocked;
 
     if (result.outcome === "accepted") {
       ctx.identity.markRegistered(keys.installationId);
@@ -192,6 +201,10 @@ const postReportWithRetries = async (
       true
     );
 
+    const blocked = ctx.observed.blocked();
+
+    if (blocked !== null) return { kind: "fatal", message: blocked };
+
     if (result.outcome === "accepted") return { kind: "accepted" };
 
     if (result.outcome === "discard") {
@@ -206,13 +219,9 @@ const postReportWithRetries = async (
       continue;
     }
 
-    if (result.outcome !== "retry") return { kind: "rejected" };
-
-    if (attempt === ctx.maxRetries) {
-      return { kind: "fatal", message: retryExhaustedMessage(ctx.observed.lastStatus()) };
+    if (result.outcome === "retry" && attempt < ctx.maxRetries) {
+      await ctx.sleep(retryDelay(attempt, result.retryAfterMs));
     }
-
-    await ctx.sleep(retryDelay(attempt, result.retryAfterMs));
   }
 
   return { kind: "fatal", message: retryExhaustedMessage(ctx.observed.lastStatus()) };
@@ -296,7 +305,7 @@ export const sendSeedReports = async (
   options: SeedSendOptions
 ): Promise<SeedSendResult> => {
   const keys = await options.identity.getOrCreate();
-  const observed = observeStatus(options.request ?? fetch);
+  const observed = observeStatus(options.request ?? fetch, options.checkConsent);
 
   const ctx: SendContext = {
     identity: options.identity,
