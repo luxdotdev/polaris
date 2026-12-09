@@ -18,6 +18,7 @@ import {
   type PlanStep,
 } from "./items.ts";
 import { plural } from "./format.ts";
+import type { RunSummary } from "./gitClauses.ts";
 import { type Entry, groupItems, runKind, runSummary, toolLabel } from "./runs.ts";
 
 /** Finished calls a plan-less well stacks above the current one. */
@@ -36,7 +37,7 @@ export interface Settled {
   /** Calls that ended, oldest first: failed ones included. */
   readonly finished: ReadonlyArray<ItemView>;
   /** The finished calls in words ("Read 3 files, ran 4 commands, 1 call failed"); null before any. */
-  readonly summary: string | null;
+  readonly summary: RunSummary | null;
 }
 
 export interface LiveWellView extends Settled {
@@ -176,14 +177,14 @@ export const callFailed = (item: ItemView): boolean => {
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-const summaryOf = (finished: ReadonlyArray<ItemView>): string | null => {
+const summaryOf = (finished: ReadonlyArray<ItemView>): RunSummary | null => {
   const failures = finished.filter(callFailed).length;
   const ok = finished.some((item) => runKind(item) !== null) ? runSummary(finished) : null;
   const failed = failures === 0 ? null : `${plural(failures, "call")} failed`;
 
-  if (ok === null) return failed === null ? null : capitalize(failed);
+  if (ok === null) return failed === null ? null : [{ kind: "text", text: capitalize(failed) }];
 
-  return failed === null ? ok : `${ok}, ${failed}`;
+  return failed === null ? ok : [...ok, { kind: "text", text: `, ${failed}` }];
 };
 
 const EMPTY: Settled = { finished: [], summary: null };

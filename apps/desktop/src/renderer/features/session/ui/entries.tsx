@@ -8,6 +8,7 @@ import { CheckIcon, cn, DisclosureChevron, PixelFailedIcon } from "@polaris/ui";
 import { useState } from "react";
 import { chooseCollapse, initialOpen } from "../model/collapse.ts";
 import { formatElapsed } from "../model/format.ts";
+import { summaryText } from "../model/gitClauses.ts";
 import type { Entry } from "../model/runs.ts";
 import type { SubagentCard } from "../model/subagents.ts";
 import { useElapsed } from "../hooks.ts";
@@ -16,6 +17,7 @@ import { DesktopRunRow } from "./computerUse/DesktopRunRow.tsx";
 import { LiveWell } from "./liveWell.tsx";
 import { Markdown } from "./markdown/index.tsx";
 import { useSessionTarget } from "./polarisTool/target.ts";
+import { SummaryLine } from "./runSummary.tsx";
 import { SourcesPill } from "./sources.tsx";
 import { StopSubagent } from "./subagentStop.tsx";
 
@@ -51,16 +53,21 @@ const Run = ({ entry, ctx }: { entry: Extract<Entry, { kind: "run" }>; ctx: Cont
 
   return (
     <div className="flex flex-col" data-testid="tool-run">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={toggle}
-        className="text-caption text-text-subtle hover:text-text-default flex h-6 min-w-0 cursor-default items-center gap-2 self-start"
-      >
-        <CheckIcon size={12} className="text-text-faint shrink-0" />
-        <span className="truncate">{entry.summary}</span>
-        <Chevron open={open} />
-      </button>
+      {/* The toggle lies under the line, so the PR link inside it stays its own control. */}
+      <div className="text-caption text-text-subtle hover:text-text-default relative flex h-6 max-w-full min-w-0 items-center gap-2 self-start">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={summaryText(entry.summary)}
+          onClick={toggle}
+          className="focus-visible:outline-starlight absolute inset-0 cursor-default rounded-[4px] focus-visible:outline-2"
+        />
+        <CheckIcon size={12} className="text-text-faint pointer-events-none shrink-0" />
+        <SummaryLine summary={entry.summary} />
+        <span className="pointer-events-none flex shrink-0">
+          <Chevron open={open} />
+        </span>
+      </div>
       {open ? (
         <div className="border-hairline mt-1 ml-1.5 flex flex-col gap-1.5 border-l pl-3.5">
           {entry.items.map((item) => (
