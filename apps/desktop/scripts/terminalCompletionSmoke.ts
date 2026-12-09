@@ -129,12 +129,13 @@ const flow = async (page: Page, name: string, first: boolean) => {
   await page.keyboard.type("git che");
   await popup(page).waitFor({ timeout: 10_000 });
 
-  const announced = await page
-    .getByTestId("terminal-drawer")
-    .locator('[role="status"][aria-live="polite"]')
-    .innerText();
-
-  assert.match(announced, /^checkout, command, 1 of \d+\./u);
+  const status = page.getByTestId("terminal-drawer").locator('[role="status"][aria-live="polite"]');
+  const ready = /^checkout, command, 1 of \d+\. Tab or Enter inserts it, Escape closes\.$/u;
+  await until("checkout announced and ready to insert", async () =>
+    ready.test(await status.innerText())
+  );
+  const announced = await status.innerText();
+  assert.match(announced, ready);
   await page.screenshot({ path: join(out, `${name}-1-popup.png`) });
   await page.keyboard.press("Enter");
   await until("git checkout inserted", async () =>
@@ -163,6 +164,8 @@ const flow = async (page: Page, name: string, first: boolean) => {
   assert.equal(await popup(page).count(), 0, "no popup mid-word");
   assert.ok((await lastRow(page, id)).endsWith("git checkoutX"), "the line is untouched");
   step(`${name}: mid-word offers nothing; the line stays "git checkoutX"`);
+  // Ctrl+U removes only the prefix in the stock emacs keymap.
+  await page.keyboard.press("ArrowRight");
   await clearLine(page);
 
   // The opening folder's files; inside an open quote, inserted with no space.

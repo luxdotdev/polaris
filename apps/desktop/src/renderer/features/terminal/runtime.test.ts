@@ -94,7 +94,7 @@ const shellPrompt = (line: string, authenticated: boolean) => {
 };
 
 const mountCompletion = (id: string) => {
-  configureCompletion("host", id, { canGenerate: true, openedIn: "/fixture", hostName: null });
+  configureCompletion("host", id, { canGenerate: true, openedIn: "/fixture" });
   mount("host", id);
 
   return latestFeed(id);
@@ -104,13 +104,13 @@ const dropped: IpcError = { code: "NotConnected", message: "The Host disconnecte
 
 const mounted: Array<{ hostKey: string; terminalId: string }> = [];
 
-const mount = (hostKey: string, terminalId: string) => {
+const mount = (hostKey: string, terminalId: string, hostName = () => "fixture.local") => {
   const container = document.createElement("div");
 
   document.body.append(container);
   mounted.push({ hostKey, terminalId });
 
-  return { container, unmount: mountTerminal(container, hostKey, terminalId) };
+  return { container, unmount: mountTerminal(container, hostKey, terminalId, hostName) };
 };
 
 const press = (container: HTMLElement, init: KeyboardEventInit) => {
@@ -231,8 +231,16 @@ describe("Shell Integration", () => {
     );
 
     // The legacy line is parsed and queued for completion before this positive control.
-    const authenticated = mountCompletion("t-nonce");
-    output(authenticated, shellPrompt("git checkout feat", true), nonce);
+    mount("host", "t-nonce");
+    const authenticated = latestFeed("t-nonce");
+    output(
+      authenticated,
+      shellPrompt("", true).replace("file:///fixture", "file://fixture.local/fixture"),
+      nonce
+    );
+    await until(() => screen("t-nonce")?.includes("$") === true, "prompt before popup placement");
+    configureCompletion("host", "t-nonce", { canGenerate: true, openedIn: "/fixture" });
+    output(authenticated, "git checkout feat");
     await until(
       () =>
         sentOf("terminal.completionGenerate").some((request) => request.terminalId === "t-nonce"),
@@ -317,6 +325,80 @@ describe("reattaching", () => {
     reattachDropped("host");
 
     expect(feedsOf("t-drop")).toHaveLength(2);
+  });
+
+  test("replayed prompts and live prompts before input drains cannot reenable completion", async () => {
+    const id = "t-replay-barrier";
+    const { container } = mount("host", id);
+    const open = () => completionOf("host", id)?.view().open === true;
+    const first = latestFeed(id);
+    output(first, shellPrompt("git che", true), nonce);
+    await until(open, "initial completion");
+    type(container, "c");
+    first.listener.end?.(dropped);
+    expect(open()).toBe(false);
+    reattachDropped("host");
+    const feed = latestFeed(id);
+
+    const parsed = async (text: string) => {
+      await until(() => screen(id)?.includes(text) === true, text);
+      await new Promise(requestAnimationFrame);
+    };
+
+    output(feed, shellPrompt("git che", true), nonce);
+    await parsed("git che");
+    expect(open()).toBe(false);
+
+    let finish = () => {};
+
+    inFlight = new Promise((resolve) => {
+      finish = resolve;
+    });
+    type(container, "x");
+    output(feed, `\r\n${shellPrompt("git check", true)}`);
+    await parsed("git check");
+    expect(open()).toBe(false);
+    inFlight = null;
+    finish();
+    output(feed, "o");
+    await parsed("git checko");
+    expect(open()).toBe(false);
+    output(feed, `\r\n${shellPrompt("git checkou", false)}`);
+    await parsed("git checkou");
+    expect(open()).toBe(false);
+    output(feed, `\r\n${shellPrompt("git che", true)}`);
+    await until(open, "first live prompt after input drained");
+    press(container, { key: "Tab", keyCode: 9 });
+    expect(typed()).toEqual(["c", "x", "\x7f\x7f\x7fcheckout "]);
+  });
+
+  test.each([
+    ["Enter", 13, "\r"],
+    ["Tab", 9, "\t"],
+    ["Escape", 27, "\x1b"],
+  ] as const)("a held %s cannot reach the PTY across reattach", async (key, keyCode, data) => {
+    const id = `t-held-${key}`;
+    const { container } = mount("host", id);
+    const feed = latestFeed(id);
+    output(feed, shellPrompt("git che", false));
+    await until(() => completionOf("host", id)?.view().open === true, "the completion popup");
+    press(container, { key, keyCode });
+    const before = typed();
+    expect(before).toEqual(key === "Escape" ? [] : ["\x7f\x7f\x7fcheckout "]);
+
+    feed.listener.end?.(dropped);
+    reattachDropped("host");
+    press(container, { key, keyCode, repeat: true });
+    type(container, "x");
+    await until(() => typed().join("").endsWith("x"), "input after reattach");
+    expect(typed().join("")).toBe(`${before.join("")}x`);
+
+    container
+      .querySelector("textarea")
+      ?.dispatchEvent(new KeyboardEvent("keyup", { key, keyCode, bubbles: true }));
+    press(container, { key, keyCode });
+    await until(() => typed().join("").endsWith(data), "the fresh key press");
+    expect(typed().join("")).toBe(`${before.join("")}x${data}`);
   });
 
   test.each([

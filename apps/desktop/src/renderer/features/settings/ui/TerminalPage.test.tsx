@@ -215,40 +215,98 @@ test("two refused saves in a row leave the switch where the Host confirmed it", 
 
   await act(async () => void fireEvent.click(studio));
   await act(async () => void fireEvent.click(studio));
-  expect(answers).toHaveLength(2);
+  expect(studio.getAttribute("aria-checked")).toBe("false");
+  expect(fake.sent("terminal.setShellIntegration")).toEqual([{ hostKey: "mac", enabled: true }]);
 
-  for (const answer of answers) await act(async () => answer());
+  await act(async () => answers[0]!());
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(fake.sent("terminal.setShellIntegration").at(-1)).toEqual({
+    hostKey: "mac",
+    enabled: false,
+  });
+  await act(async () => answers[1]!());
 
   expect(studio.getAttribute("aria-checked")).toBe("false");
   expect(screen.getByRole("status").textContent).toBe("Couldn’t turn it off: read-only file");
 });
 
-test("a refused save after an accepted one goes back to the accepted value", async () => {
-  const answers: Array<(ok: boolean) => void> = [];
+test("reopening Settings reads the saved Host value without waiting on unrelated Hosts", async () => {
+  const release = Promise.withResolvers<void>();
+  let saved = false;
+  fake.answer("terminal.shellIntegration", ({ hostKey }) => ({
+    ok: true,
+    value: hostKey === "mac" && saved,
+  }));
+  fake.answer("terminal.setShellIntegration", async ({ enabled }) => {
+    await release.promise;
+    saved = enabled;
 
-  fake.answer("terminal.shellIntegration", () => ({ ok: true, value: false }));
-  fake.answer(
-    "terminal.setShellIntegration",
-    () =>
-      new Promise((resolve) => {
-        answers.push((ok) =>
-          resolve(
-            ok
-              ? { ok: true, value: null }
-              : { ok: false, error: { code: "SettingsError", message: "read-only file" } }
-          )
-        );
-      })
-  );
+    return { ok: true, value: null };
+  });
   await mount();
+  await act(
+    async () =>
+      void fireEvent.click(screen.getByRole("switch", { name: "Shell integration on Studio" }))
+  );
+  cleanup();
+  await mount();
+  expect(screen.queryByRole("switch", { name: "Shell integration on Studio" })).toBeNull();
+  expect(
+    screen
+      .getByRole("switch", { name: "Shell integration on Build box" })
+      .getAttribute("aria-checked")
+  ).toBe("false");
 
+  await act(async () => release.resolve());
+  expect(
+    screen.getByRole("switch", { name: "Shell integration on Studio" }).getAttribute("aria-checked")
+  ).toBe("true");
+});
+
+test("three rapid toggles send only the first and latest intent to the Host", async () => {
+  const release = Promise.withResolvers<void>();
+  let attempts = 0;
+  fake.answerOk("terminal.shellIntegration", false);
+  fake.answer("terminal.setShellIntegration", async () => {
+    if (++attempts === 1) {
+      await release.promise;
+
+      return { ok: false, error: { code: "SettingsError", message: "busy" } };
+    }
+
+    return { ok: true, value: null };
+  });
+  await mount();
   const studio = screen.getByRole("switch", { name: "Shell integration on Studio" });
 
-  await act(async () => void fireEvent.click(studio));
-  await act(async () => void fireEvent.click(studio));
-  await act(async () => answers[0]!(true));
-  await act(async () => answers[1]!(false));
-
+  for (let i = 0; i < 3; i++) await act(async () => void fireEvent.click(studio));
+  expect(fake.sent("terminal.setShellIntegration")).toEqual([{ hostKey: "mac", enabled: true }]);
+  await act(async () => release.resolve());
+  expect(fake.sent("terminal.setShellIntegration")).toEqual([
+    { hostKey: "mac", enabled: true },
+    { hostKey: "mac", enabled: true },
+  ]);
   expect(studio.getAttribute("aria-checked")).toBe("true");
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("a quick refusal cannot hide the value the Host accepts after a delay", async () => {
+  const first = Promise.withResolvers<void>();
+  let hostValue = false;
+  fake.answer("terminal.shellIntegration", () => ({ ok: true, value: hostValue }));
+  fake.answer("terminal.setShellIntegration", async ({ enabled }) => {
+    if (!enabled) return { ok: false, error: { code: "SettingsError", message: "read-only file" } };
+    await first.promise;
+    hostValue = true;
+
+    return { ok: true, value: null };
+  });
+  await mount();
+  const studio = screen.getByRole("switch", { name: "Shell integration on Studio" });
+  await act(async () => void fireEvent.click(studio));
+  await act(async () => void fireEvent.click(studio));
+  await act(async () => first.resolve());
+  expect(hostValue).toBe(true);
+  expect(studio.getAttribute("aria-checked")).toBe(String(hostValue));
   expect(screen.getByRole("status").textContent).toBe("Couldn’t turn it off: read-only file");
 });

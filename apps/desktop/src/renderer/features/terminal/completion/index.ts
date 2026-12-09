@@ -3,11 +3,12 @@
  * the surface configures it, and the popup renders its view.
  */
 import type { GeneratorRequest, RunGenerator } from "@polaris/command-completion";
-import type { TerminalId } from "@polaris/protocol";
+import { authenticateShellPayload, SHELL_PROMPT_OSC, type TerminalId } from "@polaris/protocol";
 import type { Terminal } from "@xterm/xterm";
 import { useCallback, useSyncExternalStore } from "react";
 import { polaris } from "../../bridge.ts";
 import { settingsStore } from "../../settings/store.ts";
+import { parsePromptMark } from "../prompt/parse.ts";
 import { promptReadingOf } from "../prompt/index.ts";
 import { closedView, createCompletion, type Completion, type PopupView } from "./controller.ts";
 import { trackCwd, type CwdTracker } from "./cwd.ts";
@@ -53,13 +54,20 @@ export const attachCompletion = (
   hostKey: string,
   terminalId: string,
   term: Terminal,
-  write: (text: string) => void
+  write: (text: string) => void,
+  {
+    heldKeys,
+    hostName,
+    canStartPrompt,
+  }: { heldKeys: Set<string>; hostName: () => string | null; canStartPrompt: () => boolean }
 ) => {
   const key = keyOf(hostKey, terminalId);
   let nonce: string | undefined;
 
   const completion = createCompletion({
     terminalId,
+    heldKeys,
+    canStartPrompt: () => nonce !== undefined && canStartPrompt(),
     reading: () => promptReadingOf(hostKey, terminalId),
     write,
     frame: (fn) => requestAnimationFrame(fn),
@@ -73,11 +81,7 @@ export const attachCompletion = (
   const entry: Entry = {
     completion,
     term,
-    cwd: trackCwd(
-      term,
-      () => placements.get(key)?.hostName ?? null,
-      () => nonce
-    ),
+    cwd: trackCwd(term, hostName, () => nonce),
     nonce: () => nonce,
   };
 
@@ -89,6 +93,15 @@ export const attachCompletion = (
     term.onScroll(completion.changed),
     term.onResize(completion.changed),
     term.onData(completion.noteInput),
+    term.onBinary(completion.noteInput),
+    term.parser.registerOscHandler(SHELL_PROMPT_OSC, (data) => {
+      const payload = nonce === undefined ? data : authenticateShellPayload(data, nonce);
+      const mark = payload === null ? null : parsePromptMark(payload);
+
+      if (mark !== null && mark !== "commandEnd") completion.promptBoundary(mark);
+
+      return false;
+    }),
     entry.cwd,
   ];
 
@@ -100,6 +113,7 @@ export const attachCompletion = (
 
   return {
     handleKey: completion.handleKey,
+    suspend: completion.suspend,
     setShellIntegrationNonce: (value: string) => {
       if (nonce === value) return;
       nonce = value;
@@ -121,8 +135,6 @@ export const attachCompletion = (
 interface Placement {
   readonly canGenerate: boolean;
   readonly openedIn: string;
-  /** The Host's machine name, the only host an OSC 7 report may name besides localhost. */
-  readonly hostName: string | null;
 }
 
 const placements = new Map<string, Placement>();

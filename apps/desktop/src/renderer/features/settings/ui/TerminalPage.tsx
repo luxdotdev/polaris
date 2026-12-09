@@ -68,6 +68,41 @@ const switchOf = (result: ReadResult): HostSwitch => {
     : { kind: "unreadable", message: result.error.message };
 };
 
+// The same Host may be reopened in Settings before its last write finishes.
+type Save = () => Promise<void>;
+
+type WriteQueue = { next?: Save; readonly idle: Promise<void> };
+
+const pendingWrites = new Map<string, WriteQueue>();
+
+const saveLatest = (hostKey: string, save: Save) => {
+  const active = pendingWrites.get(hostKey);
+
+  if (active) {
+    active.next = save;
+
+    return;
+  }
+
+  const idle = Promise.withResolvers<void>();
+  const queue: WriteQueue = { idle: idle.promise };
+  pendingWrites.set(hostKey, queue);
+  void (async () => {
+    try {
+      let write: Save | undefined = save;
+
+      while (write) {
+        delete queue.next;
+        await write();
+        write = queue.next;
+      }
+    } finally {
+      pendingWrites.delete(hostKey);
+      idle.resolve();
+    }
+  })();
+};
+
 const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
   const connected = host.status.state === "connected";
   const [reads, setReads] = useState(0);
@@ -87,15 +122,18 @@ const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
     if (!connected) return undefined;
     let current = true;
 
-    void polaris()
-      .request("terminal.shellIntegration", { hostKey: host.key })
-      .then((result) => {
-        if (!current) return;
-        const next = switchOf(result);
+    void (async () => {
+      await pendingWrites.get(host.key)?.idle;
 
-        confirmed.current = next.kind === "value" ? next.on : null;
-        setRead({ key: readKey, state: next });
-      });
+      if (!current) return;
+      const result = await polaris().request("terminal.shellIntegration", { hostKey: host.key });
+
+      if (!current) return;
+      const next = switchOf(result);
+
+      confirmed.current = next.kind === "value" ? next.on : null;
+      setRead({ key: readKey, state: next });
+    })();
 
     return () => {
       current = false;
@@ -107,23 +145,24 @@ const ShellIntegrationRow = ({ host }: { readonly host: HostView }) => {
     const save = ++saves.current;
 
     setRead({ key: readKey, state: { kind: "value", on, refused: null } });
-    void polaris()
-      .request("terminal.setShellIntegration", { hostKey: host.key, enabled: on })
-      .then((result) => {
-        if (result.ok) confirmed.current = on;
-
-        if (result.ok || save !== saves.current) return;
-        const back = confirmed.current ?? !on;
-
-        setRead({
-          key: readKey,
-          state: {
-            kind: "value",
-            on: back,
-            refused: { wanted: on, message: result.error.message },
-          },
-        });
+    saveLatest(host.key, async () => {
+      const result = await polaris().request("terminal.setShellIntegration", {
+        hostKey: host.key,
+        enabled: on,
       });
+
+      if (result.ok) confirmed.current = on;
+
+      if (result.ok || save !== saves.current) return;
+      setRead({
+        key: readKey,
+        state: {
+          kind: "value",
+          on: confirmed.current ?? !on,
+          refused: { wanted: on, message: result.error.message },
+        },
+      });
+    });
   };
 
   const fact = shellIntegrationFact(state);

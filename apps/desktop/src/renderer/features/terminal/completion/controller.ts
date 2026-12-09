@@ -28,6 +28,12 @@ export const GENERATOR_DEBOUNCE_MS = 150;
 
 const MAX_SUGGESTIONS = 50;
 
+const MAX_PENDING = 512;
+
+const opaque = "\0";
+
+const isEnter = (c: string) => c === "\r" || c === "\n";
+
 export interface PopupView {
   readonly open: boolean;
   readonly items: ReadonlyArray<Suggestion>;
@@ -54,6 +60,8 @@ export interface CompletionDeps {
   readonly frame: (fn: () => void) => void;
   readonly setTimer: (fn: () => void, ms: number) => () => void;
   readonly terminalId: string;
+  readonly heldKeys?: Set<string>;
+  readonly canStartPrompt?: () => boolean;
   readonly registry?: SpecRegistry;
 }
 
@@ -90,41 +98,47 @@ const dropLastCodePoint = (text: string) => {
   return text.slice(0, code > 0xffff ? -2 : -1);
 };
 
-/** The line once the shell echoes `input`; null unless it's plain typing and backspaces. */
-const typed = (from: Caret, input: string): Caret | null => {
-  let before = from.text.slice(0, from.cursor);
+const emptyCaret: Caret = { text: "", cursor: 0 };
 
-  for (const char of input) {
-    const code = char.codePointAt(0) ?? 0;
+const sameCaret = (a: Caret, b: Caret) => a.text === b.text && a.cursor === b.cursor;
 
-    if (char === BACKSPACE || char === "\b") before = dropLastCodePoint(before);
-    else if (code < 0x20 || (code >= 0x7f && code < 0xa0)) return null;
-    else before += char;
-  }
+/** A prediction, not an acknowledgement: only a subsequent matching reading counts. */
+const typed = (from: Caret, char: string): Caret | null => {
+  const before = from.text.slice(0, from.cursor);
+  const after = from.text.slice(from.cursor);
 
-  return { text: before + from.text.slice(from.cursor), cursor: before.length };
+  if (char === "\u0015") return { text: after, cursor: 0 };
+
+  if (char === "\x1b[C" || char === "\x1bOC")
+    return { text: from.text, cursor: from.cursor + utf16Index(after, 1) };
+
+  if (char === "\x1b[D" || char === "\x1bOD")
+    return { text: from.text, cursor: dropLastCodePoint(before).length };
+  const erased = char === BACKSPACE || char === "\b";
+  const code = char.codePointAt(0) ?? 0;
+
+  if (!erased && (code < 0x20 || (code >= 0x7f && code < 0xa0))) return null;
+  const prefix = erased ? dropLastCodePoint(before) : before + char;
+
+  return { text: prefix + after, cursor: prefix.length };
 };
 
-/** How many of `inputs` past the first `from` lead from `base` to `next`; 0 when none do. */
-const typedThrough = (
-  base: Caret,
-  next: Caret,
-  inputs: ReadonlyArray<string>,
-  from: number
-): number => {
+/** Keep the earliest possible echo position, including zero. A later identical caret proves nothing. */
+const confirmedPrefix = (base: Caret, next: Caret, pending: readonly string[]) => {
   let state = base;
-  let shown = 0;
 
-  for (let index = from; index < inputs.length; index++) {
-    const after = typed(state, inputs[index] ?? "");
+  if (sameCaret(state, next)) return 0;
 
-    if (after === null) break;
-    state = after;
+  for (const [index, char] of pending.entries()) {
+    const prediction = typed(state, char);
 
-    if (state.text === next.text && state.cursor === next.cursor) shown = index + 1;
+    if (prediction === null) break;
+    state = prediction;
+
+    if (sameCaret(state, next)) return index + 1;
   }
 
-  return shown;
+  return 0;
 };
 
 /** Whether completion applies: a command is named and part of the current word is typed. */
@@ -157,15 +171,16 @@ export const createCompletion = (deps: CompletionDeps) => {
   let generation = 0;
   /** Input sent to the shell that the line doesn't show yet, oldest first, from `echoBase`. */
   let pending: Array<string> = [];
-  let echoBase: Line | null = null;
-  /** How many of the oldest `pending` sent before a control key's echo `echoBase` may show. */
-  let maybeShown = 0;
+  let echoBase: Caret = emptyCaret;
+  let betweenPrompts = false;
+  let disposed = false;
+  let suspended = false;
   let framePending = false;
   let cancelTimer: (() => void) | null = null;
   let inFlight: AbortController | null = null;
   let swallowing: string | null = null;
   /** Keys that inserted or closed: their auto-repeat must not reach the shell until keyup. */
-  const held = new Set<string>();
+  const held = deps.heldKeys ?? new Set<string>();
   const listeners = new Set<() => void>();
 
   const publish = (next: PopupView) => {
@@ -251,52 +266,64 @@ export const createCompletion = (deps: CompletionDeps) => {
     cancelTimer = deps.setTimer(() => runAsync(current, ticket), GENERATOR_DEBOUNCE_MS);
   };
 
-  const forgetInput = () => {
-    pending = [];
-    echoBase = null;
-    maybeShown = 0;
+  const observe = (caret: Caret) => {
+    if (pending.length === 0) {
+      echoBase = caret;
+
+      return true;
+    }
+
+    if (sameCaret(echoBase, caret)) return true;
+    const confirmed = confirmedPrefix(echoBase, caret, pending);
+
+    if (confirmed === 0) return false;
+    pending = pending.slice(confirmed);
+    echoBase = caret;
+
+    return true;
   };
 
   const sendInput = (data: string) => {
-    if (line === null) return;
+    const current = deps.reading();
 
-    if (pending.length === 0) echoBase = line;
-    pending.push(data);
+    if (current.atPrompt) {
+      // Never credit a future keystroke with a redraw that already existed when it was sent.
+      if (!observe({ text: current.line, cursor: utf16Index(current.line, current.cursor) }))
+        pending.push(opaque);
+    } else if (pending.length === 0) pending.push(opaque);
+
+    if (pending.length + data.length > MAX_PENDING) {
+      // Large pastes and full-screen programs must not grow an unbounded echo history.
+      pending = pending.some(isEnter) || /[\r\n]/u.test(data) ? [opaque, "\r", opaque] : [opaque];
+    } else if (data.startsWith("\x1b")) pending.push(data);
+    else for (const char of data) pending.push(char);
 
     if (view.open && view.keys !== insertKeysOf(keyState(view))) publish({ ...view });
   };
 
-  /**
-   * Typing must read exactly as echoed (ADR 0143, Keys). Any other key counts as shown once
-   * the line changes; the keys sent before that change may then be shown already, or not.
-   */
-  const acknowledge = (next: Line, moved: boolean) => {
-    if (echoBase === null || pending.length === 0) return;
-
-    for (let assumed = 0; assumed <= Math.min(maybeShown, pending.length - 1); assumed++) {
-      const shown = typedThrough(echoBase, next, pending, assumed);
-
-      if (shown > 0) {
-        pending = pending.slice(shown);
-        echoBase = next;
-        maybeShown = 0;
-
-        return;
-      }
+  const promptBoundary = (kind: "commandStart" | "promptStart" | "inputStart") => {
+    if (!betweenPrompts) {
+      const enter = pending.findIndex(isEnter);
+      // Bytes typed ahead after Enter belong to the next prompt, not the one that just ran.
+      pending = enter < 0 ? [] : pending.slice(enter + 1);
     }
 
-    if (!moved || typed(echoBase, pending[0] ?? "") !== null) return;
-    pending = pending.slice(1);
-    echoBase = next;
-    maybeShown = pending.length;
+    betweenPrompts = kind !== "inputStart";
+
+    if (suspended && kind === "inputStart" && deps.canStartPrompt?.() === true) suspended = false;
+    echoBase = emptyCaret;
+    line = null;
+    dismissed = null;
+    generation++;
+    close();
   };
 
   const recompute = () => {
+    if (disposed) return;
     const reading = deps.reading();
 
-    if (!enabled || !reading.atPrompt || reading.anchor === null) {
+    if (suspended || betweenPrompts || !reading.atPrompt || reading.anchor === null) {
       line = null;
-      forgetInput();
       generation++;
 
       return close();
@@ -306,7 +333,9 @@ export const createCompletion = (deps: CompletionDeps) => {
     const same = line !== null && line.text === reading.line && line.cursor === cursor;
 
     line = { text: reading.line, cursor, cursorCell: reading.anchor };
-    acknowledge(line, !same);
+    observe(line);
+
+    if (!enabled) return close();
 
     if (same) {
       if (view.open) publish({ ...view, anchor: wordAnchor(line, view.items[view.selected]) });
@@ -345,10 +374,20 @@ export const createCompletion = (deps: CompletionDeps) => {
    * when they were computed, and it shows every input sent. Fails closed.
    */
   const fresh = () => {
-    if (line === null || pending.length > 0) return false;
+    if (
+      disposed ||
+      !enabled ||
+      suspended ||
+      framePending ||
+      betweenPrompts ||
+      line === null ||
+      pending.length > 0
+    )
+      return false;
     const reading = deps.reading();
 
     return (
+      reading.anchor !== null &&
       reading.atPrompt &&
       reading.line === line.text &&
       utf16Index(reading.line, reading.cursor) === line.cursor
@@ -356,15 +395,15 @@ export const createCompletion = (deps: CompletionDeps) => {
   };
 
   /** Inserts the suggestion at `index`; on a stale line it recomputes instead of editing. */
-  const accept = (index: number) => {
+  const accept = (index: number, rendered = view) => {
     const item = view.items[index];
 
-    if (line === null || item === undefined) return;
+    if (line === null || item === undefined) return false;
 
-    if (!fresh()) {
+    if (rendered !== view || !fresh()) {
       changed();
 
-      return;
+      return false;
     }
 
     const input = acceptInput(line.text, line.cursor, item);
@@ -372,6 +411,8 @@ export const createCompletion = (deps: CompletionDeps) => {
     sendInput(input);
     deps.write(input);
     dismiss();
+
+    return true;
   };
 
   const select = (index: number) => {
@@ -430,7 +471,7 @@ export const createCompletion = (deps: CompletionDeps) => {
         select((view.selected + action.by + view.items.length) % view.items.length);
         break;
       case "accept":
-        accept(view.selected);
+        if (!accept(view.selected)) return false;
         held.add(event.key);
         break;
       case "close":
@@ -453,6 +494,13 @@ export const createCompletion = (deps: CompletionDeps) => {
       return () => listeners.delete(listener);
     },
     changed,
+    promptBoundary,
+    suspend: () => {
+      suspended = true;
+      line = null;
+      generation++;
+      close();
+    },
     handleKey,
     select,
     accept,
@@ -461,15 +509,16 @@ export const createCompletion = (deps: CompletionDeps) => {
     configure: (next: CompletionConfig) => {
       config = next;
     },
-    /** Settings → Terminal's switch: off closes the popup and stops reading the prompt. */
+    /** Settings → Terminal's switch: off closes the popup without discarding input in flight. */
     setEnabled: (next: boolean) => {
       if (next === enabled) return;
       enabled = next;
       line = null;
-      forgetInput();
+
       recompute();
     },
     dispose: () => {
+      disposed = true;
       generation++;
       cancelAsync();
       listeners.clear();

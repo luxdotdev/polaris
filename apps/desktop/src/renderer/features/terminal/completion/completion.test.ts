@@ -307,6 +307,16 @@ describe("keys (ADR 0143)", () => {
     expect(h.written).toEqual([`${BACKSPACE.repeat(2)}checkout `]);
   });
 
+  test("a click from an old render cannot insert the new occupant of its row", () => {
+    const h = harness();
+    h.show("git che");
+    const rendered = h.completion.view();
+    h.show("git sta");
+    h.completion.accept(0, rendered);
+    expect(h.written).toEqual([]);
+    expect(h.key("Tab").taken).toBe(true);
+  });
+
   test("a held Enter that inserted never repeats into the shell", () => {
     const h = harness();
 
@@ -380,6 +390,41 @@ describe("keys (ADR 0143)", () => {
     expect(h.written).toEqual([`${BACKSPACE.repeat(5)}checkout `]);
   });
 
+  test("a redraw already visible when a key is sent cannot acknowledge that key", () => {
+    const h = harness();
+    h.show("git che");
+    h.draw("git chec");
+    h.completion.noteInput("c");
+    h.show("git chec");
+    h.completion.accept(0);
+    expect(h.written).toEqual([]);
+  });
+
+  test("a repeated echo prefix cannot prove the c/k/Backspace suffix was consumed", () => {
+    const h = harness();
+
+    h.show("git che");
+
+    for (const key of ["c", "k", BACKSPACE]) h.completion.noteInput(key);
+    h.show("git chec");
+    h.completion.accept(0);
+    expect(h.written).toEqual([]);
+    expect(h.key("Tab").taken).toBe(false);
+  });
+
+  test("a whole command between paints invalidates the old prompt and its pending input", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.noteInput("\r");
+
+    for (const mark of ["commandStart", "promptStart", "inputStart"] as const)
+      h.completion.promptBoundary(mark);
+    h.show("git che");
+    expect(h.key("Tab").taken).toBe(true);
+    expect(h.written).toEqual([`${BACKSPACE.repeat(3)}checkout `]);
+  });
+
   test("a redraw in between doesn't count as the echo of the keys typed", () => {
     const h = harness();
 
@@ -431,7 +476,9 @@ describe("keys (ADR 0143)", () => {
     h.show("git che");
     h.completion.noteInput("(");
     h.show("git che()");
+    h.completion.promptBoundary("commandStart");
     h.leave();
+    h.completion.promptBoundary("inputStart");
     h.show("git che");
 
     expect(h.key("Tab").taken).toBe(true);

@@ -29,7 +29,12 @@ afterEach(() => {
 const promptWith = async (line: string) => {
   settingsStore.setState({ commandCompletion: true });
   const term = new Terminal({ cols: 40, rows: 6, allowProposedApi: true });
-  const attached = attachCompletion("host", "t1", term, () => undefined);
+
+  const attached = attachCompletion("host", "t1", term, () => undefined, {
+    heldKeys: new Set(),
+    hostName: () => null,
+    canStartPrompt: () => true,
+  });
 
   stops.push(registerPromptReader("host", "t1", term), attached.dispose, () => term.dispose());
   render(<CompletionPopup hostKey="host" terminalId="t1" surface={createRef()} />);

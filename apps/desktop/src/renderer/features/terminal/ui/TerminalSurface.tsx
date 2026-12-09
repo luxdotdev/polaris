@@ -3,6 +3,7 @@
  * asked. The runtime (xterm and its WebGL renderer) loads on first use.
  */
 import { lazy, Suspense, useEffect, useRef } from "react";
+import { useConnection } from "../../../shell/hooks.ts";
 
 export interface TerminalSurfaceProps {
   readonly hostKey: string;
@@ -17,6 +18,7 @@ const CompletionLayer = lazy(() =>
 );
 
 export const TerminalSurface = ({ hostKey, terminalId, autoFocus }: TerminalSurfaceProps) => {
+  const { store } = useConnection();
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -28,7 +30,15 @@ export const TerminalSurface = ({ hostKey, terminalId, autoFocus }: TerminalSurf
 
     void runtime().then(({ fitTerminal, focusTerminal, mountTerminal }) => {
       if (cancelled) return;
-      const unmount = mountTerminal(element, hostKey, terminalId);
+
+      const unmount = mountTerminal(
+        element,
+        hostKey,
+        terminalId,
+        () =>
+          store.getState().hosts.find((host) => host.key === hostKey)?.status.host?.hostname ?? null
+      );
+
       let frame = 0;
 
       // Fit once per frame at most while the drawer is dragged.
@@ -52,7 +62,7 @@ export const TerminalSurface = ({ hostKey, terminalId, autoFocus }: TerminalSurf
       cancelled = true;
       cleanup?.();
     };
-  }, [hostKey, terminalId, autoFocus]);
+  }, [hostKey, terminalId, autoFocus, store]);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">

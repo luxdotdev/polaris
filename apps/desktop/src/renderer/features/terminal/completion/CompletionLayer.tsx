@@ -35,10 +35,6 @@ export const CompletionLayer = ({
       false
   );
 
-  const hostName = useApp(
-    (s) => s.hosts.find((h) => h.key === hostKey)?.status.host?.hostname ?? null
-  );
-
   const cwd = useStore(drawers, () => openedIn(terminalId));
 
   useEffect(() => {
@@ -46,9 +42,8 @@ export const CompletionLayer = ({
     configureCompletion(hostKey, terminalId, {
       canGenerate: canGenerate && cwd !== null,
       openedIn: cwd ?? "/",
-      hostName,
     });
-  }, [hostKey, terminalId, canGenerate, cwd, hostName]);
+  }, [hostKey, terminalId, canGenerate, cwd]);
 
   return <CompletionPopup hostKey={hostKey} terminalId={terminalId} surface={surface} />;
 };

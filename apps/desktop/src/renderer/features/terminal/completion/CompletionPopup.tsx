@@ -175,7 +175,7 @@ export const CompletionPopup = ({
             key={`${item.kind}:${item.insertValue}`}
             item={item}
             selected={index === view.selected}
-            onPick={() => completionOf(hostKey, terminalId)?.accept(index)}
+            onPick={() => completionOf(hostKey, terminalId)?.accept(index, view)}
             onHover={() => completionOf(hostKey, terminalId)?.select(index)}
           />
         ))}

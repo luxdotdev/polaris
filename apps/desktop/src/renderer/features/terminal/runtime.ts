@@ -58,6 +58,9 @@ interface Instance {
   resizeTimer: ReturnType<typeof setTimeout> | null;
   /** Stops its prompt reader. */
   stopPromptReader: (() => void) | null;
+  /** Keys taken by Command Completion stay held when a reconnect replaces its controller. */
+  readonly heldKeys: Set<string>;
+  readonly hostName: () => string | null;
   /** Its Command Completion: the popup's keys, and the stop. */
   completion: ReturnType<typeof attachCompletion> | null;
 }
@@ -105,21 +108,36 @@ const send = (inst: Instance, data: Uint8Array) => {
 };
 
 const attach = (inst: Instance) => {
+  const reattaching = inst.dropped;
   inst.dropped = false;
   inst.completion?.dispose();
   inst.stopPromptReader?.();
   inst.term.reset();
   let nonce: string | undefined;
   let firstOutput = true;
+  let replayParsed = false;
   inst.stopPromptReader = registerPromptReader(
     inst.hostKey,
     inst.terminalId,
     inst.term,
     () => nonce
   );
-  inst.completion = attachCompletion(inst.hostKey, inst.terminalId, inst.term, (text) =>
-    send(inst, encoder.encode(text))
+  inst.completion = attachCompletion(
+    inst.hostKey,
+    inst.terminalId,
+    inst.term,
+    (text) => send(inst, encoder.encode(text)),
+    {
+      heldKeys: inst.heldKeys,
+      hostName: inst.hostName,
+      canStartPrompt: () =>
+        !inst.dropped &&
+        (!reattaching ||
+          (replayParsed && nonce !== undefined && !inst.sending && inst.pending.length === 0)),
+    }
   );
+
+  if (reattaching) inst.completion.suspend();
   inst.unsubscribe = polaris().subscribe(
     "terminal",
     // SAFETY: as in flushInput.
@@ -133,9 +151,10 @@ const attach = (inst: Instance) => {
               nonce = item.shellIntegrationNonce;
 
               if (nonce !== undefined) inst.completion?.setShellIntegrationNonce(nonce);
-            }
-
-            inst.term.write(item.data);
+              inst.term.write(item.data, () => {
+                replayParsed = true;
+              });
+            } else inst.term.write(item.data);
           } else applyStatus(inst.terminalId, { kind: "exited", code: item.code });
         }
       },
@@ -146,7 +165,10 @@ const attach = (inst: Instance) => {
 
         if (error.code === "NotFound")
           applyStatus(inst.terminalId, { kind: "exited", code: null, lost: true });
-        else inst.dropped = true;
+        else {
+          inst.dropped = true;
+          inst.completion?.suspend();
+        }
       },
     }
   );
@@ -183,7 +205,7 @@ const monoFamily = () => {
 /** One hint for every terminal: only one link is under the pointer at a time. */
 const hints = linkHinter(clientPlatform);
 
-const create = (hostKey: string, terminalId: string): Instance => {
+const create = (hostKey: string, terminalId: string, hostName: () => string | null): Instance => {
   const hint = hints.of(keyOf(hostKey, terminalId));
 
   const term = new Terminal({
@@ -231,6 +253,8 @@ const create = (hostKey: string, terminalId: string): Instance => {
     sending: false,
     resizeTimer: null,
     stopPromptReader: null,
+    heldKeys: new Set(),
+    hostName,
     completion: null,
   };
 
@@ -314,9 +338,14 @@ export const fitTerminal = (hostKey: string, terminalId: string) => {
 };
 
 /** Puts the terminal into `container` (creating and attaching it once); returns the unmount. */
-export const mountTerminal = (container: HTMLElement, hostKey: string, terminalId: string) => {
+export const mountTerminal = (
+  container: HTMLElement,
+  hostKey: string,
+  terminalId: string,
+  hostName: () => string | null = () => null
+) => {
   const key = keyOf(hostKey, terminalId);
-  const inst = instances.get(key) ?? create(hostKey, terminalId);
+  const inst = instances.get(key) ?? create(hostKey, terminalId, hostName);
 
   instances.set(key, inst);
   container.append(inst.element);
