@@ -54,14 +54,19 @@ const anchorOf = (term: Terminal): ViewportCell | null => {
   return { col: Math.min(buffer.cursorX, term.cols - 1), row };
 };
 
-/** The reading for a state; the report wins over the buffer, which may hold a right prompt. */
+/** The reading for a state, checked against the shell's report if available. */
 const readingOf = (term: Terminal, state: PromptState<InputStart>): PromptReading => {
   if (state.kind !== "input" || term.buffer.active.type === "alternate") return notAtPrompt;
   const { marker, col } = state.start;
 
   if (marker.isDisposed || marker.line < 0) return notAtPrompt;
-  const fromBuffer = readBufferLine(term.buffer.active, term.cols, { line: marker.line, col });
-  const read = state.report ?? fromBuffer;
+
+  const read = readBufferLine(
+    term.buffer.active,
+    term.cols,
+    { line: marker.line, col },
+    state.report
+  );
 
   if (read === null) return notAtPrompt;
 
