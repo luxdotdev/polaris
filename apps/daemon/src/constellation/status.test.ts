@@ -17,7 +17,7 @@ import {
   SessionId,
   WorkerPlacement,
 } from "@polaris/protocol";
-import { Predicate, Struct } from "effect";
+import { Struct } from "effect";
 import {
   A,
   C,
@@ -36,7 +36,7 @@ import { assignment } from "../harness/constellation/testing.ts";
 import { workerBrief } from "../harness/constellation/worker.ts";
 import { stampKey } from "../store/constellation.ts";
 import { graphResult } from "./service.ts";
-import { notificationLine } from "./delivery/format.ts";
+import { digestPrompt, notificationLine } from "./delivery/format.ts";
 import { statusOutline, statusSince } from "./status.ts";
 import { newTurn } from "./delivery/turns.ts";
 import { session } from "./delivery/testing.ts";
@@ -292,13 +292,16 @@ test("a send-back names the user when the user sent it, in status, the Lead upda
       ctx({ binding, attempts: [retry] })
     );
 
-    const settled = sent.graph.pendingNotifications.find(
-      (n) => Predicate.isTagged(n.item, "Settled") && n.item.state === "rejected"
-    )!;
-
     expect(statusOutline(sent)).toContain(`  Sent back attempt a1${by} · Claim head`);
-    expect(notificationLine(sent, settled)).toBe(
-      `A: sent back${by}: Use the existing release script. Keep the DMG name.`
+
+    const sendBackLines = digestPrompt(sent)
+      .split("\n")
+      .filter((line) => line.startsWith("A: sent back"));
+
+    expect(sendBackLines).toEqual(
+      binding.kind === "user"
+        ? ["A: sent back by the user: Use the existing release script. Keep the DMG name."]
+        : []
     );
     const retried = sent.graph.attempts.at(-1)!;
 

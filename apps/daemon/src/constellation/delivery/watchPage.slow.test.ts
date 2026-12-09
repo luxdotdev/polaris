@@ -99,9 +99,9 @@ test("a question too large for an empty Watch does not block the next question",
       expect(watches(w)).toHaveLength(1);
       const first = watches(w)[0]!.prompt;
 
-      expect(first).toContain(head);
-      expect(first).toContain(tail.trim());
-      expect(first).toContain("[Question text truncated]");
+      expect(first).toMatch(
+        /questionId q1, blocking\):\n> Start of the rollout context\. a+…\n> \n> a+ Should we proceed with the migration\? \[Question text truncated\]\n/
+      );
       yield* finish(NAV, "completed", yield* now);
       yield* advance(0);
       const pages = watches(w);
@@ -148,9 +148,15 @@ test("an oversized open context question does not hide a later escalation", asyn
       );
       yield* advance(2000);
       expect(watches(w)).toHaveLength(2);
-      expect(watches(w)[1]?.prompt).toContain(
+      const context = watches(w)[1]!.prompt;
+
+      expect(context).toMatch(
+        /questionId q1, blocking\):\n> First question context a+…\n> \n> a+ Which migration window\?\n/
+      );
+      expect(context).toContain(
         `questionId q2, blocking, escalated: only the user answers): ${second}`
       );
+      expect(Buffer.byteLength(JSON.stringify(context))).toBeLessThanOrEqual(128 * 1024);
     })
   );
 });
@@ -188,7 +194,7 @@ test("a Watch receipts only the bounded page of signals it renders", async () =>
           watch.prompt.split("Lead messages and questions from its Turn text:\n")[1] ?? "";
 
         received.push(
-          ...Array.from(lines.matchAll(/^> (Budget item \d+:)/gm), ([, label]) => label!)
+          ...Array.from(lines.matchAll(/^> Budget item \d+:/gm), ([label]) => label.slice(2))
         );
 
         const model = yield* store.model;
@@ -317,9 +323,8 @@ test("a steer receipts its rendered signal page and leaves the remainder owed", 
       yield* deliver;
       expect(w.steers).toHaveLength(1);
 
-      const included = Array.from(
-        w.steers[0]!.matchAll(/^> (Steer item \d+:)/gm),
-        ([, label]) => label!
+      const included = Array.from(w.steers[0]!.matchAll(/^> Steer item \d+:/gm), ([label]) =>
+        label.slice(2)
       );
 
       const store = yield* EventStore;

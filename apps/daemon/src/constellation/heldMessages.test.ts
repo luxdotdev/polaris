@@ -302,7 +302,7 @@ test("a Task holds at most HELD_PER_TASK messages; the next is refused with the 
 
   retry(w, "a2", NEXT, "a1");
   expect(pendingInputs(w.current()).map((i) => i.text.split("\n").at(-1))).toEqual(
-    Array.from({ length: HELD_PER_TASK }, (_, i) => `Note ${i}`)
+    Array.from({ length: HELD_PER_TASK }, (_, i) => `> Note ${i}`)
   );
 });
 
