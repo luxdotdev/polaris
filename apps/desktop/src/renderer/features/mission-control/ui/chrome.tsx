@@ -46,9 +46,13 @@ const Hint = ({ hint }: { readonly hint: readonly [string, string] }) => (
   </span>
 );
 
-export const Footer = () => (
+export const Footer = ({
+  keys = KEY_HINTS,
+}: {
+  readonly keys?: ReadonlyArray<readonly [string, string]>;
+}) => (
   <div className="text-text-subtle flex shrink-0 items-center gap-4 overflow-hidden px-5 py-2.5 font-mono text-[11px] leading-[14px]">
-    {KEY_HINTS.map((hint) => (
+    {keys.map((hint) => (
       <Hint key={hint[0]} hint={hint} />
     ))}
     <span className="min-w-0 flex-1" />

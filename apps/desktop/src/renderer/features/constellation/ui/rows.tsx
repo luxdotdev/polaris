@@ -281,10 +281,12 @@ const TaskView = ({
   row,
   on,
   step,
+  actions,
 }: {
   readonly row: TaskRow;
   readonly on: RowHandlers;
   readonly step: number;
+  readonly actions: boolean;
 }) => (
   <div
     className="min-h-tree-row flex w-full items-stretch pr-3 pl-3 @max-[26rem]:pr-1.5"
@@ -324,7 +326,7 @@ const TaskView = ({
             )}
             <Blocks ids={row.blocks} />
           </div>
-          <RowActions row={row} on={on} />
+          {actions ? <RowActions row={row} on={on} /> : null}
         </div>
       )}
       {row.overlap === null ? null : (
@@ -506,16 +508,19 @@ export const RowView = ({
   on,
   large,
   step,
+  actions = true,
 }: {
   readonly row: RailRow;
   readonly on: RowHandlers;
   readonly large: boolean;
   /** The view's rail step (`railStep` of its deepest row). */
   readonly step: number;
+  /** A Task's Retry, Start and Claim buttons; Mission Control's drill-in leaves them to its preview. */
+  readonly actions?: boolean;
 }) => {
   switch (row.kind) {
     case "task":
-      return <TaskView row={row} on={on} step={step} />;
+      return <TaskView row={row} on={on} step={step} actions={actions} />;
     case "parent":
       return row.loop === null ? (
         <ParentView row={row} on={on} step={step} />

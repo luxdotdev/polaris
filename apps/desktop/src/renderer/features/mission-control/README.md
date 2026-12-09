@@ -24,7 +24,7 @@ and edits no one else's. A change to a frozen contract goes through the Lead.
 | `ui/rows.ts`, `ui/list.tsx` | K | The list's rows (a Lead's workers nested) and their rendering |
 | `ui/chrome.tsx`, `ui/rocket.tsx`, `ui/mission-control.css`, `ui/status.ts` | K | Header, flight lane and its motion, status line, key-hint footer |
 | `ui/visits.ts` | K | The visit log and Recent in localStorage, the dwell timer, `markSessionSeen` |
-| `ui/prompt*`, `ui/drillIn*` | P (ENG-1359), after K | Prefixes, number keys, the Lead drill-in |
+| `ui/prompt/` | P (ENG-1359), after K | The prompt line and its chips, prefixes (`prefix.ts`), ⌘1–9 and ⌃N/⌃P (`keys.ts`), Tab into a Lead (`state.ts`, `drill.ts`, `DrillList.tsx`), and `control.ts`, which runs the card's keys; `#constellation/mission-control` previews it on the 120-Task fixture |
 | `ui/preview*` | V (ENG-1360), after K | The preview pane, the Lead preview, approving in place |
 
 Outside this folder:

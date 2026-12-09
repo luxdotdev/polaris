@@ -92,13 +92,15 @@ const TONE = {
 interface RowProps {
   readonly row: Row;
   readonly focused: boolean;
+  /** ⌘1–9's number while ⌘ is held, in the focus lane. */
+  readonly number: number | null;
   readonly query: string;
   readonly now: number;
   readonly onHover: (id: string) => void;
   readonly onOpen: (row: Row) => void;
 }
 
-const RowView = ({ row, focused, query, now, onHover, onOpen }: RowProps) => {
+const RowView = ({ row, focused, number, query, now, onHover, onOpen }: RowProps) => {
   const { item, worker } = row;
   const title = worker?.title ?? item.title;
   const detail = worker === undefined ? rowDetail(item) : "";
@@ -117,7 +119,8 @@ const RowView = ({ row, focused, query, now, onHover, onOpen }: RowProps) => {
       // The prompt keeps focus: a press must not move it.
       onMouseDown={(event) => {
         event.preventDefault();
-        onOpen(row);
+
+        if (event.button === 0) onOpen(row);
       }}
       className={cn(
         "h-row mx-1.5 flex shrink-0 cursor-default items-center gap-2.5 rounded-[7px] pr-4 pl-3.5",
@@ -131,7 +134,7 @@ const RowView = ({ row, focused, query, now, onHover, onOpen }: RowProps) => {
         )}
         aria-hidden
       >
-        {focused ? "◆" : "◇"}
+        {number ?? (focused ? "◆" : "◇")}
       </span>
       {worker === undefined ? null : (
         <span className="border-hairline -ml-1 h-full w-3 shrink-0 border-l" aria-hidden />
@@ -183,6 +186,8 @@ export interface ListProps {
   readonly onPointerMove: () => void;
   readonly onScroll: () => void;
   readonly empty: string;
+  /** A row's ⌘1–9 number while ⌘ is held; null otherwise. */
+  readonly numberOf: (id: string) => number | null;
 }
 
 export const List = ({
@@ -196,12 +201,14 @@ export const List = ({
   onPointerMove,
   onScroll,
   empty,
+  numberOf,
 }: ListProps) => {
   const view = (row: Row) => (
     <RowView
       key={row.id}
       row={row}
       focused={row.id === focusedId}
+      number={numberOf(row.id)}
       query={query}
       now={now}
       onHover={onHover}

@@ -4,10 +4,9 @@
  * enough, and the key-hint footer. Fills the shell's Mission Control slot.
  */
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@polaris/ui";
-import { type KeyboardEvent, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { MissionControlProps } from "../../../app/slots.tsx";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
-import { modKey } from "../../../../shared/chord.ts";
 import { visibleViews } from "../../../../shared/views.ts";
 import { useAllConstellations } from "../../constellation/hooks.ts";
 import { useSettings } from "../../settings/index.ts";
@@ -23,8 +22,22 @@ import { missionItems } from "./items.ts";
 import { List } from "./list.tsx";
 import { openItem } from "./open.ts";
 import { Preview } from "./preview.tsx";
-import { parsePrompt, Prompt, promptKeyDown } from "./prompt.tsx";
-import { resultRows, type Row, sectionRows, stepFocus } from "./rows.ts";
+import {
+  DRILL_KEY_HINTS,
+  DrillList,
+  escapeGoesBack,
+  drillDomId,
+  INITIAL_PROMPT,
+  KeysList,
+  nextPrompt,
+  numberOf,
+  Prompt,
+  scopedResults,
+  scopeEmpty,
+  useControl,
+  useModHeld,
+} from "./prompt/index.ts";
+import { resultRows, type Row, sectionRows } from "./rows.ts";
 import { statusParts } from "./status.ts";
 import { noteRecent, useDocumentHidden, useVisits, useVisitTracker } from "./visits.ts";
 
@@ -69,8 +82,16 @@ const useHostLabel = () => {
   return (hosts.find((h) => h.key === hostKey) ?? hosts[0])?.label ?? "polaris";
 };
 
-const Card = ({ onClose }: { readonly onClose: () => void }) => {
-  const [query, setQuery] = useState("");
+/** Esc goes back out of a chip or a drill-in before it closes the card; true when it did. */
+type OnEscape = (composing: boolean) => boolean;
+
+interface CardProps {
+  readonly onClose: () => void;
+  readonly onEscape: (handler: OnEscape) => void;
+}
+
+const Card = ({ onClose, onEscape }: CardProps) => {
+  const [prompt, dispatchPrompt] = useReducer(nextPrompt, INITIAL_PROMPT);
   const [focus, dispatchFocus] = useReducer(nextFocus, INITIAL_FOCUS);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const actions = useShellActions();
@@ -79,9 +100,11 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
   const visits = useVisits();
   const hostLabel = useHostLabel();
   const hidden = useDocumentHidden();
+  const numbered = useModHeld();
   const [now] = useState(() => Date.now());
-  const parsed = parsePrompt(query);
-  const typing = parsed.text !== "";
+  const { scope } = prompt;
+  const text = prompt.text.trim();
+  const typing = scope !== null || text !== "";
 
   const nextSections = useMemo<ReadonlyArray<Section>>(
     () =>
@@ -95,30 +118,27 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
     [items, visits, now, workers]
   );
 
-  const nextResults = useMemo(
-    () => (typing ? rankQuery(items, parsed.text, workers) : []),
-    [items, typing, parsed.text, workers]
-  );
+  const nextResults = useMemo(() => {
+    if (scope !== null) return scopedResults(items, scope, text);
+
+    return text === "" ? [] : rankQuery(items, text, workers);
+  }, [items, scope, text, workers]);
+
+  const key = `${scope ?? ""}\u0001${text}`;
 
   const sections = useStable(
     nextSections,
     (shown, next) => stableMergeSections(shown, next, focus.focusedId),
-    parsed.text
+    key
   );
 
   const results = useStable<ReadonlyArray<MissionItem>>(
     nextResults,
     (shown, next) => stableMerge(shown, next, focus.focusedId),
-    parsed.text
+    key
   );
 
   const rows = typing ? resultRows(results) : sectionRows(sections);
-  const ids = rows.map((row) => row.id).join("\u0001");
-
-  useEffect(() => {
-    dispatchFocus({ type: "items-changed", ids: ids === "" ? [] : ids.split("\u0001") });
-  }, [ids]);
-
   const focused = rows.find((row) => row.id === focus.focusedId) ?? null;
 
   const open = (row: Row, review: boolean) => {
@@ -134,28 +154,79 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
     openItem(row.item, review, { actions, hosts });
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (
-      promptKeyDown(event, { query, focused: focused?.item ?? null, rows: rows.map((r) => r.item) })
-    ) {
-      return;
-    }
+  const control = useControl({
+    prompt,
+    dispatchPrompt,
+    rows,
+    focusedId: focus.focusedId,
+    dispatchFocus,
+    open,
+    close: onClose,
+  });
 
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const id = stepFocus(rows, focus.focusedId, event.key === "ArrowDown" ? 1 : -1);
-
-      if (id !== null) dispatchFocus({ type: "key", id });
-    } else if (event.key === "Enter" && focused !== null) {
-      event.preventDefault();
-      open(focused, modKey(event));
-    }
-  };
+  const { drill } = control;
 
   useEffect(() => {
-    if (focused === null) return;
-    document.getElementById(focused.domId)?.scrollIntoView({ block: "nearest" });
-  }, [focused]);
+    onEscape((composing) => {
+      if (composing) return true;
+
+      if (!escapeGoesBack(prompt, composing)) return false;
+      control.onBack();
+
+      return true;
+    });
+  });
+
+  const activeDomId =
+    drill === null
+      ? (focused?.domId ?? null)
+      : focus.focusedId === null
+        ? null
+        : drillDomId(focus.focusedId);
+
+  useEffect(() => {
+    if (activeDomId === null) return;
+    document.getElementById(activeDomId)?.scrollIntoView({ block: "nearest" });
+  }, [activeDomId]);
+
+  const listProps = {
+    focusedId: focus.focusedId,
+    onHover: (id: string) => dispatchFocus({ type: "hover", id }),
+    onPointerMove: () => dispatchFocus({ type: "pointer-move" }),
+    onScroll: () => dispatchFocus({ type: "scroll" }),
+  };
+
+  const list = () => {
+    if (drill !== null)
+      return (
+        <DrillList
+          drill={drill}
+          numbered={numbered}
+          handlers={control.handlers}
+          onPick={control.pick}
+          {...listProps}
+        />
+      );
+
+    if (scope === "keys") return <KeysList />;
+
+    return (
+      <List
+        sections={typing ? null : sections}
+        rows={rows}
+        query={text}
+        now={now}
+        numberOf={numbered ? (id) => numberOf(control.focusIds, id) : () => null}
+        onOpen={(row) => open(row, false)}
+        empty={
+          scope === "host" || scope === "workspace"
+            ? scopeEmpty(scope, text)
+            : MISSION_CONTROL_COPY.empty
+        }
+        {...listProps}
+      />
+    );
+  };
 
   return (
     <div
@@ -169,26 +240,15 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
       <div className="border-hairline bg-surface-sunken flex min-h-0 flex-col border-y">
         <Prompt
           host={hostLabel}
-          query={query}
-          onQuery={setQuery}
-          onKeyDown={onKeyDown}
+          state={prompt}
+          onInput={(value) => dispatchPrompt({ type: "input", value })}
+          onKeyDown={control.onKeyDown}
           inputRef={inputRef}
-          activeId={focused?.domId ?? null}
+          activeId={activeDomId}
         />
         <div className="flex h-[428px] min-h-0">
           <div className="@[840px]:border-hairline flex min-w-0 flex-1 flex-col @[840px]:w-[440px] @[840px]:flex-none @[840px]:border-r">
-            <List
-              sections={typing ? null : sections}
-              rows={rows}
-              focusedId={focus.focusedId}
-              query={parsed.text}
-              now={now}
-              onHover={(id) => dispatchFocus({ type: "hover", id })}
-              onOpen={(row) => open(row, false)}
-              onPointerMove={() => dispatchFocus({ type: "pointer-move" })}
-              onScroll={() => dispatchFocus({ type: "scroll" })}
-              empty={MISSION_CONTROL_COPY.empty}
-            />
+            {list()}
           </div>
           <div
             className="hidden min-w-0 flex-1 flex-col overflow-y-auto @[840px]:flex"
@@ -198,7 +258,7 @@ const Card = ({ onClose }: { readonly onClose: () => void }) => {
           </div>
         </div>
       </div>
-      <Footer />
+      {drill === null ? <Footer /> : <Footer keys={DRILL_KEY_HINTS} />}
     </div>
   );
 };
@@ -216,6 +276,11 @@ const useViewed = () => {
  */
 export const MissionControl = ({ open, onOpenChange }: MissionControlProps) => {
   const hidden = useDocumentHidden();
+  const escape = useRef<OnEscape | null>(null);
+
+  const onEscape = useCallback((handler: OnEscape) => {
+    escape.current = handler;
+  }, []);
 
   useVisitTracker(useViewed(), open || hidden);
 
@@ -227,12 +292,15 @@ export const MissionControl = ({ open, onOpenChange }: MissionControlProps) => {
         placement="top"
         data-testid="mission-control"
         className="top-[84px] w-[1040px] max-w-[calc(100%-48px)] rounded-[14px]"
+        onEscapeKeyDown={(event) => {
+          if (escape.current?.(event.isComposing) === true) event.preventDefault();
+        }}
       >
         <DialogTitle className="sr-only">{MISSION_CONTROL_COPY.title}</DialogTitle>
         <DialogDescription className="sr-only">
           {MISSION_CONTROL_COPY.description}
         </DialogDescription>
-        <Card onClose={() => onOpenChange(false)} />
+        <Card onClose={() => onOpenChange(false)} onEscape={onEscape} />
       </DialogContent>
     </Dialog>
   );
