@@ -1,7 +1,5 @@
-/**
- * A renderer crash as it crosses IPC to main's crash log (ENG-757): what failed and where,
- * never application state. Lengths are capped on both sides.
- */
+/** Renderer crash details stay in the renderer, where the user can choose to copy them. */
+import { MAX_CRASH_FRAMES } from "@polaris/telemetry/crash";
 import { Schema } from "effect";
 
 export const CRASH_MESSAGE_MAX = 2_000;
@@ -13,18 +11,23 @@ export const RendererCrashKind = Schema.Literals(["boundary", "error", "unhandle
 
 export type RendererCrashKind = typeof RendererCrashKind.Type;
 
-const capped = (max: number) => Schema.String.check(Schema.isMaxLength(max));
+export interface RendererCrashDetails {
+  readonly kind: RendererCrashKind;
+  readonly pane?: string;
+  readonly message: string;
+  readonly stack?: string;
+  readonly componentStack?: string;
+}
 
+/** IPC contains only a crash kind and the count of opaque renderer frames. */
 export const RendererCrash = Schema.Struct({
   kind: RendererCrashKind,
-  /** The boundary's pane ("review", "shell"…), for a boundary's report. */
-  pane: Schema.optionalKey(capped(64)),
-  message: capped(CRASH_MESSAGE_MAX),
-  stack: Schema.optionalKey(capped(CRASH_STACK_MAX)),
-  componentStack: Schema.optionalKey(capped(CRASH_STACK_MAX)),
+  externalFrames: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_CRASH_FRAMES })),
 });
 
 export type RendererCrash = typeof RendererCrash.Type;
+
+export const decodeRendererCrash = Schema.decodeUnknownOption(RendererCrash);
 
 /** Cuts a string to `max` characters, marking the cut. */
 export const clip = (text: string, max: number) =>

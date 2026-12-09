@@ -419,7 +419,13 @@ const makeCollector = (options: CollectorOptions) =>
         .map(({ installationId: _id, ...draft }): HourlyReportDraft => draft);
     });
 
-    return DaemonTelemetrySource.of({ collect, consentChanged });
+    const reset = () => {
+      stop();
+
+      if (consent?.tiers.usageMetrics) start(hourStart(clock.currentTimeMillisUnsafe()));
+    };
+
+    return DaemonTelemetrySource.of({ collect, consentChanged, reset });
   });
 
 /** Scoped live `DaemonTelemetrySource` layer wired over `EventStore` and optional `Availability`. */

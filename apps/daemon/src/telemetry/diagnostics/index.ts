@@ -201,18 +201,26 @@ export const createDaemonDiagnostics = (
 
   let consent = initialConsent;
   let profileController: AbortController | undefined;
+  let profilePurgePending = !consent.tiers.cpuProfiles;
+
+  const purgeProfile = () => {
+    if (!profilePurgePending) return;
+    days.clearPending();
+    profilePurgePending = false;
+  };
 
   const updateConsent = (next: ResolvedConsent) => {
-    const profileDisabled = !next.tiers.cpuProfiles || !next.send;
-
-    if (profileDisabled) {
-      profileController?.abort();
-
-      if (!next.tiers.cpuProfiles) days.clearPending();
-    }
-
     consent = next;
-    crashes.updateConsent(next);
+
+    if (!next.tiers.cpuProfiles || !next.send) profileController?.abort();
+
+    if (!next.tiers.cpuProfiles) profilePurgePending = true;
+
+    try {
+      crashes.updateConsent(next);
+    } finally {
+      purgeProfile();
+    }
   };
 
   const recordCrash = (
@@ -247,6 +255,7 @@ export const createDaemonDiagnostics = (
 
     if (profileController !== undefined) return { status: "skipped", reason: "in-flight" };
 
+    purgeProfile();
     const startedAt = now();
 
     if (!days.canCaptureToday(startedAt)) return { status: "skipped", reason: "daily-cap" };
@@ -304,8 +313,16 @@ export const createDaemonDiagnostics = (
     recordNativeSignal: () => recordCrash("native-signal", null, "crash-native-signal"),
     flushCrashes: crashes.flush,
     reportBudgetBreach,
-    takeUploadedProfileId: (hour) => (consent.tiers.cpuProfiles ? days.takePending(hour) : null),
-    peekUploadedProfileId: () => (consent.tiers.cpuProfiles ? days.peekPending() : null),
+    takeUploadedProfileId: (hour) => {
+      purgeProfile();
+
+      return consent.tiers.cpuProfiles ? days.takePending(hour) : null;
+    },
+    peekUploadedProfileId: () => {
+      purgeProfile();
+
+      return consent.tiers.cpuProfiles ? days.peekPending() : null;
+    },
     profileQueued: days.clearPending,
     pendingCrashCount: crashes.pendingCount,
     updateConsent,

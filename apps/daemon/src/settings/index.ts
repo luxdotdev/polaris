@@ -179,7 +179,14 @@ const validate = (key: string, value: Schema.Json): Schema.Json => {
 };
 
 const notify = (path: string, keys: ReadonlyArray<string>) => {
-  for (const listener of listeners.get(resolve(path)) ?? []) listener(keys);
+  for (const listener of listeners.get(resolve(path)) ?? []) {
+    try {
+      listener(keys);
+    } catch {
+      // Settings are already saved; every subscriber must see the change.
+      console.warn("polaris: a Host Settings listener failed");
+    }
+  }
 };
 
 export const hostSettings = (path = hostSettingsPath()) => ({

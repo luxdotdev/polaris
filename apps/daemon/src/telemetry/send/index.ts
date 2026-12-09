@@ -45,6 +45,7 @@ export class DaemonTelemetrySource extends Context.Service<
       consent: ResolvedConsent
     ) => Effect.Effect<ReadonlyArray<HourlyReportDraft>>;
     readonly consentChanged?: (consent: ResolvedConsent) => void;
+    readonly reset?: () => void;
   }
 >()("polaris/daemon/DaemonTelemetrySource") {}
 
@@ -189,10 +190,11 @@ const live = (options: LiveOptions) =>
       async () => {
         purge();
 
-        if (resetPending === undefined && reportsEnabled(consent))
-          await (
-            await load()
-          ).tick(
+        if (resetPending !== undefined || !reportsEnabled(consent)) return;
+        const sender = await load();
+
+        if (resetPending === undefined)
+          await sender.tick(
             diagnostics === undefined
               ? { collect }
               : { collect, onProfileQueued: diagnostics.profileQueued }
@@ -287,7 +289,14 @@ const live = (options: LiveOptions) =>
         () => {
           if (resetPending !== undefined) return resetPending;
           delivery?.stop();
-          const rotate = async () => (await load()).reset();
+
+          const rotate = async () => {
+            const ids = await (await load()).reset();
+            source?.reset?.();
+
+            return ids;
+          };
+
           resetPending = (diagnostics?.resetWithIdentity(rotate) ?? rotate()).finally(() => {
             resetPending = undefined;
           });

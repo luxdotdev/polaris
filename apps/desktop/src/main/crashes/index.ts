@@ -64,7 +64,9 @@ export const crashRecorder = (...sinks: ReadonlyArray<CrashSink>): CrashSink =>
 
 export const rendererCrashEntry = (report: RendererCrash): CrashEntry => ({
   process: "renderer",
-  ...report,
+  kind: report.kind,
+  message: `Renderer crash (${report.kind})`,
+  externalFrames: report.externalFrames,
 });
 
 interface ConsoleDetails {
