@@ -28,8 +28,6 @@ import {
 
 const DEFAULT_BATCH_SIZE = 1_000;
 
-const TURN_LOOKBACK_MS = 2 * 60 * 60 * 1_000;
-
 interface RawEventRow {
   readonly sequence: number;
   readonly occurred_at: string;
@@ -54,7 +52,7 @@ interface RawUsageRow {
 export interface StateSqliteReadOptions {
   /** Maximum rows fetched per keyset query (default `1000`). */
   readonly batchSize?: number;
-  /** Optional UTC hour lower bound; metadata events before it still stream so sessions resolve. */
+  /** Optional UTC hour lower bound; earlier metadata and Turn history still stream. */
   readonly sinceHour?: UtcHour;
   /** Optional exclusive UTC hour upper bound. */
   readonly untilHour?: UtcHour;
@@ -73,13 +71,12 @@ const sqlStringList = (values: ReadonlyArray<string>): string =>
 
 const ROLLUP_TYPES_SQL = sqlStringList(ROLLUP_EVENT_TYPES);
 
-const METADATA_TYPES_SQL = sqlStringList(ROLLUP_METADATA_EVENT_TYPES);
-
-const NON_METADATA_TYPES_SQL = sqlStringList(
-  ROLLUP_EVENT_TYPES.filter(
-    (tag): tag is DomainEvent["_tag"] => !ROLLUP_METADATA_EVENT_TYPES.includes(tag)
-  )
-);
+const PRE_WINDOW_TYPES_SQL = sqlStringList([
+  ...ROLLUP_METADATA_EVENT_TYPES,
+  // The fold retains replies until TurnEnded, regardless of how long the Turn ran.
+  "TurnItemCompleted",
+  "TurnEnded",
+] satisfies ReadonlyArray<DomainEvent["_tag"]>);
 
 const RELEVANT_TURN_ITEM_SQL = `(event_type != 'TurnItemCompleted' OR instr(payload, '"stats":{') > 0 OR instr(payload, '"visualize"') > 0 OR instr(payload, '"computerUse":{') > 0)`;
 
@@ -120,32 +117,18 @@ const decodeRow = (row: RawEventRow): EventEnvelope =>
   });
 
 const buildEventsSql = (hasSince: boolean, hasUntil: boolean): string => {
-  const upperClause = hasUntil ? " AND occurred_at < $until" : "";
+  const lowerClause = hasSince
+    ? ` AND (occurred_at >= $since OR event_type IN (${PRE_WINDOW_TYPES_SQL}))`
+    : "";
 
-  if (!hasSince) {
-    return `
-      SELECT sequence, occurred_at, command_id, payload
-      FROM events
-      WHERE sequence > $after
-        AND event_type IN (${ROLLUP_TYPES_SQL})
-        AND ${RELEVANT_TURN_ITEM_SQL}${upperClause}
-      ORDER BY sequence ASC
-      LIMIT $limit
-    `;
-  }
+  const upperClause = hasUntil ? " AND occurred_at < $until" : "";
 
   return `
     SELECT sequence, occurred_at, command_id, payload
     FROM events
     WHERE sequence > $after
-      AND (
-        event_type IN (${METADATA_TYPES_SQL})
-        OR (
-          occurred_at >= $lookback
-          AND event_type IN (${NON_METADATA_TYPES_SQL})
-          AND ${RELEVANT_TURN_ITEM_SQL}
-        )
-      )${upperClause}
+      AND event_type IN (${ROLLUP_TYPES_SQL})
+      AND ${RELEVANT_TURN_ITEM_SQL}${lowerClause}${upperClause}
     ORDER BY sequence ASC
     LIMIT $limit
   `;
@@ -154,7 +137,7 @@ const buildEventsSql = (hasSince: boolean, hasUntil: boolean): string => {
 type EventQueryParams = {
   $after: number;
   $limit: number;
-  $lookback?: string;
+  $since?: string;
   $until?: string;
 };
 
@@ -169,18 +152,14 @@ export function* iterateStateSqliteEvents(
 ): Generator<EventEnvelope, void, undefined> {
   const batchSize = Math.max(1, Math.trunc(options?.batchSize ?? DEFAULT_BATCH_SIZE));
   const sinceHour = options?.sinceHour;
+  const sinceIso = sinceHour === undefined ? undefined : new Date(sinceHour).toISOString();
   const untilHour = options?.untilHour;
-
-  const lookbackIso =
-    sinceHour === undefined
-      ? undefined
-      : new Date(Date.parse(sinceHour) - TURN_LOOKBACK_MS).toISOString();
 
   const db = openReadOnlyDb(stateDbPath);
 
   try {
     const query = db.query<RawEventRow, [EventQueryParams]>(
-      buildEventsSql(lookbackIso !== undefined, untilHour !== undefined)
+      buildEventsSql(sinceHour !== undefined, untilHour !== undefined)
     );
 
     let after = 0;
@@ -188,7 +167,7 @@ export function* iterateStateSqliteEvents(
     for (;;) {
       const params: EventQueryParams = { $after: after, $limit: batchSize };
 
-      if (lookbackIso !== undefined) params.$lookback = lookbackIso;
+      if (sinceIso !== undefined) params.$since = sinceIso;
 
       if (untilHour !== undefined) params.$until = untilHour;
 

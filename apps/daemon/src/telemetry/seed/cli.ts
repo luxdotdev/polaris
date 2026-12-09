@@ -27,6 +27,7 @@ export const TELEMETRY_USAGE = [
   "       polaris telemetry seed --print-id [--home <dir>] [--json]",
   "",
   "Backfill hourly Product Telemetry Reports (origin: seed) strictly read-only from this Host's Daemon stores.",
+  "Live sends require a release build and Usage metrics enabled in Settings → Product telemetry.",
   "",
   "Options:",
   "  --since <date>      Start UTC date or ISO-8601 timestamp (required unless --print-id)",
@@ -90,8 +91,6 @@ const buildSeedOptions = (
 
 interface MutablePrintIdOptions {
   home?: string;
-  version?: NonNullable<PrintSeedIdOptions["version"]>;
-  channel?: NonNullable<PrintSeedIdOptions["channel"]>;
   env?: NonNullable<PrintSeedIdOptions["env"]>;
   now?: NonNullable<PrintSeedIdOptions["now"]>;
 }
@@ -104,10 +103,6 @@ const runPrintId = async (
   const opts: MutablePrintIdOptions = {};
 
   if (parsed.home !== null) opts.home = resolve(parsed.home);
-
-  if (overrides.version !== undefined) opts.version = overrides.version;
-
-  if (overrides.channel !== undefined) opts.channel = overrides.channel;
 
   if (overrides.env !== undefined) opts.env = overrides.env;
 

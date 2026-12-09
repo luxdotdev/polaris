@@ -312,7 +312,7 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
     }
   });
 
-  test("sinceHour replay preserves session metadata created before the window", () => {
+  test("sinceHour replay preserves session metadata and reply timing from hours before a Turn completes in-window", () => {
     const dir = tempDir();
     const stateDbPath = join(dir, "historic-state.sqlite");
     const db = new Database(stateDbPath, { create: true });
@@ -402,7 +402,7 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
           status: "completed",
           checkpointBefore: null,
           checkpointAfter: null,
-          startedAt: "2026-12-08T14:05:00.000Z",
+          startedAt: "2026-12-07T20:00:00.000Z",
           endedAt: "2026-12-08T14:05:10.000Z",
         }),
       });
@@ -428,7 +428,7 @@ describe("telemetry rollup live vs read-only state.sqlite parity", () => {
         "session",
         sid,
         "TurnItemCompleted",
-        "2026-12-08T14:05:08.000Z",
+        "2026-12-07T20:00:10.000Z",
         EventJson.encode(newReply)
       );
       insert.run(
