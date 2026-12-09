@@ -63,6 +63,7 @@ export interface RefAttempt {
   handedUp: string | null;
   nudged: string | null;
   rejectionReason: string | null;
+  rejectedBy: "lead" | "user" | "inspector" | null;
   failureKind: string | null;
   blockedOn: ReadonlyArray<string>;
   blockedReason: string | null;
@@ -103,6 +104,7 @@ export interface Reference {
   attempts: Map<string, RefAttempt>;
   promoted: Set<string>;
   pending: Set<string>;
+  suppressed: Set<string>;
   delivered: Set<string>;
   /** Attempts an audit named as stalled slot holders; each is named once. */
   slotStalls: Set<string>;
@@ -132,6 +134,7 @@ export const emptyReference = (): Reference => ({
   attempts: new Map(),
   promoted: new Set(),
   pending: new Set(),
+  suppressed: new Set(),
   delivered: new Set(),
   slotStalls: new Set(),
   navigator: null,
@@ -349,6 +352,7 @@ const refAttempt = (attempt: import("@polaris/protocol").Attempt): RefAttempt =>
   handedUp: attempt.handedUpAt,
   nudged: attempt.nudgedAt,
   rejectionReason: attempt.rejectionReason,
+  rejectedBy: attempt.rejectedBy ?? null,
   failureKind: attempt.failureKind,
   blockedOn: attempt.blockedOn,
   blockedReason: attempt.blockedReason,
@@ -391,6 +395,16 @@ const inspected = (
   if (inspection == null || inspection.id !== e.inspectionId || inspection.state !== "pending")
     throw new Error("reference: an Inspection ended that was not pending");
   patch(ref, e, { inspection: { ...inspection, state } });
+};
+
+const leadDecisionNotice = (ref: Reference, item: import("@polaris/protocol").NotificationItem) => {
+  if (Predicate.isTagged(item, "Settled") && item.state === "rejected")
+    return ref.attempts.get(item.attemptId)?.rejectedBy === "lead";
+
+  return (
+    Predicate.isTagged(item, "QuestionAnswered") &&
+    referenceQuestion(ref, item.attemptId, item.questionId)?.answeredBy === "lead"
+  );
 };
 
 /** Independent abstract fold: it retains only the state checked by the model properties. */
@@ -479,7 +493,8 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         }),
       AttemptNudged: (e) => patch(ref, e, { nudged: e.at }),
       AttemptAccepted: (e) => patch(ref, e, { state: "accepted", evidence: e.evidence }),
-      AttemptRejected: (e) => patch(ref, e, { state: "rejected", rejectionReason: e.reason }),
+      AttemptRejected: (e) =>
+        patch(ref, e, { state: "rejected", rejectionReason: e.reason, rejectedBy: e.by ?? null }),
       AttemptSettled: (e) => {
         if ((e.outcome === "failed") === (e.failureKind === null))
           throw new Error("reference: a failed settle carries one kind, a lost settle none");
@@ -497,13 +512,17 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         ref.promoted.add(e.taskId);
         task.revision = e.taskRevision;
       },
-      NotificationQueued: (e) => {
-        if (ref.pending.has(e.notification.id) || ref.delivered.has(e.notification.id))
-          throw new Error("reference: duplicate notification");
-        ref.pending.add(e.notification.id);
+      NotificationQueued: ({ notification }) => {
+        const { id, item } = notification;
 
-        if (Predicate.isTagged(e.notification.item, "Question")) {
-          const { attemptId, question, routedTo } = e.notification.item;
+        if (ref.pending.has(id) || ref.suppressed.has(id) || ref.delivered.has(id))
+          throw new Error("reference: duplicate notification");
+
+        if (leadDecisionNotice(ref, item)) ref.suppressed.add(id);
+        else ref.pending.add(id);
+
+        if (Predicate.isTagged(item, "Question")) {
+          const { attemptId, question, routedTo } = item;
 
           // A question is routed as it is asked, only to the user's and only under a Navigator.
           if ((routedTo !== null) !== (question.to === "user" && ref.navigator !== null))
@@ -531,7 +550,8 @@ export const foldReference = (ref: Reference, events: ReadonlyArray<DomainEvent>
         }
 
         for (const id of e.items) {
-          if (!ref.pending.delete(id)) throw new Error("reference: duplicate delivery");
+          if (!ref.pending.delete(id) && !ref.suppressed.delete(id))
+            throw new Error("reference: duplicate delivery");
           ref.delivered.add(id);
         }
       },
