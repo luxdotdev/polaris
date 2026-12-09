@@ -89,6 +89,44 @@ export const cursorMcpUpdate = (server: string, tool: string) => ({
   rawInput: { providerIdentifier: server, toolName: tool, args: { title: "hi" } },
 });
 
+// Synthesized from cursor-agent 2026.12.01's ACP tool card and extension sender.
+type Todo = { readonly id: string; readonly content: string; readonly status: string };
+
+export const cursorTodoCall = (
+  toolCallId: string,
+  todos: ReadonlyArray<Todo>,
+  sessionId?: string
+) => ({
+  sessionId,
+  update: {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    title: `Update TODOs: ${todos.map((todo) => todo.content).join(", ")}`,
+    kind: "other",
+    status: "pending",
+    rawInput: { _toolName: "updateTodos", todos },
+  },
+});
+
+export const cursorTodoSteps = (
+  toolCallId: string,
+  todos: ReadonlyArray<Todo>,
+  merge: boolean,
+  sessionId?: string
+) => [
+  cursorTodoCall(toolCallId, todos, sessionId),
+  { sessionId, update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" } },
+  cursorTodosRequest(toolCallId, todos, merge),
+];
+
+export const cursorTodosRequest = (
+  toolCallId: string,
+  todos: ReadonlyArray<unknown>,
+  merge: boolean
+) => ({
+  request: { method: "cursor/update_todos", params: { toolCallId, todos, merge } },
+});
+
 export const CURSOR_SHELL_PERMISSION = {
   toolCallId: "call-shell",
   title: "`echo hi`",

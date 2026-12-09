@@ -3,7 +3,13 @@
  * 2026.12.01 sent (`testing/cursor.ts`). The real CLI runs in `cursor.e2e.slow.test.ts`.
  */
 import { afterEach, expect, test } from "bun:test";
-import { ApprovalDecision, type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
+import {
+  ApprovalDecision,
+  type PermissionMode,
+  SessionId,
+  TurnId,
+  TurnItem,
+} from "@polaris/protocol";
 import { Effect, Exit, Scope } from "effect";
 import { join } from "node:path";
 import { DesktopMcp } from "../desktop/service.ts";
@@ -16,6 +22,8 @@ import {
   CURSOR_SESSION,
   CURSOR_SHELL_PERMISSION,
   cursorMcpPermission,
+  cursorTodoSteps,
+  cursorTodosRequest,
 } from "./testing/cursor.ts";
 import type * as P from "./protocol.ts";
 import type { Scenario } from "./testing/fakeAgent.ts";
@@ -193,6 +201,98 @@ test("a computer use call on the session's own server runs unasked; under auto-e
     { outcome: { outcome: "selected", optionId: "reject-once" } },
     { outcome: { outcome: "selected", optionId: "reject-once" } },
   ]);
+});
+
+test("Cursor updates the Turn's Plan and merges the session's to-dos by ID without tool rows", async () => {
+  const scan = { id: "scan", content: "Scan the workspace", status: "pending" };
+  const build = { id: "build", content: "Build", status: "in_progress" };
+  const verify = { id: "verify", content: "Verify", status: "pending" };
+
+  const { fake, session, events, waitFor } = await openCursor(
+    {
+      prompts: [
+        { steps: cursorTodoSteps("first", [scan, build], false) },
+        {
+          steps: [
+            cursorTodosRequest("never-announced", [verify], false),
+            cursorTodosRequest("first", [verify], false),
+            ...cursorTodoSteps(
+              "second",
+              [{ ...scan, content: "Scanned", status: "completed" }, verify],
+              true
+            ),
+            ...cursorTodoSteps("third", [{ ...build, status: "cancelled" }], true),
+          ],
+        },
+        { steps: cursorTodoSteps("fourth", [build], false) },
+      ],
+    },
+    "auto-edits"
+  );
+
+  for (const count of [1, 2, 3]) {
+    await run(
+      session.sendTurn({
+        turnId: TurnId.make(`t-${count}`),
+        prompt: "hi",
+        attachments: [],
+        model: null,
+        effort: null,
+      })
+    );
+    await waitFor("TurnEnded", count);
+  }
+
+  const items = events.flatMap((event) =>
+    HarnessEvent.$is("ItemUpdated")(event) || HarnessEvent.$is("ItemCompleted")(event)
+      ? [{ event: event._tag, item: event.item }]
+      : []
+  );
+
+  const scanning = { text: "Scan the workspace", status: "pending", detail: null } as const;
+  const scanned = { text: "Scanned", status: "completed", detail: null } as const;
+  const building = { text: "Build", status: "in-progress", detail: null } as const;
+  const verifying = { text: "Verify", status: "pending", detail: null } as const;
+
+  const first = TurnItem.cases.Plan.make({
+    id: "t-1:plan",
+    steps: [scanning, building],
+    explanation: null,
+  });
+
+  const merged = TurnItem.cases.Plan.make({
+    id: "t-2:plan",
+    steps: [scanned, building, verifying],
+    explanation: null,
+  });
+
+  const cancelled = TurnItem.cases.Plan.make({
+    id: "t-2:plan",
+    steps: [scanned, verifying],
+    explanation: null,
+  });
+
+  const replaced = TurnItem.cases.Plan.make({
+    id: "t-3:plan",
+    steps: [building],
+    explanation: null,
+  });
+
+  expect(items).toEqual([
+    { event: "ItemUpdated", item: first },
+    { event: "ItemCompleted", item: first },
+    { event: "ItemUpdated", item: merged },
+    { event: "ItemUpdated", item: cancelled },
+    { event: "ItemCompleted", item: cancelled },
+    { event: "ItemUpdated", item: replaced },
+    { event: "ItemCompleted", item: replaced },
+  ]);
+  expect(
+    fake
+      .received()
+      .filter((frame) => Number(frame.id) >= 1000)
+      .map((frame) => frame.result)
+  ).toEqual([{}, {}, {}, {}, {}, {}]);
 });
 
 test("Cursor CLI's Models come from its model config option; it has no effort option", async () => {
