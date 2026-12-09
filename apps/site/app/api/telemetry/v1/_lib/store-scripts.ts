@@ -71,15 +71,6 @@ if full(KEYS[3], ARGV[3]) or full(KEYS[4], ARGV[4]) then return 'limited' end
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local min = '(' .. now
-local active = redis.call('ZCOUNT', KEYS[2], min, '+inf')
-local limit = tonumber(ARGV[5])
-if active > limit then return 'limited' end
-local evictFrom, oldest
-if active == limit then
-  evictFrom, oldest = oldestEvictable(KEYS[7], KEYS[8], min, tonumber(ARGV[9]))
-  if not oldest then return 'limited' end
-end
-
 local hour = tonumber(ARGV[7])
 local recent = tonumber(redis.call('GET', KEYS[3]) or '0')
 local yesterday = redis.call('HGETALL', KEYS[6])
@@ -95,8 +86,14 @@ while recent >= threshold and required < cap do
 end
 if tonumber(ARGV[6]) < required then return required end
 
-if oldest then
-  redis.call('ZREM', evictFrom, oldest)
+if redis.call('ZCOUNT', KEYS[2], min, '+inf') >= tonumber(ARGV[5]) then
+  local evictFrom, oldest = oldestEvictable(KEYS[7], KEYS[8], min, tonumber(ARGV[9]))
+  if not oldest then
+    oldest = firstActive(KEYS[2], min)[1]
+    local pin = redis.call('GET', ARGV[11] .. oldest)
+    evictFrom = pin and bucket(KEYS[8], cjson.decode(pin)[3])
+  end
+  if evictFrom then redis.call('ZREM', evictFrom, oldest) end
   redis.call('ZREM', KEYS[2], oldest)
   redis.call('DEL', ARGV[11] .. oldest)
 end
