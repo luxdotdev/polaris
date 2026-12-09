@@ -527,6 +527,40 @@ _Avoid_: Mode, profile, layout
 The setting that shows Polaris's own internals (its Self-Traces and its Daemon Sources) for the work of building Polaris itself; it is on or off for all of the user's Hosts at once. Off by default, but always on while a development build of Polaris is connected.
 _Avoid_: Debug mode, dev mode
 
+### Product Telemetry
+
+**Product Telemetry**:
+Anonymous measurements of how Polaris performs and is used, sent to the Polaris team so we can make it faster and more reliable. It never contains the user's content or names. One switch covers all of the user's Hosts. `DO_NOT_TRACK` on a Host always turns it off there.
+_Avoid_: Analytics, tracking, Polaris telemetry, Self-Trace (that stays local), Usage (that is tokens and cost)
+
+**Usage Metrics**:
+The Product Telemetry tier made of counts, timings and choices from a fixed list, such as which views open, how fast Turns stream and which Models are chosen.
+_Avoid_: Analytics, stats
+
+**Diagnostics**:
+The Product Telemetry tier that holds crash reports and CPU Profiles of Polaris's own code, with the user's paths and content removed.
+_Avoid_: Crash logs, error reporting
+
+**Telemetry Report**:
+One process's Usage Metrics for one stretch of time, rolled up on the device before they are sent.
+_Avoid_: Event, ping, beacon
+
+**Installation ID**:
+A random identifier for one Client install or one Daemon, linked to no Account, Host name or other Installation ID; the user can reset it.
+_Avoid_: User ID, device ID, anonymous ID
+
+**Performance Class**:
+How capable a Host's hardware is (`low`, `mid` or `high`), judged from its cores and memory; a Raspberry Pi is `low`, a large Linux VM `high`.
+_Avoid_: Tier (that is a Product Telemetry tier), hardware level
+
+**Reach**:
+The share of active Hosts that ran a Model on a given day.
+_Avoid_: Adoption, popularity
+
+**Preference**:
+The share of active Hosts whose most-used Model on a given day, by output tokens, is that Model.
+_Avoid_: Favourite, default Model (that is a Host Setting)
+
 ### Data
 
 **Data Source**:

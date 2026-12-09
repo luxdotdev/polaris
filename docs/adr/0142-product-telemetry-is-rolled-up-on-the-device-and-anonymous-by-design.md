@@ -1,0 +1,76 @@
+---
+status: accepted
+---
+
+# Product Telemetry is rolled up on the device and anonymous by design
+
+## Context
+
+Polaris measures itself only where it runs. Usage stays on each Host, and Self-Traces exist only in
+Developer Mode (ADR 0095). We can't see how Polaris performs across Hosts, which Models and
+features people use, or whether a Nightly regressed a budget before it reaches Stable. We want
+Product Telemetry that makes this visible without ever holding a user's content, names or identity,
+and the docs will promise exactly what we collect. That promise is hard to take back once data is
+flowing.
+
+## Decision
+
+**Each process rolls its metrics up on the device into hourly Telemetry Reports. Reports carry only
+values a schema declares, are signed by a random Installation ID, and reach Axiom only through our
+own route, which drops the IP address.**
+
+- **Tiers and consent.** Usage Metrics and Diagnostics (crash reports and CPU Profiles). On Stable,
+  Usage Metrics and crash reports are on and Profiles are opt-in. On Nightly, everything is on.
+  An explicit choice sticks across channels. One switch covers all of the user's Hosts, as Developer
+  Mode does. `DO_NOT_TRACK`, `POLARIS_TELEMETRY=0`, CI and development builds turn everything off
+  on that Host, and no setting overrides them.
+- **Notice first.** Nothing is sent until the user dismisses a notice in a transcript, or opens the
+  telemetry Settings page and leaves telemetry on. The notice never blocks a Turn. Until then,
+  Reports queue locally (capped at 7 days or 1 MB, oldest dropped first).
+- **Rollups, not events.** Counters, totals and fixed-bucket histograms per process per active
+  hour. An idle Daemon sends one heartbeat a day. Each Report carries its hour, so a late Report
+  lands in the right bucket. The only single events are install, upgrade and crash.
+- **Schema only.** One Effect Schema in `packages/telemetry` declares every metric: its type,
+  buckets, tier, bounds and purpose. It allows no free strings. Model names outside the catalogue
+  become `custom`, error messages become tags, and third-party Extensions are only counted. The
+  docs table is generated from this schema, and the route rejects anything the schema doesn't
+  declare.
+- **Never collected.** Prompts, output, tool arguments, paths, names of repos, branches,
+  Workspaces, Hosts or Accounts, URLs, free-text errors, environment variables, heap snapshots,
+  minidumps. Cost isn't sent either; it's estimated on the server from token totals with the same
+  price resolution local Usage uses.
+- **Identity.** Each Client install and each Daemon has its own Installation ID: the hash of a
+  hybrid Ed25519 + ML-DSA-44 public key, created with a SHA3-256 proof-of-work. Installation IDs
+  are never linked to each other, to an Account or to a Host name. Every Report carries both
+  signatures, and the route requires both to verify.
+- **Ingest.** A route on polaris.lux.dev validates the schema and plausibility bounds, accepts only
+  released versions, rate-limits per IP and then drops the IP before writing to Axiom. CPU Profiles
+  go to Cloudflare R2 and expire after 30 days; Axiom keeps a pointer to each.
+- **Retention.** Raw Reports 90 days, then aggregates. Crash stacks 30 days. Public statistics are
+  daily, and a Model or bucket used by fewer than 25 Hosts in a day is shown as "Other".
+
+## Considered Options
+
+- **Streaming events to a vendor SDK (PostHog, Sentry).** Richer timelines, but the vendor sees
+  every client's IP address, each client carries an SDK, and per-event data can reconstruct what a
+  person did.
+- **Daily rollups.** Quieter, but a day's lag is too slow to catch a Nightly regression.
+- **One ID linking a person's Clients and Hosts.** Gives a better picture of how people set up
+  their Hosts, but makes the data less anonymous. A bucketed Host count on each Client covers most
+  of that need.
+- **A key built into each release, or a certificate.** Polaris is open source, so either can be
+  extracted. A key pair per install plus proof-of-work makes forgery costly without claiming proof.
+- **Ed25519 alone, or ML-DSA alone.** We follow the Relay's hybrid classical + post-quantum
+  approach. ML-DSA-44 adds about 2.5 KB to each Report.
+- **Minidumps for native crashes.** They capture raw memory, which can hold prompts and file
+  contents, and can't be scrubbed reliably.
+
+## Consequences
+
+- Retention is counted per Installation ID, not per person.
+- A request to delete one person's data can't be served, because nothing identifies them; the docs
+  say so.
+- Every new metric is a schema change with a stated purpose and goes through review.
+- The hourly send must pass the `idle` bench scenario on a Pi.
+- The ingest route is new unauthenticated public input and gets its own security loop.
+- Pricing must cover every Model in `HARNESS_CATALOGUE`, and a test enforces this.
