@@ -91,6 +91,24 @@ const toStored = (row: ClaudeRowSql): StoredClaude => ({
 export const bucketKey = (hour: number, harness: string, model: string, native: string) =>
   `${hour}\u0000${harness}\u0000${model}\u0000${native}`;
 
+const INSERT_USAGE = `INTO usage (harness, native, ts, hour, model, input, cache_read, cache_write, cache_write_1h, context, output, reasoning, cost, dedupe, msg, req, sidechain, fast)
+  VALUES ($harness, $native, $ts, $hour, $model, $input, $cacheRead, $cacheWrite, $cacheWrite1h, $context, $output, $reasoning, $cost, $dedupe, $msg, $req, $sidechain, $fast)`;
+
+const MUTABLE_USAGE = [
+  "native",
+  "ts",
+  "hour",
+  "model",
+  "input",
+  "cache_read",
+  "cache_write",
+  "cache_write_1h",
+  "context",
+  "output",
+  "reasoning",
+  "cost",
+];
+
 const CLAUDE_COLUMNS =
   "id, native, ts, req, sidechain, fast, model, input, cache_read, cache_write, output";
 
@@ -107,10 +125,17 @@ export const writerOver = (db: Database) => {
   const vacated: Array<Vacated> = [];
 
   const statements = {
-    insert: db.query(
-      `INSERT OR IGNORE INTO usage (harness, native, ts, hour, model, input, cache_read, cache_write, cache_write_1h, context, output, reasoning, cost, dedupe, msg, req, sidechain, fast)
-       VALUES ($harness, $native, $ts, $hour, $model, $input, $cacheRead, $cacheWrite, $cacheWrite1h, $context, $output, $reasoning, $cost, $dedupe, $msg, $req, $sidechain, $fast)`
+    insert: db.query(`INSERT OR IGNORE ${INSERT_USAGE}`),
+    upsert: db.query(
+      `INSERT ${INSERT_USAGE} ON CONFLICT (dedupe) DO UPDATE SET
+       ${MUTABLE_USAGE.map((column) => `${column} = excluded.${column}`).join(", ")}
+       WHERE (${MUTABLE_USAGE.map((column) => `usage.${column}`).join(", ")}) IS NOT
+             (${MUTABLE_USAGE.map((column) => `excluded.${column}`).join(", ")})`
     ),
+    usageBucket: db.query<
+      { hour: number; harness: string; model: string; native: string },
+      [string]
+    >("SELECT hour, harness, model, native FROM usage WHERE dedupe = ?"),
     replace: db.query(
       `UPDATE usage SET native = $native, ts = $ts, hour = $hour, model = $model, input = $input, cache_read = $cacheRead,
        cache_write = $cacheWrite, cache_write_1h = $cacheWrite1h, context = $context, output = $output, cost = $cost, req = $req, sidechain = $sidechain, fast = $fast WHERE id = $id`
@@ -187,6 +212,16 @@ export const writerOver = (db: Database) => {
     fast: entry.fast ? 1 : 0,
   });
 
+  const usageParams = (row: UsageRow, dedupe: string) => ({
+    ...row,
+    hour: hourOf(row.ts),
+    dedupe,
+    msg: null,
+    req: null,
+    sidechain: 0,
+    fast: 0,
+  });
+
   return {
     touched,
     vacated,
@@ -245,21 +280,22 @@ export const writerOver = (db: Database) => {
       statements.alias.run(msg, session, entry);
     },
 
-    /** A Codex response, unless the same one (time, Model, tokens) is already counted. */
-    insertCodex: (row: UsageRow, dedupe: string) => {
-      const hour = hourOf(row.ts);
+    /** An immutable response, unless the same dedup key is already counted. */
+    insertUsage: (row: UsageRow, dedupe: string) => {
+      const params = usageParams(row, dedupe);
 
-      const result = statements.insert.run({
-        ...row,
-        hour,
-        dedupe,
-        msg: null,
-        req: null,
-        sidechain: 0,
-        fast: 0,
-      });
+      if (statements.insert.run(params).changes > 0) touch(params);
+    },
 
-      if (result.changes > 0) touch({ ...row, hour });
+    /** An OpenCode response whose counts or bucket may change when the stream finishes. */
+    upsertUsage: (row: UsageRow, dedupe: string) => {
+      const original = statements.usageBucket.get(dedupe);
+      const params = usageParams(row, dedupe);
+
+      if (statements.upsert.run(params).changes === 0) return;
+
+      if (original !== null) touch(original);
+      touch(params);
     },
 
     file: (path: string) => statements.file.get(path),

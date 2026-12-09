@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { newTempDir, removeTempDir } from "../platform/tempDir.testing.ts";
-import { openUsageDb } from "./db.ts";
+import { openUsageDb, SCHEMA_VERSION } from "./db.ts";
 import { limitHistory } from "./limitHistory.ts";
 
 test.each(["0", "1", "2"])(
@@ -15,7 +15,7 @@ test.each(["0", "1", "2"])(
       const legacy = new Database(path);
       legacy.run(`
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      INSERT INTO meta VALUES ('schema', '2'), ('plan-limit-no-five-hour:["claude","old-hash"]', '{}');
+      INSERT INTO meta VALUES ('schema', '${SCHEMA_VERSION}'), ('plan-limit-no-five-hour:["claude","old-hash"]', '{}');
       CREATE TABLE usage (id INTEGER PRIMARY KEY, output INTEGER NOT NULL);
       INSERT INTO usage VALUES (1, 63);
       CREATE TABLE plan_limits (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;

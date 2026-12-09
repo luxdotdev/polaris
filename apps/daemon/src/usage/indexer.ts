@@ -5,8 +5,9 @@
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { Option } from "effect";
+import { indexAntigravityFile } from "./antigravity.ts";
 import {
   CLAUDE_SCAN,
   type ClaudeEntry,
@@ -22,19 +23,26 @@ import {
   indexCodexFile,
   newCodexState,
 } from "./codex.ts";
+import { FX_SESSION_ID, indexFxFile } from "./fx.ts";
+import { indexOpenCode } from "./opencode.ts";
 import { scanLines, writeInSlices } from "./scan.ts";
 import type { UsageWriter } from "./writer.ts";
 
-export type UsageHarness = "claude" | "codex";
+export const HARNESSES = ["claude", "codex", "fx", "antigravity", "opencode"] as const;
+
+export type UsageHarness = (typeof HARNESSES)[number];
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
-export interface LogFile {
-  readonly harness: UsageHarness;
-  readonly path: string;
-  /** Claude: the `projects/` root it is under. Codex: its `sessions/` or `archived_sessions/`. */
-  readonly root: string;
-}
+type SourcePath = { readonly path: string; readonly root: string };
+
+type LogSource = SourcePath &
+  (
+    | { readonly harness: "claude" | "codex" }
+    | { readonly harness: "fx" | "antigravity"; readonly native: string }
+  );
+
+export type LogFile = LogSource | (SourcePath & { readonly harness: "opencode" });
 
 const jsonlUnder = (root: string): Array<string> => {
   if (!existsSync(root)) return [];
@@ -50,9 +58,75 @@ const jsonlUnder = (root: string): Array<string> => {
 
 const home = (env: Env) => env.HOME || homedir();
 
-export const codexHome = (env: Env) => env.CODEX_HOME || join(home(env), ".codex");
+const codexHome = (env: Env) => env.CODEX_HOME || join(home(env), ".codex");
 
-/** Every log file of each Harness, in ccusage's order (by path). */
+const fxRoot = (env: Env) => join(env.FX_HOME || join(home(env), ".fx"), "sessions", "v2");
+
+const antigravityRoot = (env: Env) => join(home(env), ".gemini", "antigravity-cli", "brain");
+
+const openCodeRoot = (env: Env) =>
+  env.OPENCODE_DB
+    ? dirname(env.OPENCODE_DB)
+    : join(env.XDG_DATA_HOME || join(home(env), ".local", "share"), "opencode");
+
+export const usageRoots = (env: Env): ReadonlyArray<readonly [UsageHarness, string]> => [
+  ...claudeRoots(env, home(env)).map((root) => ["claude", root] as const),
+  ["codex", join(codexHome(env), "sessions")],
+  ["codex", join(codexHome(env), "archived_sessions")],
+  ["fx", fxRoot(env)],
+  ["antigravity", antigravityRoot(env)],
+  ["opencode", openCodeRoot(env)],
+];
+
+const children = (root: string) => {
+  try {
+    return readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+};
+
+const transcripts = (root: string, harness: "fx" | "antigravity", name: string, valid: RegExp) =>
+  children(root).flatMap((entry): Array<LogFile> => {
+    if (!entry.isDirectory() || !valid.test(entry.name)) return [];
+    const path = join(root, entry.name, name);
+
+    return existsSync(path) ? [{ harness, path, root, native: entry.name }] : [];
+  });
+
+const openCodeDatabases = (env: Env) => {
+  const root = openCodeRoot(env);
+
+  const paths = env.OPENCODE_DB
+    ? [env.OPENCODE_DB]
+    : children(root)
+        .filter((entry) => /^opencode(?:-.+)?\.db$/.test(entry.name))
+        .map((entry) => join(root, entry.name));
+
+  return paths.map((path): LogFile => ({ harness: "opencode", path, root }));
+};
+
+const codexRollouts = (env: Env): Array<LogSource> => {
+  const sessions = join(codexHome(env), "sessions");
+  const archived = join(codexHome(env), "archived_sessions");
+  const active = jsonlUnder(sessions);
+  const activeRelative = new Set(active.map((path) => relative(sessions, path)));
+
+  const files: Array<LogSource> = active.map((path) => ({
+    harness: "codex",
+    path,
+    root: sessions,
+  }));
+
+  // The same rollout in both: the active copy wins.
+  for (const path of jsonlUnder(archived))
+    if (!activeRelative.has(relative(archived, path)))
+      files.push({ harness: "codex", path, root: archived });
+
+  return files;
+};
+
+/** Every usage source, in ccusage's order (by path). */
 export const discoverLogs = (env: Env, harnesses: ReadonlyArray<UsageHarness>): Array<LogFile> => {
   const files: Array<LogFile> = [];
 
@@ -61,19 +135,22 @@ export const discoverLogs = (env: Env, harnesses: ReadonlyArray<UsageHarness>): 
       for (const path of jsonlUnder(root)) files.push({ harness: "claude", path, root });
   }
 
-  if (harnesses.includes("codex")) {
-    const sessions = join(codexHome(env), "sessions");
-    const archived = join(codexHome(env), "archived_sessions");
-    const active = jsonlUnder(sessions);
-    const activeRelative = new Set(active.map((path) => relative(sessions, path)));
+  if (harnesses.includes("codex")) files.push(...codexRollouts(env));
 
-    for (const path of active) files.push({ harness: "codex", path, root: sessions });
+  if (harnesses.includes("fx"))
+    files.push(...transcripts(fxRoot(env), "fx", "log.jsonl", FX_SESSION_ID));
 
-    // The same rollout in both: the active copy wins.
-    for (const path of jsonlUnder(archived))
-      if (!activeRelative.has(relative(archived, path)))
-        files.push({ harness: "codex", path, root: archived });
-  }
+  if (harnesses.includes("antigravity"))
+    files.push(
+      ...transcripts(
+        antigravityRoot(env),
+        "antigravity",
+        ".system_generated/logs/transcript.jsonl",
+        /^[^.]/
+      )
+    );
+
+  if (harnesses.includes("opencode")) files.push(...openCodeDatabases(env));
 
   return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 };
@@ -106,7 +183,35 @@ const codexState = async (file: LogFile, state: string | null): Promise<CodexSta
     : newCodexState(file.path, relative(file.root, file.path).replace(/\.jsonl$/, ""));
 };
 
-/** Brings one file up to date. Returns how many bytes it read. */
+const scanFile = async (
+  writer: UsageWriter,
+  file: LogSource,
+  size: number,
+  record: ReturnType<UsageWriter["file"]>
+) => {
+  const from = record?.offset ?? 0;
+
+  switch (file.harness) {
+    case "claude":
+      return { offset: await indexClaudeFile(writer, file, from, size), state: null };
+    case "antigravity":
+      return {
+        offset: await indexAntigravityFile(writer, file.path, file.native, from, size),
+        state: null,
+      };
+    case "fx":
+      return indexFxFile(writer, file, from, size, record?.state ?? null);
+    case "codex": {
+      if (record === null) writer.dropStream(file.path);
+      const state = await codexState(file, record?.state ?? null);
+      const offset = await indexCodexFile(writer, file.path, from, size, state);
+
+      return { offset, state: encodeCodexState(state) };
+    }
+  }
+};
+
+/** Brings one source up to date. Returns how many log bytes it read. */
 export const indexFile = async (writer: UsageWriter, file: LogFile): Promise<number> => {
   let stat;
 
@@ -116,39 +221,32 @@ export const indexFile = async (writer: UsageWriter, file: LogFile): Promise<num
     return 0;
   }
 
-  const record = writer.file(file.path);
-  const restarted = record === null || record.ino !== stat.ino || stat.size < record.offset;
+  if (!stat.isFile()) return 0;
+  const { path, harness } = file;
+  const { ino, size } = stat;
+  const saved = writer.file(path);
 
-  if (!restarted && stat.size === record.size) return 0;
-  const from = restarted ? 0 : record.offset;
+  const record =
+    saved?.harness === harness && saved.ino === ino && size >= saved.offset ? saved : null;
 
-  if (file.harness === "claude") {
-    const offset = await indexClaudeFile(writer, file, from, stat.size);
-    writer.putFile({
-      path: file.path,
-      harness: "claude",
-      offset,
-      size: stat.size,
-      ino: stat.ino,
-      state: null,
+  if (harness === "opencode") {
+    await indexOpenCode(writer, {
+      path,
+      harness,
+      ino,
+      size,
+      offset: 0,
+      state: record?.state ?? null,
     });
 
-    return stat.size - from;
+    return 0;
   }
 
-  if (restarted) writer.dropStream(file.path);
-  const state = await codexState(file, restarted ? null : record.state);
-  const offset = await indexCodexFile(writer, file.path, from, stat.size, state);
-  writer.putFile({
-    path: file.path,
-    harness: "codex",
-    offset,
-    size: stat.size,
-    ino: stat.ino,
-    state: encodeCodexState(state),
-  });
+  if (record?.size === size) return 0;
+  const progress = await scanFile(writer, file, size, record);
+  writer.putFile({ path, harness, size, ino, ...progress });
 
-  return stat.size - from;
+  return size - (record?.offset ?? 0);
 };
 
 /** Default garbage cadence: a first build of gigabytes of logs then peaks near 150 MiB. */
