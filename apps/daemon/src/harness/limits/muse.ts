@@ -36,6 +36,11 @@ export const musePlanLimits = (stdout: string): ReadonlyArray<PlanLimit> => {
 
   if (observedAt === null) return [];
 
+  const plan = allowance.tier
+    .replace(/^Muse Code /, "")
+    .replace(/(?:^| )Usage$/, "")
+    .trim();
+
   const window = (kind: string, windowMinutes: number | null, meter: typeof Meter.Type) =>
     PlanLimit.make({
       provider: "muse",
@@ -49,7 +54,7 @@ export const musePlanLimits = (stdout: string): ReadonlyArray<PlanLimit> => {
       status: meter.usedPercent >= 100 ? "reached" : "ok",
       resetsAt: isoFromEpochMillis(meter.resetsAtMs),
       observedAt,
-      plan: allowance.tier,
+      plan: plan || allowance.tier,
     });
 
   return [window("five-hour", null, allowance.window), window("weekly", 10_080, allowance.weekly)];

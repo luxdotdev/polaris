@@ -13,7 +13,7 @@ test("Muse reports both allowance windows, capping a reached meter at 100", () =
       windowMinutes: null,
       usedPercent: 100,
       status: "reached",
-      plan: "Muse Code Everyday Usage",
+      plan: "Everyday",
       observedAt: "2026-12-09T20:34:47.323Z",
       resetsAt: "2026-12-09T20:57:29.000Z",
     },
@@ -22,10 +22,19 @@ test("Muse reports both allowance windows, capping a reached meter at 100", () =
       windowMinutes: 10_080,
       usedPercent: 35,
       status: "ok",
+      plan: "Everyday",
       observedAt: "2026-12-09T20:34:47.323Z",
       resetsAt: "2026-12-14T00:00:00.000Z",
     },
   ]);
+});
+
+test.each([
+  ["Muse Code Usage", "Muse Code Usage"],
+  ["Team", "Team"],
+])("Muse maps plan label %s to %s", (tier, plan) => {
+  const stdout = JSON.stringify({ ...sample, allowance: { ...sample.allowance, tier } });
+  expect(musePlanLimits(stdout).map((limit) => limit.plan)).toEqual([plan, plan]);
 });
 
 test.each([
