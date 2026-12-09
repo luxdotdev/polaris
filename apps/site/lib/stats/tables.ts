@@ -6,11 +6,11 @@ import {
   histogramQuantile,
   mergeHistograms,
 } from "@polaris/telemetry";
-import { floorFold, hostsBy, PUBLIC_FLOOR } from "./floor";
+import { eligibleGroup, floorFold, hostsBy, PUBLIC_FLOOR } from "./floor";
 import { OTHER } from "./names";
 import type { HostDayEnvironment, HostDayUsage, StatsRecords } from "./records";
 import { averageReach } from "./reach";
-import { inScope, modelGroup, type SpendOf } from "./share";
+import { harnessGroup, inScope, modelGroup, type SpendOf } from "./share";
 import type { HarnessRank, Headline, Mix, MixBucket, ModelSpeed } from "./types";
 
 const TPS = HISTOGRAM_SPECS.tokensPerSec.bounds;
@@ -33,7 +33,8 @@ const sum = (rows: ReadonlyArray<HostDayUsage>, pick: (row: HostDayUsage) => num
 const totals = (records: StatsRecords) => ({
   outputTokens: sum(records.usage, (row) => row.outputTokens),
   turns: sum(records.usage, (row) => row.turns),
-  activeHosts: new Set(records.environment.map((row) => row.host)).size,
+  activeHosts: new Set(records.environment.filter((row) => !row.ineligible).map((row) => row.host))
+    .size,
   medianTokensPerSec: median(
     mergeAll(records.usage, (row) => row.tokensPerSec, TPS),
     TPS
@@ -92,7 +93,7 @@ const speedRow = (
 
   return {
     group,
-    harness: topBy(named, (row) => row.harness) ?? OTHER,
+    harness: topBy(named, harnessGroup) ?? OTHER,
     tokensPerSec: median(
       mergeAll(rows, (row) => row.tokensPerSec, TPS),
       TPS
@@ -116,9 +117,9 @@ export const modelSpeed = (
   floor: number = PUBLIC_FLOOR
 ): ReadonlyArray<ModelSpeed> => {
   const fold = floorFold(hostsBy(rows, modelGroup), floor);
-  const pairOf = (row: HostDayUsage) => `${fold(modelGroup(row))}|${row.harness}`;
+  const pairOf = (row: HostDayUsage) => `${fold(modelGroup(row))}|${harnessGroup(row)}`;
   const pairFold = floorFold(hostsBy(rows, pairOf), floor);
-  const harnessOf = (row: HostDayUsage) => pairFold(row.harness, pairOf(row));
+  const harnessOf = (row: HostDayUsage) => pairFold(harnessGroup(row), pairOf(row));
   const groups = groupRows(rows, (row) => fold(modelGroup(row)));
 
   return [...groups]
@@ -170,16 +171,19 @@ export const mix = (records: StatsRecords, floor: number = PUBLIC_FLOOR): Mix =>
   const primary = new Map<string, string>();
 
   for (const [host, list] of groupRows(records.usage, (row) => row.host)) {
-    primary.set(host, topBy(list, (row) => row.harness) ?? OTHER);
+    primary.set(host, topBy(list, harnessGroup) ?? OTHER);
   }
 
   const environment = latestEnvironment(records.environment);
 
   return {
     harness: hostShares(primary, floor),
-    os: hostShares(new Map(environment.map((row) => [row.host, row.os])), floor),
+    os: hostShares(
+      new Map(environment.map((row) => [row.host, eligibleGroup(row, row.os)])),
+      floor
+    ),
     performanceClass: hostShares(
-      new Map(environment.map((row) => [row.host, row.performanceClass])),
+      new Map(environment.map((row) => [row.host, eligibleGroup(row, row.performanceClass)])),
       floor
     ),
   };
@@ -191,18 +195,15 @@ export const harnessRanking = (
   days: number,
   floor: number = PUBLIC_FLOOR
 ): ReadonlyArray<HarnessRank> => {
-  const fold = floorFold(
-    hostsBy(rows, (row) => row.harness),
-    floor
-  );
+  const fold = floorFold(hostsBy(rows, harnessGroup), floor);
 
-  const harnessOf = (row: HostDayUsage) => fold(row.harness);
+  const harnessOf = (row: HostDayUsage) => fold(harnessGroup(row));
 
   const reach = new Map(
     averageReach(rows, days, harnessOf, floor).map((share) => [share.group, share.share])
   );
 
-  const modelHosts = hostsBy(rows, (row) => `${row.harness}|${modelGroup(row)}`);
+  const modelHosts = hostsBy(rows, (row) => `${harnessGroup(row)}|${modelGroup(row)}`);
 
   return [...groupRows(rows, harnessOf)]
     .map(([harness, list]) => {
@@ -212,7 +213,8 @@ export const harnessRanking = (
         harness === OTHER
           ? []
           : list.filter(
-              (row) => modelFold(modelGroup(row), `${row.harness}|${modelGroup(row)}`) !== OTHER
+              (row) =>
+                modelFold(modelGroup(row), `${harnessGroup(row)}|${modelGroup(row)}`) !== OTHER
             );
 
       return {

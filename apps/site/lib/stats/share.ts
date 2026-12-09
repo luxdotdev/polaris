@@ -1,5 +1,5 @@
 /** Daily totals per group (Model or lab), each group past the floor on that day (ENG-1390). */
-import { floorFold, hostsBy, PUBLIC_FLOOR } from "./floor";
+import { eligibleGroup, floorFold, hostsBy, PUBLIC_FLOOR } from "./floor";
 import { labOf } from "./labs";
 import { modelKey, OTHER } from "./names";
 import type { HostDayUsage } from "./records";
@@ -51,9 +51,12 @@ export const dailyShare = (
   );
 };
 
-export const modelGroup = (row: HostDayUsage): string => modelKey(row.model);
+export const modelGroup = (row: HostDayUsage): string => eligibleGroup(row, modelKey(row.model));
 
-export const labGroup = (row: HostDayUsage): string => labOf(row.model) ?? OTHER;
+export const labGroup = (row: HostDayUsage): string =>
+  eligibleGroup(row, labOf(row.model) ?? OTHER);
+
+export const harnessGroup = (row: HostDayUsage): string => eligibleGroup(row, row.harness);
 
 /** Models that show on a later day of the range but not on its first. */
 export const arrivals = (

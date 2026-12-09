@@ -14,10 +14,15 @@ import {
 } from "@polaris/telemetry";
 import type { StatsOrigin } from "./types";
 
-/** One Host's usage on one UTC day for one Model id, Harness and starter. */
-export interface HostDayUsage {
+export interface HostDay {
   readonly day: string;
   readonly host: string;
+  /** Set by the public snapshot for a Host that does not yet count on this day. */
+  readonly ineligible?: true;
+}
+
+/** One Host's usage on one UTC day for one Model id, Harness and starter. */
+export interface HostDayUsage extends HostDay {
   /** The Model id as the Report carried it (effort and `-fast` kept, for pricing). */
   readonly model: string;
   readonly harness: string;
@@ -32,9 +37,7 @@ export interface HostDayUsage {
 }
 
 /** One Host's environment on a day it sent any Report. */
-export interface HostDayEnvironment {
-  readonly day: string;
-  readonly host: string;
+export interface HostDayEnvironment extends HostDay {
   readonly os: string;
   readonly performanceClass: string;
 }
@@ -42,6 +45,7 @@ export interface HostDayEnvironment {
 export interface StatsRecords {
   readonly usage: ReadonlyArray<HostDayUsage>;
   readonly environment: ReadonlyArray<HostDayEnvironment>;
+  readonly eligibleFrom?: ReadonlyMap<string, string>;
 }
 
 /** Inclusive first and last UTC day, `YYYY-MM-DD`. */
@@ -159,7 +163,14 @@ export const reportRecordSource = (
   origin: StatsOrigin = "live"
 ): StatsRecordSource => ({
   latestDay: async () => latestReportDay(reports, origin),
-  records: async (window) => recordsFromReports(reports, window, origin),
+  records: async (window) => {
+    const records = recordsFromReports(reports, window, origin);
+
+    // Synthetic fixtures depict an already eligible cohort.
+    const eligibleFrom = new Map(records.environment.map(({ host }) => [host, window.first]));
+
+    return { ...records, eligibleFrom };
+  },
 });
 
 const DAY_MS = 86_400_000;

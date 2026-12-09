@@ -182,6 +182,57 @@ describe("the 25-Host floor", () => {
   });
 });
 
+test("unaged usage stays in Other even when eligible Hosts clear the same groups", async () => {
+  const model = "claude-opus-5-5";
+  const aged = hosts("aged-", 25);
+  const everyone = [...aged, "fresh"];
+
+  const records: StatsRecords = {
+    eligibleFrom: new Map(aged.map((host) => [host, DAY])),
+    usage: everyone.flatMap((host) => [
+      usage(host, model, 10),
+      usage(host, model, 20, { sessionStart: "constellation-worker" }),
+    ]),
+    environment: everyone.map((host) => ({
+      host,
+      day: DAY,
+      os: "linux",
+      performanceClass: "mid",
+    })),
+  };
+
+  const source = { latestDay: async () => DAY, records: async () => records };
+  const table = bundledPrices();
+  const snapshot = await buildSnapshot(source, table);
+  const stats = snapshot.ranges["7"];
+
+  const tokens = (rows: ReadonlyArray<{ group: string; outputTokens: number }>) =>
+    Object.fromEntries(rows.map((row) => [row.group, row.outputTokens]));
+
+  expect(snapshot.latestDayHosts).toBe(25);
+  expect(stats.headline).toMatchObject({ activeHosts: 25, outputTokens: 780, turns: 52 });
+  expect(tokens(stats.modelShare.all)).toEqual({ [model]: 750, [OTHER]: 30 });
+  expect(tokens(stats.modelShare.interactive)).toEqual({ [model]: 250, [OTHER]: 10 });
+  expect(tokens(stats.modelShare.constellations)).toEqual({ [model]: 500, [OTHER]: 20 });
+  expect(tokens(stats.labShare)).toEqual({ Anthropic: 750, [OTHER]: 30 });
+  expect(tokens(stats.speed)).toEqual({ [model]: 750, [OTHER]: 30 });
+  expect(stats.harnesses).toMatchObject([
+    { harness: "claude", topModel: model, outputTokens: 750 },
+    { harness: OTHER, topModel: null, outputTokens: 30 },
+  ]);
+  expect(stats.mix.os).toEqual([
+    { bucket: "linux", share: 25 / 26 },
+    { bucket: OTHER, share: 1 / 26 },
+  ]);
+  expect(stats.reach).toEqual([{ group: model, share: 25 / 26 / 7 }]);
+  expect(stats.preference).toMatchObject([{ group: model }, { group: OTHER }]);
+
+  const preview = await buildSnapshot(source, table, { origin: "both", floor: 0 });
+
+  expect(preview.ranges["7"].headline.activeHosts).toBe(26);
+  expect(tokens(preview.ranges["7"].modelShare.all)).toEqual({ [model]: 780 });
+});
+
 describe("Reach and Preference", () => {
   // Day 1: 100 Hosts. 55 run A only; 5 run A and more of C; 30 run A and more of B; 10 run B only.
   // Day 2: 50 Hosts run A only.
