@@ -90,6 +90,8 @@ const make = Effect.gen(function* () {
   const { dispatchReset } = yield* Dispatcher;
   const config = yield* EngineConfig;
   const clock = yield* Clock.Clock;
+  // Timers run in the Engine's context, not that of whoever called refresh.
+  const engineContext = yield* Effect.context<never>();
   let ready = !(yield* ConstellationHarness).waitsForWorkerStartup;
   const grace = Duration.toMillis(config.resumeAtResetGrace ?? DEFAULT_GRACE);
   const timers = new Map<SessionId, Timer>();
@@ -164,7 +166,11 @@ const make = Effect.gen(function* () {
       timers.set(sessionId, next);
       next.fiber = yield* clock
         .sleep(Duration.millis(wait))
-        .pipe(Effect.andThen(fire(sessionId, next, receipt.id)), Effect.forkIn(rt.engineScope));
+        .pipe(
+          Effect.andThen(fire(sessionId, next, receipt.id)),
+          Effect.provideContext(engineContext),
+          Effect.forkIn(rt.engineScope)
+        );
     });
 
   const refresh = gate.withPermit(

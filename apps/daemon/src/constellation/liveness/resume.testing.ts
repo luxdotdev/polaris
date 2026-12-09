@@ -260,6 +260,8 @@ const makeFixture = Effect.fnUntraced(function* (wrapStore?: WrapStore, beforeSe
 
 export const fixture = makeFixture();
 
+export const fixtureWith = makeFixture;
+
 export type Fixture = Effect.Success<typeof fixture>;
 
 export const run = <E>(
