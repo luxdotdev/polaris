@@ -1,0 +1,2 @@
+// Portions adapted from withfig/autocomplete@aef52acff84c45edde61ae610cc2c964802b9a38 (MIT)
+var e={name:"crontab",description:"Maintain crontab file for individual users",options:[{name:"-e",description:"Edit the current crontab"},{name:"-l",description:"Display the current crontab"},{name:"-r",description:"Remove the current crontab",isDangerous:!0},{name:"-u",description:"Specify the name of the user whose crontab is to be tweaked"}]},n=e;export{n as default};

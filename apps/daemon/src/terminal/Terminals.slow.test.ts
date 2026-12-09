@@ -6,7 +6,8 @@ import { delimiter, join } from "node:path";
 import { hostProgram, plantAll, ranOf } from "../git/planted.testing.ts";
 import { removeTempDir, tempDir } from "../git/testing.ts";
 import { loginShell, type ShellSources, windowsShell } from "./shell.ts";
-import { Scrollback, TerminalItem, Terminals, TerminalsLive } from "./Terminals.ts";
+import { Scrollback } from "./scrollback.ts";
+import { TerminalItem, Terminals, TerminalsLive } from "./Terminals.ts";
 
 const RUN_TIMEOUT_MS = 3000;
 

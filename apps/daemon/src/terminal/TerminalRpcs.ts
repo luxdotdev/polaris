@@ -1,14 +1,9 @@
 /** Handlers for the Terminal RPCs. */
-import {
-  NotFound,
-  TerminalAttachBinary,
-  type TerminalId,
-  TerminalRpcs,
-  Unsupported,
-} from "@polaris/protocol";
+import { NotFound, TerminalAttachBinary, type TerminalId, TerminalRpcs } from "@polaris/protocol";
 import { Deferred, Effect, Exit, Stream } from "effect";
 import { BlobChannel, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { terminalCompletion } from "./completion/index.ts";
 import { terminalEnvironment } from "./environment.ts";
 import { TerminalItem, type TerminalOutput, Terminals } from "./Terminals.ts";
 
@@ -84,6 +79,7 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
   Effect.gen(function* () {
     const terminals = yield* Terminals;
     const store = yield* EventStore;
+    const completion = terminalCompletion(terminals, store);
 
     return TerminalRpcs.of({
       "terminal.open": (payload) =>
@@ -96,10 +92,12 @@ export const TerminalRpcsLive = TerminalRpcs.toLayer(
       "terminal.attach": ({ terminalId }) => terminals.attach(terminalId),
       "terminal.attachBinary": ({ terminalId }) => attachBinary(terminals, terminalId),
       "terminal.input": ({ terminalId, data }) => terminals.input(terminalId, data),
-      "terminal.completionGenerate": () =>
-        Effect.fail(new Unsupported({ capability: "terminal.completion" })),
+      "terminal.completionGenerate": completion.generate,
       "terminal.resize": ({ terminalId, cols, rows }) => terminals.resize(terminalId, cols, rows),
-      "terminal.close": ({ terminalId }) => terminals.close(terminalId),
+      "terminal.close": ({ terminalId }) =>
+        terminals
+          .close(terminalId)
+          .pipe(Effect.tap(() => Effect.sync(() => completion.close(terminalId)))),
     });
   })
 );

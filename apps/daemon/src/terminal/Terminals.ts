@@ -29,6 +29,7 @@ import * as libc from "../service/libc.ts";
 import { registerHandoffContributor, takeHandoff } from "../service/upgrade.ts";
 import { executableOf } from "../platform/executable.ts";
 import { killTree, killTreeSync } from "../platform/processes.ts";
+import { Scrollback } from "./scrollback.ts";
 import { defaultShellArgv, programIn } from "./shell.ts";
 import {
   prepareShellIntegration,
@@ -62,54 +63,6 @@ export type TerminalItem = typeof TerminalItem.Type;
 
 export type TerminalOutput = typeof TerminalItem.cases.Output.Type;
 
-/** A byte ring buffer of whole chunks, trimmed from the front to `capacity`. */
-export class Scrollback {
-  private chunks: Array<Uint8Array> = [];
-  private size = 0;
-  constructor(readonly capacity: number) {}
-
-  push(chunk: Uint8Array): void {
-    if (chunk.byteLength >= this.capacity) {
-      this.chunks = [chunk.slice(chunk.byteLength - this.capacity)];
-      this.size = this.capacity;
-
-      return;
-    }
-
-    this.chunks.push(chunk);
-    this.size += chunk.byteLength;
-
-    while (this.size > this.capacity) {
-      const first = this.chunks[0]!;
-      const excess = this.size - this.capacity;
-
-      if (first.byteLength <= excess) {
-        this.chunks.shift();
-        this.size -= first.byteLength;
-      } else {
-        this.chunks[0] = first.subarray(excess);
-        this.size -= excess;
-      }
-    }
-  }
-
-  snapshot(): Uint8Array {
-    const out = new Uint8Array(this.size);
-    let at = 0;
-
-    for (const chunk of this.chunks) {
-      out.set(chunk, at);
-      at += chunk.byteLength;
-    }
-
-    return out;
-  }
-
-  get byteLength(): number {
-    return this.size;
-  }
-}
-
 export interface TerminalInfo {
   readonly id: TerminalId;
   readonly cwd: string;
@@ -130,6 +83,7 @@ interface Pty {
 
 interface Live {
   readonly info: Omit<TerminalInfo, "exit" | "endedBy">;
+  readonly environment: TerminalEnvironment;
   pty: Pty | null;
   /** The PTY master fd, when known; what an upgrade hands over. */
   masterFd: number | null;
@@ -180,6 +134,9 @@ export class Terminals extends Context.Service<
     /** Scrollback first, then live output; ends after `Exit`. */
     readonly attach: (id: TerminalId) => Stream.Stream<TerminalItem, NotFound>;
     readonly input: (id: TerminalId, data: Uint8Array) => Effect.Effect<void, NotFound>;
+    readonly completionEnvironment: (
+      id: TerminalId
+    ) => Effect.Effect<TerminalEnvironment, NotFound>;
     readonly resize: (id: TerminalId, cols: number, rows: number) => Effect.Effect<void, NotFound>;
     /** Hangs up the process (SIGHUP, as closing a terminal window does) and forgets the terminal. */
     readonly close: (id: TerminalId) => Effect.Effect<void, NotFound>;
@@ -230,6 +187,7 @@ const TerminalRecord = Schema.Struct({
 /** A terminal handed across an execve upgrade (`terminals-handoff.json`). */
 const HandedTerminal = Schema.Struct({
   ...TerminalRecord.fields,
+  environment: Schema.optionalKey(Schema.Literals(["user", "repository"])),
   cols: Schema.Int,
   rows: Schema.Int,
   slave: Schema.NullOr(Schema.String),
@@ -402,6 +360,8 @@ const liveFromHanded = (record: HandedTerminal): Live => {
 
   return {
     info: { id: record.id, cwd: record.cwd, argv: record.argv, pid: record.pid },
+    // An older Daemon did not record the Terminal’s original policy.
+    environment: record.environment ?? "repository",
     pty: null,
     masterFd: null,
     slave: record.slave,
@@ -418,6 +378,7 @@ const liveFromHanded = (record: HandedTerminal): Live => {
 /** A terminal the previous Daemon recorded as running: a crash or restart ended it. */
 const endedLive = (record: TerminalRecord): Live => ({
   info: { id: record.id, cwd: record.cwd, argv: record.argv, pid: record.pid },
+  environment: "repository",
   pty: null,
   masterFd: null,
   slave: null,
@@ -635,6 +596,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
             [...terminals.values()].map((live) => ({
               ...live.info,
               argv: [...live.info.argv],
+              environment: live.environment,
               cols: live.cols,
               rows: live.rows,
               slave: live.slave,
@@ -769,6 +731,7 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
 
       const live: Live = {
         info: { id, cwd, argv, pid: spawned.proc.pid },
+        environment: openOptions.environment ?? "user",
         pty: {
           write: (data) => {
             if (!terminal.closed) terminal.write(data);
@@ -836,6 +799,10 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       attach,
       input: (id, data) =>
         Effect.flatMap(lookup(id), (live) => Effect.sync(() => live.pty?.write(data))),
+      completionEnvironment: (id) =>
+        Effect.flatMap(lookup(id), (live) =>
+          live.exit === null ? Effect.succeed(live.environment) : Effect.fail(notFound(id))
+        ),
       resize: (id, cols, rows) =>
         Effect.flatMap(lookup(id), (live) =>
           Effect.sync(() => {

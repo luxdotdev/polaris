@@ -1,0 +1,2 @@
+// Portions adapted from withfig/autocomplete@aef52acff84c45edde61ae610cc2c964802b9a38 (MIT)
+var e={name:"tee",description:"Duplicate standard input",options:[{name:"-a",description:"Append the output to the files rather than overwriting them"},{name:"-i",description:"Ignore the SIGINT signal"}],args:{name:"file",description:"Pathname of an output file",isVariadic:!0,template:"filepaths"}},i=e;export{i as default};
