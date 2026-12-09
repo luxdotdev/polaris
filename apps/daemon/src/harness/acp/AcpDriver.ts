@@ -17,6 +17,7 @@ import { type AgentConnection, spawnAgent } from "./AgentConnection.ts";
 import { bridgeFiles } from "./bridgeFiles.ts";
 import type { AcpHarness } from "./harnesses.ts";
 import { toModels } from "./models.ts";
+import { guardMuseWorkspace } from "./museMcp.ts";
 import type * as P from "./protocol.ts";
 
 export interface AcpDriverOptions extends ToolServers {
@@ -144,9 +145,11 @@ export const makeAcpDriver = (
 
     const listModels = Effect.scoped(
       Effect.gen(function* () {
-        const { conn } = yield* harness.processPerSession ? startAgent() : RcRef.get(agent);
         const cwd = options.listCwd ?? join(polarisHome(), "acp", harness.kind);
         mkdirSync(cwd, { recursive: true });
+
+        if (harness.kind === "muse") yield* guardMuseWorkspace(cwd);
+        const { conn } = yield* harness.processPerSession ? startAgent() : RcRef.get(agent);
         const session = yield* newSession(conn, harness, { cwd, mcpServers: [] });
 
         yield* conn.closeSession(session.sessionId);

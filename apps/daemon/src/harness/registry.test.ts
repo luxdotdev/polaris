@@ -141,7 +141,7 @@ describe("bench mode", () => {
           models: ["bench-large", "bench-small"],
         });
 
-      for (const kind of ["opencode", ...ACP_HARNESSES.map(({ kind }) => kind)])
+      for (const kind of ["opencode", "antigravity", "copilot", "cursor", "fx", "muse"])
         expect(byKind[kind]).toMatchObject({ available: false });
     } finally {
       for (const [key, value] of Object.entries(saved))

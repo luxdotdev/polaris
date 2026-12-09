@@ -12,7 +12,7 @@ What each Harness gets, as of ENG-1398. Declared capabilities live in `capabilit
 | Daemon tools (`polaris`, browser, desktop, simulator) | yes | yes | client-MCP WebSockets, per-session names and caller check | one stdio `polaris mcp-gateway` (search, describe, call; ENG-1065) | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` | stdio via `polaris mcp-bridge` | stdio via startup settings; HTTP backends via `polaris mcp-bridge` |
 | `visualize`, `polaris_desktop` pre-approved | yes | yes | by ruleset | search, describe; a call whose targets all are | yes | no | yes in ask mode | yes, when Muse asks |
 | Constellation worker | yes | yes | yes | yes | yes | yes | yes, except under an Auto Edits Lead | not yet verified |
-| Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all | supervised, auto, full access | auto, full access |
+| Permission modes | all | all | all | all (full access = `auto` + Polaris allows) | no supervised | all | supervised, auto, full access | auto (Muse runs MCP tools without asking), full access |
 | Reviewer (read-only) | yes | yes | refused | refused | refused | refused | refused | refused |
 | Steer | yes | yes | yes | no | no | no | no | no |
 | Take a steer back (`RecallSteer`) | while queued (`cancel_async_message`) | no: taken in | while in the inbox (`DELETE …/inbox/{id}`) | n/a | n/a | n/a | n/a | n/a |
@@ -20,6 +20,10 @@ What each Harness gets, as of ENG-1398. Declared capabilities live in `capabilit
 | Questions to the user | yes | yes | forms | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) | ACP elicitation (offered) |
 | Plan Limits | yes | yes | `/api/experimental/usage/limits` | no (tier only) | no | no | no | no (ENG-1403) |
 | Terminal | handoff + follow-along | live co-attach | live co-attach | handoff (`--conversation`) | none | handoff | handoff (`--resume`) | handoff (`resume`) |
+
+## Setup and sign-in
+
+Install each Harness on the Host that will run it. Polaris checks [availability](availability/README.md) there and opens the Harness's own terminal for sign-in. Install Muse Code with [Meta's launcher](https://api.meta.ai/muse-launcher.sh) (a download, not a setup guide), then run `muse login` on that Host. Its `muse usage` result reaches Clients after the first availability report.
 
 ## `harness.commands`: Skills and Slash Commands
 

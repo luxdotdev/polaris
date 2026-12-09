@@ -83,6 +83,21 @@ describe("harnessGroups", () => {
     expect(claude.collapsible).toBe(false);
   });
 
+  test("Muse has no setup action when missing or outdated", () => {
+    const muse = group(
+      [
+        reported("studio", [availability("muse", "not-installed", null)]),
+        reported("vm", [availability("muse", "outdated", "1.4.27")]),
+      ],
+      "muse"
+    );
+
+    expect(muse.rows.map((row) => [row.glyph, row.action])).toEqual([
+      ["missing", null],
+      ["update", null],
+    ]);
+  });
+
   test("older than tested: ready, a quiet note, no action", () => {
     const [row] = group(
       [reported("pi", [availability("claude", "ready", "2.1.272", "2.1.283")])],

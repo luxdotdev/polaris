@@ -14,7 +14,7 @@ Tells Clients, per Host, whether each catalogue Harness is usable (ENG-201, deci
 
 Checked in this order, stopping at the first that applies:
 
-1. **`not-installed`**: no binary. `signInArgv` is null; Clients show the catalogue's `setup.install` line and link `setup.docsUrl`; Polaris never installs a Harness.
+1. **`not-installed`**: no binary. `signInArgv` is null; Clients can show the catalogue's `setup.install` line and link `setup.docsUrl` when there is a guide. Polaris never installs a Harness.
 2. **`unknown`**: `<binary> --version` failed or did not report a recognized version. `detail` gives a fixed reason, such as a timeout, an exit code, or unrecognized version output. It never includes the CLI’s stderr.
 3. **`outdated`**: the version is below the catalogue entry's `minVersion`. Each Harness accepts only its known, bounded version format; Cursor CLI reports the date without its build hash. Sign-in isn't checked: an old binary may not have the status command.
 4. **`needs-sign-in`** / **`ready`** / **`unknown`**, from the Harness's own status command (below). Claude Code and Codex may also report a known plan or provider classification; raw sign-in labels never leave the probe.

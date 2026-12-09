@@ -16,16 +16,17 @@ export type HarnessKind = typeof HarnessKind.Type;
 
 /**
  * How a user sets a Harness up on a Host. Polaris only drives Harnesses the user
- * already has: it never installs one (it links the docs) and never signs in for them (ADR 0001).
+ * already has: it never installs one or signs in for the user (ADR 0001).
  */
 export interface HarnessSetup {
-  /** One line for a host where the Harness is not installed, pointing at its docs. */
+  /** One line for a host where the Harness is not installed. */
   readonly install: string;
   /** One line for a host where it is installed but not signed in. */
   readonly signIn: string;
   /** The argv that starts its own sign-in, run in a Harness terminal on the Host. */
   readonly signInCommand: ReadonlyArray<string>;
-  readonly docsUrl: string;
+  /** The vendor's human-readable setup guide, when available. */
+  readonly docsUrl?: string;
 }
 
 export interface HarnessEntry<K extends string = string> {
@@ -143,10 +144,10 @@ export const HARNESS_CATALOGUE = [
     testedVersion: "1.4.28",
     minVersion: "1.4.28",
     setup: {
-      install: "Muse Code isn't installed on this host. See its launcher.",
+      install:
+        "Install Muse Code on this host with Meta's launcher at api.meta.ai/muse-launcher.sh.",
       signIn: "Run muse login on this host to sign in.",
       signInCommand: ["muse", "login"],
-      docsUrl: "https://api.meta.ai/muse-launcher.sh",
     },
   }),
 ] as const;

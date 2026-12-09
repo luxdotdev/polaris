@@ -23,7 +23,12 @@ export const bridgeCommand = (): ReadonlyArray<string> =>
     : [process.execPath, fileURLToPath(new URL("../../main.ts", import.meta.url))];
 
 /** A bridge's URL, or a gateway's backends. */
-type BridgeFile = { readonly url: string } | { readonly backends: ReadonlyArray<BackendSpec> };
+type StdioLaunch = Omit<P.McpServerStdio, "name">;
+
+type BridgeFile =
+  | { readonly url: string }
+  | { readonly backends: ReadonlyArray<BackendSpec> }
+  | StdioLaunch;
 
 export interface BridgeFiles {
   /**
@@ -34,6 +39,11 @@ export interface BridgeFiles {
     sessionId: SessionId,
     name: string,
     url: string
+  ) => Effect.Effect<P.McpServerStdio, unknown, Scope.Scope>;
+  /** Keep the stdio server's command, arguments and env out of the Harness's argv and env. */
+  readonly holdStdio: (
+    sessionId: SessionId,
+    server: P.McpServerStdio
   ) => Effect.Effect<P.McpServerStdio, unknown, Scope.Scope>;
   /** The one `polaris` entry that runs `polaris mcp-gateway` over `backends`, while the scope lasts. */
   readonly holdGateway: (
@@ -81,6 +91,7 @@ export const bridgeFiles = (
 
   return {
     hold: (sessionId, name, url) => held(sessionId, name, "mcp-bridge", { url }),
+    holdStdio: (sessionId, { name, ...launch }) => held(sessionId, name, "mcp-stdio", launch),
     holdGateway: (sessionId, backends) =>
       held(sessionId, GATEWAY_NAME, "mcp-gateway", { backends }),
   };

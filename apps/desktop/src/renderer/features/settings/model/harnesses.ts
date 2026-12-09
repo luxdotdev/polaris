@@ -2,7 +2,7 @@
  * Settings → Harnesses as data (DESIGN.md, Settings; Paper S1): one group per
  * catalogue Harness, one row per Host with its version, availability and at
  * most one action. Polaris never installs a Harness: a missing or outdated one
- * links its setup guide, and sign-in runs the Harness's own command.
+ * links its setup guide when available, and sign-in runs the Harness's own command.
  */
 import { HARNESS_CATALOGUE, type HarnessStatus, type HostHarnesses } from "@polaris/protocol";
 import type { Plain } from "../../../../shared/api.ts";
@@ -75,8 +75,11 @@ const NOT_REPORTED: Readonly<Record<Exclude<HostProbe["kind"], "reported">, stri
 
 interface Entry {
   readonly kind: string;
-  readonly docsUrl: string;
+  readonly docsUrl: string | undefined;
 }
+
+const setupGuide = ({ docsUrl }: Entry): RowAction | null =>
+  docsUrl === undefined ? null : { kind: "setup-guide", url: docsUrl };
 
 const STATUS_ROW: Readonly<
   Record<
@@ -108,13 +111,13 @@ const STATUS_ROW: Readonly<
     glyph: "update",
     text: `Needs ${found.minVersion} or later`,
     ready: false,
-    action: { kind: "setup-guide", url: entry.docsUrl },
+    action: setupGuide(entry),
   }),
   "not-installed": (entry) => ({
     glyph: "missing",
     text: "Not installed",
     ready: false,
-    action: { kind: "setup-guide", url: entry.docsUrl },
+    action: setupGuide(entry),
   }),
   unknown: () => ({ glyph: "unknown", text: "Couldn't tell", ready: false, action: null }),
 };

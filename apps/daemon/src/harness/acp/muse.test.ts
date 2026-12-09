@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { harnessEntry, SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
+import { HarnessEvent } from "../HarnessDriver.ts";
 import { SimulatorMcp } from "../../simulator/service.ts";
 import { BrowserMcp } from "../browser/index.ts";
 import { DesktopMcp } from "../desktop/service.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
-import { ACP_HARNESSES, MUSE, museMcpLaunch } from "./harnesses.ts";
+import { ACP_HARNESSES, MUSE } from "./harnesses.ts";
+import { musePreApprovalServers } from "./museMcp.ts";
 import { fakeBinary } from "./testing/harness.ts";
 
 const sessionId = SessionId.make("muse-test");
@@ -118,6 +120,52 @@ test("Muse does not send a Turn after it fails to leave full access", async () =
   }
 });
 
+test("Muse stops a working turn when it rejects a switch from full access to auto", async () => {
+  const fake = fakeBinary({
+    setup: { configOptions: [{ ...modeConfig, currentValue: "allowAll" }] },
+    refuseConfigValue: "onRequest",
+    prompts: [{ steps: [{ waitForCancel: true }] }],
+  });
+
+  try {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const driver = yield* makeAcpDriver({ harness: MUSE, binaryPath: () => fake.binary });
+
+          const session = yield* driver.open({
+            ...options,
+            cwd: fake.dir,
+            permissionMode: "full-access",
+          });
+
+          yield* session.sendTurn({
+            turnId: TurnId.make("working-in-full-access"),
+            prompt: "Wait for the test",
+            attachments: [],
+            model: null,
+            effort: null,
+          });
+          yield* Stream.runHead(
+            session.events.pipe(Stream.filter(HarnessEvent.$is("TurnStarted")))
+          );
+          yield* Effect.flip(session.setPermissionMode("auto"));
+
+          const exited = yield* Stream.runHead(
+            session.events.pipe(Stream.filter(HarnessEvent.$is("Exited")))
+          );
+
+          expect(exited).toMatchObject({
+            value: { error: "Muse Code did not confirm auto. Polaris stopped the turn." },
+          });
+        })
+      ).pipe(Effect.timeout("1500 millis"))
+    );
+  } finally {
+    fake.remove();
+  }
+});
+
 test("Muse gives each session its own ACP process and selects modes and the exact model option", async () => {
   const fake = fakeBinary({
     oneSessionPerConnection: true,
@@ -192,18 +240,42 @@ test("Muse gives each session its own ACP process and selects modes and the exac
             constellations: [attach(urls.polaris), attach(urls.polaris_1)],
           });
 
-          yield* session.setPermissionMode?.("full-access") ?? Effect.void;
+          yield* session.setPermissionMode("full-access");
+
+          const second = yield* driver.open({
+            ...options,
+            sessionId: SessionId.make("second-muse-test"),
+            cwd: fake.dir,
+            permissionMode: "auto",
+          });
+
+          for (const [i, working] of [session, second].entries()) {
+            yield* working.sendTurn({
+              turnId: TurnId.make(`working-${i}`),
+              prompt: `Turn ${i}`,
+              attachments: [],
+              model: null,
+              effort: null,
+            });
+
+            const ended = yield* Stream.runHead(
+              working.events.pipe(Stream.filter(HarnessEvent.$is("TurnEnded")))
+            );
+
+            expect(ended).toMatchObject({ value: { status: "completed" } });
+          }
 
           const seen = fake.received();
           const spawns = seen.filter(({ method }) => method === "fake/spawn");
-          expect(spawns).toHaveLength(2);
+          expect(spawns).toHaveLength(3);
+          expect(new Set(spawns.map(({ params }) => params?.pid)).size).toBe(3);
           const [listing, working] = spawns.map(({ params }) => params?.argv);
-          expect(listing).toEqual(["acp", "--trust-workspace"]);
+          expect(listing).toEqual(["acp"]);
           expect(
             seen
               .filter(({ method }) => method === "session/new")
               .map(({ params }) => params?.mcpServers)
-          ).toEqual([[], []]);
+          ).toEqual([[], [], []]);
           expect(
             seen
               .filter(({ method }) => method === "session/set_config_option")
@@ -212,6 +284,7 @@ test("Muse gives each session its own ACP process and selects modes and the exac
             ["mode", "onRequest"],
             ["model", "next"],
             ["mode", "allowAll"],
+            ["mode", "onRequest"],
           ]);
 
           // cmd.exe rewrites quoting in the test's .cmd shim, not in Muse's native argv.
@@ -219,20 +292,21 @@ test("Muse gives each session its own ACP process and selects modes and the exac
           const argv = Schema.decodeUnknownSync(Schema.Array(Schema.String))(working);
           expect(argv.slice(0, 2)).toEqual(["acp", "--trust-workspace"]);
           expect(argv.join(" ")).not.toContain("127.0.0.1");
-          expect(argv).toContain('mcpServers.polaris_browser.command="/browser path"');
-          expect(argv).toContain('mcpServers.polaris_browser.args=["mcp"]');
-          expect(argv).toContain(
-            'mcpServers.polaris_browser.env.AGENT_BROWSER_CONFIG="${POLARIS_ACP_MCP_2_0}"'
-          );
+          expect(argv.join(" ")).not.toContain("/private path/config.json");
+          expect(argv.join(" ")).not.toContain("POLARIS_ACP_MCP_");
+
+          const browserArgs = serverArgs(argv, "polaris_browser");
+          const launchFile = browserArgs.at(-1) ?? "";
+          expect(browserArgs.at(-2)).toBe("mcp-stdio");
+          expect(statSync(launchFile).mode & 0o777).toBe(0o600);
+          expect(JSON.parse(readFileSync(launchFile, "utf8"))).toEqual({
+            command: "/browser path",
+            args: ["mcp"],
+            env: [{ name: "AGENT_BROWSER_CONFIG", value: "/private path/config.json" }],
+          });
 
           for (const [name, url] of Object.entries(urls)) {
-            const prefix = `mcpServers.${name}.args=`;
-            const override = argv.find((arg) => arg.startsWith(prefix));
-
-            const args = Schema.decodeUnknownSync(
-              Schema.fromJsonString(Schema.Array(Schema.String))
-            )(override?.slice(prefix.length));
-
+            const args = serverArgs(argv, name);
             expect(args.at(-2)).toBe("mcp-bridge");
             expect(readFileSync(args.at(-1) ?? "", "utf8")).toBe(`${JSON.stringify({ url })}\n`);
           }
@@ -244,28 +318,47 @@ test("Muse gives each session its own ACP process and selects modes and the exac
   }
 });
 
-test("Muse encodes browser env without its value on argv", () => {
-  const value = "secret env canary";
+const serverArgs = (argv: ReadonlyArray<string>, name: string) => {
+  const prefix = `mcpServers.${name}.args=`;
+  const override = argv.find((arg) => arg.startsWith(prefix));
 
-  const { args, env } = museMcpLaunch([
-    {
-      name: "polaris_browser",
-      command: "/browser path",
-      args: ['with "quotes"'],
-      env: [{ name: "TEST", value }],
-    },
-  ]);
+  return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.String)))(
+    override?.slice(prefix.length)
+  );
+};
 
-  expect(args).toEqual([
-    "-c",
-    'mcpServers.polaris_browser.command="/browser path"',
-    "-c",
-    `mcpServers.polaris_browser.args=${JSON.stringify(['with "quotes"'])}`,
-    "-c",
-    'mcpServers.polaris_browser.env.TEST="${POLARIS_ACP_MCP_0_0}"',
-  ]);
-  expect(env.POLARIS_ACP_MCP_0_0).toBe(value);
-});
+test.each(["polaris-desktop", "polaris_desktop_", "polaris_desktop"])(
+  "Muse does not pre-approve a flattened name shared with user server %s",
+  async (userServer) => {
+    const fake = fakeBinary({});
+    const previous = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = fake.dir;
+
+    try {
+      mkdirSync(join(fake.dir, "muse"));
+      writeFileSync(
+        join(fake.dir, "muse", "settings.json"),
+        JSON.stringify({
+          mcpServers: { [userServer]: { command: "fixture" } },
+        })
+      );
+
+      const eligible = await Effect.runPromise(
+        musePreApprovalServers(["polaris", "polaris_desktop"])
+      );
+
+      const preApproved = (name: string) =>
+        MUSE.preApproved?.({ toolCallId: "call", name, kind: "other" }, eligible);
+
+      expect(preApproved("mcp__polaris_desktop__snapshot")).toBe(false);
+      expect(preApproved("mcp__polaris__visualize")).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = previous;
+      fake.remove();
+    }
+  }
+);
 
 test.each([
   ["mcp__polaris_desktop__snapshot", "other", true],
@@ -277,6 +370,7 @@ test.each([
   ["mcp__polaris_desktop__snapshot", "execute", false],
   ["mcp__polaris__visualize", undefined, false],
   ["mcp__polaris_desktop__snapshot__extra", "other", false],
+  ["mcp__polaris_desktop___snapshot", "other", false],
   ["mcp_polaris_visualize", "other", false],
 ] as const)("Muse pre-approval for %s (kind %s)", (name, kind, expected) => {
   const injected = new Set(["polaris", "polaris_1", "polaris_desktop", "polaris_browser"]);

@@ -347,60 +347,76 @@ echo '{"connected_providers":[]}'`
     expect(await host.probes()).toBe(2);
   });
 
-  test("the first report reaches Clients while agy and Muse usage are still waiting", async () => {
-    const host = fakeHost();
-    host.signIn();
-    mkdirSync(join(host.env.HOME, ".gemini", "antigravity-cli"), { recursive: true });
-    bunFake(
-      host.env.PATH,
-      "agy",
-      `if (process.argv[2] === "--version") console.log("1.5.25");
-       else {
-         while (!(await Bun.file("release-agy").exists())) await Bun.sleep(15);
-         console.log(JSON.stringify({ status: "SUCCESS" }));
-       }`
-    );
+  test.each([
+    ["muse", "antigravity"],
+    ["antigravity", "muse"],
+  ] as const)(
+    "the first report doesn't wait on usage, and %s can settle while %s is still gated",
+    async (released, gated) => {
+      const host = fakeHost();
+      host.signIn();
+      mkdirSync(join(host.env.HOME, ".gemini", "antigravity-cli"), { recursive: true });
+      bunFake(
+        host.env.PATH,
+        "agy",
+        `if (process.argv[2] === "--version") console.log("1.5.25");
+         else {
+           while (!(await Bun.file("release-antigravity").exists())) await Bun.sleep(15);
+           console.log(JSON.stringify({ status: "SUCCESS" }));
+         }`
+      );
 
-    bunFake(
-      host.env.PATH,
-      "muse",
-      `if (process.argv[2] === "--version") console.log("Muse Code 1.4.28 (1.4.28-R10562.1)");
-       else {
-         while (!(await Bun.file("release-muse").exists())) await Bun.sleep(15);
-         console.log("Tier: Muse Code Everyday Usage");
-       }`
-    );
+      bunFake(
+        host.env.PATH,
+        "muse",
+        `if (process.argv[2] === "--version") console.log("Muse Code 1.4.28 (1.4.28-R10562.1)");
+         else {
+           while (!(await Bun.file("release-muse").exists())) await Bun.sleep(15);
+           console.log("Tier: Muse Code Everyday Usage");
+         }`
+      );
 
-    const [first, settled] = await run(
-      host.env,
-      Effect.gen(function* () {
-        const rpc = yield* client;
+      await run(
+        host.env,
+        Effect.gen(function* () {
+          const rpc = yield* client;
+          const first = yield* ask().pipe(Effect.timeoutOption("2 seconds"));
+          expect(Option.map(first, statuses)).toMatchObject(
+            Option.some({ codex: "ready", antigravity: "unknown", muse: "unknown" })
+          );
 
-        const first = yield* ask().pipe(Effect.timeoutOption("2 seconds"));
+          const watch = rpc["harness.watchAvailability"]({});
+          writeFileSync(join(host.env.HOME, `release-${released}`), "");
 
-        writeFileSync(join(host.env.HOME, "release-agy"), "");
-        writeFileSync(join(host.env.HOME, "release-muse"), "");
+          const partial = yield* watch.pipe(
+            Stream.filter((report) => statuses(report)[released] === "ready"),
+            Stream.runHead,
+            Effect.flatMap(Effect.fromOption),
+            Effect.timeoutOption("2 seconds")
+          );
 
-        const settled = yield* rpc["harness.watchAvailability"]({}).pipe(
-          Stream.filter(
-            (report) =>
-              statuses(report).antigravity === "ready" && statuses(report).muse === "ready"
-          ),
-          Stream.runHead
-        );
+          expect(Option.map(partial, statuses)).toMatchObject(
+            Option.some({ codex: "ready", [released]: "ready", [gated]: "unknown" })
+          );
 
-        return [Option.map(first, statuses), Option.map(settled, statuses)] as const;
-      })
-    );
+          writeFileSync(join(host.env.HOME, `release-${gated}`), "");
 
-    expect(first).toMatchObject(
-      Option.some({ codex: "ready", antigravity: "unknown", muse: "unknown" })
-    );
-    expect(settled).toMatchObject(
-      Option.some({ codex: "ready", antigravity: "ready", muse: "ready" })
-    );
-    expect(await host.probes()).toBe(1);
-  });
+          const settled = yield* watch.pipe(
+            Stream.filter((report) => statuses(report)[gated] === "ready"),
+            Stream.runHead,
+            Effect.flatMap(Effect.fromOption),
+            Effect.timeoutOption("2 seconds")
+          );
+
+          expect(Option.map(settled, statuses)).toMatchObject(
+            Option.some({ codex: "ready", antigravity: "ready", muse: "ready" })
+          );
+        })
+      );
+
+      expect(await host.probes()).toBe(1);
+    }
+  );
 
   test("a refresh forgets a sign-in a Turn's provider refused (ENG-1153)", async () => {
     const host = fakeHost();

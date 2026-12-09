@@ -293,28 +293,23 @@ export const FX: AcpHarness = {
 
 export const MUSE_PROCESS_ENV = { MUSE_NO_AUTO_UPDATE: "1", MUSE_LOGIN: "0" };
 
+export const museConfigDir: AcpHarness["configDir"] = (env, home) =>
+  join(env.XDG_CONFIG_HOME || join(home, ".config"), "muse");
+
 /** Muse takes one JSON-valued override per field, not a server object. */
 export const museMcpLaunch = (servers: ReadonlyArray<P.McpServerStdio>) => {
   const args: string[] = [];
-  const env = new Map(Object.entries(MUSE_PROCESS_ENV));
 
-  for (const [i, server] of servers.entries()) {
+  for (const server of servers) {
     const key = `mcpServers.${server.name}`;
     args.push("-c", `${key}.command=${JSON.stringify(server.command)}`);
     args.push("-c", `${key}.args=${JSON.stringify(server.args)}`);
-
-    // Muse requires env values to be JSON strings containing a single variable reference.
-    for (const [j, { name, value }] of server.env.entries()) {
-      const variable = `POLARIS_ACP_MCP_${i}_${j}`;
-      env.set(variable, value);
-      args.push("-c", `${key}.env.${name}="\${${variable}}"`);
-    }
   }
 
-  return { args, env: Object.fromEntries(env) };
+  return { args, env: MUSE_PROCESS_ENV };
 };
 
-/** An exact, unambiguous Muse MCP name on a server the Daemon gave this session. */
+/** A flattened MCP name from the session's collision-checked allowlist. */
 const musePreApproved = (call: P.ToolCallFields, injected: ReadonlySet<string>): boolean => {
   if (call.kind !== "other") return false;
   const parts = call.name?.split("__");
@@ -325,7 +320,9 @@ const musePreApproved = (call: P.ToolCallFields, injected: ReadonlySet<string>):
   return (
     prefix === "mcp" &&
     server !== undefined &&
-    Boolean(tool) &&
+    tool !== undefined &&
+    tool !== "" &&
+    !tool.startsWith("_") &&
     injected.has(server) &&
     (server === "polaris_desktop" ||
       (POLARIS_SERVER.test(server) && (tool === "visualize" || tool === "verdict")))
@@ -336,12 +333,13 @@ export const MUSE: AcpHarness = {
   kind: "muse",
   binary: "muse",
   binaryEnv: "POLARIS_MUSE",
-  acpArgs: ["acp", "--trust-workspace"],
+  acpArgs: ["acp"],
   processPerSession: true,
+  sessionArgs: () => ["--trust-workspace"],
   mcpLaunch: museMcpLaunch,
   modelOptionId: "model",
   constellations: false,
-  configDir: (env, home) => join(env.XDG_CONFIG_HOME || join(home, ".config"), "muse"),
+  configDir: museConfigDir,
   // `muse --version` leaves the config directory untouched.
   scratchHomeEnv: null,
   resumeArgs: (cursor) => ["resume", cursor],
