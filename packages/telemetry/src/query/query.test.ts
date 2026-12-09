@@ -101,6 +101,26 @@ describe("synthetic fixtures and fixture query source", () => {
 });
 
 describe("Axiom APL query client", () => {
+  test.each([
+    undefined,
+    { isPartial: true },
+    { isPartial: false, continuationToken: "next" },
+    { isPartial: false, isEstimate: true },
+  ])("rejects non-final results with status %j", async (status) => {
+    const fakeFetch: TelemetryFetcher = async () =>
+      Response.json({ status, tables: [{ fields: [{ name: "n" }], columns: [[25]] }] });
+
+    await Promise.resolve(
+      expect(
+        queryApl(
+          { token: "fake", dataset: "ds", fetch: fakeFetch },
+          { apl: '["ds"]' },
+          Schema.Struct({ n: Schema.Number })
+        )
+      ).rejects.toBeInstanceOf(TelemetryQueryError)
+    );
+  });
+
   test("sends authenticated tabular APL request and decodes typed rows", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
 
@@ -108,6 +128,7 @@ describe("Axiom APL query client", () => {
       calls.push({ url, init });
 
       return Response.json({
+        status: { isPartial: false },
         tables: [
           {
             name: "0",
@@ -156,6 +177,42 @@ describe("Axiom APL query client", () => {
     expect(bodyText).toContain(`channel == \\"nightly\\"`);
   });
 
+  test("uses the query endpoint on an explicitly configured edge domain", async () => {
+    const domain = "eu-central-1.aws.edge.axiom.co";
+
+    const fakeFetch: TelemetryFetcher = async (url) => {
+      expect(url).toBe(`https://${domain}/v1/query/_apl?format=tabular`);
+
+      return Response.json({ status: { isPartial: false }, tables: [] });
+    };
+
+    expect(
+      await queryApl(
+        { token: "fake", dataset: "ds", domain, fetch: fakeFetch },
+        { apl: '["ds"]' },
+        Schema.Struct({ n: Schema.Number })
+      )
+    ).toEqual([]);
+  });
+
+  test("rejects a table at the requested result cap, even if the status isn't partial", async () => {
+    const fakeFetch: TelemetryFetcher = async () =>
+      Response.json({
+        status: { isPartial: false },
+        tables: [{ fields: [{ name: "n" }], columns: [[1, 2]] }],
+      });
+
+    await Promise.resolve(
+      expect(
+        queryApl(
+          { token: "fake", dataset: "ds", fetch: fakeFetch },
+          { apl: '["ds"] | limit 2', rowLimit: 2 },
+          Schema.Struct({ n: Schema.Number })
+        )
+      ).rejects.toThrow("result cap")
+    );
+  });
+
   test("rejects HTTP failures and schema-mismatched rows with TelemetryQueryError", async () => {
     const failingFetch: TelemetryFetcher = async () =>
       new Response("unauthorized", { status: 401 });
@@ -172,6 +229,7 @@ describe("Axiom APL query client", () => {
 
     const badRowFetch: TelemetryFetcher = async () =>
       Response.json({
+        status: { isPartial: false },
         tables: [
           {
             fields: [{ name: "n" }],

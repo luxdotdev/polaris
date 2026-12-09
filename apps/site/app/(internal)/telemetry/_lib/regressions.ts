@@ -3,7 +3,7 @@
  * query rows, and `monitor.ts` turns the same list into the Axiom monitor's APL.
  */
 import { HISTOGRAM_SPECS, type HistogramName } from "@polaris/telemetry";
-import { bucketMidpoints, type Worse } from "./stats";
+import { bucketMidpoints, REGRESSION_PERCENT_DECIMALS, type Worse } from "./stats";
 
 export interface RegressionMetric {
   readonly name: HistogramName;
@@ -67,8 +67,8 @@ export const regressionPctExpression = (metric: RegressionMetric): string => {
   const stableMean = `(todouble(${s}_w) / ${s}_n)`;
   const nightlyMean = `(todouble(${n}_w) / ${n}_n)`;
 
-  const ratio =
-    metric.worse === "higher" ? `${nightlyMean} / ${stableMean}` : `${stableMean} / ${nightlyMean}`;
+  const difference =
+    metric.worse === "higher" ? `${nightlyMean} - ${stableMean}` : `${stableMean} - ${nightlyMean}`;
 
-  return `${metric.name}_pct = iff(${s}_n >= ${MIN_SAMPLES} and ${n}_n >= ${MIN_SAMPLES} and ${s}_w > 0 and ${n}_w > 0, (${ratio} - 1.0) * 100.0, real(null))`;
+  return `${metric.name}_pct = iff(${s}_n >= ${MIN_SAMPLES} and ${n}_n >= ${MIN_SAMPLES} and ${s}_w > 0, round((${difference}) * 100.0 / ${stableMean}, ${REGRESSION_PERCENT_DECIMALS}), real(null))`;
 };

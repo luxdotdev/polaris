@@ -22,12 +22,16 @@
     "@polaris/site#build": {
       "dependsOn": ["^build"],
       "outputs": [".next/**", "!.next/cache/**"],
+      "env": [
+        "AXIOM_QUERY_DOMAIN",
+        "AXIOM_ORG_ID",
+        "TELEMETRY_AXIOM_DATASET",
+        "TELEMETRY_AXIOM_QUERY_TOKEN"
+      ],
       "passThroughEnv": [
         "AXIOM_TOKEN",
         "AXIOM_DATASET",
         "AXIOM_DOMAIN",
-        "POLARIS_STATS_AXIOM_TOKEN",
-        "POLARIS_STATS_AXIOM_DATASET",
         "AWS_REGION",
         "AWS_ROLE_ARN",
         "POLARIS_EMAIL_FROM",
@@ -42,6 +46,7 @@
         "CRON_SECRET",
         "GITHUB_TOKEN",
         "TELEMETRY_INGEST_ENABLED",
+        "TELEMETRY_AXIOM_CRASH_DATASET",
         "TELEMETRY_AXIOM_INGEST_TOKEN",
         "TELEMETRY_AXIOM_REGION",
         "TELEMETRY_SEED_INSTALLATION_IDS",
@@ -49,13 +54,9 @@
         "TELEMETRY_R2_BUCKET",
         "TELEMETRY_R2_ACCESS_KEY_ID",
         "TELEMETRY_R2_SECRET_ACCESS_KEY",
-        "AXIOM_QUERY_DOMAIN",
-        "AXIOM_ORG_ID",
         "TELEMETRY_ACCOUNT_ISSUER",
         "TELEMETRY_ADMIN_PERSON_IDS",
         "TELEMETRY_ADMIN_SESSION_SECRET",
-        "TELEMETRY_AXIOM_DATASET",
-        "TELEMETRY_AXIOM_QUERY_TOKEN",
         "TELEMETRY_DEV_ADMIN",
         "TELEMETRY_FIXTURES"
       ]

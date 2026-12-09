@@ -3,12 +3,13 @@
  * and tests; nothing in production without credentials.
  */
 import { bundledPrices } from "@polaris/client/usage";
-import type { AxiomQueryConfig } from "@polaris/telemetry";
 import { generateTelemetryFixtures } from "@polaris/telemetry/fixtures";
-import { axiomRecordSource } from "./axiom";
+import { type AxiomQueryConfig, TelemetryQueryError } from "@polaris/telemetry/query";
+import { deployment, emit, type ErrorInfo, errorInfo } from "../log";
+import { axiomActiveHosts, axiomSnapshotSource, yesterday } from "./axiom";
 import { PUBLIC_STATS } from "./floor";
 import { statsGateOpen } from "./gate";
-import { reportRecordSource, type StatsRecordSource } from "./records";
+import { reportRecordSource, type StatsRecordSource, type StatsSource } from "./records";
 import { buildSnapshot } from "./snapshot";
 import type { StatsOptions, StatsOrigin, StatsSnapshot } from "./types";
 
@@ -47,32 +48,47 @@ const fixtureSource = (origin: StatsOrigin): StatsRecordSource => {
 
 /** The environment the data source is chosen from. */
 export interface StatsEnv {
-  readonly POLARIS_STATS_AXIOM_TOKEN?: string;
-  readonly POLARIS_STATS_AXIOM_DATASET?: string;
-  readonly AXIOM_DOMAIN?: string;
+  readonly TELEMETRY_AXIOM_QUERY_TOKEN?: string;
+  readonly TELEMETRY_AXIOM_DATASET?: string;
+  readonly AXIOM_QUERY_DOMAIN?: string;
+  readonly AXIOM_ORG_ID?: string;
   readonly NODE_ENV?: string;
 }
 
+type AxiomConfigDraft = { -readonly [K in keyof AxiomQueryConfig]: AxiomQueryConfig[K] };
+
+const axiomConfig = (env: StatsEnv): AxiomQueryConfig | null => {
+  const token = env.TELEMETRY_AXIOM_QUERY_TOKEN?.trim();
+  const dataset = env.TELEMETRY_AXIOM_DATASET?.trim();
+
+  if (!token || !dataset) return null;
+  const domain = env.AXIOM_QUERY_DOMAIN?.trim();
+  const orgId = env.AXIOM_ORG_ID?.trim();
+
+  const config: AxiomConfigDraft = {
+    token,
+    dataset,
+    fetch: (url, init) => fetch(url, init),
+  };
+
+  if (domain) config.domain = domain;
+
+  if (orgId) config.orgId = orgId;
+
+  return config;
+};
+
 export interface StatsData {
-  readonly source: StatsRecordSource;
+  readonly source: StatsSource;
   /** Synthetic fixtures, labelled as such wherever they show. */
   readonly sample: boolean;
 }
 
 /** Where figures come from: Axiom when configured, fixtures outside production, else nowhere. */
 export const statsData = (origin: StatsOrigin, env: StatsEnv = process.env): StatsData | null => {
-  const token = env.POLARIS_STATS_AXIOM_TOKEN;
-  const dataset = env.POLARIS_STATS_AXIOM_DATASET;
+  const config = axiomConfig(env);
 
-  if (token && dataset) {
-    const config: AxiomQueryConfig = { token, dataset, fetch: (url, init) => fetch(url, init) };
-    const domain = env.AXIOM_DOMAIN;
-
-    return {
-      source: axiomRecordSource(domain ? { ...config, domain } : config, origin),
-      sample: false,
-    };
-  }
+  if (config !== null) return { source: axiomSnapshotSource(config), sample: false };
 
   if (env.NODE_ENV === "production") return null;
 
@@ -102,27 +118,89 @@ export const publicStatsFrom = (snapshot: StatsSnapshot | null): PublicStats =>
     ? { available: true, snapshot }
     : { available: false };
 
-let cached: {
-  readonly day: string;
-  readonly snapshot: Promise<StatsSnapshot | null>;
-} | null = null;
-
-/** The public options' snapshot before the gate, for the gate itself and the internal preview. */
-export const publicSnapshot = (): Promise<StatsSnapshot | null> => {
-  const day = new Date().toISOString().slice(0, 10);
-
-  if (cached?.day !== day) {
-    const snapshot = statsSnapshotFor(PUBLIC_STATS);
-
-    cached = { day, snapshot };
-    // A failed build isn't kept, so the next request tries again.
-    snapshot.catch(() => {
-      if (cached?.snapshot === snapshot) cached = null;
-    });
-  }
-
-  return cached.snapshot;
+const logPublicSourceFailure = (
+  operation: "snapshot" | "nav_gate",
+  error: ErrorInfo,
+  queryError: TelemetryQueryError | null
+): void => {
+  void emit(
+    {
+      ...deployment(process.env),
+      _time: new Date().toISOString(),
+      event: "public_stats_source_failed",
+      operation,
+      outcome: "error",
+      error,
+      reason: queryError?.reason ?? null,
+      upstream_status: queryError?.status ?? null,
+    },
+    "error",
+    process.env
+  );
 };
 
-/** What every /stats page, download and the nav share; rebuilt once the UTC day changes. */
-export const publicStats = (): Promise<PublicStats> => publicSnapshot().then(publicStatsFrom);
+const dailyPublicRead = <A>(
+  operation: "snapshot" | "nav_gate",
+  load: (now: Date, env: StatsEnv, config: AxiomQueryConfig | null) => Promise<A>
+) => {
+  let cached: { readonly key: string; readonly result: Promise<A> } | null = null;
+
+  return (): Promise<A> => {
+    const env = process.env;
+    const now = new Date();
+    const config = axiomConfig(env);
+
+    const key = JSON.stringify([
+      now.toISOString().slice(0, 10),
+      env.NODE_ENV,
+      config?.dataset,
+      config?.domain,
+      config?.orgId,
+    ]);
+
+    if (cached?.key === key) return cached.result;
+
+    const result = load(now, env, config).catch((error) => {
+      const queryError = error instanceof TelemetryQueryError ? error : null;
+
+      if (cached?.result === result) cached = null;
+      logPublicSourceFailure(operation, errorInfo(error), queryError);
+      throw error;
+    });
+
+    cached = { key, result };
+
+    return result;
+  };
+};
+
+/** The public options' snapshot before the gate, also read by the internal preview. */
+export const publicSnapshot = dailyPublicRead("snapshot", (_now, env) =>
+  statsSnapshotFor(PUBLIC_STATS, env)
+);
+
+/** Public pages and downloads fail closed when their source cannot supply figures. */
+export const publicStats = (): Promise<PublicStats> =>
+  publicSnapshot().then(publicStatsFrom, () => ({ available: false }));
+
+const fixtureHostsOnLatestDay = async (): Promise<number> => {
+  const source = fixtureSource("live");
+  const day = await source.latestDay();
+  const { environment } = await source.records({ first: day, last: day });
+
+  return new Set(environment.map(({ host }) => host)).size;
+};
+
+const navGate = dailyPublicRead("nav_gate", async (now, env, config) => {
+  if (config === null && env.NODE_ENV === "production") return false;
+
+  const latestDayHosts =
+    config === null
+      ? await fixtureHostsOnLatestDay()
+      : await axiomActiveHosts(config, yesterday(now), "live");
+
+  return statsGateOpen({ origin: "live", latestDayHosts });
+});
+
+/** The site-wide nav checks only the last complete day's eligible live Host count. */
+export const publicNavGateOpen = (): Promise<boolean> => navGate().catch(() => false);

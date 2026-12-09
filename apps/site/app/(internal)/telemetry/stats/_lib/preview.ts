@@ -5,6 +5,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Option, Schema } from "effect";
+import { deployment, emit, errorInfo } from "../../../../../lib/log";
 import {
   ORIGINS,
   PUBLIC_FLOOR,
@@ -36,27 +37,53 @@ const cache = new Map<string, Promise<StatsSnapshot | null>>();
 
 /** One snapshot per origin per UTC day; a missing source or a failed build isn't kept. */
 export const previewSnapshot = (origin: StatsOrigin): Promise<StatsSnapshot | null> => {
-  const key = `${new Date().toISOString().slice(0, 10)}:${origin}`;
+  const env = process.env;
+
+  const key = JSON.stringify([
+    new Date().toISOString().slice(0, 10),
+    origin,
+    env.TELEMETRY_AXIOM_DATASET,
+    env.AXIOM_QUERY_DOMAIN,
+    env.AXIOM_ORG_ID,
+    Boolean(env.TELEMETRY_AXIOM_QUERY_TOKEN),
+  ]);
+
   const hit = cache.get(key);
 
   if (hit !== undefined) return hit;
 
-  const snapshot = statsSnapshotFor(previewOptions(origin));
-
-  cache.set(key, snapshot);
-  void snapshot.then(
+  const snapshot = statsSnapshotFor(previewOptions(origin), env).then(
     (value) => {
       if (value === null) cache.delete(key);
+
+      return value;
     },
-    () => cache.delete(key)
+    (error) => {
+      cache.delete(key);
+      void emit(
+        {
+          ...deployment(env),
+          _time: new Date().toISOString(),
+          event: "stats_preview_source_failed",
+          origin,
+          error: errorInfo(error),
+        },
+        "error",
+        env
+      );
+
+      return null;
+    }
   );
+
+  cache.set(key, snapshot);
 
   return snapshot;
 };
 
 /** Where the public page stands: its gate, and the live Hosts it counts. */
 export type PublicStatus =
-  | { readonly configured: false }
+  | { readonly configured: false; readonly sourceFailed?: true }
   | {
       readonly configured: true;
       readonly open: boolean;
@@ -78,8 +105,8 @@ export const publicStatusOf = (snapshot: StatsSnapshot | null): PublicStatus =>
         sample: snapshot.sample,
       };
 
-export const publicStatus = async (): Promise<PublicStatus> =>
-  publicStatusOf(await publicSnapshot());
+export const publicStatus = (): Promise<PublicStatus> =>
+  publicSnapshot().then(publicStatusOf, () => ({ configured: false, sourceFailed: true }));
 
 export interface Preview {
   readonly origin: StatsOrigin;

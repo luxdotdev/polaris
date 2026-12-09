@@ -1,15 +1,21 @@
 import { expect, test } from "bun:test";
 import { bundledPrices } from "@polaris/client/usage";
+import { emptyHistogram, HISTOGRAM_SPECS } from "@polaris/telemetry";
 import { Schema } from "effect";
-import { axiomRecordSource } from "./axiom";
+import { axiomActiveHosts, axiomSnapshotSource } from "./axiom";
+import { gateApl, ROW_LIMIT } from "./axiom-apl";
+import { PUBLIC_STATS } from "./floor";
 import { buildSnapshot } from "./snapshot";
 
-const query = Schema.decodeUnknownSync(Schema.Struct({ apl: Schema.String }));
+const query = Schema.decodeUnknownSync(
+  Schema.Struct({ apl: Schema.String, startTime: Schema.String, endTime: Schema.String })
+);
 
-const table = (rows: ReadonlyArray<Readonly<Record<string, Schema.Json>>>) => {
+const table = (rows: ReadonlyArray<Readonly<Record<string, Schema.Json>>>, isPartial = false) => {
   const names = Object.keys(rows[0] ?? {});
 
   return Response.json({
+    status: { isPartial },
     tables: [
       {
         fields: names.map((name) => ({ name })),
@@ -19,71 +25,121 @@ const table = (rows: ReadonlyArray<Readonly<Record<string, Schema.Json>>>) => {
   });
 };
 
-const environment = (
-  host: string,
-  day: string,
-  registrationDay: string | null,
-  receivedDays: ReadonlyArray<string | null>
-) => ({ host, day, os: "linux", performanceClass: "low", registrationDay, receivedDays });
+const through = "2026-12-08";
 
-test("Axiom receipt dates age IDs as of the counted day, not the hour in a Report", async () => {
-  const old = "2026-11-30";
-  const weekOld = "2026-12-01";
-  const recent = "2026-12-02";
-  const last = "2026-12-08";
-  const tomorrow = "2026-12-09";
-  const twice = ["2026-12-06", "2026-12-07"];
-  const three = [...twice, last];
+const now = new Date("2026-12-09T10:00:00Z");
 
-  const rows = [
-    environment("exactly-a-week", last, weekOld, twice),
-    environment("exactly-a-week", tomorrow, weekOld, [last]),
-    environment("only-two-days", last, old, [...twice, null]),
-    environment("only-two-days", "2026-12-05", old, twice),
-    environment("only-two-days", "2026-12-04", old, twice),
-    environment("third-day-tomorrow", last, old, [...twice, tomorrow]),
-    environment("only-six-days-old", last, recent, three),
-    environment("undated", last, null, three),
-  ];
+const sampleUsage = {
+  day: through,
+  model: "gpt-6.2-sol",
+  harness: "codex",
+  sessionStart: "interactive",
+  eligible: true,
+  turns: 4,
+  inputTokens: 25,
+  outputTokens: 120,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  tokensPerSec: emptyHistogram(HISTOGRAM_SPECS.tokensPerSec.bounds).counts,
+  ttftMs: emptyHistogram(HISTOGRAM_SPECS.ttftMs.bounds).counts,
+};
 
-  const aplQueries: string[] = [];
+const sampleCounts = [
+  { day: through, metric: "active", label: "", secondary: "", hosts: 99 },
+  { day: through, metric: "model", label: "gpt-6.2-sol", secondary: "", hosts: 24 },
+];
 
-  const source = axiomRecordSource(
-    {
-      dataset: "reports",
-      token: "fake",
-      fetch: async (url, init) => {
-        const { apl } = query(await new Request(url, init).json());
+const finalPipeline = (apl: string) => apl.slice(apl.lastIndexOf(";\n") + 2);
 
-        aplQueries.push(apl);
+const dailyReply = (apl: string) => {
+  if (!apl.includes(`_time < datetime(2026-12-09T00:00:00Z)`)) return table([]);
 
-        return table(apl.includes("mv-expand usage") ? [] : rows);
-      },
+  return table(finalPipeline(apl).startsWith("Usage\n") ? [sampleUsage] : sampleCounts);
+};
+
+test("the Axiom snapshot reads day/label totals, preserves exact range Host counts and folds under-floor usage", async () => {
+  const daily: Array<ReturnType<typeof query>> = [];
+
+  const source = axiomSnapshotSource({
+    dataset: "reports",
+    token: "fake",
+    fetch: async (url, init) => {
+      const request = query(await new Request(url, init).json());
+      const { apl } = request;
+
+      if (finalPipeline(apl).includes("periods")) return table([{ label: "7", hosts: 42 }]);
+
+      if (finalPipeline(apl).endsWith("| summarize hosts = count()")) return table([{ hosts: 25 }]);
+      daily.push(request);
+
+      return dailyReply(apl);
     },
-    "live",
-    () => new Date(`${tomorrow}T10:00:00Z`)
-  );
+  });
 
-  const records = await source.records({ first: "2026-12-01", last });
+  const snapshot = await buildSnapshot(source, bundledPrices(), PUBLIC_STATS, now);
 
-  const snapshot = await buildSnapshot(
-    { ...source, records: async () => records },
-    bundledPrices()
+  expect(daily.filter(({ apl }) => finalPipeline(apl).startsWith("Usage\n"))).toHaveLength(12);
+  expect(daily.every(({ apl }) => finalPipeline(apl).endsWith(`| limit ${ROW_LIMIT}`))).toBe(true);
+  expect(daily.every(({ startTime }) => startTime === "2026-06-11T00:00:00Z")).toBe(true);
+  expect(daily.some(({ apl }) => apl.includes("_time >= datetime(2026-06-12T00:00:00Z)"))).toBe(
+    true
   );
-
-  expect(records.eligibleFrom).toEqual(
-    new Map([
-      ["exactly-a-week", last],
-      ["third-day-tomorrow", tomorrow],
-      ["only-six-days-old", tomorrow],
-    ])
-  );
-  expect(records.environment.map((row) => row.day)).not.toContain(tomorrow);
-  expect(aplQueries.find((apl) => !apl.includes("mv-expand usage"))).toContain("receivedDay");
   expect(
-    aplQueries.every((apl) => apl.includes('processKind == "daemon" and origin == "live"'))
+    daily.every(
+      ({ apl }) =>
+        finalPipeline(apl).split("\n").at(-2)?.includes("host") === false ||
+        finalPipeline(apl).split("\n").at(-2)?.endsWith(", hosts")
+    )
   ).toBe(true);
-  expect(snapshot.through).toBe(last);
-  expect(snapshot.latestDayHosts).toBe(1);
-  expect(snapshot.ranges["7"].headline.activeHosts).toBe(1);
+  expect(snapshot.latestDayHosts).toBe(25);
+  expect(snapshot.ranges["7"].headline.activeHosts).toBe(42);
+  expect(snapshot.ranges["7"].headline.outputTokens).toBe(120);
+  expect(
+    snapshot.ranges["7"].speed.map(({ group, outputTokens }) => [group, outputTokens])
+  ).toEqual([["Other", 120]]);
+  expect(snapshot.models).toEqual({});
+});
+
+test("the isolated last-day query uses receipt evidence and rejects a partial count", async () => {
+  const apl = gateApl("reports", through, "live");
+
+  expect(apl).toContain('processKind == "daemon" and origin == "live"');
+  expect(apl).toContain('column_ifexists("registrationDay", "")');
+  expect(apl).toContain('column_ifexists("receivedDay", "")');
+  expect(apl).toContain("make_set(receiptDay)");
+  expect(apl).toContain("registered + 7d");
+  expect(apl).toContain("todatetime(sorted[2])");
+  await Promise.resolve(
+    expect(
+      axiomActiveHosts(
+        {
+          dataset: "reports",
+          token: "fake",
+          fetch: async () => table([{ hosts: 25 }], true),
+        },
+        through,
+        "live"
+      )
+    ).rejects.toThrow("not final")
+  );
+});
+
+test("one incomplete daily chunk rejects the entire snapshot", async () => {
+  const source = axiomSnapshotSource({
+    dataset: "reports",
+    token: "fake",
+    fetch: async (url, init) => {
+      const { apl } = query(await new Request(url, init).json());
+
+      const cappedChunk =
+        apl.includes(`_time < datetime(2026-11-24T00:00:00Z)`) &&
+        finalPipeline(apl).startsWith("Usage\n");
+
+      return cappedChunk ? table([], true) : table([]);
+    },
+  });
+
+  await Promise.resolve(
+    expect(buildSnapshot(source, bundledPrices(), PUBLIC_STATS, now)).rejects.toThrow("not final")
+  );
 });

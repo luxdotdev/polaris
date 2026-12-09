@@ -1,4 +1,5 @@
-/** The dashboards' URL filters: origin, range and channel, parsed from search params. */
+/** The dashboards' URL filters, validated before reaching the queries or the aggregate cache. */
+import { AppVersion, PerformanceClass } from "@polaris/telemetry";
 import type { TelemetryQueryFilter } from "@polaris/telemetry/query";
 import { Option, Schema } from "effect";
 
@@ -28,6 +29,8 @@ export interface DashboardFilters {
   readonly origin: OriginChoice;
   readonly range: RangeChoice;
   readonly channel: ChannelChoice;
+  readonly appVersion: AppVersion | null;
+  readonly performanceClass: PerformanceClass | null;
 }
 
 export type SearchParams = Readonly<Record<string, string | ReadonlyArray<string> | undefined>>;
@@ -45,6 +48,12 @@ export const parseFilters = (params: SearchParams): DashboardFilters => ({
   origin: pick(Origin, param(params, "origin"), "live"),
   range: RANGES[pick(Range, param(params, "range"), "30")],
   channel: pick(Channel, param(params, "channel"), "all"),
+  appVersion: Option.getOrNull(
+    Schema.decodeUnknownOption(AppVersion)(param(params, "appVersion")?.trim())
+  ),
+  performanceClass: Option.getOrNull(
+    Schema.decodeUnknownOption(PerformanceClass)(param(params, "performanceClass"))
+  ),
 });
 
 export const toQueryFilter = (filters: DashboardFilters): TelemetryQueryFilter => {
@@ -54,8 +63,20 @@ export const toQueryFilter = (filters: DashboardFilters): TelemetryQueryFilter =
 
   if (filters.channel !== "all") filter.channel = filters.channel;
 
+  if (filters.appVersion !== null) filter.appVersion = filters.appVersion;
+
+  if (filters.performanceClass !== null) filter.performanceClass = filters.performanceClass;
+
   return filter;
 };
+
+export const filterParams = (filters: DashboardFilters) => ({
+  origin: filters.origin,
+  range: String(filters.range),
+  channel: filters.channel,
+  appVersion: filters.appVersion ?? "",
+  performanceClass: filters.performanceClass ?? "",
+});
 
 /** A dashboard URL with `changes` applied over the current filters and extra params. */
 export const hrefWith = (
@@ -64,13 +85,8 @@ export const hrefWith = (
   extra: Readonly<Record<string, string>>,
   changes: Readonly<Record<string, string>>
 ): string => {
-  const merged = {
-    origin: filters.origin,
-    range: String(filters.range),
-    channel: filters.channel,
-    ...extra,
-    ...changes,
-  } satisfies Record<string, string>;
+  const merged = { ...filterParams(filters), ...extra, ...changes };
+  const params = Object.entries(merged).filter(([, value]) => value !== "");
 
-  return `${path}?${new URLSearchParams(merged).toString()}`;
+  return `${path}?${new URLSearchParams(params).toString()}`;
 };

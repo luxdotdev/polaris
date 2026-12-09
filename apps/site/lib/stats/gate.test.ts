@@ -72,8 +72,8 @@ describe("in production", () => {
   test("Axiom credentials mean real data, never labelled sample", () => {
     const data = statsData("live", {
       ...production,
-      POLARIS_STATS_AXIOM_TOKEN: "xaat-test",
-      POLARIS_STATS_AXIOM_DATASET: "telemetry",
+      TELEMETRY_AXIOM_QUERY_TOKEN: "xaat-test",
+      TELEMETRY_AXIOM_DATASET: "telemetry",
     });
 
     expect(data?.sample).toBe(false);

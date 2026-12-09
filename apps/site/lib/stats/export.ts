@@ -1,4 +1,5 @@
 /** The /stats downloads: one range as JSON or long-format CSV, under CC BY 4.0 (ENG-1390). */
+import { OTHER } from "./names";
 import { RANGES, type Range, type RangeStats, SCOPES, type StatsSnapshot } from "./types";
 
 export const LICENSE = {
@@ -23,8 +24,24 @@ export const EXPORT_FILES = RANGES.flatMap((range) =>
 
 export const findExport = (file: string) => EXPORT_FILES.find((entry) => entry.file === file);
 
-export const toJson = (snapshot: StatsSnapshot, range: Range): string =>
-  JSON.stringify(
+const modelLabels = (stats: RangeStats, models: StatsSnapshot["models"]) => {
+  const groups = new Set([
+    ...SCOPES.flatMap((scope) => stats.modelShare[scope].map((row) => row.group)),
+    ...stats.reach.map((row) => row.group),
+    ...stats.preference.map((row) => row.group),
+    ...stats.speed.map((row) => row.group),
+    ...stats.harnesses.flatMap((row) => (row.topModel === null ? [] : [row.topModel])),
+  ]);
+
+  groups.delete(OTHER);
+
+  return Object.fromEntries(Object.entries(models).filter(([group]) => groups.has(group)));
+};
+
+export const toJson = (snapshot: StatsSnapshot, range: Range): string => {
+  const stats = snapshot.ranges[`${range}`];
+
+  return JSON.stringify(
     {
       available: true,
       license: LICENSE,
@@ -33,12 +50,13 @@ export const toJson = (snapshot: StatsSnapshot, range: Range): string =>
       generatedAt: snapshot.generatedAt,
       floorHosts: snapshot.floor,
       pricesFetchedAt: snapshot.pricesFetchedAt,
-      models: snapshot.models,
-      ...snapshot.ranges[`${range}`],
+      models: modelLabels(stats, snapshot.models),
+      ...stats,
     },
     null,
     2
   );
+};
 
 /** Shown, and sent in every download, until /stats has figures to publish. */
 export const UNAVAILABLE_MESSAGE = "Stats appear once enough Hosts report. Check back soon.";
@@ -139,10 +157,15 @@ const rangeRows = (stats: RangeStats): Array<Array<Cell>> => {
 export const toCsv = (snapshot: StatsSnapshot, range: Range): string => {
   const stats = snapshot.ranges[`${range}`];
 
+  const floor =
+    snapshot.floor === 0
+      ? "No minimum host count applies."
+      : `On each day, groups with fewer than ${snapshot.floor} eligible hosts are Other.`;
+
   const header = [
     `# ${LICENSE.attribution}. Licensed ${LICENSE.name}: ${LICENSE.url}`,
     ...(snapshot.sample ? ["# Sample data: synthetic figures, not real usage."] : []),
-    `# Through ${snapshot.through}. Groups used by fewer than ${snapshot.floor} hosts are Other. Spend is estimated at API list prices fetched ${snapshot.pricesFetchedAt}.`,
+    `# Through ${snapshot.through}. ${floor} Spend is estimated at API list prices fetched ${snapshot.pricesFetchedAt}.`,
     "table,day,group,metric,value",
   ];
 

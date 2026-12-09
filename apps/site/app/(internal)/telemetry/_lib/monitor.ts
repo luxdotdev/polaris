@@ -46,7 +46,7 @@ export const regressionApl = (dataset: string, scope: RegressionMetric["scope"])
     ...(scope === "usage" ? ["| mv-expand usage"] : []),
     `| summarize ${terms.join(", ")}`,
     `| extend ${metrics.map(regressionPctExpression).join(", ")}`,
-    `| project ${metrics.map((metric) => `${metric.name}_pct`).join(", ")}`,
+    `| summarize ${metrics.map(({ name }) => `${name}_pct = max(${name}_pct)`).join(", ")}`,
   ].join("\n");
 };
 

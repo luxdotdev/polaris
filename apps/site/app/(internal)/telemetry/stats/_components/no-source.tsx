@@ -1,9 +1,9 @@
-/** A preview page with no stats source: production without the Axiom stats query token. */
+/** Preview fallback when the stats source is missing or cannot answer. */
 export function NoSource() {
   return (
     <p className="text-site-muted py-12 text-[15px] leading-6">
-      No stats source is configured. Set <code>POLARIS_STATS_AXIOM_TOKEN</code> and{" "}
-      <code>POLARIS_STATS_AXIOM_DATASET</code>.
+      No stats figures are available. Check <code>TELEMETRY_AXIOM_QUERY_TOKEN</code> and{" "}
+      <code>TELEMETRY_AXIOM_DATASET</code>, or try again later.
     </p>
   );
 }
