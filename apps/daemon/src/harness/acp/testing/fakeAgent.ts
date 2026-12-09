@@ -7,6 +7,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Option, Predicate, Schema } from "effect";
+import { orderedOutput } from "./orderedOutput.ts";
 
 const Json = Schema.Record(Schema.String, Schema.Unknown);
 
@@ -287,8 +288,10 @@ const mcpStep = async (step: {
   if (log) appendFileSync(log, `${JSON.stringify({ method: "fake/mcp", params: outcome })}\n`);
 };
 
+const output = orderedOutput();
+
 const send = (message: Outgoing) => {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  output.send(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 };
 
 let nextId = 1000;
@@ -338,7 +341,10 @@ const runStep = async (step: Step): Promise<string | null> => {
   } else if ("mcp" in step) await mcpStep(step.mcp);
   else if ("elicitation" in step)
     await request("elicitation/create", { sessionId, ...step.elicitation });
-  else process.exit(step.exit);
+  else {
+    await output.flushed();
+    process.exit(step.exit);
+  }
 
   return null;
 };
