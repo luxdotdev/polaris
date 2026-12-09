@@ -124,6 +124,18 @@ describe("the prompt reader", () => {
     expect(t.reading()).toMatchObject({ line: "echo 日本 x", cursor: 7 });
   });
 
+  test("a wide character wrapped at the right edge leaves no space in the line", async () => {
+    const t = terminal(12);
+
+    await t.write(`${mark("A")}$ ${mark("B")}cat abcde界`);
+
+    expect(t.reading()).toMatchObject({ line: "cat abcde界", cursor: 10 });
+
+    await t.write(left(2));
+
+    expect(t.reading()).toMatchObject({ line: "cat abcde界", cursor: 9 });
+  });
+
   test("the alternate screen is never at a prompt", async () => {
     const t = terminal();
 

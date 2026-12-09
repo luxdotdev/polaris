@@ -10,19 +10,16 @@ import { polaris } from "../../bridge.ts";
 import { settingsStore } from "../../settings/store.ts";
 import { promptReadingOf } from "../prompt/index.ts";
 import { closedView, createCompletion, type Completion, type PopupView } from "./controller.ts";
-import { cwdFromOsc7 } from "./cwd.ts";
+import { trackCwd, type CwdTracker } from "./cwd.ts";
 
 export type { PopupView } from "./controller.ts";
 
 export const COMPLETION_CAPABILITY = "terminal.completion";
 
-const OSC_CWD = 7;
-
 interface Entry {
   readonly completion: Completion;
   readonly term: Terminal;
-  /** The working directory the shell last reported (OSC 7); null until it does. */
-  reportedCwd: string | null;
+  readonly cwd: CwdTracker;
 }
 
 const entries = new Map<string, Entry>();
@@ -64,7 +61,6 @@ export const attachCompletion = (
     reading: () => promptReadingOf(hostKey, terminalId),
     write,
     frame: (fn) => requestAnimationFrame(fn),
-    now: () => performance.now(),
     setTimer: (fn, ms) => {
       const timer = setTimeout(fn, ms);
 
@@ -72,7 +68,11 @@ export const attachCompletion = (
     },
   });
 
-  const entry: Entry = { completion, term, reportedCwd: null };
+  const entry: Entry = {
+    completion,
+    term,
+    cwd: trackCwd(term, () => placements.get(key)?.hostName ?? null),
+  };
 
   completion.setEnabled(settingsStore.getState().commandCompletion);
 
@@ -82,11 +82,7 @@ export const attachCompletion = (
     term.onScroll(completion.changed),
     term.onResize(completion.changed),
     term.onData(completion.noteInput),
-    term.parser.registerOscHandler(OSC_CWD, (data) => {
-      entry.reportedCwd = cwdFromOsc7(data) ?? entry.reportedCwd;
-
-      return false;
-    }),
+    entry.cwd,
   ];
 
   entries.get(key)?.completion.dispose();
@@ -113,6 +109,8 @@ export const attachCompletion = (
 interface Placement {
   readonly canGenerate: boolean;
   readonly openedIn: string;
+  /** The Host's machine name, the only host an OSC 7 report may name besides localhost. */
+  readonly hostName: string | null;
 }
 
 const placements = new Map<string, Placement>();
@@ -124,13 +122,14 @@ const applyPlacement = (hostKey: string, terminalId: string, entry: Entry) => {
   if (placement === undefined) return;
   entry.completion.configure({
     runGenerator: placement.canGenerate ? hostGenerator(hostKey, terminalId) : null,
-    cwd: () => entry.reportedCwd ?? placement.openedIn,
+    cwd: () => entry.cwd.current(placement.openedIn),
   });
 };
 
 /**
  * Points a Terminal's completion at its Host: generators only with the capability,
- * in the cwd the shell last reported, else the one the Terminal opened in.
+ * in the cwd the shell last reported, else the one the Terminal opened in, and none
+ * after a command until the shell reports where it is.
  */
 export const configureCompletion = (hostKey: string, terminalId: string, placement: Placement) => {
   placements.set(keyOf(hostKey, terminalId), placement);

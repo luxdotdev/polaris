@@ -14,6 +14,7 @@ import {
 import type { PromptReading, ViewportCell } from "../prompt/index.ts";
 import { decideKey, type KeyLike } from "./keys.ts";
 import {
+  acceptable,
   acceptInput,
   codePointLength,
   replacementOf,
@@ -23,9 +24,6 @@ import {
 
 /** Typing pauses this long before generators run; spec matches never wait. */
 export const GENERATOR_DEBOUNCE_MS = 150;
-
-/** Input the line doesn't show yet makes Tab and Enter go to the shell for this long at most. */
-export const STALE_INPUT_MS = 1000;
 
 const MAX_SUGGESTIONS = 50;
 
@@ -45,7 +43,6 @@ export interface CompletionDeps {
   readonly write: (text: string) => void;
   /** Runs `fn` before the next paint. */
   readonly frame: (fn: () => void) => void;
-  readonly now: () => number;
   readonly setTimer: (fn: () => void, ms: number) => () => void;
   readonly terminalId: string;
   readonly registry?: SpecRegistry;
@@ -54,8 +51,8 @@ export interface CompletionDeps {
 export interface CompletionConfig {
   /** Null without the Host's `terminal.completion` capability: spec matches only. */
   readonly runGenerator: RunGenerator | null;
-  /** Where generators run, read when they do. */
-  readonly cwd: () => string;
+  /** Where generators run, read when they do; null while unknown, so none run. */
+  readonly cwd: () => string | null;
 }
 
 interface Line {
@@ -65,7 +62,12 @@ interface Line {
   readonly cursorCell: ViewportCell;
 }
 
-type KeyEventLike = KeyLike & { readonly type: string; readonly preventDefault: () => void };
+type KeyEventLike = KeyLike & {
+  readonly type: string;
+  /** The keyboard's auto-repeat of a held key. */
+  readonly repeat?: boolean;
+  readonly preventDefault: () => void;
+};
 
 /** Whether completion applies: a command is named and part of the current word is typed. */
 const wantsCompletion = (line: string, cursor: number) => {
@@ -88,19 +90,22 @@ const wordAnchor = (line: Line, item: Suggestion | undefined): ViewportCell => {
 
 export const createCompletion = (deps: CompletionDeps) => {
   const registry = deps.registry ?? defaultRegistry;
-  let config: CompletionConfig = { runGenerator: null, cwd: () => "/" };
+  let config: CompletionConfig = { runGenerator: null, cwd: () => null };
   let enabled = false;
   let view = closedView;
   let line: Line | null = null;
   /** Esc or an insert closed the popup on this line; it stays closed until the line changes. */
   let dismissed: string | null = null;
   let generation = 0;
-  let lastInputAt = Number.NEGATIVE_INFINITY;
-  let lastChangeAt = Number.NEGATIVE_INFINITY;
+  /** Input sent to the shell, counted; `echoed` is the count when the line last changed. */
+  let inputs = 0;
+  let echoed = 0;
   let framePending = false;
   let cancelTimer: (() => void) | null = null;
   let inFlight: AbortController | null = null;
   let swallowing: string | null = null;
+  /** A key that inserted or closed: its auto-repeat must not reach the shell until keyup. */
+  let held: string | null = null;
   const listeners = new Set<() => void>();
 
   const publish = (next: PopupView) => {
@@ -123,8 +128,12 @@ export const createCompletion = (deps: CompletionDeps) => {
   };
 
   /** Keeps the selected row when refined results still hold it. */
-  const show = (items: ReadonlyArray<Suggestion>, keepSelection: boolean) => {
-    if (line === null || items.length === 0) return close();
+  const show = (all: ReadonlyArray<Suggestion>, keepSelection: boolean) => {
+    if (line === null) return close();
+    const cursor = line.cursor;
+    const items = all.filter((item) => acceptable(cursor, item));
+
+    if (items.length === 0) return close();
     const previous = keepSelection ? view.items[view.selected]?.name : undefined;
     const kept = previous === undefined ? -1 : items.findIndex((i) => i.name === previous);
     const selected = Math.max(0, kept);
@@ -134,13 +143,14 @@ export const createCompletion = (deps: CompletionDeps) => {
 
   const runAsync = (current: Line, ticket: number) => {
     const runGenerator = config.runGenerator;
+    const cwd = config.cwd();
 
-    if (runGenerator === null) return;
+    if (runGenerator === null || cwd === null) return;
     const controller = new AbortController();
 
     inFlight = controller;
     void complete(current.text, current.cursor, {
-      cwd: config.cwd(),
+      cwd,
       terminalId: deps.terminalId,
       runGenerator,
       registry,
@@ -166,8 +176,10 @@ export const createCompletion = (deps: CompletionDeps) => {
     const command = tokenize(current.text, current.cursor).command;
 
     if (command !== null && registry.getCached(command) === null && registry.has(command))
-      void registry.load(command).then(() => {
-        if (ticket === generation && view.items.length === 0) completeLine(current);
+      // Only a spec that loaded can add matches; a failed chunk stays null and isn't retried.
+      void registry.load(command).then((spec) => {
+        if (spec !== null && ticket === generation && view.items.length === 0)
+          completeLine(current);
       });
 
     cancelTimer = deps.setTimer(() => runAsync(current, ticket), GENERATOR_DEBOUNCE_MS);
@@ -194,7 +206,7 @@ export const createCompletion = (deps: CompletionDeps) => {
       return;
     }
 
-    lastChangeAt = deps.now();
+    echoed = inputs;
 
     if (dismissed !== null && dismissed !== reading.line) dismissed = null;
 
@@ -222,10 +234,33 @@ export const createCompletion = (deps: CompletionDeps) => {
     close();
   };
 
+  /**
+   * Whether the suggestions still describe the shell's line: the prompt reads as it did
+   * when they were computed, and no input has gone to the shell since. Fails closed.
+   */
+  const fresh = () => {
+    if (line === null || inputs > echoed) return false;
+    const reading = deps.reading();
+
+    return (
+      reading.atPrompt &&
+      reading.line === line.text &&
+      utf16Index(reading.line, reading.cursor) === line.cursor
+    );
+  };
+
+  /** Inserts the suggestion at `index`; on a stale line it recomputes instead of editing. */
   const accept = (index: number) => {
     const item = view.items[index];
 
     if (line === null || item === undefined) return;
+
+    if (!fresh()) {
+      changed();
+
+      return;
+    }
+
     deps.write(acceptInput(line.text, line.cursor, item));
     dismiss();
   };
@@ -244,7 +279,7 @@ export const createCompletion = (deps: CompletionDeps) => {
       open: view.open,
       wordIsSelection:
         line !== null && item !== undefined && wordIsSelection(line.text, line.cursor, item),
-      stale: lastInputAt > lastChangeAt && deps.now() - lastInputAt < STALE_INPUT_MS,
+      stale: !fresh(),
     };
   };
 
@@ -255,9 +290,19 @@ export const createCompletion = (deps: CompletionDeps) => {
 
       if (event.type === "keyup" && swallowed) swallowing = null;
 
+      if (event.type === "keyup" && event.key === held) held = null;
+
       return swallowed;
     }
 
+    if (held !== null && event.key === held && event.repeat === true) {
+      event.preventDefault();
+      swallowing = event.key;
+
+      return true;
+    }
+
+    held = null;
     swallowing = null;
     const action = decideKey(keyState(), event);
 
@@ -273,9 +318,11 @@ export const createCompletion = (deps: CompletionDeps) => {
         break;
       case "accept":
         accept(view.selected);
+        held = event.key;
         break;
       case "close":
         dismiss();
+        held = event.key;
         break;
     }
 
@@ -298,7 +345,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     accept,
     /** The user typed or pasted: the line on screen lags until the shell echoes it. */
     noteInput: () => {
-      lastInputAt = deps.now();
+      inputs++;
     },
     configure: (next: CompletionConfig) => {
       config = next;

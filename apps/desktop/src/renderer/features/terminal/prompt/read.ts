@@ -48,6 +48,28 @@ const afterCursor = (text: string, oneRow: boolean, cols: number, rowLength: num
   return text.trimEnd();
 };
 
+/**
+ * The text of cells `[from, to)` of row `y`, leaving out the empty last cell xterm
+ * skips when a wide character doesn't fit and wraps to the next row.
+ */
+const rowText = (buffer: IBuffer, y: number, cols: number, from: number, to: number) => {
+  const row = buffer.getLine(y);
+
+  if (row === undefined) return "";
+  const text = row.translateToString(false, from, to);
+
+  if (to < cols || from >= cols - 1) return text;
+
+  const next = buffer.getLine(y + 1);
+
+  const padding =
+    next?.isWrapped === true &&
+    next.getCell(0)?.getWidth() === 2 &&
+    row.getCell(cols - 1)?.getChars() === "";
+
+  return padding ? text.slice(0, -1) : text;
+};
+
 const readRows = (
   buffer: IBuffer,
   cols: number,
@@ -68,11 +90,11 @@ const readRows = (
     if (row === undefined) return null;
     const from = y === start.line ? start.col : 0;
 
-    if (y < cursorLine) before += row.translateToString(false, from, cols);
-    else if (y > cursorLine) after += row.translateToString(false, from, cols);
+    if (y < cursorLine) before += rowText(buffer, y, cols, from, cols);
+    else if (y > cursorLine) after += rowText(buffer, y, cols, from, cols);
     else {
       before += row.translateToString(false, from, buffer.cursorX);
-      after += row.translateToString(false, Math.max(from, buffer.cursorX), cols);
+      after += rowText(buffer, y, cols, Math.max(from, buffer.cursorX), cols);
     }
   }
 
