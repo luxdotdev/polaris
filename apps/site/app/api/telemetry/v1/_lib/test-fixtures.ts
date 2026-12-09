@@ -1,5 +1,6 @@
 import {
   generateInstallationIdentity,
+  type InstallationPublicKeys,
   signEnvelope,
   toInstallationIdentityPublic,
   type HeartbeatTelemetryReport,
@@ -51,8 +52,9 @@ export function request(body: Schema.Json, headers: HeadersInit = {}) {
   });
 }
 
-export function fakeStore() {
-  const keys = new Map<string, NonNullable<Awaited<ReturnType<TelemetryStore["getKeys"]>>>>();
+export function fakeStore(now = () => NOW) {
+  const keys = new Map<string, InstallationPublicKeys>();
+  const registrationDays = new Map<string, string>();
   const rows = new Map<string, { digest: string; committed: boolean }>();
   const days = new Map<string, string>();
 
@@ -66,10 +68,15 @@ export function fakeStore() {
 
       return true;
     },
-    getKeys: async (id) => keys.get(id) ?? null,
+    getRegistration: async (id) => {
+      const publicKeys = keys.get(id);
+
+      return publicKeys ? { publicKeys, registrationDay: registrationDays.get(id) ?? null } : null;
+    },
     register: async (id, value) => {
       if (keys.has(id)) return false;
       keys.set(id, value);
+      registrationDays.set(id, new Date(now()).toISOString().slice(0, 10));
 
       return true;
     },

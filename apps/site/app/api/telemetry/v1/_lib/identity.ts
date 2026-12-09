@@ -34,12 +34,12 @@ export async function authenticateDetached(
   bytes: Uint8Array,
   signatures: ReportSignatures
 ) {
-  const pinned = await store.getKeys(identity.installationId);
+  const pinned = await store.getRegistration(identity.installationId);
 
   if (!pinned) return notRegistered();
 
-  if (!sameKeys(pinned, identity.publicKeys)) return badSignature();
-  const registered = { ...identity, publicKeys: pinned };
+  if (!sameKeys(pinned.publicKeys, identity.publicKeys)) return badSignature();
+  const registered = { ...identity, publicKeys: pinned.publicKeys };
 
   return verifyIdentity(registered) && verifySignatures(bytes, registered, signatures)
     ? null
@@ -64,9 +64,9 @@ export const registerRoute = (admit: Admission, store: TelemetryStore) =>
     const { installationId, publicKeys } = identity;
 
     if (await store.register(installationId, publicKeys)) return accepted();
-    const pinned = await store.getKeys(installationId);
+    const pinned = await store.getRegistration(installationId);
 
-    return pinned && sameKeys(pinned, publicKeys)
+    return pinned && sameKeys(pinned.publicKeys, publicKeys)
       ? accepted()
       : rejected(
           409,

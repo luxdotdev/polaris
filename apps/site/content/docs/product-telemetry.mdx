@@ -146,7 +146,7 @@ The page has four views:
 
 Every range (7, 30 or 90 days) downloads as JSON or CSV. Seed reports (one-time backfill data) and the internal admin preview are never counted in `/stats`, and there is no provider or geography breakdown.
 
-**25-host floor:** any model, lab or harness used by fewer than **25 active hosts** in a day (or over the selected range, for tables) folds into **Other**. The 25-host floor applies to each grouping on its own: subtracting one grouping from another — such as a lab's total minus its listed models, or one scope minus another — can reveal totals for a group smaller than 25 hosts, though never a model name or a host.
+**25-host floor:** new installs count after a week and once we've received reports on three different UTC days. Until then, their usage still counts in totals, under **Other**. Any model, lab or harness used by fewer than **25 eligible active hosts** in a day (or over the selected range, for tables) also folds into **Other**. The floor applies to each grouping on its own: subtracting one grouping from another — such as a lab's total minus its listed models, or one scope minus another — can reveal totals for a group smaller than 25 hosts, though never a model name or a host.
 
 **Licence:** the public `/stats` aggregates and downloads are published under **CC BY 4.0** (Creative Commons Attribution 4.0 International).
 

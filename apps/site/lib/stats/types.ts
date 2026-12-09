@@ -122,7 +122,7 @@ export interface StatsSnapshot {
   readonly through: string;
   readonly floor: number;
   readonly origin: StatsOrigin;
-  /** Hosts that sent any Report on the last day counted; the public gate reads it. */
+  /** Eligible Hosts that sent any Report on the last day counted; the public gate reads it. */
   readonly latestDayHosts: number;
   /** When the API list prices behind every spend estimate were fetched. */
   readonly pricesFetchedAt: string;

@@ -12,6 +12,7 @@ import {
   SessionStartKind,
 } from "@polaris/telemetry";
 import { Schema } from "effect";
+import { eligibleDays } from "./eligibility";
 import type { DayWindow, HostDayEnvironment, HostDayUsage, StatsRecordSource } from "./records";
 import { shiftDay } from "./records";
 import type { StatsOrigin } from "./types";
@@ -48,9 +49,9 @@ export const environmentApl = (
 ): string =>
   [
     `[${quote(dataset)}]`,
-    `| where ${daemonsOf(origin)} and ${hoursOf(window)}`,
-    `| extend day = substring(hour, 0, 10)`,
-    `| summarize by day, host = tostring(installationId), os = tostring(environment.os), performanceClass = tostring(environment.performanceClass)`,
+    `| where ${daemonsOf(origin)} and ${hoursOf({ ...window, last: shiftDay(window.last, 1) })}`,
+    `| extend day = substring(hour, 0, 10), receivedDay = tostring(column_ifexists("receivedDay", "")), registrationDay = tostring(column_ifexists("registrationDay", ""))`,
+    `| summarize receivedDays = make_set(receivedDay) by day, host = tostring(installationId), os = tostring(environment.os), performanceClass = tostring(environment.performanceClass), registrationDay`,
   ].join("\n");
 
 const Counts = Schema.Array(Schema.Array(Schema.Number));
@@ -75,6 +76,8 @@ const EnvironmentRow = Schema.Struct({
   host: Schema.String,
   os: Schema.String,
   performanceClass: Schema.String,
+  registrationDay: Schema.NullOr(Schema.String),
+  receivedDays: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.String))),
 });
 
 const merged = (
@@ -123,7 +126,16 @@ export const axiomRecordSource = (
 
     return {
       usage: usage.map(toUsage),
-      environment: environment satisfies ReadonlyArray<HostDayEnvironment>,
+      // Reports up to two hours ahead can supply receipt evidence, but not environment totals yet.
+      environment: environment
+        .filter(({ day }) => day <= window.last)
+        .map(({ day, host, os, performanceClass }): HostDayEnvironment => ({
+          day,
+          host,
+          os,
+          performanceClass,
+        })),
+      eligibleFrom: eligibleDays(environment),
     };
   },
 });

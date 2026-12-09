@@ -37,16 +37,16 @@ async function verifyReport(envelope: SignedTelemetryEnvelope, store: TelemetryS
   const { identity, report } = envelope;
 
   if (report.installationId !== identity.installationId) return badSignature();
-  const pinned = await store.getKeys(identity.installationId);
+  const pinned = await store.getRegistration(identity.installationId);
 
   if (!pinned) return notRegistered();
 
-  if (!sameKeys(identity.publicKeys, pinned)) return badSignature();
+  if (!sameKeys(identity.publicKeys, pinned.publicKeys)) return badSignature();
 
-  if (!verifyEnvelope({ ...envelope, identity: { ...identity, publicKeys: pinned } }))
+  if (!verifyEnvelope({ ...envelope, identity: { ...identity, publicKeys: pinned.publicKeys } }))
     return badSignature();
 
-  return null;
+  return pinned;
 }
 
 export const reportsRoute = ({
@@ -61,9 +61,9 @@ export const reportsRoute = ({
     const envelope = await decodeBody(request, TELEMETRY_MAX_REPORT_BYTES, SignedTelemetryEnvelope);
 
     if (envelope instanceof Response) return envelope;
-    const authentication = await verifyReport(envelope, store);
+    const pin = await verifyReport(envelope, store);
 
-    if (authentication) return authentication;
+    if (pin instanceof Response) return pin;
     const { report } = envelope;
 
     const seedAllowed = seedIds.has(report.installationId);
@@ -99,10 +99,18 @@ export const reportsRoute = ({
 
     const reservation = reservationOf(report, time);
 
+    const activity =
+      report.processKind === "daemon" && report.origin === "live" && pin.registrationDay !== null
+        ? {
+            registrationDay: pin.registrationDay,
+            receivedDay: new Date(time).toISOString().slice(0, 10),
+          }
+        : {};
+
     return writeOnce({
       store,
       ingest,
       reservation,
-      row: { ...report, reportId: reservation.reportId },
+      row: { ...report, ...activity, reportId: reservation.reportId },
     });
   });

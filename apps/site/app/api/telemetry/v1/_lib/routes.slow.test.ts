@@ -17,8 +17,11 @@ import {
   signReport,
 } from "./test-fixtures";
 
-function setup(options: { seed?: boolean; allowed?: boolean; released?: boolean } = {}) {
-  const { store, keys } = fakeStore();
+function setup(
+  options: { seed?: boolean; allowed?: boolean; released?: boolean; now?: () => number } = {}
+) {
+  const now = options.now ?? (() => NOW);
+  const { store, keys } = fakeStore(now);
   const { ingest, writes } = fakeAxiom();
   const admit = async () => options.allowed ?? true;
 
@@ -28,7 +31,7 @@ function setup(options: { seed?: boolean; allowed?: boolean; released?: boolean 
     ingest,
     released: async () => options.released ?? true,
     seedIds: new Set(options.seed ? [registration.installationId] : []),
-    now: () => NOW,
+    now,
   };
 
   return {
@@ -177,6 +180,23 @@ test.each([
   expect(response.status).toBe(status);
   expect(await response.json()).toMatchObject({ code });
   expect(writes).toHaveLength(0);
+});
+
+test("backdated live Reports carry day-only registration and receipt evidence from the server", async () => {
+  let clock = Date.parse("2026-12-06T23:59:50Z");
+  const { register, postReport, writes } = setup({ now: () => clock });
+
+  expect((await register(request(registration))).status).toBe(204);
+  clock = NOW;
+  expect((await register(request(registration))).status).toBe(204);
+  const backdated = await signReport({ hour: "2026-12-05T11:00:00Z" });
+
+  expect((await postReport(request(backdated))).status).toBe(204);
+  expectOnlyAxiomRow(writes, "telemetry-reports", {
+    ...backdated.report,
+    registrationDay: "2026-12-06",
+    receivedDay: "2026-12-09",
+  });
 });
 
 test("allowlisted seed Reports carry only schema fields and a server-generated Report ID to Axiom", async () => {
