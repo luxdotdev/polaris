@@ -17,6 +17,7 @@ import { writeClipboard } from "../clipboard.ts";
 import { clipboardKey } from "./clipboardKeys.ts";
 import { type LinkHint, linkHinter, linkToOpen } from "./links.ts";
 import { loaded } from "./loaded.ts";
+import { registerPromptReader } from "./prompt/index.ts";
 import { applyStatus } from "./store.ts";
 import { terminalTheme } from "./theme.ts";
 
@@ -54,6 +55,8 @@ interface Instance {
   pending: Array<Uint8Array>;
   sending: boolean;
   resizeTimer: ReturnType<typeof setTimeout> | null;
+  /** Stops its prompt reader. */
+  readonly stopPromptReader: () => void;
 }
 
 const instances = new Map<string, Instance>();
@@ -203,6 +206,7 @@ const create = (hostKey: string, terminalId: string): Instance => {
     pending: [],
     sending: false,
     resizeTimer: null,
+    stopPromptReader: registerPromptReader(hostKey, terminalId, term),
   };
 
   const platform = clientPlatform();
@@ -261,6 +265,7 @@ const dispose = (inst: Instance) => {
   hints.clear(keyOf(inst.hostKey, inst.terminalId));
 
   if (inst.resizeTimer !== null) clearTimeout(inst.resizeTimer);
+  inst.stopPromptReader();
   inst.term.dispose();
   instances.delete(keyOf(inst.hostKey, inst.terminalId));
 };
