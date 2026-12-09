@@ -1,6 +1,6 @@
 /**
  * The one shape /stats computes from: each Host's usage per day, Model, Harness and starter, and
- * its environment per day (ENG-1390). Seed Reports never become records.
+ * its environment per day (ENG-1390). The public page never makes records of seed Reports.
  */
 import {
   type AgentUsageEntry,
@@ -12,6 +12,7 @@ import {
   type SessionStartKind,
   type TelemetryReport,
 } from "@polaris/telemetry";
+import type { StatsOrigin } from "./types";
 
 /** One Host's usage on one UTC day for one Model id, Harness and starter. */
 export interface HostDayUsage {
@@ -97,19 +98,24 @@ const addUsage = (
   acc.set(key, row);
 };
 
+/** Whether a Report's origin counts under `origin`. */
+export const countsOrigin = (origin: StatsOrigin, report: TelemetryReport): boolean =>
+  origin === "both" || report.origin === origin;
+
 /**
  * Folds Daemon Reports into records. A Host is its Daemon's Installation ID; Client Reports and
- * every Report with `origin: "seed"` are left out.
+ * Reports of another origin (by default every `origin: "seed"` one) are left out.
  */
 export const recordsFromReports = (
   reports: ReadonlyArray<TelemetryReport>,
-  window: DayWindow
+  window: DayWindow,
+  origin: StatsOrigin = "live"
 ): StatsRecords => {
   const usage = new Map<string, MutableUsage>();
   const environment = new Map<string, HostDayEnvironment>();
 
   for (const report of reports) {
-    if (report.origin === "seed" || report.processKind !== "daemon") continue;
+    if (!countsOrigin(origin, report) || report.processKind !== "daemon") continue;
     const day = report.hour.slice(0, 10);
 
     if (!inWindow(day, window)) continue;
@@ -130,12 +136,15 @@ export const recordsFromReports = (
   return { usage: [...usage.values()], environment: [...environment.values()] };
 };
 
-/** The last day any non-seed Report covers. */
-export const latestReportDay = (reports: ReadonlyArray<TelemetryReport>): string => {
+/** The last day any Report of `origin` covers. */
+export const latestReportDay = (
+  reports: ReadonlyArray<TelemetryReport>,
+  origin: StatsOrigin = "live"
+): string => {
   let latest = "";
 
   for (const report of reports) {
-    if (report.origin === "seed") continue;
+    if (!countsOrigin(origin, report)) continue;
     const day = report.hour.slice(0, 10);
 
     if (day > latest) latest = day;
@@ -145,9 +154,12 @@ export const latestReportDay = (reports: ReadonlyArray<TelemetryReport>): string
 };
 
 /** A source over Reports held in memory (fixtures, tests). */
-export const reportRecordSource = (reports: ReadonlyArray<TelemetryReport>): StatsRecordSource => ({
-  latestDay: async () => latestReportDay(reports),
-  records: async (window) => recordsFromReports(reports, window),
+export const reportRecordSource = (
+  reports: ReadonlyArray<TelemetryReport>,
+  origin: StatsOrigin = "live"
+): StatsRecordSource => ({
+  latestDay: async () => latestReportDay(reports, origin),
+  records: async (window) => recordsFromReports(reports, window, origin),
 });
 
 const DAY_MS = 86_400_000;

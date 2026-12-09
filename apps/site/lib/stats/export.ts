@@ -26,6 +26,7 @@ export const findExport = (file: string) => EXPORT_FILES.find((entry) => entry.f
 export const toJson = (snapshot: StatsSnapshot, range: Range): string =>
   JSON.stringify(
     {
+      available: true,
       license: LICENSE,
       sample: snapshot.sample,
       through: snapshot.through,
@@ -38,6 +39,20 @@ export const toJson = (snapshot: StatsSnapshot, range: Range): string =>
     null,
     2
   );
+
+/** Shown, and sent in every download, until /stats has figures to publish. */
+export const UNAVAILABLE_MESSAGE = "Stats appear once enough Hosts report. Check back soon.";
+
+/** A download while the public gate is closed: no figures, just why. */
+export const unavailableJson = (): string =>
+  JSON.stringify({ available: false, license: LICENSE, message: UNAVAILABLE_MESSAGE }, null, 2);
+
+export const unavailableCsv = (): string =>
+  `${[
+    `# ${LICENSE.attribution}. Licensed ${LICENSE.name}: ${LICENSE.url}`,
+    `# available: false. ${UNAVAILABLE_MESSAGE}`,
+    "table,day,group,metric,value",
+  ].join("\n")}\n`;
 
 type Cell = string | number | null;
 

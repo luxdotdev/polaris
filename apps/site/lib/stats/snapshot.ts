@@ -1,6 +1,6 @@
 /** Builds everything /stats publishes, for every range, from one record source (ENG-1390). */
 import type { PriceTable } from "@polaris/client/usage";
-import { PUBLIC_FLOOR } from "./floor";
+import { PUBLIC_STATS } from "./floor";
 import { labOf } from "./labs";
 import { modelName, OTHER } from "./names";
 import {
@@ -20,6 +20,7 @@ import {
   type Range,
   type RangeStats,
   type Scope,
+  type StatsOptions,
   type StatsSnapshot,
 } from "./types";
 
@@ -39,7 +40,8 @@ const rangeStats = (
   window: DayWindow,
   current: StatsRecords,
   previous: StatsRecords,
-  table: PriceTable
+  table: PriceTable,
+  floor: number
 ): RangeStats => {
   const spendOf = spendEstimator(table);
   const days = daysOf(window).length;
@@ -48,7 +50,8 @@ const rangeStats = (
     dailyShare(
       current.usage.filter((row) => inScope(scope, row)),
       modelGroup,
-      spendOf
+      spendOf,
+      floor
     );
 
   const modelShare = {
@@ -68,12 +71,12 @@ const rangeStats = (
       interactive: arrivals(modelShare.interactive, window.first),
       constellations: arrivals(modelShare.constellations, window.first),
     },
-    reach: namedOnly(averageReach(current.usage, days, modelGroup)),
-    preference: averagePreference(current.usage, days, modelGroup),
-    speed: modelSpeed(current.usage, spendOf),
-    mix: mix(current),
-    labShare: dailyShare(current.usage, labGroup, spendOf),
-    harnesses: harnessRanking(current.usage, days),
+    reach: namedOnly(averageReach(current.usage, days, modelGroup, floor)),
+    preference: averagePreference(current.usage, days, modelGroup, floor),
+    speed: modelSpeed(current.usage, spendOf, floor),
+    mix: mix(current, floor),
+    labShare: dailyShare(current.usage, labGroup, spendOf, floor),
+    harnesses: harnessRanking(current.usage, days, floor),
   };
 };
 
@@ -93,10 +96,14 @@ const modelsOf = (ranges: ReadonlyArray<RangeStats>): Record<string, ModelInfo> 
   );
 };
 
-/** Loads twice the longest range (for "was …" comparisons) once and computes every range from it. */
+/**
+ * Loads twice the longest range (for "was …" comparisons) once and computes every range from it.
+ * `source` must already hold only Reports of `options.origin`.
+ */
 export const buildSnapshot = async (
   source: StatsRecordSource,
   table: PriceTable,
+  options: StatsOptions = PUBLIC_STATS,
   now: Date = new Date()
 ): Promise<StatsSnapshot> => {
   const through = await source.latestDay();
@@ -107,7 +114,7 @@ export const buildSnapshot = async (
     const window = windowOf(through, range);
     const before = { first: shiftDay(window.first, -range), last: shiftDay(window.first, -1) };
 
-    return rangeStats(range, window, slice(all, window), slice(all, before), table);
+    return rangeStats(range, window, slice(all, window), slice(all, before), table, options.floor);
   };
 
   const ranges = { "7": statsFor(7), "30": statsFor(30), "90": statsFor(90) };
@@ -116,7 +123,11 @@ export const buildSnapshot = async (
     sample: false,
     generatedAt: now.toISOString(),
     through,
-    floor: PUBLIC_FLOOR,
+    floor: options.floor,
+    origin: options.origin,
+    latestDayHosts: new Set(
+      all.environment.filter((row) => row.day === through).map((row) => row.host)
+    ).size,
     pricesFetchedAt: table.fetchedAt,
     models: modelsOf(Object.values(ranges)),
     ranges,

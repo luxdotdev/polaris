@@ -1,4 +1,5 @@
-import { statsSnapshot } from "../../lib/stats";
+import { publicStats } from "../../lib/stats";
+import { StatsUnavailable } from "./_components/unavailable";
 import { StatsHeader } from "./_components/header";
 import { ModelsView } from "./_components/models-view";
 import { modelsViewData } from "./_components/view-data";
@@ -6,10 +7,13 @@ import { VIEW_COPY, viewMetadata } from "./meta";
 
 export const revalidate = 86_400;
 
-export const metadata = viewMetadata("models");
+export const generateMetadata = async () => viewMetadata("models", (await publicStats()).available);
 
 export default async function ModelsPage() {
-  const snapshot = await statsSnapshot();
+  const stats = await publicStats();
+
+  if (!stats.available) return <StatsUnavailable />;
+  const { snapshot } = stats;
   const copy = VIEW_COPY.models;
 
   return (

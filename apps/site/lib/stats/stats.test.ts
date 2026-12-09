@@ -7,7 +7,7 @@ import {
   type TelemetryReport,
 } from "@polaris/telemetry";
 import { generateTelemetryFixtures } from "@polaris/telemetry/fixtures";
-import { PUBLIC_FLOOR } from "./floor";
+import { PUBLIC_FLOOR, PUBLIC_STATS } from "./floor";
 import { OTHER } from "./names";
 import { averagePreference, averageReach } from "./reach";
 import {
@@ -135,6 +135,22 @@ describe("the 25-Host floor", () => {
     expect(opus?.harness).toBe("claude");
   });
 
+  test("a floor of 0 names every group, for internal views", () => {
+    const rows = [
+      ...hosts("a", 30).map((h) => usage(h, "claude-opus-5-5", 10)),
+      usage("b0", "gpt-6.2-sol", 10, { harness: "codex" }),
+    ];
+
+    expect(groups(dailyShare(rows, modelGroup, noSpend, 0))).toEqual([
+      "claude-opus-5-5",
+      "gpt-6.2-sol",
+    ]);
+    expect(harnessRanking(rows, 1, 0).map((row) => row.harness)).toEqual(["claude", "codex"]);
+    expect(modelSpeed(rows, noSpend, 0).find((row) => row.group === "gpt-6.2-sol")?.harness).toBe(
+      "codex"
+    );
+  });
+
   test("speed, spend and the Harness, OS and Performance Class mixes fold small groups", () => {
     const records: StatsRecords = {
       usage: [
@@ -221,9 +237,26 @@ describe("seed Reports", () => {
   test("leave every published figure unchanged", async () => {
     const now = new Date("2026-12-09T00:00:00Z");
     const table = bundledPrices();
-    const withSeed = await buildSnapshot(reportRecordSource([...live, ...seed]), table, now);
-    const liveOnly = await buildSnapshot(reportRecordSource(live), table, now);
+
+    const withSeed = await buildSnapshot(
+      reportRecordSource([...live, ...seed]),
+      table,
+      PUBLIC_STATS,
+      now
+    );
+
+    const liveOnly = await buildSnapshot(reportRecordSource(live), table, PUBLIC_STATS, now);
 
     expect(withSeed).toEqual(liveOnly);
+  });
+
+  test("count only where an internal view asks for them", () => {
+    const seedHosts = new Set<string>(seed.map((report: TelemetryReport) => report.installationId));
+
+    const hostsOf = (origin: "seed" | "both") =>
+      new Set(recordsFromReports([...live, ...seed], window, origin).usage.map((row) => row.host));
+
+    expect([...hostsOf("seed")].every((host) => seedHosts.has(host))).toBe(true);
+    expect(hostsOf("both").size).toBe(60);
   });
 });

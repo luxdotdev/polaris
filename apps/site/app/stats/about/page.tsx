@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
-import { statsSnapshot } from "../../../lib/stats";
+import { publicStats } from "../../../lib/stats";
 import { LICENSE } from "../../../lib/stats/export";
 import { dayLabel } from "../../../lib/stats/format";
+import { StatsUnavailable } from "../_components/unavailable";
 import { StatsHeader } from "../_components/header";
 import { VIEW_COPY, viewMetadata } from "../meta";
 
 export const revalidate = 86_400;
 
-export const metadata = viewMetadata("about");
+export const generateMetadata = async () => viewMetadata("about", (await publicStats()).available);
 
 const inline = "text-text-strong underline-offset-2 hover:underline";
 
@@ -24,7 +25,10 @@ function Section({ title, children }: { readonly title: string; readonly childre
 
 /** About this data (Paper T3b): who's counted, how it's measured, what it can't show, rounding. */
 export default async function AboutPage() {
-  const snapshot = await statsSnapshot();
+  const stats = await publicStats();
+
+  if (!stats.available) return <StatsUnavailable />;
+  const { snapshot } = stats;
   const copy = VIEW_COPY.about;
   const floor = snapshot.floor;
 

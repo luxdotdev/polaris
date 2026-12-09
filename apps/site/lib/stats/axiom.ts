@@ -1,6 +1,6 @@
 /**
  * Records from the Product Telemetry dataset in Axiom, through `@polaris/telemetry/query`'s APL
- * client (ENG-1390). Seed Reports and Client Reports are filtered out in the query itself.
+ * client (ENG-1390). Client Reports and Reports of another origin are filtered out in the query.
  */
 import {
   type AxiomQueryConfig,
@@ -14,6 +14,7 @@ import {
 import { Schema } from "effect";
 import type { DayWindow, HostDayEnvironment, HostDayUsage, StatsRecordSource } from "./records";
 import { shiftDay } from "./records";
+import type { StatsOrigin } from "./types";
 
 const quote = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
@@ -21,22 +22,33 @@ const quote = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('
 const hoursOf = (window: DayWindow) =>
   `hour >= ${quote(`${window.first}T00:00:00Z`)} and hour < ${quote(`${shiftDay(window.last, 1)}T00:00:00Z`)}`;
 
-/** Only Daemon Reports from released, non-seed installs count (ADR 0142). */
-const LIVE_DAEMONS = `processKind == "daemon" and origin != "seed"`;
+/** Daemon Reports of `origin`; the public page counts only `live` (ADR 0142). */
+const daemonsOf = (origin: StatsOrigin) =>
+  origin === "both"
+    ? `processKind == "daemon"`
+    : `processKind == "daemon" and origin == ${quote(origin)}`;
 
-export const usageApl = (dataset: string, window: DayWindow): string =>
+export const usageApl = (
+  dataset: string,
+  window: DayWindow,
+  origin: StatsOrigin = "live"
+): string =>
   [
     `[${quote(dataset)}]`,
-    `| where kind == "hourly" and ${LIVE_DAEMONS} and ${hoursOf(window)}`,
+    `| where kind == "hourly" and ${daemonsOf(origin)} and ${hoursOf(window)}`,
     `| mv-expand usage`,
     `| extend day = substring(hour, 0, 10)`,
     `| summarize turns = sum(tolong(usage.turns)), inputTokens = sum(tolong(usage.inputTokens)), outputTokens = sum(tolong(usage.outputTokens)), cacheReadTokens = sum(tolong(usage.cacheReadTokens)), cacheWriteTokens = sum(tolong(usage.cacheWriteTokens)), tokensPerSec = make_list(usage.tokensPerSec.counts), ttftMs = make_list(usage.ttftMs.counts) by day, host = tostring(installationId), model = tostring(usage.model), harness = tostring(usage.harness), sessionStart = tostring(usage.sessionStart)`,
   ].join("\n");
 
-export const environmentApl = (dataset: string, window: DayWindow): string =>
+export const environmentApl = (
+  dataset: string,
+  window: DayWindow,
+  origin: StatsOrigin = "live"
+): string =>
   [
     `[${quote(dataset)}]`,
-    `| where ${LIVE_DAEMONS} and ${hoursOf(window)}`,
+    `| where ${daemonsOf(origin)} and ${hoursOf(window)}`,
     `| extend day = substring(hour, 0, 10)`,
     `| summarize by day, host = tostring(installationId), os = tostring(environment.os), performanceClass = tostring(environment.performanceClass)`,
   ].join("\n");
@@ -93,6 +105,7 @@ export const yesterday = (now: Date): string => shiftDay(now.toISOString().slice
 
 export const axiomRecordSource = (
   config: AxiomQueryConfig,
+  origin: StatsOrigin = "live",
   now: () => Date = () => new Date()
 ): StatsRecordSource => ({
   latestDay: async () => yesterday(now()),
@@ -100,8 +113,12 @@ export const axiomRecordSource = (
     const range = timeRange(window);
 
     const [usage, environment] = await Promise.all([
-      queryApl(config, { apl: usageApl(config.dataset, window), ...range }, UsageRow),
-      queryApl(config, { apl: environmentApl(config.dataset, window), ...range }, EnvironmentRow),
+      queryApl(config, { apl: usageApl(config.dataset, window, origin), ...range }, UsageRow),
+      queryApl(
+        config,
+        { apl: environmentApl(config.dataset, window, origin), ...range },
+        EnvironmentRow
+      ),
     ]);
 
     return {

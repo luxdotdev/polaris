@@ -30,10 +30,12 @@ export const VIEW_COPY = {
   },
 } as const;
 
-export const viewMetadata = (view: keyof typeof VIEW_COPY): Metadata => {
+/** A view's metadata; kept out of search while the public gate is closed. */
+export const viewMetadata = (view: keyof typeof VIEW_COPY, available: boolean): Metadata => {
   const copy = VIEW_COPY[view];
 
   return {
+    robots: available ? undefined : { index: false, follow: true },
     title: `${copy.metaTitle} · ${site.name}`,
     description: copy.lede,
     alternates: { canonical: copy.path },

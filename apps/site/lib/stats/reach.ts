@@ -2,7 +2,7 @@
  * Reach and Preference (CONTEXT.md), per day, then averaged over the range's days (ENG-1390).
  * Active Hosts here are the Hosts that ran any Model that day.
  */
-import { floorFold, hostsBy } from "./floor";
+import { floorFold, hostsBy, PUBLIC_FLOOR } from "./floor";
 import { OTHER } from "./names";
 import type { HostDayUsage } from "./records";
 import type { HostShare } from "./types";
@@ -34,14 +34,15 @@ const averaged = (sums: Map<string, number>, days: number): ReadonlyArray<HostSh
 export const averageReach = (
   rows: ReadonlyArray<HostDayUsage>,
   days: number,
-  groupOf: GroupOf
+  groupOf: GroupOf,
+  floor: number = PUBLIC_FLOOR
 ): ReadonlyArray<HostShare> => {
   const sums = new Map<string, number>();
 
   for (const dayRows of byDay(rows).values()) {
     const active = new Set(dayRows.map((row) => row.host)).size;
     const hosts = hostsBy(dayRows, groupOf);
-    const fold = floorFold(hosts);
+    const fold = floorFold(hosts, floor);
     const folded = hostsBy(dayRows, (row) => fold(groupOf(row)));
 
     for (const [group, set] of folded) add(sums, group, set.size / active);
@@ -78,12 +79,13 @@ const topGroupPerHost = (rows: ReadonlyArray<HostDayUsage>, groupOf: GroupOf) =>
 export const averagePreference = (
   rows: ReadonlyArray<HostDayUsage>,
   days: number,
-  groupOf: GroupOf
+  groupOf: GroupOf,
+  floor: number = PUBLIC_FLOOR
 ): ReadonlyArray<HostShare> => {
   const sums = new Map<string, number>();
 
   for (const dayRows of byDay(rows).values()) {
-    const fold = floorFold(hostsBy(dayRows, groupOf));
+    const fold = floorFold(hostsBy(dayRows, groupOf), floor);
     const top = topGroupPerHost(dayRows, groupOf);
 
     for (const group of top.values()) add(sums, fold(group), 1 / top.size);

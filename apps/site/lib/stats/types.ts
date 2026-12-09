@@ -2,6 +2,18 @@
 
 export const RANGES = [7, 30, 90] as const;
 
+/** Which Reports count: released installs, `origin: seed` backfill, or both (internal views only). */
+export const ORIGINS = ["live", "seed", "both"] as const;
+
+export type StatsOrigin = (typeof ORIGINS)[number];
+
+/** How a snapshot is built: the public page uses the 25-Host floor and live Reports only. */
+export interface StatsOptions {
+  /** Hosts a group needs before it is named; 0 names every group. */
+  readonly floor: number;
+  readonly origin: StatsOrigin;
+}
+
 export type Range = (typeof RANGES)[number];
 
 /** Which Agent Sessions a Model share counts. */
@@ -109,6 +121,9 @@ export interface StatsSnapshot {
   /** The last day counted. */
   readonly through: string;
   readonly floor: number;
+  readonly origin: StatsOrigin;
+  /** Hosts that sent any Report on the last day counted; the public gate reads it. */
+  readonly latestDayHosts: number;
   /** When the API list prices behind every spend estimate were fetched. */
   readonly pricesFetchedAt: string;
   readonly models: Readonly<Record<string, ModelInfo>>;

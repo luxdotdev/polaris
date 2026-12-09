@@ -1,5 +1,5 @@
 /** Daily totals per group (Model or lab), each group past the floor on that day (ENG-1390). */
-import { floorFold, hostsBy } from "./floor";
+import { floorFold, hostsBy, PUBLIC_FLOOR } from "./floor";
 import { labOf } from "./labs";
 import { modelKey, OTHER } from "./names";
 import type { HostDayUsage } from "./records";
@@ -24,9 +24,14 @@ export const inScope = (scope: Scope, row: HostDayUsage): boolean => {
 export const dailyShare = (
   rows: ReadonlyArray<HostDayUsage>,
   groupOf: (row: HostDayUsage) => string,
-  spendOf: SpendOf
+  spendOf: SpendOf,
+  floor: number = PUBLIC_FLOOR
 ): ReadonlyArray<ShareRow> => {
-  const fold = floorFold(hostsBy(rows, (row) => `${row.day}|${groupOf(row)}`));
+  const fold = floorFold(
+    hostsBy(rows, (row) => `${row.day}|${groupOf(row)}`),
+    floor
+  );
+
   const acc = new Map<string, MutableShare>();
 
   for (const row of rows) {

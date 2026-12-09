@@ -1,5 +1,13 @@
-import { statsSnapshot } from "../../../../lib/stats";
-import { EXPORT_FILES, findExport, LICENSE, toCsv, toJson } from "../../../../lib/stats/export";
+import { publicStats } from "../../../../lib/stats";
+import {
+  EXPORT_FILES,
+  findExport,
+  LICENSE,
+  toCsv,
+  toJson,
+  unavailableCsv,
+  unavailableJson,
+} from "../../../../lib/stats/export";
 
 // The /stats downloads, rebuilt with the pages once a day.
 export const revalidate = 86_400;
@@ -12,10 +20,18 @@ export async function GET(_request: Request, { params }: { params: Promise<{ fil
   const entry = findExport((await params).file);
 
   if (entry === undefined) return new Response("Not found", { status: 404 });
-  const snapshot = await statsSnapshot();
+  const stats = await publicStats();
   const json = entry.format === "json";
 
-  return new Response(json ? toJson(snapshot, entry.range) : toCsv(snapshot, entry.range), {
+  const body = stats.available
+    ? json
+      ? toJson(stats.snapshot, entry.range)
+      : toCsv(stats.snapshot, entry.range)
+    : json
+      ? unavailableJson()
+      : unavailableCsv();
+
+  return new Response(body, {
     headers: {
       "Content-Type": json ? "application/json; charset=utf-8" : "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="${entry.file}"`,
