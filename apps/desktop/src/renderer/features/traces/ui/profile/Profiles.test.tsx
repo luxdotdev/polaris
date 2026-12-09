@@ -266,3 +266,15 @@ test.each([
     );
   }
 );
+
+test("the hot functions scroll inside the flame chart's height instead of growing the panel", async () => {
+  const { at } = mount();
+
+  act(() => selectProfile(at, LEDGER_PROFILE));
+  const chart = await screen.findByTestId("flame-chart");
+  const list = screen.getByRole("region", { name: "Hot functions" });
+
+  expect(list.style.height).not.toBe("");
+  expect(list.style.height).toBe(chart.style.height);
+  expect(screen.getByTestId("hot-functions-scroll").className).toContain("overflow-y-auto");
+});
