@@ -7,6 +7,7 @@ import {
   RelayInitiator,
 } from "@polaris/protocol/relay/party";
 import { Effect, Option, Redacted } from "effect";
+import curve from "noise-handshake/dh";
 import { memoryLog } from "../log.ts";
 import { type FakeHost, startFakeHost } from "../testing/host.ts";
 import { defaultHandlers } from "../testing/hosts.ts";
@@ -97,6 +98,34 @@ test("the hybrid init an older Host leaves unanswered is wiped once the link ope
     expect(wiped).toHaveBeenCalledTimes(1);
   } finally {
     wiped.mockRestore();
+    pool.closeAll();
+    host.stop();
+  }
+});
+
+test.failing("known bug: gateway-classic-initiator-secrets-not-disposed (ENG-1441)", async () => {
+  const host = await startFakeHost(relay.url, defaultHandlers, { handshake: "hybrid" });
+  const pool = linkPool({ log: memoryLog().log, seen: () => {} });
+  const link = await linkTo(host);
+  const keyPairs = spyOn(curve, "generateKeyPair");
+
+  try {
+    await summarise(pool, link);
+
+    const secrets = keyPairs.mock.results.map((result) => {
+      // SAFETY: generateKeyPair returned a NoiseKeyPair on every recorded call.
+      const pair = result.value as ReturnType<typeof curve.generateKeyPair>;
+
+      return pair.secretKey;
+    });
+
+    expect(secrets.length, "ephemeral-keys-generated").toBeGreaterThanOrEqual(2);
+    expect(
+      secrets.every((secret) => secret.every((byte) => byte === 0)),
+      "all-handshake-ephemeral-secrets-zeroed"
+    ).toBe(true);
+  } finally {
+    keyPairs.mockRestore();
     pool.closeAll();
     host.stop();
   }
