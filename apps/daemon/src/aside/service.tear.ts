@@ -11,7 +11,6 @@ import {
   choice,
   expect,
   host,
-  knownBug,
   test,
   type Choice,
   type HostScheduler,
@@ -40,9 +39,13 @@ import { EventStore } from "../store/EventStore.ts";
 import { agentSession, report, sessionId, turn, workspace } from "../suggestedReply/testing.ts";
 import { AsideAnswering } from "./answering.ts";
 import type { AsideRunner } from "./runner.ts";
-import { Asides } from "./service.ts";
+import { Asides, TIMED_OUT, WENT_SILENT } from "./service.ts";
 
 const S1 = sessionId;
+
+const SILENCE_MS = 50;
+
+const TIMEOUT_MS = 120;
 
 const TaskLabel = Context.Reference<string | null>("polaris/tear/aside/TaskLabel", {
   defaultValue: () => null,
@@ -66,7 +69,7 @@ class EffectStepScheduler implements HostScheduler {
   readonly steps = new StepScheduler();
   private readonly ready = new Map<string, ReadyLane>();
   private readonly sleeps: Array<PendingSleep> = [];
-  private nowMs = 1_700_000_000_000;
+  nowMs = 1_700_000_000_000;
   private nextDispatcher = 0;
   private nextSleep = 0;
   private readonly maxOps: number;
@@ -265,12 +268,27 @@ type Reply =
   | { op: "clear"; ok: boolean }
   | { op: "advance"; ms: number };
 
+interface Ending {
+  readonly tag: string;
+  readonly answer: string;
+  readonly error: string | null;
+  readonly endedAtMs: number;
+}
+
+/** One sign of life from the runner: the virtual clock read before it was sent and after. */
+interface Sign {
+  readonly beforeMs: number;
+  afterMs: number;
+}
+
 interface EntryTrace {
   readonly alias: string;
   readonly entryId: AsideEntryId;
+  readonly askedAtMs: number;
+  readonly signs: Array<Sign>;
   deltasBeforeEnd: string;
   deltasAfterEnd: number;
-  endings: Array<{ readonly tag: string; readonly answer: string }>;
+  endings: Array<Ending>;
 }
 
 interface Snap {
@@ -280,15 +298,19 @@ interface Snap {
   readonly answeringMapSize: number;
   readonly traces: ReadonlyArray<{
     readonly alias: string;
+    readonly sinceAskedMs: number | null;
+    readonly longestQuietMs: number | null;
     readonly deltasBeforeEnd: string;
     readonly deltasAfterEnd: number;
-    readonly endings: ReadonlyArray<{ readonly tag: string; readonly answer: string }>;
+    readonly endings: ReadonlyArray<Ending>;
   }>;
 }
 
 interface ActiveRunner {
   readonly alias: string;
   readonly cmds: Queue.Queue<RunnerCmd>;
+  /** The entry it answers: the latest asked, since a session answers one at a time. */
+  readonly trace: EntryTrace | undefined;
   done: boolean;
 }
 
@@ -299,10 +321,9 @@ interface App {
   readonly store: EventStore["Service"];
   readonly answering: AsideAnswering["Service"];
   readonly traces: Map<AsideEntryId, EntryTrace>;
-  readonly aliasById: Map<AsideEntryId, string>;
+  readonly traceOf: (entryId: AsideEntryId) => EntryTrace;
   readonly runners: Array<ActiveRunner>;
   lastEntryId: AsideEntryId | null;
-  nextAlias: number;
 }
 
 const seedSession = (store: EventStore["Service"]) => {
@@ -331,6 +352,26 @@ const seedSession = (store: EventStore["Service"]) => {
     .pipe(Effect.orDie);
 };
 
+/**
+ * An upper bound on the longest stretch without a sign of life before the entry ended; null
+ * while it hasn't. Signs are taken in the order the runner sent them.
+ */
+const longestQuiet = (trace: EntryTrace): number | null => {
+  const ended = trace.endings[0]?.endedAtMs;
+
+  if (ended === undefined) return null;
+  const marks = trace.signs.filter((sign) => sign.beforeMs <= ended);
+  let longest = 0;
+  let quietSince = trace.askedAtMs;
+
+  for (const sign of marks) {
+    longest = Math.max(longest, Math.min(sign.afterMs, ended) - quietSince);
+    quietSince = sign.beforeMs;
+  }
+
+  return Math.max(longest, ended - quietSince);
+};
+
 const currentRunner = (app: App): ActiveRunner | undefined => app.runners.findLast((r) => !r.done);
 
 const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
@@ -349,11 +390,9 @@ const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
             }
 
             const entryId = res.success.entryId;
-            const alias = app.aliasById.get(entryId) ?? `e${++app.nextAlias}`;
-            app.aliasById.set(entryId, alias);
             app.lastEntryId = entryId;
 
-            return { op: "ask" as const, ok: true, entry: alias };
+            return { op: "ask" as const, ok: true, entry: app.traceOf(entryId).alias };
           })
         )
       );
@@ -445,29 +484,39 @@ const asideHost = host<App, Act, Reply, Snap>({
     const sched = new EffectStepScheduler(4);
     const scope = Effect.runSync(Scope.make());
     const traces = new Map<AsideEntryId, EntryTrace>();
-    const aliasById = new Map<AsideEntryId, string>();
     const runners: Array<ActiveRunner> = [];
-    let nextAlias = 0;
+    let latest: EntryTrace | undefined;
 
     const traceOf = (entryId: AsideEntryId): EntryTrace => {
       const existing = traces.get(entryId);
 
       if (existing !== undefined) return existing;
-      const alias = aliasById.get(entryId) ?? `e${++nextAlias}`;
-      aliasById.set(entryId, alias);
 
       const created: EntryTrace = {
-        alias,
+        alias: `e${traces.size + 1}`,
         entryId,
+        askedAtMs: sched.nowMs,
+        signs: [],
         deltasBeforeEnd: "",
         deltasAfterEnd: 0,
         endings: [],
       };
 
       traces.set(entryId, created);
+      latest = created;
 
       return created;
     };
+
+    // Brackets the product's own clock read: an unfinished sign stays open to the end of time.
+    const signOfLife = <A, E, R>(handle: ActiveRunner, send: Effect.Effect<A, E, R>) =>
+      Effect.suspend(() => {
+        const sign: Sign = { beforeMs: sched.nowMs, afterMs: Number.POSITIVE_INFINITY };
+
+        handle.trace?.signs.push(sign);
+
+        return Effect.tap(send, () => Effect.sync(() => (sign.afterMs = sched.nowMs)));
+      });
 
     const runner: AsideRunner = (harness, _job, _cwd, progress, alive) =>
       labelTask(
@@ -478,6 +527,7 @@ const asideHost = host<App, Act, Reply, Snap>({
           const handle: ActiveRunner = {
             alias: `r${runners.length + 1}`,
             cmds,
+            trace: latest,
             done: false,
           };
 
@@ -491,9 +541,9 @@ const asideHost = host<App, Act, Reply, Snap>({
 
               if (cmd.kind === "delta") {
                 written += cmd.text;
-                yield* progress(cmd.text);
+                yield* signOfLife(handle, progress(cmd.text));
               } else if (cmd.kind === "alive") {
-                yield* alive;
+                yield* signOfLife(handle, alive);
               } else if (cmd.kind === "finish") {
                 return written;
               } else {
@@ -526,7 +576,12 @@ const asideHost = host<App, Act, Reply, Snap>({
                           Predicate.isTagged(ev, "AsideStopped") ||
                           Predicate.isTagged(ev, "AsideFailed")
                         ) {
-                          traceOf(ev.entryId).endings.push({ tag: ev._tag, answer: ev.answer });
+                          traceOf(ev.entryId).endings.push({
+                            tag: ev._tag,
+                            answer: ev.answer,
+                            error: Predicate.isTagged(ev, "AsideFailed") ? ev.error : null,
+                            endedAtMs: Date.parse(ev.endedAt),
+                          });
                         }
                       }
                     })
@@ -556,8 +611,8 @@ const asideHost = host<App, Act, Reply, Snap>({
     const layer = Asides.layerWith({
       runner,
       settings: Effect.succeed(SuggestedReplySettings.make({ enabled: false })),
-      timeout: "120 millis",
-      silence: "50 millis",
+      timeout: `${TIMEOUT_MS} millis`,
+      silence: `${SILENCE_MS} millis`,
     }).pipe(
       Layer.provideMerge(wrappedStore),
       Layer.provideMerge(AsideAnswering.layer),
@@ -592,10 +647,9 @@ const asideHost = host<App, Act, Reply, Snap>({
       store: built.store,
       answering: built.answering,
       traces,
-      aliasById,
+      traceOf,
       runners,
       lastEntryId: null,
-      nextAlias,
     };
   },
   scheduler: (app) => app.sched,
@@ -634,6 +688,8 @@ const asideHost = host<App, Act, Reply, Snap>({
       answeringMapSize: app.answering.size(),
       traces: [...app.traces.values()].map((t) => ({
         alias: t.alias,
+        sinceAskedMs: t.endings[0] === undefined ? null : t.endings[0].endedAtMs - t.askedAtMs,
+        longestQuietMs: longestQuiet(t),
         deltasBeforeEnd: t.deltasBeforeEnd,
         deltasAfterEnd: t.deltasAfterEnd,
         endings: t.endings,
@@ -650,19 +706,12 @@ const asideHost = host<App, Act, Reply, Snap>({
   },
 });
 
-interface State {
-  deltaInStep: boolean;
-  lastStep: number;
-  endedCount: number;
-  racedAliases: Array<string>;
-}
-
-export default test<Act, State, { aside: typeof asideHost }>({
+export default test<Act, Record<string, never>, { aside: typeof asideHost }>({
   id: "aside-service",
   maxSteps: 12,
   concurrency: 2,
   hosts: { aside: asideHost },
-  state: () => ({ deltaInStep: false, lastStep: 0, endedCount: 0, racedAliases: [] }),
+  state: () => ({}),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.aside;
 
@@ -673,37 +722,19 @@ export default test<Act, State, { aside: typeof asideHost }>({
     return [
       choice<Act>({ op: "delta", text: "A" }, 3),
       choice<Act>({ op: "delta", text: "B" }, 2),
-      choice<Act>({ op: "alive" }, 1),
+      choice<Act>({ op: "alive" }, 2),
       choice<Act>({ op: "finish" }, 2),
       choice<Act>({ op: "fail" }, 1),
       choice<Act>({ op: "stop" }, 3),
       choice<Act>({ op: "clear" }, 2),
-      choice<Act>({ op: "advance", ms: 60 }, 2),
+      choice<Act>({ op: "advance", ms: 30 }, 3),
+      choice<Act>({ op: "advance", ms: 60 }, 1),
       choice<Act>({ op: "advance", ms: 130 }, 1),
       choice<Act>({ op: "ask" }, 1),
     ];
   },
   act(w, a) {
-    if (w.step !== w.state.lastStep) {
-      w.state.lastStep = w.step;
-      w.state.deltaInStep = false;
-    }
-
-    if (a.op === "delta") w.state.deltaInStep = true;
     w.hosts.aside.send(a);
-  },
-  reply(w) {
-    if (!w.state.deltaInStep) return;
-
-    const ended = w.snapshots.aside.traces.filter((t) => t.endings.length > 0);
-
-    if (ended.length > w.state.endedCount) {
-      for (const t of ended.slice(w.state.endedCount)) {
-        if (!w.state.racedAliases.includes(t.alias)) w.state.racedAliases.push(t.alias);
-      }
-
-      w.state.endedCount = ended.length;
-    }
   },
   check(w) {
     const snap = w.snapshots.aside;
@@ -727,24 +758,26 @@ export default test<Act, State, { aside: typeof asideHost }>({
         `${trace.alias} published ${trace.deltasAfterEnd} deltas after ending`
       );
 
-      if (trace.endings.length === 1) {
-        const ending = trace.endings[0]!;
+      const ending = trace.endings[0];
 
-        const lostConcurrentDelta =
-          w.state.racedAliases.includes(trace.alias) &&
-          ending.answer.length < trace.deltasBeforeEnd.length &&
-          trace.deltasBeforeEnd.startsWith(ending.answer);
+      if (ending === undefined) continue;
+      expect(ending.answer, "recorded-answer-equals-published-deltas").toEqual(
+        trace.deltasBeforeEnd
+      );
 
-        if (lostConcurrentDelta && ending.tag === "AsideFailed") {
-          knownBug("aside-failed-loses-concurrent-delta", { issue: "ENG-1441" });
-        }
+      if (ending.error === WENT_SILENT) {
+        assert(
+          (trace.longestQuietMs ?? 0) >= SILENCE_MS,
+          "silence-only-after-a-quiet-stretch",
+          `${trace.alias} cut as silent with at most ${trace.longestQuietMs} ms without a sign of life`
+        );
+      }
 
-        if (lostConcurrentDelta && ending.tag === "AsideStopped") {
-          knownBug("aside-stop-loses-concurrent-delta", { issue: "ENG-1441" });
-        }
-
-        expect(ending.answer, "recorded-answer-equals-published-deltas").toEqual(
-          trace.deltasBeforeEnd
+      if (ending.error === TIMED_OUT) {
+        assert(
+          (trace.sinceAskedMs ?? 0) >= TIMEOUT_MS,
+          "timeout-only-after-the-limit",
+          `${trace.alias} timed out ${trace.sinceAskedMs} ms after it was asked`
         );
       }
     }
