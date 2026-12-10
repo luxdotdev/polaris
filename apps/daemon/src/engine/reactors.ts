@@ -124,11 +124,16 @@ const make = Effect.gen(function* () {
       yield* recheckMissing(command.workspaceId, result.model);
 
       if (Predicate.isTagged(command.placement, "NewWorktree")) {
-        const created = yield* worktrees.create(command.sessionId, workspace, {
-          path: record.session.cwd,
-          branch: command.placement.branch.trim(),
-          baseRef: command.placement.baseRef,
-        });
+        const created = yield* worktrees.create(
+          command.sessionId,
+          workspace,
+          {
+            path: record.session.cwd,
+            branch: command.placement.branch.trim(),
+            baseRef: command.placement.baseRef,
+          },
+          record.session.subagent?.parentSessionId
+        );
 
         if (!created) return;
       }

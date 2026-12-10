@@ -13,7 +13,16 @@ import {
   LiveDither,
   PixelFailedIcon,
 } from "@polaris/ui";
-import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { chooseCollapse, initialOpen } from "../model/collapse.ts";
 import { summaryText } from "../model/gitClauses.ts";
 import { type ItemView, outputTail, type PlanStep } from "../model/items.ts";
@@ -32,6 +41,7 @@ import { stepLabel } from "../model/meta.ts";
 import { BackgroundAction } from "./backgroundAction.tsx";
 import { isLine, type PatchRow, patchRows } from "./fileEdits/patchRows.ts";
 import { type Hue, Item, LiveMark } from "./items.tsx";
+import { StillContext } from "./marks.tsx";
 import { SummaryLine } from "./runSummary.tsx";
 
 /** Lines of a running command's output, and changed lines of a live edit, the raised call shows. */
@@ -204,36 +214,40 @@ const Raised = ({
   readonly step: PlanStep | null;
   readonly calls: ReadonlyArray<ItemView>;
   readonly hue: Hue;
-}) => (
-  <div
-    className={cn(
-      "rounded-control relative isolate flex flex-col overflow-clip",
-      hue === null && "bg-fill-hover"
-    )}
-    style={hue === null ? undefined : { backgroundColor: faintFill(hue) }}
-    data-testid="well-current"
-  >
-    {hue === null ? null : <LiveDither harness={hue} active className="-z-10" />}
-    {step === null || calls.length > 0 ? null : (
-      <div className="h-row gap-row-x flex shrink-0 items-center px-2.5">
-        <span className={SLOT}>
-          <LiveMark hue={hue} />
-        </span>
-        <span className="text-body text-text-strong min-w-0 flex-1 truncate font-medium">
-          {stepLabel(step)}
-        </span>
-      </div>
-    )}
-    {calls.map((item, n) => (
-      <CurrentCall
-        key={item.id}
-        item={item}
-        hue={hue}
-        meta={n === 0 && step !== null ? (step.detail ?? step.text) : null}
-      />
-    ))}
-  </div>
-);
+}) => {
+  const still = useContext(StillContext);
+
+  return (
+    <div
+      className={cn(
+        "rounded-control relative isolate flex flex-col overflow-clip",
+        hue === null && "bg-fill-hover"
+      )}
+      style={hue === null ? undefined : { backgroundColor: faintFill(hue) }}
+      data-testid="well-current"
+    >
+      {hue === null ? null : <LiveDither harness={hue} active={!still} className="-z-10" />}
+      {step === null || calls.length > 0 ? null : (
+        <div className="h-row gap-row-x flex shrink-0 items-center px-2.5">
+          <span className={SLOT}>
+            <LiveMark hue={hue} />
+          </span>
+          <span className="text-body text-text-strong min-w-0 flex-1 truncate font-medium">
+            {stepLabel(step)}
+          </span>
+        </div>
+      )}
+      {calls.map((item, n) => (
+        <CurrentCall
+          key={item.id}
+          item={item}
+          hue={hue}
+          meta={n === 0 && step !== null ? (step.detail ?? step.text) : null}
+        />
+      ))}
+    </div>
+  );
+};
 
 const PlanStepRow = memo(function PlanStepRow({
   step,

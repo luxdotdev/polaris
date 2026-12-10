@@ -64,7 +64,7 @@ describe("the composer's notice strip", () => {
     expect(strip?.notice).toMatchObject({ headline: "A subagent wants to run", moon: 1 });
   });
 
-  test("a Polaris Subagent's request finds its moon by its session, in its own hue", () => {
+  test("a Polaris Subagent's request names it and finds its moon by its session, in its own hue", () => {
     const neon = helper(
       "p",
       SubagentSource.cases.Polaris.make({
@@ -88,7 +88,7 @@ describe("the composer's notice strip", () => {
     });
 
     expect(strip?.notice).toMatchObject({
-      headline: "A subagent wants to run",
+      headline: "neon wants to run",
       moon: 1,
       moonHarness: "antigravity",
     });
@@ -160,6 +160,18 @@ describe("a Secret Request in the strip", () => {
     const strip = stripOf({ requests: [secret], working: true, harness: "Codex" });
 
     expect(strip?.notice).toMatchObject({ kind: "secret", headline: "Codex asks for a secret" });
+  });
+
+  test("a Polaris Subagent's card names it", () => {
+    const asked = request({
+      kind: "secret",
+      title: "Tailscale auth key",
+      subagent: { sessionId: SessionId.make("child"), name: "neon" },
+    });
+
+    const strip = stripOf({ requests: [asked], working: true, harness: "Codex" });
+
+    expect(strip?.notice).toMatchObject({ kind: "secret", headline: "neon asks for a secret" });
   });
 
   test("once it ends, says how above Working, and alone once the Turn rests", () => {

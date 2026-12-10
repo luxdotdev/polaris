@@ -5,21 +5,24 @@
 import type { SessionId } from "@polaris/protocol";
 import { type ReactNode, useMemo } from "react";
 import { useDeveloperModeOn } from "../../settings/developerModeSync.ts";
-import { useSession } from "../hooks.ts";
-import { polarisCard } from "../model/polarisCard.ts";
+import { useHostAway, useSession } from "../hooks.ts";
+import { polarisCard, polarisFeed } from "../model/polarisCard.ts";
 import type { SubagentCard } from "../model/subagents.ts";
 
 const NO_LIVE = new Map();
 
-/** The card with the Subagent's own transcript, kept current while its feed is open. */
+/** The card with the Subagent's own transcript and its feed's phase, kept current while open. */
 export const usePolarisCard = (hostKey: string, session: SessionId, card: SubagentCard) => {
-  const turns = useSession(hostKey, session).turns;
+  const model = useSession(hostKey, session);
+  const { state } = useHostAway(hostKey);
   const inspectFolded = useDeveloperModeOn();
   const { subagent } = card;
+  const { turns } = model;
+  const feed = polarisFeed(model, state);
 
   return useMemo(
-    () => polarisCard({ subagent, items: [], live: NO_LIVE }, turns, inspectFolded),
-    [subagent, turns, inspectFolded]
+    () => polarisCard({ subagent, items: [], live: NO_LIVE }, turns, inspectFolded, feed),
+    [subagent, turns, inspectFolded, feed]
   );
 };
 

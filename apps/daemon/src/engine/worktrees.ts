@@ -14,7 +14,8 @@ import {
 import { join, sep } from "node:path";
 import { Context, Effect, Layer } from "effect";
 import { isReviewCheckoutWorktree } from "../git/review/index.ts";
-import type { ServiceError } from "../services.ts";
+import { samePath } from "../git/WorktreeTracker.ts";
+import { ServiceError } from "../services.ts";
 import type { ReadModel } from "../store/model.ts";
 import { forkBranch, worktreeIdFor } from "./decider.ts";
 import { EngineRuntime } from "./runtime.ts";
@@ -43,17 +44,44 @@ const make = (rt: EngineRuntime["Service"]): Worktrees["Service"] => {
 
   const detected = (worktree: Worktree) => DomainEvent.cases.WorktreeDetected.make({ worktree });
 
-  const create = (sessionId: SessionId, workspace: Workspace, placement: WorktreePlacement) =>
+  const parentHead = Effect.fnUntraced(function* (workspace: Workspace, parentId: SessionId) {
+    const cwd = (yield* store.model).sessions.get(parentId)?.session.cwd;
+
+    const source =
+      cwd === undefined
+        ? undefined
+        : (yield* rt.worktrees.list(workspace.path)).find((entry) => samePath(entry.path, cwd));
+
+    if (source === undefined)
+      return yield* new ServiceError({
+        service: "Worktrees",
+        message: "the parent checkout is not a Worktree of this Workspace",
+      });
+
+    return source.head;
+  });
+
+  const create = (
+    sessionId: SessionId,
+    workspace: Workspace,
+    placement: WorktreePlacement,
+    parentSessionId?: SessionId
+  ) =>
     Effect.gen(function* () {
-      const created = yield* rt.worktrees
-        .create({ repoPath: workspace.path, ...placement })
-        .pipe(
-          Effect.catch((error) =>
-            rt
-              .failSession(sessionId, `could not create the Worktree: ${error.message}`)
-              .pipe(Effect.as(null))
-          )
-        );
+      const created = yield* Effect.gen(function* () {
+        const baseRef =
+          parentSessionId === undefined
+            ? placement.baseRef
+            : yield* parentHead(workspace, parentSessionId);
+
+        return yield* rt.worktrees.create({ repoPath: workspace.path, ...placement, baseRef });
+      }).pipe(
+        Effect.catch((error) =>
+          rt
+            .failSession(sessionId, `could not create the Worktree: ${error.message}`)
+            .pipe(Effect.as(null))
+        )
+      );
 
       if (created === null) return false;
       yield* rt.recordFor(sessionId, () => [
@@ -194,11 +222,12 @@ const make = (rt: EngineRuntime["Service"]): Worktrees["Service"] => {
 export class Worktrees extends Context.Service<
   Worktrees,
   {
-    /** Create a Worktree for a session and record it; on failure the session goes Failed. */
+    /** Create and record a Worktree, using the parent checkout’s current HEAD for a fresh Subagent. */
     readonly create: (
       sessionId: SessionId,
       workspace: Workspace,
-      placement: WorktreePlacement
+      placement: WorktreePlacement,
+      parentSessionId?: SessionId
     ) => Effect.Effect<boolean, ServiceError>;
     /** Record the Worktrees a newly registered git Workspace already has. */
     readonly detectExisting: (workspace: Workspace) => Effect.Effect<void, ServiceError>;

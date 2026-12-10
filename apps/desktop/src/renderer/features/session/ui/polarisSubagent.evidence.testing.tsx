@@ -1,6 +1,7 @@
 /**
  * Evidence for Polaris Subagents (ENG-1426, ADR 0143) on fixture data: the inline cards beside a
- * Harness's Subagent, roster rows, the strip's Approval, and the Output tab with its composer.
+ * Harness's Subagent, roster rows, the strip's Approval, and the Output tab: a queued message, and
+ * its Host away.
  * `?theme=light` switches the look.
  */
 import "../../../styles.css";
@@ -30,6 +31,8 @@ import { type AppState, type Connection, initialState, sessionKey } from "../../
 import { triggerPhrase } from "../model/background.ts";
 import { approvalNotice } from "../model/notices.ts";
 import { subagentCard, subagentRoster } from "../model/subagents.ts";
+import { uiKey } from "../state.ts";
+import { editSubagentDraft } from "../subagentDrafts.ts";
 import { EntryView } from "./entries.tsx";
 import { ConversationRow, type RowContext } from "./rows.tsx";
 import { SessionTargetContext } from "./polarisTool/target.ts";
@@ -39,6 +42,9 @@ import { RosterKicker, SubagentMoon, SubagentRows } from "./subagentRow.tsx";
 const I = TurnItem.cases;
 
 const HOST = "evidence";
+
+/** A second Host, reconnecting, for the away state. */
+const AWAY = "evidence-away";
 
 const parent = SessionId.make("parent");
 
@@ -150,10 +156,34 @@ const light = new URLSearchParams(location.search).get("theme") === "light";
 
 document.documentElement.dataset.theme = light ? "light" : "dark";
 
+const hostOf = (key: string, label: string, state: "connected" | "reconnecting") => ({
+  key,
+  label,
+  colour: null,
+  alias: label,
+  kind: "ssh" as const,
+  proofHarness: false,
+  status: {
+    state,
+    failure: null,
+    attempt: state === "connected" ? 0 : 2,
+    since: Date.now() - 40_000,
+    nextAttemptAt: null,
+    host: null,
+    capabilities: ["session.subagents" as const],
+    epoch: 1,
+    latencyMs: null,
+    lastSeenAt: null,
+  },
+});
+
 const store = createStore<AppState>(() => ({
   ...initialState,
   theme: light ? "light" : "dark",
+  hosts: [hostOf(HOST, "studio", "connected"), hostOf(AWAY, "build-box", "reconnecting")],
   sessions: {
+    [sessionKey(AWAY, parent)]: model(parentTurns, parent, "idle"),
+    [sessionKey(AWAY, NEON.source.sessionId)]: model(childTurns, NEON.source.sessionId, "working"),
     [sessionKey(HOST, parent)]: model(parentTurns, parent, "idle"),
     [sessionKey(HOST, NEON.source.sessionId)]: model(childTurns, NEON.source.sessionId, "working"),
     [sessionKey(HOST, SOL.source.sessionId)]: model(
@@ -181,6 +211,27 @@ const connection: Connection = {
 const ctx = { hue: "claude" as const, onOpenDiff: () => {}, onOpenSubagent: () => {} };
 
 const target = { hostKey: HOST, sessionId: parent };
+
+const awayTarget = { hostKey: AWAY, sessionId: parent };
+
+editSubagentDraft(uiKey(HOST, NEON.source.sessionId), "Also check a file that ends mid-token");
+
+const Pane = ({ on }: { readonly on: typeof target }) => (
+  <div className="border-hairline rounded-card flex h-[360px] flex-col border">
+    <SubagentPane
+      shown={{
+        card: subagentCard(viewOf(neon), undefined),
+        index: 0,
+        preview: false,
+        follow: false,
+      }}
+      harness="claude"
+      target={on}
+      onClose={() => {}}
+      onOpenDiff={() => {}}
+    />
+  </div>
+);
 
 const roster = subagentRoster(parentTurns);
 
@@ -296,20 +347,16 @@ createRoot(root).render(
           <Section label="Report Turn's quiet line">
             <div className="text-caption text-text-subtle">{triggerPhrase(reported)}</div>
           </Section>
-          <Section label="Output · Subagent tab with composer and Stop">
-            <div className="border-hairline rounded-card flex h-[420px] flex-col border">
-              <SubagentPane
-                shown={{
-                  card: subagentCard(viewOf(neon), undefined),
-                  index: 0,
-                  preview: false,
-                  follow: false,
-                }}
-                harness="claude"
-                target={target}
-                onClose={() => {}}
-                onOpenDiff={() => {}}
-              />
+          <Section label="Output · while neon works on Antigravity, a message queues">
+            <div data-testid="evidence-queued">
+              <Pane on={target} />
+            </div>
+          </Section>
+          <Section label="Output · its Host away (reconnecting): dimmed, still, Stop off">
+            <div data-testid="evidence-away">
+              <SessionTargetContext.Provider value={awayTarget}>
+                <Pane on={awayTarget} />
+              </SessionTargetContext.Provider>
             </div>
           </Section>
         </div>

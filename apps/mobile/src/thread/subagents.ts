@@ -2,7 +2,14 @@
  * A Subagent as the thread shows it, read-only (ADR 0143): under the Turn that started it, its
  * moon, name, model and Harness, state, and its report once it has one. Mobile can't steer it.
  */
-import type { HarnessKind, ModelId, Subagent, SubagentStatus } from "@polaris/protocol";
+import {
+  type HarnessKind,
+  type ModelId,
+  type Subagent,
+  type SubagentStatus,
+  type Turn,
+  TurnTrigger,
+} from "@polaris/protocol";
 import { Match, Predicate } from "effect";
 import type { HeldSubagent } from "./fold.ts";
 
@@ -59,3 +66,16 @@ export const subagentLine = ({ subagent, moon }: HeldSubagent): SubagentLine => 
   report: reportOf(subagent),
   moon,
 });
+
+/**
+ * The quiet line in place of a Turn Polaris began with Subagent reports (ADR 0143), as the
+ * Desktop App says it: "A subagent reported", "3 subagents reported"; null for any other Turn.
+ */
+export const reportsLine = ({ trigger }: Pick<Turn, "trigger">): string | null => {
+  if (trigger == null || !TurnTrigger.guards.SubagentsReported(trigger)) return null;
+  const count = trigger.reports.length;
+
+  return count === 1
+    ? "A subagent reported"
+    : `${count.toLocaleString("en-US")} subagents reported`;
+};

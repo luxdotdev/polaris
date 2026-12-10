@@ -3,6 +3,7 @@ import {
   isKnownHarness,
   MODEL_ACCESS_DENIED,
   type ModelGate,
+  type AgentSession,
   type HarnessAvailability,
   type HarnessKind,
   type HarnessModels,
@@ -15,6 +16,7 @@ import { decideSeatQuota } from "../../constellation/liveness/seatQuota.ts";
 import { capPermission } from "../../engine/sessionGrantPolicy.ts";
 import { Availability } from "../../harness/availability/Availability.ts";
 import { HarnessModelLists } from "../../harness/HarnessRpcs.ts";
+import { keptModes } from "../../harness/capabilities.ts";
 import type { HarnessDriver } from "../../harness/HarnessDriver.ts";
 import { rejection } from "../../mcp/tools/shared.ts";
 import type { SessionDefaultsFor } from "../../mcp/sessions/control.ts";
@@ -147,6 +149,35 @@ const availabilityOf = Effect.fnUntraced(function* (
   return row;
 });
 
+const highestSupported = (
+  driver: HarnessDriver,
+  ceiling: PermissionMode,
+  availableModes?: ReadonlyArray<PermissionMode>
+) =>
+  keptModes(driver.capabilities).findLast(
+    (mode) => capPermission(mode, ceiling) === mode && (availableModes?.includes(mode) ?? true)
+  );
+
+const checkFollowUp = (registry: HarnessRegistry["Service"] | undefined) =>
+  Effect.fnUntraced(function* (child: AgentSession, parentMode: PermissionMode, name: string) {
+    if (registry === undefined) return;
+    const found = yield* registry.get(child.harness).pipe(Effect.option);
+
+    if (Option.isNone(found)) return;
+    const driver = found.value;
+
+    if (driver.capabilities.refusedModes?.[child.permissionMode] === undefined) return;
+    const supported = highestSupported(driver, capPermission(child.permissionMode, parentMode));
+
+    return yield* rejection(
+      "E-SUBAGENT-PERMISSION",
+      `${child.harness} can't run ${name} in ${child.permissionMode} mode.`,
+      supported === undefined
+        ? "No mode within the cap is supported. Start a new Subagent on a Harness that can run within this session's permissions."
+        : `Ask the user to set ${name}'s permission mode to ${supported}, then retry subagent send.`
+    );
+  });
+
 const validateSelection = Effect.fnUntraced(function* (
   input: Selection,
   driver: HarnessDriver,
@@ -166,12 +197,14 @@ const validateSelection = Effect.fnUntraced(function* (
       `${model.id} on ${harness} doesn't support "${effort}". Available efforts: ${model.efforts.join(", ") || "none"}.`,
       "Use one of the listed efforts or leave effort out."
     );
-  const permissionMode = capPermission(defaults(harness).permissionMode, cap);
 
-  if (
-    driver.capabilities.refusedModes?.[permissionMode] !== undefined ||
-    row?.permissionModes.includes(permissionMode) === false
-  )
+  const permissionMode = highestSupported(
+    driver,
+    capPermission(defaults(harness).permissionMode, cap),
+    row?.permissionModes
+  );
+
+  if (permissionMode === undefined)
     return yield* rejection(
       "E-SUBAGENT-PERMISSION",
       `${harness} can't run ${model.id} at or below this session's permission mode.`,
@@ -218,7 +251,7 @@ export const subagentRouting = Effect.fnUntraced(function* (defaults: SessionDef
 
   const list = Option.getOrUndefined(yield* Effect.serviceOption(HarnessModelLists));
 
-  return Effect.fnUntraced(function* (input: Selection, cap: PermissionMode) {
+  const select = Effect.fnUntraced(function* (input: Selection, cap: PermissionMode) {
     const harness = input.harness ?? preferredHarness(input.model, preferenceAt(settingsPath()));
     const names = HARNESS_CATALOGUE.map(({ kind }) => kind).join(", ");
 
@@ -252,6 +285,8 @@ export const subagentRouting = Effect.fnUntraced(function* (defaults: SessionDef
 
     return yield* validateSelection(input, driver, defaults, cap, listing, row, usage);
   });
+
+  return { select, checkFollowUp: checkFollowUp(registry) };
 });
 
-export type SubagentRoute = Effect.Success<ReturnType<typeof subagentRouting>>;
+export type SubagentRouting = Effect.Success<ReturnType<typeof subagentRouting>>;

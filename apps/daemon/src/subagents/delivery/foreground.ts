@@ -146,7 +146,8 @@ const takeReport = Effect.fnUntraced(function* (
 const resultText = (
   reports: ReadonlyArray<Report>,
   waiting: ReadonlyArray<string>,
-  timedOut: boolean
+  timedOut: boolean,
+  textLimit: number
 ) => {
   const title =
     waiting.length === 0
@@ -157,7 +158,7 @@ const resultText = (
     waiting.length === 0 ? "" : "The remaining reports will arrive after this Turn ends.";
 
   const room = Math.floor(
-    (REPORT_LIMIT - title.length - footer.length - 2 * (reports.length + 1)) /
+    (textLimit - title.length - footer.length - 2 * (reports.length + 1)) /
       Math.max(1, reports.length)
   );
 
@@ -170,7 +171,8 @@ const resultText = (
 export const awaitForegroundReports = Effect.fn("Subagents.awaitForegroundReports")(function* (
   parent: SessionId,
   children: ReadonlyArray<ForegroundChild>,
-  limitMs: number = SUBAGENT_FOREGROUND_LIMIT_MS
+  limitMs: number = SUBAGENT_FOREGROUND_LIMIT_MS,
+  responseOverhead = 0
 ) {
   const store = yield* EventStore;
   const owner = (yield* store.model).sessions.get(parent);
@@ -191,7 +193,12 @@ export const awaitForegroundReports = Effect.fn("Subagents.awaitForegroundReport
   const reports = entries.flatMap((report) => (report === null ? [] : [report]));
   const waiting = children.flatMap(({ name }, i) => (entries[i] === null ? [name] : []));
 
-  const text = resultText(reports, waiting, Predicate.isTagged(wait, "None"));
+  const text = resultText(
+    reports,
+    waiting,
+    Predicate.isTagged(wait, "None"),
+    REPORT_LIMIT - responseOverhead
+  );
 
   if (parentTurn !== undefined && reports.length > 0)
     yield* store.subagentReports.reserveForeground(

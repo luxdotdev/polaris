@@ -1,4 +1,4 @@
-import { CommandId, HarnessKind } from "@polaris/protocol";
+import { CommandId, HarnessKind, type ConstellationFinding } from "@polaris/protocol";
 import { Effect, Option, Predicate, Schema } from "effect";
 import type { SubagentSessions } from "../../subagents/spawn/index.ts";
 import { inputDecodeOptions } from "../inputIssues.ts";
@@ -108,13 +108,27 @@ const notImplemented = rejection(
 
 const sdkInputSchema = flatJsonSchema(alternatives);
 
+const startedLine = (started: ReadonlyArray<{ readonly name: string }>) =>
+  `Started: ${started.map(({ name }) => name).join(", ")}.`;
+
+export const foregroundResponseOverhead = (
+  started: ReadonlyArray<{ readonly name: string }>,
+  findings: ReadonlyArray<ConstellationFinding>
+) =>
+  findings.length === 0
+    ? 0
+    : [startedLine(started), ...findingLines(findings)].reduce(
+        (sum, line) => sum + line.length + 1,
+        0
+      );
+
 const startedResult = ({
   started,
   findings,
   foreground,
 }: Exclude<Effect.Success<ReturnType<SubagentSessions>>, string>) => {
   if (started.length === 0) return findingsResult(findings);
-  const line = `Started: ${started.map(({ name }) => name).join(", ")}.`;
+  const line = startedLine(started);
   const background = "Reports will arrive after this Turn ends. Use subagent send or stop by name.";
   const lines: string[] = [];
 

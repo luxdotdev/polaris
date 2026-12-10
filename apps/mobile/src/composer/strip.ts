@@ -36,7 +36,7 @@ export type StripNotice =
   | {
       readonly kind: "approval";
       readonly request: ApprovalRequest;
-      /** "Claude Code wants to run"; "A subagent wants to run" when a Subagent asks. */
+      /** "Claude Code wants to run"; "neon wants to run", or "A subagent…" for a Harness's own. */
       readonly headline: string;
       /** The asking Subagent's place among the session's, which picks its moon; null for the lead. */
       readonly moon: number | null;
@@ -74,9 +74,9 @@ export const revealHidden = (text: string): string =>
 
 const fitsOneLine = (text: string) => PLAIN.test(text) && text.length <= COMPACT_CHARACTERS;
 
-/** Who asks: a Harness's or a Polaris Subagent, else the Harness by name. */
+/** Who asks: a Polaris Subagent by its name, a Harness's Subagent, else the Harness by name. */
 const askerOf = (request: ApprovalRequest, harness: string) =>
-  request.subagentId === null && request.subagent === undefined ? harness : "A subagent";
+  request.subagent?.name ?? (request.subagentId === null ? harness : "A subagent");
 
 /** The asking Subagent: by its id, or a Polaris Subagent by its own session. */
 const askingOf = (request: ApprovalRequest, { id, source }: Subagent) => {
