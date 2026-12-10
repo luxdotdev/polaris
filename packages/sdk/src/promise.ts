@@ -10,6 +10,7 @@ import {
   openPolaris,
   type Polaris,
   type PolarisOptions,
+  type SendTurnOptions,
   type StartSessionInput,
   type SubscribeSessionOptions,
 } from "./client.ts";
@@ -33,7 +34,12 @@ export interface PolarisClient {
     sessionId: string,
     options?: SubscribeSessionOptions
   ): AsyncIterable<SessionView>;
-  sendTurn(hostId: string, sessionId: string, prompt: string): Promise<void>;
+  sendTurn(
+    hostId: string,
+    sessionId: string,
+    prompt: string,
+    options?: SendTurnOptions
+  ): Promise<void>;
   respondToApproval(
     hostId: string,
     sessionId: string,
@@ -61,8 +67,8 @@ export const promiseClient = (polaris: Polaris, scope: Scope.Closeable): Polaris
   subscribeHosts: () => Stream.toAsyncIterable(polaris.subscribeHosts()),
   subscribeSession: (hostId, sessionId, options) =>
     Stream.toAsyncIterable(polaris.subscribeSession(hostId, sessionId, options)),
-  sendTurn: (hostId, sessionId, prompt) =>
-    Effect.runPromise(polaris.sendTurn(hostId, sessionId, prompt)),
+  sendTurn: (hostId, sessionId, prompt, options) =>
+    Effect.runPromise(polaris.sendTurn(hostId, sessionId, prompt, options)),
   respondToApproval: (hostId, sessionId, requestId, response) =>
     Effect.runPromise(polaris.respondToApproval(hostId, sessionId, requestId, response)),
   interrupt: (hostId, sessionId) => Effect.runPromise(polaris.interrupt(hostId, sessionId)),

@@ -126,14 +126,29 @@ describe.each(["socket", "gateway"] as const)(
 
       expect(first.turns.map((t) => t.turn.prompt)).toEqual([APPROVAL_PROMPT]);
 
-      await polaris.sendTurn(daemon.hostId, sessionId, "and again");
+      const commandId = `resend-${via}`;
 
-      const second = await until(
+      await polaris.sendTurn(daemon.hostId, sessionId, "and again", { commandId });
+
+      await until(
         polaris.subscribeSession(daemon.hostId, sessionId),
         (v: SessionView) => v.turns.length === 2 && v.session.state === "idle"
       );
 
-      expect(second.turns.map((t) => t.turn.prompt)).toEqual([APPROVAL_PROMPT, "and again"]);
+      // A resend after a lost reply carries the same commandId: the Host applies it once.
+      await polaris.sendTurn(daemon.hostId, sessionId, "and again", { commandId });
+      await polaris.sendTurn(daemon.hostId, sessionId, "and once more");
+
+      const third = await until(
+        polaris.subscribeSession(daemon.hostId, sessionId),
+        (v: SessionView) => v.turns.length >= 3 && v.session.state === "idle"
+      );
+
+      expect(third.turns.map((t) => t.turn.prompt)).toEqual([
+        APPROVAL_PROMPT,
+        "and again",
+        "and once more",
+      ]);
     }, 60_000);
 
     test("starts a session in plan mode and sees it planning, not supervised", async () => {

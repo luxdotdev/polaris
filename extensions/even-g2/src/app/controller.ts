@@ -3,7 +3,13 @@
  * turns glasses input into moves, carries out their acts through the SDK, and
  * draws every state on the glasses.
  */
-import type { HostView, PolarisClient } from "@polaris/sdk";
+import {
+  CommandRejected,
+  type HostView,
+  NotFound,
+  NotGranted,
+  type PolarisClient,
+} from "@polaris/sdk";
 import type { Glasses } from "../glasses/bridge.ts";
 import type { GlassesEvent } from "../glasses/input.ts";
 import { rendererFor, RENDER_DELAY_MS } from "../glasses/renderer.ts";
@@ -59,6 +65,29 @@ const RECONNECTING = "Reconnecting. Send again in a moment.";
 
 const keyString = (key: SessionKey) => `${key.hostId}/${key.sessionId}`;
 
+/** A fresh commandId, from `getRandomValues` (WebViews may not be a secure context). */
+const newCommandId = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+
+/** The Host decided these, so the command wasn't applied and a resend is a new command. */
+const refused = (cause: unknown) =>
+  cause instanceof CommandRejected || cause instanceof NotGranted || cause instanceof NotFound;
+
+/** A Turn whose Send may have reached the Host; resending it reuses its commandId. */
+interface Unsent {
+  readonly key: string;
+  readonly text: string;
+  readonly commandId: string;
+}
+
+const reviewing = (state: AppState, unsent: Unsent) =>
+  state.screen.kind === "voice" &&
+  state.screen.voice.phase === "review" &&
+  keyString(state.screen.key) === unsent.key &&
+  state.screen.voice.finalText.trim() === unsent.text;
+
 const screenKey = (state: AppState) => (state.screen.kind === "sessions" ? null : state.screen.key);
 
 export const startApp = (options: AppOptions): App => {
@@ -73,6 +102,7 @@ export const startApp = (options: AppOptions): App => {
   let closed = false;
   let detail: { readonly key: string; readonly stop: () => void } | null = null;
   let voice: Listening | null = null;
+  let unsent: Unsent | null = null;
 
   const hostName = (hostId: string) =>
     state.hosts.find((host) => host.hostId === hostId)?.hostName ?? "the host";
@@ -153,7 +183,7 @@ export const startApp = (options: AppOptions): App => {
     key: SessionKey,
     work: (polaris: PolarisClient) => Promise<void>,
     done: string,
-    failed: (notice: string) => void = notify
+    failed: (notice: string, cause: unknown) => void = notify
   ) => {
     if (client === null) return;
     const mine = generation;
@@ -166,7 +196,7 @@ export const startApp = (options: AppOptions): App => {
       (cause: unknown) => {
         log(`${done} failed: ${describeCause(cause)}`);
 
-        if (mine === generation) failed(describeError(cause, hostName(key.hostId)));
+        if (mine === generation) failed(describeError(cause, hostName(key.hostId)), cause);
       }
     );
   };
@@ -214,14 +244,30 @@ export const startApp = (options: AppOptions): App => {
       case "send-voice": {
         const { key, text, requestId } = act;
 
+        const commandId =
+          unsent !== null && unsent.key === keyString(key) && unsent.text === text
+            ? unsent.commandId
+            : newCommandId();
+
+        unsent = null;
+
         return attempt(
           key,
           (p) =>
             requestId === null
-              ? p.sendTurn(key.hostId, key.sessionId, text)
+              ? p.sendTurn(key.hostId, key.sessionId, text, { commandId })
               : p.respondToApproval(key.hostId, key.sessionId, requestId, { kind: "answer", text }),
           requestId === null ? "Sent" : "Answered",
-          (notice) => set(onSendFailed(state, key, { text, requestId }, notice))
+          (notice, cause) => {
+            // onSendFailed restores the review only from its session; a newer review is a new Turn.
+            const restores =
+              state.screen.kind === "session" && keyString(state.screen.key) === keyString(key);
+
+            set(onSendFailed(state, key, { text, requestId }, notice));
+
+            if (restores && requestId === null && !refused(cause))
+              unsent = { key: keyString(key), text, commandId };
+          }
         );
       }
 
@@ -242,6 +288,9 @@ export const startApp = (options: AppOptions): App => {
 
     // Without a client, Send keeps the transcript on its review until the reconnect lands.
     if (act?.kind === "send-voice" && client === null) return set(onNotice(state, RECONNECTING));
+
+    // Leaving the review of an unsent Turn ends its resends; recording the same words is a new Turn.
+    if (unsent !== null && act?.kind !== "send-voice" && !reviewing(next, unsent)) unsent = null;
     set(next);
 
     if (act !== null) run(act);
