@@ -6,7 +6,9 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   ApprovalDecision,
   Command,
+  CommandRejected,
   ConstellationId,
+  DomainEvent,
   HarnessAvailability,
   HostHarnesses,
   Model,
@@ -71,8 +73,14 @@ const dispatch = (command: Command) =>
     engine.dispatch({ command, commandId: cid(), deviceLabel: "test" })
   );
 
-const driver = (kind: "fx" | "antigravity" | "codex", model: string, name: string) => {
+const driver = (
+  kind: "fx" | "antigravity" | "codex",
+  model: string,
+  name: string,
+  refusedModes: Partial<Record<PermissionMode, string>> = {}
+) => {
   const fake = makeFakeDriver(kind, {
+    refusedModes,
     constellations: true,
     onInterrupt: (session) => {
       const last = session.turns.at(-1);
@@ -121,13 +129,14 @@ const setup = (
   options: {
     readonly mode?: PermissionMode;
     readonly antigravity?: HarnessStatus;
+    readonly antigravityRefusedModes?: Partial<Record<PermissionMode, string>>;
     readonly worktree?: boolean;
     readonly limits?: ReadonlyArray<PlanLimit>;
     readonly preferences?: typeof Schema.JsonObject.Type;
   } = {}
 ) => {
   const fx = driver("fx", sol, "GPT 6.2 Sol");
-  const antigravity = driver("antigravity", neon, "Gemini 4 Neon");
+  const antigravity = driver("antigravity", neon, "Gemini 4 Neon", options.antigravityRefusedModes);
   const codex = driver("codex", sol, "GPT 6.2 Sol");
   const drivers = [fx, antigravity, codex];
   const root = tempDir();
@@ -482,6 +491,202 @@ test("interrupting the parent's Turn leaves the child running; archiving the par
 
         const removed = yield* (yield* EventStore).model;
         expect(removed.sessions.has(sessionId)).toBe(false);
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+const setMode = (sessionId: SessionId, permissionMode: PermissionMode) =>
+  dispatch(Command.cases.SetPermissionMode.make({ sessionId, permissionMode }));
+
+test("tightening atomically caps a working Subagent and its next send runs at the lower mode", () => {
+  const { composition, start } = setup({ mode: "full-access" });
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+
+        const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
+          .started[0];
+
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        const running = antigravity.latest(sessionId)!;
+        expect(running.options.permissionMode).toBe("full-access");
+
+        const store = yield* EventStore;
+        const before = (yield* store.model).sequence;
+        const { sequence } = yield* setMode(parent, "supervised");
+
+        if (sequence === null) return yield* Effect.die("Mode change did not commit");
+
+        const events = yield* store.readEvents({ after: before, upTo: sequence, sessionId: null });
+
+        const changes = events.filter(({ event }) =>
+          DomainEvent.guards.SessionPermissionModeChanged(event)
+        );
+
+        expect(changes.map(({ event }) => event)).toEqual([
+          DomainEvent.cases.SessionPermissionModeChanged.make({
+            sessionId,
+            permissionMode: "supervised",
+          }),
+          DomainEvent.cases.SessionPermissionModeChanged.make({
+            sessionId: parent,
+            permissionMode: "supervised",
+          }),
+        ]);
+        expect(new Set(changes.map(({ commandId }) => commandId)).size).toBe(1);
+        yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
+        expect(running.interrupts).toBe(1);
+
+        const refused = yield* Effect.flip(setMode(sessionId, "auto"));
+        expect(refused instanceof CommandRejected && refused.reason).toContain(
+          "above its parent's permission mode"
+        );
+        yield* setMode(parent, "full-access");
+        expect((yield* store.model).sessions.get(sessionId)?.session.permissionMode).toBe(
+          "supervised"
+        );
+        expect(
+          text(yield* call(client, { send: { to: "neon", message: "Review the result" } }))
+        ).toContain("Sent to neon");
+        yield* waitUntil(
+          () => antigravity.latest(sessionId)?.turns[0]?.prompt === "Review the result"
+        );
+        expect(antigravity.latest(sessionId)?.options.permissionMode).toBe("supervised");
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+test("parent and user sends refuse a dormant Subagent with a stale permission mode", () => {
+  const { composition, start } = setup();
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+
+        const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
+          .started[0];
+
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        const running = antigravity.latest(sessionId)!;
+        running.emit(
+          HarnessEvent.TurnEnded({
+            turnId: running.turns[0]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
+
+        // A journal written before permission changes cascaded.
+        const store = yield* EventStore;
+        yield* store.commit({
+          commandId: null,
+          decide: () =>
+            Effect.succeed([
+              DomainEvent.cases.SessionPermissionModeChanged.make({
+                sessionId,
+                permissionMode: "full-access",
+              }),
+            ]),
+        });
+        expect(
+          text(yield* call(client, { send: { to: "neon", message: "Check the output" } }))
+        ).toContain("above its parent's permission mode");
+
+        const result = yield* Effect.result(
+          dispatch(
+            Command.cases.SendTurn.make({
+              sessionId,
+              prompt: "Check the output",
+              attachments: [],
+            })
+          )
+        );
+
+        const refusal = Option.getOrUndefined(Result.getFailure(result));
+        expect(refusal instanceof CommandRejected && refusal.reason).toContain(
+          "above its parent's permission mode"
+        );
+        expect((yield* store.model).sessions.get(sessionId)?.session.turnCount).toBe(1);
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+test("a Subagent whose Harness cannot enforce the cap stops and cannot run again in that mode", () => {
+  const refusal = "This Harness does not support plan";
+
+  const { composition, start } = setup({
+    mode: "full-access",
+    antigravityRefusedModes: { plan: refusal },
+  });
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+
+        const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
+          .started[0];
+
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        const running = antigravity.latest(sessionId)!;
+
+        yield* setMode(parent, "plan");
+        yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
+        expect(running.interrupts).toBe(1);
+        yield* dispatch(
+          Command.cases.SendTurn.make({ sessionId, prompt: "Review the result", attachments: [] })
+        );
+        const failed = yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "failed");
+        expect(failed.sessions.get(sessionId)?.session.permissionMode).toBe("plan");
+        expect(failed.sessions.get(sessionId)?.turns.at(-1)?.status).toBe("failed");
+        expect(antigravity.sessions).toEqual([running]);
+        expect(running.turns.map(({ prompt }) => prompt)).toEqual([task.prompt]);
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+test("an archived Subagent is capped upon unarchiving, before it can start a Turn", () => {
+  const { composition, start } = setup({ mode: "full-access" });
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+
+        const { sessionId } = started((yield* call(client, { start: [task] })).structuredContent)
+          .started[0];
+
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        const running = antigravity.latest(sessionId)!;
+        running.emit(
+          HarnessEvent.TurnEnded({
+            turnId: running.turns[0]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
+        yield* dispatch(
+          Command.cases.ArchiveSession.make({ sessionId, deleteMergedBranch: false })
+        );
+        yield* setMode(parent, "supervised");
+        const store = yield* EventStore;
+        expect((yield* store.model).sessions.get(sessionId)?.session.permissionMode).toBe(
+          "full-access"
+        );
+        yield* dispatch(Command.cases.UnarchiveSession.make({ sessionId }));
+        expect((yield* store.model).sessions.get(sessionId)?.session).toMatchObject({
+          permissionMode: "supervised",
+          state: "dormant",
+        });
       })
     ).pipe(Effect.provide(composition))
   );

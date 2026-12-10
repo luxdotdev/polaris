@@ -37,6 +37,7 @@ import { isUserDecision } from "./userDecisions.ts";
 import { noHarness, recordRefusedSteer } from "./steerRefusal.ts";
 import { nothingMovedReason, recordBackgroundFailure, refusedReason } from "./backgroundFailure.ts";
 import { Supervisor } from "./supervisor.ts";
+import { applySubagentMode } from "./supervisor.turns.ts";
 import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
 import { refreshWorkspacePresence } from "../workspaces/presence.ts";
@@ -254,10 +255,73 @@ const make = Effect.gen(function* () {
       yield* entry.session.interrupt.pipe(Effect.timeoutOption(grace));
     });
 
-  const recordedStop = (committed: Committed) =>
-    committed.result.envelopes
-      .map(({ event }) => event)
-      .find(DomainEvent.guards.InterruptRequested);
+  const recordedStop = (committed: Committed, sessionId: SessionId) => {
+    for (const { event } of committed.result.envelopes)
+      if (DomainEvent.guards.InterruptRequested(event) && event.sessionId === sessionId)
+        return event;
+  };
+
+  const changeSubagentMode = (committed: Committed, id: SessionId) =>
+    Effect.gen(function* () {
+      const request = recordedStop(committed, id);
+
+      if (request !== undefined) yield* interrupt(id, false, request);
+      const entry = live.get(id);
+      const record = (yield* rt.store.model).sessions.get(id);
+
+      if (entry === undefined || record === undefined) return;
+      yield* applySubagentMode(entry, record.session.permissionMode).pipe(
+        Effect.catchTag("HarnessError", (error) =>
+          Effect.gen(function* () {
+            const current = (yield* rt.store.model).sessions.get(id);
+
+            // Retain control of an unconfirmed Stop on a shared Harness.
+            if (current !== undefined && workingTurn(current) === undefined)
+              yield* rt.stopHarness(id);
+            yield* Effect.logWarning(
+              `Applying the permission mode to Polaris Subagent ${id} failed`,
+              error
+            );
+          })
+        )
+      );
+    });
+
+  const changePermissionModes = (command: CommandOf<"SetPermissionMode">, committed: Committed) => {
+    const { sessionId } = command;
+
+    if (committed.before.sessions.get(sessionId)?.session.subagent !== undefined)
+      return changeSubagentMode(committed, sessionId);
+
+    const children = committed.result.envelopes.flatMap(({ event }) =>
+      DomainEvent.guards.SessionPermissionModeChanged(event) && event.sessionId !== sessionId
+        ? [event.sessionId]
+        : []
+    );
+
+    const parent = Effect.gen(function* () {
+      yield* live.get(sessionId)?.session.setPermissionMode(command.permissionMode) ?? Effect.void;
+      const request = recordedStop(committed, sessionId);
+
+      if (request !== undefined) yield* interrupt(sessionId, false, request);
+    });
+
+    if (children.length === 0) return parent;
+
+    return Effect.forEach(
+      children,
+      (id) =>
+        rt
+          .serially(id)(changeSubagentMode(committed, id))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning(`Changing Polaris Subagent ${id}'s mode failed`, cause)
+            ),
+            Effect.forkIn(rt.engineScope)
+          ),
+      { discard: true }
+    ).pipe(Effect.andThen(parent));
+  };
 
   const repeatStop = (committed: Committed, sessionId: SessionId) => {
     const record = committed.before.sessions.get(sessionId);
@@ -454,7 +518,8 @@ const make = Effect.gen(function* () {
       // `dispatch` answers with the recall itself (`steerRecall.ts`).
       RecallSteer: () => Effect.void,
       Interrupt: (command) => {
-        const request = recordedStop(committed) ?? repeatStop(committed, command.sessionId);
+        const request =
+          recordedStop(committed, command.sessionId) ?? repeatStop(committed, command.sessionId);
 
         return request === undefined
           ? Effect.void
@@ -476,17 +541,7 @@ const make = Effect.gen(function* () {
           ? Effect.void
           : respond(command.sessionId, command.requestId, command.decision);
       },
-      SetPermissionMode: (command) =>
-        Effect.gen(function* () {
-          yield* (
-            live.get(command.sessionId)?.session.setPermissionMode(command.permissionMode) ??
-              Effect.void
-          );
-
-          const request = recordedStop(committed);
-
-          if (request !== undefined) yield* interrupt(command.sessionId, false, request);
-        }),
+      SetPermissionMode: (command) => changePermissionModes(command, committed),
       // The next Turn carries the Model and effort to the Harness (TurnInput).
       SetSessionStartLimit: () => Effect.void,
       SetModel: () => Effect.void,

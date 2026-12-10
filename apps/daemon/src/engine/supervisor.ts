@@ -53,6 +53,7 @@ import {
   type SignalResult,
 } from "./runtime.ts";
 import {
+  prepareSubagentMode,
   deferredUserTurns,
   queuedTurnToRun,
   refuseUserTurn,
@@ -149,7 +150,7 @@ const make = (
     Effect.gen(function* () {
       const existing = live.get(sessionId);
 
-      if (existing !== undefined) return existing;
+      if (existing !== undefined && existing.subagentMode === undefined) return existing;
       const model = yield* store.model;
       const record = model.sessions.get(sessionId);
 
@@ -157,7 +158,10 @@ const make = (
         return yield* new NotFound({ what: "session", id: sessionId });
       }
 
-      const driver = yield* rt.registry.get(record.session.harness);
+      const driver = existing?.driver ?? (yield* rt.registry.get(record.session.harness));
+      yield* prepareSubagentMode(driver, model, record, existing);
+
+      if (existing !== undefined) return existing;
       const inspector = isInspector(record.session);
       const refusal = inspector ? inspectorRefusal(driver.capabilities, driver.kind) : null;
 
@@ -211,7 +215,15 @@ const make = (
           Effect.onError(() => Scope.close(scope, Exit.void))
         );
 
-      const entry: LiveHarness = { driver, session, scope, consumer: null, stopping: false };
+      const entry: LiveHarness = {
+        driver,
+        session,
+        scope,
+        consumer: null,
+        stopping: false,
+        ...(record.session.subagent !== undefined && { subagentMode: options.permissionMode }),
+      };
+
       live.set(sessionId, entry);
       entry.consumer = yield* Effect.forkIn(consume(sessionId, entry), rt.engineScope);
 
@@ -686,6 +698,8 @@ const make = (
             effort: turn.effort,
             serviceTier: turn.serviceTier,
           };
+
+          if (entry.subagentMode !== undefined && !(yield* delivery.canDeliver)) return true;
 
           if (input.shellCommand != null) {
             yield* startShellTurn({ sessionId, command: input.shellCommand, turnInput });

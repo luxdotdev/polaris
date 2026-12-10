@@ -28,8 +28,12 @@ parent; Polaris shows it with the same rows, cards and Output tab as a Harness's
 - **Names.** Each Subagent is named for its model (`neon`, `neon-2`), or by the caller; `send`
   and `stop` address it by name.
 - **Context and work.** It starts fresh, with only the prompt. It works in the parent's checkout,
-  with an optional worktree, at a permission mode no looser than the parent's. It gets the Polaris
-  MCP without `subagent` (depth 1). It is never part of a Constellation.
+  with an optional worktree, at a permission mode no looser than the parent's. Tightening the parent
+  caps its active and Dormant Subagents in the same commit and interrupts any Turn running at a
+  looser mode. Loosening the parent never raises a Subagent's mode. If the Subagent's Harness cannot
+  enforce the capped mode, it cannot run again until the user selects a supported mode within the
+  cap. A Subagent cannot be handed off to a terminal, where Polaris cannot enforce the cap. It gets
+  the Polaris MCP without `subagent` (depth 1). It is never part of a Constellation.
 - **No Grant and no budget.** Spawning needs no Grant (unlike `session_control start`, ADR 0119),
   and Subagents count against no Starter limit. The parent's Turn asked for them and the
   permission cap bounds them, as with Claude's Agent tool.

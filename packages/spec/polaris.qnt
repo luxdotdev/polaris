@@ -2009,9 +2009,14 @@ module session_grants {
     pending: bool, caller: int, target: int, kind: str, rememberable: bool,
     credit: bool, refused: bool, approvals: int, uses: int,
     remoteStarted: Set[int], remoteTurns: Set[int],
-    subagentParent: int -> int, archived: Set[int]
+    subagentParent: int -> int, archived: Set[int], modes: int -> int
   }
   var s: State
+  pure def capMode(mode: int, ceiling: int): int = if (mode > ceiling) ceiling else mode
+  def underParent(a: int, mode: int): bool = {
+    val parent = s.subagentParent.get(a)
+    parent < 0 or mode <= s.modes.get(parent)
+  }
   def chain(a: int, b: int): bool = a == b or s.ancestors.get(a).contains(b) or s.ancestors.get(b).contains(a)
   def used(a: int): int = s.running.exclude(s.workers).filter(b => s.subagentParent.get(b) < 0 and s.ancestors.get(b).contains(a)).size()
   def limitOf(a: int): int = if (s.limits.get(a) < 0) s.hostLimit else s.limits.get(a)
@@ -2024,7 +2029,7 @@ module session_grants {
     pending: false, caller: 0, target: 0, kind: "start", rememberable: true,
     credit: false, refused: false, approvals: 0, uses: 0,
     remoteStarted: Set(), remoteTurns: Set(),
-    subagentParent: IDS.mapBy(_ => -1), archived: Set()
+    subagentParent: IDS.mapBy(_ => -1), archived: Set(), modes: IDS.mapBy(_ => 0)
   }
   action request(a: int, kind: str, target: int): bool = all {
     s.present.contains(a), not(s.pending),
@@ -2057,13 +2062,36 @@ module session_grants {
     not(s.present.contains(child)),
     s' = { ...s, present: s.present.union(Set(child)), running: s.running.union(Set(child)), workers: s.workers.union(Set(child)) }
   }
-  action subagentStart(parent: int, child: int, mode: int, parentMode: int): bool = all {
+  action subagentStart(parent: int, child: int, mode: int): bool = all {
     s.present.contains(parent), not(s.present.contains(child)),
-    val ok = s.running.contains(parent) and s.subagentParent.get(parent) < 0 and mode <= parentMode
+    val ok = s.running.contains(parent) and not(s.archived.contains(parent)) and
+      s.subagentParent.get(parent) < 0 and mode <= s.modes.get(parent)
     s' = if (not(ok)) { ...s, refused: true } else { ...s, refused: false,
-      present: s.present.union(Set(child)), running: s.running.union(Set(child)),
+      present: s.present.union(Set(child)), running: s.running.union(Set(child)), modes: s.modes.set(child, mode),
       subagentParent: s.subagentParent.set(child, parent),
       ancestors: s.ancestors.set(child, s.ancestors.get(parent).union(Set(parent))) }
+  }
+  action setPermissionMode(a: int, mode: int): bool = all {
+    s.present.contains(a), not(s.archived.contains(a)),
+    s' = if (not(underParent(a, mode))) { ...s, refused: true } else {
+      ...s, refused: false,
+      modes: IDS.mapBy(child =>
+        if (child == a) mode
+        else if (s.subagentParent.get(child) == a and not(s.archived.contains(child)) and mode < s.modes.get(a))
+          capMode(s.modes.get(child), mode)
+        else s.modes.get(child)) }
+  }
+  action unarchiveCapped(a: int): bool = all {
+    s.archived.contains(a),
+    val parent = s.subagentParent.get(a)
+    val mode = if (parent < 0) s.modes.get(a) else capMode(s.modes.get(a), s.modes.get(parent))
+    s' = { ...s, archived: s.archived.exclude(Set(a)), modes: s.modes.set(a, mode) }
+  }
+  action subagentSend(child: int): bool = all {
+    s.subagentParent.get(child) >= 0,
+    val ok = not(s.archived.contains(child)) and not(s.archived.contains(s.subagentParent.get(child))) and
+      underParent(child, s.modes.get(child))
+    s' = { ...s, refused: not(ok), running: if (ok) s.running.union(Set(child)) else s.running }
   }
   action archiveParent(parent: int): bool = all {
     s.present.contains(parent), not(s.running.contains(parent)),
@@ -2091,16 +2119,19 @@ module session_grants {
     nondet a = s.present.oneOf()
     nondet b = IDS.oneOf()
     nondet kind = Set("start", "turn", "settings", "approve", "secret").oneOf()
+    nondet mode = 0.to(4).oneOf()
     any { request(a,kind,b), allow(true,"once"), allow(true,"session"), allow(true,"workspace"), allow(false,"session"),
       deny, start(b), act, stop(a), worker(b), raiseLimit(a), raiseHostLimit, endTurn, restart,
-      remoteStart(b), remoteAct(kind,a), subagentStart(a,b,0,0), subagentStart(a,b,1,0), archiveParent(a) }
+      remoteStart(b), remoteAct(kind,a), subagentStart(a,b,mode), archiveParent(a), unarchiveCapped(a),
+      setPermissionMode(a,mode), subagentSend(a) }
   }
   val budget = s.present.forall(a => used(a) <= limitOf(a))
   val authority = not(s.credit) or KINDS.contains(s.kind)
   val remoteOwnOnly = s.remoteTurns.subseteq(s.remoteStarted)
   val depthOne = s.present.forall(a =>
     s.subagentParent.get(a) < 0 or s.subagentParent.get(s.subagentParent.get(a)) < 0)
-  val safety = budget and authority and remoteOwnOnly and depthOne
+  val permissionCap = s.present.exclude(s.archived).forall(a => underParent(a, s.modes.get(a)))
+  val safety = budget and authority and remoteOwnOnly and depthOne and permissionCap
   run rememberedSessionTest = init.then(request(0,"start",0)).then(allow(true,"session")).then(start(1))
     .then(request(0,"start",0)).expect(s.credit and not(s.pending) and safety)
   run rememberedWorkspaceTest = init.then(request(0,"start",0)).then(allow(true,"workspace")).then(start(1))
@@ -2119,16 +2150,27 @@ module session_grants {
   run pauseFreesSlotTest = init.then(request(0,"start",0)).then(allow(true,"session")).then(start(1))
     .then(request(1,"settings",0)).expect(used(0) == 0 and s.pending and safety)
   run workersDoNotCountTest = init.then(worker(1)).then(worker(2)).expect(used(0) == 0 and safety)
-  run subagentUsesNeitherGrantNorBudgetTest = init.then(subagentStart(0,1,0,0)).then(subagentStart(0,2,0,0))
+  run subagentUsesNeitherGrantNorBudgetTest = init.then(subagentStart(0,1,0)).then(subagentStart(0,2,0))
     .expect(s.present.contains(1) and s.present.contains(2) and s.approvals == 0 and used(0) == 0 and safety)
-  run subagentCannotRaiseModeTest = init.then(subagentStart(0,1,1,0))
+  run subagentCannotRaiseModeTest = init.then(subagentStart(0,1,1))
     .expect(s.refused and not(s.present.contains(1)) and safety)
-  run subagentCannotSpawnTest = init.then(subagentStart(0,1,0,0)).then(subagentStart(1,2,0,0))
+  run subagentCannotSpawnTest = init.then(subagentStart(0,1,0)).then(subagentStart(1,2,0))
     .expect(s.refused and not(s.present.contains(2)) and safety)
-  run parentInterruptLeavesSubagentTest = init.then(subagentStart(0,1,0,0)).then(stop(0))
+  run parentInterruptLeavesSubagentTest = init.then(subagentStart(0,1,0)).then(stop(0))
     .expect(s.running == Set(1) and safety)
-  run parentArchiveStopsSubagentTest = init.then(subagentStart(0,1,0,0)).then(stop(0)).then(archiveParent(0))
-    .expect(s.running == Set() and s.archived == Set(0) and safety)
+  run parentArchiveStopsSubagentTest = init.then(subagentStart(0,1,0)).then(stop(0)).then(archiveParent(0))
+    .then(subagentSend(1)).expect(s.refused and s.running == Set() and s.archived == Set(0) and safety)
+  run parentTighteningCapsAllSubagentsTest = init.then(setPermissionMode(0,4))
+    .then(subagentStart(0,1,4)).then(subagentStart(0,2,3)).then(subagentStart(0,3,0))
+    .then(stop(2)).then(setPermissionMode(0,1))
+    .expect(s.modes.get(1) == 1 and s.modes.get(2) == 1 and s.modes.get(3) == 0 and safety)
+    .then(setPermissionMode(2,4)).expect(s.refused and safety)
+    .then(setPermissionMode(0,4)).then(subagentSend(2))
+    .expect(not(s.refused) and s.running.contains(2) and s.modes.get(2) == 1 and safety)
+  run unarchiveRecapsSubagentTest = init.then(setPermissionMode(0,4)).then(subagentStart(0,1,4))
+    .then(stop(1)).then(archiveParent(1)).then(setPermissionMode(0,0))
+    .expect(s.modes.get(1) == 4 and safety)
+    .then(unarchiveCapped(1)).expect(s.modes.get(1) == 0 and safety)
   run onlyUserGrantsTest = init.then(request(0,"start",0)).then(allow(false,"workspace")).expect(s.pending and not(s.credit) and safety)
   run userOnlyRefusedTest = init.then(request(0,"approve",0)).expect(s.refused and not(s.credit) and not(s.pending) and safety)
   run remoteUncappedTest = init.then(remoteStart(1)).then(remoteStart(2)).then(remoteStart(3))

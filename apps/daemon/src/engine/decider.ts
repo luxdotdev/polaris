@@ -52,6 +52,7 @@ import {
   wakingBudgetRefusal,
   remoteAgentRefusal,
   subagentActionRefusal,
+  subagentTurnRefusal,
   type SubagentDispatch,
   type SubagentPairing,
 } from "./sessionGrantPolicy.ts";
@@ -61,6 +62,7 @@ import { commentDeciders } from "./comments.ts";
 import { decideSession, type SessionInput } from "./session.ts";
 import type { BarredTurn } from "./session.inputs.ts";
 import { endChildWork, parentArchived } from "../subagents/spawn/lifetime.ts";
+import { setPermissionMode, unarchiveAtCappedMode } from "../subagents/spawn/permissions.ts";
 
 export { stateChanged } from "./session.ts";
 
@@ -208,10 +210,14 @@ const deciding = (model: ReadModel, ctx: DecideContext): Deciding => {
       const decision = decideSession(record, input);
 
       if (
-        parentArchived(model, record) &&
-        decision.events.some(DomainEvent.isAnyOf(["TurnStarted", "TurnQueued"]))
-      )
-        return reject("The Polaris Subagent's parent was archived.");
+        record?.session.subagent !== undefined &&
+        (input.type === "turn.send" ||
+          decision.events.some(DomainEvent.isAnyOf(["TurnStarted", "TurnQueued"])))
+      ) {
+        const refusal = subagentTurnRefusal(model, record);
+
+        if (refusal !== null) return reject(refusal);
+      }
 
       const refusal = wakingBudgetRefusal(model, record, decision.events);
 
@@ -719,8 +725,9 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
     // The head starts as its own sender's Turn: the one who resumed is not stamped on it.
     ResumeQueue: (c) =>
       d.withSession(c.sessionId, (record) => {
-        if (parentArchived(model, record))
-          return d.reject("The Polaris Subagent's parent was archived.");
+        const refusal = subagentTurnRefusal(model, record);
+
+        if (refusal !== null) return d.reject(refusal);
 
         const decision = decideSession(record, {
           type: "queue.resume",
@@ -782,7 +789,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
     MarkSessionSeen: (c) => markSessionSeen(d, c),
     SetResumeAtReset: (c) => setResumeAtReset(d, c),
     SetPermissionMode: (c) =>
-      onSession(d, c.sessionId, {
+      setPermissionMode(d, c.sessionId, {
         type: "permissionMode.set",
         permissionMode: c.permissionMode,
         modeRefusal: ctx.modeRefusal ?? null,
@@ -808,8 +815,15 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
       onSession(d, c.sessionId, { type: "session.archive", at: ctx.now }).pipe(
         Effect.map((events) => [...events, ...endChildWork(model, c.sessionId, ctx.now)])
       ),
-    UnarchiveSession: (c) => onSession(d, c.sessionId, { type: "session.unarchive" }),
-    OpenInTerminal: (c) => onSession(d, c.sessionId, { type: "terminal.open" }),
+    UnarchiveSession: (c) => unarchiveAtCappedMode(d, c.sessionId),
+    OpenInTerminal: (c) =>
+      d.withSession(c.sessionId, (record) =>
+        record.session.subagent === undefined
+          ? d.lifecycle(record, { type: "terminal.open" })
+          : d.reject(
+              "A Polaris Subagent can't run in a terminal outside its parent's permission mode."
+            )
+      ),
     ReturnFromTerminal: (c) => onSession(d, c.sessionId, { type: "terminal.return" }),
     ...reviewDeciders(d),
     ...commentDeciders(d),

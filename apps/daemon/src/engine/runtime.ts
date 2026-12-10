@@ -114,6 +114,8 @@ export interface EventSource {
 export interface LiveHarness extends EventSource {
   readonly driver: HarnessDriver;
   readonly session: HarnessSession;
+  /** Last committed mode applied to a Polaris Subagent's live Harness. */
+  subagentMode?: PermissionMode;
   consumer: Fiber.Fiber<void> | null;
 }
 

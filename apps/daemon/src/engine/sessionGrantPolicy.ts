@@ -2,6 +2,7 @@
 import {
   accessFor,
   type Actor,
+  type AgentSession,
   type Command,
   type DomainEvent,
   type GrantKind,
@@ -109,6 +110,38 @@ const modeRank = (mode: PermissionMode) => PermissionMode.literals.indexOf(mode)
 
 export const capPermission = (mode: PermissionMode, ceiling: PermissionMode) =>
   modeRank(mode) > modeRank(ceiling) ? ceiling : mode;
+
+export const subagentParent = (model: ReadModel, record: SessionRecord) => {
+  const link = record.session.subagent;
+
+  return link === undefined ? undefined : model.sessions.get(link.parentSessionId)?.session;
+};
+
+const parentCapRefusal = (parent: AgentSession | undefined, mode: PermissionMode) => {
+  if (parent === undefined) return "The Polaris Subagent's parent is missing.";
+
+  return capPermission(mode, parent.permissionMode) !== mode
+    ? "A Polaris Subagent can't run above its parent's permission mode."
+    : null;
+};
+
+export const subagentModeRefusal = (
+  model: ReadModel,
+  record: SessionRecord,
+  mode: PermissionMode
+) =>
+  record.session.subagent === undefined
+    ? null
+    : parentCapRefusal(subagentParent(model, record), mode);
+
+export const subagentTurnRefusal = (model: ReadModel, record: SessionRecord) => {
+  if (record.session.subagent === undefined) return null;
+  const parent = subagentParent(model, record);
+
+  return parent?.state === "archived"
+    ? "The Polaris Subagent's parent was archived."
+    : parentCapRefusal(parent, record.session.permissionMode);
+};
 
 /** Only trusted Daemon dispatch code can supply this context, not a wire Command. */
 export type SubagentDispatch = { readonly start: SessionSubagent } | { readonly control: true };
