@@ -185,7 +185,22 @@ interface State {
   step: number;
   prevStored: Record<Key, string | null>;
   stepWriters: Record<Key, Array<string | null>>;
+  /** Keys whose `get` this step returned the value stored before the step. */
+  stepReadPrev: Record<Key, boolean>;
 }
+
+const GetReply = Schema.Struct({
+  op: Schema.Literal("get"),
+  key: Schema.Literals(KEYS),
+  value: Schema.NullOr(Schema.String),
+});
+
+const decodeGetReply = Schema.decodeUnknownOption(GetReply);
+
+const emptyReads = (): Record<Key, boolean> => ({
+  "github/tokens/1": false,
+  "github/tokens/2": false,
+});
 
 const emptyWriters = (): Record<Key, Array<string | null>> => ({
   "github/tokens/1": [],
@@ -196,8 +211,16 @@ const checkKeyState = (
   key: Key,
   actual: string | null,
   prev: string | null,
-  writers: ReadonlyArray<string | null>
+  writers: ReadonlyArray<string | null>,
+  readPrev: boolean
 ) => {
+  // A get that read the old record must not reseal it over this step's writes.
+  assert(
+    !(readPrev && writers.length > 0 && !writers.includes(prev) && actual === prev),
+    "reseal-keeps-newer-write",
+    `${key} went back to ${JSON.stringify(prev)}, the value a get read, after ${JSON.stringify(writers)}`
+  );
+
   if (writers.length === 0) {
     expect(actual, "reads-preserve-value").toEqual(prev);
 
@@ -232,6 +255,7 @@ export default test<Act, State, { secure: typeof secureHost }>({
     step: 0,
     prevStored: { "github/tokens/1": null, "github/tokens/2": null },
     stepWriters: emptyWriters(),
+    stepReadPrev: emptyReads(),
   }),
   choices(): Choice<Act>[] {
     return [
@@ -249,6 +273,7 @@ export default test<Act, State, { secure: typeof secureHost }>({
       w.state.step = w.step;
       w.state.prevStored = { ...w.snapshots.secure.stored };
       w.state.stepWriters = emptyWriters();
+      w.state.stepReadPrev = emptyReads();
     }
 
     if (a.op === "set") w.state.stepWriters[a.key].push(a.value);
@@ -256,13 +281,36 @@ export default test<Act, State, { secure: typeof secureHost }>({
 
     w.hosts.secure.send(a);
   },
+  reply(w, _sent, raw) {
+    const got = decodeGetReply(raw);
+
+    if (Option.isNone(got)) return;
+    const { key, value } = got.value;
+    const prev = w.state.prevStored[key];
+    const writers = w.state.stepWriters[key];
+
+    // Linearizable: the value before the step, or one this step wrote (null for a delete).
+    assert(
+      value === prev || writers.includes(value),
+      "get-returns-committed-value",
+      `get ${key} returned ${JSON.stringify(value)}, expected ${JSON.stringify(prev)} or one of ${JSON.stringify(writers)}`
+    );
+
+    if (value !== null && value === prev) w.state.stepReadPrev[key] = true;
+  },
   check(w) {
     if (w.step === 0) return;
 
     const stored = w.snapshots.secure.stored;
 
     for (const key of KEYS) {
-      checkKeyState(key, stored[key], w.state.prevStored[key], w.state.stepWriters[key]);
+      checkKeyState(
+        key,
+        stored[key],
+        w.state.prevStored[key],
+        w.state.stepWriters[key],
+        w.state.stepReadPrev[key]
+      );
     }
   },
 });
