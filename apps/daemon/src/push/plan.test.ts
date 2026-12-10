@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { describe, expect, test } from "bun:test";
 import {
+  ApprovalDecision,
   ApprovalRequest,
   Constellation,
   ConstellationId,
@@ -8,11 +9,13 @@ import {
   DomainEvent,
   type HostStreamItem,
   HostId,
+  RequestId,
   SessionId,
   TurnTrigger,
   WorkspaceId,
 } from "@polaris/protocol";
 import type { PushMessage } from "@polaris/protocol/relay";
+import { hold, settleItem } from "./hold.ts";
 import {
   emptyPlan,
   FAILED_NO_REPLY,
@@ -21,6 +24,7 @@ import {
   type PlanState,
   planItem,
   planSettled,
+  pushStillNotifies,
   SETTLE_MS,
 } from "./plan.ts";
 import {
@@ -28,7 +32,12 @@ import {
   event,
   approvalRequested,
   backgroundTasks,
+  CHILD_ID,
+  childApprovalRequested,
+  childQuestionRequested,
   notified,
+  SESSION_ID,
+  session,
   sessionCreated,
   snapshot,
   synchronized,
@@ -79,6 +88,33 @@ const run = (
 
   return sent;
 };
+
+test("a child's push shows the parent but only the owner can answer it", () => {
+  const context = { ...host, now: 1 };
+  const snapshotState = planItem(emptyPlan, snapshot(), context).state;
+  const ready = planItem(snapshotState, synchronized(), context).state;
+  const child = planItem(ready, childApprovalRequested("r1"), context).send;
+  const parent = planItem(ready, approvalRequested("r1"), context).send;
+
+  expect(child).toMatchObject([
+    {
+      message: { subtitle: `studio · ${session.title}`, sessionId: CHILD_ID, requestId: "r1" },
+      need: { sessionId: CHILD_ID, requestId: "r1" },
+      ownerOnly: true,
+    },
+  ]);
+
+  const resolved = event(
+    DomainEvent.cases.ApprovalResolved.make({
+      sessionId: SESSION_ID,
+      requestId: RequestId.make("r1"),
+      decision: ApprovalDecision.cases.Allow.make({ remember: false }),
+      resolvedBy: "test",
+    })
+  );
+
+  expect(settleItem(hold([], [...parent, ...child]), resolved)).toEqual(child);
+});
 
 const start = [
   [0, snapshot()],
@@ -148,6 +184,47 @@ test("a navigated Lead's completion and question are quiet, not its approval", (
   );
 
   expect(sent.map((m) => [m.kind, m.requestId])).toEqual([["needs-you", "approval"]]);
+});
+
+test("a Subagent question pushes under its quiet Lead's title", () => {
+  const sent = run(
+    [...start, [1, startGraph(true)], [2, attached()], [3, childQuestionRequested("child-q")]],
+    10_000
+  );
+
+  expect(sent).toMatchObject([
+    {
+      kind: "needs-you",
+      sessionId: CHILD_ID,
+      requestId: "child-q",
+      category: "question",
+      subtitle: `studio · ${session.title}`,
+    },
+  ]);
+});
+
+test("attaching a Navigator drops the Lead's held question but not its Subagent's", () => {
+  const context = { ...host, now: 1 };
+
+  const ready = [snapshot(), synchronized(), startGraph(true)].reduce(
+    (state, item) => planItem(state, item, context).state,
+    emptyPlan
+  );
+
+  const held = hold(
+    [],
+    [
+      ...planItem(ready, approvalRequested("lead-q", "question"), context).send,
+      ...planItem(ready, childQuestionRequested("child-q"), context).send,
+    ]
+  );
+
+  const quiet = planItem(ready, attached(), context).state;
+
+  expect(held.map((push) => push.message.requestId)).toEqual(["lead-q", "child-q"]);
+  expect(
+    held.filter((push) => pushStillNotifies(quiet, push)).map((push) => push.message.requestId)
+  ).toEqual(["child-q"]);
 });
 
 test.each(["released", "detached", "off"] as const)("Lead pushes resume when %s", (mode) => {

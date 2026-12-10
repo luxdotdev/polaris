@@ -4,9 +4,57 @@
  * flight, may outlive that Turn, and ends when the Harness says so, or
  * `interrupted` when the Harness goes away first.
  */
-import { DomainEvent, Subagent, type SubagentStatus } from "@polaris/protocol";
-import type { SessionRecord } from "../store/model.ts";
+import {
+  DomainEvent,
+  Subagent,
+  SubagentId,
+  SubagentSource,
+  type SubagentStatus,
+} from "@polaris/protocol";
+import { Match } from "effect";
+import { lastTurn, type SessionRecord } from "../store/model.ts";
 import type { SessionInput } from "./session.inputs.ts";
+
+/** A Polaris row addresses the spawn Turn; its status and report belong to the child. */
+export const polarisSubagent = (record: SessionRecord, report: string | null = null) => {
+  const { session } = record;
+  const link = session.subagent;
+
+  if (link === undefined) return null;
+  const turn = lastTurn(record);
+
+  const status =
+    link.stopPending === true
+      ? "working"
+      : Match.value(session.state).pipe(
+          Match.when("starting", () => "working" as const),
+          Match.when("failed", () => "failed" as const),
+          Match.when("archived", () =>
+            turn === undefined || turn.status === "working" ? ("interrupted" as const) : turn.status
+          ),
+          Match.orElse(() => turn?.status ?? "working")
+        );
+
+  const source = { sessionId: session.id, harness: session.harness, name: link.name };
+
+  return Subagent.make({
+    id: SubagentId.make(`polaris:${session.id}`),
+    sessionId: link.parentSessionId,
+    turnId: link.parentTurnId,
+    source: SubagentSource.cases.Polaris.make(
+      link.stopPending === true ? { ...source, stopPending: true } : source
+    ),
+    parentItemId: link.parentItemId ?? null,
+    title: session.title,
+    agent: null,
+    model: session.model,
+    background: link.background,
+    status,
+    startedAt: session.createdAt,
+    endedAt: status === "working" ? null : (turn?.endedAt ?? session.updatedAt),
+    report: status === "working" ? null : report,
+  });
+};
 
 const endedAs = (
   subagent: Subagent,

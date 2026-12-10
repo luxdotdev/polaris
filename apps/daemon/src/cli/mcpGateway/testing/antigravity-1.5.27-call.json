@@ -1,0 +1,28 @@
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_116582996291816734",
+  "name": "call_mcp_tool",
+  "args": {
+    "Arguments": { "calls": [{ "arguments": {}, "tool": "polaris.subagent" }] },
+    "ServerName": "polaris",
+    "ToolName": "call"
+  },
+  "status": "completed",
+  "kind": "execute",
+  "title": "MCP Tool call",
+  "rawInput": {
+    "Arguments": { "calls": [{ "arguments": {}, "tool": "polaris.subagent" }] },
+    "ServerName": "polaris",
+    "ToolName": "call"
+  },
+  "rawOutput": "#1 polaris.subagent: ok\nSynthetic report marker 🧪\n#2 polaris.status: ok\nEnd of report.\n\nSecond block.",
+  "content": [
+    {
+      "type": "content",
+      "content": {
+        "type": "text",
+        "text": "#1 polaris.subagent: ok\nSynthetic report marker 🧪\n#2 polaris.status: ok\nEnd of report.\n\nSecond block."
+      }
+    }
+  ]
+}

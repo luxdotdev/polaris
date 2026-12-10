@@ -16,7 +16,18 @@ import {
   TurnItem,
 } from "@polaris/protocol";
 import { Schema } from "effect";
-import { approval, approvalRequested, event, SESSION_ID, session } from "./push.testing.ts";
+import {
+  approval,
+  approvalRequested,
+  CHILD_ID,
+  childApproval,
+  childApprovalRequested,
+  childQuestion,
+  childQuestionRequested,
+  event,
+  SESSION_ID,
+  session,
+} from "./push.testing.ts";
 import { emptySlice, opensNeed, renderSlice, sliceItem } from "./slice.ts";
 
 const host = { hostId: "host-1", hostName: "studio" };
@@ -121,19 +132,72 @@ test("the oldest open request shows while it is open, and a new one counts as op
   });
 });
 
-test("a command's own cd goes from the takeover, and a long one is cut in the middle", () => {
-  const run = (title: string) =>
-    renderSlice(fold([snapshotWith([approval("r0", "command", title)])]), host).need?.line;
+test("a live child Approval shows its parent and carries the child decision target", () => {
+  const state = fold([snapshotWith([]), childApprovalRequested("r1")]);
 
-  const long = `bun run backfill --quarter 2026-Q3 --dry-run=false ${"--table=orders ".repeat(6)}--yes`;
+  expect(renderSlice(state, host)).toMatchObject({
+    needs: 1,
+    need: { session: session.title, harness: "Claude Code", sessionId: CHILD_ID, requestId: "r1" },
+  });
+});
 
-  expect(run("cd /repo/ && bun run backfill --dry-run=false")).toBe(
-    "bun run backfill --dry-run=false"
+test.each(["snapshot", "live"])("colliding Approval IDs stay separate (%s)", (source) => {
+  const before = fold([snapshotWith()]);
+
+  const after =
+    source === "live"
+      ? sliceItem(before, childApprovalRequested("r0"))
+      : fold([snapshotWith([approval("r0"), childApproval("r0")])]);
+
+  expect(opensNeed(new Set(before.needs.keys()), after)).toBe(true);
+  expect(renderSlice(after, host).needs).toBe(2);
+
+  const withdrawn = sliceItem(
+    after,
+    event(
+      DomainEvent.cases.ApprovalWithdrawn.make({
+        sessionId: SESSION_ID,
+        requestId: RequestId.make("r0"),
+        withdrawnBy: "harness",
+        reason: "ended",
+      })
+    )
   );
-  expect(run("cd /elsewhere && rm -rf build")).toBe("cd /elsewhere && rm -rf build");
-  expect(run(long)).toStartWith("bun run backfill");
-  expect(run(long)).toEndWith("--yes");
-  expect(run(long)).toContain("…");
+
+  expect(renderSlice(withdrawn, host)).toMatchObject({
+    needs: 1,
+    need: {
+      session: session.title,
+      sessionId: CHILD_ID,
+      requestId: "r0",
+      line: "cd /repo && bun test",
+    },
+  });
+});
+
+test("stripping an own cd makes the command app-only; an unchanged command keeps inline actions", () => {
+  const run = (title: string) =>
+    renderSlice(fold([snapshotWith([approval("r0", "command", title)])]), host).need;
+
+  expect(run("cd /repo/ && bun run backfill --dry-run=false")).toMatchObject({
+    line: "bun run backfill --dry-run=false",
+    kind: "question",
+  });
+  expect(run("cd /elsewhere && bun test")).toMatchObject({
+    line: "cd /elsewhere && bun test",
+    kind: "approval",
+  });
+});
+
+test("a middle-cut Subagent command offers only the in-app answer", () => {
+  const title = `bun run backfill ${"--table=orders ".repeat(8)}--dry-run`;
+  const request = approval("r1", "command", title, CHILD_ID);
+  const { need } = renderSlice(fold([snapshotWith([request])]), host);
+
+  expect(need).toMatchObject({ sessionId: CHILD_ID, session: session.title, kind: "question" });
+  expect(need?.line).toStartWith("bun run backfill");
+  expect(need?.line).toContain("…");
+  expect(need?.line).toEndWith("--dry-run");
 });
 
 test("a session stops counting when its Turn ends", () => {
@@ -208,21 +272,43 @@ test("P9-10: attach Live Activity opens the app instead of offering Always here"
   expect(renderSlice(state, host).need?.kind).toBe("question");
 });
 
+const graph = new ConstellationSummary({
+  id: ConstellationId.make("graph"),
+  hostId: HostId.make(host.hostId),
+  workspaceId: session.workspaceId,
+  leadSessionId: session.id,
+  navigatorSessionId: SessionId.make("nav"),
+  navigatorEnabled: true,
+  name: "Launch",
+  state: "running",
+  createdAt: STARTED,
+});
+
+test.each(["snapshot", "live"])(
+  "a Subagent question still alerts under a quiet Lead (%s)",
+  (source) => {
+    const lead = approval("lead-q", "question");
+
+    const state =
+      source === "snapshot"
+        ? fold([snapshotWith([lead, childQuestion("child-q")], [graph])])
+        : fold([snapshotWith([lead], [graph]), childQuestionRequested("child-q")]);
+
+    expect(opensNeed(new Set(), state)).toBe(true);
+    expect(renderSlice(state, host)).toMatchObject({
+      needs: 1,
+      need: {
+        session: session.title,
+        sessionId: CHILD_ID,
+        requestId: "child-q",
+        kind: "question",
+        line: "Which branch?",
+      },
+    });
+  }
+);
+
 test("Live Activity skips the navigated Lead's question alert but keeps its approval", () => {
-  const nav = SessionId.make("nav");
-
-  const graph = new ConstellationSummary({
-    id: ConstellationId.make("graph"),
-    hostId: HostId.make(host.hostId),
-    workspaceId: session.workspaceId,
-    leadSessionId: session.id,
-    navigatorSessionId: nav,
-    navigatorEnabled: true,
-    name: "Launch",
-    state: "running",
-    createdAt: STARTED,
-  });
-
   const attached = fold([snapshotWith([approval("q", "question")], [graph])]);
   const pending = sliceItem(attached, approvalRequested("approval"));
 
@@ -232,7 +318,7 @@ test("Live Activity skips the navigated Lead's question alert but keeps its appr
       DomainEvent.cases.NavigatorReleased.make({
         constellationId: graph.id,
         revision: 2,
-        sessionId: nav,
+        sessionId: SessionId.make("nav"),
         reason: "canceled",
       })
     )

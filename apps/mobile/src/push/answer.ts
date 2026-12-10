@@ -94,6 +94,20 @@ export interface Answer {
   readonly dispatch: { readonly commandId: CommandId; readonly command: Command };
 }
 
+/** A notification and the Live Activity share one command id for the same owned request. */
+export const approvalAnswer = (
+  hostId: string,
+  sessionId: SessionId,
+  requestId: RequestId,
+  decision: ApprovalDecision
+): Answer => ({
+  hostId,
+  dispatch: {
+    commandId: CommandId.make(`push-answer:${JSON.stringify([hostId, sessionId, requestId])}`),
+    command: Command.cases.RespondToApproval.make({ sessionId, requestId, decision }),
+  },
+});
+
 const targetOf = (response: PushResponse) =>
   Option.firstSomeOf(response.userInfo.map((info) => decodeTarget(info)));
 
@@ -131,12 +145,5 @@ export const answerOf = (response: PushResponse): Answer | null => {
   if (Option.isNone(target) || target.value.polaris.requestId === null) return null;
   const { hostId, sessionId, requestId } = target.value.polaris;
 
-  return {
-    hostId,
-    dispatch: {
-      // One command per request: a response seen twice (listener and cold start) is one answer.
-      commandId: CommandId.make(`push-answer:${hostId}:${requestId}`),
-      command: Command.cases.RespondToApproval.make({ sessionId, requestId, decision }),
-    },
-  };
+  return approvalAnswer(hostId, sessionId, requestId, decision);
 };

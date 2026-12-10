@@ -346,6 +346,18 @@ export const questions: readonly Question[] = [
     answers: ["mcp-reference#constellation-worker-tools"],
   },
   {
+    question: "ask gemini for a second opinion from claude code",
+    answers: ["subagents#", "subagents#how-polaris-subagents-start"],
+  },
+  {
+    question: "where do approvals from a subagent appear",
+    answers: ["subagents#approvals-and-permissions"],
+  },
+  {
+    question: "what inputs does the subagent mcp tool take",
+    answers: ["mcp-reference#subagent"],
+  },
+  {
     question: "how do I turn off telemetry with an environment variable",
     answers: [
       "product-telemetry#per-host-environment-overrides-and-builds-that-never-send",

@@ -96,15 +96,14 @@
     ]
   },
   "what-the-output-pane-shows": {
-    "hash": "244ed7fb6bbcd174",
+    "hash": "e5477b7b106b3708",
     "questions": [
-      "right panel opens by itself every edit",
-      "stop output pane from opening automatically",
-      "see files the agent changed",
-      "hide the right side panel",
-      "where is the terminal",
-      "view the agent's browser preview",
-      "what are the tabs on the right"
+      "stop the right panel opening automatically when the agent edits a file",
+      "keyboard shortcut to hide or show the side panel",
+      "where do i open the terminal drawer",
+      "what tabs are in the right pane next to the chat",
+      "can i message a subagent in its tab or is it read only",
+      "where do i see the diff and browser for a session"
     ]
   },
   "move-around-with-the-keyboard": {

@@ -197,3 +197,75 @@ describe("cache writes", () => {
     expect(puts).toHaveLength(2);
   });
 });
+
+describe("a session feed's epochs", () => {
+  const key = sessionKey("local", sessionId);
+  const away = { ...host, status: { ...host.status, state: "reconnecting" as const } };
+
+  const synchronizedState = () =>
+    reduceUpdates(initialState, [
+      { kind: "hosts", hosts: [host] },
+      {
+        kind: "session",
+        key,
+        item: SessionStreamItem.cases.Snapshot.make({
+          sequence: seq(1),
+          session,
+          turns: [],
+          pendingApprovals: [],
+        }),
+      },
+      {
+        kind: "session",
+        key,
+        item: SessionStreamItem.cases.Synchronized.make({ sequence: seq(1) }),
+      },
+    ]);
+
+  test("its Host leaving connected makes it catch up again, keeping what it showed", () => {
+    const live = synchronizedState();
+
+    expect(live.sessions[key]?.synchronized).toBe(true);
+    const left = reduceUpdates(live, [{ kind: "hosts", hosts: [away] }]);
+
+    expect(left.sessions[key]?.synchronized).toBe(false);
+    expect(left.sessions[key]?.session?.id).toBe(sessionId);
+    expect(left.sessions[key]?.feedEpoch).toBe(1);
+
+    const back = reduceUpdates(left, [{ kind: "hosts", hosts: [host] }]);
+
+    expect(back.sessions[key]?.synchronized).toBe(false);
+
+    const caught = reduceUpdates(back, [
+      {
+        kind: "session",
+        key,
+        item: SessionStreamItem.cases.Synchronized.make({ sequence: seq(1) }),
+      },
+    ]);
+
+    expect(caught.sessions[key]?.synchronized).toBe(true);
+  });
+
+  test("a Synchronized before the Host leaves in the same frame doesn't survive it", () => {
+    const live = synchronizedState();
+
+    const state = reduceUpdates(live, [
+      {
+        kind: "session",
+        key,
+        item: SessionStreamItem.cases.Synchronized.make({ sequence: seq(1) }),
+      },
+      { kind: "hosts", hosts: [away] },
+    ]);
+
+    expect(state.sessions[key]?.synchronized).toBe(false);
+  });
+
+  test("its feed reopening starts a new epoch that waits for its own Synchronized", () => {
+    const reopened = reduceUpdates(synchronizedState(), [{ kind: "session-open", key }]);
+
+    expect(reopened.sessions[key]?.synchronized).toBe(false);
+    expect(reopened.sessions[key]?.feedEpoch).toBe(1);
+  });
+});

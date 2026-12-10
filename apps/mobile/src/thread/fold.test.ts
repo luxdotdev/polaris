@@ -10,6 +10,7 @@ import {
   DomainEvent,
   RequestId,
   Sequence,
+  SessionId,
   SessionStreamItem,
   Subagent,
   SubagentDetail,
@@ -69,6 +70,49 @@ describe("subagents", () => {
       "a completed",
       "b working",
     ]);
+  });
+});
+
+describe("requests displayed in a parent thread", () => {
+  const parent = request({ kind: "secret", title: "Parent's secret" });
+  const child = request({ sessionId: SessionId.make("child"), title: "Child's command" });
+
+  test("a child request with the same id replaces only the child's previous request", () => {
+    const updated = request({ sessionId: child.sessionId, title: "Child's updated command" });
+
+    const state = fold(
+      snapshot([], {}, [parent]),
+      event(2, DomainEvent.cases.ApprovalRequested.make({ request: child })),
+      event(3, DomainEvent.cases.ApprovalRequested.make({ request: updated }))
+    );
+
+    expect(state?.pendingApprovals).toEqual([parent, updated]);
+  });
+
+  test.each([
+    [
+      "resolution",
+      DomainEvent.cases.ApprovalResolved.make({
+        sessionId: child.sessionId,
+        requestId: child.id,
+        decision: ApprovalDecision.cases.Deny.make({ reason: null }),
+        resolvedBy: "iPhone",
+      }),
+    ],
+    [
+      "withdrawal",
+      DomainEvent.cases.ApprovalWithdrawn.make({
+        sessionId: child.sessionId,
+        requestId: child.id,
+        withdrawnBy: "daemon",
+        reason: "Turn ended",
+      }),
+    ],
+  ] as const)("a child's %s leaves the parent's secret open", (_, ending) => {
+    const state = fold(snapshot([], {}, [parent, child]), event(2, ending));
+
+    expect(state?.pendingApprovals).toEqual([parent]);
+    expect(state?.secretOutcomes).toEqual([]);
   });
 });
 

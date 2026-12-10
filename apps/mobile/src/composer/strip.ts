@@ -2,7 +2,9 @@
  * The composer's floating notice strip (Paper MX-E, MX-D's strip): the oldest open request,
  * with the rest behind "+n", else Working while a Turn runs. Nothing to know, no strip.
  */
-import type { ApprovalRequest, Subagent } from "@polaris/protocol";
+import type { ApprovalRequest, HarnessKind, Subagent } from "@polaris/protocol";
+import { Predicate } from "effect";
+import { subagentHarness } from "../thread/subagents.ts";
 import { approvalDetail } from "../home/model/lines.ts";
 import type { SecretOutcome } from "../thread/fold.ts";
 
@@ -34,16 +36,25 @@ export type StripNotice =
   | {
       readonly kind: "approval";
       readonly request: ApprovalRequest;
-      /** "Claude Code wants to run"; "A subagent wants to run" when a Subagent asks. */
+      /** "Claude Code wants to run"; "neon wants to run", or "A subagent…" for a Harness's own. */
       readonly headline: string;
+      /** Who asks, as the headline names them: a computer use card's "who" line. */
+      readonly asker: string;
       /** The asking Subagent's place among the session's, which picks its moon; null for the lead. */
       readonly moon: number | null;
+      /** A Polaris Subagent's own Harness, for its moon's hue; null takes the session's. */
+      readonly moonHarness: HarnessKind | null;
       /** Every line of the command, file or tool; null when the Harness named none. */
       readonly detail: string | null;
       /** Short plain text: Approve may sit beside it; the view still opens if it wraps. */
       readonly compact: boolean;
     }
-  | { readonly kind: "question"; readonly request: ApprovalRequest }
+  | {
+      readonly kind: "question";
+      readonly request: ApprovalRequest;
+      /** The asking Subagent's name ("neon", "A subagent"); null when the lead asks. */
+      readonly child: string | null;
+    }
   /** A Secret Request: its masked field, Save securely and Decline; never Approve. */
   | { readonly kind: "secret"; readonly request: ApprovalRequest; readonly headline: string }
   /** Queue offers the typed steer for after this Turn instead (ENG-557). */
@@ -70,14 +81,27 @@ export const revealHidden = (text: string): string =>
 
 const fitsOneLine = (text: string) => PLAIN.test(text) && text.length <= COMPACT_CHARACTERS;
 
-/** Who asks: a Subagent, else the Harness by name. */
-const askerOf = (request: ApprovalRequest, harness: string) =>
-  request.subagentId === null ? harness : "A subagent";
+/** The asking Subagent: a Polaris Subagent by its name, a Harness's own as "A subagent". */
+const childOf = (request: ApprovalRequest): string | null =>
+  request.subagent?.name ?? (request.subagentId === null ? null : "A subagent");
+
+/** Who asks: the asking Subagent, else the Harness by name. */
+const askerOf = (request: ApprovalRequest, harness: string) => childOf(request) ?? harness;
+
+/** The asking Subagent: by its id, or a Polaris Subagent by its own session. */
+const askingOf = (request: ApprovalRequest, { id, source }: Subagent) => {
+  if (request.subagentId !== null) return id === request.subagentId;
+
+  return Predicate.isTagged(source, "Polaris") && source.sessionId === request.subagent?.sessionId;
+};
 
 const moonOf = (request: ApprovalRequest, subagents: ReadonlyArray<Subagent>) => {
-  const index = subagents.findIndex((subagent) => subagent.id === request.subagentId);
+  const index = subagents.findIndex((subagent) => askingOf(request, subagent));
+  const asking = subagents[index];
 
-  return request.subagentId === null || index < 0 ? null : index;
+  return asking === undefined
+    ? { moon: null, moonHarness: null }
+    : { moon: index, moonHarness: subagentHarness(asking) };
 };
 
 const noticeOf = (
@@ -85,7 +109,7 @@ const noticeOf = (
   harness: string,
   subagents: ReadonlyArray<Subagent>
 ): StripNotice => {
-  if (request.kind === "question") return { kind: "question", request };
+  if (request.kind === "question") return { kind: "question", request, child: childOf(request) };
   const asker = askerOf(request, harness);
 
   if (request.kind === "secret")
@@ -97,10 +121,18 @@ const noticeOf = (
     kind: "approval",
     request,
     headline: `${asker} ${WANTS[request.kind]}`,
-    moon: moonOf(request, subagents),
+    asker,
+    ...moonOf(request, subagents),
     detail,
     compact: raw === null || fitsOneLine(raw),
   };
+};
+
+/** What leads a question: "neon asks · ", or its header; the lead's questions go unnamed. */
+export const questionLead = (header: string, child: string | null): string => {
+  if (child === null) return header === "" ? "Asks · " : `${header} · `;
+
+  return header === "" ? `${child} asks · ` : `${child} · ${header} · `;
 };
 
 /** Every open request as the strip shows it, oldest first. */

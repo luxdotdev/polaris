@@ -17,7 +17,12 @@ import type {
 import { frameQueue } from "./frameQueue.ts";
 import { noteHostKinds } from "./hostKinds.ts";
 import { applyHostItems, emptyHostModel, type HostModel, modelFromSnapshot } from "./hostModel.ts";
-import { applySessionItems, emptySessionModel, type SessionModel } from "./sessionModel.ts";
+import {
+  applySessionItem,
+  emptySessionModel,
+  resetFeed,
+  type SessionModel,
+} from "./sessionModel.ts";
 import {
   applyConstellationHostItems,
   type ConstellationsModel,
@@ -62,7 +67,12 @@ export const hostKeyOf = (hosts: ReadonlyArray<HostView>, hostId: string): strin
 type Update =
   | { readonly kind: "hosts"; readonly hosts: ReadonlyArray<HostView> }
   | { readonly kind: "host"; readonly hostKey: string; readonly item: HostStreamItem }
-  | { readonly kind: "session"; readonly key: string; readonly item: SessionStreamItem };
+  | { readonly kind: "session"; readonly key: string; readonly item: SessionStreamItem }
+  /** A session's feed (re)opened: a new epoch, not current until its own `Synchronized`. */
+  | { readonly kind: "session-open"; readonly key: string };
+
+/** A session feed's item, or the start of a new epoch of it. */
+type SessionFold = SessionStreamItem | "epoch";
 
 const groupBy = <A>(items: ReadonlyArray<A>, key: (a: A) => string) => {
   const groups = new Map<string, Array<A>>();
@@ -100,19 +110,45 @@ const foldGroups = <M, I>({ current, groups, apply }: GroupFold<M, I>) => {
 const capabilitiesOf = (hosts: ReadonlyArray<HostView>, hostKey: string) =>
   hosts.find((h) => h.key === hostKey)?.status.capabilities ?? [];
 
+/**
+ * The session keys whose Host left `connected` between two Host lists. Only leaving counts: the
+ * resumed feed's own `Synchronized` may land before the list says it is back.
+ */
+const sessionsOfLeftHosts = (
+  before: ReadonlyArray<HostView>,
+  after: ReadonlyArray<HostView>,
+  keys: ReadonlyArray<string>
+) => {
+  const now = new Map(after.map((h) => [h.key, h.status.state]));
+
+  const moved = before.flatMap((h) =>
+    h.status.state === "connected" && now.has(h.key) && now.get(h.key) !== "connected"
+      ? [h.key]
+      : []
+  );
+
+  return keys.filter((key) => moved.some((hostKey) => key.startsWith(sessionKey(hostKey, ""))));
+};
+
 /** Folds one frame's updates into the state; pure, so it is unit-tested. */
 export const reduceUpdates = (state: AppState, updates: ReadonlyArray<Update>): AppState => {
   let hosts = state.hosts;
   let sharedHosts = state.sharedHosts;
   let hostsListed = state.hostsListed;
   const hostItems: Array<{ hostKey: string; item: HostStreamItem }> = [];
-  const sessionItems: Array<{ key: string; item: SessionStreamItem }> = [];
+  const sessionItems: Array<{ key: string; item: SessionFold }> = [];
 
   for (const u of updates) {
     if (u.kind === "hosts") {
+      const before = [...hosts, ...sharedHosts];
       ({ own: hosts, shared: sharedHosts } = partitionHosts(u.hosts, hosts, sharedHosts));
       hostsListed = true;
+      const keys = [...Object.keys(state.sessions), ...sessionItems.map((s) => s.key)];
+
+      for (const key of new Set(sessionsOfLeftHosts(before, [...hosts, ...sharedHosts], keys)))
+        sessionItems.push({ key, item: "epoch" });
     } else if (u.kind === "host") hostItems.push(u);
+    else if (u.kind === "session-open") sessionItems.push({ key: u.key, item: "epoch" });
     else sessionItems.push(u);
   }
 
@@ -142,9 +178,9 @@ export const reduceUpdates = (state: AppState, updates: ReadonlyArray<Update>): 
     current: state.sessions,
     groups: groupBy(sessionItems, (s) => s.key),
     apply: (model, group) =>
-      applySessionItems(
-        model ?? emptySessionModel,
-        group.map((g) => g.item)
+      group.reduce(
+        (m, { item }) => (item === "epoch" ? resetFeed(m) : applySessionItem(m, item)),
+        model ?? emptySessionModel
       ),
   });
 
@@ -325,6 +361,9 @@ export const connect = (api: PolarisApi): Connection => {
 
     if (existing !== undefined) existing.refs++;
     else {
+      // Whatever it held from before was current then; this opening must catch up again.
+      if (store.getState().sessions[key] !== undefined) queue.push({ kind: "session-open", key });
+
       const close = api.subscribe(
         "session",
         { hostKey, sessionId, turnLimit: 20 },

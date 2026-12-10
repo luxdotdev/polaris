@@ -8,6 +8,7 @@ export const McpBinding = Schema.TaggedUnion({
     workspaceId: WorkspaceId,
     /** Harnesses without Constellation support keep only the shared session tools. */
     sessionToolsOnly: Schema.optionalKey(Schema.Literal(true)),
+    polarisSubagent: Schema.optionalKey(Schema.Literal(true)),
   },
   /** `next` is set once the Constellation completes or is archived: the id `plan` starts next. */
   Lead: {

@@ -4,8 +4,9 @@
  * until something else happens in the Turn (a tool call, the other kind of
  * text, a new message id) or the Turn ends; then it is completed once.
  */
-import { type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
-import { Option } from "effect";
+import { McpTool, type ToolKind, type TurnId, TurnItem } from "@polaris/protocol";
+import { Option, Schema } from "effect";
+import { GATEWAY_NAME, GATEWAY_TOOLS } from "../../cli/mcpGateway/file.ts";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { type FxCommandOutput, fxCommandResult } from "./fxCommandResult.ts";
 import type { AcpKind } from "./harnesses.ts";
@@ -138,6 +139,20 @@ const commandItem = (
   );
 };
 
+const decodeAntigravityGateway = Schema.decodeUnknownOption(
+  Schema.Struct({
+    ServerName: Schema.Literal(GATEWAY_NAME),
+    ToolName: Schema.Literal(GATEWAY_TOOLS.call),
+    Arguments: Schema.Record(Schema.String, Schema.Json),
+  })
+);
+
+// agy 1.5.27 labels this MCP call as `execute` (testing/antigravity-1.5.27-call.json, ENG-1378).
+const antigravityGateway = (fields: P.ToolCallFields, harness: AcpKind | undefined) =>
+  harness === "antigravity" && fields.name === "call_mcp_tool" && fields.kind === "execute"
+    ? Option.getOrNull(decodeAntigravityGateway(fields.rawInput))
+    : null;
+
 /** A tool call as the `TurnItem` it reads best as. */
 export const toolCallItem = (
   state: ToolCallState,
@@ -147,7 +162,10 @@ export const toolCallItem = (
   const { fields } = state;
   const status = toolStatus(state);
 
-  if (fields.kind === "execute") return commandItem(fields, status, cwd, source);
+  const gateway = antigravityGateway(fields, source.harness);
+
+  if (gateway === null && fields.kind === "execute")
+    return commandItem(fields, status, cwd, source);
   const changes = fields.kind === "edit" || fields.kind === "delete" || fields.kind === "move";
 
   if (changes && fileChanges(fields).length > 0)
@@ -163,7 +181,11 @@ export const toolCallItem = (
     name: fields.name || fields.title || fields.kind || "tool",
     kind: (fields.kind && TOOL_KINDS.get(fields.kind)) ?? "other",
     title: fields.title || null,
-    input: fields.rawInput ?? null,
+    mcp:
+      gateway === null
+        ? null
+        : McpTool.make({ server: gateway.ServerName, tool: gateway.ToolName }),
+    input: gateway?.Arguments ?? fields.rawInput ?? null,
     output: fields.rawOutput ?? (text === "" ? null : text),
     status,
   });

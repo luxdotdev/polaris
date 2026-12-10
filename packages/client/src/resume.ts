@@ -17,8 +17,9 @@
  * The feed keeps the last Snapshot and the events after it. A new subscriber
  * first gets that cache (the Desktop App paints from it at once), then live
  * items; if the feed was idle, the upstream restarts from the cached sequence
- * and revalidates. A Snapshot may arrive at any point (e.g. after the cache
- * overflowed and the feed asked for a fresh one), and replaces all prior state.
+ * and revalidates. Only the current upstream's Synchronized is replayable.
+ * A Snapshot may arrive at any point (e.g. after the cache overflowed and the
+ * feed asked for a fresh one), and replaces all prior state.
  *
  * A defect on the upstream (a chunk that fails to decode) ends the feed with
  * that cause for every subscriber, as a non-connection error does; it never
@@ -30,6 +31,7 @@ import {
   Sequence,
   type SessionId,
   SessionStreamItem,
+  type SubscribeSession,
 } from "@polaris/protocol";
 import {
   Cause,
@@ -54,10 +56,15 @@ export type SequenceMark =
 
 /** Where a feed gets connections from: the HostConnection. */
 export interface LiveSource<C> {
-  /** Waits for a live connection whose epoch is at least `minEpoch`. */
+  /** Waits for a live connection whose epoch is at least `minEpoch`; its signal aborts on loss. */
   readonly next: (
     minEpoch: number
-  ) => Effect.Effect<{ readonly epoch: number; readonly client: C }>;
+  ) => Effect.Effect<{ readonly epoch: number; readonly client: C; readonly signal?: AbortSignal }>;
+}
+
+interface Readiness<A> {
+  item: A | null;
+  readonly signal: AbortSignal | undefined;
 }
 
 export interface FeedOptions<C, A, E> {
@@ -120,14 +127,14 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
   let lastSequence: number | null = null;
   let snapshot: A | null = null;
   let events: Array<A> = [];
-  let synchronized: A | null = null;
+  let readiness: Readiness<A> | null = null;
   let failure: { readonly cause: Cause.Cause<E> } | null = null;
   let refCount = 0;
   let upstream: Fiber.Fiber<void> | null = null;
 
   const publish = (message: Message<A, E>) => PubSub.publish(pubsub, message);
 
-  const handle = (item: A): Effect.Effect<void, Reopen> =>
+  const handle = (current: Readiness<A>, item: A): Effect.Effect<void, Reopen> =>
     lock.withPermit(
       Effect.suspend(() => {
         const mark = options.mark(item);
@@ -137,13 +144,17 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
             lastSequence = mark.sequence;
             snapshot = item;
             events = [];
-            synchronized = null;
+            current.item = null;
             break;
           case "event": {
             if (lastSequence !== null && mark.sequence <= lastSequence) return Effect.void;
 
-            if (options.gapless && lastSequence !== null && mark.sequence !== lastSequence + 1)
+            if (options.gapless && lastSequence !== null && mark.sequence !== lastSequence + 1) {
+              current.item = null;
+
               return Effect.fail(new Reopen(false));
+            }
+
             lastSequence = mark.sequence;
 
             if (snapshot !== null) {
@@ -152,7 +163,7 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
               if (events.length > maxCached) {
                 snapshot = null;
                 events = [];
-                synchronized = null;
+                current.item = null;
 
                 return Effect.andThen(publish(Exit.succeed(item)), Effect.fail(new Reopen(true)));
               }
@@ -162,7 +173,8 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
           }
 
           case "synchronized":
-            synchronized = item;
+            if (readiness !== current || current.signal?.aborted) return Effect.void;
+            current.item = item;
             break;
           case "ephemeral":
             break;
@@ -213,9 +225,18 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
       const before = lastSequence;
       at.fresh = false;
 
-      const exit: Exit.Exit<void, E | Reopen> = yield* options
-        .open(live.client, after)
-        .pipe(Stream.runForEach(handle), Effect.exit);
+      const current: Readiness<A> = { item: null, signal: live.signal };
+      readiness = current;
+
+      const exit: Exit.Exit<void, E | Reopen> = yield* options.open(live.client, after).pipe(
+        Stream.runForEach((item) => handle(current, item)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (readiness === current) readiness = null;
+          })
+        ),
+        Effect.exit
+      );
 
       if (Exit.isSuccess(exit)) {
         at.minEpoch = live.epoch;
@@ -242,7 +263,6 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
         lastSequence = null;
         snapshot = null;
         events = [];
-        synchronized = null;
       }
 
       return Effect.map(Effect.forkIn(run, scope), (fiber) => {
@@ -262,6 +282,7 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
     if (refCount === 0 && upstream !== null) {
       const fiber = upstream;
       upstream = null;
+      readiness = null;
 
       return Fiber.interrupt(fiber);
     }
@@ -278,7 +299,8 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
 
           if (snapshot !== null) replay.push(snapshot, ...events);
 
-          if (synchronized !== null) replay.push(synchronized);
+          if (readiness !== null && readiness.item !== null && !readiness.signal?.aborted)
+            replay.push(readiness.item);
 
           return { subscription, replay, failed: upstream === null ? null : failure };
         })
@@ -338,13 +360,19 @@ export const openHostFeed = (source: LiveSource<DaemonClient>) =>
     gapless: false,
   });
 
+interface SessionFeedClient {
+  readonly subscribeSession: (
+    payload: typeof SubscribeSession.payloadSchema.Type
+  ) => Stream.Stream<SessionStreamItem, NotFound | RpcClientError>;
+}
+
 /** A Daemon's stream of one Agent Session as a Feed. */
 export const openSessionFeed = (
-  source: LiveSource<DaemonClient>,
+  source: LiveSource<SessionFeedClient>,
   sessionId: SessionId,
   turnLimit: number | null
 ) =>
-  openFeed<DaemonClient, SessionStreamItem, NotFound | RpcClientError>({
+  openFeed<SessionFeedClient, SessionStreamItem, NotFound | RpcClientError>({
     source,
     open: (client, afterSequence) =>
       client.subscribeSession({

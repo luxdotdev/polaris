@@ -89,10 +89,10 @@ describe("composer mode", () => {
   test("only questions open the composer; a pending command still blocks it", () => {
     const at = "2026-09-30T00:00:00.000Z";
 
-    const request = (id: string, kind: "question" | "command") =>
+    const request = (id: string, kind: "question" | "command", owner = sessionId) =>
       new ApprovalRequest({
         id: RequestId.make(id),
-        sessionId,
+        sessionId: owner,
         turnId: TurnId.make("t1"),
         kind,
         title: id,
@@ -101,9 +101,13 @@ describe("composer mode", () => {
         openedAt: at,
       });
 
-    expect(openQuestion([request("q", "question")])).toBe(RequestId.make("q"));
-    expect(openQuestion([request("q", "question"), request("c", "command")])).toBeNull();
-    expect(openQuestion([])).toBeNull();
+    expect(openQuestion([request("q", "question")], sessionId)).toBe(RequestId.make("q"));
+    expect(openQuestion([request("q", "question"), request("c", "command")], sessionId)).toBeNull();
+    expect(openQuestion([], sessionId)).toBeNull();
+
+    const child = request("q", "question", SessionId.make("child"));
+
+    expect(openQuestion([child, request("q", "question")], sessionId)).toBeNull();
   });
 
   test("a queued follow-up becomes the next Turn", () => {

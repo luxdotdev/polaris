@@ -7,6 +7,7 @@ import { type Harness, harnessHue } from "@polaris/ui";
 import { Decisions } from "../../../commands.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { ComputerUsePrompt, hostFactsOf } from "../../computer-use/index.ts";
+import { approvalAsker } from "../model/polarisSubagent.ts";
 
 export interface ComputerUseRequestCardProps {
   readonly request: ApprovalRequest;
@@ -14,6 +15,9 @@ export interface ComputerUseRequestCardProps {
   readonly harness: Harness | null;
   readonly onRespond: (request: ApprovalRequest, decision: ApprovalDecision) => void;
 }
+
+const harnessName = (harness: Harness | null) =>
+  harness === null ? "The agent" : harnessHue(harness).name;
 
 export const ComputerUseRequestCard = ({
   request,
@@ -31,7 +35,7 @@ export const ComputerUseRequestCard = ({
     <ComputerUsePrompt
       hostKey={host.key}
       host={hostFactsOf(host)}
-      ask={{ harness: harness === null ? "The agent" : harnessHue(harness).name, app: notice.app }}
+      ask={{ harness: approvalAsker(request) ?? harnessName(harness), app: notice.app }}
       onNotNow={() => onRespond(request, Decisions.Deny({ reason: null }))}
     />
   );

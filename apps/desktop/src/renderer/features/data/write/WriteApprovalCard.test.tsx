@@ -1,7 +1,7 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { ApprovalRequest } from "@polaris/protocol";
+import { type ApprovalRequest, SessionId } from "@polaris/protocol";
 import { Toaster } from "@polaris/ui";
 import { Predicate } from "effect";
 import { Decisions } from "../../../commands.ts";
@@ -265,6 +265,21 @@ test("Approve from elsewhere runs a write whose SQL, dry run and Run row are all
 
   expect(await approveFromInbox(request)).toBe(true);
   expect(decisions()).toEqual([Decisions.Allow({ remember: false })]);
+});
+
+test("another owner's visible write cannot authorize a write with the same request id", async () => {
+  const visible = fixtureWriteApproval();
+
+  const hidden = fixtureWriteApproval(fixtureWrite(), {
+    sessionId: SessionId.make("child"),
+    id: visible.id,
+  });
+
+  inConversation(visible);
+  layOut({ statement: [40, 260], run: [500, 548] });
+
+  expect(await approveFromInbox(hidden)).toBe(false);
+  expect(decisions()).toEqual([]);
 });
 
 test("⌘↵ in a card in view runs it", async () => {

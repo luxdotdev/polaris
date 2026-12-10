@@ -19,7 +19,6 @@ import {
   type ApprovalDecision,
   Command,
   type CommandId,
-  type RequestId,
   type RiskFinding,
   type SessionId,
   type Workspace,
@@ -35,6 +34,7 @@ import {
 } from "./composer.ts";
 import { applySessionItem, type SessionFold, summaryHead, withOlder } from "./fold.ts";
 import { type OutgoingSteer, outgoingSteer, settleSteers } from "./outbox.ts";
+import { requestKey, type RequestTarget } from "./requests.ts";
 import { newestEndedOnScreen } from "./rows.ts";
 import {
   dispatchQueued,
@@ -48,6 +48,7 @@ import { newCommandId, type ThreadFailure, type ThreadSource } from "./source.ts
 import type { TurnDetail } from "@polaris/protocol";
 import { type AsideController, askFromComposer, openAsides } from "../aside/controller.ts";
 import { asideView } from "../aside/model.ts";
+import { approvalCommand } from "../home/model/respond.ts";
 
 export interface ThreadState {
   readonly fold: SessionFold | null;
@@ -66,9 +67,9 @@ export interface ThreadState {
   /** Why the last queued follow-up, answer or stop failed. */
   readonly error: string | null;
   /** Pending requests whose answer is on its way to the Host. */
-  readonly answering: ReadonlyArray<RequestId>;
-  /** Why the last answer to a pending request failed, by request. */
-  readonly requestErrors: ReadonlyMap<RequestId, string>;
+  readonly answering: ReadonlyArray<string>;
+  /** Why the last answer to a pending request failed, by owned request key. */
+  readonly requestErrors: ReadonlyMap<string, string>;
   /** Older Turns than the thread holds: there may be more, they're on their way, or that's all. */
   readonly older: "more" | "loading" | "all";
 }
@@ -98,9 +99,9 @@ export interface ThreadController {
   readonly sendAgain: (id: string) => void;
   readonly interrupt: () => Promise<void>;
   /** Answers a pending request; a second tap while the first is on its way does nothing. */
-  readonly respond: (requestId: RequestId, decision: ApprovalDecision) => Promise<void>;
+  readonly respond: (request: RequestTarget, decision: ApprovalDecision) => Promise<void>;
   /** Sends a Secret Request's value by `secret.provide`, trimmed; the value is never kept. */
-  readonly provideSecret: (requestId: RequestId, typed: string) => Promise<void>;
+  readonly provideSecret: (request: RequestTarget, typed: string) => Promise<void>;
   /** Queued follow-ups or a command still on its way: the thread outlives its screen. */
   readonly busy: () => boolean;
   /** The Host's connection came back: drafts that failed to save are written again. */
@@ -489,39 +490,38 @@ export const openThread = (
   };
 
   /** Marks the request answering until `sending` settles, then records why it failed, if it did. */
-  const answering = async (requestId: RequestId, sending: Promise<string | null>) => {
+  const answering = async (key: string, sending: Promise<string | null>) => {
     const errors = new Map(state.requestErrors);
-    errors.delete(requestId);
-    set({ answering: [...state.answering, requestId], requestErrors: errors });
+    errors.delete(key);
+    set({ answering: [...state.answering, key], requestErrors: errors });
     const error = await sending;
     const after = new Map(state.requestErrors);
 
-    if (error !== null) after.set(requestId, error);
-    set({ answering: state.answering.filter((id) => id !== requestId), requestErrors: after });
+    if (error !== null) after.set(key, error);
+    set({ answering: state.answering.filter((held) => held !== key), requestErrors: after });
   };
 
-  const respond = async (requestId: RequestId, decision: ApprovalDecision) => {
-    const slot = `request:${requestId}`;
+  const respond = async (request: RequestTarget, decision: ApprovalDecision) => {
+    const key = requestKey(request);
+    const slot = `request:${key}`;
     const first = !inFlight.has(slot);
-
-    const sending = send(
-      slot,
-      Command.cases.RespondToApproval.make({ sessionId, requestId, decision })
-    );
+    const sending = send(slot, approvalCommand(request, decision));
 
     if (!first) return void (await sending);
-    await answering(requestId, sending);
+    await answering(key, sending);
   };
 
-  const provideSecret = async (requestId: RequestId, typed: string) => {
-    if (state.answering.includes(requestId)) return;
+  const provideSecret = async (request: RequestTarget, typed: string) => {
+    const key = requestKey(request);
+
+    if (state.answering.includes(key)) return;
     const value = secretValue(typed);
 
     if (Result.isFailure(value))
-      return set({ requestErrors: new Map(state.requestErrors).set(requestId, value.failure) });
+      return set({ requestErrors: new Map(state.requestErrors).set(key, value.failure) });
 
     const sending = Effect.runPromise(
-      source.provideSecret(sessionId, requestId, value.success).pipe(
+      source.provideSecret(request.sessionId, request.id, value.success).pipe(
         Effect.match({
           onSuccess: () => null,
           onFailure: (error) =>
@@ -530,7 +530,7 @@ export const openThread = (
       )
     );
 
-    await answering(requestId, sending);
+    await answering(key, sending);
   };
 
   const loadOlder = () => {

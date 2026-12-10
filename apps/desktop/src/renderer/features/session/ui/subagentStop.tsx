@@ -2,15 +2,17 @@
  * Stop on a working Subagent (ENG-1142), where the Host and the session's Harness can stop one
  * while its Turn goes on. The Subagent tab says why not elsewhere; the transcript card stays quiet.
  */
-import type { SubagentId } from "@polaris/protocol";
+import type { SessionId, SubagentId } from "@polaris/protocol";
 import { cn, Tooltip, TooltipContent, TooltipTrigger } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
 import { hostTextOf } from "../../../store/hostKinds.ts";
 import { useHarnessModels } from "../../harness/index.ts";
-import { stopSubagent } from "../dispatch.ts";
-import { hasCapability, useHost } from "../hooks.ts";
+import { Commands } from "../../../commands.ts";
+import { send, stopSubagent } from "../dispatch.ts";
+import { hasCapability, useHost, useHostAway } from "../hooks.ts";
 import { harnessName } from "../model/polarisTools/words.ts";
 import type { SessionTarget } from "./polarisTool/target.ts";
+import { useSubagentGate } from "./subagentGate.ts";
 
 /** Whether Stop works here; else why not, or null while the Harness's answer is pending. */
 export type StopAbility =
@@ -51,6 +53,7 @@ export const StopSubagent = ({
   label,
   explain = false,
   className,
+  session,
 }: {
   readonly target: SessionTarget;
   readonly subagentId: SubagentId;
@@ -58,8 +61,19 @@ export const StopSubagent = ({
   readonly label: string;
   readonly explain?: boolean;
   readonly className?: string;
+  /** A Polaris Subagent's own session: Stop interrupts its Turn there, on any Harness. */
+  readonly session?: SessionId | null;
 }) => {
   const ability = useSubagentStop(target);
+  const { away } = useHostAway(target.hostKey);
+
+  // Its Host away: what shows is stale and no Stop can reach it, wherever it's drawn.
+  if (away !== null) return <UnableStop label={label} reason={away} className={className} />;
+
+  if (session !== undefined && session !== null)
+    return (
+      <PolarisStop hostKey={target.hostKey} session={session} label={label} className={className} />
+    );
 
   if (ability.can)
     return (
@@ -76,21 +90,65 @@ export const StopSubagent = ({
 
   if (!explain || ability.reason === null) return null;
 
+  return <UnableStop label={label} reason={ability.reason} className={className} />;
+};
+
+/** A Polaris Subagent's Stop interrupts its own session's Turn, once its gate is open. */
+const PolarisStop = ({
+  hostKey,
+  session,
+  label,
+  className,
+}: {
+  readonly hostKey: string;
+  readonly session: SessionId;
+  readonly label: string;
+  readonly className?: string | undefined;
+}) => {
+  const gate = useSubagentGate(hostKey, session);
+
+  if (gate.reason !== null)
+    return <UnableStop label={label} reason={gate.reason} className={className} />;
+
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        {/* aria-disabled, not disabled: it keeps focus and hover, so the reason shows. */}
-        <button
-          type="button"
-          aria-disabled="true"
-          aria-label={`Stop ${label}: ${ability.reason}`}
-          data-testid="subagent-stop-unable"
-          className={cn(BUTTON, "text-text-faint hover:text-text-faint", className)}
-        >
-          Stop
-        </button>
-      </TooltipTrigger>
-      <TooltipContent>{ability.reason}</TooltipContent>
-    </Tooltip>
+    <button
+      type="button"
+      onClick={() => {
+        if (gate.still())
+          void send(hostKey, Commands.Interrupt({ sessionId: session }), "Couldn't stop");
+      }}
+      aria-label={`Stop ${label}`}
+      data-testid="subagent-stop"
+      className={cn(BUTTON, className)}
+    >
+      Stop
+    </button>
   );
 };
+
+/** Stop shown unavailable, with why on hover and in its accessible name. */
+const UnableStop = ({
+  label,
+  reason,
+  className,
+}: {
+  readonly label: string;
+  readonly reason: string;
+  readonly className?: string | undefined;
+}) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      {/* aria-disabled, not disabled: it keeps focus and hover, so the reason shows. */}
+      <button
+        type="button"
+        aria-disabled="true"
+        aria-label={`Stop ${label}: ${reason}`}
+        data-testid="subagent-stop-unable"
+        className={cn(BUTTON, "text-text-faint hover:text-text-faint", className)}
+      >
+        Stop
+      </button>
+    </TooltipTrigger>
+    <TooltipContent>{reason}</TooltipContent>
+  </Tooltip>
+);

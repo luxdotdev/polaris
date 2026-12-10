@@ -37,11 +37,13 @@ public class PolarisLiveActivityModule: Module {
       LiveAnswers.shared.onAnswer = nil
     }
 
-    /// The takeover's answers not yet taken: `{hostId, sessionId, requestId, decision}`.
+    /// The takeover's answers not yet taken: `{hostId, sessionId, requestId, line, decision}`.
     Function("takeAnswers") { () -> [[String: String]] in LiveAnswers.shared.take() }
 
-    /// Lets the intent that asked return: `id` is `<hostId>:<requestId>`.
-    Function("answered") { (id: String) in LiveAnswers.shared.done(id) }
+    /// Lets the intent for this Host and owned request return.
+    Function("answered") { (hostId: String, sessionId: String, requestId: String) -> Void in
+      LiveAnswers.shared.done(LiveAnswerTarget(hostId: hostId, sessionId: sessionId, requestId: requestId))
+    }
 
     /// The live activity's update token, if it has one yet: a `pushToken` event may have gone
     /// out before JS listened.

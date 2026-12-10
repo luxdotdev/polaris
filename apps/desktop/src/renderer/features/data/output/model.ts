@@ -78,7 +78,9 @@ export const turnData = (input: TurnDataInput): TurnData => {
     .filter((e) => inTurn(e, input.sessionId, input.turnIds) && !isDryRun(e))
     .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
-  const approvals = approvalsOf(input);
+  const approvals = approvalsOf(input).filter(
+    ({ request }) => request.sessionId === input.sessionId
+  );
 
   return {
     writes: own.filter(writes).map((entry) => ({

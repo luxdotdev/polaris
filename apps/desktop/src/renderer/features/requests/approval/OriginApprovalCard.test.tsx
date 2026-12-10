@@ -140,10 +140,10 @@ test("the thread's card and Requests' share the scope, and answering one settles
 
 test("the inbox and hover cards offer no Always allow, and Approve sends what the send needs", () => {
   expect(offersAlwaysAllow(fresh(), false)).toBe(false);
-  expect(allowFor(fresh(), false)).toEqual(
+  expect(allowFor("no-origin-scope-chosen", fresh(), false)).toEqual(
     Decisions.Allow({ remember: true, originScope: "reads-and-writes" })
   );
-  expect(allowFor(fresh(STAGING_GET), false)).toEqual(
+  expect(allowFor("no-origin-scope-chosen", fresh(STAGING_GET), false)).toEqual(
     Decisions.Allow({ remember: true, originScope: "reads" })
   );
 });

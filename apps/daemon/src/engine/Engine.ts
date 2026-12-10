@@ -63,6 +63,8 @@ import { UserDecisions } from "./userDecisions.ts";
 import { Supervisor } from "./supervisor.ts";
 import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
+import { followSubagentReports } from "../subagents/delivery/index.ts";
+import { childrenOf } from "../subagents/spawn/lifetime.ts";
 
 export { EngineConfig, type EngineSettings } from "./runtime.ts";
 
@@ -73,7 +75,7 @@ export { UserDecisionOutcome, type UserDecisionInput } from "./userDecisions.ts"
 export class Engine extends Context.Service<
   Engine,
   {
-    /** Internal committed-Turn adapter for atomic Constellation journal batches. */
+    /** Internal adapter for running an already-committed Polaris Turn. */
     readonly runCommittedTurn: (
       turn: Turn,
       prompt: string,
@@ -176,7 +178,7 @@ export class Engine extends Context.Service<
 
 /** The Engine's internal parts, each built once on one `EngineRuntime`. */
 const EngineParts = Layer.mergeAll(Dispatcher.layer, Streams.layer).pipe(
-  Layer.provide(Reactors.layer),
+  Layer.provideMerge(Reactors.layer),
   Layer.provideMerge(
     Layer.mergeAll(
       TerminalHandoff.layer,
@@ -202,6 +204,7 @@ const EngineParts = Layer.mergeAll(Dispatcher.layer, Streams.layer).pipe(
 const make = Effect.gen(function* () {
   const runtime = yield* EngineRuntime;
   const { dispatch } = yield* Dispatcher;
+  const { stopChild } = yield* Reactors;
   const supervisor = yield* Supervisor;
   const streams = yield* Streams;
   const pruning = yield* CheckpointPruning;
@@ -236,6 +239,26 @@ const make = Effect.gen(function* () {
   yield* autoArchive.start;
   yield* idleCompaction.start;
 
+  const runCommittedTurn: Engine["Service"]["runCommittedTurn"] = (turn, prompt, origin) =>
+    runtime
+      .serially(turn.sessionId)(
+        supervisor.runTurn({
+          sessionId: turn.sessionId,
+          turnId: turn.id,
+          prompt,
+          attachments: turn.attachments,
+          fresh: origin === "new-turn" && turn.index === 0,
+        })
+      )
+      .pipe(
+        Effect.catchCause((cause) => Effect.logError("Committed Turn failed", cause)),
+        Effect.asVoid
+      );
+
+  yield* followSubagentReports(runtime.store, runtime.engineScope, (turn) =>
+    runCommittedTurn(turn, turn.prompt)
+  );
+
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
       const dedicated = [...runtime.live].filter(([, entry]) => entry.session.signalShutdown);
@@ -259,21 +282,7 @@ const make = Effect.gen(function* () {
   return Engine.of({
     refreshLimitResumes: limitResume.refresh,
     recoveredTurns,
-    runCommittedTurn: (turn, prompt, origin) =>
-      runtime
-        .serially(turn.sessionId)(
-          supervisor.runTurn({
-            sessionId: turn.sessionId,
-            turnId: turn.id,
-            prompt,
-            attachments: turn.attachments,
-            fresh: origin === "new-turn" && turn.index === 0,
-          })
-        )
-        .pipe(
-          Effect.catchCause((c) => Effect.logError("Constellation Turn failed", c)),
-          Effect.asVoid
-        ),
+    runCommittedTurn,
     canSteerSession: Effect.fnUntraced(function* (sessionId) {
       const record = (yield* runtime.store.model).sessions.get(sessionId);
 
@@ -310,9 +319,24 @@ const make = Effect.gen(function* () {
           )
         ),
     retireLead: (sessionId) =>
-      Effect.all([runtime.cancelIdle(sessionId), runtime.stopHarness(sessionId)]).pipe(
-        Effect.asVoid
-      ),
+      Effect.gen(function* () {
+        const model = yield* runtime.store.model;
+
+        for (const child of childrenOf(model, sessionId)) {
+          yield* runtime
+            .serially(child.session.id)(stopChild(child))
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning(`Stopping Polaris Subagent ${child.session.id} failed`, cause)
+              ),
+              Effect.forkIn(runtime.engineScope)
+            );
+        }
+
+        yield* Effect.all([runtime.cancelIdle(sessionId), runtime.stopHarness(sessionId)], {
+          discard: true,
+        });
+      }),
     dispatch,
     detectWorktrees: worktrees.detectExisting,
     requestSecret: secrets.request,

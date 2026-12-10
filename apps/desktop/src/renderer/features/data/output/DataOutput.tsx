@@ -3,6 +3,7 @@
  * cards linked to their approvals, schema changes with "Schema diff", reads folded to one row,
  * and "Open in Data ⌘4" on each. The caller shows the tab only when the Turn touched data.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { DataSource, SchemaSourceDiff, SessionId } from "@polaris/protocol";
 import { Button, cn, PixelAlertIcon, PixelFailedIcon, PixelHandIcon } from "@polaris/ui";
 import type { ReactNode } from "react";
@@ -40,9 +41,9 @@ const Footer = ({ children }: { readonly children: ReactNode }) => (
 );
 
 /** Scrolls the conversation to the write's approval card, where it asked. */
-const showApproval = (requestId: string) =>
+const showApproval = (approval: string) =>
   document
-    .querySelector(`[data-approval-id="${CSS.escape(requestId)}"]`)
+    .querySelector(`[data-approval-id="${CSS.escape(approval)}"]`)
     ?.scrollIntoView({ block: "center" });
 
 const StatusIcon = ({ kind }: { readonly kind: ReturnType<typeof writeStatus>["kind"] }) => {
@@ -59,10 +60,12 @@ const StatusIcon = ({ kind }: { readonly kind: ReturnType<typeof writeStatus>["k
 };
 
 const WriteCard = ({
+  hostKey,
   item,
   source,
   onOpen,
 }: {
+  readonly hostKey: string;
   readonly item: TurnWrite;
   readonly source: DataSource | undefined;
   readonly onOpen: () => void;
@@ -108,7 +111,11 @@ const WriteCard = ({
       {approval === null ? null : <BeforeAfter write={approval.write} className="max-h-[232px]" />}
       <Footer>
         {approval === null ? null : (
-          <Button variant="ghost" size="xs" onClick={() => showApproval(approval.request.id)}>
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => showApproval(hostApprovalKey(hostKey, approval.request))}
+          >
             Approval
           </Button>
         )}
@@ -199,6 +206,7 @@ export const DataOutput = ({ hostKey, sessionId, data, turn }: DataOutputProps) 
     >
       {data.writes.map((item) => (
         <WriteCard
+          hostKey={hostKey}
           key={item.entry.id}
           item={item}
           source={sources.find((s) => s.id === item.entry.source.id)}

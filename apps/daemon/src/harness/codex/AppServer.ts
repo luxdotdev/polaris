@@ -34,8 +34,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { Effect, Option, Schema, type Scope, Semaphore } from "effect";
-import type { HarnessError } from "../HarnessDriver.ts";
+import { Deferred, Effect, Option, Schema, type Scope, Semaphore } from "effect";
+import type { HarnessError, HarnessRestart } from "../HarnessDriver.ts";
 import { ThreadLoadedListResponse } from "./protocol.ts";
 import {
   codexError,
@@ -81,12 +81,11 @@ export interface AppServer {
   /** Its recorded pid and version (and on Windows its URL). */
   readonly stateFile: string;
   /** Connects to the shared server, starting it first if nothing answers on the socket. */
-  readonly connect: Effect.Effect<RpcConnection, HarnessError, Scope.Scope>;
-  /**
-   * Stops the server Polaris started, with every thread on it; the next `connect` starts a new
-   * one. The only way to stop a Turn app-server won't interrupt (`HarnessDriver.restartServer`).
-   */
-  readonly restart: Effect.Effect<void, HarnessError>;
+  readonly connect: Effect.Effect<
+    RpcConnection & { readonly restartServer?: HarnessRestart | undefined },
+    HarnessError,
+    Scope.Scope
+  >;
 }
 
 export const AppServerState = Schema.Struct({
@@ -361,9 +360,18 @@ const waitFor = (done: () => boolean | Promise<boolean>, timeoutMs: number) =>
 export const stopAppServer = (options: {
   readonly stateFile: string;
   readonly socketPath?: string;
+  readonly expected?: AppServerState;
 }): Effect.Effect<{ readonly stopped: number | null }> =>
   Effect.gen(function* () {
     const state = readAppServerState(options.stateFile);
+
+    if (
+      options.expected !== undefined &&
+      (state?.pid !== options.expected.pid ||
+        state.startedAt !== options.expected.startedAt ||
+        state.socketPath !== options.socketPath)
+    )
+      return { stopped: null };
     const socketPath = options.socketPath ?? state?.socketPath;
     let stopped: number | null = null;
 
@@ -380,6 +388,7 @@ export const stopAppServer = (options: {
       if (!exited) yield* Effect.sync(() => process.kill(state.pid, "SIGKILL"));
     }
 
+    if (options.expected !== undefined && stopped === null) return { stopped: null };
     yield* Effect.sync(() => {
       rmSync(options.stateFile, { force: true });
       rmSync(tokenFileOf(options.stateFile), { force: true });
@@ -562,38 +571,55 @@ export const acquireAppServer = (
       yield* stopAppServer({ stateFile, socketPath: options.socketPath });
     });
 
-    const ensureRunning = lock.withPermits(1)(
+    const ensureRunning = Effect.gen(function* () {
+      if (yield* isAnswering(options.socketPath, stateFile)) {
+        yield* replaceIfOutdated;
+
+        if (yield* isAnswering(options.socketPath, stateFile)) return;
+      }
+
+      if (!options.spawn)
+        return yield* codexError(`No Codex app-server is listening on ${options.socketPath}`);
+      yield* spawn;
+    });
+
+    const connect = lock.withPermits(1)(
       Effect.gen(function* () {
-        if (yield* isAnswering(options.socketPath, stateFile)) {
-          yield* replaceIfOutdated;
+        yield* ensureRunning;
+        const state = options.spawn ? readAppServerState(stateFile) : null;
+        const conn = yield* connectAppServer(options.socketPath, stateFile);
+        connections++;
+        yield* Effect.addFinalizer(() => Effect.sync(() => connections--));
 
-          if (yield* isAnswering(options.socketPath, stateFile)) return;
-        }
+        if (state === null || state.socketPath !== options.socketPath) return conn;
 
-        if (!options.spawn)
-          return yield* codexError(`No Codex app-server is listening on ${options.socketPath}`);
-        yield* spawn;
+        const stop = lock.withPermits(1)(
+          Effect.gen(function* () {
+            if (Deferred.isDoneUnsafe(conn.closed)) return false;
+
+            const { stopped } = yield* stopAppServer({
+              stateFile,
+              socketPath: options.socketPath,
+              expected: state,
+            });
+
+            return (
+              stopped === state.pid &&
+              (yield* waitFor(
+                () =>
+                  !isAlive(state.pid) &&
+                  (state.listenerPid === undefined || !isAlive(state.listenerPid)),
+                5_000
+              ))
+            );
+          })
+        );
+
+        return { ...conn, restartServer: { owner: `${state.pid}:${state.startedAt}`, stop } };
       })
     );
 
-    const connect = Effect.gen(function* () {
-      yield* ensureRunning;
-      const conn = yield* connectAppServer(options.socketPath, stateFile);
-      connections++;
-      yield* Effect.addFinalizer(() => Effect.sync(() => connections--));
-
-      return conn;
-    });
-
-    const restart = lock.withPermits(1)(
-      options.spawn
-        ? Effect.asVoid(stopAppServer({ stateFile, socketPath: options.socketPath }))
-        : Effect.fail(
-            codexError("Polaris didn't start this Codex app-server, so it can't restart it")
-          )
-    );
-
-    return { socketPath: options.socketPath, stateFile, connect, restart } satisfies AppServer;
+    return { socketPath: options.socketPath, stateFile, connect } satisfies AppServer;
   });
 
 /**

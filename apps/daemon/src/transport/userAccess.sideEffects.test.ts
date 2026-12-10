@@ -16,7 +16,7 @@ import {
 import { Effect, Layer, type Scope, Stream } from "effect";
 import { makeBenchDriver } from "../harness/bench/BenchDriver.ts";
 import type { HarnessDriver } from "../harness/HarnessDriver.ts";
-import { HarnessRpcsLive } from "../harness/HarnessRpcs.ts";
+import { HarnessModelLists, HarnessRpcsLive } from "../harness/HarnessRpcs.ts";
 import { scopedTempDir } from "../platform/tempDir.testing.ts";
 import { HostResources } from "../resources/index.ts";
 import { processIdentity } from "../resources/process.ts";
@@ -288,16 +288,26 @@ test("harness.models and harness.commands serve a socket-only process the cache 
     outcome(client["harness.commands"]({ harness: "codex", cwd: "/repo", refresh }));
 
   const result = await Effect.runPromise(
-    withCallers(HarnessRpcsLive.pipe(Layer.provide(registry)), ({ app, agent }) =>
-      Effect.gen(function* () {
-        const cold = { models: yield* models(agent, true), commands: yield* commands(agent, true) };
-        const askedCold = { ...asked };
-        const user = { models: yield* models(app, false), commands: yield* commands(app, false) };
-        // Cached now: served, and `refresh` from this caller asks nobody.
-        const warm = { models: yield* models(agent, true), commands: yield* commands(agent, true) };
+    withCallers(
+      HarnessRpcsLive.pipe(Layer.provide(HarnessModelLists.layer), Layer.provide(registry)),
+      ({ app, agent }) =>
+        Effect.gen(function* () {
+          const cold = {
+            models: yield* models(agent, true),
+            commands: yield* commands(agent, true),
+          };
 
-        return { cold, askedCold, user, warm, asked: { ...asked } };
-      })
+          const askedCold = { ...asked };
+          const user = { models: yield* models(app, false), commands: yield* commands(app, false) };
+
+          // Cached now: served, and `refresh` from this caller asks nobody.
+          const warm = {
+            models: yield* models(agent, true),
+            commands: yield* commands(agent, true),
+          };
+
+          return { cold, askedCold, user, warm, asked: { ...asked } };
+        })
     )
   );
 

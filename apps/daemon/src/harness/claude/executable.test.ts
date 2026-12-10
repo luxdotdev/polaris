@@ -3,11 +3,80 @@ import { copyFileSync, linkSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { PassThrough } from "node:stream";
-import { Schema } from "effect";
+import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { SessionId, TurnId } from "@polaris/protocol";
+import { HarnessEvent } from "../HarnessDriver.ts";
+import { makeClaudeDriver } from "./ClaudeDriver.ts";
+import { FakeClaude, holdClaudeProcess } from "./fakeClaude.ts";
 import { claudeExecutable, type Start, spawnWith } from "./executable.ts";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
 
 const SHIM = "C:\\npm\\claude.cmd";
+
+test("a timed-out Claude close confirms only after every child spawned by that query exits", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fake = new FakeClaude();
+        const driver = makeClaudeDriver({ query: fake.query, claudePath: () => process.execPath });
+
+        const session = yield* driver.open({
+          sessionId: SessionId.make("exit-receipt"),
+          cwd: process.cwd(),
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          resumeCursor: null,
+        });
+
+        expect(session.ownerExit!()).toBeUndefined();
+
+        const release = holdClaudeProcess(fake.options!);
+        yield* Effect.addFinalizer(() => Effect.sync(release));
+        const exit = session.ownerExit?.();
+
+        if (exit === undefined) throw new Error("no receipt for the spawned Claude process");
+        const proof = yield* Effect.forkChild(exit);
+        const releaseSecond = holdClaudeProcess(fake.options!);
+        yield* Effect.addFinalizer(() => Effect.promise(releaseSecond));
+
+        const ended = yield* Effect.forkChild(
+          session.events.pipe(Stream.filter(HarnessEvent.$is("Exited")), Stream.runHead)
+        );
+
+        yield* session.sendTurn({
+          turnId: TurnId.make("delayed"),
+          prompt: "Wait",
+          attachments: [],
+          model: null,
+          effort: null,
+        });
+        expect(yield* session.closeIfExclusive!(Effect.succeed(false))).toBe(false);
+        expect(fake.closed).toBe(false);
+        const began = Deferred.makeUnsafe<void>();
+
+        const closing = yield* Effect.forkChild(
+          session.closeIfExclusive!(Deferred.succeed(began, undefined).pipe(Effect.as(true))).pipe(
+            Effect.uninterruptible
+          )
+        );
+
+        yield* Deferred.await(began);
+        yield* TestClock.adjust("6 seconds");
+        expect(yield* Fiber.join(closing)).toBe(false);
+        expect(fake.closed).toBe(true);
+        expect(proof.pollUnsafe()).toBeUndefined();
+        expect(ended.pollUnsafe()).toBeUndefined();
+        yield* Effect.promise(release);
+        expect(proof.pollUnsafe()).toBeUndefined();
+        yield* Effect.promise(releaseSecond);
+        yield* Fiber.join(proof);
+        expect(yield* Fiber.join(ended)).toMatchObject({ value: { error: null } });
+        expect(yield* session.closeIfExclusive!(Effect.succeed(true))).toBe(true);
+      })
+    ).pipe(Effect.provide(TestClock.layer()))
+  ));
 
 test.each([
   {

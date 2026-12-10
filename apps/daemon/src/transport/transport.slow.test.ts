@@ -256,6 +256,13 @@ const bridgeHost = (dir: string) =>
     }),
   });
 
+const startLogServer = (log: Log) =>
+  startServer({
+    ...serverOptions(home),
+    handlers: testHandlers(log),
+    capabilities: ["files.read", "attachments.stage"],
+  });
+
 const waitFor = (conn: HostConnection, predicate: (s: ConnectionStatus) => boolean) =>
   conn.changes.pipe(
     Stream.filter(predicate),
@@ -317,11 +324,7 @@ describe("transport", () => {
     const reason = await run(
       Effect.gen(function* () {
         const log = yield* makeLog;
-        yield* startServer({
-          ...serverOptions(home),
-          handlers: testHandlers(log),
-          capabilities: ["files.read", "attachments.stage"],
-        });
+        yield* startLogServer(log);
         const conn = yield* localHost(home);
         const session = yield* conn.awaitSession;
 
@@ -388,11 +391,7 @@ describe("transport", () => {
     const result = await run(
       Effect.gen(function* () {
         const log = yield* makeLog;
-        yield* startServer({
-          ...serverOptions(home),
-          handlers: testHandlers(log),
-          capabilities: ["files.read", "attachments.stage"],
-        });
+        yield* startLogServer(log);
         const conn = yield* localHost(home);
         const session = yield* conn.awaitSession;
 
@@ -457,11 +456,7 @@ describe("transport", () => {
       Effect.gen(function* () {
         const log = yield* makeLog;
 
-        const server = yield* startServer({
-          ...serverOptions(home),
-          handlers: testHandlers(log),
-          capabilities: ["files.read", "attachments.stage"],
-        });
+        const server = yield* startLogServer(log);
 
         const conns = yield* Effect.forEach(Array.from({ length: 6 }), (_, i) =>
           localHost(home, { key: `c${i}` })
@@ -573,17 +568,13 @@ describe("transport", () => {
     expect(result.lastSeen.every((at) => at !== null)).toBe(true);
   }, 20_000);
 
-  test("a late subscriber paints from the cache first", async () => {
+  test("after the upstream goes idle, a subscriber paints from the cache before catching up", async () => {
     const first = await run(
       Effect.gen(function* () {
         const log = yield* makeLog;
 
         for (let i = 0; i < 3; i++) yield* log.append;
-        yield* startServer({
-          ...serverOptions(home),
-          handlers: testHandlers(log),
-          capabilities: ["files.read", "attachments.stage"],
-        });
+        yield* startLogServer(log);
         const conn = yield* localHost(home);
         yield* conn.subscribeHost.pipe(Stream.take(2), Stream.runDrain);
         yield* log.append;
@@ -593,19 +584,47 @@ describe("transport", () => {
       })
     );
 
-    expect(first.map((i) => i._tag)).toEqual(["Snapshot", "Synchronized", "Event"]);
-    expect(first.map((i) => Number(sequenceOf(i)))).toEqual([3, 3, 4]);
+    expect(first.map((i) => i._tag)).toEqual(["Snapshot", "Event", "Synchronized"]);
+    expect(first.map((i) => Number(sequenceOf(i)))).toEqual([3, 4, 4]);
+  }, 10_000);
+
+  test("a subscriber joining a live upstream replays its snapshot and synchronization", async () => {
+    const opens: Array<number | null> = [];
+
+    const first = await run(
+      Effect.gen(function* () {
+        const log = yield* makeLog;
+        yield* log.append;
+        yield* startLogServer({
+          ...log,
+          subscribeHost(after) {
+            opens.push(after);
+
+            return log.subscribeHost(after);
+          },
+        });
+        const conn = yield* localHost(home);
+
+        // Subscribe inside the first subscriber's handler so the upstream stays live.
+        return yield* conn.subscribeHost.pipe(
+          Stream.filter(HostStreamItem.isAnyOf(["Synchronized"])),
+          Stream.mapEffect(() => conn.subscribeHost.pipe(Stream.take(2), Stream.runCollect)),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow)
+        );
+      })
+    );
+
+    expect(first.map((i) => i._tag)).toEqual(["Snapshot", "Synchronized"]);
+    expect(first.map((i) => Number(sequenceOf(i)))).toEqual([1, 1]);
+    expect(opens).toEqual([null]);
   }, 10_000);
 
   test("session streams surface NotFound", async () => {
     const error = await run(
       Effect.gen(function* () {
         const log = yield* makeLog;
-        yield* startServer({
-          ...serverOptions(home),
-          handlers: testHandlers(log),
-          capabilities: ["files.read", "attachments.stage"],
-        });
+        yield* startLogServer(log);
         const conn = yield* localHost(home);
 
         return yield* conn

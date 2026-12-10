@@ -42,9 +42,18 @@ export interface ComposerContext {
   readonly canSteer: boolean;
 }
 
-/** The first open question, when every open request is a question (else null). */
-export const openQuestion = (pending: ReadonlyArray<ApprovalRequest>): RequestId | null =>
-  pending.length > 0 && pending.every((r) => r.kind === "question")
+/**
+ * The first open question, when every open request is this session's question (else null). A
+ * Polaris Subagent's question is answered on its card, which sends it to the Subagent's session.
+ */
+export const openQuestion = (
+  pending: ReadonlyArray<ApprovalRequest>,
+  sessionId: SessionId
+): RequestId | null =>
+  pending.length > 0 &&
+  pending.every(
+    (r) => r.kind === "question" && r.sessionId === sessionId && r.subagent === undefined
+  )
     ? (pending[0]?.id ?? null)
     : null;
 

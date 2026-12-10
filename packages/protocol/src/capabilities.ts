@@ -160,6 +160,10 @@ export const Capability = Schema.Literals([
    * is sent to every Client (the request must still be answered); one without it ignores it.
    */
   "session.subagents",
+  /** Polaris Subagent links, roster, approval attribution and the `SubagentsReported` trigger (ADR 0143). */
+  "session.polaris-subagents",
+  /** SessionChildStopChanged: a Polaris Subagent awaiting native Stop confirmation. */
+  "session.child-stop",
   /** Live background task snapshots and SessionBackgroundTasksChanged events. */
   "session.background-tasks",
   /** `session.turns`: older Turns a page at a time. */

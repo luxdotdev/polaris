@@ -14,7 +14,7 @@ import {
   ListModels,
   NotFound,
 } from "@polaris/protocol";
-import { Clock, Effect } from "effect";
+import { Clock, Context, Effect, Layer } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { lacksUserAccess } from "../userAccess/index.ts";
 import { HarnessRegistry } from "../services.ts";
@@ -103,10 +103,18 @@ export const makeModelLists = Effect.gen(function* () {
   });
 });
 
-/** Requires `HarnessRegistry`. */
+/** One account-aware cache for the Host's RPC and Polaris MCP. */
+export class HarnessModelLists extends Context.Service<
+  HarnessModelLists,
+  Effect.Success<typeof makeModelLists>
+>()("polaris/daemon/harness/ModelLists") {
+  static readonly layer = Layer.effect(HarnessModelLists, makeModelLists);
+}
+
+/** Requires `HarnessRegistry` and its model cache. */
 export const HarnessRpcsLive = HarnessRpcs.toLayer(
   Effect.gen(function* () {
-    const models = yield* makeModelLists;
+    const models = yield* HarnessModelLists;
     const commands = yield* commandLists;
 
     // Without user access a caller is served the cache alone (ADR 0114).

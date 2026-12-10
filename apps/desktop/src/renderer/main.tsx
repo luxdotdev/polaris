@@ -209,11 +209,11 @@ connectSelfTraces(window.polaris, actionTraces.active);
 window.polaris.onAppEvent((event) => {
   if (event.kind === "command") commands.run(event.id);
   else if (event.kind === "needs-you")
-    onNeedsYouEvent(event, navigation.actions, (hostKey, sessionId, requestId) =>
-      connection.store
-        .getState()
-        .hostModels[hostKey]?.sessions.get(sessionId)
-        ?.pendingApprovals.find((r) => r.id === requestId)
+    onNeedsYouEvent(
+      event,
+      navigation.actions,
+      (hostKey, sessionId) =>
+        connection.store.getState().hostModels[hostKey]?.sessions.get(sessionId)?.pendingApprovals
     );
   else if (event.kind === "open-pull") onOpenPullEvent(event.pull, navigation.actions);
   else if (event.kind === "open-review") onOpenReviewEvent(event.target, navigation.actions);

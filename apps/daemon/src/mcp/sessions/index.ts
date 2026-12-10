@@ -84,7 +84,10 @@ import type { CommandRejected, NotFound, NotGranted } from "@polaris/protocol";
 
 export { StartRefusal } from "./placement.ts";
 
+import type { SubagentSessions } from "../../subagents/spawn/index.ts";
+
 export interface SessionTools {
+  readonly subagent?: SubagentSessions;
   readonly control?: (
     caller: SessionId,
     input: SessionControlInput,

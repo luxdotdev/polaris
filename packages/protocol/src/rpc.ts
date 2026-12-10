@@ -168,7 +168,7 @@ export class SessionSummary extends Schema.Class<SessionSummary>("SessionSummary
   pendingApprovals: Schema.Array(ApprovalRequest),
   quietLead: Schema.optionalKey(Schema.Boolean),
   lastTurnPreview: Schema.NullOr(Schema.String),
-  /** Subagents still working, for Clients that announced `session.subagents`. */
+  /** The live roster (`session.subagents`); `Subagent.source` distinguishes Polaris entries. */
   subagents: addedArray(Subagent),
   /**
    * Unseen (ADR 0140): when the Turn that made it Unseen ended; null once seen on any Client.
@@ -196,7 +196,11 @@ export const HostStreamItem = Schema.TaggedUnion({
     resources: Schema.optionalKey(Schema.Array(HostResource)),
     resourceLeases: Schema.optionalKey(Schema.Array(ResourceLease)),
   },
-  Event: { envelope: EventEnvelope },
+  Event: {
+    envelope: EventEnvelope,
+    /** Display target for a Polaris Subagent's Approval; never the request owner. */
+    approvalSessionId: Schema.optionalKey(SessionId),
+  },
   /** The Desktop App forwards this from a Teammate’s session stream, never from subscribeHost. */
   SessionAttention: SessionAttentionFields,
   /** Everything up to now has been sent; later items are live. */

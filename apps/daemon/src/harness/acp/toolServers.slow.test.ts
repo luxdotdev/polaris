@@ -265,7 +265,9 @@ test("Antigravity CLI gets every server behind one polaris gateway entry, and a 
     "describe",
     "call",
   ]);
-  expect(outcome.call.result.content[0]?.text).toBe("#1 polaris_desktop.list_apps: ok");
+  expect(outcome.call.result.content[0]?.text).toMatch(
+    /^#1 polaris_desktop\.list_apps: ok \[\d+\]$/
+  );
   expect(outcome.call.result.content[1]?.text).toContain("TextEdit");
   expect(calls.some((args) => args.includes("list-apps"))).toBe(true);
 });

@@ -3,6 +3,7 @@
  * target in a well, the scope, Deny and Approve, and the Host that remembers it. A Needs You.
  * Every view of one request shares its scope and shows a decision made in any of them.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { ApprovalDecision, ApprovalRequest } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useShownApproval } from "../../../shell/approvalInView.ts";
@@ -46,18 +47,19 @@ export const DataSourceApprovalCard = ({
   hostLabel,
   alreadyApproved,
 }: DataSourceApprovalCardProps) => {
-  const scope = useApprovalScope(request.id);
-  const decided = useDecidedHere(request.id);
-  const shownRef = useShownApproval(request.id);
+  const key = hostApprovalKey(hostKey, request);
+  const scope = useApprovalScope(key);
+  const decided = useDecidedHere(key);
+  const shownRef = useShownApproval(key);
 
   const decide = (decision: ApprovalDecision) =>
     void send({ hostKey, sessionId: request.sessionId, request }, decision);
 
   // Approved already, the request only holds the agent up: answering it lets it go on.
   useEffect(() => {
-    if (alreadyApproved && decided === null && settleOnce(request.id))
+    if (alreadyApproved && decided === null && settleOnce(key))
       void send({ hostKey, sessionId: request.sessionId, request }, approveDecision("target"));
-  }, [alreadyApproved, decided, hostKey, request]);
+  }, [alreadyApproved, decided, hostKey, key, request]);
 
   return (
     <ApprovalFrame
@@ -79,7 +81,7 @@ export const DataSourceApprovalCard = ({
         }))}
         value={scope}
         disabled={decided !== null}
-        onChange={(s) => setApprovalScope(request.id, s)}
+        onChange={(s) => setApprovalScope(key, s)}
       />
       <ApprovalNote>{DATA_APPROVAL_FOOTNOTE}</ApprovalNote>
     </ApprovalFrame>

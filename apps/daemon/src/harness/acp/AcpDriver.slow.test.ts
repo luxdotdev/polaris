@@ -832,6 +832,8 @@ describe("ACP driver", () => {
     await run(first.session.sendTurn(turn("t-1")));
     const exited = await second.waitFor("Exited");
     expect(HarnessEvent.$is("Exited")(exited) && exited.error).toMatch(/copilot exited \(3\)/);
+    await first.waitFor("Exited");
+    expect(first.events.filter(HarnessEvent.$is("TurnEnded"))).toEqual([]);
 
     await agent.open();
     expect(agent.methods().filter((m) => m === "initialize")).toHaveLength(2);

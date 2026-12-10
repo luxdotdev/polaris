@@ -609,6 +609,7 @@ export const RequestInputs = {
         harness: Schema.String,
         requests: Schema.Array(
           Schema.Struct({
+            ownerSessionId: Schema.String,
             requestId: Schema.String,
             kind: ApprovalKind,
             title: Schema.String,

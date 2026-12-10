@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
-import { WorkspaceId } from "@polaris/protocol";
+import { SessionId, TurnId, WorkspaceId } from "@polaris/protocol";
 import {
+  activeSessions,
   barHosts,
   barWorkspaces,
   hiddenWorkspaces,
@@ -223,5 +224,43 @@ describe("the bar's edge fade (ENG-499)", () => {
 
   test("a subpixel remainder at the end doesn't fade", () => {
     expect(edgeFade({ offset: 599.5, view: 800, content: 1400 })).toBe("start");
+  });
+});
+
+describe("active sessions", () => {
+  test("a Polaris Subagent is never listed: it is reached through its parent (ADR 0143)", () => {
+    const model = hostModel([
+      {
+        id: "w",
+        sessions: [
+          { id: "parent", state: "idle" },
+          { id: "neon", state: "working" },
+        ],
+      },
+    ]);
+
+    const sessions = new Map(
+      [...model.sessions].map(([key, entry]) => [
+        key,
+        entry.session.id === "neon"
+          ? {
+              ...entry,
+              session: {
+                ...entry.session,
+                subagent: {
+                  parentSessionId: SessionId.make("parent"),
+                  parentTurnId: TurnId.make("t0"),
+                  name: "neon",
+                  background: true,
+                },
+              },
+            }
+          : entry,
+      ])
+    );
+
+    expect(activeSessions({ ...model, sessions }).map((e) => e.session.id)).toEqual([
+      SessionId.make("parent"),
+    ]);
   });
 });

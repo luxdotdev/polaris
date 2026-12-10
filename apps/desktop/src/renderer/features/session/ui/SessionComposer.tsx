@@ -150,7 +150,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
     state: session.state,
     lastTurn: lastTurn?.status ?? null,
     pendingApprovals: model.pendingApprovals.length,
-    question: openQuestion(model.pendingApprovals),
+    question: openQuestion(model.pendingApprovals, session.id),
     canSteer: hasCapability(host, "session.steer"),
   });
 
@@ -317,15 +317,15 @@ export const SessionComposer = (props: SessionComposerProps) => {
 
   /** A typed answer fills the question card's current question: "next" moves on, else it sends. */
   const answerQuestion = (requestId: RequestId): Command | "next" | null => {
-    const request = model.pendingApprovals.find((r) => r.id === requestId);
+    const request = model.pendingApprovals.find(
+      (r) => r.sessionId === session.id && r.id === requestId
+    );
 
-    const step =
-      request === undefined
-        ? null
-        : typedStep(request, questionProgress(ui, requestId), text.trim());
+    if (request === undefined) return null;
+    const step = typedStep(request, questionProgress(ui, request), text.trim());
 
     if (step === null) return null;
-    setQuestionProgress(uiKey, requestId, step.progress);
+    setQuestionProgress(uiKey, request, step.progress);
 
     if (step.kind === "next") {
       patchSessionUi(uiKey, () => ({ draft: "", attachments: [] }));

@@ -4,6 +4,7 @@
  * view, so switching back to a session paints it as it was left.
  */
 import type { DraftStatus } from "@polaris/client/continuity";
+import { approvalKey } from "../../../shared/approvalKey.ts";
 import type { AttachmentId } from "@polaris/protocol";
 import type { QuestionProgress } from "@polaris/ui";
 import { useStore } from "zustand";
@@ -51,7 +52,7 @@ export interface SessionUi {
   /** The waiting message ↑ took into the draft to edit (`model/recall.ts`); null when none. */
   readonly recall: Recallable | null;
   /** The open question card's progress, shared with the composer, which answers its question. */
-  readonly question: { readonly requestId: string; readonly progress: QuestionProgress } | null;
+  readonly question: { readonly approvalKey: string; readonly progress: QuestionProgress } | null;
   /** The Turn whose fan-out suggestion the user closed (ENG-1138); null when none. */
   readonly fanOutDismissed: string | null;
 }
@@ -140,6 +141,23 @@ export const patchOutgoing = (
     outbox: outbox.map((e) => (e.id === id ? { ...e, ...patch(e) } : e)),
   }));
 
+/**
+ * Takes a failed entry for one retry: patched at once, so a second click finds it no longer
+ * failed. False when it isn't failed (already retrying, or gone).
+ */
+export const claimFailed = (
+  key: string,
+  id: string,
+  patch: Partial<Outgoing<StagedAttachment>>
+): boolean => {
+  const entry = (store.getState()[key] ?? EMPTY).outbox.find((e) => e.id === id);
+
+  if (entry?.status !== "failed") return false;
+  patchOutgoing(key, id, () => patch);
+
+  return true;
+};
+
 export const dropOutgoing = (key: string, id: string) =>
   patchSessionUi(key, ({ outbox }) => ({ outbox: outbox.filter((e) => e.id !== id) }));
 
@@ -158,8 +176,16 @@ export const onDraftChange = (listener: (key: string, draft: string) => void) =>
   });
 
 /** The question card's progress for this request; null before the user answered any of it. */
-export const questionProgress = (ui: SessionUi, requestId: string): QuestionProgress | null =>
-  ui.question?.requestId === requestId ? ui.question.progress : null;
+type QuestionIdentity = Parameters<typeof approvalKey>[0];
 
-export const setQuestionProgress = (key: string, requestId: string, progress: QuestionProgress) =>
-  patchSessionUi(key, () => ({ question: { requestId, progress } }));
+export const questionProgress = (
+  ui: SessionUi,
+  request: QuestionIdentity
+): QuestionProgress | null =>
+  ui.question?.approvalKey === approvalKey(request) ? ui.question.progress : null;
+
+export const setQuestionProgress = (
+  key: string,
+  request: QuestionIdentity,
+  progress: QuestionProgress
+) => patchSessionUi(key, () => ({ question: { approvalKey: approvalKey(request), progress } }));

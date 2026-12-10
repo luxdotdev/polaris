@@ -13,6 +13,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { backfillTurnFields } from "./turnFields.backfill.ts";
 import { backfillUserTurns } from "./userTurns.backfill.ts";
+import { addProvisionalSubagentReceipts, createSubagentReports } from "./subagentReports.ts";
 
 const init = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -288,6 +289,30 @@ const unseen = Effect.gen(function* () {
   yield* sql`ALTER TABLE sessions ADD COLUMN unseen_since TEXT`;
 });
 
+const pendingApprovalsBySession = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const [requestId] = yield* sql<{ pk: number }>`
+    SELECT pk FROM pragma_table_info('pending_approvals') WHERE name = 'request_id'`;
+
+  if (requestId?.pk === 2) return;
+
+  yield* sql`
+    CREATE TABLE pending_approvals_rekeyed (
+      session_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      data TEXT NOT NULL,
+      PRIMARY KEY (session_id, request_id)
+    )
+  `;
+  yield* sql`
+    INSERT INTO pending_approvals_rekeyed (session_id, request_id, data)
+    SELECT session_id, request_id, data FROM pending_approvals ORDER BY rowid
+  `;
+  yield* sql`DROP TABLE pending_approvals`;
+  yield* sql`ALTER TABLE pending_approvals_rekeyed RENAME TO pending_approvals`;
+});
+
 export const migrations = SqliteMigrator.fromRecord({
   "0001_event_store": init,
   "0002_subagents": subagents,
@@ -305,6 +330,9 @@ export const migrations = SqliteMigrator.fromRecord({
   "0012_vulnerabilities": vulnerabilities,
   "0013_private_memory": privateMemory,
   "0014_unseen": unseen,
+  "0015_polaris_subagent_reports": createSubagentReports,
+  "0016_provisional_subagent_receipts": addProvisionalSubagentReceipts,
+  "0017_pending_approvals_by_session": pendingApprovalsBySession,
 });
 
 export const MigrationsLayer = SqliteMigrator.layer({ loader: migrations });

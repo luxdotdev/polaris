@@ -61,7 +61,7 @@ test("a cached tool call succeeds while an unrelated refresh fails", async () =>
   expect(await called).toEqual({
     isError: false,
     content: [
-      { type: "text", text: "#1 polaris.status: ok" },
+      { type: "text", text: "#1 polaris.status: ok [15]" },
       { type: "text", text: "status is ready" },
     ],
   });

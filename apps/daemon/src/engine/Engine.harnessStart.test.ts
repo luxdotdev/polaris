@@ -1,9 +1,9 @@
 /** A Harness that never opens, or crashes opening, fails its session instead of leaving it Starting. */
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { Command, SessionId, SessionPlacement } from "@polaris/protocol";
-import { Duration, Effect, Layer } from "effect";
-import type { HarnessDriver } from "../harness/HarnessDriver.ts";
+import { BackgroundTask, Command, SessionId, SessionPlacement } from "@polaris/protocol";
+import { Deferred, Duration, Effect, Layer } from "effect";
+import { HarnessError, HarnessEvent, type HarnessDriver } from "../harness/HarnessDriver.ts";
 import { Checkpoints } from "../services.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import { Engine } from "./Engine.ts";
@@ -17,6 +17,7 @@ import {
   makeFakes,
   tempDir,
   waitFor,
+  waitUntil,
 } from "./testing.ts";
 
 type Env = Engine | EventStore;
@@ -97,4 +98,151 @@ test.each<[string, () => FakeDriver, Layer.Layer<Checkpoints> | undefined, strin
 
   expect(record.session.lastError).toBe(lastError);
   expect(record.turns[0]!.status).toBe("failed");
+});
+
+test.each([false, true])(
+  "Stop while opening ends the undelivered Turn Interrupted (open fails: %s)",
+  async (rejects) => {
+    const sessionId = SessionId.make("s-stop-opening");
+    const fake = makeFakeDriver("codex", { sharedServer: () => true });
+    const opening = Deferred.makeUnsafe<void>();
+    const resume = Deferred.makeUnsafe<void>();
+
+    const driver = withOpen(fake, (options) =>
+      Deferred.succeed(opening, undefined).pipe(
+        Effect.andThen(Deferred.await(resume)),
+        Effect.andThen(
+          rejects
+            ? new HarnessError({ harness: "codex", message: "open failed" })
+            : fake.driver.open(options)
+        )
+      )
+    );
+
+    await run(
+      engineLayer({
+        filename: join(tempDir(), "state.sqlite"),
+        fakes: makeFakes(),
+        drivers: [driver],
+        interruptGrace: Duration.millis(50),
+      }),
+      Effect.gen(function* () {
+        yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
+        const model = yield* waitFor((m) => m.workspaces.size === 1);
+        yield* dispatch(
+          Command.cases.StartSession.make({
+            sessionId,
+            workspaceId: [...model.workspaces.keys()][0]!,
+            harness: "codex",
+            placement: SessionPlacement.cases.InPlace.make({}),
+            permissionMode: "supervised",
+            model: null,
+            effort: null,
+            prompt: "Do not send this prompt",
+            attachments: [],
+          })
+        );
+        yield* Deferred.await(opening);
+        const before = yield* waitFor((m) => m.sessions.has(sessionId));
+        const turnId = before.sessions.get(sessionId)!.turns[0]!.id;
+        yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
+        yield* Deferred.succeed(resume, undefined);
+
+        const settled = yield* waitFor((m) => {
+          const turn = m.sessions.get(sessionId)?.turns[0];
+
+          return turn?.status !== "working" || turn.interruptUnconfirmedAt != null;
+        });
+
+        const record = settled.sessions.get(sessionId)!;
+        expect(record.session.state).toBe("dormant");
+        expect(record.turns).toHaveLength(1);
+        expect(record.turns[0]).toMatchObject({ id: turnId, status: "interrupted" });
+        expect(record.turns[0]?.interruptRequestedAt).not.toBeNull();
+        expect(record.turns[0]?.interruptUnconfirmedAt ?? null).toBeNull();
+
+        if (rejects) expect(fake.latest(sessionId)).toBeUndefined();
+        else {
+          expect(fake.latest(sessionId)?.turns).toEqual([]);
+          expect(fake.latest(sessionId)?.interrupts).toBe(0);
+        }
+      })
+    );
+  }
+);
+
+test("Stop before reusing a Harness ends only the undelivered Turn and keeps background work attached", async () => {
+  const sessionId = SessionId.make("s-stop-before-reuse");
+  const fake = makeFakeDriver("codex", { sharedServer: () => true });
+  const preparing = Deferred.makeUnsafe<void>();
+  const resume = Deferred.makeUnsafe<void>();
+  let blockCapture = false;
+  const task = new BackgroundTask({ id: "watcher", kind: "command", description: "Watch files" });
+  await run(
+    engineLayer({
+      filename: join(tempDir(), "state.sqlite"),
+      fakes: makeFakes(),
+      drivers: [fake],
+      interruptGrace: Duration.millis(50),
+      checkpoints: Layer.succeed(Checkpoints)({
+        capture: ({ label }) =>
+          blockCapture && label === "before"
+            ? Deferred.succeed(preparing, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.as(null)
+              )
+            : Effect.succeed(null),
+      }),
+    }),
+    Effect.gen(function* () {
+      yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
+      const model = yield* waitFor((m) => m.workspaces.size === 1);
+      yield* dispatch(
+        Command.cases.StartSession.make({
+          sessionId,
+          workspaceId: [...model.workspaces.keys()][0]!,
+          harness: "codex",
+          placement: SessionPlacement.cases.InPlace.make({}),
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          prompt: "Start the watcher",
+          attachments: [],
+        })
+      );
+      yield* waitUntil(() => fake.latest(sessionId)?.turns.length === 1);
+      const harness = fake.latest(sessionId)!;
+      const first = harness.turns[0]!.turnId;
+      harness.emit(
+        HarnessEvent.BackgroundTasksChanged({ tasks: [task] }),
+        HarnessEvent.TurnEnded({ turnId: first, status: "completed", error: null })
+      );
+      yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "idle");
+      blockCapture = true;
+      yield* dispatch(
+        Command.cases.SendTurn.make({ sessionId, prompt: "Skip this", attachments: [] })
+      );
+      yield* Deferred.await(preparing);
+      const before = yield* waitFor((m) => m.sessions.get(sessionId)?.turns.length === 2);
+      const second = before.sessions.get(sessionId)!.turns[1]!.id;
+      yield* dispatch(Command.cases.Interrupt.make({ sessionId }));
+      yield* Deferred.succeed(resume, undefined);
+
+      const settled = yield* waitFor((m) => {
+        const turn = m.sessions.get(sessionId)?.turns[1];
+
+        return turn?.status === "interrupted" || turn?.interruptUnconfirmedAt != null;
+      });
+
+      const record = settled.sessions.get(sessionId)!;
+      expect(record.turns.map(({ id, status }) => ({ id, status }))).toEqual([
+        { id: first, status: "completed" },
+        { id: second, status: "interrupted" },
+      ]);
+      expect(record.session.backgroundTasks).toEqual([task]);
+      expect(harness.closed).toBe(false);
+      expect(harness.turns.map((turn) => turn.turnId)).toEqual([first]);
+      expect(harness.interrupts).toBe(0);
+    })
+  );
 });

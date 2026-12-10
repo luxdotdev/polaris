@@ -5,14 +5,16 @@
  * own transcript, grouped the same way, and its final report.
  */
 import { CheckIcon, cn, DisclosureChevron, PixelFailedIcon } from "@polaris/ui";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { chooseCollapse, initialOpen } from "../model/collapse.ts";
 import { formatElapsed } from "../model/format.ts";
 import { summaryText } from "../model/gitClauses.ts";
+import type { ItemView } from "../model/items.ts";
 import type { Entry } from "../model/runs.ts";
-import type { SubagentCard } from "../model/subagents.ts";
-import { useElapsed } from "../hooks.ts";
+import { feedStill, type SubagentCard } from "../model/subagents.ts";
+import { useElapsed, useHostAway } from "../hooks.ts";
 import { type Hue, Item, LiveMark, WELL } from "./items.tsx";
+import { StillContext } from "./marks.tsx";
 import { DesktopRunRow } from "./computerUse/DesktopRunRow.tsx";
 import { LiveWell } from "./liveWell.tsx";
 import { Markdown } from "./markdown/index.tsx";
@@ -20,6 +22,9 @@ import { useSessionTarget } from "./polarisTool/target.ts";
 import { SummaryLine } from "./runSummary.tsx";
 import { SourcesPill } from "./sources.tsx";
 import { StopSubagent } from "./subagentStop.tsx";
+import { SubagentByline } from "./subagentByline.tsx";
+import { WithPolarisCard } from "./polarisCard.tsx";
+import { polarisSource, subagentHarness, subagentName } from "../model/polarisSubagent.ts";
 
 /** Open or closed, remembered per row across the virtualized list's unmounts. */
 const useOpen = (key: string) => {
@@ -44,7 +49,11 @@ export interface EntryContext {
   readonly onOpenFile?: ((path: string) => void) | undefined;
   /** Opens a Subagent in Output's Subagent tab, or at its report; absent where it shows there. */
   readonly onOpenSubagent?: (subagentId: string, at?: "report") => void;
+  /** Draws a message the user sent; absent where the conversation's own rows draw them. */
+  readonly renderUser?: ((item: UserItem) => ReactNode) | undefined;
 }
+
+export type UserItem = Extract<ItemView, { readonly kind: "user" }>;
 
 type Context = EntryContext;
 
@@ -96,7 +105,7 @@ const STATUS_LABEL = {
 const StatusMark = ({ card, hue }: { card: SubagentCard; hue: Hue }) => {
   switch (card.subagent.status) {
     case "working":
-      return <LiveMark hue={hue} />;
+      return <LiveMark hue={hue} still={feedStill(card.feed)} />;
     case "completed":
       return <CheckIcon size={14} className="text-text-subtle shrink-0" />;
     case "failed":
@@ -107,7 +116,7 @@ const StatusMark = ({ card, hue }: { card: SubagentCard; hue: Hue }) => {
 
 const Elapsed = ({ card }: { card: SubagentCard }) => {
   const { startedAt, endedAt, status } = card.subagent;
-  const running = useElapsed(startedAt, status === "working");
+  const running = useElapsed(startedAt, status === "working" && !feedStill(card.feed));
   const ms = endedAt === null ? running : Date.parse(endedAt) - Date.parse(startedAt);
 
   return (
@@ -140,11 +149,25 @@ export const SubagentTranscript = ({
     {card.entries.map((entry) => (
       <EntryView key={entryId(entry)} entry={entry} ctx={ctx} />
     ))}
-    {card.entries.length === 0 && card.report === null ? (
-      <p className="text-caption text-text-subtle">Nothing yet</p>
-    ) : null}
+    {card.entries.length === 0 && card.report === null ? <FeedNote card={card} /> : null}
   </>
 );
+
+/** Why a transcript shows nothing: its feed still loading, its Host away, or nothing done yet. */
+const FeedNote = ({ card }: { readonly card: SubagentCard }) => {
+  const target = useSessionTarget();
+  const { away } = useHostAway(target?.hostKey ?? "");
+
+  const note = { loading: "Loading its transcript", away, empty: null, live: null, stale: null }[
+    card.feed ?? "live"
+  ];
+
+  return (
+    <p className="text-caption text-text-subtle" data-testid="subagent-feed-note">
+      {note ?? "Nothing yet"}
+    </p>
+  );
+};
 
 /** Its final report, once it has one. */
 export const SubagentReport = ({
@@ -169,7 +192,7 @@ const OpenAction = ({
   onOpen: Context["onOpenSubagent"];
 }) => {
   if (onOpen === undefined) return null;
-  const agent = card.subagent.agent ?? "subagent";
+  const agent = subagentName(card.subagent);
   const report = card.subagent.status !== "working" && card.report !== null;
 
   return (
@@ -191,12 +214,19 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
   const onOpen = ctx.onOpenSubagent;
   const target = useSessionTarget();
   const stoppable = target !== null && subagent.status === "working";
+  const name = subagentName(subagent);
+  const own = { ...ctx, hue: subagentHarness(subagent, ctx.hue) };
 
   return (
     <div
-      className={cn(WELL, "flex flex-col overflow-clip")}
+      className={cn(
+        WELL,
+        "flex flex-col overflow-clip",
+        feedStill(card.feed) && "opacity-(--opacity-dimmed)"
+      )}
       data-testid="subagent"
       data-status={subagent.status}
+      data-feed={card.feed ?? "live"}
     >
       {/* The hover fill spans the header and its activity line; the button's ::after covers both. */}
       <div className="hover:bg-fill-hover relative flex flex-col" data-testid="subagent-head">
@@ -210,13 +240,12 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
               onOpen === undefined && !stoppable && "pr-3"
             )}
           >
-            <StatusMark card={card} hue={ctx.hue} />
-            <span className="text-caption text-text-default shrink-0 font-medium">
-              {subagent.agent ?? "Subagent"}
-            </span>
+            <StatusMark card={card} hue={own.hue} />
+            <span className="text-caption text-text-default shrink-0 font-medium">{name}</span>
             <span className="text-body text-text-subtle min-w-0 flex-1 truncate">
               {subagent.title}
             </span>
+            <SubagentByline subagent={subagent} className="max-w-[35%]" />
             <Elapsed card={card} />
             {subagent.status === "working" ? null : (
               <span className="text-caption text-text-subtle shrink-0">
@@ -231,7 +260,8 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
                 <StopSubagent
                   target={target}
                   subagentId={subagent.id}
-                  label={subagent.agent ?? "subagent"}
+                  label={name}
+                  session={polarisSource(subagent)?.sessionId ?? null}
                 />
               ) : null}
               <OpenAction card={card} onOpen={onOpen} />
@@ -252,11 +282,27 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
           className="border-hairline flex flex-col gap-1.5 border-t px-3 py-2"
           data-testid="subagent-transcript"
         >
-          <SubagentTranscript card={card} ctx={ctx} />
+          <StillContext.Provider value={feedStill(card.feed)}>
+            <SubagentTranscript card={card} ctx={own} />
+          </StillContext.Provider>
           <SubagentReport card={card} className="border-hairline mt-1.5 border-t pt-2" />
         </div>
       ) : null}
     </div>
+  );
+};
+
+/** A Polaris Subagent reads its own session for its transcript; a Harness's is already here. */
+const SubagentEntry = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
+  const target = useSessionTarget();
+  const session = polarisSource(card.subagent)?.sessionId;
+
+  if (target === null || session === undefined) return <Subagent card={card} ctx={ctx} />;
+
+  return (
+    <WithPolarisCard hostKey={target.hostKey} session={session} card={card}>
+      {(own) => <Subagent card={own} ctx={ctx} />}
+    </WithPolarisCard>
   );
 };
 
@@ -280,6 +326,9 @@ const entryId = (entry: Entry) => {
 export const EntryView = ({ entry, ctx }: { readonly entry: Entry; readonly ctx: Context }) => {
   switch (entry.kind) {
     case "item":
+      if (entry.item.kind === "user" && ctx.renderUser !== undefined)
+        return ctx.renderUser(entry.item);
+
       return (
         <Item
           item={entry.item}
@@ -307,7 +356,7 @@ export const EntryView = ({ entry, ctx }: { readonly entry: Entry; readonly ctx:
         />
       );
     case "subagent":
-      return <Subagent card={entry.card} ctx={ctx} />;
+      return <SubagentEntry card={entry.card} ctx={ctx} />;
     case "sources":
       return <SourcesPill sources={entry.sources} />;
     case "well":

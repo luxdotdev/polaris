@@ -25,6 +25,7 @@ import { messageAnchor } from "../shared/commands.ts";
 import { type MobileColours, themedStyles } from "../theme/index.ts";
 import { type ThreadRow, type TurnFacts, turnHeading } from "./rows.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { SubagentRow } from "./SubagentRow.tsx";
 import { VisualizationCard } from "../visualization/index.ts";
 
 // The arrow defers `makeStyles`, which is defined at the foot of the module.
@@ -236,6 +237,8 @@ export interface RowProps {
   readonly revised?: ReadonlySet<string>;
   /** Row keys of the Visualizations that may hold a live WebView. */
   readonly liveFrames?: ReadonlySet<string>;
+  /** The Host is away: what the thread last knew as working holds still. */
+  readonly away: boolean;
   /** A shared session's bylines and Comments; undefined in one never shared. */
   readonly sharing?: RowSharing | undefined;
 }
@@ -473,6 +476,7 @@ const RowView = ({
   revised = NONE,
   liveFrames = NONE,
   sharing,
+  away,
 }: RowProps) => {
   const styles = useStyles();
 
@@ -485,7 +489,10 @@ const RowView = ({
       );
     case "quiet":
       return (
-        <Text style={[styles.quiet, styles.turnEnd]} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+        <Text
+          style={[styles.quiet, row.ends ? styles.turnEnd : styles.opens]}
+          maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
+        >
           {row.text}
         </Text>
       );
@@ -559,6 +566,15 @@ const RowView = ({
           session={session}
         />
       );
+    case "subagent":
+      return (
+        <SubagentRow
+          line={row.subagent}
+          hostId={hostId}
+          parentHarness={session?.harness}
+          away={away}
+        />
+      );
     case "step":
       return (
         <Step
@@ -607,6 +623,7 @@ const makeStyles = (colours: MobileColours) =>
     message: { ...mobileType.callout, color: colours.textDefault },
     reply: { paddingHorizontal: 6, marginBottom: ITEM_GAP, gap: RECEIPT_GAP },
     turnEnd: { marginBottom: TURN_GAP },
+    opens: { marginBottom: ITEM_GAP },
     receipt: { ...mobileType.index, color: colours.textFaint },
     quiet: { ...mobileType.footnote, color: colours.textSubtle, paddingHorizontal: 6 },
     watch: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", minHeight: 32 },

@@ -120,6 +120,77 @@ describe("the OpenCode server", () => {
     await third.release();
   });
 
+  test("an acquire racing an exclusive close gets a new process, never a share in the retiring one", async () => {
+    const { dir, bin, stateFile } = setup();
+    const { server } = await serverIn(dir, bin);
+    const first = await lease(server);
+    const { pid } = decodeState(readFileSync(stateFile, "utf8"));
+    const nextScope = Effect.runSync(Scope.make());
+    const entered = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+
+    const begin = Effect.gen(function* () {
+      entered.resolve();
+      yield* Effect.promise(() => proceed.promise);
+
+      return true;
+    });
+
+    const closing = Effect.runPromise(first.handle.closeIfExclusive(begin));
+    await entered.promise;
+    // The exclusive closer owns admission but has not yet released the first lease.
+    const other = Effect.runPromise(server.lease.pipe(Scope.provide(nextScope)));
+    proceed.resolve();
+    const [closed, replacement] = await Promise.all([closing, other]);
+    expect(closed).toBe(true);
+    expect(alive(pid)).toBe(false);
+    expect(replacement.password).not.toBe(first.handle.password);
+    expect(decodeState(readFileSync(stateFile, "utf8")).pid).not.toBe(pid);
+    await first.release();
+    expect(await Effect.runPromise(server.running)).toBe(true);
+    await Effect.runPromise(Scope.close(nextScope, Exit.void));
+  });
+
+  test("a competing lease keeps both attachments, and a released lease cannot close its former peer", async () => {
+    const { dir, bin, stateFile } = setup();
+    const { server } = await serverIn(dir, bin);
+    const child = await lease(server);
+    const peer = await lease(server);
+    const { pid } = decodeState(readFileSync(stateFile, "utf8"));
+    expect(await Effect.runPromise(child.handle.closeIfExclusive(Effect.succeed(true)))).toBe(
+      false
+    );
+    await peer.release();
+    expect(await Effect.runPromise(peer.handle.closeIfExclusive(Effect.succeed(true)))).toBe(false);
+    expect(await Effect.runPromise(child.handle.closeIfExclusive(Effect.succeed(false)))).toBe(
+      false
+    );
+    expect(alive(pid)).toBe(true);
+    expect(await Effect.runPromise(child.handle.closeIfExclusive(Effect.succeed(true)))).toBe(true);
+    expect(alive(pid)).toBe(false);
+    await child.release();
+  });
+
+  test("a detached lease observes its owner's exit, not its own release or a replacement process", async () => {
+    const { dir, bin } = setup();
+    const { server } = await serverIn(dir, bin);
+    const first = await lease(server);
+    const peer = await lease(server);
+    let exited = false;
+
+    const proof = Effect.runPromise(first.handle.ownerExit!).then(() => {
+      exited = true;
+    });
+
+    await first.release();
+    expect(exited).toBe(false);
+    await peer.release();
+    const replacement = await lease(server);
+    await proof;
+    expect(await Effect.runPromise(server.running)).toBe(true);
+    await replacement.release();
+  });
+
   test("closing the layer's scope stops a server still leased", async () => {
     const { dir, bin, stateFile } = setup();
     const { server, close } = await serverIn(dir, bin);
@@ -163,6 +234,10 @@ describe("the OpenCode server", () => {
     expect(await Effect.runPromise(server.running)).toBe(false);
     const second = await lease(server);
     expect(second.handle.url).not.toBe(first.handle.url);
+    expect(await Effect.runPromise(first.handle.restartServer.stop)).toBe(false);
+    expect(await Effect.runPromise(first.handle.closeIfExclusive(Effect.succeed(true)))).toBe(
+      false
+    );
     await first.release();
     expect(await Effect.runPromise(server.running)).toBe(true);
     await second.release();

@@ -8,6 +8,7 @@ import {
   DomainEvent,
   MessageTarget,
   ReviewAction,
+  SessionId,
   SetConstellationStateAction,
   TurnItem,
   TaskDefinition,
@@ -33,7 +34,8 @@ import {
   ctx,
 } from "../../engine/constellation.testing.ts";
 import { decideConstellation } from "../../engine/constellation.ts";
-import { EventStore } from "../../store/EventStore.ts";
+import { CommitResult, EventStore } from "../../store/EventStore.ts";
+import { patchSession } from "../../store/patch.ts";
 import { Constellations } from "../service.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { performHandover } from "./index.ts";
@@ -415,6 +417,66 @@ test("Lead self-call queues without blocking; boundary runs one summary, then at
       expect(w.turns[1]!.prompt).toContain("Settings:");
       expect(w.turns[1]!.prompt).toContain("Existing workers continue");
       expect(w.retired).toEqual([LEAD]);
+    })
+  );
+});
+
+test("handover fences the retiring Lead's live Polaris Subagent in the Lead switch commit", async () => {
+  const w = world(":memory:", { onRun: (turn) => completeSummary(turn).pipe(Effect.orDie) });
+  await w.run(
+    Effect.gen(function* () {
+      yield* setup();
+      yield* send(LEAD);
+      const store = yield* EventStore;
+      const parentTurnId = (yield* store.model).sessions.get(LEAD)!.turns[0]!.id;
+      const childId = SessionId.make("retiring-lead-child");
+
+      const child = patchSession(session(childId), {
+        subagent: { parentSessionId: LEAD, parentTurnId, name: "watch", background: true },
+      });
+
+      yield* store.commit({
+        commandId: null,
+        decide: () => Effect.succeed([DomainEvent.cases.SessionCreated.make({ session: child })]),
+      });
+      yield* send(childId, "Work across the handover");
+      yield* finish(LEAD);
+
+      let switchEvents: ReadonlyArray<DomainEvent> = [];
+
+      const commit: EventStore["Service"]["commit"] = (options) =>
+        store.commit(options).pipe(
+          Effect.map((result) => {
+            if (CommitResult.$is("Committed")(result)) {
+              const events = result.envelopes.map(({ event }) => event);
+
+              if (events.some(ConstellationEvent.guards.LeadChanged)) switchEvents = events;
+            }
+
+            return result;
+          })
+        );
+
+      const incoming = yield* runHeader().pipe(
+        Effect.provideService(EventStore, { ...store, commit })
+      );
+
+      const archived = switchEvents
+        .filter(DomainEvent.guards.SessionStateChanged)
+        .find((e) => e.sessionId === LEAD);
+
+      expect(archived?.state).toBe("archived");
+
+      const fence = switchEvents.find((event) =>
+        Predicate.isTagged(event, "SessionChildStopChanged")
+      );
+
+      expect(fence).toMatchObject({ sessionId: childId, pending: true });
+      const model = yield* store.model;
+      expect(model.sessions.get(childId)?.turns.at(-1)?.status).toBe("working");
+      expect(w.retired).toEqual([LEAD]);
+      expect(w.turns.at(-1)?.sessionId).toBe(incoming);
+      expect(incoming).not.toBe(LEAD);
     })
   );
 });

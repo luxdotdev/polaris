@@ -78,6 +78,7 @@ import {
   writeEvent,
   writeProjection,
 } from "./projection.ts";
+import { subagentReportReads } from "./subagentReports.ts";
 
 export { type EphemeralItem, LiveItem } from "./hub.ts";
 
@@ -110,6 +111,7 @@ export class EventStore extends Context.Service<
   {
     readonly model: Effect.Effect<ReadModel>;
     readonly memoryPrivacy: MemoryPrivacyBoundary;
+    readonly subagentReports: ReturnType<typeof subagentReportReads>;
     readonly hasStartupGraphs?: (sessionId: SessionId) => boolean;
     /** Current worker assignment on a remote owner's mirror, read when committing a fresh Turn. */
     readonly setTurnAttemptSource?: (source: TurnAttemptSource) => () => void;
@@ -124,8 +126,11 @@ export class EventStore extends Context.Service<
     readonly commit: <E extends Rejection = never>(
       options: CommitOptions<E>
     ) => Effect.Effect<CommitResult, E | ServiceError>;
-    /** Successful command receipts survive the bounded Session Turn window. */
-    readonly hasCommandReceipt: (id: CommandId) => Effect.Effect<boolean, ServiceError>;
+    /** Any durable outcome suppresses duplicate preflight; other callers need successful receipts. */
+    readonly hasCommandReceipt: (
+      id: CommandId,
+      outcome?: "success" | "any"
+    ) => Effect.Effect<boolean, ServiceError>;
     /**
      * Subscribe before reading a snapshot, so nothing committed in between is
      * missed. The subscription lives as long as the scope; `filter` keeps
@@ -137,6 +142,7 @@ export class EventStore extends Context.Service<
       /** Only this session's items; cheaper than a filter, since other sessions' items skip it. */
       readonly sessionId?: SessionId;
       readonly includeConstellation?: boolean;
+      readonly includePolarisSubagents?: boolean;
       readonly filter?: (item: LiveItem) => boolean;
     }) => Effect.Effect<Stream.Stream<LiveItem>, never, Scope.Scope>;
     readonly publishEphemeral: (item: EphemeralItem) => Effect.Effect<void>;
@@ -385,6 +391,7 @@ export class EventStore extends Context.Service<
       return EventStore.of({
         model: Ref.get(modelRef),
         memoryPrivacy,
+        subagentReports: subagentReportReads(sql),
         hasStartupGraphs: (sessionId) => startupIndex.sessions.has(sessionId),
         setTurnAttemptSource: (source) => {
           mirror = source;
@@ -405,9 +412,11 @@ export class EventStore extends Context.Service<
         startupGraphs: (sessionId) =>
           Effect.map(Ref.get(modelRef), (model) => startupIndex.graphs(model, sessionId)),
         commit,
-        hasCommandReceipt: (id) =>
-          sql`SELECT command_id FROM command_receipts WHERE command_id = ${id} AND rejection IS NULL`.pipe(
-            Effect.map((rows) => rows.length > 0),
+        hasCommandReceipt: (id, outcome = "success") =>
+          sql<{
+            accepted: number;
+          }>`SELECT rejection IS NULL AS accepted FROM command_receipts WHERE command_id = ${id}`.pipe(
+            Effect.map(([row]) => row !== undefined && (outcome === "any" || row.accepted === 1)),
             Effect.mapError(storeError("read a command receipt"))
           ),
         subscribe: (options) => hub.subscribe(options),
@@ -730,7 +739,22 @@ const groupCommit = ({
           const event = envelope.event;
           const related = startupSessions(event, batch.next);
 
-          hub.publish(LiveItem.Event({ envelope, sessionId: sessionOf(event) }), related);
+          const sessionId = sessionOf(event);
+
+          const polarisParent = Predicate.isTagged(event, "SessionCreated")
+            ? event.session.subagent?.parentSessionId
+            : sessionId === null
+              ? undefined
+              : batch.next.sessions.get(sessionId)?.session.subagent?.parentSessionId;
+
+          hub.publish(
+            LiveItem.Event(
+              polarisParent === undefined
+                ? { envelope, sessionId }
+                : { envelope, sessionId, polarisParent }
+            ),
+            related
+          );
         }
 
         return outcomes;

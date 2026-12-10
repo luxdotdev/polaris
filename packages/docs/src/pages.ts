@@ -158,6 +158,22 @@ export const docGroups: readonly DocGroup[] = [
         ],
       },
       {
+        slug: "subagents",
+        title: "Subagents",
+        description:
+          "Spawn a helper on any harness and model inside a turn, watch and steer it under its parent, and get its report back.",
+        keywords: [
+          "subagent",
+          "polaris subagent",
+          "harness subagent",
+          "second opinion",
+          "moon",
+          "background",
+          "delivery",
+          "depth",
+        ],
+      },
+      {
         slug: "constellations",
         title: "Constellations",
         description:

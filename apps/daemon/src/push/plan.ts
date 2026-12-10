@@ -90,7 +90,7 @@ export interface Push {
   readonly message: PushMessage;
   readonly automatic: boolean;
   readonly need: Need;
-  /** A Secret Request's: only the owner's devices hear of it, never a Teammate's. */
+  /** Secret and Polaris Subagent requests go only to the owner's devices. */
   readonly ownerOnly?: boolean;
 }
 
@@ -253,7 +253,12 @@ const endTurn = (state: PlanState, turn: Turn, now: number): PlanState => {
   );
 };
 
-const applyEvent = (state: PlanState, event: DomainEvent, context: PlanContext): Planned => {
+const applyEvent = (
+  state: PlanState,
+  event: DomainEvent,
+  context: PlanContext,
+  approvalSessionId: string | undefined
+): Planned => {
   const now = context.now;
   const same = (next: PlanState): Planned => ({ state: next, send: [] });
 
@@ -273,7 +278,8 @@ const applyEvent = (state: PlanState, event: DomainEvent, context: PlanContext):
         same(update(state, turn.sessionId, (s) => ({ ...s, working: true, ended: null }), now)),
       TurnEnded: ({ turn }) => same(endTurn(state, turn, now)),
       ApprovalRequested: ({ request }): Planned => {
-        const session = state.sessions.get(request.sessionId);
+        const displaySessionId = approvalSessionId ?? request.sessionId;
+        const session = state.sessions.get(displaySessionId);
 
         return {
           state,
@@ -289,7 +295,7 @@ const applyEvent = (state: PlanState, event: DomainEvent, context: PlanContext):
                       requestId: request.id,
                       question: request.kind === "question",
                     }),
-                    ownerOnly: request.kind === "secret",
+                    ownerOnly: approvalSessionId !== undefined || request.kind === "secret",
                   },
                 ],
         };
@@ -412,7 +418,7 @@ export const planItem = (state: PlanState, item: HostStreamItem, context: PlanCo
       },
       SessionAttention: (): Planned => ({ state, send: [] }),
       Synchronized: (): Planned => ({ state: { ...state, synchronized: true }, send: [] }),
-      Event: ({ envelope }) => {
+      Event: ({ envelope, approvalSessionId }) => {
         const listings = foldConstellationListings(state.listings, envelope.event);
 
         const next =
@@ -420,7 +426,7 @@ export const planItem = (state: PlanState, item: HostStreamItem, context: PlanCo
             ? state
             : { ...state, listings, quietLeads: navigatedLeads(listings) };
 
-        return applyEvent(next, envelope.event, context);
+        return applyEvent(next, envelope.event, context, approvalSessionId);
       },
     })
   );
@@ -464,7 +470,7 @@ export const nextSettle = (state: PlanState): number | null => {
   return next;
 };
 
-/** A question held for Desktop presence may now belong to a Navigator. */
+/** A held question's owning session may have become a quiet Lead. */
 export const pushStillNotifies = (state: PlanState, push: Push) =>
   push.need.question !== true ||
   requestNotifies(state.quietLeads.has(push.need.sessionId), "question");

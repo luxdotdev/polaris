@@ -17,7 +17,13 @@ void mock.module("react-native", () => ({
   View: Text,
 }));
 
-void mock.module("../theme/index.ts", () => ({ useTheme: () => ({ colours }) }));
+void mock.module("../theme/index.ts", () => ({
+  themedStyles:
+    <T>(factory: (c: typeof colours) => T) =>
+    () =>
+      factory(colours),
+  useTheme: () => ({ colours }),
+}));
 
 const { SectionHeader } = await import("./SectionHeader.tsx");
 

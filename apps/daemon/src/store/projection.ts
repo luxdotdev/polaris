@@ -52,6 +52,13 @@ import {
 } from "./vulnerabilityRows.ts";
 import { EventJson } from "./eventJson.ts";
 import {
+  confirmForegroundReports,
+  queueSubagentReport,
+  receiptSubagentReports,
+  releaseForegroundReports,
+  retireSubagentReports,
+} from "./subagentReports.ts";
+import {
   emptyModel,
   RECENT_TURNS,
   type ReadModel,
@@ -141,6 +148,7 @@ const SESSION_TABLES = [
   "turns",
   "pending_approvals",
   "subagents",
+  "subagent_reports",
   "session_reads",
   "session_drafts",
   "origin_fingerprints",
@@ -231,7 +239,8 @@ const withdrawnRequest = (event: {
 }) =>
   sessionRow(
     event.sessionId,
-    ({ sql }) => sql`DELETE FROM pending_approvals WHERE request_id = ${event.requestId}`
+    ({ sql }) =>
+      sql`DELETE FROM pending_approvals WHERE session_id = ${event.sessionId} AND request_id = ${event.requestId}`
   );
 
 const subagentRow = (subagent: Subagent) =>
@@ -417,7 +426,10 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
         },
   SessionStartLimitChanged: (event) => sessionRow(event.sessionId),
   HostSessionStartLimitChanged: () => () => Effect.void,
-  SessionStateChanged: (event) => sessionRow(event.sessionId),
+  SessionStateChanged: ({ sessionId, state }) =>
+    sessionRow(sessionId, ({ sql }) =>
+      state === "archived" ? retireSubagentReports(sql, sessionId) : Effect.void
+    ),
   SessionRenamed: (event) => sessionRow(event.sessionId),
   SessionPinned: (event) => sessionRow(event.sessionId),
   SessionSeenChanged: (event) => sessionRow(event.sessionId),
@@ -429,6 +441,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
   SessionContextUsed: (event) => sessionRow(event.sessionId),
   SessionCompacted: (event) => sessionRow(event.sessionId),
   SessionReplySuggested: (event) => sessionRow(event.sessionId),
+  SessionChildStopChanged: (event) => sessionRow(event.sessionId),
   SessionBackgroundTasksChanged: (event) => sessionRow(event.sessionId),
   SessionNotified: () => () => Effect.void,
   SessionBackgroundCommandFailed: () => () => Effect.void,
@@ -446,8 +459,28 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
           ? Effect.void
           : commentRows(turn.sessionId, turn.commentIds)(target),
         leftQueueRow(turn)(target),
+        receiptSubagentReports(target.sql, turn),
       ]),
-  TurnEnded: ({ turn }) => turnRow(turn),
+  TurnEnded:
+    ({ turn }) =>
+    (target) => {
+      const link = target.after.sessions.get(turn.sessionId)?.session.subagent;
+
+      const parent =
+        link === undefined ? undefined : target.after.sessions.get(link.parentSessionId);
+
+      const write = turnRow(turn)(target).pipe(
+        Effect.andThen(releaseForegroundReports(target.sql, turn))
+      );
+
+      return parent === undefined || parent.session.state === "archived"
+        ? write
+        : write.pipe(
+            Effect.andThen(
+              queueSubagentReport(target.sql, turn, parent.session.id, target.envelope.sequence)
+            )
+          );
+    },
   InterruptRequested: (event) =>
     sessionRow(event.sessionId, ({ sql, after }) =>
       upsertTurn(sql, turnIn(after, event.sessionId, event.turnId))
@@ -473,7 +506,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
 
       // A reply sets its Turn's preview (`recordReply` in model.ts).
       return replyText(event) === null
-        ? item
+        ? item.pipe(Effect.andThen(confirmForegroundReports(sql, event)))
         : Effect.all([item, upsertTurn(sql, turnIn(after, event.sessionId, event.turnId))]);
     }),
   ApprovalRequested: ({ request }) =>
@@ -481,8 +514,8 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
       request.sessionId,
       ({ sql }) =>
         sql`INSERT OR REPLACE INTO pending_approvals ${sql.insert({
-          request_id: request.id,
           session_id: request.sessionId,
+          request_id: request.id,
           data: ApprovalJson.encode(request),
         })}`
     ),

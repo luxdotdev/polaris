@@ -52,8 +52,10 @@ export const eventSchemas = {
   "turn.send": standard(
     Schema.Struct({
       turn: Turn,
-      /** The session is shared: with a Turn in flight the Turn joins the queue (`session.queue.ts`). */
+      /** The session's default allows queuing behind a user or Polaris Turn. */
       queue: Schema.optionalKey(Schema.Boolean),
+      /** The Client asked to queue, even behind a Harness-started Turn. */
+      queueRequested: Schema.optionalKey(Schema.Boolean),
       /** False when its sender holds no `approve` Grant; a queued Turn keeps it. */
       approves: Schema.optionalKey(Schema.Boolean),
     })
@@ -131,10 +133,14 @@ export const eventSchemas = {
     })
   ),
   "session.archive": standard(Schema.Struct(At)),
-  "session.unarchive": Nothing,
+  "session.unarchive": standard(
+    Schema.Struct({ permissionCeiling: Schema.NullOr(PermissionMode) })
+  ),
   "terminal.open": Nothing,
   "terminal.return": Nothing,
   // Engine signals
+  "child.ownerExited": Nothing,
+  "child.stopRequested": standard(Schema.Struct(At)),
   "turn.deliver": standard(
     Schema.Struct({ turn: Turn, targetTurnId: TurnId, refusal: Schema.NullOr(Schema.String) })
   ),
@@ -217,8 +223,27 @@ export const eventSchemas = {
     })
   ),
   "session.setup": standard(Schema.Struct({ setup: WorktreeSetupRun })),
-  "session.fail": standard(Schema.Struct({ message: Schema.String, ...At })),
-  "turn.interruptUnattended": standard(Schema.Struct(At)),
+  "session.fail": standard(
+    Schema.Struct({
+      message: Schema.String,
+      ...At,
+      delivery: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({ turnId: TurnId, currentOwner: Schema.Boolean, uncertain: Schema.Boolean })
+        )
+      ),
+    })
+  ),
+  "turn.interruptUnattended": standard(
+    Schema.Struct({
+      ...At,
+      target: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({ turnId: TurnId, requestedAt: Schema.String, keepHarness: Schema.Boolean })
+        )
+      ),
+    })
+  ),
   /**
    * The Stop of `turnId` asked at `requestedAt` got no answer (`session.interrupt.ts`). `stopped`:
    * closing the Harness ends its work, or a forced restart just did; false leaves the Turn working.
@@ -234,6 +259,7 @@ export const eventSchemas = {
   "daemon.recover": standard(
     Schema.Struct({
       cause: Schema.Literals(["restart", "upgrade"]),
+      ownerStopped: Schema.optionalKey(Schema.Boolean),
       /** What stopped the Daemon, for copy and reasons only; `cause` decides. Defaults to `cause`. */
       stoppedFor: Schema.optionalKey(Schema.Literals(["restart", "upgrade", "harness-restart"])),
       ...At,
@@ -276,7 +302,14 @@ export const normalizedInput = (input: SessionInput, at: string) => {
     return { ...input, backgroundExpired: input.backgroundExpired ?? false, at: input.at ?? at };
 
   if (input.type === "turn.send")
-    return { ...input, queue: input.queue ?? false, approves: input.approves ?? true };
+    return {
+      ...input,
+      queue: input.queue ?? false,
+      queueRequested: input.queueRequested ?? false,
+      approves: input.approves ?? true,
+    };
+
+  if (input.type === "session.fail") return { ...input, delivery: input.delivery ?? null };
 
   if (input.type === "approval.respond") return { ...input, actor: input.actor ?? null };
 
@@ -284,7 +317,11 @@ export const normalizedInput = (input: SessionInput, at: string) => {
     return { ...input, modeRefusal: input.modeRefusal ?? null };
 
   if (input.type === "daemon.recover")
-    return { ...input, stoppedFor: input.stoppedFor ?? input.cause };
+    return {
+      ...input,
+      stoppedFor: input.stoppedFor ?? input.cause,
+      ownerStopped: input.ownerStopped ?? false,
+    };
 
   if (input.type === "harness.approvalWithdrawn")
     return {
@@ -308,6 +345,8 @@ export const normalizedInput = (input: SessionInput, at: string) => {
 
   if (input.type === "harness.exited")
     return { ...input, errorRecorded: input.errorRecorded ?? false };
+
+  if (input.type === "turn.interruptUnattended") return { ...input, target: input.target ?? null };
 
   return input.type === "harness.turnEnded"
     ? {

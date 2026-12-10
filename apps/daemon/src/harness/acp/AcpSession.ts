@@ -28,6 +28,7 @@ import {
 import {
   HarnessError,
   HarnessEvent,
+  unsubmitted,
   type HarnessSession,
   type OpenOptions,
   type TurnDelivery,
@@ -35,7 +36,7 @@ import {
 } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { sessionAttachments } from "../../constellation/skills/preamble.ts";
-import type { AgentConnection } from "./AgentConnection.ts";
+import { ownerControls, type AgentConnection, type StopConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
@@ -43,9 +44,10 @@ import { fxCommandReplay } from "./fxCommandReplay.ts";
 import { fxProviderJournal } from "./fxProviderJournal.ts";
 import { fxPromptRetry, fxRetryItem } from "./fxPromptRetry.ts";
 import type { FxCommandOutput } from "./fxCommandResult.ts";
-import { type AcpHarness, modeFor } from "./harnesses.ts";
+import type { AcpHarness } from "./harnesses.ts";
 import { elicitationCancelled, elicitationPrompt, elicitationResponse } from "./elicitation.ts";
-import { choices, configChange, effortOption, modelOption } from "./models.ts";
+import { configChange, effortOption, modelOption } from "./models.ts";
+import { isModeConfig, sessionMode } from "./sessionMode.ts";
 import type { museLimitReader } from "./museLimits.ts";
 import { musePreApprovalServers } from "./museMcp.ts";
 import { requireMuseCursor, requireMuseWorkspace } from "./museTrust.ts";
@@ -57,7 +59,7 @@ import {
   permissionDeclined,
   permissionResponse,
 } from "./permissions.ts";
-import { promptBlocks } from "./prompt.ts";
+import { promptBlocks, promptFailure } from "./prompt.ts";
 import * as P from "./protocol.ts";
 
 import { newTranslator } from "./translate.ts";
@@ -78,8 +80,8 @@ export interface SessionConfig {
     HarnessError,
     Scope.Scope
   >;
-  /** Whether this is the only session on the agent process: closing it ends the process. */
-  readonly sole?: Effect.Effect<boolean>;
+  /** Admit no other lease while closing the last session on this process. */
+  readonly stopConnection?: StopConnection;
   /** Where the commands the session reports go (`commands.ts`). */
   readonly commands?: AcpCommands;
   /** Where the session's stdio bridge entries keep their URLs (`bridgeFiles.ts`). */
@@ -178,15 +180,21 @@ export const newSession = (
   );
 };
 
+export interface AcpOpenOptions extends OpenOptions {
+  /** A Polaris Subagent cannot rely on best-effort native permission settings (ADR 0143). */
+  readonly requireNativePermissionMode?: boolean;
+}
+
 export const openSession = (
   config: SessionConfig,
-  options: OpenOptions
+  options: AcpOpenOptions
 ): Effect.Effect<HarnessSession, HarnessError, Scope.Scope> =>
   Effect.gen(function* () {
     const { harness } = config;
     const name = harnessEntry(harness.kind)?.name ?? harness.kind;
     const fail = (message: string, cause?: unknown) => harnessError(harness, message, cause);
     const modeOnArgv = harness.processPerSession === true && harness.modeOnArgv === true;
+    const capped = options.requireNativePermissionMode === true;
 
     const validateModel = (model: string | null) =>
       harness.processPerSession &&
@@ -204,6 +212,7 @@ export const openSession = (
 
     let configOptions: ReadonlyArray<P.ConfigOption> = [];
     let modes: P.ModeState | null = null;
+    const legacyModeReports = new Set<(modeId: string) => void>();
     let permissionMode = options.permissionMode;
     let activeTurn: TurnId | null = null;
     let committedPermissionMode: TurnDelivery["permissionMode"] | undefined;
@@ -214,16 +223,28 @@ export const openSession = (
     let fxRetry: ReturnType<typeof fxPromptRetry> | undefined;
     let fxJournal: ReturnType<typeof fxProviderJournal> | undefined;
 
+    const observeConfigOptions = (next: ReadonlyArray<P.ConfigOption>) => {
+      configOptions = next;
+
+      // Don't fall back to stale legacy state after the agent starts reporting mode as config.
+      if (capped && next.some(isModeConfig)) modes = null;
+    };
+
     const translator = newTranslator(options.cwd, {
       harness: harness.kind,
       fxOutput: (result) => readFxOutput?.(result) ?? null,
       emit,
       onModeChanged: (modeId) => {
         if (modes !== null) modes = { ...modes, currentModeId: modeId };
+
+        if (capped)
+          configOptions = configOptions.map((o) =>
+            isModeConfig(o) ? { ...o, currentValue: modeId } : o
+          );
+
+        for (const listener of legacyModeReports) listener(modeId);
       },
-      onConfigOptions: (next) => {
-        configOptions = next;
-      },
+      onConfigOptions: observeConfigOptions,
     });
 
     const requestPermission = (
@@ -493,8 +514,8 @@ export const openSession = (
           const { conn, path } = yield* config.acquireAgent(settings, mcpServers, onSpawn);
           const session = yield* openOn(conn, cwd, cursor);
           const { sessionId } = session;
-          configOptions = session.configOptions ?? [];
           modes = session.modes ?? null;
+          observeConfigOptions(session.configOptions ?? []);
 
           yield* Effect.addFinalizer(() =>
             Effect.gen(function* () {
@@ -608,68 +629,32 @@ export const openSession = (
               Effect.flatMap((result) =>
                 Schema.decodeUnknownEffect(P.SetConfigOptionResponse)(result)
               ),
-              Effect.tap((result) => Effect.sync(() => (configOptions = result.configOptions))),
+              Effect.tap((result) => Effect.sync(() => observeConfigOptions(result.configOptions))),
               Effect.mapError((e) =>
                 fail(`${name} rejected ${change.configId} = ${change.value}`, e)
               ),
               Effect.asVoid
             );
 
-    const missingMode = () =>
-      harness.requireMode
-        ? Effect.fail(fail(`${name} did not offer the ${permissionMode} permission mode`))
-        : Effect.void;
+    const nativeMode = sessionMode({
+      harness,
+      name,
+      capped,
+      onArgv: modeOnArgv,
+      fail,
+      configOptions: () => configOptions,
+      modes: () => modes,
+      setConfig,
+      rememberLegacyMode: (id) =>
+        translator.update(null, { sessionUpdate: "current_mode_update", currentModeId: id }),
+      observeLegacyMode: (listener) => {
+        legacyModeReports.add(listener);
 
-    const applyPermissionMode = Effect.suspend(() => {
-      const modeConfig = configOptions.find((o) => o.category === "mode" && o.type === "select");
-
-      if (modeConfig !== undefined) {
-        const id = modeFor(
-          permissionMode,
-          choices(modeConfig).map((c) => c.value),
-          harness
-        );
-
-        if (id === null) return missingMode();
-        const change = setConfig(configChange(modeConfig, id));
-
-        return harness.requireMode
-          ? Effect.flatMap(change, () =>
-              configOptions.some((o) => o.id === modeConfig.id && o.currentValue === id)
-                ? Effect.void
-                : Effect.fail(fail(`${name} did not apply the ${permissionMode} permission mode`))
-            )
-          : change;
-      }
-
-      const id =
-        modes === null
-          ? null
-          : modeFor(
-              permissionMode,
-              modes.availableModes.map((m) => m.id),
-              harness
-            );
-
-      if (id === null) return missingMode();
-
-      if (id === modes?.currentModeId) return Effect.void;
-
-      return agent.conn
-        .request("session/set_mode", {
-          sessionId: agent.sessionId,
-          modeId: id,
-        } satisfies P.ClientParams["session/set_mode"])
-        .pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              if (modes !== null) modes = { ...modes, currentModeId: id };
-              translator.update(null, { sessionUpdate: "current_mode_update", currentModeId: id });
-            })
-          ),
-          Effect.asVoid
-        );
+        return () => void legacyModeReports.delete(listener);
+      },
     });
+
+    const applyPermissionMode = Effect.suspend(() => nativeMode.apply(permissionMode, agent));
 
     /** Model first: a Model's effort choices can change with it. */
     const applyModel = (model: string | null, effort: string | null) =>
@@ -683,10 +668,11 @@ export const openSession = (
         )
       );
 
-    // Polaris can only answer requests the Harness sends, so some Harnesses require a session mode.
-    if (!modeOnArgv)
+    if (!modeOnArgv && !nativeMode.required(permissionMode))
       yield* harness.requireMode ? applyPermissionMode : Effect.ignore(applyPermissionMode);
     yield* applyModel(options.model, options.effort);
+
+    if (nativeMode.required(permissionMode)) yield* applyPermissionMode;
     yield* config.limits?.open(agent.path) ?? Effect.void;
 
     // --- Turns -------------------------------------------------------------
@@ -707,6 +693,18 @@ export const openSession = (
       attachment.workerRetryGuard === undefined ? [] : [attachment.workerRetryGuard]
     );
 
+    const confirmPromptMode = (delivery: TurnDelivery | undefined) =>
+      capped
+        ? Effect.gen(function* () {
+            const mode = delivery === undefined ? permissionMode : yield* delivery.permissionMode;
+
+            if (mode === null) return yield* fail("The Turn can no longer be sent");
+            const refusal = nativeMode.refusal(mode);
+
+            if (refusal !== null) return yield* refusal;
+          })
+        : Effect.void;
+
     const prompt = (
       turnId: TurnId,
       blocks: ReadonlyArray<P.PromptBlock>,
@@ -714,16 +712,21 @@ export const openSession = (
       delivery: TurnDelivery | undefined
     ) => {
       const { conn, sessionId } = agent;
+      const confirmed = confirmPromptMode(delivery);
 
       if (fxRetry === undefined || fxJournal === undefined)
-        return conn
-          .request("session/prompt", { sessionId, prompt: [...blocks] })
-          .pipe(Effect.map(Option.some));
+        return confirmed.pipe(
+          Effect.andThen(conn.request("session/prompt", { sessionId, prompt: [...blocks] })),
+          Effect.map(Option.some)
+        );
 
       return fxRetry
         .run(blocks, {
           journal: fxJournal,
-          prompt: (content) => conn.call("session/prompt", { sessionId, prompt: [...content] }),
+          prompt: (content) =>
+            confirmed.pipe(
+              Effect.andThen(conn.call("session/prompt", { sessionId, prompt: [...content] }))
+            ),
           canDeliver,
           awaitStop: delivery?.awaitStop ?? Effect.never,
           guards: Effect.gen(function* () {
@@ -769,47 +772,52 @@ export const openSession = (
                 turnEnd(name, Option.getOrNull(decodePrompt(payload))?.stopReason ?? "end_turn"),
             })
           ),
-          Effect.catch((e) => Effect.succeed({ status: "failed" as const, error: e.message }))
+          Effect.orElseSucceed(promptFailure)
         );
 
+        if (end === null) return;
         const ready = (yield* canDeliver) && !fxRetry?.isStopped();
 
         if (modeStopReason === null) yield* endTurn(input.turnId, ready ? end : interrupted);
       });
 
     const sendTurn = (input: TurnInput, delivery?: TurnDelivery) =>
-      turnLock.withPermit(
-        Effect.gen(function* () {
-          if (finished) return yield* fail(`${name} is no longer running`);
+      turnLock
+        .withPermit(
+          Effect.gen(function* () {
+            if (finished) return yield* fail(`${name} is no longer running`);
 
-          if (activeTurn !== null)
-            return yield* fail("A Turn is already in progress; interrupt it first");
+            if (activeTurn !== null)
+              return yield* fail("A Turn is already in progress; interrupt it first");
 
-          const committedDelivery = modeOnArgv ? delivery?.canDeliver : undefined;
-          const canDeliver = committedDelivery ?? Effect.succeed(true);
+            const committedDelivery = modeOnArgv || capped ? delivery?.canDeliver : undefined;
+            const canDeliver = committedDelivery ?? Effect.succeed(true);
 
-          if (modeOnArgv) yield* restartForSettings(input.model, delivery);
+            if (modeOnArgv) yield* restartForSettings(input.model, delivery);
 
-          if (finished) return;
-          yield* applyModel(input.model, input.effort);
+            if (finished) return;
+            yield* applyModel(input.model, input.effort);
 
-          if (harness.requireMode) yield* applyPermissionMode;
+            // For argv modes, the prompt guard reports refusal from the replacement owner.
+            if (harness.requireMode || (!modeOnArgv && nativeMode.required(permissionMode)))
+              yield* applyPermissionMode;
 
-          // Read before the Turn starts: nothing waits between its start and `session/prompt`.
-          const inlineImages =
-            agent.conn.initialize.agentCapabilities?.promptCapabilities?.image === true;
+            // Read before the Turn starts: nothing waits between its start and `session/prompt`.
+            const inlineImages =
+              agent.conn.initialize.agentCapabilities?.promptCapabilities?.image === true;
 
-          const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
-          committedPermissionMode = delivery?.permissionMode;
-          activeTurn = input.turnId;
-          fxRetry = harness.kind === "fx" ? fxPromptRetry() : undefined;
+            const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
+            committedPermissionMode = delivery?.permissionMode;
+            activeTurn = input.turnId;
+            fxRetry = harness.kind === "fx" ? fxPromptRetry() : undefined;
 
-          // Check for a committed Stop and write the prompt before reacting to session/cancel.
-          yield* Effect.forkIn(runPrompt(input, blocks, canDeliver, delivery), scope, {
-            startImmediately: true,
-          });
-        })
-      );
+            // Check for a committed Stop and write the prompt before reacting to session/cancel.
+            yield* Effect.forkIn(runPrompt(input, blocks, canDeliver, delivery), scope, {
+              startImmediately: true,
+            });
+          })
+        )
+        .pipe(Effect.mapError(unsubmitted));
 
     const interrupt = Effect.suspend(() =>
       activeTurn === null || fxRetry?.stop()
@@ -846,8 +854,7 @@ export const openSession = (
       sendTurn,
       steer: () => Effect.fail(fail(`${name} can't take guidance mid-Turn; wait or interrupt`)),
       interrupt,
-      // The agent process ends with its last session; beside others it keeps running.
-      stopsOnClose: config.sole ?? Effect.succeed(false),
+      ...ownerControls(() => agent.conn, config.stopConnection),
       respond,
       setPermissionMode: (mode) =>
         Effect.suspend(() => {
@@ -864,6 +871,7 @@ export const openSession = (
 
           permissionMode = mode;
 
+          // On argv this stages the next launch. Only the reopened session can confirm the mode.
           if (modeOnArgv) return Effect.void;
 
           return liveDowngrade ? confirmLiveDowngrade : applyPermissionMode;

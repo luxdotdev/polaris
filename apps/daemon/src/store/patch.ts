@@ -3,9 +3,12 @@ import { AgentSession, QueuedTurn, Turn } from "@polaris/protocol";
 
 export type SessionPatch = Partial<typeof AgentSession.Type>;
 
+export const childStopPatch = ({ subagent }: AgentSession, stopPending: boolean): SessionPatch =>
+  subagent === undefined ? {} : { subagent: { ...subagent, stopPending } };
+
 /** A copy of `session` with `patch` applied. */
-export const patchSession = (session: AgentSession, patch: SessionPatch): AgentSession =>
-  new AgentSession({
+export const patchSession = (session: AgentSession, patch: SessionPatch): AgentSession => {
+  const fields = {
     starter: session.starter,
     grant: session.grant,
     startLimit: session.startLimit,
@@ -48,7 +51,12 @@ export const patchSession = (session: AgentSession, patch: SessionPatch): AgentS
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     ...patch,
-  });
+  };
+
+  return new AgentSession(
+    session.subagent === undefined ? fields : { subagent: session.subagent, ...fields }
+  );
+};
 
 export type TurnPatch = Partial<typeof Turn.Type>;
 

@@ -2,6 +2,7 @@
  * Agents' Sends from this checkout waiting on an Origin Approval, as Requests shows them above the
  * request: the same card as the conversation, oldest first, from every Agent Session working here.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { ApprovalRequest, OriginApproval } from "@polaris/protocol";
 import { useMemo } from "react";
 import { useApp } from "../../../shell/hooks.ts";
@@ -56,7 +57,7 @@ export const PendingOriginApprovals = ({ at }: { readonly at: RequestsSessionKey
     >
       {pending.map(({ request, target, sessionTitle }) => (
         <OriginApprovalCard
-          key={request.id}
+          key={hostApprovalKey(at.hostKey, request)}
           hostKey={at.hostKey}
           request={request}
           target={target}

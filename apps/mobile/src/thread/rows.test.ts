@@ -10,7 +10,7 @@ import {
   turnHeading,
 } from "./rows.ts";
 import { event, snapshot, turn } from "./daemon.testing.ts";
-import { SessionStreamItem, TurnId } from "@polaris/protocol";
+import { SessionStreamItem, TurnId, TurnTrigger } from "@polaris/protocol";
 
 const edit = (id: string, path: string, status: "running" | "completed" = "completed") =>
   TurnItem.cases.FileChange.make({ id, changes: [{ path, kind: "modify" }], status });
@@ -83,6 +83,8 @@ const line = (row: ThreadRow): string => {
       return `visualization: ${row.visualization.title}`;
     case "watch":
       return `watch: ${row.summary}${row.open ? " (open)" : ""}`;
+    case "subagent":
+      return `subagent: ${row.subagent.name}`;
     default:
       return `${row.kind}: ${row.text}`;
   }
@@ -515,4 +517,151 @@ describe("idle compaction's Turn in the thread", () => {
       ]);
     }
   );
+});
+
+describe("a Turn Polaris began with Subagent reports", () => {
+  const prompted = {
+    turn: turn(0, { prompt: "Audit the parser", status: "completed" }),
+    items: [reply("a", "Started neon and sol")],
+  };
+
+  const reportRef = (name: string, index: number) => ({
+    name,
+    sessionId: SessionId.make(`s-${name}`),
+    turnId: TurnId.make(`t-${name}-${index}`),
+  });
+
+  // As the Daemon's background delivery writes it: each report rendered, a blank line apart.
+  const reported = (
+    names: ReadonlyArray<string>,
+    fields: Parameters<typeof turn>[1] = {},
+    items: ReadonlyArray<TurnItem> = [reply("b", "Both agree: fix the tokenizer")]
+  ) => ({
+    turn: turn(1, {
+      prompt: names
+        .map((name) => `${name} (Sol, Codex) finished in 2m:\nThe tokenizer drops a trailing \\r.`)
+        .join("\n\n"),
+      trigger: TurnTrigger.cases.SubagentsReported.make({
+        reports: [reportRef(names[0] ?? "neon", 0), ...names.slice(1).map(reportRef)],
+      }),
+      ...fields,
+    }),
+    items,
+  });
+
+  test.each([
+    [["neon"], "A subagent reported"],
+    [["neon", "sol"], "2 subagents reported"],
+  ] as const)(
+    "%j: a quiet line after the Turn before it, then its replies; never the reports as a prompt",
+    (names, text) => {
+      const fold = foldOf([snapshot([prompted, reported(names)])]);
+      const rows = threadRows(fold?.turns ?? [], new Set());
+
+      expect(rows.map(line)).toEqual([
+        "prompt: Audit the parser",
+        "reply: Started neon and sol",
+        `quiet: ${text}`,
+        "reply: Both agree: fix the tokenizer",
+      ]);
+      expect(rows.find((row) => row.kind === "quiet")).toMatchObject({ ends: false });
+    }
+  );
+
+  test("shares one receipt and Turn menu with the Turn before it, as the Desktop App groups them", () => {
+    const opening = {
+      turn: turn(0, {
+        prompt: "Audit the parser",
+        startedAt: "2026-10-27T12:00:00.000Z",
+        endedAt: "2026-10-27T12:00:30.000Z",
+      }),
+      items: [command("a1", "bun test", 0), reply("a", "Started neon and sol")],
+    };
+
+    const later = reported(
+      ["neon"],
+      { startedAt: "2026-10-27T12:01:00.000Z", endedAt: "2026-10-27T12:01:41.000Z" },
+      [command("b1", "bun run lint", 0), reply("b", "Both agree: fix the tokenizer")]
+    );
+
+    const rows = threadRows(foldOf([snapshot([opening, later])])?.turns ?? [], new Set());
+    const replies = rows.flatMap((row) => (row.kind === "reply" ? [row] : []));
+
+    expect(rows.map((row) => row.kind)).not.toContain("receipt");
+    expect(replies.map((row) => row.receipt)).toEqual([null, "2 commands · 1m 41s"]);
+    expect(replies.map((row) => [row.turn?.turnId, row.turn?.number])).toEqual([
+      [TurnId.make("t-1"), 1],
+      [TurnId.make("t-1"), 1],
+    ]);
+    expect(replies[0]?.turn?.output).toBe("Started neon and sol\n\nBoth agree: fix the tokenizer");
+  });
+
+  test.each([
+    ["Stopped", "interrupted"],
+    ["Failed", "failed"],
+  ] as const)(
+    "%s: the Turn before it keeps its outcome as a quiet line where it ended",
+    (text, status) => {
+      const opening = {
+        turn: turn(0, { prompt: "Audit the parser", status }),
+        items: [reply("a", "Started neon and sol")],
+      };
+
+      const later = reported(["neon"], {}, [reply("b", "Both agree: fix the tokenizer")]);
+      const rows = threadRows(foldOf([snapshot([opening, later])])?.turns ?? [], new Set());
+
+      expect(rows.map(line)).toEqual([
+        "prompt: Audit the parser",
+        "reply: Started neon and sol",
+        `quiet: ${text}`,
+        "quiet: A subagent reported",
+        "reply: Both agree: fix the tokenizer",
+      ]);
+      expect(rows.flatMap((row) => (row.kind === "reply" ? [row.receipt] : []))).toEqual([
+        null,
+        "0s",
+      ]);
+    }
+  );
+
+  test.each([
+    ["Stopped", "interrupted"],
+    ["Failed", "failed"],
+  ] as const)(
+    "%s: the Turn before it keeps its outcome while the report Turn is still working",
+    (text, status) => {
+      const opening = {
+        turn: turn(0, { prompt: "Audit the parser", status }),
+        items: [reply("a", "Started neon and sol")],
+      };
+
+      const later = reported(["neon"], { status: "working", endedAt: null }, [
+        reply("b", "Both agree"),
+      ]);
+
+      const rows = threadRows(foldOf([snapshot([opening, later])])?.turns ?? [], new Set());
+
+      expect(rows.map(line)).toEqual([
+        "prompt: Audit the parser",
+        "reply: Started neon and sol",
+        `quiet: ${text}`,
+        "quiet: A subagent reported",
+        "reply: Both agree",
+      ]);
+      expect(
+        rows.flatMap((row) => (row.kind === "reply" ? [[row.receipt, row.turn]] : []))
+      ).toEqual([
+        [null, null],
+        [null, null],
+      ]);
+    }
+  );
+
+  test("with no Turn before it listed, it ends on a receipt of its own", () => {
+    const rows = threadRows(foldOf([snapshot([reported(["neon"])])])?.turns ?? [], new Set());
+
+    const shown = rows.find((row) => row.kind === "reply");
+
+    expect([shown?.receipt, shown?.turn?.turnId]).toEqual(["0s", TurnId.make("t-1")]);
+  });
 });

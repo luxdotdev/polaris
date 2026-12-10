@@ -46,6 +46,8 @@ export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessErr
   harness: Schema.String,
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
+  /** The prompt was never submitted or was definitively rejected; a lost reply is not a rejection. */
+  notSubmitted: Schema.optional(Schema.Boolean),
   /** The driver already recorded the refused input and why in its Turn, so the Engine doesn't. */
   recorded: Schema.optional(Schema.Boolean),
   /** A committed Stop cancelled reconnection before the prompt could be sent. */
@@ -53,6 +55,17 @@ export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessErr
   /** A gated Model the account can't use (`modelAccess.ts`); `message` is its copy. */
   denied: Schema.optional(ModelAccessDenied),
 }) {}
+
+export const unsubmitted = (error: HarnessError) =>
+  new HarnessError({
+    harness: error.harness,
+    message: error.message,
+    cause: error.cause,
+    recorded: error.recorded,
+    reconnectStopped: error.reconnectStopped,
+    denied: error.denied,
+    notSubmitted: true,
+  });
 
 /** `error`, marked as already recorded in its Turn by the driver. */
 export const recordedError = (error: HarnessError) =>
@@ -188,7 +201,7 @@ export type HarnessEvent = Data.TaggedEnum<{
   };
   /** A Worktree the Harness created, so the engine can attribute it to this session. */
   WorktreeCreated: { readonly path: string };
-  /** The Harness process went away. `error` is null for a clean shutdown. */
+  /** The attachment ended. Even a clean event stream close does not prove process exit. */
   Exited: { readonly error: string | null };
 }>;
 
@@ -268,6 +281,13 @@ export interface ShellCommandRun {
   readonly failure: string | null;
 }
 
+export interface HarnessRestart {
+  /** Identifies the process generation shared by attachments that would lose their owner. */
+  readonly owner: object | string;
+  /** True only once this attachment’s owner process has actually exited. */
+  readonly stop: Effect.Effect<boolean, HarnessError>;
+}
+
 export interface HarnessSession {
   /** Signal the owned process before the Engine waits for session scopes to close at shutdown. */
   readonly signalShutdown?: Effect.Effect<void> | undefined;
@@ -296,11 +316,15 @@ export interface HarnessSession {
   readonly recallSteer?: ((steerId: string) => Effect.Effect<boolean, HarnessError>) | undefined;
   readonly interrupt: Effect.Effect<void, HarnessError>;
   /**
-   * Whether closing this session ends its work. Absent: yes, the Harness is its own process.
-   * False on a shared server that would keep running the Turn: the Engine then keeps the Turn
-   * working (`InterruptUnconfirmed`) instead of reporting a stop it can't make.
+   * Under exclusive ownership, ask `begin` whether this Stop is still current, then stop the
+   * process and confirm its exit. A shared owner refuses without detaching. An absent hook,
+   * a closed scope or a detached transport is not confirmation that the owner exited.
    */
-  readonly stopsOnClose?: Effect.Effect<boolean>;
+  readonly closeIfExclusive?: (begin: Effect.Effect<boolean>) => Effect.Effect<boolean>;
+  /** Capture the current native owner generation. Completes only on actual exit, even after detach. */
+  readonly ownerExit?: () => Effect.Effect<void> | undefined;
+  /** Force a Stop by restarting this attachment’s owner. Missing means no confirmed restart. */
+  readonly restartServer?: (() => HarnessRestart | undefined) | undefined;
   /** Stop these background tasks (ids from `BackgroundTasksChanged`); needs `stopBackground`. */
   readonly stopBackground?: (taskIds: ReadonlyArray<string>) => Effect.Effect<void, HarnessError>;
   /**
@@ -404,12 +428,6 @@ export interface HarnessDriver {
    * effects; absent when it offers none Polaris can run.
    */
   readonly listCommands?: (cwd: string) => Effect.Effect<ReadonlyArray<SlashCommand>, HarnessError>;
-  /**
-   * Restart the server this driver's sessions share (`Interrupt { force }`): the only way to stop
-   * a Turn the server won't interrupt. Every session on it loses its Harness and resumes from
-   * its cursor on its next Turn. Absent where each session is its own process.
-   */
-  readonly restartServer?: Effect.Effect<void, HarnessError>;
   /** Starts or resumes a Harness session. Closing the scope stops it (the session goes Dormant). */
   readonly open: (options: OpenOptions) => Effect.Effect<HarnessSession, HarnessError, Scope.Scope>;
 }

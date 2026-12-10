@@ -9,7 +9,7 @@ import { NotFound } from "./errors.ts";
 import { Sequence, SessionId } from "./ids.ts";
 import { addedArray } from "./models.ts";
 
-/** A Subagent and its own items, viewable on its own. */
+/** A Subagent and its own items; Polaris Subagents have their transcript in `subagent.source.sessionId`. */
 export class SubagentDetail extends Schema.Class<SubagentDetail>("SubagentDetail")({
   subagent: Subagent,
   items: Schema.Array(TurnItem),

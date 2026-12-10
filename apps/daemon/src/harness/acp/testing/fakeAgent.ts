@@ -63,6 +63,7 @@ export const Scenario = Schema.Struct({
   /** A config choice the agent advertises but refuses to apply. */
   refuseConfigValue: Schema.optional(Schema.String),
   staleConfigValue: Schema.optional(Schema.String),
+  legacyModeReportDelayMs: Schema.optional(Schema.Int),
   listedSessions: Schema.optional(
     Schema.Array(Schema.Struct({ sessionId: Schema.String, cwd: Schema.String }))
   ),
@@ -433,7 +434,16 @@ const handlers = {
   "session/resume": (m) => void resumeSession(m),
   "session/list": (m) => send({ id: m.id, result: { sessions: scenario.listedSessions ?? [] } }),
   "session/close": (m) => send({ id: m.id, result: {} }),
-  "session/set_mode": (m) => send({ id: m.id, result: {} }),
+  "session/set_mode": (m) => {
+    send({ id: m.id, result: {} });
+    const delay = scenario.legacyModeReportDelayMs;
+
+    if (delay !== undefined)
+      setTimeout(
+        () => update({ sessionUpdate: "current_mode_update", currentModeId: m.params?.modeId }),
+        delay
+      );
+  },
   "session/set_config_option": setConfigOption,
   "session/prompt": (m) => void prompt(m.id),
   "session/cancel": () => cancelled?.(),

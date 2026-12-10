@@ -143,6 +143,29 @@ describe("Stop in the session machine", () => {
     expect(ended.effects).not.toContain("stopHarness");
   });
 
+  test("an unattended Stop is fenced to the exact Turn and request", () => {
+    const pending = interrupted(["start", "requestApproval"]);
+    const turnId = pending.turns[0]!.id;
+
+    const input = {
+      type: "turn.interruptUnattended",
+      at: LATER,
+      target: { turnId, requestedAt: REQUESTED, keepHarness: true },
+    } as const;
+
+    expect(
+      step(pending, { ...input, target: { ...input.target, requestedAt: LATER } }).events
+    ).toEqual([]);
+    expect(
+      step(pending, { ...input, target: { ...input.target, turnId: TurnId.make("other") } }).events
+    ).toEqual([]);
+    const ended = step(pending, input);
+    expect(ended.after.turns[0]?.status).toBe("interrupted");
+    expect(ended.events[0]).toMatchObject({ withdrawnBy: "daemon" });
+    expect(ended.after.session.state).toBe("idle");
+    expect(ended.effects).not.toContain("stopHarness");
+  });
+
   test("past the grace the Turn ends Interrupted, its approval goes and the Harness is closed", () => {
     const expired = expire(interrupted(["start", "requestApproval"]));
 

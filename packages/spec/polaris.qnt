@@ -134,7 +134,8 @@ module polaris {
     | HTurnFailed
     | HTurnLimited // failed at a usage limit: Interrupted, so Continue picks it up
     | HTurnInterrupted // the Harness ends the Turn it was asked to stop
-    | HStopUnattended // the Daemon: Stop cancelled a reconnect before the Harness could run the Turn
+    | HStopUnattended // the Daemon: Stop cancelled delivery before the Harness could run the Turn
+    | HStopUnattendedAttached // the same, but the already-attached Harness stays live
     | HStopExpired // the Daemon: the grace after InterruptRequested ran out (`interruptDeadline`)
     | HStopStuck // the Daemon: the grace ran out on a server that closing wouldn't stop
     | HStopForced // the Daemon: a forced Stop restarted the server (`reactors.ts` `forceStop`)
@@ -174,9 +175,10 @@ module polaris {
 
   /**
    * The Client side (`makeFeed`): survives reconnects and Daemon restarts.
+   * `synchronized`: the current upstream delivered its catch-up marker.
    * `failed`: a defect ended it; its subscribers saw the failure and it never resubscribes.
    */
-  type Feed = { last: int, seen: List[int], failed: bool }
+  type Feed = { last: int, seen: List[int], synchronized: bool, failed: bool }
 
   /**
    * `requested` lists requests in the order they were opened (the order the
@@ -435,6 +437,12 @@ module polaris {
         else []
       | HStopUnattended =>
         if (inFlight(v, turn) and v.stopAsked and not(v.stuck)) endStoppedTurn(v) else []
+      | HStopUnattendedAttached =>
+        if (inFlight(v, turn) and v.stopAsked and not(v.stuck))
+          withdrawAll(v, "daemon").concat([TurnEnded("interrupted")]).concat(
+            if (v.state == "archived") [] else [StateChanged("idle")]
+          )
+        else []
       | HStopExpired =>
         // Only the Turn the Stop was for, still in flight: one that ended meanwhile is left alone.
         if (inFlight(v, turn) and v.stopAsked and not(v.stuck)) endStoppedTurn(v) else []
@@ -566,11 +574,11 @@ module polaris {
   pure def handle(f: Feed, it: Item, st: str, events: List[Event]): Handled =
     match it {
       | Snap(cut) =>
-        { feed: { ...f, last: cut, seen: streamSeqs(events, st).select(x => x <= cut) }, reopen: false }
-      | Sync(_) => { feed: f, reopen: false }
+        { feed: { ...f, last: cut, synchronized: false, seen: streamSeqs(events, st).select(x => x <= cut) }, reopen: false }
+      | Sync(_) => { feed: { ...f, synchronized: true }, reopen: false }
       | Ev(seq) =>
         if (f.last != NONE and seq <= f.last) { feed: f, reopen: false }
-        else if (gapless(st) and f.last != NONE and seq != f.last + 1) { feed: f, reopen: true }
+        else if (gapless(st) and f.last != NONE and seq != f.last + 1) { feed: { ...f, synchronized: false }, reopen: true }
         else { feed: { ...f, last: seq, seen: f.seen.append(seq) }, reopen: false }
     }
 
@@ -591,7 +599,7 @@ module polaris {
     reactor' = Set(),
     harness' = Set(),
     subs' = FEED_KEYS.mapBy(_ => closedSub),
-    feeds' = FEED_KEYS.mapBy(_ => { last: NONE, seen: [], failed: false }),
+    feeds' = FEED_KEYS.mapBy(_ => { last: NONE, seen: [], synchronized: false, failed: false }),
     sentBy' = CMD_IDS.mapBy(_ => ""),
     sentCmd' = CMD_IDS.mapBy(_ => SendTurn(SESSION_LIST[0])),
     answers' = CMD_IDS.mapBy(_ => []),
@@ -641,7 +649,7 @@ module polaris {
 
   pure def queuedUnattendedStop(q: List[Work], s: str): bool =
     q.indices().exists(i => match q[i] {
-      | HarnessEv(h) => h.session == s and h.ev == HStopUnattended
+      | HarnessEv(h) => h.session == s and (h.ev == HStopUnattended or h.ev == HStopUnattendedAttached)
       | _ => false
     })
 
@@ -676,6 +684,7 @@ module polaris {
       | HTurnLimited => v.turn == "working"
       | HTurnInterrupted => v.turn == "working" and v.stopAsked
       | HStopUnattended => v.turn == "working" and v.stopAsked and not(v.stuck)
+      | HStopUnattendedAttached => v.turn == "working" and v.stopAsked and not(v.stuck)
       // The grace is taken once per Stop; after it, only the Harness or a forced Stop ends the Turn.
       | HStopExpired => v.turn == "working" and v.stopAsked and not(v.stuck)
       | HStopStuck => v.turn == "working" and v.stopAsked and not(v.stuck)
@@ -685,7 +694,7 @@ module polaris {
     queue' = queue.append(HarnessEv({ session: s, ev: ev, turn: viewOf(log, s).turns + (if (ev == HTurnStarted or ev == HUserTurnStarted) 1 else 0) })),
     unchangedClients,
     log' = log, receipts' = receipts, up' = up, toPublish' = toPublish, toSettle' = toSettle,
-    // A cancelled reconnect leaves no Harness to run the Turn before the Daemon records its end.
+    // A cancelled new open or reconnect can leave no Harness attached when its Turn ends.
     harness' = if (ev == HStopUnattended) harness.exclude(Set(s)) else harness,
     toReact' = toReact, reactor' = reactor, subs' = subs,
     unchangedGhosts,
@@ -830,16 +839,30 @@ module polaris {
     unchangedGhosts,
   }
 
+  action closeUpstream(c: str, st: str): bool = all {
+    val k = (c, st)
+    all {
+      subs' = subs.set(k, closedSub),
+      feeds' = feeds.set(k, { ...feeds.get(k), synchronized: false }),
+    },
+    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
   /** A dropped subscriber's stream ends once drained; the feed reopens it later. */
   action streamEnds(c: str, st: str): bool = all {
     up,
     val sub = subs.get((c, st))
     all { sub.phase == "open", sub.dropped, sub.pre.length() == 0, sub.buf.length() == 0 },
-    subs' = subs.set((c, st), closedSub),
-    unchangedClients,
-    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
-    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
-    unchangedGhosts,
+    closeUpstream(c, st),
+  }
+
+  /** The last local subscriber leaves. Scenario-only; the random walk keeps local subscribers. */
+  action feedGoesIdle(c: str, st: str): bool = all {
+    subs.get((c, st)).phase == "open",
+    closeUpstream(c, st),
   }
 
   /**
@@ -856,10 +879,10 @@ module polaris {
       FEED_KEYS.forall(o => not(feeds.get(o).failed) and subs.get(o).phase != "frozen"),
       if (FEED_DEFECT == "freezes") all {
         subs' = subs.set(k, { ...subs.get(k), phase: "frozen" }),
-        feeds' = feeds,
+        feeds' = feeds.set(k, { ...feeds.get(k), synchronized: false }),
       } else all {
         subs' = subs.set(k, closedSub),
-        feeds' = feeds.set(k, { ...feeds.get(k), failed: true }),
+        feeds' = feeds.set(k, { ...feeds.get(k), synchronized: false, failed: true }),
       },
     },
     sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
@@ -882,7 +905,8 @@ module polaris {
     subs' = FEED_KEYS.mapBy(_ => closedSub),
     crashes' = crashes + 1,
     lastRestart' = lastRestart,
-    unchangedClients,
+    feeds' = FEED_KEYS.mapBy(k => { ...feeds.get(k), synchronized: false }),
+    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts,
   }
 
@@ -1203,6 +1227,13 @@ module polaris {
     FEED_KEYS.forall(k => subs.get(k).phase != "frozen"
       and (feeds.get(k).failed implies subs.get(k).phase == "closed"))
 
+  /** A new local subscriber can replay readiness only after this upstream's catch-up. */
+  val readinessIsCurrent: bool =
+    FEED_KEYS.forall(k => {
+      val sub = subs.get(k)
+      feeds.get(k).synchronized == (sub.phase == "open" and sub.pre.length() == 0)
+    })
+
   /** The index of the latest event of `session` before `before` satisfying `p`; NONE if none. */
   pure def lastBefore(events: List[Event], session: str, before: int, p: EventKind => bool): int =
     events.indices().filter(j => j < before and events[j].session == session and p(events[j].kind))
@@ -1249,6 +1280,7 @@ module polaris {
     archivedIsClosed,
     hostFeedCanProgress,
     feedsFailVisibly,
+    readinessIsCurrent,
     acceptedNeverInFlight,
     acceptedOnlyForward,
     removalNeedsArchived,
@@ -2008,30 +2040,40 @@ module session_grants {
     grants: int -> Set[str], workspace: Set[str], limits: int -> int, hostLimit: int,
     pending: bool, caller: int, target: int, kind: str, rememberable: bool,
     credit: bool, refused: bool, approvals: int, uses: int,
-    remoteStarted: Set[int], remoteTurns: Set[int]
+    remoteStarted: Set[int], remoteTurns: Set[int],
+    subagentParent: int -> int, archived: Set[int], modes: int -> int
   }
   var s: State
+  pure def capMode(mode: int, ceiling: int): int = if (mode > ceiling) ceiling else mode
+  def underParent(a: int, mode: int): bool = {
+    val parent = s.subagentParent.get(a)
+    parent < 0 or mode <= s.modes.get(parent)
+  }
   def chain(a: int, b: int): bool = a == b or s.ancestors.get(a).contains(b) or s.ancestors.get(b).contains(a)
-  def used(a: int): int = s.running.exclude(s.workers).filter(b => s.ancestors.get(b).contains(a)).size()
+  def used(a: int): int = s.running.exclude(s.workers).filter(b => s.subagentParent.get(b) < 0 and s.ancestors.get(b).contains(a)).size()
   def limitOf(a: int): int = if (s.limits.get(a) < 0) s.hostLimit else s.limits.get(a)
-  def mayWake(a: int): bool = s.running.contains(a) or s.ancestors.get(a).forall(parent => used(parent) < limitOf(parent))
+  def mayWake(a: int): bool = s.running.contains(a) or s.subagentParent.get(a) >= 0 or s.ancestors.get(a).forall(parent => used(parent) < limitOf(parent))
+  def grantable(a: int, kind: str): bool =
+    KINDS.contains(kind) and (kind != "start" or s.subagentParent.get(a) < 0)
   def allowed(a: int, kind: str, target: int): bool =
-    KINDS.contains(kind) and (s.grants.get(a).contains(kind) or s.workspace.contains(kind)) and (kind != "turn" or chain(a,target))
+    grantable(a,kind) and (s.grants.get(a).contains(kind) or s.workspace.contains(kind)) and (kind != "turn" or chain(a,target))
   action init = s' = {
     ancestors: IDS.mapBy(_ => Set()), present: Set(0), running: Set(0), workers: Set(),
     grants: IDS.mapBy(_ => Set("read", "comment")), workspace: Set("read", "comment"), limits: IDS.mapBy(_ => -1), hostLimit: 5,
     pending: false, caller: 0, target: 0, kind: "start", rememberable: true,
     credit: false, refused: false, approvals: 0, uses: 0,
-    remoteStarted: Set(), remoteTurns: Set()
+    remoteStarted: Set(), remoteTurns: Set(),
+    subagentParent: IDS.mapBy(_ => -1), archived: Set(), modes: IDS.mapBy(_ => 0)
   }
   action request(a: int, kind: str, target: int): bool = all {
     s.present.contains(a), not(s.pending),
     allowed(a,kind,target) or s.running.contains(a),
+    val ask = grantable(a,kind) and not(allowed(a,kind,target))
     s' = { ...s, caller: a, target: target, kind: kind,
       rememberable: kind != "turn" or chain(a,target),
-      running: if (KINDS.contains(kind) and not(allowed(a,kind,target))) s.running.exclude(Set(a)) else s.running,
-      pending: KINDS.contains(kind) and not(allowed(a,kind,target)),
-      credit: allowed(a,kind,target), refused: not(KINDS.contains(kind)) }
+      running: if (ask) s.running.exclude(Set(a)) else s.running,
+      pending: ask,
+      credit: allowed(a,kind,target), refused: not(grantable(a,kind)) }
   }
   action allow(user: bool, scope: str): bool = all {
     s.pending,
@@ -2045,7 +2087,7 @@ module session_grants {
     s.credit, s.kind == "start", not(s.present.contains(child)),
     val parents = s.ancestors.get(s.caller).union(Set(s.caller))
     val fits = parents.forall(a => used(a) < limitOf(a))
-    s' = if (not(fits)) { ...s, credit: false, refused: true } else {
+    s' = if (not(fits) or s.subagentParent.get(s.caller) >= 0) { ...s, credit: false, refused: true } else {
       ...s, present: s.present.union(Set(child)), running: s.running.union(Set(child)),
       ancestors: s.ancestors.set(child, parents), credit: false, refused: false, uses: s.uses + 1 }
   }
@@ -2054,6 +2096,44 @@ module session_grants {
   action worker(child: int): bool = all {
     not(s.present.contains(child)),
     s' = { ...s, present: s.present.union(Set(child)), running: s.running.union(Set(child)), workers: s.workers.union(Set(child)) }
+  }
+  action subagentStart(parent: int, child: int, mode: int): bool = all {
+    s.present.contains(parent), not(s.present.contains(child)),
+    val ok = s.running.contains(parent) and not(s.archived.contains(parent)) and
+      s.subagentParent.get(parent) < 0 and mode <= s.modes.get(parent)
+    s' = if (not(ok)) { ...s, refused: true } else { ...s, refused: false,
+      present: s.present.union(Set(child)), running: s.running.union(Set(child)), modes: s.modes.set(child, mode),
+      subagentParent: s.subagentParent.set(child, parent),
+      ancestors: s.ancestors.set(child, s.ancestors.get(parent).union(Set(parent))) }
+  }
+  action setPermissionMode(a: int, mode: int): bool = all {
+    s.present.contains(a), not(s.archived.contains(a)),
+    s' = if (not(underParent(a, mode))) { ...s, refused: true } else {
+      ...s, refused: false,
+      modes: IDS.mapBy(child =>
+        if (child == a) mode
+        else if (s.subagentParent.get(child) == a and not(s.archived.contains(child)) and mode < s.modes.get(a))
+          capMode(s.modes.get(child), mode)
+        else s.modes.get(child)) }
+  }
+  action unarchiveCapped(a: int): bool = all {
+    s.archived.contains(a),
+    val parent = s.subagentParent.get(a)
+    val mode = if (parent < 0) s.modes.get(a) else capMode(s.modes.get(a), s.modes.get(parent))
+    s' = { ...s, archived: s.archived.exclude(Set(a)), modes: s.modes.set(a, mode) }
+  }
+  action subagentSend(child: int): bool = all {
+    s.subagentParent.get(child) >= 0,
+    val ok = not(s.archived.contains(child)) and not(s.archived.contains(s.subagentParent.get(child))) and
+      underParent(child, s.modes.get(child))
+    s' = { ...s, refused: not(ok), running: if (ok) s.running.union(Set(child)) else s.running }
+  }
+  // A child's Stop must finish before Archive commits. child-stop.qnt models the native confirmation.
+  action archiveParent(parent: int): bool = all {
+    s.present.contains(parent), not(s.running.contains(parent)),
+    val busy = s.running.exists(child => s.subagentParent.get(child) == parent)
+    s' = if (busy) { ...s, refused: true }
+      else { ...s, archived: s.archived.union(Set(parent)), refused: false }
   }
   action raiseLimit(a: int): bool = s' = { ...s, limits: s.limits.set(a, limitOf(a) + 1) }
   action raiseHostLimit = s' = { ...s, hostLimit: s.hostLimit + 1 }
@@ -2076,14 +2156,19 @@ module session_grants {
     nondet a = s.present.oneOf()
     nondet b = IDS.oneOf()
     nondet kind = Set("start", "turn", "settings", "approve", "secret").oneOf()
+    nondet mode = 0.to(4).oneOf()
     any { request(a,kind,b), allow(true,"once"), allow(true,"session"), allow(true,"workspace"), allow(false,"session"),
       deny, start(b), act, stop(a), worker(b), raiseLimit(a), raiseHostLimit, endTurn, restart,
-      remoteStart(b), remoteAct(kind,a) }
+      remoteStart(b), remoteAct(kind,a), subagentStart(a,b,mode), archiveParent(a), unarchiveCapped(a),
+      setPermissionMode(a,mode), subagentSend(a) }
   }
   val budget = s.present.forall(a => used(a) <= limitOf(a))
-  val authority = not(s.credit) or KINDS.contains(s.kind)
+  val authority = not(s.credit) or grantable(s.caller,s.kind)
   val remoteOwnOnly = s.remoteTurns.subseteq(s.remoteStarted)
-  val safety = budget and authority and remoteOwnOnly
+  val depthOne = s.present.forall(a =>
+    s.ancestors.get(a).forall(starter => s.subagentParent.get(starter) < 0))
+  val permissionCap = s.present.exclude(s.archived).forall(a => underParent(a, s.modes.get(a)))
+  val safety = budget and authority and remoteOwnOnly and depthOne and permissionCap
   run rememberedSessionTest = init.then(request(0,"start",0)).then(allow(true,"session")).then(start(1))
     .then(request(0,"start",0)).expect(s.credit and not(s.pending) and safety)
   run rememberedWorkspaceTest = init.then(request(0,"start",0)).then(allow(true,"workspace")).then(start(1))
@@ -2102,6 +2187,31 @@ module session_grants {
   run pauseFreesSlotTest = init.then(request(0,"start",0)).then(allow(true,"session")).then(start(1))
     .then(request(1,"settings",0)).expect(used(0) == 0 and s.pending and safety)
   run workersDoNotCountTest = init.then(worker(1)).then(worker(2)).expect(used(0) == 0 and safety)
+  run subagentUsesNeitherGrantNorBudgetTest = init.then(subagentStart(0,1,0)).then(subagentStart(0,2,0))
+    .expect(s.present.contains(1) and s.present.contains(2) and s.approvals == 0 and used(0) == 0 and safety)
+  run subagentCannotRaiseModeTest = init.then(subagentStart(0,1,1))
+    .expect(s.refused and not(s.present.contains(1)) and safety)
+  run subagentCannotSpawnTest = init.then(subagentStart(0,1,0)).then(subagentStart(1,2,0))
+    .expect(s.refused and not(s.present.contains(2)) and safety)
+  run workspaceGrantDoesNotLetSubagentStartTest = init.then(request(0,"start",2))
+    .then(allow(true,"workspace")).then(start(2)).then(subagentStart(0,1,0))
+    .then(request(1,"start",3)).expect(s.refused and not(s.pending) and not(s.credit) and safety)
+  run parentInterruptLeavesSubagentTest = init.then(subagentStart(0,1,0)).then(stop(0))
+    .expect(s.running == Set(1) and safety)
+  run parentArchiveWaitsForSubagentTest = init.then(subagentStart(0,1,0)).then(stop(0)).then(archiveParent(0))
+    .expect(s.refused and s.running == Set(1) and s.archived == Set())
+    .then(stop(1)).then(archiveParent(0)).then(subagentSend(1)).expect(s.refused and s.running == Set() and s.archived == Set(0) and safety)
+  run parentTighteningCapsAllSubagentsTest = init.then(setPermissionMode(0,4))
+    .then(subagentStart(0,1,4)).then(subagentStart(0,2,3)).then(subagentStart(0,3,0))
+    .then(stop(2)).then(setPermissionMode(0,1))
+    .expect(s.modes.get(1) == 1 and s.modes.get(2) == 1 and s.modes.get(3) == 0 and safety)
+    .then(setPermissionMode(2,4)).expect(s.refused and safety)
+    .then(setPermissionMode(0,4)).then(subagentSend(2))
+    .expect(not(s.refused) and s.running.contains(2) and s.modes.get(2) == 1 and safety)
+  run unarchiveRecapsSubagentTest = init.then(setPermissionMode(0,4)).then(subagentStart(0,1,4))
+    .then(stop(1)).then(archiveParent(1)).then(setPermissionMode(0,0))
+    .expect(s.modes.get(1) == 4 and safety)
+    .then(unarchiveCapped(1)).expect(s.modes.get(1) == 0 and safety)
   run onlyUserGrantsTest = init.then(request(0,"start",0)).then(allow(false,"workspace")).expect(s.pending and not(s.credit) and safety)
   run userOnlyRefusedTest = init.then(request(0,"approve",0)).expect(s.refused and not(s.credit) and not(s.pending) and safety)
   run remoteUncappedTest = init.then(remoteStart(1)).then(remoteStart(2)).then(remoteStart(3))

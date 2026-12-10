@@ -119,7 +119,50 @@ describe("a Host's slice", () => {
     });
   });
 
-  test("a command's own cd goes from the takeover, so what it runs shows", () => {
+  test("a projected child request names the parent and keeps the child as its answer target", () => {
+    const [slice] = slicesOf([
+      host("a", [
+        snapshot({
+          sessions: [
+            summary(session({ id: "parent", state: "needs-you", title: "Release" }), [
+              commandApproval("child", "r1", "cd /code/polaris && bun test"),
+            ]),
+          ],
+        }),
+      ]),
+    ]);
+
+    expect(slice?.need).toMatchObject({
+      sessionId: "child",
+      session: "Release",
+      harness: "Claude Code",
+      requestId: "r1",
+      line: "cd /code/polaris && bun test",
+      kind: "approval",
+    });
+  });
+
+  test("a middle-cut child command offers only the in-app answer", () => {
+    const title = `bun run backfill ${"--table=orders ".repeat(8)}--dry-run`;
+
+    const [slice] = slicesOf([
+      host("a", [
+        snapshot({
+          sessions: [
+            summary(session({ id: "parent", state: "needs-you", title: "Release" }), [
+              commandApproval("child", "r1", title),
+            ]),
+          ],
+        }),
+      ]),
+    ]);
+
+    expect(slice?.need).toMatchObject({ sessionId: "child", session: "Release", kind: "question" });
+    expect(slice?.need?.line).toContain("…");
+    expect(slice?.need?.line).toEndWith("--dry-run");
+  });
+
+  test("a command's own cd goes from the takeover and the answer moves into the app", () => {
     const [slice] = slicesOf([
       host("a", [
         snapshot({
@@ -132,7 +175,10 @@ describe("a Host's slice", () => {
       ]),
     ]);
 
-    expect(slice?.need?.line).toBe("bun run backfill --dry-run=false");
+    expect(slice?.need).toMatchObject({
+      line: "bun run backfill --dry-run=false",
+      kind: "question",
+    });
   });
 
   test("a secret takes over as a question, which opens the app: never Approve and Deny", () => {

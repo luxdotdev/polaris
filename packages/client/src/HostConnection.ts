@@ -584,10 +584,7 @@ export const makeHostConnection = Effect.fnUntraced(function* (
       Effect.map(Option.getOrThrow)
     );
 
-  const source = {
-    next: (minEpoch: number) =>
-      Effect.map(nextLive(minEpoch), (s) => ({ epoch: s.epoch, client: s.client })),
-  };
+  const source = { next: nextLive };
 
   const hostFeed = yield* openHostFeed(source);
 

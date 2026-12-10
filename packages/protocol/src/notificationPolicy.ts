@@ -109,7 +109,9 @@ export interface SessionAttention {
 
 export const attentionRequests = (entry: SessionAttention): ReadonlyArray<ApprovalRequest> =>
   entry.quietLead === true
-    ? entry.pendingApprovals.filter((request) => requestNotifies(true, request.kind))
+    ? entry.pendingApprovals.filter(
+        (request) => request.subagent !== undefined || requestNotifies(true, request.kind)
+      )
     : entry.pendingApprovals;
 
 /** A Needs You without a request waits on Continue, not on a question. */

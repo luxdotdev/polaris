@@ -7,6 +7,8 @@ import type { ApprovalKind } from "@polaris/protocol";
 
 /** One pending approval, question or Secret Request, as a notification shows it. */
 export interface NeedsYouRequest {
+  /** The owning Agent Session; the group can be its parent. */
+  readonly ownerSessionId: string;
   readonly requestId: string;
   readonly kind: ApprovalKind;
   readonly title: string;
@@ -124,12 +126,14 @@ export type NeedsYouAction =
       readonly action: "approve" | "deny";
       readonly hostKey: string;
       readonly sessionId: string;
+      readonly ownerSessionId: string;
       readonly requestId: string;
     }
   | {
       readonly action: "answer";
       readonly hostKey: string;
       readonly sessionId: string;
+      readonly ownerSessionId: string;
       readonly requestId: string;
       readonly text: string;
     };

@@ -24,6 +24,8 @@ export type LiveItem =
       readonly _tag: "Event";
       readonly envelope: EventEnvelope;
       readonly sessionId: SessionId | null;
+      /** The persisted spawn link's parent, not the event's owning session. */
+      readonly polarisParent?: SessionId;
     }
   | {
       readonly _tag: "Delta";
@@ -63,6 +65,7 @@ export interface SubscribeOptions {
   readonly sessionId?: SessionId | undefined;
   readonly filter?: ((item: LiveItem) => boolean) | undefined;
   readonly includeConstellation?: boolean;
+  readonly includePolarisSubagents?: boolean;
 }
 
 /** Characters of one item's live text kept for an Aside: the newest, older text is dropped. */
@@ -137,11 +140,14 @@ class InFlightOutput {
 
 interface Subscriber {
   readonly includeConstellation: boolean;
+  readonly includePolarisSubagents: boolean;
   readonly queue: Queue.Queue<LiveItem, Cause.Done>;
   readonly filter: ((item: LiveItem) => boolean) | undefined;
   /** Set for a subscriber to one session only. */
   readonly sessionId: SessionId | undefined;
 }
+
+type RelatedRoute = "includePolarisSubagents" | "includeConstellation";
 
 const NO_RELATED_SESSIONS: ReadonlyArray<SessionId> = [];
 
@@ -181,14 +187,20 @@ export class LiveHub {
       if (bucket !== undefined) this.#offer(bucket, item);
     }
 
+    if (Predicate.isTagged(item, "Event") && item.polarisParent !== undefined)
+      this.#offerRelated(item, item.polarisParent, "includePolarisSubagents");
+
     if (relatedSessions.length === 0) return;
 
-    for (const sessionId of new Set(relatedSessions)) {
-      if (sessionId === item.sessionId) continue;
-      const bucket = this.#bySession.get(sessionId);
+    for (const sessionId of new Set(relatedSessions))
+      this.#offerRelated(item, sessionId, "includeConstellation");
+  }
 
-      if (bucket !== undefined) this.#offer(bucket, item, true);
-    }
+  #offerRelated(item: LiveItem, sessionId: SessionId, route: RelatedRoute) {
+    if (sessionId === item.sessionId) return;
+    const bucket = this.#bySession.get(sessionId);
+
+    if (bucket !== undefined) this.#offer(bucket, item, route);
   }
 
   /** A stream of what is published from now on, for as long as the scope lives. */
@@ -202,6 +214,7 @@ export class LiveHub {
         filter: options?.filter,
         sessionId,
         includeConstellation: options?.includeConstellation === true,
+        includePolarisSubagents: options?.includePolarisSubagents === true,
       };
 
       if (sessionId === undefined) {
@@ -235,9 +248,9 @@ export class LiveHub {
     Queue.endUnsafe(subscriber.queue);
   }
 
-  #offer(subscribers: ReadonlySet<Subscriber>, item: LiveItem, related = false): void {
+  #offer(subscribers: ReadonlySet<Subscriber>, item: LiveItem, related?: RelatedRoute): void {
     for (const subscriber of subscribers) {
-      if (related && !subscriber.includeConstellation) continue;
+      if (related !== undefined && !subscriber[related]) continue;
 
       if (subscriber.filter !== undefined && !subscriber.filter(item)) continue;
 

@@ -18,6 +18,7 @@ import {
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
 import { type HarnessError, HarnessEvent, type TurnDelivery } from "../harness/HarnessDriver.ts";
+import type { AcpOpenOptions } from "../harness/acp/AcpDriver.ts";
 import { ApprovalPolicy, type ServiceError } from "../services.ts";
 import {
   ConstellationHarness,
@@ -53,6 +54,7 @@ import {
   type SignalResult,
 } from "./runtime.ts";
 import {
+  prepareSubagentMode,
   deferredUserTurns,
   queuedTurnToRun,
   refuseUserTurn,
@@ -67,9 +69,17 @@ import { HarnessTurnAliases } from "./supervisor.aliases.ts";
 import type { ShellTurn } from "./supervisor.shell.ts";
 import { DEFAULT_HARNESS_START_TIMEOUT, timedStart } from "./supervisor.start.ts";
 import { TurnPatchBudgets } from "./patchBudget.ts";
+import { attachmentLost } from "./supervisor.exit.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
+import {
+  blocksDelivery,
+  deliveryOwner,
+  failDelivery,
+  sendPrompt,
+  stopUndelivered,
+} from "./supervisor.delivery.ts";
 
 type HarnessEventOf<Tag extends HarnessEvent["_tag"]> = Extract<HarnessEvent, { _tag: Tag }>;
 
@@ -149,7 +159,7 @@ const make = (
     Effect.gen(function* () {
       const existing = live.get(sessionId);
 
-      if (existing !== undefined) return existing;
+      if (existing !== undefined && existing.subagentMode === undefined) return existing;
       const model = yield* store.model;
       const record = model.sessions.get(sessionId);
 
@@ -157,7 +167,10 @@ const make = (
         return yield* new NotFound({ what: "session", id: sessionId });
       }
 
-      const driver = yield* rt.registry.get(record.session.harness);
+      const driver = existing?.driver ?? (yield* rt.registry.get(record.session.harness));
+      yield* prepareSubagentMode(driver, model, record, existing);
+
+      if (existing !== undefined) return existing;
       const inspector = isInspector(record.session);
       const refusal = inspector ? inspectorRefusal(driver.capabilities, driver.kind) : null;
 
@@ -177,7 +190,7 @@ const make = (
       );
 
       const startup =
-        startupTurn !== undefined && delivery !== undefined
+        startupTurn !== undefined && record.session.subagent === undefined && delivery !== undefined
           ? yield* sharedMemoryAtStartup({
               turnId: startupTurn,
               canDeliver: delivery.canDeliver,
@@ -202,7 +215,8 @@ const make = (
         resumeCursor: record.session.harnessCursor,
         delivery,
         readOnly,
-      };
+        requireNativePermissionMode: record.session.subagent !== undefined,
+      } satisfies AcpOpenOptions;
 
       const session = yield* driver
         .open(startup === undefined ? options : { ...options, sharedMemoryStartup: startup })
@@ -211,7 +225,16 @@ const make = (
           Effect.onError(() => Scope.close(scope, Exit.void))
         );
 
-      const entry: LiveHarness = { driver, session, scope, consumer: null, stopping: false };
+      const entry: LiveHarness = {
+        driver,
+        session,
+        scope,
+        consumer: null,
+        stopping: false,
+        ...(record.session.subagent !== undefined && { subagentMode: options.permissionMode }),
+      };
+
+      rt.detachedOwners.attached(sessionId);
       live.set(sessionId, entry);
       entry.consumer = yield* Effect.forkIn(consume(sessionId, entry), rt.engineScope);
 
@@ -227,14 +250,14 @@ const make = (
           )
         )
       ),
-      // A stream that ends without `Exited` is a clean exit.
+      // EOF ends the attachment, not necessarily the native work.
       Effect.andThen(
         Effect.suspend(() =>
           entry.stopping
             ? Effect.void
-            : recorded(sessionId, entry, (at) => onExited(sessionId, entry, null, at)).pipe(
-                Effect.catchCause((cause) => Effect.logError("handling exit failed", cause))
-              )
+            : recorded(sessionId, entry, (at) =>
+                attachmentLost(rt, sessionId, entry, null, at)
+              ).pipe(Effect.catchCause((cause) => Effect.logError("handling exit failed", cause)))
         )
       )
     );
@@ -389,7 +412,9 @@ const make = (
         }),
       TitleSuggested: (e) =>
         rt.recordFor(sessionId, (record) =>
-          record.titleLocked || record.session.title === e.title
+          record.titleLocked ||
+          record.session.subagent !== undefined ||
+          record.session.title === e.title
             ? []
             : [DomainEvent.cases.SessionRenamed.make({ sessionId, title: e.title })]
         ),
@@ -420,7 +445,7 @@ const make = (
             : [];
         }),
       WorktreeCreated: (e) => onWorktreeCreated(sessionId, e.path),
-      Exited: (e) => onExited(sessionId, entry, e.error, at),
+      Exited: (e) => attachmentLost(rt, sessionId, entry, e.error, at),
     }).pipe(Effect.asVoid);
 
   const onItemUpdated = Effect.fnUntraced(function* (
@@ -510,6 +535,7 @@ const make = (
       const queued = queuedTurnToRun(sessionId, ended);
 
       if (queued === null) return;
+      const owner = deliveryOwner(rt, sessionId);
 
       yield* withWorkerAdmission(
         store,
@@ -518,7 +544,7 @@ const make = (
       ).pipe(
         Effect.flatMap((delivered) =>
           delivered === undefined
-            ? rt.failSession(sessionId, "The queued Turn's worker admission was retired")
+            ? failDelivery(rt, queued, "The queued Turn's worker admission was retired", owner)
             : Effect.void
         ),
         Effect.catchCause((cause) => Effect.logError("running a queued Turn failed", cause)),
@@ -591,26 +617,11 @@ const make = (
       ]);
     });
 
-  const onExited = (sessionId: SessionId, entry: EventSource, error: string | null, at: string) =>
-    Effect.gen(function* () {
-      entry.stopping = true;
-
-      if (live.get(sessionId) === entry) live.delete(sessionId);
-      rt.dropProgress(sessionId);
-      yield* rt.cancelIdle(sessionId);
-      yield* Scope.close(entry.scope, Exit.void);
-      const record = (yield* store.model).sessions.get(sessionId);
-      const working = record && workingTurn(record);
-
-      const errorRecorded =
-        error !== null && working !== undefined && (yield* harnessRecordedError(store, working.id));
-
-      yield* rt.signal(sessionId, { type: "harness.exited", error, errorRecorded, at });
-    });
-
   const deliverTurn = (input: TurnToRun): Effect.Effect<boolean, ServiceError> =>
     Effect.suspend(() => {
+      const wasLive = live.has(input.sessionId);
       let refusalReported = false;
+      let currentOwner = deliveryOwner(rt, input.sessionId);
 
       return Effect.scoped(
         Effect.gen(function* () {
@@ -675,6 +686,7 @@ const make = (
             sessionId
           );
 
+          currentOwner = deliveryOwner(rt, sessionId, entry);
           yield* rt.signal(sessionId, { type: "harness.opened" });
 
           const turnInput = {
@@ -686,6 +698,8 @@ const make = (
             effort: turn.effort,
             serviceTier: turn.serviceTier,
           };
+
+          if (yield* blocksDelivery(rt, entry, input, delivery, wasLive)) return true;
 
           if (input.shellCommand != null) {
             yield* startShellTurn({ sessionId, command: input.shellCommand, turnInput });
@@ -701,22 +715,35 @@ const make = (
                 })
               )
             );
-          yield* entry.session.sendTurn(turnInput, delivery);
+          yield* sendPrompt(
+            rt,
+            sessionId,
+            entry,
+            turnInput,
+            delivery,
+            wasLive && entry.driver.kind === "codex"
+          );
 
           return true;
         })
       ).pipe(
-        Effect.catch((error) => {
-          // Let the committed Stop's reactor settle the Turn with no Harness left to ask.
-          if (Predicate.isTagged(error, "HarnessError") && error.reconnectStopped)
-            return rt.stopHarness(input.sessionId).pipe(Effect.as(true));
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            if (Predicate.isTagged(error, "HarnessError") && error.reconnectStopped) {
+              const keepHarness = wasLive && live.get(input.sessionId)?.driver.kind === "codex";
 
-          return input.steerExisting === true
-            ? (refusalReported ? Effect.void : refuseUserTurn(rt, input, error.message)).pipe(
-                Effect.as(true)
-              )
-            : rt.failSession(input.sessionId, error.message).pipe(Effect.as(true));
-        })
+              return yield* stopUndelivered(rt, input, keepHarness, currentOwner);
+            }
+
+            if (input.steerExisting === true) {
+              if (!refusalReported) yield* refuseUserTurn(rt, input, error.message);
+            } else if (!(yield* stopUndelivered(rt, input, wasLive, currentOwner))) {
+              yield* failDelivery(rt, input, error.message, currentOwner);
+            }
+
+            return true;
+          })
+        )
       );
     });
 

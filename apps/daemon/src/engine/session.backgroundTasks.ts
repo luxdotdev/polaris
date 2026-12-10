@@ -1,4 +1,5 @@
 import { DomainEvent, type BackgroundTask } from "@polaris/protocol";
+import { childStopPending, confirmedChildStop } from "./session.childStop.ts";
 import { endBackgroundWork } from "./session.subagents.ts";
 import type { Emitted, SessionInput } from "./session.inputs.ts";
 import { type SessionRecord, workingTurn } from "../store/model.ts";
@@ -67,12 +68,17 @@ export const backgroundIdleStop = (
   record: SessionRecord,
   event: Extract<SessionInput, { type: "idle.timeout" }>
 ) =>
-  !event.harnessLive || (waitingOnBackgroundWork(record) && event.backgroundExpired !== true)
+  !event.harnessLive ||
+  ((waitingOnBackgroundWork(record) || childStopPending(record)) &&
+    event.backgroundExpired !== true)
     ? null
     : {
         events:
           event.backgroundExpired === true
-            ? endBackgroundWork(record, event.at ?? record.session.updatedAt)
+            ? [
+                ...endBackgroundWork(record, event.at ?? record.session.updatedAt),
+                ...confirmedChildStop(record, true),
+              ]
             : [],
         reason: event.backgroundExpired === true ? "background-idle-timeout" : "idle-timeout",
       };

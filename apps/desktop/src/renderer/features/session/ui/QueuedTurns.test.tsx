@@ -19,7 +19,7 @@ const queued = new QueuedTurn({
   approves: true,
 });
 
-const mount = () => {
+const mount = (accepts = true) => {
   const edits: Array<string> = [];
 
   render(<Toaster />);
@@ -30,7 +30,11 @@ const mount = () => {
       viewer={{ kind: "owner" }}
       names={{ owner: null, selfPersonId: null }}
       onCancel={() => undefined}
-      onEdit={(_, prompt) => edits.push(prompt)}
+      onEdit={(_, prompt) => {
+        edits.push(prompt);
+
+        return accepts;
+      }}
       onResume={null}
     />
   );
@@ -68,5 +72,19 @@ describe("editing a queued turn", () => {
     fireEvent.keyDown(box, { key: "Enter" });
 
     expect(edits).toEqual(["Fix the retry, then the timeout"]);
+  });
+
+  test("an edit the gate refuses at the click stays open with its text", () => {
+    const { screen, edits } = mount(false);
+    const box = screen.getByLabelText("Queued turn");
+
+    fireEvent.change(box, { target: { value: "Fix the retry, then the timeout" } });
+    fireEvent.click(screen.getByText("Save"));
+
+    // SAFETY: the queued turn's editor is an input.
+    expect([edits, (screen.getByLabelText("Queued turn") as HTMLInputElement).value]).toEqual([
+      ["Fix the retry, then the timeout"],
+      "Fix the retry, then the timeout",
+    ]);
   });
 });

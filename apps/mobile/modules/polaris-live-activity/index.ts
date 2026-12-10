@@ -13,10 +13,10 @@ interface PolarisLiveActivityNative {
   end(): Promise<void>;
   /** The live activity's update token, lowercase hex, once APNs has issued it. */
   pushToken(): string | null;
-  /** The takeover's answers not yet taken: `{hostId, sessionId, requestId, decision}`. */
+  /** The takeover's answers not yet taken: `{hostId, sessionId, requestId, line, decision}`. */
   takeAnswers(): ReadonlyArray<unknown>;
-  /** Lets the intent that asked return: `id` is `<hostId>:<requestId>`. */
-  answered(id: string): void;
+  /** Lets the intent for this Host and owned request return. */
+  answered(hostId: string, sessionId: string, requestId: string): void;
   addListener(
     event: "pushToken",
     listener: (event: { activityId: string; token: string }) => void

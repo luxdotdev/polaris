@@ -3,10 +3,10 @@
  * `{hostId, sessionId, requestId, line, decision}` to JS, which sends it as a notification's
  * answer once that Host's own feed confirms the request: any linked Host can seal a slice.
  */
-import { ApprovalDecision, Command, CommandId, RequestId, SessionId } from "@polaris/protocol";
+import { ApprovalDecision, RequestId, SessionId } from "@polaris/protocol";
 import { Schema } from "effect";
 import type { HostFeedState } from "../home/feed/fold.ts";
-import type { Answer } from "../push/answer.ts";
+import { approvalAnswer, type Answer } from "../push/answer.ts";
 
 export const LiveAnswer = Schema.Struct({
   hostId: Schema.String,
@@ -33,38 +33,23 @@ const DECISIONS = {
  * the line the user saw. A slice from another Host can't steer an answer to this one.
  */
 export const confirmedBy = (feed: HostFeedState, answer: LiveAnswer): boolean => {
-  const request = feed.sessions
-    .get(answer.sessionId)
-    ?.pendingApprovals.find((pending) => pending.id === answer.requestId);
+  // The parent's feed entry can hold the child's request. Match the owner, not the entry's id.
+  for (const { pendingApprovals } of feed.sessions.values()) {
+    const request = pendingApprovals.find(
+      (pending) => pending.sessionId === answer.sessionId && pending.id === answer.requestId
+    );
 
-  // Exact: a prefix match would let a forged "…" stand for any request. A secret is never decided.
-  return (
-    request !== undefined &&
-    request.kind !== "secret" &&
-    request.profileAttach === undefined &&
-    request.title === answer.line
-  );
+    // Exact: a prefix match would let a forged "…" stand for any request. A secret is never decided.
+    if (request !== undefined)
+      return (
+        request.kind !== "secret" &&
+        request.profileAttach === undefined &&
+        request.title === answer.line
+      );
+  }
+
+  return false;
 };
 
-/** The id the module's `answered` takes to let the intent return. */
-export const liveAnswerId = (answer: Answer & { readonly requestId: string }) =>
-  `${answer.hostId}:${answer.requestId}`;
-
-export const liveAnswerOf = ({
-  hostId,
-  sessionId,
-  requestId,
-  decision,
-}: LiveAnswer): Answer & { readonly requestId: string } => ({
-  hostId,
-  requestId,
-  dispatch: {
-    // The notification's id for the same request: answered from both, it's one answer.
-    commandId: CommandId.make(`push-answer:${hostId}:${requestId}`),
-    command: Command.cases.RespondToApproval.make({
-      sessionId,
-      requestId,
-      decision: DECISIONS[decision],
-    }),
-  },
-});
+export const liveAnswerOf = ({ hostId, sessionId, requestId, decision }: LiveAnswer): Answer =>
+  approvalAnswer(hostId, sessionId, requestId, DECISIONS[decision]);

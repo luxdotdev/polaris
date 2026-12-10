@@ -21,14 +21,14 @@ export const hold = (held: Held, pushes: ReadonlyArray<Push>): Held => {
   return needsYou.length === 0 ? held : [...held, ...needsYou].slice(-MAX_HELD);
 };
 
-const withoutRequest = (held: Held, requestId: string): Held =>
-  held.filter(({ need }) => need.requestId !== requestId);
+const withoutRequest = (held: Held, sessionId: string, requestId: string): Held =>
+  held.filter(({ need }) => need.sessionId !== sessionId || need.requestId !== requestId);
 
 const settleEvent = (held: Held, event: DomainEvent): Held =>
   Match.value(event).pipe(
     Match.tags({
-      ApprovalResolved: ({ requestId }) => withoutRequest(held, requestId),
-      ApprovalWithdrawn: ({ requestId }) => withoutRequest(held, requestId),
+      ApprovalResolved: ({ sessionId, requestId }) => withoutRequest(held, sessionId, requestId),
+      ApprovalWithdrawn: ({ sessionId, requestId }) => withoutRequest(held, sessionId, requestId),
       // A session waiting on Continue is handled once it leaves Needs You (a Turn, Archive).
       SessionStateChanged: ({ sessionId, state }) =>
         state === "needs-you"

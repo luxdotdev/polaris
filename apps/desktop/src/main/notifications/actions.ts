@@ -30,7 +30,8 @@ export const notificationHandlers = (
   act: (action: NeedsYouAction) => void
 ): NotificationHandlers => {
   const { hostKey, sessionId } = content.session;
-  const { requestId } = content.request;
+  const { ownerSessionId, requestId } = content.request;
+  const target = { hostKey, sessionId, ownerSessionId, requestId };
   let answered = false;
 
   const once = (action: NeedsYouAction) => {
@@ -41,8 +42,7 @@ export const notificationHandlers = (
 
   return {
     click: () => act({ action: "open", hostKey, sessionId }),
-    action: (index) =>
-      once({ action: index === 0 ? "approve" : "deny", hostKey, sessionId, requestId }),
-    reply: (text) => once({ action: "answer", hostKey, sessionId, requestId, text }),
+    action: (index) => once({ action: index === 0 ? "approve" : "deny", ...target }),
+    reply: (text) => once({ action: "answer", ...target, text }),
   };
 };

@@ -1,46 +1,63 @@
-/**
- * A Client that didn't announce `constellation.navigator` can't decode the triggers Polaris
- * sets (ADR 0124), so it reads a digest or Watch Turn as one without a trigger.
- */
 import {
   type Capability,
   DomainEvent,
   EventEnvelope,
-  harnessTriggered,
   HostStreamItem,
   SessionStreamItem,
   type Turn,
   TurnDetail,
   TurnPage,
+  TurnTrigger,
 } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { patchTurn } from "../store/patch.ts";
 
-/** `BackgroundTasksReported` is the one trigger every Client decodes. */
-const turnFor = (turn: Turn): Turn =>
-  turn.trigger == null || harnessTriggered(turn.trigger)
-    ? turn
-    : patchTurn(turn, { trigger: null });
+/** Each capability adds only its own Polaris-authored Turn triggers. */
+const turnProjector = (capabilities: ReadonlyArray<Capability>) => {
+  const navigator = capabilities.includes("constellation.navigator");
+  const subagents = capabilities.includes("session.polaris-subagents");
 
-const detailFor = (detail: TurnDetail): TurnDetail => {
-  const turn = turnFor(detail.turn);
+  if (navigator && subagents) return null;
 
-  return turn === detail.turn
-    ? detail
-    : new TurnDetail({ turn, items: detail.items, subagents: detail.subagents });
+  return (turn: Turn): Turn => {
+    const trigger = turn.trigger;
+
+    if (trigger == null) return turn;
+
+    const understood = TurnTrigger.match(trigger, {
+      BackgroundTasksReported: () => true,
+      ConstellationDigest: () => navigator,
+      WatchTurn: () => navigator,
+      SubagentsReported: () => subagents,
+    });
+
+    return understood ? turn : patchTurn(turn, { trigger: null });
+  };
 };
 
-const eventFor = (event: DomainEvent): DomainEvent =>
+type TurnProjector = NonNullable<ReturnType<typeof turnProjector>>;
+
+const detailFor =
+  (project: TurnProjector) =>
+  (detail: TurnDetail): TurnDetail => {
+    const turn = project(detail.turn);
+
+    return turn === detail.turn
+      ? detail
+      : new TurnDetail({ turn, items: detail.items, subagents: detail.subagents });
+  };
+
+const eventFor = (project: TurnProjector, event: DomainEvent): DomainEvent =>
   DomainEvent.matchOrElse(
     event,
     {
       TurnStarted: (e) => {
-        const turn = turnFor(e.turn);
+        const turn = project(e.turn);
 
         return turn === e.turn ? e : DomainEvent.cases.TurnStarted.make({ ...e, turn });
       },
       TurnEnded: (e) => {
-        const turn = turnFor(e.turn);
+        const turn = project(e.turn);
 
         return turn === e.turn ? e : DomainEvent.cases.TurnEnded.make({ ...e, turn });
       },
@@ -48,8 +65,8 @@ const eventFor = (event: DomainEvent): DomainEvent =>
     () => event
   );
 
-const envelopeFor = (envelope: EventEnvelope): EventEnvelope => {
-  const event = eventFor(envelope.event);
+const envelopeFor = (project: TurnProjector, envelope: EventEnvelope): EventEnvelope => {
+  const event = eventFor(project, envelope.event);
 
   return event === envelope.event
     ? envelope
@@ -61,40 +78,53 @@ const envelopeFor = (envelope: EventEnvelope): EventEnvelope => {
       });
 };
 
-const decodesTriggers = (capabilities: ReadonlyArray<Capability>) =>
-  capabilities.includes("constellation.navigator");
+export const triggerHostItemsFor = (capabilities: ReadonlyArray<Capability>) => {
+  const project = turnProjector(capabilities);
 
-/** Identity (null) for Clients that announced `constellation.navigator`. */
-export const triggerHostItemsFor = (capabilities: ReadonlyArray<Capability>) =>
-  decodesTriggers(capabilities)
+  return project === null
     ? null
     : (item: HostStreamItem): HostStreamItem =>
         Predicate.isTagged(item, "Event")
-          ? HostStreamItem.cases.Event.make({ envelope: envelopeFor(item.envelope) })
+          ? HostStreamItem.cases.Event.make({
+              ...item,
+              envelope: envelopeFor(project, item.envelope),
+            })
           : item;
+};
 
-/** Identity (null) for Clients that announced `constellation.navigator`: a `session.turns` page. */
-export const triggerTurnPageFor = (capabilities: ReadonlyArray<Capability>) =>
-  decodesTriggers(capabilities)
+export const triggerTurnPageFor = (capabilities: ReadonlyArray<Capability>) => {
+  const project = turnProjector(capabilities);
+
+  return project === null
     ? null
     : (page: TurnPage): TurnPage =>
         new TurnPage({
-          turns: page.turns.map(detailFor),
           sequence: page.sequence,
           hasMore: page.hasMore,
+          turns: page.turns.map(detailFor(project)),
         });
+};
 
-/** Identity (null) for Clients that announced `constellation.navigator`; a snapshot's Turns too. */
-export const triggerSessionItemsFor = (capabilities: ReadonlyArray<Capability>) =>
-  decodesTriggers(capabilities)
+export const triggerSessionItemsFor = (capabilities: ReadonlyArray<Capability>) => {
+  const project = turnProjector(capabilities);
+
+  return project === null
     ? null
     : (item: SessionStreamItem): SessionStreamItem =>
         SessionStreamItem.matchOrElse(
           item,
           {
-            Event: (e) => SessionStreamItem.cases.Event.make({ envelope: envelopeFor(e.envelope) }),
+            Event: (e) =>
+              SessionStreamItem.cases.Event.make({
+                ...e,
+                envelope: envelopeFor(project, e.envelope),
+              }),
             Snapshot: (s) =>
-              SessionStreamItem.cases.Snapshot.make({ ...s, turns: s.turns.map(detailFor) }),
+              SessionStreamItem.cases.Snapshot.make({
+                ...s,
+                turns: s.turns.map(detailFor(project)),
+              }),
           },
           () => item
         );
+};

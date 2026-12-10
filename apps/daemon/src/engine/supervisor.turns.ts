@@ -1,15 +1,51 @@
-import { DomainEvent, type SessionId, TurnId } from "@polaris/protocol";
+import { DomainEvent, type PermissionMode, type SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Option, Predicate, Stream } from "effect";
-import type { TurnDelivery } from "../harness/HarnessDriver.ts";
+import { HarnessError, type HarnessDriver, type TurnDelivery } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import { LiveItem } from "../store/EventStore.ts";
-import type { SessionRecord } from "../store/model.ts";
+import type { ReadModel, SessionRecord } from "../store/model.ts";
 import type { SessionEffect } from "./session.inputs.ts";
 import { userTurn } from "./session.turns.ts";
 import { withWorkerAdmission } from "../resources/workerAdmission.ts";
-import type { EngineRuntime, SignalResult } from "./runtime.ts";
+import type { EngineRuntime, LiveHarness, SignalResult } from "./runtime.ts";
+import { subagentTurnRefusal } from "./sessionGrantPolicy.ts";
 import type { TurnToRun } from "./supervisor.ts";
 import { attemptRetryGuard } from "./supervisor.retry.ts";
+
+const checkSubagentDriverMode = (driver: HarnessDriver, mode: PermissionMode) => {
+  const refusal = driver.capabilities.refusedModes?.[mode];
+
+  return refusal === undefined
+    ? Effect.void
+    : Effect.fail(new HarnessError({ harness: driver.kind, message: refusal }));
+};
+
+/** Called inside the Subagent's reactor lane, including before a queued Turn is delivered. */
+export const applySubagentMode = (entry: LiveHarness, mode: PermissionMode) =>
+  Effect.gen(function* () {
+    if (entry.subagentMode === mode) return;
+    yield* checkSubagentDriverMode(entry.driver, mode);
+    yield* entry.session.setPermissionMode(mode);
+    entry.subagentMode = mode;
+  });
+
+export const prepareSubagentMode = (
+  driver: HarnessDriver,
+  model: ReadModel,
+  record: SessionRecord,
+  existing: LiveHarness | undefined
+) => {
+  if (record.session.subagent === undefined) return Effect.void;
+  const refusal = subagentTurnRefusal(model, record);
+
+  if (refusal !== null)
+    return Effect.fail(new HarnessError({ harness: driver.kind, message: refusal }));
+  const mode = record.session.permissionMode;
+
+  return existing === undefined
+    ? checkSubagentDriverMode(driver, mode)
+    : applySubagentMode(existing, mode);
+};
 
 export const turnDelivery = (
   { store, launchingArgvMode }: EngineRuntime["Service"],
@@ -27,11 +63,15 @@ export const turnDelivery = (
     return turn?.status === "working" && turn.interruptRequestedAt != null;
   });
 
-  const permissionMode = Effect.map(current, (record) => {
+  const permissionMode = Effect.map(store.model, (model) => {
+    const record = model.sessions.get(sessionId);
     const turn = turnFor(record);
 
-    return turn?.status === "working" && turn.interruptRequestedAt == null
-      ? (record?.session.permissionMode ?? null)
+    return record !== undefined &&
+      turn?.status === "working" &&
+      turn.interruptRequestedAt == null &&
+      (record.session.subagent === undefined || subagentTurnRefusal(model, record) === null)
+      ? record.session.permissionMode
       : null;
   });
 

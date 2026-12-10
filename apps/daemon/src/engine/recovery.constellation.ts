@@ -67,19 +67,22 @@ export const recoverSession = Effect.fnUntraced(function* (
   sessionId: SessionId,
   cause: "restart" | "upgrade",
   at: string,
-  stoppedFor: StoppedFor = cause
+  stoppedFor: StoppedFor = cause,
+  ownsStoppedGeneration?: () => boolean
 ) {
   yield* rt.store.commit({
     commandId: null,
     decide: (model) => {
       const record = model.sessions.get(sessionId);
 
-      if (record === undefined) return Effect.succeed([]);
+      // A confirmed server Stop belongs to the captured attachment, not to its replacement.
+      if (record === undefined || ownsStoppedGeneration?.() === false) return Effect.succeed([]);
 
       const events = decideSession(record, {
         type: "daemon.recover",
         cause,
         stoppedFor,
+        ...(ownsStoppedGeneration !== undefined && { ownerStopped: true }),
         at,
       }).events;
 
