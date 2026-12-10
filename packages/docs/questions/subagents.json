@@ -73,10 +73,11 @@
     ]
   },
   "lifetime-and-follow-ups": {
-    "hash": "5d45f09345e9d065",
+    "hash": "46f0ea819f38f513",
     "questions": [
       "if i press cmd dot to stop the parent do its subagents stop too",
-      "what happens to running subagents when i archive the parent chat",
+      "what happens to subagents when i archive or delete the parent chat",
+      "do subagents keep running and reporting if the parent session goes dormant",
       "can i send a follow up message to a finished subagent",
       "how to stop one subagent without stopping the main session",
       "how long does a finished subagent stay open"

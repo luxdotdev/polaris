@@ -63,7 +63,7 @@ Polaris subagents run in the **background by default**. The parent gets their na
 ## Lifetime and follow-ups
 
 - **Interrupting the parent's turn** (such as pressing <Kbd>⌘.</Kbd>) stops only the parent's turn. Background Polaris subagents keep running.
-- **Stopping or archiving the parent** ends its running Polaris subagents.
+- **Archiving or removing the parent** ends its Polaris subagents. A parent that goes dormant keeps them, and still gets their reports.
 - **Follow-ups to finished subagents.** A finished Polaris subagent stays Dormant while its parent exists. The parent can send it more work by name (`subagent` `send`), or you can message it in its output tab on the Desktop App; its next report arrives at the parent's turn boundary.
 - **Stopping one subagent.** The parent (`subagent` `stop` by name) or you (in the Desktop App) can stop a single subagent without stopping the parent.
 
