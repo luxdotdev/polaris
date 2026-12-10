@@ -2,19 +2,20 @@
  * The composer's notice strip (DESIGN.md, Chrome redesign: The composer): what there is to
  * know now, by priority. The strip shows the first and keeps the rest behind "+n".
  */
-import type { ApprovalRequest } from "@polaris/protocol";
+import type { ApprovalRequest, HarnessKind } from "@polaris/protocol";
 import { CONTEXT_NEARLY_FULL } from "./meta.ts";
 import type { Outgoing } from "./outbox.ts";
 import type { TodoList } from "./todoList.ts";
 import type { UsageLow } from "./usageLow.ts";
 import { dataWants } from "../../data/approval/model.ts";
+import { approvalAsker } from "./polarisSubagent.ts";
 
 export type Notice =
   | {
       readonly kind: "approval";
       readonly request: ApprovalRequest;
-      /** The asking Subagent's moon (its place in the roster); null for the lead's own. */
-      readonly moon: number | null;
+      /** The asking Subagent's moon (its place, and a Polaris one's Harness); null for the lead's. */
+      readonly moon: NoticeMoon | null;
     }
   /** The working line; it reads the to-do in progress when the agent keeps a list. */
   | { readonly kind: "working"; readonly todo: TodoList | null }
@@ -25,6 +26,19 @@ export type Notice =
   | { readonly kind: "usage"; readonly low: UsageLow }
   | { readonly kind: "limited"; readonly resetsAt: string | null }
   | { readonly kind: "fanout"; readonly subagents: number };
+
+export interface NoticeMoon {
+  readonly index: number;
+  readonly harness: HarnessKind | null;
+}
+
+/** A roster row as a request's moon finds it: by Subagent id, or a Polaris one's session. */
+interface MoonRow {
+  readonly id: string;
+  readonly index: number;
+  readonly harness?: HarnessKind | null;
+  readonly session?: string | null;
+}
 
 export interface NoticeInput {
   readonly approvals: ReadonlyArray<ApprovalRequest>;
@@ -43,15 +57,22 @@ export interface NoticeInput {
   readonly limited: boolean;
   readonly resetsAt: string | null;
   /** The session's Subagents with their moons (`subagentRoster`), for a Subagent's request. */
-  readonly subagents?: ReadonlyArray<{ readonly id: string; readonly index: number }>;
+  readonly subagents?: ReadonlyArray<MoonRow>;
   /** The Turn fanned out to this many Subagents and may become a Constellation (`fanOut`). */
   readonly fanOut?: number | null;
 }
 
-const moonOf = (request: ApprovalRequest, input: NoticeInput) =>
-  request.subagentId === null
-    ? null
-    : (input.subagents?.find((s) => s.id === request.subagentId)?.index ?? null);
+const moonOf = (request: ApprovalRequest, input: NoticeInput): NoticeMoon | null => {
+  const polaris = request.subagent?.sessionId;
+
+  if (polaris === undefined && request.subagentId === null) return null;
+
+  const row = input.subagents?.find((s) =>
+    polaris === undefined ? s.id === request.subagentId : s.session === polaris
+  );
+
+  return row === undefined ? null : { index: row.index, harness: row.harness ?? null };
+};
 
 const nearlyFull = (input: NoticeInput): number | null => {
   const share = input.contextShare;
@@ -115,8 +136,8 @@ const WANTS: Readonly<Record<ApprovalRequest["kind"], string>> = {
  */
 export const approvalNotice = (request: ApprovalRequest) => {
   return {
-    /** "A subagent" when a Subagent asks; null when the Harness does, by its name. */
-    asker: request.subagentId === null ? null : "A subagent",
+    /** A Polaris Subagent's name, "A subagent" for a Harness's; null when the Harness asks. */
+    asker: approvalAsker(request) ?? (request.subagentId === null ? null : "A subagent"),
     wants: dataWants(request) ?? WANTS[request.kind],
     shown: request.kind === "command" ? request.detail : null,
   };

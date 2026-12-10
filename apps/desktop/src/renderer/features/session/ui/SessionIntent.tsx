@@ -22,6 +22,7 @@ import { InTerminalBar } from "../../terminal/index.ts";
 import { send } from "../dispatch.ts";
 import { useHost, useSession, hasCapability } from "../hooks.ts";
 import { waitingFor } from "../model/background.ts";
+import { approvalSession } from "../model/polarisSubagent.ts";
 import { subagentRoster } from "../model/subagents.ts";
 import { openSubagent } from "../output/actions.ts";
 import { openAtFile } from "../output/rail/open.ts";
@@ -210,7 +211,11 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     onRespond: (request: ApprovalRequest, decision: ApprovalDecision) =>
       void send(
         hostKey,
-        Commands.RespondToApproval({ sessionId, requestId: request.id, decision }),
+        Commands.RespondToApproval({
+          sessionId: approvalSession(request, sessionId),
+          requestId: request.id,
+          decision,
+        }),
         "Couldn't answer"
       ),
     onContinue: () => void send(hostKey, continueCommand(sessionId), "Couldn't continue"),

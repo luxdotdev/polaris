@@ -1,0 +1,202 @@
+import { describe, expect, test } from "bun:test";
+import {
+  ApprovalRequest,
+  ModelId,
+  RequestId,
+  SessionId,
+  Subagent,
+  SubagentId,
+  SubagentSource,
+  TurnId,
+  TurnItem,
+  TurnTrigger,
+} from "@polaris/protocol";
+import { turnWith } from "../../../store/fixtures.testing.ts";
+import type { TurnView } from "../../../store/sessionModel.ts";
+import { triggerPhrase } from "./background.ts";
+import { conversationRows, type Folds } from "./conversation.ts";
+import { openQuestion } from "./intent.ts";
+import { approvalNotice, notices } from "./notices.ts";
+import { polarisCard } from "./polarisCard.ts";
+import { approvalSession, subagentHarness } from "./polarisSubagent.ts";
+import { subagentRoster } from "./subagents.ts";
+import { groupTurns } from "./turnGroups.ts";
+
+const at = "2026-12-09T10:00:00.000Z";
+
+const parent = SessionId.make("parent");
+
+const child = SessionId.make("child-neon");
+
+const polaris = SubagentSource.cases.Polaris.make({
+  sessionId: child,
+  name: "neon",
+  harness: "antigravity",
+});
+
+const subagent = (source: Subagent["source"], status: Subagent["status"] = "working") => {
+  const fields = {
+    id: SubagentId.make(source === undefined ? "sub-harness" : "sub-polaris"),
+    sessionId: parent,
+    turnId: TurnId.make("t0"),
+    parentItemId: null,
+    title: "Review the parser split",
+    agent: source === undefined ? "Explore" : null,
+    model: ModelId.make("gemini-4-neon-medium"),
+    status,
+    startedAt: at,
+    endedAt: null,
+  };
+
+  return source === undefined ? new Subagent(fields) : new Subagent({ ...fields, source });
+};
+
+const view = (
+  id: string,
+  patch: Parameters<typeof turnWith>[0],
+  items: ReadonlyArray<TurnItem> = [],
+  subagents: TurnView["subagents"] = []
+): TurnView => ({
+  turn: turnWith({ id: TurnId.make(id), startedAt: at, ...patch }),
+  items,
+  live: new Map(),
+  subagents,
+});
+
+const roster = (...subs: ReadonlyArray<Subagent>) =>
+  subagentRoster([
+    view(
+      "t0",
+      { status: "working" },
+      [],
+      subs.map((s) => ({ subagent: s, items: [], live: new Map() }))
+    ),
+  ]);
+
+describe("a Polaris Subagent among a Turn's Subagents (ADR 0143)", () => {
+  test("its moon takes its own Harness's hue; a Harness's Subagent keeps its parent's", () => {
+    expect(subagentHarness(subagent(polaris), "claude")).toBe("antigravity");
+    expect(subagentHarness(subagent(SubagentSource.cases.Harness.make({})), "claude")).toBe(
+      "claude"
+    );
+    expect(subagentHarness(subagent(undefined), "claude")).toBe("claude");
+  });
+
+  test("the roster names it, carries its Harness and own session, and says it works", () => {
+    const rows = roster(subagent(polaris), subagent(undefined)).rows;
+
+    expect(rows.map((r) => [r.agent, r.harness, r.session, r.status])).toEqual([
+      ["neon", "antigravity", child, "working"],
+      ["Explore", null, null, "Starting"],
+    ]);
+  });
+
+  test("its card reads its own session: the first prompt is the task, a later one a message", () => {
+    const turns = [
+      view("c0", { prompt: "Review the parser split", status: "completed" }, [
+        TurnItem.cases.AssistantMessage.make({ id: "m0", text: "First pass done" }),
+      ]),
+      view("c1", { prompt: "Check the error paths too", status: "completed" }, [
+        TurnItem.cases.AssistantMessage.make({ id: "m1", text: "Error paths are fine." }),
+      ]),
+    ];
+
+    const card = polarisCard(
+      { subagent: subagent(polaris, "completed"), items: [], live: new Map() },
+      turns
+    );
+
+    expect(card.task).toBe("Review the parser split");
+    expect(card.report).toBe("Error paths are fine.");
+    expect(
+      card.entries.map((e) =>
+        e.kind === "item" ? [e.item.kind, "text" in e.item ? e.item.text : ""] : e.kind
+      )
+    ).toEqual([
+      ["message", "First pass done"],
+      ["user", "Check the error paths too"],
+    ]);
+  });
+});
+
+describe("its report Turn", () => {
+  const reported = (n: number) =>
+    TurnTrigger.cases.SubagentsReported.make({
+      reports: [
+        { sessionId: child, turnId: TurnId.make("c0"), name: "neon" },
+        ...Array.from({ length: n - 1 }, (_, i) => ({
+          sessionId: SessionId.make(`child-${i}`),
+          turnId: TurnId.make(`c${i}`),
+          name: `opus-${i + 2}`,
+        })),
+      ],
+    });
+
+  test("says how many reported", () => {
+    expect(triggerPhrase(reported(1))).toBe("A subagent reported");
+    expect(triggerPhrase(reported(3))).toBe("3 subagents reported");
+  });
+
+  test("folds into the user's Turn before it as a quiet line, not a prompt", () => {
+    const turns = [
+      view("t0", { index: 0, prompt: "Get two opinions on the parser", status: "completed" }),
+      view("t1", {
+        index: 1,
+        prompt: "<reports from neon and opus>",
+        trigger: reported(2),
+        status: "completed",
+      }),
+    ];
+
+    const folds: Folds = { chosen: new Map(), openFrom: TurnId.make("t0") };
+    const rows = conversationRows({ turns, approvals: [], folds });
+
+    expect(groupTurns(turns).map((g) => g.views.length)).toEqual([2]);
+    expect(rows.flatMap((r) => (r.kind === "prompt" ? [r.text] : []))).toEqual([
+      "Get two opinions on the parser",
+    ]);
+    expect(rows.flatMap((r) => (r.kind === "trigger" ? [r.text] : []))).toEqual([
+      "2 subagents reported",
+    ]);
+  });
+});
+
+describe("its Approval in the parent", () => {
+  const request = (kind: ApprovalRequest["kind"] = "command") =>
+    new ApprovalRequest({
+      id: RequestId.make("r-neon"),
+      sessionId: child,
+      turnId: TurnId.make("c0"),
+      kind,
+      title: "Run bun test",
+      detail: "bun test",
+      options: [],
+      openedAt: at,
+      subagent: { sessionId: child, name: "neon" },
+    });
+
+  test("is tagged with its name and moon, in its own hue", () => {
+    const [notice] = notices({
+      approvals: [request()],
+      working: false,
+      todo: null,
+      outbox: [],
+      contextShare: null,
+      contextDismissedAt: null,
+      limited: false,
+      resetsAt: null,
+      subagents: roster(subagent(undefined), subagent(polaris)).rows,
+    });
+
+    expect(approvalNotice(request()).asker).toBe("neon");
+    expect(notice?.kind === "approval" ? notice.moon : null).toEqual({
+      index: 1,
+      harness: "antigravity",
+    });
+  });
+
+  test("is answered on the Subagent's session, and its question on its card, not the composer", () => {
+    expect(approvalSession(request(), parent)).toBe(child);
+    expect(openQuestion([request("question")])).toBeNull();
+  });
+});

@@ -23,7 +23,7 @@ import {
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 import { capacityReset } from "../../constellation/model/failure.ts";
 import { FanOutRow } from "../../constellation/ui/fanout.tsx";
-import { approvalNotice, type Notice, stripLayout } from "../model/notices.ts";
+import { approvalNotice, type Notice, type NoticeMoon, stripLayout } from "../model/notices.ts";
 import type { TodoList } from "../model/todoList.ts";
 import type { UsageLow } from "../model/usageLow.ts";
 import { leftPhrase, shortDuration, windowName } from "../../harness/model/limits.ts";
@@ -126,7 +126,7 @@ const Approval = ({
   more,
 }: {
   readonly request: ApprovalRequest;
-  readonly moon: number | null;
+  readonly moon: NoticeMoon | null;
   readonly props: NoticeStripProps;
   readonly more: ReactNode;
 }) => {
@@ -140,7 +140,12 @@ const Approval = ({
       {moon === null ? (
         <PixelHandIcon size={14} className="text-needs-you shrink-0" />
       ) : (
-        <SubagentMoon index={moon} working harness={props.harness} className="shrink-0" />
+        <SubagentMoon
+          index={moon.index}
+          working
+          harness={moon.harness ?? props.harness}
+          className="shrink-0"
+        />
       )}
       <span className="text-body text-needs-you-text shrink-0 font-medium">
         {view.asker ?? harnessHue(props.harness).name} {view.wants}

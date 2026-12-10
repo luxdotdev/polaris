@@ -50,6 +50,7 @@ import { answerDecision, questionSteps, questionViews } from "../model/question.
 import { questionProgress, setQuestionProgress, uiKey, useSessionUi } from "../state.ts";
 import type { OutboxActions } from "../outbox.ts";
 import type { Entry } from "../model/runs.ts";
+import { approvalAsker } from "../model/polarisSubagent.ts";
 import { Trigger, Waiting } from "./background.tsx";
 import { SetupCard } from "./SetupCard.tsx";
 import { Command } from "./command.tsx";
@@ -629,7 +630,10 @@ const CommandApproval = ({
   ctx: RowContext;
 }) => {
   const theirs = useOnSharedHost(ctx.diff.hostKey);
-  const who = ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name;
+
+  const who =
+    approvalAsker(request) ?? (ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name);
+
   const respond = (decision: ApprovalDecision) => ctx.onRespond(request, decision);
 
   if (request.grant !== undefined)
