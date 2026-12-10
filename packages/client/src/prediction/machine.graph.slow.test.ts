@@ -8,7 +8,8 @@ const events = [
   { type: "off" },
   { type: "probed", candidates: [] },
   { type: "probed", candidates: [target("client"), target("host")] },
-  { type: "failed" },
+  { type: "failed", side: "client" },
+  { type: "failed", side: "host" },
   { type: "fallback" },
 ] as const;
 
@@ -30,7 +31,16 @@ test("Generated paths cover every placement state and preserve serving invariant
   for (const { state } of paths.flatMap((path) => path.steps)) {
     expect(state.context.serving !== null).toBe(state.value === "serving");
 
-    if (state.context.serving)
-      expect(state.context.failedSides).not.toContain(state.context.serving.side);
+    const serving = state.context.serving;
+
+    if (serving === null) continue;
+    expect(state.context.failedSides).not.toContain(serving.side);
+
+    const [afterStaleFailure] = placementMachine.transition(state, {
+      type: "failed",
+      side: serving.side === "client" ? "host" : "client",
+    });
+
+    expect(afterStaleFailure).toEqual(state);
   }
 });

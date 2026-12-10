@@ -25,6 +25,26 @@ test("A failed side falls back once, then Off; reprobe recovers", async () => {
   );
 });
 
+test("A late Client failure retries on the Host without turning placement Off", async () => {
+  const controller = new PlacementController();
+  await controller.probe(async () => input());
+  const { promise, reject } = Promise.withResolvers<never>();
+  const signal = new AbortController().signal;
+  const late = controller.run(async ({ side }) => (side === "client" ? promise : side), signal);
+
+  const first = await controller.run(async ({ side }) => {
+    if (side === "client") throw new Error("Client unavailable");
+
+    return side;
+  }, signal);
+
+  expect(first).toBe("host");
+
+  reject(new Error("Client unavailable"));
+  expect(await late).toBe("host");
+  expect(controller.state.context.serving?.side).toBe("host");
+});
+
 test("Cancellation never degrades a side; explicit override never falls back", async () => {
   const controller = new PlacementController();
   await controller.probe(async () => input());
