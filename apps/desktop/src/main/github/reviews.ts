@@ -269,6 +269,9 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
 
         if (!fresh && !dirtyDetails.has(key) && cached !== undefined) return cached.view;
 
+        // Stamped before GitHub is read, so a Viewed ack can tell which fetches came after it.
+        const revision = ++detailRevision;
+
         const data = yield* client.graphql(
           accountId,
           PullDetailData,
@@ -316,7 +319,7 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
         else pending.set(pr.id, view.pendingReview.id);
 
         const overview = yield* fetchOverview(client, accountId, view);
-        const full = { ...view, ...overview, revision: ++detailRevision };
+        const full = { ...view, ...overview, revision };
         dirtyDetails.delete(key);
         details.delete(key);
         details.set(key, { pull, view: full });
@@ -506,7 +509,10 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
         );
     });
 
-  /** Rapid toggles collapse: a queued mark sends only the latest wish, and nothing if it's already sent. */
+  /**
+   * Rapid toggles collapse: a queued mark sends only the latest wish, and nothing if it's already
+   * sent. Acks with the detail revision reached by then: only a later-stamped detail saw the mark.
+   */
   const setViewed = (input: ViewedMark) =>
     Effect.gen(function* () {
       const key = `${input.pullId}:${input.path}`;
@@ -531,6 +537,8 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
           sentViewed.set(key, want);
         })
       );
+
+      return { revision: detailRevision };
     });
 
   const refreshDetails = Effect.gen(function* () {

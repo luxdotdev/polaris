@@ -104,6 +104,46 @@ function insertSensitiveParams(stmt: InsertStmt, out: Set<number>): void {
   }
 }
 
+interface AstColumnNode {
+  readonly ColumnRef?: { readonly fields?: ReadonlyArray<Node> };
+}
+
+function fieldNames(node: AstColumnNode) {
+  return (node.ColumnRef?.fields ?? []).flatMap((field) =>
+    "String" in field && field.String.sval !== undefined ? [field.String.sval] : []
+  );
+}
+
+function collectColumns(value: AstTree | AstColumnNode, out: Array<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value)
+      if (Predicate.isObject(item) || Array.isArray(item)) collectColumns(item, out);
+
+    return;
+  }
+
+  if ("ColumnRef" in value && Predicate.isObject(value.ColumnRef)) out.push(...fieldNames(value));
+
+  for (const child of Object.values(value))
+    if (Predicate.isObject(child) || Array.isArray(child)) collectColumns(child, out);
+}
+
+/** The operands of top-level AND and OR; NOT and everything else is one predicate. */
+function boolLeaves(node: Node): ReadonlyArray<Node> {
+  if (!("BoolExpr" in node) || node.BoolExpr.boolop === "NOT_EXPR") return [node];
+
+  return (node.BoolExpr.args ?? []).flatMap(boolLeaves);
+}
+
+function whereSensitiveParams(where: Node | undefined, out: Set<number>): void {
+  for (const leaf of where === undefined ? [] : boolLeaves(where)) {
+    const columns: Array<string> = [];
+    collectColumns(leaf, columns);
+
+    if (columns.some(credentialColumn)) collectParamIndexes(leaf, out);
+  }
+}
+
 /** Independent Postgres AST oracle: 0-based parameter indexes bound to credential columns. */
 function astSensitiveParams(sql: string): ReadonlySet<number> {
   const ast = parseSync(sql);
@@ -112,7 +152,10 @@ function astSensitiveParams(sql: string): ReadonlySet<number> {
 
   if (stmt === undefined) return sensitive;
 
-  if ("UpdateStmt" in stmt) updateSensitiveParams(stmt.UpdateStmt, sensitive);
+  if ("UpdateStmt" in stmt) {
+    updateSensitiveParams(stmt.UpdateStmt, sensitive);
+    whereSensitiveParams(stmt.UpdateStmt.whereClause, sensitive);
+  } else if ("DeleteStmt" in stmt) whereSensitiveParams(stmt.DeleteStmt.whereClause, sensitive);
   else if ("InsertStmt" in stmt) insertSensitiveParams(stmt.InsertStmt, sensitive);
 
   return sensitive;
@@ -289,6 +332,46 @@ propTest(
   )
 );
 
+const predicateGen = gen.record({
+  column: colGen,
+  form: gen.constantFrom<"eq" | "in" | "between">("eq", "in", "between"),
+  joiner: gen.constantFrom("AND", "OR"),
+});
+
+propTest(
+  "Postgres UPDATE and DELETE WHERE predicates agree with libpg-query AST on credential bindings",
+  property(
+    gen.constantFrom<"UPDATE" | "DELETE">("UPDATE", "DELETE"),
+    gen.array(predicateGen, { minLength: 1, maxLength: 4 }),
+    (kind, predicates) => {
+      const params: Array<string | number> = kind === "UPDATE" ? [1] : [];
+
+      const next = (leak: boolean) => {
+        params.push(paramValue(params.length + 1, leak));
+
+        return `$${params.length}`;
+      };
+
+      const where = predicates
+        .map(({ column, form, joiner }, i) => {
+          const name = renderIdent(column.name, column.quoted, '"');
+          const prefix = i === 0 ? "" : ` ${joiner} `;
+
+          if (form === "in") return `${prefix}${name} IN (${next(column.leak)}, ${next(false)})`;
+
+          if (form === "between")
+            return `${prefix}${name} BETWEEN ${next(column.leak)} AND ${next(false)}`;
+
+          return `${prefix}${name} = ${next(column.leak)}`;
+        })
+        .join("");
+
+      const head = kind === "UPDATE" ? "UPDATE users SET v = $1" : "DELETE FROM users";
+      assertPgRedactionMatchesAst(`${head} WHERE ${where}`, params);
+    }
+  )
+);
+
 // Regressions for write-redaction credential leaks, ENG-1455.
 
 test("write-redaction-multi-digit-param", () => {
@@ -335,4 +418,30 @@ test("write redaction covers pwd, pass, passphrase, pin, otp and access_key (V-2
     ...Array.from({ length: 6 }, () => "[redacted]"),
     "g",
   ]);
+});
+
+test("write-redaction-where-credential", () => {
+  assertPgRedactionMatchesAst("UPDATE users SET seen = $1 WHERE api_token = $2", [1, "tok_live"]);
+  assertPgRedactionMatchesAst("DELETE FROM sessions WHERE token = $1 AND id = $2", ["tok_live", 2]);
+
+  const mode: LexicalMode = { engine: "mysql", sqlMode: "" };
+
+  const plan = writePlan(
+    "DELETE FROM sessions WHERE token = ? OR id = ?",
+    makeSource("mysql"),
+    mode
+  );
+
+  expect(writeParams(plan, mode, ["tok_live", 2], [])).toEqual(["[redacted]", 2]);
+});
+
+test("write-redaction-ddl-credential", () => {
+  const plan = writePlan("CREATE TABLE x AS SELECT $1 AS password", PG_SOURCE, PG_MODE);
+
+  expect(writeParams(plan, PG_MODE, ["hunter2"], [])).toEqual(["[redacted]"]);
+});
+
+test("write-redaction-e-string-continuation", () => {
+  const sql = "UPDATE users SET note = E'a'\n'\\'' , password = $1 --'\n WHERE id = $2";
+  assertPgRedactionMatchesAst(sql, ["hunter2", 7]);
 });

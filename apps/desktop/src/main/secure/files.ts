@@ -57,12 +57,17 @@ export const adoptAll = async (dir: string, { from, prefix }: Adoption) => {
   await rmdir(from).catch(() => undefined);
 };
 
-/** None when nothing is stored at `path`; any other failure rejects. */
-export const readSealed = async (path: string) => {
-  if (!(await exists(path))) return Option.none<Uint8Array>();
+const isMissing = Schema.is(Schema.Struct({ code: Schema.Literal("ENOENT") }));
 
-  return Option.some(new Uint8Array(await readFile(path)));
-};
+/** None when nothing is stored at `path`, even if it vanishes mid-read; other failures reject. */
+export const readSealed = (path: string) =>
+  readFile(path).then(
+    (data) => Option.some(new Uint8Array(data)),
+    (error) => {
+      if (isMissing(error)) return Option.none<Uint8Array>();
+      throw error;
+    }
+  );
 
 /** Writes through a temporary sibling, so a crash never leaves half a record. */
 export const writeAtomically = async (path: string, data: Uint8Array) => {

@@ -42,7 +42,7 @@ export const githubHandlers: GitHubHandlers = {
   "github.review.editComment": (input) => gh((g) => g.editComment(input)).pipe(done),
   "github.review.submit": (input) => gh((g) => g.submitReview(input)),
   "github.review.discard": (input) => gh((g) => g.discardReview(input)).pipe(done),
-  "github.files.setViewed": (input) => gh((g) => g.setViewed(input)).pipe(done),
+  "github.files.setViewed": (input) => gh((g) => g.setViewed(input)),
   "github.checkouts.watch": ({ checkouts, group }) =>
     gh((g) => g.watchCheckouts(checkouts, group)).pipe(done),
   "github.pull.actions": ({ pull }) => gh((g) => g.pullActions(pull)),

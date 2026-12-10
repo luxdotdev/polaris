@@ -15,7 +15,8 @@ type Act =
   | { readonly op: "voice-audio" }
   | { readonly op: "voice-return-fail" }
   | { readonly op: "voice-cancel" }
-  | { readonly op: "voice-retry" };
+  | { readonly op: "voice-retry" }
+  | { readonly op: "send-during-reconnect" };
 
 interface PendingAction {
   readonly gen: number;
@@ -42,6 +43,7 @@ interface Snap {
   readonly staleNoticeCount: number;
   readonly reviewCorruptedCount: number;
   readonly staleVoiceMutationCount: number;
+  readonly lostTranscriptCount: number;
 }
 
 interface ControllerHarness {
@@ -51,12 +53,15 @@ interface ControllerHarness {
   readonly pendingVoices: Array<PendingVoice>;
   currentGen: number;
   currentVoiceId: number;
-  /** Settles in flight; a notice change during overlapping settles can't be attributed. */
+  /** Settles and Sends in flight; a notice change while they overlap can't be attributed. */
   settling: number;
   settleOverlapped: boolean;
   staleNoticeCount: number;
   reviewCorruptedCount: number;
   staleVoiceMutationCount: number;
+  lostTranscriptCount: number;
+  /** RPCs ever started, and glasses moves or pairings that may discard a review on purpose. */
+  readonly counters: { actionsStarted: number; moves: number };
 }
 
 const CONNECTION_CHANGED = "Connection changed. Retry your reply.";
@@ -109,11 +114,12 @@ const createHarness = async (): Promise<ControllerHarness> => {
   const glasses = fakeGlasses();
   const pendingActions: Array<PendingAction> = [];
   const pendingVoices: Array<PendingVoice> = [];
-  const counters = { currentGen: 0, currentVoiceId: 0 };
+  const counters = { currentGen: 0, currentVoiceId: 0, actionsStarted: 0, moves: 0 };
 
   const makeClient = (gen: number): PolarisClient => {
     const deferAction = () => {
       const d = Promise.withResolvers<void>();
+      counters.actionsStarted++;
       pendingActions.push({ gen, resolve: d.resolve, reject: d.reject });
 
       return d.promise;
@@ -186,6 +192,8 @@ const createHarness = async (): Promise<ControllerHarness> => {
     staleNoticeCount: 0,
     reviewCorruptedCount: 0,
     staleVoiceMutationCount: 0,
+    lostTranscriptCount: 0,
+    counters,
   };
 
   await app.pair(["p0"]);
@@ -208,7 +216,12 @@ const snapshotOf = (h: ControllerHarness): Snap => {
     staleNoticeCount: h.staleNoticeCount,
     reviewCorruptedCount: h.reviewCorruptedCount,
     staleVoiceMutationCount: h.staleVoiceMutationCount,
+    lostTranscriptCount: h.lostTranscriptCount,
   };
+};
+
+const enterSettle = (h: ControllerHarness) => {
+  h.settleOverlapped = h.settling++ > 0;
 };
 
 const settlePendingAction = async (h: ControllerHarness, fail: boolean) => {
@@ -218,8 +231,7 @@ const settlePendingAction = async (h: ControllerHarness, fail: boolean) => {
   const beforeNotice = h.app.state().notice;
   const stale = next.gen < h.currentGen;
 
-  if (h.settling++ === 0) h.settleOverlapped = false;
-  else h.settleOverlapped = true;
+  enterSettle(h);
 
   if (fail) next.reject(new Error("rpc failed"));
   else next.resolve();
@@ -299,7 +311,44 @@ const retryVoice = async (h: ControllerHarness) => {
   await h.app.settled();
 };
 
+/** Taps Send while a reconnect has dropped the client: the transcript is sent or still in review. */
+const sendDuringReconnect = async (h: ControllerHarness) => {
+  const st = h.app.state();
+
+  if (st.screen.kind !== "voice" || st.screen.voice.phase !== "review") return;
+  const text = st.screen.voice.finalText;
+  const { actionsStarted, moves } = h.counters;
+  const reconnecting = h.app.reconnect();
+
+  enterSettle(h);
+  h.glasses.send({ kind: "click", index: 0 });
+  await reconnecting;
+  await flushMicrotasks();
+  await h.app.settled();
+  h.settling--;
+  const after = h.app.state();
+  const sent = h.counters.actionsStarted > actionsStarted;
+
+  const kept =
+    after.screen.kind === "voice" &&
+    after.screen.voice.phase === "review" &&
+    after.screen.voice.finalText === text;
+
+  if (!sent && !kept && h.counters.moves === moves) h.lostTranscriptCount++;
+};
+
+const MOVES = new Set<Act["op"]>([
+  "pair",
+  "open-session",
+  "allow-approval",
+  "start-voice",
+  "voice-cancel",
+  "voice-retry",
+]);
+
 const perform = async (h: ControllerHarness, a: Act): Promise<Snap> => {
+  if (MOVES.has(a.op)) h.counters.moves++;
+
   switch (a.op) {
     case "pair":
       await h.app.pair([`p${h.currentGen + 1}`]);
@@ -347,6 +396,9 @@ const perform = async (h: ControllerHarness, a: Act): Promise<Snap> => {
     case "voice-retry":
       await retryVoice(h);
       break;
+    case "send-during-reconnect":
+      await sendDuringReconnect(h);
+      break;
   }
 
   return snapshotOf(h);
@@ -393,6 +445,8 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
 
       if (s.voicePhase === "review" || s.voicePhase === "failed")
         list.push(choice<Act>({ op: "voice-retry" }, 2));
+
+      if (s.voicePhase === "review") list.push(choice<Act>({ op: "send-during-reconnect" }, 3));
     }
 
     if (s.pendingVoices > 0) {
@@ -423,6 +477,11 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
       s.staleVoiceMutationCount === 0,
       "no-stale-voice-mutation",
       `stale voice mutated state ${s.staleVoiceMutationCount} times`
+    );
+    assert(
+      s.lostTranscriptCount === 0,
+      "reviewed-transcript-survives-reconnect",
+      `Send during a reconnect dropped the reviewed transcript ${s.lostTranscriptCount} times`
     );
 
     if (s.screenKind !== "voice" || s.voicePhase === "review" || s.voicePhase === "failed") {

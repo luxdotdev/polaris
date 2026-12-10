@@ -76,6 +76,9 @@ interface SquirrelOp {
   readonly readDone: Promise<void>;
   readonly gate: Deferred<void>;
   settled: boolean;
+  /** The handover timeout armed for this operation; firing it while open makes it stale. */
+  readonly abandonTimer: number | null;
+  stale: boolean;
 }
 
 class ControlledSquirrel extends FakeSquirrel {
@@ -87,10 +90,12 @@ class ControlledSquirrel extends FakeSquirrel {
   throwNextCheck = false;
   checkCalls = 0;
   readonly onCheck: () => void;
+  readonly lastTimer: () => number | null;
 
-  constructor(onCheck: () => void) {
+  constructor(onCheck: () => void, lastTimer: () => number | null) {
     super("darwin");
     this.onCheck = onCheck;
+    this.lastTimer = lastTimer;
   }
 
   override setFeedURL(feed: FeedURLOptions) {
@@ -123,6 +128,8 @@ class ControlledSquirrel extends FakeSquirrel {
       readDone: readSignal.promise,
       gate,
       settled: false,
+      abandonTimer: this.lastTimer(),
+      stale: false,
     };
 
     // FakeSquirrel reads `this.hold` right after fetching the loopback manifest and zip.
@@ -169,7 +176,6 @@ interface App {
   readonly timers: Array<PendingTimer>;
   readonly pendingFeeds: Array<PendingFeed>;
   readonly pendingDownloads: Array<PendingDownload>;
-  readonly completedOwnFeed: Set<string>;
   readonly refusedVersions: Set<string>;
   readonly changed: Signal;
   publishCount: number;
@@ -202,7 +208,18 @@ type Act =
   | { readonly op: "install" }
   | { readonly op: "dispose" };
 
+/** A Squirrel operation that finished its own Update, and what the app had begun by then. */
+interface Completion {
+  readonly version: string;
+  /** It was the operation in flight: not timed out, nothing newer handed over. */
+  readonly current: boolean;
+  /** No operation in flight and no download staging. */
+  readonly nothingNewer: boolean;
+  readonly failureVersion: string | null;
+}
+
 interface Reply {
+  readonly completion: Completion | null;
   readonly installsBefore: number;
   readonly installsAfter: number;
   readonly readyBefore: string | null;
@@ -224,7 +241,6 @@ interface Snap {
   readonly pendingDownloads: number;
   readonly installs: number;
   readonly overlapViolation: boolean;
-  readonly completedOwnFeed: ReadonlyArray<string>;
   readonly refusedVersions: ReadonlyArray<string>;
   readonly redownloadedRefusedWhileReady: string | null;
 }
@@ -288,8 +304,7 @@ const settleOp = (app: App, op: SquirrelOp, accepted: boolean) => {
 
   if (app.disposed) return;
 
-  if (accepted) app.completedOwnFeed.add(op.version);
-  else app.refusedVersions.add(op.version);
+  if (!accepted) app.refusedVersions.add(op.version);
 
   if (op === app.squirrel.ops.at(-1)) {
     app.squirrel.activeHandover = false;
@@ -322,6 +337,22 @@ const waitHeldHandover = async (app: App, checksBefore: number) => {
   }
 };
 
+/** The operation Squirrel is working on for the app now, if any. */
+const currentOp = (app: App) =>
+  app.disposed ? undefined : app.squirrel.ops.findLast((o) => !o.settled && !o.stale);
+
+const completionOf = (app: App, op: SquirrelOp): Completion => {
+  const current = currentOp(app);
+  const view = app.updates.get();
+
+  return {
+    version: op.version,
+    current: op === current,
+    nothingNewer: current === undefined && view.phase !== "downloading",
+    failureVersion: view.failure?.version ?? null,
+  };
+};
+
 const handleSquirrelEvent = async (
   app: App,
   action: Extract<
@@ -336,21 +367,23 @@ const handleSquirrelEvent = async (
         | "squirrel-not-available";
     }
   >
-) => {
+): Promise<Completion | null> => {
   const open = app.squirrel.ops.filter((o) => !o.settled);
   const pickNewest = "which" in action && action.which === "newest";
   const op = pickNewest ? open.at(-1) : open[0];
 
-  if (op === undefined) return;
+  if (op === undefined) return null;
   await op.readDone;
   const checksBefore = app.squirrel.checkCalls;
 
   if (action.op === "squirrel-complete-own") {
+    const completion = app.disposed ? null : completionOf(app, op);
+
     settleOp(app, op, true);
     app.squirrel.emit("update-downloaded", {}, "", op.version, new Date(), op.assetUrl);
     await waitHeldHandover(app, checksBefore);
 
-    return;
+    return completion;
   }
 
   settleOp(app, op, false);
@@ -382,6 +415,8 @@ const handleSquirrelEvent = async (
   } else app.squirrel.emit("update-not-available");
 
   await waitHeldHandover(app, checksBefore);
+
+  return null;
 };
 
 const handleFeed = async (app: App, outcome: Version | "current" | "error") => {
@@ -491,6 +526,9 @@ const handleTimeout = async (app: App) => {
   if (timer === undefined) return;
   const checksBefore = app.squirrel.checkCalls;
   timer.cancelled = true;
+
+  for (const op of app.squirrel.ops)
+    if (op.abandonTimer === timer.id && !op.settled) op.stale = true;
   const wasActive = app.squirrel.activeHandover;
   timer.fn();
 
@@ -514,10 +552,14 @@ const updatesHost = host<App, Act, Reply, Snap>({
     const timers: Array<PendingTimer> = [];
     const restoreTimers = installTimerIntercept(timers);
     const changed = new Signal();
-    const squirrel = new ControlledSquirrel(() => changed.notify());
+
+    const squirrel = new ControlledSquirrel(
+      () => changed.notify(),
+      () => timers.at(-1)?.id ?? null
+    );
+
     const pendingFeeds: Array<PendingFeed> = [];
     const pendingDownloads: Array<PendingDownload> = [];
-    const completedOwnFeed = new Set<string>();
     const refusedVersions = new Set<string>();
     const box: AppBox = { current: null };
     let nextDownloadId = 1;
@@ -620,7 +662,6 @@ const updatesHost = host<App, Act, Reply, Snap>({
       timers,
       pendingFeeds,
       pendingDownloads,
-      completedOwnFeed,
       refusedVersions,
       changed,
       publishCount: 0,
@@ -643,6 +684,7 @@ const updatesHost = host<App, Act, Reply, Snap>({
   async act(app, action) {
     const installsBefore = app.squirrel.installs;
     const readyBefore = app.updates.get().readyVersion;
+    let completion: Completion | null = null;
 
     if (action.op === "check") {
       app.updates.check();
@@ -670,10 +712,11 @@ const updatesHost = host<App, Act, Reply, Snap>({
       app.changed.notify();
       await flushMicrotasks();
     } else {
-      await handleSquirrelEvent(app, action);
+      completion = await handleSquirrelEvent(app, action);
     }
 
     return {
+      completion,
       installsBefore,
       installsAfter: app.squirrel.installs,
       readyBefore,
@@ -702,7 +745,6 @@ const updatesHost = host<App, Act, Reply, Snap>({
       pendingDownloads: app.pendingDownloads.filter((d) => !d.aborted()).length,
       installs: app.squirrel.installs,
       overlapViolation: app.squirrel.overlapViolation,
-      completedOwnFeed: [...app.completedOwnFeed].sort(),
       refusedVersions: [...app.refusedVersions].sort(),
       redownloadedRefusedWhileReady: app.redownloadedRefusedWhileReady,
     };
@@ -790,6 +832,25 @@ export default test<Act, undefined, { updates: typeof updatesHost }>({
       else expect(r.installsAfter, "install-runs-when-ready").toEqual(r.installsBefore + 1);
     }
 
+    if (r.readyAfter !== r.readyBefore)
+      assert(
+        r.completion !== null && r.completion.version === r.readyAfter,
+        "ready-only-from-a-completed-operation",
+        `readyVersion became ${String(r.readyAfter)} on ${sent.action.op}`
+      );
+
+    const c = r.completion;
+
+    if (c !== null) {
+      const becomesReady =
+        c.current || (c.nothingNewer && c.failureVersion === c.version) ? c.version : r.readyBefore;
+
+      expect(
+        r.readyAfter,
+        c.current ? "current-completion-makes-it-ready" : "stale-completion-ready-if-nothing-newer"
+      ).toEqual(becomesReady);
+    }
+
     if (r.readyBefore !== null)
       assert(
         r.readyAfter !== null &&
@@ -811,13 +872,6 @@ export default test<Act, undefined, { updates: typeof updatesHost }>({
         s.readyVersion !== null,
         "ready-phase-has-version",
         "ready phase without readyVersion"
-      );
-
-    if (s.readyVersion !== null)
-      assert(
-        s.completedOwnFeed.includes(s.readyVersion),
-        "ready-only-from-own-feed-completion",
-        `readyVersion ${s.readyVersion} never completed under its own feed`
       );
 
     assert(

@@ -5,33 +5,9 @@ import {
   SuggestedReplySettings,
   TurnItem,
 } from "@polaris/protocol";
-import { StepScheduler, type TaskRef } from "@anomaly/tear/host/schedule";
-import {
-  assert,
-  choice,
-  expect,
-  host,
-  test,
-  type Choice,
-  type HostScheduler,
-} from "@anomaly/tear/mbt";
-import {
-  Cause,
-  Clock,
-  Context,
-  Deferred,
-  Duration,
-  Effect,
-  Exit,
-  Fiber,
-  Layer,
-  Predicate,
-  Queue,
-  Result,
-  Scheduler,
-  Scope,
-  Stream,
-} from "effect";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
+import { Context, Effect, Exit, Layer, Predicate, Queue, Result, Scope, Stream } from "effect";
+import { EffectStepScheduler, labelTask } from "@polaris/protocol/tear-effect";
 import { Availability } from "../harness/availability/Availability.ts";
 import { HarnessError } from "../harness/HarnessDriver.ts";
 import { asidesOf } from "../store/asides.ts";
@@ -47,200 +23,7 @@ const SILENCE_MS = 50;
 
 const TIMEOUT_MS = 120;
 
-const TaskLabel = Context.Reference<string | null>("polaris/tear/aside/TaskLabel", {
-  defaultValue: () => null,
-});
-
-const labelTask = <A, E, R>(label: string, effect: Effect.Effect<A, E, R>) =>
-  Effect.provideService(effect, TaskLabel, label);
-
-interface ReadyLane extends TaskRef {
-  readonly tasks: Array<() => void>;
-}
-
-interface PendingSleep {
-  readonly wakeAtMs: number;
-  readonly seq: number;
-  readonly wake: () => void;
-  cancelled: boolean;
-}
-
-class EffectStepScheduler implements HostScheduler {
-  readonly steps = new StepScheduler();
-  private readonly ready = new Map<string, ReadyLane>();
-  private readonly sleeps: Array<PendingSleep> = [];
-  nowMs = 1_700_000_000_000;
-  private nextDispatcher = 0;
-  private nextSleep = 0;
-  private readonly maxOps: number;
-  readonly runtimeContext: Context.Context<never>;
-
-  constructor(maxOps = 4) {
-    this.maxOps = Math.max(3, maxOps);
-
-    const scheduler: Scheduler.Scheduler = {
-      executionMode: "async",
-      shouldYield: (fiber) => fiber.currentOpCount >= this.maxOps,
-      makeDispatcher: () => {
-        const id = String(++this.nextDispatcher);
-        const current = Fiber.getCurrent();
-        const label = current?.getRef(TaskLabel) ?? undefined;
-        const lane: ReadyLane = label === undefined ? { id, tasks: [] } : { id, label, tasks: [] };
-
-        return {
-          scheduleTask: (task) => {
-            lane.tasks.push(task);
-            this.ready.set(id, lane);
-          },
-          flush: () => {
-            while (lane.tasks.length > 0) {
-              const next = lane.tasks.shift()!;
-
-              if (lane.tasks.length === 0) this.ready.delete(id);
-              next();
-            }
-          },
-        };
-      },
-    };
-
-    const clock: Clock.Clock = {
-      currentTimeMillisUnsafe: () => this.nowMs,
-      currentTimeMillis: Effect.sync(() => this.nowMs),
-      currentTimeNanosUnsafe: () => BigInt(this.nowMs) * 1_000_000n,
-      currentTimeNanos: Effect.sync(() => BigInt(this.nowMs) * 1_000_000n),
-      monotonicTimeNanosUnsafe: () => BigInt(this.nowMs) * 1_000_000n,
-      monotonicTimeNanos: Effect.sync(() => BigInt(this.nowMs) * 1_000_000n),
-      sleep: (duration) =>
-        Effect.suspend(() => {
-          const ms = Math.max(0, Duration.toMillis(duration));
-
-          if (ms === 0) return Effect.yieldNow;
-          const gate = Deferred.makeUnsafe<void>();
-
-          const entry: PendingSleep = {
-            wakeAtMs: this.nowMs + ms,
-            seq: ++this.nextSleep,
-            wake: () => {
-              Deferred.doneUnsafe(gate, Exit.void);
-            },
-            cancelled: false,
-          };
-
-          this.sleeps.push(entry);
-
-          return Deferred.await(gate).pipe(
-            Effect.onInterrupt(() =>
-              Effect.sync(() => {
-                entry.cancelled = true;
-              })
-            )
-          );
-        }),
-    };
-
-    this.runtimeContext = Context.make(Scheduler.Scheduler, scheduler).pipe(
-      Context.add(Scheduler.MaxOpsBeforeYield, this.maxOps),
-      Context.add(Clock.Clock, clock)
-    );
-  }
-
-  begin(schedule: Parameters<StepScheduler["begin"]>[0], continuation?: boolean) {
-    this.steps.begin(schedule, continuation);
-  }
-
-  log() {
-    return this.steps.log();
-  }
-
-  advanceMs(deltaMs: number) {
-    const target = this.nowMs + deltaMs;
-    this.nowMs = target;
-
-    const due = this.sleeps
-      .filter((s) => !s.cancelled && s.wakeAtMs <= target)
-      .toSorted((a, b) => (a.wakeAtMs !== b.wakeAtMs ? a.wakeAtMs - b.wakeAtMs : a.seq - b.seq));
-
-    for (const s of due) {
-      s.cancelled = true;
-      s.wake();
-    }
-  }
-
-  private pumpSync(limit = 50_000) {
-    let steps = 0;
-
-    while (this.ready.size > 0 && steps < limit) {
-      const runnable = [...this.ready.values()];
-      const chosen = runnable.length === 1 ? runnable[0]! : this.steps.pick(runnable);
-      const task = chosen.tasks.shift()!;
-
-      if (chosen.tasks.length === 0) this.ready.delete(chosen.id);
-      task();
-      steps++;
-    }
-  }
-
-  async run<A, E>(effect: Effect.Effect<A, E, never>): Promise<A> {
-    const fiber = Effect.runFork(
-      Effect.yieldNow.pipe(Effect.andThen(effect), Effect.provideContext(this.runtimeContext))
-    );
-
-    let done = false;
-    let outcome: Exit.Exit<A, E> | undefined;
-
-    fiber.addObserver((exit) => {
-      done = true;
-      outcome = exit;
-    });
-
-    for (let spins = 0; !done && spins < 500; spins++) {
-      this.pumpSync();
-
-      if (done) break;
-      await Promise.resolve();
-
-      if (this.ready.size === 0 && !done) {
-        await new Promise((resolve) => setTimeout(resolve, 1));
-      }
-    }
-
-    this.pumpSync();
-
-    if (!done || outcome === undefined) {
-      throw new Error("EffectStepScheduler.run did not settle");
-    }
-
-    if (Exit.isFailure(outcome)) {
-      throw new Error(Cause.pretty(outcome.cause));
-    }
-
-    return outcome.value;
-  }
-
-  async settle(waitUntil?: () => boolean) {
-    for (let i = 0; i < 40; i++) {
-      this.pumpSync();
-
-      if (this.ready.size === 0 && (waitUntil === undefined || waitUntil())) break;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
-
-    this.pumpSync();
-
-    return {
-      settled: this.ready.size === 0,
-      reason: this.ready.size === 0 ? "idle" : "quanta",
-      pendingIo: [],
-      nextTimerNs: null,
-    };
-  }
-
-  teardown() {
-    this.ready.clear();
-    this.sleeps.length = 0;
-  }
-}
+const EPOCH_MS = 1_700_000_000_000;
 
 type RunnerCmd =
   | { readonly kind: "delta"; readonly text: string }
@@ -256,7 +39,8 @@ type Act =
   | { op: "fail" }
   | { op: "stop" }
   | { op: "clear" }
-  | { op: "advance"; ms: number };
+  | { op: "advance"; ms: number }
+  | { op: "batchFails" };
 
 type Reply =
   | { op: "ask"; ok: boolean; entry?: string; reason?: string }
@@ -266,7 +50,8 @@ type Reply =
   | { op: "fail"; sent: boolean }
   | { op: "stop"; ok: boolean }
   | { op: "clear"; ok: boolean }
-  | { op: "advance"; ms: number };
+  | { op: "advance"; ms: number }
+  | { op: "batchFails"; armed: boolean };
 
 interface Ending {
   readonly tag: string;
@@ -323,6 +108,8 @@ interface App {
   readonly traces: Map<AsideEntryId, EntryTrace>;
   readonly traceOf: (entryId: AsideEntryId) => EntryTrace;
   readonly runners: Array<ActiveRunner>;
+  /** The next commit's first batch fails after deciding, so the store decides it again. */
+  readonly batch: { failNext: boolean };
   lastEntryId: AsideEntryId | null;
 }
 
@@ -467,6 +254,15 @@ const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
           Effect.map((res) => ({ op: "clear" as const, ok: Result.isSuccess(res) }))
         )
       );
+    case "batchFails":
+      return labelTask(
+        "store.batchFails",
+        Effect.sync(() => {
+          app.batch.failNext = true;
+
+          return { op: "batchFails" as const, armed: true };
+        })
+      );
     case "advance":
       return labelTask(
         "clock.advance",
@@ -481,10 +277,11 @@ const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
 
 const asideHost = host<App, Act, Reply, Snap>({
   async open() {
-    const sched = new EffectStepScheduler(4);
+    const sched = new EffectStepScheduler({ epochMs: EPOCH_MS });
     const scope = Effect.runSync(Scope.make());
     const traces = new Map<AsideEntryId, EntryTrace>();
     const runners: Array<ActiveRunner> = [];
+    const batch = { failNext: false };
     let latest: EntryTrace | undefined;
 
     const traceOf = (entryId: AsideEntryId): EntryTrace => {
@@ -495,7 +292,7 @@ const asideHost = host<App, Act, Reply, Snap>({
       const created: EntryTrace = {
         alias: `e${traces.size + 1}`,
         entryId,
-        askedAtMs: sched.nowMs,
+        askedAtMs: sched.nowMs(),
         signs: [],
         deltasBeforeEnd: "",
         deltasAfterEnd: 0,
@@ -511,11 +308,11 @@ const asideHost = host<App, Act, Reply, Snap>({
     // Brackets the product's own clock read: an unfinished sign stays open to the end of time.
     const signOfLife = <A, E, R>(handle: ActiveRunner, send: Effect.Effect<A, E, R>) =>
       Effect.suspend(() => {
-        const sign: Sign = { beforeMs: sched.nowMs, afterMs: Number.POSITIVE_INFINITY };
+        const sign: Sign = { beforeMs: sched.nowMs(), afterMs: Number.POSITIVE_INFINITY };
 
         handle.trace?.signs.push(sign);
 
-        return Effect.tap(send, () => Effect.sync(() => (sign.afterMs = sched.nowMs)));
+        return Effect.tap(send, () => Effect.sync(() => (sign.afterMs = sched.nowMs())));
       });
 
     const runner: AsideRunner = (harness, _job, _cwd, progress, alive) =>
@@ -554,6 +351,24 @@ const asideHost = host<App, Act, Reply, Snap>({
         })
       );
 
+    /** Traces what a commit wrote; a decision a failed batch dropped wrote nothing. */
+    const traceEvent = (ev: DomainEvent) => {
+      if (Predicate.isTagged(ev, "AsideAsked")) {
+        traceOf(ev.entryId);
+      } else if (
+        Predicate.isTagged(ev, "AsideAnswered") ||
+        Predicate.isTagged(ev, "AsideStopped") ||
+        Predicate.isTagged(ev, "AsideFailed")
+      ) {
+        traceOf(ev.entryId).endings.push({
+          tag: ev._tag,
+          answer: ev.answer,
+          error: Predicate.isTagged(ev, "AsideFailed") ? ev.error : null,
+          endedAtMs: Date.parse(ev.endedAt),
+        });
+      }
+    };
+
     const wrappedStore = Layer.effect(
       EventStore,
       Effect.gen(function* () {
@@ -562,31 +377,19 @@ const asideHost = host<App, Act, Reply, Snap>({
         return EventStore.of({
           ...inner,
           commit: (options) =>
-            inner.commit({
-              ...options,
-              decide: (model) =>
-                options.decide(model).pipe(
-                  Effect.tap((events) =>
-                    Effect.sync(() => {
-                      for (const ev of events) {
-                        if (Predicate.isTagged(ev, "AsideAsked")) {
-                          traceOf(ev.entryId);
-                        } else if (
-                          Predicate.isTagged(ev, "AsideAnswered") ||
-                          Predicate.isTagged(ev, "AsideStopped") ||
-                          Predicate.isTagged(ev, "AsideFailed")
-                        ) {
-                          traceOf(ev.entryId).endings.push({
-                            tag: ev._tag,
-                            answer: ev.answer,
-                            error: Predicate.isTagged(ev, "AsideFailed") ? ev.error : null,
-                            endedAtMs: Date.parse(ev.endedAt),
-                          });
-                        }
-                      }
-                    })
-                  )
-                ),
+            Effect.gen(function* () {
+              // Like EventStore's writeBatch: a failed batch wrote nothing, and each command decides again.
+              if (batch.failNext) {
+                batch.failNext = false;
+                yield* Effect.ignore(options.decide(yield* inner.model));
+              }
+
+              const result = yield* inner.commit(options);
+
+              if (Predicate.isTagged(result, "Committed"))
+                for (const { event } of result.envelopes) traceEvent(event);
+
+              return result;
             }),
           publishEphemeral: (item) =>
             Effect.sync(() => {
@@ -626,7 +429,7 @@ const asideHost = host<App, Act, Reply, Snap>({
       )
     );
 
-    const built = await sched.run(
+    const built = await sched.runNow(
       Effect.gen(function* () {
         const builtCtx = yield* Layer.buildWithScope(layer, scope);
         const store = Context.get(builtCtx, EventStore);
@@ -649,6 +452,7 @@ const asideHost = host<App, Act, Reply, Snap>({
       traces,
       traceOf,
       runners,
+      batch,
       lastEntryId: null,
     };
   },
@@ -667,9 +471,11 @@ const asideHost = host<App, Act, Reply, Snap>({
       return true;
     });
   },
-  act: (app, action) => app.sched.run(runAction(app, action)),
+  act: (app, action) => app.sched.runNow(runAction(app, action)),
   round: (app, actions) =>
-    app.sched.run(Effect.forEach(actions, (a) => runAction(app, a), { concurrency: "unbounded" })),
+    app.sched.runNow(
+      Effect.forEach(actions, (a) => runAction(app, a), { concurrency: "unbounded" })
+    ),
   async observe(app) {
     const model = await app.sched.run(app.store.model);
     const record = model.sessions.get(S1);
@@ -701,7 +507,7 @@ const asideHost = host<App, Act, Reply, Snap>({
       if (!r.done) Queue.offerUnsafe(r.cmds, { kind: "finish" });
     }
 
-    await app.sched.run(Scope.close(app.scope, Exit.void)).catch(() => {});
+    await app.sched.runNow(Scope.close(app.scope, Exit.void)).catch(() => {});
     app.sched.teardown();
   },
 });
@@ -716,7 +522,11 @@ export default test<Act, Record<string, never>, { aside: typeof asideHost }>({
     const snap = w.snapshots.aside;
 
     if (snap.answeringCount === 0 && !snap.hasActiveRunner) {
-      return [choice<Act>({ op: "ask" }, 3), choice<Act>({ op: "clear" }, 1)];
+      return [
+        choice<Act>({ op: "ask" }, 3),
+        choice<Act>({ op: "clear" }, 1),
+        choice<Act>({ op: "batchFails" }, 1),
+      ];
     }
 
     return [
@@ -731,6 +541,7 @@ export default test<Act, Record<string, never>, { aside: typeof asideHost }>({
       choice<Act>({ op: "advance", ms: 60 }, 1),
       choice<Act>({ op: "advance", ms: 130 }, 1),
       choice<Act>({ op: "ask" }, 1),
+      choice<Act>({ op: "batchFails" }, 2),
     ];
   },
   act(w, a) {

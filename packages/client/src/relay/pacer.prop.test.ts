@@ -162,7 +162,8 @@ propTest(
         const pacer = new Pacer(limits);
 
         const expectedOrder: Array<number> = [];
-        const sentOrder: Array<number> = [];
+        const sentOrder: Array<number | undefined> = [];
+        const idOf = new Map<Uint8Array, number>();
         let seq = 0;
 
         for (const batch of batches) {
@@ -173,30 +174,23 @@ propTest(
             const buf = new Uint8Array(size);
             const id = seq++;
             expectedOrder.push(id);
+            idOf.set(buf, id);
 
-            if (size > 0) buf[0] = id & 0xff;
-
-            return { id, buf };
+            return buf;
           });
 
-          let cursor = 0;
-
-          await pacer.enqueue(
-            payloads.map((p) => p.buf),
-            (msg) => {
-              const now = Date.now();
-              const item = payloads[cursor++]!;
-              sentOrder.push(item.id);
-              expect(
-                msgBucket.take(1, now),
-                `relay-4429-messages at t=${now - start}ms size=${msg.byteLength}`
-              ).toBe(true);
-              expect(
-                byteBucket.take(msg.byteLength, now),
-                `relay-4429-bytes at t=${now - start}ms size=${msg.byteLength}`
-              ).toBe(true);
-            }
-          );
+          await pacer.enqueue(payloads, (msg) => {
+            const now = Date.now();
+            sentOrder.push(idOf.get(msg));
+            expect(
+              msgBucket.take(1, now),
+              `relay-4429-messages at t=${now - start}ms size=${msg.byteLength}`
+            ).toBe(true);
+            expect(
+              byteBucket.take(msg.byteLength, now),
+              `relay-4429-bytes at t=${now - start}ms size=${msg.byteLength}`
+            ).toBe(true);
+          });
         }
 
         expect(sentOrder, "fifo-order").toEqual(expectedOrder);
@@ -232,32 +226,27 @@ propTest(
         const pacer = new Pacer(limits);
 
         const expectedOrder: Array<number> = [];
-        const sentOrder: Array<number> = [];
+        const sentOrder: Array<number | undefined> = [];
+        const idOf = new Map<Uint8Array, number>();
         let seq = 0;
 
         const promises = concurrentBatches.map((sizesPct) => {
           const payloads = sizesPct.map((pct) => {
             const size = Math.floor((limits.bytesPerSecond * pct) / 100);
+            const buf = new Uint8Array(size);
             const id = seq++;
             expectedOrder.push(id);
+            idOf.set(buf, id);
 
-            return { id, buf: new Uint8Array(size) };
+            return buf;
           });
 
-          let cursor = 0;
-
-          return pacer.enqueue(
-            payloads.map((p) => p.buf),
-            (msg) => {
-              const now = Date.now();
-              const item = payloads[cursor++]!;
-              sentOrder.push(item.id);
-              expect(msgBucket.take(1, now), "concurrent-relay-4429-messages").toBe(true);
-              expect(byteBucket.take(msg.byteLength, now), "concurrent-relay-4429-bytes").toBe(
-                true
-              );
-            }
-          );
+          return pacer.enqueue(payloads, (msg) => {
+            const now = Date.now();
+            sentOrder.push(idOf.get(msg));
+            expect(msgBucket.take(1, now), "concurrent-relay-4429-messages").toBe(true);
+            expect(byteBucket.take(msg.byteLength, now), "concurrent-relay-4429-bytes").toBe(true);
+          });
         });
 
         await Promise.all(promises);

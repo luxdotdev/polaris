@@ -66,6 +66,50 @@ const PG_IDENT_CONT = /[a-z0-9_$\u0080-\uffff]/i;
 
 const PG_DOLLAR_TAG = /^\$(?:[a-z_\u0080-\uffff][a-z0-9_\u0080-\uffff]*)?\$/i;
 
+/** ASCII whitespace: both servers lex Unicode spaces such as U+00A0 as identifier characters. */
+const SPACE = /[ \t\n\r\f\v]/;
+
+/** Skips whitespace and comments after a literal, noting a newline and any block comment. */
+function pgGap(sql: string, start: number) {
+  let j = start;
+  let newline = false;
+  let block = false;
+
+  while (j < sql.length) {
+    if (sql.startsWith("--", j)) {
+      j = lineCommentEnd(sql, j, true);
+      newline = true;
+    } else if (sql.startsWith("/*", j)) {
+      j = commentEnd(sql, j, true);
+      block = true;
+    } else if (SPACE.test(sql[j]!)) {
+      newline ||= sql[j] === "\n" || sql[j] === "\r";
+      j++;
+    } else break;
+  }
+
+  return { next: j, continues: newline && !block };
+}
+
+/** A Postgres literal continues across whitespace holding a newline (scan.l quotecontinue). */
+function pgStringEnd(sql: string, i: number, escapes: boolean): number {
+  let end = quoteEnd(sql, i, "'", escapes);
+
+  for (;;) {
+    const { next, continues } = pgGap(sql, end);
+
+    if (sql[next] !== "'") return end;
+
+    if (!continues) {
+      if (escapes) refuse("Join adjacent escape-string literals into one literal.");
+
+      return end;
+    }
+
+    end = quoteEnd(sql, next, "'", escapes);
+  }
+}
+
 function literalEnd(sql: string, i: number, mode: LexicalMode): number | null {
   const quote = sql[i]!;
   const pg = mode.engine === "postgres";
@@ -80,7 +124,7 @@ function literalEnd(sql: string, i: number, mode: LexicalMode): number | null {
         quote !== "`" &&
         !(quote === '"' && modes.has("ANSI_QUOTES"));
 
-    return quoteEnd(sql, i, quote, escapes);
+    return pg && quote === "'" ? pgStringEnd(sql, i, escapes) : quoteEnd(sql, i, quote, escapes);
   }
 
   if (!pg || quote !== "$" || PG_IDENT_CONT.test(sql[i - 1] ?? "")) return null;
@@ -107,14 +151,31 @@ export interface Token {
   identifier?: string;
 }
 
+/** MySQL's sql_lex.cc: `--` opens a comment before a space or control character, or at the end. */
+const mysqlDashComment = (next: string | undefined) => {
+  const code = next?.charCodeAt(0) ?? 0;
+
+  return code <= 0x20 || code === 0x7f;
+};
+
+function hasControl(sql: string) {
+  for (let i = 0; i < sql.length; i++) {
+    const code = sql.charCodeAt(i);
+
+    if ((code < 0x20 && !"\t\n\v\f\r".includes(sql[i]!)) || code === 0x7f) return true;
+  }
+
+  return false;
+}
+
 export function tokenAt(sql: string, i: number, mode: LexicalMode): Token {
   const pg = mode.engine === "postgres";
 
-  if (/\s/.test(sql[i]!)) return { end: i + 1 };
+  if (SPACE.test(sql[i]!)) return { end: i + 1 };
   const pair = sql.slice(i, i + 2);
 
   if (pair === "/*") return { end: commentEnd(sql, i, pg) };
-  const line = pair === "--" && (pg || /\s/.test(sql[i + 2] ?? " "));
+  const line = pair === "--" && (pg || mysqlDashComment(sql[i + 2]));
 
   if (line || (!pg && sql[i] === "#")) return { end: lineCommentEnd(sql, i, pg) };
 
@@ -179,6 +240,9 @@ function singleStatement(sql: string, mode: LexicalMode) {
 }
 
 export function guardSql(sql: string, mode: LexicalMode, write = false) {
+  if (hasControl(sql))
+    refuse("Remove control characters other than tab, newline and carriage return.");
+
   if (mode.engine === "mysql") mysqlRawGuard(sql, mode);
   const { terminator, keyword } = singleStatement(sql, mode);
   guardFunctionCalls(sql, mode);
@@ -251,7 +315,7 @@ export function guardFunctionCalls(sql: string, mode: LexicalMode) {
 
   const denied =
     mode.engine === "postgres"
-      ? /^(?:dblink|postgres_fdw|lo_|pg_file_|pg_read_.*file|pg_ls_|pg_stat_file$|pg_terminate_backend$|pg_cancel_backend$|pg_reload_conf$|pg_rotate_logfile$|pg_notify$|pg_(?:try_)?advisory_|set_config$|txid_current|pg_current_xact_id|pg_sleep_|.*_to_xml)/i
+      ? /^(?:dblink|postgres_fdw|lo_|pg_file_|pg_read_.*file|pg_ls_|pg_stat_file$|pg_terminate_backend$|pg_cancel_backend$|pg_reload_conf$|pg_rotate_logfile$|pg_notify$|pg_(?:try_)?advisory_|set_config$|txid_current|pg_current_xact_id|pg_sleep(?:$|_)|.*_to_xml|ts_stat$|ts_rewrite$|xpath_table$|crosstab|connectby$|pg_logical_emit_message$)/i
       : /^(?:get_lock$|release_.*lock(?:s)?$|is_.*_lock$|benchmark$|sleep$)/i;
 
   if (functionCalls(sql, mode).some((call) => denied.test(call.name)))

@@ -30,7 +30,7 @@ const store = (detail: PullDetailView) => {
 
   const viewed = new Map(detail.files.map((f) => [f.path, f.viewed === "viewed"]));
 
-  settlePull(detail.id, (path) => viewed.get(path) ?? false);
+  settlePull(detail.id, detail.revision ?? 0, (path) => viewed.get(path) ?? false);
   details.setState({ [key]: { kind: "ok", detail } });
 };
 

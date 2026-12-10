@@ -12,7 +12,7 @@ import {
   verifyEd25519,
   verifyPushTicket,
 } from "@polaris/protocol/relay";
-import { generateRelayIdentity, proveRelayKey } from "@polaris/protocol/relay/party";
+import { proveRelayKey, relayIdentityFromSeed } from "@polaris/protocol/relay/party";
 import { Option, Schema } from "effect";
 import { withBuildLock } from "./testing/buildLock.ts";
 
@@ -195,10 +195,12 @@ interface StandardEd25519Case {
   readonly kind: StandardEd25519Kind;
   readonly seed: number;
   readonly bit: number;
+  /** Drawn by the property, so a replay token rebuilds the same key. */
+  readonly keySeed: ReadonlyArray<number>;
 }
 
 const buildStandardVector = (c: StandardEd25519Case) => {
-  const id = generateRelayIdentity();
+  const id = relayIdentityFromSeed(Uint8Array.from(c.keySeed));
   const nonce = Uint8Array.from({ length: 32 }, (_, i) => (c.seed + i) & 0xff);
   const role = c.seed % 2 === 0 ? "host" : "device";
   const msg = authMessage(nonce, role);
@@ -285,9 +287,10 @@ describe("TS↔Rust wire parity", () => {
         "bad-len"
       ),
       gen.int({ min: 0, max: 255 }),
-      gen.int({ min: 0, max: 63 })
+      gen.int({ min: 0, max: 63 }),
+      gen.array(gen.int({ min: 0, max: 255 }), { minLength: 32, maxLength: 32 })
     )
-    .map(([kind, seed, bit]): StandardEd25519Case => ({ kind, seed, bit }));
+    .map(([kind, seed, bit, keySeed]): StandardEd25519Case => ({ kind, seed, bit, keySeed }));
 
   propTest(
     "verify_ed25519 matches WebCrypto on valid, mutated, wrong-length, and non-canonical-S vectors",

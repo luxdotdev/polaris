@@ -31,8 +31,12 @@ const PG_DANGEROUS = [
   "pg_file_write",
   "txid_current",
   "pg_current_xact_id",
+  "pg_sleep",
   "pg_sleep_for",
   "pg_sleep_until",
+  "pg_logical_emit_message",
+  "ts_stat",
+  "ts_rewrite",
   "query_to_xml",
   "table_to_xml",
 ];
@@ -133,7 +137,7 @@ function assertPgGuardAgrees(sql: string, mode: LexicalMode = PG_MODE) {
   }
 }
 
-const safeFunc = gen.constantFrom("lower", "upper", "coalesce", "pg_backend_pid", "pg_sleep");
+const safeFunc = gen.constantFrom("lower", "upper", "coalesce", "pg_backend_pid", "now");
 
 const deniedFunc = gen.constantFrom(...PG_DANGEROUS);
 
@@ -141,6 +145,9 @@ const gap = gen.constantFrom("", " ", " /* c */ ", " /* outer /* ; */ inner */ "
 
 const safeLiteral = gen.oneOf(
   gen.constantFrom("1", "'a'", "'a;b'", "'a''b'", "'\\'", "E'a\\'b'", "E'a\\\\'", "$$;$$"),
+  gen
+    .tuple(gen.constantFrom("'a'", "E'a'", "e'a'"), gen.constantFrom("\n", " -- c\n", "\r\n\t"))
+    .map(([first, gap]) => `${first}${gap}${first.startsWith("'") ? "'b''c'" : "'\\''"}`),
   gen
     .tuple(gen.constantFrom("$$", "$t$", "$tag_1$"), gen.constantFrom("a", "'", ";", "/*"))
     .map(([tag, body]) => `${tag}${body}${tag}`),
@@ -156,7 +163,16 @@ const callExpr = gen.oneOf(
   gen.tuple(safeFunc, deniedFunc, gap).map(([outer, inner, g]) => `${outer}(${inner}${g}(1))`)
 );
 
-const expr = gen.oneOf(safeLiteral, callExpr);
+/** A continued literal keeps the first segment's escape mode, so `\'` may or may not end it. */
+const continuedCall = gen
+  .tuple(
+    gen.constantFrom("'a'", "E'a'", "e'a'"),
+    gen.constantFrom("\n", " -- c\n", "\r", " ", " /* c */\n"),
+    deniedFunc
+  )
+  .map(([first, gap, fn]) => `${first}${gap}'\\'' , ${fn}(1) --'\n`);
+
+const expr = gen.oneOf(safeLiteral, callExpr, continuedCall);
 
 const tail = gen.constantFrom(
   "",
@@ -227,6 +243,19 @@ test("pg-non-ascii-dollar-tag", () => {
 
 test("pg-cr-line-comment", () => {
   assertPgGuardAgrees("SELECT 1 -- a\r; SELECT pg_terminate_backend(1)");
+});
+
+test("pg-e-string-continuation", () => {
+  for (const call of ["pg_read_file($$/etc/passwd$$)", "set_config('a', 'b', false)"])
+    assertPgGuardAgrees(`SELECT E'a'\n'\\'' , ${call} --'`);
+});
+
+test("pg-functions-running-sql-text", () => {
+  for (const sql of [
+    "SELECT word FROM ts_stat('SELECT to_tsvector(''simple'', pg_read_file(''/etc/passwd''))')",
+    "SELECT ts_rewrite('a'::tsquery, 'SELECT pg_sleep(1)::text::tsquery, ''b''::tsquery')",
+  ])
+    assertPgGuardAgrees(sql);
 });
 
 // libpg-query only parses with standard_conforming_strings on, and has no MySQL dialect:

@@ -77,12 +77,21 @@ for (const name of [
   "set_config",
   "txid_current",
   "pg_current_xact_id",
+  "pg_sleep",
   "pg_sleep_for",
+  "pg_sleep_until",
+  "pg_logical_emit_message",
   "query_to_xml",
   "pg_file_write",
 ])
   test(`refuses side-effect function ${name}, including quoted and commented calls`, () => {
-    for (const sql of [`SELECT ${name}()`, `SELECT pg_catalog."${name}" /* gap */ ()`])
+    for (const sql of [
+      `SELECT ${name}()`,
+      `SELECT ${name.toUpperCase()}()`,
+      `SELECT "${name}"()`,
+      `SELECT pg_catalog."${name}" /* gap */ ()`,
+      `SELECT PG_CATALOG.${name.toUpperCase()} -- gap\n ()`,
+    ])
       for (const write of [false, true])
         expect(() => guardSql(sql, { engine: "postgres" }, write)).toThrow(
           expect.objectContaining({ code: "E-DATA-READ-ONLY" })
@@ -109,10 +118,8 @@ for (const name of [
     expect(() => guardSql(`SELECT '${name}()'`, { engine: "mysql", sqlMode: "" })).not.toThrow();
   });
 
-test("backend identity and ordinary bounded sleeps remain available", () => {
-  expect(() =>
-    guardSql("SELECT pg_backend_pid(), pg_sleep(0.1)", { engine: "postgres" })
-  ).not.toThrow();
+test("backend identity remains available", () => {
+  expect(() => guardSql("SELECT pg_backend_pid()", { engine: "postgres" })).not.toThrow();
 });
 
 test("shared-lock token sequences ignore comments but not literals", () => {
@@ -127,4 +134,19 @@ test("MySQL user-variable assignment is refused before metadata probing", () => 
       guardSql("SELECT @x /* gap */ := 1", { engine: "mysql", sqlMode: "" }, write)
     ).toThrow();
   expect(() => guardSql("SELECT ':='", { engine: "mysql", sqlMode: "" })).not.toThrow();
+});
+
+test("MySQL lexes `--` comments as the server does around control characters and Unicode spaces", () => {
+  const mode = { engine: "mysql", sqlMode: "" } as const;
+
+  for (const sql of [
+    "SELECT 1 --\u0001'\n , sleep(1) -- '",
+    "SELECT id FROM t --\u0001'\n FOR SHARE -- '",
+    "SELECT 1 --\u00a0x + sleep(1)\n FROM (SELECT 1 AS \u00a0x) t",
+  ])
+    expect(() => guardSql(sql, mode), JSON.stringify(sql)).toThrow(
+      expect.objectContaining({ code: "E-DATA-READ-ONLY" })
+    );
+
+  expect(guardSql("SELECT 1 --\tsleep(1)", mode).keyword).toBe("SELECT");
 });

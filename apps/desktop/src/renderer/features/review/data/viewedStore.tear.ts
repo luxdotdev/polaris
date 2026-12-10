@@ -2,14 +2,21 @@ import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { Result } from "../../../../shared/api.ts";
 import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
-import { emptyBook } from "../model/viewed.ts";
-import { markPull, pendingKey, settlePull, viewedStore } from "./viewedStore.ts";
+import { emptyBook, pullFileViewed } from "../model/viewed.ts";
+import {
+  checkPending,
+  initialRound,
+  noteReply,
+  noteSent,
+  pendingValues,
+  type MarkEvent,
+  type RoundState,
+} from "./viewedModel.testing.ts";
+import { markPull, pendingKey, settlePull, viewedStore, type PullFileRef } from "./viewedStore.ts";
 
 const PULL_ID = "PR_7";
 
 const PATH = "src/serve.ts";
-
-const KEY = pendingKey(PULL_ID, PATH);
 
 const REF = {
   pull: { repo: { owner: "acme", name: "atlas" }, number: 7 },
@@ -17,48 +24,78 @@ const REF = {
   path: PATH,
 } as const;
 
+type Ack = Result<{ readonly revision: number }>;
+
 interface PendingCall {
   readonly id: number;
   readonly viewed: boolean;
-  readonly resolve: (result: Result<null>) => void;
+  readonly resolve: (result: Ack) => void;
   readonly done: Promise<boolean>;
 }
 
+/** A detail fetch: stamped and read from GitHub when it starts, delivered later. */
+interface Fetched {
+  readonly rev: number;
+  readonly viewed: boolean;
+}
+
 interface ViewedApp {
+  readonly ref: PullFileRef;
   remote: boolean;
   observedRemote: boolean;
   nextId: number;
+  fetches: number;
+  fetched: Fetched[];
   inFlight: PendingCall[];
-  pendingResolve: ((result: Result<null>) => void) | null;
+  pendingResolve: ((result: Ack) => void) | null;
 }
 
 type Act =
   | { op: "click"; viewed: boolean }
   | { op: "answer"; index: number; ok: boolean }
-  | { op: "settle" };
+  | { op: "settle" }
+  | { op: "fetch" }
+  | { op: "deliver"; index: number };
 
 type Reply =
   | { kind: "clicked"; id: number; viewed: boolean }
-  | { kind: "answered"; id: number; viewed: boolean; ok: boolean }
-  | { kind: "settled"; remote: boolean }
+  | { kind: "answered"; id: number; ok: boolean; stamp: number }
+  | { kind: "settled"; rev: number; remote: boolean }
+  | { kind: "fetched" }
   | { kind: "stale" };
 
 interface Snap {
   pending: boolean | null;
+  /** What the Review shows, through the same `pullFileViewed` the file list uses. */
   shown: boolean;
-  remote: boolean;
   observedRemote: boolean;
   inFlightIds: number[];
+  fetched: number;
 }
+
+let nextTrial = 0;
+
+/** A fetched detail reaches the renderer: it shows its Viewed state and settles marks. */
+const deliver = (app: ViewedApp, fetched: Fetched): Reply => {
+  app.observedRemote = fetched.viewed;
+  settlePull(app.ref.pullId, fetched.rev, () => fetched.viewed);
+
+  return { kind: "settled", rev: fetched.rev, remote: fetched.viewed };
+};
 
 const viewed = host<ViewedApp, Act, Reply, Snap>({
   open() {
     viewedStore.setState({ book: emptyBook, pending: new Map() });
 
+    const pullId = `PR_${++nextTrial}`;
+
     const app: ViewedApp = {
+      ref: { ...REF, pullId },
       remote: false,
       observedRemote: false,
       nextId: 0,
+      fetches: 0,
+      fetched: [],
       inFlight: [],
       pendingResolve: null,
     };
@@ -68,7 +105,7 @@ const viewed = host<ViewedApp, Act, Reply, Snap>({
     bridge.answer(
       "github.files.setViewed",
       () =>
-        new Promise<Result<null>>((resolve) => {
+        new Promise<Ack>((resolve) => {
           app.pendingResolve = resolve;
         })
     );
@@ -79,7 +116,7 @@ const viewed = host<ViewedApp, Act, Reply, Snap>({
     if (a.op === "click") {
       app.pendingResolve = null;
       const id = ++app.nextId;
-      const done = markPull(REF, a.viewed);
+      const done = markPull(app.ref, a.viewed);
       const resolve = app.pendingResolve;
 
       if (resolve !== null) app.inFlight.push({ id, viewed: a.viewed, resolve, done });
@@ -87,11 +124,18 @@ const viewed = host<ViewedApp, Act, Reply, Snap>({
       return { kind: "clicked", id, viewed: a.viewed };
     }
 
-    if (a.op === "settle") {
-      app.observedRemote = app.remote;
-      settlePull(PULL_ID, () => app.observedRemote);
+    if (a.op === "fetch") {
+      app.fetched.push({ rev: ++app.fetches, viewed: app.remote });
 
-      return { kind: "settled", remote: app.observedRemote };
+      return { kind: "fetched" };
+    }
+
+    if (a.op === "settle") return deliver(app, { rev: ++app.fetches, viewed: app.remote });
+
+    if (a.op === "deliver") {
+      const [fetched] = app.fetched.splice(a.index, 1);
+
+      return fetched === undefined ? { kind: "stale" } : deliver(app, fetched);
     }
 
     const call = app.inFlight[a.index];
@@ -99,31 +143,36 @@ const viewed = host<ViewedApp, Act, Reply, Snap>({
     if (call === undefined) return { kind: "stale" };
     app.inFlight.splice(a.index, 1);
 
+    const stamp = app.fetches;
+
     if (a.ok) {
       app.remote = call.viewed;
-      call.resolve({ ok: true, value: null });
+      call.resolve({ ok: true, value: { revision: app.fetches } });
     } else {
       call.resolve({ ok: false, error: { code: "GitHubError", message: "refused" } });
     }
 
     await call.done;
 
-    return { kind: "answered", id: call.id, viewed: call.viewed, ok: a.ok };
+    return { kind: "answered", id: call.id, ok: a.ok, stamp };
   },
   observe(app) {
-    const pending = viewedStore.getState().pending.get(KEY) ?? null;
+    const pending =
+      viewedStore.getState().pending.get(pendingKey(app.ref.pullId, app.ref.path)) ?? null;
 
     return {
       pending,
-      shown: pending ?? app.observedRemote,
-      remote: app.remote,
+      shown:
+        pullFileViewed(app.observedRemote ? "viewed" : "unviewed", pending ?? undefined) ===
+        "viewed",
       observedRemote: app.observedRemote,
       inFlightIds: app.inFlight.map((call) => call.id),
+      fetched: app.fetched.length,
     };
   },
   async close(app) {
     for (const call of app.inFlight.splice(0)) {
-      call.resolve({ ok: true, value: null });
+      call.resolve({ ok: true, value: { revision: app.fetches } });
       await call.done;
     }
 
@@ -132,30 +181,36 @@ const viewed = host<ViewedApp, Act, Reply, Snap>({
   },
 });
 
-interface State {
-  lastClickId: number | null;
-  lastClickViewed: boolean | null;
-  lastClickStatus: "in-flight" | "accepted" | "refused" | null;
-  staleFailureAfterLatest: boolean;
-}
+const eventOf = (r: Reply): MarkEvent => {
+  switch (r.kind) {
+    case "clicked":
+      return { kind: "click", id: r.id, viewed: r.viewed };
+    case "answered":
+      return { kind: "markDone", id: r.id, ok: r.ok, stamp: r.stamp };
+    case "settled":
+      return { kind: "detail", rev: r.rev, viewed: r.remote, ordered: false };
+    case "fetched":
+    case "stale":
+      return { kind: "none" };
+  }
+};
 
-export default test<Act, State, { viewed: typeof viewed }>({
+export default test<Act, RoundState, { viewed: typeof viewed }>({
   id: "review-viewed-store",
   maxSteps: 12,
   concurrency: 2,
   hosts: { viewed },
-  state: () => ({
-    lastClickId: null,
-    lastClickViewed: null,
-    lastClickStatus: null,
-    staleFailureAfterLatest: false,
-  }),
+  state: initialRound,
   choices(w): Choice<Act>[] {
     const out: Choice<Act>[] = [
       choice<Act>({ op: "click", viewed: true }, 2),
       choice<Act>({ op: "click", viewed: false }, 2),
-      choice<Act>({ op: "settle" }),
+      choice<Act>({ op: "settle" }, 2),
+      choice<Act>({ op: "fetch" }),
     ];
+
+    for (let index = 0; index < w.snapshots.viewed.fetched; index++)
+      out.push(choice<Act>({ op: "deliver", index }));
 
     for (let index = 0; index < w.snapshots.viewed.inFlightIds.length; index++) {
       out.push(choice<Act>({ op: "answer", index, ok: true }, 2));
@@ -165,50 +220,21 @@ export default test<Act, State, { viewed: typeof viewed }>({
     return out;
   },
   act(w, a) {
+    noteSent(w.state);
     w.hosts.viewed.send(a);
   },
   reply(w, _sent, raw) {
     // SAFETY: the host's Reply union matches every return value of viewed.act.
-    const r = raw as Reply;
-
-    if (r.kind === "clicked") {
-      if (w.state.lastClickId === null || r.id > w.state.lastClickId) {
-        w.state.lastClickId = r.id;
-        w.state.lastClickViewed = r.viewed;
-        w.state.lastClickStatus = "in-flight";
-        w.state.staleFailureAfterLatest = false;
-      }
-
-      return;
-    }
-
-    if (r.kind === "answered") {
-      if (r.id === w.state.lastClickId) {
-        w.state.lastClickStatus = r.ok ? "accepted" : "refused";
-      } else if (!r.ok && w.state.lastClickId !== null && r.id < w.state.lastClickId) {
-        w.state.staleFailureAfterLatest = true;
-      }
-
-      return;
-    }
-
-    if (r.kind === "settled" && w.state.lastClickStatus === "accepted") {
-      w.state.lastClickStatus = null;
-    }
+    noteReply(w.state, eventOf(raw as Reply));
   },
   check(w) {
     const snap = w.snapshots.viewed;
+    const allowed = pendingValues(w.state);
 
-    if (w.state.lastClickStatus === "in-flight" && w.state.lastClickViewed !== null) {
-      expect(snap.shown, "shown-matches-in-flight-click").toEqual(w.state.lastClickViewed);
-    }
+    expect(w.state.buffer, "every-send-replied-by-quiet").toEqual([]);
 
-    if (w.state.lastClickStatus === "accepted" && w.state.lastClickViewed !== null) {
-      expect(snap.shown, "shown-matches-accepted-click").toEqual(w.state.lastClickViewed);
-    }
+    checkPending(snap.pending, allowed);
 
-    if (w.state.lastClickStatus === "refused" && snap.inFlightIds.length === 0) {
-      expect(snap.shown, "refused-reverts-to-remote").toEqual(snap.observedRemote);
-    }
+    expect(snap.shown, "shown-is-pending-else-detail").toEqual(snap.pending ?? snap.observedRemote);
   },
 });

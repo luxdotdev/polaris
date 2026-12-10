@@ -36,6 +36,7 @@ interface ClaimSnap {
   readonly appliedApprovals: number;
   readonly appliedTells: number;
   readonly maxConcurrent: number;
+  readonly calls: number;
   readonly everDelivered: boolean;
 }
 
@@ -45,22 +46,33 @@ interface Snap {
   readonly findUndeliveredKey: string | null;
 }
 
+/** One action's reply: the snapshot after its round, and what a retry found to resend. */
+interface Outcome {
+  readonly after: Snap;
+  /** Claims whose delivery was lost (failed, not refused) when `retryLost` ran. */
+  readonly lostBefore: ReadonlyArray<ClaimSlot>;
+  /** Each claim's step calls (approve and message) before the action. */
+  readonly callsBefore: Readonly<Record<ClaimSlot, number>>;
+}
+
 const CLAIMS = {
   a: {
     constellationId: "c-1",
-    taskId: "M4",
+    taskId: "T1",
     attemptId: "att-1",
     revision: 2,
-    head: "4ace03a",
+    head: "aaaa111",
   },
   b: {
     constellationId: "c-1",
-    taskId: "M4",
+    taskId: "T1",
     attemptId: "att-1",
     revision: 3,
-    head: "858d33b",
+    head: "bbbb222",
   },
 } as const;
+
+const SLOTS = ["a", "b"] as const;
 
 const KEYS: Readonly<Record<ClaimSlot, string>> = {
   a: deliveryKey(CLAIMS.a),
@@ -72,6 +84,7 @@ interface ClaimCounters {
   readonly appliedTells: Set<CommandId>;
   activeCalls: number;
   maxConcurrent: number;
+  calls: number;
   everDelivered: boolean;
 }
 
@@ -80,6 +93,7 @@ const makeCounters = (): ClaimCounters => ({
   appliedTells: new Set(),
   activeCalls: 0,
   maxConcurrent: 0,
+  calls: 0,
   everDelivered: false,
 });
 
@@ -100,6 +114,7 @@ const applyStep = async (
   commandId: CommandId,
   fault: Fault
 ): Promise<void> => {
+  counters.calls += 1;
   counters.activeCalls += 1;
   counters.maxConcurrent = Math.max(counters.maxConcurrent, counters.activeCalls);
 
@@ -133,7 +148,7 @@ const makeHarness = (): OutboxHarness => {
   const counters = { a: makeCounters(), b: makeCounters() };
 
   outbox.subscribe(() => {
-    for (const slot of ["a", "b"] as const) {
+    for (const slot of SLOTS) {
       const claim = CLAIMS[slot];
       const current = outbox.find(claim.constellationId, claim.taskId, claim);
 
@@ -178,6 +193,7 @@ const observeSlot = (h: OutboxHarness, slot: ClaimSlot): ClaimSnap => {
     appliedApprovals: c.appliedApprovals.size,
     appliedTells: c.appliedTells.size,
     maxConcurrent: c.maxConcurrent,
+    calls: c.calls,
     everDelivered: c.everDelivered,
   };
 };
@@ -214,46 +230,86 @@ const runSubmit = async (h: OutboxHarness, a: Extract<Act, { readonly op: "submi
   }
 };
 
-const runRetryLost = async (h: OutboxHarness, approveFault: Fault, tellFault: Fault) => {
-  const steps = h.steps(approveFault, tellFault);
-  h.outbox.retryLost(steps, CLAIMS.a.constellationId);
-  const pending: Array<Promise<unknown>> = [];
+const isLost = (h: OutboxHarness, slot: ClaimSlot) => {
+  const claim = CLAIMS[slot];
+  const d = h.outbox.find(claim.constellationId, claim.taskId, claim);
 
-  for (const slot of ["a", "b"] as const) {
-    const claim = CLAIMS[slot];
-    const d = h.outbox.find(claim.constellationId, claim.taskId, claim);
-
-    if (d?.state === "sending") pending.push(h.outbox.submit(steps, d.input));
-  }
-
-  await Promise.all(pending);
+  return d?.state === "failed" && d.failure?.refused !== true;
 };
 
-const runAction = async (h: OutboxHarness, a: Act): Promise<void> => {
-  if (a.op === "submit") return runSubmit(h, a);
+const sendingNone = (h: OutboxHarness) =>
+  SLOTS.every((slot) => observeSlot(h, slot).state !== "sending");
+
+/** Resolves once no claim's delivery is sending; never resubmits, so a dead retry stays dead. */
+const deliveriesSettled = (h: OutboxHarness) =>
+  new Promise<void>((resolve) => {
+    if (sendingNone(h)) {
+      resolve();
+
+      return;
+    }
+
+    const unsubscribe = h.outbox.subscribe(() => {
+      if (!sendingNone(h)) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+
+const runRetryLost = async (h: OutboxHarness, approveFault: Fault, tellFault: Fault) => {
+  const lost = SLOTS.filter((slot) => isLost(h, slot));
+
+  h.outbox.retryLost(h.steps(approveFault, tellFault), CLAIMS.a.constellationId);
+  await deliveriesSettled(h);
+
+  return lost;
+};
+
+const runAction = async (h: OutboxHarness, a: Act): Promise<ReadonlyArray<ClaimSlot>> => {
+  if (a.op === "submit") {
+    await runSubmit(h, a);
+
+    return [];
+  }
 
   if (a.op === "retryLost") return runRetryLost(h, a.approveFault, a.tellFault);
 
   h.outbox.cancel(KEYS[a.slot]);
+
+  return [];
 };
 
-const outboxHost = host<OutboxHarness, Act, Snap, Snap>({
+const callsOf = (h: OutboxHarness) => ({ a: h.counters.a.calls, b: h.counters.b.calls });
+
+const flush = async () => {
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+};
+
+const outboxHost = host<OutboxHarness, Act, Outcome, Snap>({
   open: () => makeHarness(),
   act: async (h, a) => {
-    await runAction(h, a);
+    const callsBefore = callsOf(h);
+    const lostBefore = await runAction(h, a);
 
-    return observeHarness(h);
+    await flush();
+
+    return { after: observeHarness(h), lostBefore, callsBefore };
   },
   round: async (h, actions) => {
-    await Promise.all(actions.map((a) => runAction(h, a)));
-    const snap = observeHarness(h);
+    const callsBefore = callsOf(h);
+    const lost = await Promise.all(actions.map((a) => runAction(h, a)));
 
-    return actions.map(() => snap);
+    await flush();
+    const after = observeHarness(h);
+
+    return lost.map((lostBefore) => ({ after, lostBefore, callsBefore }));
   },
   observe: (h) => observeHarness(h),
 });
 
-const checkSlot = (slot: ClaimSlot, s: ClaimSnap, findUndeliveredKey: string | null) => {
+const undelivered = (s: ClaimSnap) => s.state === "sending" || s.state === "failed";
+
+const checkSlot = (slot: ClaimSlot, s: ClaimSnap) => {
   assert(s.maxConcurrent <= 1, "one-delivery-at-a-time", `claim ${slot}: ${s.maxConcurrent}`);
 
   assert(
@@ -270,16 +326,39 @@ const checkSlot = (slot: ClaimSlot, s: ClaimSnap, findUndeliveredKey: string | n
   if (s.everDelivered) expect(s.state, "delivered-is-terminal").toEqual("delivered");
 
   if (s.appliedApprovals > 0 && s.appliedTells === 0)
-    assert(
-      s.state !== "none" && s.state !== "delivered" && findUndeliveredKey !== null,
-      "approval-never-without-message",
-      `${slot}: ${JSON.stringify(s)}`
-    );
+    assert(undelivered(s), "approval-never-without-message", `${slot}: ${JSON.stringify(s)}`);
 
   if (s.state === "delivered") {
     expect(s.appliedTells, "delivered-told-lead").toEqual(1);
 
     if (s.verdict === "accept") expect(s.appliedApprovals, "delivered-accept-approved").toEqual(1);
+  }
+};
+
+/** The row that moved on finds an undelivered claim of its task, and only an undelivered one. */
+const checkFindUndelivered = (snap: Snap) => {
+  const open = SLOTS.flatMap((slot) => (undelivered(snap[slot]) ? [KEYS[slot]] : []));
+
+  if (open.length === 0) expect(snap.findUndeliveredKey, "find-undelivered-none").toEqual(null);
+  else
+    assert(
+      snap.findUndeliveredKey !== null && open.includes(snap.findUndeliveredKey),
+      "find-undelivered-names-an-undelivered-claim",
+      `found ${String(snap.findUndeliveredKey)}; undelivered ${open.join(", ")}`
+    );
+};
+
+/** A retry resends every lost delivery, and delivers it when the Host answers. */
+const checkRetry = (a: Extract<Act, { readonly op: "retryLost" }>, r: Outcome) => {
+  for (const slot of r.lostBefore) {
+    assert(
+      r.after[slot].calls > r.callsBefore[slot],
+      "retry-lost-resends",
+      `claim ${slot} was lost and the retry made no call`
+    );
+
+    if (a.approveFault === "ok" && a.tellFault === "ok")
+      expect(r.after[slot].state, "retry-lost-delivers").toEqual("delivered");
   }
 };
 
@@ -397,10 +476,17 @@ export default test<Act, undefined, { outbox: typeof outboxHost }>({
   act(w, a) {
     w.hosts.outbox.send(a);
   },
+  reply(_w, sent, raw) {
+    // SAFETY: outboxHost answers every action with an Outcome.
+    const r = raw as Outcome;
+
+    if (sent.action.op === "retryLost") checkRetry(sent.action, r);
+  },
   check(w) {
     const s = w.snapshots.outbox;
 
-    checkSlot("a", s.a, s.findUndeliveredKey);
-    checkSlot("b", s.b, s.findUndeliveredKey);
+    checkSlot("a", s.a);
+    checkSlot("b", s.b);
+    checkFindUndelivered(s);
   },
 });

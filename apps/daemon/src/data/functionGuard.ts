@@ -25,7 +25,7 @@ export async function guardFunctions(
           (${builtinsOnly} AND n.nspname <> 'pg_catalog') OR (p.prosecdef AND r.rolsuper) OR EXISTS (
             SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid
             WHERE d.classid='pg_catalog.pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e'
-            AND e.extname IN ('dblink','postgres_fdw','adminpack')))`
+            AND e.extname IN ('dblink','postgres_fdw','adminpack','xml2','tablefunc')))`
       : await tx<Array<{ name: string; schema?: string }>>`SELECT name FROM mysql.func
           UNION ALL SELECT ROUTINE_NAME AS name FROM information_schema.ROUTINES
           WHERE ${builtinsOnly}`;

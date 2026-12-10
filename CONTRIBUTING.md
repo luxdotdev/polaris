@@ -148,6 +148,7 @@ The watchdog behind each package's `test` script takes `--tier=fast|slow|all` an
 
 #### Tear model and property tests
 
+- **Required for stateful code**: new or changed concurrent or stateful code (locks, caches, controllers, retries, queues, anything with async interleavings) ships with a `*.tear.ts` model, or a `*.prop.test.ts` for a pure transform. If it doesn't, the PR says why. Review checks that the model's invariants fail on a planted bug (see "Plant a bug" below), that no trial-wide sticky flag hides a failure after its first occurrence, and that each mask is keyed to its race (`knownBug` slug and issue), not to a whole trial.
 - **Files**: property tests live beside the code as `<name>.prop.test.ts` (or `<name>.prop.slow.test.ts`) using `@anomaly/tear/pbt/bun`; model tests live beside the code as `<name>.tear.ts` with `export default test({...})` from `@anomaly/tear/mbt`. Effect 4 fiber-scheduled models use `EffectStepScheduler` from `@polaris/protocol/tear-effect` (not `@anomaly/tear/host/effect`; see ADR 0143).
 - **Scheduled passes**: any `*.tear.ts` whose host provides a `scheduler` hook automatically gets a second pass with `--schedule random` in CI, nightly and `bun run test:tear`; override with a `// tear-schedules: pct, random` (or `none`) comment directive.
 - **Confirmed, unfixed bugs**: model tests call `knownBug(slug, { issue })` (passes as `PASS (masked)` under default `--masks skip`; `--masks run` fails on them); property tests use `test.failing("known bug: <slug>", …)` with the minimal input pinned via `.example([...])`.
