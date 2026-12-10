@@ -134,16 +134,23 @@ describe("EffectStepScheduler.settle", () => {
     const sched = new EffectStepScheduler();
     let resume: (() => void) | undefined;
     let ran = false;
+    let pumped = false;
     sched.fork(
-      Effect.callback<void>((r) => {
-        resume = () => r(Effect.void);
-      }).pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(Effect.sync(() => (ran = true))))
+      Effect.sync(() => (pumped = true)).pipe(
+        Effect.andThen(
+          Effect.callback<void>((r) => {
+            resume = () => r(Effect.void);
+          })
+        ),
+        Effect.andThen(Effect.yieldNow),
+        Effect.andThen(Effect.sync(() => (ran = true)))
+      )
     );
     let arrived = false;
 
-    // The I/O completes between the last pump and the waitFor check, resuming its fiber.
+    // The I/O completes after the last pump, as settle reads waitFor, resuming its fiber.
     const out = await sched.settle(() => {
-      if (!arrived && resume !== undefined) {
+      if (pumped && !arrived && resume !== undefined) {
         arrived = true;
         resume();
       }
@@ -156,6 +163,28 @@ describe("EffectStepScheduler.settle", () => {
 
     expect(out).toMatchObject({ settled: true, reason: "idle" });
     expect(ranBeforeReturn).toBe(true);
+  });
+
+  test("waits for declared I/O a fiber starts during the pump instead of reporting idle", async () => {
+    const sched = new EffectStepScheduler();
+    let ioPending = false;
+    let ran = false;
+    sched.fork(
+      Effect.callback<void>((resume) => {
+        ioPending = true;
+        setTimeout(() => {
+          ioPending = false;
+          resume(Effect.void);
+        }, 30);
+      }).pipe(Effect.andThen(Effect.sync(() => (ran = true))))
+    );
+
+    const out = await sched.settle(() => !ioPending);
+    const atReturn = { ioPending, ran };
+    sched.teardown();
+
+    expect(out).toMatchObject({ settled: true, reason: "idle" });
+    expect(atReturn).toEqual({ ioPending: false, ran: true });
   });
 
   test("one settle shares its quanta budget across the pumps of a long I/O wait", async () => {
