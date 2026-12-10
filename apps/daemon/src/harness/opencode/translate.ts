@@ -395,6 +395,9 @@ export const translatorFor = (
     calls.delete(key);
 
     if (call.name === TODOWRITE) {
+      // It shows no item of its own, but a replay of it must not set the Plan again.
+      done.add(key);
+
       if (rest.status !== "completed") return;
       const turnId = turnOf(scope);
       const plan = plans.set(scope.own ? turnId : scope.subagentId, call.input);
