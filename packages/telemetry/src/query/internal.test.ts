@@ -139,9 +139,9 @@ describe("Axiom internal queries", () => {
 
     const apl = requests[0] ?? "";
 
-    expect(apl).toContain(`origin == "seed"`);
-    expect(apl).toContain("ttftMs_0 = sum(tolong(usage.ttftMs.counts[0]))");
-    expect(apl).toContain(`by bucket = tostring(usage.model)`);
+    expect(apl).toContain(`column_ifexists("origin", "") == "seed"`);
+    expect(apl).toContain("ttftMs_0 = sum(tolong(usageEntry.ttftMs.counts[0]))");
+    expect(apl).toContain(`by bucket = tostring(usageEntry.model)`);
   });
 
   test("model share retains session start in adjacent bounded queries", async () => {
@@ -179,7 +179,7 @@ describe("Axiom internal queries", () => {
     ]);
     expect(requests).toHaveLength(2);
     expect(requests[0]?.endTime).toBe(requests[1]?.startTime);
-    expect(requests[0]?.apl).toContain("sessionStart = tostring(usage.sessionStart)");
+    expect(requests[0]?.apl).toContain("sessionStart = tostring(usageEntry.sessionStart)");
   });
 
   test("standalone crash APL reads the crash dataset and returns aggregate counts only", async () => {
@@ -219,12 +219,12 @@ describe("Axiom internal queries", () => {
     expect(await source({ ...selection, origin: "seed" }, "channel")).toEqual([]);
     expect(requests).toHaveLength(1);
     expect(requests[0]).toStartWith('["telemetry-crashes"]');
-    expect(requests[0]).toContain('appVersion == "1.2.3"');
-    expect(requests[0]).toContain('where performanceClass == "mid"');
-    expect(requests[0]).toContain('processKind == "client"');
-    expect(requests[0]).toContain('channel == "nightly"');
-    expect(requests[0]).toContain("summarize by reportId, installationId");
-    expect(requests[0]).not.toMatch(/frames|environment\.performanceClass|kind == "hourly"/);
+    expect(requests[0]).toContain('column_ifexists("appVersion", "") == "1.2.3"');
+    expect(requests[0]).toContain('where column_ifexists("performanceClass", "") == "mid"');
+    expect(requests[0]).toContain('column_ifexists("processKind", "") == "client"');
+    expect(requests[0]).toContain('column_ifexists("channel", "") == "nightly"');
+    expect(requests[0]).toContain("summarize by crashReportId, host");
+    expect(requests[0]).not.toMatch(/frames|environment\.performanceClass|"kind"/);
   });
 
   test("an unknown error tag from Axiom is a failure, not a silent bucket", async () => {

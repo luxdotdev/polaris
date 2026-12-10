@@ -172,9 +172,12 @@ describe("Axiom APL query client", () => {
       "Content-Type": "application/json",
       "X-Axiom-Org-Id": "org-1",
     });
-    const bodyText = Schema.decodeUnknownSync(Schema.String)(calls[0]?.init.body);
 
-    expect(bodyText).toContain(`channel == \\"nightly\\"`);
+    const { apl } = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.Struct({ apl: Schema.String }))
+    )(calls[0]?.init.body);
+
+    expect(apl).toContain('column_ifexists("channel", "") == "nightly"');
   });
 
   test("uses the query endpoint on an explicitly configured edge domain", async () => {

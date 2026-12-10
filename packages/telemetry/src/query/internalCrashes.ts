@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { aplColumn, reportDay } from "./aplFields.ts";
 import type { CrashReport } from "../crash.ts";
 import { ErrorTag, type TelemetryReport } from "../schema.ts";
 import {
@@ -46,18 +47,18 @@ export const createAxiomCrashesBy =
     if (origin === "seed") return [];
     const window = resolveWindow(filter);
 
-    const bucket =
-      dimension === "day" ? `format_datetime(todatetime(hour), "yyyy-MM-dd")` : "tostring(channel)";
+    const bucket = dimension === "day" ? reportDay : `tostring(${aplColumn("channel")})`;
 
     const apl = [
       datasetRef(config.dataset),
       whereClauses(filter),
       performanceClass === undefined
         ? ""
-        : `| where performanceClass == ${quoteAplString(performanceClass)}`,
-      `| where isnotempty(reportId)`,
-      `| summarize by reportId, installationId, bucket = ${bucket}, tag = tostring(tag)`,
-      `| summarize reports = count() by bucket, tag, installationId`,
+        : `| where ${aplColumn("performanceClass")} == ${quoteAplString(performanceClass)}`,
+      `| extend crashReportId = ${aplColumn("reportId")}`,
+      `| where isnotempty(crashReportId)`,
+      `| summarize by crashReportId, host = ${aplColumn("installationId")}, bucket = ${bucket}, tag = tostring(${aplColumn("tag")})`,
+      `| summarize reports = count() by bucket, tag, host`,
       `| summarize totalCount = sum(reports), affectedHosts = count() by bucket, tag`,
       `| order by bucket asc, totalCount desc`,
     ]

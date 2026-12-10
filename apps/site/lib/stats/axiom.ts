@@ -4,7 +4,7 @@ import { SessionStartKind, TokensPerSecHistogram, TtftHistogram } from "@polaris
 import { type AxiomQueryConfig, queryApl } from "@polaris/telemetry/query";
 import { Schema } from "effect";
 import { type AggregateCount, type AggregateUsage, aggregateRange } from "./aggregate";
-import { countsApl, gateApl, rangeHostsApl, ROW_LIMIT, usageApl } from "./axiom-apl";
+import { countQueries, gateApl, rangeHostsApl, ROW_LIMIT, usageApl } from "./axiom-apl";
 import { type DayWindow, shiftDay, type StatsSnapshotSource } from "./records";
 import { modelsOf } from "./snapshot";
 import { RANGES, type StatsOptions, type StatsOrigin, type StatsSnapshot } from "./types";
@@ -123,11 +123,16 @@ async function dailyAggregates(config: AxiomQueryConfig, window: DayWindow, opti
 
     const [u, c] = await Promise.all([
       queryApl(config, { apl: usageApl(config.dataset, chunk, options), ...request }, UsageRow),
-      queryApl(config, { apl: countsApl(config.dataset, chunk, options), ...request }, CountRow),
+      Promise.all(
+        countQueries(config.dataset, chunk, options).map(({ apl }) =>
+          queryApl(config, { apl, ...request }, CountRow)
+        )
+      ),
     ]);
 
     usage.push(...inChunk(u, chunk).map(toUsage));
-    counts.push(...inChunk(c, chunk).map(toCount));
+
+    for (const rows of c) counts.push(...inChunk(rows, chunk).map(toCount));
   }
 
   return { usage, counts };

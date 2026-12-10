@@ -6,6 +6,14 @@ import { Schema } from "effect";
 import { HISTOGRAM_SPECS, type HistogramName } from "../histograms.ts";
 import { ErrorTag, SessionStartKind } from "../schema.ts";
 import {
+  aplColumn,
+  expandErrors,
+  expandUsage,
+  hourlyReports,
+  reportDay,
+  reportHistogram,
+} from "./aplFields.ts";
+import {
   datasetRef,
   queryApl,
   quoteAplString,
@@ -29,24 +37,24 @@ import type { TelemetryQueryFilter } from "./types.ts";
 const LATENCY_HISTOGRAMS = ["ttftMs", "tokensPerSec", "turnDurationMs"] as const;
 
 const LATENCY_KEYS: Record<LatencyDimension, string> = {
-  model: "tostring(usage.model)",
-  harness: "tostring(usage.harness)",
-  performanceClass: "tostring(environment.performanceClass)",
-  channel: "tostring(channel)",
+  model: "tostring(usageEntry.model)",
+  harness: "tostring(usageEntry.harness)",
+  performanceClass: `tostring(${aplColumn("environment.performanceClass")})`,
+  channel: `tostring(${aplColumn("channel")})`,
 };
 
 const BREAKDOWN_KEYS: Record<BreakdownDimension, string> = {
-  day: `format_datetime(todatetime(hour), "yyyy-MM-dd")`,
-  channel: "tostring(channel)",
-  performanceClass: "tostring(environment.performanceClass)",
-  appVersion: "tostring(appVersion)",
+  day: reportDay,
+  channel: `tostring(${aplColumn("channel")})`,
+  performanceClass: `tostring(${aplColumn("environment.performanceClass")})`,
+  appVersion: `tostring(${aplColumn("appVersion")})`,
 };
 
-/** `name_0 = sum(tolong(path.counts[0])), …` for every bucket of one histogram. */
+/** `name_0 = sum(tolong(path[0])), …` for every bucket of one histogram. */
 export const bucketSums = (name: HistogramName, path: string): ReadonlyArray<string> =>
   Array.from(
     { length: HISTOGRAM_SPECS[name].bounds.length + 1 },
-    (_, i) => `${name}_${i} = sum(tolong(${path}.counts[${i}]))`
+    (_, i) => `${name}_${i} = sum(tolong(${path}[${i}]))`
   );
 
 const Row = Schema.Record(Schema.String, Schema.Json);
@@ -79,7 +87,7 @@ const decodeErrorTag = Schema.decodeUnknownSync(ErrorTag);
 const sessionStartClause = (filter: TelemetryQueryFilter): string =>
   filter.sessionStart === undefined
     ? ""
-    : `| where usage.sessionStart == ${quoteAplString(filter.sessionStart)}`;
+    : `| where usageEntry.sessionStart == ${quoteAplString(filter.sessionStart)}`;
 
 /** The internal queries over Axiom APL with an injected `fetch`. */
 export const createAxiomInternalQuerySource = (
@@ -91,9 +99,7 @@ export const createAxiomInternalQuerySource = (
     const filter = validateFilter(rawFilter);
     const window = resolveWindow(filter);
 
-    const apl = [ds, `| where kind == "hourly"`, whereClauses(filter), ...lines]
-      .filter(Boolean)
-      .join("\n");
+    const apl = [ds, hourlyReports, whereClauses(filter), ...lines].filter(Boolean).join("\n");
 
     return queryApl(config, { apl, startTime: window.startTime, endTime: window.endTime }, Row);
   };
@@ -102,12 +108,14 @@ export const createAxiomInternalQuerySource = (
     filter: TelemetryQueryFilter,
     dimension: LatencyDimension
   ): Promise<ReadonlyArray<LatencyHistogramsRow>> => {
-    const sums = LATENCY_HISTOGRAMS.flatMap((name) => bucketSums(name, `usage.${name}`));
+    const sums = LATENCY_HISTOGRAMS.flatMap((name) =>
+      bucketSums(name, `usageEntry.${name}.counts`)
+    );
 
     const rows = await run(filter, [
-      `| mv-expand usage`,
+      expandUsage,
       sessionStartClause(filter),
-      `| summarize turns = sum(tolong(usage.turns)), activeHosts = dcount(installationId), ${sums.join(", ")} by bucket = ${LATENCY_KEYS[dimension]}`,
+      `| summarize turns = sum(tolong(usageEntry.turns)), activeHosts = dcount(${aplColumn("installationId")}), ${sums.join(", ")} by bucket = ${LATENCY_KEYS[dimension]}`,
     ]);
 
     const minHosts = filter.minHosts ?? 1;
@@ -129,10 +137,11 @@ export const createAxiomInternalQuerySource = (
     filter: TelemetryQueryFilter,
     dimension: BreakdownDimension
   ): Promise<ReadonlyArray<BudgetHistogramsRow>> => {
-    const sums = BUDGET_HISTOGRAMS.flatMap((name) => bucketSums(name, `histograms.${name}`));
+    const sums = BUDGET_HISTOGRAMS.flatMap((name) => bucketSums(name, `${name}Counts`));
 
     const rows = await run(filter, [
-      `| summarize reports = count(), activeHosts = dcount(installationId), droppedFrames = sum(tolong(droppedFrames)), longTasks = sum(tolong(longTasks)), ${sums.join(", ")} by bucket = ${BREAKDOWN_KEYS[dimension]}`,
+      ...BUDGET_HISTOGRAMS.map(reportHistogram),
+      `| summarize reports = count(), activeHosts = dcount(${aplColumn("installationId")}), droppedFrames = sum(tolong(${aplColumn("droppedFrames", "0")})), longTasks = sum(tolong(${aplColumn("longTasks", "0")})), ${sums.join(", ")} by bucket = ${BREAKDOWN_KEYS[dimension]}`,
       `| order by bucket asc`,
     ]);
 
@@ -155,8 +164,8 @@ export const createAxiomInternalQuerySource = (
     dimension: BreakdownDimension
   ): Promise<ReadonlyArray<ErrorBreakdownRow>> => {
     const rows = await run(filter, [
-      `| mv-expand errors`,
-      `| summarize totalCount = sum(tolong(errors.count)), affectedHosts = dcount(installationId) by bucket = ${BREAKDOWN_KEYS[dimension]}, tag = tostring(errors.tag)`,
+      expandErrors,
+      `| summarize totalCount = sum(tolong(errorEntry.count)), affectedHosts = dcount(${aplColumn("installationId")}) by bucket = ${BREAKDOWN_KEYS[dimension]}, tag = tostring(errorEntry.tag)`,
       `| order by bucket asc, totalCount desc`,
     ]);
 
@@ -173,7 +182,7 @@ export const createAxiomInternalQuerySource = (
     dimension: BreakdownDimension
   ): Promise<ReadonlyArray<ReportingHostsRow>> => {
     const rows = await run(filter, [
-      `| summarize by installationId, bucket = ${BREAKDOWN_KEYS[dimension]}`,
+      `| summarize by host = ${aplColumn("installationId")}, bucket = ${BREAKDOWN_KEYS[dimension]}`,
       `| summarize activeHosts = count() by bucket`,
       `| order by bucket asc`,
     ]);
@@ -211,11 +220,11 @@ export const createAxiomModelShareBySessionStart =
 
     const apl = [
       datasetRef(config.dataset),
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| mv-expand usage`,
+      expandUsage,
       sessionStartClause(filter),
-      `| summarize turns = sum(tolong(usage.turns)), outputTokens = sum(tolong(usage.outputTokens)) by day = ${BREAKDOWN_KEYS.day}, model = tostring(usage.model), harness = tostring(usage.harness), sessionStart = tostring(usage.sessionStart)`,
+      `| summarize turns = sum(tolong(usageEntry.turns)), outputTokens = sum(tolong(usageEntry.outputTokens)) by day = ${BREAKDOWN_KEYS.day}, model = tostring(usageEntry.model), harness = tostring(usageEntry.harness), sessionStart = tostring(usageEntry.sessionStart)`,
       `| limit ${SHARE_ROW_LIMIT}`,
     ]
       .filter(Boolean)
