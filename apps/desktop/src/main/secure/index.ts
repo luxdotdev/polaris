@@ -2,9 +2,15 @@
  * `SecureStorage`: the Desktop App's secrets at rest, one OS secure store on macOS,
  * Windows and Linux (ENG-290; ADR 0040 Q17, ADR 0044). See README.md.
  */
-import { rm } from "node:fs/promises";
 import { Context, Effect, Layer, Option, Semaphore } from "effect";
-import { adoptAll, type FilesInput, pathOf, readSealed, writeAtomically } from "./files.ts";
+import {
+  adoptAll,
+  type FilesInput,
+  pathOf,
+  readSealed,
+  removeRecord,
+  writeAtomically,
+} from "./files.ts";
 import {
   type Backend,
   checkKey,
@@ -138,7 +144,7 @@ const sealedFiles = Effect.fn("SecureStorage.files")(function* (input: FilesInpu
     yield* checkKey(key);
     yield* exclusive(
       key,
-      attempt(key, () => rm(pathOf(dir, key), { force: true }))
+      attempt(key, () => removeRecord(pathOf(dir, key)))
     );
   });
 

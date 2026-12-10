@@ -70,6 +70,24 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
       versions.set(accountId, versionOf(accountId) + 1);
     });
 
+  /**
+   * Bumped by every sign-in and removal: a call holds the generation it started with,
+   * and never takes a token from a later one (V-239).
+   */
+  const generations = new Map<number, number>();
+
+  const generationOf = (accountId: number) => generations.get(accountId) ?? 0;
+
+  const nextGeneration = (accountId: number) =>
+    Effect.sync(() => generations.set(accountId, generationOf(accountId) + 1));
+
+  const replaced = (accountId: number, generation: number) =>
+    generationOf(accountId) === generation
+      ? Effect.void
+      : Effect.fail(
+          new GitHubAuthError({ accountId, message: "the account was removed or replaced" })
+        );
+
   const save = (accountId: number, pair: TokenPair) =>
     Effect.andThen(store.writeTokens(accountId, pair), remember(accountId, pair));
 
@@ -82,6 +100,7 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
    */
   const put = (accountId: number, pair: TokenPair) =>
     Effect.gen(function* () {
+      yield* nextGeneration(accountId);
       yield* remember(accountId, pair);
       const lock = yield* lockOf(accountId);
 
@@ -90,7 +109,10 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
 
   /** Waits out a refresh in flight, so its new pair can't outlive the removal. */
   const forget = (accountId: number) =>
-    Effect.flatMap(lockOf(accountId), (lock) => lock.withPermit(drop(accountId)));
+    Effect.andThen(
+      nextGeneration(accountId),
+      Effect.flatMap(lockOf(accountId), (lock) => lock.withPermit(drop(accountId)))
+    );
 
   /** The cached pair, else the stored one; a read that raced a cache change is retried. */
   const current = (accountId: number): Effect.Effect<TokenPair, CredentialsError> =>
@@ -110,9 +132,16 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
       return stored.value;
     });
 
-  /** GitHub refused the pair: drop it, so nothing tries it again, and sign the account out. */
+  /**
+   * GitHub refused the pair: drop it, so nothing tries it again, and sign the account out.
+   * A refused pair is void at GitHub, so a failed delete still signs the account out.
+   */
   const refused = (accountId: number, message: string) =>
-    Effect.andThen(drop(accountId), authError(accountId, message));
+    drop(accountId).pipe(
+      Effect.ignore,
+      Effect.andThen(evict(accountId)),
+      Effect.andThen(authError(accountId, message))
+    );
 
   /** One refresh call. A failure that isn't GitHub's refusal is a `GitHubRequestError`. */
   const exchange = (accountId: number, refreshToken: string) =>
@@ -153,8 +182,11 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
   const due = (pair: TokenPair, now: number) =>
     pair.expiresAt !== null && pair.expiresAt - now < REFRESH_AHEAD_MS;
 
+  /** The account's generation now: what a call passes to `token` and `renew`. */
+  const generation = (accountId: number) => Effect.sync(() => generationOf(accountId));
+
   /** A usable access token, refreshed first when it is close to expiring. */
-  const token = (accountId: number) =>
+  const fresh = (accountId: number) =>
     Effect.gen(function* () {
       const pair = yield* current(accountId);
 
@@ -174,18 +206,34 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
       );
     });
 
-  /** After a 401 with `stale`: refresh once, unless another caller already did. */
-  const renew = (accountId: number, stale: string) =>
+  /** A usable access token of `generation`; an auth error once the account changed. */
+  const token = (accountId: number, generation: number) =>
+    Effect.gen(function* () {
+      yield* replaced(accountId, generation);
+      const accessToken = yield* fresh(accountId);
+
+      yield* replaced(accountId, generation);
+
+      return accessToken;
+    });
+
+  /**
+   * After a 401 with `stale`: refresh once, unless another caller already did. A call whose
+   * account was removed or replaced since `generation` fails instead.
+   */
+  const renew = (accountId: number, stale: string, generation: number) =>
     Effect.gen(function* () {
       const lock = yield* lockOf(accountId);
 
       return yield* lock.withPermit(
         Effect.gen(function* () {
+          yield* replaced(accountId, generation);
           const latest = yield* current(accountId);
+          const renewed = latest.accessToken !== stale ? latest : yield* refresh(accountId, latest);
 
-          if (latest.accessToken !== stale) return latest.accessToken;
+          yield* replaced(accountId, generation);
 
-          return (yield* refresh(accountId, latest)).accessToken;
+          return renewed.accessToken;
         })
       );
     });
@@ -218,7 +266,7 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
       );
     });
 
-  return { token, renew, put, forget, revive };
+  return { generation, token, renew, put, forget, revive };
 };
 
 export type Credentials = ReturnType<typeof newCredentials>;

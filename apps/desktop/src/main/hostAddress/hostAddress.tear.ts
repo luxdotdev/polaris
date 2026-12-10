@@ -19,6 +19,8 @@ type SessionKey = (typeof SESSIONS)[number];
 
 const NAME_SETS = [[], ["alpha.test"], ["beta.test"]] as const;
 
+const NAMES = ["alpha.test", "beta.test"] as const;
+
 type Act =
   | { readonly op: "configure"; readonly host: HostKey; readonly session: SessionKey }
   | { readonly op: "forget"; readonly host: HostKey }
@@ -35,6 +37,8 @@ interface PartitionSnap {
   readonly currentLoginOk: boolean;
   readonly retiredLoginLeaked: boolean;
   readonly staleNameResurrected: boolean;
+  /** The partition's certificate rule passes a name its own proxy rules don't send to the Host. */
+  readonly certOffRoute: boolean;
 }
 
 interface Snap {
@@ -67,6 +71,11 @@ interface HostAddressState {
   readonly lastApplied: Record<SessionKey, string | null>;
   readonly appliedRoute: Record<SessionKey, PartitionRoute | null>;
   readonly hostChecks: Record<HostKey, ((hostname: string) => boolean) | null>;
+  /** Each partition's certificate rule and its Host, as last applied; null once retired. */
+  readonly partitionChecks: Record<
+    SessionKey,
+    { readonly hostKey: HostKey | null; readonly check: (hostname: string) => boolean } | null
+  >;
   readonly activeHostOf: Record<SessionKey, HostKey | null>;
   readonly activeCallOf: Record<SessionKey, number>;
   nextCallId: number;
@@ -143,6 +152,7 @@ const createApp = (): HostAddressApp => {
     lastApplied: { p1: null, p2: null },
     appliedRoute: { p1: null, p2: null },
     hostChecks: { h1: null, h2: null, local: null },
+    partitionChecks: { p1: null, p2: null },
     activeHostOf: { p1: null, p2: null },
     activeCallOf: { p1: 0, p2: 0 },
     nextCallId: 0,
@@ -183,6 +193,8 @@ const createApp = (): HostAddressApp => {
 
       const hk = state.activeHostOf[sk];
 
+      state.partitionChecks[sk] = { hostKey: hk, check: isHost };
+
       if (hk === null) return;
       state.hostChecks[hk] = isHost;
 
@@ -193,6 +205,7 @@ const createApp = (): HostAddressApp => {
 
       state.appliedRoute[sk] = null;
       state.lastApplied[sk] = "retired";
+      state.partitionChecks[sk] = null;
     },
   });
 
@@ -342,9 +355,19 @@ const hasStaleHostName = (app: HostAddressApp, hk: HostKey | null): boolean => {
   const expectedConfigured = new Set(app.configuredNamesOf[hk]);
   const expectedLive = new Set(app.hostNamesConfig[hk]);
 
-  return ["alpha.test", "beta.test"].some(
+  return NAMES.some(
     (name) => !expectedConfigured.has(name) && !expectedLive.has(name) && check(name)
   );
+};
+
+const hasCertOffRoute = (app: HostAddressApp, sk: SessionKey): boolean => {
+  const applied = app.partitionChecks[sk];
+
+  if (applied === null) return false;
+  const route = app.appliedRoute[sk];
+  const routed = new Set(route?.kind === "remote" ? route.names : []);
+
+  return NAMES.some((name) => applied.check(name) !== routed.has(name));
 };
 
 const observePartition = (app: HostAddressApp, sk: SessionKey): PartitionSnap => {
@@ -368,6 +391,7 @@ const observePartition = (app: HostAddressApp, sk: SessionKey): PartitionSnap =>
     currentLoginOk,
     retiredLoginLeaked: hasRetiredLoginLeak(app, session, currentProxy),
     staleNameResurrected: hasStaleHostName(app, hk),
+    certOffRoute: hasCertOffRoute(app, sk),
   };
 };
 
@@ -401,10 +425,14 @@ const hostAddressHost = host<HostAddressApp, Act, Reply, Snap>({
     return Promise.all(actions.map((a) => runOne(app, a)));
   },
   observe: async (app) => {
-    const forgottenNamesLeaked = [...app.forgottenHosts].some((hk) => {
-      const check = app.hostChecks[hk];
+    const forgottenNamesLeaked = SESSIONS.some((sk) => {
+      const applied = app.partitionChecks[sk];
 
-      return check !== null && (check("alpha.test") || check("beta.test"));
+      return (
+        applied?.hostKey != null &&
+        app.forgottenHosts.has(applied.hostKey) &&
+        NAMES.some((name) => applied.check(name))
+      );
     });
 
     return {
@@ -428,6 +456,12 @@ const checkPartition = (sk: SessionKey, p: PartitionSnap) => {
     !p.retiredLoginLeaked,
     "forgotten-host-gets-no-credentials",
     `${sk} got credentials for a retired or foreign proxy`
+  );
+
+  assert(
+    !p.certOffRoute,
+    "partition-cert-matches-route",
+    `${sk} passes a certificate for a name its proxy rules send straight to the network`
   );
 
   assert(
