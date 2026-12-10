@@ -5,17 +5,6 @@ import { pathToRegexp } from "path-to-regexp";
 import { anyOf, routeCoverage } from "./coverage.ts";
 import { pathMatcher } from "./matcher.ts";
 
-/** Strict, case-sensitive path-to-regexp v6 oracle. */
-function compileStrict(matcher: string): RegExp | null {
-  try {
-    const re = pathToRegexp(matcher, [], { delimiter: "/", sensitive: true, strict: true });
-
-    return new RegExp(re.source);
-  } catch {
-    return null;
-  }
-}
-
 /** Next.js middleware compilation (`tryToParsePath` -> `new RegExp(tokensToRegexp(tokens).source)`). */
 function compileNext(matcher: string): RegExp | null {
   try {
@@ -25,20 +14,19 @@ function compileNext(matcher: string): RegExp | null {
   }
 }
 
-function assertPathAgrees(
-  matcher: string,
-  path: string,
-  compile: (m: string) => RegExp | null = compileStrict
-) {
+/** Every generated matcher is in the grammar: Next.js refusing it means `unknown`, else a firm answer. */
+function assertPathAgrees(matcher: string, path: string) {
   const got = pathMatcher(matcher)(path);
+  const oracle = compileNext(matcher);
 
-  if (got === "unknown") return;
+  if (oracle === null) {
+    expect(got, `refused-by-next-is-unknown:${matcher}`).toBe("unknown");
 
-  const oracle = compile(matcher);
-  expect(oracle !== null, `oracle-compiles:${matcher}`).toBe(true);
+    return;
+  }
 
-  if (oracle !== null)
-    expect(got === "yes", `agrees-with-path-to-regexp:${matcher}:${path}`).toBe(oracle.test(path));
+  expect(got, `in-grammar-answers:${matcher}:${path}`).not.toBe("unknown");
+  expect(got === "yes", `agrees-with-next:${matcher}:${path}`).toBe(oracle.test(path));
 }
 
 const slashAtom = gen.constantFrom(
@@ -92,7 +80,7 @@ const cleanSegment = gen.constantFrom(
 );
 
 const pathGen = gen.oneOf(
-  gen.constantFrom("/", "/a//b"),
+  gen.constantFrom("/", "/a//b", "/team/", "/a/b/", "api", "report.tar.gz"),
   gen.array(cleanSegment, { minLength: 1, maxLength: 4 }).map((segs) => `/${segs.join("/")}`)
 );
 
@@ -137,20 +125,20 @@ function sampleConcretePaths(route: string): ReadonlyArray<string> {
 }
 
 propTest(
-  "pathMatcher agrees with strict path-to-regexp whenever it answers yes or no",
+  "pathMatcher answers every generated matcher and path as Next.js does",
   property(matcherGen, pathGen, (matcher, path) => {
-    assertPathAgrees(matcher, path, compileStrict);
+    assertPathAgrees(matcher, path);
   })
 );
 
 propTest(
-  "routeCoverage yes/no holds for every sampled concrete path against pathMatcher and path-to-regexp",
+  "routeCoverage yes/no holds for every sampled concrete path against pathMatcher and Next.js",
   property(matcherGen, routeGen, (matcher, route) => {
     const cov = routeCoverage(matcher)(route);
 
     if (cov === "unknown") return;
 
-    const oracle = compileStrict(matcher);
+    const oracle = compileNext(matcher);
     expect(oracle !== null, `oracle-compiles:${matcher}`).toBe(true);
     const pm = pathMatcher(matcher);
 
@@ -169,14 +157,14 @@ propTest(
 );
 
 propTest(
-  "anyOf over two routeCoverages agrees with union of path-to-regexp oracles on sampled concrete paths",
+  "anyOf over two routeCoverages agrees with the union of Next.js matchers on sampled concrete paths",
   property(matcherGen, matcherGen, routeGen, (m1, m2, route) => {
     const cov = anyOf([routeCoverage(m1), routeCoverage(m2)])(route);
 
     if (cov === "unknown") return;
 
-    const o1 = compileStrict(m1);
-    const o2 = compileStrict(m2);
+    const o1 = compileNext(m1);
+    const o2 = compileNext(m2);
     expect(o1 !== null && o2 !== null, "both-oracles-compile").toBe(true);
 
     if (o1 === null || o2 === null) return;
@@ -189,20 +177,29 @@ propTest(
   })
 );
 
-// Known matcher divergences vs path-to-regexp v6 / Next.js; pinned as test.failing until fixed.
+// Formerly divergent from Next.js (ENG-1456).
 
-test.failing("known bug: matcher-dot-prefix-allows-dots", () => {
-  assertPathAgrees("/report.:ext", "/report.tar.gz", compileStrict);
+test("a `.` param holds no dot: /report.:ext misses /report.tar.gz", () => {
+  assertPathAgrees("/report.:ext", "/report.tar.gz");
+  expect(pathMatcher("/report.:ext")("/report.tar.gz")).toBe("no");
 });
 
-test.failing("known bug: matcher-optional-root-param-misses-slash", () => {
-  assertPathAgrees("/:path*", "/", compileNext);
+test("an optional catch-all covers the root: /:path* matches /", () => {
+  assertPathAgrees("/:path*", "/");
+  expect(pathMatcher("/:path*")("/")).toBe("yes");
 });
 
-test.failing("known bug: matcher-adjacent-params-accepted", () => {
-  assertPathAgrees("/:id:id", "/ab", compileStrict);
+test("adjacent params, which Next.js refuses, are unknown", () => {
+  expect(pathMatcher("/:id:id")("/ab")).toBe("unknown");
+  expect(pathMatcher("/(a|b):id")("/ab")).toBe("unknown");
 });
 
-test.failing("known bug: matcher-exclusion-ignores-leading-slash", () => {
-  assertPathAgrees("/((?!api).*)", "api", compileStrict);
+test("the exclusion form needs the leading slash", () => {
+  assertPathAgrees("/((?!api).*)", "api");
+  expect(pathMatcher("/((?!api).*)")("api")).toBe("no");
+});
+
+test("a path with a character Next.js treats specially is unknown", () => {
+  for (const path of ["/team?x", "/team#x", "/a\nb"])
+    expect(pathMatcher("/:id")(path), path).toBe("unknown");
 });
