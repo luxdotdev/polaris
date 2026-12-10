@@ -11,7 +11,6 @@
  * `{op:"list"}`, `{op:"nonce",id}`.
  */
 import { TerminalId } from "@polaris/protocol";
-import type { Socket } from "bun";
 import { Context, Effect, Fiber, Layer, Option, Schema, Stream } from "effect";
 import { paths } from "../../paths.ts";
 import { CommandRunner } from "../../service/CommandRunner.ts";
@@ -22,6 +21,7 @@ import {
   listenerFd,
   serveUpgrades,
 } from "../../service/upgrade.ts";
+import { streamHandlers } from "../../transport/bunSocket.ts";
 import { terminalsLayer, type TerminalInfo, TerminalItem, Terminals } from "../Terminals.ts";
 
 const version = process.argv[process.argv.indexOf("--as") + 1] ?? "unknown";
@@ -122,18 +122,25 @@ const program = Effect.gen(function* () {
       onSome: handle,
     });
 
-  const handlers = {
-    data(socket: Socket, data: Buffer) {
-      for (const line of data.toString().split("\n")) {
-        if (line.trim() === "") continue;
-        Effect.runFork(
-          reply(line).pipe(
-            Effect.tap((reply) => Effect.sync(() => socket.write(`${JSON.stringify(reply)}\n`)))
+  const handlers = streamHandlers((stream) => {
+    const chunks: Array<Buffer> = [];
+    stream.on("data", (bytes: Uint8Array) => {
+      chunks.push(Buffer.from(bytes));
+
+      if (!bytes.includes(10)) return;
+      // The test sends one JSON line per connection. The replay may take several drain events.
+      const line = Buffer.concat(chunks).toString("utf8").trimEnd();
+      Effect.runFork(
+        reply(line).pipe(
+          Effect.tap((value) =>
+            Effect.sync(() => {
+              stream.write(Buffer.from(`${JSON.stringify(value)}\n`), () => stream.end());
+            })
           )
-        );
-      }
-    },
-  };
+        )
+      );
+    });
+  });
 
   const server = yield* bindAtomically(paths().socket, (temporary) =>
     Effect.sync(() => Bun.listen({ unix: temporary, socket: handlers }))
