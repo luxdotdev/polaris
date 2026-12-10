@@ -34,6 +34,7 @@ export type SettingsSection =
   | "editor"
   | "terminal"
   | "traces"
+  | "telemetry"
   | "memory"
   | "harnesses"
   | "constellations"

@@ -111,8 +111,8 @@ if (!existsSync(join(ICONS, windows ? "Polaris.ico" : "Polaris.icns")))
 
 await buildRenderer();
 
-// A fresh main, so no earlier build's chunk or native module ships.
-rmSync(join(OUT_DIR, "main"), { recursive: true, force: true });
+// Only this build’s main and preload artifacts ship.
+for (const dir of ["main", "preload"]) rmSync(join(OUT_DIR, dir), { recursive: true, force: true });
 
 await buildMain({ minify: true });
 

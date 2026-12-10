@@ -2,7 +2,13 @@ import { Context, Effect, Layer, type Stream, type Scope } from "effect";
 import { join } from "node:path";
 import { polarisHome } from "../../paths.ts";
 import type { SessionId, Profile, ProfileDetail, ProfileId, ProfileError } from "@polaris/protocol";
-import type { ProfileOptions, ProfileRecording, ProfileRecordingMeta } from "./index.ts";
+import type {
+  ProfileGetOptions,
+  ProfileOptions,
+  ProfileRecording,
+  ProfileRecordingMeta,
+} from "./index.ts";
+import type { SelfProfileOptions } from "./self.ts";
 
 export class Profiles extends Context.Service<
   Profiles,
@@ -17,6 +23,11 @@ export class Profiles extends Context.Service<
       pid: number,
       seconds?: number
     ) => Effect.Effect<Profile, ProfileError>;
+    readonly self: <E = never>(
+      sessionId: SessionId,
+      seconds?: number,
+      options?: SelfProfileOptions<E>
+    ) => Effect.Effect<Profile, ProfileError | E>;
     readonly record: (
       sessionId: SessionId,
       meta: ProfileRecordingMeta
@@ -27,10 +38,11 @@ export class Profiles extends Context.Service<
       waitSeconds?: number
     ) => Effect.Effect<Profile, ProfileError>;
     readonly restart: (sessionId: SessionId, pid: number) => Effect.Effect<Profile, ProfileError>;
-    readonly get: (
+    readonly get: <E = never>(
       sessionId: SessionId,
-      id: ProfileId
-    ) => Effect.Effect<ProfileDetail, ProfileError>;
+      id: ProfileId,
+      options?: ProfileGetOptions<E>
+    ) => Effect.Effect<ProfileDetail, ProfileError | E>;
     readonly list: (sessionId: SessionId) => Effect.Effect<ReadonlyArray<Profile>, ProfileError>;
     readonly watch: (
       sessionId: SessionId

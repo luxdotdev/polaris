@@ -4,7 +4,7 @@
  */
 import { Button, CopyButton, CopyProvider, EmptyState, PixelAlertIcon } from "@polaris/ui";
 import { Component, type ErrorInfo, Fragment, type ReactNode } from "react";
-import type { RendererCrash } from "../../../shared/crash.ts";
+import type { RendererCrashDetails } from "../../../shared/crash.ts";
 import { writeClipboard } from "../clipboard.ts";
 import { type CrashReporter, crashDetails, crashReport, reportCrash } from "./report.ts";
 
@@ -33,7 +33,7 @@ export interface PaneBoundaryProps {
 }
 
 interface PaneBoundaryState {
-  readonly crash: RendererCrash | null;
+  readonly crash: RendererCrashDetails | null;
   /** Bumped by Reload, so the pane mounts fresh. */
   readonly attempt: number;
 }
@@ -83,7 +83,7 @@ export class PaneBoundary extends Component<PaneBoundaryProps, PaneBoundaryState
 
 interface PaneCrashedProps {
   readonly title: string;
-  readonly crash: RendererCrash;
+  readonly crash: RendererCrashDetails;
   readonly onReload: () => void;
 }
 

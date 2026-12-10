@@ -65,7 +65,7 @@ export function IdentitySection() {
         <HarnessMark harness="claude" named state="working" />
       </div>
       <div className="flex flex-col gap-2" data-testid="harness-identity-compare">
-        {["fx", "copilot", "codex", "aider"].map((kind) => (
+        {["fx", "copilot", "codex", "muse", "aider"].map((kind) => (
           <WorkingRow key={kind} kind={kind} />
         ))}
       </div>

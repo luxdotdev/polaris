@@ -15,6 +15,8 @@ export interface AccountsConfig {
    * empty turns MCP OAuth and the Remote Agents API off.
    */
   readonly mcpResources: ReadonlyArray<string>;
+  readonly telemetryRedirect?: string | undefined;
+  readonly telemetryLoopback?: boolean;
 }
 
 export interface GitHubConfig {
@@ -65,6 +67,13 @@ const mcpResources = Effect.gen(function* () {
   return resources;
 });
 
+const TelemetryRedirect = Schema.String.check(
+  Schema.makeFilter(
+    (raw) => raw === "" || raw === "https://polaris.lux.dev/telemetry/sign-in/callback",
+    { expected: "the Polaris site telemetry HTTPS callback, or empty" }
+  )
+);
+
 export const readConfig = Effect.gen(function* () {
   const origin = yield* Config.String("BETTER_AUTH_URL");
 
@@ -85,5 +94,10 @@ export const readConfig = Effect.gen(function* () {
     port: yield* Config.Port("PORT").pipe(Config.withDefault(3000)),
     trustedOrigins: listOf(yield* Config.String("TRUSTED_ORIGINS").pipe(Config.withDefault(""))),
     mcpResources: yield* mcpResources,
+    telemetryRedirect: yield* Config.schema(TelemetryRedirect, "TELEMETRY_ADMIN_REDIRECT_URI").pipe(
+      Config.withDefault("")
+    ),
+    telemetryLoopback:
+      (yield* Config.String("NODE_ENV").pipe(Config.withDefault("production"))) === "development",
   } satisfies AccountsConfig;
 });

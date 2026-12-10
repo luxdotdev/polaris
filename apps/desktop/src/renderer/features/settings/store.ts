@@ -21,11 +21,17 @@ import type {
 } from "../../../shared/api.ts";
 import { DEFAULT_SESSION_PREFS } from "../../../shared/sessionPrefs.ts";
 import { DEFAULT_VIEWS, setViews, type ViewsSetting } from "../../../shared/views.ts";
+import {
+  DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
+  type ProductTelemetrySettings,
+} from "@polaris/protocol";
 
 export interface SettingsState {
   readonly keybindings: KeybindingOverridesValue;
   /** The title bar's views on this Client (Settings → Views). */
   readonly views: ViewsSetting;
+  /** Settings → Product telemetry (ADR 0142): the tiers, for every Host, and the notice. */
+  readonly productTelemetry: ProductTelemetrySettings;
   readonly appearance: Appearance;
   readonly sessionDefaults: Readonly<Record<string, SessionDefaults>>;
   readonly sessions: SessionPrefs;
@@ -52,6 +58,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 export const settingsStore = createStore<SettingsState>(() => ({
   keybindings: {},
   views: DEFAULT_VIEWS,
+  productTelemetry: DEFAULT_PRODUCT_TELEMETRY_SETTINGS,
   appearance: DEFAULT_APPEARANCE,
   sessionDefaults: {},
   sessions: DEFAULT_SESSION_PREFS,
@@ -66,6 +73,8 @@ let keybindingsRevision = 0;
 
 let viewsRevision = 0;
 
+let telemetryRevision = 0;
+
 const showViews = (views: ViewsSetting) => {
   setViews(views);
   settingsStore.setState({ views });
@@ -79,6 +88,7 @@ export const connectSettings = (api: PolarisApi) => {
 
   const initialKeybindingsRevision = keybindingsRevision;
   const initialViewsRevision = viewsRevision;
+  const initialTelemetryRevision = telemetryRevision;
 
   void api.request("settings.get", {}).then((result) => {
     if (!result.ok) return;
@@ -92,6 +102,9 @@ export const connectSettings = (api: PolarisApi) => {
     setKeybindingOverrides(keybindings);
 
     if (initialViewsRevision === viewsRevision) showViews(v.views);
+
+    if (initialTelemetryRevision === telemetryRevision)
+      settingsStore.setState({ productTelemetry: v.productTelemetry });
     settingsStore.setState({
       keybindings,
       appearance: {
@@ -122,6 +135,11 @@ export const connectSettings = (api: PolarisApi) => {
     if (event.kind === "views") {
       viewsRevision++;
       showViews(event.views);
+    }
+
+    if (event.kind === "product-telemetry") {
+      telemetryRevision++;
+      settingsStore.setState({ productTelemetry: event.productTelemetry });
     }
 
     if (event.kind === "appearance") settingsStore.setState({ appearance: event.appearance });
@@ -216,6 +234,21 @@ export const saveViews = async (views: ViewsSetting): Promise<string | null> => 
 
   if (bridge === null) return "Settings are not connected.";
   const result = await bridge.request("clientSettings.set", { key: "views", value: views });
+
+  return result.ok ? null : result.error.message;
+};
+
+/** Shown at once, then saved in main and pushed to each Host (`telemetry/hostSync.ts`); an error message, or null. */
+export const saveProductTelemetry = async (
+  change: (current: ProductTelemetrySettings) => ProductTelemetrySettings
+): Promise<string | null> => {
+  const value = change(settingsStore.getState().productTelemetry);
+
+  telemetryRevision++;
+  settingsStore.setState({ productTelemetry: value });
+
+  if (bridge === null) return "Settings are not connected.";
+  const result = await bridge.request("settings.setProductTelemetry", { value });
 
   return result.ok ? null : result.error.message;
 };

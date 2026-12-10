@@ -4,6 +4,7 @@
 import { noFixedSleep } from "./fixedSleep.mjs";
 import { childEnvRule } from "./childEnv.mjs";
 import { noPtrArgument } from "./ptrArgument.mjs";
+import { namedAsyncCallback } from "./namedAsyncCallback.mjs";
 
 const MAX_PROSE_LINES = 2;
 
@@ -169,6 +170,7 @@ export default {
     "no-fixed-sleep": noFixedSleep,
     "no-ptr-argument": noPtrArgument,
     "child-env": childEnvRule,
+    "named-async-callback": namedAsyncCallback,
     "no-long-comment": {
       meta: {
         type: "suggestion",

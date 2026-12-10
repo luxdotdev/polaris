@@ -213,6 +213,76 @@ describe("custom oxlint plugins", () => {
   );
 
   test(
+    "polaris/named-async-callback reports anonymous timer, promise and listener callbacks only",
+    () => {
+      const reported = lintFixtures("polaris")
+        .filter((d) => d.code === "polaris(named-async-callback)")
+        .map((d) => `${d.filename}:${d.labels?.[0]?.span.line ?? 0}`)
+        .sort();
+
+      const expected = [
+        13, 14, 15, 16, 17, 18, 19, 21, 22, 25, 27, 32, 34, 37, 38, 39, 41, 42, 43, 44,
+      ].map((line) => `fixtures/named-async-callback.ts:${line}`);
+
+      expect(reported).toEqual(expected.sort());
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  test(
+    "polaris/named-async-callback is enabled only in apps/daemon non-test config",
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "named-async-callback-"));
+      const daemonConfig = join(import.meta.dir, "../../../apps/daemon/.oxlintrc.json");
+      const sharedConfig = join(import.meta.dir, "../oxlint.json");
+
+      const files = [
+        "src/hot.ts",
+        "src/hot.test.ts",
+        "src/hot.slow.test.ts",
+        "src/hot.testing.ts",
+        "src/testing.ts",
+        "src/testing/helper.ts",
+        "src/fixtures/sample.ts",
+        "scripts/smoke.ts",
+      ];
+
+      for (const file of files) {
+        mkdirSync(dirname(join(root, file)), { recursive: true });
+        writeFileSync(join(root, file), "export const run = () => setTimeout(() => {}, 10);\n");
+      }
+
+      const daemonRun = Bun.spawnSync([OXLINT, "-c", daemonConfig, "--format", "json", "."], {
+        cwd: root,
+      });
+
+      const daemonReport = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(
+        daemonRun.stdout.toString()
+      );
+
+      expect(
+        daemonReport.diagnostics
+          .filter((d) => d.code === "polaris(named-async-callback)")
+          .map((d) => relative(".", d.filename))
+      ).toEqual(["src/hot.ts"]);
+
+      const sharedRun = Bun.spawnSync(
+        [OXLINT, "-c", sharedConfig, "--format", "json", "src/hot.ts"],
+        { cwd: root }
+      );
+
+      const sharedReport = Schema.decodeUnknownSync(Schema.fromJsonString(Report))(
+        sharedRun.stdout.toString()
+      );
+
+      expect(
+        sharedReport.diagnostics.filter((d) => d.code === "polaris(named-async-callback)")
+      ).toEqual([]);
+    },
+    SPAWN_TIMEOUT_MS
+  );
+
+  test(
     "sonarjs/cognitive-complexity reports only the tangled function",
     () => {
       const diagnostics = lintFixtures("sonarjs");

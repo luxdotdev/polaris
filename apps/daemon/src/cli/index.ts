@@ -54,7 +54,7 @@ export const commandHelp = (selected: ReadonlyArray<AnnotatedCommand> = commands
     "Use JSON for array/object values, --flag=value, or -- before positional values starting with --.",
     "session start reads its prompt from stdin when omitted. --host <name> is not yet supported.",
     "Exit codes: 0 ok; 1 refused/NotGranted; 2 usage; 3 not found; 4 unreachable.",
-    "Existing commands: serve, bridge, install, uninstall, upgrade, version, selftest, lease, constellation, extension, tailscale, voice, mcp-bridge, mcp-gateway.",
+    "Existing commands: serve, bridge, install, uninstall, upgrade, version, selftest, lease, constellation, extension, tailscale, voice, telemetry, mcp-bridge, mcp-gateway.",
   ].join("\n");
 
 const projectHost = (command: AnnotatedCommand, value: CommandValue) => {
@@ -184,6 +184,13 @@ export const runCommands = async (
   io: CommandIO = defaultIO
 ): Promise<number> => {
   const [noun, verb, ...rest] = args;
+
+  if (noun === "telemetry") {
+    const { runTelemetryCommand } = await import("../telemetry/seed/cli.ts");
+
+    return runTelemetryCommand(args.slice(1), io);
+  }
+
   const command = commands.find((command) => command.name === `${noun}.${verb}`);
 
   const separator = args.indexOf("--");

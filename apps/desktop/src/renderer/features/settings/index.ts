@@ -47,3 +47,7 @@ export { setResourcesClient, type ResourcesClient } from "./resources.ts";
 export { PRESET_NAMES, VIEW_COPY } from "./model/views.ts";
 
 export { saveViews } from "./store.ts";
+
+export { TelemetryNotice } from "./telemetry/TelemetryNotice.tsx";
+
+export { ProductTelemetryPublisher } from "./telemetry/hostSync.ts";

@@ -197,6 +197,28 @@ const traceToolsFromContext = (
     );
   });
 
+/** The agent profile tools, when Profiles runs here; `self` uses the Self-Traces gate. */
+const profileToolsFromContext = (
+  held: (sessionId: SessionId, what: string) => Effect.Effect<HeldRefusal | null>
+) =>
+  Effect.gen(function* () {
+    const profiles = yield* Effect.serviceOption(Profiles);
+    const traceSessions = yield* Effect.serviceOption(TraceSessions);
+    const traceStore = yield* Effect.serviceOption(TraceStore);
+    const developerMode = yield* Effect.serviceOption(DeveloperModeState);
+
+    if (Option.isNone(profiles) || Option.isNone(traceSessions) || Option.isNone(traceStore))
+      return undefined;
+
+    return sessionProfileTools(
+      profiles.value,
+      traceSessions.value,
+      traceStore.value,
+      Option.isSome(developerMode) ? developerMode.value.current : undefined,
+      (sessionId) => held(sessionId, "Polaris's own traces")
+    );
+  });
+
 /** `send_request`, when Requests runs here; the gate registers once per Host, as agents send only here. */
 const requestToolsFromContext = (store: EventStore["Service"]) =>
   Effect.gen(function* () {
@@ -370,9 +392,6 @@ export const mcpHttp = (
     // The same commands reach Claude's in-process tools, so they serve the session tools too.
     const sources = yield* Effect.serviceOption(DataSources);
     const queries = yield* Effect.serviceOption(DataQueries);
-    const traceStore = yield* Effect.serviceOption(TraceStore);
-    const traceSessions = yield* Effect.serviceOption(TraceSessions);
-    const profiles = yield* Effect.serviceOption(Profiles);
 
     if (Option.isSome(store) && notifications !== null) {
       const sessions = sessionTools(store.value, notifications, requestSecret);
@@ -392,10 +411,9 @@ export const mcpHttp = (
 
       if (traces !== undefined) Object.assign(sessions, { traces });
 
-      if (Option.isSome(profiles) && Option.isSome(traceSessions) && Option.isSome(traceStore))
-        Object.assign(sessions, {
-          profiles: sessionProfileTools(profiles.value, traceSessions.value, traceStore.value),
-        });
+      const profileTools = yield* profileToolsFromContext(held);
+
+      if (profileTools !== undefined) Object.assign(sessions, { profiles: profileTools });
 
       const requests = yield* requestToolsFromContext(store.value);
 

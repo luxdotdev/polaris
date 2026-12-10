@@ -10,7 +10,7 @@ import { InspectorTargets } from "../attach/registry.ts";
 import { captureAttached } from "../attach/capture.ts";
 import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve, relative, isAbsolute } from "node:path";
-import { Effect, Exit, Layer, Option, PubSub, Stream } from "effect";
+import { Effect, Exit, Layer, Option, PubSub, Result, Stream } from "effect";
 import {
   Profile,
   ProfileError,
@@ -20,6 +20,7 @@ import {
   type TraceTurn,
   type TurnId,
 } from "@polaris/protocol";
+import { DeveloperModeState } from "../../developerMode/service.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ApprovalPolicy } from "../../services.ts";
 
@@ -33,6 +34,7 @@ import { traceEndpointEnvironment } from "../environment.ts";
 import { profileDirectory, profileJob } from "./workerClient.ts";
 import type { ProfileJob, ProfileReply } from "./workerProtocol.ts";
 import { ownedExitModule, ownedExitPreload, spawnOwned, resumeOwned, stopOwned } from "./stop.ts";
+import { selfProfiler, type SelfProfilerDeps } from "./self.ts";
 
 const unavailable = () =>
   new ProfileError({
@@ -46,6 +48,13 @@ const captureLimit = () =>
     code: "E-PROFILE-UNAVAILABLE",
     message: "The limit of four active recordings on this host has been reached.",
     fix: "Wait for a recording to finish, or stop an owned command before starting another.",
+  });
+
+const selfReadRefused = () =>
+  new ProfileError({
+    code: "E-PROFILE-UNAVAILABLE",
+    message: "Daemon self-profiles are readable only while Developer Mode is on.",
+    fix: "Turn on Developer Mode in Settings to read Daemon self-profiles.",
   });
 
 const refused = () =>
@@ -72,6 +81,15 @@ export interface ProfileOptions {
   readonly worker?: typeof profileJob;
   /** Test seam: a completion waits for queue space, or shutdown has begun. */
   readonly observe?: (moment: "completion-waiting" | "closing") => void;
+  /** Test seam for deterministic Daemon self-profiler tests. */
+  readonly self?: Omit<SelfProfilerDeps, "developerMode">;
+}
+
+export interface ProfileGetOptions<E = never> {
+  /** Agent-session self-profile gate run in place of or ahead of the default Developer Mode check. */
+  readonly authorizeSelf?: Effect.Effect<void, E>;
+  /** Reports durable Daemon-side self-profile origin so callers can re-gate after downstream work. */
+  readonly onOrigin?: (self: boolean) => void;
 }
 
 export interface ProfileRecording {
@@ -80,7 +98,13 @@ export interface ProfileRecording {
   readonly finish: Effect.Effect<Profile, ProfileError>;
 }
 
-export type ProfileRecordingMeta = Pick<Profile, "command" | "runtime" | "pid" | "service" | "cwd">;
+export type ProfileRecordingMeta = Pick<
+  Profile,
+  "command" | "runtime" | "pid" | "service" | "cwd"
+> & {
+  /** Marks a recording Daemon-side as a self-profile without changing the wire `Profile` schema. */
+  readonly self?: boolean;
+};
 
 /** Per-Host capture service. Only retained live subprocess handles authorize a restart. */
 export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
@@ -91,6 +115,19 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
       const sessions = yield* TraceSessions;
       const eventStore = yield* EventStore;
       const policy = yield* Effect.serviceOption(ApprovalPolicy);
+      const developerMode = yield* Effect.serviceOption(DeveloperModeState);
+
+      const selfEffective = Option.match(developerMode, {
+        onNone: () => Effect.succeed(false),
+        onSome: (mode) => Effect.map(mode.current, (value) => value.effective),
+      });
+
+      const defaultSelfGate: Effect.Effect<void, ProfileError> = Effect.flatMap(
+        selfEffective,
+        (effective) => (effective ? Effect.void : Effect.fail(selfReadRefused()))
+      );
+
+      const selfAllowed = Effect.map(Effect.result(defaultSelfGate), Result.isSuccess);
 
       const authorize = Effect.fnUntraced(function* (id: SessionId) {
         const session = (yield* eventStore.model).sessions.get(id)?.session;
@@ -131,14 +168,15 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
         checkout: string,
         operation: ProfileJob["operation"],
         id = "",
-        profile?: Profile
+        profile?: Profile,
+        flags?: Pick<ProfileJob, "self" | "includeSelf">
       ): Promise<ProfileReply> => {
         const completion = operation === "discard" || operation === "complete";
 
         if (completion && queued >= 32) {
           options.observe?.("completion-waiting");
 
-          return tail.catch(() => {}).then(() => job(checkout, operation, id, profile));
+          return tail.catch(() => {}).then(() => job(checkout, operation, id, profile, flags));
         }
 
         if (queued >= 32 || (closed && !completion)) return Promise.reject(unavailable());
@@ -164,6 +202,10 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
                 maxBytes: options.maxBytes ?? 200 * 1024 * 1024,
                 maxAgeMs: options.maxAgeMs ?? 7 * 86400_000,
                 ...(profile === undefined ? undefined : { profile }),
+                ...(flags?.self === undefined ? undefined : { self: flags.self }),
+                ...(flags?.includeSelf === undefined
+                  ? undefined
+                  : { includeSelf: flags.includeSelf }),
               },
               notify
             );
@@ -256,14 +298,19 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
 
       const list = Effect.fnUntraced(function* (id: SessionId) {
         const { checkout } = yield* context(id);
+        const includeSelf = yield* selfAllowed;
 
-        return yield* attempt(async () => {
-          const reply = await job(checkout, "list");
+        const reply = yield* attempt(() => job(checkout, "list", "", undefined, { includeSelf }));
 
-          if (!("profiles" in reply)) throw unavailable();
+        if (!("profiles" in reply)) return yield* unavailable();
 
+        if (!includeSelf || reply.selfIds === undefined || reply.selfIds.length === 0)
           return reply.profiles;
-        });
+
+        if (yield* selfAllowed) return reply.profiles;
+        const hidden = new Set(reply.selfIds);
+
+        return reply.profiles.filter((profile) => !hidden.has(profile.id));
       });
 
       const startOwned = async (
@@ -453,8 +500,10 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
                 ? undefined
                 : await Effect.runPromise(cwdInCheckout(ctx.checkout, meta.cwd));
 
+            const { self: isSelf, ...wireMeta } = meta;
+
             const profile = Profile.make({
-              ...meta,
+              ...wireMeta,
               ...(verifiedCwd === undefined ? undefined : { cwd: verifiedCwd }),
               command: redactText(meta.command).slice(0, 4096),
               origin: "attach",
@@ -472,7 +521,13 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
             pending = false;
 
             try {
-              await job(ctx.checkout, "start", profile.id, profile);
+              await job(
+                ctx.checkout,
+                "start",
+                profile.id,
+                profile,
+                isSelf === true ? { self: true } : undefined
+              );
             } catch (error) {
               recordings.delete(profile.id);
               throw error;
@@ -519,6 +574,11 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
               }).pipe(Effect.ignore)
         );
 
+      const self = selfProfiler(record, {
+        ...options.self,
+        ...(Option.isSome(developerMode) ? { developerMode: developerMode.value } : undefined),
+      });
+
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
           closed = true;
@@ -541,6 +601,7 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
 
       return Profiles.of({
         record,
+        self,
         attach: (id, pid, seconds = 5) =>
           Effect.scoped(
             Effect.gen(function* () {
@@ -670,29 +731,54 @@ export const profilesLayerAt = (root: string, options: ProfileOptions = {}) =>
             }
           });
         }),
-        get: Effect.fnUntraced(function* (id, profileId) {
-          const ctx = yield* context(id);
+        get: <E = never>(id: SessionId, profileId: ProfileId, getOptions?: ProfileGetOptions<E>) =>
+          Effect.gen(function* () {
+            const ctx = yield* context(id);
 
-          return yield* attempt(async () => {
-            const reply = await job(ctx.checkout, "get", profileId);
+            const gate: Effect.Effect<void, ProfileError | E> =
+              getOptions?.authorizeSelf === undefined
+                ? defaultSelfGate
+                : Effect.andThen(getOptions.authorizeSelf, defaultSelfGate);
 
-            if (!("hotFunctions" in reply)) throw unavailable();
+            const pre = yield* Effect.result(gate);
+            const includeSelf = Result.isSuccess(pre);
 
-            return reply;
-          });
-        }),
+            const reply = yield* attempt(() =>
+              job(ctx.checkout, "get", profileId, undefined, { includeSelf })
+            );
+
+            if ("selfRefused" in reply)
+              return yield* Result.isFailure(pre)
+                ? Effect.fail(pre.failure)
+                : Effect.fail(selfReadRefused());
+
+            if (!("hotFunctions" in reply)) return yield* unavailable();
+
+            const self = reply.self === true;
+            const { self: _self, ...detail } = reply;
+
+            if (self) yield* gate;
+            getOptions?.onOrigin?.(self);
+
+            return detail;
+          }),
         watch: (id) =>
           Stream.unwrap(
             Effect.gen(function* () {
               const subscription = yield* PubSub.subscribe(changes);
-              const initial = yield* list(id);
 
-              return Stream.concat(
-                Stream.succeed({ profiles: initial }),
-                Stream.fromSubscription(subscription).pipe(
-                  Stream.mapEffect(() => Effect.map(list(id), (profiles) => ({ profiles })))
-                )
-              );
+              const first = Option.match(developerMode, {
+                onNone: () => Stream.succeed(undefined),
+                onSome: (mode) =>
+                  mode.changes.pipe(
+                    Stream.changesWith((a, b) => a.effective === b.effective),
+                    Stream.map(() => undefined)
+                  ),
+              });
+
+              return Stream.mergeAll([first, Stream.fromSubscription(subscription)], {
+                concurrency: "unbounded",
+              }).pipe(Stream.mapEffect(() => Effect.map(list(id), (profiles) => ({ profiles }))));
             })
           ),
       });

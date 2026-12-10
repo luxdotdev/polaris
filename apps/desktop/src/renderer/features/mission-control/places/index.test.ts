@@ -32,6 +32,7 @@ const ALL_SECTIONS: Readonly<Record<SettingsSection, true>> = {
   editor: true,
   terminal: true,
   traces: true,
+  telemetry: true,
   memory: true,
   harnesses: true,
   constellations: true,

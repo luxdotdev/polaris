@@ -163,7 +163,7 @@ const context: RequestContext = {
   revealInFinder: (path) => void revealed.push(path),
   proofWorkspace: () => null,
   sshHosts: () => ["studio", "pi"],
-  setWelcomeSeen: () => undefined,
+  saveSettings: () => undefined,
   appVersion: "0.1.0",
   developmentBuild: false,
   pickFolder: () => Promise.resolve(null),
@@ -268,6 +268,13 @@ describe("requests", () => {
         views: {
           preset: "full-stack",
           visible: ["orchestrate", "review", "edit", "data", "traces", "requests"],
+        },
+        productTelemetry: {
+          usageMetrics: true,
+          crashReports: true,
+          cpuProfiles: false,
+          explicit: false,
+          noticeDismissedAt: null,
         },
         sessionDefaults: {},
         sessions: DEFAULT_SESSION_PREFS,

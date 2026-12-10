@@ -69,4 +69,4 @@ export const parseVersionLine = (output: string): VersionInfo | null => {
  * Whether this process is a `bun build --compile` binary (its entry module
  * lives in Bun's embedded filesystem) rather than `bun src/main.ts`.
  */
-export const isCompiled = (): boolean => isEmbeddedPath(Bun.main) || Bun.main.includes("~BUN");
+export const isCompiled = (): boolean => isEmbeddedPath(Bun.main);

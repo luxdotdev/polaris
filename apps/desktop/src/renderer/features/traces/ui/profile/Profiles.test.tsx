@@ -249,16 +249,17 @@ test("a user profile request records with inline consent and displays a Daemon r
 });
 
 test.each([
-  ["attach", true],
-  ["restart", false],
-  ["command", false],
+  ["attach", "node", true],
+  ["attach", "bun", false],
+  ["restart", "node", false],
+  ["command", "node", false],
 ] as const)(
-  "a %s Profile names the late-attach limit and Restart with profiling: %p",
-  async (origin, noted) => {
+  "a %s Profile of %s names the late-attach limit and Restart with profiling: %p",
+  async (origin, runtime, noted) => {
     const { at } = mount();
 
     await screen.findByTestId("waterfall");
-    act(() => selectProfile(at, { ...LEDGER_PROFILE, origin }));
+    act(() => selectProfile(at, { ...LEDGER_PROFILE, origin, runtime }));
     await screen.findByTestId("profile-header");
 
     expect(screen.queryByTestId("profile-attach-note")?.textContent ?? null).toBe(
@@ -266,3 +267,15 @@ test.each([
     );
   }
 );
+
+test("the hot functions scroll inside the flame chart's height instead of growing the panel", async () => {
+  const { at } = mount();
+
+  act(() => selectProfile(at, LEDGER_PROFILE));
+  const chart = await screen.findByTestId("flame-chart");
+  const list = screen.getByRole("region", { name: "Hot functions" });
+
+  expect(list.style.height).not.toBe("");
+  expect(list.style.height).toBe(chart.style.height);
+  expect(screen.getByTestId("hot-functions-scroll").className).toContain("overflow-y-auto");
+});

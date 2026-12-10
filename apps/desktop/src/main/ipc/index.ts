@@ -20,7 +20,7 @@ import {
 import { windowSubscriptions, type WindowSubscriptions } from "./subscriptions.ts";
 import { PredictionNotifications } from "../../shared/predictionOutcomes.ts";
 import { decodeRendererSpans, type DesktopSelfTraces } from "../selfTraces/index.ts";
-import { RendererCrash } from "../../shared/crash.ts";
+import { decodeRendererCrash, type RendererCrash } from "../../shared/crash.ts";
 
 export interface IpcInput {
   readonly runtime: ClientRuntime;
@@ -41,8 +41,6 @@ const decodeRequest = flow(
 const decodeSubscribe = Schema.decodeUnknownOption(SubscribeEnvelope);
 
 const decodeUnsubscribe = Schema.decodeUnknownOption(UnsubscribeEnvelope);
-
-const decodeCrash = Schema.decodeUnknownOption(RendererCrash);
 
 const rejected = (message: string): Result<never> => ({
   ok: false,
@@ -209,7 +207,7 @@ export const registerIpc = ({ runtime, context, trusted, selfTraces, crashes }: 
 
   ipcMain.on(CHANNELS.crash, (event, message) => {
     if (!senderTrusted(event.senderFrame, trusted)) return;
-    Option.map(decodeCrash(message), (report) => crashes?.(report));
+    Option.map(decodeRendererCrash(message), (report) => crashes?.(report));
   });
 
   ipcMain.on(CHANNELS.subscribe, (event, message) => {

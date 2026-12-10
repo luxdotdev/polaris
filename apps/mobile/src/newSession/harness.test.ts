@@ -166,6 +166,28 @@ describe("notReadyHarnesses", () => {
     ]);
   });
 
+  test.each([
+    ["not-installed", null, "Muse Code · not installed", "Install"],
+    ["outdated", "1.4.27", "Muse Code 1.4.27 · needs 1.4.28 or newer", "Update"],
+  ] as const)(
+    "Muse Code %s names Meta's launcher without a setup guide",
+    (status, version, reason, verb) => {
+      expect(
+        notReadyHarnesses(
+          report(availability("muse", status, { version, minVersion: "1.4.28" })),
+          "Demo host"
+        )
+      ).toEqual([
+        {
+          kind: "muse",
+          reason,
+          remedy: `${verb} Muse Code on this host with Meta's launcher at api.meta.ai/muse-launcher.sh.`,
+          docsUrl: null,
+        },
+      ]);
+    }
+  );
+
   test("a ready harness has no reason to show", () => {
     expect(notReadyHarnesses(report(availability("claude", "ready")), "Mac Studio")).toEqual([]);
   });
