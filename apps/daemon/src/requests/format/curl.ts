@@ -79,6 +79,8 @@ interface Draft {
   json: boolean;
   user?: string;
   bearer?: string;
+  /** Lower-cased names a `-H 'Name:'` removed: curl then sends no default for them. */
+  removed: Set<string>;
 }
 
 const curlError = (message: string, fix = "Paste the command as copied, starting with curl") =>
@@ -96,10 +98,15 @@ const splitOption = (word: string): [string, string | undefined] => {
   return [word, undefined];
 };
 
-const header = (value: string): HttpHeader | undefined => {
+/** `Name: value`, or `Name;` for an empty value; `Name:` with nothing after is a removal. */
+const header = (value: string): HttpHeader | { readonly removes: string } | undefined => {
   const match = /^([^:]+):\s*(.*)$/s.exec(value);
 
-  return match?.[1] ? { name: match[1].trim(), value: match[2] ?? "" } : undefined;
+  if (match?.[1])
+    return match[2] ? { name: match[1].trim(), value: match[2] } : { removes: match[1].trim() };
+  const empty = /^([^:;]+);$/s.exec(value);
+
+  return empty?.[1] ? { name: empty[1].trim(), value: "" } : undefined;
 };
 
 const FILE_BODY = "Bodies read from files (@file) aren't supported";
@@ -122,7 +129,9 @@ const applyValue = (draft: Draft, option: string, value: string): string | undef
     const parsed = header(value);
 
     if (!parsed) return `Not a header: ${value}`;
-    draft.headers.push(parsed);
+
+    if ("removes" in parsed) draft.removed.add(parsed.removes.toLowerCase());
+    else draft.headers.push(parsed);
   } else if (DATA.has(option) || option === "--json" || option === "--data-urlencode")
     return applyData(draft, option, value);
   else if (option === "-u" || option === "--user") draft.user = value;
@@ -161,7 +170,7 @@ const combinedFlags = (word: string) =>
     .every((flag) => IGNORED_FLAGS.has(`-${flag}`));
 
 const readOptions = (words: ReadonlyArray<string>): Result.Result<Draft, string> => {
-  const draft: Draft = { headers: [], data: [], json: false };
+  const draft: Draft = { headers: [], data: [], json: false, removed: new Set() };
 
   for (let index = 0; index < words.length; index++) {
     const word = words[index]!;
@@ -190,15 +199,20 @@ const readOptions = (words: ReadonlyArray<string>): Result.Result<Draft, string>
 const hasHeader = (headers: ReadonlyArray<HttpHeader>, name: string) =>
   headers.some((item) => item.name.toLowerCase() === name.toLowerCase());
 
-/** `--json` adds JSON Content-Type and Accept headers unless the command set its own. */
-const jsonHeaders = (draft: Draft) => {
-  if (!draft.json) return draft.headers;
+/**
+ * curl's own headers unless the command set or removed them: `--json` adds JSON Content-Type
+ * and Accept, other data the form Content-Type.
+ */
+const defaultHeaders = (draft: Draft) => {
   const added = [...draft.headers];
+  const unset = (name: string) => !hasHeader(added, name) && !draft.removed.has(name);
 
-  if (!hasHeader(added, "content-type"))
-    added.push({ name: "Content-Type", value: "application/json" });
+  if (draft.json) {
+    if (unset("content-type")) added.push({ name: "Content-Type", value: "application/json" });
 
-  if (!hasHeader(added, "accept")) added.push({ name: "Accept", value: "application/json" });
+    if (unset("accept")) added.push({ name: "Accept", value: "application/json" });
+  } else if (draft.data.length > 0 && unset("content-type"))
+    added.push({ name: "Content-Type", value: "application/x-www-form-urlencoded" });
 
   return added;
 };
@@ -225,7 +239,7 @@ const toRequest = (draft: Draft): Result.Result<AdHocRequest, RequestsError> => 
         "Use GET, HEAD, OPTIONS, POST, PUT, PATCH or DELETE"
       )
     );
-  const { headers, auth } = authFromHeaders(jsonHeaders(draft));
+  const { headers, auth } = authFromHeaders(defaultHeaders(draft));
 
   // An Authorization header wins over --oauth2-bearer and -u, as in curl.
   const chosen =
@@ -285,11 +299,17 @@ export const formatCurl = (request: AdHocRequest, secrets: ReadonlyArray<string>
   if (request.method !== "GET" || request.body !== undefined) parts[0]!.push("-X", request.method);
   parts[0]!.push(request.url);
 
-  for (const item of request.headers) parts.push(["-H", `${item.name}: ${item.value}`]);
+  // curl drops a header written `Name:` with nothing after it; `Name;` sends it empty.
+  for (const item of request.headers)
+    parts.push(["-H", item.value === "" ? `${item.name};` : `${item.name}: ${item.value}`]);
 
   if (request.auth) parts.push(authArgs(request.auth));
 
-  if (request.body !== undefined) parts.push(["--data-raw", request.body]);
+  if (request.body !== undefined) {
+    // Without one, curl would send its form Content-Type that the Request never set.
+    if (!hasHeader(request.headers, "content-type")) parts.push(["-H", "Content-Type:"]);
+    parts.push(["--data-raw", request.body]);
+  }
 
   return parts
     .map((words) => words.map((word) => shellQuote(maskSecrets(word, secrets))).join(" "))
