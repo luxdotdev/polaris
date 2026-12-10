@@ -16,6 +16,9 @@ export interface JsonObject {
 
 type Path = ReadonlyArray<string | number>;
 
+/** What replaces a whole string whose schema rejects the marker inside it. */
+const FALLBACKS: ReadonlyArray<string> = [REDACTED, "redacted", ""];
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Passes until the text stops changing; a secret overlapping the marker could otherwise reappear. */
@@ -114,6 +117,13 @@ export const redactValid = (
     if (JSON.stringify(redacted) === JSON.stringify(node)) return;
 
     if (accept(updateAt(current, path, () => redacted))) return;
+
+    // Fail closed: a string that rejects the marker is replaced whole, unless only its own value fits.
+    if (Predicate.isString(node)) {
+      FALLBACKS.some((fallback) => accept(updateAt(current, path, () => fallback)));
+
+      return;
+    }
 
     if (isArray(node)) node.forEach((child, index) => visit(child, [...path, index]));
     else if (isObject(node)) {
