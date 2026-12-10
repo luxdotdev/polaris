@@ -1,4 +1,4 @@
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import { existsSync } from "node:fs";
 import {
   type Context,
@@ -50,8 +50,6 @@ interface Snap {
   readonly voidedAccessServed: string | null;
   readonly voidedRefreshSent: string | null;
   readonly signedOutUnexpectedly: boolean;
-  readonly staleOpenOverlap: boolean;
-  readonly putSealOverlap: boolean;
   readonly heldOpen: boolean;
 }
 
@@ -74,13 +72,9 @@ interface Tracker {
   voidedRefreshSent: string | null;
   stepStartGen: number;
   openWaiter: Gate | null;
-  openStartedAtGen: number;
-  staleOpenOverlap: boolean;
   holdNextSeal: boolean;
   sealEntered: Gate | null;
   sealGate: Gate | null;
-  sealStartedAtGen: number;
-  putSealOverlap: boolean;
 }
 
 interface LiveApp extends Tracker {
@@ -231,13 +225,9 @@ const makeTracker = (): Tracker => ({
   voidedRefreshSent: null,
   stepStartGen: 0,
   openWaiter: null,
-  openStartedAtGen: 0,
-  staleOpenOverlap: false,
   holdNextSeal: false,
   sealEntered: null,
   sealGate: null,
-  sealStartedAtGen: 0,
-  putSealOverlap: false,
 });
 
 const createApp = async (): Promise<LiveApp> => {
@@ -267,11 +257,8 @@ const createApp = async (): Promise<LiveApp> => {
         const gate = Promise.withResolvers<void>();
 
         tracker.sealGate = gate;
-        tracker.sealStartedAtGen = tracker.generation;
         tracker.sealEntered?.resolve();
         await gate.promise;
-
-        if (tracker.generation > tracker.sealStartedAtGen) tracker.putSealOverlap = true;
       }
 
       return baseSealer.seal(plain);
@@ -282,11 +269,8 @@ const createApp = async (): Promise<LiveApp> => {
         const gate = Promise.withResolvers<void>();
 
         tracker.openWaiter = gate;
-        tracker.openStartedAtGen = tracker.generation;
         openEntered?.resolve();
         await gate.promise;
-
-        if (tracker.generation > tracker.openStartedAtGen) tracker.staleOpenOverlap = true;
       }
 
       return baseSealer.open(sealed);
@@ -479,8 +463,6 @@ const credentialsHost = host<LiveApp, Act, Reply, Snap>({
       voidedAccessServed: app.voidedAccessServed,
       voidedRefreshSent: app.voidedRefreshSent,
       signedOutUnexpectedly: accountState === "signed-out" && !app.revoked,
-      staleOpenOverlap: app.staleOpenOverlap,
-      putSealOverlap: app.putSealOverlap,
       heldOpen: app.openWaiter !== null,
     };
   },
@@ -527,24 +509,6 @@ export default test<Act, State, { credentials: typeof credentialsHost }>({
   },
   check(w) {
     const snap = w.snapshots.credentials;
-
-    if (
-      snap.staleOpenOverlap &&
-      (snap.voidedRefreshSent !== null ||
-        snap.signedOutUnexpectedly ||
-        snap.voidedAccessServed !== null)
-    ) {
-      knownBug("credentials-current-stale-cache", { issue: "ENG-1441" });
-    }
-
-    if (
-      snap.putSealOverlap &&
-      (snap.voidedAccessServed !== null ||
-        snap.voidedRefreshSent !== null ||
-        snap.signedOutUnexpectedly)
-    ) {
-      knownBug("credentials-put-unlocked", { issue: "ENG-1441" });
-    }
 
     assert(
       snap.maxConcurrentRefreshes <= 1,

@@ -1,4 +1,4 @@
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import { connect, createServer } from "node:net";
 import { Effect } from "effect";
 import type { Session } from "electron";
@@ -40,8 +40,6 @@ interface PartitionSnap {
 interface Snap {
   readonly partitions: Readonly<Record<SessionKey, PartitionSnap>>;
   readonly forgottenNamesLeaked: boolean;
-  readonly namesOverlappedForget: boolean;
-  readonly namesOverlappedMutation: boolean;
   readonly unusedRetiredStillOpen: boolean;
 }
 
@@ -80,9 +78,6 @@ interface HostAddressState {
   holdNextNames: boolean;
   namesEntered: Gate | null;
   namesGate: Gate | null;
-  namesHeldHost: HostKey | null;
-  namesOverlappedForget: boolean;
-  namesOverlappedMutation: boolean;
 }
 
 interface HostAddressApp extends HostAddressState {
@@ -159,9 +154,6 @@ const createApp = (): HostAddressApp => {
     holdNextNames: false,
     namesEntered: null,
     namesGate: null,
-    namesHeldHost: null,
-    namesOverlappedForget: false,
-    namesOverlappedMutation: false,
   };
 
   const ha = createHostAddresses<never>({
@@ -175,10 +167,8 @@ const createApp = (): HostAddressApp => {
         const gate = Promise.withResolvers<void>();
 
         state.namesGate = gate;
-        state.namesHeldHost = hostKey === "h1" || hostKey === "h2" ? hostKey : null;
         state.namesEntered?.resolve();
         await gate.promise;
-        state.namesHeldHost = null;
       }
 
       return snap;
@@ -235,11 +225,6 @@ const runForget = async (app: HostAddressApp, hostKey: HostKey): Promise<Reply> 
     app.activeProxyOf[hostKey] = null;
   }
 
-  if (app.namesHeldHost === hostKey) {
-    app.namesOverlappedForget = true;
-    app.namesOverlappedMutation = true;
-  }
-
   app.forgottenHosts.add(hostKey);
   await app.ha.forget(hostKey);
 
@@ -278,7 +263,6 @@ const runConfigure = async (
 
 const runOne = async (app: HostAddressApp, a: Act): Promise<Reply> => {
   if (a.op === "setNames") {
-    if (app.namesHeldHost === a.host) app.namesOverlappedMutation = true;
     app.hostNamesConfig[a.host] = NAME_SETS[a.namesIndex] ?? [];
 
     return { op: a.op, ok: true };
@@ -429,8 +413,6 @@ const hostAddressHost = host<HostAddressApp, Act, Reply, Snap>({
         p2: observePartition(app, "p2"),
       },
       forgottenNamesLeaked,
-      namesOverlappedForget: app.namesOverlappedForget,
-      namesOverlappedMutation: app.namesOverlappedMutation,
       unusedRetiredStillOpen: await hasUnusedRetiredOpen(app),
     };
   },
@@ -440,17 +422,13 @@ const hostAddressHost = host<HostAddressApp, Act, Reply, Snap>({
   },
 });
 
-const checkPartition = (sk: SessionKey, p: PartitionSnap, namesOverlappedMutation: boolean) => {
+const checkPartition = (sk: SessionKey, p: PartitionSnap) => {
   assert(p.currentLoginOk, "current-proxy-login-succeeds", `${sk} failed proxyLogin`);
   assert(
     !p.retiredLoginLeaked,
     "forgotten-host-gets-no-credentials",
     `${sk} got credentials for a retired or foreign proxy`
   );
-
-  if (p.staleNameResurrected && namesOverlappedMutation) {
-    knownBug("host-address-stale-names-overwrite", { issue: "ENG-1441" });
-  }
 
   assert(
     !p.staleNameResurrected,
@@ -503,12 +481,7 @@ export default test<Act, undefined, { ha: typeof hostAddressHost }>({
   check(w) {
     const snap = w.snapshots.ha;
 
-    for (const sk of SESSIONS)
-      checkPartition(sk, snap.partitions[sk], snap.namesOverlappedMutation);
-
-    if (snap.forgottenNamesLeaked && snap.namesOverlappedForget) {
-      knownBug("host-address-forgotten-names-resurrected", { issue: "ENG-1441" });
-    }
+    for (const sk of SESSIONS) checkPartition(sk, snap.partitions[sk]);
 
     assert(
       !snap.forgottenNamesLeaked,
