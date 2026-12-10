@@ -82,6 +82,18 @@ interface Unsent {
   readonly commandId: string;
 }
 
+/** A failed Send waiting to return to its review; the newest Send of a session goes first. */
+interface Parked {
+  readonly seq: number;
+  readonly key: SessionKey;
+  readonly text: string;
+  readonly requestId: string | null;
+  /** Null for a Send of a replaced client: its return mustn't change the notice. */
+  readonly notice: string | null;
+  /** Set when the Send may have reached the Host, so a resend reuses it. */
+  readonly commandId: string | null;
+}
+
 const reviewing = (state: AppState, unsent: Unsent) =>
   state.screen.kind === "voice" &&
   state.screen.voice.phase === "review" &&
@@ -103,6 +115,11 @@ export const startApp = (options: AppOptions): App => {
   let detail: { readonly key: string; readonly stop: () => void } | null = null;
   let voice: Listening | null = null;
   let unsent: Unsent | null = null;
+  let sends = 0;
+  let pairing = 0;
+  /** Sends in flight, by their number, with their session. */
+  const inflight = new Map<number, string>();
+  let parked: Array<Parked> = [];
 
   const hostName = (hostId: string) =>
     state.hosts.find((host) => host.hostId === hostId)?.hostName ?? "the host";
@@ -201,6 +218,81 @@ export const startApp = (options: AppOptions): App => {
     );
   };
 
+  /**
+   * Returns the newest failed Send of the session on screen, unless a newer Send is in flight;
+   * `quiet` keeps the notice, for a reply from a client a reconnect replaced.
+   */
+  const restoreParked = (quiet = false) => {
+    if (state.screen.kind !== "session") return;
+    const key = keyString(state.screen.key);
+    const mine = parked.filter((entry) => keyString(entry.key) === key);
+
+    const newest = mine.reduce<Parked | null>(
+      (a, b) => (a === null || b.seq > a.seq ? b : a),
+      null
+    );
+
+    if (newest === null) return;
+
+    for (const [seq, of] of inflight) if (of === key && seq > newest.seq) return;
+    parked = parked.filter((entry) => entry !== newest);
+    const next = onSendFailed(state, newest.key, newest, newest.notice ?? "");
+
+    if (newest.commandId !== null) unsent = { key, text: newest.text, commandId: newest.commandId };
+    set(newest.notice === null || quiet ? { ...next, notice: state.notice } : next);
+  };
+
+  const sendFailed = (entry: Parked) => {
+    parked.push(entry);
+    restoreParked(entry.notice === null);
+
+    // A newer review of this session owns the screen and its notice.
+    const covered =
+      state.screen.kind === "voice" && keyString(state.screen.key) === keyString(entry.key);
+
+    if (entry.notice !== null && parked.includes(entry) && !covered) notify(entry.notice);
+  };
+
+  const sendVoice = (key: SessionKey, text: string, requestId: string | null) => {
+    if (client === null) return;
+    const id = keyString(key);
+
+    const commandId =
+      unsent?.key === id && unsent.text === text ? unsent.commandId : newCommandId();
+
+    const seq = ++sends;
+
+    const [gen, epoch] = [generation, pairing];
+
+    unsent = null;
+    inflight.set(seq, id);
+
+    const work =
+      requestId === null
+        ? client.sendTurn(key.hostId, key.sessionId, text, { commandId })
+        : client.respondToApproval(key.hostId, key.sessionId, requestId, { kind: "answer", text });
+
+    const done = requestId === null ? "Sent" : "Answered";
+
+    void work.then(
+      () => {
+        inflight.delete(seq);
+
+        if (gen === generation) notify(done);
+        restoreParked(gen !== generation);
+      },
+      (cause: unknown) => {
+        inflight.delete(seq);
+        log(`${done} failed: ${describeCause(cause)}`);
+
+        if (epoch !== pairing) return;
+        const notice = gen === generation ? describeError(cause, hostName(key.hostId)) : null;
+        const ambiguous = requestId === null && !refused(cause);
+        sendFailed({ seq, key, text, requestId, notice, commandId: ambiguous ? commandId : null });
+      }
+    );
+  };
+
   const startListening = (key: SessionKey) => {
     voice?.cancel();
 
@@ -241,36 +333,8 @@ export const startApp = (options: AppOptions): App => {
         voice = null;
 
         return;
-      case "send-voice": {
-        const { key, text, requestId } = act;
-
-        const commandId =
-          unsent !== null && unsent.key === keyString(key) && unsent.text === text
-            ? unsent.commandId
-            : newCommandId();
-
-        unsent = null;
-
-        return attempt(
-          key,
-          (p) =>
-            requestId === null
-              ? p.sendTurn(key.hostId, key.sessionId, text, { commandId })
-              : p.respondToApproval(key.hostId, key.sessionId, requestId, { kind: "answer", text }),
-          requestId === null ? "Sent" : "Answered",
-          (notice, cause) => {
-            // onSendFailed restores the review only from its session; a newer review is a new Turn.
-            const restores =
-              state.screen.kind === "session" && keyString(state.screen.key) === keyString(key);
-
-            set(onSendFailed(state, key, { text, requestId }, notice));
-
-            if (restores && requestId === null && !refused(cause))
-              unsent = { key: keyString(key), text, commandId };
-          }
-        );
-      }
-
+      case "send-voice":
+        return sendVoice(act.key, act.text, act.requestId);
       case "exit":
         void glasses.exit();
     }
@@ -294,6 +358,7 @@ export const startApp = (options: AppOptions): App => {
     set(next);
 
     if (act !== null) run(act);
+    restoreParked();
   };
 
   const unsubscribe = glasses.onEvent(onEvent);
@@ -373,6 +438,9 @@ export const startApp = (options: AppOptions): App => {
     pair: (next) => {
       if (closed) return Promise.resolve();
       pairings = next;
+      pairing++;
+      parked = [];
+      inflight.clear();
       set(initialState(next.length > 0));
 
       return connect();
