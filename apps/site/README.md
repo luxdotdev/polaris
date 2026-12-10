@@ -8,6 +8,21 @@ The marketing site at polaris.lux.dev: Next.js (App Router, Turbopack) on Vercel
 - **Routes:** `/` is static. `/download/mac`, `/download/windows` and the update feeds (`app/download`, `app/api`; Windows is in `app/api/update/README.md`) are built in ENG-259. `/api/daemon/<version>/<platform>` redirects a Host or Client to a Release's Daemon archive (`app/api/daemon/README.md`). Downloads also record a Vercel Analytics event (`lib/analytics`), after the response.
 - **Platform:** the page renders the macOS download; on the client, `components/platform.ts` reads the User-Agent and Client hints and switches Windows visitors to the experimental Windows installer (x64 unless an ARM64 UA or hint says arm64), with the other arch and macOS linked under it. Phones keep the email form.
 
+## Internal Product Telemetry dashboards
+
+Production sign-in at `/telemetry/sign-in` needs `TELEMETRY_ADMIN_PERSON_IDS` (Account Server person
+IDs), `TELEMETRY_ADMIN_SESSION_SECRET` (at least 32 random bytes), and the shared Upstash REST URL and
+token (`KV_REST_API_URL` / `KV_REST_API_TOKEN` or `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`).
+On the Account Server, set `TELEMETRY_ADMIN_REDIRECT_URI=https://polaris.lux.dev/telemetry/sign-in/callback`.
+Missing gate configuration keeps every `/telemetry` URL a 404 and logs a startup warning. Sign-in
+limits use Vercel's source header or the actual socket peer (the reverse proxy's address if there
+is one); caller-supplied forwarding headers aren't used. **Sign out all sessions** revokes every
+site telemetry session, not anyone's Polaris Cloud sign-in.
+
+For local sign-in, run the site on `http://localhost:3000` and point `TELEMETRY_ACCOUNT_ISSUER` at a
+local Account Server running with `NODE_ENV=development`. `TELEMETRY_DEV_ADMIN=1` instead skips
+sign-in for local dashboard work; it has no effect in production.
+
 ## Docs, and the site for agents and search
 
 - **Docs:** `/docs` and `/docs/<slug>`. The table of contents is `components/docs/pages.ts`; each page is `content/docs/<slug>.mdx`, rendered with the components in `mdx-components.tsx`.
@@ -26,5 +41,11 @@ bun run --cwd apps/site build
 `build` and `dev` first rebuild `@polaris/docs` through `prebuild` and `predev`, so the search bundle is generated from the current docs even on a clean checkout. Consumers import it as `@polaris/docs/bundle.json`.
 
 **Vercel:** root directory `apps/site`, framework Next.js, build command `bun run build`, with "Include files outside the root directory" on (the default for monorepos), since the site reads `packages/ui` and `design/assets`.
+
+## Product telemetry queries
+
+Public `/stats` and the internal telemetry views use the server-only `TELEMETRY_AXIOM_QUERY_TOKEN` (a query token, separate from the ingest token) and `TELEMETRY_AXIOM_DATASET` (the Reports dataset). Grant the query token read access to both the Reports dataset and `telemetry-crashes`. Override the crash dataset with `TELEMETRY_AXIOM_CRASH_DATASET` if needed. For an Axiom edge deployment, set `AXIOM_QUERY_DOMAIN` to its host, for example `us-east-1.aws.edge.axiom.co`. Set `AXIOM_ORG_ID` if the query token requires it.
+
+Public stats use labelled sample data only in development and tests without query credentials. In production, a missing or failing source leaves `/stats` without figures and its `/stats/data/` exports report `available: false`.
 
 `next dev` writes the `AGENTS.md` here (Next's agent rules); keep it committed.

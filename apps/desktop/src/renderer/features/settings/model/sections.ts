@@ -126,6 +126,25 @@ const GROUPS: ReadonlyArray<GroupSource> = [
         ],
       },
       {
+        id: "telemetry",
+        title: "Product telemetry",
+        blurb:
+          "Anonymous counts and timings sent to the Polaris team each hour. Never your code, prompts or names.",
+        keywords: [
+          "telemetry",
+          "analytics",
+          "metrics",
+          "usage metrics",
+          "crash reports",
+          "cpu profiles",
+          "privacy",
+          "do not track",
+          "DO_NOT_TRACK",
+          "installation id",
+          "anonymous",
+        ],
+      },
+      {
         id: "traces",
         title: "Traces",
         blurb: "Where each workspace's traces go, and how commands run there are instrumented.",

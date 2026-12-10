@@ -11,8 +11,11 @@ export {
 } from "./PriceBook.ts";
 
 export {
+  auditCataloguePrices,
   buildPriceTable,
+  type CataloguePriceAudit,
   LITELLM_URL,
+  MODEL_PRICE_ALIASES,
   MODELS_DEV_URL,
   ModelPrice,
   PriceTable,
@@ -21,6 +24,7 @@ export {
   Rates,
   type ResolvedPrice,
   resolvePrice,
+  UNPRICED_CATALOGUE_MODELS,
 } from "./prices.ts";
 
 export {

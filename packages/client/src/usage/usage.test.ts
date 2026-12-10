@@ -3,7 +3,9 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  HARNESS_CATALOGUE,
   LongContextTokens,
+  MODEL_CATALOGUE,
   ReportedCost,
   SessionId,
   TokenCounts,
@@ -12,7 +14,17 @@ import {
 import { Effect } from "effect";
 import { bucketCost } from "./cost.ts";
 import { bundledPrices, PriceBook, PriceListError } from "./PriceBook.ts";
-import { buildPriceTable, LITELLM_URL, MODELS_DEV_URL, resolvePrice } from "./prices.ts";
+import {
+  auditCataloguePrices,
+  buildPriceTable,
+  LITELLM_URL,
+  MODELS_DEV_URL,
+  ModelPrice,
+  PriceTable,
+  Rates,
+  resolvePrice,
+  UNPRICED_CATALOGUE_MODELS,
+} from "./prices.ts";
 import { summarizeUsage } from "./summary.ts";
 
 /** Round prices so the arithmetic below reads plainly: $1, $10… per million tokens. */
@@ -156,8 +168,43 @@ describe("price lists", () => {
     expect(resolvePrice(table, "claude-unknown")).toBeNull();
     expect(resolvePrice(table, "claude-test-fast")).toBeNull();
     expect(resolvePrice(table, "anthropic/claude-test")?.rates.input).toBeCloseTo(1 * M);
+    expect(resolvePrice(table, "openrouter/anthropic/claude-test")?.rates.input).toBeCloseTo(1 * M);
     expect(resolvePrice(table, "gpt-test-fast")?.rates.output).toBeCloseTo(50 * M);
     expect(resolvePrice(table, "gpt-5.5-fast")?.rates.output).toBeCloseTo(2.5 * M);
+    expect(resolvePrice(table, "openai/gpt-5.5-fast")?.rates.output).toBeCloseTo(2.5 * M);
+  });
+
+  test("LiteLLM first-party vendor prefixes fill missing bare ids while resellers stay out", () => {
+    const withGemini = buildPriceTable(
+      JSON.stringify({
+        "gemini/gemini-4-neon": {
+          input_cost_per_token: 3 * M,
+          output_cost_per_token: 15 * M,
+          cache_read_input_token_cost: 0.15 * M,
+          input_cost_per_token_priority: 5.4 * M,
+          output_cost_per_token_priority: 27 * M,
+        },
+        "gemini/claude-test": { input_cost_per_token: 99 * M, output_cost_per_token: 99 * M },
+        "claude-test": { input_cost_per_token: 1 * M, output_cost_per_token: 10 * M },
+        "openrouter/google/gemini-4-carbon": {
+          input_cost_per_token: 4 * M,
+          output_cost_per_token: 20 * M,
+        },
+        "bedrock/ignored": { input_cost_per_token: 1 * M, output_cost_per_token: 1 * M },
+      }),
+      "{}",
+      "2026-12-09T00:00:00.000Z"
+    );
+
+    expect(withGemini.models["gemini-4-neon"]?.source).toBe("litellm");
+    expect(withGemini.models["claude-test"]?.base.input).toBeCloseTo(1 * M);
+    expect(withGemini.models["gemini-4-carbon"]).toBeUndefined();
+    expect(withGemini.models.ignored).toBeUndefined();
+
+    // Effort-suffixed Antigravity Gemini ids resolve to the base LiteLLM price and priority tier.
+    expect(resolvePrice(withGemini, "gemini-4-neon-medium")?.rates.input).toBeCloseTo(3 * M);
+    expect(resolvePrice(withGemini, "gemini-4-neon-xhigh")?.rates.output).toBeCloseTo(15 * M);
+    expect(resolvePrice(withGemini, "gemini-4-neon-high-fast")?.rates.input).toBeCloseTo(5.4 * M);
   });
 });
 
@@ -368,10 +415,106 @@ describe("PriceBook", () => {
     expect(table.models["vendor-model"]).toBeUndefined();
   });
 
-  test("the bundled snapshot prices the Models Polaris's Harnesses run", () => {
+  test("every Model in MODEL_CATALOGUE across HARNESS_CATALOGUE resolves a price or is explicitly unpriced", () => {
     const bundled = bundledPrices();
 
-    for (const model of ["claude-opus-5-5", "claude-sonnet-5", "gpt-5.5", "gpt-5.5-fast"])
-      expect(resolvePrice(bundled, model)).not.toBeNull();
+    for (const harness of HARNESS_CATALOGUE) {
+      const models = MODEL_CATALOGUE[harness.kind];
+      expect(models.length).toBeGreaterThan(0);
+
+      for (const model of models) {
+        const price = resolvePrice(bundled, model);
+
+        if (Object.hasOwn(UNPRICED_CATALOGUE_MODELS, model)) {
+          expect(price).toBeNull();
+          continue;
+        }
+
+        expect(price).not.toBeNull();
+        expect(price?.rates.input).toBeGreaterThanOrEqual(0);
+        expect(price?.rates.output).toBeGreaterThanOrEqual(0);
+      }
+    }
+
+    expect(auditCataloguePrices(bundled)).toEqual({ missing: [], newlyPriced: [] });
+  });
+
+  test("suffixed Antigravity, bracketed, dotted, prefixed and aliased Harness ids resolve against the snapshot", () => {
+    const bundled = bundledPrices();
+    const neon = resolvePrice(bundled, "gemini-4-neon");
+    const opus = resolvePrice(bundled, "claude-opus-5-5");
+    const daybreak = resolvePrice(bundled, "gpt-daybreak-blue-latest");
+
+    expect(neon).not.toBeNull();
+    expect(opus).not.toBeNull();
+    expect(daybreak).not.toBeNull();
+
+    for (const id of [
+      "gemini-4-neon-low",
+      "gemini-4-neon-medium",
+      "gemini-4-neon-high",
+      "gemini-4-neon-xhigh",
+      "openrouter/google/gemini-4-neon-medium",
+    ])
+      expect(resolvePrice(bundled, id)).toEqual(neon);
+
+    for (const id of [
+      "gemini-4-carbon-low",
+      "gemini-4-hydrogen-xhigh",
+      "gemini-4-argon-high",
+      "gemini-4-neon-high-fast",
+      "claude-opus-5-5[1m]-fast",
+      "claude-sonnet-4-6[thinking=true,context=200k,effort=medium]",
+      "gpt-5.1-codex-max",
+      "gpt-5.5-fast",
+    ])
+      expect(resolvePrice(bundled, id)).not.toBeNull();
+
+    for (const id of [
+      "claude-opus-5-5-high",
+      "claude-opus-5-5[1m]",
+      "claude-opus-5.5",
+      "claude-opus-5.5-medium",
+      "google-vertex-anthropic/claude-opus-5-5@20261001",
+    ])
+      expect(resolvePrice(bundled, id)).toEqual(opus);
+
+    expect(resolvePrice(bundled, "daybreak-blue")).toEqual(daybreak);
+    expect(resolvePrice(bundled, "gemini-pro-orchestrator-neon")).toBeNull();
+    expect(resolvePrice(bundled, "composer-2.5[fast=true]")).toBeNull();
+    expect(resolvePrice(bundled, "auto-smart[optimize_for=balanced]")).toBeNull();
+  });
+
+  test("catalogue audit fails when a catalogue Model loses its price or an allowlisted one gains one", () => {
+    const bundled = bundledPrices();
+    const { "gemini-4-neon": _dropped, ...withoutNeon } = bundled.models;
+    const droppedTable = new PriceTable({ fetchedAt: bundled.fetchedAt, models: withoutNeon });
+
+    expect(auditCataloguePrices(droppedTable).missing).toContain("gemini-4-neon");
+
+    const fakeRate = new Rates({
+      input: M,
+      output: M,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cacheWrite1h: 0,
+    });
+
+    const pricedOrchestrator = new PriceTable({
+      fetchedAt: bundled.fetchedAt,
+      models: {
+        ...bundled.models,
+        "gemini-pro-orchestrator": new ModelPrice({
+          base: fakeRate,
+          longContext: null,
+          fast: null,
+          source: "models.dev",
+        }),
+      },
+    });
+
+    expect(auditCataloguePrices(pricedOrchestrator).newlyPriced).toContain(
+      "gemini-pro-orchestrator"
+    );
   });
 });

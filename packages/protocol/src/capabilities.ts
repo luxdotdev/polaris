@@ -16,6 +16,8 @@ export const Capability = Schema.Literals([
   "settings",
   /** Experimental memory RPCs; advertised only by a Daemon that implements them. */
   "shared-memory",
+  /** Product Telemetry RPCs (`telemetry.*`, ADR 0142); advertised only when implemented. */
+  "product-telemetry",
   "constellation",
   "constellation.defaults",
   /** `constellation.logbook.*` and the `LogbookNoted` event: a Task's Logbook (ADR 0119). */

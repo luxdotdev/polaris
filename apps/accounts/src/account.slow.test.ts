@@ -30,10 +30,12 @@ const alex = {
   ],
 };
 
+const TELEMETRY_CALLBACK = "https://polaris.lux.dev/telemetry/sign-in/callback";
+
 let accounts: Accounts;
 
 beforeAll(async () => {
-  accounts = await startAccounts();
+  accounts = await startAccounts({ telemetryRedirect: TELEMETRY_CALLBACK });
 }, 60_000);
 
 afterAll(() => accounts.stop());
@@ -105,11 +107,27 @@ describe("sign-in and statements", () => {
     ).toBe(400);
   });
 
+  test("the configured telemetry callback receives a usable one-time code, not a token", async () => {
+    const { code, verifier, url } = await accounts.authorize(
+      alex,
+      new CookieJar(),
+      undefined,
+      TELEMETRY_CALLBACK
+    );
+
+    expect(`${url.origin}${url.pathname}`).toBe(TELEMETRY_CALLBACK);
+    expect([...url.searchParams.keys()].sort()).toEqual(["code", "state"]);
+    expect((await accounts.exchange(code, verifier)).status).toBe(200);
+    expect((await accounts.exchange(code, verifier)).status).toBe(400);
+  });
+
   test("sign-in refuses a web redirect, and a device that sends no S256 challenge", async () => {
     const challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
     for (const query of [
       `redirect_uri=${encodeURIComponent("https://attacker.example/cb")}&state=s&code_challenge=${challenge}&code_challenge_method=S256`,
+      `redirect_uri=${encodeURIComponent("https://polaris.lux.dev/wrong-callback")}&state=s&code_challenge=${challenge}&code_challenge_method=S256`,
+      `redirect_uri=${encodeURIComponent("http://localhost:3000/telemetry/sign-in/callback")}&state=s&code_challenge=${challenge}&code_challenge_method=S256`,
       `redirect_uri=${encodeURIComponent(LOOPBACK)}&state=s`,
     ]) {
       const { response } = await accounts.browse(

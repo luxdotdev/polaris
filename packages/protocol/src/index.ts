@@ -112,6 +112,8 @@ export * from "./gitResults/index.ts";
 
 export * from "./models.ts";
 
+export * from "./modelCatalogue.ts";
+
 export * from "./review.ts";
 
 export * from "./reviewPaths.ts";
@@ -183,6 +185,10 @@ export * from "./sharedMemory.ts";
 export * from "./sharedMemoryToolOutcome.ts";
 
 export * from "./sharedMemoryRpcs.ts";
+
+export * from "./telemetry.ts";
+
+export * from "./telemetryRpcs.ts";
 
 export * from "./commandAnnotations.ts";
 

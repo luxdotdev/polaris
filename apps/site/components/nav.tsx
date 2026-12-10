@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { NavDownload } from "./actions";
 import { GitHubIcon } from "./icons";
-import { links, navLinks } from "./links";
+import { publicNavGateOpen } from "../lib/stats";
+import { links, navLinksFor } from "./links";
 import { MobileMenu } from "./mobile-menu";
 import { Pixel } from "./pixel";
 
@@ -22,7 +23,9 @@ export function Lockup({ size }: { readonly size: 18 | 20 }) {
 }
 
 /** A solid bar, never text straight on the sky (rule/scene-text-contrast). */
-export function Nav({ search }: { readonly search?: ReactNode } = {}) {
+export async function Nav({ search }: { readonly search?: ReactNode } = {}) {
+  const items = navLinksFor(await publicNavGateOpen());
+
   return (
     <header className="border-site-rule bg-site-bar sticky top-0 z-50 border-b">
       <nav
@@ -38,7 +41,7 @@ export function Nav({ search }: { readonly search?: ReactNode } = {}) {
           </span>
         </a>
         <ul className="hidden gap-7 md:flex">
-          {navLinks.map((item) => (
+          {items.map((item) => (
             <li key={item.label}>
               <a
                 href={item.href}
@@ -62,7 +65,7 @@ export function Nav({ search }: { readonly search?: ReactNode } = {}) {
         <span className="hidden md:block">
           <NavDownload />
         </span>
-        <MobileMenu />
+        <MobileMenu items={items} />
       </nav>
     </header>
   );

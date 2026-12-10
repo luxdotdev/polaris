@@ -46,6 +46,10 @@ own route, which drops the IP address.**
 - **Ingest.** A route on polaris.lux.dev validates the schema and plausibility bounds, accepts only
   released versions, rate-limits per IP and then drops the IP before writing to Axiom. CPU Profiles
   go to Cloudflare R2 and expire after 30 days; Axiom keeps a pointer to each.
+- **Admin dashboards.** Admins sign in through Polaris Cloud with an authorization-code redirect,
+  S256 PKCE and browser-bound state. The site checks the person ID against its allowlist, discards
+  the Account Server token and issues its own signed session. Production uses shared Redis for
+  sign-in budgets and the session generation; signing out rotates it for every dashboard session.
 - **Retention.** Raw Reports 90 days, then aggregates. Crash stacks 30 days. Public statistics are
   daily, and a Model or bucket used by fewer than 25 Hosts in a day is shown as "Other".
 
@@ -74,3 +78,11 @@ own route, which drops the IP address.**
 - The hourly send must pass the `idle` bench scenario on a Pi.
 - The ingest route is new unauthenticated public input and gets its own security loop.
 - Pricing must cover every Model in `HARNESS_CATALOGUE`, and a test enforces this.
+- The public gate and floor count an Installation ID only from seven UTC days after registration and
+  after live Daemon Reports have arrived on three distinct UTC days. Earlier usage folds into Other.
+- The 25-Host floor applies to each grouping alone: subtracting groupings (lab minus Models, scopes,
+  range minus daily) can reveal <25-Host totals, never a Model name or Host. Accepted 2026-12-09.
+- Patient operators of fake installs can still lift a small group above the public floor: anonymous
+  Installation IDs can qualify over time but do not prove distinct people or Hosts.
+- The registry defaults to 250,000 active pins. At or above capacity it evicts one pin: the oldest never-confirmed pin first, then the least recently renewed pin without confirmed live Reports on three of the last 30 UTC days, then the least recently renewed protected pin. Capacity alone never refuses admission. Evicted senders re-register with the same Installation ID and retry queued Reports. The compact Redis namespace landed before activation and needed no migration.
+- Sybil attacks on registration are an accepted residual risk: proof-of-work and rate limits bound registration abuse, and the `/stats` eligibility gate and floor keep unqualified or below-floor activity from appearing on its own. No further registration hardening is planned.

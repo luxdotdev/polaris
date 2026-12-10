@@ -4,6 +4,8 @@
  * One IPC listener demultiplexes every subscription's batched items.
  */
 import { contextBridge, ipcRenderer, webFrame } from "electron";
+import { Option } from "effect";
+import { decodeRendererCrash } from "../shared/crash.ts";
 import { createLanguageApi } from "./languages.ts";
 import { platformFromArgv } from "../shared/platform.ts";
 import {
@@ -55,14 +57,21 @@ function exposePolarisApi() {
       suggestions: (word) =>
         webFrame.isWordMisspelled(word) ? webFrame.getWordSuggestions(word) : null,
     },
-    notify: (method, input) => ipcRenderer.send(method, input),
+    notify: (method, input) => {
+      if (method === CHANNELS.predictionOutcome || method === CHANNELS.predictionKeystrokes)
+        ipcRenderer.send(method, input);
+    },
     request: (method, input, options) =>
       ipcRenderer.invoke(
         CHANNELS.request,
         options?.trace === undefined ? { method, input } : { method, input, trace: options.trace }
       ),
     selfSpans: (spans) => ipcRenderer.send(CHANNELS.selfSpans, spans),
-    reportCrash: (report) => ipcRenderer.send(CHANNELS.crash, report),
+    reportCrash: (report) => {
+      const signal = decodeRendererCrash(report);
+
+      if (Option.isSome(signal)) ipcRenderer.send(CHANNELS.crash, signal.value);
+    },
     subscribe: (kind, input, listener) => {
       const id = nextId++;
 

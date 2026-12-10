@@ -1,0 +1,222 @@
+Product telemetry is anonymous measurement of how Polaris performs and is used, rolled up on each device before anything is sent. It never includes your code, prompts, agent output, file paths, names or identity. One setting covers all of your hosts, and `DO_NOT_TRACK` on a host always turns it off there.
+
+Product telemetry is separate from local Usage (the token and cost totals kept on each host) and from Self-Traces (local traces of Polaris itself, available only in Developer Mode).
+
+## What is sent and when
+
+Polaris groups product telemetry into two tiers: **Usage metrics** and **Diagnostics**. In Settings, Diagnostics splits into two independent switches: **Crash reports** and **CPU profiles**.
+
+| Switch | Tier | What is included | When it is sent |
+| --- | --- | --- | --- |
+| <Ui>Usage metrics</Ui> | Usage metrics | Counts, totals, choices from closed lists, and fixed-bucket performance histograms (streaming speed, turn duration, workspace switch latency, frame budget, memory, CPU, event-loop lag, startup time, Polaris Relay RTT). Also environment (OS, architecture, performance class, installed harness versions, bucketed host count on clients, count of paired third-party extensions) and onboarding milestones. | Rolled up per process per active UTC hour and sent after the hour ends, plus up to 5 minutes of jitter (at most once an hour, up to 12 queued reports per tick, oldest first). An idle daemon sends at most one daily heartbeat report (environment, idle wakeups and resident memory only). |
+| <Ui>Crash reports</Ui> | Diagnostics | Closed error category counts (`errors[]`) in hourly reports, plus scrubbed crash stacks when Polaris's own code fails: error tag, process kind, release version, channel, performance class, UTC hour, and up to 64 frames limited to Polaris package names, package-relative file paths, line/column and function names. Frames outside Polaris become `external`/`unknown`. | Error counts ride in the hourly report. Scrubbed crash stacks are sent when a Polaris process crashes. |
+| <Ui>CPU profiles</Ui> | Diagnostics | A gzip-compressed CPU profile of Polaris's own code (up to 16 MiB) with user paths removed, referenced by an opaque `cpuProfileId` in the hourly report. | At most one per installation ID per UTC day, only when Polaris runs slower than a performance budget. |
+
+Values outside closed catalogues are folded before a report leaves the device:
+
+- **Models and harnesses.** Models outside Polaris's catalogue fold to `custom`, and unknown harnesses fold to `custom`. Private endpoints and local fine-tune names never leave the host.
+- **Extensions.** Third-party extensions are only counted (`environment.thirdPartyExtensionCount`); their names are never sent.
+- **Performance class.** Each host reports `low` (at most 4 cores or 4 GB RAM), `high` (at least 12 cores and 32 GB RAM), or `mid` otherwise, rather than exact hardware specs.
+- **Spend.** Model spend and billing data are never sent. Server-side estimates are computed from token totals with the same price table that local Usage uses.
+
+## Channel defaults
+
+Default switches depend on your release channel until you make an explicit choice:
+
+| Channel | Usage metrics | Crash reports | CPU profiles |
+| --- | --- | --- | --- |
+| Stable | On | On | Off (opt-in) |
+| Nightly | On | On | On |
+
+Once you toggle any switch, your choices are saved as explicit and stick if you later switch between Stable and Nightly.
+
+## The notice and the hold
+
+Nothing leaves any host until you have seen what Polaris sends:
+
+- Polaris shows a non-blocking notice above the composer: "Help make Polaris better with anonymous usage metrics", with three actions: <Ui>What’s sent</Ui>, <Ui>Turn off</Ui> and <Ui>Dismiss</Ui>. The notice never blocks a turn.
+- Reports are held locally until you click <Ui>Dismiss</Ui>, or open **Settings → General → Product telemetry** (including via <Ui>What’s sent</Ui>) and leave telemetry on.
+- Clicking <Ui>Turn off</Ui> disables all three switches across every host, dismisses the notice, and discards any held reports without making a network request.
+
+While the notice is pending — or while a host is offline — reports queue locally in a private file (`telemetry/reports.json`) capped at **7 days** or **1 MiB**, oldest dropped first. Each report records the UTC hour it covers so delayed reports land in the right bucket.
+
+## Turn product telemetry off
+
+You can stop product telemetry globally from any client or lock it off per host with environment variables.
+
+### From the notice or Settings
+
+- **Before anything is sent:** click <Ui>Turn off</Ui> on the notice above the composer.
+- **At any time:** open **Settings** (<Kbd>⌘,</Kbd>) → **General → Product telemetry** and turn off <Ui>Usage metrics</Ui>, <Ui>Crash reports</Ui> and <Ui>CPU profiles</Ui> (or turn off only the ones you do not want).
+
+One setting covers every host you connect, the same way Developer Mode does. You can also change it from a linked Mobile App. Only you can change product telemetry; agent sessions and extensions cannot turn it on or off.
+
+Turning off <Ui>Usage metrics</Ui>, or turning off either Diagnostics switch, aborts any upload in flight and clears queued reports on each host immediately. A report that ingest has already received cannot be withdrawn.
+
+### Per-host environment overrides and builds that never send
+
+These overrides apply to the host where they are set and always win — no setting in the Desktop App or Mobile App can override them:
+
+| Mechanism | Values that disable telemetry | Effect on that host |
+| --- | --- | --- |
+| `DO_NOT_TRACK` | Any truthy value (non-empty and not `0`, `false` or `no`, for example `DO_NOT_TRACK=1`) | All three tiers off; no timer armed; nothing queued or sent. |
+| `POLARIS_TELEMETRY` | `0`, `false`, `off` or `no` (case-insensitive) | All three tiers off; no timer armed; nothing queued or sent. |
+| `CI` | Any truthy value (non-empty and not `0`, `false` or `no`, for example `CI=true` or `CI=1`) | All three tiers off; no timer armed; nothing queued or sent. |
+| Development and source builds | Running from source or any `-dev` version | Always off; no timer armed; ingest also rejects non-released versions. |
+
+When a host is turned off by its environment, **Settings → General → Product telemetry** shows that host as dashed and names the override (for example, `DO_NOT_TRACK is set there`).
+
+## Installation IDs and inspecting reports
+
+You can read the exact JSON each host sends and rotate its random installation ID at any time.
+
+### Inspect the last report
+
+Open **Settings → General → Product telemetry** to read the exact JSON of the newest report (either sent or still queued) in the <Ui>Last report</Ui> card, with a <Ui>Copy</Ui> button. On a linked device (the Mobile App), `installationId` is redacted to `(shown on your computer)`. Previews never include signing keys or signatures.
+
+### Installation IDs and resetting them
+
+Each client install and each daemon generates its own random **installation ID**: the first 128 bits (32 hex characters) of the SHA3-256 hash of a hybrid Ed25519 + ML-DSA-44 public key pair, saved locally with mode `0600`.
+
+Installation IDs are never linked to each other, to a Polaris account, to a host name, or to a workspace.
+
+To rotate them:
+
+<Steps>
+  <Step>Open **Settings** (<Kbd>⌘,</Kbd>) → **General → Product telemetry**.</Step>
+  <Step>In <Ui>Installation IDs</Ui>, click <Ui>Reset IDs</Ui> and confirm.</Step>
+</Steps>
+
+Resetting generates fresh key pairs and installation IDs on every connected host that is not locked off by its environment, discards queued reports, and sends nothing by itself. Earlier reports cannot be linked to the new IDs.
+
+<Callout kind="note" title="Per-person deletion is not possible">
+  Because no telemetry report contains your account, name, email, host name or IP address, Polaris cannot look up or delete one person's historical reports. You can turn product telemetry off or reset your installation IDs at any time, and raw data expires on the retention schedule below.
+</Callout>
+
+## What is never sent
+
+The report schema has zero unconstrained free-string fields and rejects any property it does not declare. Polaris never collects:
+
+- Prompts, assistant output, reasoning traces, or tool arguments
+- Code, diffs, or file contents
+- File paths, repository names, branch names, or workspace names
+- Host names, account names, email addresses, or IP addresses (dropped at ingest)
+- URLs, free-text error messages, or environment variables
+- Heap snapshots or native minidumps
+- Model spend or billing data (API-equivalent estimates are computed server-side from token totals)
+- Names of third-party extensions (only their count)
+
+## Where telemetry goes and anti-abuse checks
+
+All product telemetry goes to Polaris's own routes on `polaris.lux.dev` — never directly to a third-party analytics SDK:
+
+- **Ingest routes (`polaris.lux.dev/api/telemetry/v1`):** `/register`, `/reports`, `/crashes` and `/profiles`.
+- **IP addresses are dropped at ingest:** rate limiting uses short-lived counters in Upstash Redis that contain neither IP addresses nor installation IDs. Ingest does not log request envelopes, signatures or IP addresses.
+- **Axiom:** stores validated hourly reports and daily heartbeats (`telemetry-reports`) and scrubbed crash stacks (`telemetry-crashes`).
+- **Cloudflare R2:** stores opt-in gzipped CPU profiles in a private bucket, uploaded directly with a short-lived signed URL (at most 120 seconds) that constrains object size, content type and single-create writes; Axiom holds only the `cpuProfileId` pointer.
+
+### Anti-abuse checks
+
+Because Polaris is open source, no client-side key or check can prove that a request came from an unmodified binary. Ingest runs layered anti-abuse checks to raise the cost of spam and fabricated traffic:
+
+- **Proof-of-work registration:** registration starts at 17 leading zero bits of SHA3-256 proof-of-work, with higher targets on busy networks. Registered keys expire after 30 days without a confirmed live report.
+- **Hybrid signatures:** every report, crash stack and profile upload request carries both Ed25519 and ML-DSA-44 signatures, and ingest requires both to verify against the registered keys.
+- **Strict schema, release and plausibility checks:** ingest rejects any undeclared field, any version not in Polaris's published GitHub releases, conflicting reports for the same installation ID / hour / process, out-of-window hours (older than 8 days for live reports or more than 2 hours in the future), and physically implausible volumes (such as more than 5,000 turns per hour or tokens without turns).
+- **Rate limits:** edge firewall limits and per-route application rate limits cap submissions per network source and globally.
+
+These limits bound what one network can do. Anonymous registration cannot stop someone who controls many networks from crowding out new registrations or using multiple installation IDs to multiply per-installation quotas.
+
+## Retention
+
+| Data | Where it lives | How long it is kept |
+| --- | --- | --- |
+| Raw hourly telemetry reports and daily heartbeats | Axiom (`telemetry-reports`) | **90 days**, then daily aggregates with no installation IDs |
+| Scrubbed crash stacks | Axiom (`telemetry-crashes`) | **30 days** |
+| Opt-in CPU profiles | Cloudflare R2 (private bucket) | **30 days** (incomplete multipart uploads expire after 7 days) |
+| Queued reports waiting on notice or connectivity | Local host (`telemetry/reports.json`) | At most **7 days** or **1 MiB**, oldest dropped first |
+
+## Public statistics on /stats
+
+Polaris publishes daily aggregated statistics at [polaris.lux.dev/stats](/stats), refreshed once a day through the last full UTC day. The page stays empty, and its JSON and CSV downloads return `available: false`, until at least 25 live hosts sent a report on the latest day counted.
+
+The page has four views:
+
+- **Models:** model share by output tokens and by turns (across all sessions, interactive sessions and constellations), **reach** (the share of active hosts that ran a model on a given day), **preference** (the share of active hosts whose most-used model on a given day, by output tokens, is that model), and speed and estimated API-list spend by model.
+- **Labs:** model share grouped by the lab that made the model, read from its model ID.
+- **Harnesses:** harness share, reach, and the host OS and performance class mix.
+- **About this data:** who is counted, how figures are measured, rounding and download notes.
+
+Every range (7, 30 or 90 days) downloads as JSON or CSV. Seed reports (one-time backfill data) and the internal admin preview are never counted in `/stats`, and there is no provider or geography breakdown.
+
+**25-host floor:** new installs count after a week and once we've received reports on three different UTC days. Until then, their usage still counts in totals, under **Other**. Any model, lab or harness used by fewer than **25 eligible active hosts** in a day (or over the selected range, for tables) also folds into **Other**. The floor applies to each grouping on its own: subtracting one grouping from another — such as a lab's total minus its listed models, or one scope minus another — can reveal totals for a group smaller than 25 hosts, though never a model name or a host.
+
+Installations are anonymous. Someone who keeps enough fake installs active until they qualify can still push a small group above the floor.
+
+**Licence:** the public `/stats` aggregates and downloads are published under **CC BY 4.0** (Creative Commons Attribution 4.0 International).
+
+## Every metric
+
+The table below is generated directly from the telemetry schema in `packages/telemetry/src/schema.ts`. Every field a report can carry is listed here; anything outside it is rejected at ingest.
+
+Each row names one JSON field path, its schema type (with inclusive upper histogram bounds and `+Inf` overflow), the switch tier that gates it (`usageMetrics`, `crashReports` or `cpuProfiles`), and its purpose. Idle daemon heartbeats carry only the shared base fields (`schemaVersion`, `installationId`, `channel`, `appVersion`, `hour`, `origin`, `environment`), `kind: "heartbeat"`, `processKind: "daemon"`, and optional `idleWakeups` and `memoryMb`.
+
+{/* BEGIN GENERATED: metricsTable() */}
+
+| Metric | Type | Tier | Description |
+| --- | --- | --- | --- |
+| `schemaVersion` | enum (1) | `usageMetrics` | Telemetry Report schema version. |
+| `installationId` | 128-bit hex (32 chars) | `usageMetrics` | Random per-process Installation ID (truncated SHA3-256 of hybrid public keys), unlinked to any Account or Host name. |
+| `channel` | enum (stable \| nightly) | `usageMetrics` | Release Channel of the Polaris binary (stable or nightly). |
+| `appVersion` | semver | `usageMetrics` | Polaris release semver. |
+| `hour` | UTC hour (YYYY-MM-DDTHH:00:00Z) | `usageMetrics` | Start of the UTC hour this Report covers (YYYY-MM-DDTHH:00:00Z). |
+| `origin` | enum (live \| seed) | `usageMetrics` | Whether the Report came from live telemetry or a one-time backfill seed. |
+| `kind` | enum (hourly) | `usageMetrics` | Hourly rollup report from an active Client or Daemon. |
+| `processKind` | enum (client \| daemon) | `usageMetrics` | Process that produced the Report (client or daemon). |
+| `onboarding` | array | `usageMetrics` | Onboarding funnel milestones reached during this hour. |
+| `idleWakeups` | integer (>= 0) | `usageMetrics` | Daemon timer or watcher wakeups during idle intervals. |
+| `storeSizeMb` | integer (MB) | `usageMetrics` | Rounded event store size on disk in megabytes. |
+| `droppedFrames` | integer (>= 0) | `usageMetrics` | Count of missed Client render frames during the hour. |
+| `longTasks` | integer (>= 0) | `usageMetrics` | Count of Client main-thread long tasks (> 50 ms) during the hour. |
+| `cpuProfileId` | hex id (32-64 chars) | `cpuProfiles` | Pointer to an opt-in CPU Profile uploaded to R2 on a performance budget breach (30-day expiry). |
+| `environment.os` | enum (darwin \| linux \| windows \| ios \| android) | `usageMetrics` | Operating system family of the Host or Client. |
+| `environment.arch` | enum (arm64 \| x64) | `usageMetrics` | CPU architecture of the Host or Client. |
+| `environment.performanceClass` | enum (low \| mid \| high) | `usageMetrics` | Hardware Performance Class derived from CPU cores and RAM (low, mid, high). |
+| `environment.harnesses` | array | `usageMetrics` | Detected Harness versions installed on this Host. |
+| `environment.hostCountBucket` | enum (1 \| 2-3 \| 4-7 \| 8+) | `usageMetrics` | Bucketed count of Hosts connected to a Client (1, 2-3, 4-7, 8+). |
+| `environment.thirdPartyExtensionCount` | integer (>= 0) | `usageMetrics` | Count of paired third-party Extensions (never their names). |
+| `environment.harnesses[].harness` | enum (9 values, e.g. claude, codex, opencode) | `usageMetrics` | Harness kind from HARNESS_CATALOGUE, or custom. |
+| `environment.harnesses[].version` | semver / date-version | `usageMetrics` | Installed Harness CLI version (semver or YYYY.MM.DD); blank for custom Harnesses. |
+| `histograms.ttftMs` | histogram (ms; buckets: 100, 250, 500, 1000, 2000, 5000, 10000, 30000, 60000, +Inf) | `usageMetrics` | Time to first token on Agent Session Turns. |
+| `histograms.tokensPerSec` | histogram (tok/s; buckets: 5, 10, 20, 40, 60, 80, 100, 150, 200, 300, 500, +Inf) | `usageMetrics` | Output tokens per second measured over active generation time. |
+| `histograms.turnDurationMs` | histogram (ms; buckets: 1000, 5000, 15000, 30000, 60000, 120000, 300000, 600000, 1800000, +Inf) | `usageMetrics` | Total wall-clock duration of completed Agent Session Turns. |
+| `histograms.workspaceSwitchMs` | histogram (ms; buckets: 10, 25, 50, 75, 100, 150, 250, 500, 1000, +Inf) | `usageMetrics` | Client Workspace switch latency (budget: under 100 ms). |
+| `histograms.frameBudgetMs` | histogram (ms; buckets: 4, 6, 8.3, 12, 16.7, 25, 33.3, 50, 100, +Inf) | `usageMetrics` | Client render frame duration (180 Hz = 5.6 ms, 120 Hz = 8.3 ms, 60 Hz = 16.7 ms). |
+| `histograms.memoryMb` | histogram (MB; buckets: 32, 64, 128, 256, 384, 512, 768, 1024, 1536, 2048, +Inf) | `usageMetrics` | Process resident memory (RSS) samples. |
+| `histograms.cpuPct` | histogram (%; buckets: 1, 5, 10, 25, 50, 75, 100, 200, 400, +Inf) | `usageMetrics` | Process CPU utilization samples across cores. |
+| `histograms.eventLoopLagMs` | histogram (ms; buckets: 1, 5, 10, 25, 50, 100, 250, 500, 1000, +Inf) | `usageMetrics` | Daemon or Client event-loop lag samples. |
+| `histograms.startupMs` | histogram (ms; buckets: 50, 100, 250, 500, 1000, 2000, 5000, 10000, 30000, +Inf) | `usageMetrics` | Cold-start duration of a Daemon or Client launch. |
+| `histograms.relayRttMs` | histogram (ms; buckets: 10, 25, 50, 100, 200, 400, 800, 1500, 3000, +Inf) | `usageMetrics` | Round-trip latency over the Polaris Relay. |
+| `usage[].harness` | enum (9 values, e.g. claude, codex, opencode) | `usageMetrics` | Harness that executed these Agent Session Turns. |
+| `usage[].model` | enum (77 values, e.g. claude-opus-5-5, claude-opus-5, claude-opus-4-8) | `usageMetrics` | Canonical Model ID, or custom when outside the Polaris catalogue. |
+| `usage[].sessionStart` | enum (interactive \| constellation-worker \| reviewer \| loop-sweep \| remote-agent \| extension) | `usageMetrics` | What started the Agent Session (interactive, worker, reviewer, sweep, remote, extension). |
+| `usage[].turns` | integer (>= 0) | `usageMetrics` | Completed Agent Session Turns in this hour for this Harness, Model and Starter. |
+| `usage[].inputTokens` | integer (>= 0) | `usageMetrics` | Non-cached input tokens consumed in this hour. |
+| `usage[].outputTokens` | integer (>= 0) | `usageMetrics` | Output tokens (including reasoning) generated in this hour. |
+| `usage[].cacheReadTokens` | integer (>= 0) | `usageMetrics` | Prompt-cache read tokens in this hour. |
+| `usage[].cacheWriteTokens` | integer (>= 0) | `usageMetrics` | Prompt-cache write tokens in this hour. |
+| `usage[].generationMs` | integer (ms) | `usageMetrics` | Total active generation time in milliseconds (excluding tool execution wait). |
+| `usage[].ttftMs` | histogram (ms; buckets: 100, 250, 500, 1000, 2000, 5000, 10000, 30000, 60000, +Inf) | `usageMetrics` | Per-Model time to first token histogram. |
+| `usage[].tokensPerSec` | histogram (tok/s; buckets: 5, 10, 20, 40, 60, 80, 100, 150, 200, 300, 500, +Inf) | `usageMetrics` | Per-Model output tokens per second histogram over generation time. |
+| `usage[].turnDurationMs` | histogram (ms; buckets: 1000, 5000, 15000, 30000, 60000, 120000, 300000, 600000, 1800000, +Inf) | `usageMetrics` | Per-Model Turn duration histogram. |
+| `features[].feature` | enum (27 values, e.g. orchestrator, review, editor) | `usageMetrics` | Polaris feature from the closed feature-adoption enum. |
+| `features[].count` | integer (>= 0) | `usageMetrics` | Number of times this feature was used during the hour. |
+| `errors[].tag` | enum (19 values, e.g. harness-spawn-failed, harness-exited, harness-timeout) | `crashReports` | Closed error category tag (never a free-text error message). |
+| `errors[].count` | integer (>= 0) | `crashReports` | Number of occurrences of this error tag during the hour. |
+
+{/* END GENERATED: metricsTable() */}
+
+## Next steps
+
+- [Settings](/docs/settings)
+- [Updates and daemon upgrades](/docs/updates)
+- [Privacy](/privacy)
