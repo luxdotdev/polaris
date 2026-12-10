@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import {
   Command,
   CommandId,
@@ -11,7 +11,7 @@ import {
   ReviewSubject,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { type Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect";
+import { type Context, Deferred, Effect, Exit, Layer, Schema, Scope } from "effect";
 import type { Fetched } from "../git/review/index.ts";
 import { CheckoutBlocked, ReviewCheckoutGit, ServiceError } from "../services.ts";
 import { EventStore } from "../store/EventStore.ts";
@@ -41,8 +41,6 @@ interface App {
   readonly services: Context.Context<Env>;
   readonly workspaceId: WorkspaceId;
   readonly nextCommandId: () => CommandId;
-  readonly hasPendingFetch: () => boolean;
-  readonly hasPendingReviewed: () => boolean;
   readonly resolveFetch: (head: string) => Promise<boolean>;
   readonly failFetchBlocked: () => Promise<boolean>;
   readonly failFetchService: () => Promise<boolean>;
@@ -113,9 +111,9 @@ const settleApp = async (app: App): Promise<void> => {
     const checkout = model.reviewCheckouts.get(CHECKOUT_ID);
     const git = app.gitState();
 
-    const busy =
-      (checkout?.state === "fetching" && !git.pendingFetch) ||
-      (checkout?.state === "removing" && !git.pendingFetch);
+    const waiting = git.pendingFetch || git.pendingReviewed;
+
+    const busy = (checkout?.state === "fetching" || checkout?.state === "removing") && !waiting;
 
     const key = `${model.sequence}:${git.pendingFetch}:${git.pendingReviewed}:${git.worktree}:${git.reviewedRef}`;
 
@@ -177,7 +175,6 @@ const daemon = host<App, Act, Reply, Snap>({
     let dirty = false;
     let reviewedRef: string | null = null;
     let cmdSeq = 0;
-    const backgroundFibers: Array<Fiber.Fiber<void, ServiceError>> = [];
 
     const fakeGit = Layer.succeed(ReviewCheckoutGit)({
       fetchPullRequest: () =>
@@ -205,9 +202,9 @@ const daemon = host<App, Act, Reply, Snap>({
           dirtyPaths: dirty ? ["feature.txt"] : [],
           localCommits: 0,
         })),
-      move: () =>
+      move: (input) =>
         Effect.sync(() => {
-          dirty = false;
+          if (input.discardChanges) dirty = false;
         }),
       remove: () =>
         Effect.sync(() => {
@@ -273,8 +270,6 @@ const daemon = host<App, Act, Reply, Snap>({
       services,
       workspaceId,
       nextCommandId: () => CommandId.make(`tear-${++cmdSeq}`),
-      hasPendingFetch: () => pendingFetch !== null,
-      hasPendingReviewed: () => pendingReviewed !== null,
       resolveFetch: async (head) => {
         const current = pendingFetch;
 
@@ -317,13 +312,11 @@ const daemon = host<App, Act, Reply, Snap>({
       startReviewed: async (head) => {
         if (pendingReviewed !== null) return false;
 
-        const fiber = await Effect.runPromise(
+        await Effect.runPromise(
           Effect.flatMap(Engine, (engine) =>
             Effect.forkIn(engine.checkoutReviewed(CHECKOUT_ID, head, MERGE_BASE), scope)
           ).pipe(Effect.provide(services))
         );
-
-        backgroundFibers.push(fiber);
 
         return true;
       },
@@ -433,14 +426,6 @@ interface ModelState {
 }
 
 const checkRemoveOutcome = (snap: Snap) => {
-  if (snap.state === "blocked" && snap.blockedDuring === "fetch") {
-    knownBug("remove-lost-on-fetch-block", { issue: "ENG-1441" });
-  }
-
-  if (snap.state === "blocked" && snap.blockedDuring === "update") {
-    knownBug("remove-lost-on-update-block", { issue: "ENG-1441" });
-  }
-
   assert(
     snap.state === "absent" || (snap.state === "blocked" && snap.blockedDuring === "remove"),
     "remove-not-lost",
@@ -448,10 +433,6 @@ const checkRemoveOutcome = (snap: Snap) => {
   );
 
   if (snap.state === "blocked" && snap.blockedDuring === "remove" && !snap.dirty) {
-    if (snap.blockedTag === "FetchFailed") {
-      knownBug("fetch-service-error-blocks-remove", { issue: "ENG-1441" });
-    }
-
     assert(
       snap.blockedTag !== "FetchFailed",
       "no-spurious-remove-block",
@@ -525,11 +506,14 @@ export default test<Act, ModelState, { readonly daemon: typeof daemon }>({
     return out;
   },
   act(w, action) {
-    if (action.op === "reportHead") w.state.hostHead += 1;
     w.hosts.daemon.send(action);
   },
   reply(w, sent, rawReply) {
     const reply = decodeReply(rawReply);
+
+    if (sent.action.op === "reportHead" && reply.accepted) {
+      w.state.hostHead = Math.max(w.state.hostHead, Number(sent.action.head.slice(1)));
+    }
 
     if (!reply.accepted || reply.sequence === null || reply.sequence <= w.state.lastOpSeq) return;
 
@@ -550,7 +534,8 @@ export default test<Act, ModelState, { readonly daemon: typeof daemon }>({
   check(w) {
     const snap = w.snapshots.daemon;
 
-    if (w.state.removeRequested && !snap.pendingFetch) {
+    // Git work in flight holds the checkout's lock, so a Remove waits for it.
+    if (w.state.removeRequested && !snap.pendingFetch && !snap.pendingReviewed) {
       checkRemoveOutcome(snap);
     }
 
@@ -560,11 +545,6 @@ export default test<Act, ModelState, { readonly daemon: typeof daemon }>({
 
     if (snap.state === "absent" && !snap.pendingReviewed) {
       expect(snap.worktree, "worktree-cleaned-on-absent").toEqual(false);
-
-      if (snap.reviewedRef !== null) {
-        knownBug("reviewed-outside-lock-leaks-ref", { issue: "ENG-1441" });
-      }
-
       expect(snap.reviewedRef, "no-leaked-reviewed-ref").toEqual(null);
     }
   },
