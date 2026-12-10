@@ -36,6 +36,35 @@ module polaris_test {
       .then(publishBatch)
       .then(reactorRuns("s1"))
 
+  pure val sessionFeed = ("mac", "s1")
+  val canReplayReadiness = feeds.get(sessionFeed).synchronized
+
+  action synchronizedFeed =
+    turnRunning
+      .then(subscribe("mac", "s1")).then(readCut("mac", "s1"))
+      .then(deliver("mac", "s1")).then(deliver("mac", "s1"))
+      .expect(canReplayReadiness and safety)
+
+  run idleFeedLosesReadinessNotTranscriptTest =
+    synchronizedFeed
+      .then(feedGoesIdle("mac", "s1"))
+      .expect(not(canReplayReadiness) and feeds.get(sessionFeed).seen == [1, 2] and safety)
+      .then(subscribe("mac", "s1")).then(readCut("mac", "s1"))
+      .expect(not(canReplayReadiness) and subs.get(sessionFeed).after == 2 and safety)
+      .then(deliver("mac", "s1"))
+      .expect(canReplayReadiness and safety)
+
+  run restartedFeedWaitsForFreshReadinessTest =
+    synchronizedFeed
+      .then(crash)
+      .expect(not(canReplayReadiness) and feeds.get(sessionFeed).seen == [1, 2] and safety)
+      .then(restart)
+      .then(subscribe("mac", "s1")).then(readCut("mac", "s1"))
+      .then(deliver("mac", "s1")).then(deliver("mac", "s1"))
+      .expect(not(canReplayReadiness) and feeds.get(sessionFeed).seen == [1, 2, 3, 4] and safety)
+      .then(deliver("mac", "s1"))
+      .expect(canReplayReadiness and safety)
+
   run queuedUserInputAfterAutonomousEndTest =
     turnRunning
       .then(harnessReports("s1", HTurnEnded))

@@ -175,9 +175,10 @@ module polaris {
 
   /**
    * The Client side (`makeFeed`): survives reconnects and Daemon restarts.
+   * `synchronized`: the current upstream delivered its catch-up marker.
    * `failed`: a defect ended it; its subscribers saw the failure and it never resubscribes.
    */
-  type Feed = { last: int, seen: List[int], failed: bool }
+  type Feed = { last: int, seen: List[int], synchronized: bool, failed: bool }
 
   /**
    * `requested` lists requests in the order they were opened (the order the
@@ -573,11 +574,11 @@ module polaris {
   pure def handle(f: Feed, it: Item, st: str, events: List[Event]): Handled =
     match it {
       | Snap(cut) =>
-        { feed: { ...f, last: cut, seen: streamSeqs(events, st).select(x => x <= cut) }, reopen: false }
-      | Sync(_) => { feed: f, reopen: false }
+        { feed: { ...f, last: cut, synchronized: false, seen: streamSeqs(events, st).select(x => x <= cut) }, reopen: false }
+      | Sync(_) => { feed: { ...f, synchronized: true }, reopen: false }
       | Ev(seq) =>
         if (f.last != NONE and seq <= f.last) { feed: f, reopen: false }
-        else if (gapless(st) and f.last != NONE and seq != f.last + 1) { feed: f, reopen: true }
+        else if (gapless(st) and f.last != NONE and seq != f.last + 1) { feed: { ...f, synchronized: false }, reopen: true }
         else { feed: { ...f, last: seq, seen: f.seen.append(seq) }, reopen: false }
     }
 
@@ -598,7 +599,7 @@ module polaris {
     reactor' = Set(),
     harness' = Set(),
     subs' = FEED_KEYS.mapBy(_ => closedSub),
-    feeds' = FEED_KEYS.mapBy(_ => { last: NONE, seen: [], failed: false }),
+    feeds' = FEED_KEYS.mapBy(_ => { last: NONE, seen: [], synchronized: false, failed: false }),
     sentBy' = CMD_IDS.mapBy(_ => ""),
     sentCmd' = CMD_IDS.mapBy(_ => SendTurn(SESSION_LIST[0])),
     answers' = CMD_IDS.mapBy(_ => []),
@@ -838,16 +839,30 @@ module polaris {
     unchangedGhosts,
   }
 
+  action closeUpstream(c: str, st: str): bool = all {
+    val k = (c, st)
+    all {
+      subs' = subs.set(k, closedSub),
+      feeds' = feeds.set(k, { ...feeds.get(k), synchronized: false }),
+    },
+    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
   /** A dropped subscriber's stream ends once drained; the feed reopens it later. */
   action streamEnds(c: str, st: str): bool = all {
     up,
     val sub = subs.get((c, st))
     all { sub.phase == "open", sub.dropped, sub.pre.length() == 0, sub.buf.length() == 0 },
-    subs' = subs.set((c, st), closedSub),
-    unchangedClients,
-    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
-    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
-    unchangedGhosts,
+    closeUpstream(c, st),
+  }
+
+  /** The last local subscriber leaves. Scenario-only; the random walk keeps local subscribers. */
+  action feedGoesIdle(c: str, st: str): bool = all {
+    subs.get((c, st)).phase == "open",
+    closeUpstream(c, st),
   }
 
   /**
@@ -864,10 +879,10 @@ module polaris {
       FEED_KEYS.forall(o => not(feeds.get(o).failed) and subs.get(o).phase != "frozen"),
       if (FEED_DEFECT == "freezes") all {
         subs' = subs.set(k, { ...subs.get(k), phase: "frozen" }),
-        feeds' = feeds,
+        feeds' = feeds.set(k, { ...feeds.get(k), synchronized: false }),
       } else all {
         subs' = subs.set(k, closedSub),
-        feeds' = feeds.set(k, { ...feeds.get(k), failed: true }),
+        feeds' = feeds.set(k, { ...feeds.get(k), synchronized: false, failed: true }),
       },
     },
     sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
@@ -890,7 +905,8 @@ module polaris {
     subs' = FEED_KEYS.mapBy(_ => closedSub),
     crashes' = crashes + 1,
     lastRestart' = lastRestart,
-    unchangedClients,
+    feeds' = FEED_KEYS.mapBy(k => { ...feeds.get(k), synchronized: false }),
+    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts,
   }
 
@@ -1211,6 +1227,13 @@ module polaris {
     FEED_KEYS.forall(k => subs.get(k).phase != "frozen"
       and (feeds.get(k).failed implies subs.get(k).phase == "closed"))
 
+  /** A new local subscriber can replay readiness only after this upstream's catch-up. */
+  val readinessIsCurrent: bool =
+    FEED_KEYS.forall(k => {
+      val sub = subs.get(k)
+      feeds.get(k).synchronized == (sub.phase == "open" and sub.pre.length() == 0)
+    })
+
   /** The index of the latest event of `session` before `before` satisfying `p`; NONE if none. */
   pure def lastBefore(events: List[Event], session: str, before: int, p: EventKind => bool): int =
     events.indices().filter(j => j < before and events[j].session == session and p(events[j].kind))
@@ -1257,6 +1280,7 @@ module polaris {
     archivedIsClosed,
     hostFeedCanProgress,
     feedsFailVisibly,
+    readinessIsCurrent,
     acceptedNeverInFlight,
     acceptedOnlyForward,
     removalNeedsArchived,
