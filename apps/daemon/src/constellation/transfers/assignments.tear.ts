@@ -17,7 +17,7 @@ import {
   WorkspaceId,
 } from "@polaris/protocol";
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
-import { Context, Effect, Exit, Layer, Schema, Scope, Struct } from "effect";
+import { Context, Effect, Exit, Fiber, Layer, Schema, Scope, Struct } from "effect";
 import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import { C, draft, report } from "../../engine/constellation.testing.ts";
 import { McpTokens } from "../../mcp/index.ts";
@@ -67,6 +67,7 @@ const SNAPSHOTS: ReadonlyArray<SnapshotSpec> = [
 
 type Act =
   | { readonly op: "set"; readonly revision: number }
+  | { readonly op: "interruptedSet"; readonly revision: number; readonly yields: number }
   | { readonly op: "resumeWorking" }
   | { readonly op: "claimed" }
   | { readonly op: "restartStartup" };
@@ -76,6 +77,10 @@ const ReplySchema = Schema.Union([
     op: Schema.Literal("set"),
     revision: Schema.Number,
     ok: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("interruptedSet"),
+    revision: Schema.Number,
   }),
   Schema.Struct({
     op: Schema.Literal("resumeWorking"),
@@ -297,6 +302,24 @@ const daemon = host<App, Act, Reply, Snap>({
       return { op: "set", revision: action.revision, ok: true };
     }
 
+    // A dropped owner request: the write may land, the worker start is cut off part way.
+    if (action.op === "interruptedSet") {
+      const spec = SNAPSHOTS.find((s) => s.revision === action.revision)!;
+
+      await app.scheduler.run(
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(
+            app.assignments.set(makeAssignment(spec, app.repoPath))
+          );
+
+          for (let i = 0; i < action.yields; i++) yield* Effect.yieldNow;
+          yield* Fiber.interrupt(fiber);
+        })
+      );
+
+      return { op: "interruptedSet", revision: action.revision };
+    }
+
     if (action.op === "resumeWorking") {
       await app.scheduler.run(app.assignments.resumeWorking());
 
@@ -343,6 +366,12 @@ const daemon = host<App, Act, Reply, Snap>({
 
 interface State {
   maxRevision: number;
+  /** Highest revision any set tried, interrupted ones included. */
+  maxTried: number;
+  /** An interrupted set may have stored an Attempt it never started or stopped; a later set retries it. */
+  unstarted: boolean;
+  /** The step of the last interrupted set; only a set sent in a later step retries it. */
+  interruptedStep: number;
 }
 
 const checkRevisionMonotonic = (snap: Snap, maxRevision: number) => {
@@ -355,14 +384,14 @@ const checkRevisionMonotonic = (snap: Snap, maxRevision: number) => {
   );
 };
 
-const checkWorkerAdmissions = (snap: Snap) => {
+const checkWorkerAdmissions = (snap: Snap, unstarted: boolean) => {
   assert(
     snap.peakHolds <= 1 && snap.activeHolds <= 1,
     "at-most-one-worker-admission",
     `observed activeHolds=${snap.activeHolds}, peakHolds=${snap.peakHolds}`
   );
 
-  if (snap.storedState === "accepted" || snap.claimed) {
+  if (snap.claimed || (snap.storedState === "accepted" && !unstarted)) {
     assert(
       snap.activeHolds === 0 && !snap.hasAdmission,
       "every-forked-scope-closes",
@@ -370,7 +399,11 @@ const checkWorkerAdmissions = (snap: Snap) => {
     );
   }
 
-  if ((snap.storedState === "working" || snap.storedState === "blocked") && !snap.claimed) {
+  if (
+    (snap.storedState === "working" || snap.storedState === "blocked") &&
+    !snap.claimed &&
+    !unstarted
+  ) {
     assert(
       snap.hasAdmission,
       "unclaimed-assignment-holds-admission",
@@ -392,7 +425,7 @@ export default test<Act, State, { daemon: typeof daemon }>({
   maxSteps: 16,
   concurrency: 2,
   hosts: { daemon },
-  state: () => ({ maxRevision: 0 }),
+  state: () => ({ maxRevision: 0, maxTried: 0, unstarted: false, interruptedStep: 0 }),
   choices(): Choice<Act>[] {
     const items: Choice<Act>[] = [
       choice<Act>({ op: "resumeWorking" }, 2),
@@ -400,23 +433,38 @@ export default test<Act, State, { daemon: typeof daemon }>({
       choice<Act>({ op: "restartStartup" }, 2),
     ];
 
-    for (const spec of SNAPSHOTS)
+    for (const spec of SNAPSHOTS) {
       items.push(choice<Act>({ op: "set", revision: spec.revision }, 3));
+
+      for (const yields of [0, 1, 3, 8])
+        items.push(choice<Act>({ op: "interruptedSet", revision: spec.revision, yields }));
+    }
 
     return items;
   },
   act(w, action) {
     w.hosts.daemon.send(action);
   },
-  reply(w, _sent, rawReply) {
+  reply(w, sent, rawReply) {
     const reply = decodeReply(rawReply);
 
     if (reply.op === "set" && reply.ok && reply.revision > w.state.maxRevision)
       w.state.maxRevision = reply.revision;
+
+    if (reply.op === "interruptedSet") {
+      w.state.maxTried = Math.max(w.state.maxTried, reply.revision);
+      w.state.unstarted = true;
+      w.state.interruptedStep = Math.max(w.state.interruptedStep, sent.step);
+    }
+
+    // resumeWorking restarts working Attempts but never stops an accepted one, so only a set retries.
+    const retries = reply.op === "set" && reply.revision >= w.state.maxTried;
+
+    if (retries && sent.step > w.state.interruptedStep) w.state.unstarted = false;
   },
   check(w) {
     const snap = w.snapshots.daemon;
     checkRevisionMonotonic(snap, w.state.maxRevision);
-    checkWorkerAdmissions(snap);
+    checkWorkerAdmissions(snap, w.state.unstarted);
   },
 });

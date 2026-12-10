@@ -203,6 +203,43 @@ describe("Browser hosting ownership and cleanup", () => {
     expect(result.reroutedTo).toBe(2);
   });
 
+  test("an unregister during a claim's Session re-check leaves no claim for the next registration", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const checking = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        let checks = 0;
+
+        // The second isHostable check (after the registration wait) parks until the gate opens.
+        const hosting = BrowserHosting.make(fakePresence(), ByteStreamQuota.make(), {}, () =>
+          ++checks === 2
+            ? Deferred.succeed(checking, undefined).pipe(
+                Effect.andThen(Deferred.await(gate)),
+                Effect.as(true)
+              )
+            : Effect.succeed(true)
+        );
+
+        const first = yield* Scope.make();
+        yield* hosting.register(1, fakeBlobs).pipe(Scope.provide(first));
+        const claim = yield* Effect.forkChild(hosting.claim(1, s1).pipe(Effect.exit));
+        yield* Deferred.await(checking);
+
+        // Connection 1 drops and comes back; connection 2 registers last, so it is the fallback.
+        yield* Scope.close(first, Exit.void);
+        yield* hosting.register(1, fakeBlobs);
+        yield* hosting.register(2, fakeBlobs);
+        yield* Deferred.succeed(gate, undefined);
+        const exit = yield* Fiber.join(claim);
+
+        return { claimed: Exit.isSuccess(exit), host: yield* hosting.current(s1) };
+      })
+    );
+
+    expect(result.claimed).toBe(false);
+    expect(result.host).toBe(2);
+  });
+
   test("interrupting a claim that awaits registration drops its waiter but not a sibling's", async () => {
     const result = await run(
       Effect.gen(function* () {

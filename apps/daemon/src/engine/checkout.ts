@@ -261,6 +261,21 @@ export const checkoutMachine = createMachine({
         "checkout.update": (_, enq) => reject(enq, "the Review Checkout is being removed"),
         "checkout.remove": () => HANDLED,
         "checkout.reportHead": () => HANDLED,
+        // Git already moved: record where, so a blocked Remove keeps the real head and merge base.
+        "checkout.fetched": ({ context, event }, enq) => {
+          const checkout = need(context);
+          const latestHead = checkout.latestHead === "" ? event.head : checkout.latestHead;
+
+          return change(
+            enq,
+            patch(checkout, {
+              head: event.head,
+              mergeBase: event.mergeBase,
+              latestHead,
+              updatedAt: event.at,
+            })
+          );
+        },
         "checkout.blocked": blockedDuring("remove"),
         "checkout.removed": ({ context }, enq) => {
           const checkout = need(context);

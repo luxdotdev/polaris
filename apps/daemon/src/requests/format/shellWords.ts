@@ -34,7 +34,8 @@ const single = (cursor: Cursor) => {
 
 const encoder = new TextEncoder();
 
-const utf8 = new TextDecoder();
+// A leading BOM is part of the word, as bash keeps it.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /** `\xHH`, `\nnn`, `\uHHHH` and `\UHHHHHHHH`: the digits, their radix and what they make. */
 const NUMERIC = [
@@ -79,7 +80,8 @@ const ansi = (cursor: Cursor) => {
   const bytes: Array<number> = [];
 
   for (; cursor.at < cursor.text.length; cursor.at++) {
-    const char = cursor.text[cursor.at]!;
+    // A whole code point: a surrogate half alone would encode as U+FFFD.
+    const char = String.fromCodePoint(cursor.text.codePointAt(cursor.at)!);
 
     if (char === "'") {
       cursor.at++;
@@ -89,8 +91,10 @@ const ansi = (cursor: Cursor) => {
 
     const escape = char === "\\" ? ansiEscape(cursor.text.slice(cursor.at + 1)) : undefined;
 
-    if (escape === undefined) bytes.push(...encoder.encode(char));
-    else {
+    if (escape === undefined) {
+      bytes.push(...encoder.encode(char));
+      cursor.at += char.length - 1;
+    } else {
       bytes.push(...escape.bytes);
       cursor.at += escape.length;
     }

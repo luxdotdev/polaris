@@ -165,7 +165,8 @@ const takeCodeUnits = (s: string, max: number): string => {
 
 /**
  * A single path segment derived from an id (ids are opaque strings), one-to-one:
- * `[A-Za-z0-9._-]` stay, anything else (and a leading dot) becomes `%XX` per UTF-8 byte.
+ * `[A-Za-z0-9._-]` stay, anything else (and a leading dot or `_`) becomes `%XX` per UTF-8 byte.
+ * Leading `_` names (like `_pending`) stay reserved for the store's own folders.
  */
 const segment = (id: string): string => {
   if (id === "") return "%";
@@ -173,7 +174,7 @@ const segment = (id: string): string => {
   let out = "";
 
   for (const c of id) {
-    const keep = /^[A-Za-z0-9_-]$/.test(c) || (c === "." && out !== "");
+    const keep = /^[A-Za-z0-9-]$/.test(c) || ((c === "." || c === "_") && out !== "");
 
     out += keep
       ? c
@@ -506,11 +507,12 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
         try: async () => {
           const owner = join(root, segment(sessionId));
           const legacy = join(root, legacySegment(sessionId));
+          const reserved = legacy === join(root, PENDING_DIR);
 
           // A folder may hold another id's attachments (the legacy name was shared), so match the id.
           for (const dir of settled([
             ...(await listDirs(owner)),
-            ...(legacy === owner ? [] : await listDirs(legacy)),
+            ...(legacy === owner || reserved ? [] : await listDirs(legacy)),
           ])) {
             const meta = await readMeta(dir);
             const ours = meta === null ? dirname(dir) === owner : meta.sessionId === sessionId;

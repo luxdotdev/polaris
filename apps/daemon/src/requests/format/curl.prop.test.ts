@@ -211,3 +211,46 @@ test.each(["a\\\nb", "a\\\r\nb", "\\\n"])(
     roundTrip({ method: "POST", url: "https://api.test/x", headers: [], body });
   }
 );
+
+// RV-FX (ENG-1448): curl's default form Content-Type, and ANSI-C words over whole code points.
+
+test.each([
+  ["-d a=1", [{ name: "Content-Type", value: "application/x-www-form-urlencoded" }]],
+  ["--data-urlencode a=1", [{ name: "Content-Type", value: "application/x-www-form-urlencoded" }]],
+  ["-H 'content-type: text/plain' -d a=1", [{ name: "content-type", value: "text/plain" }]],
+  ["-H 'Content-Type:' -d a=1", []],
+  [
+    "-H 'X-Empty;' -d a=1",
+    [
+      { name: "X-Empty", value: "" },
+      { name: "Content-Type", value: "application/x-www-form-urlencoded" },
+    ],
+  ],
+])("curl … %s sends the headers curl does", (options, headers) => {
+  expect(parsedOk(`curl https://api.test/x ${options}`).headers).toEqual(headers);
+});
+
+const wideChar = gen.constantFrom("a", " ", "é", "😀", "𝄞", "\u{10FFFF}", "﻿");
+
+const wideWord = gen
+  .tuple(gen.bool(), gen.array(wideChar, { minLength: 0, maxLength: 8 }))
+  .map(([bom, cs]) => `${bom ? "﻿" : ""}${cs.join("")}`);
+
+propTest(
+  "a $'…' word keeps non-BMP characters and a leading BOM as written",
+  property(wideWord, (word) => {
+    expect(shellWords(`$'${word}'`), "ansi-c-literal-roundtrip").toEqual([word]);
+  })
+);
+
+propTest(
+  "parseCurl(formatCurl(r)) round-trips a body and header values with non-BMP characters",
+  property(wideWord, wideWord, (body, value) => {
+    roundTrip({
+      method: "POST",
+      url: "https://api.test/x",
+      headers: [{ name: "X-Wide", value: value.replace(/^\s+/, "") }],
+      body,
+    });
+  })
+);

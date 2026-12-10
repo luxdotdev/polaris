@@ -8,6 +8,7 @@ type Act =
   | { op: "overlap-warm"; key: string; otherKey: string; failHolder: boolean }
   | { op: "interrupt-holder"; key: string }
   | { op: "interrupt-waiter"; key: string }
+  | { op: "interrupt-entering"; key: string; yields: number }
   | { op: "overlap-cold"; keys: ReadonlyArray<string>; failFirst: boolean };
 
 interface Overlap {
@@ -22,6 +23,7 @@ interface Snap {
   readonly completed: number;
   readonly failed: number;
   readonly otherRanWhileHeld: number;
+  readonly heldLocks: number;
 }
 
 interface Reply {
@@ -194,6 +196,22 @@ function createLockHarness() {
       return { ok, count: 1 };
     });
 
+  // Cancelled as it takes the lock, after `yields` turns: an idle target must keep no lock.
+  const runInterruptEntering = (key: string, yields: number): Effect.Effect<Reply> =>
+    Effect.gen(function* () {
+      const write = Effect.sync(() => enter(key, false)).pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.ensuring(Effect.sync(() => leave(key)))
+      );
+
+      const writer = yield* Effect.forkChild(lock(key, write));
+
+      for (let i = 0; i < yields; i++) yield* Effect.yieldNow;
+      yield* Fiber.interrupt(writer);
+
+      return { ok: true, count: 1 };
+    });
+
   const run = (action: Act): Promise<Reply> => {
     let program: Effect.Effect<Reply>;
 
@@ -207,6 +225,8 @@ function createLockHarness() {
       program = runInterruptHolder(action.key);
     } else if (action.op === "interrupt-waiter") {
       program = runInterruptWaiter(action.key);
+    } else if (action.op === "interrupt-entering") {
+      program = runInterruptEntering(action.key, action.yields);
     } else {
       program = Effect.all(
         action.keys.map((key, index) => settleWork(key, action.failFirst && index === 0, true)),
@@ -228,6 +248,7 @@ function createLockHarness() {
     completed,
     failed,
     otherRanWhileHeld,
+    heldLocks: lock.held(),
   });
 
   return { sched, run, snap };
@@ -271,6 +292,9 @@ export default test<Act, State, { locks: typeof locksHost }>({
       choice<Act>({ op: "overlap-warm", key: "a", otherKey: "b", failHolder: true }, 2),
       choice<Act>({ op: "interrupt-holder", key: "a" }, 2),
       choice<Act>({ op: "interrupt-waiter", key: "a" }, 2),
+      ...[0, 1, 2, 3, 5].map((yields) =>
+        choice<Act>({ op: "interrupt-entering", key: "a", yields })
+      ),
       choice<Act>({ op: "overlap-cold", keys: ["a", "a"], failFirst: false }, 2),
       choice<Act>({ op: "overlap-cold", keys: ["a", "a", "a"], failFirst: true }),
       choice<Act>({ op: "overlap-cold", keys: ["a", "b"], failFirst: false }),
@@ -289,6 +313,8 @@ export default test<Act, State, { locks: typeof locksHost }>({
       } else {
         w.state.expectedCompleted += 3;
       }
+    } else if (action.op === "interrupt-entering") {
+      // Its write counts as neither completed nor failed.
     } else if (action.op === "interrupt-holder" || action.op === "interrupt-waiter") {
       w.state.expectedCompleted += 1;
     } else if (action.failFirst) {
@@ -328,6 +354,7 @@ export default test<Act, State, { locks: typeof locksHost }>({
     );
 
     expect(snap.active, "no-leaked-active-after-quiet").toEqual({});
+    expect(snap.heldLocks, "idle-targets-retain-no-lock").toEqual(0);
     expect(snap.completed, "completed-count").toEqual(w.state.expectedCompleted);
     expect(snap.failed, "failed-count").toEqual(w.state.expectedFailed);
     expect(snap.otherRanWhileHeld, "distinct-keys-do-not-block").toEqual(w.state.expectedCrossKey);

@@ -467,10 +467,14 @@ export class BrowserHosting extends Context.Service<
      * Waits out the gap between a connection's `browser.host` arriving and its handler registering.
      * The check and the waiter happen in one step, so a register between them can't be missed.
      */
-    const awaitRegistered = (connectionId: number) =>
-      Effect.suspend(() =>
-        registrations.has(connectionId) ? Effect.void : waitForRegistration(connectionId)
-      );
+    const awaitRegistered = (connectionId: number): Effect.Effect<Registration, Unsupported> =>
+      Effect.suspend(() => {
+        const registration = registrations.get(connectionId);
+
+        return registration === undefined
+          ? waitForRegistration(connectionId)
+          : Effect.succeed(registration);
+      });
 
     const waitForRegistration = (connectionId: number) => {
       const waiter = Deferred.makeUnsafe<Registration>();
@@ -495,7 +499,6 @@ export class BrowserHosting extends Context.Service<
         }),
         // A Client that claimed without registering, then cancelled or dropped, must not leak its waiter.
         Effect.onInterrupt(() => forget),
-        Effect.asVoid,
         Effect.withSpan("BrowserHosting.awaitRegistered")
       );
     };
@@ -507,22 +510,30 @@ export class BrowserHosting extends Context.Service<
         if (!(yield* isHostable(sessionId)))
           return yield* new NotFound({ what: "session", id: sessionId });
 
-        yield* awaitRegistered(connectionId);
+        const registration = yield* awaitRegistered(connectionId);
 
         // The session can be archived while the registration wait is in flight; re-check it.
         if (!(yield* isHostable(sessionId)))
           return yield* new NotFound({ what: "session", id: sessionId });
 
-        // Bound a connection's claims so a Client cannot grow `claims` without limit.
-        if (
-          claims.get(sessionId) !== connectionId &&
-          claimCount(connectionId) >= MAX_CLAIMS_PER_CONNECTION
-        )
-          return yield* new NotFound({ what: "browser claim slot", id: sessionId });
+        // The commit point: synchronous, and the registration must still be the live one.
+        yield* Effect.suspend((): Effect.Effect<void, NotFound | Unsupported> => {
+          if (registration.closed || registrations.get(connectionId) !== registration)
+            return Effect.fail(new Unsupported({ capability: "browser.host" }));
 
-        claims.set(sessionId, connectionId);
-        // The claim changes effective hosting: whoever held it before loses its streams.
-        reconcile();
+          // Bound a connection's claims so a Client cannot grow `claims` without limit.
+          if (
+            claims.get(sessionId) !== connectionId &&
+            claimCount(connectionId) >= MAX_CLAIMS_PER_CONNECTION
+          )
+            return Effect.fail(new NotFound({ what: "browser claim slot", id: sessionId }));
+
+          claims.set(sessionId, connectionId);
+          // The claim changes effective hosting: whoever held it before loses its streams.
+          reconcile();
+
+          return Effect.void;
+        });
       }),
       awaitingClaims: (connectionId) => awaitingRegistration.get(connectionId)?.size ?? 0,
       release: (connectionId, sessionId) =>

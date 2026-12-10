@@ -79,6 +79,10 @@ const ANSI_PARTS = [
   "\\7",
   "\\cA",
   "\\\n",
+  "😀",
+  "\uFEFF",
+  "\\xef\\xbb\\xbf",
+  "\\xf0\\x9f\\x98\\x80",
 ];
 
 const MODERN_PARTS = ["\\u0042", "\\u", "\\U0001F600", "\\uD800", "\\c?"];
@@ -126,6 +130,9 @@ test.each([
   "$'\\101\\1012'",
   "$'a\\cAb'",
   "$'\\e\\q\\x\\xg'",
+  "$'😀a𝄞'",
+  "$'\uFEFFa'",
+  "$'\\xef\\xbb\\xbfa'",
 ])("shellWords splits %p as bash does", (cmd) => {
   expect(shellWords(cmd)).toEqual(bashSplit(cmd));
 });

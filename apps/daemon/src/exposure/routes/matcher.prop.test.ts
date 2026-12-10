@@ -2,10 +2,14 @@ import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { pathToRegexp } from "path-to-regexp";
+import { sourceCovers } from "./config.ts";
 import { anyOf, routeCoverage } from "./coverage.ts";
 import { pathMatcher } from "./matcher.ts";
 
-/** Next.js middleware compilation (`tryToParsePath` -> `new RegExp(tokensToRegexp(tokens).source)`). */
+/**
+ * The bare source as path-to-regexp compiles it. Next.js also validates the source and widens it
+ * (transport forms, `basePath`, locales); `nextWidened` and `sourceCovers` cover that step.
+ */
 function compileNext(matcher: string): RegExp | null {
   try {
     return new RegExp(pathToRegexp(matcher).source);
@@ -202,4 +206,52 @@ test("the exclusion form needs the leading slash", () => {
 test("a path with a character Next.js treats specially is unknown", () => {
   for (const path of ["/team?x", "/team#x", "/a\nb"])
     expect(pathMatcher("/:id")(path), path).toBe("unknown");
+});
+
+/** As `getMiddlewareMatchers` widens a source with no `basePath` or `i18n`: data prefix, transport suffix. */
+function nextWidened(source: string): RegExp | null {
+  if (!source.startsWith("/")) return null;
+  const suffix = source === "/" ? "(/?index|/?index\\.json|/?index\\.rsc)?" : "{(\\.json|\\.rsc)}?";
+
+  return compileNext(`/:nextData(_next/data/[^/]{1,})?${source}${suffix}`);
+}
+
+const widenedRoute = gen.oneOf(
+  routeGen,
+  gen.constantFrom(
+    "/[slug]",
+    "/index",
+    "/index.json",
+    "/team.json",
+    "/team/a.rsc",
+    "/_next/data/[b]/team.json"
+  )
+);
+
+const widenedConcrete = (route: string) => [
+  ...sampleConcretePaths(route),
+  ...(route === "/[slug]" ? ["/index", "/team"] : []),
+];
+
+propTest(
+  "sourceCovers never says no where Next.js's widened matcher runs",
+  property(gen.oneOf(matcherGen, gen.constant("/")), widenedRoute, (matcher, route) => {
+    const cov = sourceCovers(matcher)(route);
+    const oracle = nextWidened(matcher);
+
+    if (cov !== "no" || oracle === null) return;
+
+    for (const concrete of widenedConcrete(route))
+      expect(oracle.test(concrete), `widened-miss:${matcher}:${route}:${concrete}`).toBe(false);
+  })
+);
+
+test.each([
+  ["/", "/[slug]"],
+  ["/", "/index"],
+  ["/team", "/team.json"],
+  ["team", "/team"],
+  ["x".repeat(4097), "/team"],
+])("sourceCovers(%p) on %p is unknown, not no", (matcher, route) => {
+  expect(sourceCovers(matcher)(route)).toBe("unknown");
 });
