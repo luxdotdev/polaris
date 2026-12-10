@@ -445,3 +445,30 @@ test("write-redaction-e-string-continuation", () => {
   const sql = "UPDATE users SET note = E'a'\n'\\'' , password = $1 --'\n WHERE id = $2";
   assertPgRedactionMatchesAst(sql, ["hunter2", 7]);
 });
+
+test("write-redaction-credential-table-hides-every-binding (V-269)", () => {
+  const cases: ReadonlyArray<readonly [string, ReadonlyArray<DataValue>]> = [
+    ["INSERT INTO api_tokens (user_id, value) VALUES ($1, $2)", [7, "tok-live-9f8e7d"]],
+    ["INSERT INTO secrets (name, value) VALUES ($1, $2)", ["stripe", "whsec-live-123"]],
+    ["UPDATE user_passwords SET hash = $1 WHERE user_id = $2", ["bcrypt-hash", 7]],
+    ["UPDATE credentials SET data = $1 WHERE id = $2", ["cred-blob-1", 7]],
+    ["DELETE FROM password_resets WHERE code = $1", ["reset-code-1"]],
+  ];
+
+  for (const [sql, params] of cases)
+    expect(writeParams(writePlan(sql, PG_SOURCE, PG_MODE), PG_MODE, params, []), sql).toEqual(
+      params.map(() => "[redacted]")
+    );
+
+  const ordinary = writePlan("UPDATE sessions SET seen = $1 WHERE id = $2", PG_SOURCE, PG_MODE);
+
+  expect(writeParams(ordinary, PG_MODE, [1, 2], [])).toEqual([1, 2]);
+});
+
+test("write-redaction-credential-column-names (V-226)", () => {
+  for (const column of ["recovery_codes", "session_id", "dsn", "database_url", "hash", "cvv"])
+    expect(credentialColumn(column), column).toBe(true);
+
+  for (const column of ["name", "seen_at", "user_id", "status"])
+    expect(credentialColumn(column), column).toBe(false);
+});

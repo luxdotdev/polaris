@@ -12,6 +12,7 @@ import {
   type QueryResult,
   type TableDetail,
 } from "@polaris/protocol";
+import { redactText } from "@polaris/client/redact";
 import { credentialHead } from "../../secrets/credentialNames.ts";
 
 export const DATA_TEXT_LIMIT = 16_000;
@@ -41,7 +42,8 @@ export const safeDataText = (value: string, known: Known = []): string => {
     ""
   );
 
-  const escaped = scrubCredentials(stripped, known)
+  // The shared shapes: `DB_PASSWORD=`, `"apiKey":`, Bearer tokens, PEM keys, `ALTER USER … PASSWORD`.
+  const escaped = redactText(scrubCredentials(stripped, known))
     .replace(/\r/g, "\\r")
     .replace(/\n/g, "\\n")
     .replace(/\t/g, "\\t");
@@ -58,15 +60,17 @@ const clip = (value: string) =>
     ? `${value.slice(0, CLIP)}…(+${value.length - CLIP} chars)`
     : value;
 
-const stripControls = (text: string) => stripVTControlCharacters(text).replace(/\p{Cc}/gu, "");
+const stripControls = (text: string) =>
+  stripVTControlCharacters(text).replace(/[\p{Cc}\p{Cf}]/gu, "");
 
-/** A key is sensitive by name, raw or stripped, or when it holds a known secret. */
+/** A key is sensitive by name (raw, stripped of invisibles, or of separators) or by a known secret. */
 const isSensitive = (key: string, known: Known) => {
   const stripped = stripControls(key);
 
   return (
     credentialHead(key) ||
     credentialHead(stripped) ||
+    credentialHead(stripped.replace(/[^\p{L}\p{N}_]/gu, "")) ||
     safeDataText(key, known) !== safeDataText(key)
   );
 };

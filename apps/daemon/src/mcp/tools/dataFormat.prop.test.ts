@@ -239,3 +239,62 @@ test("dataFormat-compound-credential-columns (V-233)", () => {
     token_count: 3,
   });
 });
+
+test("dataFormat-credential-column-names (V-233)", () => {
+  const secretColumns = [
+    "tokens",
+    "api_keys",
+    "authentication_string",
+    "secret_key_base",
+    "private_key_pem",
+    "password_plain",
+    "token_plaintext",
+    "session_id",
+    "hash",
+    "recovery_codes",
+    "access_key_id",
+    "dsn",
+  ];
+
+  for (const column of secretColumns)
+    expect(dataValue("cell-value-9f8e", column), column).toBe("[redacted]");
+
+  for (const column of ["file_hash", "user_id", "max_tokens", "token_count", "key", "name"])
+    expect(dataValue("cell-value-9f8e", column), column).toBe("cell-value-9f8e");
+});
+
+test("dataFormat-keys-with-invisible-or-dotted-separators-are-sensitive", () => {
+  expect(dataValue({ "pass​word": "a1", "pass.word": "b2", "api.key": "c3", note: "d4" })).toEqual({
+    "pass​word": "[redacted]",
+    "pass.word": "[redacted]",
+    "api.key": "[redacted]",
+    note: "d4",
+  });
+});
+
+test("dataFormat-credential-shapes-in-cell-text (V-271)", () => {
+  const cases: ReadonlyArray<readonly [string, string]> = [
+    ["DB_PASSWORD=hunter2pw", "hunter2pw"],
+    ["SMTP_PASSWORD: hunter2pw", "hunter2pw"],
+    ["client_secret=cs-live-abcdef123456", "cs-live-abcdef123456"],
+    ['{"access_token":"ya29.a0AfH6SMBx","expires":3600}', "ya29.a0AfH6SMBx"],
+    ['{"apiKey":"k-live-abcdef123456"}', "k-live-abcdef123456"],
+    ["AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY", "wJalrXUtnFEMIK7MDENG"],
+    [
+      "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456",
+      "eyJhbGciOiJIUzI1NiJ9",
+    ],
+    ["ALTER USER app PASSWORD 'hunter2pw'", "hunter2pw"],
+    ["refresh_token=1//0gabcdef", "0gabcdef"],
+    ["x-api-key: k-live-abcdef123456", "k-live-abcdef123456"],
+  ];
+
+  for (const [cell, credential] of cases) {
+    const out = dataValue(cell, "config");
+
+    expect(JSON.stringify(out), cell).not.toContain(credential);
+    expect(JSON.stringify(out), cell).toContain("[redacted]");
+  }
+
+  expect(dataValue("retries=3 timeout=30s", "config")).toBe("retries=3 timeout=30s");
+});
