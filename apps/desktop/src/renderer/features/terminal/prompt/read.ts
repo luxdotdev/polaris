@@ -1,5 +1,6 @@
 /** Reads the command line at a prompt out of the xterm buffer, after the OSC 133;B position. */
 import type { IBuffer } from "@xterm/xterm";
+import { isGhostAfterCursor } from "./ghost.ts";
 
 /** A buffer cell: `line` is absolute (scrollback included), `col` zero-based. */
 export interface CellPosition {
@@ -123,6 +124,30 @@ const reportedLastRow = (buffer: IBuffer, start: CellPosition, text: string): nu
   return null;
 };
 
+/** The report, when the drawn line is it plus text after a cursor at its end: ghost text. */
+const reportBeforeGhost = (drawn: BufferLine | null, report: BufferLine) =>
+  drawn !== null &&
+  report.cursor === codePoints(report.text) &&
+  drawn.cursor === report.cursor &&
+  drawn.text.length > report.text.length &&
+  drawn.text.startsWith(report.text);
+
+/** The drawn line up to the cursor when what follows it looks like ghost text. */
+const withoutGhost = (buffer: IBuffer, cols: number, read: BufferLine | null) => {
+  if (read === null || read.cursor === 0) return read;
+  let before = "";
+  let points = 0;
+
+  for (const char of read.text) {
+    if (points++ === read.cursor) break;
+    before += char;
+  }
+
+  return isGhostAfterCursor(buffer, cols, codePoints(read.text) - read.cursor)
+    ? { text: before, cursor: read.cursor }
+    : read;
+};
+
 /** Prefer the rendered input; a report can explain otherwise ambiguous row boundaries. */
 export const readBufferLine = (
   buffer: IBuffer,
@@ -133,10 +158,18 @@ export const readBufferLine = (
   const last = logicalRows(buffer, start.line);
   const drawn = readRows(buffer, cols, start, last);
 
-  if (report === null || report.text === drawn?.text) return drawn;
+  if (report === null) return withoutGhost(buffer, cols, drawn);
+
+  if (report.text === drawn?.text) return drawn;
+
+  if (reportBeforeGhost(drawn, report)) return report;
 
   if (report.text.includes("\n")) return drawn ?? report;
   const end = reportedLastRow(buffer, start, report.text);
 
-  return end !== null && end > last ? readRows(buffer, cols, start, end) : drawn;
+  return withoutGhost(
+    buffer,
+    cols,
+    end !== null && end > last ? readRows(buffer, cols, start, end) : drawn
+  );
 };

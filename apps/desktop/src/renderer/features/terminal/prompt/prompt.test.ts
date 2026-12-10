@@ -204,6 +204,84 @@ describe("the prompt reader", () => {
   });
 });
 
+const sgr = (codes: string) => `${ESC}[${codes}m`;
+
+/** A prompt with `typed` at the cursor and `after` drawn in `style` after it. */
+const drawnAfter = (typed: string, style: string, after: string) =>
+  `${mark("A")}$ ${mark("B")}${typed}${sgr(style)}${after}${sgr("0")}${left(after.length)}`;
+
+describe("autosuggestion ghost text", () => {
+  test("zsh: a report ending at the cursor makes the rest ghost text, whatever its colour", async () => {
+    const t = terminal();
+
+    await t.write(`${drawnAfter('ls "rea', "36;4", 'dme.md"')}${report(7, 'ls "rea')}`);
+
+    expect(t.reading()).toMatchObject({ atPrompt: true, line: 'ls "rea', cursor: 7 });
+  });
+
+  test.each([
+    ["fish 3's default 555 on 256 colours", "38;5;240"],
+    ["fish 3's default 555 in true colour", "38;2;85;85;85"],
+    ["fish's brblack", "90"],
+    ["zsh-autosuggestions' fg=8", "38;5;8"],
+    ["a dim style", "2"],
+  ])("without a report, %s after the cursor is ghost text", async (_, style) => {
+    const t = terminal();
+
+    await t.write(drawnAfter('ls "rea', style, 'dme.md"'));
+
+    expect(t.reading()).toMatchObject({ atPrompt: true, line: 'ls "rea', cursor: 7 });
+  });
+
+  test.each([
+    ["the default colour", "0"],
+    ["a non-grey highlight", "36"],
+    ["light grey", "38;2;220;220;220"],
+  ])("real text after the cursor in %s stays mid-word", async (_, style) => {
+    const t = terminal();
+
+    await t.write(drawnAfter('ls "rea', style, 'dme.md"'));
+
+    expect(t.reading()).toMatchObject({ line: 'ls "readme.md"', cursor: 7 });
+  });
+
+  test("grey text after the cursor in the style before it stays mid-word", async () => {
+    const t = terminal();
+
+    await t.write(`${mark("A")}$ ${mark("B")}${sgr("90")}# a comment${sgr("0")}${left(3)}`);
+
+    expect(t.reading()).toMatchObject({ line: "# a comment", cursor: 8 });
+  });
+
+  test("grey text after the cursor in two styles stays mid-word", async () => {
+    const t = terminal();
+
+    await t.write(
+      `${mark("A")}$ ${mark("B")}ls ${sgr("90")}rea${sgr("2")}dme${sgr("0")}${left(6)}`
+    );
+
+    expect(t.reading()).toMatchObject({ line: "ls readme", cursor: 3 });
+  });
+
+  test("a report of the whole drawn line keeps grey text after the cursor", async () => {
+    const t = terminal();
+
+    await t.write(`${drawnAfter('ls "rea', "90", 'dme.md"')}${report(7, 'ls "readme.md"')}`);
+
+    expect(t.reading()).toMatchObject({ line: 'ls "readme.md"', cursor: 7 });
+  });
+
+  test("ghost text wrapping to the next row is left out", async () => {
+    const t = terminal(12);
+
+    await t.write(
+      `${mark("A")}$ ${mark("B")}cat ${sgr("90")}a-long-file-name${sgr("0")}${ESC}[1;7H`
+    );
+
+    expect(t.reading()).toMatchObject({ line: "cat ", cursor: 4 });
+  });
+});
+
 const recordedMarks = (raw: string) =>
   raw.replace(
     new RegExp(`(${ESC}\\](?:133|6973);[^${BEL}]*)${BEL}`, "g"),

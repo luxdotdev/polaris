@@ -5,6 +5,7 @@
  * ↑ history recall edits the recalled line, mid-word offers nothing, a quoted
  * file gets no space, and after `cd` the new folder's files are offered from Shell Integration's
  * own report, while an OSC 7 a background job prints at the prompt doesn't count (V-159).
+ * Grey autosuggestion ghost text after the cursor doesn't make the cursor mid-word.
  */
 import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
@@ -42,7 +43,20 @@ writeFileSync(join(workspace, "nested", "notes.txt"), "notes\n");
 writeFileSync(join(userData, "settings.json"), JSON.stringify({ welcomeSeen: true }));
 
 // Only a neutral prompt, so screenshots show no real user or machine; the keymap stays stock.
-writeFileSync(join(profile, ".zshrc"), "PS1='%1~ %# '\n");
+// The widget draws ghost text as zsh-autosuggestions does (POSTDISPLAY, fg=8), for `cat "rea` only.
+writeFileSync(
+  join(profile, ".zshrc"),
+  [
+    "PS1='%1~ %# '",
+    "autoload -Uz add-zle-hook-widget",
+    "_smoke_ghost() {",
+    `  if [[ $BUFFER == 'cat "rea' && $CURSOR == $#BUFFER ]]; then POSTDISPLAY='dme.md"'; else POSTDISPLAY=''; fi`,
+    '  region_highlight=("$#BUFFER $(( $#BUFFER + $#POSTDISPLAY )) fg=8")',
+    "}",
+    "add-zle-hook-widget line-pre-redraw _smoke_ghost",
+    "",
+  ].join("\n")
+);
 
 // Stock zsh: HOME is the profile, so no user rc and the default emacs keymap.
 console.log("… starting the Daemon");
@@ -192,6 +206,19 @@ const flow = async (page: Page, name: string, first: boolean) => {
     (await lastRow(page, id)).endsWith('ls "readme.md')
   );
   step(`${name}: readme.md offered, and inserted inside the quote with no space`);
+  await clearLine(page);
+
+  // Grey ghost text after the cursor isn't typed input: the cursor is still at the word's end.
+  await page.keyboard.type('cat "rea');
+  await until("the ghost text drawn", async () =>
+    (await lastRow(page, id)).endsWith('cat "readme.md"')
+  );
+  await until("readme.md offered beside ghost text", async () =>
+    (await options(page)).join().includes("readme.md")
+  );
+  await page.screenshot({ path: join(out, `${name}-1b-ghost-text.png`) });
+  step(`${name}: with ghost text 'dme.md"' after the cursor, readme.md is still offered`);
+  await page.keyboard.press("Escape");
   await clearLine(page);
 
   // After `cd`, the new folder's files come from Shell Integration's own report of the cwd.
