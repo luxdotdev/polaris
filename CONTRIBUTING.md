@@ -120,7 +120,7 @@ On a pull request, CI selects by what the change affects (`turbo query affected`
 | Job | Runs on | Runs on a pull request when |
 |---|---|---|
 | Lint (format, ratchet, quarantine), typecheck, licences, scripts, release signer | Linux, once | always |
-| Windows platform checks: the remote-only client's tests (`tooling/ci/windows-client-tests.txt`), scripts typecheck | Windows | always |
+| Windows platform checks: the client tests listed in `tooling/ci/windows-client-tests.txt`, scripts typecheck | Windows | always |
 | Tests, both tiers | Ubuntu: the affected packages. Windows: the daemon's suite | the daemon or another package is affected |
 | Spec replays | Ubuntu | `@polaris/spec` is affected |
 | Quint spec and trace validation | Ubuntu | `packages/spec/`, `apps/daemon/src/engine/`, `store/` or `verification/`, or `packages/client/src/resume.ts` changed |
