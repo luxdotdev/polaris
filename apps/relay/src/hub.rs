@@ -46,7 +46,7 @@ impl<E: Endpoint> Hub<E> {
         let address = endpoint.address();
 
         if let Some(previous) = self.online.remove(&address) {
-            self.unlist(address);
+            self.went_offline(address, previous.role());
             previous.replace();
         }
 
@@ -67,8 +67,12 @@ impl<E: Endpoint> Hub<E> {
 
         let address = endpoint.address();
         self.online.remove(&address);
+        self.went_offline(address, endpoint.role());
+    }
 
-        if endpoint.role() == Role::Host {
+    /// Announces that the party at `address`, already out of `online`, has gone.
+    fn went_offline(&mut self, address: Address, role: Role) {
+        if role == Role::Host {
             self.unlist(address);
         } else {
             self.announce_to_hosts(address, false);
@@ -94,7 +98,11 @@ impl<E: Endpoint> Hub<E> {
 
         for device in before.iter().filter(|device| !after.contains(*device)) {
             self.forget(address, *device);
-            self.announce(address, *device, false);
+
+            // An offline device was already announced gone, or never announced at all.
+            if self.endpoint(device, Role::Device).is_some() {
+                self.announce(address, *device, false);
+            }
         }
 
         for device in after.iter().filter(|device| !before.contains(*device)) {
@@ -298,11 +306,14 @@ mod tests {
 
         hub.attach(fresh.clone(), &[]);
         assert_eq!(heard(&stale), [presence(&host.address, true), "replaced".to_owned()]);
+        // The host hears the old connection go before the new one comes, so it drops its sessions.
+        let (gone, back) = (presence(&stale.address, false), presence(&stale.address, true));
+        assert_eq!(heard(&host), [gone, back]);
 
         // The replaced socket closing must not take the new one offline.
         hub.detach(&stale);
         assert!(routes(&hub, &host, &fresh));
-        assert!(heard(&host).iter().all(|message| !message.contains("false")));
+        assert_eq!(heard(&host), Vec::<String>::new());
     }
 
     #[test]
@@ -606,11 +617,7 @@ mod prop_tests {
         .check();
     }
 
-    // known bug: hub-presence-does-not-alternate (ENG-1441)
-    // Replay: PBT_REPLAY=tpbt1_VFBCVAEAule8LYQoadwSAAEAAAUAAQQAAAIAAAIAAQIAAAUAAAQAAQIAAQIAAQQAAAIAAQIAAAUAAQQAAAIAAAIAAAIADwAAEgEAEgIABQMBBAQCAwEEAQIFBwMGBgQHBQEJAwIJAgIMBQMNBAQOAwEQAV2mkNE cargo test hub::prop_tests::hub_presence_messages_strictly_alternate
-    // Also fails when unlinking an offline device (host hears online:false without prior online:true).
     #[tear_pbt::test]
-    #[ignore = "known bug: hub-presence-does-not-alternate (ENG-1441)"]
     fn hub_presence_messages_strictly_alternate() {
         property(r#gen::vec(gen_op(), 1..=25), |_cx, ops| {
             let mut hub = Hub::default();
@@ -641,10 +648,7 @@ mod prop_tests {
         .check();
     }
 
-    // known bug: hub-role-flip-missing-offline-presence (ENG-1441)
-    // Replay: PBT_REPLAY=tpbt1_VFBCVAEAvtVGr0LB-vYSAAEAAAUAAAQAAQIAAQIAAgQAAAIAAQIAAAUAAgQAAAIAAAIAAQIAAAUAAgQAAQIAAAIAAAIADwAAEgEAEgIABwMBBgQCBQEEAwIEAgIHBQMIBAQJAwELAQIMBQMNBAQOAwEQAfE_LxI cargo test hub::prop_tests::hub_presence_view_matches_routability
     #[tear_pbt::test]
-    #[ignore = "known bug: hub-role-flip-missing-offline-presence (ENG-1441)"]
     fn hub_presence_view_matches_routability() {
         property(r#gen::vec(gen_op(), 1..=25), |_cx, ops| {
             let mut hub = Hub::default();
@@ -678,9 +682,7 @@ mod prop_tests {
         .check();
     }
 
-    // Direct repro for known bug: hub-role-flip-missing-offline-presence (ENG-1441)
     #[test]
-    #[ignore = "known bug: hub-role-flip-missing-offline-presence (ENG-1441)"]
     fn repro_device_replaced_by_host_never_notifies_listing_host_offline() {
         let mut hub = Hub::default();
         let host = Arc::new(RecordingEndpoint {
@@ -710,9 +712,7 @@ mod prop_tests {
         assert_eq!(*host.messages.lock().unwrap(), vec![presence(&as_device.address, false)]);
     }
 
-    // Direct repro for known bug: hub-presence-does-not-alternate (ENG-1441)
     #[test]
-    #[ignore = "known bug: hub-presence-does-not-alternate (ENG-1441)"]
     fn repro_unlinking_offline_device_sends_spurious_offline_presence() {
         let mut hub = Hub::default();
         let host = Arc::new(RecordingEndpoint {

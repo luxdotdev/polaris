@@ -277,10 +277,7 @@ fn live_keys_of_and_single_timer_invariants_hold() {
     .check();
 }
 
-// known bug: live-alert-drops-alerting-host-slice (ENG-1441)
-// Replay: PBT_REPLAY=tpbt1_VFBCVAEAGeOsu9zqQhEdAAEABggAAQIAAAIAAQIAAAgAAAIAAAIAAQIAAQgAAAIAAAIAAQIAAggAAAIAAAIAAQIAAwgAAAIAAAIAAQIABAgAAAIAAAIAAQIABQgAAAIAAQIAAAIAEAAAHQEAHQIABAQBAwIEBAQFAwIIBAQJAwIMBAQNAwIQBAQRAwIUBAQVAwIYBAQZAwf-1oc cargo test live::prop_tests::live_alert_update_always_includes_alerting_host_slice
 #[tear_pbt::test]
-#[ignore = "known bug: live-alert-drops-alerting-host-slice (ENG-1441)"]
 fn live_alert_update_always_includes_alerting_host_slice() {
     let put_op =
         r#gen::tuple((r#gen::u8_range(0..=(HOSTS - 1)), r#gen::bool(), r#gen::bool_with_prob(0.3)))
@@ -319,9 +316,7 @@ fn live_alert_update_always_includes_alerting_host_slice() {
     .check();
 }
 
-// Direct repro for known bug: live-alert-drops-alerting-host-slice (ENG-1441)
 #[test]
-#[ignore = "known bug: live-alert-drops-alerting-host-slice (ENG-1441)"]
 fn repro_resting_host_alert_past_six_hosts_omits_alerting_slice() {
     let mut live = Activities::new(test_limits());
     for h in 0..6u8 {
@@ -361,10 +356,8 @@ fn repro_resting_host_alert_past_six_hosts_omits_alerting_slice() {
     );
 }
 
-// Direct repro for known bug: live-alert-drops-alerting-host-slice (ENG-1441)
 // Even an active 7th host's Needs You alert is dropped when 6 lower-address hosts are active.
 #[test]
-#[ignore = "known bug: live-alert-drops-alerting-host-slice (ENG-1441)"]
 fn repro_active_seventh_host_alert_omits_alerting_slice() {
     let mut live = Activities::new(test_limits());
     for h in 0..6u8 {
