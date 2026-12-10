@@ -183,20 +183,20 @@ propTest(
   )
 );
 
-// Known lexer bugs vs real Postgres (libpg-query); pinned as test.failing until fixed.
+// Regressions for lexer gaps vs real Postgres (libpg-query), ENG-1454.
 
-test.failing("known bug: pg-non-ascii-e-string", () => {
+test("pg-non-ascii-e-string", () => {
   assertPgGuardAgrees("SELECT \u00e9E'\\'; SELECT pg_terminate_backend(1) -- '");
 });
 
-test.failing("known bug: pg-backtick-treated-as-quote", () => {
+test("pg-backtick-treated-as-quote", () => {
   assertPgGuardAgrees("SELECT `1; SELECT pg_terminate_backend(1) -- `");
 });
 
-test.failing("known bug: pg-non-ascii-dollar-tag", () => {
+test("pg-non-ascii-dollar-tag", () => {
   assertPgGuardAgrees("SELECT $é$'$é$; SELECT pg_terminate_backend(1) -- '");
 });
 
-test.failing("known bug: pg-cr-line-comment", () => {
+test("pg-cr-line-comment", () => {
   assertPgGuardAgrees("SELECT 1 -- a\r; SELECT pg_terminate_backend(1)");
 });

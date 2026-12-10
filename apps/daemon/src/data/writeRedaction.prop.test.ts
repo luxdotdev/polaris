@@ -271,22 +271,22 @@ propTest(
   )
 );
 
-// Known write-redaction credential leaks; pinned as test.failing until fixed.
+// Regressions for write-redaction credential leaks, ENG-1455.
 
-test.failing("known bug: write-redaction-multi-digit-param", () => {
+test("write-redaction-multi-digit-param", () => {
   const sql =
     "UPDATE users SET c1=$1,c2=$2,c3=$3,c4=$4,c5=$5,c6=$6,c7=$7,c8=$8,c9=$9,password=$10 WHERE id=$1";
 
   assertPgRedactionMatchesAst(sql, [1, 2, 3, 4, 5, 6, 7, 8, 9, "SUPERSECRET"]);
 });
 
-test.failing("known bug: write-redaction-insert-array-comma", () => {
+test("write-redaction-insert-array-comma", () => {
   assertPgRedactionMatchesAst("INSERT INTO users (tags, password) VALUES (ARRAY[1, 2], $1)", [
     "SUPERSECRET",
   ]);
 });
 
-test.failing("known bug: write-redaction-update-tuple-set", () => {
+test("write-redaction-update-tuple-set", () => {
   assertPgRedactionMatchesAst("UPDATE users SET (v, password) = ($1, $2) WHERE id = $3", [
     1,
     "SUPERSECRET",
@@ -294,7 +294,7 @@ test.failing("known bug: write-redaction-update-tuple-set", () => {
   ]);
 });
 
-test.failing("known bug: write-redaction-mysql-qualified-column", () => {
+test("write-redaction-mysql-qualified-column", () => {
   const mode: LexicalMode = { engine: "mysql", sqlMode: "" };
   const source = makeSource("mysql");
   const plan = writePlan("UPDATE users SET users.password = ? WHERE id = ?", source, mode);
