@@ -277,6 +277,9 @@ const make = Effect.gen(function* () {
 
         if (fetched === null) return;
 
+        // A Remove queued during the fetch: leave Git where the recorded head says it is.
+        if ((yield* store.model).reviewCheckouts.get(checkoutId)?.state !== "fetching") return;
+
         const refused = yield* placeWorktree(
           checkout,
           workspace,

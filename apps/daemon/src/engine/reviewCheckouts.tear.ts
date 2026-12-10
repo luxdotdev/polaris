@@ -53,6 +53,7 @@ interface App {
     readonly worktree: boolean;
     readonly dirty: boolean;
     readonly reviewedRef: string | null;
+    readonly gitHead: string | null;
   };
 }
 
@@ -90,6 +91,8 @@ interface Snap {
   readonly worktree: boolean;
   readonly dirty: boolean;
   readonly reviewedRef: string | null;
+  /** The commit the fake worktree really has checked out. */
+  readonly gitHead: string | null;
 }
 
 const runIn = <A, E>(app: App, effect: Effect.Effect<A, E, Env>): Promise<A> =>
@@ -174,6 +177,7 @@ const daemon = host<App, Act, Reply, Snap>({
     let worktree = false;
     let dirty = false;
     let reviewedRef: string | null = null;
+    let gitHead: string | null = null;
     let cmdSeq = 0;
 
     const fakeGit = Layer.succeed(ReviewCheckoutGit)({
@@ -191,24 +195,28 @@ const daemon = host<App, Act, Reply, Snap>({
           );
         }),
       pinCommits: () => Effect.die(new Error("unused in reviewCheckouts.tear")),
-      ensure: () =>
+      ensure: (input) =>
         Effect.sync(() => {
           worktree = true;
           dirty = false;
+          gitHead = input.head;
         }),
-      inspect: () =>
+      // As git does, commits past the recorded head count as local ones.
+      inspect: (_path, head) =>
         Effect.sync(() => ({
           present: worktree,
           dirtyPaths: dirty ? ["feature.txt"] : [],
-          localCommits: 0,
+          localCommits: worktree && gitHead !== head ? 1 : 0,
         })),
       move: (input) =>
         Effect.sync(() => {
           if (input.discardChanges) dirty = false;
+          gitHead = input.head;
         }),
       remove: () =>
         Effect.sync(() => {
           worktree = false;
+          gitHead = null;
           dirty = false;
           reviewedRef = null;
         }),
@@ -334,6 +342,7 @@ const daemon = host<App, Act, Reply, Snap>({
         worktree,
         dirty,
         reviewedRef,
+        gitHead,
       }),
     };
   },
@@ -411,6 +420,7 @@ const daemon = host<App, Act, Reply, Snap>({
       worktree: git.worktree,
       dirty: git.dirty,
       reviewedRef: git.reviewedRef,
+      gitHead: git.gitHead,
     };
   },
   close: async (app) => {
@@ -434,7 +444,7 @@ const checkRemoveOutcome = (snap: Snap) => {
 
   if (snap.state === "blocked" && snap.blockedDuring === "remove" && !snap.dirty) {
     assert(
-      snap.blockedTag !== "FetchFailed",
+      snap.blockedTag !== "FetchFailed" && snap.blockedTag !== "LocalCommits",
       "no-spurious-remove-block",
       `Clean checkout blocked during remove with ${snap.blockedTag}`
     );
@@ -541,6 +551,10 @@ export default test<Act, ModelState, { readonly daemon: typeof daemon }>({
 
     if (snap.state === "blocked") {
       checkBlockedDuring(snap, w.state.lastOp);
+    }
+
+    if (snap.worktree && !snap.pendingFetch && snap.state !== "fetching") {
+      expect(snap.head, "recorded-head-is-git-head").toEqual(snap.gitHead);
     }
 
     if (snap.state === "absent" && !snap.pendingReviewed) {
