@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AgentSession,
   ApprovalRequest,
+  DomainEvent,
   ModelId,
   RequestId,
   SessionId,
+  SessionStreamItem,
   Subagent,
   SubagentId,
   SubagentSource,
@@ -11,8 +14,18 @@ import {
   TurnItem,
   TurnTrigger,
 } from "@polaris/protocol";
-import { turnWith } from "../../../store/fixtures.testing.ts";
-import type { TurnView } from "../../../store/sessionModel.ts";
+import {
+  envelope,
+  seq,
+  session as sessionFixture,
+  turnWith,
+} from "../../../store/fixtures.testing.ts";
+import { asPlain } from "../../../store/plain.ts";
+import {
+  applySessionItems,
+  emptySessionModel,
+  type TurnView,
+} from "../../../store/sessionModel.ts";
 import { triggerPhrase } from "./background.ts";
 import { conversationRows, type Folds } from "./conversation.ts";
 import { openQuestion } from "./intent.ts";
@@ -198,5 +211,81 @@ describe("its Approval in the parent", () => {
   test("is answered on the Subagent's session, and its question on its card, not the composer", () => {
     expect(approvalSession(request(), parent)).toBe(child);
     expect(openQuestion([request("question")])).toBeNull();
+  });
+});
+
+describe("a Polaris Subagent's report shows once (ENG-1426)", () => {
+  const S = SessionStreamItem.cases;
+  const E = DomainEvent.cases;
+  const event = (n: number, e: DomainEvent) => S.Event.make({ envelope: envelope(n, e) });
+
+  /** Its own feed: a working note, then its final message, folded as the Desktop App folds it. */
+  const ownFeed = (final: string) => {
+    const turn = turnWith({ id: TurnId.make("c0"), sessionId: child, prompt: "Review it" });
+
+    const items = [
+      TurnItem.cases.AssistantMessage.make({ id: "m0", text: "Reading parser.ts" }),
+      TurnItem.cases.AssistantMessage.make({ id: "m1", text: final }),
+    ];
+
+    return applySessionItems(emptySessionModel, [
+      S.Snapshot.make({
+        sequence: seq(1),
+        session: new AgentSession({ ...asPlain(sessionFixture), id: child }),
+        turns: [],
+        pendingApprovals: [],
+      }),
+      S.Synchronized.make({ sequence: seq(1) }),
+      event(2, E.TurnStarted.make({ turn })),
+      ...items.map((item, n) =>
+        event(
+          3 + n,
+          E.TurnItemCompleted.make({ sessionId: child, turnId: turn.id, item, subagentId: null })
+        )
+      ),
+      event(5, E.TurnEnded.make({ turn: turnWith({ ...asPlain(turn), status: "completed" }) })),
+    ]).turns;
+  };
+
+  /** The parent's roster row as the Daemon projects it: the final message, cut at 16,000. */
+  const projected = (final: string) => {
+    const ended = new Subagent({
+      ...asPlain(subagent(polaris, "completed")),
+      endedAt: at,
+      report: final.slice(0, 16_000),
+    });
+
+    return applySessionItems(emptySessionModel, [
+      S.Snapshot.make({
+        sequence: seq(1),
+        session: new AgentSession({ ...asPlain(sessionFixture), id: parent }),
+        turns: [],
+        pendingApprovals: [],
+      }),
+      S.Synchronized.make({ sequence: seq(1) }),
+      event(
+        2,
+        E.TurnStarted.make({ turn: turnWith({ id: TurnId.make("t0"), sessionId: parent }) })
+      ),
+      event(3, E.SubagentStarted.make({ subagent: subagent(polaris) })),
+      event(4, E.SubagentEnded.make({ subagent: ended })),
+    ]).turns[0]?.subagents[0];
+  };
+
+  test.each([
+    ["a short final message", "Error paths are fine.\n"],
+    ["a final message past the Daemon's cut", `Findings:\n${"x".repeat(20_000)}`],
+  ])("%s is the report, not also the transcript's last message", (_, final) => {
+    const row = projected(final);
+
+    if (row === undefined) throw new Error("the roster row didn't fold");
+    const card = polarisCard(row, ownFeed(final));
+
+    const shown = card.entries.flatMap((e) =>
+      e.kind === "item" && "text" in e.item ? [e.item.text] : []
+    );
+
+    expect(card.report).toBe(final.slice(0, 16_000));
+    expect(shown).toEqual(["Reading parser.ts"]);
   });
 });
