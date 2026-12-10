@@ -99,44 +99,48 @@ export function* encodeBlob(blobId: string, bytes: Uint8Array): Generator<Uint8A
   }
 }
 
+/** Frames up to this size (any blob chunk) get their buffer up front; larger ones as bytes arrive. */
+const EAGER_FRAME_BYTES = BLOB_CHUNK_BYTES + 1024;
+
 /**
  * Incremental decoder: feed arbitrary byte chunks, get whole frames back.
  *
- * A frame split across chunks is copied once, into a buffer of exactly its size,
- * as its pieces arrive. A blob frame inside one chunk has its bytes copied out.
- * Nothing aliases the caller's chunk once `push` returns, so it may reuse it.
+ * A frame split across chunks is copied as its pieces arrive: straight into a
+ * buffer of its size when it is at most EAGER_FRAME_BYTES, so a header never
+ * reserves more than that before its bytes come. A blob frame inside one chunk
+ * has its bytes copied out. Nothing aliases the caller's chunk once `push`
+ * returns, so the caller may reuse it.
  */
 export class FrameDecoder {
   /** Header bytes of a frame whose length is not known yet. */
   private readonly head = new Uint8Array(4);
   private headFill = 0;
-  /** The frame being assembled from several chunks, once its length is known. */
-  private frame: Uint8Array | null = null;
+  /** Size of the frame being assembled from several chunks (header included); 0 when none. */
+  private total = 0;
   private fill = 0;
+  /** Its buffer, for a frame of at most EAGER_FRAME_BYTES. */
+  private frame: Uint8Array | null = null;
+  /** Its pieces (copies), for a larger frame. */
+  private pieces: Array<Uint8Array> = [];
 
   push(chunk: Uint8Array): Array<Frame> {
     const frames: Array<Frame> = [];
     let at = 0;
 
     while (at < chunk.byteLength) {
-      if (this.frame === null) {
-        if (this.headFill === 0 && chunk.byteLength - at >= 4) {
-          const length = frameLength(chunk, at);
+      if (this.total === 0 && this.headFill === 0 && chunk.byteLength - at >= 4) {
+        const length = frameLength(chunk, at);
 
-          if (chunk.byteLength - at - 4 >= length) {
-            frames.push(decodeBody(chunk[at + 4], chunk.subarray(at + 5, at + 4 + length), true));
-            at += 4 + length;
-            continue;
-          }
-
-          this.frame = new Uint8Array(4 + length);
-        } else {
-          at = this.takeHead(chunk, at);
+        if (chunk.byteLength - at - 4 >= length) {
+          frames.push(decodeBody(chunk[at + 4], chunk.subarray(at + 5, at + 4 + length), true));
+          at += 4 + length;
           continue;
         }
+
+        this.start(4 + length);
       }
 
-      at = this.fillFrame(this.frame, chunk, at, frames);
+      at = this.total === 0 ? this.takeHead(chunk, at) : this.fillFrame(chunk, at, frames);
     }
 
     return frames;
@@ -146,6 +150,11 @@ export class FrameDecoder {
     return this.headFill + this.fill;
   }
 
+  private start(total: number): void {
+    this.total = total;
+    this.frame = total <= EAGER_FRAME_BYTES ? new Uint8Array(total) : null;
+  }
+
   /** Gathers a header split across chunks; once whole, starts the frame it sizes. */
   private takeHead(chunk: Uint8Array, at: number): number {
     const n = Math.min(4 - this.headFill, chunk.byteLength - at);
@@ -153,29 +162,31 @@ export class FrameDecoder {
     this.headFill += n;
 
     if (this.headFill === 4) {
-      this.frame = new Uint8Array(4 + frameLength(this.head, 0));
-      this.frame.set(this.head);
-      this.fill = 4;
       this.headFill = 0;
+      this.start(4 + frameLength(this.head, 0));
+      this.append(this.head);
     }
 
     return at + n;
   }
 
-  /** Copies what `chunk` has of the frame being assembled; emits it once whole. */
-  private fillFrame(
-    frame: Uint8Array,
-    chunk: Uint8Array,
-    at: number,
-    frames: Array<Frame>
-  ): number {
-    const n = Math.min(frame.byteLength - this.fill, chunk.byteLength - at);
-    frame.set(chunk.subarray(at, at + n), this.fill);
-    this.fill += n;
+  private append(piece: Uint8Array): void {
+    if (this.frame === null) this.pieces.push(piece.slice());
+    else this.frame.set(piece, this.fill);
+    this.fill += piece.byteLength;
+  }
 
-    if (this.fill === frame.byteLength) {
-      this.frame = null;
+  /** Copies what `chunk` has of the frame being assembled; emits it once whole. */
+  private fillFrame(chunk: Uint8Array, at: number, frames: Array<Frame>): number {
+    const n = Math.min(this.total - this.fill, chunk.byteLength - at);
+    this.append(chunk.subarray(at, at + n));
+
+    if (this.fill === this.total) {
+      const frame = this.frame ?? concat(this.pieces);
+      this.total = 0;
       this.fill = 0;
+      this.frame = null;
+      this.pieces = [];
       frames.push(decodeBody(frame[4], frame.subarray(5), false));
     }
 

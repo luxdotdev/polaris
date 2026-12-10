@@ -175,3 +175,23 @@ test("wire-incoming-blob-buffer-is-not-aliased", async () => {
 
   expect(got, "wire-blob-unchanged").toEqual(new Uint8Array(16).fill(0x2a));
 });
+
+// A frame over one blob chunk is gathered piece by piece, each piece copied as it arrives.
+test("split-frame-over-a-blob-chunk-decodes-and-is-not-aliased", () => {
+  const text = "x".repeat(1024 * 1024);
+  const bytes = encodeJsonFrame(text);
+  const decoder = new FrameDecoder();
+  const cuts = [3, 300_000, 700_000, bytes.byteLength];
+  const frames: Array<Frame> = [];
+  let from = 0;
+
+  for (const cut of cuts) {
+    const chunk = bytes.slice(from, cut);
+    frames.push(...decoder.push(chunk));
+    chunk.fill(0xff);
+    from = cut;
+  }
+
+  expect(frames, "large-split-frame").toEqual([{ kind: "json", text }]);
+  expect(decoder.pendingBytes, "large-no-pending-bytes").toBe(0);
+});
