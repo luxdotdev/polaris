@@ -12,6 +12,7 @@ import type {
   SessionState,
 } from "@polaris/protocol";
 import type { ReactNode } from "react";
+import { approvalKey, hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { useShownApproval } from "../../../shell/approvalInView.ts";
 import {
   ApprovalCard,
@@ -429,17 +430,17 @@ const Question = ({ request, ctx }: { request: ApprovalRequest; ctx: RowContext 
   const now = useNow(60_000);
   const views = questionViews(request);
   const key = uiKey(ctx.diff.hostKey, ctx.diff.sessionId);
-  const progress = questionProgress(useSessionUi(key), request.id);
+  const progress = questionProgress(useSessionUi(key), request);
 
   return (
     <QuestionCard
-      key={request.id}
+      key={approvalKey(request)}
       data-testid="question"
       harness={ctx.harness ?? ""}
       age={age(request.openedAt, now)}
       questions={questionSteps(views)}
       {...(progress === null ? {} : { progress })}
-      onProgressChange={(next) => setQuestionProgress(key, request.id, next)}
+      onProgressChange={(next) => setQuestionProgress(key, request, next)}
       onAnswer={(picks, typed) => ctx.onRespond(request, answerDecision(views, picks, typed))}
     />
   );
@@ -465,7 +466,7 @@ const Secret = ({
 
   return (
     <SecretCard
-      key={request.id}
+      key={approvalKey(request)}
       request={request}
       who={
         approvalAsker(request) ??
@@ -495,7 +496,7 @@ const DataApproval = ({
 
   return (
     <DataSourceApprovalCard
-      key={request.id}
+      key={approvalKey(request)}
       hostKey={hostKey}
       request={request}
       target={target}
@@ -566,8 +567,8 @@ const DataWriteApproval = ({
 };
 
 /** The card's box, which ⌘⇧A looks at to answer the approval in view. */
-const ShownApproval = ({ requestId, children }: { requestId: string; children: ReactNode }) => (
-  <div ref={useShownApproval(requestId)} data-approval-id={requestId}>
+const ShownApproval = ({ approval, children }: { approval: string; children: ReactNode }) => (
+  <div ref={useShownApproval(approval)} data-approval-id={approval}>
     {children}
   </div>
 );
@@ -788,7 +789,7 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
       );
     case "approval":
       return (
-        <ShownApproval requestId={row.request.id}>
+        <ShownApproval approval={hostApprovalKey(ctx.diff.hostKey, row.request)}>
           <SubagentApprovalTag request={row.request} roster={ctx.subagents} harness={ctx.harness}>
             <Approval request={row.request} settled={row.settled} wrote={row.wrote} ctx={ctx} />
           </SubagentApprovalTag>

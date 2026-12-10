@@ -2,6 +2,7 @@
  * A Data Source's pending approval as Data's connection card shows it: the same card the
  * conversation shows, answered through RespondToApproval, so either place settles both.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { ApprovalRequest, DataSource, SessionId } from "@polaris/protocol";
 import { useMemo } from "react";
 import { useApp } from "../../../shell/hooks.ts";
@@ -60,7 +61,7 @@ export const PendingDataApproval = ({
 
   return (
     <DataSourceApprovalCard
-      key={request.id}
+      key={hostApprovalKey(hostKey, request)}
       hostKey={hostKey}
       request={request}
       target={target}

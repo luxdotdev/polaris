@@ -3,6 +3,7 @@
  * agent's Send to a Remote Origin. The conversation and Requests show the same card; answering in
  * either goes through RespondToApproval and settles both.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { ApprovalDecision, ApprovalRequest, OriginApproval } from "@polaris/protocol";
 import { useShownApproval } from "../../../shell/approvalInView.ts";
 import { decide as send } from "../../needs-you/respond.ts";
@@ -49,9 +50,10 @@ export const OriginApprovalCard = ({
   turn,
   hostLabel,
 }: OriginApprovalCardProps) => {
-  const scope = useOriginApprovalScope(request.id, neededScope(target));
-  const decided = useDecidedHere(request.id);
-  const shownRef = useShownApproval(request.id);
+  const key = hostApprovalKey(hostKey, request);
+  const scope = useOriginApprovalScope(key, neededScope(target));
+  const decided = useDecidedHere(key);
+  const shownRef = useShownApproval(key);
 
   const decide = (decision: ApprovalDecision) =>
     void send({ hostKey, sessionId: request.sessionId, request }, decision);
@@ -72,7 +74,7 @@ export const OriginApprovalCard = ({
         options={originScopes(target)}
         value={scope}
         disabled={decided !== null}
-        onChange={(s) => setOriginApprovalScope(request.id, s)}
+        onChange={(s) => setOriginApprovalScope(key, s)}
       />
       <ApprovalNote>{originNote(target)}</ApprovalNote>
     </ApprovalFrame>

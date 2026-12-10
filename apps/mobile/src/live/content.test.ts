@@ -119,6 +119,28 @@ describe("a Host's slice", () => {
     });
   });
 
+  test("a projected child request names the parent and keeps the child as its answer target", () => {
+    const [slice] = slicesOf([
+      host("a", [
+        snapshot({
+          sessions: [
+            summary(session({ id: "parent", state: "needs-you", title: "Release" }), [
+              commandApproval("child", "r1", "cd /code/polaris && bun test"),
+            ]),
+          ],
+        }),
+      ]),
+    ]);
+
+    expect(slice?.need).toMatchObject({
+      sessionId: "child",
+      session: "Release",
+      harness: "Claude Code",
+      requestId: "r1",
+      line: "cd /code/polaris && bun test",
+    });
+  });
+
   test("a command's own cd goes from the takeover, so what it runs shows", () => {
     const [slice] = slicesOf([
       host("a", [

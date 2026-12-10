@@ -8,6 +8,7 @@ import {
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
+import { asPlain } from "../../../store/plain.ts";
 import { approval, turnWith } from "../../../store/fixtures.testing.ts";
 import type { LiveItem, SubagentView, TurnView } from "../../../store/sessionModel.ts";
 import {
@@ -319,6 +320,21 @@ describe("conversation rows", () => {
     expect(rows.map((r) => r.kind)).toEqual(["prompt", "approval"]);
   });
 
+  test("two owners with the same request id both have an approval row", () => {
+    const child = new ApprovalRequest({
+      ...asPlain(approval),
+      sessionId: SessionId.make("child"),
+      turnId: TurnId.make("child-turn"),
+      title: "Subagent approval",
+    });
+
+    const rows = conversationRows({ turns: [view(0, [])], approvals: [approval, child] });
+    const cards = rows.filter((row) => row.kind === "approval");
+
+    expect(cards.map((row) => row.request.title)).toEqual([approval.title, child.title]);
+    expect(new Set(cards.map((row) => row.key)).size).toBe(2);
+  });
+
   test.each([
     ["Saved. The secret is in /tmp/s, readable by your commands for 24 hours.", "provided"],
     ["The user declined.\nCarry on without it.", "declined"],
@@ -370,7 +386,9 @@ describe("conversation rows", () => {
       settledSecrets: [{ request, outcome: "declined" }],
     });
 
-    expect(seen.filter((r) => r.kind === "approval").map((r) => r.key)).toEqual(["approval:r1"]);
+    expect(seen.filter((r) => r.kind === "approval").map((r) => r.request.id)).toEqual([
+      request.id,
+    ]);
     expect(
       conversationRows({ turns: [view(0, [asked("running")])], approvals: [] }).map((r) => r.kind)
     ).not.toContain("approval");
@@ -418,7 +436,7 @@ describe("conversation rows", () => {
     /** Item ids, Subagents and approval keys, in row order. */
     const keyed = (rows: ReadonlyArray<Row>) =>
       rows.flatMap((r) => {
-        if (r.kind === "approval") return [r.key];
+        if (r.kind === "approval") return [`approval:${r.request.id}`];
 
         if (r.kind !== "item") return [];
 

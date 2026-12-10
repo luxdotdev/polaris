@@ -1,3 +1,4 @@
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import "../../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../../app/slots.tsx";
@@ -67,7 +68,10 @@ describe("which other requests an approval here answers", () => {
 
     expect(coveredPending("remote", pending, { decided: {}, grants })).toEqual([]);
     expect(
-      coveredPending("local", pending, { decided: { [request.id]: "denied" }, grants })
+      coveredPending("local", pending, {
+        decided: { [hostApprovalKey("local", request)]: "denied" },
+        grants,
+      })
     ).toEqual([]);
   });
 });

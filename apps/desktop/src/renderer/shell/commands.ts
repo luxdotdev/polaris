@@ -139,7 +139,7 @@ export const shellCommands = ({
 
   const inView = () => {
     const s = selected();
-    const request = s === null ? null : approvalInView(s.entry.pendingApprovals);
+    const request = s === null ? null : approvalInView(s.hostKey, s.entry.pendingApprovals);
 
     return s === null || request === null
       ? null

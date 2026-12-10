@@ -2,6 +2,7 @@
  * Answering from the inbox, hover cards and notifications: RespondToApproval, Continue, Retry
  * and Take back, dispatched like the conversation does, with the refusal shown as a toast.
  */
+import { hostApprovalKey } from "../../../shared/approvalKey.ts";
 import type { ApprovalDecision, ApprovalRequest, RequestId, SessionId } from "@polaris/protocol";
 import { PixelHandIcon, showToast } from "@polaris/ui";
 import { createElement } from "react";
@@ -21,7 +22,7 @@ export interface RespondInput {
 }
 
 export const respond = async ({ hostKey, sessionId, requestId, decision }: RespondInput) => {
-  markAnswered(requestId);
+  markAnswered(hostApprovalKey(hostKey, { sessionId, id: requestId }));
 
   return send(
     hostKey,
@@ -48,7 +49,9 @@ export interface ApprovalTarget {
  * recording a Data Source Approval's decision for every view of it.
  */
 export const decide = async ({ hostKey, request }: ApprovalTarget, decision: ApprovalDecision) => {
-  noteDecision(request, decision);
+  const key = hostApprovalKey(hostKey, request);
+
+  noteDecision(key, request, decision);
 
   const sent = await respond({
     hostKey,
@@ -58,7 +61,7 @@ export const decide = async ({ hostKey, request }: ApprovalTarget, decision: App
   });
 
   if (sent) noteGrant(hostKey, request, decision);
-  else forgetDecision(request.id);
+  else forgetDecision(key);
 
   return sent;
 };
@@ -79,16 +82,17 @@ const toastWriteNotShown = (write: DataWrite) =>
  */
 export const approve = async (target: ApprovalTarget, remember = false, open?: () => void) => {
   const write = target.request.dataWrite;
+  const key = hostApprovalKey(target.hostKey, target.request);
 
-  if (write !== undefined && !isApprovalOnScreen(target.request.id)) {
+  if (write !== undefined && !isApprovalOnScreen(key)) {
     open?.();
 
-    if (!revealApproval(target.request.id) && open === undefined) toastWriteNotShown(write);
+    if (!revealApproval(key) && open === undefined) toastWriteNotShown(write);
 
     return false;
   }
 
-  return decide(target, allowFor(target.request, remember));
+  return decide(target, allowFor(key, target.request, remember));
 };
 
 /**
@@ -99,7 +103,7 @@ export const deny = async (target: ApprovalTarget, open?: () => void) => {
   if (target.request.dataWrite === undefined)
     return decide(target, Decisions.Deny({ reason: null }));
   open?.();
-  askDenyReason(target.request.id);
+  askDenyReason(hostApprovalKey(target.hostKey, target.request));
 
   return false;
 };

@@ -2,6 +2,7 @@
  * Once a target is approved here, other Agent Sessions still asking for it are answered too, so
  * none stays Needs You for what Data already shows approved (F3). Mounted once, with the inbox.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { ApprovalRequest } from "@polaris/protocol";
 import { useEffect } from "react";
 import { useStore } from "zustand";
@@ -27,7 +28,7 @@ export const useSettleCoveredApprovals = () => {
         decided,
         grants,
       }))
-        if (settleOnce(request.id))
+        if (settleOnce(hostApprovalKey(hostKey, request)))
           void decide({ hostKey, sessionId, request }, approveDecision("target"));
   }, [models, decided, grants]);
 };

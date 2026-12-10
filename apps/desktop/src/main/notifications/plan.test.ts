@@ -9,6 +9,7 @@ import { NOTIFICATION_BUTTONS, notificationHandlers } from "./actions.ts";
 import { emptyNotificationState, notificationKey, planNotifications } from "./plan.ts";
 
 const req = (requestId: string, kind: NeedsYouRequest["kind"] = "command"): NeedsYouRequest => ({
+  ownerSessionId: "a",
   requestId,
   kind,
   title: kind === "question" ? "Monthly or annually?" : "Run bun test",
@@ -41,6 +42,7 @@ const plan = (s: NeedsYouSummary, state = emptyNotificationState, windowFocused 
 describe("notification plan", () => {
   test("a Secret Request names its label only, with no buttons or reply", () => {
     const secret: NeedsYouRequest = {
+      ownerSessionId: "a",
       requestId: "r1",
       kind: "secret",
       title: "Tailscale auth key",
@@ -107,7 +109,16 @@ describe("notification plan", () => {
 
     expect(answered.close).toEqual([notificationKey("local", "a")]);
     expect(answered.show).toEqual([]);
-    expect([...answered.state.notified]).toEqual(["r2"]);
+    expect([...answered.state.notified]).toHaveLength(1);
+  });
+
+  test("a new owner with the same request id replaces the notification", () => {
+    const first = plan(summary([session("a", [req("r1")])]));
+    const child = { ...req("r1"), ownerSessionId: "child" };
+    const next = plan(summary([session("a", [child])]), first.state);
+
+    expect(next.show.map((n) => n.request.ownerSessionId)).toEqual(["child"]);
+    expect(plan(summary([session("a", [child])]), next.state).show).toEqual([]);
   });
 
   test("an Interrupted Turn (no requests) doesn't notify", () => {
@@ -117,7 +128,9 @@ describe("notification plan", () => {
 
 describe("notification actions", () => {
   const acted = (drive: (on: ReturnType<typeof notificationHandlers>) => void) => {
-    const content = plan(summary([session("a", [req("r1")])])).show[0]!;
+    const content = plan(summary([session("a", [{ ...req("r1"), ownerSessionId: "child" }])]))
+      .show[0]!;
+
     const actions: Array<NeedsYouAction> = [];
 
     drive(notificationHandlers(content, (a) => actions.push(a)));
@@ -127,7 +140,7 @@ describe("notification actions", () => {
 
   test("the buttons are Approve then Deny, and answer the notified request", () => {
     expect(NOTIFICATION_BUTTONS).toEqual(["Approve", "Deny"]);
-    const where = { hostKey: "local", sessionId: "a", requestId: "r1" };
+    const where = { hostKey: "local", sessionId: "a", ownerSessionId: "child", requestId: "r1" };
 
     expect(acted((on) => on.action(0))).toEqual([{ action: "approve", ...where }]);
     expect(acted((on) => on.action(1))).toEqual([{ action: "deny", ...where }]);
@@ -140,7 +153,7 @@ describe("notification actions", () => {
   });
 
   test("a request is answered once, however many presses arrive", () => {
-    const where = { hostKey: "local", sessionId: "a", requestId: "r1" };
+    const where = { hostKey: "local", sessionId: "a", ownerSessionId: "child", requestId: "r1" };
 
     const pressed = acted((on) => {
       on.action(0);

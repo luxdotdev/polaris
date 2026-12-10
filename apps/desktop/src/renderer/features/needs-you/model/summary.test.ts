@@ -255,7 +255,14 @@ describe("toSummary", () => {
     });
 
     expect(summary.sessions[0]?.requests).toEqual([
-      { requestId: "r1", kind: "secret", title: "Tailscale auth key", detail: null, options: [] },
+      {
+        ownerSessionId: request.sessionId,
+        requestId: "r1",
+        kind: "secret",
+        title: "Tailscale auth key",
+        detail: null,
+        options: [],
+      },
     ]);
   });
 });
