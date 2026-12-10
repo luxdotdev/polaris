@@ -2,7 +2,16 @@ import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { Result } from "../../../../shared/api.ts";
 import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
-import { emptyBook } from "../model/viewed.ts";
+import { emptyBook, pullFileViewed } from "../model/viewed.ts";
+import {
+  checkPending,
+  initialRound,
+  noteReply,
+  noteSent,
+  pendingValues,
+  type MarkEvent,
+  type RoundState,
+} from "./viewedModel.testing.ts";
 import { markPull, pendingKey, settlePull, viewedStore } from "./viewedStore.ts";
 
 const PULL_ID = "PR_7";
@@ -39,14 +48,14 @@ type Act =
 
 type Reply =
   | { kind: "clicked"; id: number; viewed: boolean }
-  | { kind: "answered"; id: number; viewed: boolean; ok: boolean }
+  | { kind: "answered"; id: number; ok: boolean }
   | { kind: "settled"; remote: boolean }
   | { kind: "stale" };
 
 interface Snap {
   pending: boolean | null;
+  /** What the Review shows, through the same `pullFileViewed` the file list uses. */
   shown: boolean;
-  remote: boolean;
   observedRemote: boolean;
   inFlightIds: number[];
 }
@@ -108,15 +117,16 @@ const viewed = host<ViewedApp, Act, Reply, Snap>({
 
     await call.done;
 
-    return { kind: "answered", id: call.id, viewed: call.viewed, ok: a.ok };
+    return { kind: "answered", id: call.id, ok: a.ok };
   },
   observe(app) {
     const pending = viewedStore.getState().pending.get(KEY) ?? null;
 
     return {
       pending,
-      shown: pending ?? app.observedRemote,
-      remote: app.remote,
+      shown:
+        pullFileViewed(app.observedRemote ? "viewed" : "unviewed", pending ?? undefined) ===
+        "viewed",
       observedRemote: app.observedRemote,
       inFlightIds: app.inFlight.map((call) => call.id),
     };
@@ -132,29 +142,30 @@ const viewed = host<ViewedApp, Act, Reply, Snap>({
   },
 });
 
-interface State {
-  lastClickId: number | null;
-  lastClickViewed: boolean | null;
-  lastClickStatus: "in-flight" | "accepted" | "refused" | null;
-  staleFailureAfterLatest: boolean;
-}
+const eventOf = (r: Reply): MarkEvent => {
+  switch (r.kind) {
+    case "clicked":
+      return { kind: "click", id: r.id, viewed: r.viewed };
+    case "answered":
+      return { kind: "markDone", id: r.id, ok: r.ok };
+    case "settled":
+      return { kind: "detail", rev: 0, viewed: r.remote };
+    case "stale":
+      return { kind: "none" };
+  }
+};
 
-export default test<Act, State, { viewed: typeof viewed }>({
+export default test<Act, RoundState, { viewed: typeof viewed }>({
   id: "review-viewed-store",
   maxSteps: 12,
   concurrency: 2,
   hosts: { viewed },
-  state: () => ({
-    lastClickId: null,
-    lastClickViewed: null,
-    lastClickStatus: null,
-    staleFailureAfterLatest: false,
-  }),
+  state: initialRound,
   choices(w): Choice<Act>[] {
     const out: Choice<Act>[] = [
       choice<Act>({ op: "click", viewed: true }, 2),
       choice<Act>({ op: "click", viewed: false }, 2),
-      choice<Act>({ op: "settle" }),
+      choice<Act>({ op: "settle" }, 2),
     ];
 
     for (let index = 0; index < w.snapshots.viewed.inFlightIds.length; index++) {
@@ -165,50 +176,21 @@ export default test<Act, State, { viewed: typeof viewed }>({
     return out;
   },
   act(w, a) {
+    noteSent(w.state);
     w.hosts.viewed.send(a);
   },
   reply(w, _sent, raw) {
     // SAFETY: the host's Reply union matches every return value of viewed.act.
-    const r = raw as Reply;
-
-    if (r.kind === "clicked") {
-      if (w.state.lastClickId === null || r.id > w.state.lastClickId) {
-        w.state.lastClickId = r.id;
-        w.state.lastClickViewed = r.viewed;
-        w.state.lastClickStatus = "in-flight";
-        w.state.staleFailureAfterLatest = false;
-      }
-
-      return;
-    }
-
-    if (r.kind === "answered") {
-      if (r.id === w.state.lastClickId) {
-        w.state.lastClickStatus = r.ok ? "accepted" : "refused";
-      } else if (!r.ok && w.state.lastClickId !== null && r.id < w.state.lastClickId) {
-        w.state.staleFailureAfterLatest = true;
-      }
-
-      return;
-    }
-
-    if (r.kind === "settled" && w.state.lastClickStatus === "accepted") {
-      w.state.lastClickStatus = null;
-    }
+    noteReply(w.state, eventOf(raw as Reply));
   },
   check(w) {
     const snap = w.snapshots.viewed;
+    const allowed = pendingValues(w.state);
 
-    if (w.state.lastClickStatus === "in-flight" && w.state.lastClickViewed !== null) {
-      expect(snap.shown, "shown-matches-in-flight-click").toEqual(w.state.lastClickViewed);
-    }
+    expect(w.state.buffer, "every-send-replied-by-quiet").toEqual([]);
 
-    if (w.state.lastClickStatus === "accepted" && w.state.lastClickViewed !== null) {
-      expect(snap.shown, "shown-matches-accepted-click").toEqual(w.state.lastClickViewed);
-    }
+    checkPending(snap.pending, allowed);
 
-    if (w.state.lastClickStatus === "refused" && snap.inFlightIds.length === 0) {
-      expect(snap.shown, "refused-reverts-to-remote").toEqual(snap.observedRemote);
-    }
+    expect(snap.shown, "shown-is-pending-else-detail").toEqual(snap.pending ?? snap.observedRemote);
   },
 });
