@@ -8,7 +8,8 @@ import {
   TurnId,
 } from "@polaris/protocol";
 import { request } from "../thread/daemon.testing.ts";
-import { stripOf } from "./strip.ts";
+import { computerUseView } from "../computerUse/approval.ts";
+import { questionLead, stripOf, type StripNotice } from "./strip.ts";
 
 const helper = (id: string, source: SubagentSource = SubagentSource.cases.Harness.make({})) =>
   new Subagent({
@@ -195,5 +196,35 @@ describe("a Secret Request in the strip", () => {
     expect(stripOf({ requests: [next], working: false, harness: "Codex", settled })?.settled).toBe(
       null
     );
+  });
+});
+
+describe("a Subagent's question and computer use name it, never the lead's Harness", () => {
+  const neon = { sessionId: SessionId.make("child"), name: "neon" };
+
+  const noticeOf = (fields: Parameters<typeof request>[0]): StripNotice | null | undefined =>
+    stripOf({ requests: [request(fields)], working: true, harness: "Claude Code" })?.notice;
+
+  const leadOf = (notice: StripNotice | null | undefined, header: string) =>
+    notice?.kind === "question" ? questionLead(header, notice.child) : null;
+
+  test.each([
+    [{ subagent: neon }, "", "neon asks · "],
+    [{ subagent: neon }, "Tokenizer", "neon · Tokenizer · "],
+    [{ subagentId: SubagentId.make("b") }, "", "A subagent asks · "],
+    [{}, "", "Asks · "],
+    [{}, "Tokenizer", "Tokenizer · "],
+  ])("question %j with header %j leads with %j", (fields, header, lead) => {
+    expect(leadOf(noticeOf({ kind: "question", ...fields }), header)).toBe(lead);
+  });
+
+  test.each([
+    [{ subagent: neon }, "neon · on Studio"],
+    [{}, "Claude Code · on Studio"],
+  ])("computer use %j says who: %j", (fields, who) => {
+    const notice = noticeOf({ kind: "headed-input", ...fields });
+    const asker = notice?.kind === "approval" ? notice.asker : "";
+
+    expect(computerUseView(request({ kind: "headed-input" }), asker, "Studio").who).toBe(who);
   });
 });

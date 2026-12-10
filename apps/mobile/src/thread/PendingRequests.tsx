@@ -28,6 +28,7 @@ import {
   COMPACT_TEXT_SCALE,
   EXPANDED_SHARE,
   noticesOf,
+  questionLead,
   type Strip,
   stripOf,
   type StripNotice,
@@ -239,7 +240,12 @@ const Permission = ({
   );
 };
 
-const Questions = ({ request, live, onRespond }: CardProps) => {
+const Questions = ({
+  request,
+  live,
+  onRespond,
+  child,
+}: CardProps & { readonly child: string | null }) => {
   const { colours } = useTheme();
   const [picks, setPicks] = useState<Picks>([]);
   const card = requestCard(request);
@@ -272,7 +278,7 @@ const Questions = ({ request, live, onRespond }: CardProps) => {
                 style={[styles.headline, { color: colours.needsYouText }]}
                 maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
               >
-                {question.header === "" ? "Asks · " : `${question.header} · `}
+                {questionLead(question.header, child)}
               </Text>
               {question.question}
             </Text>
@@ -448,7 +454,7 @@ const Notice = ({
 
   const body = Match.value(notice).pipe(
     Match.discriminatorsExhaustive("kind")({
-      question: () => <Questions {...card} />,
+      question: (question) => <Questions {...card} child={question.child} />,
       secret: (secret) => (
         <SecretCard
           request={request}
@@ -464,7 +470,7 @@ const Notice = ({
             request={request}
             hostId={props.host.hostId}
             host={props.host.name}
-            harness={harnessName(props.harness)}
+            harness={approval.asker}
             live={card.live}
             onReply={(reply) => card.onRespond(decisionOf(reply))}
           />
