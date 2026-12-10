@@ -66,6 +66,22 @@ const harness = () => {
     show("");
   };
 
+  /** Changes the drawn line without a frame, as a reading taken first by noteInput sees it. */
+  const draw = (line: string, cursor = codePointLength(line)) => {
+    reading = { atPrompt: true, line, cursor, anchor: { col: 2 + cursor, row: 3 } };
+  };
+
+  /** Keys typed but not echoed yet. */
+  const keys = (data: ReadonlyArray<string>) => {
+    for (const k of data) {
+      completion.noteKeystroke();
+      completion.noteInput(k);
+    }
+  };
+
+  /** Data with no key behind it: a paste, which never runs through onKey. */
+  const paste = (text: string) => completion.noteInput(`\x1b[200~${text}\x1b[201~`);
+
   const type = (data: string, echo: string) => {
     completion.noteKeystroke();
     completion.noteInput(data);
@@ -108,6 +124,9 @@ const harness = () => {
   return {
     completion,
     show,
+    draw,
+    keys,
+    paste,
     prompt,
     type,
     settle,
@@ -450,5 +469,179 @@ describe("authorship restarts on an emptied signed prompt", () => {
     await h.settle();
 
     expect(h.generated).toEqual([]);
+  });
+});
+
+describe("only the user's own keys restart authorship (ADR 0143, E5)", () => {
+  test("V-185: output that blanks a typed line doesn't restart it", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("echo ", "echo ");
+    h.show("");
+    h.type("git checkout m", "git checkout m");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("V-185: output that blanks a recalled line doesn't replay keys typed before it", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "rm -rf build");
+    h.keys("git checkout m".split(""));
+    h.show("");
+    h.show("git checkout m");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("V-187 (1): painted text cleared by output gives typed keys no credit", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.show("echo ");
+    h.keys("git checkout ma".split(""));
+    h.show("");
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("V-187 (2): an accept cancelled by Ctrl+C never matches later output", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("git che", "git che");
+    expect(h.key("Tab").taken).toBe(true);
+    h.keys(["m", "\x03"]);
+    h.show("");
+    h.show("git checkout m");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test.each([
+    ["a second Ctrl+U", "git log", 7, ["\x15", "\x15"]],
+    ["zsh's kill-whole-line mid-line", "git log", 3, ["\x15"]],
+  ] as const)(
+    "V-187 (3): %s leaves no credit for a later paste",
+    async (_name, recalled, cursor, clear) => {
+      const h = harness();
+
+      h.prompt();
+      h.completion.noteKeystroke();
+      h.completion.noteInput("\x1b[A");
+      h.show(recalled, cursor);
+      h.keys(clear);
+      h.show("");
+      h.paste("git checkout ma");
+      h.show("git checkout ma");
+      await h.settle();
+
+      expect(h.generated).toEqual([]);
+    }
+  );
+
+  test("V-188: a paste after Ctrl+U, before the empty line echoes, earns no credit", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "git log");
+    h.keys(["\x15"]);
+    h.paste("git checkout ma");
+    h.show("");
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("V-188: a paste with no key on a dirty prompt earns no credit when the line empties", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.show("x");
+    h.paste("git checkout ma");
+    h.show("");
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("V-186: a paste replayed from an emptied recalled line earns no credit", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "rm -rf build");
+    h.paste("git checkout m");
+    h.show("");
+    h.show("git checkout m");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  const typedBefore: ReadonlyArray<[string, ReadonlyArray<readonly [string, string]>]> = [
+    ["a fresh prompt", []],
+    [
+      "a recalled line emptied by Ctrl+U",
+      [
+        ["\x1b[A", "git log"],
+        ["\x15", ""],
+      ],
+    ],
+    [
+      "a typed line erased by Backspace",
+      [
+        ["a", "a"],
+        ["\x7f", ""],
+      ],
+    ],
+  ];
+
+  test.each(typedBefore)("a paste on %s earns no credit", async (_name, steps) => {
+    const h = harness();
+
+    h.prompt();
+
+    for (const [data, echo] of steps) h.type(data, echo);
+    h.paste("git checkout ma");
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("the first key typed as the emptied line is read still counts as the user's", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "git log");
+    h.keys(["\x15"]);
+    h.draw("");
+    let line = "";
+
+    for (const ch of "git checkout ma") h.type(ch, (line += ch));
+    await h.settle();
+
+    expect(h.names()).toContain("main");
+  });
+
+  test("keys typed with Ctrl+U before any echo replay from the empty line", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "git log");
+    h.keys(["\x15", ..."git checkout ma".split("")]);
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.names()).toContain("main");
   });
 });
