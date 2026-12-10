@@ -16,6 +16,7 @@ import { Effect, Predicate } from "effect";
 import { childStopPending, CHILD_STOP_PENDING } from "./session.childStop.ts";
 import { navigatedLeads } from "../constellation/navigator/budget.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
+import { SUBAGENT_CREATION_REFUSAL } from "../subagents/admission.ts";
 
 const SETTINGS_COMMANDS = new Set(["SetModel", "SetPermissionMode", "SetResumeAtReset"]);
 
@@ -235,7 +236,18 @@ const subagentControlRefusal = (model: ReadModel, parent: SessionId, command: Co
 const targetOf = ({ command }: SessionAction) =>
   command !== undefined && "sessionId" in command ? command.sessionId : null;
 
-/** Refusals no Grant Approval can lift: a session never raises a permission mode past its own. */
+export const subagentCreationRefusal = (
+  model: ReadModel,
+  caller: SessionId | undefined,
+  command: Command
+): string | null =>
+  caller !== undefined &&
+  (Predicate.isTagged(command, "StartSession") || Predicate.isTagged(command, "ForkSession")) &&
+  model.sessions.get(caller)?.session.subagent !== undefined
+    ? SUBAGENT_CREATION_REFUSAL
+    : null;
+
+/** Refusals no Grant Approval can lift (ADR 0119, ADR 0143). */
 export const sessionActionRefusal = (
   model: ReadModel,
   caller: SessionId,
@@ -245,6 +257,9 @@ export const sessionActionRefusal = (
   const own = model.sessions.get(caller)?.session.permissionMode;
 
   if (input.rpc !== "dispatch" || command === undefined || own === undefined) return null;
+  const creation = subagentCreationRefusal(model, caller, command);
+
+  if (creation !== null) return creation;
 
   const mode =
     Predicate.isTagged(command, "StartSession") || Predicate.isTagged(command, "SetPermissionMode")

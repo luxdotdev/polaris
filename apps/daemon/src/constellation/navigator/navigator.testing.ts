@@ -34,7 +34,10 @@ export const navigator = { kind: "session" as const, sessionId: NAV };
 
 export const commandId = (id: string) => CommandId.make(id);
 
-export const seedNavigator = Effect.fnUntraced(function* (harness: HarnessKind) {
+export const seedNavigator = Effect.fnUntraced(function* (
+  harness: HarnessKind,
+  patch: Pick<Partial<AgentSession>, "subagent"> = {}
+) {
   const store = yield* EventStore;
   yield* store.commit({
     commandId: commandId("seed"),
@@ -71,6 +74,7 @@ export const seedNavigator = Effect.fnUntraced(function* (harness: HarnessKind) 
             lastError: null,
             createdAt: AT,
             updatedAt: AT,
+            ...patch,
           }),
         }),
       ]),

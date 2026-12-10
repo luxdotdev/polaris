@@ -10,6 +10,7 @@ import {
 } from "@polaris/protocol";
 /** Every binding's history tools: `sessions`, `search_history`, `read_history` and `origins`. */
 import { Effect, Match, Schema, Struct } from "effect";
+import { ASK_PARENT_TO_START, SUBAGENT_CREATION_REFUSAL } from "../../subagents/admission.ts";
 import type { StartRefusal } from "../sessions/placement.ts";
 import { HistoryOutcome, sessionLine } from "../sessions/history.ts";
 import type { SessionTools } from "../sessions/index.ts";
@@ -87,8 +88,11 @@ const ACTION_FIX = {
 const actionRefusal = (
   verb: keyof typeof ACTION_FIX,
   error: CommandRejected | NotFound | NotGranted | StartRefusal
-) =>
-  Match.value(error).pipe(
+) => {
+  if ("reason" in error && error.reason === SUBAGENT_CREATION_REFUSAL)
+    return rejection("E-SUBAGENT-DEPTH", error.reason, ASK_PARENT_TO_START);
+
+  return Match.value(error).pipe(
     Match.tag("StartRefusal", ({ field, problem, expected }) =>
       rejection(
         "E-INPUT",
@@ -117,6 +121,7 @@ const actionRefusal = (
     ),
     Match.exhaustive
   );
+};
 
 const SESSION_REFERENCE =
   "A session is named by its id, a unique prefix of at least 6 characters of the part after session_ or ses_, or its exact title.";
@@ -124,7 +129,7 @@ const SESSION_REFERENCE =
 const DESCRIBE_SESSIONS = `List agent sessions on this Host, newest first: id, title, Harness, Session State, Turns. Read one with read_history; start, message or stop one with session_control. ${SESSION_REFERENCE}`;
 
 const DESCRIBE_CONTROL =
-  "Start, send to or stop an agent session on this Host. Use a Subagent for help inside this Turn and a Constellation for planned multi-part work. Start a session only when the user asks, the work needs another Workspace or Harness, or the user will carry it on. Starts use your Workspace and Host session defaults unless overridden. Start where: cwd (a directory in a Workspace or one of its Worktrees: the session runs in that Worktree), placement (NewWorktree, or ExistingWorktree by path), workspaceId (an id or name). The result says where it runs and what to call next. send and stop take the session's full id (sessions lists them). Grant Approvals and the Starter budget apply.";
+  "Start, send to or stop an agent session on this Host. Use a Subagent for help inside this Turn and a Constellation for planned multi-part work. Start a session only when the user asks, the work needs another Workspace or Harness, or the user will carry it on. Starts use your Workspace and Host session defaults unless overridden. Start where: cwd (a directory in a Workspace or one of its Worktrees: the session runs in that Worktree), placement (NewWorktree, or ExistingWorktree by path), workspaceId (an id or name). The result says where it runs and what to call next. send and stop take the session's full id (sessions lists them). Grant Approvals and the Starter budget apply. A Polaris Subagent can't start sessions; ask the parent's agent.";
 
 const controlCommands = defineCommands(DaemonRpcs)
   .filter((command) => ["session.start", "session.send", "session.stop"].includes(command.name))

@@ -52,6 +52,7 @@ import {
   wakingBudgetRefusal,
   remoteAgentRefusal,
   subagentActionRefusal,
+  subagentCreationRefusal,
   subagentTurnRefusal,
   type SubagentDispatch,
   type SubagentPairing,
@@ -629,8 +630,10 @@ const compactSession = (d: Deciding, command: CommandOf<"CompactSession">): Deci
 const onSession = (d: Deciding, sessionId: SessionId, input: SessionInput): Decision =>
   d.withSession(sessionId, (record) => d.lifecycle(record, input));
 
-const remoteAgentNotGranted = (model: ReadModel, command: Command, ctx: DecideContext) => {
-  const reason = remoteAgentRefusal(model, command, ctx.actor, ctx.starter);
+const agentNotGranted = (model: ReadModel, command: Command, ctx: DecideContext) => {
+  const reason =
+    subagentCreationRefusal(model, ctx.agentSessionId, command) ??
+    remoteAgentRefusal(model, command, ctx.actor, ctx.starter);
 
   return reason === null
     ? null
@@ -680,7 +683,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
   const refusal =
     decideTurnAccess(ctx.extensionGrant ?? null, command, mode) ??
     (Predicate.isTagged(ctx.actor, "Teammate") ? teammateCommandRefusal(command) : null) ??
-    remoteAgentNotGranted(model, command, ctx);
+    agentNotGranted(model, command, ctx);
 
   if (refusal !== null) return Effect.fail(refusal);
   const d = deciding(model, ctx);

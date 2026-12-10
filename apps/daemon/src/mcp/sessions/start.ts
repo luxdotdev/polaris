@@ -6,7 +6,7 @@ import {
   type AgentSession,
   type Command,
   type NotFound,
-  type NotGranted,
+  NotGranted,
   SessionId,
   SessionPlacement,
   type Workspace,
@@ -15,6 +15,7 @@ import {
 import { Deferred, Effect, Predicate, Result } from "effect";
 import type { Engine } from "../../engine/Engine.ts";
 import type { EventStore } from "../../store/EventStore.ts";
+import { SUBAGENT_CREATION_REFUSAL } from "../../subagents/admission.ts";
 import type { Checkout, CheckoutProbe } from "./checkout.ts";
 import { sessionStartCommand, type SessionDefaultsFor, type StartInput } from "./control.ts";
 import { type PlacedStart, placeStart, type Probed, type StartRefusal } from "./placement.ts";
@@ -87,6 +88,13 @@ export const prepareStart = (
   asked: typeof StartInput.Type
 ): Effect.Effect<PreparedStart, StartRefusal | NotGranted | NotFound> =>
   Effect.gen(function* () {
+    if (own.subagent !== undefined)
+      return yield* new NotGranted({
+        what: "session_control:start",
+        needed: null,
+        reason: SUBAGENT_CREATION_REFUSAL,
+      });
+
     const input = {
       ...asked,
       sessionId: asked.sessionId ?? SessionId.make(`session_${crypto.randomUUID()}`),

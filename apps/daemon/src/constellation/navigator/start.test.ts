@@ -6,6 +6,9 @@ import {
   PlanOperation,
   SetConstellationStateAction,
   Starter,
+  SessionId,
+  SessionSubagent,
+  TurnId,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
 import { C, CID, WS, task } from "../../engine/constellation.testing.ts";
@@ -28,6 +31,42 @@ import {
 } from "./navigator.testing.ts";
 
 describe("plan start with a Navigator", () => {
+  test("the Daemon won't start a Constellation with a Polaris Subagent as Navigator", async () => {
+    await withStore(async (run, ran) => {
+      await run(
+        Effect.gen(function* () {
+          yield* seedNavigator("claude", {
+            subagent: SessionSubagent.make({
+              parentSessionId: SessionId.make("parent"),
+              parentTurnId: TurnId.make("parent-turn"),
+              name: "importer",
+              background: true,
+            }),
+          });
+          const graphs = yield* Constellations;
+          const store = yield* EventStore;
+
+          for (const [index, caller] of [navigator, user].entries()) {
+            const denied = yield* Effect.flip(
+              graphs.command(
+                caller,
+                commandId(`start-${index}`),
+                start({ brief: "Build the importer." })
+              )
+            );
+
+            expect(denied.findings[0]).toMatchObject({ code: "E-SUBAGENT-DEPTH" });
+          }
+
+          const model = yield* store.model;
+          expect([...model.sessions.keys()]).toEqual([NAV]);
+          expect(model.constellations.has(CID)).toBe(false);
+        })
+      );
+      expect(ran).toEqual([]);
+    });
+  });
+
   test.each([true, false])(
     "a Plan start on fx is refused with Navigator set to %s",
     async (navigatorOn) => {

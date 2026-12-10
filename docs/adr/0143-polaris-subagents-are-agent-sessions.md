@@ -34,6 +34,7 @@ parent; Polaris shows it with the same rows, cards and Output tab as a Harness's
   enforce the capped mode, it cannot run again until the user selects a supported mode within the
   cap. A Subagent cannot be handed off to a terminal, where Polaris cannot enforce the cap. It gets
   the Polaris MCP without `subagent` (depth 1). It is never part of a Constellation.
+  The Daemon refuses a Subagent's Agent Session starts and forks even with a remembered Grant.
 - **No Grant and no budget.** Spawning needs no Grant (unlike `session_control start`, ADR 0119),
   and Subagents count against no Starter limit. The parent's Turn asked for them and the
   permission cap bounds them, as with Claude's Agent tool.
