@@ -114,11 +114,15 @@ const withoutSubagents = (item: LiveItem): boolean =>
     ? !isSubagentEvent(item.envelope.event)
     : Predicate.isTagged(item, "AsideDelta") || item.subagentId === null;
 
+const listable = (event: DomainEvent) =>
+  !Predicate.isTagged(event, "SessionCreated") || event.session.subagent === undefined;
+
 const hostItem =
   (subagents: boolean, capabilities: ReadonlyArray<Capability>) =>
   (item: LiveItem): boolean =>
     Predicate.isTagged(item, "Event") &&
     isHostStreamEvent(item.envelope.event) &&
+    listable(item.envelope.event) &&
     (subagents || !isSubagentEvent(item.envelope.event)) &&
     decodes(capabilities)(item.envelope.event);
 
@@ -186,8 +190,10 @@ const make = (
                 : [],
               workspaces: [...model.workspaces.values()],
               worktrees: [...model.worktrees.values()],
-              sessions: [...model.sessions.values()].map((r) =>
-                summaryOf(r, withSubagents, workers, capabilities)
+              sessions: [...model.sessions.values()].flatMap((record) =>
+                record.session.subagent === undefined
+                  ? [summaryOf(record, withSubagents, workers, capabilities)]
+                  : []
               ),
               constellations: capabilities.includes("constellation")
                 ? [...model.constellations.values()].map((record) =>
@@ -206,7 +212,9 @@ const make = (
             sessionId: null,
           });
 
-          for (const envelope of events.filter(allowedEvent(withSubagents, capabilities)))
+          for (const envelope of events
+            .filter(allowedEvent(withSubagents, capabilities))
+            .filter(({ event }) => listable(event)))
             head.push(HostStreamItem.cases.Event.make({ envelope }));
         }
 
@@ -419,7 +427,9 @@ const make = (
             .readEvents({ after: afterSequence, upTo: cut, sessionId })
             .pipe(Effect.orDie);
 
-          for (const envelope of events.filter(allowedEvent(withSubagents, capabilities)))
+          for (const envelope of events
+            .filter(allowedEvent(withSubagents, capabilities))
+            .filter(({ event }) => listable(event)))
             head.push(SessionStreamItem.cases.Event.make({ envelope }));
         }
 

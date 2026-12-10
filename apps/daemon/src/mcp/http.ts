@@ -23,7 +23,9 @@ import {
   availableConstellationTools,
   navigatorQuestionHooks,
 } from "./tools.ts";
-import { McpCallMeta } from "./tools/shared.ts";
+import { errorResult, McpCallMeta } from "./tools/shared.ts";
+import { subagentDepth, subagentSessions } from "../subagents/spawn/index.ts";
+import { subagentRouting } from "../subagents/spawn/routing.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
 import { TraceStore } from "../traces/storeService.ts";
 import { TraceRuntime } from "../traces/runtimeService.ts";
@@ -93,6 +95,14 @@ const catalogFor = (
     ? Promise.resolve([])
     : availableConstellationTools(caller, commands, started, options);
 
+const refuseTool = (caller: Caller, name: string, available: ReadonlyArray<string>) => {
+  if (Predicate.isString(caller)) return closedResult(revokedFinding(caller));
+
+  if ("polarisSubagent" in caller && name === "subagent") return errorResult(subagentDepth());
+
+  return closedResult(missingToolFinding(name, available));
+};
+
 const responseFor = async (
   caller: Caller,
   message: typeof Message.Type,
@@ -149,13 +159,10 @@ const responseFor = async (
 
       if (tool === undefined)
         return result(
-          closedResult(
-            Predicate.isString(caller)
-              ? revokedFinding(caller)
-              : missingToolFinding(
-                  params.value.name,
-                  tools.map((item) => item.name)
-                )
+          refuseTool(
+            caller,
+            params.value.name,
+            tools.map((item) => item.name)
           )
         );
 
@@ -273,10 +280,14 @@ const attachControl = (
   Effect.gen(function* () {
     const engine = yield* Effect.serviceOption(Engine);
 
-    if (Option.isSome(engine))
-      Object.assign(sessions, {
-        control: sessionControl(store, engine.value, defaults ?? hostSessionDefaultsAt()),
-      });
+    if (Option.isNone(engine)) return;
+    const selected = defaults ?? hostSessionDefaultsAt();
+    const route = yield* subagentRouting(selected);
+
+    Object.assign(sessions, {
+      control: sessionControl(store, engine.value, selected),
+      subagent: yield* subagentSessions(store, engine.value.dispatch, route),
+    });
   });
 
 /** The Navigator's `message_user` asks through the Engine (ADR 0124). */

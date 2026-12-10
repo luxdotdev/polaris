@@ -18,6 +18,8 @@
  */
 import {
   type AutoArchiveSettings,
+  Command,
+  CommandId,
   type FileError,
   GitError,
   type HostStreamItem,
@@ -63,6 +65,7 @@ import { UserDecisions } from "./userDecisions.ts";
 import { Supervisor } from "./supervisor.ts";
 import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
+import { pendingChildStops } from "../subagents/spawn/lifetime.ts";
 
 export { EngineConfig, type EngineSettings } from "./runtime.ts";
 
@@ -310,9 +313,21 @@ const make = Effect.gen(function* () {
           )
         ),
     retireLead: (sessionId) =>
-      Effect.all([runtime.cancelIdle(sessionId), runtime.stopHarness(sessionId)]).pipe(
-        Effect.asVoid
-      ),
+      Effect.gen(function* () {
+        const model = yield* runtime.store.model;
+
+        for (const child of pendingChildStops(model, sessionId)) {
+          yield* dispatch({
+            commandId: CommandId.make(crypto.randomUUID()),
+            command: Command.cases.Interrupt.make({ sessionId: child }),
+            deviceLabel: "Polaris Subagents",
+          }).pipe(Effect.ignore);
+        }
+
+        yield* Effect.all([runtime.cancelIdle(sessionId), runtime.stopHarness(sessionId)], {
+          discard: true,
+        });
+      }),
     dispatch,
     detectWorktrees: worktrees.detectExisting,
     requestSecret: secrets.request,

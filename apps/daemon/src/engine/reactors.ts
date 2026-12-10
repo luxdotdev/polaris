@@ -313,9 +313,21 @@ const make = Effect.gen(function* () {
       yield* entry.session.respond(requestId, decision);
     });
 
-  const archive = (command: CommandOf<"ArchiveSession">) =>
+  const archive = (command: CommandOf<"ArchiveSession">, committed: Committed) =>
     Effect.gen(function* () {
       const { sessionId } = command;
+
+      for (const { event } of committed.result.envelopes) {
+        if (!DomainEvent.guards.InterruptRequested(event)) continue;
+        yield* rt
+          .serially(event.sessionId)(interrupt(event.sessionId, false, event))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning(`Stopping Polaris Subagent ${event.sessionId} failed`, cause)
+            ),
+            Effect.forkIn(rt.engineScope)
+          );
+      }
 
       if (Option.isSome(snapshots)) yield* snapshots.value.remove(sessionId).pipe(Effect.ignore);
 
@@ -356,7 +368,18 @@ const make = Effect.gen(function* () {
         { discard: true }
       );
 
-      if (workspace === undefined || !workspace.isGitRepo) return staged;
+      const stopChildren = Effect.forEach(
+        [...before.sessions.values()].flatMap(({ session }) =>
+          session.workspaceId === command.workspaceId && session.subagent !== undefined
+            ? [session.id]
+            : []
+        ),
+        (id) => rt.serially(id)(Effect.andThen(rt.cancelIdle(id), rt.stopHarness(id))),
+        { discard: true }
+      );
+
+      if (workspace === undefined || !workspace.isGitRepo)
+        return Effect.all([staged, stopChildren], { discard: true });
 
       const sessionIds = [...before.sessions.values()].flatMap((record) =>
         record.session.workspaceId === workspace.id ? [record.session.id] : []
@@ -367,6 +390,7 @@ const make = Effect.gen(function* () {
           pruning.onWorkspaceRemoved(workspace, sessionIds),
           checkouts.workspaceRemoved(workspace),
           staged,
+          stopChildren,
         ],
         { discard: true }
       );
@@ -466,7 +490,7 @@ const make = Effect.gen(function* () {
       // The next Turn carries the Model and effort to the Harness (TurnInput).
       SetSessionStartLimit: () => Effect.void,
       SetModel: () => Effect.void,
-      ArchiveSession: archive,
+      ArchiveSession: (command) => archive(command, committed),
       OpenInTerminal: (command) => terminal.openInTerminal(command.sessionId),
       ReturnFromTerminal: (command) => terminal.returnFromTerminal(command.sessionId),
       ForkSession: (command) => worktrees.createForFork(command, committed.result.model),

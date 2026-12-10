@@ -99,7 +99,7 @@ test("subagent starts in the background unless the caller asks to wait", () => {
   expect(decode({ start, background: false })).toMatchObject({ background: false });
 });
 
-test("subagent accepts each action but refuses to run it until implemented", async () => {
+test("subagent validates each action and refuses if the Daemon runtime is not mounted", async () => {
   const fake = fakeCommands();
   const tools = constellationTools(workerBinding, fake.commands);
   const start = [{ model: "Gemini 4 Neon", prompt: "Trace the callers" }];
