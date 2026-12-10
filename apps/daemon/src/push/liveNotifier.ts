@@ -18,7 +18,7 @@ import {
   type SliceContent,
   type SliceState,
   sliceItem,
-  visibleNeeds,
+  visibleNeedKeys,
 } from "./slice.ts";
 
 /** How long changes gather before a slice goes out; the relay coalesces further, to one per 5 s. */
@@ -29,6 +29,7 @@ const IDLE_SLICE_TIMEOUT = "2 seconds";
 
 const LIVE_CAPABILITIES: ReadonlyArray<Capability> = [
   "session.user-turns",
+  "session.polaris-subagents",
   "constellation",
   "constellation.navigator",
 ];
@@ -87,7 +88,7 @@ export const LiveNotifier = Layer.effectDiscard(
       cancel();
       const content = renderSlice(state, route.host);
       sent = encodeHostSlice({ ...content, seq: 0 });
-      sentNeeds = new Set(visibleNeeds(state).map(({ requestId }) => requestId));
+      sentNeeds = new Set(visibleNeedKeys(state));
       runFork(sendSlice(content, alert));
     };
 

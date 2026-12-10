@@ -2,6 +2,7 @@
  * Which pending approval ⌘⇧A answers: the card the user is in, else the lowest card on screen,
  * else the only one pending. With several pending and none shown, it answers none.
  */
+import { hostApprovalKey } from "../../shared/approvalKey.ts";
 import type { ApprovalRequest } from "@polaris/protocol";
 import { useCallback } from "react";
 
@@ -17,22 +18,22 @@ export const REVEAL_APPROVAL = "polaris:reveal-approval";
 export const APPROVAL_PART = "data-approval-part";
 
 /** A ref for an approval's card: while mounted, the card can be the one in view. */
-export const useShownApproval = (requestId: string) =>
+export const useShownApproval = (key: string) =>
   useCallback(
     (element: HTMLElement | null) => {
       if (element === null) return undefined;
-      const cards = shown.get(requestId) ?? new Set();
+      const cards = shown.get(key) ?? new Set();
 
       cards.add(element);
-      shown.set(requestId, cards);
+      shown.set(key, cards);
 
       return () => {
         cards.delete(element);
 
-        if (cards.size === 0) shown.delete(requestId);
+        if (cards.size === 0) shown.delete(key);
       };
     },
-    [requestId]
+    [key]
   );
 
 /** The window, narrowed to the scroller the element sits in: what the user can see of it. */
@@ -74,13 +75,13 @@ export const writeInView = (card: HTMLElement) => {
 
 /** Whether a card of the approval is in front of the user now, so what it asks has been seen. */
 export const isApprovalOnScreen = (
-  requestId: string,
+  key: string,
   visible: (e: HTMLElement) => boolean = writeInView
-) => [...(shown.get(requestId) ?? [])].some((element) => visible(element));
+) => [...(shown.get(key) ?? [])].some((element) => visible(element));
 
 /** Brings a mounted card's top into view and focuses it, so ⌘↵ there runs it; false if none. */
-export const revealApproval = (requestId: string) => {
-  const cards = [...(shown.get(requestId) ?? [])];
+export const revealApproval = (key: string) => {
+  const cards = [...(shown.get(key) ?? [])];
   const card = cards.find((c) => c.hasAttribute("tabindex")) ?? cards[0];
 
   if (card === undefined) return false;
@@ -96,6 +97,7 @@ export const revealApproval = (requestId: string) => {
 };
 
 export const approvalInView = (
+  hostKey: string,
   pending: ReadonlyArray<ApprovalRequest>,
   visible: (element: HTMLElement) => boolean = onScreen
 ): ApprovalRequest | null => {
@@ -103,7 +105,10 @@ export const approvalInView = (
   const answerable = pending.filter((r) => r.kind !== "secret");
 
   const cards = answerable.flatMap((request) =>
-    [...(shown.get(request.id) ?? [])].map((element) => ({ request, element }))
+    [...(shown.get(hostApprovalKey(hostKey, request)) ?? [])].map((element) => ({
+      request,
+      element,
+    }))
   );
 
   const focus = document.activeElement;

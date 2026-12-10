@@ -10,17 +10,25 @@ import {
   PlanLimit,
   SessionId,
   SessionPlacement,
+  TurnItem,
   type HarnessStatus,
   type PermissionMode,
 } from "@polaris/protocol";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Layer, Schedule, Schema, Stream } from "effect";
 import { ConstellationHarness } from "../../constellation/composition/attachments.ts";
 import { attachmentProvider } from "../../constellation/composition/provider.ts";
 import { ConstellationOwner } from "../../constellation/runtime.ts";
 import { TransferStorage } from "../../constellation/transfers/storage.ts";
 import { HOST } from "../../engine/constellation.testing.ts";
 import { Engine } from "../../engine/Engine.ts";
-import { cid, engineLayer, fakeRepo, tempDir, waitUntil } from "../../engine/testing.ts";
+import {
+  cid,
+  engineLayer,
+  fakeRepo,
+  tempDir,
+  waitUntil,
+  type FakeHarnessSession,
+} from "../../engine/testing.ts";
 // oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports -- The Engine's test fakes have no Layer.
 import { makeFakeDriver, makeFakes } from "../../engine/testing.ts";
 import { Availability } from "../../harness/availability/Availability.ts";
@@ -57,13 +65,57 @@ export const started = Schema.decodeUnknownSync(
 export const text = (result: Awaited<ReturnType<Client["callTool"]>>) =>
   JSON.stringify(result.content);
 
+const textBlock = Schema.decodeUnknownSync(
+  Schema.NonEmptyArray(Schema.Struct({ text: Schema.String }))
+);
+
+export const recordForegroundResult = (
+  parentHarness: FakeHarnessSession,
+  result: Awaited<ReturnType<Client["callTool"]>>,
+  status: "completed" | "failed" = "completed"
+) => {
+  const turn = parentHarness.turns.at(-1);
+
+  if (turn === undefined) throw new Error("missing parent Turn");
+
+  // Claude Code replaces text content with serialized structured content when present.
+  const output =
+    result.structuredContent === undefined
+      ? textBlock(result.content)[0].text
+      : JSON.stringify(result.structuredContent);
+
+  parentHarness.emit(
+    HarnessEvent.ItemCompleted({
+      turnId: turn.turnId,
+      item: TurnItem.cases.ToolCall.make({
+        id: "foreground-result",
+        name: "mcp__polaris__subagent",
+        input: { background: false },
+        output,
+        status,
+      }),
+    })
+  );
+
+  return output;
+};
+
+export const waitForForegroundReceipt = (store: EventStore["Service"], sessionId: SessionId) =>
+  store.subagentReports.pending(sessionId).pipe(
+    Effect.repeat({
+      until: (reports) => reports.length === 0,
+      schedule: Schedule.spaced("10 millis"),
+    }),
+    Effect.timeout("2 seconds")
+  );
+
 export const dispatch = (command: Command) =>
   Effect.flatMap(Engine, (engine) =>
     engine.dispatch({ command, commandId: cid(), deviceLabel: "test" })
   );
 
 const driver = (
-  kind: "fx" | "antigravity" | "codex" | "cursor",
+  kind: "fx" | "antigravity" | "codex" | "cursor" | "copilot",
   model: string,
   name: string,
   refusedModes: Partial<Record<PermissionMode, string>> = {}
@@ -90,7 +142,7 @@ const driver = (
           name,
           description: null,
           isDefault: true,
-          efforts: ["high"],
+          efforts: ["medium", "high"],
           defaultEffort: null,
         }),
       ]),
@@ -118,6 +170,7 @@ export const setup = (
   options: {
     readonly mode?: PermissionMode;
     readonly antigravity?: HarnessStatus;
+    readonly antigravityInterim?: HarnessStatus;
     readonly antigravityRefusedModes?: Partial<Record<PermissionMode, string>>;
     readonly worktree?: boolean;
     readonly repo?: string;
@@ -129,7 +182,19 @@ export const setup = (
   const antigravity = driver("antigravity", neon, "Gemini 4 Neon", options.antigravityRefusedModes);
   const codex = driver("codex", sol, "GPT 6.2 Sol");
   const cursor = driver("cursor", "cursor-model", "Cursor model", CURSOR.refusedModes);
-  const drivers = [fx, antigravity, codex, cursor];
+  const copilot = driver("copilot", sol, "GPT 6.2 Sol");
+  const drivers = [fx, antigravity, codex, cursor, copilot];
+
+  const harnessStatus = (kind: (typeof drivers)[number]["driver"]["kind"], full: boolean) => {
+    if (kind === "copilot") return "unknown";
+
+    if (kind !== "antigravity") return "ready";
+
+    const final = options.antigravity ?? "ready";
+
+    return full ? final : (options.antigravityInterim ?? final);
+  };
+
   const root = tempDir();
   const settingsPath = join(root, "host-settings.json");
 
@@ -179,7 +244,7 @@ export const setup = (
           planLimits: Effect.succeed(options.limits ?? []),
         }),
         Layer.succeed(Availability)({
-          get: () =>
+          get: (refresh) =>
             Effect.succeed(
               new HostHarnesses({
                 checkedAt: new Date().toISOString(),
@@ -187,8 +252,7 @@ export const setup = (
                   ({ driver }) =>
                     new HarnessAvailability({
                       harness: driver.kind,
-                      status:
-                        driver.kind === "antigravity" ? (options.antigravity ?? "ready") : "ready",
+                      status: harnessStatus(driver.kind, refresh === true),
                       version: "fake",
                       minVersion: "fake",
                       detail: null,
@@ -241,7 +305,7 @@ export const setup = (
     if (endpoint === undefined) return yield* Effect.die("Parent did not receive the Polaris MCP");
     const client = yield* connect(endpoint);
 
-    return { origin, client, workspace, fx, antigravity, codex, cursor };
+    return { origin, client, workspace, fx, antigravity, codex, cursor, copilot };
   });
 
   return { composition, start };

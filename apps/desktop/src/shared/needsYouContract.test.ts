@@ -12,8 +12,27 @@ test("a Needs You summary crosses IPC whole: turns' replies, digest marks, user 
   };
 
   const summary: NeedsYouSummary = {
-    count: 0,
-    sessions: [],
+    count: 1,
+    sessions: [
+      {
+        hostKey: "local",
+        hostLabel: "This Mac",
+        workspace: "polaris",
+        sessionId: "s1",
+        title: "Lead",
+        harness: "Claude",
+        requests: [
+          {
+            ownerSessionId: "child",
+            requestId: "r1",
+            kind: "command",
+            title: "Run a command",
+            detail: null,
+            options: [],
+          },
+        ],
+      },
+    ],
     focused: null,
     turns: [
       {

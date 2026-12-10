@@ -42,7 +42,13 @@ type Line = Omit<LiveLine, "session" | "harness">;
 
 type Need = Omit<LiveNeed, "session" | "harness">;
 
-type TrackedNeed = Need & { readonly requestKind: ApprovalRequest["kind"] };
+interface TrackedNeed {
+  readonly need: Need;
+  readonly requestKind: ApprovalRequest["kind"];
+  readonly displaySessionId: string;
+}
+
+const needKey = (sessionId: string, requestId: string) => JSON.stringify([sessionId, requestId]);
 
 export interface SliceState {
   readonly synchronized: boolean;
@@ -77,17 +83,25 @@ const tracked = (session: AgentSession): Tracked => ({
       : null,
 });
 
-const needOf = (request: ApprovalRequest, cwd: string): TrackedNeed => ({
+const needOf = (request: ApprovalRequest, displaySessionId: string, cwd: string): TrackedNeed => ({
   requestKind: request.kind,
-  at: seconds(request.openedAt),
-  sessionId: request.sessionId,
-  line: request.kind === "command" ? commandLine(request.title, [cwd]) : request.title,
-  requestId: request.id,
-  // A secret is typed in the app, which the question takeover opens.
-  kind:
-    request.kind === "question" || request.kind === "secret" || request.profileAttach !== undefined
-      ? "question"
-      : "approval",
+  displaySessionId,
+  need: {
+    at: seconds(request.openedAt),
+    sessionId: request.sessionId,
+    line:
+      request.kind === "command"
+        ? commandLine(request.title, request.sessionId === displaySessionId ? [cwd] : [])
+        : request.title,
+    requestId: request.id,
+    // A secret is typed in the app, which the question takeover opens.
+    kind:
+      request.kind === "question" ||
+      request.kind === "secret" ||
+      request.profileAttach !== undefined
+        ? "question"
+        : "approval",
+  },
 });
 
 /** A tool step's one line, or null for items that aren't tool steps. */
@@ -122,7 +136,12 @@ const withNeeds = (
   return { ...state, needs };
 };
 
-const applyEvent = (state: SliceState, event: DomainEvent, occurredAt: string): SliceState =>
+const applyEvent = (
+  state: SliceState,
+  event: DomainEvent,
+  occurredAt: string,
+  approvalSessionId: string | undefined
+): SliceState =>
   Match.value(event).pipe(
     Match.tags({
       SessionCreated: ({ session }) => {
@@ -150,14 +169,22 @@ const applyEvent = (state: SliceState, event: DomainEvent, occurredAt: string): 
           : { ...state, step: { at: seconds(occurredAt), sessionId, line } };
       },
       ApprovalRequested: ({ request }) => {
-        const session = state.sessions.get(request.sessionId);
+        const displaySessionId = approvalSessionId ?? request.sessionId;
+        const session = state.sessions.get(displaySessionId);
 
         return session === undefined
           ? state
-          : withNeeds(state, (needs) => needs.set(request.id, needOf(request, session.cwd)));
+          : withNeeds(state, (needs) =>
+              needs.set(
+                needKey(request.sessionId, request.id),
+                needOf(request, displaySessionId, session.cwd)
+              )
+            );
       },
-      ApprovalResolved: ({ requestId }) => withNeeds(state, (needs) => needs.delete(requestId)),
-      ApprovalWithdrawn: ({ requestId }) => withNeeds(state, (needs) => needs.delete(requestId)),
+      ApprovalResolved: ({ sessionId, requestId }) =>
+        withNeeds(state, (needs) => needs.delete(needKey(sessionId, requestId))),
+      ApprovalWithdrawn: ({ sessionId, requestId }) =>
+        withNeeds(state, (needs) => needs.delete(needKey(sessionId, requestId))),
     }),
     Match.orElse(() => state)
   );
@@ -177,14 +204,16 @@ export const sliceItem = (state: SliceState, item: HostStreamItem): SliceState =
           step: null,
           needs: new Map(
             users.flatMap((s) =>
-              s.pendingApprovals.map((r) => [r.id, needOf(r, s.session.cwd)] as const)
+              s.pendingApprovals.map(
+                (r) => [needKey(r.sessionId, r.id), needOf(r, s.session.id, s.session.cwd)] as const
+              )
             )
           ),
         };
       },
       SessionAttention: () => state,
       Synchronized: (): SliceState => ({ ...state, synchronized: true }),
-      Event: ({ envelope }) => {
+      Event: ({ envelope, approvalSessionId }) => {
         const listings = foldConstellationListings(state.listings, envelope.event);
 
         const next =
@@ -192,19 +221,17 @@ export const sliceItem = (state: SliceState, item: HostStreamItem): SliceState =
             ? state
             : { ...state, listings, quietLeads: navigatedLeads(listings) };
 
-        return applyEvent(next, envelope.event, envelope.occurredAt);
+        return applyEvent(next, envelope.event, envelope.occurredAt, approvalSessionId);
       },
     })
   );
 
-export const visibleNeeds = (state: SliceState): ReadonlyArray<Need> => {
-  const needs: Array<Need> = [];
+const visibleNeeds = (state: SliceState) =>
+  [...state.needs].filter(([, need]) =>
+    requestNotifies(state.quietLeads.has(need.displaySessionId), need.requestKind)
+  );
 
-  for (const { requestKind, ...need } of state.needs.values())
-    if (requestNotifies(state.quietLeads.has(need.sessionId), requestKind)) needs.push(need);
-
-  return needs;
-};
+export const visibleNeedKeys = (state: SliceState) => visibleNeeds(state).map(([key]) => key);
 
 /** The slice without `seq`, which the notifier sets as it sends. */
 export type SliceContent = Omit<HostSlice, "seq">;
@@ -216,12 +243,12 @@ export const renderSlice = (
   const title = (sessionId: string) => state.sessions.get(sessionId)?.title ?? "";
 
   // The push title's name ("Claude Code"); omitted for a session this fold doesn't know.
-  const named = <L extends { readonly sessionId: string }>(line: L) => {
-    const kind = state.sessions.get(line.sessionId)?.harness;
+  const named = <L extends { readonly sessionId: string }>(line: L, displayId = line.sessionId) => {
+    const kind = state.sessions.get(displayId)?.harness;
 
     const out: L & { session: string; harness?: string } = {
       ...line,
-      session: title(line.sessionId),
+      session: title(displayId),
     };
 
     if (kind !== undefined) out.harness = harnessEntry(kind)?.name ?? kind;
@@ -235,7 +262,7 @@ export const renderSlice = (
 
   const starts = working.map((s) => s.since);
   const needs = visibleNeeds(state);
-  const oldest = needs.toSorted((a, b) => a.at - b.at)[0];
+  const oldest = needs.toSorted(([, a], [, b]) => a.need.at - b.need.at)[0]?.[1];
 
   return {
     v: 1,
@@ -244,7 +271,7 @@ export const renderSlice = (
     working: starts.length,
     since: starts.length === 0 ? null : Math.min(...starts),
     step: state.step === null ? null : named(state.step),
-    need: oldest === undefined ? null : named(oldest),
+    need: oldest === undefined ? null : named(oldest.need, oldest.displaySessionId),
     needs: needs.length,
     celestials: working
       .sort((a, b) => b.since - a.since)
@@ -255,4 +282,4 @@ export const renderSlice = (
 
 /** Whether `state` has a request `sent` didn't: a Needs You goes out at once, with an alert. */
 export const opensNeed = (sent: ReadonlySet<string>, state: SliceState): boolean =>
-  visibleNeeds(state).some(({ requestId }) => !sent.has(requestId));
+  visibleNeeds(state).some(([key]) => !sent.has(key));

@@ -81,6 +81,29 @@ describe("the Data tab groups one Turn's data", () => {
     expect(writeStatus(data.writes[0]!).line).toBe("Waiting for you");
   });
 
+  test("a write links to its own approval when another session has the same request id", () => {
+    const approval = fixtureWriteApproval(write);
+
+    const other = fixtureWriteApproval(fixtureWrite({ queryId: "other-query" }), {
+      sessionId: FIXTURE_SESSIONS.overdue.id,
+      id: approval.id,
+    });
+
+    const [linked] = turnData(
+      input({
+        turnIds: new Set(["turn-5"]),
+        entries: [
+          fixtureWriteEntry(write, "waiting-approval", {
+            approval: { id: approval.id, status: "pending" },
+          }),
+        ],
+        pending: [other, approval],
+      })
+    ).writes;
+
+    expect(linked?.approval?.request).toBe(approval);
+  });
+
   test("a settled approval says how it ended; the Query Log alone says what it saw", () => {
     const approval = fixtureWriteApproval(write);
     const ran = fixtureWriteEntry(write, "completed", { rows: 214 });

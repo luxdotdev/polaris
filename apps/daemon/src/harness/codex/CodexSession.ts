@@ -31,6 +31,7 @@ import {
   HarnessEvent,
   type HarnessSession,
   type OpenOptions,
+  type TurnDelivery,
   type TurnInput,
 } from "../HarnessDriver.ts";
 import { readInlineTexts } from "../inlineText.ts";
@@ -65,7 +66,8 @@ import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
 import { startupMemory, withMemoryPrecedence } from "../sharedMemoryBrief.ts";
-import { memoryForCodexServer, withStartupMemory } from "./startupMemory.ts";
+import { memoryForCodexServer } from "./startupMemory.ts";
+import { beforeTurnDelivery, requestTurnStart } from "./turnStart.ts";
 import {
   besideUserServers,
   insideProfile,
@@ -86,6 +88,10 @@ export interface SessionConfig extends ToolServers {
   /** Where the account's Plan Limits go; null, they aren't read. */
   readonly planLimits: CodexPlanLimits | null;
 }
+
+type LocalTurn = { readonly turnId: TurnId; readonly prompt: string };
+
+type TurnStartInput = Pick<TurnInput, "turnId" | "prompt" | "attachments" | "admitsStartupMemory">;
 
 type PendingRequest = Data.TaggedEnum<{
   Rpc: {
@@ -295,7 +301,7 @@ export const openSession = (
     const reasoning = new ReasoningTimes();
     let activeCodexTurn: string | null = null;
     /** A Turn Polaris is starting (`turn/start` in flight), with the prompt it sent. */
-    let pendingLocalTurn: { readonly turnId: TurnId; readonly prompt: string } | null = null;
+    let pendingLocalTurn: LocalTurn | null = null;
     const endedTurns = new Set<string>();
     /** A review's Codex turn: Codex runs it under a second turn id, whose events join it. */
     let reviewTurn: string | null = null;
@@ -743,11 +749,12 @@ export const openSession = (
     };
 
     /** `/compact` and `/review` (`slash.ts`): Codex's own calls, each running as a Turn. */
-    const startHarnessCall = (turnId: TurnId, prompt: string, call: HarnessCall) =>
+    const startHarnessCall = (turn: LocalTurn, call: HarnessCall, delivery?: TurnDelivery) =>
       Effect.gen(function* () {
         compaction.request(call.method === "thread/compact/start");
 
-        const result = yield* conn.request(call.method, call.params).pipe(
+        const result = yield* beforeTurnDelivery(delivery).pipe(
+          Effect.andThen(conn.request(call.method, call.params)),
           Effect.onError(() =>
             Effect.sync(() => {
               pendingLocalTurn = null;
@@ -763,7 +770,7 @@ export const openSession = (
 
         if (started === null)
           return yield* codexError("Unexpected review/start response from Codex");
-        bindStarted(started.turn.id, turnId, prompt);
+        bindStarted(started.turn.id, turn.turnId, turn.prompt);
 
         if (endedTurns.has(started.turn.id)) return;
         // Its inner turn may have started first and taken the Turn; the review's id is the one that ends.
@@ -771,9 +778,7 @@ export const openSession = (
         activeCodexTurn = started.turn.id;
       });
 
-    const startTurn = (
-      turn: Pick<TurnInput, "turnId" | "prompt" | "attachments" | "admitsStartupMemory">
-    ) =>
+    const startTurn = (turn: TurnStartInput, delivery?: TurnDelivery) =>
       Effect.gen(function* () {
         const { turnId, prompt, attachments, admitsStartupMemory } = turn;
         const readMemory = memory.take(turnId, admitsStartupMemory);
@@ -789,7 +794,7 @@ export const openSession = (
           .pipe(Effect.onError(() => Effect.sync(() => (pendingLocalTurn = null))));
         const call = harnessCallOf(prompt, threadId);
 
-        if (call !== null) return yield* startHarnessCall(turnId, prompt, call);
+        if (call !== null) return yield* startHarnessCall(turn, call, delivery);
 
         const input = turnInput(prompt, attachments, yield* readInlineTexts(attachments));
 
@@ -813,11 +818,9 @@ export const openSession = (
 
         if (chosen.serviceTier != null) params.serviceTier = chosen.serviceTier;
 
-        const { approvalsReviewer: _reviewer, effort: _effort, ...older } = params;
-
-        const result = yield* Effect.flatMap(readMemory, (markdown) =>
-          requestCompat(conn, "turn/start", withStartupMemory(params, markdown), older)
-        ).pipe(Effect.ensuring(Effect.sync(() => (pendingLocalTurn = null))));
+        const result = yield* requestTurnStart(conn, params, readMemory, delivery).pipe(
+          Effect.ensuring(Effect.sync(() => (pendingLocalTurn = null)))
+        );
 
         const started = decodeTurnStart(result);
 
@@ -848,7 +851,7 @@ export const openSession = (
 
     const session: HarnessSession = {
       events: Stream.fromQueue(events),
-      sendTurn: (input: TurnInput) =>
+      sendTurn: (input, delivery) =>
         Effect.suspend(() => {
           chosen = {
             model: input.model,
@@ -856,7 +859,7 @@ export const openSession = (
             serviceTier: input.serviceTier ?? null,
           };
 
-          return startTurn(input);
+          return startTurn(input, delivery);
         }),
       steer: steerText,
       stopBackground: (taskIds) =>

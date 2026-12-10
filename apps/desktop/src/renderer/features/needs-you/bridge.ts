@@ -22,17 +22,16 @@ export const publishSummary = (summary: NeedsYouSummary) => {
 };
 
 /** The request still pending in the Host's read model; undefined once it's resolved. */
-export type FindRequest = (
+type PendingRequests = (
   hostKey: string,
-  sessionId: SessionId,
-  requestId: string
-) => ApprovalRequest | undefined;
+  sessionId: SessionId
+) => ReadonlyArray<ApprovalRequest> | undefined;
 
 /** An app event from the star or a notification. */
 export const onNeedsYouEvent = (
   event: Extract<AppEvent, { kind: "needs-you" }>,
   actions: Pick<ShellActions, "selectSession" | "showSidebar">,
-  find: FindRequest
+  pending: PendingRequests
 ) => {
   // SAFETY: the main process echoes session ids the renderer published.
   const sessionId = event.sessionId as SessionId;
@@ -52,17 +51,17 @@ export const onNeedsYouEvent = (
   }
 
   // Approve sends what the request's card would, and every answer goes to its own session.
-  const request = find(event.hostKey, sessionId, event.requestId);
+  const request = pending(event.hostKey, sessionId)?.find(
+    (r) => r.sessionId === event.ownerSessionId && r.id === event.requestId
+  );
+
+  if (request === undefined) return;
 
   if (event.action === "answer") {
-    const owner = request?.sessionId ?? sessionId;
-
-    void answer({ ...target, sessionId: owner, requestId: event.requestId }, event.text);
+    void answer({ ...target, sessionId: request.sessionId, requestId: request.id }, event.text);
 
     return;
   }
-
-  if (request === undefined) return;
 
   if (event.action === "approve")
     void approve({ ...target, request }, false, () => actions.selectSession(target));

@@ -409,6 +409,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "workspace.setup",
   "session.live-items",
   "session.subagents",
+  "session.polaris-subagents",
   "session.background-tasks",
   "session.turn-paging",
   "session.stop-background",

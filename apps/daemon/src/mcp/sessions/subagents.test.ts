@@ -10,7 +10,7 @@ import {
   TurnTrigger,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Option, Schema, Stream } from "effect";
+import { Effect, Fiber, Option, Stream } from "effect";
 import { Engine } from "../../engine/Engine.ts";
 import { cid, waitFor, waitUntil } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
@@ -24,11 +24,13 @@ import {
   dispatch,
   neon,
   parent,
+  recordForegroundResult,
   setup,
   sol,
   started,
   task,
   text,
+  waitForForegroundReceipt,
 } from "./subagents.testing.ts";
 
 const plain = (sessionId: SessionId, workspaceId: WorkspaceId) =>
@@ -143,23 +145,23 @@ test("foreground MCP waits without holding the spawn lock and replays the same r
         expect(text(result)).toContain("Finished: foreground.");
         expect(text(result)).toContain("Foreground result");
         const retried = yield* call(client, args);
-        expect(text(retried)).toBe(text(result));
-        expect(started(retried.structuredContent)).toEqual(started(result.structuredContent));
+        expect(retried).toEqual(result);
         const store = yield* EventStore;
-        expect(yield* store.subagentReports.pending(parent)).toEqual([]);
+        const pending = yield* store.subagentReports.pending(parent);
+        expect(pending.map(({ turn }) => turn.id)).toEqual([turnId]);
         expect((yield* store.model).sessions.size).toBe(3);
       })
     ).pipe(Effect.provide(composition))
   );
 });
 
-test("partial foreground batches fit 16,000 characters with every Fix and history pointer", () => {
+test("a partial foreground batch fits the MCP budget and confirms only on the recorded result", () => {
   const { composition, start } = setup();
 
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const { client, antigravity } = yield* start;
+        const { client, antigravity, fx } = yield* start;
 
         const refused = Array.from({ length: 14 }, (_, i) => ({
           ...task,
@@ -192,24 +194,24 @@ test("partial foreground batches fit 16,000 characters with every Fix and histor
 
         const result = yield* Fiber.join(inFlight);
 
-        const [content] = Schema.decodeUnknownSync(
-          Schema.NonEmptyArray(Schema.Struct({ text: Schema.String }))
-        )(result.content);
+        const store = yield* EventStore;
+        expect(yield* store.subagentReports.pending(parent)).toHaveLength(2);
+        const output = recordForegroundResult(fx.latest(parent)!, result, "failed");
 
         expect(result.isError).toBe(true);
-        expect(content.text).toContain("Started: first, second.");
+        expect(output).toContain("Started: first, second.");
 
-        for (const { name } of refused)
-          expect(content.text).toContain(`E-SUBAGENT-HARNESS: ${name}:`);
-        expect(content.text.match(/^Fix: /gm)).toHaveLength(refused.length);
+        for (const { name } of refused) expect(output).toContain(`E-SUBAGENT-HARNESS: ${name}:`);
+        expect(output.match(/^Fix: /gm)).toHaveLength(refused.length);
 
         for (const child of antigravity.sessions) {
-          expect(content.text).toContain(
+          expect(output).toContain(
             `read_history { session: "${child.options.sessionId}", turn: "${child.turns[0]!.turnId}"`
           );
         }
 
-        expect(content.text.length).toBeLessThanOrEqual(16_000);
+        expect(output.length).toBeLessThanOrEqual(16_000);
+        yield* waitForForegroundReceipt(store, parent);
       })
     ).pipe(Effect.provide(composition))
   );
@@ -398,6 +400,103 @@ test("an exhausted preferred Harness is refused, rather than rerouted to another
         const { sessionId } = started(result.structuredContent).started[0];
 
         yield* waitUntil(() => fx.latest(sessionId)?.turns[0]?.prompt === entry.prompt);
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+test.each(["ready", "needs-sign-in"] as const)(
+  "an interim unknown waits for the full probe's %s result",
+  (status) => {
+    const { composition, start } = setup({ antigravityInterim: "unknown", antigravity: status });
+
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client, antigravity } = yield* start;
+          const reply = yield* call(client, { start: [task] });
+
+          if (status === "needs-sign-in") {
+            expect(reply.isError).toBe(true);
+            expect(text(reply)).toContain("E-SUBAGENT-SIGNED-OUT");
+            expect(antigravity.sessions).toEqual([]);
+          } else {
+            expect(reply.isError).toBe(false);
+            yield* waitUntil(() => antigravity.sessions[0]?.turns[0]?.prompt === task.prompt);
+          }
+        })
+      ).pipe(Effect.provide(composition))
+    );
+  }
+);
+
+test("Copilot can open a Subagent when its full probe cannot determine sign-in", () => {
+  const { composition, start } = setup();
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, copilot } = yield* start;
+        const prompt = "Check the release notes";
+        const reply = yield* call(client, { start: [{ model: sol, harness: "copilot", prompt }] });
+        expect(reply.isError).toBe(false);
+        const { sessionId } = started(reply.structuredContent).started[0];
+        yield* waitUntil(() => copilot.latest(sessionId)?.turns[0]?.prompt === prompt);
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+test("an effort-suffixed model id starts the base model with that effort on the first call", () => {
+  const { composition, start } = setup({ preferences: { [neon]: "antigravity" } });
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+        const reply = yield* call(client, { start: [{ ...task, model: `${neon}-medium` }] });
+        expect(reply.isError).toBe(false);
+        const { sessionId } = started(reply.structuredContent).started[0];
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        expect(antigravity.latest(sessionId)?.options).toMatchObject({
+          model: neon,
+          effort: "medium",
+        });
+
+        const unsupported = yield* call(client, { start: [{ ...task, model: `${neon}-xhigh` }] });
+        expect(unsupported.isError).toBe(true);
+        expect(text(unsupported)).toContain("E-SUBAGENT-MODEL");
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+test("an Antigravity title suggestion does not replace a Polaris Subagent's name", () => {
+  const { composition, start } = setup();
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+        const name = "build-check";
+        const reply = yield* call(client, { start: [{ ...task, name }] });
+        const { sessionId } = started(reply.structuredContent).started[0];
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        const child = antigravity.latest(sessionId)!;
+        child.emit(
+          HarnessEvent.TitleSuggested({ title: "Polaris IDE Context And Guidelines" }),
+          HarnessEvent.TurnEnded({
+            turnId: child.turns[0]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+
+        const model = yield* waitFor(
+          (m) => m.sessions.get(sessionId)?.turns[0]?.status === "completed"
+        );
+
+        expect(model.sessions.get(sessionId)?.session.title).toBe(name);
       })
     ).pipe(Effect.provide(composition))
   );

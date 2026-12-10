@@ -210,7 +210,7 @@ describe("its Approval in the parent", () => {
 
   test("is answered on the Subagent's session, and its question on its card, not the composer", () => {
     expect(approvalSession(request(), parent)).toBe(child);
-    expect(openQuestion([request("question")])).toBeNull();
+    expect(openQuestion([request("question")], request("question").sessionId)).toBeNull();
   });
 });
 
@@ -275,7 +275,7 @@ describe("a Polaris Subagent's report shows once (ENG-1426)", () => {
   test.each([
     ["a short final message", "Error paths are fine.\n"],
     ["a final message past the Daemon's cut", `Findings:\n${"x".repeat(20_000)}`],
-  ])("%s is the report, not also the transcript's last message", (_, final) => {
+  ])("%s is the report, whole, and not also the transcript's last message", (_, final) => {
     const row = projected(final);
 
     if (row === undefined) throw new Error("the roster row didn't fold");
@@ -285,7 +285,16 @@ describe("a Polaris Subagent's report shows once (ENG-1426)", () => {
       e.kind === "item" && "text" in e.item ? [e.item.text] : []
     );
 
-    expect(card.report).toBe(final.slice(0, 16_000));
+    expect(card.report).toBe(final);
     expect(shown).toEqual(["Reading parser.ts"]);
+  });
+
+  test("before its own feed loads, the report is the parent's capped copy", () => {
+    const final = `Findings:\n${"x".repeat(20_000)}`;
+    const row = projected(final);
+
+    if (row === undefined) throw new Error("the roster row didn't fold");
+
+    expect(polarisCard(row, []).report).toBe(final.slice(0, 16_000));
   });
 });

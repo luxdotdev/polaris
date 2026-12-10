@@ -4,13 +4,7 @@
  * and opens to every line (and Always here) otherwise; questions show their options and Send;
  * a Secret Request its masked field (`SecretCard.tsx`).
  */
-import type {
-  ApprovalDecision,
-  ApprovalRequest,
-  HarnessKind,
-  RequestId,
-  Subagent,
-} from "@polaris/protocol";
+import type { ApprovalDecision, ApprovalRequest, HarnessKind, Subagent } from "@polaris/protocol";
 import { mobileType } from "@polaris/ui/tokens";
 import { Match } from "effect";
 import { useEffect, useRef, useState } from "react";
@@ -49,18 +43,20 @@ import {
   pick,
   type Picks,
   requestCard,
+  requestKey,
+  type RequestTarget,
 } from "./requests.ts";
 import { SecretCard, SecretSettled } from "./SecretCard.tsx";
 
 export interface PendingRequestsProps {
   readonly requests: ReadonlyArray<ApprovalRequest>;
-  readonly answering: ReadonlyArray<RequestId>;
-  readonly errors: ReadonlyMap<RequestId, string>;
+  readonly answering: ReadonlyArray<string>;
+  readonly errors: ReadonlyMap<string, string>;
   /** False while the Host isn't connected: shown, not answerable. */
   readonly enabled: boolean;
-  readonly onRespond: (requestId: RequestId, decision: ApprovalDecision) => void;
+  readonly onRespond: (request: RequestTarget, decision: ApprovalDecision) => void;
   /** Sends a Secret Request's value by `secret.provide`; never a RespondToApproval. */
-  readonly onProvideSecret: (requestId: RequestId, typed: string) => void;
+  readonly onProvideSecret: (request: RequestTarget, typed: string) => void;
   /** How the latest Turn's Secret Request ended, if one did. */
   readonly settled?: SecretOutcome | null;
   /** The Host the agent session runs on: a computer use approval names it and shows its last frame. */
@@ -445,11 +441,12 @@ const Notice = ({
       />
     );
   const { request } = notice;
+  const key = requestKey(request);
 
   const card: CardProps = {
     request,
-    live: props.enabled && !props.answering.includes(request.id),
-    onRespond: (decision) => props.onRespond(request.id, decision),
+    live: props.enabled && !props.answering.includes(key),
+    onRespond: (decision) => props.onRespond(request, decision),
   };
 
   const body = Match.value(notice).pipe(
@@ -460,7 +457,7 @@ const Notice = ({
           request={request}
           headline={secret.headline}
           live={card.live}
-          onProvide={(typed) => props.onProvideSecret(request.id, typed)}
+          onProvide={(typed) => props.onProvideSecret(request, typed)}
           onDecline={() => card.onRespond(decisionOf({ kind: "deny" }))}
         />
       ),
@@ -489,7 +486,7 @@ const Notice = ({
   return (
     <View style={styles.column}>
       {body}
-      {props.errors.has(request.id) ? (
+      {props.errors.has(key) ? (
         <Text
           style={[styles.failed, { color: colours.failedText }]}
           maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
@@ -532,7 +529,7 @@ export const PendingRequests = (props: NoticeStripProps) => {
     ...shown.map((notice) =>
       notice === null ? null : (
         <Notice
-          key={notice.kind === "working" ? "working" : notice.request.id}
+          key={notice.kind === "working" ? "working" : requestKey(notice.request)}
           notice={notice}
           props={props}
         />

@@ -125,7 +125,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
           state: session.state,
           lastTurn: model.turns.at(-1)?.turn.status ?? null,
           pendingApprovals: model.pendingApprovals.length,
-          question: openQuestion(model.pendingApprovals),
+          question: openQuestion(model.pendingApprovals, sessionId),
           canSteer: hasCapability(host, "session.steer"),
         });
 

@@ -28,9 +28,14 @@ export interface SubagentCard {
 
 /**
  * Where a Polaris Subagent's own feed stands: its Snapshot not in yet, in and empty, live,
- * or its Host away, which keeps what was shown, dimmed and stilled.
+ * cached Turns shown while it catches up (stale), or its Host away. Stale and away keep what
+ * was shown, dimmed and stilled, and take no action.
  */
-export type SubagentFeed = "loading" | "empty" | "live" | "away";
+export type SubagentFeed = "loading" | "empty" | "live" | "stale" | "away";
+
+/** What it shows is not current: its Host away, or its feed still catching up. */
+export const feedStill = (feed: SubagentFeed | undefined): boolean =>
+  feed === "away" || feed === "stale";
 
 /** The Daemon cuts a Polaris Subagent's report to its final message's first 16,000 characters. */
 const REPORT_LIMIT = 16_000;
@@ -111,7 +116,14 @@ const repeats = (report: string) => (item: TurnItem) =>
 const subagentReport = (view: SubagentView, call: ToolCall | undefined, inspectFolded: boolean) => {
   const handed = view.subagent.report ?? null;
 
-  if (handed !== null) return { text: handed, itemId: view.items.findLast(repeats(handed))?.id };
+  // The loaded message shows once, whole; the handed copy (capped) only when it isn't loaded.
+  if (handed !== null) {
+    const loaded = view.items.findLast(repeats(handed));
+
+    return loaded !== undefined && isMessage(loaded)
+      ? { text: loaded.text, itemId: loaded.id }
+      : { text: handed, itemId: undefined };
+  }
 
   if (view.subagent.status === "working") return { text: null };
   const last = view.items.findLast(isMessage);

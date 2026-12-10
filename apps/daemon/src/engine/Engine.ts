@@ -18,8 +18,6 @@
  */
 import {
   type AutoArchiveSettings,
-  Command,
-  CommandId,
   type FileError,
   GitError,
   type HostStreamItem,
@@ -66,7 +64,7 @@ import { Supervisor } from "./supervisor.ts";
 import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
 import { followSubagentReports } from "../subagents/delivery/index.ts";
-import { pendingChildStops } from "../subagents/spawn/lifetime.ts";
+import { childrenOf } from "../subagents/spawn/lifetime.ts";
 
 export { EngineConfig, type EngineSettings } from "./runtime.ts";
 
@@ -180,7 +178,7 @@ export class Engine extends Context.Service<
 
 /** The Engine's internal parts, each built once on one `EngineRuntime`. */
 const EngineParts = Layer.mergeAll(Dispatcher.layer, Streams.layer).pipe(
-  Layer.provide(Reactors.layer),
+  Layer.provideMerge(Reactors.layer),
   Layer.provideMerge(
     Layer.mergeAll(
       TerminalHandoff.layer,
@@ -206,6 +204,7 @@ const EngineParts = Layer.mergeAll(Dispatcher.layer, Streams.layer).pipe(
 const make = Effect.gen(function* () {
   const runtime = yield* EngineRuntime;
   const { dispatch } = yield* Dispatcher;
+  const { stopChild } = yield* Reactors;
   const supervisor = yield* Supervisor;
   const streams = yield* Streams;
   const pruning = yield* CheckpointPruning;
@@ -323,12 +322,15 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const model = yield* runtime.store.model;
 
-        for (const child of pendingChildStops(model, sessionId)) {
-          yield* dispatch({
-            commandId: CommandId.make(crypto.randomUUID()),
-            command: Command.cases.Interrupt.make({ sessionId: child }),
-            deviceLabel: "Polaris Subagents",
-          }).pipe(Effect.ignore);
+        for (const child of childrenOf(model, sessionId)) {
+          yield* runtime
+            .serially(child.session.id)(stopChild(child))
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning(`Stopping Polaris Subagent ${child.session.id} failed`, cause)
+              ),
+              Effect.forkIn(runtime.engineScope)
+            );
         }
 
         yield* Effect.all([runtime.cancelIdle(sessionId), runtime.stopHarness(sessionId)], {

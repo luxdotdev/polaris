@@ -1,6 +1,6 @@
 /**
  * The Subagent tab composer's drafts, one per Host and Polaris Subagent session: switching in
- * the roster never carries a draft across, and an acknowledgement clears only what it sent.
+ * the roster never carries a draft across, and an acknowledgement clears only the revision it sent.
  */
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -8,11 +8,13 @@ import { uiKey } from "./state.ts";
 
 export interface SubagentDraft {
   readonly text: string;
-  /** The text on its way, until the Daemon answers; null when nothing is in flight. */
-  readonly sending: string | null;
+  /** Counts edits, so an acknowledgement clears only the revision it sent. */
+  readonly revision: number;
+  /** The revision on its way, until the Daemon answers; null when nothing is in flight. */
+  readonly sending: number | null;
 }
 
-const EMPTY: SubagentDraft = { text: "", sending: null };
+const EMPTY: SubagentDraft = { text: "", revision: 0, sending: null };
 
 const drafts = createStore<Readonly<Record<string, SubagentDraft>>>(() => ({}));
 
@@ -27,18 +29,33 @@ export const useSubagentDraft = (key: string): SubagentDraft =>
 export const readSubagentDraft = (key: string): SubagentDraft => drafts.getState()[key] ?? EMPTY;
 
 export const editSubagentDraft = (key: string, text: string) =>
-  patch(key, (draft) => ({ ...draft, text }));
+  patch(key, (draft) => ({ ...draft, text, revision: draft.revision + 1 }));
 
-export const startSubagentSend = (key: string, sent: string) =>
-  patch(key, (draft) => ({ ...draft, sending: sent }));
+/** Marks the current revision as sent; returns it, for `settleSubagentSend`. */
+export const startSubagentSend = (key: string): number => {
+  const { revision } = readSubagentDraft(key);
 
-/** What's left once `sent` landed: text typed after it stays; an edited draft stays whole. */
-export const afterSent = (text: string, sent: string): string => {
-  if (text === sent) return "";
+  patch(key, (draft) => ({ ...draft, sending: revision }));
 
-  return text.startsWith(sent) ? text.slice(sent.length).replace(/^\s+/, "") : text;
+  return revision;
 };
 
-/** The Daemon answered: on success only the sent text leaves the draft. */
-export const settleSubagentSend = (key: string, sent: string, ok: boolean) =>
-  patch(key, (draft) => ({ text: ok ? afterSent(draft.text, sent) : draft.text, sending: null }));
+/** The Daemon answered: on success the draft clears, unless it was edited since it was sent. */
+export const settleSubagentSend = (key: string, sent: number, ok: boolean) =>
+  patch(key, (draft) =>
+    ok && draft.revision === sent
+      ? { text: "", revision: draft.revision + 1, sending: null }
+      : { ...draft, sending: null }
+  );
+
+/** Takes the draft whole, now: a steer moves it to the pane's outbox, which shows it until it lands. */
+export const takeSubagentDraft = (key: string) =>
+  patch(key, (draft) => ({ ...draft, text: "", revision: draft.revision + 1 }));
+
+/** Puts a message back at the end of the draft (Edit on a steer that didn't land). */
+export const restoreSubagentDraft = (key: string, text: string) =>
+  patch(key, (draft) => ({
+    ...draft,
+    text: draft.text.trim() === "" ? text : `${draft.text}\n${text}`,
+    revision: draft.revision + 1,
+  }));

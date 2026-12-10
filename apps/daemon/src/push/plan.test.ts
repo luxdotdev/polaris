@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { describe, expect, test } from "bun:test";
 import {
+  ApprovalDecision,
   ApprovalRequest,
   Constellation,
   ConstellationId,
@@ -8,11 +9,13 @@ import {
   DomainEvent,
   type HostStreamItem,
   HostId,
+  RequestId,
   SessionId,
   TurnTrigger,
   WorkspaceId,
 } from "@polaris/protocol";
 import type { PushMessage } from "@polaris/protocol/relay";
+import { hold, settleItem } from "./hold.ts";
 import {
   emptyPlan,
   FAILED_NO_REPLY,
@@ -28,7 +31,11 @@ import {
   event,
   approvalRequested,
   backgroundTasks,
+  CHILD_ID,
+  childApprovalRequested,
   notified,
+  SESSION_ID,
+  session,
   sessionCreated,
   snapshot,
   synchronized,
@@ -79,6 +86,33 @@ const run = (
 
   return sent;
 };
+
+test("a child's push shows the parent but only the owner can answer it", () => {
+  const context = { ...host, now: 1 };
+  const snapshotState = planItem(emptyPlan, snapshot(), context).state;
+  const ready = planItem(snapshotState, synchronized(), context).state;
+  const child = planItem(ready, childApprovalRequested("r1"), context).send;
+  const parent = planItem(ready, approvalRequested("r1"), context).send;
+
+  expect(child).toMatchObject([
+    {
+      message: { subtitle: `studio · ${session.title}`, sessionId: CHILD_ID, requestId: "r1" },
+      need: { sessionId: CHILD_ID, requestId: "r1" },
+      ownerOnly: true,
+    },
+  ]);
+
+  const resolved = event(
+    DomainEvent.cases.ApprovalResolved.make({
+      sessionId: SESSION_ID,
+      requestId: RequestId.make("r1"),
+      decision: ApprovalDecision.cases.Allow.make({ remember: false }),
+      resolvedBy: "test",
+    })
+  );
+
+  expect(settleItem(hold([], [...parent, ...child]), resolved)).toEqual(child);
+});
 
 const start = [
   [0, snapshot()],

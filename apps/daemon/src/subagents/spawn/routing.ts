@@ -7,6 +7,7 @@ import {
   type HarnessAvailability,
   type HarnessKind,
   type HarnessModels,
+  type HostHarnesses,
   type Model,
   type PermissionMode,
 } from "@polaris/protocol";
@@ -73,9 +74,39 @@ const uniqueMatch = (asked: string, models: ReadonlyArray<Model>) => {
   return named.length === 1 ? named[0] : undefined;
 };
 
-const findModel = (asked: string, { harness, models, access }: HarnessModels) => {
-  const model = uniqueMatch(asked, models);
+const effortVariant = ({ model, effort }: Selection) => {
+  if (effort !== undefined) return undefined;
+  const [, baseId, suffix] = /^(.+)-(low|medium|high|xhigh)$/.exec(modelKey(model)) ?? [];
 
+  return baseId === undefined || suffix === undefined ? undefined : { baseId, effort: suffix };
+};
+
+type EffortVariant = ReturnType<typeof effortVariant>;
+
+const fromVariant = (models: ReadonlyArray<Model>, variant: EffortVariant) => {
+  if (variant === undefined) return undefined;
+
+  const model = models.find(
+    (model) => modelKey(model.id) === variant.baseId && model.efforts.includes(variant.effort)
+  );
+
+  return model === undefined ? undefined : { model, effort: variant.effort };
+};
+
+const findModel = (
+  input: Selection,
+  { harness, models, access }: HarnessModels,
+  variant: EffortVariant
+) => {
+  const asked = input.model;
+  const direct = uniqueMatch(asked, models);
+
+  const selected =
+    direct === undefined
+      ? fromVariant(models, variant)
+      : { model: direct, effort: input.effort ?? null };
+
+  const model = selected?.model;
   const key = modelKey(asked);
 
   const denied: ModelGate | null = (() => {
@@ -106,7 +137,7 @@ const findModel = (asked: string, { harness, models, access }: HarnessModels) =>
       )
     );
 
-  return model === undefined
+  return selected === undefined
     ? Effect.fail(
         rejection(
           "E-SUBAGENT-MODEL",
@@ -114,7 +145,7 @@ const findModel = (asked: string, { harness, models, access }: HarnessModels) =>
           "Use one of the listed model ids; set harness if you mean a particular Harness."
         )
       )
-    : Effect.succeed(model);
+    : Effect.succeed(selected);
 };
 
 const availabilityOf = Effect.fnUntraced(function* (
@@ -127,8 +158,11 @@ const availabilityOf = Effect.fnUntraced(function* (
     return null;
   }
 
-  const report = yield* availability.get("when-stale");
-  const row = report.harnesses.find(({ harness }) => harness === driver.kind);
+  const ownRow = (report: HostHarnesses) =>
+    report.harnesses.find(({ harness }) => harness === driver.kind);
+
+  const first = ownRow(yield* availability.get("when-stale"));
+  const row = first?.status === "unknown" ? ownRow(yield* availability.get(true)) : first;
 
   if (row?.status === "not-installed") return yield* missing(driver.kind);
 
@@ -139,7 +173,7 @@ const availabilityOf = Effect.fnUntraced(function* (
       "Ask the user to sign in on this Host, or explicitly choose a different model and Harness."
     );
 
-  if (row?.status !== "ready")
+  if (row === undefined || row.status === "outdated")
     return yield* rejection(
       "E-SUBAGENT-AVAILABILITY",
       `${driver.kind} isn't ready on this Host${row?.status === "outdated" ? " (outdated)" : " (availability unknown)"}.`,
@@ -179,17 +213,14 @@ const checkFollowUp = (registry: HarnessRegistry["Service"] | undefined) =>
   });
 
 const validateSelection = Effect.fnUntraced(function* (
-  input: Selection,
+  { model, effort }: { readonly model: Model; readonly effort: string | null },
   driver: HarnessDriver,
   defaults: SessionDefaultsFor,
   cap: PermissionMode,
-  listing: HarnessModels,
   row: HarnessAvailability | null,
   usage: UsageIndex["Service"] | undefined
 ) {
   const harness = driver.kind;
-  const model = yield* findModel(input.model, listing);
-  const effort = input.effort ?? null;
 
   if (effort !== null && !model.efforts.includes(effort))
     return yield* rejection(
@@ -252,7 +283,11 @@ export const subagentRouting = Effect.fnUntraced(function* (defaults: SessionDef
   const list = Option.getOrUndefined(yield* Effect.serviceOption(HarnessModelLists));
 
   const select = Effect.fnUntraced(function* (input: Selection, cap: PermissionMode) {
-    const harness = input.harness ?? preferredHarness(input.model, preferenceAt(settingsPath()));
+    const variant = effortVariant(input);
+
+    const harness =
+      input.harness ?? preferredHarness(input.model, preferenceAt(settingsPath()), variant?.baseId);
+
     const names = HARNESS_CATALOGUE.map(({ kind }) => kind).join(", ");
 
     if (harness === undefined)
@@ -283,7 +318,9 @@ export const subagentRouting = Effect.fnUntraced(function* (defaults: SessionDef
       )
     );
 
-    return yield* validateSelection(input, driver, defaults, cap, listing, row, usage);
+    const picked = yield* findModel(input, listing, variant);
+
+    return yield* validateSelection(picked, driver, defaults, cap, row, usage);
   });
 
   return { select, checkFollowUp: checkFollowUp(registry) };

@@ -121,7 +121,7 @@ const rowsOf = (model: typeof live) =>
 /** Item ids and approval keys, in row order. */
 const keyed = (rows: ReadonlyArray<Row>) =>
   rows.flatMap((r) => {
-    if (r.kind === "approval") return [r.key];
+    if (r.kind === "approval") return [`approval:${r.request.id}`];
 
     return r.kind === "item" && r.entry.kind === "item" ? [r.entry.item.id] : [];
   });
@@ -156,6 +156,6 @@ describe("each Secret Request yields one card (ENG-1207)", () => {
       settledSecrets: resynced.settledSecrets ?? [],
     });
 
-    expect(rows.filter((r) => r.key === `approval:${second.id}`)).toHaveLength(1);
+    expect(rows.filter((r) => r.kind === "approval" && r.request.id === second.id)).toHaveLength(1);
   });
 });

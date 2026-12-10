@@ -273,7 +273,16 @@ test("a child owns its Approval while the parent shows and can answer the same r
       const engine = yield* Engine;
       const store = yield* EventStore;
       yield* startParent(fixture);
-      const host = yield* watch(engine.subscribeHost(null));
+      const host = yield* watch(engine.subscribeHost(null, { capabilities }));
+      const legacyHost = yield* watch(engine.subscribeHost(null));
+
+      const legacyParentFeed = engine.subscribeSession({
+        sessionId: parent,
+        afterSequence: null,
+        turnLimit: 10,
+      });
+
+      const legacyConversation = yield* watch(legacyParentFeed);
       const conversation = yield* watch(parentFeed(engine));
       const cursor = Sequence.make((yield* store.model).sequence);
       const harness = yield* askChild(fixture);
@@ -292,11 +301,11 @@ test("a child owns its Approval while the parent shows and can answer the same r
       yield* waitUntil(() =>
         host.some((i) => Predicate.isTagged(i, "Event") && i.approvalSessionId === parent)
       );
-      const replayed = yield* replay(engine.subscribeHost(cursor));
+      const replayed = yield* replay(engine.subscribeHost(cursor, { capabilities }));
       expect(
         replayed.find((i) => Predicate.isTagged(i, "Event") && i.approvalSessionId === parent)
       ).toMatchObject({ envelope: { event: { request: opened } } });
-      const listing = yield* snapshot(engine.subscribeHost(null));
+      const listing = yield* snapshot(engine.subscribeHost(null, { capabilities }));
 
       if (!("sessions" in listing)) throw new Error("expected Host listing");
       expect(listing.sessions.map((s) => s.session.id)).toEqual([parent]);
@@ -304,11 +313,36 @@ test("a child owns its Approval while the parent shows and can answer the same r
       expect(summary.pendingApprovals[0]).toMatchObject(opened);
       expect(sessionNeedsYou(summary)).toBe(true);
 
-      const legacy = yield* snapshot(
-        engine.subscribeSession({ sessionId: parent, afterSequence: null, turnLimit: 10 })
+      const legacyListing = yield* snapshot(engine.subscribeHost(null));
+
+      if (!("sessions" in legacyListing)) throw new Error("expected legacy Host listing");
+      const legacyOwner = legacyListing.sessions.find((s) => s.pendingApprovals.length > 0)!;
+      expect(legacyOwner.session.id).toBe(child);
+      expect(legacyOwner.pendingApprovals).toMatchObject([opened]);
+      expect(sessionNeedsYou(legacyOwner)).toBe(true);
+
+      const legacyChild = yield* snapshot(
+        engine.subscribeSession({ sessionId: child, afterSequence: null, turnLimit: 10 })
       );
 
-      expect(legacy.pendingApprovals[0]).toMatchObject(opened);
+      expect(legacyChild.pendingApprovals).toMatchObject([opened]);
+      const legacy = yield* snapshot(legacyParentFeed);
+      expect(legacy.pendingApprovals).toEqual([]);
+      expect(events(legacyConversation).filter(DomainEvent.guards.ApprovalRequested)).toEqual([]);
+
+      yield* waitUntil(() => events(legacyHost).some(DomainEvent.guards.ApprovalRequested));
+      const legacyReplay = yield* replay(engine.subscribeHost(cursor));
+
+      for (const items of [legacyHost, legacyReplay]) {
+        const approval = items.find(
+          (i) =>
+            Predicate.isTagged(i, "Event") && DomainEvent.guards.ApprovalRequested(i.envelope.event)
+        );
+
+        expect(approval).toMatchObject({ envelope: { event: { request: opened } } });
+        expect(approval).not.toHaveProperty("approvalSessionId");
+        expect(events(items).find(DomainEvent.guards.SessionCreated)?.session.id).toBe(child);
+      }
 
       const restricted = yield* snapshot(
         engine.subscribeSession({
@@ -321,6 +355,14 @@ test("a child owns its Approval while the parent shows and can answer the same r
       );
 
       expect(restricted.pendingApprovals).toEqual([]);
+      const restrictedHost = { includePolarisChildren: false };
+      const restrictedListing = yield* snapshot(engine.subscribeHost(null, restrictedHost));
+
+      if (!("sessions" in restrictedListing)) throw new Error("expected restricted Host listing");
+      expect(restrictedListing.sessions.map(({ session }) => session.id)).toEqual([parent]);
+      expect(restrictedListing.sessions[0]?.pendingApprovals).toEqual([]);
+      const restrictedReplay = yield* replay(engine.subscribeHost(cursor, restrictedHost));
+      expect(events(restrictedReplay).filter(DomainEvent.guards.ApprovalRequested)).toEqual([]);
 
       const peer = new Rpc.ServerClient(1);
 
@@ -338,9 +380,12 @@ test("a child owns its Approval while the parent shows and can answer the same r
             approvalPayload(summary.pendingApprovals[0]!.sessionId),
             true
           ).pipe(Effect.exit),
-          dispatchForClient(engine, new Rpc.ServerClient(2), approvalPayload(child), true).pipe(
-            Effect.exit
-          ),
+          dispatchForClient(
+            engine,
+            new Rpc.ServerClient(2),
+            approvalPayload(legacyOwner.session.id),
+            true
+          ).pipe(Effect.exit),
         ],
         { concurrency: "unbounded" }
       );

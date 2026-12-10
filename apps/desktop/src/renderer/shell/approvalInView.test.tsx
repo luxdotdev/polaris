@@ -1,12 +1,13 @@
+import { hostApprovalKey } from "../../shared/approvalKey.ts";
 import "../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../app/slots.tsx";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { type ApprovalRequest, TurnId } from "@polaris/protocol";
+import { type ApprovalRequest, SessionId, TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { createStore } from "zustand/vanilla";
-import { Decisions } from "../commands.ts";
+import { Commands, Decisions } from "../commands.ts";
 import { standInBridge } from "../features/bridge.ts";
 import { setApprovalScope } from "../features/data/approval/decide.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../features/data/preview/fixtures.ts";
@@ -41,8 +42,8 @@ const requests = (count: number): ReadonlyArray<ApprovalRequest> =>
   );
 
 const Card = ({ request }: { readonly request: ApprovalRequest }) => (
-  <section ref={useShownApproval(request.id)}>
-    <button type="button">{`Approve ${request.id}`}</button>
+  <section ref={useShownApproval(hostApprovalKey(DATA_AT.hostKey, request))}>
+    <button type="button">{`Approve ${request.sessionId} ${request.id}`}</button>
   </section>
 );
 
@@ -81,7 +82,7 @@ const mount = (pending: ReadonlyArray<ApprovalRequest>, shown = pending) => {
   render(
     <>
       {shown.map((r) => (
-        <Card key={r.id} request={r} />
+        <Card key={hostApprovalKey(DATA_AT.hostKey, r)} request={r} />
       ))}
     </>
   );
@@ -104,13 +105,41 @@ test("⌘⇧A answers the card the user is in, with the scope it shows (F4)", as
   if (first === undefined || second === undefined) throw new Error("two requests");
   const commands = mount([first, second]);
 
-  setApprovalScope(second.id, "server");
-  act(() => screen.getByRole("button", { name: `Approve ${second.id}` }).focus());
+  setApprovalScope(hostApprovalKey(DATA_AT.hostKey, second), "server");
+  act(() =>
+    screen.getByRole("button", { name: `Approve ${second.sessionId} ${second.id}` }).focus()
+  );
 
   expect(commands.run("approval.approve")).toBe(true);
   await waitFor(() =>
     expect(answered()).toEqual([
       [second.id, Decisions.Allow({ remember: true, dataScope: "server" })],
+    ])
+  );
+});
+
+test("⌘⇧A answers the focused owner even when two cards share a request id", async () => {
+  const [parent] = requests(1);
+
+  if (parent === undefined) throw new Error("a parent request");
+
+  const child = fixtureDataApproval(SessionId.make("child"), TurnId.make("child-turn"), undefined, {
+    id: parent.id,
+  });
+
+  const commands = mount([parent, child]);
+
+  setApprovalScope(hostApprovalKey(DATA_AT.hostKey, parent), "server");
+  act(() => screen.getByRole("button", { name: `Approve ${child.sessionId} ${child.id}` }).focus());
+  commands.run("approval.approve");
+
+  await waitFor(() =>
+    expect(bridge.sent("dispatch").map(({ command }) => command)).toEqual([
+      Commands.RespondToApproval({
+        sessionId: child.sessionId,
+        requestId: child.id,
+        decision: Decisions.Allow({ remember: true, dataScope: "target" }),
+      }),
     ])
   );
 });

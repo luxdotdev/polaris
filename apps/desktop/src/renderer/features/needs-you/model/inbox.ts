@@ -3,6 +3,7 @@
  * approval or a question, oldest first; then "Also waiting on you" (Failed, In Terminal, an
  * Interrupted Turn after a restart); and answers another device gave. Pure, so it is tested.
  */
+import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { type ApprovalRequest, attentionRequests } from "@polaris/protocol";
 import type { HostView } from "../../../../shared/api.ts";
 import { needsYou } from "../../../routes/topBar.ts";
@@ -110,11 +111,11 @@ const answeredElsewhere = ({ place, key, entry, input }: ResolutionsInput) =>
   (entry.resolved ?? []).flatMap((resolution): Array<AnsweredElsewhere> => {
     const fresh = input.now - Date.parse(resolution.at) < ANSWERED_FOR_MS;
 
-    const elsewhere =
-      !input.answeredHere.has(resolution.request.id) && !NOT_A_DEVICE.has(resolution.resolvedBy);
+    const approval = hostApprovalKey(place.hostKey, resolution.request);
+    const elsewhere = !input.answeredHere.has(approval) && !NOT_A_DEVICE.has(resolution.resolvedBy);
 
     return fresh && elsewhere
-      ? [{ ...place, key: `${key}\u0000${resolution.request.id}`, entry, resolution }]
+      ? [{ ...place, key: `${key}\u0000${approval}`, entry, resolution }]
       : [];
   });
 

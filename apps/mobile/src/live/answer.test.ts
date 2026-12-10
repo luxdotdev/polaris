@@ -1,15 +1,21 @@
 import { expect, test } from "bun:test";
+import { HostStreamItem } from "@polaris/protocol";
+import { decodeHostSlice } from "@polaris/protocol/relay";
 import { answerOf, PushAction } from "../push/answer.ts";
 import { Option } from "effect";
 import { applyHostItem, emptyHostFeed } from "../home/feed/fold.ts";
 import {
   commandApproval,
+  DomainEvent,
+  event,
+  minutesAgo,
   secretRequest,
   session,
   snapshot,
   summary,
 } from "../home/fixtures.testing.ts";
 import { confirmedBy, decodeLiveAnswer, liveAnswerOf } from "./answer.ts";
+import { liveContent } from "./content.ts";
 
 const target = { hostId: "studio", sessionId: "s1", requestId: "r1", line: "git push" };
 
@@ -31,6 +37,27 @@ test.each([
     expect(notification?.dispatch).toEqual(liveAnswerOf(answer).dispatch);
   }
 );
+
+test("notifications and the takeover deduplicate independently for two owners of the same request id", () => {
+  const commands = ["s1", "child"].map((sessionId) => {
+    const notification = answerOf({
+      actionIdentifier: PushAction.approve,
+      category: "approval",
+      userInfo: [{ polaris: { kind: "needs-you", ...target, sessionId } }],
+    });
+
+    const takeover = liveAnswerOf(
+      Option.getOrThrow(decodeLiveAnswer({ ...target, sessionId, decision: "approve" }))
+    );
+
+    expect(notification?.dispatch).toEqual(takeover.dispatch);
+    expect(takeover.dispatch.command).toMatchObject({ sessionId, requestId: target.requestId });
+
+    return takeover.dispatch.commandId;
+  });
+
+  expect(new Set(commands).size).toBe(2);
+});
 
 test("anything the intent didn't send is no answer", () => {
   expect(Option.isNone(decodeLiveAnswer({ ...target, decision: "maybe" }))).toBe(true);
@@ -63,6 +90,38 @@ test.each([
   const answer = Option.getOrThrow(decodeLiveAnswer({ ...target, decision: "approve", ...change }));
 
   expect(confirmedBy(feed, answer)).toBe(confirmed);
+});
+
+test("the takeover confirms an inherited request by its owner and exact line, and answers the child", () => {
+  const parent = session({ id: "s1", state: "needs-you" });
+  const parentRequest = commandApproval(parent.id, "r1", "git push origin main", minutesAgo(1));
+  const inherited = commandApproval("child", "r1", "git push origin staging", minutesAgo(2));
+
+  const opened = HostStreamItem.cases.Event.make({
+    envelope: event(2, DomainEvent.cases.ApprovalRequested.make({ request: inherited })).envelope,
+    approvalSessionId: parent.id,
+  });
+
+  const feed = [snapshot({ sessions: [summary(parent, [parentRequest])] }), opened].reduce(
+    applyHostItem,
+    emptyHostFeed
+  );
+
+  const host = { hostId: target.hostId, hostAddress: "address", name: "Studio", feed };
+  const [encoded] = liveContent([host]).slices;
+  const need = Option.getOrThrow(decodeHostSlice(encoded ?? "")).need;
+
+  const answer = Option.getOrThrow(
+    decodeLiveAnswer({ ...need, hostId: host.hostId, decision: "deny" })
+  );
+
+  expect(confirmedBy(feed, answer)).toBe(true);
+  expect(confirmedBy(feed, { ...answer, line: parentRequest.title })).toBe(false);
+  expect(confirmedBy(feed, { ...answer, sessionId: parent.id })).toBe(false);
+  expect(liveAnswerOf(answer).dispatch.command).toMatchObject({
+    sessionId: inherited.sessionId,
+    requestId: inherited.id,
+  });
 });
 
 test("a takeover's answer never decides a secret, even when its line matches", () => {

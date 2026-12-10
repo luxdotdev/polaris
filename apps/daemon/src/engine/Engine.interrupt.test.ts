@@ -182,7 +182,7 @@ describe("Stop", () => {
         yield* dispatch(
           Command.cases.SendTurn.make({ sessionId: S, prompt: "next", attachments: [] })
         );
-        yield* waitFor((m) => m.sessions.get(S)?.session.state === "working");
+        yield* waitUntil(() => harness.turns[1]?.prompt === "next");
 
         // Still inside the first Turn's grace: this Stop, unanswered, must end the second Turn.
         yield* interrupt;
@@ -207,11 +207,11 @@ describe("Stop", () => {
     await run(
       layerFor(driver, grace),
       Effect.gen(function* () {
-        yield* working(driver);
+        const harness = yield* working(driver);
         yield* interrupt;
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
         yield* dispatch(Command.cases.Continue.make({ sessionId: S }));
-        yield* waitFor((m) => m.sessions.get(S)?.session.state === "working");
+        yield* waitUntil(() => harness.turns.length === 2);
 
         // Most of the first Stop's grace passes before the same Turn is stopped again.
         yield* Effect.sleep(Duration.millis(50));
