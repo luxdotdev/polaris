@@ -219,3 +219,23 @@ test("dataFormat-credential-names-beyond-five-exact (V-226)", () => {
     author: "visible",
   });
 });
+
+test("dataFormat-compound-credential-columns (V-233)", () => {
+  const names = [
+    "db_password",
+    "api_key_hash",
+    "refresh_token_enc",
+    "credential",
+    "authorization",
+    "bearer",
+    "X-Api-Key",
+  ];
+
+  const row = Object.fromEntries(names.map((name) => [name, `v_${name}`]));
+
+  expect(dataValue({ ...row, password_reset_at: "2026-01-01", token_count: 3 })).toEqual({
+    ...Object.fromEntries(names.map((name) => [name, "[redacted]"])),
+    password_reset_at: "2026-01-01",
+    token_count: 3,
+  });
+});

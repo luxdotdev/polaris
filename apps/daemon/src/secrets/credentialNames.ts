@@ -2,7 +2,7 @@
 import { sensitive } from "@polaris/client/redact";
 
 // Key parts the shared key redactor doesn't treat as credentials on their own.
-const credentialPart = /^(?:pwd|pass|passwd|passphrase|pin|otp|totp|hotp|mfa|salt)$/;
+const credentialPart = /^(?:pwd|pass|passwd|passphrase|pin|otp|totp|hotp|mfa|salt|bearer)$/;
 
 // A last part that stores the credential named before it: `password_hash`, `otp_seed`.
 const storedAs = /^(?:value|hash|digest|seed|salt|b64|base64|raw|enc|encrypted|ciphertext)$/;
