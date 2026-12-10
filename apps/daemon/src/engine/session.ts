@@ -41,6 +41,7 @@ import { interruptedSetup, setupChanged } from "./session.setup.ts";
 import { interruptExpired, interruptRequested, interruptUnattended } from "./session.interrupt.ts";
 import { acceptTurns, lastIsAccepted } from "./session.accept.ts";
 import { endBackgroundWork, subagentEnded, subagentStarted } from "./session.subagents.ts";
+import { attributeApproval } from "./approvals/subagents.ts";
 import {
   backToWork,
   decisionRefusal,
@@ -298,7 +299,8 @@ const approvalRequested = (
 ) => {
   const turn = workingTurn(record);
 
-  if (turn?.id !== event.request.turnId) return HANDLED;
+  if (turn?.id !== event.request.turnId || record.session.id !== event.request.sessionId)
+    return HANDLED;
 
   if (isMemoryDecision(event.request.id) && turn.interruptRequestedAt != null) return HANDLED;
 
@@ -307,7 +309,11 @@ const approvalRequested = (
   return settle(
     enq,
     record,
-    [DomainEvent.cases.ApprovalRequested.make({ request: event.request })],
+    [
+      DomainEvent.cases.ApprovalRequested.make({
+        request: attributeApproval(record.session, event.request),
+      }),
+    ],
     enter === undefined ? undefined : { state: enter }
   );
 };

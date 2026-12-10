@@ -195,7 +195,11 @@ export const HostStreamItem = Schema.TaggedUnion({
     resources: Schema.optionalKey(Schema.Array(HostResource)),
     resourceLeases: Schema.optionalKey(Schema.Array(ResourceLease)),
   },
-  Event: { envelope: EventEnvelope },
+  Event: {
+    envelope: EventEnvelope,
+    /** Display target for a Polaris Subagent's Approval; never the request owner. */
+    approvalSessionId: Schema.optionalKey(SessionId),
+  },
   /** The Desktop App forwards this from a Teammate’s session stream, never from subscribeHost. */
   SessionAttention: SessionAttentionFields,
   /** Everything up to now has been sent; later items are live. */

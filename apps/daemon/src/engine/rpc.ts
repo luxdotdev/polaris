@@ -191,6 +191,7 @@ const SubscribeHostHandler = DaemonRpcs.toLayerHandler(
       const items = engine.subscribeHost(afterSequence, {
         subagents: announced(client.annotations, "session.subagents"),
         capabilities,
+        includePolarisChildren: readsAsides(client),
       });
 
       return compat === null ? items : Stream.map(items, compat);
@@ -239,6 +240,7 @@ export const sessionFeed = (
     subagents: announced(client.annotations, "session.subagents"),
     capabilities,
     sharedAttention: teammate && capabilities.includes("shares.session-attention"),
+    includePolarisChildren: readsAsides(client),
   });
 
   // Only a Teammate's feed is filtered; the filter loads with the first of them.
@@ -298,6 +300,7 @@ const ReadTurnsHandler = DaemonRpcs.toLayerHandler(
         beforeIndex,
         limit,
         subagents: announced(client.annotations, "session.subagents"),
+        polarisSubagents: readsAsides(client) && capabilities.includes("session.polaris-subagents"),
       });
 
       return compat === null ? page : Effect.map(page, compat);

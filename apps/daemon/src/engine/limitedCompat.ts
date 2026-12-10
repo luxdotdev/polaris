@@ -46,7 +46,7 @@ const envelopeFor = (envelope: EventEnvelope): EventEnvelope => {
 
 const hostItem = (item: HostStreamItem): HostStreamItem => {
   if (Predicate.isTagged(item, "Event"))
-    return HostItem.cases.Event.make({ envelope: envelopeFor(item.envelope) });
+    return HostItem.cases.Event.make({ ...item, envelope: envelopeFor(item.envelope) });
 
   if (!Predicate.isTagged(item, "Snapshot")) return item;
 

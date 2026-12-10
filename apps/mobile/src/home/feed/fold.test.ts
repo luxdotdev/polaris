@@ -1,15 +1,18 @@
 import { expect, test } from "bun:test";
 import {
   AgentSession,
+  ApprovalRequest,
   ConstellationId,
   ConstellationSummary,
   DomainEvent,
   EventEnvelope,
   HostId,
   HostStreamItem,
+  RequestId,
   Sequence,
   SessionId,
   SessionSummary,
+  sessionNeedsYou,
   Turn,
   TurnId,
   WorkspaceId,
@@ -125,4 +128,62 @@ test("idle compaction's Turn leaves the last reply on Home", () => {
 
   expect(entry?.replyPreview).toBe("The parser is split");
   expect(entry?.session.turnCount).toBe(2);
+});
+
+test("Home folds inherited Approvals under the parent and clears their attention on withdrawal", () => {
+  const child = SessionId.make("child");
+  const parent = session("parent", "w");
+
+  const request = ApprovalRequest.make({
+    id: RequestId.make("run-fixtures"),
+    sessionId: child,
+    turnId: TurnId.make("child-turn"),
+    kind: "command",
+    title: "Run fixtures",
+    detail: null,
+    options: [],
+    openedAt: at,
+    subagent: { sessionId: child, name: "fixtures" },
+  });
+
+  const display = (sequence: number, event: DomainEvent) =>
+    HostStreamItem.cases.Event.make({
+      envelope: EventEnvelope.make({
+        sequence: Sequence.make(sequence),
+        occurredAt: at,
+        commandId: null,
+        event,
+      }),
+      approvalSessionId: parent.session.id,
+    });
+
+  const opened = [
+    HostStreamItem.cases.Snapshot.make({
+      sequence: Sequence.make(1),
+      workspaces: [],
+      worktrees: [],
+      sessions: [parent],
+    }),
+    display(2, DomainEvent.cases.ApprovalRequested.make({ request })),
+  ].reduce(applyHostItem, emptyHostFeed);
+
+  const entry = opened.sessions.get(parent.session.id)!;
+
+  expect(entry.pendingApprovals).toEqual([request]);
+  expect(sessionNeedsYou(entry)).toBe(true);
+
+  const closed = applyHostItem(
+    opened,
+    display(
+      3,
+      DomainEvent.cases.ApprovalWithdrawn.make({
+        sessionId: child,
+        requestId: request.id,
+        withdrawnBy: "harness",
+        reason: "Turn ended",
+      })
+    )
+  );
+
+  expect(closed.sessions.get(parent.session.id)?.pendingApprovals).toEqual([]);
 });
