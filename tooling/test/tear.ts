@@ -22,6 +22,9 @@ import { createInterface } from "node:readline";
 import { resolveTearBinaryPath } from "@anomaly/tear";
 import { Match, Schema } from "effect";
 import { killProcessTree } from "./process.ts";
+import { schedulesForSource } from "./tearSchedules.ts";
+
+export { schedulesForSource };
 
 /** Default trials per `*.tear.ts` file (ADR 0143). */
 export const DEFAULT_TEAR_RUNS = 200;
@@ -224,26 +227,52 @@ export const discoverTearFiles = (dir: string): ReadonlyArray<string> => {
   return found.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 };
 
+/** A path filter as a POSIX path relative to `cwd`, so absolute and `./` paths match discovered files. */
+export const normalizeFilter = (filter: string, cwd: string): string =>
+  toPosix(isAbsolute(filter) ? relative(cwd, filter) : filter);
+
+const matchesFilter = (file: string, filter: string) => file.includes(filter);
+
 /** Filters and shards discovered `*.tear.ts` files to match a `watchdog.ts` invocation. */
 export const selectTearFiles = (
   files: ReadonlyArray<string>,
-  bunArgs: ReadonlyArray<string>
+  bunArgs: ReadonlyArray<string>,
+  cwd: string = process.cwd()
 ): ReadonlyArray<string> => {
   const parsed = parseBunArgsForTear(bunArgs);
 
   if (parsed.hasTestNameFilter) return [];
 
-  const normalizedFilters = parsed.filters.map(toPosix);
+  const normalizedFilters = parsed.filters.map((filter) => normalizeFilter(filter, cwd));
 
   const matched =
     normalizedFilters.length === 0
       ? files
-      : files.filter((file) => normalizedFilters.some((filter) => file.includes(filter)));
+      : files.filter((file) => normalizedFilters.some((filter) => matchesFilter(file, filter)));
 
   if (parsed.shard === null) return matched;
   const { index, total } = parsed.shard;
 
   return matched.filter((_, position) => position % total === index - 1);
+};
+
+/**
+ * `*.tear.ts` path filters in `bunArgs` that select no model test in `files` (a missing file, a
+ * path outside `cwd`, or `-t`); `bun test` alone would run 0 tests for them and pass.
+ */
+export const unmatchedTearTargets = (
+  files: ReadonlyArray<string>,
+  bunArgs: ReadonlyArray<string>,
+  cwd: string = process.cwd()
+): ReadonlyArray<string> => {
+  const { filters, hasTestNameFilter } = parseBunArgsForTear(bunArgs);
+
+  return filters.filter((filter) => {
+    if (!TEAR_FILE.test(toPosix(filter))) return false;
+    const normalized = normalizeFilter(filter, cwd);
+
+    return hasTestNameFilter || !files.some((file) => matchesFilter(file, normalized));
+  });
 };
 
 /** Whether every positional filter in `bunArgs` targets a `*.tear.ts` file directly. */
@@ -344,28 +373,6 @@ const cleanupTempRoot = (root: string): void => {
     if (process.platform !== "win32") throw cause;
     console.warn(`left the tear run's temp root ${root}: ${String(cause)}`);
   }
-};
-
-const SCHEDULE_DIRECTIVE = /^\s*\/\/\s*tear-schedules:\s*(.+)$/m;
-
-const HOST_SCHEDULER_HOOK = /\bscheduler\s*(?::|\()/;
-
-const stripComments = (source: string): string =>
-  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-
-/** Schedules a `*.tear.ts` file requests in addition to its plain pass. */
-export const schedulesForSource = (source: string): ReadonlyArray<string> => {
-  const directive = SCHEDULE_DIRECTIVE.exec(source)?.[1]?.trim();
-
-  if (directive !== undefined) {
-    const tokens = directive.split(/[\s,]+/).filter(Boolean);
-
-    if (tokens.length === 0 || tokens.some((t) => t === "none" || t === "off")) return [];
-
-    return [...new Set(tokens)];
-  }
-
-  return HOST_SCHEDULER_HOOK.test(stripComments(source)) ? ["random"] : [];
 };
 
 export interface TearPass {
