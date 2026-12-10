@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { newTempDir, removeTempDirSettled } from "../platform/tempDir.testing.ts";
+import { integrationScripts } from "./integrationScripts.ts";
 import { prepareShellIntegration, removeFishNonceFile, shellLaunch } from "./shellIntegration.ts";
 
 const directory = "/state/shell-integration";
@@ -95,3 +96,22 @@ test.skipIf(process.platform === "win32")(
     }
   }
 );
+
+for (const [label, scriptName, bin] of [
+  ["zsh", ".zshenv", Bun.which("zsh")],
+  ["bash", "bash-rc", Bun.which("bash")],
+  ["system bash", "bash-rc", process.platform === "darwin" ? "/bin/bash" : null],
+  ["fish", "fish-init", Bun.which("fish")],
+] as const) {
+  test.skipIf(process.platform === "win32" || !bin)(
+    `${label} integration script parses with no syntax errors`,
+    () => {
+      const result = Bun.spawnSync([bin!, "-n"], {
+        stdin: new TextEncoder().encode(integrationScripts[scriptName]),
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr.toString()).toBe("");
+    }
+  );
+}
