@@ -22,12 +22,16 @@ import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import { C, draft, report } from "../../engine/constellation.testing.ts";
 import { McpTokens } from "../../mcp/index.ts";
 import { HostResources } from "../../resources/index.ts";
-import { hasWorkerAdmission, resetAdmissionOf } from "../../resources/workerAdmission.ts";
+import {
+  hasLiveWorkerAdmission,
+  hasWorkerAdmission,
+  resetAdmissionOf,
+} from "../../resources/workerAdmission.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { ConstellationOwner } from "../runtime.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
 import { RemoteAssignments, RemoteWorkers, type RemoteWorkerHooks } from "./assignments.ts";
-import { remoteWorkingAttemptsLayer } from "./remoteWorking.ts";
+import { remoteWorkerProbe, remoteWorkingAttemptsLayer } from "./remoteWorking.ts";
 import { TransferStorage } from "./storage.ts";
 
 const EPOCH_MS = 1_767_225_600_000;
@@ -49,6 +53,8 @@ const TASK_ID = TaskId.make("A1");
 const ATTEMPT_ID = AttemptId.make("attempt-1");
 
 const CREATED_AT = "2026-01-01T00:00:00.000Z";
+
+const INTERRUPT_YIELDS = [0, 1, 3, 8, 13, 21, 34, 55];
 
 interface SnapshotSpec {
   readonly revision: number;
@@ -108,6 +114,9 @@ interface Snap {
   readonly activeHolds: number;
   readonly peakHolds: number;
   readonly hasAdmission: boolean;
+  readonly liveAdmission: boolean;
+  /** The published working entry: its scope open and its worker fiber begun, or null. */
+  readonly working: { readonly scopeOpen: boolean; readonly workerBegun: boolean } | null;
   readonly resetEligible: boolean | null;
   readonly claimed: boolean;
 }
@@ -353,6 +362,8 @@ const daemon = host<App, Act, Reply, Snap>({
       activeHolds: holds.active,
       peakHolds: holds.peak,
       hasAdmission: hasWorkerAdmission(app.store, WORKER_SESSION),
+      liveAdmission: hasLiveWorkerAdmission(app.store, WORKER_SESSION),
+      working: remoteWorkerProbe(app.store, ATTEMPT_ID),
       resetEligible: resetAdmissionOf(app.store, WORKER_SESSION)?.eligible ?? null,
       claimed: (await app.scheduler.run(app.storage.claimedAttempts.pipe(Effect.orDie))).has(
         ATTEMPT_ID
@@ -411,6 +422,20 @@ const checkWorkerAdmissions = (snap: Snap, unstarted: boolean) => {
     );
   }
 
+  if (snap.working !== null)
+    assert(
+      snap.working.scopeOpen && snap.working.workerBegun,
+      "published-working-has-live-worker",
+      `published working entry without a live scope and worker: ${JSON.stringify(snap.working)}`
+    );
+
+  if (snap.liveAdmission)
+    assert(
+      snap.working?.scopeOpen === true,
+      "published-admission-has-live-scope",
+      `live admission published without an open working scope: ${JSON.stringify(snap.working)}`
+    );
+
   if (snap.storedGraphState === "paused" && snap.hasAdmission) {
     assert(
       snap.resetEligible === false,
@@ -436,7 +461,8 @@ export default test<Act, State, { daemon: typeof daemon }>({
     for (const spec of SNAPSHOTS) {
       items.push(choice<Act>({ op: "set", revision: spec.revision }, 3));
 
-      for (const yields of [0, 1, 3, 8])
+      // Up to past the publish of `working`, so an interrupt lands in each step of a start.
+      for (const yields of INTERRUPT_YIELDS)
         items.push(choice<Act>({ op: "interruptedSet", revision: spec.revision, yields }));
     }
 

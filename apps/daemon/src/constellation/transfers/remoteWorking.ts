@@ -64,6 +64,17 @@ const attemptRevocation = (state: Attempt["state"]): AttemptRevocation =>
     Match.orElse((): AttemptRevocation => "settled")
   );
 
+export interface RemoteWorkerProbe {
+  readonly scopeOpen: boolean;
+  readonly workerBegun: boolean;
+}
+
+const probes = new WeakMap<EventStore["Service"], (id: AttemptId) => RemoteWorkerProbe | null>();
+
+/** For model tests: the published working entry of an Attempt, or null when none is. */
+export const remoteWorkerProbe = (store: EventStore["Service"], id: AttemptId) =>
+  probes.get(store)?.(id) ?? null;
+
 /** Worker assignments follow remote mirrors and locally queued Claims, without committing owner events here. */
 export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>) =>
   Layer.effect(
@@ -89,6 +100,22 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         (sessionId) => storage.hasAssignmentsForSession?.(sessionId) !== false
       );
       const started = new Set<AttemptId>();
+      // Scopes whose worker fiber has run, for the probe below.
+      const begun = new WeakSet<Scope.Scope>();
+      probes.set(store, (id) => {
+        const entry = working.get(id);
+
+        if (entry === undefined) return null;
+
+        return {
+          scopeOpen: !Predicate.isTagged(entry.scope.state, "Closed"),
+          workerBegun: begun.has(entry.scope),
+        };
+      });
+      yield* Scope.addFinalizer(
+        parent,
+        Effect.sync(() => probes.delete(store))
+      );
       // Starts and stops run one at a time, so a working scope is never forked twice (ENG-1451).
       const serial = yield* Semaphore.make(1);
 
@@ -243,8 +270,57 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
             );
           });
 
-        // Forked, registered and published as one step; an interrupt in between closes the scope.
-        const { scope, admission } = yield* Effect.uninterruptibleMask((restore) =>
+        const runWorker = (
+          scope: Scope.Closeable,
+          admission: Effect.Success<ReturnType<typeof register>>
+        ) =>
+          Effect.gen(function* () {
+            begun.add(scope);
+
+            if (!(yield* mayRelease) && !(yield* admission.ensure)) return;
+            const current = yield* currentAssignment;
+
+            if (current === undefined || !retainsAssignment(assignmentAttempt(current))) {
+              yield* stopOwn(attempt.id, scope).pipe(Effect.forkIn(parent), Effect.asVoid);
+
+              return;
+            }
+
+            const continuing = resume || attempt.state === "blocked" || started.has(attempt.id);
+            started.add(attempt.id);
+            yield* (
+              continuing
+                ? hooks.resume(current, workerEnvironment(attempt))
+                : hooks.start(current, workerEnvironment(attempt))
+            ).pipe(Effect.provide(context));
+            yield* admission.suspend;
+          }).pipe(
+            Effect.catchTag("StartupAbandoned", () =>
+              Effect.sync(() => {
+                abandoned = true;
+              }).pipe(Effect.andThen(admission.suspend))
+            ),
+            Effect.catch((error) =>
+              Effect.flatMap(currentAssignment, (current) =>
+                current !== undefined &&
+                current.graph.state !== "completed" &&
+                current.graph.state !== "archived" &&
+                retainsAssignment(assignmentAttempt(current))
+                  ? admission.retire
+                  : Effect.void
+              ).pipe(
+                Effect.andThen(hooks.failed(attempt, error).pipe(Effect.provide(context))),
+                Effect.andThen(
+                  stopOwn(attempt.id, scope).pipe(Effect.forkIn(parent), Effect.asVoid)
+                )
+              )
+            ),
+            Scope.provide(scope),
+            Effect.forkIn(scope)
+          );
+
+        // Registered, published and its worker forked as one step: a retry never finds it without one.
+        yield* Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
             const scope = yield* Scope.fork(parent);
 
@@ -254,6 +330,8 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
               )
             );
 
+            // Forked before it is published, so no published entry is ever without its worker.
+            yield* runWorker(scope, admission);
             working.set(attempt.id, {
               scope,
               updateReset: (open) =>
@@ -266,51 +344,8 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
               suspend: admission.suspend,
               observe: admission.observe,
             });
-
-            return { scope, admission };
           })
-        );
-
-        yield* Effect.gen(function* () {
-          if (!(yield* mayRelease) && !(yield* admission.ensure)) return;
-          const current = yield* currentAssignment;
-
-          if (current === undefined || !retainsAssignment(assignmentAttempt(current))) {
-            yield* stopOwn(attempt.id, scope).pipe(Effect.forkIn(parent), Effect.asVoid);
-
-            return;
-          }
-
-          const continuing = resume || attempt.state === "blocked" || started.has(attempt.id);
-          started.add(attempt.id);
-          yield* (
-            continuing
-              ? hooks.resume(current, workerEnvironment(attempt))
-              : hooks.start(current, workerEnvironment(attempt))
-          ).pipe(Effect.provide(context));
-          yield* admission.suspend;
-        }).pipe(
-          Effect.catchTag("StartupAbandoned", () =>
-            Effect.sync(() => {
-              abandoned = true;
-            }).pipe(Effect.andThen(admission.suspend))
-          ),
-          Effect.catch((error) =>
-            Effect.flatMap(currentAssignment, (current) =>
-              current !== undefined &&
-              current.graph.state !== "completed" &&
-              current.graph.state !== "archived" &&
-              retainsAssignment(assignmentAttempt(current))
-                ? admission.retire
-                : Effect.void
-            ).pipe(
-              Effect.andThen(hooks.failed(attempt, error).pipe(Effect.provide(context))),
-              Effect.andThen(stopOwn(attempt.id, scope).pipe(Effect.forkIn(parent), Effect.asVoid))
-            )
-          ),
-          Scope.provide(scope),
-          Effect.forkIn(scope)
-        );
+        ).pipe(Effect.catchTag("WorkerAdmissionClosed", () => Effect.void));
       });
 
       const start = (assignment: RemoteWorkerAssignment, resume: boolean) =>
