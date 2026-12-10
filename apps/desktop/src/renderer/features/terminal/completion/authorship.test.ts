@@ -58,12 +58,24 @@ const harness = () => {
     completion.changed();
   };
 
-  const prompt = () => {
-    completion.promptBoundary("commandStart", true);
+  const prompt = (signed = true) => {
+    completion.promptBoundary("commandStart", signed);
     completion.announceAccept();
-    completion.promptBoundary("promptStart", true);
-    completion.promptBoundary("inputStart", true);
+    completion.promptBoundary("promptStart", signed);
+    completion.promptBoundary("inputStart", signed);
     show("");
+  };
+
+  const type = (data: string, echo: string) => {
+    completion.noteKeystroke();
+    completion.noteInput(data);
+    show(echo);
+  };
+
+  const settle = async () => {
+    advance(GENERATOR_DEBOUNCE_MS);
+    await Bun.sleep(0);
+    await Bun.sleep(0);
   };
 
   const key = (k: string) => {
@@ -97,6 +109,8 @@ const harness = () => {
     completion,
     show,
     prompt,
+    type,
+    settle,
     key,
     advance,
     written,
@@ -364,5 +378,77 @@ describe("authorship across redraws and V-174 bounds", () => {
     expect(key("Tab")).toEqual({ taken: true, prevented: true });
     expect(written).toHaveLength(1);
     expect(completion.view().open).toBe(true);
+  });
+});
+
+describe("authorship restarts on an emptied signed prompt", () => {
+  test("after ↑ recall, emptying the line and typing runs Host generators", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "git log --oneline");
+    h.type("\x15", "");
+    h.type("git checkout ma", "git checkout ma");
+    await h.settle();
+
+    expect(h.generated.length).toBeGreaterThan(0);
+    expect(h.names()).toContain("main");
+  });
+
+  test("keys typed before the emptied line echoes still count as the user's", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "git log --oneline");
+    h.completion.noteKeystroke();
+    h.completion.noteInput("\x15");
+
+    for (const ch of "git checkout ma") {
+      h.completion.noteKeystroke();
+      h.completion.noteInput(ch);
+    }
+
+    h.show("");
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.names()).toContain("main");
+  });
+
+  test("an emptied unsigned prompt stays fail-closed", async () => {
+    const h = harness();
+
+    h.prompt(false);
+    h.type("\x1b[A", "git log --oneline");
+    h.type("\x15", "");
+    h.type("git checkout ma", "git checkout ma");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("background text on an emptied signed prompt stays fail-closed", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "git log --oneline");
+    h.type("\x15", "");
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("text that lands on an emptied signed prompt before the first key stays fail-closed", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "git log --oneline");
+    h.type("\x15", "");
+    h.show("git checkout m");
+    h.type("a", "git checkout ma");
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
   });
 });
