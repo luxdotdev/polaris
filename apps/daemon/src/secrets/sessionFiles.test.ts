@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SessionId, TurnItem } from "@polaris/protocol";
 import { Effect, Predicate, Redacted, type Scope } from "effect";
@@ -199,4 +199,179 @@ test("a secret holding a quote or backslash is redacted in JSON text inside a fi
   );
 
   expect(output).toBe('{"stdout":"[secret]"} "{\\"stdout\\":\\"[secret]\\"}"');
+});
+
+test("an encoded secret is redacted in Turn text and items, as the Send Log masks it (V-231)", async () => {
+  const dir = root();
+  const secret = "long-secret/value";
+  const b64 = Buffer.from(secret).toString("base64");
+
+  const encoded = [
+    b64,
+    Buffer.from(secret).toString("base64url"),
+    Buffer.from(`user:${secret}`).toString("base64"),
+    "long-secret%2Fval%75e",
+    encodeURIComponent(encodeURIComponent(secret)),
+    "long\\u002dsecret\\/value",
+    "long&#45;secret&#x2f;value",
+  ];
+
+  const [text, item, streamed] = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      yield* files.write(S, files.reserve(S), Redacted.make(secret));
+      const stream = [S, "turn-1", "item-1", "output", ""];
+
+      const deltas = [`x ${b64.slice(0, 9)}`, `${b64.slice(9)} y`].map((chunk) =>
+        files.deltas.push(stream, chunk)
+      );
+
+      return [
+        encoded.map((form) => files.redactText(`out ${form} end`)),
+        outputOf(files.redact(command(encoded.join(" ")))),
+        deltas.join(""),
+      ] as const;
+    })
+  );
+
+  expect(text).toEqual(encoded.map(() => "out [secret] end"));
+  expect(item).toBe(encoded.map(() => "[secret]").join(" "));
+  expect(streamed).toBe("x [secret] y");
+});
+
+test("a short secret is redacted as a whole token, raw or encoded, and not inside words (V-230)", async () => {
+  const dir = root();
+
+  const [texts, item] = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      yield* files.write(S, files.reserve(S), Redacted.make("12345"));
+
+      const texts = [
+        "pin=12345",
+        "12345",
+        '{"pin":"12345"}',
+        "pin=%31%32345",
+        "MTIzNDU=",
+        "v123456 a12345",
+      ];
+
+      return [
+        texts.map(files.redactText),
+        outputOf(files.redact(command("PIN: 12345\n"))),
+      ] as const;
+    })
+  );
+
+  expect(texts).toEqual([
+    "pin=[secret]",
+    "[secret]",
+    '{"pin":"[secret]"}',
+    "pin=[secret]",
+    "[secret]",
+    "v123456 a12345",
+  ]);
+  expect(item).toBe("PIN: [secret]\n");
+});
+
+/** Waits until `done` holds, polling, for at most two seconds. */
+const until = (done: () => boolean) =>
+  Effect.gen(function* () {
+    for (let tries = 0; tries < 200 && !done(); tries++) yield* Effect.sleep("10 millis");
+  });
+
+const posixWritable = process.platform !== "win32" && process.getuid?.() !== 0;
+
+test.skipIf(!posixWritable)(
+  "a secret whose file can't be deleted stays redacted until a retry deletes it (V-237)",
+  async () => {
+    const dir = root();
+
+    const [stuck, held, gone, after] = await run(
+      Effect.gen(function* () {
+        const files = yield* sessionSecretFiles(dir, { retryMs: 20 });
+        const path = files.reserve(S);
+        yield* files.write(S, path, Redacted.make(VALUE));
+        chmodSync(dirname(path), 0o500);
+        yield* files.discard(path);
+        const stuck = existsSync(path);
+        const held = files.redactText(VALUE);
+        chmodSync(dirname(path), 0o700);
+        yield* until(() => files.redactText(VALUE) === VALUE);
+
+        return [stuck, held, existsSync(path), files.redactText(VALUE)] as const;
+      })
+    );
+
+    expect([stuck, held, gone, after]).toEqual([true, "[secret]", false, VALUE]);
+  }
+);
+
+test.skipIf(!posixWritable)(
+  "a forgotten session whose directory can't be deleted stays redacted until it is (V-237)",
+  async () => {
+    const dir = root();
+
+    const [held, gone, after] = await run(
+      Effect.gen(function* () {
+        const files = yield* sessionSecretFiles(dir, { retryMs: 20 });
+        const path = files.reserve(S);
+        yield* files.write(S, path, Redacted.make(VALUE));
+        chmodSync(dir, 0o500);
+        yield* files.forget(S);
+        const held = files.redactText(VALUE);
+        chmodSync(dir, 0o700);
+        yield* until(() => files.redactText(VALUE) === VALUE);
+
+        return [held, existsSync(path), files.redactText(VALUE)] as const;
+      })
+    );
+
+    expect([held, gone, after]).toEqual(["[secret]", false, VALUE]);
+  }
+);
+
+test.skipIf(!posixWritable)(
+  "on start, an expired secret that can't be deleted is still redacted (V-237)",
+  async () => {
+    const dir = root();
+    const segment = join(dir, Buffer.from(S).toString("hex"));
+    mkdirSync(segment, { recursive: true });
+    writeFileSync(join(segment, "old"), VALUE, { mode: 0o600 });
+    const dayAgo = (Date.now() - 25 * 60 * 60 * 1000) / 1000;
+    utimesSync(join(segment, "old"), dayAgo, dayAgo);
+    chmodSync(segment, 0o500);
+
+    const held = await run(
+      Effect.gen(function* () {
+        const files = yield* sessionSecretFiles(dir, { retryMs: 60_000 });
+        yield* Effect.sleep("30 millis");
+
+        return files.redactText(VALUE);
+      })
+    );
+
+    chmodSync(segment, 0o700);
+    expect(held).toBe("[secret]");
+  }
+);
+
+test("live secrets that join to the same text still get their own redaction", async () => {
+  const dir = root();
+
+  const redacted = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      const joined = files.reserve(S);
+      yield* files.write(S, joined, Redacted.make("left-secret\u0000right-secret"));
+      files.redactText("warm");
+      yield* files.discard(joined);
+      yield* files.write(S, files.reserve(S), Redacted.make("left-secret"));
+      yield* files.write(S, files.reserve(S), Redacted.make("right-secret"));
+
+      return files.redactText("left-secret right-secret");
+    })
+  );
+
+  expect(redacted).toBe("[secret] [secret]");
 });

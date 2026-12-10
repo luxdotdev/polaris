@@ -19,10 +19,10 @@ type Path = ReadonlyArray<string | number>;
 /** What replaces a whole string whose schema rejects the marker inside it. */
 const FALLBACKS: ReadonlyArray<string> = [REDACTED, "redacted", ""];
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Passes until the text stops changing; a secret overlapping the marker could otherwise reappear. */
-const MAX_PASSES = 4;
+export const MAX_PASSES = 4;
 
 const jsonEscaped = (text: string) => JSON.stringify(text).slice(1, -1);
 
@@ -181,20 +181,25 @@ export interface StreamRedactor {
 
 const keyOf = (parts: ReadonlyArray<string>) => parts.map((part) => `${part}\u0000`).join("");
 
-export const streamRedactor = (secrets: () => ReadonlyArray<string>): StreamRedactor => {
+/** A text redactor with the literal forms a secret may take, for holding a streamed tail. */
+export interface TextRedaction {
+  readonly text: (text: string) => string;
+  readonly forms: ReadonlyArray<string>;
+}
+
+export const streamRedactor = (current: () => TextRedaction | null): StreamRedactor => {
   const held = new Map<string, string>();
 
   return {
     push: (parts, text) => {
       const key = keyOf(parts);
-      const current = secrets();
-      const redact = textRedactor(current);
+      const redaction = current();
       const combined = (held.get(key) ?? "") + text;
       held.delete(key);
 
-      if (redact === null) return combined;
-      const redacted = redact(combined);
-      const tail = pendingTail(redacted, textForms(current));
+      if (redaction === null) return combined;
+      const redacted = redaction.text(combined);
+      const tail = pendingTail(redacted, redaction.forms);
 
       if (tail > 0) held.set(key, redacted.slice(redacted.length - tail));
 

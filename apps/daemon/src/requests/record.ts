@@ -25,7 +25,8 @@ export interface Masker {
   readonly body: (body: string) => string;
 }
 
-const base64Forms = (secret: string) => {
+/** A secret's whole value in base64, unpadded base64 and base64url. */
+export const base64Forms = (secret: string) => {
   const standard = Buffer.from(secret, "utf8").toString("base64");
   const url = Buffer.from(secret, "utf8").toString("base64url");
 
@@ -95,7 +96,7 @@ const htmlForms = (text: string) => [
 ];
 
 /** Whole-value forms, for a secret too ambiguous for the per-character pattern. */
-const enumeratedForms = (secret: string) => {
+export const enumeratedForms = (secret: string) => {
   const percent = [encodeURIComponent(secret), strictPercent(secret), encodeURI(secret)];
   const json = jsonForm(secret);
 
