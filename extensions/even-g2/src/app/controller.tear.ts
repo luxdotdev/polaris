@@ -1,5 +1,12 @@
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
-import type { HostView, PolarisClient, Transcript } from "@polaris/sdk";
+import { CommandId } from "@polaris/protocol";
+import {
+  CommandRejected,
+  type HostView,
+  HostUnreachable,
+  type PolarisClient,
+  type Transcript,
+} from "@polaris/sdk";
 import { fakeGlasses, type FakeGlasses } from "../glasses/fake.testing.ts";
 import { approval, entry, host as hostView, session } from "../model/fixtures.testing.ts";
 import { type App, startApp } from "./controller.ts";
@@ -9,7 +16,8 @@ type Act =
   | { readonly op: "reconnect" }
   | { readonly op: "open-session" }
   | { readonly op: "allow-approval" }
-  | { readonly op: "finish-action"; readonly fail: boolean }
+  | { readonly op: "finish-action"; readonly outcome: Outcome }
+  | { readonly op: "voice-send" }
   | { readonly op: "start-voice" }
   | { readonly op: "voice-transcript"; readonly finished: boolean; readonly text: string }
   | { readonly op: "voice-audio" }
@@ -18,8 +26,18 @@ type Act =
   | { readonly op: "voice-retry" }
   | { readonly op: "send-during-reconnect" };
 
+/** How the Host answers an RPC: `lost` commits the command and loses the reply. */
+type Outcome = "ok" | "unreachable" | "lost" | "refused";
+
+/** A sendTurn: its commandId and the review it was sent from. */
+interface SentTurn {
+  readonly commandId: string;
+  readonly review: number;
+}
+
 interface PendingAction {
   readonly gen: number;
+  readonly turn: SentTurn | null;
   readonly resolve: () => void;
   readonly reject: (error: Error) => void;
 }
@@ -44,6 +62,8 @@ interface Snap {
   readonly reviewCorruptedCount: number;
   readonly staleVoiceMutationCount: number;
   readonly lostTranscriptCount: number;
+  readonly duplicateTurnCount: number;
+  readonly droppedTurnCount: number;
 }
 
 interface ControllerHarness {
@@ -60,6 +80,12 @@ interface ControllerHarness {
   reviewCorruptedCount: number;
   staleVoiceMutationCount: number;
   lostTranscriptCount: number;
+  /** Turns the fake Host applied, each once per commandId, as the Daemon dedupes. */
+  readonly applied: Map<string, number>;
+  /** A review a transcript produced; resends of it share the number. */
+  review: number;
+  duplicateTurnCount: number;
+  droppedTurnCount: number;
   /** RPCs ever started, and glasses moves or pairings that may discard a review on purpose. */
   readonly counters: { actionsStarted: number; moves: number };
 }
@@ -115,12 +141,13 @@ const createHarness = async (): Promise<ControllerHarness> => {
   const pendingActions: Array<PendingAction> = [];
   const pendingVoices: Array<PendingVoice> = [];
   const counters = { currentGen: 0, currentVoiceId: 0, actionsStarted: 0, moves: 0 };
+  const reviews = { current: 0 };
 
   const makeClient = (gen: number): PolarisClient => {
-    const deferAction = () => {
+    const deferAction = (turn: SentTurn | null = null) => {
       const d = Promise.withResolvers<void>();
       counters.actionsStarted++;
-      pendingActions.push({ gen, resolve: d.resolve, reject: d.reject });
+      pendingActions.push({ gen, turn, resolve: d.resolve, reject: d.reject });
 
       return d.promise;
     };
@@ -137,7 +164,11 @@ const createHarness = async (): Promise<ControllerHarness> => {
         yield sampleViews();
       },
       subscribeSession: async function* () {},
-      sendTurn: () => deferAction(),
+      sendTurn: (_host, _session, _text, options) =>
+        deferAction({
+          commandId: options?.commandId ?? `fresh-${counters.actionsStarted}`,
+          review: reviews.current,
+        }),
       respondToApproval: () => deferAction(),
       interrupt: () => deferAction(),
       continue: () => deferAction(),
@@ -193,6 +224,15 @@ const createHarness = async (): Promise<ControllerHarness> => {
     reviewCorruptedCount: 0,
     staleVoiceMutationCount: 0,
     lostTranscriptCount: 0,
+    applied: new Map(),
+    get review() {
+      return reviews.current;
+    },
+    set review(n) {
+      reviews.current = n;
+    },
+    duplicateTurnCount: 0,
+    droppedTurnCount: 0,
     counters,
   };
 
@@ -217,29 +257,70 @@ const snapshotOf = (h: ControllerHarness): Snap => {
     reviewCorruptedCount: h.reviewCorruptedCount,
     staleVoiceMutationCount: h.staleVoiceMutationCount,
     lostTranscriptCount: h.lostTranscriptCount,
+    duplicateTurnCount: h.duplicateTurnCount,
+    droppedTurnCount: h.droppedTurnCount,
   };
 };
+
+/** Applies a Turn once per commandId; a second Turn from one review is a duplicate. */
+const commitTurn = (h: ControllerHarness, turn: SentTurn) => {
+  const owner = h.applied.get(turn.commandId);
+
+  if (owner === undefined) {
+    if ([...h.applied.values()].includes(turn.review)) h.duplicateTurnCount++;
+    h.applied.set(turn.commandId, turn.review);
+  } else if (owner !== turn.review) h.droppedTurnCount++;
+};
+
+const isReview = (h: ControllerHarness) => {
+  const { screen } = h.app.state();
+
+  return screen.kind === "voice" && screen.voice.phase === "review";
+};
+
+/** Counts a new review when a transcript lands on one; a failed Send's return keeps its number. */
+const trackReview = (h: ControllerHarness, wasReview: boolean) => {
+  if (!wasReview && isReview(h)) h.review++;
+};
+
+const rejection = (outcome: Outcome, turn: SentTurn | null) =>
+  outcome === "refused"
+    ? new CommandRejected({
+        commandId: CommandId.make(turn?.commandId ?? "none"),
+        reason: "The session is busy",
+      })
+    : new HostUnreachable({ hostId: "h1", detail: "socket closed" });
 
 const enterSettle = (h: ControllerHarness) => {
   h.settleOverlapped = h.settling++ > 0;
 };
 
-const settlePendingAction = async (h: ControllerHarness, fail: boolean) => {
+const settlePendingAction = async (h: ControllerHarness, outcome: Outcome) => {
   const next = h.pendingActions.shift();
 
   if (next === undefined) return;
   const beforeNotice = h.app.state().notice;
   const stale = next.gen < h.currentGen;
+  const { moves } = h.counters;
 
   enterSettle(h);
 
-  if (fail) next.reject(new Error("rpc failed"));
-  else next.resolve();
+  // An applied commandId replays its receipt, so the Host can't refuse it any more.
+  const replayed = next.turn !== null && h.applied.has(next.turn.commandId);
+  const answer = replayed && outcome === "refused" ? "ok" : outcome;
+
+  if (next.turn !== null && (answer === "ok" || answer === "lost")) commitTurn(h, next.turn);
+
+  if (answer === "ok") next.resolve();
+  else next.reject(rejection(answer, next.turn));
   await flushMicrotasks();
   await h.app.settled();
   h.settling--;
 
-  if (stale && !h.settleOverlapped && h.app.state().notice !== beforeNotice) h.staleNoticeCount++;
+  // A glasses move in parallel may change the notice itself.
+  const overlapped = h.settleOverlapped || h.counters.moves !== moves;
+
+  if (stale && !overlapped && h.app.state().notice !== beforeNotice) h.staleNoticeCount++;
 };
 
 const deliverTranscript = async (h: ControllerHarness, finished: boolean, text: string) => {
@@ -248,6 +329,7 @@ const deliverTranscript = async (h: ControllerHarness, finished: boolean, text: 
   if (target === undefined) return;
   const before = h.app.state();
   const stale = target.voiceId < h.currentVoiceId;
+  const wasReview = isReview(h);
 
   pushTranscript(target, {
     finalText: finished ? text : "",
@@ -257,6 +339,7 @@ const deliverTranscript = async (h: ControllerHarness, finished: boolean, text: 
 
   await flushMicrotasks();
   await h.app.settled();
+  trackReview(h, wasReview);
 
   if (stale && h.app.state() !== before) h.staleVoiceMutationCount++;
 };
@@ -277,10 +360,12 @@ const failVoiceReturn = async (h: ControllerHarness) => {
   const target = h.pendingVoices.find((v) => !v.closed);
 
   if (target === undefined) return;
+  const wasReview = isReview(h);
   target.failOnReturn = true;
   pushTranscript(target, { finalText: "ship it", interimText: "", finished: true });
   await flushMicrotasks();
   await h.app.settled();
+  trackReview(h, wasReview);
   const after = h.app.state();
 
   // A concurrent reconnect may legitimately fail the recording before its transcript lands.
@@ -337,6 +422,14 @@ const sendDuringReconnect = async (h: ControllerHarness) => {
   if (!sent && !kept && h.counters.moves === moves) h.lostTranscriptCount++;
 };
 
+/** Taps Send on the review on screen. */
+const sendVoice = async (h: ControllerHarness) => {
+  if (!isReview(h)) return;
+  h.glasses.send({ kind: "click", index: 0 });
+  await flushMicrotasks();
+  await h.app.settled();
+};
+
 const MOVES = new Set<Act["op"]>([
   "pair",
   "open-session",
@@ -344,6 +437,7 @@ const MOVES = new Set<Act["op"]>([
   "start-voice",
   "voice-cancel",
   "voice-retry",
+  "voice-send",
 ]);
 
 const perform = async (h: ControllerHarness, a: Act): Promise<Snap> => {
@@ -369,7 +463,10 @@ const perform = async (h: ControllerHarness, a: Act): Promise<Snap> => {
       await allowApproval(h);
       break;
     case "finish-action":
-      await settlePendingAction(h, a.fail);
+      await settlePendingAction(h, a.outcome);
+      break;
+    case "voice-send":
+      await sendVoice(h);
       break;
     case "start-voice":
       if (h.app.state().screen.kind === "session") {
@@ -416,7 +513,7 @@ const controllerHost = host<ControllerHarness, Act, Snap, Snap>({
 
 export default test<Act, undefined, { g2: typeof controllerHost }>({
   id: "even-g2-controller",
-  maxSteps: 12,
+  maxSteps: 14,
   concurrency: 2,
   hosts: { g2: controllerHost },
   choices(w): Choice<Act>[] {
@@ -435,8 +532,10 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
     }
 
     if (s.pendingActions > 0) {
-      list.push(choice<Act>({ op: "finish-action", fail: false }, 3));
-      list.push(choice<Act>({ op: "finish-action", fail: true }, 2));
+      list.push(choice<Act>({ op: "finish-action", outcome: "ok" }, 3));
+      list.push(choice<Act>({ op: "finish-action", outcome: "unreachable" }, 1));
+      list.push(choice<Act>({ op: "finish-action", outcome: "lost" }, 4));
+      list.push(choice<Act>({ op: "finish-action", outcome: "refused" }, 1));
     }
 
     if (s.screenKind === "voice") {
@@ -446,7 +545,10 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
       if (s.voicePhase === "review" || s.voicePhase === "failed")
         list.push(choice<Act>({ op: "voice-retry" }, 2));
 
-      if (s.voicePhase === "review") list.push(choice<Act>({ op: "send-during-reconnect" }, 3));
+      if (s.voicePhase === "review") {
+        list.push(choice<Act>({ op: "send-during-reconnect" }, 2));
+        list.push(choice<Act>({ op: "voice-send" }, 5));
+      }
     }
 
     if (s.pendingVoices > 0) {
@@ -482,6 +584,17 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
       s.lostTranscriptCount === 0,
       "reviewed-transcript-survives-reconnect",
       `Send during a reconnect dropped the reviewed transcript ${s.lostTranscriptCount} times`
+    );
+
+    assert(
+      s.duplicateTurnCount === 0,
+      "one-turn-per-review",
+      `a resent review reached the Host as a second Turn ${s.duplicateTurnCount} times`
+    );
+    assert(
+      s.droppedTurnCount === 0,
+      "turn-attributed-to-its-command-id",
+      `a new review reused an applied commandId and was dropped ${s.droppedTurnCount} times`
     );
 
     if (s.screenKind !== "voice" || s.voicePhase === "review" || s.voicePhase === "failed") {
