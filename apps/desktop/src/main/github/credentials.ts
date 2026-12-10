@@ -110,9 +110,16 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
       return stored.value;
     });
 
-  /** GitHub refused the pair: drop it, so nothing tries it again, and sign the account out. */
+  /**
+   * GitHub refused the pair: drop it, so nothing tries it again, and sign the account out.
+   * A refused pair is void at GitHub, so a failed delete still signs the account out.
+   */
   const refused = (accountId: number, message: string) =>
-    Effect.andThen(drop(accountId), authError(accountId, message));
+    drop(accountId).pipe(
+      Effect.ignore,
+      Effect.andThen(evict(accountId)),
+      Effect.andThen(authError(accountId, message))
+    );
 
   /** One refresh call. A failure that isn't GitHub's refusal is a `GitHubRequestError`. */
   const exchange = (accountId: number, refreshToken: string) =>

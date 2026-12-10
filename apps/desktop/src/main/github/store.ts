@@ -2,7 +2,7 @@
  * What the GitHub client keeps: `<userData>/github/accounts.json` (logins, order,
  * routing; nothing secret) and each account's tokens in `SecureStorage` as `github/tokens/<id>`.
  */
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect, Option, Schema } from "effect";
 import { GITHUB_HOST } from "../../shared/github.ts";
@@ -83,8 +83,12 @@ const failed = (error: { readonly message: string }) =>
 const writeAtomically = (path: string, data: string) =>
   Effect.tryPromise({
     try: async () => {
-      await writeFile(`${path}.part`, data, { mode: 0o600 });
-      await rename(`${path}.part`, path);
+      try {
+        await writeFile(`${path}.part`, data, { mode: 0o600 });
+        await rename(`${path}.part`, path);
+      } finally {
+        await rm(`${path}.part`, { force: true });
+      }
     },
     catch: storageError,
   });
@@ -124,7 +128,8 @@ export const openStore = ({ dir, storage }: StoreInput) => {
       Effect.mapError(failed)
     );
 
-  const removeTokens = (id: number) => Effect.ignore(storage.delete(tokenKey(id)));
+  /** Fails when the sealed record may still be on disk. */
+  const removeTokens = (id: number) => storage.delete(tokenKey(id)).pipe(Effect.mapError(failed));
 
   return {
     available: storage.available,

@@ -4,7 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { Option, Schema } from "effect";
 import { SecretKey, type Sealer } from "./model.ts";
 
@@ -74,11 +74,29 @@ export const writeAtomically = async (path: string, data: Uint8Array) => {
   const part = `${path}.${randomBytes(8).toString("hex")}.part`;
 
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(part, data, { mode: 0o600 });
 
+  // A write that fails partway leaves no sealed `.part` behind either.
   try {
+    await writeFile(part, data, { mode: 0o600 });
     await rename(part, path);
   } finally {
     await rm(part, { force: true });
   }
+};
+
+/** The `.part` files a crash mid-write left beside `path`. */
+const strayParts = async (path: string) => {
+  const name = basename(path);
+  const entries = await readdir(dirname(path)).catch((): Array<string> => []);
+
+  return entries
+    .filter((entry) => entry.startsWith(`${name}.`) && entry.endsWith(".part"))
+    .map((entry) => join(dirname(path), entry));
+};
+
+/** Removes the record at `path` and any `.part` a crash left beside it; rejects if any stays. */
+export const removeRecord = async (path: string) => {
+  await rm(path, { force: true });
+
+  for (const part of await strayParts(path)) await rm(part, { force: true });
 };
