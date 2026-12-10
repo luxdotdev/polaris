@@ -111,6 +111,32 @@ describe("menuTemplate", () => {
     }
   });
 
+  test.each(["darwin", "win32"] as const)(
+    "on %s a check from the menu also opens About, where its answer shows",
+    (platform) => {
+      const sent: Array<unknown> = [];
+      let checks = 0;
+
+      const template = menuTemplate({
+        ...input(platform),
+        send: (event) => sent.push(event),
+        checkUpdates: () => {
+          checks += 1;
+        },
+      });
+
+      const item =
+        platform === "win32" ? submenu(template, "&Help").at(-4) : submenu(template, "appMenu")[1];
+
+      expect(item?.label).toBe("Check for updates…");
+      // SAFETY: the template's click handlers read none of Electron's arguments.
+      (item?.click as (() => void) | undefined)?.();
+
+      expect(checks).toBe(1);
+      expect(sent).toEqual([{ kind: "command", id: "settings.about" }]);
+    }
+  );
+
   test("Windows ends Help with the update check, About, then developer tools", () => {
     const help = submenu(menuTemplate(input("win32")), "&Help");
 

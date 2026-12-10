@@ -106,6 +106,16 @@ export const updateMenuItem = (
   };
 };
 
+/** The menu's update item; a check from it opens About, where its progress and answer show. */
+const updateItem = (input: TemplateInput): MenuItemConstructorOptions =>
+  updateMenuItem({
+    ...input,
+    checkUpdates: () => {
+      input.checkUpdates();
+      input.send({ kind: "command", id: "settings.about" });
+    },
+  });
+
 const about = (send: TemplateInput["send"]): MenuItemConstructorOptions => ({
   label: "About Polaris",
   click: () => send({ kind: "command", id: "settings.about" }),
@@ -116,7 +126,7 @@ const appMenu = (input: TemplateInput): MenuItemConstructorOptions => ({
   role: "appMenu",
   submenu: [
     about(input.send),
-    updateMenuItem(input),
+    updateItem(input),
     { type: "separator" },
     ...commandItems("App", input),
     { type: "separator" },
@@ -233,7 +243,7 @@ const windowsTemplate = (input: TemplateInput): Items => [
     submenu: [
       ...commandItems("Help", input),
       { type: "separator" },
-      updateMenuItem(input),
+      updateItem(input),
       about(input.send),
       { type: "separator" },
       devTools,
