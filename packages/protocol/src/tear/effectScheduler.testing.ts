@@ -45,6 +45,9 @@ interface RunEntry {
 
 type PumpOutcome = "done" | "idle" | "quanta";
 
+/** Quanta left for one drive or settle, shared across its pumps. */
+type QuantaBudget = { left: number };
+
 export interface EffectStepSchedulerOptions {
   /** Fiber operation budget before automatic yield (clamped to >= 3 for Effect 4's trampoline). */
   readonly maxOpsBeforeYield?: number;
@@ -279,8 +282,11 @@ export class EffectStepScheduler implements HostScheduler {
    * Pumps until `until()` holds or nothing can move: no fiber runnable after the microtasks and
    * one macrotask (for outside callbacks that already completed) have run.
    */
-  private async pumpAsync(until: () => boolean): Promise<PumpOutcome> {
-    for (let q = 0; q < this.maxQuanta; q++) {
+  private async pumpAsync(
+    until: () => boolean,
+    budget: QuantaBudget = { left: this.maxQuanta }
+  ): Promise<PumpOutcome> {
+    for (; budget.left > 0; budget.left--) {
       if (until()) return "done";
 
       if (this.runOne()) continue;
@@ -304,17 +310,40 @@ export class EffectStepScheduler implements HostScheduler {
    */
   async settle(waitFor?: () => boolean): Promise<SchedulerSettle> {
     const deadline = performance.now() + this.ioDeadlineMs;
+    const budget: QuantaBudget = { left: this.maxQuanta };
 
     for (;;) {
-      const outcome = await this.pumpAsync(() => false);
+      // Sampled before the pump, so work the outside I/O queued as it finished is pumped too.
+      const ioDone = waitFor === undefined || waitFor();
+      const outcome = await this.pumpAsync(() => false, budget);
 
       if (outcome === "quanta") return this.settleResult(false, "quanta", []);
 
-      if (waitFor === undefined || waitFor()) return this.settleResult(true, "idle", []);
+      if (this.hasDueWork()) continue;
+
+      if (ioDone) return this.settleResult(true, "idle", []);
 
       if (performance.now() >= deadline) return this.settleResult(false, "io", ["waitFor"]);
       await realDelay(1);
     }
+  }
+
+  /** A fiber is queued, or a sleep is due on the virtual clock but not yet woken. */
+  private hasDueWork(): boolean {
+    return this.hasRunnable() || this.sleeps.some((s) => !s.cancelled && s.dueNs <= this.nowNs);
+  }
+
+  /** `settle`, failing the step with `SchedulerStalled` when the app didn't go quiet. */
+  async settleOrThrow(waitFor?: () => boolean): Promise<SchedulerSettle> {
+    const out = await this.settle(waitFor);
+
+    if (!out.settled) {
+      const io = out.pendingIo.length > 0 ? `: ${out.pendingIo.join(", ")}` : "";
+
+      throw new SchedulerStalled(`settle reported ${out.reason}${io}`);
+    }
+
+    return out;
   }
 
   private settleResult(settled: boolean, reason: string, pendingIo: ReadonlyArray<string>) {

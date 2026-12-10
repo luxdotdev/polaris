@@ -84,6 +84,14 @@ describe("EffectStepScheduler.settle", () => {
     expect(out).toMatchObject({ settled: false, reason: "io" });
   });
 
+  test("settleOrThrow fails on declared I/O that never arrives instead of reporting idle", async () => {
+    const sched = new EffectStepScheduler({ ioDeadlineMs: 20 });
+
+    await Promise.resolve(
+      expect(sched.settleOrThrow(() => false)).rejects.toThrow(/settle reported io: waitFor/)
+    );
+  });
+
   test("reports quanta, not settled, when fibers never go quiet", async () => {
     const sched = new EffectStepScheduler({ maxQuanta: 200 });
     sched.fork(Effect.forever(Effect.yieldNow));
@@ -120,6 +128,60 @@ describe("EffectStepScheduler.settle", () => {
 
     expect(out).toMatchObject({ settled: true, reason: "idle" });
     expect(arrived).toBe(true);
+  });
+
+  test("runs a fiber the declared I/O resumed as it finished before reporting idle", async () => {
+    const sched = new EffectStepScheduler();
+    let resume: (() => void) | undefined;
+    let ran = false;
+    sched.fork(
+      Effect.callback<void>((r) => {
+        resume = () => r(Effect.void);
+      }).pipe(Effect.andThen(Effect.yieldNow), Effect.andThen(Effect.sync(() => (ran = true))))
+    );
+    let arrived = false;
+
+    // The I/O completes between the last pump and the waitFor check, resuming its fiber.
+    const out = await sched.settle(() => {
+      if (!arrived && resume !== undefined) {
+        arrived = true;
+        resume();
+      }
+
+      return arrived;
+    });
+
+    const ranBeforeReturn = ran;
+    sched.teardown();
+
+    expect(out).toMatchObject({ settled: true, reason: "idle" });
+    expect(ranBeforeReturn).toBe(true);
+  });
+
+  test("one settle shares its quanta budget across the pumps of a long I/O wait", async () => {
+    const sched = new EffectStepScheduler({ maxQuanta: 100, ioDeadlineMs: 5_000 });
+    let pending: (() => void) | undefined;
+
+    const busyOnEachWake = (): Effect.Effect<void> =>
+      Effect.callback<void>((r) => {
+        pending = () => r(Effect.void);
+      }).pipe(
+        Effect.andThen(Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow)),
+        Effect.andThen(Effect.suspend(busyOnEachWake))
+      );
+
+    sched.fork(busyOnEachWake());
+
+    const timer = setInterval(() => {
+      pending?.();
+      pending = undefined;
+    }, 1);
+
+    const out = await sched.settle(() => false);
+    clearInterval(timer);
+    sched.teardown();
+
+    expect(out).toMatchObject({ settled: false, reason: "quanta" });
   });
 });
 
