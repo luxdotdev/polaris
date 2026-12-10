@@ -1,4 +1,4 @@
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import { Cause, Data, Effect, Exit, Fiber, Queue, Scope, Stream } from "effect";
 import { type Feed, openFeed, type SequenceMark } from "./resume.ts";
@@ -50,6 +50,7 @@ interface SubSnap {
   readonly id: number;
   readonly status: "active" | "done" | "failed" | "interrupted";
   readonly errorTag: string | null;
+  readonly unsubscribed: boolean;
   readonly joinedAfterFatalSeq: number | null;
   readonly items: ReadonlyArray<ReceivedItem>;
 }
@@ -78,6 +79,7 @@ interface SubEntry {
   readonly fiber: Fiber.Fiber<void, never>;
   status: "active" | "done" | "failed" | "interrupted";
   errorTag: string | null;
+  unsubscribed: boolean;
   readonly joinedAfterFatalSeq: number | null;
   readonly items: Array<ReceivedItem>;
 }
@@ -141,6 +143,13 @@ class ResumeApp {
         )
       )
     );
+  }
+
+  /** The feed failed for its subscribers: a fatal that reached no subscriber never counts. */
+  private onFatalSeen(): void {
+    if (this.fatalActive) return;
+    this.fatalActive = true;
+    this.lastFatalSeq = this.feed.lastSequence();
   }
 
   private registerRun(
@@ -219,6 +228,8 @@ class ResumeApp {
                   : err instanceof Disconnected
                     ? "Disconnected"
                     : "Other";
+
+              if (err instanceof FatalFeedError) this.onFatalSeen();
             }
           })
         ),
@@ -227,7 +238,15 @@ class ResumeApp {
       `sub:${id}`
     );
 
-    entry = { id, fiber, status: "active", errorTag: null, joinedAfterFatalSeq, items };
+    entry = {
+      id,
+      fiber,
+      status: "active",
+      errorTag: null,
+      unsubscribed: false,
+      joinedAfterFatalSeq,
+      items,
+    };
     this.subscribers.set(id, entry);
 
     return { ok: true };
@@ -250,6 +269,7 @@ class ResumeApp {
         const entry = this.subscribers.get(action.subId);
 
         if (entry === undefined) return { ok: false };
+        entry.unsubscribed = true;
         this.sched.fork(Fiber.interrupt(entry.fiber), `unsub:${action.subId}`);
 
         return { ok: true };
@@ -273,11 +293,9 @@ class ResumeApp {
           Queue.failCauseUnsafe(run.queue, Cause.interrupt(0));
         });
       case "fatalError":
-        return this.withActiveRun((run) => {
-          this.fatalActive = true;
-          this.lastFatalSeq = this.feed.lastSequence();
-          Queue.failCauseUnsafe(run.queue, Cause.fail(new FatalFeedError()));
-        });
+        return this.withActiveRun((run) =>
+          Queue.failCauseUnsafe(run.queue, Cause.fail(new FatalFeedError()))
+        );
       case "endNormally":
         return this.withActiveRun((run) => Queue.endUnsafe(run.queue));
     }
@@ -297,6 +315,7 @@ class ResumeApp {
         id: s.id,
         status: s.status,
         errorTag: s.errorTag,
+        unsubscribed: s.unsubscribed,
         joinedAfterFatalSeq: s.joinedAfterFatalSeq,
         items: [...s.items],
       })),
@@ -338,37 +357,28 @@ interface ModelState {
 }
 
 const checkUpstreamOverlap = (snap: ResumeSnap): void => {
-  if (snap.maxConcurrentRuns > 1) {
-    if (snap.overlapKind === "release-then-retain") {
-      knownBug("resume-release-fast-retain-overlap", { issue: "ENG-1441" });
-    }
-
-    if (snap.overlapKind === "concurrent-subscribe") {
-      knownBug("resume-concurrent-retain-double-fork", { issue: "ENG-1441" });
-    }
-  }
-
   assert(
     snap.maxConcurrentRuns <= 1,
     "single-active-upstream",
-    `maxConcurrentRuns=${snap.maxConcurrentRuns}`
+    `maxConcurrentRuns=${snap.maxConcurrentRuns} (${snap.overlapKind})`
   );
 };
 
 const checkSubscriberItems = (sub: SubSnap): void => {
   if (sub.joinedAfterFatalSeq !== null && sub.items.length > 0) {
     const first = sub.items[0]!;
-
-    if (first.sequence <= sub.joinedAfterFatalSeq) {
-      knownBug("resume-stale-replay-after-fatal-reset", { issue: "ENG-1441" });
-    }
-
     assert(
       first.sequence > sub.joinedAfterFatalSeq,
       "no-stale-replay-after-fatal-reset",
       `sub ${sub.id}: replayed stale sequence ${first.sequence} <= ${sub.joinedAfterFatalSeq}`
     );
   }
+
+  assert(
+    sub.status !== "interrupted" || sub.unsubscribed,
+    "only-unsubscribe-interrupts",
+    `sub ${sub.id} was interrupted without unsubscribing`
+  );
 
   let lastEventSeq: number | null = null;
 
@@ -442,16 +452,7 @@ export default test<ResumeAction, ModelState, { feed: typeof resumeHost }>({
     expect(snap.subscribersCount, "subscriber-refcount-matches").toEqual(activeSubs.length);
     checkUpstreamOverlap(snap);
 
-    // A disconnect (typed or interruption) must never terminate the feed for active subscribers.
-    if (
-      snap.interruptDisconnectFired &&
-      activeSubs.length === 0 &&
-      snap.activeRuns === 0 &&
-      snap.subscribers.some((s) => s.status === "interrupted")
-    ) {
-      knownBug("resume-interrupt-disconnect-ends-feed", { issue: "ENG-1441" });
-    }
-
+    // A disconnect (typed or interruption) never ends the feed: see only-unsubscribe-interrupts.
     if (activeSubs.length > 0 && !snap.fatalActive) {
       expect(snap.activeRuns, "disconnect-always-resumes").toEqual(1);
     } else if (activeSubs.length === 0) {

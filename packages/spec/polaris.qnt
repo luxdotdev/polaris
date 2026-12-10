@@ -175,6 +175,7 @@ module polaris {
   /**
    * The Client side (`makeFeed`): survives reconnects and Daemon restarts.
    * `failed`: a defect ended it; its subscribers saw the failure and it never resubscribes.
+   * One Sub per feed: the feed serializes joins and leaves, so one upstream runs at a time.
    */
   type Feed = { last: int, seen: List[int], failed: bool }
 
@@ -852,7 +853,7 @@ module polaris {
     val k = (c, st)
     all {
       subs.get(k).phase == "open",
-      // At most one feed per trace, so the others keep exercising drops and resumes.
+      // At most one failed feed at a time, so the others keep exercising drops and resumes.
       FEED_KEYS.forall(o => not(feeds.get(o).failed) and subs.get(o).phase != "frozen"),
       if (FEED_DEFECT == "freezes") all {
         subs' = subs.set(k, { ...subs.get(k), phase: "frozen" }),
@@ -863,6 +864,39 @@ module polaris {
       },
     },
     sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
+  /**
+   * An open stream's upstream ends interrupted (its connection's scope closed): a
+   * disconnect, so the feed resubscribes from `last` (ENG-1479). It never fails the feed.
+   */
+  action upstreamInterrupted(c: str, st: str): bool = all {
+    up,
+    FEED_DEFECT != "none",
+    subs.get((c, st)).phase == "open",
+    subs' = subs.set((c, st), closedSub),
+    unchangedClients,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
+  /**
+   * A new local subscriber restarts a failed feed: it starts empty, with nothing from
+   * before the failure, so its stream opens with a Snapshot (ENG-1479).
+   */
+  action feedRestarts(c: str, st: str): bool = all {
+    FEED_DEFECT == "fails",
+    val k = (c, st)
+    all {
+      feeds.get(k).failed,
+      subs.get(k).phase == "closed",
+      feeds' = feeds.set(k, { last: NONE, seen: [], failed: false }),
+    },
+    subs' = subs, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -948,7 +982,10 @@ module polaris {
     nondet st = STREAMS.oneOf()
     // Only where defects are on: one more choice moves the other instances' walks (see USAGE_LIMITS).
     if (FEED_DEFECT == "none") any { subscribe(c, st), readCut(c, st), deliver(c, st), streamEnds(c, st) }
-    else any { subscribe(c, st), readCut(c, st), deliver(c, st), streamEnds(c, st), upstreamDefect(c, st) },
+    else any {
+      subscribe(c, st), readCut(c, st), deliver(c, st), streamEnds(c, st),
+      upstreamDefect(c, st), upstreamInterrupted(c, st), feedRestarts(c, st),
+    },
     crash,
     restart,
   }

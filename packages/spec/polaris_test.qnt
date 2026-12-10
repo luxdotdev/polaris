@@ -396,6 +396,38 @@ module polaris_test {
       .then(subscribe("phone", "s2"))
       .expect(subs.get(("phone", "s2")).phase == "registered" and safety)
 
+  /** ENG-1479: an interrupted upstream is a disconnect; the feed resumes from its last sequence. */
+  run upstreamInterruptedResumesTheFeedTest =
+    init
+      .then(clientSends("mac", "k1", SendTurn("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(subscribe("phone", "s1"))
+      .then(readCut("phone", "s1"))
+      .then(2.reps(_ => deliver("phone", "s1")))
+      .then(upstreamInterrupted("phone", "s1"))
+      .expect(not(feeds.get(("phone", "s1")).failed) and canSubscribe("phone", "s1"))
+      .then(subscribe("phone", "s1"))
+      .expect(subs.get(("phone", "s1")).after == feeds.get(("phone", "s1")).last and safety)
+
+  /** ENG-1479: a restarted failed feed starts empty, so it reopens with a Snapshot, not a replay. */
+  run failedFeedRestartsEmptyTest =
+    init
+      .then(clientSends("mac", "k1", SendTurn("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(subscribe("phone", "s1"))
+      .then(readCut("phone", "s1"))
+      .then(2.reps(_ => deliver("phone", "s1")))
+      .then(upstreamDefect("phone", "s1"))
+      .then(feedRestarts("phone", "s1"))
+      .expect(feeds.get(("phone", "s1")) == { last: NONE, seen: [], failed: false })
+      .then(subscribe("phone", "s1"))
+      .then(readCut("phone", "s1"))
+      .expect(subs.get(("phone", "s1")).pre.head() == Snap(log.length()) and safety)
+      .then(deliver("phone", "s1"))
+      .expect(feeds.get(("phone", "s1")).seen == streamSeqs(log, "s1") and feedsFailVisibly and safety)
+
   /** Finding 2: Archive waits for the Turn in flight (and its request) to end. */
   run archiveIsRefusedWithATurnInFlightTest =
     waitingOnApproval
