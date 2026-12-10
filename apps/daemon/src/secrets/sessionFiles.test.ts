@@ -146,3 +146,57 @@ test("a session id can't reach outside the store", async () => {
   expect(dirname(dirname(path))).toBe(dir);
   expect(readFileSync(join(outside, "file"), "utf8")).toBe("kept");
 });
+
+test("a secret split across streamed deltas never reaches a Client (V-227)", async () => {
+  const dir = root();
+  const stream = [S, "turn-1", "item-1", "output", ""];
+
+  const sent = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      yield* files.write(S, files.reserve(S), Redacted.make(VALUE));
+      const chunks = ["out: tskey-au", "th-ab", `c123 and tsk`, "ip\n"];
+
+      return chunks.map((chunk) => files.deltas.push(stream, chunk));
+    })
+  );
+
+  expect(sent.join("")).toBe("out: [secret] and tskip\n");
+  // Text that can't begin the secret is sent at once.
+  expect(sent[0]).toBe("out: ");
+});
+
+test("a held delta tail is dropped when its stream ends", async () => {
+  const dir = root();
+  const stream = [S, "turn-1", "item-1", "text", ""];
+
+  const sent = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      yield* files.write(S, files.reserve(S), Redacted.make(VALUE));
+      const first = files.deltas.push(stream, "say tskey");
+      files.deltas.end([S, "turn-1"]);
+
+      return [first, files.deltas.push(stream, "-auth-abc123")];
+    })
+  );
+
+  expect(sent).toEqual(["say ", "-auth-abc123"]);
+});
+
+test("a secret holding a quote or backslash is redacted in JSON text inside a field (V-229)", async () => {
+  const dir = root();
+  const secret = 'p"a\\ss-9f8e7d';
+
+  const output = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      yield* files.write(S, files.reserve(S), Redacted.make(secret));
+      const nested = JSON.stringify({ stdout: secret });
+
+      return outputOf(files.redact(command(`${nested} ${JSON.stringify(nested)}`)));
+    })
+  );
+
+  expect(output).toBe('{"stdout":"[secret]"} "{\\"stdout\\":\\"[secret]\\"}"');
+});

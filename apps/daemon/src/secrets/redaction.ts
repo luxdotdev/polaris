@@ -24,11 +24,30 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
 /** Passes until the text stops changing; a secret overlapping the marker could otherwise reappear. */
 const MAX_PASSES = 4;
 
+const jsonEscaped = (text: string) => JSON.stringify(text).slice(1, -1);
+
+const asciiEscaped = (text: string) =>
+  text.replace(
+    /[\u0080-\uffff]/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
+
+/** Each secret as text may carry it: raw, and JSON-escaped once (also as ASCII) or twice. */
+export const textForms = (secrets: ReadonlyArray<string>): ReadonlyArray<string> => [
+  ...new Set(
+    secrets.flatMap((secret) => {
+      const once = jsonEscaped(secret);
+
+      return [secret, once, asciiEscaped(once), jsonEscaped(once)];
+    })
+  ),
+];
+
 /** A text redactor for `secrets`, or null when there are none. */
 export const textRedactor = (secrets: ReadonlyArray<string>): ((text: string) => string) | null => {
   if (secrets.length === 0) return null;
 
-  const longestFirst = [...new Set(secrets)].sort((a, b) => b.length - a.length);
+  const longestFirst = [...textForms(secrets)].sort((a, b) => b.length - a.length);
   // The marker comes first so a secret inside an earlier marker is left alone.
   const pattern = new RegExp([REDACTED, ...longestFirst].map(escapeRegExp).join("|"), "g");
   const once = (text: string) => text.replace(pattern, REDACTED);
@@ -136,4 +155,55 @@ export const redactValid = (
   visit(value, []);
 
   return current;
+};
+
+/** Length of the longest suffix of `text` that could still grow into one of `forms`. */
+const pendingTail = (text: string, forms: ReadonlyArray<string>) => {
+  const longest = Math.max(0, ...forms.map((form) => form.length - 1));
+
+  for (let start = Math.max(0, text.length - longest); start < text.length; start++) {
+    const suffix = text.slice(start);
+
+    if (forms.some((form) => form.length > suffix.length && form.startsWith(suffix)))
+      return text.length - start;
+  }
+
+  return 0;
+};
+
+/** Redacts text that arrives in chunks per stream key, so a secret split across chunks is caught. */
+export interface StreamRedactor {
+  /** The part of `text` safe to send now; a tail that may begin a secret is held for the next chunk. */
+  readonly push: (key: ReadonlyArray<string>, text: string) => string;
+  /** Drops what is held for every key that starts with `prefix` (its stream ended). */
+  readonly end: (prefix: ReadonlyArray<string>) => void;
+}
+
+const keyOf = (parts: ReadonlyArray<string>) => parts.map((part) => `${part}\u0000`).join("");
+
+export const streamRedactor = (secrets: () => ReadonlyArray<string>): StreamRedactor => {
+  const held = new Map<string, string>();
+
+  return {
+    push: (parts, text) => {
+      const key = keyOf(parts);
+      const current = secrets();
+      const redact = textRedactor(current);
+      const combined = (held.get(key) ?? "") + text;
+      held.delete(key);
+
+      if (redact === null) return combined;
+      const redacted = redact(combined);
+      const tail = pendingTail(redacted, textForms(current));
+
+      if (tail > 0) held.set(key, redacted.slice(redacted.length - tail));
+
+      return redacted.slice(0, redacted.length - tail);
+    },
+    end: (parts) => {
+      const prefix = keyOf(parts);
+
+      for (const key of held.keys()) if (key.startsWith(prefix)) held.delete(key);
+    },
+  };
 };

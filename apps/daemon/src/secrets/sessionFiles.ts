@@ -13,7 +13,14 @@ import {
 } from "../platform/windowsNative.ts";
 import { SECRET_TTL_MS, SessionId, TurnItem } from "@polaris/protocol";
 import { Duration, Effect, Exit, Redacted, Schema, Semaphore } from "effect";
-import { type Json, REDACTED, redactValid, textRedactor } from "./redaction.ts";
+import {
+  type Json,
+  REDACTED,
+  redactValid,
+  type StreamRedactor,
+  streamRedactor,
+  textRedactor,
+} from "./redaction.ts";
 
 export class SessionSecretError extends Schema.TaggedError<SessionSecretError>()(
   "SessionSecretError",
@@ -43,6 +50,8 @@ export interface SessionSecretFiles {
    */
   readonly redact: (item: TurnItem) => TurnItem;
   readonly redactText: (text: string) => string;
+  /** Redaction for streamed deltas, keyed by stream, so a secret split across chunks is caught. */
+  readonly deltas: StreamRedactor;
 }
 
 const decodeItem = Schema.decodeUnknownSync(TurnItem);
@@ -197,6 +206,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
       return JSON.stringify(redacted) === JSON.stringify(plain) ? item : decodeItem(redacted);
     },
     redactText: (text) => textRedactor(redactable())?.(text) ?? text,
+    deltas: streamRedactor(redactable),
   };
 
   return files;
