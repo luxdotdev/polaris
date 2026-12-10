@@ -168,6 +168,7 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
   const lastMutation = new Map<number, number>();
   const sentViewed = new Map<string, boolean>();
   const wantViewed = new Map<string, boolean>();
+  const queuedViewed = new Map<string, number>();
 
   const accountFor = (pull: PullRef) =>
     Effect.flatMap(routing.resolve(pull.repo, null), (access) =>
@@ -511,18 +512,17 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
 
   /**
    * Rapid toggles collapse: a queued mark sends only the latest wish, and nothing if it's already
-   * sent. Acks with the detail revision reached by then: only a later-stamped detail saw the mark.
+   * sent in this burst. A push can dismiss a sent mark, so the dedupe ends with the burst.
+   * Acks with the detail revision reached by then: only a later-stamped detail saw the mark.
    */
   const setViewed = (input: ViewedMark) =>
     Effect.gen(function* () {
       const key = `${input.pullId}:${input.path}`;
 
       wantViewed.set(key, input.viewed);
+      queuedViewed.set(key, (queuedViewed.get(key) ?? 0) + 1);
 
-      const accountId = yield* accountFor(input.pull);
-      const lock = yield* lockOf(accountId);
-
-      yield* lock.withPermit(
+      const sendWish = (accountId: number) =>
         Effect.gen(function* () {
           const want = wantViewed.get(key) ?? input.viewed;
 
@@ -535,8 +535,23 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
             })
           );
           sentViewed.set(key, want);
-        })
-      );
+        });
+
+      const endOfBurst = Effect.sync(() => {
+        const left = (queuedViewed.get(key) ?? 1) - 1;
+
+        if (left > 0) return queuedViewed.set(key, left);
+        queuedViewed.delete(key);
+        sentViewed.delete(key);
+        wantViewed.delete(key);
+      });
+
+      yield* Effect.gen(function* () {
+        const accountId = yield* accountFor(input.pull);
+        const lock = yield* lockOf(accountId);
+
+        yield* lock.withPermit(sendWish(accountId));
+      }).pipe(Effect.ensuring(endOfBurst));
 
       return { revision: detailRevision };
     });
