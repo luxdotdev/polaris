@@ -43,6 +43,10 @@ Polaris tests stateful protocols, concurrent controllers, Effect 4 fibers and pu
 - **Existing `fast-check` suites stay as they are.** Do not rewrite `apps/daemon/src/verification/` or the other existing `fast-check` suites (`apps/daemon/src/resources/*.model.slow.test.ts`, `apps/daemon/src/traces/redaction.property.slow.test.ts`, `apps/daemon/src/engine/session.setup.model.slow.test.ts`, `apps/daemon/src/lines.test.ts`) solely to migrate libraries.
 - **All new model/concurrency tests and new property tests use Tear.**
 
+### Addendum: stateful code ships with a model
+
+New or changed concurrent or stateful code (locks, caches, controllers, retries, queues, anything with async interleavings) ships with a `*.tear.ts` model, or with a `*.prop.test.ts` for a pure transform. If it doesn't, the PR says why, and the reviewer checks that the model's invariants fail on a planted bug.
+
 ## Considered Options
 
 - **Tear's Bun runner preload (`@anomaly/tear/bun/preload`).** Inspected in `@anomaly/tear@0.3.0`: the preload intercepts `*.test.ts` / `*.spec.ts` files that import `@anomaly/tear/bun` or `@anomaly/tear/dst` (static DST regressions compiled by `tear export --runner bun`, using `openTest`/`openSystem`/`openComponent`). It does not discover or run guided `*.tear.ts` model trials.
