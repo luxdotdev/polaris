@@ -1,5 +1,5 @@
 import { ApprovalDecision, type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import { Effect, Exit, Scope, Stream } from "effect";
 import { HarnessEvent, type HarnessSession } from "../HarnessDriver.ts";
 import { openSession } from "./CodexSession.ts";
@@ -75,10 +75,6 @@ interface Snap {
   readonly resolvableRpcIds: ReadonlyArray<number>;
   readonly permissionMode: PermissionMode;
   readonly inFlightCodexTurns: number;
-  readonly hasActiveTuiTurn: boolean;
-  readonly staleTurnReplyFired: boolean;
-  readonly repliedBeforeStarted: boolean;
-  readonly tuiDuringPending: boolean;
   readonly turnStartedIds: ReadonlyArray<string>;
   readonly turnEndedIds: ReadonlyArray<string>;
   readonly openedApprovalIds: ReadonlyArray<string>;
@@ -138,10 +134,6 @@ const snapshotOf = (app: CodexApp): Snap => {
     resolvableRpcIds: app.server.approvals.flatMap((a) => (!a.resolved ? [a.rpcId] : [])),
     permissionMode: app.permissionMode,
     inFlightCodexTurns: inFlight.length,
-    hasActiveTuiTurn: inFlight.some((id) => app.server.tuiTurns.has(id)),
-    staleTurnReplyFired: app.server.staleTurnReplyFired.value,
-    repliedBeforeStarted: app.server.repliedBeforeStarted.value,
-    tuiDuringPending: app.server.tuiDuringPending.value,
     turnStartedIds,
     turnEndedIds,
     openedApprovalIds,
@@ -369,22 +361,12 @@ const codex = host<CodexApp, Act, string, Snap>({
 });
 
 const checkTurnBounds = (snap: Snap) => {
-  if (snap.inFlightCodexTurns > 1 && snap.staleTurnReplyFired)
-    knownBug("codex-ensuring-clears-next-pending-turn", { issue: "ENG-1441" });
-
-  if (snap.inFlightCodexTurns > 1 && (snap.hasActiveTuiTurn || snap.tuiDuringPending))
-    knownBug("codex-start-turn-ignores-active-tui-after-yield", { issue: "ENG-1441" });
-
-  if (snap.inFlightCodexTurns > 1 && snap.repliedBeforeStarted)
-    knownBug("codex-ensuring-gap-before-bind-started", { issue: "ENG-1441" });
   assert(
     snap.inFlightCodexTurns <= 1,
     "at-most-one-codex-turn-in-flight",
     `inFlight=${snap.inFlightCodexTurns} pending=${snap.pendingTurnStarts.join(",")} active=${snap.activeCodexTurns.join(",")}`
   );
 
-  if (snap.modelMismatches.length > 0)
-    knownBug("codex-chosen-overwritten-mid-flight", { issue: "ENG-1441" });
   assert(
     snap.modelMismatches.length === 0,
     "turn-start-matches-chosen-model",
@@ -408,8 +390,6 @@ const checkTurnAndApprovalEvents = (snap: Snap) => {
   }
 
   for (const [id, count] of endedCounts) {
-    if (count > 1 && snap.tuiDuringPending)
-      knownBug("codex-start-turn-ignores-active-tui-after-yield", { issue: "ENG-1441" });
     assert(count === 1, "one-turn-ended-per-turn", `turn ${id} ended ${count} times`);
   }
 

@@ -194,9 +194,6 @@ export interface FakeServer {
   readonly completedTurns: Set<string>;
   readonly approvals: Array<ServerApproval>;
   readonly sentTurnStarts: Array<SentTurnRecord>;
-  readonly staleTurnReplyFired: { value: boolean };
-  readonly repliedBeforeStarted: { value: boolean };
-  readonly tuiDuringPending: { value: boolean };
   readonly notify: (method: string, params: RpcPayload) => void;
   readonly requestApproval: (codexTurnId: string) => void;
   readonly emitAsyncQuestion: (codexTurnId: string) => void;
@@ -257,9 +254,6 @@ export const createFakeServer = (): FakeServer => {
   const completedTurns = new Set<string>();
   const approvals: Array<ServerApproval> = [];
   const sentTurnStarts: Array<SentTurnRecord> = [];
-  const staleTurnReplyFired = { value: false };
-  const repliedBeforeStarted = { value: false };
-  const tuiDuringPending = { value: false };
 
   const handleRequest = (
     method: string,
@@ -278,14 +272,17 @@ export const createFakeServer = (): FakeServer => {
       }
 
       if (method === "turn/start") {
-        const codexTurnId = `ct_${nextCodexTurn++}`;
+        // Like Codex's `start_or_steer_turn`: a busy thread takes the input into its active turn.
+        const active = activeServerTurns({ sentTurnStarts, startedTurns, completedTurns })[0];
+        const codexTurnId = active ?? `ct_${nextCodexTurn++}`;
         const decoded = decodeTurnStartParams(params);
         const model = Option.isSome(decoded) ? (decoded.value.model ?? null) : null;
         const effort = Option.isSome(decoded) ? (decoded.value.effort ?? null) : null;
         const prompt = Option.isSome(decoded) ? (decoded.value.input[0]?.text ?? "") : "";
         const deferred = yield* Deferred.make<RpcPayload, HarnessError>();
         pendingTurnStarts.push({ id: nextRpcId++, codexTurnId, prompt, model, effort, deferred });
-        sentTurnStarts.push({ codexTurnId, prompt, model, effort });
+
+        if (active === undefined) sentTurnStarts.push({ codexTurnId, prompt, model, effort });
 
         return yield* Deferred.await(deferred);
       }
@@ -379,10 +376,6 @@ export const createFakeServer = (): FakeServer => {
     if (rpc === undefined) return;
     pendingTurnStarts.splice(index, 1);
 
-    if (completedTurns.has(rpc.codexTurnId)) staleTurnReplyFired.value = true;
-
-    if (!startedTurns.includes(rpc.codexTurnId) && !completedTurns.has(rpc.codexTurnId))
-      repliedBeforeStarted.value = true;
     Deferred.doneUnsafe(rpc.deferred, Effect.succeed({ turn: turn(rpc.codexTurnId) }));
   };
 
@@ -398,7 +391,6 @@ export const createFakeServer = (): FakeServer => {
     if (activeServerTurns({ sentTurnStarts, startedTurns, completedTurns }).length > 0) return null;
     const id = `tui_${nextTuiTurn++}`;
 
-    if (pendingCollabs.length > 0) tuiDuringPending.value = true;
     tuiTurns.add(id);
     startedTurns.push(id);
     notify("turn/started", { threadId: TEAR_THREAD, turn: turn(id) });
@@ -426,9 +418,6 @@ export const createFakeServer = (): FakeServer => {
     completedTurns,
     approvals,
     sentTurnStarts,
-    staleTurnReplyFired,
-    repliedBeforeStarted,
-    tuiDuringPending,
     notify,
     requestApproval,
     emitAsyncQuestion,

@@ -199,30 +199,29 @@ propTest(
   })
 );
 
+/** Each raw path with the host path it must come out as. */
 const pathGen = gen.oneOf(
   gen.constantFrom(
-    "/repo/a.png",
-    "/repo/my file.png",
-    "file:///repo/a.png",
-    "file:///repo/before%201.png",
-    "file://localhost/repo/shot%202.png",
-    "file://remote-host/repo/a.png",
-    "FILE:///repo/upper.png",
-    "file:///%ZZbad",
-    "relative/path.txt",
-    ""
+    ["/repo/a.png", "/repo/a.png"],
+    ["/repo/my file.png", "/repo/my file.png"],
+    ["file:///repo/a.png", "/repo/a.png"],
+    ["file:///repo/before%201.png", "/repo/before 1.png"],
+    ["file://localhost/repo/shot%202.png", "/repo/shot 2.png"],
+    ["file://remote-host/repo/a.png", "file://remote-host/repo/a.png"],
+    ["FILE:///repo/upper.png", "/repo/upper.png"],
+    ["file:///%ZZbad", "file:///%ZZbad"],
+    ["relative/path.txt", "relative/path.txt"],
+    ["", ""]
   ),
-  gen.string({ maxLength: 24 }).map((s) => `file:///tmp/${encodeURIComponent(s)}`)
+  gen.string({ maxLength: 24 }).map((s) => [`file:///tmp/f${encodeURIComponent(s)}`, `/tmp/f${s}`])
 );
 
 propTest(
-  "hostPath is idempotent and normalizes local file URLs without throwing",
-  property(pathGen, (raw) => {
+  "hostPath decodes file:/// and file://localhost/ URLs, keeps the rest, and is idempotent",
+  property(pathGen, ([raw, expected]) => {
     const once = hostPath(raw);
-    const twice = hostPath(once);
-    expect(twice, "hostPath-idempotent").toBe(once);
-
-    if (raw.startsWith("file://remote-host/")) expect(once, "remote-host-unchanged").toBe(raw);
+    expect(once, "hostPath-normalized").toBe(expected);
+    expect(hostPath(once), "hostPath-idempotent").toBe(once);
   })
 );
 
@@ -231,6 +230,23 @@ const attachmentSpecGen = gen.record({
   isImage: gen.bool(),
   inlineText: gen.option(gen.constantFrom("inline body", "selector: #a")),
 });
+
+/** The prompt, each inlined text and each non-inlined file's path all reach the one text input. */
+const expectTextBody = (
+  body: string,
+  prompt: string,
+  files: ReadonlyArray<Attachment>,
+  inlined: ReadonlyMap<AttachmentId, string>
+) => {
+  if (prompt !== "") expect(body.includes(prompt), "prompt-present").toBe(true);
+
+  for (const a of files) {
+    const text = inlined.get(a.id);
+
+    if (text !== undefined) expect(body.includes(text), "inlined-present").toBe(true);
+    else expect(body.includes(a.hostPath), "path-present").toBe(true);
+  }
+};
 
 propTest(
   "turnInput maps images to localImage, includes non-image files, and omits empty text for image-only messages",
@@ -274,14 +290,7 @@ propTest(
         expect(textItems.length, "no-empty-text-for-image-only").toBe(0);
       } else {
         expect(textItems.length, "single-text-input").toBe(1);
-        const body = textItems[0]?.text ?? "";
-
-        for (const a of nonImageSpecs) {
-          const text = inlined.get(a.id);
-
-          if (text !== undefined) expect(body.includes(text), "inlined-present").toBe(true);
-          else expect(body.includes(a.hostPath), "path-present").toBe(true);
-        }
+        expectTextBody(textItems[0]?.text ?? "", prompt, nonImageSpecs, inlined);
       }
     }
   )
