@@ -685,3 +685,43 @@ test("already-cancelled calls consume a late transport rejection", async () => {
   );
   await Bun.sleep(0);
 });
+
+test("a failed sync recovers even when the sync queue is full", async () => {
+  let acquires = 0;
+  const failing = Promise.withResolvers<never>();
+
+  const { access } = fake(async (method) => {
+    if (method === "languages.context.acquire") {
+      acquires++;
+
+      return P.LanguageContextSnapshot.make({
+        context: context(acquires),
+        ack: P.LanguageSyncAck.make({
+          context: context(acquires),
+          acceptedSequence: 0,
+          documents: [],
+        }),
+        limits,
+        runtime: P.LanguageRuntime.cases.Starting.make({}),
+      });
+    }
+
+    if (method === "languages.document.sync") return failing.promise;
+  });
+
+  const documents = new LanguageDocuments(acquire, () => []);
+  await documents.reconnect(access);
+
+  const close = P.LanguageDocumentNotification.cases.Close.make({
+    uri: "file:///fixture/a.ts",
+    version: 1,
+  });
+
+  const syncs = Array.from({ length: 32 }, () => documents.sync(close).catch(() => undefined));
+  await Bun.sleep(0);
+  failing.reject(new Error("transport failed"));
+  await Promise.all(syncs);
+  await Bun.sleep(0);
+  expect(acquires).toBe(2);
+  expect(documents.acceptedSequence).toBe(0);
+});
