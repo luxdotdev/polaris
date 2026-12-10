@@ -93,8 +93,12 @@ const spawnSupervised = <In extends Stdio, Err extends Stdio>(
 
   const whenRetired = () =>
     child.exited.then(
-      () => child.signalCode === null,
-      () => false
+      function exitedWithoutSignal() {
+        return child.signalCode === null;
+      },
+      function exitUnknown() {
+        return false;
+      }
     );
 
   if (darwin) {

@@ -36,7 +36,8 @@ export const terminalEnvironmentForCwd = async (
 
     if (isWithin(path, cwd)) return "repository";
     signal.throwIfAborted();
-    const root = await realpath(path).catch(() => path);
+    const unresolved = () => path;
+    const root = await realpath(path).catch(unresolved);
     signal.throwIfAborted();
 
     if (isWithin(root, cwd)) return "repository";

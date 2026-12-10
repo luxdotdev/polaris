@@ -147,7 +147,9 @@ export const runGenerator = async (
 
     return retired(result.outcome.status === "fulfilled" ? result.outcome.value : failed());
   } finally {
-    await reader.cancel().catch(() => undefined);
+    await reader.cancel().catch(function ignoreCancelFailure() {
+      return undefined;
+    });
     reader.releaseLock();
   }
 };

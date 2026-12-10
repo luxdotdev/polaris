@@ -143,10 +143,8 @@ export const terminalCompletion = (
     latest.set(key, controller);
     const signal = AbortSignal.any([controller.signal, rpc, terminal.ended]);
 
-    const timer = setTimeout(
-      () => controller.abort(timedOut()),
-      Math.min(request.timeoutMs ?? 1_000, 5_000)
-    );
+    const onDeadline = () => controller.abort(timedOut());
+    const timer = setTimeout(onDeadline, Math.min(request.timeoutMs ?? 1_000, 5_000));
 
     try {
       return signal.aborted ? abortError(signal) : await run(request, terminal, slotKey, signal);

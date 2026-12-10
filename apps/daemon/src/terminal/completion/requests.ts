@@ -61,9 +61,11 @@ class Slot<A> {
     this.pending?.finish(error);
     this.pending = undefined;
 
-    void whenRetired?.then((confirmed) => {
+    const onRetirement = (confirmed: boolean) => {
       if (confirmed) retired();
-    });
+    };
+
+    void whenRetired?.then(onRetirement);
   }
 
   async drain(retired: () => void) {
@@ -73,7 +75,8 @@ class Slot<A> {
       const active = new AbortController();
       this.active = active;
       const signal = AbortSignal.any([work.signal, active.signal]);
-      const outcome = await work.run(signal).catch((): Retirement<A> => ({ retired: false }));
+      const notRetiredOutcome = (): Retirement<A> => ({ retired: false });
+      const outcome = await work.run(signal).catch(notRetiredOutcome);
       this.active = undefined;
 
       if (!outcome.retired) {
