@@ -24,6 +24,7 @@ import {
   navigatorQuestionHooks,
 } from "./tools.ts";
 import { errorResult, McpCallMeta } from "./tools/shared.ts";
+import { isForegroundStart } from "./tools/subagent.ts";
 import { subagentDepth, subagentSessions } from "../subagents/spawn/index.ts";
 import { subagentRouting } from "../subagents/spawn/routing.ts";
 import { DataSources, DataQueries } from "../data/services.ts";
@@ -103,13 +104,22 @@ const refuseTool = (caller: Caller, name: string, available: ReadonlyArray<strin
   return closedResult(missingToolFinding(name, available));
 };
 
+const allowForegroundWait = (
+  name: string,
+  args: typeof Schema.Json.Type,
+  releaseIdleTimeout: () => void
+) => {
+  if (name === "subagent" && isForegroundStart(args)) releaseIdleTimeout();
+};
+
 const responseFor = async (
   caller: Caller,
   message: typeof Message.Type,
   commands: ConstellationCommands,
   started: LeadStarted,
   options: CatalogOptions,
-  signal?: AbortSignal
+  signal: AbortSignal,
+  releaseIdleTimeout: () => void
 ): Promise<Response> => {
   const id = message.id;
 
@@ -166,7 +176,11 @@ const responseFor = async (
           )
         );
 
-      return result(await tool.call(params.value.arguments ?? {}, signal, params.value._meta));
+      const args = params.value.arguments ?? {};
+
+      allowForegroundWait(tool.name, args, releaseIdleTimeout);
+
+      return result(await tool.call(args, signal, params.value._meta));
     }
 
     default:
@@ -450,7 +464,7 @@ export const mcpHttp = (
         hostname: "127.0.0.1",
         port,
         maxRequestBodySize: 1024 * 1024,
-        fetch: async (request) => {
+        fetch: async (request, server) => {
           const url = new URL(request.url);
 
           if (!loopbackRequest(request)) return new Response(null, { status: 403 });
@@ -513,7 +527,8 @@ export const mcpHttp = (
                   preloadLead: url.searchParams.get("preload") === "lead",
                   liveMemoryBinding: () => tokens.authenticateNow(token),
                 },
-                AbortSignal.any([request.signal, controller.signal])
+                AbortSignal.any([request.signal, controller.signal]),
+                () => server.timeout(request, 0)
               ),
             id
           ).finally(() => {

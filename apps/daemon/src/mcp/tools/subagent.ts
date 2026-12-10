@@ -1,6 +1,7 @@
 import { CommandId, HarnessKind } from "@polaris/protocol";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
 import type { SubagentSessions } from "../../subagents/spawn/index.ts";
+import { inputDecodeOptions } from "../inputIssues.ts";
 import { CallCommandId, RequestId } from "./idempotency.ts";
 import { sessionTool, text } from "./session.ts";
 import {
@@ -92,6 +93,12 @@ const alternatives = [Start, Send, Stop] as const;
 export const SubagentInput = Schema.Union(alternatives);
 
 export type SubagentInput = typeof SubagentInput.Type;
+
+export const isForegroundStart = (args: typeof Schema.Json.Type) => {
+  const input = Schema.decodeUnknownOption(SubagentInput)(args, inputDecodeOptions);
+
+  return Option.isSome(input) && "start" in input.value && input.value.background === false;
+};
 
 const notImplemented = rejection(
   "E-SUBAGENT-NOT-IMPLEMENTED",
