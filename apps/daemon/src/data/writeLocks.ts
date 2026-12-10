@@ -9,7 +9,8 @@ export function targetLocks() {
       let lock = locks.get(key);
 
       if (!lock) {
-        lock = { semaphore: yield* Semaphore.make(1), users: 0 };
+        // Created without yielding, so a concurrent cold caller finds this lock rather than making its own.
+        lock = { semaphore: Semaphore.makeUnsafe(1), users: 0 };
         locks.set(key, lock);
       }
 
