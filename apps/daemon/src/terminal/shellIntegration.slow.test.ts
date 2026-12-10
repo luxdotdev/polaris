@@ -708,6 +708,8 @@ const checkAcceptSecurity = (program: string) =>
 
       const rejected = `cap keep${acc("keep", "wrong-nonce", "f".repeat(32))}${bad.map((f) => rawAccept(nonce, f)).join("")}${SHELL_ACCEPT_INTRODUCER}${"0".repeat(1500)}${SHELL_ACCEPT_TERMINATOR}z`;
       yield* runLine(pty, rejected, "z", "CAP=<keep>", "\x7f\r");
+      const badTerm = `cap keep${SHELL_ACCEPT_INTRODUCER}01\r${SHELL_ACCEPT_INTRODUCER}01\n${SHELL_ACCEPT_INTRODUCER}01xz`;
+      yield* runLine(pty, badTerm, "z", "CAP=<keep>", "\x7f\r");
       expect(existsSync(pwnPath)).toBe(false);
 
       const meta = "$(touch pwn) `touch pwn`; touch pwn $HOME %s";
@@ -813,3 +815,26 @@ for (const [name, program] of [
       )
   );
 }
+
+test.skipIf(process.platform === "win32" || !fish || shellMajor(fish) >= 4)(
+  "fish 3 accept widget preserves internal and trailing newlines after the cursor",
+  () =>
+    withShell(fish!, (terminals, root) =>
+      Effect.gen(function* () {
+        setupAcceptRc(fish!, root);
+        const pty = yield* interact(terminals, realpathSync(root));
+        yield* pty.waitForPrompt();
+        const acc = encodeAccept(pty, "che", "checkout", true);
+
+        for (const [tail, back, fwd, expected] of [
+          [" main\x1b\rline2\x1b\r", 12, 11, "ML=<git checkout main\r\nline2\r\n>"],
+          ["\x1b\rline2\x1b\r", 7, 7, "ML=<git checkout \r\nline2\r\n>"],
+        ] as const) {
+          const start = pty.length();
+          const line = `printf 'ML=<%s>\\n' 'git che${tail}${"\x1b[D".repeat(back)}${acc}${"\x1b[C".repeat(fwd)}'\r`;
+          yield* pty.send(line);
+          expect(yield* waitForCommandPrompt(pty, start)).toContain(expected);
+        }
+      })
+    )
+);
