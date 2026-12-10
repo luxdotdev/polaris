@@ -136,6 +136,16 @@ run("Inspector attach approval safety", [
   `--seed=${seed}`,
 ]);
 
+run("Polaris Subagent approval scenarios", ["test", "subagent-approvals.qnt"]);
+
+run("Polaris Subagent approval safety", [
+  "run",
+  "subagent-approvals.qnt",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  `--seed=${seed}`,
+]);
+
 run("Data approval scenarios", ["test", "polaris.qnt", "--main=data_approvals"]);
 
 run("Data approval safety", [
