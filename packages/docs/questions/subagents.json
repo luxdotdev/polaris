@@ -1,0 +1,105 @@
+{
+  "": {
+    "hash": "d188999384a3e4f3",
+    "questions": [
+      "ask another model for a second opinion during a turn",
+      "run gemini from claude code without starting a new chat",
+      "difference between claude built-in subagents and polaris subagents",
+      "can fx or cursor spawn helper agents",
+      "what is a polaris subagent"
+    ]
+  },
+  "when-to-use-a-subagent-a-constellation-or-another-session": {
+    "hash": "b026ca803618244a",
+    "questions": [
+      "should i use a subagent or a constellation",
+      "difference between a subagent and starting another agent session",
+      "when to spawn a helper vs a worker",
+      "does a subagent need a grant approval like starting a session",
+      "which option puts a new chat in my sidebar"
+    ]
+  },
+  "how-polaris-subagents-start": {
+    "hash": "5c0a9c442fab1b88",
+    "questions": [
+      "where is the button to start a subagent",
+      "how many subagents can an agent spawn in parallel",
+      "does a subagent see the parent conversation history",
+      "give a subagent its own git worktree",
+      "how does polaris pick which harness runs a model for a subagent",
+      "will polaris automatically fall back to another model if one is out of quota",
+      "how are subagents named"
+    ]
+  },
+  "how-subagents-show-and-how-you-steer-them": {
+    "hash": "72fbb8e321281773",
+    "questions": [
+      "why isn't my subagent showing in the sidebar list",
+      "what do the colored moons in the composer footer mean",
+      "why is one subagent moon a different color from the parent",
+      "sidebar says waiting on subagents when turn ended",
+      "where do i click to open a subagent conversation"
+    ]
+  },
+  "steering-on-the-desktop-app-and-mobile-app": {
+    "hash": "c9d63333e2c017d9",
+    "questions": [
+      "can i message or stop a subagent myself",
+      "does the parent agent see messages i send to its subagent",
+      "why is a harness subagent tab read only",
+      "can i steer a subagent from my iphone",
+      "how to interrupt a running subagent from the desktop app"
+    ]
+  },
+  "how-reports-are-delivered": {
+    "hash": "8a77b4a45e695969",
+    "questions": [
+      "when does a subagent send its answer back to the parent",
+      "why didn't the subagent interrupt the parent while it was still working",
+      "what does 2 subagents reported mean in the conversation",
+      "subagent report got truncated how does the parent read the rest",
+      "make the parent wait for subagents before continuing",
+      "what happens if a foreground subagent takes longer than 45 minutes"
+    ]
+  },
+  "approvals-and-permissions": {
+    "hash": "a786d0e4428ecabe",
+    "questions": [
+      "where do approval prompts from a subagent appear",
+      "why did the parent session go to needs you when a subagent ran a command",
+      "can a subagent have looser permissions than its parent",
+      "why didn't polaris ask for a grant before spawning a subagent",
+      "can the parent agent approve a subagent's tool call for me"
+    ]
+  },
+  "lifetime-and-follow-ups": {
+    "hash": "5d45f09345e9d065",
+    "questions": [
+      "if i press cmd dot to stop the parent do its subagents stop too",
+      "what happens to running subagents when i archive the parent chat",
+      "can i send a follow up message to a finished subagent",
+      "how to stop one subagent without stopping the main session",
+      "how long does a finished subagent stay open"
+    ]
+  },
+  "limits": {
+    "hash": "6ef4b17847dab604",
+    "questions": [
+      "can a subagent spawn another subagent",
+      "can a polaris subagent join or lead a constellation",
+      "do subagents count toward the 5 running sessions limit",
+      "can a subagent run on a different host than its parent",
+      "max prompt length and max parallel count for subagents",
+      "can a remote cloud agent or inspector spawn polaris subagents"
+    ]
+  },
+  "related-pages": {
+    "hash": "cb5107c0ddeba4fd",
+    "questions": [
+      "links to subagent mcp tool and approvals docs",
+      "more pages about constellations and session states",
+      "where to read the full subagent tool schema",
+      "other docs related to orchestrating helper agents"
+    ]
+  }
+}

@@ -1,0 +1,88 @@
+Sometimes an agent needs a second opinion or a side check without filling its own conversation: asking Gemini 4 Neon to review a design from a Claude Code session, or running a quick lookup in parallel. A **subagent** is a helper that an agent session spawns for work inside its turn.
+
+Polaris shows two kinds of subagents together under their parent:
+
+<Terms>
+  <Term name="Harness subagent">A helper that a harness starts through its own built-in mechanism, such as Claude Code's Agent tool, Codex's agents or OpenCode's child sessions. It runs only on the parent's harness and opens read-only in Polaris.</Term>
+  <Term name="Polaris subagent">A helper that any agent session starts through the Polaris MCP `subagent` tool, on any harness and model available on the host. It is a full agent session linked to its parent, left out of session lists, and open for you to view, message and stop.</Term>
+</Terms>
+
+Harnesses that have no built-in subagents (such as fx, Antigravity, Cursor and Copilot) can still spawn Polaris subagents.
+
+## When to use a subagent, a constellation or another session
+
+| Need | What to use | Why |
+| --- | --- | --- |
+| Help inside this turn: a second opinion, a parallel check or a side job | **Subagent** | Reports come back to the parent automatically. Needs no grant and counts against no starter limit. |
+| A large change split into tasks with dependencies, claims and review | **[Constellation](/docs/constellations)** | A lead plans tasks, workers run in separate worktrees, and nothing merges until reviewed. |
+| An independent session you will carry on yourself, or work in another workspace | **[Start another session](/docs/agent-tools#ask-an-agent-to-start-another-agent-session)** | Appears in the sidebar as its own agent session. Needs a grant approval and counts against the starter limit. |
+
+## How Polaris subagents start
+
+There is no button to start a Polaris subagent. Ask your agent in plain words, for example: "Ask Gemini 4 Neon for a second opinion on this migration" or "Have Codex check the locking code in parallel." The agent calls [`subagent`](/docs/mcp-reference#subagent).
+
+- **Fresh context.** Each Polaris subagent starts with only the prompt its parent sends. It does not inherit the parent's earlier conversation.
+- **Parallel fan-out.** One call can start 1 to 16 Polaris subagents in parallel.
+- **Model, effort and harness.** The parent names a model and an optional reasoning effort. Polaris picks the harness from the host's preference for that model unless the parent names a harness explicitly. If a model or harness is unknown, not installed, signed out, at its usage limit, lacks account access or does not support the effort, Polaris refuses with a fix line. It never silently switches to another model or harness.
+- **Names.** Each Polaris subagent gets a name unique under its parent, either chosen by the parent or defaulted from the model (such as `neon` or `neon-2`). Both `send` and `stop` address it by name.
+- **Checkout and worktree.** By default, a Polaris subagent works in its parent's checkout. The parent can pass `worktree: true` to give a subagent its own new git worktree.
+
+## How subagents show and how you steer them
+
+Polaris merges harness subagents and Polaris subagents into one roster under the parent:
+
+- **In the conversation.** Subagents appear as cards inside the turn that started them.
+- **In the composer footer.** Running subagents show as small moons with a count. Click them to see what each subagent is doing.
+- **In the sidebar.** Polaris subagents do not appear in session lists; you reach them through their parent. While background subagents run after the parent's turn ends, the parent's row reads "Waiting on N subagents" (the parent stays Idle, and Polaris holds the "turn finished" notification until they end).
+- **Moon colour.** Each subagent's celestial is a moon of its parent's. A harness subagent's moon uses the parent's harness colour. A Polaris subagent's moon uses **its own harness's colour**, so a mix of models and harnesses shows at a glance.
+- **In the output pane.** Click any subagent to open its tab in the parent's output pane.
+
+### Steering on the Desktop App and Mobile App
+
+Because a Polaris subagent is a full agent session, opening its tab in the Desktop App shows its live conversation with a composer and a stop control. You can message, steer or stop a Polaris subagent directly without going through the parent. Anything you send to the subagent is noted in the report delivered back to the parent (`The user sent ‹name›:`).
+
+A harness subagent's tab is read-only.
+
+On the Mobile App, Polaris subagents appear in the same roster and are read-only for now.
+
+## How reports are delivered
+
+Polaris subagents run in the **background by default**. The parent gets their names right away and can keep working.
+
+- **Wait for the turn boundary.** A finished subagent's report waits until the parent's current turn ends on every harness. Polaris never steers a report into a live turn.
+- **Batched delivery.** When subagents finish, Polaris delivers their reports together in a Polaris-authored turn on the parent, folded as "1 subagent reported" or "N subagents reported".
+- **Report text and cap.** Each report carries the subagent's final message (or notes that it finished without a report, failed with a reason, or stopped before reporting), plus any messages you sent it. Reports are capped near 16,000 characters; when shortened, the report includes a `read_history` pointer (`session` and `turn`) so the parent can read the rest.
+- **Foreground wait.** When the parent passes `background: false`, the call waits up to 45 minutes and returns finished reports directly. If any subagents are still running after 45 minutes, Polaris returns the finished reports and hands the rest off to background delivery.
+
+## Approvals and permissions
+
+- **Permission cap.** A Polaris subagent runs at a permission mode no looser than its parent's. If the chosen harness cannot run at or below the parent's mode, Polaris refuses to start it.
+- **No spawn grant.** Starting a Polaris subagent needs no grant approval (unlike `session_control`), because the parent's turn asked for it and the permission cap bounds what it can do.
+- **Approvals show in the parent.** When a Polaris subagent needs your approval or an answer, the request appears in the **parent's conversation**, tagged with the subagent's name, and puts the parent in **Needs You**. Only you can approve or deny it; the parent agent cannot approve on your behalf. See [Approvals and Needs You](/docs/approvals).
+
+## Lifetime and follow-ups
+
+- **Interrupting the parent's turn** (such as pressing <Kbd>⌘.</Kbd>) stops only the parent's turn. Background Polaris subagents keep running.
+- **Stopping or archiving the parent** ends its running Polaris subagents.
+- **Follow-ups to finished subagents.** A finished Polaris subagent stays Dormant while its parent exists. The parent can send it more work by name (`subagent` `send`), or you can message it in its output tab on the Desktop App; its next report arrives at the parent's turn boundary.
+- **Stopping one subagent.** The parent (`subagent` `stop` by name) or you (in the Desktop App) can stop a single subagent without stopping the parent.
+
+## Limits
+
+- **Depth limit 1.** A Polaris subagent gets the Polaris MCP tools without `subagent`, so it cannot spawn another Polaris subagent.
+- **Never part of a constellation.** A Polaris subagent cannot lead or join a constellation.
+- **Same host.** Polaris subagents always run on the parent's host.
+- **Up to 16 per call.** One `start` call starts at most 16 subagents; each prompt or `send` message is at most 32,000 characters.
+- **No starter limit.** Polaris subagents count against no starter budget on running sessions.
+- **Foreground wait limit.** `background: false` waits at most 45 minutes before handing remaining subagents off to background delivery.
+- **Local agents only.** Neither the Polaris Gateway (remote agents) nor an inspector receives `subagent`, and there is no manual user action to spawn one.
+- **Mobile App.** Polaris subagents are read-only on the phone in v1.
+
+## Related pages
+
+- [Polaris MCP tool reference (`subagent`)](/docs/mcp-reference#subagent)
+- [What your agent can do in Polaris](/docs/agent-tools)
+- [Approvals and Needs You](/docs/approvals)
+- [Constellations](/docs/constellations)
+- [Orchestrate](/docs/orchestrate)
+- [Agent session states](/docs/session-states)
