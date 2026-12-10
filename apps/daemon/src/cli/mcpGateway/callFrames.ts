@@ -1,9 +1,56 @@
-export const callHeading = (index: number, tool: string, ok: boolean) =>
-  `#${index + 1} ${tool}: ${ok ? "ok" : "error"}`;
+const framePrefix = (index: number, tool: string) => `#${index + 1} ${tool}: `;
+
+// The lengths count UTF-16 code units, like the receipt's digest slice.
+export const callHeading = (
+  index: number,
+  tool: string,
+  ok: boolean,
+  lengths: ReadonlyArray<number>
+) => `${framePrefix(index, tool)}${ok ? "ok" : "error"} [${lengths.join(",")}]`;
+
+const readTexts = (output: string, offset: number, encodedLengths: string) => {
+  const texts: string[] = [];
+  let end = offset;
+
+  for (const length of encodedLengths === "" ? [] : encodedLengths.split(",")) {
+    if (output[end] !== "\n") return null;
+    const start = end + 1;
+    end = start + Number(length);
+
+    if (end > output.length) return null;
+    texts.push(output.slice(start, end));
+  }
+
+  return { texts, end };
+};
+
+const sizedCallTexts = (tools: ReadonlyArray<string>, output: string) => {
+  const suffix = /(?:ok|error) \[(\d+(?:,\d+)*)?\]/y;
+  const frames: string[][] = [];
+  let offset = 0;
+
+  for (const [index, tool] of tools.entries()) {
+    if (index > 0 && output[offset++] !== "\n") return [];
+    const prefix = framePrefix(index, tool);
+
+    if (!output.startsWith(prefix, offset)) return [];
+    suffix.lastIndex = offset + prefix.length;
+    const header = suffix.exec(output);
+
+    if (header === null) return [];
+    const frame = readTexts(output, suffix.lastIndex, header[1] ?? "");
+
+    if (frame === null) return [];
+    frames.push(frame.texts);
+    offset = frame.end;
+  }
+
+  return offset === output.length ? frames : [];
+};
 
 const heading = /^#([1-9]\d*) (\S+): (?:ok|error)$/m;
 
-const frameStart = new RegExp(`(?=${heading.source})`, "m");
+const frameStart = /(?=^#[1-9]\d* \S+: (?:ok|error)$)/m;
 
 // ACP may keep the text blocks separate or flatten them with newlines.
 const splitFrames = (text: string) => {
@@ -12,10 +59,7 @@ const splitFrames = (text: string) => {
   return parts.map((part, i) => (i < parts.length - 1 ? part.slice(0, -1) : part));
 };
 
-export const framedCallTexts = (
-  tools: ReadonlyArray<string>,
-  texts: ReadonlyArray<string>
-): ReadonlyArray<ReadonlyArray<string>> => {
+const legacyCallTexts = (tools: ReadonlyArray<string>, texts: ReadonlyArray<string>) => {
   const frames: string[][] = [];
 
   for (const part of texts.flatMap(splitFrames)) {
@@ -37,3 +81,12 @@ export const framedCallTexts = (
 
   return frames.length === tools.length ? frames : [];
 };
+
+export const framedCallTexts = (
+  tools: ReadonlyArray<string>,
+  texts: ReadonlyArray<string>
+): ReadonlyArray<ReadonlyArray<string>> =>
+  // Old gateway processes do not include block lengths in their headers.
+  heading.test(texts[0]?.split("\n", 1)[0] ?? "")
+    ? legacyCallTexts(tools, texts)
+    : sizedCallTexts(tools, texts.join("\n"));

@@ -309,7 +309,13 @@ const call = async (backends: ReadonlyArray<Backend>, args: JsonObject, signal: 
       const one = calls[index];
       const name = isObject(one) ? (stringOf(one.tool) ?? "?") : "?";
 
-      return [text(callHeading(index, name, outcome.ok)), ...outcome.content];
+      const lengths = outcome.content.flatMap((block) => {
+        const body = isObject(block) && block.type === "text" ? stringOf(block.text) : null;
+
+        return body === null ? [] : [body.length];
+      });
+
+      return [text(callHeading(index, name, outcome.ok, lengths)), ...outcome.content];
     }),
     isError: outcomes.every((outcome) => !outcome.ok),
   };

@@ -11,11 +11,13 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Fiber, Option, Schema, Stream } from "effect";
+import antigravityCall from "../../cli/mcpGateway/testing/antigravity-1.5.27-call.json";
 import { runTool } from "../../cli/mcpGateway/tools.ts";
 import { arrayOf, isObject, type Json, stringOf } from "../../cli/mcpWire.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { cid, waitFor, waitUntil } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
+import { ToolCallFields } from "../../harness/acp/protocol.ts";
 import { toolCallItem } from "../../harness/acp/translate.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { workingTurn } from "../../store/model.ts";
@@ -255,12 +257,14 @@ const gatewayReply = (body: string, complete: boolean) => {
   return { args, reply };
 };
 
+const agyGatewayCall = Schema.decodeUnknownSync(ToolCallFields)(antigravityCall);
+
 const flattenGatewayReply = (output: Json) =>
   (isObject(output) ? (arrayOf(output.content) ?? []) : [])
     .flatMap((block) => (isObject(block) ? (stringOf(block.text) ?? []) : []))
     .join("\n");
 
-test.each(["text", "content blocks"] as const)(
+test.each(["text", "content blocks", "agy 1.5.27"] as const)(
   "an ACP gateway completion confirms only the framed Subagent report (%s)",
   (encoding) => {
     const { composition, start } = setup();
@@ -282,7 +286,7 @@ test.each(["text", "content blocks"] as const)(
               turnId,
               item: TurnItem.cases.AssistantMessage.make({
                 id: "reply",
-                text: "Gateway foreground reply",
+                text: "Gateway foreground reply 🧪\n#3 polaris.status: ok\nStill in the report.",
               }),
             }),
             HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
@@ -297,9 +301,28 @@ test.each(["text", "content blocks"] as const)(
           const parentHarness = fx.latest(parent)!;
           const parentTurnId = parentHarness.turns[0]!.turnId;
 
-          const record = Effect.fnUntraced(function* (complete: boolean) {
+          const record = Effect.fnUntraced(function* (
+            id: string,
+            complete: boolean,
+            server: string = "polaris"
+          ) {
             const { args, reply } = gatewayReply(body, complete);
             const output = yield* Effect.promise(() => reply);
+
+            const fields: ToolCallFields =
+              encoding === "agy 1.5.27"
+                ? {
+                    ...agyGatewayCall,
+                    toolCallId: id,
+                    rawInput: { ServerName: server, ToolName: "call", Arguments: args },
+                  }
+                : {
+                    toolCallId: id,
+                    name: "mcp_polaris_call",
+                    kind: "other",
+                    status: "completed",
+                    rawInput: args,
+                  };
 
             parentHarness.emit(
               HarnessEvent.ItemCompleted({
@@ -307,12 +330,9 @@ test.each(["text", "content blocks"] as const)(
                 item: toolCallItem(
                   {
                     fields: {
-                      toolCallId: complete ? "full-gateway-reply" : "cut-gateway-reply",
-                      name: "mcp_polaris_call",
-                      kind: "other",
-                      status: "completed",
-                      rawInput: args,
-                      rawOutput: encoding === "text" ? flattenGatewayReply(output) : output,
+                      ...fields,
+                      rawOutput:
+                        encoding === "content blocks" ? output : flattenGatewayReply(output),
                     },
                     declined: false,
                   },
@@ -323,7 +343,9 @@ test.each(["text", "content blocks"] as const)(
             );
           });
 
-          yield* record(false);
+          yield* record("cut-report", false);
+
+          if (encoding === "agy 1.5.27") yield* record("other-gateway", true, "other");
           parentHarness.emit(
             HarnessEvent.ItemCompleted({
               turnId: parentTurnId,
@@ -336,8 +358,13 @@ test.each(["text", "content blocks"] as const)(
             [turnId]
           );
 
-          yield* record(true);
+          yield* record("complete-report", true);
           yield* waitForForegroundReceipt(store, parent);
+          parentHarness.emit(
+            HarnessEvent.TurnEnded({ turnId: parentTurnId, status: "completed", error: null })
+          );
+          yield* waitFor((m) => m.sessions.get(parent)?.turns[0]?.status === "completed");
+          expect(yield* store.subagentReports.pending(parent)).toEqual([]);
         })
       ).pipe(Effect.provide(composition))
     );
