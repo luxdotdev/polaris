@@ -11,7 +11,6 @@ import {
   choice,
   expect,
   host,
-  knownBug,
   test,
   type Choice,
   type HostScheduler,
@@ -281,9 +280,18 @@ interface ConnHandle {
   itemsEnded: boolean;
 }
 
+interface ClaimCall {
+  readonly conn: ConnId;
+  done: boolean;
+}
+
 interface Snap {
   readonly registered: ReadonlyArray<ConnId>;
   readonly liveStreamsPerConn: Record<ConnId, number>;
+  /** Registrations the test closed whose items the product never ended. */
+  readonly unendedAfterUnregister: number;
+  readonly pendingClaims: Record<ConnId, number>;
+  readonly awaitingClaims: Record<ConnId, number>;
   readonly currentHost: Record<SessKey, ConnId | null>;
   readonly quota: Record<ConnId, number>;
   readonly activeStreams: ReadonlyArray<{
@@ -305,6 +313,7 @@ interface App {
   readonly streams: Map<ByteStreamId, OfferedStream>;
   readonly opens: Array<OpenCall>;
   readonly claimFibers: Array<Fiber.Fiber<unknown, unknown>>;
+  readonly claims: Array<ClaimCall>;
   nextRegId: number;
   nextBlob: number;
   nextStreamAlias: number;
@@ -375,7 +384,8 @@ const registerConn = (app: App, conn: ConnId): Effect.Effect<Reply> =>
             }
           })
         ),
-        Effect.forkIn(scope)
+        // Detached: it ends only when the product ends the registration's items.
+        Effect.forkDetach
       );
 
       return { op: "register" as const, conn };
@@ -392,19 +402,11 @@ const unregisterConn = (app: App, conn: ConnId): Effect.Effect<Reply> =>
         return { op: "unregister" as const, conn, had: false };
       }
 
-      app.conns.delete(conn);
-
+      // Only the scope closes here: the product must end the items, which closes the streams.
       for (const handle of list) {
         if (handle.closed) continue;
         handle.closed = true;
         yield* Scope.close(handle.scope, Exit.void);
-      }
-
-      for (const st of app.streams.values()) {
-        if (st.conn === conn && st.status !== "closed") {
-          st.status = "closed";
-          st.closeReason = "unregistered";
-        }
       }
 
       return { op: "unregister" as const, conn, had: true };
@@ -421,9 +423,15 @@ const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
       return labelTask(
         `browser.claim.${action.conn}.${action.session}`,
         Effect.gen(function* () {
+          const call: ClaimCall = { conn: action.conn, done: false };
+
+          app.claims.push(call);
+
           const fiber = yield* labelTask(
             `browser.claim.fiber.${action.conn}.${action.session}`,
-            Effect.result(app.hosting.claim(action.conn, SESSIONS[action.session]))
+            Effect.result(app.hosting.claim(action.conn, SESSIONS[action.session])).pipe(
+              Effect.ensuring(Effect.sync(() => (call.done = true)))
+            )
           ).pipe(Effect.forkDetach);
 
           app.claimFibers.push(fiber);
@@ -587,6 +595,7 @@ const hostingHost = host<App, Act, Reply, Snap>({
       streams: new Map(),
       opens: [],
       claimFibers: [],
+      claims: [],
       nextRegId: 0,
       nextBlob: 0,
       nextStreamAlias: 0,
@@ -611,7 +620,14 @@ const hostingHost = host<App, Act, Reply, Snap>({
     };
 
     const liveStreamsOf = (c: ConnId) =>
-      (app.conns.get(c) ?? []).filter((h) => !h.closed && !h.itemsEnded).length;
+      (app.conns.get(c) ?? []).filter((h) => !h.itemsEnded).length;
+
+    const pendingClaimsOf = (c: ConnId) =>
+      app.claims.filter((call) => call.conn === c && !call.done).length;
+
+    const unendedAfterUnregister = [...app.conns.values()]
+      .flat()
+      .filter((h) => h.closed && !h.itemsEnded).length;
 
     const registered = ([1, 2] as const).filter((c) => liveStreamsOf(c) > 0);
 
@@ -633,6 +649,9 @@ const hostingHost = host<App, Act, Reply, Snap>({
         1: liveStreamsOf(1),
         2: liveStreamsOf(2),
       },
+      unendedAfterUnregister,
+      pendingClaims: { 1: pendingClaimsOf(1), 2: pendingClaimsOf(2) },
+      awaitingClaims: { 1: app.hosting.awaitingClaims(1), 2: app.hosting.awaitingClaims(2) },
       currentHost: {
         s1: await currentOf("s1"),
         s2: await currentOf("s2"),
@@ -671,14 +690,7 @@ const hostingHost = host<App, Act, Reply, Snap>({
   },
 });
 
-interface State {
-  lastStep: number;
-  openInStep: boolean;
-  hostChangedInStep: boolean;
-  registersInStep: Record<ConnId, number>;
-}
-
-const checkStreams = (snap: Snap, racedHostChange: boolean) => {
+const checkStreams = (snap: Snap) => {
   for (const st of snap.activeStreams) {
     assert(
       snap.registered.includes(st.conn),
@@ -686,46 +698,38 @@ const checkStreams = (snap: Snap, racedHostChange: boolean) => {
       `${st.alias} is ${st.status} on unregistered conn ${st.conn}`
     );
 
-    if (racedHostChange && snap.currentHost[st.session] !== st.conn) {
-      knownBug("open-yields-between-hostof-and-streams-set", { issue: "ENG-1441" });
-    }
-
     expect(snap.currentHost[st.session], "streams-only-on-current-host").toEqual(st.conn);
   }
 };
 
-const checkQuota = (snap: Snap, racedHostChange: boolean) => {
+const checkQuota = (snap: Snap) => {
   for (const conn of [1, 2] as const) {
-    if (!snap.registered.includes(conn)) {
-      if (racedHostChange && snap.quota[conn] > 0 && snap.pendingOpens > 0) {
-        knownBug("open-lands-on-closed-registration", { issue: "ENG-1441" });
-      }
-
-      expect(snap.quota[conn], "unregistered-host-quota-zero").toEqual(0);
-      continue;
-    }
-
-    const expected = snap.activeStreams.filter((st) => st.conn === conn).length;
-
-    if (racedHostChange && snap.quota[conn] > expected && snap.pendingOpens > 0) {
-      knownBug("open-lands-on-closed-registration", { issue: "ENG-1441" });
-    }
+    const expected = snap.registered.includes(conn)
+      ? snap.activeStreams.filter((st) => st.conn === conn).length
+      : 0;
 
     expect(snap.quota[conn], "quota-matches-active-streams").toEqual(expected);
   }
 };
 
-export default test<Act, State, { browser: typeof hostingHost }>({
+const checkClaims = (snap: Snap) => {
+  for (const conn of [1, 2] as const) {
+    expect(snap.awaitingClaims[conn], "claim-waiters-match-pending-claims").toEqual(
+      snap.pendingClaims[conn]
+    );
+
+    if (snap.registered.includes(conn)) {
+      expect(snap.pendingClaims[conn], "claim-before-register-resumes-on-register").toEqual(0);
+    }
+  }
+};
+
+export default test<Act, Record<string, never>, { browser: typeof hostingHost }>({
   id: "browser-hosting",
   maxSteps: 12,
   concurrency: 2,
   hosts: { browser: hostingHost },
-  state: () => ({
-    lastStep: 0,
-    openInStep: false,
-    hostChangedInStep: false,
-    registersInStep: { 1: 0, 2: 0 },
-  }),
+  state: () => ({}),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.browser;
 
@@ -735,56 +739,40 @@ export default test<Act, State, { browser: typeof hostingHost }>({
       choice<Act>({ op: "open", session: "s1" }, 3),
     ];
 
-    if (snap.registered.includes(1)) {
-      out.push(choice<Act>({ op: "claim", conn: 1, session: "s1" }, 2));
-      out.push(choice<Act>({ op: "release", conn: 1, session: "s1" }, 1));
-      out.push(choice<Act>({ op: "unregister", conn: 1 }, 2));
-      out.push(choice<Act>({ op: "accept", conn: 1 }, 3));
-      out.push(choice<Act>({ op: "closeClient", conn: 1 }, 1));
-    }
+    for (const conn of [1, 2] as const) {
+      // A claim may race ahead of its connection's `browser.host`.
+      out.push(choice<Act>({ op: "claim", conn, session: "s1" }, 2));
 
-    if (snap.registered.includes(2)) {
-      out.push(choice<Act>({ op: "claim", conn: 2, session: "s1" }, 2));
-      out.push(choice<Act>({ op: "release", conn: 2, session: "s1" }, 1));
-      out.push(choice<Act>({ op: "unregister", conn: 2 }, 2));
-      out.push(choice<Act>({ op: "accept", conn: 2 }, 3));
-      out.push(choice<Act>({ op: "closeClient", conn: 2 }, 1));
+      if (!snap.registered.includes(conn)) continue;
+      out.push(choice<Act>({ op: "release", conn, session: "s1" }, 1));
+      out.push(choice<Act>({ op: "unregister", conn }, 2));
+      out.push(choice<Act>({ op: "accept", conn }, 3));
+      out.push(choice<Act>({ op: "closeClient", conn }, 1));
     }
 
     if (snap.pendingOpens > 0 || snap.openCalls > 0) {
       out.push(choice<Act>({ op: "closeCaller" }, 2));
+    }
+
+    if (
+      snap.pendingOpens > 0 ||
+      snap.openCalls > 0 ||
+      snap.awaitingClaims[1] + snap.awaitingClaims[2] > 0
+    ) {
       out.push(choice<Act>({ op: "advance", ms: 60 }, 2));
     }
 
     return out;
   },
   act(w, a) {
-    if (w.step !== w.state.lastStep) {
-      w.state.lastStep = w.step;
-      w.state.openInStep = false;
-      w.state.hostChangedInStep = false;
-      w.state.registersInStep = { 1: 0, 2: 0 };
-    }
-
-    if (a.op === "open") w.state.openInStep = true;
-
-    if (a.op === "register") w.state.registersInStep[a.conn] += 1;
-
-    if (a.op === "register" || a.op === "unregister" || a.op === "claim" || a.op === "release") {
-      w.state.hostChangedInStep = true;
-    }
-
     w.hosts.browser.send(a);
   },
   check(w) {
     const snap = w.snapshots.browser;
-    const racedHostChange = w.state.openInStep && w.state.hostChangedInStep;
+
+    expect(snap.unendedAfterUnregister, "unregister-ends-registration-items").toEqual(0);
 
     for (const conn of [1, 2] as const) {
-      if (snap.liveStreamsPerConn[conn] > 1 && w.state.registersInStep[conn] > 1) {
-        knownBug("register-concurrent-overwrite-strands-previous", { issue: "ENG-1441" });
-      }
-
       assert(
         snap.liveStreamsPerConn[conn] <= 1,
         "at-most-one-live-registration-per-conn",
@@ -792,13 +780,9 @@ export default test<Act, State, { browser: typeof hostingHost }>({
       );
     }
 
-    checkStreams(snap, racedHostChange);
-    checkQuota(snap, racedHostChange);
-
-    if (racedHostChange && snap.unsettledAfterClose > 0) {
-      knownBug("open-lands-on-closed-registration", { issue: "ENG-1441" });
-    }
-
+    checkStreams(snap);
+    checkQuota(snap);
+    checkClaims(snap);
     expect(snap.unsettledAfterClose, "pending-accepts-settle-on-unregister").toEqual(0);
   },
 });
