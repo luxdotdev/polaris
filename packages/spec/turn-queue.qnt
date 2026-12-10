@@ -3,7 +3,8 @@
  * Queued Turns (ENG-941): in a shared Agent Session a Turn sent while one is in flight joins a
  * first-in-first-out queue, and starts when the Turn in flight completes. An interrupted Turn
  * pauses the queue until someone resumes it. Its author or the owner may cancel or edit a
- * queued Turn. The machine is `apps/daemon/src/engine/session.queue.ts` and
+ * queued Turn. An authorized send to a Polaris Subagent uses the same queue (ADR 0143).
+ * The machine is `apps/daemon/src/engine/session.queue.ts` and
  * `session.ts`; README.md, "Queued Turns", maps the names.
  *
  * People and Turn ids are small integers. The session's other states (Starting, Needs You,
@@ -57,8 +58,11 @@ module turn_queue_model {
     resumed: bool,
   }
 
+  type SubagentSender = OwnerClient | ParentTool | OtherSender
+
   type Event =
     | Send({ by: int, shared: bool })
+    | SendToSubagent(SubagentSender)
     | Cancel({ id: int, by: int })
     | Edit({ id: int, by: int })
     /** `harness.turnEnded`: `completed`, `interrupted` or `failed`. */
@@ -150,6 +154,11 @@ module turn_queue_model {
 
   pure def apply(v: View, e: Event): View = match e {
     | Send(p) => send(v, p.by, p.shared)
+    | SendToSubagent(sender) => match sender {
+      | OwnerClient => send(v, OWNER, true)
+      | ParentTool => send(v, 1, true)
+      | OtherSender => { ...v, last: Refused }
+    }
     | Cancel(p) => change(v, p.id, p.by, true)
     | Edit(p) => change(v, p.id, p.by, false)
     | End(status) => end(v, status, Set())
@@ -236,6 +245,17 @@ module turn_queue {
     .then(publish(Send({ by: OWNER, shared: false })))
     .then(publish(Send({ by: OWNER, shared: false })))
     .expect(view.last == Refused and view.queue == [] and safety)
+
+  run onlyOwnerAndParentToolSendToSubagentTest = init
+    .then(publish(SendToSubagent(OtherSender))).expect(view.last == Refused and view.ran == [])
+    .then(publish(SendToSubagent(ParentTool))).expect(view.last == Started)
+    .then(publish(SendToSubagent(OwnerClient))).expect(view.last == Queued_)
+    .then(publish(SendToSubagent(ParentTool))).expect(view.last == Queued_)
+    .then(publish(SendToSubagent(OtherSender)))
+    .expect(view.last == Refused and view.inFlight == 0 and view.queue == [
+      { id: 1, by: OWNER, prompt: 0 }, { id: 2, by: 1, prompt: 0 },
+    ])
+    .then(publish(End("completed"))).expect(view.inFlight == 1 and safety)
 
   run authorOrOwnerCancelsTest = init
     .then(publish(Send({ by: OWNER, shared: true })))

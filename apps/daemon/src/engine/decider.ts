@@ -646,6 +646,30 @@ const sendsWithApprove = (ctx: DecideContext): boolean => {
   return granted ?? true;
 };
 
+const sendTurn = (d: Deciding, c: CommandOf<"SendTurn">): Decision =>
+  d.withSession(c.sessionId, (record) => {
+    const { ctx } = d;
+    const subagent = record.session.subagent !== undefined;
+
+    if (
+      subagent &&
+      ctx.subagentAction === undefined &&
+      (ctx.agentSessionId !== undefined ||
+        (!Predicate.isTagged(ctx.actor, "Client") &&
+          !Predicate.isTagged(ctx.actor, "LinkedDevice")))
+    )
+      return d.reject(
+        "Only the user or the parent through subagent send can message this Polaris Subagent."
+      );
+
+    return d.lifecycle(record, {
+      type: "turn.send",
+      turn: d.newTurn(record.session, c.prompt),
+      queue: ctx.shared === true || subagent,
+      approves: sendsWithApprove(ctx),
+    });
+  });
+
 export const decide = (model: ReadModel, command: Command, ctx: DecideContext): Decision => {
   const mode =
     "sessionId" in command
@@ -704,15 +728,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
     SetWorkspaceHidden: (c) => setWorkspaceHidden(d, c),
     RemoveWorkspace: (c) => removeWorkspace(d, c),
     StartSession: (c) => startSession(d, c),
-    SendTurn: (c) =>
-      d.withSession(c.sessionId, (record) =>
-        d.lifecycle(record, {
-          type: "turn.send",
-          turn: d.newTurn(record.session, c.prompt),
-          queue: ctx.shared === true || ctx.subagentAction !== undefined,
-          approves: sendsWithApprove(ctx),
-        })
-      ),
+    SendTurn: (c) => sendTurn(d, c),
     CancelQueuedTurn: (c) =>
       onSession(d, c.sessionId, { type: "queue.cancel", turnId: c.turnId, actor: ctx.actor }),
     EditQueuedTurn: (c) =>

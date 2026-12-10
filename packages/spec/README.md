@@ -954,8 +954,9 @@ test or trace validation replays `shares.qnt` yet (ENG-951).
 
 ## Queued Turns (ENG-941)
 
-`turn-queue.qnt` models one shared session: the Turn in flight, the queue behind it, and who
-sent each Turn. People are the owner and two Teammates. It is separate from `polaris.qnt`:
+`turn-queue.qnt` models a session's Turn in flight, the queue behind it, and who sent each Turn.
+The shared-session model uses the owner and two Teammates; a separate scenario covers a private
+Polaris Subagent. It is separate from `polaris.qnt`:
 commits, streams and recovery are unchanged, and the queue is one more thing the Agent Session
 machine decides.
 
@@ -963,6 +964,7 @@ machine decides.
 |---|---|
 | `Send` with no Turn in flight and nothing queued | `turn.send` in `engine/session.ts`: the Turn starts |
 | `Send` with a Turn in flight | `queueOrRefuse`, `queueTurn` (`engine/session.queue.ts`): `TurnQueued`, or refused at `LIMIT` (`QUEUE_LIMIT`) |
+| `SendToSubagent` | In `engine/decider.ts`, the user's Client or Linked Device and the parent's validated `subagent send` use the same queue; other senders are refused before the machine. `Engine.polarisSubagents.test.ts` checks the committed Dispatcher path with a fake Harness. |
 | `Send` behind a paused queue | `isPaused` in `sendTurn` and `queuesTurn`: the Turn joins the back, shared or not |
 | `Cancel`, `Edit` | `changeQueued` behind `queue.cancel` and `queue.edit`; `mayChange` is `mayChangeQueuedTurn` (`@polaris/protocol`) |
 | `End("completed")` | `afterTurn`, `nextQueued`: the head starts (`runQueuedTurn`), or the session goes Idle |

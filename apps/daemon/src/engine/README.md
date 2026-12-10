@@ -155,7 +155,7 @@ Starting never waits forever: the supervisor gives a Harness `harnessStartTimeou
 
 ### Queued Turns
 
-In a shared session (a live Share covers it, `../shares/shared.ts`; the dispatcher passes `DecideContext.shared`) a `SendTurn` with a Turn in flight does not refuse: it records `TurnQueued` and waits (ENG-941, `session.queue.ts`). The queue is `SessionRecord.queue`, folded in `../store/queuedTurns.ts` and kept in the `queued_turns` table.
+In a shared session (a live Share covers it, `../shares/shared.ts`; the dispatcher passes `DecideContext.shared`) a `SendTurn` with a Turn in flight records `TurnQueued` and waits (ENG-941, `session.queue.ts`). A Polaris Subagent also queues a Turn sent by the user or by its parent's `subagent send` (ADR 0143); other senders are refused in `decider.ts`. The queue is `SessionRecord.queue`, folded in `../store/queuedTurns.ts` and kept in the `queued_turns` table.
 
 - **First in, first out, whoever sent it.** The owner's Turn waits behind a Teammate's. Each `QueuedTurn` carries its Actor, and the Turn it becomes keeps it (`Turn.actor`, `TurnStarted.actor`).
 - **It starts when the Turn in flight completes.** On `harness.turnEnded` with `completed`, where the session would go Idle, the machine emits the ended Turn's events, then the head's `TurnStarted` (the same id it queued with), and stays Working: no Idle in between, so no idle timer and no "finished" for a session that is still working. It also emits the `runQueuedTurn` effect, and the supervisor hands the Turn to the Harness as the `SendTurn` reactor would (`queuedTurnToRun`, under the session's lock and worker admission).
@@ -164,8 +164,8 @@ In a shared session (a live Share covers it, `../shares/shared.ts`; the dispatch
 - **A Turn that does not end drops the queue.** A Turn that fails (or stops at a usage limit), a Harness that exits, `session.fail`, `daemon.recover` and a terminal UI closing, each with a Turn in flight, end the Turn and record `QueuedTurnCancelled` with a null Actor and the reason for every queued Turn (`dropQueue`). So recovery never starts a queued Turn on its own (ADR 0004).
 - **Cancel and edit** (`CancelQueuedTurn`, `EditQueuedTurn`): its author or the owner, any Actor that is not a Teammate. An edit keeps the Turn's place. Both work on a paused queue too, and are refused once the Turn started.
 - **Steer is unchanged**: it reaches the Turn in flight at once, for anyone holding the `turn` Grant, and never touches the queue. So is a prompt during an autonomous Turn, which still steers it. `SendFeedback`, `RunShellCommand`, `Continue` and `Retry` are refused with a Turn in flight as before; only `SendTurn` queues.
-- **A session nobody shares** refuses a Turn sent while it works, as before.
-- **Older Clients**: the queue's events and the snapshot's `queuedTurns` reach only Clients that announced `session.queued-turns`. Any Client's `SendTurn` into a shared session queues; one without the capability sees its Turn when it starts.
+- **An ordinary private session** refuses a Turn sent while it works, as before.
+- **Older Clients**: the queue's events and the snapshot's `queuedTurns` reach only Clients that announced `session.queued-turns`. Queue admission does not depend on the capability; a Client without it sees the Turn when it starts.
 
 `packages/spec/turn-queue.qnt` specifies it, and `../verification/turnQueue.model.slow.test.ts` runs random steps on the real decider against a reference that transcribes the spec.
 

@@ -25,6 +25,7 @@ import { Rpc } from "effect/rpc";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { patchSession } from "../store/patch.ts";
+import { queueOf } from "../store/queuedTurns.ts";
 import { claudeConstellationOptions } from "../harness/claude/constellation.ts";
 import { attachConstellation } from "../harness/constellation/attachment.ts";
 import { McpBinding } from "../mcp/binding.ts";
@@ -123,6 +124,77 @@ const startChild = Effect.fnUntraced(function* ({ claude }: Drivers) {
   yield* waitUntil(() => claude.latest(child)?.turns.length === 1);
 
   return claude.latest(child)!;
+});
+
+const sendToChild = (prompt: string) => ({
+  commandId: cid(),
+  command: Command.cases.SendTurn.make({ sessionId: child, prompt, attachments: [] }),
+});
+
+test("a user's SendTurn waits for a working private Polaris Subagent's next Turn", async () => {
+  const fixture = setup();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const store = yield* EventStore;
+      yield* startParent(fixture);
+      const harness = yield* startChild(fixture);
+      yield* waitFor((m) => m.sessions.get(child)?.session.state === "working");
+      const firstTurn = harness.turns[0]!.turnId;
+      const prompt = "Include an empty fixture";
+
+      yield* dispatchForClient(engine, new Rpc.ServerClient(1), sendToChild(prompt), true);
+
+      const queued = queueOf((yield* store.model).sessions.get(child)!);
+      expect(queued.map((turn) => turn.prompt)).toEqual([prompt]);
+      expect(harness.turns.map((turn) => turn.turnId)).toEqual([firstTurn]);
+
+      harness.emit(HarnessEvent.TurnEnded({ turnId: firstTurn, status: "completed", error: null }));
+      yield* waitUntil(() => harness.turns.length === 2);
+      expect(harness.turns[1]).toMatchObject({ turnId: queued[0]!.id, prompt });
+      expect(queueOf((yield* store.model).sessions.get(child)!)).toEqual([]);
+    }).pipe(Effect.provide(fixture.layer))
+  );
+});
+
+test("another Agent Session cannot send to a working Polaris Subagent even after upstream admission", async () => {
+  const fixture = setup();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const store = yield* EventStore;
+      yield* startParent(fixture);
+      const harness = yield* startChild(fixture);
+      yield* waitFor((m) => m.sessions.get(child)?.session.state === "working");
+      const outsider = SessionId.make("another-session");
+      yield* dispatch(
+        Command.cases.StartSession.make({
+          sessionId: outsider,
+          workspaceId: (yield* store.model).sessions.get(parent)!.session.workspaceId,
+          harness: "codex",
+          placement: SessionPlacement.cases.InPlace.make({}),
+          permissionMode: "supervised",
+          model: null,
+          effort: null,
+          prompt: "Separate work",
+          attachments: [],
+        })
+      );
+
+      const peer = new Rpc.ServerClient(1).annotate(ConnectionActor, {
+        kind: "agentSession",
+        sessionId: outsider,
+      });
+
+      const refused = yield* Effect.flip(
+        dispatchForClient(engine, peer, sendToChild("Unrelated input"), true)
+      );
+
+      expect(refused).toBeInstanceOf(CommandRejected);
+      expect(queueOf((yield* store.model).sessions.get(child)!)).toEqual([]);
+      expect(harness.turns).toHaveLength(1);
+    }).pipe(Effect.provide(fixture.layer))
+  );
 });
 
 type FeedItem = HostStreamItem | SessionStreamItem;
