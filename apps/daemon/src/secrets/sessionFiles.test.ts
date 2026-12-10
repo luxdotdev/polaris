@@ -238,3 +238,38 @@ test("an encoded secret is redacted in Turn text and items, as the Send Log mask
   expect(item).toBe(encoded.map(() => "[secret]").join(" "));
   expect(streamed).toBe("x [secret] y");
 });
+
+test("a short secret is redacted as a whole token, raw or encoded, and not inside words (V-230)", async () => {
+  const dir = root();
+
+  const [texts, item] = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      yield* files.write(S, files.reserve(S), Redacted.make("12345"));
+
+      const texts = [
+        "pin=12345",
+        "12345",
+        '{"pin":"12345"}',
+        "pin=%31%32345",
+        "MTIzNDU=",
+        "v123456 a12345",
+      ];
+
+      return [
+        texts.map(files.redactText),
+        outputOf(files.redact(command("PIN: 12345\n"))),
+      ] as const;
+    })
+  );
+
+  expect(texts).toEqual([
+    "pin=[secret]",
+    "[secret]",
+    '{"pin":"[secret]"}',
+    "pin=[secret]",
+    "[secret]",
+    "v123456 a12345",
+  ]);
+  expect(item).toBe("PIN: [secret]\n");
+});

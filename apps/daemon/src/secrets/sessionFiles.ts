@@ -30,9 +30,6 @@ export class SessionSecretError extends Schema.TaggedError<SessionSecretError>()
 
 export { REDACTED };
 
-/** Shorter values would match ordinary text, so they aren't redacted. */
-const MIN_REDACTED_LENGTH = 6;
-
 export interface SessionSecretFiles {
   /** A fresh path for a secret of this session; nothing is written yet. */
   readonly reserve: (sessionId: SessionId) => string;
@@ -157,9 +154,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   let cached: TextRedaction | null = null;
 
   const redaction = () => {
-    const secrets = [...live.values()]
-      .flatMap((paths) => [...paths.values()])
-      .filter((secret) => secret.length >= MIN_REDACTED_LENGTH);
+    const secrets = [...live.values()].flatMap((paths) => [...paths.values()]);
 
     const key = secrets.map((secret) => `${secret}\u0000`).join("");
 

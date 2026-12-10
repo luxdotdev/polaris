@@ -6,12 +6,25 @@ import { base64Forms, enumeratedForms, secretPatterns } from "../requests/record
 import { maskDecoded } from "../requests/scrub.ts";
 import { escapeRegExp, MAX_PASSES, REDACTED, type TextRedaction, textForms } from "./redaction.ts";
 
+/**
+ * Shorter secrets would match inside ordinary words and hashes, so they are masked only as whole
+ * tokens (not touching a letter, digit or `_`), and decoded runs aren't searched for them.
+ */
+export const MIN_SUBSTRING_LENGTH = 6;
+
+const WORD = "[A-Za-z0-9_]";
+
 /** One secret's pattern: the Send Log's encodings plus the JSON-escaped forms Turn text carries. */
 const sourceOf = (secret: string) =>
   [
     ...secretPatterns([secret]).map((pattern) => pattern.source),
     ...textForms([secret]).map(escapeRegExp),
   ].join("|");
+
+const boundedSourceOf = (secret: string) =>
+  secret.length >= MIN_SUBSTRING_LENGTH
+    ? sourceOf(secret)
+    : `(?<!${WORD})(?:${sourceOf(secret)})(?!${WORD})`;
 
 /** The literal forms a streamed tail may be the start of. */
 const formsOf = (secret: string) => [
@@ -28,10 +41,14 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
 
   if (unique.length === 0) return null;
 
-  const sources = unique.map(sourceOf);
+  const sources = unique.map(boundedSourceOf);
   // The marker comes first so a secret inside an earlier marker is left alone.
   const pattern = new RegExp([escapeRegExp(REDACTED), ...sources].join("|"), "g");
-  const holders = sources.map((source) => new RegExp(source));
+
+  const holders = unique
+    .filter((secret) => secret.length >= MIN_SUBSTRING_LENGTH)
+    .map((secret) => new RegExp(sourceOf(secret)));
+
   const holdsSecret = (decoded: string) => holders.some((holder) => holder.test(decoded));
 
   const once = (text: string) =>
