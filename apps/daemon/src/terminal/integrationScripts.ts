@@ -185,10 +185,11 @@ _polaris_accept_bind() {
 }
 _polaris_wrap_prompt() {
   local left=$'%{${a}${SHELL_NONCE_FIELD}'$_polaris_nonce$'\007%}' right=$'%{${b}${SHELL_NONCE_FIELD}'$_polaris_nonce$'\007%}'
+  typeset +x PROMPT PS1 prompt 2>/dev/null || :
   [[ -o promptpercent && ${expand}(t)PROMPT} != *readonly* ]] || return 1
   [[ $PROMPT != "$left"*"$right" ]] || return 1
   PROMPT=$left${expand}${expand}PROMPT#"$left"}%"$right"}$right
-  typeset +x PROMPT
+  typeset +x PROMPT PS1 prompt 2>/dev/null || :
 }
 _polaris_line_init() {
   [[ $CONTEXT == start ]] || return 0
@@ -197,6 +198,7 @@ _polaris_line_init() {
 }
 
 _polaris_preexec() {
+  typeset +x PROMPT PS1 prompt 2>/dev/null || :
   _polaris_running=1
   builtin printf '${c}${nonceField}\007' "$_polaris_nonce"
 }
@@ -292,7 +294,7 @@ _polaris_accept_apply() {
 }
 _polaris_accept_run() {
   local body='' ch='' done=0 over=0 drained=0
-  while IFS= builtin read -r -s -n 1 -t 0.25 ch; do
+  while IFS= builtin read -r -s -d '' -n 1 -t 0.25 ch; do
     if [[ $ch == _ ]]; then
       done=1
       break
@@ -476,11 +478,13 @@ set --global --unexport _polaris_accept_kb ''
 set --global --unexport _polaris_accept_mode default
 set --global --unexport _polaris_accept_body ''
 set --global --unexport _polaris_accept_over 0
+set --global --unexport _polaris_accept_drained 0
 
 function _polaris_accept_start
     set --global --unexport _polaris_accept_mode $argv[1]
     set --global --unexport _polaris_accept_body ''
     set --global --unexport _polaris_accept_over 0
+    set --global --unexport _polaris_accept_drained 0
 end
 
 function _polaris_accept_char
@@ -489,6 +493,12 @@ function _polaris_accept_char
             set --global --unexport _polaris_accept_body "$_polaris_accept_body$argv[1]"
         else
             set --global --unexport _polaris_accept_over 1
+            set --global --unexport _polaris_accept_drained 1
+        end
+    else
+        set --global --unexport _polaris_accept_drained (builtin math "$_polaris_accept_drained + 1")
+        if builtin test "$_polaris_accept_drained" -gt ${acceptDrainCap}
+            _polaris_accept_abort
         end
     end
 end
@@ -496,6 +506,7 @@ end
 function _polaris_accept_abort
     set --global --unexport _polaris_accept_body ''
     set --global --unexport _polaris_accept_over 0
+    set --global --unexport _polaris_accept_drained 0
     set -g fish_bind_mode $_polaris_accept_mode
 end
 
@@ -513,6 +524,7 @@ function _polaris_accept_end
     set -l over "$_polaris_accept_over"
     set --global --unexport _polaris_accept_body ''
     set --global --unexport _polaris_accept_over 0
+    set --global --unexport _polaris_accept_drained 0
     set -g fish_bind_mode $_polaris_accept_mode
     builtin test "$over" = 0; or return 0
     set -l len (builtin string length -- "$body")
@@ -606,6 +618,9 @@ function _polaris_accept_bind
 end
 
 function _polaris_fish_a --on-event fish_prompt
+    if builtin test "$fish_bind_mode" = polaris_accept
+        _polaris_accept_abort
+    end
     if builtin test "$_polaris_accept_init" != 1 -o "$_polaris_accept_kb" != "$fish_key_bindings"
         set --global --unexport _polaris_accept_init 1
         set --global --unexport _polaris_accept_kb "$fish_key_bindings"
@@ -620,6 +635,12 @@ function _polaris_fish_a --on-event fish_prompt
         builtin printf '${acceptAnnounce}' "$_polaris_nonce"
     end
     builtin printf '${a}${nonceField}\007' "$_polaris_nonce"
+end
+
+function _polaris_fish_cancel --on-event fish_cancel
+    if builtin test "$fish_bind_mode" = polaris_accept
+        _polaris_accept_abort
+    end
 end
 
 function _polaris_fish_c --on-event fish_preexec
