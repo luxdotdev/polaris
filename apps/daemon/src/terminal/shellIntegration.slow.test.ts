@@ -1,6 +1,13 @@
-import { OSC_BEL, OSC_PREFIX } from "@polaris/protocol";
+import {
+  encodeShellAcceptRequest,
+  OSC_BEL,
+  OSC_PREFIX,
+  SHELL_ACCEPT_INTRODUCER,
+  SHELL_ACCEPT_MAX_TEXT_BYTES,
+  SHELL_ACCEPT_TERMINATOR,
+} from "@polaris/protocol";
 import { expect, test } from "bun:test";
-import { mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { Effect, Layer, Option, Predicate, Stream } from "effect";
@@ -11,6 +18,10 @@ import { hostSettings } from "../settings/index.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { TerminalRpcs, TerminalRpcsLive } from "./TerminalRpcs.ts";
 import { makeTerminalsWith, TerminalItem, Terminals } from "./Terminals.ts";
+
+const oscPattern = new RegExp(`${OSC_PREFIX[0]}\\](?:7|133|6973);[^${OSC_BEL}]*${OSC_BEL}`, "g");
+
+const anyOscPattern = new RegExp(`${OSC_PREFIX[0]}\\][^${OSC_BEL}]*${OSC_BEL}`, "g");
 
 const zsh = Bun.which("zsh");
 
@@ -115,10 +126,12 @@ const interact = Effect.fnUntraced(function* (
     Effect.forkChild
   );
 
-  const waitFor = (text: string, from = 0) =>
+  const waitFor = (text: string, from = 0, stripOsc = false) =>
     Effect.gen(function* () {
       for (let i = 0; i < 150; i++) {
-        if (output.includes(text, from)) return output.slice(from);
+        const chunk = output.slice(from);
+
+        if ((stripOsc ? chunk.replace(oscPattern, "") : chunk).includes(text)) return chunk;
         yield* Effect.sleep("20 millis");
       }
 
@@ -284,7 +297,7 @@ test.skipIf(process.platform !== "darwin" || !zsh)(
     )
 );
 
-const bashMajor = (program: string) =>
+const shellMajor = (program: string) =>
   Number(
     Bun.spawnSync([program, "--version"])
       .stdout.toString()
@@ -363,7 +376,7 @@ test.skipIf(process.platform === "win32" || !bash)(
     )
 );
 
-test.skipIf(process.platform === "win32" || !bash || bashMajor(bash) < 5)(
+test.skipIf(process.platform === "win32" || !bash || shellMajor(bash) < 5)(
   "bash runs both exported indexed PROMPT_COMMAND entries before marking the prompt",
   () =>
     withShell(bash!, (terminals, root) =>
@@ -393,7 +406,8 @@ const checkSilentRead = (pty: Pty) =>
     const reading = pty.length();
     yield* pty.send("private-fixture\r");
     const output = yield* pty.waitFor(pty.mark("D;0"), reading);
-    expect(output).not.toContain("\x1b]6973;");
+    const duringRead = output.slice(0, output.indexOf(pty.mark("D;0")));
+    expect(duringRead).not.toContain("\x1b]6973;");
     expect(output).not.toContain("private-fixture");
   });
 
@@ -432,7 +446,7 @@ test.skipIf(process.platform === "win32" || !fish)(
         yield* pty.send("\x17\r");
         const output = yield* pty.waitFor(pty.mark("D;0"), offset);
         expect(output).toContain("\rkept\r\n");
-        expect(output).not.toContain("\x1b]6973;");
+        expect(output).not.toContain("\x1b]6973;buffer;");
       })
     )
 );
@@ -517,12 +531,7 @@ export PS1='bash-fixture> '
           yield* pty.send("/usr/bin/env\r");
           const after = yield* pty.waitFor(pty.mark("B"), offset);
 
-          const controls = new RegExp(
-            `${OSC_PREFIX[0]}\\](?:7|133|6973);[^${OSC_BEL}]*${OSC_BEL}`,
-            "g"
-          );
-
-          const plainOutput = after.replace(controls, "");
+          const plainOutput = after.replace(oscPattern, "");
           expect(plainOutput.includes(nonce)).toBe(false);
           expect(plainOutput.includes("POLARIS_SHELL_INTEGRATION_NONCE=")).toBe(false);
           expect(plainOutput.includes("_polaris_nonce=")).toBe(false);
@@ -577,3 +586,230 @@ test.skipIf(process.platform === "win32" || !zsh)(
       }).pipe(Effect.provide(layer), Effect.scoped);
     })
 );
+
+const rawAccept = (
+  nonce: string,
+  f: Partial<Record<"version" | "flags" | "replacement", string>>
+) =>
+  `${SHELL_ACCEPT_INTRODUCER}${((f.version ?? "01") + (f.flags ?? "00") + nonce + "00046b656570" + (f.replacement ?? "65646974")).replaceAll(/[a-f]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x27))}${SHELL_ACCEPT_TERMINATOR}`;
+
+const encodeAccept = (pty: Pty, e: string, r: string, s: boolean, n = pty.nonce()!) => {
+  const sequence = encodeShellAcceptRequest({ expected: e, replacement: r, separator: s }, n);
+
+  if (sequence === null) throw new Error(`unencodable: ${r}`);
+
+  return sequence;
+};
+
+const setupAcceptRc = (program: string, root: string, extra = "") => {
+  writeFileSync(join(root, "polaris-tab-alpha"), "");
+  writeFileSync(join(root, "polaris-tab-beta"), "");
+  const cap = `cap() { printf 'CAP=<%s>\\n' "$*"; }; ${extra}\n`;
+
+  if (program === zsh)
+    writeFileSync(
+      join(root, "custom zsh/next/.zshrc"),
+      `bindkey -e; PROMPT='zsh-fixture> '; ${cap}`
+    );
+  else if (program === fish)
+    writeFileSync(
+      join(root, "home/fish/config.fish"),
+      `function fish_prompt; printf 'fish-fixture> '; end\nfunction cap; printf 'CAP=<%s>\\n' (string join ' ' -- $argv); end\n${extra}\n`
+    );
+  else
+    writeFileSync(join(root, "home/.bashrc"), `PS1='bash-fixture> '; HISTFILE=/dev/null; ${cap}`);
+};
+
+const waitForCommandPrompt = (pty: Pty, from: number) =>
+  Effect.gen(function* () {
+    const started = yield* pty.waitFor(pty.mark("C"), from);
+    yield* pty.waitFor(pty.mark("B"), from + started.indexOf(pty.mark("C")) + pty.mark("C").length);
+
+    return yield* pty.waitFor(pty.mark("C"), from);
+  });
+
+const runLine = (pty: Pty, input: string, marker: string, expectedOut: string, submit = "\r") =>
+  Effect.gen(function* () {
+    const start = pty.length();
+    yield* pty.send(input);
+    const beforeEnter = yield* pty.waitFor(marker, start, true);
+    expect(beforeEnter).not.toContain(pty.mark("C"));
+    expect(beforeEnter.replace(anyOscPattern, "")).not.toContain("\x07");
+    yield* pty.send(submit);
+    const done = yield* waitForCommandPrompt(pty, start);
+    expect(done).toContain(expectedOut);
+
+    return done;
+  });
+
+const checkAcceptCore = (program: string) =>
+  withShell(program, (terminals, root) =>
+    Effect.gen(function* () {
+      setupAcceptRc(program, root);
+      const pty = yield* interact(terminals, realpathSync(root));
+      const prompt = yield* pty.waitForPrompt();
+      const announce = pty.osc(6973, "accept;1");
+      const acc = (e: string, r: string, s: boolean) => encodeAccept(pty, e, r, s);
+      expect(prompt.split(pty.mark("A"), 1)[0]).toContain(announce);
+
+      const first = yield* runLine(
+        pty,
+        `cap git che${acc("che", "checkout", true)}main`,
+        "main",
+        "CAP=<git checkout main>"
+      );
+
+      expect(first.slice(first.indexOf(pty.mark("C"))).split(pty.mark("A"))[0]).toContain(announce);
+      const maxRep = "b".repeat(SHELL_ACCEPT_MAX_TEXT_BYTES - 1);
+
+      for (const [input, marker, expected, submit] of [
+        [`cap é🙂 a\x1b[D\x1b[D${acc("é🙂", "é🌍", true)}`, "🌍", "CAP=<é🌍 a>", "\r"],
+        [`cap foo${acc("foo", "foobar", false)}`, "bar", "CAP=<foobar>", "\r"],
+        [`cap git chek${acc("che", "checkout", true)}z`, "z", "CAP=<git chek>", "\x7f\r"],
+        [`cap GIT che${acc("git che", "git checkout", true)}z`, "z", "CAP=<GIT che>", "\x7f\r"],
+      ] as const)
+        yield* runLine(pty, input, marker, expected, submit);
+
+      const recallStart = pty.length();
+      yield* pty.send("\x1b[A");
+      yield* pty.waitFor("GIT che", recallStart, true);
+      yield* pty.send(`${acc("GIT che", "git checkout", true)}main\r`);
+      expect(yield* waitForCommandPrompt(pty, recallStart)).toContain("CAP=<git checkout main>");
+
+      const tabStart = pty.length();
+      yield* pty.send("cap polaris-t\t");
+      yield* pty.waitFor("ab-", tabStart, true);
+      yield* pty.send(`${acc("polaris-tab-", "polaris-tab-done", false)}\r`);
+      expect(yield* waitForCommandPrompt(pty, tabStart)).toContain("CAP=<polaris-tab-done>");
+      yield* runLine(pty, `cap a${acc("a", maxRep, false)}`, "bbbb", `CAP=<${maxRep}>`);
+    })
+  );
+
+const checkAcceptSecurity = (program: string) =>
+  withShell(program, (terminals, root) =>
+    Effect.gen(function* () {
+      setupAcceptRc(program, root);
+      const pty = yield* interact(terminals, realpathSync(root));
+      yield* pty.waitForPrompt();
+      const nonce = pty.nonce()!;
+      const pwnPath = join(realpathSync(root), "pwn");
+      const acc = (e: string, r: string, n?: string) => encodeAccept(pty, e, r, false, n);
+      const hex = (s: string) => Buffer.from(s).toString("hex");
+
+      const bad = [
+        { flags: "02" },
+        { version: "02" },
+        { replacement: "ff" },
+        { replacement: hex("touch pwn\n") },
+        { replacement: hex("touch pwn\r") },
+        { replacement: "6100" },
+        { replacement: "c280" },
+      ];
+
+      const rejected = `cap keep${acc("keep", "wrong-nonce", "f".repeat(32))}${bad.map((f) => rawAccept(nonce, f)).join("")}${SHELL_ACCEPT_INTRODUCER}${"0".repeat(1500)}${SHELL_ACCEPT_TERMINATOR}z`;
+      yield* runLine(pty, rejected, "z", "CAP=<keep>", "\x7f\r");
+      expect(existsSync(pwnPath)).toBe(false);
+
+      const meta = "$(touch pwn) `touch pwn`; touch pwn $HOME %s";
+      yield* runLine(pty, `printf 'META=<%s>\\n' 'x${acc("x", meta)}'`, "%s'", `META=<${meta}>`);
+      expect(existsSync(pwnPath)).toBe(false);
+
+      for (const [input, marker, forbid] of [
+        [`cap keep\x1b[200~${acc("keep", "pasted-edit")}\x1b[201~`, "_", "pasted-edit"],
+        [`x${acc("x", "$(touch pwn); touch pwn")}`, "touch pwn", null],
+      ] as const) {
+        const start = pty.length();
+        yield* pty.send(input);
+        const seen = yield* pty.waitFor(marker, start, true);
+
+        if (forbid !== null) expect(seen).not.toContain(forbid);
+        expect(seen).not.toContain(pty.mark("C"));
+        expect(existsSync(pwnPath)).toBe(false);
+        yield* pty.send("\x03");
+        yield* pty.waitFor(pty.mark("B"), start + seen.length);
+        expect(existsSync(pwnPath)).toBe(false);
+      }
+    })
+  );
+
+for (const [name, program, userBind, viInit] of [
+  [
+    "zsh",
+    zsh,
+    `user_w() { LBUFFER+="user-bound"; }; zle -N user_w; bindkey -M emacs -- $'\\033[=6973;' user_w`,
+    "bindkey -v",
+  ],
+  [
+    "bash",
+    bash && shellMajor(bash) >= 4 ? bash : null,
+    `bind -m emacs '"\\e[=6973;": "user-bound"'`,
+    "set -o vi; shopt -s nocasematch",
+  ],
+  [
+    "fish",
+    fish && shellMajor(fish) < 4 ? fish : null,
+    `function fish_user_key_bindings; bind \\e'[=6973;' 'commandline -i user-bound'; end`,
+    "fish_vi_key_bindings",
+  ],
+] as const) {
+  test.skipIf(process.platform === "win32" || !program)(
+    `${name} accept widget handles typeahead, Unicode, history recall, native Tab and max length`,
+    () => checkAcceptCore(program!)
+  );
+  test.skipIf(process.platform === "win32" || !program)(
+    `${name} accept widget rejects wrong nonce, malformed, oversized, paste and never runs metacharacters`,
+    () => checkAcceptSecurity(program!)
+  );
+  test.skipIf(process.platform === "win32" || !program)(
+    `${name} keeps a user's existing binding untouched and works in vi mode`,
+    () =>
+      withShell(program!, (terminals, root) =>
+        Effect.gen(function* () {
+          setupAcceptRc(program!, root, userBind);
+          const custom = yield* interact(terminals, realpathSync(root));
+          expect(yield* custom.waitForPrompt()).not.toContain("6973;accept;");
+          const start = custom.length();
+          yield* custom.send("cap \x1b[=6973;\r");
+          expect(yield* waitForCommandPrompt(custom, start)).toContain("CAP=<user-bound>");
+
+          setupAcceptRc(program!, root, viInit);
+          const vi = yield* interact(terminals, realpathSync(root));
+          expect((yield* vi.waitForPrompt()).split(vi.mark("A"), 1)[0]).toContain(
+            vi.osc(6973, "accept;1")
+          );
+          yield* runLine(
+            vi,
+            `cap git che${encodeAccept(vi, "che", "checkout", true)}main`,
+            "main",
+            "CAP=<git checkout main>"
+          );
+          yield* runLine(
+            vi,
+            `cap GIT che${encodeAccept(vi, "git che", "git checkout", true)}z`,
+            "z",
+            "CAP=<GIT che>",
+            "\x7f\r"
+          );
+          const cmdStart = vi.length();
+          yield* vi.send(`cap git chex\x1b${encodeAccept(vi, "che", "checkout", false)}\r`);
+          expect(yield* waitForCommandPrompt(vi, cmdStart)).toContain("CAP=<git checkoutx>");
+        })
+      )
+  );
+}
+
+for (const [name, program] of [
+  ["system bash 3.2", process.platform === "darwin" && bash !== "/bin/bash" ? "/bin/bash" : null],
+  ["fish 4+", fish && shellMajor(fish) >= 4 ? fish : null],
+] as const) {
+  test.skipIf(process.platform === "win32" || !program)(
+    `${name} does not announce accept support`,
+    () =>
+      withShell(program!, (terminals, root) =>
+        Effect.gen(function* () {
+          const pty = yield* interact(terminals, root);
+          expect(yield* pty.waitForPrompt()).not.toContain("6973;accept;");
+        })
+      )
+  );
+}
