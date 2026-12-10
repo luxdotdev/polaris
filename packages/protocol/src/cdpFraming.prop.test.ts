@@ -114,9 +114,8 @@ propTest(
   })
 );
 
-// ENG-1441: CdpMessageDecoder.hold stores chunk.subarray(start) by reference (cdpFraming.ts:81,91),
-// so mutating a partial chunk after feed() corrupts the pending message.
-test.failing("known bug: cdp-decoder-pending-chunk-aliasing", () => {
+// ENG-1478: a partial CDP message is held as a copy, so the caller may reuse its chunk.
+test("cdp-decoder-pending-chunk-is-not-aliased", () => {
   const wire = encodeCdpMessage({});
   const head = wire.slice(0, 1);
   const tail = wire.slice(1);
