@@ -32,10 +32,11 @@ const eligibility = (dataset: string) =>
     `| where ${daemonsOf("live")}`,
     `| extend registeredDay = todatetime(${aplColumn("registrationDay")}), receiptDay = tostring(${aplColumn("receivedDay")})`,
     `| where isnotnull(registeredDay) and todatetime(receiptDay) >= registeredDay`,
-    `| summarize receipts = make_set(receiptDay), registered = max(registeredDay) by host = tostring(${aplColumn("installationId")})`,
+    // Axiom's max produces a number; aggregate UTC day offsets, not datetime values.
+    `| summarize receipts = make_set(receiptDay), registered = max(datetime_diff("day", registeredDay, datetime(1970-01-01))) by host = tostring(${aplColumn("installationId")})`,
     `| where array_length(receipts) >= 3`,
     `| extend sorted = array_sort_asc(receipts)`,
-    `| project host, ageDay = registered + 7d, thirdDay = todatetime(sorted[2])`,
+    `| project host, ageDay = datetime_add("day", toint(registered) + 7, datetime(1970-01-01)), thirdDay = todatetime(sorted[2])`,
   ]);
 
 const reports = (dataset: string, window: DayWindow, { floor, origin }: StatsOptions) => [
@@ -163,7 +164,9 @@ const harnessReach = (floor: number) =>
 const environmentMix = [
   "Reports",
   `| extend os = tostring(${aplColumn("environment.os")}), class = tostring(${aplColumn("environment.performanceClass")}), reportTime = todatetime(${aplColumn("hour")})`,
-  "| summarize arg_max(reportTime, os, class, eligible) by day, host",
+  // Select the row without naming computed columns in arg_max's field list.
+  "| project day, host, reportTime, os, class, eligible",
+  "| summarize arg_max(reportTime, *) by day, host",
   `| extend labels = pack_array(pack_array("os", iff(eligible, os, ${quote(OTHER)})), pack_array("performanceClass", iff(eligible, class, ${quote(OTHER)})))`,
   "| mv-expand labels",
   "| summarize hosts = count() by day, metric = tostring(labels[0]), label = tostring(labels[1])",
