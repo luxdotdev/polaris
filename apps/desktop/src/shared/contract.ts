@@ -5,7 +5,7 @@ import { HostSessionDefault } from "@polaris/protocol";
  * The renderer imports this file for types only (`import type`), so no Schema
  * code reaches its bundle.
  */
-import { TraceContext } from "@polaris/protocol";
+import { ProductTelemetrySettings, TraceContext } from "@polaris/protocol";
 import { DataRequestInputs, DataSubscriptionInputs } from "./dataContract.ts";
 import { TracesRequestInputs, TracesSubscriptionInputs } from "./tracesContract.ts";
 import { RequestsRequestInputs, RequestsSubscriptionInputs } from "./requestsContract.ts";
@@ -66,6 +66,7 @@ import { RemoteAgentsRequestInputs } from "./remoteAgentsContract.ts";
 import { LinkedDevicesRequestInputs } from "./linkedDevicesContract.ts";
 import { MemoryRequestInputs } from "./memoryContract.ts";
 import { UserAccessRequestInputs } from "./userAccessContract.ts";
+import { TelemetryRequestInputs } from "./telemetryContract.ts";
 import { ExposureRequestInputs, ExposureSubscriptionInputs } from "./exposureContract.ts";
 import {
   VulnerabilitiesRequestInputs,
@@ -364,6 +365,8 @@ export const RequestInputs = {
     value: Schema.NullOr(SessionDefault),
   }),
   "settings.setSessions": Schema.Struct({ patch: SessionPrefsPatch }),
+  /** Settings → Product telemetry (ADR 0142); never on the Client Settings relay. */
+  "settings.setProductTelemetry": Schema.Struct({ value: ProductTelemetrySettings }),
   /** Opens an absolute HTTP or HTTPS URL in the user's browser. */
   "shell.openExternal": Schema.Struct({
     url: Schema.String.check(Schema.makeFilter((value) => externalUrl(value) !== null)),
@@ -675,6 +678,7 @@ export const RequestInputs = {
   ...RemoteAgentsRequestInputs,
   ...LinkedDevicesRequestInputs,
   ...UserAccessRequestInputs,
+  ...TelemetryRequestInputs,
   ...MemoryRequestInputs,
   ...VoiceRequestInputs,
   ...SessionRequestInputs,

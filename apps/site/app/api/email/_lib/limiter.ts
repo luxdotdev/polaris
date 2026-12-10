@@ -109,9 +109,9 @@ const decodeRelease = Schema.decodeSync(
   Schema.fromJsonString(Schema.Tuple([Schema.Struct({ result: Schema.Number })]))
 );
 
-/** Upstash Redis over its REST transaction endpoint; any error or odd reply throws. */
-export function upstashStore(url: string, token: string, fetcher: Fetcher = fetch): LimitStore {
-  const transact = async (commands: ReadonlyArray<ReadonlyArray<string | number>>) => {
+/** Upstash Redis over its REST transaction endpoint; callers decode the response. */
+export function upstashTransaction(url: string, token: string, fetcher: Fetcher = fetch) {
+  return async (commands: ReadonlyArray<ReadonlyArray<string | number>>) => {
     const response = await fetcher(`${url.replace(/\/+$/, "")}/multi-exec`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -124,6 +124,11 @@ export function upstashStore(url: string, token: string, fetcher: Fetcher = fetc
 
     return response.text();
   };
+}
+
+/** The shared counters and claims on an Upstash Redis connection. */
+export function upstashStore(url: string, token: string, fetcher: Fetcher = fetch): LimitStore {
+  const transact = upstashTransaction(url, token, fetcher);
 
   return {
     increment: async (key, ttlMs) => {
@@ -154,12 +159,19 @@ export function readLimitSecret(env: LimitEnv) {
   return secret ? keyFrom("polaris-email-limit-secret", secret) : undefined;
 }
 
-/** The shared store when its REST URL and token are set (Vercel's Upstash integration names). */
-export function readSharedStore(env: LimitEnv, fetcher: Fetcher = fetch) {
+/** Vercel's integration names and Upstash's native names for the shared REST connection. */
+export function readUpstashConfig(env: LimitEnv) {
   const url = (env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL)?.trim();
   const token = (env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN)?.trim();
 
-  if (!url?.startsWith("https://") || !token) return null;
+  return url?.startsWith("https://") && token ? { url, token } : null;
+}
+
+export function readSharedStore(env: LimitEnv, fetcher: Fetcher = fetch) {
+  const config = readUpstashConfig(env);
+
+  if (config === null) return null;
+  const { url, token } = config;
 
   return {
     store: upstashStore(url, token, fetcher),
@@ -205,8 +217,7 @@ function ipv4Source(raw: string): Source {
   return { host: raw, network: `${raw.split(".").slice(0, 3).join(".")}.0/24` };
 }
 
-function canonicalSource(value: string | null) {
-  const raw = value?.split(",").at(-1)?.trim() ?? "";
+export function sourceForAddress(raw: string) {
   const version = isIP(raw);
 
   if (version === 4) return ipv4Source(raw);
@@ -216,7 +227,9 @@ function canonicalSource(value: string | null) {
 
 /** Only Vercel's own header names the source; anything else a client could have written. */
 export function sourceIdentity(headers: Headers, vercel: boolean): Source | undefined {
-  return vercel ? canonicalSource(headers.get("x-vercel-forwarded-for")) : undefined;
+  const raw = headers.get("x-vercel-forwarded-for")?.split(",").at(-1)?.trim() ?? "";
+
+  return vercel ? sourceForAddress(raw) : undefined;
 }
 
 type Counter = { key: string; overflow?: string; budget: number };

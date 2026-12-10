@@ -8,6 +8,7 @@ import type { AccountsConfig } from "../config.ts";
 import { type Database, schema } from "../db/index.ts";
 import { mcpPlugins, remoteAgentAccounts } from "../remoteAgents/plugin.ts";
 import { type MetadataFetch, metadataTransport } from "../remoteAgents/transport.ts";
+import { pendingGitHubSignIn } from "../signIn/github.ts";
 import { githubHost, githubProvider } from "./github.ts";
 
 /** Where Better Auth's routes live; the JWKS is `{origin}${AUTH_BASE_PATH}/jwks`. */
@@ -58,6 +59,7 @@ export const authFor = (config: AccountsConfig, db: Database, options: AuthOptio
     disabledPaths: ["/update-user", "/change-email", "/token"],
     plugins: [
       githubHost(config.github, db),
+      pendingGitHubSignIn(db),
       bearer(),
       jwt(jwtOptions(config)),
       deviceAuthorization({ verificationUri: "/device", expiresIn: "15m", interval: "5s" }),

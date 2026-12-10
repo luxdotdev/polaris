@@ -419,6 +419,27 @@ export const docGroups: readonly DocGroup[] = [
           "Inputs, results, limits and errors for the Polaris MCP, plus the public Docs MCP Server and its versioned documentation.",
         keywords: ["mcp", "tools", "model context protocol", "requestId", "isError", "findings"],
       },
+      {
+        slug: "product-telemetry",
+        title: "Product telemetry",
+        description:
+          "What Polaris measures, when reports are sent, how to turn telemetry off, what is never sent, and every metric in the schema.",
+        keywords: [
+          "telemetry",
+          "privacy",
+          "usage metrics",
+          "diagnostics",
+          "crash reports",
+          "cpu profiles",
+          "opt out",
+          "do_not_track",
+          "polaris_telemetry",
+          "installation id",
+          "retention",
+          "stats",
+          "cc by 4.0",
+        ],
+      },
     ],
   },
 ];

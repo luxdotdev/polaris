@@ -51,3 +51,31 @@ test("sign-in takes a polaris: redirect with an S256 challenge and a state", () 
     codeChallenge: challenge,
   });
 });
+
+const callback = "https://polaris.lux.dev/telemetry/sign-in/callback";
+
+const config = { telemetryRedirect: callback };
+
+test("requires configuration before accepting the HTTPS telemetry redirect", () => {
+  const params = query({ redirect_uri: callback });
+  expect(signInRequestOf(params)).toBeUndefined();
+  expect(signInRequestOf(params, config)?.redirectUri).toBe(callback);
+});
+
+test.each([
+  "https://polaris.example/telemetry/sign-in/callback",
+  "https://polaris.lux.dev/other",
+  `${callback}?extra=1`,
+  `${callback}#extra`,
+  `https://polaris.lux.dev:443/telemetry/sign-in/callback`,
+])("telemetry configuration refuses a different HTTPS URI: %s", (redirect_uri) => {
+  expect(signInRequestOf(query({ redirect_uri }), config)).toBeUndefined();
+});
+
+test("the localhost telemetry callback is only accepted in development", () => {
+  const redirect_uri = "http://localhost:3000/telemetry/sign-in/callback";
+  expect(signInRequestOf(query({ redirect_uri }), config)).toBeUndefined();
+  expect(
+    signInRequestOf(query({ redirect_uri }), { ...config, telemetryLoopback: true })?.redirectUri
+  ).toBe(redirect_uri);
+});

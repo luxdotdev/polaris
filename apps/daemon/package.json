@@ -46,6 +46,7 @@
     "@polaris/client": "workspace:*",
     "@polaris/predict": "workspace:*",
     "@polaris/protocol": "workspace:*",
+    "@polaris/telemetry": "workspace:*",
     "@polaris/visualization": "workspace:*",
     "effect": "4.0.0-rc.118",
     "long": "5.3.2",

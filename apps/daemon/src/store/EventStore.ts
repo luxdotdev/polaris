@@ -164,6 +164,8 @@ export class EventStore extends Context.Service<
       readonly upTo: number;
       readonly sessionId: SessionId | null;
       readonly eventTypes?: ReadonlyArray<DomainEvent["_tag"]>;
+      /** Internal replay with an explicit filter, not the Client's Host stream. */
+      readonly includeAllStreams?: true;
     }) => Effect.Effect<ReadonlyArray<EventEnvelope>, ServiceError>;
     /** Internal record history, not part of the Host event stream. */
     readonly readVulnerabilityEvents: (
@@ -240,17 +242,12 @@ export class EventStore extends Context.Service<
         memoryPrivacy,
       });
 
-      const readEvents = (options: {
-        readonly after: number;
-        readonly upTo: number;
-        readonly sessionId: SessionId | null;
-        readonly eventTypes?: ReadonlyArray<DomainEvent["_tag"]>;
-      }) =>
+      const readEvents: EventStore["Service"]["readEvents"] = (options) =>
         (options.sessionId === null
           ? sql<EventRow>`
               SELECT sequence, occurred_at, command_id, payload FROM events
               WHERE sequence > ${options.after} AND sequence <= ${options.upTo}
-                AND event_type NOT IN ${sql.in(hostOmittedEventTypes)}
+                AND ${options.includeAllStreams && options.eventTypes !== undefined ? sql.literal("1") : sql`event_type NOT IN ${sql.in(hostOmittedEventTypes)}`}
                 AND ${options.eventTypes === undefined ? sql.literal("1") : sql`event_type IN ${sql.in(options.eventTypes)}`}
               ORDER BY sequence`
           : sql<EventRow>`

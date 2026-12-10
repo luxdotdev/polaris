@@ -11,6 +11,8 @@ import {
   SHARED_MEMORY_ENABLED_KEY,
   SharedMemoryEnabled,
   KNOWN_HARNESS_KINDS,
+  PRODUCT_TELEMETRY_SETTING_KEY,
+  ProductTelemetrySetting,
   ReviewerSettings,
   SuggestedReplySettings,
   IdleCompactionSettings,
@@ -142,6 +144,7 @@ export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
   ...entries,
   [SHARED_MEMORY_ENABLED_KEY, SharedMemoryEnabled],
   [SUBAGENT_HARNESSES_KEY, SubagentHarnesses],
+  [PRODUCT_TELEMETRY_SETTING_KEY, ProductTelemetrySetting],
   [
     "sessions.startLimit",
     setting(SessionStartLimit, {

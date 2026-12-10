@@ -4,8 +4,21 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Schema } from "effect";
 import { buildBundle, siteOrigin } from "../src/build";
+import { TELEMETRY_DOC_SLUG, checkMetricsTableDrift } from "../src/telemetry-metrics";
 
 const root = join(import.meta.dirname, "../../..");
+
+const telemetryDoc = await readFile(
+  join(root, "apps/site/content/docs", `${TELEMETRY_DOC_SLUG}.mdx`),
+  "utf8"
+);
+
+const drift = checkMetricsTableDrift(telemetryDoc);
+
+if (!drift.ok)
+  throw new Error(
+    `${TELEMETRY_DOC_SLUG}.mdx metrics table drifted (${drift.reason}). Run: bun run --cwd packages/docs telemetry-table`
+  );
 
 function gitCommit(): string {
   try {

@@ -1,10 +1,23 @@
 /** Build steps shared by `build.ts` and `dev.ts`. */
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { Schema } from "effect";
+import { diagnosticSourceSlots, trackedSources } from "../../../../scripts/diagnosticsSources.ts";
 import { APP_DIR, OUT_DIR, REPO_ROOT, stockElectronBinary } from "./electron.ts";
 import { prepareDaemonBuilds } from "./daemonBuilds.ts";
 
 export { APP_DIR, electronBinary, OUT_DIR, REPO_ROOT } from "./electron.ts";
+
+const decodeMap = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(3),
+      mappings: Schema.String,
+      names: Schema.Array(Schema.String),
+    })
+  )
+);
 
 const check = (result: Bun.BuildOutput, what: string) => {
   if (result.success) return;
@@ -21,28 +34,73 @@ export const buildMain = async (options: { readonly minify?: boolean } = {}) => 
     // koffi loads its native module at runtime; packaging stages it (ADR 0062).
     external: ["electron", "koffi"],
     minify: options.minify ?? false,
-    sourcemap: "linked" as const,
   };
 
-  check(
-    await Bun.build({
-      ...common,
-      entrypoints: [join(APP_DIR, "src/main/index.ts")],
-      outdir: join(OUT_DIR, "main"),
-      format: "esm",
-    }),
-    "main"
-  );
-  check(
-    await Bun.build({
-      ...common,
-      entrypoints: [join(APP_DIR, "src/preload/index.ts")],
-      outdir: join(OUT_DIR, "preload"),
-      naming: "[name].cjs",
-      format: "cjs",
-    }),
-    "preload"
-  );
+  const main = {
+    ...common,
+    entrypoints: [join(APP_DIR, "src/main/index.ts")],
+    outdir: join(OUT_DIR, "main"),
+    format: "esm" as const,
+  };
+
+  const preload = {
+    ...common,
+    entrypoints: [join(APP_DIR, "src/preload/index.ts")],
+    outdir: join(OUT_DIR, "preload"),
+    naming: "[name].cjs",
+    format: "cjs" as const,
+  };
+
+  const sourceOptions = {
+    root: REPO_ROOT,
+    app: "desktop" as const,
+    checkedIn: trackedSources(REPO_ROOT),
+  };
+
+  const build = async (config: Bun.BuildConfig & { outdir: string }, name: string) => {
+    const scratch = mkdtempSync(join(tmpdir(), "polaris-desktop-diagnostics-"));
+
+    try {
+      const output = await Bun.build({ ...config, outdir: scratch, sourcemap: "external" });
+      check(output, name);
+
+      for (const artifact of output.outputs) {
+        if (artifact.kind === "sourcemap") continue;
+        const path = join(config.outdir, relative(scratch, artifact.path));
+        const map = artifact.sourcemap;
+
+        if (map !== null) {
+          const raw = await map.text();
+          const { version, mappings, names } = decodeMap(raw);
+
+          const sources = diagnosticSourceSlots(raw, {
+            ...sourceOptions,
+            sourceBase: dirname(map.path),
+          });
+
+          // Keep source indexes stable, but ship no dependency paths, names or source contents.
+          await Bun.write(
+            `${path}.crash-map.json`,
+            JSON.stringify({
+              version,
+              mappings,
+              sources,
+              names: names.map(() => ""),
+            })
+          );
+        } else if (artifact.kind === "entry-point") {
+          throw new Error(`Missing ${name} Diagnostics sourcemap`);
+        }
+
+        await Bun.write(path, artifact);
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  };
+
+  await build(main, "main");
+  await build(preload, "preload");
 };
 
 export const buildRenderer = async () => {

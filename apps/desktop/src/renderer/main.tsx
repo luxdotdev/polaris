@@ -37,6 +37,7 @@ import { send } from "./features/session/dispatch.ts";
 import { connect } from "./store/store.ts";
 import { actionTraces, connectSelfTraces, traceRequests } from "./features/selfTraces/index.ts";
 import { installCrashReporting } from "./features/crash/index.ts";
+import { installClientTelemetry } from "./telemetry/index.ts";
 
 installCrashReporting();
 
@@ -197,6 +198,8 @@ connectClientSettingNotices(api);
 reportClientSettingsActivity(api, navigation.store);
 
 connectHostDeveloperModes(api);
+
+installClientTelemetry({ api, app: connection.store, nav: navigation.store });
 
 connectUpdates(api);
 

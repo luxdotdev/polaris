@@ -98,6 +98,7 @@ import type { SecretRequestOutputs } from "./secretContract.ts";
 import type { LinkedDeviceView, LinkedDevicesRequestOutputs } from "./linkedDevicesContract.ts";
 import type { MemoryRequestOutputs } from "./memoryContract.ts";
 import type { UserAccessRequestOutputs, UserAccessView } from "./userAccessContract.ts";
+import type { TelemetryRequestOutputs } from "./telemetryContract.ts";
 import type { ExposureRequestOutputs, ExposureSubscriptionItems } from "./exposureContract.ts";
 import type {
   VulnerabilitiesRequestOutputs,
@@ -406,6 +407,7 @@ export interface RequestOutputs
     DiagnosticsRequestOutputs,
     LinkedDevicesRequestOutputs,
     UserAccessRequestOutputs,
+    TelemetryRequestOutputs,
     MemoryRequestOutputs,
     VulnerabilitiesRequestOutputs,
     ExposureRequestOutputs,
@@ -442,6 +444,7 @@ export interface RequestOutputs
   "clientSettings.activity": null;
   "settings.setSessionDefault": null;
   "settings.setSessions": null;
+  "settings.setProductTelemetry": null;
   "shell.openExternal": null;
   "visualization.serve": { readonly url: string };
   "shell.revealInFinder": null;
@@ -631,6 +634,10 @@ export type Route = import("./views.ts").ViewId;
 
 export type AppEvent =
   | { readonly kind: "views"; readonly views: import("./views.ts").ViewsSetting }
+  | {
+      readonly kind: "product-telemetry";
+      readonly productTelemetry: import("@polaris/protocol").ProductTelemetrySettings;
+    }
   | {
       readonly kind: "keybindings";
       readonly keybindings: import("./keybindingOverrides.ts").KeybindingOverrides;

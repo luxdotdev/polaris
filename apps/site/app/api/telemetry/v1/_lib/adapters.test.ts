@@ -1,0 +1,142 @@
+import { expect, test } from "bun:test";
+import { InstallationId, ProfileId } from "@polaris/telemetry";
+import { Schema } from "effect";
+import { axiomIngest } from "./axiom";
+import { guarded } from "./http";
+import { r2Presign } from "./r2";
+import { createTelemetryRoutes } from "./runtime";
+import { upstashTelemetry } from "./store";
+
+const now = () => Date.parse("2026-12-09T12:24:00Z");
+
+const ip = "203.0.113.177";
+
+const json = Schema.decodeUnknownSync(Schema.Json);
+
+function inputRequest() {
+  return new Request("https://example.test/api", {
+    method: "POST",
+    headers: { "x-vercel-forwarded-for": ip },
+  });
+}
+
+test("telemetry is unavailable without a shared store rather than relying on ephemeral key pins", async () => {
+  const routes = createTelemetryRoutes({});
+
+  for (const route of Object.values(routes)) expect((await route(inputRequest())).status).toBe(503);
+});
+
+test.each([undefined, "test-token"])(
+  "telemetry requires a rate-limit secret separate from the Redis token (%s)",
+  async (sourceSecret) => {
+    const { register } = createTelemetryRoutes(
+      {
+        TELEMETRY_INGEST_ENABLED: "1",
+        TELEMETRY_RATE_LIMIT_SECRET: sourceSecret,
+        KV_REST_API_URL: "https://redis.test",
+        KV_REST_API_TOKEN: "test-token",
+      },
+      async () => Response.json({ result: 1 })
+    );
+
+    expect((await register(inputRequest())).status).toBe(503);
+  }
+);
+
+test("an Upstash error is sanitized even when a backend includes the IP in its response", async () => {
+  const store = upstashTelemetry({
+    sourceSecret: "test-source-secret",
+    url: "https://redis.test",
+    token: "test-token",
+    vercel: true,
+    now,
+    fetcher: async () => Response.json({ error: ip }),
+  });
+
+  const response = await guarded(
+    store.admit,
+    "register",
+    async () => new Response(null)
+  )(inputRequest());
+
+  expect(response.status).toBe(503);
+  expect(await response.text()).not.toContain(ip);
+});
+
+test.each([
+  [200, { ingested: 1, failed: 0 }, "confirmed"],
+  [200, { ingested: 0, failed: 1 }, "refused"],
+  [200, {}, "unknown"],
+  [403, {}, "refused"],
+  [503, {}, "unknown"],
+] as const)(
+  "Axiom HTTP %d response is classified without trusting status alone",
+  async (status, body, expected) => {
+    const row = { hour: "2026-12-09T10:00:00Z", processKind: "daemon" };
+    const sent: Array<{ url: string; headers: Record<string, string>; body: Schema.Json }> = [];
+
+    const ingest = axiomIngest("test-token", "us-east-1", async (input, init) => {
+      const request = new Request(input, init);
+
+      sent.push({
+        url: request.url,
+        headers: Object.fromEntries(request.headers),
+        body: json(await request.json()),
+      });
+
+      return Response.json(body, { status });
+    });
+
+    expect(await ingest("telemetry-reports", row)).toBe(expected);
+    expect(sent).toEqual([
+      {
+        url: "https://us-east-1.aws.edge.axiom.co/v1/ingest/telemetry-reports?timestamp-field=hour",
+        headers: { authorization: "Bearer test-token", "content-type": "application/json" },
+        body: row,
+      },
+    ]);
+  }
+);
+
+test("the real R2 presigner binds object, expiry, content length, content type and create-only semantics", async () => {
+  const accountId = "c".repeat(32);
+
+  const presign = r2Presign({
+    accountId,
+    bucket: "telemetry-profiles",
+    accessKeyId: "test-key",
+    secretAccessKey: "test-secret",
+  });
+
+  const installationId = InstallationId.make("d".repeat(32));
+  const id = ProfileId.make("e".repeat(32));
+
+  const put = {
+    id,
+    installationId,
+    byteLength: 1_250,
+    sha256Hex: "f".repeat(64),
+    expiresAtUnixSeconds: now() / 1_000 + 37,
+  };
+
+  const result = await presign(put, now());
+  const url = new URL(result.url);
+  const other = new URL((await presign({ ...put, byteLength: 1_251 }, now())).url);
+
+  expect(url.origin).toBe(`https://${accountId}.r2.cloudflarestorage.com`);
+  expect(url.pathname).toBe(`/telemetry-profiles/${installationId}/${id}`);
+  expect(url.searchParams.get("X-Amz-Expires")).toBe("37");
+  expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe(
+    "content-length;content-type;host;if-none-match;x-amz-meta-sha256"
+  );
+  expect(url.searchParams.get("X-Amz-Signature")).not.toBe(
+    other.searchParams.get("X-Amz-Signature")
+  );
+  expect(result.headers).toEqual({
+    "content-type": "application/gzip",
+    "content-length": "1250",
+    "if-none-match": "*",
+    "x-amz-meta-sha256": "f".repeat(64),
+  });
+  expect(result.url).not.toContain("test-secret");
+});

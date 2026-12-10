@@ -8,6 +8,8 @@ import {
   DeveloperModeRpcs,
   SHARED_MEMORY_CAPABILITY,
   SharedMemoryRpcs,
+  PRODUCT_TELEMETRY_CAPABILITY,
+  TelemetryRpcs,
   InspectionRpcs,
   LanguageRpcs,
   PredictionError,
@@ -164,5 +166,11 @@ export const featureDefaults = Layer.mergeAll(
     "aside.ask": unsupported("session.asides"),
     "aside.stop": unsupported("session.asides"),
     "aside.clear": unsupported("session.asides"),
+  }),
+  TelemetryRpcs.toLayer({
+    "telemetry.status": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
+    "telemetry.lastReport": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
+    "telemetry.installationIds": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
+    "telemetry.resetInstallationIds": unsupported(PRODUCT_TELEMETRY_CAPABILITY),
   })
 );

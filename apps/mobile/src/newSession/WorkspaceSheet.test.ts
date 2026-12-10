@@ -14,7 +14,11 @@ const Stub = (): null => null;
 // SAFETY: the styles only read colour names off it, and each one answers with a string.
 const colours = new Proxy({}, { get: (_, key) => `colour:${String(key)}` }) as MobileColours;
 
+// A mock.module of an already-mocked module keeps its first export set, so list every host.
 void mock.module("react-native", () => ({
+  ActivityIndicator: Stub,
+  Linking: { openURL: async () => undefined },
+  ScrollView: Stub,
   Keyboard: { dismiss: () => undefined },
   Pressable: Stub,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
