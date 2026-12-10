@@ -125,6 +125,9 @@ const assertRangesTile = (bytes: Uint8Array, files: ReturnType<typeof indexDiff>
 
 type ChangeKind = "added" | "deleted" | "modified" | "binary" | "mode-changed" | "renamed";
 
+/** Each run spawns git several times: the nightly profile's 1000 runs need far longer than a PR's. */
+const PROPERTY_TIMEOUT_MS = process.env.PBT_PROFILE === "nightly" ? 900_000 : 30_000;
+
 const safeChar = gen.constantFrom("a", "0", "7", '"', "\\", "\t", "\n", "\x01", "é", "中", "😀");
 
 const fullChar = gen.oneOf(safeChar, gen.constantFrom(" ", "\r", "\v", "\f", "\x07", "\x08"));
@@ -244,11 +247,10 @@ const buildPatch = (specs: ReadonlyArray<{ readonly stem: string; readonly kind:
   return { bytes, expected };
 };
 
-// Excludes space and \r/\v/\f/\a/\b (each pinned as a known bug below).
 propTest(
   "indexDiff round-trips paths, statuses, counts and tiles ranges on real git diffs",
-  { maxRuns: 50, timeout: 30_000 },
-  property(gen.array(fileSpec(safeChar), { minLength: 1, maxLength: 3 }), (specs) => {
+  { maxRuns: 50, timeout: PROPERTY_TIMEOUT_MS },
+  property(gen.array(fileSpec(fullChar), { minLength: 1, maxLength: 3 }), (specs) => {
     const { bytes, expected } = buildPatch(specs);
     const files = indexDiff(bytes);
 
@@ -269,37 +271,16 @@ propTest(
   })
 );
 
-propTest(
-  "indexDiff tiles byte ranges on real git diffs for any filename",
-  { maxRuns: 40, timeout: 30_000 },
-  property(gen.array(fileSpec(fullChar), { minLength: 1, maxLength: 3 }), (specs) => {
-    const { bytes, expected } = buildPatch(specs);
-    const files = indexDiff(bytes);
+// Formerly mangled (ENG-1450): one case per stem and change, so each fails on its own.
+const PINNED_KINDS: ReadonlyArray<ChangeKind> = ["added", "deleted", "modified", "renamed"];
 
-    expect(files.length, "file-count-any-name").toBe(expected.length);
-    assertRangesTile(bytes, files);
-  })
-);
-
-test.failing("known bug: diffIndex-keeps-trailing-tab-on-space-paths", () => {
-  const { bytes: plain } = buildPatch([{ stem: " ", kind: "added" }]);
-  const { bytes: quoted } = buildPatch([{ stem: '" ', kind: "added" }]);
-  expect([indexDiff(plain)[0]?.path, indexDiff(quoted)[0]?.path], "space-path-roundtrip").toEqual([
-    "f0 .txt",
-    'f0" .txt',
-  ]);
-});
-
-test.failing("known bug: diffIndex-pathFromDiffLine-splits-on-escaped-quote-space", () => {
-  const { bytes } = buildPatch([{ stem: '" ', kind: "deleted" }]);
+test.each(
+  [" ", '" ', "\r", "\v", "\f", "\x07", "\x08"].flatMap((stem) =>
+    PINNED_KINDS.map((kind) => [stem, kind] as const)
+  )
+)("indexDiff keeps the path %p when it is %s", (stem, kind) => {
+  const { bytes, expected } = buildPatch([{ stem, kind }]);
   const files = indexDiff(bytes);
-  expect(files[0]?.path, "escaped-quote-space-deleted").toBe('f0" .txt');
-});
 
-test.failing("known bug: diffIndex-missing-control-escapes", () => {
-  for (const ch of ["\r", "\v", "\f", "\x07", "\x08"]) {
-    const { bytes } = buildPatch([{ stem: ch, kind: "added" }]);
-    const files = indexDiff(bytes);
-    expect(files[0]?.path, "control-char-roundtrip").toBe(`f0${ch}.txt`);
-  }
+  expect(files.map((f) => [f.path, f.oldPath])).toEqual(expected.map((e) => [e.path, e.oldPath]));
 });
