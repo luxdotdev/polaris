@@ -52,10 +52,9 @@ const decoded = (segment: string) => {
 /** A segment with its credential-shaped part redacted, or whole when only its decoding has one. */
 const scrubSegment = (segment: string) => {
   const redacted = redactText(segment);
+  const plain = decoded(redacted);
 
-  if (redacted !== segment) return redacted;
-
-  return redactText(decoded(segment)) === decoded(segment) ? segment : REDACTED;
+  return redactText(plain) === plain ? redacted : REDACTED;
 };
 
 /** A URL path (or whole URL) with credential-shaped segments redacted; `/` and `\\` both separate. */
