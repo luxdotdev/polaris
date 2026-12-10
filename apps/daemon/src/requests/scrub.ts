@@ -81,16 +81,26 @@ const RUN_BOUNDARY = /([\s"<>]+)/;
 
 const PERCENT_ESCAPE = /%[0-9A-Fa-f]{2}/;
 
+/** Percent escapes become bytes; literal text stays its own UTF-8 bytes. */
 const percentDecoded = (run: string) =>
-  Buffer.from(
-    run.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16))
-    ),
-    "latin1"
+  Buffer.concat(
+    run
+      .split(/(%[0-9A-Fa-f]{2})/)
+      .map((part, index) =>
+        index % 2 === 1
+          ? Buffer.from([Number.parseInt(part.slice(1), 16)])
+          : Buffer.from(part, "utf8")
+      )
   ).toString("utf8");
 
-const base64Decoded = (run: string) =>
-  Buffer.from(run.replaceAll("-", "+").replaceAll("_", "/"), "base64").toString("utf8");
+/** The run decoded from each of its first four offsets, so one embedded off a quantum boundary is read too. */
+const base64Decodings = (run: string) => {
+  const standard = run.replaceAll("-", "+").replaceAll("_", "/");
+
+  return [0, 1, 2, 3].map((offset) =>
+    Buffer.from(standard.slice(offset), "base64").toString("utf8")
+  );
+};
 
 /**
  * `text` with every run whose decoded form still holds a secret replaced by `mask`: percent
@@ -110,4 +120,4 @@ export const maskDecoded = (
       return holdsSecret(once) || holdsSecret(percentDecoded(once)) ? mask : run;
     })
     .join("")
-    .replace(BASE64_RUN, (run) => (holdsSecret(base64Decoded(run)) ? mask : run));
+    .replace(BASE64_RUN, (run) => (base64Decodings(run).some(holdsSecret) ? mask : run));

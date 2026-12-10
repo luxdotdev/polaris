@@ -420,3 +420,14 @@ test("record-shape-redaction-has-no-parser-gaps", () => {
   // A partial match keeps the rest of the segment, so an approval still shows the action.
   expect(mask.path("/v1/delete;token=abcdef0123456789")).toBe("/v1/delete;token=[redacted]");
 });
+
+test("record-decoding-reads-unaligned-base64-and-literal-unicode", () => {
+  const s = "héllo-s3cr3t";
+  const mask = masker([s]);
+  const unaligned = `xyz${Buffer.from(`ab${s}cd`).toString("base64")}`;
+
+  expect(mask.body(`v ${unaligned} w`)).toBe(`v ${MASK} w`);
+  // An escape-heavy secret skips the per-character pattern, so only the decode pass sees this.
+  const heavy = "é%b\\c&d%e";
+  expect(masker([heavy]).body("v é%25b%5Cc%26d%25e w")).toBe(`v ${MASK} w`);
+});
