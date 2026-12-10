@@ -10,4 +10,4 @@ export * from "./internalAxiom.ts";
 
 export * from "./internalCrashes.ts";
 
-export { aplColumn, expandUsage, hourlyReports, reportHistogram } from "./aplFields.ts";
+export { aplColumn, expandUsage, hourlyReports, reportDay, reportHistogram } from "./aplFields.ts";

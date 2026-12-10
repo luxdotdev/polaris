@@ -520,7 +520,7 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
       ds,
       hourlyReports,
       whereClauses(filter),
-      `| summarize sampleReports = count() by bucketTime = ${aplColumn("hour")}, channel = ${aplColumn("channel")}, appVersion = ${aplColumn("appVersion")}, performanceClass = tostring(${aplColumn("environment.performanceClass")})`,
+      `| summarize sampleReports = count() by bucketTime = _time, channel = ${aplColumn("channel")}, appVersion = ${aplColumn("appVersion")}, performanceClass = tostring(${aplColumn("environment.performanceClass")})`,
       `| extend p50WorkspaceSwitchMs = real(null), p95WorkspaceSwitchMs = real(null), p50FrameBudgetMs = real(null), p95FrameBudgetMs = real(null), p50MemoryMb = real(null), p95MemoryMb = real(null), p50CpuPct = real(null), p95CpuPct = real(null)`,
       `| order by bucketTime asc`,
     ]

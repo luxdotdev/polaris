@@ -5,7 +5,7 @@ import {
   TELEMETRY_HARNESSES,
   TELEMETRY_MODELS,
 } from "@polaris/telemetry";
-import { aplColumn, expandUsage, hourlyReports } from "@polaris/telemetry/query";
+import { aplColumn, expandUsage, hourlyReports, reportDay } from "@polaris/telemetry/query";
 import { PUBLIC_FLOOR } from "./floor";
 import { labOf, LABS } from "./labs";
 import { modelKey, OTHER } from "./names";
@@ -39,19 +39,22 @@ const eligibility = (dataset: string) =>
     `| project host, ageDay = datetime_add("day", toint(registered) + 7, datetime(1970-01-01)), thirdDay = todatetime(sorted[2])`,
   ]);
 
+const reportEligibility = (floor: number): ReadonlyArray<string> =>
+  floor === 0
+    ? ["| extend eligible = true"]
+    : [
+        `| join kind=leftouter (Eligible) on host`,
+        `| extend eligible = isnotnull(thirdDay) and todatetime(day) >= ageDay and todatetime(day) >= thirdDay`,
+      ];
+
 const reports = (dataset: string, window: DayWindow, { floor, origin }: StatsOptions) => [
   ...(floor === 0 ? [] : [eligibility(dataset)]),
-  statement("Reports", [
+  statement("ReportRows", [
     datasetRef(dataset),
     `| where ${daemonsOf(origin)} and ${timeOf(window)}`,
-    `| extend day = substring(${aplColumn("hour")}, 0, 10), host = tostring(${aplColumn("installationId")})`,
-    ...(floor === 0
-      ? ["| extend eligible = true"]
-      : [
-          `| join kind=leftouter (Eligible) on host`,
-          `| extend eligible = isnotnull(thirdDay) and todatetime(day) >= ageDay and todatetime(day) >= thirdDay`,
-        ]),
+    `| extend day = ${reportDay}, host = tostring(${aplColumn("installationId")})`,
   ]),
+  statement("Reports", ["ReportRows", ...reportEligibility(floor)]),
 ];
 
 const modelVariants = TELEMETRY_MODELS.filter((model) => modelKey(model) !== model);
@@ -161,24 +164,25 @@ const harnessReach = (floor: number) =>
     '| extend metric = "harnessReach", secondary = ""',
   ].join("\n");
 
-const environmentMix = [
-  "Reports",
-  `| extend os = tostring(${aplColumn("environment.os")}), class = tostring(${aplColumn("environment.performanceClass")}), reportTime = todatetime(${aplColumn("hour")})`,
-  // Select the row without naming computed columns in arg_max's field list.
-  "| project day, host, reportTime, os, class, eligible",
-  "| summarize arg_max(reportTime, *) by day, host",
-  `| extend labels = pack_array(pack_array("os", iff(eligible, os, ${quote(OTHER)})), pack_array("performanceClass", iff(eligible, class, ${quote(OTHER)})))`,
-  "| mv-expand labels",
-  "| summarize hosts = count() by day, metric = tostring(labels[0]), label = tostring(labels[1])",
-  '| extend secondary = ""',
-].join("\n");
+const environmentMix = (floor: number) =>
+  [
+    "ReportRows",
+    `| extend os = tostring(${aplColumn("environment.os")}), class = tostring(${aplColumn("environment.performanceClass")})`,
+    // Axiom's arg_max rejects constant columns. Eligibility is the same for every Report that day.
+    "| summarize arg_max(_time, os, class) by day, host",
+    ...reportEligibility(floor),
+    `| extend labels = pack_array(pack_array("os", iff(eligible, os, ${quote(OTHER)})), pack_array("performanceClass", iff(eligible, class, ${quote(OTHER)})))`,
+    "| mv-expand labels",
+    "| summarize hosts = count() by day, metric = tostring(labels[0]), label = tostring(labels[1])",
+    '| extend secondary = ""',
+  ].join("\n");
 
 export const countsApl = (dataset: string, window: DayWindow, options: StatsOptions): string =>
   [
     ...reports(dataset, window, options),
     usage,
     support,
-    `Support | union (${activeUsage}), (${winners("model", "preference")}), (${winners("harness", "harnessMix")}), (${harnessReach(options.floor)}), (${environmentMix})`,
+    `Support | union (${activeUsage}), (${winners("model", "preference")}), (${winners("harness", "harnessMix")}), (${harnessReach(options.floor)}), (${environmentMix(options.floor)})`,
     "| project day, metric, label, secondary, hosts",
     `| limit ${ROW_LIMIT}`,
   ].join("\n");

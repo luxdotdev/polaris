@@ -7,7 +7,8 @@ export const aplColumn = (field: string, fallback = '""'): string =>
 
 export const hourlyReports = `| where ${aplColumn("kind")} == "hourly"`;
 
-export const reportDay = `format_datetime(todatetime(${aplColumn("hour")}), "yyyy-MM-dd")`;
+// Ingest uses the Report's hour as Axiom's built-in _time.
+export const reportDay = 'format_datetime(_time, "yyyy-MM-dd")';
 
 /** Expand a guaranteed local column, skipping both missing arrays and null cells. */
 export const expandAplArray = (field: string, alias: string): string =>

@@ -119,12 +119,29 @@ test.each([
 });
 
 test.each([PUBLIC_STATS.floor, 0])(
-  "environment counts select the latest Report from a narrow projection (floor %s)",
+  "stats days come from the stored timestamp (floor %i)",
+  (floor) => {
+    const options = { ...PUBLIC_STATS, floor };
+
+    for (const apl of [
+      usageApl("reports", dayWindow, options),
+      countsApl("reports", dayWindow, options),
+      rangeHostsApl("reports", dayWindow, options),
+      gateApl("reports", through, "live"),
+    ]) {
+      expect(apl).not.toMatch(/["']hour["']/);
+      expect(apl).toContain('day = format_datetime(_time, "yyyy-MM-dd")');
+    }
+  }
+);
+
+test.each([PUBLIC_STATS.floor, 0])(
+  "latest environment excludes eligibility from arg_max (floor %i)",
   (floor) => {
     const apl = countsApl("reports", dayWindow, { ...PUBLIC_STATS, floor });
 
     expect(apl).toMatch(
-      /\| project day, host, reportTime, os, class, eligible\n\| summarize arg_max\(reportTime, \*\) by day, host/
+      /\| summarize arg_max\(_time, os, class\) by day, host\n(?:\| join kind=leftouter \(Eligible\) on host\n)?\| extend eligible = /
     );
   }
 );
