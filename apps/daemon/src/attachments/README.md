@@ -5,7 +5,9 @@
 ## Design
 
 - The layout under `paths().staging`: `<session>/<attachment id>/<safe name>`, with a `.meta.json` beside it. Attachments staged before their Agent Session exists go under `_pending/<workspace>/<attachment id>/`. Files are written `0600`, in `0700` directories.
-- `safeFileName` keeps only the base name, replaces control and reserved characters, strips leading dots, and caps the name at 120 characters, keeping the extension. The original name is returned as `Attachment.name`.
+- `safeFileName` keeps only the base name, replaces control and reserved characters, strips leading dots, and caps the name at 120 UTF-16 units by whole code point, keeping an extension of up to 16; applying it twice changes nothing. The original name is returned as `Attachment.name`.
+- Session and Workspace folders are named one-to-one from their ids: `[A-Za-z0-9._-]` stay, anything else (and a leading dot) becomes `%XX` per UTF-8 byte (ENG-1467). The earlier naming mapped every other character to `_`, so `a:b` and `a_b` shared a folder; archiving reads that legacy folder too, removing only attachments whose `.meta.json` names the session.
+- **Concurrency** (ENG-1466): cleanup (archive, clear, sweep) leaves alone an attachment whose `stage` has not finished, so it counts as staged after the cleanup. Creating an attachment folder and pruning empty owner folders run under one lock, and pruning uses `rmdir`, so a stage never loses its folder to a concurrent removal; two removals of one folder share one `rm`.
 - `get(ids)` leaves out attachments that were already cleaned up.
 - **Image size**: staging an `image/*` file reads its header (`imageSize.ts`: PNG, GIF, JPEG, WebP; the first 256 KiB) and records `width`/`height` in `.meta.json` and on the `Attachment` (null for other files, or ones staged before this), so Clients reserve a thumbnail's box before its bytes arrive.
 <!-- Attachment cleanup settings from AttachmentStore.ts and ../settings/registry.ts -->

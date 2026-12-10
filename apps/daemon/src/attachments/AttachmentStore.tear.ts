@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AttachmentId, SessionId, WorkspaceId } from "@polaris/protocol";
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import { Context, Effect, Exit, Layer, Result, Scope, Stream } from "effect";
 import { AttachmentStore, ServiceError } from "../services.ts";
 import { AttachmentMaintenance, AttachmentStoreLive } from "./AttachmentStore.ts";
@@ -20,7 +20,7 @@ type Act =
 
 type Reply =
   | { op: "stage"; ok: boolean; key?: string; error?: string }
-  | { op: "stageFail"; ok: false }
+  | { op: "stageFail"; ok: boolean; error?: string }
   | { op: "archive"; session: "s1" | "s2"; ok: boolean; error?: string }
   | { op: "clearWorkspace"; workspace: WorkspaceKey; ok: boolean; error?: string }
   | { op: "clearAll"; files: number; ok: boolean; error?: string };
@@ -35,7 +35,23 @@ interface StagedRecord {
 
 interface Snap {
   readonly readable: ReadonlyArray<string>;
+  /** Attachment folders with no `.meta.json`: what a failed or deleted stage left behind. */
+  readonly strays: ReadonlyArray<string>;
 }
+
+/** Every `<owner>/<attachment id>` folder under the staging root, `_pending` included. */
+const attachmentFolders = (root: string): Array<string> => {
+  const dirsIn = (dir: string) =>
+    existsSync(dir)
+      ? readdirSync(dir, { withFileTypes: true })
+          .filter((e) => e.isDirectory())
+          .map((e) => join(dir, e.name))
+      : [];
+
+  return dirsIn(root).flatMap((owner) =>
+    owner === join(root, "_pending") ? dirsIn(owner).flatMap(dirsIn) : dirsIn(owner)
+  );
+};
 
 interface App {
   readonly dir: string;
@@ -107,7 +123,7 @@ const perform = async (app: App, action: Act): Promise<Reply> => {
     }
 
     case "stageFail": {
-      await Effect.runPromise(
+      const result = await Effect.runPromise(
         Effect.result(
           app.store.stage({
             sessionId: toSessionId(action.session),
@@ -119,7 +135,9 @@ const perform = async (app: App, action: Act): Promise<Reply> => {
         )
       );
 
-      return { op: "stageFail", ok: false };
+      return Result.isFailure(result)
+        ? { op: "stageFail", ok: false, error: result.failure.message }
+        : { op: "stageFail", ok: true };
     }
 
     case "archive": {
@@ -203,7 +221,11 @@ const attachmentsHost = host<App, Act, Reply, Snap>({
   async observe(app) {
     const all = [...app.staged.values()];
 
-    if (all.length === 0) return { readable: [] };
+    const strays = attachmentFolders(join(app.dir, "staging"))
+      .filter((dir) => !existsSync(join(dir, ".meta.json")))
+      .map((dir) => dir.slice(app.dir.length));
+
+    if (all.length === 0) return { readable: [], strays };
 
     const got = await Effect.runPromise(app.store.get(all.map((r) => r.id)));
     const found = new Set<string>(got.map((a) => a.id));
@@ -212,7 +234,7 @@ const attachmentsHost = host<App, Act, Reply, Snap>({
       .flatMap((r) => (found.has(r.id) && existsSync(r.hostPath) ? [r.key] : []))
       .toSorted();
 
-    return { readable };
+    return { readable, strays };
   },
   async close(app) {
     await Effect.runPromise(Scope.close(app.scope, Exit.void));
@@ -225,11 +247,12 @@ interface Tracked {
   readonly key: string;
   readonly session: SessionKey;
   readonly workspace: WorkspaceKey;
-  readonly racedArchive: boolean;
 }
 
 interface State {
   live: Array<Tracked>;
+  /** Keys an archive or clear removed; they must never be readable again. */
+  gone: Array<string>;
   archivedInStep: Array<"s1" | "s2">;
   clearedInStep: Array<WorkspaceKey>;
   clearedAllInStep: boolean;
@@ -242,14 +265,6 @@ const handleStageReply = (
   reply: Extract<Reply, { op: "stage" }>
 ) => {
   if (!reply.ok) {
-    if (action.session !== null && state.archivedInStep.includes(action.session)) {
-      knownBug("archive-deletes-in-flight-stage", { issue: "ENG-1441" });
-    }
-
-    if (state.clearedAllInStep) {
-      knownBug("clear-all-deletes-in-flight-stage", { issue: "ENG-1441" });
-    }
-
     assert(
       false,
       "stage-succeeds",
@@ -270,9 +285,14 @@ const handleStageReply = (
     key: reply.key,
     session: action.session,
     workspace: action.workspace,
-    racedArchive: action.session !== null && state.archivedInStep.includes(action.session),
   });
 };
+
+const removedInStep = (state: State, item: Tracked) =>
+  (item.session !== null &&
+    item.workspace === "ws-arch" &&
+    state.archivedInStep.includes(item.session)) ||
+  state.clearedInStep.includes(item.workspace);
 
 export default test<Act, State, { store: typeof attachmentsHost }>({
   id: "attachment-store",
@@ -281,6 +301,7 @@ export default test<Act, State, { store: typeof attachmentsHost }>({
   hosts: { store: attachmentsHost },
   state: () => ({
     live: [],
+    gone: [],
     archivedInStep: [],
     clearedInStep: [],
     clearedAllInStep: false,
@@ -325,28 +346,54 @@ export default test<Act, State, { store: typeof attachmentsHost }>({
       return;
     }
 
-    if (r.op === "archive") {
-      w.state.live = w.state.live.filter(
-        (item) => !(item.session === r.session && item.workspace === "ws-arch")
+    if (r.op === "stageFail") {
+      assert(
+        !r.ok && r.error?.includes("upload aborted") === true,
+        "failed-upload-fails",
+        `stageFail replied ${JSON.stringify(r)}`
       );
-    } else if (r.op === "clearWorkspace") {
-      w.state.live = w.state.live.filter((item) => item.workspace !== r.workspace);
-    } else if (r.op === "clearAll") {
-      w.state.live = [];
+
+      return;
     }
+
+    assert(r.ok, "cleanup-succeeds", `${r.op} failed: ${r.error}`);
+
+    if (r.op === "clearAll") {
+      // Everything staged before this step, and not removed by another action in it, was counted.
+      const sure = w.state.live.filter((item) => !removedInStep(w.state, item)).length;
+
+      assert(r.files >= sure, "clear-all-counts", `clearAll counted ${r.files} of ${sure} files`);
+    }
+
+    const removed = (item: Tracked) =>
+      r.op === "clearAll" ||
+      (r.op === "archive" && item.session === r.session && item.workspace === "ws-arch") ||
+      (r.op === "clearWorkspace" && item.workspace === r.workspace);
+
+    w.state.gone.push(...w.state.live.filter(removed).map((item) => item.key));
+    w.state.live = w.state.live.filter((item) => !removed(item));
   },
   check(w) {
-    const readable = new Set(w.snapshots.store.readable);
+    const { readable: seen, strays } = w.snapshots.store;
+    const readable = new Set(seen);
     const missing = w.state.live.filter((item) => !readable.has(item.key));
-
-    if (missing.length > 0 && missing.every((m) => m.racedArchive)) {
-      knownBug("archive-deletes-in-flight-stage", { issue: "ENG-1441" });
-    }
+    const kept = w.state.gone.filter((key) => readable.has(key));
 
     assert(
       missing.length === 0,
       "staged-stays-readable",
       `missing staged attachments: ${missing.map((m) => `${m.key}(${m.session ?? "pending"}/${m.workspace})`).join(", ")}`
+    );
+
+    assert(
+      kept.length === 0,
+      "removed-stays-removed",
+      `still readable after removal: ${kept.join(", ")}`
+    );
+    assert(
+      strays.length === 0,
+      "no-stray-folders",
+      `folders without metadata: ${strays.join(", ")}`
     );
   },
 });
