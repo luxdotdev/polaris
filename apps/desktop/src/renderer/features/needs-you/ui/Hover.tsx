@@ -28,7 +28,7 @@ import { useOnSharedHost } from "../../sharing/index.ts";
 import { dataWantsLine } from "../../data/approval/model.ts";
 import { answerDecision, questionSteps, questionViews } from "../../session/model/question.ts";
 import { askingForSecret } from "../../session/model/secret.ts";
-import { approve, deny, respond } from "../respond.ts";
+import { approve, decide, deny } from "../respond.ts";
 import { where } from "./Inbox.tsx";
 
 export interface NeedsYouHoverProps {
@@ -112,7 +112,7 @@ export const NeedsYouCard = ({ item, onOpen, approveKey = true }: NeedsYouCardPr
           harness={session.harness}
           age={age(request.openedAt, now)}
           questions={questionSteps(views)}
-          onAnswer={(picks) => void respond({ ...target, decision: answerDecision(views, picks) })}
+          onAnswer={(picks) => void decide(target, answerDecision(views, picks))}
         />
         {typed ? (
           <div className="border-hairline flex justify-end border-t px-3.5 py-2.5">

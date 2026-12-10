@@ -110,7 +110,7 @@ export const SubagentMoons = ({
           <Celestial
             key={moon.id}
             body={subagentMoon(moon.index)}
-            harness={harness}
+            harness={moon.harness ?? harness}
             size={16}
             working
           />

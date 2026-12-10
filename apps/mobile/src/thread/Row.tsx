@@ -25,6 +25,7 @@ import { messageAnchor } from "../shared/commands.ts";
 import { type MobileColours, themedStyles } from "../theme/index.ts";
 import { type ThreadRow, type TurnFacts, turnHeading } from "./rows.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { SubagentRow } from "./SubagentRow.tsx";
 import { VisualizationCard } from "../visualization/index.ts";
 
 // The arrow defers `makeStyles`, which is defined at the foot of the module.
@@ -559,6 +560,8 @@ const RowView = ({
           session={session}
         />
       );
+    case "subagent":
+      return <SubagentRow line={row.subagent} hostId={hostId} parentHarness={session?.harness} />;
     case "step":
       return (
         <Step

@@ -51,12 +51,16 @@ import {
   startLimitRefusal,
   wakingBudgetRefusal,
   remoteAgentRefusal,
+  subagentActionRefusal,
+  type SubagentDispatch,
+  type SubagentPairing,
 } from "./sessionGrantPolicy.ts";
 import { userTurn } from "./session.turns.ts";
 import { reviewDeciders } from "./review.ts";
 import { commentDeciders } from "./comments.ts";
 import { decideSession, type SessionInput } from "./session.ts";
 import type { BarredTurn } from "./session.inputs.ts";
+import { endChildWork, parentArchived } from "../subagents/spawn/lifetime.ts";
 
 export { stateChanged } from "./session.ts";
 
@@ -69,6 +73,8 @@ export interface DecideContext {
   readonly actor: Actor;
   readonly extensionGrant?: Grant | null;
   readonly agentSessionId?: SessionId | undefined;
+  readonly subagentAction?: SubagentDispatch | undefined;
+  readonly subagentPairing?: SubagentPairing | undefined;
   readonly starter?: Starter | undefined;
   /** A Teammate's Share role on the session; null for the owner's Clients (`mayResolveComment`). */
   readonly shareRole?: ShareRole | null;
@@ -201,6 +207,12 @@ const deciding = (model: ReadModel, ctx: DecideContext): Deciding => {
     lifecycle: (record, input) => {
       const decision = decideSession(record, input);
 
+      if (
+        parentArchived(model, record) &&
+        decision.events.some(DomainEvent.isAnyOf(["TurnStarted", "TurnQueued"]))
+      )
+        return reject("The Polaris Subagent's parent was archived.");
+
       const refusal = wakingBudgetRefusal(model, record, decision.events);
 
       if (refusal !== null) return reject(refusal);
@@ -265,9 +277,12 @@ const removeWorkspace = (d: Deciding, command: CommandOf<"RemoveWorkspace">): De
   }
 
   for (const record of d.model.sessions.values()) {
-    if (record.session.workspaceId === command.workspaceId && record.session.state !== "archived") {
-      return d.reject("archive the Workspace's Agent Sessions before removing it");
-    }
+    if (record.session.workspaceId !== command.workspaceId || record.session.state === "archived")
+      continue;
+
+    if (parentArchived(d.model, record) && workingTurn(record) === undefined) continue;
+
+    return d.reject("archive the Workspace's Agent Sessions before removing it");
   }
 
   return d.ok(DomainEvent.cases.WorkspaceRemoved.make({ workspaceId: command.workspaceId }));
@@ -330,8 +345,22 @@ const place = (d: Deciding, workspace: Workspace, placement: SessionPlacement): 
     },
   });
 
+const spawnLink = (action: SubagentDispatch | undefined) =>
+  action !== undefined && "start" in action ? action.start : undefined;
+
+const startPlacement = (d: Deciding, workspace: Workspace, placement: SessionPlacement) => {
+  const parentId = spawnLink(d.ctx.subagentAction)?.parentSessionId;
+  const parent = parentId === undefined ? undefined : d.model.sessions.get(parentId)?.session;
+
+  return parent !== undefined && Predicate.isTagged(placement, "InPlace")
+    ? Result.succeed({ cwd: parent.cwd, worktreeId: parent.worktreeId })
+    : place(d, workspace, placement);
+};
+
 const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision => {
-  if (d.ctx.agentSessionId !== undefined) {
+  const subagent = spawnLink(d.ctx.subagentAction);
+
+  if (d.ctx.agentSessionId !== undefined && subagent === undefined) {
     const refusal = startBudgetRefusal(d.model, d.ctx.agentSessionId);
 
     if (refusal !== null) return d.reject(refusal);
@@ -345,11 +374,12 @@ const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision
   const workspace = d.model.workspaces.get(command.workspaceId);
 
   if (workspace === undefined) return d.notFound("workspace", command.workspaceId);
-  const placed = place(d, workspace, command.placement);
+
+  const placed = startPlacement(d, workspace, command.placement);
 
   if (Result.isFailure(placed)) return placed.failure;
 
-  const session = new AgentSession({
+  const fields: ConstructorParameters<typeof AgentSession>[0] = {
     starter:
       d.ctx.agentSessionId !== undefined
         ? Starter.cases.AgentSession.make({ sessionId: d.ctx.agentSessionId })
@@ -359,7 +389,7 @@ const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision
     id: command.sessionId,
     workspaceId: workspace.id,
     harness: command.harness,
-    title: titleFromPrompt(command.prompt),
+    title: subagent?.name ?? titleFromPrompt(command.prompt),
     cwd: placed.success.cwd,
     worktreeId: placed.success.worktreeId,
     state: "starting",
@@ -381,7 +411,9 @@ const startSession = (d: Deciding, command: CommandOf<"StartSession">): Decision
     reviewSubject: command.reviewSubject ?? null,
     createdAt: d.ctx.now,
     updatedAt: d.ctx.now,
-  });
+  };
+
+  const session = new AgentSession(subagent === undefined ? fields : { ...fields, subagent });
 
   return d.lifecycle(undefined, {
     type: "session.start",
@@ -621,6 +653,19 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
 
   if (refusal !== null) return Effect.fail(refusal);
   const d = deciding(model, ctx);
+
+  const subagentRefusal =
+    ctx.subagentAction === undefined
+      ? null
+      : subagentActionRefusal(
+          model,
+          ctx.agentSessionId,
+          command,
+          ctx.subagentAction,
+          ctx.subagentPairing
+        );
+
+  if (subagentRefusal !== null) return d.reject(subagentRefusal);
   const reserved = asideCommandRefusal(command);
 
   // `/btw` is an Aside, never a Turn (ADR 0125): refused before any session rule applies.
@@ -658,7 +703,7 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
         d.lifecycle(record, {
           type: "turn.send",
           turn: d.newTurn(record.session, c.prompt),
-          queue: ctx.shared === true,
+          queue: ctx.shared === true || ctx.subagentAction !== undefined,
           approves: sendsWithApprove(ctx),
         })
       ),
@@ -674,6 +719,9 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
     // The head starts as its own sender's Turn: the one who resumed is not stamped on it.
     ResumeQueue: (c) =>
       d.withSession(c.sessionId, (record) => {
+        if (parentArchived(model, record))
+          return d.reject("The Polaris Subagent's parent was archived.");
+
         const decision = decideSession(record, {
           type: "queue.resume",
           barred: ctx.barred ?? [],
@@ -756,7 +804,10 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
       }),
     SetModel: (c) => setModel(d, c),
     ForkSession: (c) => forkSession(d, c),
-    ArchiveSession: (c) => onSession(d, c.sessionId, { type: "session.archive", at: ctx.now }),
+    ArchiveSession: (c) =>
+      onSession(d, c.sessionId, { type: "session.archive", at: ctx.now }).pipe(
+        Effect.map((events) => [...events, ...endChildWork(model, c.sessionId, ctx.now)])
+      ),
     UnarchiveSession: (c) => onSession(d, c.sessionId, { type: "session.unarchive" }),
     OpenInTerminal: (c) => onSession(d, c.sessionId, { type: "terminal.open" }),
     ReturnFromTerminal: (c) => onSession(d, c.sessionId, { type: "terminal.return" }),

@@ -4,15 +4,20 @@
  */
 import {
   type AgentSession,
+  DomainEvent,
   Model,
   ModelId,
+  SessionId,
   SessionStreamItem,
   Sequence,
+  Subagent,
+  SubagentId,
+  SubagentSource,
   type Turn,
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
-import { sessionId, snapshot, turn } from "./daemon.testing.ts";
+import { event, sessionId, snapshot, turn } from "./daemon.testing.ts";
 import { visualsLive, visualsTurns } from "../visualization/gallery.testing.ts";
 
 export type Dataset = "demo" | "worst" | "one" | "empty" | "started" | "visuals";
@@ -99,6 +104,61 @@ const mcp = (id: string, server: string, tool: string, status: Status = "complet
 const ended = (index: number, seconds: number, took: number, fields: Partial<Turn> = {}): Turn =>
   turn(index, { startedAt: iso(seconds), endedAt: iso(seconds + took), ...fields });
 
+const polaris = (name: string, harness: string) =>
+  SubagentSource.cases.Polaris.make({ sessionId: SessionId.make(`sub-${name}`), name, harness });
+
+/** The demo's second Turn started three Subagents: two through Polaris, one Claude's own. */
+const DEMO_SUBAGENTS = [
+  {
+    id: "neon",
+    source: polaris("neon", "antigravity"),
+    title: "Review the section split",
+    model: "gemini-4-neon-medium",
+    status: "completed",
+    report:
+      "No blocking issues. **Hosts** reads its list twice on mount; `useHosts` could share one subscription. The section headings match DESIGN.md.",
+  },
+  {
+    id: "sol",
+    source: polaris("sol", "fx"),
+    title: "Profile the planning query",
+    model: "gpt-6.2-sol",
+    status: "working",
+    report: null,
+  },
+  {
+    id: "toolu_explore",
+    source: SubagentSource.cases.Harness.make({}),
+    title: "Find other planning views",
+    model: null,
+    agent: "Explore",
+    status: "completed",
+    report: "Only `src/planning.tsx` and `src/hosts.tsx` render planning sections.",
+  },
+] as const;
+
+const demoSubagents = (): ReadonlyArray<SessionStreamItem> => [
+  SessionStreamItem.cases.Synchronized.make({ sequence: Sequence.make(1) }),
+  ...DEMO_SUBAGENTS.map(({ id, ...fields }, index) =>
+    event(
+      index + 2,
+      DomainEvent.cases.SubagentStarted.make({
+        subagent: new Subagent({
+          agent: null,
+          ...fields,
+          id: SubagentId.make(id),
+          sessionId,
+          turnId: TurnId.make("t-1"),
+          parentItemId: null,
+          model: fields.model === null ? null : ModelId.make(fields.model),
+          startedAt: iso(300),
+          endedAt: fields.status === "working" ? null : iso(320),
+        }),
+      })
+    )
+  ),
+];
+
 const DEMO: GalleryData = {
   session: { title: "Polaris planning", model: "claude-opus-5-5", state: "idle" },
   workspaceName: "polaris",
@@ -119,7 +179,7 @@ const DEMO: GalleryData = {
       items: [command("a", "bun test"), reply("b", "All 412 tests pass.")],
     },
   ],
-  live: [],
+  live: demoSubagents(),
 };
 
 const ONE: GalleryData = {

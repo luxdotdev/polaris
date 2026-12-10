@@ -2,7 +2,9 @@
  * The composer's floating notice strip (Paper MX-E, MX-D's strip): the oldest open request,
  * with the rest behind "+n", else Working while a Turn runs. Nothing to know, no strip.
  */
-import type { ApprovalRequest, Subagent } from "@polaris/protocol";
+import type { ApprovalRequest, HarnessKind, Subagent } from "@polaris/protocol";
+import { Predicate } from "effect";
+import { subagentHarness } from "../thread/subagents.ts";
 import { approvalDetail } from "../home/model/lines.ts";
 import type { SecretOutcome } from "../thread/fold.ts";
 
@@ -38,6 +40,8 @@ export type StripNotice =
       readonly headline: string;
       /** The asking Subagent's place among the session's, which picks its moon; null for the lead. */
       readonly moon: number | null;
+      /** A Polaris Subagent's own Harness, for its moon's hue; null takes the session's. */
+      readonly moonHarness: HarnessKind | null;
       /** Every line of the command, file or tool; null when the Harness named none. */
       readonly detail: string | null;
       /** Short plain text: Approve may sit beside it; the view still opens if it wraps. */
@@ -70,14 +74,24 @@ export const revealHidden = (text: string): string =>
 
 const fitsOneLine = (text: string) => PLAIN.test(text) && text.length <= COMPACT_CHARACTERS;
 
-/** Who asks: a Subagent, else the Harness by name. */
+/** Who asks: a Harness's or a Polaris Subagent, else the Harness by name. */
 const askerOf = (request: ApprovalRequest, harness: string) =>
-  request.subagentId === null ? harness : "A subagent";
+  request.subagentId === null && request.subagent === undefined ? harness : "A subagent";
+
+/** The asking Subagent: by its id, or a Polaris Subagent by its own session. */
+const askingOf = (request: ApprovalRequest, { id, source }: Subagent) => {
+  if (request.subagentId !== null) return id === request.subagentId;
+
+  return Predicate.isTagged(source, "Polaris") && source.sessionId === request.subagent?.sessionId;
+};
 
 const moonOf = (request: ApprovalRequest, subagents: ReadonlyArray<Subagent>) => {
-  const index = subagents.findIndex((subagent) => subagent.id === request.subagentId);
+  const index = subagents.findIndex((subagent) => askingOf(request, subagent));
+  const asking = subagents[index];
 
-  return request.subagentId === null || index < 0 ? null : index;
+  return asking === undefined
+    ? { moon: null, moonHarness: null }
+    : { moon: index, moonHarness: subagentHarness(asking) };
 };
 
 const noticeOf = (
@@ -97,7 +111,7 @@ const noticeOf = (
     kind: "approval",
     request,
     headline: `${asker} ${WANTS[request.kind]}`,
-    moon: moonOf(request, subagents),
+    ...moonOf(request, subagents),
     detail,
     compact: raw === null || fitsOneLine(raw),
   };

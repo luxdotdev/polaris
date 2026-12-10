@@ -20,6 +20,9 @@ import { useSessionTarget } from "./polarisTool/target.ts";
 import { SummaryLine } from "./runSummary.tsx";
 import { SourcesPill } from "./sources.tsx";
 import { StopSubagent } from "./subagentStop.tsx";
+import { SubagentByline } from "./subagentByline.tsx";
+import { WithPolarisCard } from "./polarisCard.tsx";
+import { polarisSource, subagentHarness, subagentName } from "../model/polarisSubagent.ts";
 
 /** Open or closed, remembered per row across the virtualized list's unmounts. */
 const useOpen = (key: string) => {
@@ -169,7 +172,7 @@ const OpenAction = ({
   onOpen: Context["onOpenSubagent"];
 }) => {
   if (onOpen === undefined) return null;
-  const agent = card.subagent.agent ?? "subagent";
+  const agent = subagentName(card.subagent);
   const report = card.subagent.status !== "working" && card.report !== null;
 
   return (
@@ -191,6 +194,8 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
   const onOpen = ctx.onOpenSubagent;
   const target = useSessionTarget();
   const stoppable = target !== null && subagent.status === "working";
+  const name = subagentName(subagent);
+  const own = { ...ctx, hue: subagentHarness(subagent, ctx.hue) };
 
   return (
     <div
@@ -210,13 +215,12 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
               onOpen === undefined && !stoppable && "pr-3"
             )}
           >
-            <StatusMark card={card} hue={ctx.hue} />
-            <span className="text-caption text-text-default shrink-0 font-medium">
-              {subagent.agent ?? "Subagent"}
-            </span>
+            <StatusMark card={card} hue={own.hue} />
+            <span className="text-caption text-text-default shrink-0 font-medium">{name}</span>
             <span className="text-body text-text-subtle min-w-0 flex-1 truncate">
               {subagent.title}
             </span>
+            <SubagentByline subagent={subagent} className="max-w-[35%]" />
             <Elapsed card={card} />
             {subagent.status === "working" ? null : (
               <span className="text-caption text-text-subtle shrink-0">
@@ -231,7 +235,8 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
                 <StopSubagent
                   target={target}
                   subagentId={subagent.id}
-                  label={subagent.agent ?? "subagent"}
+                  label={name}
+                  session={polarisSource(subagent)?.sessionId ?? null}
                 />
               ) : null}
               <OpenAction card={card} onOpen={onOpen} />
@@ -252,11 +257,25 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
           className="border-hairline flex flex-col gap-1.5 border-t px-3 py-2"
           data-testid="subagent-transcript"
         >
-          <SubagentTranscript card={card} ctx={ctx} />
+          <SubagentTranscript card={card} ctx={own} />
           <SubagentReport card={card} className="border-hairline mt-1.5 border-t pt-2" />
         </div>
       ) : null}
     </div>
+  );
+};
+
+/** A Polaris Subagent reads its own session for its transcript; a Harness's is already here. */
+const SubagentEntry = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
+  const target = useSessionTarget();
+  const session = polarisSource(card.subagent)?.sessionId;
+
+  if (target === null || session === undefined) return <Subagent card={card} ctx={ctx} />;
+
+  return (
+    <WithPolarisCard hostKey={target.hostKey} session={session} card={card}>
+      {(own) => <Subagent card={own} ctx={ctx} />}
+    </WithPolarisCard>
   );
 };
 
@@ -307,7 +326,7 @@ export const EntryView = ({ entry, ctx }: { readonly entry: Entry; readonly ctx:
         />
       );
     case "subagent":
-      return <Subagent card={entry.card} ctx={ctx} />;
+      return <SubagentEntry card={entry.card} ctx={ctx} />;
     case "sources":
       return <SourcesPill sources={entry.sources} />;
     case "well":

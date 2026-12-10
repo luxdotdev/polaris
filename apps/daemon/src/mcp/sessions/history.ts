@@ -349,7 +349,7 @@ const list = Effect.fnUntraced(function* (
   const caller = reader.session;
 
   const sessions = inScope(model, reader, options.scope).filter(
-    (session) => matchAt(session.title, terms) >= 0
+    (session) => session.subagent === undefined && matchAt(session.title, terms) >= 0
   );
 
   const shown = sessions.slice(0, options.limit);

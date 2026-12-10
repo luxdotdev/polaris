@@ -371,9 +371,9 @@ const make = Effect.gen(function* () {
         yield* FiberMap.run(
           idleTimers,
           sessionId,
-          Effect.sleep(config.idleTimeout).pipe(
-            Effect.andThen(serially(sessionId)(goDormant(sessionId, false)))
-          )
+          Effect.sleep(
+            record.session.subagent === undefined ? config.idleTimeout : Duration.zero
+          ).pipe(Effect.andThen(serially(sessionId)(goDormant(sessionId, false))))
         );
 
         return;

@@ -22,6 +22,7 @@ import { InTerminalBar } from "../../terminal/index.ts";
 import { send } from "../dispatch.ts";
 import { useHost, useSession, hasCapability } from "../hooks.ts";
 import { waitingFor } from "../model/background.ts";
+import { approvalSession } from "../model/polarisSubagent.ts";
 import { subagentRoster } from "../model/subagents.ts";
 import { openSubagent } from "../output/actions.ts";
 import { openAtFile } from "../output/rail/open.ts";
@@ -174,6 +175,8 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   const harness: Harness | null = forkHarness;
   const lastTurn = model.turns.at(-1)?.turn ?? null;
 
+  const roster = subagentRoster(model.turns);
+
   const listed = conversationRows({
     setup: session.worktreeSetup,
     turns: model.turns,
@@ -183,11 +186,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     folds: ui.folds,
     outbox: ui.outbox,
     developerMode,
-    waiting: waitingFor(
-      session,
-      subagentRoster(model.turns),
-      hasCapability(host, "session.subagents")
-    ),
+    waiting: waitingFor(session, roster, hasCapability(host, "session.subagents")),
   });
 
   const rows =
@@ -210,7 +209,11 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     onRespond: (request: ApprovalRequest, decision: ApprovalDecision) =>
       void send(
         hostKey,
-        Commands.RespondToApproval({ sessionId, requestId: request.id, decision }),
+        Commands.RespondToApproval({
+          sessionId: approvalSession(request, sessionId),
+          requestId: request.id,
+          decision,
+        }),
         "Couldn't answer"
       ),
     onContinue: () => void send(hostKey, continueCommand(sessionId), "Couldn't continue"),
@@ -233,6 +236,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     outbox,
     chrome,
     latestDoneTurnId: lastDone?.id ?? null,
+    subagents: roster.rows,
     onCopyTurn: (turnId) => copyTurnOutput(model.turns, turnId),
     onForkTurn: forkAction(canFork, (turnId) => void startFork(turnId)),
   };

@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
   ApprovalDecision,
+  type ApprovalRequest,
   Attachment,
   AttachmentId,
   Command,
   DomainEvent,
+  SessionId,
   TurnId,
   TurnItem,
 } from "@polaris/protocol";
@@ -444,6 +446,57 @@ describe("pending requests", () => {
     ));
 });
 
+describe("a Polaris Subagent's request in its parent's thread", () => {
+  const child = SessionId.make("s-child");
+
+  const asking = (host: FakeHost, thread: ThreadController, asked: ApprovalRequest) =>
+    Effect.gen(function* () {
+      yield* host.push(snapshot([{ turn: working }], { state: "needs-you" }, [asked]));
+      yield* until(thread, (s) => s.fold !== null);
+    });
+
+  const answeredTo = (host: FakeHost) =>
+    host.commands.flatMap((c) =>
+      Predicate.isTagged(c, "RespondToApproval") ? [[c.sessionId, c.requestId]] : []
+    );
+
+  test("an approval goes to the Subagent that asked, not the parent", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const asked = request({ sessionId: child });
+        yield* asking(host, thread, asked);
+        yield* Effect.promise(() => thread.respond(asked.id, allow));
+
+        expect(answeredTo(host)).toEqual([[child, asked.id]]);
+      })
+    ));
+
+  test("a typed answer from the composer goes to the Subagent that asked", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const asked = request({ sessionId: child, kind: "question", title: "Which base?" });
+        yield* asking(host, thread, asked);
+        thread.type("main");
+        yield* Effect.promise(() => thread.submit());
+
+        expect(answeredTo(host)).toEqual([[child, asked.id]]);
+      })
+    ));
+
+  test("a secret goes to the Subagent that asked", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const asked = request({ sessionId: child, kind: "secret", title: "API key" });
+        yield* asking(host, thread, asked);
+        yield* Effect.promise(() => thread.provideSecret(asked.id, "tskey-auth-k1"));
+
+        expect(host.secrets).toEqual([
+          { sessionId: child, requestId: asked.id, value: "tskey-auth-k1" },
+        ]);
+      })
+    ));
+});
+
 describe("a Secret Request", () => {
   const secret = request({ kind: "secret", title: "Tailscale auth key", detail: "To join" });
 
@@ -459,7 +512,7 @@ describe("a Secret Request", () => {
         yield* asking(host, thread);
         yield* Effect.promise(() => thread.provideSecret(secret.id, "  tskey-auth-k1  \n"));
 
-        expect(host.secrets).toEqual([{ requestId: secret.id, value: "tskey-auth-k1" }]);
+        expect(host.secrets).toEqual([{ sessionId, requestId: secret.id, value: "tskey-auth-k1" }]);
         expect(host.commands).toEqual([]);
         expect(JSON.stringify(thread.get())).not.toContain("tskey-auth-k1");
       })

@@ -53,7 +53,7 @@ Pass exactly one action:
 | Send | `{send: {to, message}, requestId?}` | Addresses a working or finished Subagent by name. |
 | Stop | `{stop: {to}, requestId?}` | Stops the named Subagent's work without stopping the parent. |
 
-`background` defaults to `true`. A foreground start waits for up to 45 minutes, returns finished reports, and hands off the rest. A background report is delivered after the parent's Turn ends, never as a steer into it. Reuse `requestId` with identical input to retry a call whose result you didn't see. Spawning needs no Grant and consumes no Starter budget. A Polaris Subagent cannot spawn another one. The Inspector, the Gateway's Remote catalog and the user do not get this tool. The contract-only stub currently refuses every valid action without changing session state.
+`background` defaults to `true`. A foreground start waits for up to 45 minutes, returns finished reports, and hands off the rest. A background report is delivered after the parent's Turn ends, never as a steer into it. Reuse `requestId` with identical input to retry a call whose result you didn't see. Spawning needs no Grant and consumes no Starter budget. A Polaris Subagent cannot spawn another one. The Inspector, the Gateway's Remote catalog and the user do not get this tool.
 
 ### Result text
 
@@ -69,7 +69,7 @@ Pass exactly one action:
 | Stop confirmed | `Stopped {name}.` | |
 | Already stopped or finished | `{name} isn't running.` | `Use subagent send to give it more work.` |
 
-A delivered batch folds as `1 subagent reported` or `{n} subagents reported`. Each report uses the final message, or `{name} finished without a report.` / `{name} failed: {reason}.` / `{name} stopped before reporting.` when there is none. Note any intervening input as `The user sent {name}:` followed by the messages. Keep the result near 16,000 characters, reserving space for names and cut notices. For a cut report: `Report shortened. Read the rest with read_history { session: "{sessionId}", turn: "{turnId}" }.`
+A delivered batch folds as `1 subagent reported` or `{n} subagents reported`. Each report uses the final message, or `{name} finished without a report.` / `{name} failed: {reason}.` / `{name} stopped before reporting.` when there is none. Note any intervening input as `The user sent {name}:` followed by the messages. Keep the result near 16,000 characters, reserving space for names and cut notices. For a cut report: `Report shortened. Read the rest with read_history { session: "{sessionId}", turn: "{turnId}", replyOffset: {offset} }.`
 
 ### Refusal text
 

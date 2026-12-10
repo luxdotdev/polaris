@@ -34,7 +34,8 @@ export const Elsewhere = ({ hostKey, workspaceId }: ElsewhereProps) => {
       for (const entry of model.sessions.values()) {
         const here = host.key === hostKey && entry.session.workspaceId === workspaceId;
 
-        if (!needsYou(entry) || here) continue;
+        // A Polaris Subagent's request puts its parent in Needs You; it is never listed itself.
+        if (!needsYou(entry) || here || entry.session.subagent !== undefined) continue;
         const workspace = model.workspaces.get(entry.session.workspaceId);
 
         found.push({

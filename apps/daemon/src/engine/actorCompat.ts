@@ -172,7 +172,7 @@ export const actorHostItemsFor = (capabilities: ReadonlyArray<Capability>) => {
       item,
       {
         Event: (e) =>
-          HostStreamItem.cases.Event.make({ envelope: envelopeFor(e.envelope, rewrite) }),
+          HostStreamItem.cases.Event.make({ ...e, envelope: envelopeFor(e.envelope, rewrite) }),
         Snapshot: (s) =>
           HostStreamItem.cases.Snapshot.make({
             ...s,

@@ -1,6 +1,7 @@
 import { Actor, type AgentSession, harnessEntry, type Turn, TurnItem } from "@polaris/protocol";
 import { Match } from "effect";
 import { readReplyCall, replySlice } from "../../mcp/sessions/replyPage.ts";
+import { isSubagentSendTurn } from "./attribution.ts";
 
 export const REPORT_LIMIT = 16_000;
 
@@ -48,7 +49,12 @@ const userGuidance = (name: string, turn: Turn, items: ReadonlyArray<TurnItem>) 
     return message === "" ? [] : [message];
   });
 
-  if (turn.index > 0 && turn.actor != null && !Actor.guards.RemoteAgent(turn.actor)) {
+  if (
+    turn.index > 0 &&
+    turn.actor != null &&
+    !Actor.guards.RemoteAgent(turn.actor) &&
+    !isSubagentSendTurn(turn.id)
+  ) {
     const prompt = turn.prompt.trim() || (turn.attachments.length > 0 ? "[Attachments]" : "");
 
     if (prompt !== "") messages.unshift(prompt);

@@ -47,12 +47,11 @@ export const patchSession = (session: AgentSession, patch: SessionPatch): AgentS
     resumeAtReset: session.resumeAtReset,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
+    ...patch,
   };
 
-  const subagent = session.subagent;
-
   return new AgentSession(
-    subagent === undefined ? { ...fields, ...patch } : { ...fields, subagent, ...patch }
+    session.subagent === undefined ? fields : { subagent: session.subagent, ...fields }
   );
 };
 

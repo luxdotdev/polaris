@@ -1,4 +1,10 @@
-import { CommandRejected, DomainEvent, type SessionId, type Turn } from "@polaris/protocol";
+import {
+  type CommandId,
+  CommandRejected,
+  DomainEvent,
+  type SessionId,
+  type Turn,
+} from "@polaris/protocol";
 import { Duration, Effect, Predicate, Stream } from "effect";
 import { SUBAGENT_FOREGROUND_LIMIT_MS } from "./limits.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -120,35 +126,42 @@ const takeReport = Effect.fnUntraced(function* (
   let report: Report | null = null;
 
   // The call owns results only while its original parent Turn can still receive the tool result.
-  const committed = yield* store
-    .commit({
-      commandId,
-      internalReceipt: "subagent-foreground",
-      recordRejection: false,
-      decide: (model, protect) =>
-        Effect.gen(function* () {
-          const session = model.sessions.get(child)?.session;
+  const take = (receipt: CommandId | null) =>
+    store
+      .commit({
+        commandId: receipt,
+        internalReceipt: receipt === null ? undefined : "subagent-foreground",
+        recordRejection: false,
+        decide: (model, protect) =>
+          Effect.gen(function* () {
+            const session = model.sessions.get(child)?.session;
 
-          const latest =
-            initialTurn(model, target) ?? (pastInitialTurn(model, child) ? turn : undefined);
+            const latest =
+              initialTurn(model, target) ?? (pastInitialTurn(model, child) ? turn : undefined);
 
-          if (
-            session === undefined ||
-            !ownerWorking(model, parent, child) ||
-            !finished(model, latest) ||
-            latest.endedAt !== turn.endedAt
-          )
-            return yield* new CommandRejected({
-              commandId,
-              reason: "The report handed off to background delivery",
-            });
-          const allowed = protect !== undefined && (yield* protect(child, parent));
-          report = buildReport(session, latest, items, allowed);
+            if (
+              session === undefined ||
+              !ownerWorking(model, parent, child) ||
+              !finished(model, latest) ||
+              latest.endedAt !== turn.endedAt
+            )
+              return yield* new CommandRejected({
+                commandId,
+                reason: "The report handed off to background delivery",
+              });
+            const allowed = protect !== undefined && (yield* protect(child, parent));
+            report = buildReport(session, latest, items, allowed);
 
-          return [];
-        }),
-    })
-    .pipe(Effect.catchTag("CommandRejected", () => Effect.succeed(null)));
+            return [];
+          }),
+      })
+      .pipe(Effect.catchTag("CommandRejected", () => Effect.succeed(null)));
+
+  const first = yield* take(commandId);
+  // Retry a lost tool response under the same privacy check, without another delivery receipt.
+
+  const committed =
+    first !== null && Predicate.isTagged(first, "Duplicate") ? yield* take(null) : first;
 
   return committed !== null && Predicate.isTagged(committed, "Committed") ? report : null;
 });

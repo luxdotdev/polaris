@@ -139,6 +139,7 @@ export class EventStore extends Context.Service<
       /** Only this session's items; cheaper than a filter, since other sessions' items skip it. */
       readonly sessionId?: SessionId;
       readonly includeConstellation?: boolean;
+      readonly includePolarisSubagents?: boolean;
       readonly filter?: (item: LiveItem) => boolean;
     }) => Effect.Effect<Stream.Stream<LiveItem>, never, Scope.Scope>;
     readonly publishEphemeral: (item: EphemeralItem) => Effect.Effect<void>;
@@ -736,7 +737,22 @@ const groupCommit = ({
           const event = envelope.event;
           const related = startupSessions(event, batch.next);
 
-          hub.publish(LiveItem.Event({ envelope, sessionId: sessionOf(event) }), related);
+          const sessionId = sessionOf(event);
+
+          const polarisParent = Predicate.isTagged(event, "SessionCreated")
+            ? event.session.subagent?.parentSessionId
+            : sessionId === null
+              ? undefined
+              : batch.next.sessions.get(sessionId)?.session.subagent?.parentSessionId;
+
+          hub.publish(
+            LiveItem.Event(
+              polarisParent === undefined
+                ? { envelope, sessionId }
+                : { envelope, sessionId, polarisParent }
+            ),
+            related
+          );
         }
 
         return outcomes;

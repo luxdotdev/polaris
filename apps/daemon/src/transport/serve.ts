@@ -72,7 +72,7 @@ import { ReviewerSessions } from "../reviewer/sessions.ts";
 import { RulesLive } from "../rules/index.ts";
 import { WorktreeTrackerLive } from "../git/WorktreeTracker.ts";
 import { Availability, AvailabilityRpcsLive } from "../harness/availability/index.ts";
-import { HarnessRpcsLive } from "../harness/HarnessRpcs.ts";
+import { HarnessModelLists, HarnessRpcsLive } from "../harness/HarnessRpcs.ts";
 import { RemoteAgentServing } from "../remoteAgents/serve.ts";
 import { latestRolloutLimits, PlanLimitReporter } from "../harness/limits/index.ts";
 import { HarnessRegistryLive } from "../harness/registry.ts";
@@ -215,6 +215,7 @@ export const engineServices = Layer.mergeAll(
   computerUseBindings.pipe(Layer.provideMerge(engine)),
   releaseWhenQuiet()
 ).pipe(
+  Layer.provideMerge(HarnessModelLists.layer),
   Layer.provideMerge(
     Layer.mergeAll(
       ConstellationHarness.layer,
