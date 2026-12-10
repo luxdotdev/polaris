@@ -209,7 +209,9 @@ propTest(
       const other = decodeURIComponent(id);
 
       cx.collect(decodedLength(host) > 200 || decodedLength(id) > 200 ? "near-cap" : "short");
-      expect(result, "well-formed-link-opens-decoded").toEqual({
+      const opened: unknown = result;
+
+      expect(opened, "well-formed-link-opens-decoded").toEqual({
         link:
           auth.toLowerCase() === "session"
             ? { target: "session", hostId, sessionId: other }
