@@ -1,4 +1,4 @@
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import {
   ApprovalDecision,
   type Command,
@@ -548,9 +548,8 @@ export default test<Act, undefined, { thread: typeof threadHost }>({
   check(w) {
     const s = w.snapshots.thread;
 
-    // Known bug: controller.ts:492-534 provideSecret and respond share state.answering without a shared guard.
-    if (s.duplicateAnsweringSeen || s.clearedWhileInflight)
-      knownBug("respond-secret-double-answering", { issue: "ENG-1441" });
+    assert(!s.duplicateAnsweringSeen, "answering-once-per-request");
+    assert(!s.clearedWhileInflight, "answering-held-while-inflight");
 
     if (s.dispatchesHeld || s.away) return;
 
@@ -560,8 +559,11 @@ export default test<Act, undefined, { thread: typeof threadHost }>({
       assert(m.hostIds <= 1, "message-at-most-once-on-host", `${m.text}: hostIds=${m.hostIds}`);
       const total = m.composer + m.queued + m.failed + m.hostIds;
 
-      // Known bug: controller.ts:271-288 sendFollowUp pops the next queued message while slot "follow-up" is still in flight.
-      if (total === 0) knownBug("followup-dropped-while-inflight", { issue: "ENG-1441" });
+      assert(
+        total > 0,
+        "message-never-lost",
+        `${m.text}: not in the composer, queue or on the Host`
+      );
 
       if (!m.ambiguousOrMissed)
         assert(
