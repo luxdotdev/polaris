@@ -63,3 +63,42 @@ export const scrubPath = (url: string): string => {
 
   return `${origin}${path}${end < 0 ? "" : url.slice(end)}`;
 };
+
+/** A maximal base64 or base64url run long enough to hold a short secret. */
+const BASE64_RUN = /[A-Za-z0-9+/_-]{8,}={0,2}/g;
+
+/** What ends a run of URL-ish text; kept by split so the text rejoins unchanged. */
+const RUN_BOUNDARY = /([\s"<>]+)/;
+
+const PERCENT_ESCAPE = /%[0-9A-Fa-f]{2}/;
+
+const percentDecoded = (run: string) =>
+  Buffer.from(
+    run.replace(/%([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16))
+    ),
+    "latin1"
+  ).toString("utf8");
+
+const base64Decoded = (run: string) =>
+  Buffer.from(run.replaceAll("-", "+").replaceAll("_", "/"), "base64").toString("utf8");
+
+/**
+ * `text` with every run whose decoded form still holds a secret replaced by `mask`: percent
+ * escapes in any mix (decoded twice), and base64 that encloses a secret among other bytes.
+ */
+export const maskDecoded = (
+  text: string,
+  holdsSecret: (decoded: string) => boolean,
+  mask: string
+): string =>
+  text
+    .split(RUN_BOUNDARY)
+    .map((run) => {
+      if (!PERCENT_ESCAPE.test(run)) return run;
+      const once = percentDecoded(run);
+
+      return holdsSecret(once) || holdsSecret(percentDecoded(once)) ? mask : run;
+    })
+    .join("")
+    .replace(BASE64_RUN, (run) => (holdsSecret(base64Decoded(run)) ? mask : run));

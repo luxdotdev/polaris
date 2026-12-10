@@ -12,7 +12,7 @@ import { Option, Schema } from "effect";
 import { redactDeep } from "../secrets/redaction.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
-import { scrubBody, scrubPath } from "./scrub.ts";
+import { maskDecoded, scrubBody, scrubPath } from "./scrub.ts";
 import type { WireResponse } from "./transmit.ts";
 
 export interface Masker {
@@ -137,8 +137,13 @@ const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json))
 export const masker = (secrets: ReadonlyArray<string>): Masker => {
   const patterns = secretPatterns(secrets);
 
-  const text = (value: string) =>
+  const replaced = (value: string) =>
     patterns.reduce((out, pattern) => out.replace(pattern, MASK), value);
+
+  const holdsSecret = (decoded: string) => patterns.some((pattern) => decoded.search(pattern) >= 0);
+
+  const text = (value: string) =>
+    patterns.length === 0 ? value : maskDecoded(replaced(value), holdsSecret, MASK);
 
   const body = (value: string) => {
     const masked = text(value);

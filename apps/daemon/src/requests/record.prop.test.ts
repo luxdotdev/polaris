@@ -377,3 +377,33 @@ test("record-undeclared-credentials-redacted-by-shape (V-207, V-236)", () => {
   });
   expect(stored).toContain("page=2");
 });
+
+test("record-mixed-percent-and-enclosing-base64-masked (V-232)", () => {
+  const s = "s3c/a+b!1";
+  const heavy = "a%b\\c&d'e%f";
+  const mask = masker([s, heavy, "hunter2"]);
+
+  const echoes = [
+    "s3c%2fa%2Bb!1",
+    "h%75nter2",
+    Buffer.from(`prefix:${s}:suffix`).toString("base64"),
+    Buffer.from(`xx${s}yy`).toString("base64url"),
+    encodeURIComponent(heavy).replace("%25", "%25".toLowerCase()).replace("%5C", "%5c"),
+    `a%25b%5Cc%26d'e%f`,
+  ];
+
+  for (const echo of echoes) {
+    const out = mask.body(`echo ${echo} end`);
+    expect(out, echo).toBe(`echo ${MASK} end`);
+  }
+
+  expect(mask.body("plain cHJlZml4OnN1ZmZpeA== a%20b")).toBe("plain cHJlZml4OnN1ZmZpeA== a%20b");
+});
+
+test("record-decoded-masking-stays-linear-on-long-lines", () => {
+  const line = `${"a%".repeat(200_000)}${"Q".repeat(200_000)}`;
+  const started = performance.now();
+
+  expect(masker(["hunter2"]).body(line)).toBe(line);
+  expect(performance.now() - started).toBeLessThan(1500);
+});
