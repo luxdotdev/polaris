@@ -29,6 +29,7 @@ import {
 import {
   type HarnessError,
   HarnessEvent,
+  unsubmitted,
   type HarnessSession,
   type OpenOptions,
   type TurnDelivery,
@@ -43,14 +44,7 @@ import {
   RATE_LIMITS_UPDATED,
   readRateLimits,
 } from "./planLimits.ts";
-import {
-  policyFor,
-  sandboxPolicyFor,
-  toPlanItem,
-  toTurnItem,
-  turnInput,
-  userMessageText,
-} from "./mapping.ts";
+import { policyFor, toPlanItem, toTurnItem, turnInput, userMessageText } from "./mapping.ts";
 import * as P from "./protocol.ts";
 import { type ApprovalPrompt, approvalPrompts } from "./approvalPrompts.ts";
 import { codexError, Incoming } from "./RpcConnection.ts";
@@ -61,13 +55,13 @@ import { CodexSteers } from "./steers.ts";
 import { type CodexReply, CodexReplyTimer, withStats } from "./replyStats.ts";
 import { CodexSubagents, type RequestScope } from "./subagents.ts";
 import { requestCompat } from "./compat.ts";
-import { daybreakSession, type DaybreakTurnStart, turnFailure } from "./daybreak.ts";
+import { daybreakSession, turnFailure } from "./daybreak.ts";
 import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
 import { startupMemory, withMemoryPrecedence } from "../sharedMemoryBrief.ts";
 import { memoryForCodexServer } from "./startupMemory.ts";
-import { beforeTurnDelivery, requestTurnStart } from "./turnStart.ts";
+import { beforeTurnDelivery, requestTurnStart, turnStartParams } from "./turnStart.ts";
 import {
   besideUserServers,
   insideProfile,
@@ -784,39 +778,35 @@ export const openSession = (
         const readMemory = memory.take(turnId, admitsStartupMemory);
 
         if (activeCodexTurn !== null || pendingLocalTurn !== null)
-          return yield* codexError("A Turn is already in progress; steer or interrupt it");
+          return yield* unsubmitted(
+            codexError("A Turn is already in progress; steer or interrupt it")
+          );
         const model = chosen.model ?? modelNow;
-        const cyberAccessProgram = yield* daybreak.programFor(model);
+
+        const cyberAccessProgram = yield* daybreak
+          .programFor(model)
+          .pipe(Effect.mapError(unsubmitted));
+
         const policy = policyFor(permissionMode, options.readOnly);
         pendingLocalTurn = { turnId, prompt };
-        yield* collaboration
-          .apply(permissionMode, model, chosen.effort)
-          .pipe(Effect.onError(() => Effect.sync(() => (pendingLocalTurn = null))));
+        yield* collaboration.apply(permissionMode, model, chosen.effort).pipe(
+          Effect.mapError(unsubmitted),
+          Effect.onError(() => Effect.sync(() => (pendingLocalTurn = null)))
+        );
         const call = harnessCallOf(prompt, threadId);
 
         if (call !== null) return yield* startHarnessCall(turn, call, delivery);
 
         const input = turnInput(prompt, attachments, yield* readInlineTexts(attachments));
 
-        const params: DaybreakTurnStart = {
+        const params = turnStartParams({
           threadId,
           input,
-          approvalPolicy: policy.approvalPolicy,
-          approvalsReviewer: policy.approvalsReviewer,
-        };
-
-        // Kept in `older` too: a Daybreak Turn is refused rather than run without it.
-        if (cyberAccessProgram !== null) params.cyberAccessProgram = cyberAccessProgram;
-
-        // A legacy policy here would replace a read-only thread's profile for good.
-        if (options.readOnly !== true) params.sandboxPolicy = sandboxPolicyFor(policy.sandbox);
-
-        // Codex keeps a Turn's overrides for the thread's later Turns; null leaves them as they are.
-        if (chosen.model !== null) params.model = chosen.model;
-
-        if (chosen.effort !== null) params.effort = chosen.effort;
-
-        if (chosen.serviceTier != null) params.serviceTier = chosen.serviceTier;
+          policy,
+          readOnly: options.readOnly,
+          cyberAccessProgram,
+          chosen,
+        });
 
         const result = yield* requestTurnStart(conn, params, readMemory, delivery).pipe(
           Effect.ensuring(Effect.sync(() => (pendingLocalTurn = null)))

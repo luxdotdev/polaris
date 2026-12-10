@@ -23,6 +23,7 @@ const rosterEvents = [
   "SessionStateChanged",
   "SessionRenamed",
   "SessionModelChanged",
+  "SessionChildStopChanged",
   "TurnStarted",
   "TurnEnded",
 ] as const;

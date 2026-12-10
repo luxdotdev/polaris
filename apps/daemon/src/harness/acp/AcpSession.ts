@@ -28,6 +28,7 @@ import {
 import {
   HarnessError,
   HarnessEvent,
+  unsubmitted,
   type HarnessSession,
   type OpenOptions,
   type TurnDelivery,
@@ -35,7 +36,7 @@ import {
 } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { sessionAttachments } from "../../constellation/skills/preamble.ts";
-import type { AgentConnection, StopConnection } from "./AgentConnection.ts";
+import { ownerControls, type AgentConnection, type StopConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
@@ -58,7 +59,7 @@ import {
   permissionDeclined,
   permissionResponse,
 } from "./permissions.ts";
-import { promptBlocks } from "./prompt.ts";
+import { promptBlocks, promptFailure } from "./prompt.ts";
 import * as P from "./protocol.ts";
 
 import { newTranslator } from "./translate.ts";
@@ -771,48 +772,51 @@ export const openSession = (
                 turnEnd(name, Option.getOrNull(decodePrompt(payload))?.stopReason ?? "end_turn"),
             })
           ),
-          Effect.catch((e) => Effect.succeed({ status: "failed" as const, error: e.message }))
+          Effect.orElseSucceed(promptFailure)
         );
 
+        if (end === null) return;
         const ready = (yield* canDeliver) && !fxRetry?.isStopped();
 
         if (modeStopReason === null) yield* endTurn(input.turnId, ready ? end : interrupted);
       });
 
     const sendTurn = (input: TurnInput, delivery?: TurnDelivery) =>
-      turnLock.withPermit(
-        Effect.gen(function* () {
-          if (finished) return yield* fail(`${name} is no longer running`);
+      turnLock
+        .withPermit(
+          Effect.gen(function* () {
+            if (finished) return yield* fail(`${name} is no longer running`);
 
-          if (activeTurn !== null)
-            return yield* fail("A Turn is already in progress; interrupt it first");
+            if (activeTurn !== null)
+              return yield* fail("A Turn is already in progress; interrupt it first");
 
-          const committedDelivery = modeOnArgv || capped ? delivery?.canDeliver : undefined;
-          const canDeliver = committedDelivery ?? Effect.succeed(true);
+            const committedDelivery = modeOnArgv || capped ? delivery?.canDeliver : undefined;
+            const canDeliver = committedDelivery ?? Effect.succeed(true);
 
-          if (modeOnArgv) yield* restartForSettings(input.model, delivery);
+            if (modeOnArgv) yield* restartForSettings(input.model, delivery);
 
-          if (finished) return;
-          yield* applyModel(input.model, input.effort);
+            if (finished) return;
+            yield* applyModel(input.model, input.effort);
 
-          if (harness.requireMode || nativeMode.required(permissionMode))
-            yield* applyPermissionMode;
+            if (harness.requireMode || nativeMode.required(permissionMode))
+              yield* applyPermissionMode;
 
-          // Read before the Turn starts: nothing waits between its start and `session/prompt`.
-          const inlineImages =
-            agent.conn.initialize.agentCapabilities?.promptCapabilities?.image === true;
+            // Read before the Turn starts: nothing waits between its start and `session/prompt`.
+            const inlineImages =
+              agent.conn.initialize.agentCapabilities?.promptCapabilities?.image === true;
 
-          const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
-          committedPermissionMode = delivery?.permissionMode;
-          activeTurn = input.turnId;
-          fxRetry = harness.kind === "fx" ? fxPromptRetry() : undefined;
+            const blocks = yield* promptBlocks(input.prompt, input.attachments, inlineImages);
+            committedPermissionMode = delivery?.permissionMode;
+            activeTurn = input.turnId;
+            fxRetry = harness.kind === "fx" ? fxPromptRetry() : undefined;
 
-          // Check for a committed Stop and write the prompt before reacting to session/cancel.
-          yield* Effect.forkIn(runPrompt(input, blocks, canDeliver, delivery), scope, {
-            startImmediately: true,
-          });
-        })
-      );
+            // Check for a committed Stop and write the prompt before reacting to session/cancel.
+            yield* Effect.forkIn(runPrompt(input, blocks, canDeliver, delivery), scope, {
+              startImmediately: true,
+            });
+          })
+        )
+        .pipe(Effect.mapError(unsubmitted));
 
     const interrupt = Effect.suspend(() =>
       activeTurn === null || fxRetry?.stop()
@@ -849,17 +853,7 @@ export const openSession = (
       sendTurn,
       steer: () => Effect.fail(fail(`${name} can't take guidance mid-Turn; wait or interrupt`)),
       interrupt,
-      // The agent process ends with its last session; beside others it keeps running.
-      closeIfExclusive: (begin) =>
-        config.stopConnection?.(agent.conn, begin, true) ?? Effect.succeed(false),
-      restartServer: () => {
-        const { conn } = agent;
-
-        return {
-          owner: conn,
-          stop: config.stopConnection?.(conn, Effect.succeed(true), false) ?? Effect.succeed(false),
-        };
-      },
+      ...ownerControls(() => agent.conn, config.stopConnection),
       respond,
       setPermissionMode: (mode) =>
         Effect.suspend(() => {

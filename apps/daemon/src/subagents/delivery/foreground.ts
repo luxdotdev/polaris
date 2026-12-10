@@ -1,5 +1,6 @@
 import { DomainEvent, type SessionId, type Turn } from "@polaris/protocol";
 import { Duration, Effect, Predicate, Stream } from "effect";
+import { unconfirmedStop, userStop } from "../stopNotice.ts";
 import { SUBAGENT_FOREGROUND_LIMIT_MS } from "./limits.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { type ReadModel, workingTurn } from "../../store/model.ts";
@@ -55,6 +56,7 @@ const waitForForeground = Effect.fnUntraced(function* (
   const complete = (model: ReadModel) =>
     children.every(
       (child) =>
+        model.sessions.get(child.sessionId)?.session.subagent?.stopPending === true ||
         !ownerWorking(model, parent, child.sessionId) ||
         finished(model, initialTurn(model, child)) ||
         pastInitialTurn(model, child.sessionId)
@@ -70,6 +72,7 @@ const waitForForeground = Effect.fnUntraced(function* (
               item.envelope.event,
               {
                 TurnEnded: ({ turn }) => ids.has(turn.sessionId),
+                SessionChildStopChanged: ({ sessionId }) => ids.has(sessionId),
                 InterruptRequested: ({ sessionId }) => sessionId === parent,
                 SessionStateChanged: ({ sessionId }) => ids.has(sessionId),
               },
@@ -101,7 +104,11 @@ const takeReport = Effect.fnUntraced(function* (
   const snapshot = yield* store.model;
   const child = target.sessionId;
 
-  if (!ownerWorking(snapshot, parent, child)) return null;
+  if (
+    snapshot.sessions.get(child)?.session.subagent?.stopPending ||
+    !ownerWorking(snapshot, parent, child)
+  )
+    return null;
 
   const turn =
     initialTurn(snapshot, target) ??
@@ -128,6 +135,7 @@ const takeReport = Effect.fnUntraced(function* (
 
         if (
           session !== undefined &&
+          !session.subagent?.stopPending &&
           ownerWorking(model, parent, child) &&
           finished(model, latest) &&
           latest.endedAt === turn.endedAt
@@ -146,6 +154,7 @@ const takeReport = Effect.fnUntraced(function* (
 const resultText = (
   reports: ReadonlyArray<Report>,
   waiting: ReadonlyArray<string>,
+  unconfirmed: ReadonlyArray<string>,
   timedOut: boolean,
   textLimit: number
 ) => {
@@ -154,8 +163,10 @@ const resultText = (
       ? `Finished: ${reports.map(({ name }) => name).join(", ")}.`
       : `${timedOut ? "Still running after 45 minutes" : "Handed off to background delivery"}: ${waiting.join(", ")}.`;
 
-  const footer =
-    waiting.length === 0 ? "" : "The remaining reports will arrive after this Turn ends.";
+  const footer = [
+    ...(unconfirmed.length > 0 ? [unconfirmedStop(unconfirmed.join(", ")), userStop] : []),
+    ...(waiting.length > 0 ? ["The remaining reports will arrive after this Turn ends."] : []),
+  ].join(" ");
 
   const room = Math.floor(
     (textLimit - title.length - footer.length - 2 * (reports.length + 1)) /
@@ -189,13 +200,27 @@ export const awaitForegroundReports = Effect.fn("Subagents.awaitForegroundReport
   );
 
   const entries = yield* Effect.forEach(targets, (target) => takeReport(store, parent, target));
+  const model = yield* store.model;
+  const pending: string[] = [];
+  const waiting: string[] = [];
+  const reports: Report[] = [];
 
-  const reports = entries.flatMap((report) => (report === null ? [] : [report]));
-  const waiting = children.flatMap(({ name }, i) => (entries[i] === null ? [name] : []));
+  for (const [i, { name, sessionId }] of targets.entries()) {
+    const report = entries[i];
+
+    if (model.sessions.get(sessionId)?.session.subagent?.stopPending === true) pending.push(name);
+    else if (report != null) {
+      reports.push(report);
+      continue;
+    }
+
+    waiting.push(name);
+  }
 
   const text = resultText(
     reports,
     waiting,
+    pending,
     Predicate.isTagged(wait, "None"),
     REPORT_LIMIT - responseOverhead
   );

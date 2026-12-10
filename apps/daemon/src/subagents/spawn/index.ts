@@ -16,6 +16,7 @@ import { workingTurn, type ReadModel, type SessionRecord } from "../../store/mod
 import { foregroundResponseOverhead, type SubagentInput } from "../../mcp/tools/subagent.ts";
 import { rejection, type McpCallMeta } from "../../mcp/tools/shared.ts";
 import { loadSubagentPairing } from "../../engine/sessionGrantPolicy.ts";
+import { unconfirmedStop, userStop } from "../stopNotice.ts";
 import { awaitForegroundReports } from "../delivery/index.ts";
 import type { SubagentRouting } from "./routing.ts";
 
@@ -97,6 +98,7 @@ const toolUseId = Schema.decodeUnknownOption(ToolUseId);
 interface Started {
   readonly name: string;
   readonly sessionId: SessionId;
+  readonly stopPending?: boolean;
 }
 
 interface StartContext {
@@ -317,8 +319,17 @@ const controlChild = (
     const sessionId = child.session.id;
     const record = model.sessions.get(sessionId);
     const done = yield* store.hasCommandReceipt(commandId).pipe(Effect.orDie);
+    const accepted = `The request for ${name} was already accepted; nothing was sent again.`;
 
-    if (done) return `The request for ${name} was already accepted; nothing was sent again.`;
+    if (child.link.stopPending === true) {
+      const notice = `New work for ${name} is capped at ${child.session.permissionMode}. ${unconfirmedStop(name)}`;
+
+      if (done) return `${accepted}\n${notice} ${userStop}`;
+
+      return yield* rejection("E-SUBAGENT-STOP-PENDING", notice, userStop);
+    }
+
+    if (done) return accepted;
 
     if (!send && (record === undefined || workingTurn(record) === undefined))
       return `${name} isn't running.\nUse subagent send to give it more work.`;
@@ -408,7 +419,16 @@ export const subagentSessions = Effect.fnUntraced(function* (
             )
           );
 
-    return { ...outcome, foreground };
+    if (foreground !== null || outcome.started.length === 0) return { ...outcome, foreground };
+    const current = yield* store.model;
+
+    const started = outcome.started.map((child) =>
+      current.sessions.get(child.sessionId)?.session.subagent?.stopPending === true
+        ? { ...child, stopPending: true }
+        : child
+    );
+
+    return { ...outcome, started, foreground };
   });
 });
 

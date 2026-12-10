@@ -66,6 +66,7 @@ Pass exactly one action:
 | Delivered send | `Sent to {name}.` | `Its next report will arrive after this Turn ends.` |
 | Queued send | `Queued a message for {name}.` | `It will be delivered at the Subagent's next Turn boundary.` |
 | Stop requested | `Stopping {name}.` | Returned only when a stop was requested but is not yet confirmed. |
+| Native stop unconfirmed | `The harness has not confirmed that prior work stopped for {names}.` | A foreground start hands these names off. A retried background start identifies them in text and structured content. The parent does not escalate Stop; the user can check the subagent and use Stop in the Desktop App. |
 | Stop confirmed | `Stopped {name}.` | |
 | Already stopped or finished | `{name} isn't running.` | `Use subagent send to give it more work.` |
 
@@ -88,6 +89,7 @@ Set `isError: true`; each finding is `{code}: {message}` followed by a final `Fi
 | `E-SUBAGENT-EFFORT` | `{model} on {harness} doesn't support "{effort}". Available efforts: {efforts}.` | `Use one of the listed efforts or leave effort out.` |
 | `E-SUBAGENT-DEPTH` | `A Polaris Subagent can't spawn another Polaris Subagent (depth limit 1).` | `Continue here or ask your parent to start another Subagent.` |
 | `E-SUBAGENT-NOT-FOUND` | `No Polaris Subagent named "{name}" under this session. Your Subagents: {names}.` | `Use the exact name from a start result, or start a new Subagent.` |
+| `E-SUBAGENT-STOP-PENDING` | The child's permission mode is recorded, but its harness has not confirmed that prior work stopped. | Ask the user to check the subagent in the Desktop App and use Stop if needed. |
 | `E-SUBAGENT-NAME-TAKEN` | `A Polaris Subagent named "{name}" already exists under this session.` | `Send to that name, pick another name, or leave name out.` |
 | `E-SUBAGENT-NO-TURN` | `No active parent Turn can start a Subagent.` | `Start a Subagent from a running Turn.` |
 | `E-SUBAGENT-PARENT-ENDED` | `This parent session has stopped or been archived.` | `Continue in an active parent session.` |

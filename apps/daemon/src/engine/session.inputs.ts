@@ -139,6 +139,7 @@ export const eventSchemas = {
   "terminal.open": Nothing,
   "terminal.return": Nothing,
   // Engine signals
+  "child.ownerExited": Nothing,
   "child.stopRequested": standard(Schema.Struct(At)),
   "turn.deliver": standard(
     Schema.Struct({ turn: Turn, targetTurnId: TurnId, refusal: Schema.NullOr(Schema.String) })
@@ -222,7 +223,17 @@ export const eventSchemas = {
     })
   ),
   "session.setup": standard(Schema.Struct({ setup: WorktreeSetupRun })),
-  "session.fail": standard(Schema.Struct({ message: Schema.String, ...At })),
+  "session.fail": standard(
+    Schema.Struct({
+      message: Schema.String,
+      ...At,
+      delivery: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({ turnId: TurnId, currentOwner: Schema.Boolean, uncertain: Schema.Boolean })
+        )
+      ),
+    })
+  ),
   "turn.interruptUnattended": standard(
     Schema.Struct({
       ...At,
@@ -248,6 +259,7 @@ export const eventSchemas = {
   "daemon.recover": standard(
     Schema.Struct({
       cause: Schema.Literals(["restart", "upgrade"]),
+      ownerStopped: Schema.optionalKey(Schema.Boolean),
       /** What stopped the Daemon, for copy and reasons only; `cause` decides. Defaults to `cause`. */
       stoppedFor: Schema.optionalKey(Schema.Literals(["restart", "upgrade", "harness-restart"])),
       ...At,
@@ -297,13 +309,19 @@ export const normalizedInput = (input: SessionInput, at: string) => {
       approves: input.approves ?? true,
     };
 
+  if (input.type === "session.fail") return { ...input, delivery: input.delivery ?? null };
+
   if (input.type === "approval.respond") return { ...input, actor: input.actor ?? null };
 
   if (input.type === "session.start" || input.type === "permissionMode.set")
     return { ...input, modeRefusal: input.modeRefusal ?? null };
 
   if (input.type === "daemon.recover")
-    return { ...input, stoppedFor: input.stoppedFor ?? input.cause };
+    return {
+      ...input,
+      stoppedFor: input.stoppedFor ?? input.cause,
+      ownerStopped: input.ownerStopped ?? false,
+    };
 
   if (input.type === "harness.approvalWithdrawn")
     return {

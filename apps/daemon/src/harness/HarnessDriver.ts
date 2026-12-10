@@ -46,6 +46,8 @@ export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessErr
   harness: Schema.String,
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
+  /** The prompt was never submitted or was definitively rejected; a lost reply is not a rejection. */
+  notSubmitted: Schema.optional(Schema.Boolean),
   /** The driver already recorded the refused input and why in its Turn, so the Engine doesn't. */
   recorded: Schema.optional(Schema.Boolean),
   /** A committed Stop cancelled reconnection before the prompt could be sent. */
@@ -53,6 +55,17 @@ export class HarnessError extends Schema.TaggedError<HarnessError>()("HarnessErr
   /** A gated Model the account can't use (`modelAccess.ts`); `message` is its copy. */
   denied: Schema.optional(ModelAccessDenied),
 }) {}
+
+export const unsubmitted = (error: HarnessError) =>
+  new HarnessError({
+    harness: error.harness,
+    message: error.message,
+    cause: error.cause,
+    recorded: error.recorded,
+    reconnectStopped: error.reconnectStopped,
+    denied: error.denied,
+    notSubmitted: true,
+  });
 
 /** `error`, marked as already recorded in its Turn by the driver. */
 export const recordedError = (error: HarnessError) =>
@@ -188,7 +201,7 @@ export type HarnessEvent = Data.TaggedEnum<{
   };
   /** A Worktree the Harness created, so the engine can attribute it to this session. */
   WorktreeCreated: { readonly path: string };
-  /** The Harness process went away. `error` is null for a clean shutdown. */
+  /** The attachment ended. Even a clean event stream close does not prove process exit. */
   Exited: { readonly error: string | null };
 }>;
 
@@ -304,10 +317,12 @@ export interface HarnessSession {
   readonly interrupt: Effect.Effect<void, HarnessError>;
   /**
    * Under exclusive ownership, ask `begin` whether this Stop is still current, then stop the
-   * process and confirm its exit. A shared owner refuses without detaching. Absent for a
-   * dedicated Harness whose scope closure stops the work.
+   * process and confirm its exit. A shared owner refuses without detaching. An absent hook,
+   * a closed scope or a detached transport is not confirmation that the owner exited.
    */
   readonly closeIfExclusive?: (begin: Effect.Effect<boolean>) => Effect.Effect<boolean>;
+  /** Capture the current native owner generation. Completes only on actual exit, even after detach. */
+  readonly ownerExit?: () => Effect.Effect<void> | undefined;
   /** Force a Stop by restarting this attachment’s owner. Missing means no confirmed restart. */
   readonly restartServer?: (() => HarnessRestart | undefined) | undefined;
   /** Stop these background tasks (ids from `BackgroundTasksChanged`); needs `stopBackground`. */

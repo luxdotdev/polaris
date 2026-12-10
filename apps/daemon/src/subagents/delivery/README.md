@@ -10,4 +10,4 @@ The Daemon distinguishes a parent’s `subagent send` at dispatch with a Turn id
 
 Both paths use the store's private text transfer check. Each report takes the final reply and user guidance, or one line for a failed or stopped Turn. Long replies are capped per report; `read_history { session, turn, replyOffset }` continues at the omitted text with the ordinary history access checks.
 
-`awaitForegroundReports(parentSessionId, started)` is the foreground `subagent start` hook. Call it after committing the successful starts and releasing the spawn lock. It keeps no Harness-specific state and does not stop children at the deadline.
+`awaitForegroundReports(parentSessionId, started)` is the foreground `subagent start` hook. Call it after committing the successful starts and releasing the spawn lock. It keeps no Harness-specific state and does not stop children at the deadline. A pending child Stop hands the child off rather than reporting its work finished. If the Turn's background report is delivered before native confirmation, it distinguishes the ended Turn from the unconfirmed work.

@@ -46,6 +46,7 @@ import {
   HarnessError,
   recordedError,
   HarnessEvent,
+  unsubmitted,
   type HarnessSession,
   type OpenOptions,
   type TurnInput,
@@ -97,7 +98,7 @@ import { shortHostName } from "../../service/hostName.ts";
 import { which } from "../../service/userPath.ts";
 import { messageAutoFallback, validateClaudePermissionMode } from "./autoMode.ts";
 import { claudeExecutable } from "./executable.ts";
-import { trackClaudeProcess } from "./processIdentity.ts";
+import { queryClosure, trackClaudeProcess } from "./processIdentity.ts";
 import { claudeNotInstalled } from "./notInstalled.ts";
 
 export type QueryFn = (params: {
@@ -398,7 +399,7 @@ const openSession = Effect.fnUntraced(function* (
   if (options.resumeCursor !== null) sdkOptions.resume = options.resumeCursor;
 
   if (driver.onStderr) sdkOptions.stderr = driver.onStderr;
-  trackClaudeProcess(sdkOptions, options.sessionId);
+  const ownerExit = trackClaudeProcess(sdkOptions, options.sessionId);
 
   const q = yield* startQuery(
     driver.query,
@@ -433,7 +434,10 @@ const openSession = Effect.fnUntraced(function* (
     exited = true;
     startLog.onExit(error);
     withdrawAll("Claude Code stopped.");
-    endTurn(error === null && closing ? "interrupted" : "failed", error ?? "Claude Code exited");
+
+    // The Engine settles the Turn on attachment loss. Only a result from Claude is a native end.
+    if (active !== null) emitAll(translator.closeOpenTools(active.turnId, "declined"));
+    active = null;
     emit(HarnessEvent.Exited({ error: error === null ? null : human(error) }));
     Queue.endUnsafe(events);
   };
@@ -538,23 +542,34 @@ const openSession = Effect.fnUntraced(function* (
   // Finalizers run in reverse: close the query, stop the reader, then report the exit.
   yield* Effect.addFinalizer(() => Effect.sync(() => finish(null)));
 
+  const closeQuery = () => {
+    if (closing) return;
+    closing = true;
+    withdrawAll("The session was closed.");
+    inbox.end();
+    q.close();
+  };
+
+  const { closeIfExclusive, waitForClosingOwner } = queryClosure(ownerExit, closeQuery);
+
   const reader = yield* Stream.fromAsyncIterable(q, (cause) => cause).pipe(
     Stream.runForEach((message) => Effect.sync(() => onMessage(message))),
     Effect.matchCause({
-      onSuccess: () => finish(closing ? null : "Claude Code exited unexpectedly"),
-      onFailure: (cause) => finish(closing ? null : (causeMessage(cause) ?? "Claude Code failed")),
+      onSuccess: () => "Claude Code exited unexpectedly",
+      onFailure: (cause) => causeMessage(cause) ?? "Claude Code failed",
     }),
+    // During a requested Stop, report loss only after the owner exits, even if the wait times out.
+    Effect.flatMap((error) =>
+      Effect.andThen(
+        waitForClosingOwner,
+        Effect.sync(() => finish(closing ? null : error))
+      )
+    ),
     Effect.forkIn(scope)
   );
 
   yield* Effect.addFinalizer(() =>
-    Effect.gen(function* () {
-      closing = true;
-      withdrawAll("The session was closed.");
-      inbox.end();
-      q.close();
-      yield* Fiber.interrupt(reader);
-    })
+    Effect.andThen(Effect.sync(closeQuery), Fiber.interrupt(reader))
   );
 
   yield* validateModel(q, permissionMode, options.model, options);
@@ -795,11 +810,13 @@ const openSession = Effect.fnUntraced(function* (
 
   const session: HarnessSession = {
     events: Stream.fromQueue(events),
-    sendTurn,
+    sendTurn: (input) => sendTurn(input).pipe(Effect.mapError(unsubmitted)),
     steer,
     recallSteer: recallSteer({ query: q, steers, active: () => active, emit, endTurn }, driver),
     steerTurn,
     interrupt,
+    closeIfExclusive,
+    ownerExit,
     ...backgroundControls(q, (id) => translator.subagentTask(id)),
     respond,
     setPermissionMode,

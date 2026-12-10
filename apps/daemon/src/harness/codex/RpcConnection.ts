@@ -9,7 +9,7 @@
 import { harnessEnv } from "../environment.ts";
 import { appendFileSync } from "node:fs";
 import { type Cause, Data, Deferred, Effect, Option, Queue, Schema, type Scope } from "effect";
-import { HarnessError } from "../HarnessDriver.ts";
+import { HarnessError, unsubmitted } from "../HarnessDriver.ts";
 import { type Outgoing, type RpcId, RpcMessage, type RpcPayload } from "./protocol.ts";
 import { stopChild } from "../../platform/processes.ts";
 import { readLines } from "../../lines.ts";
@@ -62,6 +62,15 @@ export const codexNotInstalled = (
   codexError(
     `Codex isn't installed on ${host}: there's no codex in the daemon's PATH (${path}). Install it there, then try again.`
   );
+
+// JSON-RPC request validation failed before the method could run.
+const refusedRequest = new Set([-32600, -32601, -32602]);
+
+const rpcFailure = (error: { readonly code: number; readonly message: string }) => {
+  const failure = codexError(`${error.message} (code ${error.code})`, error);
+
+  return refusedRequest.has(error.code) ? unsubmitted(failure) : failure;
+};
 
 const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(RpcMessage));
 
@@ -138,9 +147,7 @@ const makeConnection = (
       pending.delete(String(id));
       Deferred.doneUnsafe(
         deferred,
-        error === undefined
-          ? Effect.succeed(result)
-          : Effect.fail(codexError(`${error.message} (code ${error.code})`, error))
+        error === undefined ? Effect.succeed(result) : Effect.fail(rpcFailure(error))
       );
     };
 
@@ -157,7 +164,7 @@ const makeConnection = (
     const send = (message: OutgoingMessage) =>
       Effect.suspend(() => {
         if (Deferred.isDoneUnsafe(closed))
-          return Effect.fail(codexError("Codex app-server connection is closed"));
+          return Effect.fail(unsubmitted(codexError("Codex app-server connection is closed")));
 
         return Effect.try({
           try: () => {
@@ -179,7 +186,17 @@ const makeConnection = (
         );
 
         return yield* Deferred.await(deferred);
-      }).pipe(Effect.mapError((e) => codexError(`${method}: ${e.message}`, e.cause)));
+      }).pipe(
+        Effect.mapError(
+          (e) =>
+            new HarnessError({
+              harness: e.harness,
+              message: `${method}: ${e.message}`,
+              cause: e.cause,
+              notSubmitted: e.notSubmitted,
+            })
+        )
+      );
 
     return {
       request,

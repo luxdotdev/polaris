@@ -171,6 +171,26 @@ describe("the OpenCode server", () => {
     await child.release();
   });
 
+  test("a detached lease observes its owner's exit, not its own release or a replacement process", async () => {
+    const { dir, bin } = setup();
+    const { server } = await serverIn(dir, bin);
+    const first = await lease(server);
+    const peer = await lease(server);
+    let exited = false;
+
+    const proof = Effect.runPromise(first.handle.ownerExit!).then(() => {
+      exited = true;
+    });
+
+    await first.release();
+    expect(exited).toBe(false);
+    await peer.release();
+    const replacement = await lease(server);
+    await proof;
+    expect(await Effect.runPromise(server.running)).toBe(true);
+    await replacement.release();
+  });
+
   test("closing the layer's scope stops a server still leased", async () => {
     const { dir, bin, stateFile } = setup();
     const { server, close } = await serverIn(dir, bin);

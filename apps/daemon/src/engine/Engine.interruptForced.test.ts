@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Command, CommandRejected } from "@polaris/protocol";
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Latch } from "effect";
 import {
   confirms,
   dispatch,
@@ -22,6 +22,7 @@ import {
 } from "./Engine.interrupt.testing.ts";
 import { child, commandTask, setup, tighten, worker } from "./subagentBackground.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { type FakeDriver, makeFakeDriver, makeFakes, waitFor, waitUntil } from "./testing.ts";
 
 const layerFor = (driver: FakeDriver, interruptGrace: Duration.Input = GRACE) =>
@@ -104,6 +105,89 @@ describe("Stop on a shared Harness server", () => {
         yield* send(S, "after the restart");
         yield* waitUntil(() => driver.latest(S)?.turns.at(-1)?.prompt === "after the restart");
         expect(driver.sessions).toHaveLength(4);
+      })
+    );
+  });
+
+  test.each([false, true])(
+    "a confirmed owner Stop releases a peer child's fence only on its own generation (replaced: %s)",
+    async (replaced) => {
+      const { fake, start } = setup({ endChildTurn: false });
+      const began = Latch.makeUnsafe(false);
+      const finish = Latch.makeUnsafe(false);
+      let peerOwner = fake.server;
+
+      const driver: FakeDriver = {
+        ...fake,
+        driver: {
+          ...fake.driver,
+          open: (options) =>
+            fake.driver.open(options).pipe(
+              Effect.map((session) => ({
+                ...session,
+                restartServer: () => ({
+                  owner: options.sessionId === child ? peerOwner : fake.server,
+                  stop: began.open.pipe(Effect.andThen(finish.await), Effect.as(true)),
+                }),
+              }))
+            ),
+        },
+      };
+
+      await run(
+        layerFor(driver),
+        Effect.gen(function* () {
+          const harness = yield* start;
+          yield* working(driver);
+          yield* dispatch(tighten);
+          yield* waitFor((m) => m.sessions.get(child)?.session.subagent?.stopPending === true);
+          yield* interrupt;
+          yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
+          yield* force;
+          yield* began.await;
+
+          if (replaced) peerOwner = { restarts: 0 };
+          yield* finish.open;
+          yield* waitFor((m) => m.sessions.get(S)?.session.state === "dormant");
+          // A child-lane handoff after recovery observes the surviving attachment, if any.
+
+          if (replaced) {
+            const before = harness.interrupts;
+            yield* dispatch(Command.cases.Interrupt.make({ sessionId: child }));
+            yield* waitUntil(() => harness.interrupts > before || harness.closed);
+          } else yield* waitFor((m) => m.sessions.get(child)?.session.state === "needs-you");
+          const store = yield* EventStore;
+          const record = (yield* store.model).sessions.get(child)!;
+          expect(record.session.subagent?.stopPending === true).toBe(replaced);
+          expect(record.session.backgroundTasks).toEqual(replaced ? [commandTask] : []);
+          expect(record.subagents.has(worker)).toBe(replaced);
+          expect(record.turns[0]?.status).toBe(replaced ? "working" : "interrupted");
+        }).pipe(Effect.ensuring(finish.open))
+      );
+    }
+  );
+
+  test("a peer child disconnected before Force Stop is released when its shared owner confirms exit", async () => {
+    const { fake, start } = setup({ endChildTurn: false });
+    await run(
+      layerFor(fake),
+      Effect.gen(function* () {
+        const harness = yield* start;
+        yield* working(fake);
+        harness.emit(HarnessEvent.Exited({ error: "Disconnected" }));
+        const detached = yield* waitFor((m) => m.sessions.get(child)?.session.state === "failed");
+        expect(detached.sessions.get(child)?.session.subagent?.stopPending).toBe(true);
+        yield* waitUntil(() => harness.closed);
+        yield* interrupt;
+        yield* waitFor((m) => m.sessions.get(S)?.turns[0]?.interruptUnconfirmedAt != null);
+        yield* force;
+
+        const cleared = yield* waitFor(
+          (m) => m.sessions.get(child)?.session.subagent?.stopPending === false
+        );
+
+        expect(cleared.sessions.get(child)?.session.state).toBe("failed");
+        expect(fake.server.restarts).toBe(1);
       })
     );
   });

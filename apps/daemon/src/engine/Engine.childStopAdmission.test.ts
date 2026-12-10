@@ -205,6 +205,26 @@ test("removal fences a child before its busy lane; a fresh dispatch after restar
   );
 });
 
+test("disconnect before any Stop fences Archive until that attachment's owner exits", async () => {
+  const { layer, start, ownerExit, requests } = setup();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const harness = yield* start;
+      harness.emit(HarnessEvent.Exited({ error: "event stream disconnected" }));
+      const detached = yield* waitFor((m) => m.sessions.get(child)?.session.state === "failed");
+      expect(detached.sessions.get(child)?.session.subagent?.stopPending).toBe(true);
+      expect(requests).toEqual({ commands: [], workers: [] });
+      expect(refusal(yield* Effect.result(dispatch(archive)))).toContain("not confirm");
+      yield* ownerExit.open;
+      yield* waitFor((m) => m.sessions.get(child)?.session.subagent?.stopPending === false);
+      yield* dispatch(archive);
+      expect((yield* (yield* EventStore).model).sessions.get(parent)?.session.state).toBe(
+        "archived"
+      );
+    }).pipe(Effect.provide(layer))
+  );
+});
+
 test("an invalid removal does not send Stops", async () => {
   const { layer, start, requests } = setup();
   await Effect.runPromise(

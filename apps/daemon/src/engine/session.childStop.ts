@@ -18,6 +18,13 @@ export const needsChildStop = (record: SessionRecord) =>
 const stopChanged = (record: SessionRecord, pending: boolean) =>
   DomainEvent.cases.SessionChildStopChanged.make({ sessionId: record.session.id, pending });
 
+/** Account for work before a synthetic end drops its roster. Detach alone never settles a fence. */
+export const childOwnerLost = (record: SessionRecord, ownerStopped = false) => {
+  if (ownerStopped) return confirmedChildStop(record, true);
+
+  return !childStopPending(record) && needsChildStop(record) ? [stopChanged(record, true)] : [];
+};
+
 /** Commit the fence and the Turn interrupt together, before asking any native owner to stop. */
 export const requestChildStop = (record: SessionRecord, at: string) => {
   if (!needsChildStop(record)) return [];

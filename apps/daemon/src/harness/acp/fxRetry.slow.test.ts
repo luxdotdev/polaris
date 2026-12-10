@@ -232,7 +232,10 @@ test.each([
 ])("does not retry $label", async ({ failure, harness }) => {
   const r = await run([failure, success], { harness });
 
-  expect(r.end).toMatchObject({ status: "failed" });
+  expect(r.end).toMatchObject({
+    status: "failed",
+    error: "session/prompt: ModelError (code -32603)",
+  });
   expect(r.attempts).toHaveLength(1);
   expect(r.backoffs).toHaveLength(0);
   expect(r.retryItems).toHaveLength(0);
