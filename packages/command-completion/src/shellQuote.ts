@@ -1,10 +1,18 @@
-import type { QuoteKind } from "./types.ts";
+import type { QuoteKind, ShellKind } from "./types.ts";
 
 const DOUBLE_QUOTE_ESCAPES = new Set(['"', "\\", "$", "`", "\n"]);
 
-const UNQUOTED_PATH_ESCAPE_RE = /[\s"'\\$&|;<>()?*[\]{}#~!`^]/g;
+const UNQUOTED_ESCAPE_RE = /[ "'\\$&|;<>()?*[\]{}#~!`^%]/g;
 
-const DOUBLE_QUOTED_PATH_ESCAPE_RE = /[\\"$`]/g;
+const SINGLE_QUOTED_ESCAPE_RE = /[\\']/g;
+
+const DOUBLE_QUOTED_FISH_ESCAPE_RE = /[\\"$]/g;
+
+const DOUBLE_QUOTED_POSIX_ESCAPE_RE = /[\\"$`!]/g;
+
+const CONTROL_RUN_RE = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+/gu;
+
+const utf8Encoder = new TextEncoder();
 
 export interface ScannedRawToken {
   readonly decoded: string;
@@ -274,19 +282,94 @@ export const resolveRawPrefixSlice = (input: RawSliceInput): ResolvedRawSlice =>
   };
 };
 
-/** Quote or escape a filesystem path entry to match the active shell quoting context. */
-export const formatPathInsertValue = (value: string, quote: QuoteKind): string => {
-  const hasTrailingSlash = value.endsWith("/");
-  const body = hasTrailingSlash ? value.slice(0, -1) : value;
-  let formatted: string;
+const encodeControlChar = (ch: string): string => {
+  if (ch === "\n") return "\\n";
 
-  if (quote === "'") {
-    formatted = body.replaceAll("'", "'\\''");
-  } else if (quote === '"') {
-    formatted = body.replace(DOUBLE_QUOTED_PATH_ESCAPE_RE, "\\$&");
-  } else {
-    formatted = body.replace(UNQUOTED_PATH_ESCAPE_RE, "\\$&");
+  if (ch === "\r") return "\\r";
+
+  if (ch === "\t") return "\\t";
+
+  let out = "";
+
+  for (const byte of utf8Encoder.encode(ch)) {
+    out += `\\x${byte.toString(16).padStart(2, "0")}`;
   }
 
-  return hasTrailingSlash ? `${formatted}/` : formatted;
+  return out;
+};
+
+const encodeControlRun = (run: string, shell: ShellKind | undefined): string => {
+  let encoded = "";
+
+  for (const ch of run) encoded += encodeControlChar(ch);
+
+  return shell === "fish" ? encoded : `$'${encoded}'`;
+};
+
+const escapeUnquotedSegment = (segment: string, escapeLeadingEquals: boolean): string => {
+  const escaped = segment.replace(UNQUOTED_ESCAPE_RE, "\\$&");
+
+  return escapeLeadingEquals && escaped.startsWith("=") ? `\\${escaped}` : escaped;
+};
+
+const escapeSingleQuotedSegment = (segment: string, shell: ShellKind | undefined): string => {
+  if (shell === "fish") return segment.replace(SINGLE_QUOTED_ESCAPE_RE, "\\$&");
+
+  // Exit single quotes for `'` and `\` so the result parses identically in zsh, bash and fish.
+  return segment.replace(SINGLE_QUOTED_ESCAPE_RE, (ch) => (ch === "'" ? "'\\''" : "'\\\\'"));
+};
+
+const escapeDoubleQuotedSegment = (segment: string, shell: ShellKind | undefined): string => {
+  if (shell === "fish") return segment.replace(DOUBLE_QUOTED_FISH_ESCAPE_RE, "\\$&");
+
+  return segment.replace(DOUBLE_QUOTED_POSIX_ESCAPE_RE, (ch) => {
+    if (ch === "`") return '"\\`"';
+
+    if (ch === "!") return "\"'!'\"";
+
+    return `\\${ch}`;
+  });
+};
+
+const escapeSegment = (
+  segment: string,
+  quote: QuoteKind,
+  shell: ShellKind | undefined,
+  atStart: boolean
+): string => {
+  if (segment.length === 0) return "";
+
+  if (quote === "'") return escapeSingleQuotedSegment(segment, shell);
+
+  if (quote === '"') return escapeDoubleQuotedSegment(segment, shell);
+
+  return escapeUnquotedSegment(segment, atStart);
+};
+
+/**
+ * Quote or escape a generator-derived value (path, branch, script, etc.) to match
+ * the active shell quoting context so the shell reads it back literally.
+ */
+export const formatShellInsertValue = (
+  value: string,
+  quote: QuoteKind,
+  shell?: ShellKind
+): string => {
+  let out = "";
+  let cursor = 0;
+
+  for (const match of value.matchAll(CONTROL_RUN_RE)) {
+    const start = match.index;
+
+    out += escapeSegment(value.slice(cursor, start), quote, shell, cursor === 0);
+
+    const encoded = encodeControlRun(match[0], shell);
+
+    out += quote === null ? encoded : `${quote}${encoded}${quote}`;
+    cursor = start + match[0].length;
+  }
+
+  out += escapeSegment(value.slice(cursor), quote, shell, cursor === 0);
+
+  return out;
 };

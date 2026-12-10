@@ -15,12 +15,13 @@ import type {
 } from "./figTypes.ts";
 import type { RawCandidate } from "./rank.ts";
 import { type ActiveArgTarget, normalizeArray, normalizeNames } from "./resolver.ts";
-import { formatPathInsertValue, resolveRawPrefixSlice } from "./shellQuote.ts";
+import { formatShellInsertValue, resolveRawPrefixSlice } from "./shellQuote.ts";
 import type {
   CompletionContext,
   GeneratorRequest,
   QuoteKind,
   RunGenerator,
+  ShellKind,
   SuggestionKind,
 } from "./types.ts";
 
@@ -299,7 +300,7 @@ const applyQueryTerm = (
   target: ActiveArgTarget,
   getQueryTerm: FigQueryTerm | undefined
 ): QuerySlice => {
-  if (getQueryTerm === undefined) return buildQuerySlice(target, target.query, false);
+  if (getQueryTerm === undefined) return buildQuerySlice(target, target.query, true);
 
   const nextQuery = Predicate.isString(getQueryTerm)
     ? (() => {
@@ -309,7 +310,7 @@ const applyQueryTerm = (
       })()
     : getQueryTerm(target.query);
 
-  return buildQuerySlice(target, nextQuery, false);
+  return buildQuerySlice(target, nextQuery, true);
 };
 
 interface MutableRawCandidate {
@@ -333,11 +334,15 @@ const buildCandidate = (
   name: string,
   kind: SuggestionKind,
   target: ActiveArgTarget,
-  slice: QuerySlice
+  slice: QuerySlice,
+  escapeInsert: boolean,
+  shell: ShellKind | undefined
 ): RawCandidate => {
-  const isPathKind = kind === "file" || kind === "folder";
   const rawInsert = item.insertValue ?? name;
-  const insertValue = isPathKind ? formatPathInsertValue(rawInsert, slice.activeQuote) : rawInsert;
+
+  const insertValue = escapeInsert
+    ? formatShellInsertValue(rawInsert, slice.activeQuote, shell)
+    : rawInsert;
 
   const candidate: MutableRawCandidate = {
     name,
@@ -366,10 +371,11 @@ const toRawCandidates = (
   suggestions: ReadonlyArray<FigSuggestion | null | undefined>,
   target: ActiveArgTarget,
   slice: QuerySlice,
-  fallbackKind: SuggestionKind
+  fallbackKind: SuggestionKind,
+  escapeInsert: boolean,
+  shell: ShellKind | undefined
 ): Array<RawCandidate> => {
   const out: Array<RawCandidate> = [];
-  let pathSlice: QuerySlice | null = null;
 
   for (const item of suggestions) {
     if (item === null || item === undefined) continue;
@@ -377,13 +383,8 @@ const toRawCandidates = (
     const kind: SuggestionKind =
       item.type === undefined || item.type === "mixin" ? fallbackKind : item.type;
 
-    const effectiveSlice =
-      kind === "file" || kind === "folder"
-        ? (pathSlice ??= buildQuerySlice(target, slice.query, true))
-        : slice;
-
     for (const name of normalizeNames(item.name)) {
-      out.push(buildCandidate(item, name, kind, target, effectiveSlice));
+      out.push(buildCandidate(item, name, kind, target, slice, escapeInsert, shell));
     }
   }
 
@@ -502,7 +503,14 @@ const runFilepathTemplate = async (
     const built = buildTemplateEntries(sorted, wantFiles, target.arg.isDangerous);
     const finalSuggestions = filter !== undefined ? filter(built) : built;
 
-    return toRawCandidates(finalSuggestions, target, slice, wantFiles ? "file" : "folder");
+    return toRawCandidates(
+      finalSuggestions,
+      target,
+      slice,
+      wantFiles ? "file" : "folder",
+      true,
+      ctx.shell
+    );
   } catch {
     return [];
   }
@@ -543,7 +551,7 @@ const runHelpTemplate = (
     items.push(item);
   }
 
-  return toRawCandidates(items, target, slice, "subcommand");
+  return toRawCandidates(items, target, slice, "subcommand", false, undefined);
 };
 
 const runTemplates = async (
@@ -591,7 +599,7 @@ const runScriptGenerator = async (
     if (generator.postProcess !== undefined) {
       const processed = generator.postProcess(result.stdout, tokens);
 
-      return toRawCandidates(processed, target, slice, "arg");
+      return toRawCandidates(processed, target, slice, "arg", true, ctx.shell);
     }
 
     const delimiter = generator.splitOn ?? "\n";
@@ -602,7 +610,7 @@ const runScriptGenerator = async (
       .filter((line) => line.length > 0)
       .map((name) => ({ name }));
 
-    return toRawCandidates(items, target, slice, "arg");
+    return toRawCandidates(items, target, slice, "arg", true, ctx.shell);
   } catch {
     return [];
   }
@@ -621,7 +629,7 @@ const runCustomGenerator = async (
     const raw = await generator.custom(tokens, executeCommand, createGeneratorContext(ctx, target));
     const slice = applyQueryTerm(target, generator.getQueryTerm);
 
-    return toRawCandidates(raw, target, slice, "arg");
+    return toRawCandidates(raw, target, slice, "arg", true, ctx.shell);
   } catch {
     return [];
   }

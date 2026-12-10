@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { complete } from "./complete.ts";
 import type { FigSubcommand } from "./figTypes.ts";
 import { createSpecRegistry } from "./registry.ts";
-import type { GeneratorRequest, GeneratorResult } from "./types.ts";
+import type { GeneratorRequest, GeneratorResult, QuoteKind } from "./types.ts";
 
 const okResult = (stdout: string): GeneratorResult => ({
   stdout,
@@ -404,5 +407,272 @@ describe("generators and templates", () => {
 
     expect(attempts).toBe(3);
     expect(retried.map((s) => s.name)).toEqual(["recovered-item"]);
+  });
+
+  test("escapes Host-generated suggestions in every quote context and round-trips through real shells", async () => {
+    const ACCEPT_UNSAFE_RE = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u;
+
+    const apply = (
+      line: string,
+      item: { replaceStart: number; replaceEnd: number; insertValue: string }
+    ) => `${line.slice(0, item.replaceStart)}${item.insertValue}${line.slice(item.replaceEnd)}`;
+
+    const scratch = mkdtempSync(join(tmpdir(), "polaris-v168-"));
+    const marker = join(scratch, "pwned");
+
+    try {
+      const payloads = [
+        "fix;id",
+        `a$(touch ${marker})`,
+        "x`backtick`y",
+        "it's",
+        "sp ace",
+        "new\nline",
+        "back\\slash",
+        "trailing\\",
+        'say"hi"',
+        "bang!1",
+        "=ls",
+        "ctrl\r\t\u001b\u0085\u2028end",
+      ];
+
+      const spec: FigSubcommand = {
+        name: "ref",
+        args: {
+          generators: [
+            {
+              script: ["list-refs"],
+              postProcess: () => payloads.map((name) => ({ name })),
+            },
+            {
+              custom: async () => [{ name: "custom;id", type: "arg" }],
+            },
+          ],
+        },
+      };
+
+      const registry = createSpecRegistry({});
+      registry.register("ref", spec);
+
+      const quoteCases: ReadonlyArray<{
+        readonly label: string;
+        readonly line: string;
+        readonly cursor: number;
+        readonly close: string;
+        readonly quote: QuoteKind;
+      }> = [
+        { label: "unquoted", line: "ref ", cursor: 4, close: "", quote: null },
+        { label: "single open", line: "ref '", cursor: 5, close: "'", quote: "'" },
+        { label: "single mid", line: "ref ''", cursor: 5, close: "", quote: "'" },
+        { label: "double open", line: 'ref "', cursor: 5, close: '"', quote: '"' },
+        { label: "double mid", line: 'ref ""', cursor: 5, close: "", quote: '"' },
+      ];
+
+      const shells = [
+        Bun.which("zsh"),
+        Bun.which("bash"),
+        process.platform === "darwin" ? "/bin/bash" : null,
+      ].filter((path, idx, arr): path is string => path !== null && arr.indexOf(path) === idx);
+
+      expect(shells.length).toBeGreaterThanOrEqual(2);
+
+      const roundTrips: Array<{ readonly argExpr: string; readonly expected: string }> = [];
+
+      for (const qc of quoteCases) {
+        const results = await complete(qc.line, qc.cursor, {
+          cwd: "/workspace",
+          registry,
+          runGenerator: async () => okResult("ignored"),
+        });
+
+        for (const payload of [...payloads, "custom;id"]) {
+          const item = results.find((s) => s.name === payload);
+
+          expect(item).toBeDefined();
+          expect(ACCEPT_UNSAFE_RE.test(item!.insertValue)).toBe(false);
+
+          const fullLine = `${apply(qc.line, item!)}${qc.close}`;
+
+          roundTrips.push({ argExpr: fullLine.slice("ref ".length), expected: payload });
+        }
+      }
+
+      // Vendored git checkout branches (no spaces per git-check-ref-format) are escaped too.
+      const gitLine = "git checkout fix";
+      const gitBranches = ["fix;id", `fix-$(touch\${IFS}${marker})`, "fix-`id`"];
+
+      const gitResults = await complete(gitLine, gitLine.length, {
+        cwd: "/workspace",
+        runGenerator: async (request) => {
+          const cmd = Array.isArray(request.script) ? request.script.join(" ") : request.script;
+
+          if (cmd.includes("branch")) {
+            return okResult(`* main\n${gitBranches.map((b) => `  ${b}`).join("\n")}\n`);
+          }
+
+          return okResult("");
+        },
+      });
+
+      for (const branch of gitBranches) {
+        const match = gitResults.find((s) => s.name === branch);
+
+        expect(match).toBeDefined();
+        roundTrips.push({
+          argExpr: apply(gitLine, match!).slice("git checkout ".length),
+          expected: branch,
+        });
+      }
+
+      const script = roundTrips.map(({ argExpr }) => `printf '%s\\0' ${argExpr}`).join("\n");
+      const expectedOutputs = roundTrips.map(({ expected }) => expected);
+
+      for (const shellPath of shells) {
+        const proc = Bun.spawnSync([shellPath, "-c", script]);
+
+        expect(proc.exitCode).toBe(0);
+        expect(existsSync(marker)).toBe(false);
+
+        const raw = proc.stdout.toString();
+
+        expect(raw.endsWith("\0")).toBe(true);
+        expect(raw.slice(0, -1).split("\0")).toEqual(expectedOutputs);
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves literal insertValue on static spec suggestions and help templates", async () => {
+    const spec: FigSubcommand = {
+      name: "tool",
+      options: [{ name: "-am", insertValue: "-am '{cursor}'" }],
+      subcommands: [
+        { name: "deploy", description: "deploy app" },
+        {
+          name: "help",
+          args: { template: "help" },
+        },
+      ],
+      args: {
+        suggestions: [
+          "$USER",
+          { name: "human-readable", insertValue: "'' " },
+          { name: "pattern", insertValue: "color.{cursor}" },
+        ],
+      },
+    };
+
+    const registry = createSpecRegistry({});
+    registry.register("tool", spec);
+
+    const staticArg = await complete("tool ", 5, { cwd: "/workspace", registry });
+
+    expect(staticArg.find((s) => s.name === "$USER")?.insertValue).toBe("$USER");
+    expect(staticArg.find((s) => s.name === "human-readable")?.insertValue).toBe("'' ");
+    expect(staticArg.find((s) => s.name === "pattern")?.insertValue).toBe("color.{cursor}");
+
+    const staticOpt = await complete("tool -am", 8, { cwd: "/workspace", registry });
+
+    expect(staticOpt.find((s) => s.name === "-am")?.insertValue).toBe("-am '{cursor}'");
+
+    const helpResults = await complete("tool help ", 10, { cwd: "/workspace", registry });
+
+    expect(helpResults.find((s) => s.name === "deploy")?.insertValue).toBe("deploy");
+  });
+
+  test("escapes generator values in separator options, getQueryTerm slices and fish shell mode", async () => {
+    const apply = (
+      line: string,
+      item: { replaceStart: number; replaceEnd: number; insertValue: string }
+    ) => `${line.slice(0, item.replaceStart)}${item.insertValue}${line.slice(item.replaceEnd)}`;
+
+    const spec: FigSubcommand = {
+      name: "ctl",
+      options: [
+        {
+          name: "--ref",
+          requiresEquals: true,
+          args: {
+            generators: {
+              script: ["list-refs"],
+              postProcess: () => [{ name: "a$(id)" }, { name: "it's" }],
+            },
+          },
+        },
+      ],
+      args: {
+        generators: {
+          script: ["list-items"],
+          getQueryTerm: ":",
+          postProcess: () => [{ name: "pod$(id)" }, { name: "new\nline" }],
+        },
+      },
+    };
+
+    const registry = createSpecRegistry({});
+    registry.register("ctl", spec);
+
+    const optDq = 'ctl --ref="a';
+
+    const optDqRes = await complete(optDq, optDq.length, {
+      cwd: "/workspace",
+      registry,
+      runGenerator: async () => okResult(""),
+    });
+
+    expect(
+      apply(
+        optDq,
+        optDqRes.find((s) => s.name === "a$(id)")!
+      )
+    ).toBe('ctl --ref="a\\$(id)');
+
+    const optSqFish = "ctl --ref='it";
+
+    const optSqFishRes = await complete(optSqFish, optSqFish.length, {
+      cwd: "/workspace",
+      shell: "fish",
+      registry,
+      runGenerator: async () => okResult(""),
+    });
+
+    expect(
+      apply(
+        optSqFish,
+        optSqFishRes.find((s) => s.name === "it's")!
+      )
+    ).toBe("ctl --ref='it\\'s");
+
+    const termDq = 'ctl "ns:pod';
+
+    const termDqRes = await complete(termDq, termDq.length, {
+      cwd: "/workspace",
+      registry,
+      runGenerator: async () => okResult(""),
+    });
+
+    expect(
+      apply(
+        termDq,
+        termDqRes.find((s) => s.name === "pod$(id)")!
+      )
+    ).toBe('ctl "ns:pod\\$(id)');
+
+    const termFish = "ctl ns:new";
+
+    const termFishRes = await complete(termFish, termFish.length, {
+      cwd: "/workspace",
+      shell: "fish",
+      registry,
+      runGenerator: async () => okResult(""),
+    });
+
+    expect(
+      apply(
+        termFish,
+        termFishRes.find((s) => s.name === "new\nline")!
+      )
+    ).toBe("ctl ns:new\\nline");
   });
 });

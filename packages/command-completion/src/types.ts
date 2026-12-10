@@ -3,6 +3,9 @@ import type { FigSpec, FigSubcommand } from "./figTypes.ts";
 /** Quote state active at the end of a scanned shell token. */
 export type QuoteKind = "'" | '"' | null;
 
+/** Shell syntax dialect used when escaping generator-derived insert values. */
+export type ShellKind = "zsh" | "bash" | "fish";
+
 /** One parsed shell token with its raw slice and character offsets in the input line. */
 export interface Token {
   readonly value: string;
@@ -111,6 +114,7 @@ export interface CompletionContext {
   readonly terminalId?: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly currentProcess?: string;
+  readonly shell?: ShellKind;
   readonly runGenerator?: RunGenerator;
   readonly registry?: SpecRegistry;
   readonly signal?: AbortSignal;
