@@ -14,7 +14,7 @@ function requestOf(req: NextApiRequest) {
 
   const url = new URL("https://polaris.lux.dev/telemetry/sign-in/callback");
 
-  for (const key of ["code", "state"]) {
+  for (const key of ["code", "state", "next"]) {
     for (const part of [req.query[key]].flat()) {
       if (part !== undefined) url.searchParams.append(key, part);
     }

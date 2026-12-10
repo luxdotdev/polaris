@@ -11,8 +11,9 @@ import {
   parseAllowlist,
   readCookie,
   readSession,
+  safeNext,
   SESSION_COOKIE,
-  SESSION_TTL_S,
+  SESSION_COOKIE_MAX_AGE_S,
   sessionSecret,
   sign,
   SIGN_IN_PATH,
@@ -144,10 +145,13 @@ export async function startSignIn(request: Request, address: string | undefined,
     code_challenge_method: "S256",
   }).toString();
 
+  const next = safeNext(new URL(request.url).searchParams.get("next"));
+
   const pending = sign(secret, "sign-in", {
     state,
     verifier,
     expires: deps.now() + SIGN_IN_TTL_S * 1000,
+    next: next ?? undefined,
   });
 
   const result = redirect(url.href);
@@ -181,7 +185,7 @@ function callbackProof(request: Request, secret: Uint8Array, now: number) {
 
   if (state !== pending.state || states.length !== 0 || !code || codes.length !== 0) return null;
 
-  return { code, verifier: pending.verifier };
+  return { code, verifier: pending.verifier, next: safeNext(pending.next) ?? "/telemetry" };
 }
 
 async function accountPerson(code: string, verifier: string, deps: SignInDeps) {
@@ -226,13 +230,13 @@ export async function finishSignIn(
   if (limited !== null) return response(limited);
 
   const session = await completeSignIn(proof, deps, secret, store).catch(() => null);
-  const result = session === null ? response(404) : redirect("/telemetry");
+  const result = session === null ? response(404) : redirect(proof.next);
   result.headers.append("set-cookie", cookieHeader(SIGN_IN_COOKIE, "", SIGN_IN_PATH, 0));
 
   if (session !== null)
     result.headers.append(
       "set-cookie",
-      cookieHeader(SESSION_COOKIE, session, "/telemetry", SESSION_TTL_S)
+      cookieHeader(SESSION_COOKIE, session, "/telemetry", SESSION_COOKIE_MAX_AGE_S)
     );
 
   return result;
