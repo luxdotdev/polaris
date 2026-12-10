@@ -22,7 +22,18 @@ export interface SubagentCard {
   readonly report: string | null;
   /** One line on what it is doing now, while it works. */
   readonly activity: string | null;
+  /** A Polaris Subagent's own feed (ADR 0143); a Harness's Subagent is always live. */
+  readonly feed?: SubagentFeed;
 }
+
+/**
+ * Where a Polaris Subagent's own feed stands: its Snapshot not in yet, in and empty, live,
+ * or its Host away, which keeps what was shown, dimmed and stilled.
+ */
+export type SubagentFeed = "loading" | "empty" | "live" | "away";
+
+/** The Daemon cuts a Polaris Subagent's report to its final message's first 16,000 characters. */
+const REPORT_LIMIT = 16_000;
 
 type ToolCall = Extract<TurnItem, { readonly _tag: "ToolCall" }>;
 
@@ -91,10 +102,18 @@ const isMessage = (item: TurnItem): item is Message =>
 const foldedMessage = (item: TurnItem | null) =>
   Predicate.isTagged(item, "AssistantMessage") && item.folded === true;
 
+/** The message a handed report repeats: the same text, or its start when the Daemon cut it. */
+const repeats = (report: string) => (item: TurnItem) =>
+  isMessage(item) &&
+  (item.text.trim() === report.trim() ||
+    (report.length >= REPORT_LIMIT && item.text.startsWith(report)));
+
 const subagentReport = (view: SubagentView, call: ToolCall | undefined, inspectFolded: boolean) => {
   const handed = view.subagent.report ?? null;
 
-  if (handed !== null || view.subagent.status === "working") return { text: handed };
+  if (handed !== null) return { text: handed, itemId: view.items.findLast(repeats(handed))?.id };
+
+  if (view.subagent.status === "working") return { text: null };
   const last = view.items.findLast(isMessage);
 
   // A folded final message must not fall back to the Agent call's copy of the result.

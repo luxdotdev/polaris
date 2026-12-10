@@ -9,7 +9,7 @@ import { hostTextOf } from "../../../store/hostKinds.ts";
 import { useHarnessModels } from "../../harness/index.ts";
 import { Commands } from "../../../commands.ts";
 import { send, stopSubagent } from "../dispatch.ts";
-import { hasCapability, useHost } from "../hooks.ts";
+import { hasCapability, useHost, useHostAway } from "../hooks.ts";
 import { harnessName } from "../model/polarisTools/words.ts";
 import type { SessionTarget } from "./polarisTool/target.ts";
 
@@ -64,6 +64,10 @@ export const StopSubagent = ({
   readonly session?: SessionId | null;
 }) => {
   const ability = useSubagentStop(target);
+  const { away } = useHostAway(target.hostKey);
+
+  // Its Host away: what shows is stale and no Stop can reach it, wherever it's drawn.
+  if (away !== null) return <UnableStop label={label} reason={away} className={className} />;
 
   if (session !== undefined && session !== null)
     return (
@@ -95,21 +99,32 @@ export const StopSubagent = ({
 
   if (!explain || ability.reason === null) return null;
 
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        {/* aria-disabled, not disabled: it keeps focus and hover, so the reason shows. */}
-        <button
-          type="button"
-          aria-disabled="true"
-          aria-label={`Stop ${label}: ${ability.reason}`}
-          data-testid="subagent-stop-unable"
-          className={cn(BUTTON, "text-text-faint hover:text-text-faint", className)}
-        >
-          Stop
-        </button>
-      </TooltipTrigger>
-      <TooltipContent>{ability.reason}</TooltipContent>
-    </Tooltip>
-  );
+  return <UnableStop label={label} reason={ability.reason} className={className} />;
 };
+
+/** Stop shown unavailable, with why on hover and in its accessible name. */
+const UnableStop = ({
+  label,
+  reason,
+  className,
+}: {
+  readonly label: string;
+  readonly reason: string;
+  readonly className?: string | undefined;
+}) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      {/* aria-disabled, not disabled: it keeps focus and hover, so the reason shows. */}
+      <button
+        type="button"
+        aria-disabled="true"
+        aria-label={`Stop ${label}: ${reason}`}
+        data-testid="subagent-stop-unable"
+        className={cn(BUTTON, "text-text-faint hover:text-text-faint", className)}
+      >
+        Stop
+      </button>
+    </TooltipTrigger>
+    <TooltipContent>{reason}</TooltipContent>
+  </Tooltip>
+);

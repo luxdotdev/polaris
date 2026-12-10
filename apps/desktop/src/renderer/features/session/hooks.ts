@@ -5,6 +5,7 @@ import type { HostView } from "../../../shared/api.ts";
 import { emptySessionModel, type SessionModel } from "../../store/sessionModel.ts";
 import { sessionKey } from "../../store/store.ts";
 import { useApp, useSessionFeed } from "../../shell/hooks.ts";
+import { awayText } from "./aside/model.ts";
 
 /** Keeps the session's feed open and returns its model (empty until the Snapshot lands). */
 export const useSession = (hostKey: string, sessionId: SessionId): SessionModel => {
@@ -35,4 +36,12 @@ export const useElapsed = (since: string | null, running: boolean): number => {
   }, [running]);
 
   return since === null ? 0 : Math.max(0, now - Date.parse(since));
+};
+
+/** The Host's Connection State, and the away copy the Aside shows when it isn't connected. */
+export const useHostAway = (hostKey: string) => {
+  const host = useHost(hostKey);
+  const state = host?.status.state;
+
+  return { state, away: awayText(state ?? "offline", host?.label ?? "this host") };
 };
