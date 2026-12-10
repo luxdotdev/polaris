@@ -103,7 +103,7 @@ test("the hybrid init an older Host leaves unanswered is wiped once the link ope
   }
 });
 
-test.failing("known bug: gateway-classic-initiator-secrets-not-disposed (ENG-1441)", async () => {
+test("a hybrid link wipes the classic init's ephemeral secret too (ENG-1460)", async () => {
   const host = await startFakeHost(relay.url, defaultHandlers, { handshake: "hybrid" });
   const pool = linkPool({ log: memoryLog().log, seen: () => {} });
   const link = await linkTo(host);
