@@ -1,4 +1,4 @@
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { CommandId } from "@polaris/protocol";
 import {
   createVerdictOutbox,
@@ -254,8 +254,7 @@ const outboxHost = host<OutboxHarness, Act, Snap, Snap>({
 });
 
 const checkSlot = (slot: ClaimSlot, s: ClaimSnap, findUndeliveredKey: string | null) => {
-  // Known bug: outbox.ts:149,173-175 notifies listeners before inflight.set, so a re-entrant submit starts a second delivery.
-  if (s.maxConcurrent > 1) knownBug("reentrant-listener-double-delivery", { issue: "ENG-1441" });
+  assert(s.maxConcurrent <= 1, "one-delivery-at-a-time", `claim ${slot}: ${s.maxConcurrent}`);
 
   assert(
     s.appliedApprovals <= 1,
