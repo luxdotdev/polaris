@@ -15,6 +15,7 @@
 import { join } from "node:path";
 import {
   CONSTELLATION_WITNESSES,
+  FEED_WITNESSES,
   FINDINGS,
   MUTANTS,
   REMOVAL_WITNESSES,
@@ -765,6 +766,8 @@ simulateWitnessed("removal", REMOVAL_WITNESSES);
 
 simulateWitnessed("stop", STOP_WITNESSES, "polaris.qnt", "stopStep");
 
+simulateWitnessed("current", FEED_WITNESSES, "polaris.qnt", "feedStep");
+
 simulateWitnessed("unseen", UNSEEN_WITNESSES);
 
 for (const { step, witnesses } of CONSTELLATION_WITNESSES)
@@ -786,6 +789,12 @@ for (const finding of FINDINGS) {
   );
 }
 
+run("scenario tests (feed fresh-once mutant, ENG-1479)", [
+  "test",
+  "polaris_test.qnt",
+  "--main=polaris_feed_fresh_once_test",
+]);
+
 run("scenario tests (Unseen recommits mutant)", [
   "test",
   "polaris_test.qnt",
@@ -795,7 +804,7 @@ run("scenario tests (Unseen recommits mutant)", [
 for (const mutant of MUTANTS) {
   run(
     `simulate ${mutant.main}: ${mutant.invariant} is violated (${mutant.what})`,
-    simulate(mutant.main, [mutant.invariant]),
+    simulate(mutant.main, [mutant.invariant], [], "polaris.qnt", mutant.step),
     true
   );
 }

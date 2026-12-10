@@ -396,7 +396,10 @@ module polaris_test {
       .then(subscribe("phone", "s2"))
       .expect(subs.get(("phone", "s2")).phase == "registered" and safety)
 
-  /** ENG-1479: an interrupted upstream is a disconnect; the feed resumes from its last sequence. */
+  /**
+   * ENG-1479: an interrupted upstream is a disconnect; the feed waits for the next connection
+   * epoch, then resumes from its last sequence. Its other streams on that connection end too.
+   */
   run upstreamInterruptedResumesTheFeedTest =
     init
       .then(clientSends("mac", "k1", SendTurn("s1")))
@@ -405,10 +408,55 @@ module polaris_test {
       .then(subscribe("phone", "s1"))
       .then(readCut("phone", "s1"))
       .then(2.reps(_ => deliver("phone", "s1")))
+      .then(subscribe("phone", "s2"))
       .then(upstreamInterrupted("phone", "s1"))
-      .expect(not(feeds.get(("phone", "s1")).failed) and canSubscribe("phone", "s1"))
+      .expect(all {
+        not(feeds.get(("phone", "s1")).failed),
+        feeds.get(("phone", "s1")).minEpoch == 2,
+        // Not on the connection that closed: it waits for the reconnect.
+        not(canSubscribe("phone", "s1")),
+        // The close ended the device's other stream on that connection too.
+        subs.get(("phone", "s2")).phase == "closed",
+        feeds.get(("phone", "s2")).minEpoch == 2,
+        safety,
+      })
+      .then(reconnect("phone"))
       .then(subscribe("phone", "s1"))
-      .expect(subs.get(("phone", "s1")).after == feeds.get(("phone", "s1")).last and safety)
+      .expect(all {
+        subs.get(("phone", "s1")).after == feeds.get(("phone", "s1")).last,
+        subs.get(("phone", "s1")).epoch == 2,
+        safety,
+      })
+
+  /**
+   * ENG-1479: after its cache overflows, the feed asks for a fresh Snapshot, and keeps asking
+   * until one lands, however often the reopened stream is interrupted before it.
+   */
+  run overflowKeepsAskingForASnapshotTest =
+    init
+      .then(clientSends("mac", "k1", SendTurn("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(subscribe("phone", "s1"))
+      .then(readCut("phone", "s1"))
+      .then(2.reps(_ => deliver("phone", "s1")))
+      .then(cacheOverflows("phone", "s1"))
+      .expect(not(feeds.get(("phone", "s1")).base) and feeds.get(("phone", "s1")).last != NONE)
+      .then(subscribe("phone", "s1"))
+      .expect(subs.get(("phone", "s1")).after == NONE and safety)
+      .then(readCut("phone", "s1"))
+      .then(upstreamInterrupted("phone", "s1"))
+      .then(reconnect("phone"))
+      .then(subscribe("phone", "s1"))
+      .expect(subs.get(("phone", "s1")).after == NONE and feedsResumeFromABase and safety)
+      .then(readCut("phone", "s1"))
+      .expect(subs.get(("phone", "s1")).pre.head() == Snap(log.length()))
+      .then(deliver("phone", "s1"))
+      .expect(all {
+        feeds.get(("phone", "s1")).base,
+        feeds.get(("phone", "s1")).seen == streamSeqs(log, "s1"),
+        safety,
+      })
 
   /** ENG-1479: a restarted failed feed starts empty, so it reopens with a Snapshot, not a replay. */
   run failedFeedRestartsEmptyTest =
@@ -421,7 +469,7 @@ module polaris_test {
       .then(2.reps(_ => deliver("phone", "s1")))
       .then(upstreamDefect("phone", "s1"))
       .then(feedRestarts("phone", "s1"))
-      .expect(feeds.get(("phone", "s1")) == { last: NONE, seen: [], failed: false })
+      .expect(feeds.get(("phone", "s1")) == emptyFeed)
       .then(subscribe("phone", "s1"))
       .then(readCut("phone", "s1"))
       .expect(subs.get(("phone", "s1")).pre.head() == Snap(log.length()) and safety)
@@ -1030,6 +1078,53 @@ module polaris_finding1_test {
         subs.get(("mac", HOST)).phase == "closed",
         feeds.get(("mac", HOST)).last == 2,
         not(hostFeedCanProgress),
+        feedsAreCommittedPrefixes,
+      })
+}
+
+/** The ENG-1479 mutant: the fresh-Snapshot request after an overflow lasted one open. */
+module polaris_feed_fresh_once_test {
+  import polaris(
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "freshOnce",
+    UNSEEN = "off",
+    CLIENTS = Set("mac", "phone"),
+    SESSION_LIST = ["s1", "s2"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1", "r2"),
+    REQUEST_SESSION = Map("r1" -> "s1", "r2" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).* from "./polaris"
+
+  run overflowThenInterruptResumesWithNoBaseTest =
+    init
+      .then(clientSends("mac", "k1", SendTurn("s1")))
+      .then(commitBatch)
+      .then(publishBatch)
+      .then(subscribe("phone", "s1"))
+      .then(readCut("phone", "s1"))
+      .then(2.reps(_ => deliver("phone", "s1")))
+      .then(cacheOverflows("phone", "s1"))
+      .then(subscribe("phone", "s1"))
+      .expect(subs.get(("phone", "s1")).after == NONE)
+      .then(readCut("phone", "s1"))
+      .then(upstreamInterrupted("phone", "s1"))
+      .then(reconnect("phone"))
+      .then(subscribe("phone", "s1"))
+      // The request was spent on the interrupted open: this one resumes from a cursor, no base.
+      .expect(all {
+        subs.get(("phone", "s1")).after == feeds.get(("phone", "s1")).last,
+        not(feeds.get(("phone", "s1")).base),
+        not(feedsResumeFromABase),
         feedsAreCommittedPrefixes,
       })
 }
