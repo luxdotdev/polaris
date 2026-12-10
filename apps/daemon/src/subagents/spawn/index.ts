@@ -13,11 +13,11 @@ import { Effect, Match, Option, Result, Schema, Semaphore } from "effect";
 import type { Dispatch } from "../../engine/dispatch.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../../store/model.ts";
-import type { SubagentInput } from "../../mcp/tools/subagent.ts";
+import { foregroundResponseOverhead, type SubagentInput } from "../../mcp/tools/subagent.ts";
 import { rejection, type McpCallMeta } from "../../mcp/tools/shared.ts";
 import { loadSubagentPairing } from "../../engine/sessionGrantPolicy.ts";
 import { awaitForegroundReports } from "../delivery/index.ts";
-import type { SubagentRoute } from "./routing.ts";
+import type { SubagentRouting } from "./routing.ts";
 
 export const subagentDepth = () =>
   rejection(
@@ -118,7 +118,7 @@ const prepareStart = (
   context: StartContext & { readonly parentTurnId: TurnId },
   entry: Entry,
   model: ReadModel,
-  selected: Effect.Success<ReturnType<SubagentRoute>>,
+  selected: Effect.Success<ReturnType<SubagentRouting["select"]>>,
   id: ReturnType<typeof startIdentity>
 ) => {
   const taken = new Set(childrenOf(model, context.parent.id).map(({ link }) => link.name));
@@ -129,14 +129,11 @@ const prepareStart = (
     entry.name ??
     firstFreeName(shortName(selected.model.id), new Set([...taken, ...context.reserved]));
 
-  const parentWorktree =
-    context.parent.worktreeId === null ? undefined : model.worktrees.get(context.parent.worktreeId);
-
   const placement =
     entry.worktree === true
       ? SessionPlacement.cases.NewWorktree.make({
           branch: `polaris/subagent-${id.sessionId.slice("session_".length)}`,
-          baseRef: parentWorktree?.head ?? null,
+          baseRef: null,
         })
       : SessionPlacement.cases.InPlace.make({});
 
@@ -186,7 +183,7 @@ const startFailed = (entry: Entry, name: string, harness: string, reason: string
         "Resolve the reported problem and retry only the work that did not start."
       );
 
-const planOne = (route: SubagentRoute) =>
+const planOne = (route: SubagentRouting["select"]) =>
   Effect.fnUntraced(function* (model: ReadModel, ctx: StartContext, entry: Entry, index: number) {
     const id = startIdentity(ctx.callId, index);
     const existing = model.sessions.get(id.sessionId)?.session.subagent;
@@ -285,7 +282,7 @@ const startAll = (
             new ConstellationFinding({
               code: finding.code,
               fix: finding.fix,
-              message: `${label}: ${finding.message}`,
+              message: `${label}: ${finding.message.length > 600 ? `${finding.message.slice(0, 599)}…` : finding.message}`,
             })
           );
         }
@@ -294,7 +291,11 @@ const startAll = (
     return { started, findings };
   });
 
-const controlChild = (store: EventStore["Service"], dispatch: Dispatch) =>
+const controlChild = (
+  store: EventStore["Service"],
+  dispatch: Dispatch,
+  checkFollowUp: SubagentRouting["checkFollowUp"]
+) =>
   Effect.fnUntraced(function* (parent: AgentSession, input: Control, commandId: CommandId) {
     const send = "send" in input;
     const name = send ? input.send.to : input.stop.to;
@@ -321,6 +322,8 @@ const controlChild = (store: EventStore["Service"], dispatch: Dispatch) =>
 
     if (!send && (record === undefined || workingTurn(record) === undefined))
       return `${name} isn't running.\nUse subagent send to give it more work.`;
+
+    if (send) yield* checkFollowUp(child.session, parent.permissionMode, name);
 
     const ack = yield* dispatch({
       commandId,
@@ -357,11 +360,11 @@ const controlChild = (store: EventStore["Service"], dispatch: Dispatch) =>
 export const subagentSessions = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   dispatch: Dispatch,
-  route: SubagentRoute
+  routing: SubagentRouting
 ) {
   const gate = yield* Semaphore.make(1);
-  const start = startAll(planOne(route), startOne(store, dispatch), gate);
-  const control = controlChild(store, dispatch);
+  const start = startAll(planOne(routing.select), startOne(store, dispatch), gate);
+  const control = controlChild(store, dispatch, routing.checkFollowUp);
 
   return Effect.fnUntraced(function* (
     caller: SessionId,
@@ -393,7 +396,12 @@ export const subagentSessions = Effect.fnUntraced(function* (
     const foreground =
       input.background || outcome.started.length === 0
         ? null
-        : yield* awaitForegroundReports(parent.id, outcome.started).pipe(
+        : yield* awaitForegroundReports(
+            parent.id,
+            outcome.started,
+            undefined,
+            foregroundResponseOverhead(outcome.started, outcome.findings)
+          ).pipe(
             Effect.provideService(EventStore, store),
             Effect.catchTag("ServiceError", (error) =>
               Effect.logWarning("Couldn't wait for Subagent reports", error).pipe(Effect.as(null))
