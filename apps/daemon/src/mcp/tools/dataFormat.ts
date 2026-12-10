@@ -1,7 +1,7 @@
 /** Text-first Data output; the JSON view uses the same sanitized, clipped values. */
 import { homedir } from "node:os";
 import { stripVTControlCharacters } from "node:util";
-import { Array as Arrays, Match, Option, Schema, Predicate, Redacted } from "effect";
+import { Array as Arrays, Match, Schema, Predicate, Redacted } from "effect";
 import {
   DataValueTags,
   scrubCredentials,
@@ -13,6 +13,7 @@ import {
   type TableDetail,
 } from "@polaris/protocol";
 import { redactText } from "@polaris/client/redact";
+import { maskJsonCredentials } from "../../data/jsonCredentials.ts";
 import { credentialHead } from "../../secrets/credentialNames.ts";
 
 export const DATA_TEXT_LIMIT = 16_000;
@@ -75,37 +76,9 @@ const isSensitive = (key: string, known: Known) => {
   );
 };
 
-/** `value` with everything under a sensitive key, of any type, replaced by `[redacted]`. */
-const maskSensitive = (value: Schema.Json, known: Known): Schema.Json => {
-  if (Arrays.isArray<Schema.Json>(value)) return value.map((item) => maskSensitive(item, known));
-
-  if (
-    value === null ||
-    Predicate.isString(value) ||
-    Predicate.isNumber(value) ||
-    Predicate.isBoolean(value)
-  )
-    return value;
-
-  return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [
-      k,
-      isSensitive(k, known) ? "[redacted]" : maskSensitive(v, known),
-    ])
-  );
-};
-
-const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
-
+// A sensitive key re-serializes the text, so an earlier duplicate key's value is dropped too.
 const jsonText = (text: string, known: Known) =>
-  parseJson(text).pipe(
-    Option.map((parsed) => {
-      const masked = maskSensitive(parsed, known);
-
-      return JSON.stringify(masked) === JSON.stringify(parsed) ? text : JSON.stringify(masked);
-    }),
-    Option.getOrElse(() => text)
-  );
+  maskJsonCredentials(text, (key) => isSensitive(key, known));
 
 type DataCell = Schema.Json;
 

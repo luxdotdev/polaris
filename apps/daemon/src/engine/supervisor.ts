@@ -4,11 +4,14 @@
  * and session machine inputs.
  */
 import {
+  ApprovalQuestion,
   ApprovalRequest,
   type Attachment,
+  BackgroundTask,
   Compaction,
   DomainEvent,
   NotFound,
+  QuestionOption,
   type SessionId,
   Subagent,
   type TurnId,
@@ -106,6 +109,18 @@ const make = (
   const redactText = secrets.files.redactText;
   const deltas = secrets.files.deltas;
   const redactNullable = (text: string | null) => (text === null ? null : redactText(text));
+
+  // Option labels stay as given: an answer names the label the Harness offered.
+  const redactQuestion = (question: ApprovalQuestion) =>
+    new ApprovalQuestion({
+      header: redactText(question.header),
+      question: redactText(question.question),
+      options: question.options.map(
+        ({ label, description }) =>
+          new QuestionOption({ label, description: redactNullable(description) })
+      ),
+      multiSelect: question.multiSelect,
+    });
 
   /** True when the policy answered the request itself, on the session's live Harness. */
   const answeredByPolicy = (
@@ -353,7 +368,7 @@ const make = (
                     title: redactText(e.title),
                     detail: redactNullable(e.detail),
                     options: [...e.options],
-                    questions: [...(e.questions ?? [])],
+                    questions: (e.questions ?? []).map(redactQuestion),
                     openedAt: at,
                   }),
                 })
@@ -365,7 +380,10 @@ const make = (
       BackgroundTasksChanged: (e) =>
         rt.signal(sessionId, {
           type: "harness.backgroundTasksChanged",
-          tasks: e.tasks,
+          tasks: e.tasks.map(
+            ({ id, kind, description }) =>
+              new BackgroundTask({ id, kind, description: redactText(description) })
+          ),
           reportsPending: e.reportsPending ?? false,
         }),
       SubagentStarted: (e) =>
@@ -376,7 +394,7 @@ const make = (
             sessionId,
             turnId: e.turnId,
             parentItemId: e.parentItemId,
-            title: e.title,
+            title: redactText(e.title),
             agent: e.agent,
             model: e.model,
             background: e.background ?? null,
@@ -390,17 +408,22 @@ const make = (
           type: "harness.subagentEnded",
           subagentId: e.subagentId,
           status: e.status,
-          report: e.report ?? null,
+          report: redactNullable(e.report ?? null),
           at,
         }),
-      TitleSuggested: (e) =>
-        rt.recordFor(sessionId, (record) =>
-          record.titleLocked || record.session.title === e.title
+      TitleSuggested: (e) => {
+        const title = redactText(e.title);
+
+        return rt.recordFor(sessionId, (record) =>
+          record.titleLocked || record.session.title === title
             ? []
-            : [DomainEvent.cases.SessionRenamed.make({ sessionId, title: e.title })]
-        ),
+            : [DomainEvent.cases.SessionRenamed.make({ sessionId, title })]
+        );
+      },
       ReplySuggested: (e) =>
-        rt.recordFor(sessionId, (record) => suggestReply(record, e.turnId, e.text, "harness")),
+        rt.recordFor(sessionId, (record) =>
+          suggestReply(record, e.turnId, redactText(e.text), "harness")
+        ),
       ContextUsed: (e) =>
         rt.recordFor(sessionId, (record) => {
           const usage = contextUsageOf(e, record.session.contextUsage);
@@ -615,7 +638,12 @@ const make = (
       const errorRecorded =
         error !== null && working !== undefined && (yield* harnessRecordedError(store, working.id));
 
-      yield* rt.signal(sessionId, { type: "harness.exited", error, errorRecorded, at });
+      yield* rt.signal(sessionId, {
+        type: "harness.exited",
+        error: redactNullable(error),
+        errorRecorded,
+        at,
+      });
     });
 
   const deliverTurn = (input: TurnToRun): Effect.Effect<boolean, ServiceError> =>

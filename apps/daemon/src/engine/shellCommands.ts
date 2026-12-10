@@ -12,6 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import type { ShellCommandRun } from "../harness/HarnessDriver.ts";
+import { liveRedaction } from "../secrets/liveRedaction.ts";
 import { childEnv, repositoryEnv } from "../service/childEnv.ts";
 import type { ServiceError } from "../services.ts";
 import { LiveItem } from "../store/EventStore.ts";
@@ -55,17 +56,29 @@ const failureOf = (exit: ShellExit): string | null => {
 const shownOutput = (exit: ShellExit, failure: string | null) =>
   failure === null ? exit.output : [exit.output.trimEnd(), `Command ${failure}`].join("\n").trim();
 
+/** The user's item, with live Secret Request values redacted from its text as it is recorded. */
 const commandItem = (
   turnId: TurnId,
-  fields: { command: string; cwd: string; startedAt: string; output: string },
+  {
+    command,
+    cwd,
+    startedAt,
+    output,
+  }: { command: string; cwd: string; startedAt: string; output: string },
   end: { exitCode: number | null; status: "running" | "completed" | "failed" }
-) =>
-  TurnItem.cases.CommandExecution.make({
+) => {
+  const text = liveRedaction()?.text ?? ((value: string) => value);
+
+  return TurnItem.cases.CommandExecution.make({
     id: shellItemId(turnId),
-    ...fields,
+    command: text(command),
+    cwd: text(cwd),
+    startedAt,
+    output: text(output),
     ...end,
     origin: "user",
   });
+};
 
 /** The session's command from now until `endShellJob`; Interrupt and steers reach it from here. */
 export const beginShellJob = (rt: Runtime, sessionId: SessionId, turnId: TurnId): ShellJob => {

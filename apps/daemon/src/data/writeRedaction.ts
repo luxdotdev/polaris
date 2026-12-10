@@ -1,8 +1,9 @@
 /** Credential bindings are scrubbed before the approval is persisted, using the server's lexical mode. */
-import { scrubDataValue, type DataValue } from "@polaris/protocol";
-import { Match, type Redacted } from "effect";
+import { DataValueTags, scrubDataValue, type DataValue } from "@polaris/protocol";
+import { Match, Predicate, type Redacted } from "effect";
 import { credentialName } from "../secrets/credentialNames.ts";
 import type { LexicalMode } from "./guard.ts";
+import { maskJsonCredentials } from "./jsonCredentials.ts";
 import { sqlTokens, topLevel, type writePlan } from "./writeSql.ts";
 
 const credentialWord =
@@ -10,6 +11,21 @@ const credentialWord =
 
 /** Substring matches keep writes fail-closed for names like `usertoken`; key parts add `pwd`, `pin`, `otp`. */
 export const credentialColumn = (name: string) => credentialWord.test(name) || credentialName(name);
+
+/** A table named like a credential (`api_tokens`, `secrets`): every value written to it is hidden. */
+export const credentialTable = (name: string) => credentialWord.test(name);
+
+/** A value scrubbed of known credentials, and a Json value of everything under credential keys. */
+export const scrubWriteValue = (
+  value: DataValue,
+  known: ReadonlyArray<Redacted.Redacted<string>>
+): DataValue => {
+  const scrubbed = scrubDataValue(value, known);
+
+  return Predicate.isTagged(scrubbed, "Json")
+    ? DataValueTags.cases.Json.make({ text: maskJsonCredentials(scrubbed.text, credentialColumn) })
+    : scrubbed;
+};
 
 type Tokens = ReturnType<typeof sqlTokens>;
 
@@ -70,7 +86,9 @@ function tupleRanges(assignment: Tokens): Array<Range> | undefined {
   )
     return value.length ? [span(value)] : undefined;
 
-  return values.filter((_, i) => namesCredential(columns[i]!)).map(span);
+  return values
+    .filter((item, i) => namesCredential(columns[i]!) || namesCredential(item))
+    .map(span);
 }
 
 /** Tracks bracket and CASE nesting; AND and OR split a WHERE clause only outside both. */
@@ -200,7 +218,7 @@ function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
     if (close < 0 || values.length !== columns.length) return undefined;
 
     for (const [column, value] of values.entries())
-      if (value.length && namesCredential(columns[column]!)) {
+      if (value.length && (namesCredential(columns[column]!) || namesCredential(value))) {
         const range = span(value);
         ranges.push({ start: range.start + plan.targetEnd, end: range.end + plan.targetEnd });
       }
@@ -220,9 +238,9 @@ export function writeParams(
   const tokens = sqlTokens(plan.sql, mode);
   const sensitive = new Set<number>();
   // A table that names a credential (`api_tokens`, `secrets`) hides every binding.
-  const credentialTable = plan.target !== undefined && credentialWord.test(plan.target.table);
+  const hidden = plan.target !== undefined && credentialTable(plan.target.table);
 
-  const ranges = credentialTable
+  const ranges = hidden
     ? undefined
     : Match.value(plan.keyword).pipe(
         Match.when("UPDATE", () => assignmentRanges(plan, mode)),
@@ -238,5 +256,18 @@ export function writeParams(
     )
       sensitive.add(token.index);
 
-  return params.map((value, i) => (sensitive.has(i) ? "[redacted]" : scrubDataValue(value, known)));
+  return params.map((value, i) =>
+    sensitive.has(i) ? "[redacted]" : scrubWriteValue(value, known)
+  );
+}
+
+/** A read's params for the Query Log: all hidden when any word of the SQL names a credential. */
+export function readParams(
+  sql: string,
+  params: ReadonlyArray<DataValue>,
+  known: ReadonlyArray<Redacted.Redacted<string>>
+) {
+  const named = sql.split(/[^\p{L}\p{N}_]+/u).some((word) => word !== "" && credentialColumn(word));
+
+  return params.map((value) => (named ? "[redacted]" : scrubWriteValue(value, known)));
 }

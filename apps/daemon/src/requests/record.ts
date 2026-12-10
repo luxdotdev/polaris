@@ -9,7 +9,8 @@ import {
   type SendOutcome,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import { pendingTail, redactDeep } from "../secrets/redaction.ts";
+import { pendingTail, redactDeep, type TextRedaction } from "../secrets/redaction.ts";
+import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
 import { maskDecoded, scrubBody, scrubPath } from "./scrub.ts";
@@ -136,8 +137,16 @@ export const secretPatterns = (secrets: ReadonlyArray<string>): ReadonlyArray<Re
 
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
-/** Resolved secrets become the mask; then the trace redactor's URL and header-name rules run. */
-export const masker = (secrets: ReadonlyArray<string>): Masker => {
+const NOTHING: ViewMatchers = { pattern: /(?!)/g, holdsSecret: () => false };
+
+/**
+ * Resolved secrets become the mask, also when quoted, escaped or dumped; then `live` (the Host's
+ * live Secret Request values) and the trace redactor's URL and header-name rules run.
+ */
+export const masker = (
+  secrets: ReadonlyArray<string>,
+  live: TextRedaction | null = null
+): Masker => {
   const patterns = secretPatterns(secrets);
 
   const replaced = (value: string) =>
@@ -145,8 +154,17 @@ export const masker = (secrets: ReadonlyArray<string>): Masker => {
 
   const holdsSecret = (decoded: string) => patterns.some((pattern) => decoded.search(pattern) >= 0);
 
-  const text = (value: string) =>
-    patterns.length === 0 ? value : maskDecoded(replaced(value), holdsSecret, MASK);
+  const views: ViewMatchers = {
+    pattern: new RegExp(patterns.map((pattern) => pattern.source).join("|") || "(?!)", "g"),
+    holdsSecret,
+  };
+
+  const own = (value: string) =>
+    patterns.length === 0
+      ? value
+      : redactViews(maskDecoded(replaced(value), holdsSecret, MASK), views, NOTHING, MASK);
+
+  const text = (value: string) => (live === null ? own(value) : live.text(own(value)));
 
   const body = (value: string) => {
     const masked = text(value);
@@ -162,7 +180,12 @@ export const masker = (secrets: ReadonlyArray<string>): Masker => {
     );
   };
 
-  const forms = [...new Set(secrets.flatMap((s) => [...enumeratedForms(s), ...base64Forms(s)]))];
+  const forms = [
+    ...new Set([
+      ...secrets.flatMap((s) => [...enumeratedForms(s), ...base64Forms(s)]),
+      ...(live?.forms ?? []),
+    ]),
+  ];
 
   const truncatedBody = (value: string) => {
     const masked = body(value);

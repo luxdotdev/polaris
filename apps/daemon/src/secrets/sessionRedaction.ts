@@ -39,9 +39,17 @@ const boundedSourceOf = (secret: string) =>
     ? sourceOf(secret)
     : `${BEFORE}(?:${sourceOf(secret)})(?!${WORD})`;
 
+/** A secret as shells and reprs quote it: `printf %q`, `declare -p`, and quote splices. */
+const quotedForms = (secret: string) => [
+  secret.replace(/[^\w@%+=:,./-]/g, "\\$&"),
+  secret.replace(/[$"\\`]/g, "\\$&"),
+  ...["'\\''", `'"'"'`, "''", "\\'"].map((quote) => secret.replaceAll("'", quote)),
+];
+
 /** The literal forms a streamed tail may be the start of. */
 const formsOf = (secret: string) => [
   ...textForms([secret]),
+  ...quotedForms(secret),
   ...base64Forms(secret),
   ...enumeratedForms(secret),
   ...(secret.length >= MIN_SUBSTRING_LENGTH ? hexForms(secret) : []),
