@@ -104,6 +104,7 @@ const make = (
   // A live secret printed by a command never reaches the log or a Client (ADR 0089).
   const redact = secrets.files.redact;
   const redactText = secrets.files.redactText;
+  const deltas = secrets.files.deltas;
   const redactNullable = (text: string | null) => (text === null ? null : redactText(text));
 
   /** True when the policy answered the request itself, on the session's live Harness. */
@@ -260,13 +261,18 @@ const make = (
         return;
     }
 
+    const stream = [sessionId, event.turnId, event.itemId, event.field, event.subagentId ?? ""];
+    const text = deltas.push(stream, event.text);
+
+    if (text === "") return;
+
     yield* store.publishEphemeral(
       LiveItem.Delta({
         sessionId,
         turnId: event.turnId,
         itemId: event.itemId,
         field: event.field,
-        text: redactText(event.text),
+        text,
         subagentId: event.subagentId ?? null,
       })
     );
@@ -449,6 +455,8 @@ const make = (
     event: HarnessEventOf<"ItemCompleted">
   ) {
     progress.get(sessionId)?.delete(event.item.id);
+    // Its held delta tail is dropped: the completed item carries the full, redacted text.
+    deltas.end([sessionId, event.turnId, event.item.id]);
 
     const fromWatch =
       TurnItem.guards.AssistantMessage(event.item) &&
@@ -530,6 +538,7 @@ const make = (
     Effect.gen(function* () {
       rt.dropProgress(sessionId, event.turnId);
       patchBudgets.end(`${sessionId}:${event.turnId}`);
+      deltas.end([sessionId, event.turnId]);
       const after = yield* rt.capture(sessionId, event.turnId, "after");
 
       const limit = yield* limitOf(sessionId, event, at);
@@ -594,6 +603,7 @@ const make = (
   const onExited = (sessionId: SessionId, entry: EventSource, error: string | null, at: string) =>
     Effect.gen(function* () {
       entry.stopping = true;
+      deltas.end([sessionId]);
 
       if (live.get(sessionId) === entry) live.delete(sessionId);
       rt.dropProgress(sessionId);

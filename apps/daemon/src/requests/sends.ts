@@ -45,7 +45,7 @@ const pending = (
     write: isWriteMethod(prepared.request.method),
     origin,
     url: mask.url(prepared.request.url),
-    path: mask.text(path),
+    path: mask.path(path),
     variables: prepared.variables,
     ...(prepared.bodyFile === undefined ? undefined : { bodyFile: prepared.bodyFile }),
     by,

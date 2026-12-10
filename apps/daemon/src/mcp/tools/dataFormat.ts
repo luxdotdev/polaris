@@ -12,10 +12,9 @@ import {
   type QueryResult,
   type TableDetail,
 } from "@polaris/protocol";
+import { credentialHead } from "../../secrets/credentialNames.ts";
 
 export const DATA_TEXT_LIMIT = 16_000;
-
-const sensitive = /^(password|passwd|secret|token|api_key)$/i;
 
 type Known = ReadonlyArray<Redacted.Redacted<string>>;
 
@@ -66,8 +65,8 @@ const isSensitive = (key: string, known: Known) => {
   const stripped = stripControls(key);
 
   return (
-    sensitive.test(key) ||
-    sensitive.test(stripped) ||
+    credentialHead(key) ||
+    credentialHead(stripped) ||
     safeDataText(key, known) !== safeDataText(key)
   );
 };
@@ -126,7 +125,7 @@ export const dataValue = (
           safeDataText(jsonText(v.text, known), known).replace(
             /("(?:\\.|[^"\\])*")(\s*:\s*)("(?:\\.|[^"\\])*")/g,
             (entry, key: string, separator: string) =>
-              sensitive.test(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String))(key))
+              credentialHead(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String))(key))
                 ? `${key}${separator}"[redacted]"`
                 : entry
           )

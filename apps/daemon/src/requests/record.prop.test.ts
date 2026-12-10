@@ -283,3 +283,155 @@ test("record-masks-nothing-ordinary", () => {
   expect(record.statusText).toBe("OK");
   expect(record.requestHeaders).toEqual(facts.headers);
 });
+
+test("record-reencoded-and-escaped-echoes-masked (V-228)", () => {
+  const s = "pa'ss!w*rd(1)é/x y";
+  const mask = masker([s]);
+
+  const strict = encodeURIComponent(s).replace(
+    /[!'()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+
+  const asciiJson = JSON.stringify(s).replace(
+    /[\u0080-\uffff]/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
+
+  const echoes = {
+    "RFC 3986 strict": `q=${strict}`,
+    "WHATWG URL query": new URL(`https://h/?q=${s}`).search,
+    "double-encoded": encodeURIComponent(encodeURIComponent(s)),
+    "html entities": `<p>pa&#39;ss!w*rd(1)&#xe9;/x y</p>`,
+    "json ensure_ascii (truncated)": `{"echo":${asciiJson},"more":"aaaa`,
+    "json in NDJSON": `{"a":${asciiJson}}\n{"b":1}`,
+  };
+
+  for (const [name, echo] of Object.entries(echoes)) {
+    expect(mask.body(echo).includes(MASK), name).toBe(true);
+    expect(mask.body(echo), name).not.toContain("w*rd");
+    expect(mask.body(echo), name).not.toContain("w%2A");
+  }
+
+  const [location] = mask.headers([{ name: "Location", value: `/cb?t=${strict}` }]);
+  expect(location!.value).toBe(`/cb?t=${MASK}`);
+});
+
+test("record-overlapping-secrets-mask-the-longest-whole", () => {
+  expect(masker(["xab-1", "ab-1cdef9"]).text("xab-1cdef9")).toBe(`x${MASK}`);
+});
+
+test("record-masking-stays-fast-for-a-secret-full-of-escape-characters", () => {
+  const s = `${"\\".repeat(24)}y`;
+  const started = performance.now();
+  const out = masker([s]).body(`${"\\".repeat(20_000)}${s}`);
+
+  expect(out.endsWith(MASK)).toBe(true);
+  expect(performance.now() - started).toBeLessThan(1500);
+});
+
+test("record-escape-heavy-secret-still-masked-in-whole-value-forms", () => {
+  const s = "a%b\\c&d'e%f";
+  const mask = masker([s]);
+
+  const echoes = [
+    encodeURIComponent(encodeURIComponent(s)),
+    s.replaceAll("&", "&amp;").replaceAll("'", "&#39;"),
+    JSON.stringify(s).slice(1, -1),
+    encodeURIComponent(s).replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+  ];
+
+  for (const echo of echoes) expect(mask.body(`<${echo}>`), echo).toBe(`<${MASK}>`);
+});
+
+test("record-undeclared-credentials-redacted-by-shape (V-207, V-236)", () => {
+  const ghp = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+  const live = "sk_live_51Habcdefghijklmnop";
+  const google = "AIzaSyA1234567890abcdefghijklmnopqrstu";
+  const pat = "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz";
+
+  const record = sendRecord(
+    {
+      ...baseFacts(),
+      url: `https://api.test/v1/${ghp}/repos?page=2`,
+      headers: [{ name: "X-Debug", value: `key ${live}` }],
+      body: JSON.stringify({ access_token: "at-0123456789abcdef", note: `use ${google}` }),
+      response: {
+        ...baseFacts().response!,
+        headers: [{ name: "X-Echo", value: pat }],
+        body: `{"refresh_token":"rt-0123456789abcdef","n":1}\n{"k":"${live}"}`,
+      },
+    },
+    masker([])
+  );
+
+  const stored = JSON.stringify(record);
+
+  for (const leak of [ghp, live, google, pat, "at-0123456789abcdef", "rt-0123456789abcdef"])
+    expect(stored, leak).not.toContain(leak);
+
+  expect(record.url).toBe("https://api.test/v1/[redacted]/repos?page=2");
+  expect(JSON.parse(record.requestBody!)).toEqual({
+    access_token: "[redacted]",
+    note: "use [redacted]",
+  });
+  expect(stored).toContain("page=2");
+});
+
+test("record-mixed-percent-and-enclosing-base64-masked (V-232)", () => {
+  const s = "s3c/a+b!1";
+  const heavy = "a%b\\c&d'e%f";
+  const mask = masker([s, heavy, "hunter2"]);
+
+  const echoes = [
+    "s3c%2fa%2Bb!1",
+    "h%75nter2",
+    Buffer.from(`prefix:${s}:suffix`).toString("base64"),
+    Buffer.from(`xx${s}yy`).toString("base64url"),
+    encodeURIComponent(heavy).replace("%25", "%25".toLowerCase()).replace("%5C", "%5c"),
+    `a%25b%5Cc%26d'e%f`,
+  ];
+
+  for (const echo of echoes) {
+    const out = mask.body(`echo ${echo} end`);
+    expect(out, echo).toBe(`echo ${MASK} end`);
+  }
+
+  expect(mask.body("plain cHJlZml4OnN1ZmZpeA== a%20b")).toBe("plain cHJlZml4OnN1ZmZpeA== a%20b");
+});
+
+test("record-decoded-masking-stays-linear-on-long-lines", () => {
+  const line = `${"a%".repeat(200_000)}${"Q".repeat(200_000)}`;
+  const started = performance.now();
+
+  expect(masker(["hunter2"]).body(line)).toBe(line);
+  expect(performance.now() - started).toBeLessThan(1500);
+});
+
+test("record-shape-redaction-has-no-parser-gaps", () => {
+  const ghp = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+  const mask = masker([]);
+
+  expect(mask.body(`{"access_token":"at-0123456789abcdef","access_token":""}`)).not.toContain(
+    "at-0123456789abcdef"
+  );
+  expect(mask.url(`https://api.test\\v1\\${ghp}\\repos`)).not.toContain(ghp);
+  expect(mask.url(`https://api.test/v1%2F${ghp}`)).not.toContain(ghp);
+  // A partial match keeps the rest of the segment, so an approval still shows the action.
+  expect(mask.path("/v1/delete;token=abcdef0123456789")).toBe("/v1/delete;token=[redacted]");
+  // A partial match in the raw segment doesn't stop the decoded form from being checked.
+  expect(mask.path(`/v1/token=abcdef0123456789;k=${ghp.replace("_", "%5F")}`)).not.toContain(
+    "abcdefghijklmnop"
+  );
+});
+
+test("record-decoding-reads-unaligned-base64-and-literal-unicode", () => {
+  const s = "héllo-s3cr3t";
+  const mask = masker([s]);
+  const unaligned = `xyz${Buffer.from(`ab${s}cd`).toString("base64")}`;
+
+  expect(mask.body(`v ${unaligned} w`)).toBe(`v ${MASK} w`);
+  // An escape-heavy secret skips the per-character pattern, so only the decode pass sees this.
+  const heavy = "é%b\\c&d%e";
+  expect(masker([heavy]).body("v é%25b%5Cc%26d%25e w")).toBe(`v ${MASK} w`);
+});

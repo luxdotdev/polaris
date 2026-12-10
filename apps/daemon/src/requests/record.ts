@@ -11,13 +11,16 @@ import {
 import { Option, Schema } from "effect";
 import { redactDeep } from "../secrets/redaction.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
-import { MASK, maskSecrets } from "./format/index.ts";
+import { MASK } from "./format/index.ts";
+import { maskDecoded, scrubBody, scrubPath } from "./scrub.ts";
 import type { WireResponse } from "./transmit.ts";
 
 export interface Masker {
   readonly text: (text: string) => string;
   readonly url: (url: string) => string;
   readonly headers: (headers: ReadonlyArray<HttpHeader>) => HttpHeader[];
+  /** A URL path, with segments that look like credentials replaced. */
+  readonly path: (path: string) => string;
   /** A body: its text masked, and, when it is JSON, its decoded strings too. */
   readonly body: (body: string) => string;
 }
@@ -29,38 +32,118 @@ const base64Forms = (secret: string) => {
   return [standard, standard.replace(/=+$/, ""), url];
 };
 
-const percentForms = (secret: string) => {
-  const component = encodeURIComponent(secret);
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-  return [
-    component,
-    component.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
-    component.replace(/%20/g, "+"),
-    encodeURI(secret),
+/** `n` as `width` hex digits, each letter in either case. */
+const hex = (n: number, width: number) =>
+  n
+    .toString(16)
+    .padStart(width, "0")
+    .split("")
+    .map((digit) => (/[a-f]/.test(digit) ? `[${digit}${digit.toUpperCase()}]` : digit))
+    .join("");
+
+const NAMED_ENTITIES = new Map([
+  ["'", "&apos;"],
+  ['"', "&quot;"],
+  ["&", "&amp;"],
+  ["<", "&lt;"],
+  [">", "&gt;"],
+]);
+
+/** Every way one character may be written: literal, percent (once or twice), JSON or HTML escaped. */
+const characterPattern = (char: string) => {
+  const point = char.codePointAt(0) ?? 0;
+  const json = JSON.stringify(char).slice(1, -1);
+  const units = Array.from({ length: char.length }, (_, i) => char.charCodeAt(i));
+
+  const forms = [
+    escapeRegExp(char),
+    [...Buffer.from(char, "utf8")].map((byte) => `%(?:25)?${hex(byte, 2)}`).join(""),
+    units.map((unit) => `\\\\u${hex(unit, 4)}`).join(""),
+    `&#0*${point};`,
+    `&#[xX]0*${hex(point, 1)};`,
+    ...(json.length === 2 ? [escapeRegExp(json)] : []),
+    ...(char === "/" ? ["\\\\/"] : []),
+    ...(char === " " ? ["\\+"] : []),
+    ...(NAMED_ENTITIES.has(char) ? [NAMED_ENTITIES.get(char)] : []),
   ];
+
+  return `(?:${forms.join("|")})`;
 };
 
-/** Each secret as it may reach the wire or an echo: raw, percent-encoded, JSON-escaped, base64. */
-export const secretForms = (secrets: ReadonlyArray<string>) => [
-  ...new Set(
-    secrets
-      .filter((secret) => secret !== "")
-      .flatMap((secret) => [
-        secret,
-        ...percentForms(secret),
-        JSON.stringify(secret).slice(1, -1),
-        JSON.stringify(secret).slice(1, -1).replaceAll("/", "\\/"),
-        ...base64Forms(secret),
-      ])
-  ),
+/** Characters with a form that starts like another's, so each one multiplies backtracking. */
+const AMBIGUOUS = /[%\\&]/g;
+
+const MAX_AMBIGUOUS = 3;
+
+const strictPercent = (text: string) =>
+  encodeURIComponent(text).replace(
+    /[!'()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+
+const unicodeEscape = (unit: string) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`;
+
+const jsonForm = (text: string) => JSON.stringify(text).slice(1, -1);
+
+const htmlForms = (text: string) => [
+  Array.from(text, (char) => `&#${char.codePointAt(0)};`).join(""),
+  Array.from(text, (char) => `&#x${char.codePointAt(0)?.toString(16)};`).join(""),
+  Array.from(text, (char) => NAMED_ENTITIES.get(char) ?? char).join(""),
+  text.replaceAll("&", "&amp;").replaceAll("'", "&#39;").replaceAll('"', "&#34;"),
 ];
+
+/** Whole-value forms, for a secret too ambiguous for the per-character pattern. */
+const enumeratedForms = (secret: string) => {
+  const percent = [encodeURIComponent(secret), strictPercent(secret), encodeURI(secret)];
+  const json = jsonForm(secret);
+
+  return [secret, ...percent, ...percent.map(encodeURIComponent)]
+    .flatMap((form) => [
+      form,
+      form.replace(/%20/g, "+"),
+      form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+    ])
+    .concat(json, json.replaceAll("/", "\\/"), json.replace(/[\u0080-\uffff]/g, unicodeEscape))
+    .concat(htmlForms(secret));
+};
+
+/** One secret as it may reach the wire or an echo, matched in linear time. */
+const onePattern = (secret: string) => {
+  const literal = [...new Set(base64Forms(secret))].map(escapeRegExp);
+
+  // Whole code points, so a character outside the BMP keeps both its UTF-16 units together.
+  const characters =
+    (secret.match(AMBIGUOUS)?.length ?? 0) <= MAX_AMBIGUOUS
+      ? [Array.from(secret, characterPattern).join("")]
+      : [...new Set(enumeratedForms(secret))].map(escapeRegExp);
+
+  return new RegExp([...characters, ...literal].join("|"), "g");
+};
+
+/**
+ * Patterns for every secret, longest first: any mix of literal, percent-encoded, JSON- or
+ * HTML-escaped characters, or the whole value in base64. Applied in order, like the old split.
+ */
+export const secretPatterns = (secrets: ReadonlyArray<string>): ReadonlyArray<RegExp> =>
+  [...new Set(secrets.filter((secret) => secret !== ""))]
+    .sort((a, b) => b.length - a.length)
+    .map(onePattern);
 
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
 /** Resolved secrets become the mask; then the trace redactor's URL and header-name rules run. */
 export const masker = (secrets: ReadonlyArray<string>): Masker => {
-  const forms = secretForms(secrets);
-  const text = (value: string) => maskSecrets(value, forms);
+  const patterns = secretPatterns(secrets);
+
+  const replaced = (value: string) =>
+    patterns.reduce((out, pattern) => out.replace(pattern, MASK), value);
+
+  const holdsSecret = (decoded: string) => patterns.some((pattern) => decoded.search(pattern) >= 0);
+
+  const text = (value: string) =>
+    patterns.length === 0 ? value : maskDecoded(replaced(value), holdsSecret, MASK);
 
   const body = (value: string) => {
     const masked = text(value);
@@ -71,17 +154,19 @@ export const masker = (secrets: ReadonlyArray<string>): Masker => {
 
         return JSON.stringify(deep) === JSON.stringify(parsed) ? masked : JSON.stringify(deep);
       }),
-      Option.getOrElse(() => masked)
+      Option.getOrElse(() => masked),
+      scrubBody
     );
   };
 
   return {
     text,
-    url: (url) => redactUrls(text(url)),
+    url: (url) => redactUrls(scrubPath(text(url))),
+    path: (path) => scrubPath(text(path)),
     headers: (headers) =>
       headers.map(({ name, value }) => ({
-        name: text(name),
-        value: sensitive(name) && value !== "" ? MASK : text(value),
+        name: redactText(text(name)),
+        value: sensitive(name) && value !== "" ? MASK : redactText(text(value)),
       })),
     body,
   };
@@ -117,7 +202,7 @@ const responseFields = (response: WireResponse | undefined, mask: Masker) => {
 
   return {
     status: response.status,
-    statusText: mask.text(response.statusText),
+    statusText: redactText(mask.text(response.statusText)),
     responseHeaders: mask.headers(response.headers),
     responseBody: mask.body(response.body),
     ...(response.truncated ? { responseBytes: response.bytes } : undefined),

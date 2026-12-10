@@ -196,3 +196,46 @@ test("dataFormat-key-holding-known-secret-masks-value", () => {
     "p[redacted]ord": "[redacted]",
   });
 });
+
+test("dataFormat-credential-names-beyond-five-exact (V-226)", () => {
+  const row = {
+    access_token: "at_aaaaaa",
+    refresh_token: "rt_aaaaaa",
+    client_secret: "cs_aaaaaa",
+    api_token: "tk_aaaaaa",
+    apiKey: "ak_aaaaaa",
+    private_key: "pk_aaaaaa",
+    password_hash: "ph_aaaaaa",
+    pwd: "pw_aaaaaa",
+    otp_seed: "os_aaaaaa",
+    PassWord: "pw_bbbbbb",
+    max_tokens: 7,
+    author: "visible",
+  };
+
+  expect(dataValue(row)).toEqual({
+    ...Object.fromEntries(Object.keys(row).map((key) => [key, "[redacted]"])),
+    max_tokens: 7,
+    author: "visible",
+  });
+});
+
+test("dataFormat-compound-credential-columns (V-233)", () => {
+  const names = [
+    "db_password",
+    "api_key_hash",
+    "refresh_token_enc",
+    "credential",
+    "authorization",
+    "bearer",
+    "X-Api-Key",
+  ];
+
+  const row = Object.fromEntries(names.map((name) => [name, `v_${name}`]));
+
+  expect(dataValue({ ...row, password_reset_at: "2026-01-01", token_count: 3 })).toEqual({
+    ...Object.fromEntries(names.map((name) => [name, "[redacted]"])),
+    password_reset_at: "2026-01-01",
+    token_count: 3,
+  });
+});
