@@ -33,7 +33,6 @@ import {
   gatingCapabilities,
   isHostStreamEvent,
   isSubagentEvent,
-  lastTurn,
   sessionOf,
   type ReadModel,
   type SessionRecord,
@@ -127,7 +126,8 @@ const summaryOf = (
   const fields = {
     session: markedWorker(record.session, workers),
     pendingApprovals: pendingFor(record, capabilities, children),
-    lastTurnPreview: lastTurn(record)?.prompt.slice(0, 140) ?? null,
+    lastTurnPreview:
+      record.turns.findLast((turn) => turn.trigger == null)?.prompt.slice(0, 140) ?? null,
     subagents: [
       ...(subagents ? record.subagents.values() : []),
       ...(withPolarisRoster

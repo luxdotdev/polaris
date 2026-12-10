@@ -17,7 +17,7 @@ import {
   TurnItem,
   TurnTrigger,
 } from "@polaris/protocol";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Predicate, Stream } from "effect";
 import { newTurn } from "../constellation/delivery/turns.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { sessionTools } from "../mcp/sessions/index.ts";
@@ -282,6 +282,15 @@ test("holds the batch to 32 reports and leaves the next receipt for another Turn
       const second = yield* reportTurn(2);
       expectReferences(second, children.slice(32));
       expect(second.prompt).toContain("Report 32");
+
+      const engine = yield* Engine;
+
+      const [snapshot] = yield* engine.subscribeHost(null).pipe(Stream.take(1), Stream.runCollect);
+
+      if (!Predicate.isTagged(snapshot, "Snapshot")) throw new Error("Expected a Host snapshot");
+      const summary = snapshot.sessions.find(({ session }) => session.id === PARENT);
+
+      expect(summary?.lastTurnPreview).toBe(PARENT_PROMPT);
     }).pipe(Effect.provide(testLayer([driver])))
   );
 });
