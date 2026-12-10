@@ -91,7 +91,12 @@ const withComposer = async (
   // A composer opened since is another comment: this one's outcome leaves it alone.
   if (!isOpen(subjectKey, composer)) return done;
 
-  if (done.ok) closeComposer(subjectKey);
+  // Text typed while it sent is a newer comment: a success keeps it open.
+  const unchanged = composerOf(subjectKey)?.text.trim() === composer.text.trim();
+
+  if (done.ok && unchanged) closeComposer(subjectKey);
+  // The draft it was moving is gone once the send succeeded.
+  else if (done.ok) patchComposer(subjectKey, { busy: false, error: null, moving: null });
   else patchComposer(subjectKey, { busy: false, error: done.message });
 
   return done;

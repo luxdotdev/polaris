@@ -2,12 +2,13 @@ import "../../../test/dom.testing.ts";
 import { act as reactAct, cleanup, render } from "@testing-library/react";
 import { Predicate } from "effect";
 import { createElement, useEffect } from "react";
-import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
+import { choice, expect, host, test, type Choice, type DeepReadonly } from "@anomaly/tear/mbt";
 import type { RequestOutput, Result } from "../../../../shared/api.ts";
 import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import {
   type CommentDraft,
+  commentDraftOf,
   discardCommentDraft,
   type DraftAnchor,
   editCommentDraft,
@@ -46,7 +47,6 @@ interface SessionCommentsApp {
   nextText: number;
   nextPostId: number;
   draft: CommentDraft | undefined;
-  hasDraft: boolean;
   inFlight: PendingPost[];
   succeededBodies: Set<string>;
   duplicateBodies: string[];
@@ -62,9 +62,9 @@ type Act =
 
 type Reply =
   | { kind: "opened"; line: 12 | 20; sameLine: boolean; wasBusy: boolean; keptText: string }
-  | { kind: "edited"; text: string | null }
+  | { kind: "edited"; line: number; text: string | null }
   | { kind: "discarded" }
-  | { kind: "posted"; id: number | null; body: string | null }
+  | { kind: "posted"; id: number | null; line: number; body: string | null }
   | { kind: "answered"; id: number; body: string; ok: boolean }
   | { kind: "stale" };
 
@@ -105,24 +105,35 @@ const flushReact = async () => {
 const lineOf = (draft: CommentDraft): number => draft.anchor.end;
 
 const openDraft = (app: SessionCommentsApp, line: 12 | 20): Reply => {
-  const prev = app.hasDraft ? app.draft : undefined;
+  const prev = commentDraftOf(HOST_KEY, app.sessionId);
   const sameLine = prev !== undefined && lineOf(prev) === line;
   const wasBusy = prev?.busy ?? false;
 
   openCommentDraft(HOST_KEY, app.sessionId, anchorAt(line));
-  app.hasDraft = true;
 
   return { kind: "opened", line, sameLine, wasBusy, keptText: sameLine ? (prev?.text ?? "") : "" };
 };
 
+const editDraft = (app: SessionCommentsApp): Reply => {
+  const current = commentDraftOf(HOST_KEY, app.sessionId);
+
+  if (current === undefined) return { kind: "edited", line: 0, text: null };
+  const text = `c${++app.nextText}`;
+
+  editCommentDraft(HOST_KEY, app.sessionId, text);
+
+  return { kind: "edited", line: lineOf(current), text };
+};
+
 const startPost = (app: SessionCommentsApp): Reply => {
+  const line = commentDraftOf(HOST_KEY, app.sessionId)?.anchor.end ?? 0;
   const beforeCount = app.inFlight.length;
   const done = postCommentDraft(HOST_KEY, app.sessionId);
   const added = app.inFlight.length > beforeCount ? app.inFlight.at(-1) : undefined;
 
   if (added !== undefined) added.done = done;
 
-  return { kind: "posted", id: added?.id ?? null, body: added?.body ?? null };
+  return { kind: "posted", id: added?.id ?? null, line, body: added?.body ?? null };
 };
 
 const answerPost = async (app: SessionCommentsApp, index: number, ok: boolean): Promise<Reply> => {
@@ -155,7 +166,6 @@ const sessionCommentsHost = host<SessionCommentsApp, Act, Reply, Snap>({
       nextText: 0,
       nextPostId: 0,
       draft: undefined,
-      hasDraft: false,
       inFlight: [],
       succeededBodies: new Set(),
       duplicateBodies: [],
@@ -195,18 +205,10 @@ const sessionCommentsHost = host<SessionCommentsApp, Act, Reply, Snap>({
     switch (a.op) {
       case "open":
         return openDraft(app, a.line);
-      case "edit": {
-        if (!app.hasDraft) return { kind: "edited", text: null };
-        const text = `c${++app.nextText}`;
-
-        editCommentDraft(HOST_KEY, app.sessionId, text);
-
-        return { kind: "edited", text };
-      }
-
+      case "edit":
+        return editDraft(app);
       case "discard":
         discardCommentDraft(HOST_KEY, app.sessionId);
-        app.hasDraft = false;
 
         return { kind: "discarded" };
       case "post":
@@ -215,9 +217,8 @@ const sessionCommentsHost = host<SessionCommentsApp, Act, Reply, Snap>({
         return answerPost(app, a.index, a.ok);
     }
   },
-  async settle(app) {
+  async settle() {
     await flushReact();
-    app.hasDraft = app.draft !== undefined;
   },
   observe(app) {
     return {
@@ -250,29 +251,71 @@ const sessionCommentsHost = host<SessionCommentsApp, Act, Reply, Snap>({
   },
 });
 
+interface Tracked {
+  readonly line: number;
+  readonly text: string;
+}
+
 interface State {
-  unsubmittedDraft: { readonly line: number; readonly text: string } | null;
+  /** Opened or edited, not posted since: idle, without an error. */
+  unsubmittedDraft: Tracked | null;
+  /** Posted and untouched since: busy until the Host answers. */
+  posting: (Tracked & { readonly id: number }) | null;
+  /** Its post was refused: back, idle, with the Host's reason. */
+  refused: Tracked | null;
+  /** Discarded, or posted and taken: no draft. */
   discarded: boolean;
 }
 
-const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
+const track = (state: State, next: Partial<State>) => {
+  state.unsubmittedDraft = null;
+  state.posting = null;
+  state.refused = null;
   state.discarded = false;
-
-  if (!r.sameLine) {
-    state.unsubmittedDraft = { line: r.line, text: "" };
-  }
+  Object.assign(state, next);
 };
 
-const checkUnsubmittedDraft = (state: State, snap: Snap) => {
-  if (state.unsubmittedDraft === null) return;
+const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
+  if (r.sameLine && r.wasBusy) return;
+  track(state, { unsubmittedDraft: { line: r.line, text: r.sameLine ? r.keptText : "" } });
+};
 
-  expect(snap.draft !== null, "only-submitted-draft-closes").toEqual(true);
+const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
+  const posting = state.posting;
 
-  if (snap.draft !== null) {
-    expect(snap.draft.text, "stale-post-does-not-overwrite-draft").toEqual(
-      state.unsubmittedDraft.text
-    );
-  }
+  if (posting === null || posting.id !== r.id) return;
+
+  if (r.ok) track(state, { discarded: true });
+  else track(state, { refused: { line: posting.line, text: posting.text } });
+};
+
+type Seen = Snap["draft"];
+
+const placeOf = (draft: Seen) => (draft === null ? null : { line: draft.line, text: draft.text });
+
+const checkUnsubmittedDraft = (state: DeepReadonly<State>, draft: Seen) => {
+  const expected = state.unsubmittedDraft;
+
+  if (expected === null) return;
+  expect(placeOf(draft), "stale-post-does-not-move-or-overwrite-draft").toEqual(expected);
+  expect(draft !== null, "only-submitted-draft-closes").toEqual(true);
+  expect(draft?.busy ?? false, "unsubmitted-draft-is-idle").toEqual(false);
+  expect(draft?.error ?? null, "stale-post-does-not-patch-draft").toEqual(null);
+};
+
+const checkPosting = (state: DeepReadonly<State>, draft: Seen) => {
+  const posting = state.posting;
+
+  if (posting === null) return;
+  expect(placeOf(draft), "posting-draft-stays").toEqual({ line: posting.line, text: posting.text });
+  expect(draft?.busy ?? false, "posting-draft-is-busy").toEqual(true);
+};
+
+const checkRefused = (state: DeepReadonly<State>, draft: Seen) => {
+  if (state.refused === null) return;
+  expect(placeOf(draft), "refused-post-returns-its-draft").toEqual(state.refused);
+  expect(draft?.busy ?? true, "refused-draft-is-idle").toEqual(false);
+  expect(draft?.error !== null, "refused-draft-shows-reason").toEqual(true);
 };
 
 export default test<Act, State, { session: typeof sessionCommentsHost }>({
@@ -282,6 +325,8 @@ export default test<Act, State, { session: typeof sessionCommentsHost }>({
   hosts: { session: sessionCommentsHost },
   state: () => ({
     unsubmittedDraft: null,
+    posting: null,
+    refused: null,
     discarded: false,
   }),
   choices(w): Choice<Act>[] {
@@ -318,22 +363,21 @@ export default test<Act, State, { session: typeof sessionCommentsHost }>({
 
         return;
       case "edited":
-        if (r.text !== null) {
-          w.state.discarded = false;
-          w.state.unsubmittedDraft = { line: w.snapshots.session.draft?.line ?? 12, text: r.text };
-        }
+        if (r.text !== null) track(w.state, { unsubmittedDraft: { line: r.line, text: r.text } });
 
         return;
       case "discarded":
-        w.state.unsubmittedDraft = null;
-        w.state.discarded = true;
+        track(w.state, { discarded: true });
 
         return;
       case "posted":
-        if (r.id !== null) {
-          w.state.unsubmittedDraft = null;
-          w.state.discarded = false;
+        if (r.id !== null && r.body !== null) {
+          track(w.state, { posting: { id: r.id, line: r.line, text: r.body } });
         }
+
+        return;
+      case "answered":
+        applyAnswered(w.state, r);
 
         return;
       default:
@@ -343,7 +387,9 @@ export default test<Act, State, { session: typeof sessionCommentsHost }>({
   check(w) {
     const snap = w.snapshots.session;
 
-    checkUnsubmittedDraft(w.state, snap);
+    checkUnsubmittedDraft(w.state, snap.draft);
+    checkPosting(w.state, snap.draft);
+    checkRefused(w.state, snap.draft);
 
     if (w.state.discarded) {
       expect(snap.draft, "failed-post-does-not-resurrect-discarded").toEqual(null);
