@@ -82,13 +82,24 @@ const until = async (done: () => boolean, label: string) => {
 
 const screen = (terminalId: string) => window.__polarisTerminal?.text(terminalId) ?? null;
 
-const output = (feed: Feed, text: string, shellIntegrationNonce?: string) => {
-  const data = bytes(text);
-  feed.listener.items([
-    TerminalOutput.Output(
-      shellIntegrationNonce === undefined ? { data } : { data, shellIntegrationNonce }
-    ),
-  ]);
+interface OutputInit {
+  data: Uint8Array;
+  shellIntegrationNonce?: string;
+  replayBytes?: number;
+}
+
+const output = (
+  feed: Feed,
+  text: string,
+  shellIntegrationNonce?: string,
+  replayBytes: number | null = shellIntegrationNonce === undefined ? null : 0
+) => {
+  const item: OutputInit = { data: bytes(text) };
+
+  if (shellIntegrationNonce !== undefined) item.shellIntegrationNonce = shellIntegrationNonce;
+
+  if (replayBytes !== null) item.replayBytes = replayBytes;
+  feed.listener.items([TerminalOutput.Output(item)]);
 };
 
 const nonce = "0123456789abcdef0123456789abcdef";
@@ -601,7 +612,8 @@ describe("reattaching", () => {
 
     const replacement = mount("host", id);
     const reattached = latestFeed(id);
-    output(reattached, shellPrompt("git che", true), nonce);
+    const replay = shellPrompt("git che", true);
+    output(reattached, replay, nonce, bytes(replay).byteLength);
     await parsedOutput(id, "git che");
     expect(completionOf("host", id)?.view().open).toBe(true);
 
@@ -650,7 +662,8 @@ describe("reattaching", () => {
 
       const next = latestFeed(id);
       expect(feedsOf(id)).toHaveLength(2);
-      output(next, "replayed running command\r\n", nonce);
+      const replay = "replayed running command\r\n";
+      output(next, replay, nonce, bytes(replay).byteLength);
       await parsedOutput(id, "replayed running command");
       output(next, shellPrompt("git che", true));
       await parsedOutput(id, "git che");

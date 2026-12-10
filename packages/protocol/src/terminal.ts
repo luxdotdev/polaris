@@ -10,6 +10,12 @@ export const ShellIntegrationNonce = Schema.String.check(Schema.isPattern(SHELL_
 
 const shellIntegration = { shellIntegrationNonce: Schema.optionalKey(ShellIntegrationNonce) };
 
+const attachMetadata = {
+  ...shellIntegration,
+  /** Raw PTY bytes of scrollback preceding live output on this attach (absent on older Daemons). */
+  replayBytes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+};
+
 export const TerminalOpen = Rpc.make("terminal.open", {
   payload: {
     cwd: Schema.String,
@@ -26,7 +32,7 @@ export const TerminalOpen = Rpc.make("terminal.open", {
 export const TerminalAttach = Rpc.make("terminal.attach", {
   payload: { terminalId: TerminalId },
   success: Schema.TaggedUnion({
-    Output: { data: Schema.Uint8ArrayFromBase64, ...shellIntegration },
+    Output: { data: Schema.Uint8ArrayFromBase64, ...attachMetadata },
     Exit: { code: Schema.NullOr(Schema.Int) },
   }),
   error: NotFound,
@@ -45,7 +51,7 @@ export const TerminalAttach = Rpc.make("terminal.attach", {
 export const TerminalAttachBinary = Rpc.make("terminal.attachBinary", {
   payload: { terminalId: TerminalId },
   success: Schema.TaggedUnion({
-    Output: { blobId: BlobId, ...shellIntegration },
+    Output: { blobId: BlobId, ...attachMetadata },
     Exit: { code: Schema.NullOr(Schema.Int) },
   }),
   error: NotFound,

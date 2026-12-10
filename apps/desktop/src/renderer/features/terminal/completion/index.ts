@@ -138,6 +138,7 @@ export const attachCompletion = (
   return {
     handleKey: completion.handleKey,
     suspend: completion.suspend,
+    announceAccept: completion.announceAccept,
     setShellIntegrationNonce: (value: string) => {
       if (nonce === value) return;
       nonce = value;

@@ -146,3 +146,104 @@ test("Host generators only start for a user-typed line, never for background out
     { numRuns: 2_000, seed }
   );
 }, 30_000);
+
+test("async-framed bursts and no-op keys never leave surplus credit for background output (V-174)", async () => {
+  const registry = createSpecRegistry({});
+
+  registry.register("probe", {
+    name: "probe",
+    args: {
+      name: "item",
+      suggestions: ["item"],
+      generators: { script: ["list-items"], splitOn: "\n" },
+    },
+  });
+
+  const actions = fc.array(
+    fc.oneof(
+      fc.constant({ kind: "noop" as const, bytes: "\x7f" }),
+      fc.constant({ kind: "noop" as const, bytes: "\x1b[C" }),
+      fc.record({
+        kind: fc.constant("burst" as const),
+        text: fc.string({ unit: fc.constantFrom("a", "b", " ", "🍒"), minLength: 1, maxLength: 5 }),
+      })
+    ),
+    { minLength: 1, maxLength: 6 }
+  );
+
+  await fc.assert(
+    fc.asyncProperty(actions, async (steps) => {
+      let visible: Caret = { line: "", cursor: 0 };
+      let shell: Caret = { line: "", cursor: 0 };
+      let starts = 0;
+      const frames: Array<() => void> = [];
+      const timers = new Set<() => void>();
+
+      const popup = createCompletion({
+        terminalId: "generator-async-property",
+        registry,
+        reading: () => ({ ...visible, anchor: { row: 0, col: visible.cursor }, atPrompt: true }),
+        frame: (fn) => frames.push(fn),
+        setTimer: (fn) => {
+          timers.add(fn);
+
+          return () => {
+            timers.delete(fn);
+          };
+        },
+        write: () => {
+          throw new Error("unexpected write");
+        },
+      });
+
+      popup.configure({
+        cwd: () => "/work",
+        runGenerator: async () => {
+          starts++;
+
+          return { stdout: "item\n", exitCode: 0, truncated: false, cached: false };
+        },
+      });
+      popup.setEnabled(true);
+      popup.promptBoundary("commandStart", true);
+      popup.promptBoundary("promptStart", true);
+      popup.promptBoundary("inputStart", true);
+      popup.changed();
+
+      for (const fn of frames.splice(0)) fn();
+
+      for (const step of steps) {
+        if (step.kind === "noop") {
+          popup.noteKeystroke();
+          popup.noteInput(step.bytes);
+        } else {
+          for (const ch of step.text) {
+            popup.noteKeystroke();
+            popup.noteInput(ch);
+            shell = apply(shell, ch);
+          }
+
+          visible = shell;
+          popup.changed();
+
+          for (const fn of frames.splice(0)) fn();
+        }
+      }
+
+      visible = { line: "probe item", cursor: 10 };
+      popup.changed();
+
+      for (const fn of frames.splice(0)) fn();
+
+      for (const timer of timers) {
+        timers.delete(timer);
+        timer();
+      }
+
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(starts).toBe(0);
+      popup.dispose();
+    }),
+    { numRuns: 300 }
+  );
+}, 30_000);
