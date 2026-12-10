@@ -29,11 +29,20 @@ type Act =
 /** How the Host answers an RPC: `lost` commits the command and loses the reply. */
 type Outcome = "ok" | "unreachable" | "lost" | "refused";
 
-/** A sendTurn: its commandId and the review it was sent from. */
+/** A Turn's session and words. */
+interface Payload {
+  readonly session: string;
+  readonly text: string;
+}
+
+/** A sendTurn: its commandId, what it carried, and the review on screen when Send was tapped. */
 interface SentTurn {
   readonly commandId: string;
-  readonly review: number;
+  readonly payload: Payload;
+  readonly tapped: Payload | null;
 }
+
+const keyOf = (payload: Payload) => `${payload.session}\u0000${payload.text}`;
 
 interface PendingAction {
   readonly gen: number;
@@ -64,6 +73,7 @@ interface Snap {
   readonly lostTranscriptCount: number;
   readonly duplicateTurnCount: number;
   readonly droppedTurnCount: number;
+  readonly mixedPayloadCount: number;
 }
 
 interface ControllerHarness {
@@ -79,13 +89,17 @@ interface ControllerHarness {
   staleNoticeCount: number;
   reviewCorruptedCount: number;
   staleVoiceMutationCount: number;
-  lostTranscriptCount: number;
   /** Turns the fake Host applied, each once per commandId, as the Daemon dedupes. */
-  readonly applied: Map<string, number>;
-  /** A review a transcript produced; resends of it share the number. */
-  review: number;
+  readonly applied: Map<string, Payload>;
+  /** Reviewed words not yet applied, nor discarded by the user: on screen, in flight or parked. */
+  readonly owed: Map<string, Payload>;
+  /** The review on screen while Send is tapped. */
+  tapped: Payload | null;
+  /** Numbers each finished transcript, so every recording's words are distinct. */
+  transcripts: number;
   duplicateTurnCount: number;
   droppedTurnCount: number;
+  mixedPayloadCount: number;
   /** RPCs ever started, and glasses moves or pairings that may discard a review on purpose. */
   readonly counters: { actionsStarted: number; moves: number };
 }
@@ -141,7 +155,13 @@ const createHarness = async (): Promise<ControllerHarness> => {
   const pendingActions: Array<PendingAction> = [];
   const pendingVoices: Array<PendingVoice> = [];
   const counters = { currentGen: 0, currentVoiceId: 0, actionsStarted: 0, moves: 0 };
-  const reviews = { current: 0 };
+
+  /** The review on screen while Send is tapped. */
+  interface Tapping {
+    current: Payload | null;
+  }
+
+  const tapping: Tapping = { current: null };
 
   const makeClient = (gen: number): PolarisClient => {
     const deferAction = (turn: SentTurn | null = null) => {
@@ -164,10 +184,11 @@ const createHarness = async (): Promise<ControllerHarness> => {
         yield sampleViews();
       },
       subscribeSession: async function* () {},
-      sendTurn: (_host, _session, _text, options) =>
+      sendTurn: (_host, sessionId, text, options) =>
         deferAction({
           commandId: options?.commandId ?? `fresh-${counters.actionsStarted}`,
-          review: reviews.current,
+          payload: { session: sessionId, text },
+          tapped: tapping.current,
         }),
       respondToApproval: () => deferAction(),
       interrupt: () => deferAction(),
@@ -223,16 +244,18 @@ const createHarness = async (): Promise<ControllerHarness> => {
     staleNoticeCount: 0,
     reviewCorruptedCount: 0,
     staleVoiceMutationCount: 0,
-    lostTranscriptCount: 0,
     applied: new Map(),
-    get review() {
-      return reviews.current;
+    owed: new Map(),
+    get tapped() {
+      return tapping.current;
     },
-    set review(n) {
-      reviews.current = n;
+    set tapped(payload) {
+      tapping.current = payload;
     },
+    transcripts: 0,
     duplicateTurnCount: 0,
     droppedTurnCount: 0,
+    mixedPayloadCount: 0,
     counters,
   };
 
@@ -256,31 +279,54 @@ const snapshotOf = (h: ControllerHarness): Snap => {
     staleNoticeCount: h.staleNoticeCount,
     reviewCorruptedCount: h.reviewCorruptedCount,
     staleVoiceMutationCount: h.staleVoiceMutationCount,
-    lostTranscriptCount: h.lostTranscriptCount,
+    lostTranscriptCount: lostWords(h),
     duplicateTurnCount: h.duplicateTurnCount,
     droppedTurnCount: h.droppedTurnCount,
+    mixedPayloadCount: h.mixedPayloadCount,
   };
 };
 
-/** Applies a Turn once per commandId; a second Turn from one review is a duplicate. */
+/**
+ * Reviewed words that can no longer come back: nothing is in flight and the session screen
+ * is up, where a parked failure would already have returned to its review.
+ */
+const lostWords = (h: ControllerHarness) =>
+  h.pendingActions.length === 0 && h.app.state().screen.kind === "session" ? h.owed.size : 0;
+
+/** Applies a Turn once per commandId, as the Daemon does, and checks it carries its review. */
 const commitTurn = (h: ControllerHarness, turn: SentTurn) => {
+  const { payload } = turn;
   const owner = h.applied.get(turn.commandId);
 
+  if (turn.tapped === null || keyOf(turn.tapped) !== keyOf(payload)) h.mixedPayloadCount++;
+
   if (owner === undefined) {
-    if ([...h.applied.values()].includes(turn.review)) h.duplicateTurnCount++;
-    h.applied.set(turn.commandId, turn.review);
-  } else if (owner !== turn.review) h.droppedTurnCount++;
+    if ([...h.applied.values()].some((p) => keyOf(p) === keyOf(payload))) h.duplicateTurnCount++;
+    h.applied.set(turn.commandId, payload);
+    h.owed.delete(keyOf(payload));
+  } else if (keyOf(owner) !== keyOf(payload)) h.droppedTurnCount++;
+  else h.owed.delete(keyOf(payload));
 };
 
-const isReview = (h: ControllerHarness) => {
+/** The review on screen, as its session and words. */
+const reviewOnScreen = (h: ControllerHarness): Payload | null => {
   const { screen } = h.app.state();
 
-  return screen.kind === "voice" && screen.voice.phase === "review";
+  return screen.kind === "voice" && screen.voice.phase === "review"
+    ? { session: screen.key.sessionId, text: screen.voice.finalText.trim() }
+    : null;
 };
 
-/** Counts a new review when a transcript lands on one; a failed Send's return keeps its number. */
-const trackReview = (h: ControllerHarness, wasReview: boolean) => {
-  if (!wasReview && isReview(h)) h.review++;
+const isReview = (h: ControllerHarness) => reviewOnScreen(h) !== null;
+
+/** Words on a review are owed until the Host applies them or the user discards them. */
+const noteReview = (h: ControllerHarness) => {
+  const review = reviewOnScreen(h);
+
+  if (review === null) return;
+  const applied = [...h.applied.values()].some((p) => keyOf(p) === keyOf(review));
+
+  if (!applied) h.owed.set(keyOf(review), review);
 };
 
 const rejection = (outcome: Outcome, turn: SentTurn | null) =>
@@ -329,17 +375,15 @@ const deliverTranscript = async (h: ControllerHarness, finished: boolean, text: 
   if (target === undefined) return;
   const before = h.app.state();
   const stale = target.voiceId < h.currentVoiceId;
-  const wasReview = isReview(h);
 
   pushTranscript(target, {
-    finalText: finished ? text : "",
+    finalText: finished ? `${text} ${++h.transcripts}` : "",
     interimText: finished ? "" : text,
     finished,
   });
 
   await flushMicrotasks();
   await h.app.settled();
-  trackReview(h, wasReview);
 
   if (stale && h.app.state() !== before) h.staleVoiceMutationCount++;
 };
@@ -360,12 +404,14 @@ const failVoiceReturn = async (h: ControllerHarness) => {
   const target = h.pendingVoices.find((v) => !v.closed);
 
   if (target === undefined) return;
-  const wasReview = isReview(h);
   target.failOnReturn = true;
-  pushTranscript(target, { finalText: "ship it", interimText: "", finished: true });
+  pushTranscript(target, {
+    finalText: `ship it ${++h.transcripts}`,
+    interimText: "",
+    finished: true,
+  });
   await flushMicrotasks();
   await h.app.settled();
-  trackReview(h, wasReview);
   const after = h.app.state();
 
   // A concurrent reconnect may legitimately fail the recording before its transcript lands.
@@ -386,46 +432,48 @@ const allowApproval = async (h: ControllerHarness) => {
   await flushMicrotasks();
 };
 
+/** Runs a glasses move that leaves the review on screen; its words are discarded on purpose. */
+const discardReview = async (h: ControllerHarness, move: () => void) => {
+  const review = reviewOnScreen(h);
+
+  move();
+  await flushMicrotasks();
+  await h.app.settled();
+
+  if (review !== null && reviewOnScreen(h)?.text !== review.text) h.owed.delete(keyOf(review));
+};
+
 const retryVoice = async (h: ControllerHarness) => {
   const st = h.app.state();
 
   if (st.screen.kind !== "voice") return;
   const retryIndex = st.screen.voice.phase === "review" ? 1 : 0;
-  h.glasses.send({ kind: "click", index: retryIndex });
-  await flushMicrotasks();
-  await h.app.settled();
+  await discardReview(h, () => h.glasses.send({ kind: "click", index: retryIndex }));
 };
 
-/** Taps Send while a reconnect has dropped the client: the transcript is sent or still in review. */
-const sendDuringReconnect = async (h: ControllerHarness) => {
-  const st = h.app.state();
+/** Taps Send on the review on screen, noting it as the review the Turn must carry. */
+const tapSend = (h: ControllerHarness) => {
+  h.tapped = reviewOnScreen(h);
+  h.glasses.send({ kind: "click", index: 0 });
+  h.tapped = null;
+};
 
-  if (st.screen.kind !== "voice" || st.screen.voice.phase !== "review") return;
-  const text = st.screen.voice.finalText;
-  const { actionsStarted, moves } = h.counters;
+/** Taps Send while a reconnect has dropped the client; the owed words check the outcome. */
+const sendDuringReconnect = async (h: ControllerHarness) => {
+  if (!isReview(h)) return;
   const reconnecting = h.app.reconnect();
 
   enterSettle(h);
-  h.glasses.send({ kind: "click", index: 0 });
+  tapSend(h);
   await reconnecting;
   await flushMicrotasks();
   await h.app.settled();
   h.settling--;
-  const after = h.app.state();
-  const sent = h.counters.actionsStarted > actionsStarted;
-
-  const kept =
-    after.screen.kind === "voice" &&
-    after.screen.voice.phase === "review" &&
-    after.screen.voice.finalText === text;
-
-  if (!sent && !kept && h.counters.moves === moves) h.lostTranscriptCount++;
 };
 
-/** Taps Send on the review on screen. */
 const sendVoice = async (h: ControllerHarness) => {
   if (!isReview(h)) return;
-  h.glasses.send({ kind: "click", index: 0 });
+  tapSend(h);
   await flushMicrotasks();
   await h.app.settled();
 };
@@ -445,6 +493,8 @@ const perform = async (h: ControllerHarness, a: Act): Promise<Snap> => {
 
   switch (a.op) {
     case "pair":
+      // A new pairing starts over: reviewed words from the old one are dropped on purpose.
+      h.owed.clear();
       await h.app.pair([`p${h.currentGen + 1}`]);
       await h.app.settled();
       await flushMicrotasks();
@@ -486,9 +536,7 @@ const perform = async (h: ControllerHarness, a: Act): Promise<Snap> => {
       await failVoiceReturn(h);
       break;
     case "voice-cancel":
-      h.glasses.send({ kind: "double-click" });
-      await flushMicrotasks();
-      await h.app.settled();
+      await discardReview(h, () => h.glasses.send({ kind: "double-click" }));
       break;
     case "voice-retry":
       await retryVoice(h);
@@ -497,6 +545,8 @@ const perform = async (h: ControllerHarness, a: Act): Promise<Snap> => {
       await sendDuringReconnect(h);
       break;
   }
+
+  noteReview(h);
 
   return snapshotOf(h);
 };
@@ -513,7 +563,7 @@ const controllerHost = host<ControllerHarness, Act, Snap, Snap>({
 
 export default test<Act, undefined, { g2: typeof controllerHost }>({
   id: "even-g2-controller",
-  maxSteps: 14,
+  maxSteps: 24,
   concurrency: 2,
   hosts: { g2: controllerHost },
   choices(w): Choice<Act>[] {
@@ -528,7 +578,7 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
 
     if (s.screenKind === "session") {
       list.push(choice<Act>({ op: "allow-approval" }, 3));
-      list.push(choice<Act>({ op: "start-voice" }, 3));
+      list.push(choice<Act>({ op: "start-voice" }, 5));
     }
 
     if (s.pendingActions > 0) {
@@ -553,7 +603,7 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
 
     if (s.pendingVoices > 0) {
       list.push(choice<Act>({ op: "voice-transcript", finished: false, text: "hi" }, 2));
-      list.push(choice<Act>({ op: "voice-transcript", finished: true, text: "ship it" }, 3));
+      list.push(choice<Act>({ op: "voice-transcript", finished: true, text: "ship it" }, 5));
       list.push(choice<Act>({ op: "voice-return-fail" }, 2));
     }
 
@@ -582,8 +632,13 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
     );
     assert(
       s.lostTranscriptCount === 0,
-      "reviewed-transcript-survives-reconnect",
-      `Send during a reconnect dropped the reviewed transcript ${s.lostTranscriptCount} times`
+      "unsent-words-never-lost",
+      `${s.lostTranscriptCount} reviewed transcripts are neither sent, on screen nor waiting`
+    );
+    assert(
+      s.mixedPayloadCount === 0,
+      "turn-carries-its-review",
+      `an applied Turn differed from the review sent on its session ${s.mixedPayloadCount} times`
     );
 
     assert(
