@@ -48,6 +48,10 @@ import { Availability } from "../harness/availability/Availability.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { HarnessModelLists } from "../harness/HarnessRpcs.ts";
 import { mcpHttp } from "../mcp/http.ts";
+import {
+  recordForegroundResult,
+  waitForForegroundReceipt,
+} from "../mcp/sessions/subagents.testing.ts";
 import { fakeCommands } from "../mcp/testing.ts";
 import { McpTokens } from "../mcp/tokens.ts";
 import { HarnessRegistry, ServiceError } from "../services.ts";
@@ -690,8 +694,13 @@ test("foreground start blocks over MCP HTTP until the child finishes and consume
         completeHarnessTurn(antigravity.sessions[0]!, "Build is green across all packages.");
         const result = yield* Fiber.join(pending);
         expect(result.isError).toBe(false);
-        expect(toolText(result)).toContain("Finished: fg-neon.");
-        expect(toolText(result)).toContain("Build is green across all packages.");
+
+        expect(yield* store.subagentReports.pending(PARENT)).toHaveLength(1);
+        const harnessOutput = recordForegroundResult(claude.latest(PARENT)!, result);
+
+        expect(harnessOutput).toContain("Finished: fg-neon.");
+        expect(harnessOutput).toContain("Build is green across all packages.");
+        yield* waitForForegroundReceipt(store, PARENT);
 
         completeTurn(claude, PARENT, "Done.");
         yield* waitFor((m) => m.sessions.get(PARENT)?.turns[0]?.status === "completed");

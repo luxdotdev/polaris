@@ -404,7 +404,9 @@ const make = (
         }),
       TitleSuggested: (e) =>
         rt.recordFor(sessionId, (record) =>
-          record.titleLocked || record.session.title === e.title
+          record.titleLocked ||
+          record.session.subagent !== undefined ||
+          record.session.title === e.title
             ? []
             : [DomainEvent.cases.SessionRenamed.make({ sessionId, title: e.title })]
         ),
