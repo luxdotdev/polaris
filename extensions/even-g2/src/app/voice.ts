@@ -33,6 +33,8 @@ export const listen = (
   microphones.set(glasses, released.promise);
   let transcripts: AsyncIterator<Transcript> | null = null;
   let live = true;
+  // Set once a finished transcript is reported; nothing may report after it.
+  let finished = false;
   let stopped = false;
   let turningOff: Promise<void> | null = null;
   let last: Transcript = { finalText: "", interimText: "", finished: false };
@@ -80,12 +82,16 @@ export const listen = (
 
         if (next.done === true) break;
         last = next.value;
+        finished = last.finished;
         callbacks.heard(last);
 
-        if (last.finished) return;
+        if (finished) return;
       }
 
-      if (live) callbacks.heard({ ...last, interimText: "", finished: true });
+      if (live) {
+        finished = true;
+        callbacks.heard({ ...last, interimText: "", finished: true });
+      }
     } finally {
       feed.cancel();
       stopMicrophone();
@@ -95,13 +101,13 @@ export const listen = (
 
   void run()
     .catch((cause: unknown) => {
-      if (live) callbacks.failed(cause);
+      if (live && !finished) callbacks.failed(cause);
     })
     .finally(stopMicrophone);
 
   return {
     push: (pcm) => {
-      if (feed.push(pcm)) return;
+      if (feed.push(pcm) || finished) return;
       cancel();
       callbacks.failed(new Error("Audio dropped. Try speaking again."));
     },

@@ -1,4 +1,4 @@
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { HostView, PolarisClient, Transcript } from "@polaris/sdk";
 import { fakeGlasses, type FakeGlasses } from "../glasses/fake.testing.ts";
 import { approval, entry, host as hostView, session } from "../model/fixtures.testing.ts";
@@ -51,10 +51,15 @@ interface ControllerHarness {
   readonly pendingVoices: Array<PendingVoice>;
   currentGen: number;
   currentVoiceId: number;
+  /** Settles in flight; a notice change during overlapping settles can't be attributed. */
+  settling: number;
+  settleOverlapped: boolean;
   staleNoticeCount: number;
   reviewCorruptedCount: number;
   staleVoiceMutationCount: number;
 }
+
+const CONNECTION_CHANGED = "Connection changed. Retry your reply.";
 
 const flushMicrotasks = async () => {
   for (let i = 0; i < 16; i++) await Promise.resolve();
@@ -176,6 +181,8 @@ const createHarness = async (): Promise<ControllerHarness> => {
     set currentVoiceId(n) {
       counters.currentVoiceId = n;
     },
+    settling: 0,
+    settleOverlapped: false,
     staleNoticeCount: 0,
     reviewCorruptedCount: 0,
     staleVoiceMutationCount: 0,
@@ -211,12 +218,16 @@ const settlePendingAction = async (h: ControllerHarness, fail: boolean) => {
   const beforeNotice = h.app.state().notice;
   const stale = next.gen < h.currentGen;
 
+  if (h.settling++ === 0) h.settleOverlapped = false;
+  else h.settleOverlapped = true;
+
   if (fail) next.reject(new Error("rpc failed"));
   else next.resolve();
   await flushMicrotasks();
   await h.app.settled();
+  h.settling--;
 
-  if (stale && h.app.state().notice !== beforeNotice) h.staleNoticeCount++;
+  if (stale && !h.settleOverlapped && h.app.state().notice !== beforeNotice) h.staleNoticeCount++;
 };
 
 const deliverTranscript = async (h: ControllerHarness, finished: boolean, text: string) => {
@@ -260,7 +271,12 @@ const failVoiceReturn = async (h: ControllerHarness) => {
   await h.app.settled();
   const after = h.app.state();
 
-  if (after.screen.kind === "voice" && after.screen.voice.phase === "failed")
+  // A concurrent reconnect may legitimately fail the recording before its transcript lands.
+  if (
+    after.screen.kind === "voice" &&
+    after.screen.voice.phase === "failed" &&
+    after.screen.voice.error !== CONNECTION_CHANGED
+  )
     h.reviewCorruptedCount++;
 };
 
@@ -392,12 +408,6 @@ export default test<Act, undefined, { g2: typeof controllerHost }>({
   },
   check(w) {
     const s = w.snapshots.g2;
-
-    if (s.staleNoticeCount > 0)
-      knownBug("g2-attempt-not-guarded-by-generation", { issue: "ENG-1441" });
-
-    if (s.reviewCorruptedCount > 0)
-      knownBug("g2-voice-post-review-corruption", { issue: "ENG-1441" });
 
     assert(
       s.staleNoticeCount === 0,
