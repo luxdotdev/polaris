@@ -791,17 +791,26 @@ export const openSession = (
 
         if (busy() || !starting.take(turnId)) return yield* alreadyInProgress();
         chosen = pick;
+        // One mode for both the collaboration settings and the start policy, whatever changes meanwhile.
+        const mode = permissionMode;
         const readMemory = memory.take(turnId, admitsStartupMemory);
         const model = pick.model ?? modelNow;
         const cyberAccessProgram = yield* daybreak.programFor(model);
-        yield* collaboration.apply(permissionMode, model, pick.effort);
+        yield* collaboration.apply(mode, model, pick.effort);
         const call = harnessCallOf(prompt, threadId);
 
         // A Turn started elsewhere (the TUI) while this one was being prepared wins.
         if (call !== null)
           return yield* busy() ? alreadyInProgress() : startHarnessCall(turnId, prompt, call);
         const input = turnInput(prompt, attachments, yield* readInlineTexts(attachments));
-        const req = turnStartParams(startBase, { input, permissionMode, cyberAccessProgram, pick });
+
+        const req = turnStartParams(startBase, {
+          input,
+          permissionMode: mode,
+          cyberAccessProgram,
+          pick,
+        });
+
         const sent = withStartupMemory(req.params, yield* readMemory);
 
         if (busy()) return yield* alreadyInProgress();

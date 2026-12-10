@@ -239,8 +239,8 @@ export class ClaudeTranslator {
   private turnId: TurnId | null = null;
   /** Message id of the stream currently being delivered, per scope (`""` for the Turn's own). */
   private readonly streamMessageIds = new Map<string, string>();
-  /** The content blocks of each assistant message id delivered so far, as raw JSON, in order. */
-  private readonly delivered = new Map<string, Array<string>>();
+  /** Per assistant message id: how many blocks were delivered, and which SDK message positions. */
+  private readonly delivered = new Map<string, { count: number; readonly seen: Set<string> }>();
   private readonly tools = new Map<string, OpenTool>();
   /** Tool calls whose result came: a replayed `tool_use` for one must not reopen it. */
   private readonly finished = new Set<string>();
@@ -403,7 +403,7 @@ export class ClaudeTranslator {
         );
       case "assistant":
         return this.withScope(message.parent_tool_use_id, (scope) =>
-          this.onAssistant(scope, message.message)
+          this.onAssistant(scope, message.message, message.uuid)
         );
       case "user":
         // Tool results read their scope from the tool call they answer.
@@ -604,25 +604,30 @@ export class ClaudeTranslator {
     return [ItemCompleted({ ...scoped(scope), item })];
   }
 
-  private onAssistant(scope: Scope, message: SDKAssistantMessage["message"]): HarnessEvent[] {
+  private onAssistant(
+    scope: Scope,
+    message: SDKAssistantMessage["message"],
+    uuid: string | undefined
+  ): HarnessEvent[] {
     const blocks = decodeAssistantContent(message.content);
     const usage = scope.subagentId === null ? this.onMessageUsage(message.usage) : [];
 
     if (Option.isNone(blocks)) return usage;
 
     const messageId = message.id;
-    const seen = this.delivered.get(messageId) ?? [];
-    this.delivered.set(messageId, seen);
-    const raw: ReadonlyArray<unknown> = Array.isArray(message.content) ? message.content : [];
+    const delivered = this.delivered.get(messageId) ?? { count: 0, seen: new Set<string>() };
+    this.delivered.set(messageId, delivered);
 
     return blocks.value
       .flatMap((block, position) => {
-        // Blocks of one message arrive in order, one or more per SDK message, so the running
-        // count is the block's index: the same id its stream deltas used. A redelivered block is dropped.
-        const signature = JSON.stringify(raw[position] ?? null);
+        // Blocks of one message arrive in order, so the running count is the block's index, the id
+        // its stream deltas used. The same SDK message (by uuid) delivered again is dropped.
+        const identity = uuid === undefined ? null : `${uuid}:${position}`;
 
-        if (seen.includes(signature)) return [];
-        const index = seen.push(signature) - 1;
+        if (identity !== null && delivered.seen.has(identity)) return [];
+
+        if (identity !== null) delivered.seen.add(identity);
+        const index = delivered.count++;
 
         return block === null
           ? []

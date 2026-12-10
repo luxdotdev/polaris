@@ -24,6 +24,8 @@ interface CodexApp {
   readonly turnAliases: Map<string, string>;
   readonly requestedByPrompt: Map<string, { readonly model: string; readonly effort: string }>;
   readonly answeredAliases: Set<string>;
+  /** Each sent prompt's `sendTurn` outcome: admitted, refused, or still starting. */
+  readonly admissions: Map<string, "ok" | "err" | "pending">;
   permissionMode: PermissionMode;
   nextTurnSeq: number;
   nextReqAlias: number;
@@ -81,7 +83,39 @@ interface Snap {
   readonly withdrawnApprovalIds: ReadonlyArray<string>;
   readonly answeredApprovalIds: ReadonlyArray<string>;
   readonly modelMismatches: ReadonlyArray<string>;
+  readonly turnStartOverlap: number;
+  readonly admissionMismatches: ReadonlyArray<string>;
+  readonly planPolicyMismatches: ReadonlyArray<string>;
 }
+
+/** Every request's pick, the steered ones included, against what its Turn asked for. */
+const modelMismatchesOf = (app: CodexApp): Array<string> =>
+  app.server.turnStartRequests.flatMap((sent) => {
+    const wanted = app.requestedByPrompt.get(sent.prompt);
+
+    return wanted !== undefined && (sent.model !== wanted.model || sent.effort !== wanted.effort)
+      ? [
+          `${sent.codexTurnId}(${sent.prompt}): wanted ${wanted.model}/${wanted.effort}, got ${sent.model}/${sent.effort}`,
+        ]
+      : [];
+  });
+
+/** An admitted Turn sent exactly one `turn/start`; a refused one sent none. */
+const admissionMismatchesOf = (app: CodexApp): Array<string> =>
+  [...app.admissions].flatMap(([prompt, outcome]) => {
+    const sent = app.server.turnStartRequests.filter((r) => r.prompt === prompt).length;
+    const allowed = { ok: [1], err: [0], pending: [0, 1] }[outcome];
+
+    return allowed.includes(sent) ? [] : [`${prompt}: ${outcome} with ${sent} turn/start requests`];
+  });
+
+/** A Turn started in plan collaboration mode carries plan's read-only policy. */
+const planPolicyMismatchesOf = (app: CodexApp): Array<string> =>
+  app.server.turnStartRequests.flatMap((r) =>
+    r.collaboration === "plan" && r.approvalPolicy !== "untrusted"
+      ? [`${r.prompt}: plan collaboration with ${r.approvalPolicy}`]
+      : []
+  );
 
 const snapshotOf = (app: CodexApp): Snap => {
   const startedSet = new Set(app.server.startedTurns);
@@ -110,18 +144,6 @@ const snapshotOf = (app: CodexApp): Snap => {
     HarnessEvent.$is("ApprovalWithdrawn")(e) ? [aliasRequest(app, String(e.requestId))] : []
   );
 
-  const modelMismatches: Array<string> = [];
-
-  for (const sent of app.server.sentTurnStarts) {
-    const wanted = app.requestedByPrompt.get(sent.prompt);
-
-    if (wanted !== undefined && (sent.model !== wanted.model || sent.effort !== wanted.effort)) {
-      modelMismatches.push(
-        `${sent.codexTurnId}(${sent.prompt}): wanted ${wanted.model}/${wanted.effort}, got ${sent.model}/${sent.effort}`
-      );
-    }
-  }
-
   const inFlight = activeServerTurns(app.server);
 
   return {
@@ -139,7 +161,10 @@ const snapshotOf = (app: CodexApp): Snap => {
     openedApprovalIds,
     withdrawnApprovalIds,
     answeredApprovalIds: [...app.answeredAliases],
-    modelMismatches,
+    modelMismatches: modelMismatchesOf(app),
+    turnStartOverlap: app.server.maxTurnStartOverlap(),
+    admissionMismatches: admissionMismatchesOf(app),
+    planPolicyMismatches: planPolicyMismatchesOf(app),
   };
 };
 
@@ -201,6 +226,7 @@ const performAction = (app: CodexApp, a: Act): Effect.Effect<string> => {
       const turnId = TurnId.make(`turn_${app.nextTurnSeq++}`);
       const prompt = `prompt-${turnId}`;
       app.requestedByPrompt.set(prompt, { model: a.model, effort: a.effort });
+      app.admissions.set(prompt, "pending");
 
       return Effect.andThen(
         Effect.yieldNow,
@@ -212,8 +238,9 @@ const performAction = (app: CodexApp, a: Act): Effect.Effect<string> => {
           effort: a.effort,
         })
       ).pipe(
-        Effect.as("ok"),
-        Effect.catch(() => Effect.succeed("err")),
+        Effect.as("ok" as const),
+        Effect.catch(() => Effect.succeed("err" as const)),
+        Effect.tap((outcome) => Effect.sync(() => app.admissions.set(prompt, outcome))),
         Effect.forkIn(app.scope),
         Effect.as("forked-sendTurn")
       );
@@ -334,6 +361,7 @@ const codex = host<CodexApp, Act, string, Snap>({
       turnAliases: new Map(),
       requestedByPrompt: new Map(),
       answeredAliases: new Set(),
+      admissions: new Map(),
       permissionMode: "supervised",
       nextTurnSeq: 1,
       nextReqAlias: 1,
@@ -371,6 +399,24 @@ const checkTurnBounds = (snap: Snap) => {
     snap.modelMismatches.length === 0,
     "turn-start-matches-chosen-model",
     snap.modelMismatches.join("; ")
+  );
+
+  assert(
+    snap.turnStartOverlap <= 1,
+    "one-turn-start-rpc-at-a-time",
+    `${snap.turnStartOverlap} turn/start requests awaited a reply at once`
+  );
+
+  assert(
+    snap.admissionMismatches.length === 0,
+    "admitted-turns-send-one-turn-start",
+    snap.admissionMismatches.join("; ")
+  );
+
+  assert(
+    snap.planPolicyMismatches.length === 0,
+    "plan-collaboration-starts-read-only",
+    snap.planPolicyMismatches.join("; ")
   );
 };
 
@@ -420,7 +466,7 @@ export default test<Act, undefined, { codex: typeof codex }>({
     const out: Choice<Act>[] = [
       choice<Act>({ op: "sendTurn", model: "gpt-5", effort: "low" }, 2),
       choice<Act>({ op: "sendTurn", model: "gpt-5-mini", effort: "high" }, 2),
-      choice<Act>({ op: "setMode", mode: s.permissionMode === "plan" ? "supervised" : "plan" }, 1),
+      choice<Act>({ op: "setMode", mode: s.permissionMode === "plan" ? "auto-edits" : "plan" }, 1),
     ];
 
     if (s.pendingTurnStarts.length > 0) out.push(choice<Act>({ op: "replyTurnStart" }, 3));

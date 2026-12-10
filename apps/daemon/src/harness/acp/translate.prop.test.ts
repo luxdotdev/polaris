@@ -45,7 +45,9 @@ type AcpOp =
   | {
       readonly kind: "errorNotice";
       readonly title: string;
-    };
+    }
+  /** The agent repeats the latest ended tool call's final update. */
+  | { readonly kind: "replay" };
 
 const acpOpGen = gen.oneOf<AcpOp>([
   gen.record({
@@ -79,6 +81,7 @@ const acpOpGen = gen.oneOf<AcpOp>([
     kind: gen.constant("errorNotice" as const),
     title: gen.constantFrom("Timeout", "Rate limit"),
   }),
+  gen.record({ kind: gen.constant("replay" as const) }),
 ]);
 
 const opsGen = gen.array(acpOpGen, { minLength: 1, maxLength: 7 });
@@ -161,8 +164,33 @@ const applyToolOp = (translator: Translator, turnId: TurnId, i: number, op: AcpT
   permissionCall("end");
 };
 
-const applyAcpOp = (translator: Translator, turnId: TurnId, i: number, op: AcpOp) => {
-  if (op.kind === "chunk") {
+/** The latest tool op before `i` that ended with a status update, and that status. */
+const replayTarget = (ops: ReadonlyArray<AcpOp>, i: number) => {
+  for (let j = i - 1; j >= 0; j--) {
+    const op = ops[j];
+
+    if (op?.kind === "tool" && op.finalStatus !== "declined")
+      return { toolCallId: `tc_${j}`, status: op.finalStatus };
+  }
+
+  return null;
+};
+
+const applyAcpOp = (
+  translator: Translator,
+  turnId: TurnId,
+  ops: ReadonlyArray<AcpOp>,
+  i: number,
+  replays: boolean
+) => {
+  const op = ops[i]!;
+
+  if (op.kind === "replay") {
+    const target = replays ? replayTarget(ops, i) : null;
+
+    if (target !== null)
+      translator.update(turnId, { sessionUpdate: "tool_call_update", ...target });
+  } else if (op.kind === "chunk") {
     translator.update(turnId, {
       sessionUpdate: op.type,
       messageId: op.messageId,
@@ -188,7 +216,7 @@ const applyAcpOp = (translator: Translator, turnId: TurnId, i: number, op: AcpOp
   }
 };
 
-const runOps = (ops: ReadonlyArray<AcpOp>): Array<HarnessEvent> => {
+const runOps = (ops: ReadonlyArray<AcpOp>, replays = true): Array<HarnessEvent> => {
   const events: Array<HarnessEvent> = [];
   let ms = 1_000;
 
@@ -204,7 +232,7 @@ const runOps = (ops: ReadonlyArray<AcpOp>): Array<HarnessEvent> => {
 
   const turnId = TurnId.make("turn-1");
 
-  for (const [i, op] of ops.entries()) applyAcpOp(translator, turnId, i, op);
+  for (const i of ops.keys()) applyAcpOp(translator, turnId, ops, i, replays);
   translator.endTurn(turnId);
 
   return events;
@@ -226,6 +254,13 @@ propTest(
     );
 
     expect(runOps(ops), "same-events").toEqual(runOps(stripped));
+  })
+);
+
+propTest(
+  "acp translator ignores a replay of an ended tool call, open text included",
+  property(opsGen, (ops) => {
+    expect(runOps(ops), "same-events").toEqual(runOps(ops, false));
   })
 );
 
@@ -347,4 +382,28 @@ test("acp-running-update-after-completed-emits-updated (ENG-1472)", () => {
   translator.endTurn(turnId);
 
   assertItemLifecycle(events, "acp-running-after-completed");
+});
+
+test("acp-replayed-tool-splits-open-text (ENG-1472)", () => {
+  const chunk = (text: string): AcpOp => ({
+    kind: "chunk",
+    type: "agent_message_chunk",
+    messageId: "m1",
+    text,
+  });
+
+  const ops: ReadonlyArray<AcpOp> = [
+    {
+      kind: "tool",
+      toolKind: "read",
+      updates: 0,
+      finalStatus: "completed",
+      permissionCallAt: "none",
+    },
+    chunk("hi"),
+    { kind: "replay" },
+    chunk(" there"),
+  ];
+
+  expect(runOps(ops), "replay-changes-nothing").toEqual(runOps(ops, false));
 });
