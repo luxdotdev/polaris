@@ -33,7 +33,10 @@ matched in the Desktop App, and generators run on the Host.**
 - **Reading the line.** The command line is read from the xterm buffer after the OSC 133;B mark.
   zsh also sends its buffer as a check. Fish sends marks only because it has no hook for every
   edit. With no marks, such as after `ssh` inside a Terminal or in a full-screen program, no popup
-  appears.
+  appears. Autosuggestion ghost text after the cursor (zsh-autosuggestions, fish) is not part of
+  the line: when a buffer report ends at the cursor, the rest of the drawn line is ghost text.
+  Without a report, text after the cursor counts as ghost text only when it all has one dim or
+  grey style that differs from the character before the cursor.
 - **Specs.** Specs come from `withfig/autocomplete` (MIT) at a pinned commit, listed in
   `ATTRIBUTION.md`. They are compiled into the Desktop App and load lazily, one command at a time.
   Users and Workspaces can't add specs, because specs are JavaScript and only code we build runs.
