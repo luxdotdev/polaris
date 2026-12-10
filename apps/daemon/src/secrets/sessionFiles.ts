@@ -38,9 +38,9 @@ export interface SessionSecretFiles {
     path: string,
     value: Redacted.Redacted<string>
   ) => Effect.Effect<void, SessionSecretError>;
-  /** Deletes one secret, written or not. */
+  /** Deletes one secret, written or not; on failure it stays redacted, logged and retried. */
   readonly discard: (path: string) => Effect.Effect<void>;
-  /** Deletes every secret of the session (it was archived or removed). */
+  /** Deletes every secret of the session (it was archived or removed); failures as in discard. */
   readonly forget: (sessionId: SessionId) => Effect.Effect<void>;
   /**
    * `item` with every live secret on the Host replaced by `[secret]`, in every field. Any agent
@@ -70,6 +70,15 @@ const sessionOf = (segment: string): SessionId | null =>
     ? SessionId.make(Buffer.from(segment, "hex").toString("utf8"))
     : null;
 
+const remove = (path: string) =>
+  Effect.tryPromise({
+    try: () => rm(path, { force: true, recursive: true, maxRetries: 3 }),
+    catch: failed("could not delete the secret"),
+  });
+
+/** The longest wait between retries of a failed delete. */
+const MAX_RETRY_MS = 10 * 60 * 1000;
+
 const removeQuietly = (path: string) =>
   Effect.promise(() =>
     rm(path, { force: true, recursive: true, maxRetries: 3 }).catch(() => undefined)
@@ -78,9 +87,15 @@ const removeQuietly = (path: string) =>
 /** The store, swept and with its timers armed; timers end with the scope. */
 export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   root: string,
-  options: { readonly ttlMs?: number; readonly now?: () => number } = {}
+  options: {
+    readonly ttlMs?: number;
+    readonly now?: () => number;
+    /** The first wait before a failed delete is tried again; it doubles each time. */
+    readonly retryMs?: number;
+  } = {}
 ) {
   const ttlMs = options.ttlMs ?? SECRET_TTL_MS;
+  const retryMs = options.retryMs ?? 1000;
   const now = options.now ?? Date.now;
   const scope = yield* Effect.scope;
   /** Live values by session, then by path. */
@@ -96,13 +111,60 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
     if (paths?.size === 0) live.delete(sessionId);
   };
 
-  const discard = (path: string) =>
-    serial(
-      Effect.suspend(() => {
-        for (const [sessionId, paths] of live) if (paths.has(path)) drop(sessionId, path);
+  /**
+   * Deletes `path`, then `forget`s its values. A failed delete is logged and retried with backoff,
+   * and its values stay live, so they are still redacted while the plaintext remains on disk.
+   */
+  const removeThen = (
+    path: string,
+    forget: () => void,
+    again: (attempt: number) => Effect.Effect<void>,
+    attempt: number
+  ): Effect.Effect<void> =>
+    remove(path).pipe(
+      Effect.andThen(Effect.sync(forget)),
+      Effect.catchTag("SessionSecretError", (error) =>
+        Effect.logError("A secret file couldn't be deleted; it stays redacted until it is", {
+          path,
+          error: error.message,
+        }).pipe(
+          Effect.andThen(
+            Effect.sleep(Duration.millis(Math.min(retryMs * 2 ** attempt, MAX_RETRY_MS))).pipe(
+              Effect.andThen(again(attempt + 1)),
+              Effect.forkIn(scope)
+            )
+          ),
+          Effect.asVoid
+        )
+      )
+    );
 
-        return removeQuietly(path);
-      })
+  const discardAttempt = (path: string, attempt: number): Effect.Effect<void> =>
+    serial(
+      Effect.suspend(() =>
+        removeThen(
+          path,
+          () => {
+            for (const [sessionId, paths] of live) if (paths.has(path)) drop(sessionId, path);
+          },
+          (next) => discardAttempt(path, next),
+          attempt
+        )
+      )
+    );
+
+  const discard = (path: string) => discardAttempt(path, 0);
+
+  const forgetAttempt = (sessionId: SessionId, attempt: number): Effect.Effect<void> =>
+    serial(
+      Effect.suspend(() =>
+        removeThen(
+          join(root, segmentOf(sessionId)),
+          () => live.delete(sessionId),
+          (next) => forgetAttempt(sessionId, next),
+          attempt
+        )
+      )
     );
 
   const arm = (sessionId: SessionId, path: string, value: string, remainingMs: number) =>
@@ -135,13 +197,14 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
     for (const file of files) {
       const path = join(dir, file);
       const info = yield* Effect.promise(() => stat(path).catch(() => null));
-      const remaining = info === null ? 0 : info.mtimeMs + ttlMs - now();
 
-      if (info === null || !info.isFile() || remaining <= 0 || file.endsWith(".tmp")) {
+      if (info === null || !info.isFile()) {
         yield* removeQuietly(path);
         continue;
       }
 
+      // An expired or partly written file is still armed, so it stays redacted until it is gone.
+      const remaining = file.endsWith(".tmp") ? 0 : info.mtimeMs + ttlMs - now();
       const value = yield* Effect.promise(() => readFile(path, "utf8").catch(() => null));
 
       if (value === null) yield* removeQuietly(path);
@@ -150,13 +213,13 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   }
 
   /** The redaction for the live secrets, rebuilt only when they change. */
-  let cachedKey = "";
+  let cachedKey = "[]";
   let cached: TextRedaction | null = null;
 
   const redaction = () => {
     const secrets = [...live.values()].flatMap((paths) => [...paths.values()]);
 
-    const key = secrets.map((secret) => `${secret}\u0000`).join("");
+    const key = JSON.stringify(secrets);
 
     if (key !== cachedKey) {
       cachedKey = key;
@@ -197,14 +260,7 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
         catch: failed("could not save the secret"),
       }).pipe(Effect.andThen(arm(sessionId, path, Redacted.value(value), ttlMs)), serial),
     discard,
-    forget: (sessionId) =>
-      serial(
-        Effect.suspend(() => {
-          live.delete(sessionId);
-
-          return removeQuietly(join(root, segmentOf(sessionId)));
-        })
-      ),
+    forget: (sessionId) => forgetAttempt(sessionId, 0),
     redact: (item) => {
       const text = redaction()?.text;
 
