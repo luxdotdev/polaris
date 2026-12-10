@@ -168,6 +168,12 @@ function hasControl(sql: string) {
   return false;
 }
 
+const PG_WORD = /^[a-z_\u{80}-\u{10ffff}][a-z0-9_$\u{80}-\u{10ffff}]*/iu;
+
+/** MySQL identifiers may start with `$` or digits, but not consist of digits alone. */
+const MYSQL_WORD =
+  /^(?:[a-z_$\u{80}-\u{10ffff}]|[0-9]+[a-z_$\u{80}-\u{10ffff}])[a-z0-9_$\u{80}-\u{10ffff}]*/iu;
+
 export function tokenAt(sql: string, i: number, mode: LexicalMode): Token {
   const pg = mode.engine === "postgres";
 
@@ -196,7 +202,7 @@ export function tokenAt(sql: string, i: number, mode: LexicalMode): Token {
     return result;
   }
 
-  const word = sql.slice(i).match(/^[a-z_\u{80}-\u{10ffff}][a-z0-9_$\u{80}-\u{10ffff}]*/iu)?.[0];
+  const word = sql.slice(i).match(pg ? PG_WORD : MYSQL_WORD)?.[0];
 
   const result: Token = { end: i + (word?.length ?? 1), token: word?.toUpperCase() ?? sql[i]! };
 
@@ -239,6 +245,12 @@ function singleStatement(sql: string, mode: LexicalMode) {
   return { terminator, keyword };
 }
 
+/** MySQL's recorded matrix lets FOR UPDATE reach the server, which refuses it in a read. */
+const ROW_LOCKS = {
+  postgres: /\bFOR (?:NO KEY |KEY )?(?:SHARE|UPDATE)\b/,
+  mysql: /\b(?:FOR SHARE|LOCK IN SHARE MODE)\b/,
+};
+
 export function guardSql(sql: string, mode: LexicalMode, write = false) {
   if (hasControl(sql))
     refuse("Remove control characters other than tab, newline and carriage return.");
@@ -249,14 +261,13 @@ export function guardSql(sql: string, mode: LexicalMode, write = false) {
 
   if (
     !write &&
-    mode.engine === "mysql" &&
-    /\b(?:FOR SHARE|LOCK IN SHARE MODE)\b/.test(
+    ROW_LOCKS[mode.engine].test(
       sqlTokens(sql, mode)
         .map((t) => t.token)
         .join(" ")
     )
   )
-    refuse("Remove shared locking clauses from read-only Queries.");
+    refuse("Remove row-locking clauses (FOR SHARE, FOR UPDATE) from read-only Queries.");
 
   if (!keyword) refuse("Supply one SQL statement.");
 
@@ -300,6 +311,34 @@ export function functionCalls(sql: string, mode: LexicalMode) {
   return calls;
 }
 
+/**
+ * Postgres `(expr).name` and `alias.name` call name(expr) when no field matches (ParseFuncOrColumn),
+ * so every identifier after a dot that isn't itself followed by `(` may be a call.
+ */
+export function attributeNames(sql: string, mode: LexicalMode) {
+  if (mode.engine !== "postgres") return [];
+  const tokens = sqlTokens(sql, mode);
+  const names = new Set<string>();
+
+  for (let i = 1; i < tokens.length; i++) {
+    const name = tokens[i]?.identifier;
+
+    if (name !== undefined && tokens[i - 1]?.token === "." && tokens[i + 1]?.token !== "(")
+      names.add(name);
+  }
+
+  return [...names];
+}
+
+const DENIED = {
+  postgres:
+    /^(?:dblink|postgres_fdw|lo_|pg_file_|pg_read_.*file|pg_ls_|pg_stat_file$|pg_terminate_backend$|pg_cancel_backend$|pg_reload_conf$|pg_rotate_logfile$|pg_notify$|pg_(?:try_)?advisory_|set_config$|txid_current|pg_current_xact_id|pg_sleep(?:$|_)|.*_to_xml|ts_stat$|ts_rewrite$|xpath_table$|crosstab|connectby$|pg_logical_emit_message$)/i,
+  mysql:
+    /^(?:get_lock$|release_.*lock(?:s)?$|is_.*_lock$|benchmark$|sleep$|.*_pos_wait$|wait_for_executed_gtid_set$|wait_until_sql_thread_after_gtids$)/i,
+};
+
+export const deniedFunction = (name: string, mode: LexicalMode) => DENIED[mode.engine].test(name);
+
 /** Also used by execute: a write approval cannot authorize out-of-transaction effects. */
 export function guardFunctionCalls(sql: string, mode: LexicalMode) {
   const tokens = sqlTokens(sql, mode);
@@ -313,12 +352,7 @@ export function guardFunctionCalls(sql: string, mode: LexicalMode) {
   )
     refuse("Remove user-variable assignments from Data statements.");
 
-  const denied =
-    mode.engine === "postgres"
-      ? /^(?:dblink|postgres_fdw|lo_|pg_file_|pg_read_.*file|pg_ls_|pg_stat_file$|pg_terminate_backend$|pg_cancel_backend$|pg_reload_conf$|pg_rotate_logfile$|pg_notify$|pg_(?:try_)?advisory_|set_config$|txid_current|pg_current_xact_id|pg_sleep(?:$|_)|.*_to_xml|ts_stat$|ts_rewrite$|xpath_table$|crosstab|connectby$|pg_logical_emit_message$)/i
-      : /^(?:get_lock$|release_.*lock(?:s)?$|is_.*_lock$|benchmark$|sleep$)/i;
-
-  if (functionCalls(sql, mode).some((call) => denied.test(call.name)))
+  if (functionCalls(sql, mode).some((call) => deniedFunction(call.name, mode)))
     refuse(
       "Use a SELECT-only database user and remove functions with external or session effects."
     );
