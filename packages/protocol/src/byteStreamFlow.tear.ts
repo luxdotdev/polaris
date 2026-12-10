@@ -1,4 +1,4 @@
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { Cause, Effect, Exit, Fiber, Scope, Stream } from "effect";
 // oxlint-disable-next-line anti-slop-effect/no-service-constructor-imports -- *.tear.ts test file driving scoped factory (no Layer exists)
 import { type ByteStreamEndpoint, makeByteStreamEndpoint } from "./byteStreamFlow.ts";
@@ -235,10 +235,6 @@ export default test<FlowAction, ModelState, { flow: typeof flowHost }>({
 
     // At quiet, a blocked writer implies zero credit available, so uncredited must fill the window.
     if (running.length > 0) {
-      if (uncredited < PEER_WINDOW && snap.writers.some((wr) => wr.status === "interrupted")) {
-        knownBug("credit-reserved-lost-on-interrupt", { issue: "ENG-1441" });
-      }
-
       expect(uncredited, "outstanding-matches-queued-minus-credited").toEqual(PEER_WINDOW);
     }
 
