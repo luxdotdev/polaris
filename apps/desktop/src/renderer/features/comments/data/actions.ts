@@ -275,20 +275,38 @@ const clearSent = (subjectKey: string, sent: DraftBatch) => {
   });
 };
 
-/** Sends the batch as one Turn; it clears only once the Host has it. */
-export const sendFeedback = async (subjectKey: string): Promise<Done> => {
-  const session = commentsStore.getState().sessions[subjectKey];
+/** Sends the part of the batch no other send has in flight; once it lands, only that part clears. */
+export const sendUnsent = async (
+  subjectKey: string,
+  deliver: (batch: DraftBatch) => Promise<Done>
+): Promise<Done> => {
   const batch = unsent(subjectKey, batchOf(subjectKey));
-  const feedback = toFeedback(batch);
-
-  if (session === undefined || feedback === null) return { ok: false, message: "Nothing to send" };
   const held = batch.comments.map((c) => heldKey(subjectKey, c.id));
 
-  if (feedback.message !== null) held.push(heldKey(subjectKey, MESSAGE));
+  if (batch.message.trim() !== "") held.push(heldKey(subjectKey, MESSAGE));
 
   for (const key of held) sending.add(key);
 
   try {
+    const done = await deliver(batch);
+
+    if (done.ok) clearSent(subjectKey, batch);
+
+    return done;
+  } finally {
+    for (const key of held) sending.delete(key);
+  }
+};
+
+/** Sends the batch as one Turn; it clears only once the Host has it. */
+export const sendFeedback = (subjectKey: string): Promise<Done> =>
+  sendUnsent(subjectKey, async (batch) => {
+    const session = commentsStore.getState().sessions[subjectKey];
+    const feedback = toFeedback(batch);
+
+    if (session === undefined || feedback === null)
+      return { ok: false, message: "Nothing to send" };
+
     const sent = await dispatch(
       session.hostKey,
       Commands.SendFeedback({
@@ -299,14 +317,8 @@ export const sendFeedback = async (subjectKey: string): Promise<Done> => {
       })
     );
 
-    if (!sent.ok) return failed(sent.error);
-    clearSent(subjectKey, batch);
-
-    return ok;
-  } finally {
-    for (const key of held) sending.delete(key);
-  }
-};
+    return sent.ok ? ok : failed(sent.error);
+  });
 
 /** "Send now": this comment and the rest of the batch, at once (to a worker, its own way). */
 export const sendNow = (
