@@ -224,9 +224,16 @@ propTest(
 );
 
 propTest(
-  "opencode translator ignores a redelivery of the ended Turn's tool calls, every kind",
-  property(turnOpsGen, endingGen, (ops, ending) => {
+  "opencode translator ignores a redelivery of an ended Turn's tool calls, every kind, Turns later",
+  property(turnOpsGen, endingGen, gen.int({ min: 0, max: 3 }), (ops, ending, laterTurns) => {
     const { out, translator } = runTurn(ops, ending);
+
+    for (let n = 0; n < laterTurns; n++) {
+      translator.beginLocalTurn({ id: TurnId.make(`turn-${n + 2}`) });
+      translator.handle(ev.started());
+      translator.handle(ev.succeeded());
+    }
+
     const atEnd = out.length;
 
     for (const [i, op] of ops.entries()) if (op.kind === "tool") applyToolOp(translator, i, op);
@@ -350,22 +357,4 @@ test("opencode-background-subagent-dedupes-across-parent-end (ENG-1472)", () => 
   );
 
   expect(childReplies, "child-reply-once").toEqual(["msg_c:text:0"]);
-});
-
-test("opencode-replayed-todowrite-after-end-starts-no-turn (ENG-1472)", () => {
-  const out: Array<HarnessEvent> = [];
-  const translator = translatorFor("/repo", (e) => out.push(e), SESSION);
-  translator.beginLocalTurn({ id: TurnId.make("turn-1") });
-  translator.handle(ev.started());
-  const todos = { todos: [{ id: "td_0", content: "task", status: "in_progress" }] };
-
-  for (const p of ev.toolCalled("call_0", "todowrite", todos)) translator.handle(p);
-  translator.handle(ev.toolSuccess("call_0", "ok"));
-  translator.handle(ev.succeeded());
-  const atEnd = out.length;
-
-  for (const p of ev.toolCalled("call_0", "todowrite", todos)) translator.handle(p);
-  translator.handle(ev.toolSuccess("call_0", "ok"));
-
-  expect(out.slice(atEnd), "nothing-after-end").toEqual([]);
 });
