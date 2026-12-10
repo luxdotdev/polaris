@@ -24,8 +24,9 @@ export const prepareWorkspaceRemoval = Effect.fnUntraced(function* (
   const model = yield* rt.store.model;
   const pending = pendingChildren(model, command.workspaceId);
 
-  if (pending.length === 0 || !(yield* Effect.isSuccess(decide(model, command, ctx)))) return;
-  yield* Effect.forEach(
+  if (pending.length === 0 || !(yield* Effect.isSuccess(decide(model, command, ctx)))) return true;
+
+  const confirmed = yield* Effect.forEach(
     pending,
     (child) =>
       rt
@@ -35,19 +36,22 @@ export const prepareWorkspaceRemoval = Effect.fnUntraced(function* (
             Effect.logWarning(
               `Confirming Polaris Subagent ${child.session.id} stopped failed`,
               error
-            )
+            ).pipe(Effect.as(false))
           )
         ),
-    { concurrency: "unbounded", discard: true }
+    { concurrency: "unbounded" }
   );
+
+  return confirmed.every(Boolean);
 });
 
 export const requireWorkspaceBackgroundStopped = (
   model: ReadModel,
   workspaceId: WorkspaceId,
-  commandId: CommandId
+  commandId: CommandId,
+  preflightConfirmed: boolean
 ) =>
-  pendingChildren(model, workspaceId).length === 0
+  preflightConfirmed && pendingChildren(model, workspaceId).length === 0
     ? Effect.void
     : Effect.fail(
         new CommandRejected({
