@@ -192,20 +192,24 @@ const make = (options: AsidesOptions & AsideSeams) =>
      * text is sealed first, so a delta lands in the answer or is dropped; `decide` only reads it.
      */
     const end = (sessionId: SessionId, entryId: AsideEntryId, ending: Ending) =>
-      Effect.gen(function* () {
-        const endedAt = yield* now;
-        const written = answering.seal(sessionId, entryId);
+      // Sealed means committed: a cancelled Stop would drop text from an answer that goes on, and
+      // a commit cancelled mid-batch is still written, so undoing the seal can't be told apart.
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const endedAt = yield* now;
+          const written = answering.seal(sessionId, entryId);
 
-        // A failed batch decides each command again (EventStore's writeBatch), so this stays pure.
-        yield* record((model) => {
-          const aside = stillAnswering(model, sessionId, entryId);
+          // A failed batch decides each command again (EventStore's writeBatch), so this stays pure.
+          yield* record((model) => {
+            const aside = stillAnswering(model, sessionId, entryId);
 
-          return aside === undefined
-            ? []
-            : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, written, endedAt)];
-        });
-        answering.end(sessionId, entryId);
-      });
+            return aside === undefined
+              ? []
+              : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, written, endedAt)];
+          });
+          answering.end(sessionId, entryId);
+        })
+      );
 
     /** The Harness that answers this session's Asides now, or null. */
     const answererOf = (session: SessionRecord["session"]) =>
