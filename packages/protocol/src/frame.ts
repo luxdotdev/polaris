@@ -99,17 +99,18 @@ export function* encodeBlob(blobId: string, bytes: Uint8Array): Generator<Uint8A
   }
 }
 
-/** A split frame's first buffer holds up to this (any blob chunk); a larger one doubles as bytes arrive. */
-const EAGER_FRAME_BYTES = BLOB_CHUNK_BYTES + 1024;
+/** A split frame's first buffer holds up to this (any blob chunk); a larger frame gets its full size once it outgrows it. */
+export const EAGER_FRAME_BYTES = BLOB_CHUNK_BYTES + 1024;
 
 /**
  * Incremental decoder: feed arbitrary byte chunks, get whole frames back.
  *
  * A frame split across chunks is copied into one buffer as its pieces arrive.
- * The buffer starts at most EAGER_FRAME_BYTES and doubles up to the frame's size,
- * so memory follows the bytes received, not the header. A blob frame inside one chunk
- * has its bytes copied out. Nothing aliases the caller's chunk once `push`
- * returns, so the caller may reuse it.
+ * The buffer starts at most EAGER_FRAME_BYTES, so a header alone reserves no more than
+ * that; a larger frame moves once, after that many bytes arrived, into a buffer of its
+ * own size, so no byte is copied more than twice. A blob frame inside one chunk has its
+ * bytes copied out into a buffer of their own size. Nothing aliases the caller's chunk
+ * (a Node Buffer included) once `push` returns, so the caller may reuse it.
  */
 export class FrameDecoder {
   /** Header bytes of a frame whose length is not known yet. */
@@ -148,6 +149,11 @@ export class FrameDecoder {
     return this.headFill + this.fill;
   }
 
+  /** Bytes allocated for the frame being assembled; 0 when none is. */
+  get reservedBytes(): number {
+    return this.frame.byteLength;
+  }
+
   private start(total: number): void {
     this.total = total;
     this.frame = new Uint8Array(Math.min(total, EAGER_FRAME_BYTES));
@@ -172,7 +178,7 @@ export class FrameDecoder {
     const need = this.fill + piece.byteLength;
 
     if (need > this.frame.byteLength) {
-      const grown = new Uint8Array(Math.min(this.total, Math.max(need, 2 * this.frame.byteLength)));
+      const grown = new Uint8Array(this.total);
       grown.set(this.frame.subarray(0, this.fill));
       this.frame = grown;
     }
@@ -207,7 +213,8 @@ const frameLength = (bytes: Uint8Array, at: number): number => {
   return length;
 };
 
-/** `viewed`: `body` is a view into the caller's chunk, so blob bytes are copied out of it. */
+// `viewed`: `body` views the caller's chunk, so blob bytes are copied out of it with
+// `new Uint8Array(view)`; a Node Buffer's own `slice` would return another view.
 const decodeBody = (kind: number | undefined, body: Uint8Array, viewed: boolean): Frame => {
   switch (kind) {
     case FrameKind.Json:
@@ -222,7 +229,7 @@ const decodeBody = (kind: number | undefined, body: Uint8Array, viewed: boolean)
         blobId: decoder.decode(body.subarray(1, 1 + idLength)),
         final: ((body[1 + idLength] ?? 0) & 1) === 1,
         aborted: ((body[1 + idLength] ?? 0) & 2) === 2,
-        bytes: viewed ? body.slice(2 + idLength) : body.subarray(2 + idLength),
+        bytes: viewed ? new Uint8Array(body.subarray(2 + idLength)) : body.subarray(2 + idLength),
       };
     }
 

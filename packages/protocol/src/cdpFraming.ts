@@ -63,9 +63,15 @@ export class CdpFramingError extends Error {
  * Splits a `cdp` stream's bytes into messages at the delimiter, across chunk boundaries.
  * `feed` fails with `CdpFramingError` on a message over `CDP_MAX_MESSAGE_BYTES` or one that
  * is not a CDP message; the stream is then unusable and its owner closes it as `failed`.
+ *
+ * A message split across chunks is decoded to text as its pieces arrive, so its bytes are
+ * read once and nothing aliases the caller's chunk (a Node Buffer included) once `feed`
+ * returns.
  */
 export class CdpMessageDecoder {
-  private pending: Array<Uint8Array> = [];
+  /** Decodes a split message's pieces; its state carries a character cut between chunks. */
+  private readonly pieces = new TextDecoder();
+  private pendingText = "";
   private pendingBytes = 0;
 
   feed(chunk: Uint8Array): ReadonlyArray<CdpMessage> {
@@ -83,10 +89,9 @@ export class CdpMessageDecoder {
     return messages;
   }
 
-  /** Holds a copy of `part`: the caller may reuse its chunk once `feed` returns. */
   private hold(part: Uint8Array): void {
     this.reserve(part.byteLength);
-    this.pending.push(part.slice());
+    this.pendingText += this.pieces.decode(part, { stream: true });
   }
 
   private reserve(bytes: number): void {
@@ -98,23 +103,15 @@ export class CdpMessageDecoder {
 
   private complete(last: Uint8Array): CdpMessage {
     this.reserve(last.byteLength);
-    let bytes = last;
 
-    if (this.pending.length > 0) {
-      bytes = new Uint8Array(this.pendingBytes);
-      let offset = 0;
+    const text =
+      this.pendingBytes === last.byteLength
+        ? decoder.decode(last)
+        : this.pendingText + this.pieces.decode(last);
 
-      for (const part of this.pending) {
-        bytes.set(part, offset);
-        offset += part.byteLength;
-      }
-
-      bytes.set(last, offset);
-    }
-
-    this.pending = [];
+    this.pendingText = "";
     this.pendingBytes = 0;
-    const message = parseCdpMessage(decoder.decode(bytes));
+    const message = parseCdpMessage(text);
 
     if (message === null) throw new CdpFramingError("a CDP message is not JSON");
 

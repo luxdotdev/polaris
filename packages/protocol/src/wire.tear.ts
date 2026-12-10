@@ -400,13 +400,22 @@ interface BlobModel {
   longLived: boolean;
   exceededMaxUnread: boolean;
   everTouched: boolean;
+  /** Claimed by a Stream never run: the sweep may still drop the entry. */
+  unrunClaim: boolean;
+  claimStep: number;
+  /** A lower bound of the entry's `touched`; the sweep drops nothing touched within the TTL. */
+  lastTouchMs: number;
+  /** An earlier frame or timeout may have failed it, so frames may no longer touch it. */
+  mayHaveFailed: boolean;
+  /** The sweep may have dropped the entry, so later frames may have restarted it empty. */
   mayHaveExpired: boolean;
 }
 
 interface ModelState {
   blobs: Record<string, BlobModel>;
   drainedAtMs: number | null;
-  lastAdvanceStep: number;
+  /** An upper bound of the virtual clock: every advance so far, even one racing this step. */
+  clockMaxMs: number;
 }
 
 const emptyBlob = (): BlobModel => ({
@@ -419,6 +428,10 @@ const emptyBlob = (): BlobModel => ({
   longLived: false,
   exceededMaxUnread: false,
   everTouched: false,
+  unrunClaim: false,
+  claimStep: -1,
+  lastTouchMs: 0,
+  mayHaveFailed: false,
   mayHaveExpired: false,
 });
 
@@ -447,24 +460,60 @@ const recordBytesSent = (b: BlobModel, snap: WireSnap, id: string, len: number):
   b.totalSent += len;
 };
 
-const applyAdvanceModel = (state: ModelState, snap: WireSnap, step: number): void => {
-  state.lastAdvanceStep = step;
+/** The sweep drops only an unclaimed or never-run entry, untouched for over the TTL. */
+const noteMayExpire = (state: ModelState, b: BlobModel, step: number): void => {
+  const sweepable = !b.claimed || b.unrunClaim || b.claimStep === step;
+
+  if (b.everTouched && sweepable && state.clockMaxMs - b.lastTouchMs > UNCLAIMED_TTL_MS)
+    b.mayHaveExpired = true;
+};
+
+/** The idle timeout fails a receiving entry untouched for over its timeout; it stops frames touching it. */
+const noteMayTimeOut = (state: ModelState, b: BlobModel): void => {
+  const idles = !(b.claimed && b.longLived);
+
+  if (b.everTouched && idles && state.clockMaxMs - b.lastTouchMs > IDLE_TIMEOUT_MS)
+    b.mayHaveFailed = true;
+};
+
+const applyAdvanceModel = (state: ModelState, snap: WireSnap, step: number, ms: number): void => {
+  state.clockMaxMs = Math.max(state.clockMaxMs, snap.nowMs) + ms;
 
   if (allDrained(state, snap) && state.drainedAtMs === null) state.drainedAtMs = snap.nowMs;
 
   for (const id of BLOB_IDS) {
-    const bm = state.blobs[id]!;
-
-    if (bm.everTouched && !bm.claimed) bm.mayHaveExpired = true;
+    noteMayTimeOut(state, state.blobs[id]!);
+    noteMayExpire(state, state.blobs[id]!, step);
   }
 };
 
+/** Whether `len` more bytes could breach a blob, buffer or window limit, failing the entry. */
+const mayBreach = (state: ModelState, snap: WireSnap, b: BlobModel, len: number): boolean => {
+  const buffered = BLOB_IDS.reduce((sum, id) => {
+    const delivered = snap.consumers.find((c) => c.id === id)?.receivedBytes ?? 0;
+
+    return sum + Math.max(0, state.blobs[id]!.totalSent - delivered);
+  }, 0);
+
+  return (
+    (!(b.claimed && b.longLived) && b.totalSent + len > MAX_BLOB_BYTES) ||
+    buffered + len > MAX_BUFFERED ||
+    b.exceededMaxUnread
+  );
+};
+
 const applySenderAction = (
+  state: ModelState,
   b: BlobModel,
   snap: WireSnap,
   action: Extract<WireAction, { readonly op: "chunk" | "final" | "abort" }>
 ): void => {
   if (b.sentFinal || b.sentAborted) return;
+
+  // A frame touches the entry only while it is receiving; a failed one keeps its own, later touch.
+  if (!b.mayHaveFailed) b.lastTouchMs = snap.nowMs;
+
+  if (action.op !== "abort" && mayBreach(state, snap, b, action.len)) b.mayHaveFailed = true;
 
   if (action.op === "chunk") {
     recordBytesSent(b, snap, action.id, action.len);
@@ -480,14 +529,19 @@ const applySenderAction = (
 
 const applyClaimAction = (
   b: BlobModel,
+  snap: WireSnap,
+  step: number,
   action: Extract<WireAction, { readonly op: "takeBlob" | "takeStream" }>
 ): void => {
   if (b.claimed) return;
   b.claimed = true;
+  b.claimStep = step;
+  b.lastTouchMs = snap.nowMs;
 
   if (action.op !== "takeStream") return;
   b.maxUnread = action.maxUnread;
   b.longLived = action.longLived;
+  b.unrunClaim = !action.run;
 
   if (action.maxUnread !== null && b.totalSent > action.maxUnread) b.exceededMaxUnread = true;
 };
@@ -499,21 +553,25 @@ const applyModelAction = (
   action: WireAction
 ): void => {
   if (action.op === "advance") {
-    applyAdvanceModel(state, snap, step);
+    applyAdvanceModel(state, snap, step, action.ms);
 
     return;
   }
 
   state.drainedAtMs = null;
+  state.clockMaxMs = Math.max(state.clockMaxMs, snap.nowMs);
   const b = state.blobs[action.id]!;
+  // An advance in this step may have run first: check against every advance seen so far.
+  noteMayTimeOut(state, b);
+  noteMayExpire(state, b, step);
+
+  if (!b.everTouched) b.lastTouchMs = snap.nowMs;
   b.everTouched = true;
 
-  if (state.lastAdvanceStep === step && !b.claimed) b.mayHaveExpired = true;
-
   if (action.op === "chunk" || action.op === "final" || action.op === "abort") {
-    applySenderAction(b, snap, action);
+    applySenderAction(state, b, snap, action);
   } else if (action.op === "takeBlob" || action.op === "takeStream") {
-    applyClaimAction(b, action);
+    applyClaimAction(b, snap, step, action);
   }
 };
 
@@ -552,7 +610,7 @@ export default test<WireAction, ModelState, { wire: typeof wireHost }>({
   state: () => ({
     blobs: Object.fromEntries(BLOB_IDS.map((id) => [id, emptyBlob()])),
     drainedAtMs: null,
-    lastAdvanceStep: -1,
+    clockMaxMs: 0,
   }),
   choices(w): Choice<WireAction>[] {
     const snap = w.snapshots.wire;
