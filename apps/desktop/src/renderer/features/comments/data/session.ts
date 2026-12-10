@@ -46,6 +46,10 @@ const drafts = createStore<DraftsState>(() => ({ drafts: {} }));
 export const useCommentDraft = (hostKey: string, sessionId: string): CommentDraft | undefined =>
   useStore(drafts, (s) => s.drafts[sessionKey(hostKey, sessionId)]);
 
+/** The draft as it is now, outside React. */
+export const commentDraftOf = (hostKey: string, sessionId: string): CommentDraft | undefined =>
+  drafts.getState().drafts[sessionKey(hostKey, sessionId)];
+
 const setDraft = (key: string, draft: CommentDraft | null) =>
   drafts.setState((s) => {
     const next = { ...s.drafts };

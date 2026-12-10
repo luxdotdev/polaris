@@ -11,6 +11,7 @@ import {
   commentsStore,
   composerOf,
   openComposer,
+  patchComposer,
   setSessionComments,
 } from "./store.ts";
 
@@ -53,6 +54,7 @@ interface CommentsApp {
 
 type Act =
   | { op: "open"; line: 12 | 20; withText: boolean }
+  | { op: "edit" }
   | { op: "addToFeedback" }
   | { op: "remove"; index: number }
   | { op: "sendFeedback" }
@@ -61,6 +63,7 @@ type Act =
 
 type Reply =
   | { kind: "opened"; line: 12 | 20; text: string; fresh: boolean; wasBusy: boolean }
+  | { kind: "edited"; line: number; text: string; duringSend: boolean }
   | { kind: "added"; ok: boolean; note: string | null }
   | { kind: "removed"; note: string | null }
   | { kind: "startedSendFeedback"; id: number | null; notes: ReadonlyArray<string> }
@@ -108,6 +111,23 @@ const runOpen = (app: CommentsApp, line: 12 | 20, withText: boolean): Reply => {
   const sameLine = prev !== undefined && prev.anchor.end === line;
 
   return { kind: "opened", line, text: next?.text ?? "", fresh: !sameLine, wasBusy };
+};
+
+/** Types into the open composer in place, as its textarea does, even while it sends. */
+const runEdit = (app: CommentsApp): Reply => {
+  const current = composerOf(SESSION);
+
+  if (current === undefined) return { kind: "stale" };
+  const text = `e${++app.nextNote}`;
+
+  patchComposer(SESSION, { text });
+
+  return {
+    kind: "edited",
+    line: current.anchor.end,
+    text,
+    duringSend: current.busy || current.error !== null,
+  };
 };
 
 const startSend = (
@@ -193,6 +213,8 @@ const commentsHost = host<CommentsApp, Act, Reply, Snap>({
     switch (a.op) {
       case "open":
         return runOpen(app, a.line, a.withText);
+      case "edit":
+        return runEdit(app);
       case "addToFeedback": {
         const text = composerOf(SESSION)?.text.trim() ?? "";
         const res = await addToFeedback(SESSION);
@@ -245,13 +267,20 @@ const commentsHost = host<CommentsApp, Act, Reply, Snap>({
   },
 });
 
+interface UnsubmittedComposer {
+  readonly line: number;
+  readonly text: string;
+  /** Typed while a send was in flight or after it failed: it may be busy, then show its error. */
+  readonly duringSend: boolean;
+}
+
 interface State {
   expectedDrafts: string[];
-  unsubmittedComposer: { readonly line: number; readonly text: string } | null;
+  unsubmittedComposer: UnsubmittedComposer | null;
 }
 
 const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
-  if (r.fresh) state.unsubmittedComposer = { line: r.line, text: r.text };
+  if (r.fresh) state.unsubmittedComposer = { line: r.line, text: r.text, duringSend: false };
 };
 
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
@@ -271,11 +300,21 @@ const checkDrafts = (state: DeepReadonly<State>, snap: Snap) => {
 };
 
 const checkComposer = (state: DeepReadonly<State>, snap: Snap) => {
-  if (state.unsubmittedComposer === null) return;
+  const expected = state.unsubmittedComposer;
 
+  if (expected === null) return;
+
+  const seen =
+    snap.composer === null ? null : { line: snap.composer.line, text: snap.composer.text };
+
+  expect(seen, "unsubmitted-composer-text-survives").toEqual({
+    line: expected.line,
+    text: expected.text,
+  });
   expect(snap.composer !== null, "only-submitted-composer-closes").toEqual(true);
 
-  if (snap.composer !== null) {
+  if (snap.composer !== null && !expected.duringSend) {
+    expect(snap.composer.busy, "only-submitted-composer-busy").toEqual(false);
     expect(snap.composer.error, "only-submitted-composer-patches").toEqual(null);
   }
 };
@@ -300,6 +339,7 @@ export default test<Act, State, { comments: typeof commentsHost }>({
     ];
 
     if (snap.composer !== null) {
+      out.push(choice<Act>({ op: "edit" }, snap.composer.busy ? 4 : 1));
       out.push(choice<Act>({ op: "addToFeedback" }, 3));
       out.push(choice<Act>({ op: "sendNow" }, 3));
     }
@@ -328,10 +368,18 @@ export default test<Act, State, { comments: typeof commentsHost }>({
         applyOpened(w.state, r);
 
         return;
+      case "edited":
+        w.state.unsubmittedComposer = { line: r.line, text: r.text, duringSend: r.duringSend };
+
+        return;
       case "added":
         if (r.ok && r.note !== null) {
           w.state.expectedDrafts.push(r.note);
-          w.state.unsubmittedComposer = null;
+
+          // Text typed while it was added is another comment, which stays.
+          if (w.state.unsubmittedComposer?.text.trim() === r.note) {
+            w.state.unsubmittedComposer = null;
+          }
         }
 
         return;
