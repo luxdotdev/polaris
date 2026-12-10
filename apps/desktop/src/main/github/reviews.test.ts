@@ -321,6 +321,43 @@ describe("Viewed", () => {
     ]);
   });
 
+  test("a mark acks with the revision every earlier fetch is at or below", async () => {
+    const h = open();
+    let release!: () => void;
+
+    const [early, ack, late] = await asMona(
+      h,
+      GitHub.use((gh) =>
+        Effect.gen(function* () {
+          yield* gh.detail(PR42);
+          h.network.hold = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          const fetching = yield* Effect.forkChild(gh.detail(PR42, true));
+
+          while (h.network.held === 0) yield* Effect.yieldNow;
+          h.network.hold = null;
+
+          const acked = yield* gh.setViewed({
+            pull: PR42,
+            pullId: ID42,
+            path: "src/webhooks/deliver.ts",
+            viewed: true,
+          });
+
+          release();
+          const before = yield* Fiber.join(fetching);
+          const after = yield* gh.detail(PR42, true);
+
+          return [before.revision, acked.revision, after.revision];
+        })
+      )
+    );
+
+    expect(early).toBeLessThanOrEqual(ack);
+    expect(late).toBeGreaterThan(ack);
+  });
+
   test("rapid toggles send only the latest wish", async () => {
     const h = open();
 

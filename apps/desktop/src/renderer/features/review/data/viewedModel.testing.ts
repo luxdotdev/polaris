@@ -14,15 +14,31 @@ export interface MarkWorld {
   readonly latest: number;
   /** Clicks GitHub hasn't answered; a detail settles nothing while one is open. */
   readonly inFlight: ReadonlyArray<number>;
+  /** The fetch revision main had stamped when GitHub took the mark; only a later fetch settles it. */
+  readonly ackedRev: number | null;
 }
 
 export type MarkEvent =
   | { readonly kind: "click"; readonly id: number; readonly viewed: boolean }
-  | { readonly kind: "markDone"; readonly id: number; readonly ok: boolean }
-  | { readonly kind: "detail"; readonly rev: number; readonly viewed: boolean }
+  | { readonly kind: "markDone"; readonly id: number; readonly ok: boolean; readonly stamp: number }
+  | {
+      readonly kind: "detail";
+      readonly rev: number;
+      readonly viewed: boolean;
+      /** Through the detail store, which drops a detail older than the one it holds. */
+      readonly ordered: boolean;
+    }
   | { readonly kind: "none" };
 
-export const initialMarkWorld: MarkWorld = { pending: null, storedRev: 0, latest: 0, inFlight: [] };
+export const initialMarkWorld: MarkWorld = {
+  pending: null,
+  storedRev: 0,
+  latest: 0,
+  inFlight: [],
+  ackedRev: null,
+};
+
+const cleared = (world: MarkWorld): MarkWorld => ({ ...world, pending: null, ackedRev: null });
 
 const applyEvent = (world: MarkWorld, event: MarkEvent): MarkWorld => {
   switch (event.kind) {
@@ -33,17 +49,25 @@ const applyEvent = (world: MarkWorld, event: MarkEvent): MarkWorld => {
         latest: event.id,
         inFlight: [...world.inFlight, event.id],
       };
-    case "markDone":
-      return {
-        ...world,
-        inFlight: world.inFlight.filter((id) => id !== event.id),
-        pending: !event.ok && event.id === world.latest ? null : world.pending,
-      };
-    case "detail": {
-      if (event.rev < world.storedRev) return world;
-      const settles = world.inFlight.length === 0 && world.pending === event.viewed;
+    case "markDone": {
+      const inFlight = world.inFlight.filter((id) => id !== event.id);
 
-      return { ...world, storedRev: event.rev, pending: settles ? null : world.pending };
+      if (event.ok)
+        return { ...world, inFlight, ackedRev: Math.max(world.ackedRev ?? 0, event.stamp) };
+
+      return event.id === world.latest ? cleared({ ...world, inFlight }) : { ...world, inFlight };
+    }
+
+    case "detail": {
+      if (event.ordered && event.rev < world.storedRev) return world;
+      const stored = event.ordered ? { ...world, storedRev: event.rev } : world;
+
+      const settles =
+        world.inFlight.length === 0 &&
+        world.pending === event.viewed &&
+        event.rev > (world.ackedRev ?? Number.NEGATIVE_INFINITY);
+
+      return settles ? cleared(stored) : stored;
     }
 
     case "none":

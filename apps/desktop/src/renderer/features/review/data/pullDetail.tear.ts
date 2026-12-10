@@ -37,10 +37,12 @@ interface PendingDetailReq {
   readonly resolve: (result: Result<PullDetailView>) => void;
 }
 
+type Ack = Result<{ readonly revision: number }>;
+
 interface PendingMark {
   readonly id: number;
   readonly viewed: boolean;
-  readonly resolve: (result: Result<null>) => void;
+  readonly resolve: (result: Ack) => void;
   readonly done: Promise<boolean>;
 }
 
@@ -52,9 +54,10 @@ interface PullDetailApp {
     readonly number: number;
   };
   readonly bridge: FakeBridge;
+  /** Main's detail revision: the count of fetches started, each stamped when it starts. */
   rev: number;
   remoteViewed: boolean;
-  /** GitHub's Viewed state at each revision, so a stale poll carries what it saw. */
+  /** What each fetch read from GitHub, by revision, so a stale poll carries what it saw. */
   history: boolean[];
   mounted: boolean;
   loadedRev: number | null;
@@ -63,7 +66,7 @@ interface PullDetailApp {
   inFlight: PendingDetailReq[];
   nextMarkId: number;
   marks: PendingMark[];
-  markResolve: ((result: Result<null>) => void) | null;
+  markResolve: ((result: Ack) => void) | null;
   unmountMountView: (() => void) | null;
 }
 
@@ -79,11 +82,11 @@ type Act =
 type Reply =
   | { kind: "mounted"; rev: number }
   | { kind: "requested"; rev: number }
-  | { kind: "advanced"; rev: number; remoteViewed: boolean }
+  | { kind: "advanced"; remoteViewed: boolean }
   | { kind: "answered"; id: number; rev: number; viewed: boolean; ok: boolean }
   | { kind: "polled"; rev: number; viewed: boolean }
   | { kind: "clicked"; id: number; viewed: boolean }
-  | { kind: "marked"; id: number; ok: boolean }
+  | { kind: "marked"; id: number; ok: boolean; stamp: number }
   | { kind: "stale" };
 
 interface Snap {
@@ -155,12 +158,20 @@ const mountPullView = (app: PullDetailApp): Reply => {
   return { kind: "mounted", rev: app.rev };
 };
 
+/** Main starts a detail fetch: stamps the next revision and reads GitHub's state now. */
+const startFetch = (app: PullDetailApp) => {
+  app.rev += 1;
+  app.history[app.rev] = app.remoteViewed;
+
+  return app.rev;
+};
+
 const deliverPoll = (app: PullDetailApp, stale: boolean): Reply => {
   const feed = app.bridge.feeds("github.details")[0];
 
-  if (feed === undefined) return { kind: "stale" };
-  const useStale = stale && app.rev > 1;
-  const rev = useStale ? app.rev - 1 : app.rev;
+  if (feed === undefined || (stale && app.rev < 1)) return { kind: "stale" };
+  // A stale poll re-delivers the latest fetch already started, late: it may predate a mark.
+  const rev = stale ? app.rev : startFetch(app);
   const viewed = app.history[rev] ?? false;
 
   feed.listener.items([[makeDetail(app, rev, viewed)]]);
@@ -204,18 +215,18 @@ const answerMark = async (app: PullDetailApp, index: number, ok: boolean): Promi
   if (mark === undefined) return { kind: "stale" };
   app.marks.splice(index, 1);
 
+  const stamp = app.rev;
+
   if (ok) {
-    app.rev += 1;
     app.remoteViewed = mark.viewed;
-    app.history[app.rev] = mark.viewed;
-    mark.resolve({ ok: true, value: null });
+    mark.resolve({ ok: true, value: { revision: stamp } });
   } else {
     mark.resolve({ ok: false, error: { code: "GitHubError", message: "refused" } });
   }
 
   await mark.done;
 
-  return { kind: "marked", id: mark.id, ok };
+  return { kind: "marked", id: mark.id, ok, stamp };
 };
 
 const pullHost = host<PullDetailApp, Act, Reply, Snap>({
@@ -231,9 +242,9 @@ const pullHost = host<PullDetailApp, Act, Reply, Snap>({
       pullId,
       pull: { repo: { owner: "acme", name: "atlas" }, number: pullNumber },
       bridge,
-      rev: 1,
+      rev: 0,
       remoteViewed: false,
-      history: [false, false],
+      history: [],
       mounted: false,
       loadedRev: null,
       loadedViewed: null,
@@ -252,7 +263,7 @@ const pullHost = host<PullDetailApp, Act, Reply, Snap>({
           app.inFlight.push({
             id: ++app.nextReqId,
             refresh: input.refresh ?? true,
-            rev: app.rev,
+            rev: startFetch(app),
             viewed: app.remoteViewed,
             resolve,
           });
@@ -261,7 +272,7 @@ const pullHost = host<PullDetailApp, Act, Reply, Snap>({
     bridge.answer(
       "github.files.setViewed",
       () =>
-        new Promise<Result<null>>((resolve) => {
+        new Promise<Ack>((resolve) => {
           app.markResolve = resolve;
         })
     );
@@ -284,11 +295,9 @@ const pullHost = host<PullDetailApp, Act, Reply, Snap>({
 
         return { kind: "requested", rev: app.rev };
       case "advanceRemote":
-        app.rev += 1;
         app.remoteViewed = !app.remoteViewed;
-        app.history[app.rev] = app.remoteViewed;
 
-        return { kind: "advanced", rev: app.rev, remoteViewed: app.remoteViewed };
+        return { kind: "advanced", remoteViewed: app.remoteViewed };
       case "clickViewed":
         return clickViewed(app, a.viewed);
       case "answerMark":
@@ -322,7 +331,7 @@ const pullHost = host<PullDetailApp, Act, Reply, Snap>({
     }
 
     for (const mark of app.marks.splice(0)) {
-      mark.resolve({ ok: true, value: null });
+      mark.resolve({ ok: true, value: { revision: app.rev } });
       await mark.done;
     }
 
@@ -341,11 +350,13 @@ const eventOf = (r: Reply): MarkEvent => {
     case "clicked":
       return { kind: "click", id: r.id, viewed: r.viewed };
     case "marked":
-      return { kind: "markDone", id: r.id, ok: r.ok };
+      return { kind: "markDone", id: r.id, ok: r.ok, stamp: r.stamp };
     case "answered":
-      return r.ok ? { kind: "detail", rev: r.rev, viewed: r.viewed } : { kind: "none" };
+      return r.ok
+        ? { kind: "detail", rev: r.rev, viewed: r.viewed, ordered: true }
+        : { kind: "none" };
     case "polled":
-      return { kind: "detail", rev: r.rev, viewed: r.viewed };
+      return { kind: "detail", rev: r.rev, viewed: r.viewed, ordered: true };
     case "mounted":
     case "requested":
     case "advanced":
