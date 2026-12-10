@@ -1,7 +1,7 @@
 /**
  * Evidence for Polaris Subagents (ENG-1426, ADR 0143) on fixture data: the inline cards beside a
  * Harness's Subagent, roster rows, the strip's Approval, and the Output tab: a queued message, its
- * Host away, a queue paused by Stop, and a steer landed and on its way.
+ * Host away, a queue paused by Stop, a steer landed and on its way, and its feed catching up.
  * `?theme=light` switches the look.
  */
 import "../../../styles.css";
@@ -54,6 +54,9 @@ const AWAY = "evidence-away";
 const STOPPED = "evidence-stopped";
 
 const STEERED = "evidence-steered";
+
+/** A Host whose neon shows cached Turns before its feed's Snapshot is in. */
+const CATCHING = "evidence-catching";
 
 const parent = SessionId.make("parent");
 
@@ -216,6 +219,7 @@ const store = createStore<AppState>(() => ({
     hostOf(AWAY, "build-box", "reconnecting"),
     hostOf(STOPPED, "studio", "connected"),
     hostOf(STEERED, "studio", "connected"),
+    hostOf(CATCHING, "studio", "connected"),
   ],
   sessions: {
     [sessionKey(STOPPED, parent)]: model(parentTurns, parent, "idle"),
@@ -235,6 +239,11 @@ const store = createStore<AppState>(() => ({
           })
         ),
       ],
+    },
+    [sessionKey(CATCHING, parent)]: model(parentTurns, parent, "idle"),
+    [sessionKey(CATCHING, NEON.source.sessionId)]: {
+      ...model(childTurns, NEON.source.sessionId, "working"),
+      synchronized: false,
     },
     [sessionKey(STEERED, parent)]: model(parentTurns, parent, "idle"),
     [sessionKey(STEERED, NEON.source.sessionId)]: model(
@@ -285,6 +294,8 @@ const awayTarget = { hostKey: AWAY, sessionId: parent };
 const stoppedTarget = { hostKey: STOPPED, sessionId: parent };
 
 const steeredTarget = { hostKey: STEERED, sessionId: parent };
+
+const catchingTarget = { hostKey: CATCHING, sessionId: parent };
 
 // One steer on its way and one the Daemon refused, under the landed one.
 patchSessionUi(uiKey(STEERED, NEON.source.sessionId), () => ({
@@ -449,6 +460,13 @@ createRoot(root).render(
             <div data-testid="evidence-steered">
               <SessionTargetContext.Provider value={steeredTarget}>
                 <Pane on={steeredTarget} />
+              </SessionTargetContext.Provider>
+            </div>
+          </Section>
+          <Section label="Output · cached Turns while its feed catches up: dimmed, still, nothing sends">
+            <div data-testid="evidence-catching">
+              <SessionTargetContext.Provider value={catchingTarget}>
+                <Pane on={catchingTarget} />
               </SessionTargetContext.Provider>
             </div>
           </Section>

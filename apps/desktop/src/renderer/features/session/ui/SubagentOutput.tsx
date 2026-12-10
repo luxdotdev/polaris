@@ -392,7 +392,7 @@ const PaneBody = ({
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-caption text-text-subtle flex min-w-0 gap-1.5">
             <span className="shrink-0">{name}</span>
-            <SubagentByline subagent={subagent} />
+            <SubagentByline subagent={subagent} className="min-w-0 shrink" />
           </span>
           <span className="text-label text-text-strong truncate">{subagent.title}</span>
         </div>
