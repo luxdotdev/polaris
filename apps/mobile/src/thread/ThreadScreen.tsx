@@ -538,6 +538,7 @@ export const ThreadScreen = ({
                 revised={revised}
                 liveFrames={liveFrames}
                 sharing={shared.rows}
+                away={away}
               />
             )}
             ListHeaderComponent={

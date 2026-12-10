@@ -10,7 +10,7 @@ import {
   turnHeading,
 } from "./rows.ts";
 import { event, snapshot, turn } from "./daemon.testing.ts";
-import { SessionStreamItem, TurnId } from "@polaris/protocol";
+import { SessionStreamItem, TurnId, TurnTrigger } from "@polaris/protocol";
 
 const edit = (id: string, path: string, status: "running" | "completed" = "completed") =>
   TurnItem.cases.FileChange.make({ id, changes: [{ path, kind: "modify" }], status });
@@ -515,6 +515,51 @@ describe("idle compaction's Turn in the thread", () => {
       expect(rows.filter((row) => row.kind === "prompt").map(line)).toEqual([
         "prompt: Refactor the parser",
       ]);
+    }
+  );
+});
+
+describe("a Turn Polaris began with Subagent reports", () => {
+  const prompted = {
+    turn: turn(0, { prompt: "Audit the parser", status: "completed" }),
+    items: [reply("a", "Started neon and sol")],
+  };
+
+  const reportRef = (name: string, index: number) => ({
+    name,
+    sessionId: SessionId.make(`s-${name}`),
+    turnId: TurnId.make(`t-${name}-${index}`),
+  });
+
+  // As the Daemon's background delivery writes it: each report rendered, a blank line apart.
+  const reported = (names: ReadonlyArray<string>) => ({
+    turn: turn(1, {
+      prompt: names
+        .map((name) => `${name} (Sol, Codex) finished in 2m:\nThe tokenizer drops a trailing \\r.`)
+        .join("\n\n"),
+      trigger: TurnTrigger.cases.SubagentsReported.make({
+        reports: [reportRef(names[0] ?? "neon", 0), ...names.slice(1).map(reportRef)],
+      }),
+    }),
+    items: [reply("b", "Both agree: fix the tokenizer")],
+  });
+
+  test.each([
+    [["neon"], "A subagent reported"],
+    [["neon", "sol"], "2 subagents reported"],
+  ] as const)(
+    "%j: a quiet line after the Turn before it, then its replies; never the reports as a prompt",
+    (names, text) => {
+      const fold = foldOf([snapshot([prompted, reported(names)])]);
+      const rows = threadRows(fold?.turns ?? [], new Set());
+
+      expect(rows.map(line)).toEqual([
+        "prompt: Audit the parser",
+        "reply: Started neon and sol",
+        `quiet: ${text}`,
+        "reply: Both agree: fix the tokenizer",
+      ]);
+      expect(rows.find((row) => row.kind === "quiet")).toMatchObject({ ends: false });
     }
   );
 });
