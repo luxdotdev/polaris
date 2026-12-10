@@ -170,10 +170,16 @@ export const createVerdictOutbox = (): VerdictOutbox => {
     const existing = entries.get(key);
 
     if (existing?.state === "delivered") return Promise.resolve(existing);
-    const run = deliver(steps, existing === undefined ? fresh(key, input) : again(existing, input));
+    let started!: (run: Promise<Delivery>) => void;
 
+    const run = new Promise<Delivery>((resolve) => {
+      started = resolve;
+    });
+
+    // Held before `deliver` notifies, so a listener that submits again joins this run.
     inflight.set(key, run);
-    void run.finally(() => inflight.delete(key));
+    void run.finally(() => inflight.delete(key)).catch(() => undefined);
+    started(deliver(steps, existing === undefined ? fresh(key, input) : again(existing, input)));
 
     return run;
   };
