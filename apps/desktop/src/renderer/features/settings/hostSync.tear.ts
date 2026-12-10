@@ -9,7 +9,7 @@ import {
   type Capability,
 } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
-import { choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { HostView, Result } from "../../../shared/api.ts";
 import { DEFAULT_SESSION_PREFS } from "../../../shared/sessionPrefs.ts";
 import { createCommandRegistry } from "../../routes/commands.ts";
@@ -19,9 +19,9 @@ import { AppProvider } from "../../shell/hooks.ts";
 import { type AppState, initialState } from "../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
-import { ConstellationDefaultsPublisher, defaultsSync } from "./defaultsSync.ts";
-import { DeveloperModePublisher, developerModes } from "./developerModeSync.ts";
-import { IdleCompactionPublisher } from "./idleCompactionSync.ts";
+import { ConstellationDefaultsPublisher, resetDefaultsSync } from "./defaultsSync.ts";
+import { DeveloperModePublisher, resetDeveloperModeSync } from "./developerModeSync.ts";
+import { IdleCompactionPublisher, resetIdleCompactionSync } from "./idleCompactionSync.ts";
 import { withUserDefaults } from "./model/constellationDefaults.ts";
 import { settingsStore } from "./store.ts";
 import {
@@ -29,7 +29,7 @@ import {
   SUGGESTED_REPLIES_CAPABILITY,
   SuggestedRepliesPublisher,
 } from "./suggestedRepliesSync.ts";
-import { VisualsPublisher } from "./visualsSync.ts";
+import { resetVisualsSync, VisualsPublisher } from "./visualsSync.ts";
 
 type SettingVal = "A" | "B";
 
@@ -60,7 +60,6 @@ interface Snap {
 
 interface SyncAdapter {
   readonly id: string;
-  readonly bugSlug: string;
   readonly capability: Capability;
   readonly Component: ComponentType;
   readonly applyUser: (value: SettingVal) => void;
@@ -69,7 +68,7 @@ interface SyncAdapter {
     app: SyncApp,
     queue: <T>(kind: "get" | "set", run: () => Result<T>) => Promise<Result<T>>
   ) => void;
-  readonly reset?: () => void;
+  readonly reset: () => void;
 }
 
 let nextEpoch = 0;
@@ -91,7 +90,7 @@ const makeSyncTest = (adapter: SyncAdapter) => {
   const syncHost = host<SyncApp, Act, Reply, Snap>({
     async open() {
       cleanup();
-      adapter.reset?.();
+      adapter.reset();
       const bridge = installFakeBridge();
 
       const app: SyncApp = {
@@ -180,13 +179,12 @@ const makeSyncTest = (adapter: SyncAdapter) => {
         cleanup();
       });
       standInBridge(null);
-      adapter.reset?.();
+      adapter.reset();
     },
   });
 
   interface State {
     latestSetting: SettingVal;
-    overlapped: boolean;
   }
 
   return test<Act, State, { sync: typeof syncHost }>({
@@ -194,7 +192,7 @@ const makeSyncTest = (adapter: SyncAdapter) => {
     maxSteps: 12,
     concurrency: 2,
     hosts: { sync: syncHost },
-    state: () => ({ latestSetting: "A", overlapped: false }),
+    state: () => ({ latestSetting: "A" }),
     choices(w): Choice<Act>[] {
       const out: Choice<Act>[] = [
         choice<Act>({ op: "set", value: "A" }, 2),
@@ -208,10 +206,6 @@ const makeSyncTest = (adapter: SyncAdapter) => {
       return out;
     },
     act(w, a) {
-      if (a.op === "set" && w.snapshots.sync.inFlightKinds.length > 0) {
-        w.state.overlapped = true;
-      }
-
       w.hosts.sync.send(a);
     },
     reply(w, _sent, raw) {
@@ -219,24 +213,11 @@ const makeSyncTest = (adapter: SyncAdapter) => {
       const r = raw as Reply;
 
       if (r.kind === "set") w.state.latestSetting = r.value;
-
-      if (w.snapshots.sync.inFlightKinds.length > 1) w.state.overlapped = true;
-
-      if (
-        w.snapshots.sync.inFlightKinds.length === 0 &&
-        w.snapshots.sync.hostValue === w.state.latestSetting
-      ) {
-        w.state.overlapped = false;
-      }
     },
     check(w) {
       const snap = w.snapshots.sync;
 
       if (snap.inFlightKinds.length === 0) {
-        if (w.state.overlapped && snap.hostValue !== w.state.latestSetting) {
-          knownBug(adapter.bugSlug, { issue: "ENG-1441" });
-        }
-
         expect(snap.hostValue, "host-matches-latest-setting").toEqual(w.state.latestSetting);
       }
     },
@@ -255,7 +236,6 @@ const devMode = (stored: boolean) =>
 
 export default makeSyncTest({
   id: "settings-developer-mode-sync",
-  bugSlug: "settings-developer-mode-overlap",
   capability: DEVELOPER_MODE_CAPABILITY,
   Component: DeveloperModePublisher,
   applyUser: (value) =>
@@ -276,12 +256,11 @@ export default makeSyncTest({
       })
     );
   },
-  reset: () => developerModes.setState({}, true),
+  reset: resetDeveloperModeSync,
 });
 
 export const suggestedRepliesSyncTest = makeSyncTest({
   id: "settings-suggested-replies-sync",
-  bugSlug: "settings-suggested-replies-overlap",
   capability: SUGGESTED_REPLIES_CAPABILITY,
   Component: SuggestedRepliesPublisher,
   applyUser: (value) =>
@@ -315,7 +294,6 @@ export const suggestedRepliesSyncTest = makeSyncTest({
 
 export const visualsSyncTest = makeSyncTest({
   id: "settings-visuals-sync",
-  bugSlug: "settings-visuals-overlap",
   capability: "sessions.visuals",
   Component: VisualsPublisher,
   applyUser: (value) =>
@@ -335,6 +313,7 @@ export const visualsSyncTest = makeSyncTest({
       })
     );
   },
+  reset: resetVisualsSync,
 });
 
 const defaultsFor = (value: SettingVal) => ({
@@ -346,7 +325,6 @@ const EMPTY_HOST_DEFAULTS = { defaults: null, backend: null, ui: null, inspector
 
 export const defaultsSyncTest = makeSyncTest({
   id: "settings-defaults-sync",
-  bugSlug: "settings-defaults-overlap",
   capability: "constellation.defaults",
   Component: ConstellationDefaultsPublisher,
   applyUser: (value) =>
@@ -369,12 +347,11 @@ export const defaultsSyncTest = makeSyncTest({
       })
     );
   },
-  reset: () => defaultsSync.setState({}, true),
+  reset: resetDefaultsSync,
 });
 
 export const idleCompactionSyncTest = makeSyncTest({
   id: "settings-idle-compaction-sync",
-  bugSlug: "settings-idle-compaction-overlap",
   capability: "sessions.idle-compaction",
   Component: IdleCompactionPublisher,
   applyUser: (value) =>
@@ -400,4 +377,5 @@ export const idleCompactionSyncTest = makeSyncTest({
       })
     );
   },
+  reset: resetIdleCompactionSync,
 });
