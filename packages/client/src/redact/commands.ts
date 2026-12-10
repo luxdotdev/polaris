@@ -1,0 +1,157 @@
+/** Credentials in command lines: flags, `-u user:pass`, short password flags and `net use`. */
+import { sensitive, vendorToken } from "./keys.ts";
+import {
+  credential,
+  endOf,
+  isQuote,
+  lineEnd,
+  quotedEnd,
+  type Range,
+  recent,
+  spaces,
+  valueEnd,
+} from "./scan.ts";
+
+export const flag =
+  /(?<![\w.-])(?:--[\w.-]+(?==|[^\S\r\n])|-[A-Za-z][\w.-]*(?==|[^\S\r\n]|$)|-[upUaw](?![\w.-]*=))/;
+
+export const netUse = /\bnet[^\S\r\n]+use\b/;
+
+export const bearerValue = /(?:Bearer|Basic)[^\S\r\n]+(?=[A-Za-z0-9+/_=.-])/iy;
+
+const numericPair = /^\d+:\d+$/;
+
+// The `user:` of an attached or separate `-u` value, looked for only in its first 256 characters.
+const userPrefix = /[^\s:'"]{0,256}:/y;
+
+const smbPrefix = /[^\s:%'"]{0,256}[:%]/y;
+
+const userCredential = (
+  text: string,
+  start: number,
+  tokens: RegExp,
+  name: string
+): Range | undefined => {
+  if (!isQuote(text[start])) {
+    const prefix = endOf(name === "-U" ? smbPrefix : userPrefix, text, start);
+
+    if (prefix === start) return;
+    const end = valueEnd(text, start, "word");
+
+    return numericPair.test(text.slice(start, end)) ? undefined : credential(text, prefix, end);
+  }
+
+  const close = quotedEnd(text, start);
+
+  if (close === start) return credential(text, start, lineEnd(text, start));
+
+  tokens.lastIndex = close;
+  const colon = text.slice(start, close - 1).indexOf(":");
+
+  return colon < 0 ? undefined : credential(text, start + colon + 1, close - 1);
+};
+
+// Which tools take a password after a short flag, attached (`-phunter2`) or separate.
+type PasswordContext = { readonly attached: RegExp; readonly separate: RegExp };
+
+const passwordContext = new Map<string, PasswordContext>([
+  [
+    "-p",
+    {
+      attached: /\b(?:mysql|mariadb)\w*\b[^\r\n]*$/i,
+      separate: /(?:\bsshpass[^\S\r\n]+|\b(?:login|mongo\w*)\b[^\r\n]*)$/,
+    },
+  ],
+  ["-a", { attached: /\bredis-cli\b[^\r\n]*$/, separate: /\bredis-cli\b[^\r\n]*$/ }],
+  ["-w", { attached: /\bldap\w*\b[^\r\n]*$/, separate: /\bldap\w*\b[^\r\n]*$/ }],
+]);
+
+const passwordFlag = (
+  text: string,
+  name: string,
+  index: number,
+  start: number,
+  attached: boolean
+) => {
+  const context = passwordContext.get(name);
+
+  if (context === undefined) return;
+  const before = recent(text, index);
+
+  if (!(attached ? context.attached : context.separate).test(before)) return;
+
+  return credential(text, start, valueEnd(text, start, "word"));
+};
+
+const shortFlag = (
+  text: string,
+  name: string,
+  index: number,
+  offset: number,
+  tokens: RegExp
+): Range | undefined => {
+  const attached = !/[\s=]/.test(text[offset] ?? " ");
+  const start = attached ? offset : endOf(spaces, text, offset + Number(text[offset] === "="));
+
+  if (name === "-u" || name === "-U") return userCredential(text, start, tokens, name);
+
+  return passwordFlag(text, name, index, start, attached);
+};
+
+/** `--password x`, `-token x`, `-u user:pass`, `-phunter2`; an unknown flag is rescanned inside. */
+export const flagCredential = (
+  text: string,
+  name: string,
+  index: number,
+  tokens: RegExp
+): Range | undefined => {
+  const offset = tokens.lastIndex;
+
+  if (vendorToken.test(name)) {
+    tokens.lastIndex = index + 1;
+
+    return;
+  }
+
+  if (name.length === 2) return shortFlag(text, name, index, offset, tokens);
+
+  if (/^(?:--user|--proxy-user)$/.test(name)) {
+    const start = endOf(spaces, text, offset + Number(text[offset] === "="));
+
+    return userCredential(text, start, tokens, name);
+  }
+
+  if (sensitive(name)) {
+    const start = endOf(spaces, text, offset + Number(text[offset] === "="));
+
+    const range = credential(
+      text,
+      start,
+      valueEnd(text, endOf(bearerValue, text, start), "assign")
+    );
+
+    if (range !== undefined) return range;
+  }
+
+  if (/^-[upUaw]/.test(name)) return shortFlag(text, name.slice(0, 2), index, index + 2, tokens);
+  tokens.lastIndex = index + 1;
+};
+
+const netUseWord = /[^\S\r\n]*([^\s]+)/y;
+
+// `net use Z: \\host\share hunter2 /user:bob`: the word that is not a device, share or switch.
+export const netUseCredential = (text: string, offset: number): Range | undefined => {
+  const stop = Math.min(lineEnd(text, offset), offset + 1024);
+
+  for (let at = offset; at < stop;) {
+    netUseWord.lastIndex = at;
+    const word = netUseWord.exec(text);
+
+    if (word === null || word[1] === undefined) return;
+    const start = netUseWord.lastIndex - word[1].length;
+
+    if (!/^(?:\/|\\\\|\*$|[A-Za-z]:$)/.test(word[1]))
+      return credential(text, start, netUseWord.lastIndex);
+    at = netUseWord.lastIndex;
+  }
+};
