@@ -400,10 +400,11 @@ test("a Send the Host refused is resent as a new command, so the refusal isn't r
 });
 
 /** Glasses and an app whose Sends wait on `replies`, against a Host that dedupes commandIds. */
-const deferredSends = () => {
+const deferredSends = (said: ReadonlyArray<string> = ["run the tests"]) => {
   const glasses = fakeGlasses();
   const hostSide = dedupingHost();
-  const replies: Array<PromiseWithResolvers<void>> = [];
+  const replies: Array<{ reply: PromiseWithResolvers<void>; apply: () => void }> = [];
+  let recordings = 0;
 
   const app = startApp({
     glasses,
@@ -411,20 +412,37 @@ const deferredSends = () => {
     connect: async () => ({
       ...client(views, async () => {}),
       transcribe: async function* () {
-        yield { finalText: "run the tests", interimText: "", finished: true };
+        const text = said[Math.min(recordings++, said.length - 1)] ?? "";
+        yield { finalText: text, interimText: "", finished: true };
       },
       sendTurn: (_host, _session, text, options) => {
-        hostSide.apply(text, options?.commandId);
         const reply = Promise.withResolvers<void>();
-        replies.push(reply);
+        replies.push({ reply, apply: () => hostSide.apply(text, options?.commandId) });
 
         return reply.promise;
       },
     }),
   });
 
+  /** The Host commits the Send and answers it. */
+  const ok = async (index: number) => {
+    replies[index]?.apply();
+    replies[index]?.reply.resolve();
+    await tick();
+  };
+
+  /** The Host commits the Send and its reply is lost. */
   const lose = async (index: number) => {
-    replies[index]?.reject(new HostUnreachable({ hostId: "h", detail: "socket closed" }));
+    replies[index]?.apply();
+    replies[index]?.reply.reject(new HostUnreachable({ hostId: "h", detail: "socket closed" }));
+    await tick();
+  };
+
+  /** The Host refuses the Send without applying it. */
+  const refuse = async (index: number) => {
+    replies[index]?.reply.reject(
+      new CommandRejected({ commandId: CommandId.make("any"), reason: "The session is busy" })
+    );
     await tick();
   };
 
@@ -437,13 +455,14 @@ const deferredSends = () => {
   const send = async () => {
     glasses.send({ kind: "click", index: 0 });
     await tick();
+    await app.settled();
   };
 
-  return { app, glasses, hostSide, lose, record, send };
+  return { app, glasses, hostSide, ok, lose, refuse, record, send };
 };
 
 test("the same words recorded again after leaving a failed Send's review are a new Turn", async () => {
-  const { app, glasses, hostSide, lose, record, send } = deferredSends();
+  const { app, glasses, hostSide, ok, lose, record, send } = deferredSends();
 
   await reviewTranscript(app, glasses);
   await send();
@@ -452,20 +471,70 @@ test("the same words recorded again after leaving a failed Send's review are a n
   await app.settled();
   await record();
   await send();
+  await ok(1);
   expect(hostSide.turns).toEqual(["run the tests", "run the tests"]);
   await app.close();
 });
 
 test("a Send that fails while a newer review is on screen doesn't lend that review its id", async () => {
-  const { app, glasses, hostSide, lose, record, send } = deferredSends();
+  const { app, glasses, hostSide, ok, lose, record, send } = deferredSends();
 
   await reviewTranscript(app, glasses);
   await send();
   await record();
   await lose(0);
   expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
-  await app.settled();
   await send();
+  await ok(1);
   expect(hostSide.turns).toEqual(["run the tests", "run the tests"]);
+  await app.close();
+});
+
+const reviewOf = (text: string) => ({ kind: "voice", voice: { phase: "review", finalText: text } });
+
+test("a newer Send refused after an older one was lost shows the newer review, then the older", async () => {
+  const { app, glasses, hostSide, ok, lose, refuse, record, send } = deferredSends([
+    "older",
+    "newer",
+  ]);
+
+  await reviewTranscript(app, glasses);
+  await send();
+  await record();
+  await send();
+  await lose(0);
+  await refuse(1);
+  expect(app.state()).toMatchObject({ screen: reviewOf("newer"), notice: "The session is busy" });
+  await send();
+  await ok(2);
+  // The older words return once nothing newer is pending, and resend under their own id.
+  expect(app.state().screen).toMatchObject(reviewOf("older"));
+  await send();
+  await ok(3);
+  expect(hostSide.turns).toEqual(["older", "newer"]);
+  expect(app.state()).toMatchObject({ screen: { kind: "session" }, notice: "Sent" });
+  await app.close();
+});
+
+test("an older Send refused after a newer one was lost leaves the newer review, then returns", async () => {
+  const { app, glasses, hostSide, ok, lose, refuse, record, send } = deferredSends([
+    "older",
+    "newer",
+  ]);
+
+  await reviewTranscript(app, glasses);
+  await send();
+  await record();
+  await send();
+  await lose(1);
+  await refuse(0);
+  expect(app.state().screen).toMatchObject(reviewOf("newer"));
+  expect(app.state().notice).not.toBe("The session is busy");
+  await send();
+  await ok(2);
+  expect(app.state()).toMatchObject({ screen: reviewOf("older"), notice: "The session is busy" });
+  await send();
+  await ok(3);
+  expect(hostSide.turns).toEqual(["newer", "older"]);
   await app.close();
 });
