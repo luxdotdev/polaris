@@ -124,12 +124,12 @@ const modeConfig = (currentValue: string) => ({
   options: ["default", "auto", "plan", "ask"].map((value) => ({ name: value, value })),
 });
 
-const settled = (index: number) =>
+const settled = (index: number, timeout?: number) =>
   waitFor((model) => {
     const turn = model.sessions.get(child)?.turns[index];
 
     return turn !== undefined && turn.status !== "working";
-  });
+  }, timeout);
 
 const prompts = (fake: FakeBinary) =>
   fake.methods().filter((method) => method === "session/prompt");
@@ -147,6 +147,16 @@ const expectModeRefusal = Effect.fnUntraced(function* (model: ReadModel, index: 
   expect(failure?.reason).toContain("Choose a supported permission mode within the parent's cap");
 });
 
+const legacyModes = {
+  modes: {
+    currentModeId: "auto",
+    availableModes: [
+      { id: "auto", name: "Auto" },
+      { id: "default", name: "Default" },
+    ],
+  },
+};
+
 const openingScenarios: ReadonlyArray<readonly [string, Scenario]> = [
   ["omits mode selection", {}],
   [
@@ -156,20 +166,6 @@ const openingScenarios: ReadonlyArray<readonly [string, Scenario]> = [
   [
     "returns the looser mode",
     { setup: { configOptions: [modeConfig("auto")] }, staleConfigValue: "default" },
-  ],
-  [
-    "acknowledges a legacy change without reporting the new mode",
-    {
-      setup: {
-        modes: {
-          currentModeId: "auto",
-          availableModes: [
-            { id: "auto", name: "Auto" },
-            { id: "default", name: "Default" },
-          ],
-        },
-      },
-    },
   ],
 ];
 
@@ -184,6 +180,30 @@ test.each(openingScenarios)(
         yield* expectModeRefusal(final, 0);
       })
     )
+);
+
+test("a capped legacy ACP mode waits for confirmation after the acknowledgement", () =>
+  withAgent(COPILOT, { setup: legacyModes, legacyModeReportDelayMs: 100 }, "supervised", (fake) =>
+    Effect.gen(function* () {
+      yield* send();
+      const final = yield* settled(0);
+      expect(final.sessions.get(child)?.turns[0]?.status).toBe("completed");
+      expect(prompts(fake)).toHaveLength(1);
+    })
+  ));
+
+test(
+  "a capped legacy ACP mode times out when the acknowledgement has no report",
+  () =>
+    withAgent(COPILOT, { setup: legacyModes }, "supervised", (fake) =>
+      Effect.gen(function* () {
+        yield* send();
+        const final = yield* settled(0, 7_000);
+        expect(prompts(fake)).toHaveLength(0);
+        yield* expectModeRefusal(final, 0);
+      })
+    ),
+  10_000
 );
 
 test("a capped plan cannot run in a supervised native mode", () =>

@@ -48,6 +48,7 @@ module subagent_reports {
     v.parent == "working", v.foreground.contains(id), ids(v.pending).contains(id),
     v' = { ...v, foreground: v.foreground.exclude(Set(id)), provisional: v.provisional.union(Set(id)) },
   }
+  // The runtime invokes this after the exact digest matches a direct result or its gateway frame.
   action confirmForeground = all {
     v.provisional != Set(),
     v' = { ...v, taken: v.taken.union(v.provisional), provisional: Set(),

@@ -10,10 +10,13 @@ import {
   TurnTrigger,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Effect, Fiber, Option, Stream } from "effect";
+import { Effect, Fiber, Option, Schema, Stream } from "effect";
+import { runTool } from "../../cli/mcpGateway/tools.ts";
+import { arrayOf, isObject, type Json, stringOf } from "../../cli/mcpWire.ts";
 import { Engine } from "../../engine/Engine.ts";
 import { cid, waitFor, waitUntil } from "../../engine/testing.ts";
 import { HarnessEvent } from "../../harness/HarnessDriver.ts";
+import { toolCallItem } from "../../harness/acp/translate.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { workingTurn } from "../../store/model.ts";
 import { McpBinding } from "../binding.ts";
@@ -95,7 +98,11 @@ test("MCP fans out without a Grant or Starter payment, caps permissions, shares 
         expect(model.sessions.size).toBe(4);
         const sessions = yield* call(client, { scope: "host" }, "sessions");
         expect(text(sessions)).not.toContain(one.sessionId);
-        const snapshot = yield* engine.subscribeHost(null).pipe(Stream.runHead);
+
+        const snapshot = yield* engine
+          .subscribeHost(null, { capabilities: ["session.polaris-subagents"] })
+          .pipe(Stream.runHead);
+
         expect(Option.getOrThrow(snapshot)).toMatchObject({
           sessions: [{ session: { id: parent } }, { session: { id: independent } }],
         });
@@ -216,6 +223,126 @@ test("a partial foreground batch fits the MCP budget and confirms only on the re
     ).pipe(Effect.provide(composition))
   );
 });
+
+const gatewayReply = (body: string, complete: boolean) => {
+  const args = {
+    calls: [
+      { tool: "polaris.status" },
+      { tool: "mcp__polaris__subagent" },
+      { tool: "polaris.status" },
+    ],
+  };
+
+  const reply = runTool(
+    [
+      {
+        name: "polaris",
+        tools: async () =>
+          ["status", "subagent"].map((name) => ({ name, description: "", inputSchema: {} })),
+        call: async (name) => ({
+          content: [
+            { type: "text", text: name === "subagent" && !complete ? body.slice(0, -1) : body },
+          ],
+        }),
+        close: () => {},
+      },
+    ],
+    "call",
+    args,
+    new AbortController().signal
+  );
+
+  return { args, reply };
+};
+
+const flattenGatewayReply = (output: Json) =>
+  (isObject(output) ? (arrayOf(output.content) ?? []) : [])
+    .flatMap((block) => (isObject(block) ? (stringOf(block.text) ?? []) : []))
+    .join("\n");
+
+test.each(["text", "content blocks"] as const)(
+  "an ACP gateway completion confirms only the framed Subagent report (%s)",
+  (encoding) => {
+    const { composition, start } = setup();
+
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client, antigravity, fx } = yield* start;
+
+          const inFlight = yield* call(client, { start: [task], background: false }).pipe(
+            Effect.forkScoped
+          );
+
+          yield* waitUntil(() => antigravity.sessions[0]?.turns.length === 1);
+          const child = antigravity.sessions[0]!;
+          const turnId = child.turns[0]!.turnId;
+          child.emit(
+            HarnessEvent.ItemCompleted({
+              turnId,
+              item: TurnItem.cases.AssistantMessage.make({
+                id: "reply",
+                text: "Gateway foreground reply",
+              }),
+            }),
+            HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
+          );
+          const result = yield* Fiber.join(inFlight);
+
+          const [{ text: body }] = Schema.decodeUnknownSync(
+            Schema.NonEmptyArray(Schema.Struct({ text: Schema.String }))
+          )(result.content);
+
+          expect(body).toContain("Gateway foreground reply");
+          const parentHarness = fx.latest(parent)!;
+          const parentTurnId = parentHarness.turns[0]!.turnId;
+
+          const record = Effect.fnUntraced(function* (complete: boolean) {
+            const { args, reply } = gatewayReply(body, complete);
+            const output = yield* Effect.promise(() => reply);
+
+            parentHarness.emit(
+              HarnessEvent.ItemCompleted({
+                turnId: parentTurnId,
+                item: toolCallItem(
+                  {
+                    fields: {
+                      toolCallId: complete ? "full-gateway-reply" : "cut-gateway-reply",
+                      name: "mcp_polaris_call",
+                      kind: "other",
+                      status: "completed",
+                      rawInput: args,
+                      rawOutput: encoding === "text" ? flattenGatewayReply(output) : output,
+                    },
+                    declined: false,
+                  },
+                  parentHarness.options.cwd,
+                  { harness: "antigravity" }
+                ),
+              })
+            );
+          });
+
+          yield* record(false);
+          parentHarness.emit(
+            HarnessEvent.ItemCompleted({
+              turnId: parentTurnId,
+              item: TurnItem.cases.AssistantMessage.make({ id: "marker", text: "Checked batch" }),
+            })
+          );
+          yield* waitFor((m) => m.sessions.get(parent)?.turns[0]?.replyPreview === "Checked batch");
+          const store = yield* EventStore;
+          expect((yield* store.subagentReports.pending(parent)).map(({ turn }) => turn.id)).toEqual(
+            [turnId]
+          );
+
+          yield* record(true);
+          yield* waitForForegroundReceipt(store, parent);
+        })
+      ).pipe(Effect.provide(composition))
+    );
+  }
+);
 
 test("queued parent sends are not attributed to the user in the child's next report", () => {
   const { composition, start } = setup();
