@@ -6,7 +6,19 @@ import {
   TurnItem,
 } from "@polaris/protocol";
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
-import { Context, Effect, Exit, Layer, Predicate, Queue, Result, Scope, Stream } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Predicate,
+  Queue,
+  Result,
+  Scope,
+  Stream,
+} from "effect";
 import { EffectStepScheduler, labelTask } from "@polaris/protocol/tear-effect";
 import { Availability } from "../harness/availability/Availability.ts";
 import { HarnessError } from "../harness/HarnessDriver.ts";
@@ -38,6 +50,7 @@ type Act =
   | { op: "finish" }
   | { op: "fail" }
   | { op: "stop" }
+  | { op: "stopCancelled" }
   | { op: "clear" }
   | { op: "advance"; ms: number }
   | { op: "batchFails" };
@@ -49,6 +62,7 @@ type Reply =
   | { op: "finish"; sent: boolean }
   | { op: "fail"; sent: boolean }
   | { op: "stop"; ok: boolean }
+  | { op: "stopCancelled"; ok: boolean }
   | { op: "clear"; ok: boolean }
   | { op: "advance"; ms: number }
   | { op: "batchFails"; armed: boolean };
@@ -58,6 +72,8 @@ interface Ending {
   readonly answer: string;
   readonly error: string | null;
   readonly endedAtMs: number;
+  /** When the commit that wrote it was called, on the host's step counter. */
+  readonly calledAt: number;
 }
 
 /** One sign of life from the runner: the virtual clock read before it was sent and after. */
@@ -73,6 +89,8 @@ interface EntryTrace {
   readonly signs: Array<Sign>;
   deltasBeforeEnd: string;
   deltasAfterEnd: number;
+  /** When each piece the runner handed over was dropped instead of published. */
+  dropped: Array<number>;
   endings: Array<Ending>;
 }
 
@@ -87,6 +105,7 @@ interface Snap {
     readonly longestQuietMs: number | null;
     readonly deltasBeforeEnd: string;
     readonly deltasAfterEnd: number;
+    readonly dropped: ReadonlyArray<number>;
     readonly endings: ReadonlyArray<Ending>;
   }>;
 }
@@ -110,6 +129,8 @@ interface App {
   readonly runners: Array<ActiveRunner>;
   /** The next commit's first batch fails after deciding, so the store decides it again. */
   readonly batch: { failNext: boolean };
+  /** Commits called so far, the blocking ones included. */
+  readonly commits: { called: number };
   lastEntryId: AsideEntryId | null;
 }
 
@@ -160,6 +181,47 @@ const longestQuiet = (trace: EntryTrace): number | null => {
 };
 
 const currentRunner = (app: App): ActiveRunner | undefined => app.runners.findLast((r) => !r.done);
+
+/** Yields until `ready`, at most `tries` times. */
+const yieldUntil = (ready: () => boolean, tries = 200) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < tries && !ready(); i++) yield* Effect.yieldNow;
+  });
+
+/** Stop, cancelled while its commit is queued behind a writer busy with another commit. */
+const stopCancelled = (app: App) =>
+  Effect.gen(function* () {
+    const entryId = app.answering.current(S1)?.entryId ?? app.lastEntryId;
+
+    if (entryId === null) return { op: "stopCancelled" as const, ok: false };
+    const gate = yield* Deferred.make<void>();
+    let writing = false;
+
+    const blocker = yield* Effect.forkDetach(
+      app.store.commit({
+        commandId: null,
+        decide: () =>
+          Effect.sync(() => (writing = true)).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.as([])
+          ),
+      })
+    );
+
+    yield* yieldUntil(() => writing);
+    const before = app.commits.called;
+    const stopping = yield* Effect.forkDetach(app.asides.stop(S1, entryId));
+
+    yield* yieldUntil(() => app.commits.called > before);
+    stopping.interruptUnsafe();
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(gate, undefined);
+    const exit = yield* Fiber.await(stopping);
+
+    yield* Fiber.await(blocker);
+
+    return { op: "stopCancelled" as const, ok: Exit.isSuccess(exit) };
+  });
 
 const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
   switch (action.op) {
@@ -247,6 +309,8 @@ const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
           return { op: "stop" as const, ok: Result.isSuccess(res) };
         })
       );
+    case "stopCancelled":
+      return labelTask("aside.stopCancelled", stopCancelled(app));
     case "clear":
       return labelTask(
         "aside.clear",
@@ -282,6 +346,11 @@ const asideHost = host<App, Act, Reply, Snap>({
     const traces = new Map<AsideEntryId, EntryTrace>();
     const runners: Array<ActiveRunner> = [];
     const batch = { failNext: false };
+    const commits = { called: 0 };
+    /** Orders commit calls and dropped pieces against each other. */
+    let step = 0;
+    /** Whether the piece being handed over now was published. */
+    let published = false;
     let latest: EntryTrace | undefined;
 
     const traceOf = (entryId: AsideEntryId): EntryTrace => {
@@ -296,6 +365,7 @@ const asideHost = host<App, Act, Reply, Snap>({
         signs: [],
         deltasBeforeEnd: "",
         deltasAfterEnd: 0,
+        dropped: [],
         endings: [],
       };
 
@@ -338,7 +408,10 @@ const asideHost = host<App, Act, Reply, Snap>({
 
               if (cmd.kind === "delta") {
                 written += cmd.text;
+                published = false;
                 yield* signOfLife(handle, progress(cmd.text));
+
+                if (!published) handle.trace?.dropped.push(++step);
               } else if (cmd.kind === "alive") {
                 yield* signOfLife(handle, alive);
               } else if (cmd.kind === "finish") {
@@ -352,7 +425,7 @@ const asideHost = host<App, Act, Reply, Snap>({
       );
 
     /** Traces what a commit wrote; a decision a failed batch dropped wrote nothing. */
-    const traceEvent = (ev: DomainEvent) => {
+    const traceEvent = (ev: DomainEvent, calledAt: number) => {
       if (Predicate.isTagged(ev, "AsideAsked")) {
         traceOf(ev.entryId);
       } else if (
@@ -365,6 +438,7 @@ const asideHost = host<App, Act, Reply, Snap>({
           answer: ev.answer,
           error: Predicate.isTagged(ev, "AsideFailed") ? ev.error : null,
           endedAtMs: Date.parse(ev.endedAt),
+          calledAt,
         });
       }
     };
@@ -376,8 +450,13 @@ const asideHost = host<App, Act, Reply, Snap>({
 
         return EventStore.of({
           ...inner,
-          commit: (options) =>
-            Effect.gen(function* () {
+          commit: (options) => {
+            // Called in the same step as the product's seal, which comes right before it.
+            const calledAt = ++step;
+
+            commits.called++;
+
+            return Effect.gen(function* () {
               // Like EventStore's writeBatch: a failed batch wrote nothing, and each command decides again.
               if (batch.failNext) {
                 batch.failNext = false;
@@ -387,13 +466,15 @@ const asideHost = host<App, Act, Reply, Snap>({
               const result = yield* inner.commit(options);
 
               if (Predicate.isTagged(result, "Committed"))
-                for (const { event } of result.envelopes) traceEvent(event);
+                for (const { event } of result.envelopes) traceEvent(event, calledAt);
 
               return result;
-            }),
+            });
+          },
           publishEphemeral: (item) =>
             Effect.sync(() => {
               if (Predicate.isTagged(item, "AsideDelta")) {
+                published = true;
                 const trace = traceOf(item.entryId);
 
                 if (trace.endings.length === 0) {
@@ -453,6 +534,7 @@ const asideHost = host<App, Act, Reply, Snap>({
       traceOf,
       runners,
       batch,
+      commits,
       lastEntryId: null,
     };
   },
@@ -498,6 +580,7 @@ const asideHost = host<App, Act, Reply, Snap>({
         longestQuietMs: longestQuiet(t),
         deltasBeforeEnd: t.deltasBeforeEnd,
         deltasAfterEnd: t.deltasAfterEnd,
+        dropped: t.dropped,
         endings: t.endings,
       })),
     };
@@ -536,6 +619,7 @@ export default test<Act, Record<string, never>, { aside: typeof asideHost }>({
       choice<Act>({ op: "finish" }, 2),
       choice<Act>({ op: "fail" }, 1),
       choice<Act>({ op: "stop" }, 3),
+      choice<Act>({ op: "stopCancelled" }, 2),
       choice<Act>({ op: "clear" }, 2),
       choice<Act>({ op: "advance", ms: 30 }, 3),
       choice<Act>({ op: "advance", ms: 60 }, 1),
@@ -572,6 +656,13 @@ export default test<Act, Record<string, never>, { aside: typeof asideHost }>({
       const ending = trace.endings[0];
 
       if (ending === undefined) continue;
+      const lost = trace.dropped.filter((at) => at < ending.calledAt);
+
+      assert(
+        lost.length === 0,
+        "no-delta-dropped-from-an-answer-that-went-on",
+        `${trace.alias} dropped ${lost.length} pieces before the commit that ended it was called`
+      );
       expect(ending.answer, "recorded-answer-equals-published-deltas").toEqual(
         trace.deltasBeforeEnd
       );
