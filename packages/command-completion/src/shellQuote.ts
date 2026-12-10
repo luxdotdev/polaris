@@ -1,4 +1,4 @@
-import type { QuoteKind, ShellKind } from "./types.ts";
+import type { QuoteKind } from "./types.ts";
 
 const DOUBLE_QUOTE_ESCAPES = new Set(['"', "\\", "$", "`", "\n"]);
 
@@ -6,13 +6,9 @@ const UNQUOTED_ESCAPE_RE = /[ "'\\$&|;<>()?*[\]{}#~!`^%]/g;
 
 const SINGLE_QUOTED_ESCAPE_RE = /[\\']/g;
 
-const DOUBLE_QUOTED_FISH_ESCAPE_RE = /[\\"$]/g;
+const DOUBLE_QUOTED_ESCAPE_RE = /[\\"$`!]/g;
 
-const DOUBLE_QUOTED_POSIX_ESCAPE_RE = /[\\"$`!]/g;
-
-const CONTROL_RUN_RE = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]+/gu;
-
-const utf8Encoder = new TextEncoder();
+const UNSAFE_CONTROL_RE = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u;
 
 export interface ScannedRawToken {
   readonly decoded: string;
@@ -282,94 +278,33 @@ export const resolveRawPrefixSlice = (input: RawSliceInput): ResolvedRawSlice =>
   };
 };
 
-const encodeControlChar = (ch: string): string => {
-  if (ch === "\n") return "\\n";
-
-  if (ch === "\r") return "\\r";
-
-  if (ch === "\t") return "\\t";
-
-  let out = "";
-
-  for (const byte of utf8Encoder.encode(ch)) {
-    out += `\\x${byte.toString(16).padStart(2, "0")}`;
-  }
-
-  return out;
-};
-
-const encodeControlRun = (run: string, shell: ShellKind | undefined): string => {
-  let encoded = "";
-
-  for (const ch of run) encoded += encodeControlChar(ch);
-
-  return shell === "fish" ? encoded : `$'${encoded}'`;
-};
-
-const escapeUnquotedSegment = (segment: string, escapeLeadingEquals: boolean): string => {
-  const escaped = segment.replace(UNQUOTED_ESCAPE_RE, "\\$&");
-
-  return escapeLeadingEquals && escaped.startsWith("=") ? `\\${escaped}` : escaped;
-};
-
-const escapeSingleQuotedSegment = (segment: string, shell: ShellKind | undefined): string => {
-  if (shell === "fish") return segment.replace(SINGLE_QUOTED_ESCAPE_RE, "\\$&");
-
-  // Exit single quotes for `'` and `\` so the result parses identically in zsh, bash and fish.
-  return segment.replace(SINGLE_QUOTED_ESCAPE_RE, (ch) => (ch === "'" ? "'\\''" : "'\\\\'"));
-};
-
-const escapeDoubleQuotedSegment = (segment: string, shell: ShellKind | undefined): string => {
-  if (shell === "fish") return segment.replace(DOUBLE_QUOTED_FISH_ESCAPE_RE, "\\$&");
-
-  return segment.replace(DOUBLE_QUOTED_POSIX_ESCAPE_RE, (ch) => {
-    if (ch === "`") return '"\\`"';
-
-    if (ch === "!") return "\"'!'\"";
-
-    return `\\${ch}`;
-  });
-};
-
-const escapeSegment = (
-  segment: string,
-  quote: QuoteKind,
-  shell: ShellKind | undefined,
-  atStart: boolean
-): string => {
-  if (segment.length === 0) return "";
-
-  if (quote === "'") return escapeSingleQuotedSegment(segment, shell);
-
-  if (quote === '"') return escapeDoubleQuotedSegment(segment, shell);
-
-  return escapeUnquotedSegment(segment, atStart);
-};
+/** True when a value holds C0/DEL/C1 controls, lone surrogates, or Unicode line/paragraph separators. */
+export const hasUnsafeControlChar = (value: string): boolean => UNSAFE_CONTROL_RE.test(value);
 
 /**
  * Quote or escape a generator-derived value (path, branch, script, etc.) to match
- * the active shell quoting context so the shell reads it back literally.
+ * the active shell quoting context so zsh, bash and fish all read it back literally.
+ * Returns `null` when the value contains control characters or line separators.
  */
-export const formatShellInsertValue = (
-  value: string,
-  quote: QuoteKind,
-  shell?: ShellKind
-): string => {
-  let out = "";
-  let cursor = 0;
+export const formatShellInsertValue = (value: string, quote: QuoteKind): string | null => {
+  if (UNSAFE_CONTROL_RE.test(value)) return null;
 
-  for (const match of value.matchAll(CONTROL_RUN_RE)) {
-    const start = match.index;
-
-    out += escapeSegment(value.slice(cursor, start), quote, shell, cursor === 0);
-
-    const encoded = encodeControlRun(match[0], shell);
-
-    out += quote === null ? encoded : `${quote}${encoded}${quote}`;
-    cursor = start + match[0].length;
+  if (quote === "'") {
+    // Exit single quotes for `'` and `\` so the result parses identically in zsh, bash and fish.
+    return value.replace(SINGLE_QUOTED_ESCAPE_RE, (ch) => (ch === "'" ? "'\\''" : "'\\\\'"));
   }
 
-  out += escapeSegment(value.slice(cursor), quote, shell, cursor === 0);
+  if (quote === '"') {
+    return value.replace(DOUBLE_QUOTED_ESCAPE_RE, (ch) => {
+      if (ch === "`") return '"\\`"';
 
-  return out;
+      if (ch === "!") return "\"'!'\"";
+
+      return `\\${ch}`;
+    });
+  }
+
+  const escaped = value.replace(UNQUOTED_ESCAPE_RE, "\\$&");
+
+  return escaped.startsWith("=") ? `\\${escaped}` : escaped;
 };

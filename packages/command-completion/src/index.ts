@@ -57,7 +57,6 @@ export type {
   GeneratorResult,
   QuoteKind,
   RunGenerator,
-  ShellKind,
   SpecRegistry,
   Suggestion,
   SuggestionKind,

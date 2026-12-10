@@ -7,7 +7,6 @@ describe("formatShellInsertValue", () => {
     expect(formatShellInsertValue("a\\b", "'")).toBe("a'\\\\'b");
     expect(formatShellInsertValue("trailing\\", "'")).toBe("trailing'\\\\'");
     expect(formatShellInsertValue("a\\'b", "'")).toBe("a'\\\\''\\''b");
-    expect(formatShellInsertValue("new\nline", "'")).toBe("new'$'\\n''line");
   });
 
   test("escapes double-quoted metacharacters safely across shells including history expansion", () => {
@@ -15,33 +14,23 @@ describe("formatShellInsertValue", () => {
     expect(formatShellInsertValue("x`backtick`y", '"')).toBe('x"\\`"backtick"\\`"y');
     expect(formatShellInsertValue("bang!1", '"')).toBe("bang\"'!'\"1");
     expect(formatShellInsertValue('a"b\\c', '"')).toBe('a\\"b\\\\c');
-    expect(formatShellInsertValue("new\nline", '"')).toBe("new\"$'\\n'\"line");
 
     const zshPath = Bun.which("zsh");
     const bashPath = Bun.which("bash");
 
     expect(zshPath ?? bashPath).not.toBeNull();
 
+    const escaped = formatShellInsertValue("bang!1", '"');
+
     if (zshPath !== null) {
-      const zsh = Bun.spawnSync([
-        zshPath,
-        "-o",
-        "banghist",
-        "-c",
-        `printf %s "${formatShellInsertValue("bang!1", '"')}"`,
-      ]);
+      const zsh = Bun.spawnSync([zshPath, "-o", "banghist", "-c", `printf %s "${escaped}"`]);
 
       expect(zsh.exitCode).toBe(0);
       expect(zsh.stdout.toString()).toBe("bang!1");
     }
 
     if (bashPath !== null) {
-      const bash = Bun.spawnSync([
-        bashPath,
-        "-H",
-        "-c",
-        `printf %s "${formatShellInsertValue("bang!1", '"')}"`,
-      ]);
+      const bash = Bun.spawnSync([bashPath, "-H", "-c", `printf %s "${escaped}"`]);
 
       expect(bash.exitCode).toBe(0);
       expect(bash.stdout.toString()).toBe("bang!1");
@@ -54,15 +43,25 @@ describe("formatShellInsertValue", () => {
     expect(formatShellInsertValue("key=", null)).toBe("key=");
   });
 
-  test("uses fish-native escapes when shell is 'fish'", () => {
-    expect(formatShellInsertValue("it's", "'", "fish")).toBe("it\\'s");
-    expect(formatShellInsertValue("a\\b", "'", "fish")).toBe("a\\\\b");
-    expect(formatShellInsertValue("new\nline", "'", "fish")).toBe("new'\\n'line");
-    expect(formatShellInsertValue("new\nline", '"', "fish")).toBe('new"\\n"line');
-    expect(formatShellInsertValue("new\nline", null, "fish")).toBe("new\\nline");
-    expect(formatShellInsertValue("x`backtick`y", '"', "fish")).toBe("x`backtick`y");
-    expect(formatShellInsertValue("a$(touch pwn)", '"', "fish")).toBe("a\\$(touch pwn)");
-    expect(formatShellInsertValue("fix;id", null, "fish")).toBe("fix\\;id");
+  test("rejects control characters, lone surrogates and Unicode line separators in every quote context", () => {
+    const unsafe = [
+      "new\nline",
+      "tab\there",
+      "cr\rhere",
+      "nul\0byte",
+      "esc\u001bseq",
+      "del\u007fchar",
+      "c1\u0085nel",
+      "line\u2028sep",
+      "para\u2029sep",
+      "lone\uD800surrogate",
+    ];
+
+    for (const value of unsafe) {
+      expect(formatShellInsertValue(value, null)).toBeNull();
+      expect(formatShellInsertValue(value, "'")).toBeNull();
+      expect(formatShellInsertValue(value, '"')).toBeNull();
+    }
   });
 
   test("keeps trailing slashes intact on folder paths", () => {

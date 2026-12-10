@@ -427,13 +427,11 @@ describe("generators and templates", () => {
         "x`backtick`y",
         "it's",
         "sp ace",
-        "new\nline",
         "back\\slash",
         "trailing\\",
         'say"hi"',
         "bang!1",
         "=ls",
-        "ctrl\r\t\u001b\u0085\u2028end",
       ];
 
       const spec: FigSubcommand = {
@@ -581,7 +579,78 @@ describe("generators and templates", () => {
     expect(helpResults.find((s) => s.name === "deploy")?.insertValue).toBe("deploy");
   });
 
-  test("escapes generator values in separator options, getQueryTerm slices and fish shell mode", async () => {
+  test("drops generator candidates containing control characters or Unicode line separators", async () => {
+    const unsafePayloads = [
+      "new\nline",
+      "tab\there",
+      "cr\rhere",
+      "esc\u001bseq",
+      "del\u007fchar",
+      "c1\u0085nel",
+      "line\u2028sep",
+      "para\u2029sep",
+    ];
+
+    const spec: FigSubcommand = {
+      name: "ctrl",
+      args: {
+        template: "filepaths",
+        generators: [
+          {
+            script: ["list-refs"],
+            postProcess: () => [
+              ...unsafePayloads.map((name) => ({ name })),
+              { name: "safe-name", insertValue: "bad\ninsert" },
+              { name: "bad\nname", insertValue: "safe-insert" },
+              { name: "good-ref" },
+            ],
+          },
+          {
+            custom: async () => [{ name: "custom\ttab" }, { name: "good-custom" }],
+          },
+        ],
+      },
+    };
+
+    const registry = createSpecRegistry({});
+    registry.register("ctrl", spec);
+
+    for (const [line, cursor] of [
+      ["ctrl ", 5],
+      ["ctrl '", 6],
+      ['ctrl "', 6],
+    ] as const) {
+      const results = await complete(line, cursor, {
+        cwd: "/workspace",
+        registry,
+        runGenerator: async (request) => {
+          if (Array.isArray(request.script) && request.script[0] === "ls") {
+            return okResult("good.txt\nbad\tfile.txt\n");
+          }
+
+          return okResult("ignored");
+        },
+      });
+
+      const names = results.map((s) => s.name);
+
+      for (const bad of [
+        ...unsafePayloads,
+        "safe-name",
+        "bad\nname",
+        "custom\ttab",
+        "bad\tfile.txt",
+      ]) {
+        expect(names).not.toContain(bad);
+      }
+
+      expect(names).toContain("good-ref");
+      expect(names).toContain("good-custom");
+      expect(names).toContain("good.txt");
+    }
+  });
+
+  test("escapes generator values in separator options and getQueryTerm slices", async () => {
     const apply = (
       line: string,
       item: { replaceStart: number; replaceEnd: number; insertValue: string }
@@ -628,21 +697,20 @@ describe("generators and templates", () => {
       )
     ).toBe('ctl --ref="a\\$(id)');
 
-    const optSqFish = "ctl --ref='it";
+    const optSq = "ctl --ref='it";
 
-    const optSqFishRes = await complete(optSqFish, optSqFish.length, {
+    const optSqRes = await complete(optSq, optSq.length, {
       cwd: "/workspace",
-      shell: "fish",
       registry,
       runGenerator: async () => okResult(""),
     });
 
     expect(
       apply(
-        optSqFish,
-        optSqFishRes.find((s) => s.name === "it's")!
+        optSq,
+        optSqRes.find((s) => s.name === "it's")!
       )
-    ).toBe("ctl --ref='it\\'s");
+    ).toBe("ctl --ref='it'\\''s");
 
     const termDq = 'ctl "ns:pod';
 
@@ -659,20 +727,14 @@ describe("generators and templates", () => {
       )
     ).toBe('ctl "ns:pod\\$(id)');
 
-    const termFish = "ctl ns:new";
+    const termCtrl = "ctl ns:new";
 
-    const termFishRes = await complete(termFish, termFish.length, {
+    const termCtrlRes = await complete(termCtrl, termCtrl.length, {
       cwd: "/workspace",
-      shell: "fish",
       registry,
       runGenerator: async () => okResult(""),
     });
 
-    expect(
-      apply(
-        termFish,
-        termFishRes.find((s) => s.name === "new\nline")!
-      )
-    ).toBe("ctl ns:new\\nline");
+    expect(termCtrlRes.find((s) => s.name === "new\nline")).toBeUndefined();
   });
 });
