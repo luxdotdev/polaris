@@ -208,6 +208,7 @@ test("dataFormat-credential-names-beyond-five-exact (V-226)", () => {
     password_hash: "ph_aaaaaa",
     pwd: "pw_aaaaaa",
     otp_seed: "os_aaaaaa",
+    PassWord: "pw_bbbbbb",
     max_tokens: 7,
     author: "visible",
   };

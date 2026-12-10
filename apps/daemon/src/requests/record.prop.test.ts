@@ -329,3 +329,17 @@ test("record-masking-stays-fast-for-a-secret-full-of-escape-characters", () => {
   expect(out.endsWith(MASK)).toBe(true);
   expect(performance.now() - started).toBeLessThan(1500);
 });
+
+test("record-escape-heavy-secret-still-masked-in-whole-value-forms", () => {
+  const s = "a%b\\c&d'e%f";
+  const mask = masker([s]);
+
+  const echoes = [
+    encodeURIComponent(encodeURIComponent(s)),
+    s.replaceAll("&", "&amp;").replaceAll("'", "&#39;"),
+    JSON.stringify(s).slice(1, -1),
+    encodeURIComponent(s).replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+  ];
+
+  for (const echo of echoes) expect(mask.body(`<${echo}>`), echo).toBe(`<${MASK}>`);
+});

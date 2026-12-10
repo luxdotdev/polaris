@@ -18,11 +18,7 @@ const keyParts = (name: string) =>
 export const credentialName = (name: string): boolean =>
   sensitive(name) || keyParts(name).some((part) => credentialPart.test(part));
 
-/**
- * The name's last word names a credential (`access_token`, `apiKey`, `password_hash`), so a
- * column about one (`password_reset_at`, `token_count`) stays visible.
- */
-export const credentialHead = (name: string): boolean => {
+const headNamesCredential = (name: string): boolean => {
   const parts = keyParts(name);
   const last = parts.length - 1;
   const head = last > 0 && storedAs.test(parts[last]!) ? last - 1 : last;
@@ -32,3 +28,10 @@ export const credentialHead = (name: string): boolean => {
 
   return sensitive(word === "key" ? parts.slice(Math.max(0, head - 1), head + 1).join("_") : word);
 };
+
+/**
+ * The name's last word names a credential (`access_token`, `apiKey`, `password_hash`, `PassWord`),
+ * so a column about one (`password_reset_at`, `token_count`) stays visible.
+ */
+export const credentialHead = (name: string): boolean =>
+  headNamesCredential(name) || headNamesCredential(name.toLowerCase());

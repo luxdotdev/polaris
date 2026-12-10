@@ -80,17 +80,31 @@ const strictPercent = (text: string) =>
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
   );
 
+const unicodeEscape = (unit: string) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`;
+
 const jsonForm = (text: string) => JSON.stringify(text).slice(1, -1);
 
+const htmlForms = (text: string) => [
+  Array.from(text, (char) => `&#${char.codePointAt(0)};`).join(""),
+  Array.from(text, (char) => `&#x${char.codePointAt(0)?.toString(16)};`).join(""),
+  Array.from(text, (char) => NAMED_ENTITIES.get(char) ?? char).join(""),
+  text.replaceAll("&", "&amp;").replaceAll("'", "&#39;").replaceAll('"', "&#34;"),
+];
+
 /** Whole-value forms, for a secret too ambiguous for the per-character pattern. */
-const enumeratedForms = (secret: string) =>
-  [secret, encodeURIComponent(secret), strictPercent(secret), encodeURI(secret)]
+const enumeratedForms = (secret: string) => {
+  const percent = [encodeURIComponent(secret), strictPercent(secret), encodeURI(secret)];
+  const json = jsonForm(secret);
+
+  return [secret, ...percent, ...percent.map(encodeURIComponent)]
     .flatMap((form) => [
       form,
       form.replace(/%20/g, "+"),
       form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
     ])
-    .concat(jsonForm(secret), jsonForm(secret).replaceAll("/", "\\/"));
+    .concat(json, json.replaceAll("/", "\\/"), json.replace(/[\u0080-\uffff]/g, unicodeEscape))
+    .concat(htmlForms(secret));
+};
 
 /** One secret as it may reach the wire or an echo, matched in linear time. */
 const onePattern = (secret: string) => {
