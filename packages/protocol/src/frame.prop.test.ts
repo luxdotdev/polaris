@@ -123,9 +123,8 @@ propTest(
   })
 );
 
-// ENG-1441: FrameDecoder.take returns a subarray view into the caller's chunk when a frame fits
-// in one chunk (frame.ts:170,209), so mutating the caller's buffer mutates the decoded blob bytes.
-test.failing("known bug: frame-decoder-returned-blob-aliasing", () => {
+// ENG-1478: a blob frame inside one chunk is copied out, so the caller may reuse its buffer.
+test("frame-decoder-returned-blob-is-not-aliased", () => {
   const payload = new Uint8Array([0]);
   const chunk = encodeBlobFrame("", payload, false, false);
   const decoder = new FrameDecoder();
@@ -140,9 +139,8 @@ test.failing("known bug: frame-decoder-returned-blob-aliasing", () => {
   });
 });
 
-// ENG-1441: FrameDecoder.push stores caller chunks by reference (frame.ts:116), so mutating a
-// partial chunk before the rest of the frame arrives corrupts the pending header or body.
-test.failing("known bug: frame-decoder-pending-chunk-aliasing", () => {
+// ENG-1478: a partial frame left in the decoder is copied, so the caller may reuse its chunk.
+test("frame-decoder-pending-chunk-is-not-aliased", () => {
   const wire = encodeJsonFrame("ok");
   const head = wire.slice(0, 1);
   const tail = wire.slice(1);
@@ -152,9 +150,8 @@ test.failing("known bug: frame-decoder-pending-chunk-aliasing", () => {
   expect(decoder.push(tail), "split-frame-unchanged").toEqual([{ kind: "json", text: "ok" }]);
 });
 
-// ENG-1441: makeWire keeps frame.bytes without copying when buffer.byteLength <= 2 * length
-// (wire.ts:476), so mutating a transport chunk after ingestion mutates the buffered blob.
-test.failing("known bug: wire-incoming-blob-buffer-aliasing", async () => {
+// ENG-1478: a buffered incoming blob survives the transport reusing its chunk.
+test("wire-incoming-blob-buffer-is-not-aliased", async () => {
   const got = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {

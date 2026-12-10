@@ -1,4 +1,4 @@
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { Cause, Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from "effect";
 import { encodeBlobFrame, encodeJsonFrame } from "./frame.ts";
 import {
@@ -437,10 +437,10 @@ const allDrained = (state: ModelState, snap: WireSnap): boolean => {
 };
 
 const recordBytesSent = (b: BlobModel, snap: WireSnap, id: string, len: number): void => {
-  const consumer = snap.consumers.find((c) => c.id === id);
-  const credited = consumer?.creditedBytes ?? 0;
+  // A pull in the same step may credit what was delivered, never more: bound credit by delivery.
+  const delivered = snap.consumers.find((c) => c.id === id)?.receivedBytes ?? 0;
 
-  if (b.maxUnread !== null && b.totalSent - credited + len > b.maxUnread) {
+  if (b.maxUnread !== null && b.totalSent - delivered + len > b.maxUnread) {
     b.exceededMaxUnread = true;
   }
 
@@ -534,7 +534,8 @@ const checkConsumer = (c: ConsumerSnap, b: Readonly<BlobModel>): void => {
     `${c.id}: delivered=${c.receivedBytes} credited=${c.creditedBytes} maxUnread=${c.maxUnread}`
   );
 
-  if (b.exceededMaxUnread) {
+  // An expired entry restarts empty, so bytes sent before it no longer count against the window.
+  if (b.exceededMaxUnread && !b.mayHaveExpired) {
     assert(
       c.status !== "done",
       "max-unread-never-exceeded-silently",
@@ -662,14 +663,6 @@ export default test<WireAction, ModelState, { wire: typeof wireHost }>({
       w.state.drainedAtMs !== null &&
       snap.nowMs - w.state.drainedAtMs >= IDLE_TIMEOUT_MS + UNCLAIMED_TTL_MS + 100
     ) {
-      const hasUnrunLongLived = snap.consumers.some(
-        (c) => c.kind === "stream" && c.longLived && !c.started
-      );
-
-      if (snap.incomingBlobs > 0 && hasUnrunLongLived) {
-        knownBug("wire-unrun-long-lived-stream-never-swept", { issue: "ENG-1441" });
-      }
-
       expect(snap.incomingBlobs, "entry-map-empties-once-drained").toEqual(0);
       expect(snap.bufferedBlobBytes, "buffered-bytes-zero-once-drained").toEqual(0);
     }

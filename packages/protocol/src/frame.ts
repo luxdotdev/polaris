@@ -102,10 +102,13 @@ export function* encodeBlob(blobId: string, bytes: Uint8Array): Generator<Uint8A
 /**
  * Incremental decoder: feed arbitrary byte chunks, get whole frames back.
  *
- * Incoming chunks are queued, not merged: a frame that fits inside one chunk
- * is a view into it (no copy), and a frame split across chunks is copied once,
- * into a buffer of exactly its size. (Merging on every push copied a 256 KiB
- * blob chunk several times over while it arrived in socket-sized pieces.)
+ * Incoming chunks are queued, not merged: a frame split across chunks is
+ * copied once, into a buffer of exactly its size. (Merging on every push copied
+ * a 256 KiB blob chunk several times over while it arrived in socket-sized pieces.)
+ *
+ * The decoder never aliases the caller's chunk past `push`: blob bytes from a
+ * frame inside one chunk are copied, and a partial frame left over is copied
+ * before `push` returns, so the caller may reuse its buffer.
  */
 export class FrameDecoder {
   private chunks: Array<Uint8Array> = [];
@@ -126,9 +129,17 @@ export class FrameDecoder {
         throw new FrameError(`bad frame length ${length}`);
 
       if (this.size - 4 < length) break;
+      const head = this.chunks[0]!;
+      const viewed = head.byteLength >= 4 + length && head.buffer === chunk.buffer;
       const frame = this.take(4 + length);
-      frames.push(decodeBody(frame[4], frame.subarray(5)));
+      frames.push(decodeBody(frame[4], frame.subarray(5), viewed));
     }
+
+    // What is left of the caller's chunk stays queued: own it, so the caller may reuse its buffer.
+    const last = this.chunks.length - 1;
+
+    if (last >= 0 && this.chunks[last]!.buffer === chunk.buffer)
+      this.chunks[last] = this.chunks[last]!.slice();
 
     return frames;
   }
@@ -192,7 +203,8 @@ export class FrameDecoder {
   }
 }
 
-const decodeBody = (kind: number | undefined, body: Uint8Array): Frame => {
+/** `viewed`: `body` is a view into the caller's chunk, so blob bytes are copied out of it. */
+const decodeBody = (kind: number | undefined, body: Uint8Array, viewed: boolean): Frame => {
   switch (kind) {
     case FrameKind.Json:
       return { kind: "json", text: decoder.decode(body) };
@@ -206,7 +218,7 @@ const decodeBody = (kind: number | undefined, body: Uint8Array): Frame => {
         blobId: decoder.decode(body.subarray(1, 1 + idLength)),
         final: ((body[1 + idLength] ?? 0) & 1) === 1,
         aborted: ((body[1 + idLength] ?? 0) & 2) === 2,
-        bytes: body.subarray(2 + idLength),
+        bytes: viewed ? body.slice(2 + idLength) : body.subarray(2 + idLength),
       };
     }
 

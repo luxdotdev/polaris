@@ -83,22 +83,33 @@ export class CdpMessageDecoder {
     return messages;
   }
 
+  /** Holds a copy of `part`: the caller may reuse its chunk once `feed` returns. */
   private hold(part: Uint8Array): void {
-    this.pendingBytes += part.byteLength;
+    this.reserve(part.byteLength);
+    this.pending.push(part.slice());
+  }
+
+  private reserve(bytes: number): void {
+    this.pendingBytes += bytes;
 
     if (this.pendingBytes > CDP_MAX_MESSAGE_BYTES)
       throw new CdpFramingError(`a CDP message exceeds ${CDP_MAX_MESSAGE_BYTES} bytes`);
-    this.pending.push(part);
   }
 
   private complete(last: Uint8Array): CdpMessage {
-    this.hold(last);
-    const bytes = new Uint8Array(this.pendingBytes);
-    let offset = 0;
+    this.reserve(last.byteLength);
+    let bytes = last;
 
-    for (const part of this.pending) {
-      bytes.set(part, offset);
-      offset += part.byteLength;
+    if (this.pending.length > 0) {
+      bytes = new Uint8Array(this.pendingBytes);
+      let offset = 0;
+
+      for (const part of this.pending) {
+        bytes.set(part, offset);
+        offset += part.byteLength;
+      }
+
+      bytes.set(last, offset);
     }
 
     this.pending = [];
