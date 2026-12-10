@@ -56,6 +56,8 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
   ["V-245", '<add key="Password" value="hunter2"/>', ["hunter2"]],
   ["V-245", '<property name="password" value="hunter2"/>', ["hunter2"]],
   ["V-245", 'name=password value=[redacted]"ActualSecret', ["ActualSecret"]],
+  ["V-245", 'name=password value=hun,ter2]x name=token value=["abc", "def"]', ["ter2", "def"]],
+  ["V-245", "name=Authorization value=Bearer abc123def", ["abc123def"]],
   ["V-245", '["password", "hunter2"]', ["hunter2"]],
   ["V-245", '["x-api-key","abc123"]', ["abc123"]],
   ["V-245", '{"key":"Cookie","value":"sid=abc; csrf=def"}', ["csrf=def"]],

@@ -176,8 +176,8 @@ const pairValue = (pair: Pair, start: number): Range | undefined => {
   return credential(text, start, from + nextIndex(stopFor(stop), text.slice(from, clip), 0));
 };
 
-// An unquoted `value=` attribute ends at a blank, `>`, `/>` or a closing bracket.
-const attributeStop = /[\s>,}\]]|\/>/g;
+// An unquoted `value=` word ends at a blank, `>` or `/>`.
+const attributeStop = /[\s>]|\/>/g;
 
 const nameField = /^(?:name|key|header|headername|field|param|parameter|variable|env)$/i;
 
@@ -203,7 +203,12 @@ const siblingCredential = (pair: Pair, start: number): Range | undefined => {
   const valuePair = { text, label: "value", before, offset, separator };
   const valueAt = valueStart(valuePair);
 
-  if (separator === ":" || openLength(text, valueAt) > 0) return pairValue(valuePair, valueAt);
+  const structured =
+    openLength(text, valueAt) > 0 ||
+    isBracketValue(text, valueAt) ||
+    endOf(bearerValue, text, valueAt) > valueAt;
+
+  if (separator === ":" || structured) return pairValue(valuePair, valueAt);
 
   const from = text.startsWith(marker, valueAt) ? valueAt + marker.length : valueAt;
 
