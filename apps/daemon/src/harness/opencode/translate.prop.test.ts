@@ -11,9 +11,14 @@ const SESSION = "ses_prop";
 
 const ev = eventsFor(SESSION);
 
+/** Every tool kind the translator handles apart: commands, file changes, the Plan, Subagents, the rest. */
+const TOOL_NAMES = ["shell", "read", "edit", "write", "todowrite", "subagent"] as const;
+
+type ToolName = (typeof TOOL_NAMES)[number];
+
 type ToolOp = {
   readonly kind: "tool";
-  readonly name: "shell" | "read" | "edit" | "write" | "todowrite";
+  readonly name: ToolName;
   readonly outcome: "success" | "failed";
   readonly duplicateEnd: boolean;
   readonly withProgress: boolean;
@@ -36,7 +41,7 @@ const opGen = gen.oneOf<OpSpec>([
   }),
   gen.record({
     kind: gen.constant("tool" as const),
-    name: gen.constantFrom("shell", "read", "edit", "write", "todowrite"),
+    name: gen.constantFrom(...TOOL_NAMES),
     outcome: gen.constantFrom("success" as const, "failed" as const),
     duplicateEnd: gen.bool(),
     withProgress: gen.bool(),
@@ -58,6 +63,8 @@ const toolInputFor = (name: ToolOp["name"], index: number) => {
     case "edit":
     case "write":
       return { path: `/repo/f${index}.ts` };
+    case "subagent":
+      return { description: `job ${index}`, agent: "general" };
     case "todowrite":
       return {
         todos: [{ id: `td_${index}`, content: `task ${index}`, status: "in_progress" }],
@@ -130,10 +137,7 @@ const applyOp = (translator: Translator, i: number, op: OpSpec) => {
   }
 };
 
-const runSequence = (
-  ops: ReadonlyArray<OpSpec>,
-  ending: "succeeded" | "interrupted" | "failed"
-): Array<HarnessEvent> => {
+const runTurn = (ops: ReadonlyArray<OpSpec>, ending: "succeeded" | "interrupted" | "failed") => {
   const out: Array<HarnessEvent> = [];
   const translator = translatorFor("/repo", (e) => out.push(e), SESSION);
   translator.beginLocalTurn({ id: TurnId.make("turn-1") });
@@ -145,8 +149,13 @@ const runSequence = (
   else if (ending === "interrupted") translator.handle(ev.interrupted());
   else translator.handle(ev.failed("provider.error", "boom"));
 
-  return out;
+  return { out, translator };
 };
+
+const runSequence = (
+  ops: ReadonlyArray<OpSpec>,
+  ending: "succeeded" | "interrupted" | "failed"
+): Array<HarnessEvent> => runTurn(ops, ending).out;
 
 /** What a completed item shows: its text, or its status. */
 const shown = (item: TurnItem) => ({
@@ -211,6 +220,25 @@ propTest(
       events.flatMap((e) => (HarnessEvent.$is("ItemCompleted")(e) ? [e.item.id] : []));
 
     expect(completedIds(withDup), "stable-completed-ids").toEqual(completedIds(withoutDup));
+  })
+);
+
+propTest(
+  "opencode translator ignores a redelivery of an ended Turn's tool calls, every kind, Turns later",
+  property(turnOpsGen, endingGen, gen.int({ min: 0, max: 3 }), (ops, ending, laterTurns) => {
+    const { out, translator } = runTurn(ops, ending);
+
+    for (let n = 0; n < laterTurns; n++) {
+      translator.beginLocalTurn({ id: TurnId.make(`turn-${n + 2}`) });
+      translator.handle(ev.started());
+      translator.handle(ev.succeeded());
+    }
+
+    const atEnd = out.length;
+
+    for (const [i, op] of ops.entries()) if (op.kind === "tool") applyToolOp(translator, i, op);
+
+    expect(out.slice(atEnd), "nothing-after-end").toEqual([]);
   })
 );
 

@@ -42,6 +42,8 @@ type AcpOp =
       readonly kind: "plan";
       readonly stepCount: number;
     }
+  /** Antigravity's `update_steps`: a tool call that sets the Turn's plan. */
+  | { readonly kind: "steps"; readonly stepCount: number }
   | {
       readonly kind: "errorNotice";
       readonly title: string;
@@ -75,6 +77,10 @@ const acpOpGen = gen.oneOf<AcpOp>([
   }),
   gen.record({
     kind: gen.constant("plan" as const),
+    stepCount: gen.int({ min: 1, max: 3 }),
+  }),
+  gen.record({
+    kind: gen.constant("steps" as const),
     stepCount: gen.int({ min: 1, max: 3 }),
   }),
   gen.record({
@@ -164,13 +170,36 @@ const applyToolOp = (translator: Translator, turnId: TurnId, i: number, op: AcpT
   permissionCall("end");
 };
 
-/** The latest tool op before `i` that ended with a status update, and that status. */
+const stepsFields = (i: number, stepCount: number): P.ToolCallFields => {
+  const steps = Array.from({ length: stepCount }, (_, s) => ({
+    title: `op ${i} step ${s}`,
+    status: s === 0 ? "in_progress" : "pending",
+  }));
+
+  return { toolCallId: `tc_${i}`, name: "update_steps", kind: "other", rawInput: { steps } };
+};
+
+/** An ended call's final update as the agent repeats it; none for a declined call. */
+const finalUpdate = (op: AcpOp, i: number): P.SessionUpdate | null => {
+  if (op.kind === "steps")
+    return {
+      sessionUpdate: "tool_call_update",
+      ...stepsFields(i, op.stepCount),
+      status: "completed",
+    };
+
+  if (op.kind === "tool" && op.finalStatus !== "declined")
+    return { sessionUpdate: "tool_call_update", toolCallId: `tc_${i}`, status: op.finalStatus };
+
+  return null;
+};
+
+/** The latest tool or steps op before `i` that ended with a status update, as its final update. */
 const replayTarget = (ops: ReadonlyArray<AcpOp>, i: number) => {
   for (let j = i - 1; j >= 0; j--) {
-    const op = ops[j];
+    const update = finalUpdate(ops[j]!, j);
 
-    if (op?.kind === "tool" && op.finalStatus !== "declined")
-      return { toolCallId: `tc_${j}`, status: op.finalStatus };
+    if (update !== null) return update;
   }
 
   return null;
@@ -188,8 +217,7 @@ const applyAcpOp = (
   if (op.kind === "replay") {
     const target = replays ? replayTarget(ops, i) : null;
 
-    if (target !== null)
-      translator.update(turnId, { sessionUpdate: "tool_call_update", ...target });
+    if (target !== null) translator.update(turnId, target);
   } else if (op.kind === "chunk") {
     translator.update(turnId, {
       sessionUpdate: op.type,
@@ -198,6 +226,14 @@ const applyAcpOp = (
     });
   } else if (op.kind === "tool") {
     applyToolOp(translator, turnId, i, op);
+  } else if (op.kind === "steps") {
+    const fields = stepsFields(i, op.stepCount);
+    translator.update(turnId, { sessionUpdate: "tool_call", ...fields, status: "in_progress" });
+    translator.update(turnId, {
+      sessionUpdate: "tool_call_update",
+      ...fields,
+      status: "completed",
+    });
   } else if (op.kind === "plan") {
     translator.update(turnId, {
       sessionUpdate: "plan",
@@ -216,11 +252,10 @@ const applyAcpOp = (
   }
 };
 
-const runOps = (ops: ReadonlyArray<AcpOp>, replays = true): Array<HarnessEvent> => {
-  const events: Array<HarnessEvent> = [];
+const translatorInto = (events: Array<HarnessEvent>) => {
   let ms = 1_000;
 
-  const translator = newTranslator(
+  return newTranslator(
     "/repo",
     {
       emit: (e) => events.push(e),
@@ -229,7 +264,11 @@ const runOps = (ops: ReadonlyArray<AcpOp>, replays = true): Array<HarnessEvent> 
     },
     () => new Date((ms += 100)).toISOString()
   );
+};
 
+const runOps = (ops: ReadonlyArray<AcpOp>, replays = true): Array<HarnessEvent> => {
+  const events: Array<HarnessEvent> = [];
+  const translator = translatorInto(events);
   const turnId = TurnId.make("turn-1");
 
   for (const i of ops.keys()) applyAcpOp(translator, turnId, ops, i, replays);
@@ -261,6 +300,47 @@ propTest(
   "acp translator ignores a replay of an ended tool call, open text included",
   property(opsGen, (ops) => {
     expect(runOps(ops), "same-events").toEqual(runOps(ops, false));
+  })
+);
+
+/** Turn 1 runs `ops`; Turn 2 opens text and a plan, then (if `replays`) gets every ended call again. */
+const runTwoTurns = (ops: ReadonlyArray<AcpOp>, replays: boolean): Array<HarnessEvent> => {
+  const events: Array<HarnessEvent> = [];
+  const translator = translatorInto(events);
+  const first = TurnId.make("turn-1");
+  const second = TurnId.make("turn-2");
+
+  for (const i of ops.keys()) applyAcpOp(translator, first, ops, i, false);
+  translator.endTurn(first);
+
+  const text = (t: string): P.SessionUpdate => ({
+    sessionUpdate: "agent_message_chunk",
+    messageId: "m-2",
+    content: { type: "text", text: t },
+  });
+
+  translator.update(second, text("open"));
+  translator.update(second, {
+    sessionUpdate: "plan",
+    entries: [{ content: "newer step", status: "in_progress" }],
+  });
+
+  for (const [i, op] of ops.entries()) {
+    const update = replays ? finalUpdate(op, i) : null;
+
+    if (update !== null) translator.update(second, update);
+  }
+
+  translator.update(second, text(" text"));
+  translator.endTurn(second);
+
+  return events;
+};
+
+propTest(
+  "acp translator ignores a later Turn's replay of an ended Turn's calls, plans included",
+  property(opsGen, (ops) => {
+    expect(runTwoTurns(ops, true), "same-events").toEqual(runTwoTurns(ops, false));
   })
 );
 

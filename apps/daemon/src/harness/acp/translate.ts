@@ -232,6 +232,8 @@ export const newTranslator = (
   const applyCursorTodos = hooks.harness === "cursor" ? cursorTodoList() : null;
 
   const toolCalls = new Map<string, TrackedToolCall>();
+  /** Calls of this session's ended Turns: the agent may replay them in any later Turn. */
+  const endedCalls = new Set<string>();
 
   const closeSegment = (turnId: TurnId) => {
     if (segment === null) return;
@@ -286,6 +288,8 @@ export const newTranslator = (
       const entries = stepEntries(state.fields);
 
       if (!state.declined && Option.isSome(entries)) setPlan(turnId, entries.value);
+      // Once it ends, a replay of it must not bring back its older steps.
+      state.done = toolStatus(state) !== "running";
 
       return;
     }
@@ -310,7 +314,7 @@ export const newTranslator = (
     const previous = toolCalls.get(fields.toolCallId);
 
     // A replay of an ended call changes nothing, the open text included.
-    if (previous?.done === true) return;
+    if (previous?.done === true || endedCalls.has(fields.toolCallId)) return;
     closeSegment(turnId);
 
     const state = {
@@ -407,6 +411,8 @@ export const newTranslator = (
       if (plan !== null)
         hooks.emit(ItemCompleted({ turnId, item: planItem(`${turnId}:plan`, plan) }));
       plan = null;
+
+      for (const id of toolCalls.keys()) endedCalls.add(id);
       toolCalls.clear();
     },
   };

@@ -145,10 +145,8 @@ export const translatorFor = (
   let next: { readonly prompt: string | null; readonly report: string | null } | null = null;
   const sent = new Set<string>();
   const calls = new Map<string, OpenCall>();
-  /** Items completed this Turn, by session and item id: a replayed event must not reopen them. */
+  /** Items completed in this Agent Session, by session and item id: a replay must not reopen them. */
   const done = new Set<string>();
-  /** The previous Turn's completions, kept so a late replay of them starts nothing. */
-  let retired = new Set<string>();
   /** Each session's `subagent` calls whose child session hasn't appeared yet, oldest first. */
   const spawning = new Map<string, Array<string>>();
   const reasoningStarted = new Map<string, number>();
@@ -214,8 +212,8 @@ export const translatorFor = (
 
   const callKey = (id: string, callId: string) => `${id}:${callId}`;
 
-  /** Completed in this Turn, or in the one before it (a late replay of that is ignored too). */
-  const isDone = (key: string) => done.has(key) || retired.has(key);
+  /** Completed in any Turn of this session: OpenCode may replay any of it. */
+  const isDone = (key: string) => done.has(key);
 
   /** Completes an item once per session; false when it was already completed. */
   const completeOnce = (scope: Scope, sessionID: string, item: TurnItem) => {
@@ -272,17 +270,6 @@ export const translatorFor = (
     });
   };
 
-  /** At a Turn's end, finished sessions' completions retire; a running Subagent keeps its own. */
-  const retire = () => {
-    retired = new Set();
-
-    for (const key of done) {
-      if (subagents.running(key.slice(0, key.indexOf(":")))) continue;
-      done.delete(key);
-      retired.add(key);
-    }
-  };
-
   const end = (status: Ending, error: string | null) => {
     const active = turn;
 
@@ -292,7 +279,6 @@ export const translatorFor = (
     if (!active.announced) announce(active, null);
     closeOpen(OWN, sessionId);
     turn = null;
-    retire();
     const plan = plans.take(active.id);
 
     if (plan !== undefined) emit(HarnessEvent.ItemCompleted({ turnId: active.id, item: plan }));
@@ -395,6 +381,9 @@ export const translatorFor = (
     calls.delete(key);
 
     if (call.name === TODOWRITE) {
+      // It shows no item of its own, but a replay of it must not set the Plan again.
+      done.add(key);
+
       if (rest.status !== "completed") return;
       const turnId = turnOf(scope);
       const plan = plans.set(scope.own ? turnId : scope.subagentId, call.input);
