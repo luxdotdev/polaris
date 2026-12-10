@@ -1,4 +1,4 @@
-import { TurnItem, TurnTrigger } from "@polaris/protocol";
+import { TurnId, TurnItem, TurnTrigger } from "@polaris/protocol";
 import { act, fireEvent, within } from "@testing-library/react";
 import { expect, test } from "bun:test";
 import { Commands } from "../../../commands.ts";
@@ -89,6 +89,42 @@ test("a paused queue stays readable while its feed catches up, and Resume and Ca
   await settle();
 
   expect(commands(bridge)).toEqual([]);
+});
+
+test("an open queue edit keeps its text while its feed catches up, and saves once it is current", async () => {
+  const withQueue = (model: SessionModel): SessionModel => ({
+    ...model,
+    queuedTurns: [asPlain(queued("q1", "Then check the lexer"))],
+  });
+
+  const m = mount({ own: withQueue(modelOf(reading(), own0())) });
+  await settle();
+  fireEvent.click(within(pane(m.screen).getByTestId("queued-turn")).getByText("Edit"));
+  const box = () => pane(m.screen).getByRole<HTMLInputElement>("textbox", { name: "Queued turn" });
+  const save = () => within(pane(m.screen).getByTestId("queued-turn")).getByText("Save");
+  fireEvent.change(box(), { target: { value: "Then check the lexer and the parser" } });
+  m.feed(catchingUp(withQueue(modelOf(reading(), m.own))));
+  await settle();
+
+  expect(save().closest("button")?.getAttribute("title")).toBe(CATCHING_UP);
+  fireEvent.click(save());
+  fireEvent.keyDown(box(), { key: "Enter" });
+  await settle();
+
+  expect([commands(m.bridge), box().value]).toEqual([[], "Then check the lexer and the parser"]);
+  m.feed(withQueue(modelOf(reading(), m.own)));
+  await settle();
+  fireEvent.click(save());
+  await settle();
+
+  expect(commands(m.bridge)).toEqual([
+    Commands.EditQueuedTurn({
+      sessionId: child,
+      turnId: TurnId.make("q1"),
+      prompt: "Then check the lexer and the parser",
+    }),
+  ]);
+  expect(pane(m.screen).queryByLabelText("Queued turn")).toBeNull();
 });
 
 /** Steers, has the Daemon refuse it, and returns the failed row. */

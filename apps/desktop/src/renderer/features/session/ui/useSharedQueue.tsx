@@ -74,12 +74,11 @@ export const useSharedQueue = (
           void send(hostKey, Commands.CancelQueuedTurn({ sessionId, turnId }), "Couldn't cancel");
       }}
       onEdit={(turnId, prompt) => {
-        if (open())
-          void send(
-            hostKey,
-            Commands.EditQueuedTurn({ sessionId, turnId, prompt }),
-            "Couldn't edit"
-          );
+        if (!open()) return false;
+
+        void send(hostKey, Commands.EditQueuedTurn({ sessionId, turnId, prompt }), "Couldn't edit");
+
+        return true;
       }}
       onResume={() => {
         if (open())

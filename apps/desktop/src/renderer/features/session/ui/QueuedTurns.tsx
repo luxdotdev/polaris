@@ -22,7 +22,8 @@ export interface QueuedTurnsProps {
   /** Who is reading, for the authors' names. */
   readonly names: ActorViewer;
   readonly onCancel: (turnId: SessionQueuedTurn["id"]) => void;
-  readonly onEdit: (turnId: SessionQueuedTurn["id"], prompt: string) => void;
+  /** Sends the edit; false when the gate refused it at the click, so the editor keeps the text. */
+  readonly onEdit: (turnId: SessionQueuedTurn["id"], prompt: string) => boolean;
   /** Starts the head of a paused queue; null when the viewer may not send Turns. */
   readonly onResume: (() => void) | null;
   /** Why Resume, Edit and Cancel wait (a Subagent's feed catching up); the rows stay readable. */
@@ -35,16 +36,21 @@ const KICKER = "text-caption text-text-subtle w-[54px] shrink-0";
 
 const Editing = ({
   queued,
+  blocked,
   onSave,
   onDone,
 }: {
   readonly queued: SessionQueuedTurn;
-  readonly onSave: (prompt: string) => void;
+  /** Why Save waits; the text stays as typed until it can go. */
+  readonly blocked: string | null;
+  readonly onSave: (prompt: string) => boolean;
   readonly onDone: () => void;
 }) => {
   const [text, setText] = useState(queued.prompt);
 
   const save = () => {
+    if (blocked !== null) return;
+
     // `/btw` is never a Turn: the edit stays open, unsent, with why.
     if (asideQuestion(text) !== null) {
       showFailure(
@@ -55,8 +61,9 @@ const Editing = ({
       return;
     }
 
-    if (text.trim() !== "" && text !== queued.prompt) onSave(text);
-    onDone();
+    const changed = text.trim() !== "" && text !== queued.prompt;
+
+    if (!changed || onSave(text)) onDone();
   };
 
   return (
@@ -76,7 +83,14 @@ const Editing = ({
       <Button variant="ghost" size="sm" className="rounded-full" onClick={onDone}>
         Cancel
       </Button>
-      <Button variant="secondary" size="sm" className="rounded-full" onClick={save}>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="rounded-full"
+        disabled={blocked !== null}
+        title={blocked ?? undefined}
+        onClick={save}
+      >
         Save
       </Button>
     </>
@@ -111,6 +125,7 @@ const QueuedRow = ({
       {editing ? (
         <Editing
           queued={queued}
+          blocked={blocked}
           onSave={(prompt) => props.onEdit(queued.id, prompt)}
           onDone={() => setEditing(false)}
         />
