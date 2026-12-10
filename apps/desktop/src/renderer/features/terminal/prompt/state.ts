@@ -1,5 +1,5 @@
 /**
- * Where a Terminal's shell is, from its OSC 133 marks (ADR 0143): no prompt, drawing
+ * Where a Terminal's shell is, from its OSC 133 marks (ADR 0144): no prompt, drawing
  * a prompt, waiting at editable input, or running a command. One pure reducer.
  */
 

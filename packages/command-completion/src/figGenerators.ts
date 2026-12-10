@@ -455,7 +455,7 @@ export const keyValueList = (options: KeyValueListOptions = {}): FigGenerator =>
   };
 };
 
-/** Model-based suggestions are out of scope for v1 (ADR 0143), so Fig's `ai` generator is a no-op. */
+/** Model-based suggestions are out of scope for v1 (ADR 0144), so Fig's `ai` generator is a no-op. */
 export const ai = (_options: AiGeneratorOptions): FigGenerator => ({
   custom: async () => [],
 });

@@ -299,7 +299,7 @@ export const Capability = Schema.Literals([
   "terminal",
   /** `terminal.attachBinary`: terminal output as raw bytes on the blob channel, not base64 JSON. */
   "terminal.binary",
-  /** `terminal.completionGenerate` (ADR 0143); advertised only when implemented. */
+  /** `terminal.completionGenerate` (ADR 0144); advertised only when implemented. */
   "terminal.completion",
   "blobs",
   /** `hostAddress.open` and `byteStream.credit`: Host-address streams to the Host's loopback (ADR 0093). */

@@ -1,5 +1,5 @@
 /**
- * The Command Completion popup's keys (ADR 0143, Keys): ↑ ↓ move, Tab or Enter insert
+ * The Command Completion popup's keys (ADR 0144, Keys): ↑ ↓ move, Tab or Enter insert
  * without running, Enter goes to the shell when the word already equals the selection,
  * Esc closes, and → and everything else stay with the shell.
  */

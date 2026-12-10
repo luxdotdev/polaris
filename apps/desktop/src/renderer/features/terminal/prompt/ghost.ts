@@ -1,5 +1,5 @@
 /**
- * Autosuggestion ghost text (ADR 0143): grey text a shell draws after the cursor
+ * Autosuggestion ghost text (ADR 0144): grey text a shell draws after the cursor
  * that isn't in its buffer, as fish and zsh-autosuggestions do.
  */
 import type { IBuffer, IBufferCell } from "@xterm/xterm";

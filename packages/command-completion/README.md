@@ -1,6 +1,6 @@
 # `@polaris/command-completion`
 
-Browser-safe Command Completion engine for Polaris Terminals (ADR 0143).
+Browser-safe Command Completion engine for Polaris Terminals (ADR 0144).
 
 - **Zero Node APIs at runtime** — runs directly in the Desktop App renderer.
 - **Lazy per-command specs** — 199 curated CLI specs compiled from `withfig/autocomplete` (MIT) into code-split ES modules under `vendor/specs/`, loaded on demand through `import()` and cached in memory.

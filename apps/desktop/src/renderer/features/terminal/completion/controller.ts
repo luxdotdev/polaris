@@ -1,5 +1,5 @@
 /**
- * One Terminal's Command Completion (ADR 0143): reads its prompt at most once a frame,
+ * One Terminal's Command Completion (ADR 0144): reads its prompt at most once a frame,
  * shows spec matches at once, refines them with Host generators after a pause, and asks
  * the shell to insert the pick with an accept request.
  */
@@ -265,7 +265,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     kind: "commandStart" | "promptStart" | "inputStart",
     authenticated = false
   ) => {
-    // Any C, even one a program printed, closes the window for accept requests (ADR 0143).
+    // Any C, even one a program printed, closes the window for accept requests (ADR 0144).
     if (kind === "commandStart") acceptReady = false;
     authorship.boundary(kind, authenticated);
     leavePrompt();
@@ -349,7 +349,7 @@ export const createCompletion = (deps: CompletionDeps) => {
   };
 
   /**
-   * Asks the shell to insert the suggestion at `index` (ADR 0143, Accepting): one accept
+   * Asks the shell to insert the suggestion at `index` (ADR 0144, Accepting): one accept
    * request and nothing else. Without one to send it does nothing.
    */
   const accept = (index: number, rendered = view) => {

@@ -1,4 +1,4 @@
-/** Shell Integration's OSC wire format (ADR 0143). */
+/** Shell Integration's OSC wire format (ADR 0144). */
 export const OSC_PREFIX = "\u001B]";
 
 export const OSC_BEL = "\u0007";
@@ -69,7 +69,7 @@ export const announcesShellAccept = (payload: string): boolean =>
   payload === `${SHELL_ACCEPT_KIND};${SHELL_ACCEPT_VERSION}`;
 
 /**
- * The accept request (ADR 0143): how the Client asks the shell to insert a Command Completion
+ * The accept request (ADR 0144): how the Client asks the shell to insert a Command Completion
  * suggestion. It is written to the PTY as input, in one write, and is the only thing an accept
  * (Tab, Enter or a click) writes: no backspaces, no text, no carriage return. An accept by Enter
  * is this same request, so it can never run the line.

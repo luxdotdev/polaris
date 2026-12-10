@@ -1,4 +1,4 @@
-/** Parsing of the Shell Integration OSC payloads (ADR 0143); both come from untrusted output. */
+/** Parsing of the Shell Integration OSC payloads (ADR 0144); both come from untrusted output. */
 import { SHELL_BUFFER_KIND, SHELL_PROMPT_MARKS } from "@polaris/protocol";
 import { codePoints } from "./read.ts";
 import type { BufferReport } from "./state.ts";

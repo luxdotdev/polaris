@@ -1,5 +1,5 @@
 /**
- * Command Completion for every Terminal (ADR 0143): the runtime attaches one per xterm,
+ * Command Completion for every Terminal (ADR 0144): the runtime attaches one per xterm,
  * the surface configures it, and the popup renders its view.
  */
 import type { GeneratorRequest, RunGenerator } from "@polaris/command-completion";
@@ -179,7 +179,7 @@ const applyPlacement = (hostKey: string, terminalId: string, entry: Entry) => {
 };
 
 /**
- * Points Command Completion at its Host and requires authenticated Shell Integration (ADR 0143).
+ * Points Command Completion at its Host and requires authenticated Shell Integration (ADR 0144).
  */
 export const configureCompletion = (hostKey: string, terminalId: string, placement: Placement) => {
   placements.set(keyOf(hostKey, terminalId), placement);

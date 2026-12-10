@@ -207,7 +207,7 @@ describe("the popup opens itself", () => {
   });
 });
 
-describe("accepting writes one accept request (ADR 0143)", () => {
+describe("accepting writes one accept request (ADR 0144)", () => {
   test("Tab: the request replaces the line before the cursor, with a separator", () => {
     const h = harness();
 
@@ -388,7 +388,7 @@ describe("the window for accept requests", () => {
   });
 });
 
-describe("keys (ADR 0143)", () => {
+describe("keys (ADR 0144)", () => {
   test("↓ and ↑ move through the list, wrapping at its ends", () => {
     const h = harness();
 

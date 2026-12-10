@@ -80,7 +80,7 @@ const printCwd = String.raw`_polaris_cwd() {
 }
 `;
 
-const zsh = String.raw`# ADR 0143: redirect only .zshenv; zsh must find the remaining rc files itself.
+const zsh = String.raw`# ADR 0144: redirect only .zshenv; zsh must find the remaining rc files itself.
 typeset _polaris_nonce=$${SHELL_NONCE_ENV}
 typeset +x _polaris_nonce
 unset ${SHELL_NONCE_ENV}
@@ -243,7 +243,7 @@ autoload -Uz add-zsh-hook
 add-zsh-hook precmd _polaris_first_prompt
 `;
 
-const bash = String.raw`# ADR 0143: Bash calls this once, from PROMPT_COMMAND in a real login shell.
+const bash = String.raw`# ADR 0144: Bash calls this once, from PROMPT_COMMAND in a real login shell.
 _polaris_nonce=$${SHELL_NONCE_ENV}
 export -n _polaris_nonce
 unset ${SHELL_NONCE_ENV}
@@ -466,7 +466,7 @@ done
 unset _polaris_entry _polaris_bootstrapping
 `;
 
-const fish = String.raw`# ADR 0143
+const fish = String.raw`# ADR 0144
 set -l nonce_file "$POLARIS_FISH_NONCE_FILE"
 set -e POLARIS_FISH_NONCE_FILE
 set --global --unexport _polaris_nonce (builtin string collect < "$nonce_file")

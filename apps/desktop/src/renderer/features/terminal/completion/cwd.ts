@@ -1,5 +1,5 @@
 /**
- * The working directory a Terminal's shell reports (OSC 7, ADR 0143). Output is
+ * The working directory a Terminal's shell reports (OSC 7, ADR 0144). Output is
  * untrusted, so a report counts only where Shell Integration sends one (V-159).
  */
 import { authenticateShellPayload, SHELL_CWD_OSC, SHELL_PROMPT_OSC } from "@polaris/protocol";

@@ -1,5 +1,5 @@
 /**
- * Who wrote the prompt's line (ADR 0143, E5): the user's keys and accepts replayed against
+ * Who wrote the prompt's line (ADR 0144, E5): the user's keys and accepts replayed against
  * each reading, so background output and pastes never authorize Host generators.
  */
 
@@ -211,7 +211,7 @@ const clears = (before: ReadonlyArray<Caret>, edit: PendingEdit, killOnly: boole
 
 /**
  * The edits after the latest key that empties the line, when they explain `goal` from "";
- * null when no key of the user's emptied it (ADR 0143, E5).
+ * null when no key of the user's emptied it (ADR 0144, E5).
  */
 const afterUserClear = (
   seen: Caret,
@@ -232,7 +232,7 @@ const afterUserClear = (
 };
 
 /**
- * Who wrote the line since the authenticated prompt (ADR 0143, E5): each change the reading
+ * Who wrote the line since the authenticated prompt (ADR 0144, E5): each change the reading
  * shows must match the exact edits the user's keys or accept could produce, or the line
  * counts as background output. Only typed characters make it the user's.
  */

@@ -1,5 +1,5 @@
 /**
- * Settings → Terminal (ADR 0143, Rollout): Command Completion on this machine, and
+ * Settings → Terminal (ADR 0144, Rollout): Command Completion on this machine, and
  * Shell Integration for each Host, which Command Completion reads the prompt through.
  */
 import {

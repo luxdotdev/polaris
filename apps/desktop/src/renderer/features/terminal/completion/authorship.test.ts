@@ -472,7 +472,7 @@ describe("authorship restarts on an emptied signed prompt", () => {
   });
 });
 
-describe("only the user's own keys restart authorship (ADR 0143, E5)", () => {
+describe("only the user's own keys restart authorship (ADR 0144, E5)", () => {
   test("V-185: output that blanks a typed line doesn't restart it", async () => {
     const h = harness();
 
@@ -646,7 +646,7 @@ describe("only the user's own keys restart authorship (ADR 0143, E5)", () => {
   });
 });
 
-describe("a paste drops credit; only restart() empties the line (ADR 0143, E5)", () => {
+describe("a paste drops credit; only restart() empties the line (ADR 0144, E5)", () => {
   const P = "git checkout ma";
 
   test.each([

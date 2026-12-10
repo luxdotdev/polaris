@@ -1,5 +1,5 @@
 /**
- * Command Completion's text arithmetic (ADR 0143): the prompt reader counts code
+ * Command Completion's text arithmetic (ADR 0144): the prompt reader counts code
  * points, `@polaris/command-completion` counts UTF-16 units, the accept request UTF-8.
  */
 import { tokenize, type Suggestion } from "@polaris/command-completion";

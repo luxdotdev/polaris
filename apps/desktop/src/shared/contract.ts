@@ -445,7 +445,7 @@ export const RequestInputs = {
   "terminal.input": onHost({ terminalId: TerminalId, data: Schema.Uint8Array }),
   "terminal.resize": onHost({ terminalId: TerminalId, cols: Schema.Int, rows: Schema.Int }),
   "terminal.close": onHost({ terminalId: TerminalId }),
-  /** A Command Completion generator on the Host (capability `terminal.completion`, ADR 0143). */
+  /** A Command Completion generator on the Host (capability `terminal.completion`, ADR 0144). */
   "terminal.completionGenerate": onHost({
     terminalId: TerminalId,
     cwd: Schema.String,

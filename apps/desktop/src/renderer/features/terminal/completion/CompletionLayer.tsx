@@ -1,5 +1,5 @@
 /**
- * Command Completion over one Terminal (ADR 0143): tells it its Host's capability and
+ * Command Completion over one Terminal (ADR 0144): tells it its Host's capability and
  * folder, and renders its popup. Loaded lazily with the runtime.
  */
 import type { RefObject } from "react";

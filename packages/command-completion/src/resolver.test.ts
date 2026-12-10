@@ -133,7 +133,7 @@ describe("spec resolution", () => {
     expect(afterDoubleDash.map((s) => s.name)).toEqual(["api", "worker"]);
   });
 
-  test("ignores local SpecLocation returns per ADR 0143", async () => {
+  test("ignores local SpecLocation returns per ADR 0144", async () => {
     let loadedRemote = false;
 
     const spec: FigSubcommand = {

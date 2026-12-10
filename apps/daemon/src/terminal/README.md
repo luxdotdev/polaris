@@ -17,7 +17,7 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/complet
 
 ## Shell Integration
 
-[ADR 0143](../../../../docs/adr/0143-command-completion-reads-the-prompt-through-shell-integration.md) adds Shell Integration to implicit zsh, bash and fish login shells. Explicit commands are untouched. The Host setting `terminal.shellIntegration` defaults on and applies to new Terminals; turning it off leaves the original argv and environment unchanged.
+[ADR 0144](../../../../docs/adr/0144-command-completion-reads-the-prompt-through-shell-integration.md) adds Shell Integration to implicit zsh, bash and fish login shells. Explicit commands are untouched. The Host setting `terminal.shellIntegration` defaults on and applies to new Terminals; turning it off leaves the original argv and environment unchanged.
 
 - **zsh** redirects `ZDOTDIR` only for the `.zshenv` shim. It restores the user's `ZDOTDIR` before sourcing their `.zshenv`, then zsh reads the remaining system and user startup files normally. The prompt, preexec and ZLE hooks emit command marks and edit reports.
 - **bash** runs as a login shell, including on Bash 3.2. A one-time `PROMPT_COMMAND` bootstrap reads `/etc/profile`, the first readable user login profile, and its chosen history file before drawing the first prompt. It preserves existing prompt commands, including exported arrays, and uses bash-preexec's hook arrays when present. Bash runs its native logout hook. Bash 3 leaves an unrelated DEBUG trap alone rather than replacing it to add command marks.
@@ -27,7 +27,7 @@ The Daemon writes static shims at startup to a private, content-addressed direct
 
 ## Command Completion
 
-`terminal.completionGenerate` (capability `terminal.completion`, ADR 0143) has the same access as
+`terminal.completionGenerate` (capability `terminal.completion`, ADR 0144) has the same access as
 `terminal.input`. The requested cwd must be at or below the Terminal's canonical starting directory
 both before any filesystem lookup and after resolving symlinks. A generator runs argv directly or a
 string through the Host user's shell. It uses the allowlisted environment if either the Terminal

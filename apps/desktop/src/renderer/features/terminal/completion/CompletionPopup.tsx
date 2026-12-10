@@ -1,5 +1,5 @@
 /**
- * The Command Completion popup (ADR 0143): a menu surface (DESIGN.md, Menus) hung from
+ * The Command Completion popup (ADR 0144): a menu surface (DESIGN.md, Menus) hung from
  * the typed word's cell. The terminal keeps focus; a click asks the shell to insert, hover only
  * highlights.
  */

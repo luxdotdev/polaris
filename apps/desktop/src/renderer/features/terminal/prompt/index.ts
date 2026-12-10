@@ -1,5 +1,5 @@
 /**
- * The prompt reader of every Terminal (ADR 0143): whether its shell waits at a
+ * The prompt reader of every Terminal (ADR 0144): whether its shell waits at a
  * prompt, the command line typed there, the cursor, and the cell to anchor a popup on.
  */
 import type { Terminal } from "@xterm/xterm";

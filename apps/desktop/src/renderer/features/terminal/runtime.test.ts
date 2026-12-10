@@ -117,7 +117,7 @@ const shellPrompt = (line: string, authenticated: boolean, announced = authentic
 
 /**
  * After the user's own `keys`, the Desktop wrote only accept requests, and the shell holding
- * `shellLine` would drop each one (ADR 0143): no edit the Desktop worked out reaches the line.
+ * `shellLine` would drop each one (ADR 0144): no edit the Desktop worked out reaches the line.
  */
 const expectNoEditOf = (bytes: string, keys: string, shellLine: string) => {
   expect(bytes.startsWith(keys)).toBe(true);

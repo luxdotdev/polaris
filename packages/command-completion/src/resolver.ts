@@ -513,7 +513,7 @@ const resolveLoadSpecAsync = async (
     if (result === undefined) return null;
 
     if (isReadonlyArray(result)) {
-      // Only load built-in global specs; local workspace specs are forbidden (ADR 0143).
+      // Only load built-in global specs; local workspace specs are forbidden (ADR 0144).
       const globalLoc = result.find((loc) => loc.type === "global");
 
       return globalLoc !== undefined ? registry.load(globalLoc.name) : null;
