@@ -45,7 +45,12 @@ parent; Polaris shows it with the same rows, cards and Output tab as a Harness's
   the call for up to about 45 minutes (under Codex's one-hour tool timeout), then hands off to
   background delivery.
 - **Approvals.** A Subagent's Approvals show in the parent's conversation, tagged with the
-  Subagent, and put the parent in Needs You.
+  Subagent, and put the parent in Needs You. Push and Live Activity also show the parent, but an
+  Approval is identified and answered by its owning session ID and request ID. The Host feed's
+  `approvalSessionId` is display-only. Owner Clients that don't announce
+  `session.polaris-subagents` see the child as a standalone session with its own Approvals, never
+  the child's Approvals under the parent. This fallback applies to snapshots, replay and live events;
+  it doesn't expose children or their requests to Teammates, Extensions or agents.
 - **The user.** The user can open a Subagent and message or stop it. It is left out of session
   lists and reached through its parent.
 - **Lifetime.** Interrupting the parent's Turn leaves Subagents running; archiving or removing

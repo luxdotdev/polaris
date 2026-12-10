@@ -1,66 +1,101 @@
-// ADR 0143: project one owned approval into two conversations without creating a second request.
+// ADR 0143: project each owned Approval into two conversations without creating a second request.
 module subagent_approvals {
-  type Approval = { owner: str, outcome: str, answeredBy: str }
-  var approval: Approval
-  var decisions: int
+  type ApprovalKey = (str, str)
+  type Approval = { outcome: str, answeredBy: str }
+  var approvals: ApprovalKey -> Approval
+  var decisions: List[ApprovalKey]
+
+  pure val OWNERS = Set("child", "sibling")
+  pure val REQUEST_IDS = Set("request", "other")
+  pure def approvalKey(owner: str, requestId: str): ApprovalKey = (owner, requestId)
 
   action init = all {
-    approval' = { owner: "child", outcome: "absent", answeredBy: "" },
-    decisions' = 0,
+    approvals' = Map(),
+    decisions' = [],
   }
 
-  action request = all {
-    approval.outcome == "absent",
-    approval' = { ...approval, outcome: "pending" },
-    decisions' = decisions,
-  }
-
-  pure def mayAnswer(a: Approval, actor: str, target: str): bool =
-    a.outcome == "pending" and actor == "user" and target == a.owner
-
-  action attempt(actor: str, target: str): bool =
-    if (mayAnswer(approval, actor, target)) all {
-      approval' = { ...approval, outcome: "resolved", answeredBy: actor },
-      decisions' = decisions + 1,
-    } else all {
-      approval' = approval,
+  action request(owner: str, requestId: str): bool = {
+    val key = approvalKey(owner, requestId)
+    all {
+      approvals' = if (approvals.keys().contains(key)) approvals
+        else approvals.put(key, { outcome: "pending", answeredBy: "" }),
       decisions' = decisions,
     }
-
-  action withdraw = all {
-    approval.outcome == "pending",
-    approval' = { ...approval, outcome: "withdrawn" },
-    decisions' = decisions,
   }
 
-  pure def cards(a: Approval, view: str, ownsFeed: bool): Set[str] =
-    if (a.outcome == "pending" and (view == a.owner or (view == "parent" and ownsFeed)))
-      Set(a.owner)
-    else Set()
+  def pending(key: ApprovalKey): bool =
+    if (approvals.keys().contains(key)) approvals.get(key).outcome == "pending" else false
 
+  action attempt(actor: str, target: str, requestId: str): bool = {
+    val key = approvalKey(target, requestId)
+    if (actor == "user" and pending(key)) all {
+      approvals' = approvals.set(key, { outcome: "resolved", answeredBy: actor }),
+      decisions' = decisions.append(key),
+    } else all {
+      approvals' = approvals,
+      decisions' = decisions,
+    }
+  }
+
+  action withdraw(owner: str, requestId: str): bool = {
+    val key = approvalKey(owner, requestId)
+    all {
+      pending(key),
+      approvals' = approvals.set(key, { outcome: "withdrawn", answeredBy: "" }),
+      decisions' = decisions,
+    }
+  }
+
+  def cards(view: str, ownsFeed: bool): Set[ApprovalKey] =
+    approvals.keys().filter(key => pending(key) and (view == key._1 or (view == "parent" and ownsFeed)))
+
+  val decided = decisions.indices().map(i => decisions[i])
   val safety = all {
-    approval.owner == "child",
-    decisions <= 1,
-    approval.outcome == "resolved" implies approval.answeredBy == "user",
-    cards(approval, "parent", true) == cards(approval, "child", true),
-    cards(approval, "parent", false) == Set(),
+    approvals.keys().forall(key => OWNERS.contains(key._1) and REQUEST_IDS.contains(key._2)),
+    decided.size() == decisions.length(),
+    decided == approvals.keys().filter(key => approvals.get(key).outcome == "resolved"),
+    decided.forall(key => approvals.get(key).answeredBy == "user"),
+    cards("parent", true) == cards("child", true).union(cards("sibling", true)),
+    cards("parent", false) == Set(),
   }
 
-  action step = any {
-    request,
-    withdraw,
-    attempt("user", "child"),
-    attempt("user", "parent"),
-    attempt("parent-agent", "child"),
+  action step = {
+    nondet owner = OWNERS.oneOf()
+    nondet id = REQUEST_IDS.oneOf()
+    any {
+      request(owner, id),
+      withdraw(owner, id),
+      attempt("user", owner, id),
+      attempt("user", "parent", id),
+      attempt("parent-agent", owner, id),
+    }
   }
 
-  run resolveOnceTest = init.then(request)
-    .expect(cards(approval, "parent", true) == Set("child") and safety)
-    .then(attempt("parent-agent", "child")).then(attempt("user", "parent"))
-    .expect(approval.outcome == "pending" and decisions == 0 and safety)
-    .then(attempt("user", "child")).then(attempt("user", "child"))
-    .expect(cards(approval, "parent", true) == Set() and decisions == 1 and safety)
+  run resolveOnceTest = init.then(request("child", "request"))
+    .expect(cards("parent", true) == Set(("child", "request")) and safety)
+    .then(attempt("parent-agent", "child", "request")).then(attempt("user", "parent", "request"))
+    .expect(pending(("child", "request")) and decisions == [] and safety)
+    .then(attempt("user", "child", "request")).then(attempt("user", "child", "request"))
+    .expect(cards("parent", true) == Set() and decisions == [("child", "request")] and safety)
 
-  run withdrawTest = init.then(request).then(withdraw).then(attempt("user", "child"))
-    .expect(cards(approval, "parent", true) == Set() and decisions == 0 and safety)
+  run withdrawTest = init.then(request("child", "request")).then(withdraw("child", "request"))
+    .then(attempt("user", "child", "request"))
+    .expect(cards("parent", true) == Set() and decisions == [] and safety)
+
+  run sameRequestIdInTwoOwnersTest = init.then(request("child", "request"))
+    .then(request("sibling", "request"))
+    .expect(all {
+      cards("parent", true) == Set(("child", "request"), ("sibling", "request")),
+      cards("child", true) == Set(("child", "request")),
+      cards("sibling", true) == Set(("sibling", "request")),
+      safety,
+    })
+    .then(attempt("user", "sibling", "request"))
+    .expect(cards("parent", true) == Set(("child", "request")) and decisions == [("sibling", "request")] and safety)
+    .then(attempt("user", "child", "request"))
+    .expect(cards("parent", true) == Set() and decisions == [("sibling", "request"), ("child", "request")] and safety)
+
+  run differentRequestIdsInOneOwnerTest = init.then(request("child", "request")).then(request("child", "other"))
+    .then(withdraw("child", "request"))
+    .expect(cards("parent", true) == Set(("child", "other")) and decisions == [] and safety)
 }

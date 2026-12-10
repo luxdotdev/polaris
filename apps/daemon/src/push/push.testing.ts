@@ -83,15 +83,18 @@ export const synchronized = (): HostStreamItem =>
 
 let sequence = 1;
 
-export const event = (domain: DomainEvent): HostStreamItem =>
-  HostStreamItem.cases.Event.make({
-    envelope: new EventEnvelope({
-      sequence: Sequence.make(++sequence),
-      occurredAt: at,
-      commandId: null,
-      event: domain,
-    }),
+export const event = (domain: DomainEvent, approvalSessionId?: SessionId): HostStreamItem => {
+  const envelope = new EventEnvelope({
+    sequence: Sequence.make(++sequence),
+    occurredAt: at,
+    commandId: null,
+    event: domain,
   });
+
+  return HostStreamItem.cases.Event.make(
+    approvalSessionId === undefined ? { envelope } : { envelope, approvalSessionId }
+  );
+};
 
 export const turn = (
   id: string,
@@ -119,11 +122,12 @@ export const turn = (
 export const approval = (
   id: string,
   kind: ApprovalRequest["kind"] = "command",
-  title = "Run bun test"
+  title = "Run bun test",
+  sessionId = SESSION_ID
 ) =>
   new ApprovalRequest({
     id: RequestId.make(id),
-    sessionId: SESSION_ID,
+    sessionId,
     turnId: TurnId.make("t1"),
     kind,
     title,
@@ -149,6 +153,13 @@ export const turnFailed = (id: string, reply: string | null) =>
 
 export const approvalRequested = (id: string, kind?: ApprovalRequest["kind"]) =>
   event(DomainEvent.cases.ApprovalRequested.make({ request: approval(id, kind) }));
+
+export const CHILD_ID = SessionId.make("s-child");
+
+export const childApproval = (id: string) => approval(id, "command", "bun test", CHILD_ID);
+
+export const childApprovalRequested = (id: string) =>
+  event(DomainEvent.cases.ApprovalRequested.make({ request: childApproval(id) }), SESSION_ID);
 
 export const backgroundTasks = (count: number) =>
   event(

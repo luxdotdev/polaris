@@ -89,6 +89,11 @@ export interface HostSubscription {
   readonly includePolarisChildren?: boolean;
 }
 
+type ChildProjection = "hidden" | "standalone" | "nested";
+
+const canProjectPolarisChildren = (capabilities: ReadonlyArray<Capability>) =>
+  capabilities.includes("session.polaris-subagents");
+
 /** Whether a Client with `capabilities` can decode `event` (`eventCapability`). */
 const decodes =
   (capabilities: ReadonlyArray<Capability>) =>
@@ -195,17 +200,16 @@ const make = (
     envelope: Parameters<typeof hostEvent>[0],
     parent: SessionId | undefined,
     model: ReadModel,
-    showChildren: boolean,
-    withPolarisRoster: boolean
+    projection: ChildProjection
   ) => {
-    if (parent === undefined) return hostEvent(envelope);
+    if (parent === undefined || projection === "standalone") return hostEvent(envelope);
 
-    if (!showChildren) return null;
+    if (projection === "hidden") return null;
+
+    const owner = sessionOf(envelope.event);
 
     const child =
-      withPolarisRoster && isRosterEvent(envelope.event)
-        ? model.sessions.get(sessionOf(envelope.event)!)
-        : undefined;
+      owner !== null && isRosterEvent(envelope.event) ? model.sessions.get(owner) : undefined;
 
     return hostEvent(envelope, parent, child === undefined ? null : polarisSubagent(child));
   };
@@ -215,11 +219,10 @@ const make = (
     cut: Sequence,
     withSubagents: boolean,
     capabilities: ReadonlyArray<Capability>,
-    showChildren: boolean,
-    withPolarisRoster: boolean
+    projection: ChildProjection
   ) => {
     const workers = workerSessions(model);
-    const children = showChildren ? childrenByParent(model) : undefined;
+    const children = projection === "nested" ? childrenByParent(model) : undefined;
 
     return HostStreamItem.cases.Snapshot.make({
       sequence: cut,
@@ -234,7 +237,7 @@ const make = (
       workspaces: [...model.workspaces.values()],
       worktrees: [...model.worktrees.values()],
       sessions: [...model.sessions.values()].flatMap((r) =>
-        r.session.subagent === undefined
+        r.session.subagent === undefined || projection === "standalone"
           ? [
               summaryOf(
                 r,
@@ -242,7 +245,7 @@ const make = (
                 workers,
                 capabilities,
                 children?.get(r.session.id) ?? [],
-                withPolarisRoster
+                projection === "nested"
               ),
             ]
           : []
@@ -256,28 +259,21 @@ const make = (
     });
   };
 
-  const liveHostItem =
-    (cut: Sequence, showChildren: boolean, withPolarisRoster: boolean) => (item: LiveItem) => {
-      if (!Predicate.isTagged(item, "Event") || item.envelope.sequence <= cut)
-        return Effect.succeed(Result.failVoid);
+  const liveHostItem = (cut: Sequence, projection: ChildProjection) => (item: LiveItem) => {
+    if (!Predicate.isTagged(item, "Event") || item.envelope.sequence <= cut)
+      return Effect.succeed(Result.failVoid);
 
-      if (item.polarisParent === undefined)
-        return Effect.succeed(
-          Result.succeed(HostStreamItem.cases.Event.make({ envelope: item.envelope }))
-        );
+    if (item.polarisParent === undefined || projection === "standalone")
+      return Effect.succeed(
+        Result.succeed(HostStreamItem.cases.Event.make({ envelope: item.envelope }))
+      );
 
-      return Effect.map(store.model, (current) => {
-        const projected = projectHost(
-          item.envelope,
-          item.polarisParent,
-          current,
-          showChildren,
-          withPolarisRoster
-        );
+    return Effect.map(store.model, (current) => {
+      const projected = projectHost(item.envelope, item.polarisParent, current, projection);
 
-        return projected === null ? Result.failVoid : Result.succeed(projected);
-      });
-    };
+      return projected === null ? Result.failVoid : Result.succeed(projected);
+    });
+  };
 
   const subscribeHost = (
     afterSequence: Sequence | null,
@@ -287,10 +283,13 @@ const make = (
       Effect.gen(function* () {
         const withSubagents = options.subagents === true;
         const capabilities = options.capabilities ?? [];
-        const showChildren = options.includePolarisChildren !== false;
 
-        const withPolarisRoster =
-          showChildren && capabilities.includes("session.polaris-subagents");
+        const projection: ChildProjection =
+          options.includePolarisChildren === false
+            ? "hidden"
+            : canProjectPolarisChildren(capabilities)
+              ? "nested"
+              : "standalone";
 
         const accepts = hostItem(withSubagents, capabilities);
 
@@ -299,9 +298,9 @@ const make = (
             accepts(item) &&
             (!Predicate.isTagged(item, "Event") ||
               item.polarisParent === undefined ||
-              (showChildren &&
-                (isApprovalEvent(item.envelope.event) ||
-                  (withPolarisRoster && isRosterEvent(item.envelope.event))))),
+              projection === "standalone" ||
+              (projection === "nested" &&
+                (isApprovalEvent(item.envelope.event) || isRosterEvent(item.envelope.event)))),
         });
 
         const model = yield* store.model;
@@ -309,9 +308,7 @@ const make = (
         const head: Array<HostStreamItem> = [];
 
         if (afterSequence === null || afterSequence > cut) {
-          head.push(
-            hostSnapshot(model, cut, withSubagents, capabilities, showChildren, withPolarisRoster)
-          );
+          head.push(hostSnapshot(model, cut, withSubagents, capabilities, projection));
         } else {
           const events = yield* store.readEvents({
             after: afterSequence,
@@ -324,8 +321,7 @@ const make = (
               envelope,
               polarisParent(model, envelope.event),
               model,
-              showChildren,
-              withPolarisRoster
+              projection
             );
 
             if (item !== null) head.push(item);
@@ -334,9 +330,7 @@ const make = (
 
         head.push(HostStreamItem.cases.Synchronized.make({ sequence: cut }));
 
-        const liveItems = subscription.pipe(
-          Stream.filterMapEffect(liveHostItem(cut, showChildren, withPolarisRoster))
-        );
+        const liveItems = subscription.pipe(Stream.filterMapEffect(liveHostItem(cut, projection)));
 
         return Stream.concat(Stream.fromIterable(head), liveItems);
       }).pipe(Effect.orDie)
@@ -519,10 +513,8 @@ const make = (
     if (shared === true)
       return store.subscribe({ filter: sharedAttentionSource(sessionId, filter) });
 
-    if (options.includePolarisChildren === false)
+    if (options.includePolarisChildren === false || !canProjectPolarisChildren(capabilities))
       return store.subscribe(filter === undefined ? { sessionId } : { sessionId, filter });
-
-    const withPolarisRoster = capabilities.includes("session.polaris-subagents");
 
     return store.subscribe({
       sessionId,
@@ -531,8 +523,7 @@ const make = (
         (filter === undefined || filter(item)) &&
         (item.sessionId === sessionId ||
           (Predicate.isTagged(item, "Event") &&
-            (isApprovalEvent(item.envelope.event) ||
-              (withPolarisRoster && isRosterEvent(item.envelope.event))))),
+            (isApprovalEvent(item.envelope.event) || isRosterEvent(item.envelope.event)))),
     });
   };
 
@@ -621,13 +612,12 @@ const make = (
 
         const cut = Sequence.make(model.sequence);
 
-        const showChildren =
-          options.includePolarisChildren !== false && options.sharedAttention !== true;
-
         const withPolarisRoster =
-          showChildren && capabilities.includes("session.polaris-subagents");
+          options.includePolarisChildren !== false &&
+          options.sharedAttention !== true &&
+          canProjectPolarisChildren(capabilities);
 
-        const children = showChildren
+        const children = withPolarisRoster
           ? (childrenByParent(model, sessionId).get(sessionId) ?? [])
           : [];
 

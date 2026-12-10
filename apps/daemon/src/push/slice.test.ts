@@ -16,7 +16,16 @@ import {
   TurnItem,
 } from "@polaris/protocol";
 import { Schema } from "effect";
-import { approval, approvalRequested, event, SESSION_ID, session } from "./push.testing.ts";
+import {
+  approval,
+  approvalRequested,
+  CHILD_ID,
+  childApproval,
+  childApprovalRequested,
+  event,
+  SESSION_ID,
+  session,
+} from "./push.testing.ts";
 import { emptySlice, opensNeed, renderSlice, sliceItem } from "./slice.ts";
 
 const host = { hostId: "host-1", hostName: "studio" };
@@ -118,6 +127,44 @@ test("the oldest open request shows while it is open, and a new one counts as op
   expect(renderSlice(resolved, host)).toMatchObject({
     needs: 1,
     need: { requestId: "r1", kind: "question" },
+  });
+});
+
+test("a live child Approval shows its parent and carries the child decision target", () => {
+  const state = fold([snapshotWith([]), childApprovalRequested("r1")]);
+
+  expect(renderSlice(state, host)).toMatchObject({
+    needs: 1,
+    need: { session: session.title, harness: "Claude Code", sessionId: CHILD_ID, requestId: "r1" },
+  });
+});
+
+test.each(["snapshot", "live"])("colliding Approval IDs stay separate (%s)", (source) => {
+  const before = fold([snapshotWith()]);
+
+  const after =
+    source === "live"
+      ? sliceItem(before, childApprovalRequested("r0"))
+      : fold([snapshotWith([approval("r0"), childApproval("r0")])]);
+
+  expect(opensNeed(new Set(before.needs.keys()), after)).toBe(true);
+  expect(renderSlice(after, host).needs).toBe(2);
+
+  const withdrawn = sliceItem(
+    after,
+    event(
+      DomainEvent.cases.ApprovalWithdrawn.make({
+        sessionId: SESSION_ID,
+        requestId: RequestId.make("r0"),
+        withdrawnBy: "harness",
+        reason: "ended",
+      })
+    )
+  );
+
+  expect(renderSlice(withdrawn, host)).toMatchObject({
+    needs: 1,
+    need: { session: session.title, sessionId: CHILD_ID, requestId: "r0" },
   });
 });
 
