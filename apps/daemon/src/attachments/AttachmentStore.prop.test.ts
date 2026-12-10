@@ -1,11 +1,11 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { Effect } from "effect";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { AttachmentStore } from "../services.ts";
 import { AttachmentStoreLive, safeFileName } from "./AttachmentStore.ts";
 
@@ -36,6 +36,7 @@ const nameToken = gen.constantFrom(
   "*",
   "?",
   "\u0000",
+  "\u007f",
   "😀",
   ".txt",
   ".png",
@@ -44,12 +45,17 @@ const nameToken = gen.constantFrom(
   " ".repeat(31)
 );
 
+/** The longest extension a truncation keeps (16 code units, dot included), and one past it. */
+const EXT_16 = `.${"e".repeat(15)}`;
+
+const EXT_17 = `.${"e".repeat(16)}`;
+
 const longName = gen
   .tuple(
     gen.int({ min: 0, max: 3 }),
     gen.constantFrom("a", "😀", " "),
     gen.int({ min: 55, max: 130 }),
-    gen.constantFrom("", "b", ".txt", ".png", ".jpeg")
+    gen.constantFrom("", "b", ".txt", ".png", ".jpeg", EXT_16, EXT_17)
   )
   .map(([lead, fill, count, ext]) => `${"a".repeat(lead)}${fill.repeat(count)}${ext}`);
 
@@ -64,50 +70,49 @@ const shortName = gen
   })
   .map((parts) => parts.join(""));
 
-const safeId = gen
-  .array(gen.constantFrom("a", "b", "0", "_", "-"), { minLength: 1, maxLength: 4 })
+const sessionIdText = gen
+  .array(gen.constantFrom("a", "b", "0", "_", "-", ":", ".", "%", "😀"), {
+    minLength: 1,
+    maxLength: 4,
+  })
   .map((cs) => cs.join(""));
 
 const ws = WorkspaceId.make("ws-prop");
 
 const emptyBytes = new Uint8Array(0);
 
-const stagePair = (rawA: string, rawB: string) => {
-  const dir = mkdtempSync(join(tmpdir(), "polaris-attach-prop-"));
-
-  return Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const store = yield* AttachmentStore;
-
-        const first = yield* store.stage({
-          sessionId: SessionId.make(rawA),
-          workspaceId: ws,
-          name: "a.txt",
-          mimeType: "text/plain",
-          bytes: emptyBytes,
-        });
-
-        const second = yield* store.stage({
-          sessionId: SessionId.make(rawB),
-          workspaceId: ws,
-          name: "b.txt",
-          mimeType: "text/plain",
-          bytes: emptyBytes,
-        });
-
-        return [first, second] as const;
-      }).pipe(
-        Effect.provide(
-          AttachmentStoreLive({
-            root: join(dir, "staging"),
-            settingsPath: join(dir, "attachment-settings.json"),
-          })
-        )
-      )
-    )
-  ).finally(() => rmSync(dir, { recursive: true, force: true }));
+const shared = {
+  dir: mkdtempSync(join(tmpdir(), "polaris-attach-prop-")),
+  scope: Effect.runSync(Scope.make()),
 };
+
+// One store for every case: building its layer per case is too slow for the nightly run count.
+const store = await Effect.runPromise(
+  Layer.buildWithScope(
+    AttachmentStoreLive({
+      root: join(shared.dir, "staging"),
+      settingsPath: join(shared.dir, "attachment-settings.json"),
+    }),
+    shared.scope
+  )
+).then((context) => Context.get(context, AttachmentStore));
+
+afterAll(async () => {
+  await Effect.runPromise(Scope.close(shared.scope, Exit.void));
+  rmSync(shared.dir, { recursive: true, force: true });
+});
+
+const stageAs = (sessionId: string) =>
+  store.stage({
+    sessionId: SessionId.make(sessionId),
+    workspaceId: ws,
+    name: "a.txt",
+    mimeType: "text/plain",
+    bytes: emptyBytes,
+  });
+
+const stagePair = (rawA: string, rawB: string) =>
+  Effect.runPromise(Effect.all([stageAs(rawA), stageAs(rawB)]));
 
 const hasUnsafeChar = (s: string): boolean => {
   for (let i = 0; i < s.length; i++) {
@@ -141,8 +146,10 @@ propTest(
 );
 
 propTest(
-  "distinct safe-alphabet session ids stage into distinct owner folders",
-  property(safeId, safeId, async (rawA, rawB) => {
+  "distinct session ids stage into distinct owner folders",
+  // It writes to disk per case; the nightly profile runs 1000 cases.
+  { timeout: 60_000 },
+  property(sessionIdText, sessionIdText, async (rawA, rawB) => {
     if (rawA === rawB) return;
 
     const [a, b] = await stagePair(rawA, rawB);
@@ -153,25 +160,35 @@ propTest(
   })
 );
 
-test.failing("known bug: safe-file-name-splits-surrogate-pair", () => {
-  // AttachmentStore.ts:133 slices by UTF-16 code units, splitting a surrogate pair at index 115.
+test("safeFileName truncates by code point, never splitting a surrogate pair (ENG-1467)", () => {
   const out = safeFileName(`a${"😀".repeat(58)}.txt`);
 
   expect(isWellFormedUtf16(out), "valid-utf16").toBe(true);
 });
 
-test.failing("known bug: safe-file-name-trailing-space-not-idempotent", () => {
-  // AttachmentStore.ts:133 truncates after .trim(), leaving trailing spaces that a second call trims.
+test("safeFileName trims spaces a truncation leaves at the end (ENG-1467)", () => {
   const out = safeFileName(`a${" ".repeat(119)}b`);
 
   expect(safeFileName(out), "idempotent").toBe(out);
 });
 
-test.failing("known bug: segment-collides-distinct-ids", async () => {
-  // AttachmentStore.ts:141 maps both ":" and "_" to "_", putting distinct sessions in one folder.
+test("ids that differ only in ':' and '_' stage into distinct folders (ENG-1467)", async () => {
   const [a, b] = await stagePair("a:b", "a_b");
 
   expect(dirname(dirname(a.hostPath)), "distinct-session-folders").not.toBe(
     dirname(dirname(b.hostPath))
   );
+});
+
+test.each([
+  [EXT_16, true],
+  [EXT_17, false],
+])("a truncated name keeps a %s extension: %p", (ext, kept) => {
+  const out = safeFileName(`${"n".repeat(200)}${ext}`);
+
+  expect([out.length, out.endsWith(ext)]).toEqual([120, kept]);
+});
+
+test("safeFileName replaces DEL", () => {
+  expect(safeFileName("a\u007fb.txt")).toBe("a_b.txt");
 });
