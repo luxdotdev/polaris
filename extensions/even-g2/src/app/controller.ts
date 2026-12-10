@@ -152,11 +152,17 @@ export const startApp = (options: AppOptions): App => {
     done: string
   ) => {
     if (client === null) return;
+    const mine = generation;
+
+    // A reply from a client that a reconnect replaced must not touch the new state.
     void work(client).then(
-      () => notify(done),
+      () => {
+        if (mine === generation) notify(done);
+      },
       (cause: unknown) => {
         log(`${done} failed: ${describeCause(cause)}`);
-        notify(describeError(cause, hostName(key.hostId)));
+
+        if (mine === generation) notify(describeError(cause, hostName(key.hostId)));
       }
     );
   };
@@ -165,13 +171,24 @@ export const startApp = (options: AppOptions): App => {
     voice?.cancel();
 
     if (client === null) return;
-    voice = listen(glasses, client, key.hostId, {
-      heard: (transcript) => set(onTranscript(state, transcript)),
+
+    // Only the current recording may change the screen; a cancelled one's late packets are dropped.
+    const mine: Listening = listen(glasses, client, key.hostId, {
+      heard: (transcript) => {
+        if (voice !== mine) return;
+
+        // A finished recording is over: a reconnect or late packet mustn't fail its review.
+        if (transcript.finished) voice = null;
+        set(onTranscript(state, transcript));
+      },
       failed: (cause) => {
         log(`voice failed: ${describeCause(cause)}`);
-        set(onVoiceFailed(state, describeError(cause, hostName(key.hostId))));
+
+        if (voice === mine) set(onVoiceFailed(state, describeError(cause, hostName(key.hostId))));
       },
     });
+
+    voice = mine;
   };
 
   const run = (act: Act) => {
