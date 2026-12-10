@@ -33,6 +33,11 @@ const acceptMaxBody = 40 + SHELL_ACCEPT_MAX_TEXT_BYTES * 2;
 
 const acceptDrainCap = 8192;
 
+const fishAbortHex = Array.from({ length: 127 }, (_, index) => index + 1)
+  .filter((code) => !(code >= 0x30 && code <= 0x3f) && code !== 0x5f)
+  .map((code) => code.toString(16).padStart(2, "0"))
+  .join(" ");
+
 const acceptVersionHex = SHELL_ACCEPT_VERSION.toString(16).padStart(2, "0");
 
 const utf8Cont = "[89ab][0-9a-f]";
@@ -113,7 +118,6 @@ _polaris_accept() {
         fi
         ;;
       *)
-        [[ -n $ch ]] && zle -U -- "$ch"
         return 0
         ;;
     esac
@@ -495,6 +499,15 @@ function _polaris_accept_abort
     set -g fish_bind_mode $_polaris_accept_mode
 end
 
+function _polaris_accept_join
+    if set -q argv[1]
+        builtin printf '%s' "$argv[1]"
+        if set -q argv[2]
+            builtin printf '\n%s' $argv[2..]
+        end
+    end
+end
+
 function _polaris_accept_end
     set -l body "$_polaris_accept_body"
     set -l over "$_polaris_accept_over"
@@ -525,28 +538,25 @@ function _polaris_accept_end
     builtin string match --quiet --regex -- "$utf8_re" "$rep_hex"; or return 0
     set -l expected (builtin string replace --all --regex '(..)' '%$1' -- "$exp_hex" | builtin string unescape --style=url | builtin string collect)
     set -l replacement (builtin string replace --all --regex '(..)' '%$1' -- "$rep_hex" | builtin string unescape --style=url | builtin string collect)
-    set -l full (builtin commandline -b | builtin string collect)
+    set -l full (_polaris_accept_join (builtin commandline -b) | builtin string collect --allow-empty --no-trim-newlines)
     set -l cursor (builtin commandline -C)
     set -l elen (builtin string length -- "$expected")
     builtin test $cursor -ge $elen; or return 0
-    set -l before (builtin string sub -s 1 -l $cursor -- "$full" | builtin string collect)
+    set -l before (_polaris_accept_join (builtin string sub -s 1 -l $cursor -- "$full") | builtin string collect --allow-empty --no-trim-newlines)
     builtin test (builtin string length -- "$before") -eq $cursor; or return 0
-    set -l after (builtin string sub -s (builtin math "$cursor + 1") -- "$full" | builtin string collect)
-    builtin test "x"(builtin string sub -s (builtin math "$cursor - $elen + 1") -l $elen -- "$before") = "x$expected"; or return 0
+    set -l after (_polaris_accept_join (builtin string sub -s (builtin math "$cursor + 1") -- "$full") | builtin string collect --allow-empty --no-trim-newlines)
+    set -l tail (_polaris_accept_join (builtin string sub -s (builtin math "$cursor - $elen + 1") -l $elen -- "$before") | builtin string collect --allow-empty --no-trim-newlines)
+    builtin test "x$tail" = "x$expected"; or return 0
     set -l prefix ''
     if builtin test $cursor -gt $elen
         set -l head_len (builtin math "$cursor - $elen")
-        set prefix (builtin string sub -s 1 -l $head_len -- "$before" | builtin string collect)
-        set -l pad (builtin math "$head_len - "(builtin string length -- "$prefix"))
-        if builtin test $pad -gt 0
-            set prefix "$prefix"(builtin string repeat -N -n $pad \n | builtin string collect --no-trim-newlines)
-        end
+        set prefix (_polaris_accept_join (builtin string sub -s 1 -l $head_len -- "$before") | builtin string collect --allow-empty --no-trim-newlines)
     end
     set -l new_before "$prefix$replacement"
     if builtin test $sep -eq 1
         set new_before "$new_before "
         if builtin string match --quiet ' *' -- "$after"
-            set after (builtin string sub -s 2 -- "$after")
+            set after (_polaris_accept_join (builtin string sub -s 2 -- "$after") | builtin string collect --allow-empty --no-trim-newlines)
         end
     end
     builtin commandline -r -- "$new_before$after"
@@ -580,6 +590,10 @@ function _polaris_accept_bind
         end
     end
     builtin bind -M polaris_accept '' _polaris_accept_abort 2>/dev/null; or return 1
+    builtin bind -s -M polaris_accept -k nul _polaris_accept_abort 2>/dev/null; or true
+    for hex in ${fishAbortHex}
+        builtin bind -M polaris_accept -- (builtin printf "\\x$hex" | builtin string collect --no-trim-newlines) _polaris_accept_abort 2>/dev/null; or return 1
+    end
     for c in 0 1 2 3 4 5 6 7 8 9 ':' ';' '<' '=' '>' '?'
         builtin bind -M polaris_accept "$c" "_polaris_accept_char '$c'" 2>/dev/null; or return 1
     end

@@ -104,7 +104,9 @@ and suspended accepting in between, is removed.
 
 **Legacy fallback.** A shell announces the binding with every prompt
 (`OSC 6973 ; accept ; 1`, authenticated like the other reports). Without that announcement, as
-with a Daemon from before this change, a shell where the binding failed, or Bash older than 4,
+with a Daemon from before this change, a shell where the binding failed, Bash older than 4, or
+Fish 4.x (whose CSI parser intercepts private CSI sequences before `bind` and would leak the
+request body onto the command line, so Shell Integration omits the binding and `accept;1`),
 the popup still shows, Tab and Enter go to the shell unchanged, and a click on a suggestion
 does nothing. The Desktop App never falls back to writing backspaces.
 
