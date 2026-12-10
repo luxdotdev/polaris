@@ -645,3 +645,133 @@ describe("only the user's own keys restart authorship (ADR 0143, E5)", () => {
     expect(h.names()).toContain("main");
   });
 });
+
+describe("a paste drops credit; only restart() empties the line (ADR 0143, E5)", () => {
+  const P = "git checkout ma";
+
+  test.each([
+    ["Ctrl+W", "\x17"],
+    ["Alt+Backspace", "\x1b\x7f"],
+  ])("V-189: a space erased by %s leaves no credit for a paste", async (_name, erase) => {
+    const h = harness();
+
+    h.prompt();
+    h.type(" ", " ");
+    h.type(erase, "");
+    h.paste(P);
+    h.show(P);
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test.each([
+    ["typing", (h: ReturnType<typeof harness>) => h.type(P, P)],
+    ["a paste", (h: ReturnType<typeof harness>) => (h.paste(P), h.show(P))],
+  ])(
+    "V-189, V-186: output blanking a line after Ctrl+W gives %s no credit",
+    async (_name, then) => {
+      const h = harness();
+
+      h.prompt();
+      h.type("echo foo", "echo foo");
+      h.type("\x17", "");
+      then(h);
+      await h.settle();
+
+      expect(h.generated).toEqual([]);
+    }
+  );
+
+  test.each([
+    ["a typed key after it, echoed through ''", ["a"], ["", P]],
+    ["a typed key after it, echoed at once", ["a"], [P]],
+    ["a typo and Backspace after it", ["x", "\x7f"], ["", P]],
+  ] as const)("V-190: a paste after Ctrl+U with %s earns no credit", async (_n, after, echoes) => {
+    const h = harness();
+
+    h.prompt();
+    h.type("a", "a");
+    h.keys(["\x15"]);
+    h.paste(after.length === 1 ? "git checkout m" : P);
+    h.keys(after);
+
+    for (const echo of echoes) h.show(echo);
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("a paste after typed keys on a fresh prompt earns no credit", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("git ", "git ");
+    h.paste("checkout ma");
+    h.show(P);
+    await h.settle();
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test.each([
+    ["Backspace", "echo  ", 1, "\x7f"],
+    ["Delete", "echo  ", 0, "\x1b[3~"],
+    ["Ctrl+W", "echo foo", 3, "\x17"],
+  ] as const)(
+    "V-191: %s on a line output repainted doesn't restart it",
+    async (_name, typed, cursor, erase) => {
+      const h = harness();
+
+      h.prompt();
+      h.type(typed, typed);
+      h.show(cursor === 3 ? "foo" : "a", cursor);
+      h.type(erase, "");
+      h.type(P, P);
+      await h.settle();
+
+      expect(h.generated).toEqual([]);
+    }
+  );
+
+  test.each([
+    ["a typed line on a fresh prompt", []],
+    [
+      "a typed word emptied by Ctrl+W",
+      [
+        ["foo", "foo"],
+        ["\x17", ""],
+      ],
+    ],
+    [
+      "a space emptied by Ctrl+W",
+      [
+        [" ", " "],
+        ["\x17", ""],
+      ],
+    ],
+    [
+      "↑ recall emptied by Ctrl+U",
+      [
+        ["\x1b[A", "git log"],
+        ["\x15", ""],
+      ],
+    ],
+    ["a terminal report with no key", [["g", "g"]]],
+  ] as const)("%s, then typing, runs Host generators", async (name, steps) => {
+    const h = harness();
+
+    h.prompt();
+
+    for (const [data, echo] of steps) h.type(data, echo);
+    let line = name.startsWith("a terminal report") ? "g" : "";
+
+    // A focus report, which reaches onData without onKey, edits nothing on the line.
+    if (line !== "") h.completion.noteInput("\x1b[I");
+
+    for (const ch of line === "" ? P : P.slice(1)) h.type(ch, (line += ch));
+    await h.settle();
+
+    expect(h.names()).toContain("main");
+  });
+});

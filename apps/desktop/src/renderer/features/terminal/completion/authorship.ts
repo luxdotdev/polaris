@@ -26,6 +26,8 @@ const MAX_PENDING_EDITS = 256;
 const sameCaret = (a: Caret | null, b: Caret) =>
   a !== null && a.text === b.text && a.cursor === b.cursor;
 
+const EMPTY: Caret = { text: "", cursor: 0 };
+
 const stepLeft = (text: string, cursor: number) => {
   if (cursor <= 0) return 0;
   const code = text.codePointAt(cursor - 2) ?? 0;
@@ -72,12 +74,14 @@ const hasControlChar = (text: string) => {
   return false;
 };
 
+const isPaste = (data: string) => data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~");
+
 const parseInputEdits = (data: string, typed: boolean): ReadonlyArray<PendingEdit> => {
   const control = CONTROL_EDITS.get(data);
 
   if (control !== undefined) return [control];
 
-  const raw = data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~") ? data.slice(6, -6) : data;
+  const raw = isPaste(data) ? data.slice(6, -6) : data;
 
   // Reject C0/DEL/C1 control characters so shell-expanded keys never authorize arbitrary text.
   if (raw === "" || hasControlChar(raw)) return [];
@@ -141,7 +145,8 @@ const applyEdit = (caret: Caret, edit: PendingEdit): ReadonlyArray<Caret> => {
     case "killEnd":
       return [{ text: caret.text.slice(0, caret.cursor), cursor: caret.cursor }];
     case "deleteBefore": {
-      const cut = caret.text.slice(0, caret.cursor).replace(/\s*\S+\s*$/u, "").length;
+      // Whitespace alone empties too, as Ctrl+W and Alt+Backspace do in zsh, bash and fish.
+      const cut = caret.text.slice(0, caret.cursor).replace(/\s*\S*\s*$/u, "").length;
 
       return [{ text: caret.text.slice(0, cut) + caret.text.slice(caret.cursor), cursor: cut }];
     }
@@ -151,8 +156,11 @@ const applyEdit = (caret: Caret, edit: PendingEdit): ReadonlyArray<Caret> => {
   }
 };
 
+/** A shell's own word rule: one word and its spaces before the cursor, never down to "". */
 const deletedBeforeCursor = (state: Caret, goal: Caret) =>
-  goal.cursor <= state.cursor &&
+  goal.cursor < state.cursor &&
+  !sameCaret(goal, EMPTY) &&
+  /^\s*\S*\s*$/u.test(state.text.slice(goal.cursor, state.cursor)) &&
   goal.text === state.text.slice(0, goal.cursor) + state.text.slice(state.cursor);
 
 const advanceStates = (states: ReadonlyArray<Caret>, edit: PendingEdit): Array<Caret> => {
@@ -184,8 +192,6 @@ const matchPending = (start: Caret, pending: ReadonlyArray<PendingEdit>, goal: C
   return -1;
 };
 
-const EMPTY: Caret = { text: "", cursor: 0 };
-
 const typedInsert = (edit: PendingEdit) => edit.kind === "insert" && edit.typed;
 
 /** Each prefix's reachable carets: `result[i]` holds the states after `pending[0..i)`. */
@@ -197,8 +203,10 @@ const replay = (start: Caret, pending: ReadonlyArray<PendingEdit>) => {
   return result;
 };
 
-const clears = (before: ReadonlyArray<Caret>, edit: PendingEdit) =>
+/** On a line the user didn't write, only Ctrl+U counts: the drawn text may be output's. */
+const clears = (before: ReadonlyArray<Caret>, edit: PendingEdit, killOnly: boolean) =>
   edit.kind !== "accept" &&
+  (!killOnly || edit.kind === "killStart") &&
   before.some((s) => !sameCaret(s, EMPTY) && applyEdit(s, edit).some((c) => sameCaret(c, EMPTY)));
 
 /**
@@ -208,12 +216,13 @@ const clears = (before: ReadonlyArray<Caret>, edit: PendingEdit) =>
 const afterUserClear = (
   seen: Caret,
   pending: ReadonlyArray<PendingEdit>,
-  goal: Caret
+  goal: Caret,
+  killOnly: boolean
 ): Array<PendingEdit> | null => {
   const states = replay(seen, pending);
 
   for (let i = pending.length - 1; i >= 0; i--) {
-    if (!clears(states[i]!, pending[i]!)) continue;
+    if (!clears(states[i]!, pending[i]!, killOnly)) continue;
     const rest = pending.slice(i + 1).filter((edit) => edit.kind !== "accept");
 
     if (sameCaret(goal, EMPTY) || matchPending(EMPTY, rest, goal) > 0) return rest;
@@ -260,7 +269,7 @@ export const createAuthorship = () => {
       origin = "userInput";
       pending = rest.slice(consumed);
     } else {
-      // A paste after the clearing key leaves the line unknown, as it would on a fresh prompt.
+      // No typed character after the clearing key: the line is fresh, or unknown if text landed.
       origin = sameCaret(caret, EMPTY) ? "signedPrompt" : "unknown";
       pending = [];
     }
@@ -305,9 +314,16 @@ export const createAuthorship = () => {
       acceptRedraw = "idle";
 
       if (seen !== null && promptSigned && origin !== "signedPrompt") {
-        const rest = afterUserClear(seen, pending, caret);
+        const rest = afterUserClear(seen, pending, caret, origin === "unknown");
 
         if (rest !== null) return restart(rest, caret);
+
+        // restart() is the one way onto an empty line; any other path to "" loses credit.
+        if (sameCaret(caret, EMPTY)) {
+          seen = caret;
+
+          return forget();
+        }
       }
 
       const consumed = seen === null ? -1 : matchPending(seen, pending, caret);
@@ -339,12 +355,12 @@ export const createAuthorship = () => {
       if (!atPrompt) return;
       const edits = parseInputEdits(data, typed);
 
+      // A paste or IME text never earns credit, in any state; a terminal report edits nothing.
+      if (!typed) return edits.length > 0 || isPaste(data) ? forget() : undefined;
+
       if (origin === "userInput") return push(edits);
 
       if (!promptSigned) return;
-
-      // A paste is never the user's own text until a typed key vouches for the line.
-      if (!typed) return origin === "unknown" ? forget() : undefined;
 
       if (origin === "signedPrompt") {
         // Text already on the signed prompt before the first typed character isn't the user's.

@@ -88,18 +88,24 @@ as ↑ history recall, the shell's own completion or background output, makes th
 unknown.
 
 Authorship restarts only when the user's own keys empty a prompt that began at an authenticated
-`133;B`: a tracked key such as Ctrl+U, Ctrl+W or Backspace must take the line to "". The prompt
-is then fresh again, so clearing a recalled line and typing re-enables Host generators. Keys typed
-after the clearing key, which the shell may not have echoed yet, replay from the empty line; keys
-before it, accepts, and keys that change nothing on an empty line do not. A line that reads empty
-with no key to explain it (background output, a widget the parser doesn't know) stays unknown and
-its tracked keys are dropped. Ctrl+C, Ctrl+D, Ctrl+O and Enter drop them too, a pending accept
-included. A prompt that never had an authenticated `133;B` does not restart.
+`133;B`, and a restart is the only way a line reaches "" with credit. On a line the user wrote, a
+tracked key such as Ctrl+U, Ctrl+W, Alt+Backspace, Backspace or Delete must take the line to "";
+Ctrl+W and Alt+Backspace erase whitespace alone, as the shells do. On a line whose author is
+unknown only Ctrl+U counts, since output may have repainted the drawn text a shorter key acts on.
+The prompt is then fresh again, so clearing a recalled line and typing re-enables Host generators.
+Keys typed after the clearing key, which the shell may not have echoed yet, replay from the empty
+line; keys before it, accepts, and keys that change nothing on an empty line do not. Any other
+reading of "" (background output, a shell's word rule that removes more than a word, a widget the
+parser doesn't know) makes the author unknown and drops the tracked keys. Ctrl+C, Ctrl+D, Ctrl+O
+and Enter drop them too, a pending accept included. A prompt that never had an authenticated
+`133;B` does not restart.
 
 A paste never makes a line the user's. Data that reaches the Terminal without a key behind it (a
-bracketed or plain paste, IME or dictation input) is not credited on a fresh or restarted prompt,
-and on an unknown line it drops the tracked keys. Once typed characters have made the line the
-user's, a paste is tracked like their keys until the line is emptied again.
+bracketed or plain paste, IME or dictation input) makes the author unknown and drops the tracked
+keys in every state, a line the user typed included. It stays unknown until the next authenticated
+`133;B` or a Ctrl+U of the user's that empties it. Terminal reports without a key (focus, mouse,
+cursor position) edit nothing and leave authorship alone. Residual: the drawn line that a clearing
+key is replayed against can still be repainted by output (V-185, V-191).
 
 An accept request carries the same nonce, and the shell drops a request whose nonce is not its
 own, so bytes a program manages to feed into the PTY's input cannot edit the line. Pasted bytes
