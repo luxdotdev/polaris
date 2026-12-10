@@ -28,12 +28,19 @@ const hex = (count: number) =>
 export const newCommandId = (): CommandId =>
   CommandId.make(`mobile-${Date.now().toString(16)}-${hex(16)}`);
 
-export const respondCommand = (approval: ApprovalRequest, reply: Reply): Command =>
+/** The answer to `approval`, addressed to the session that asked it, even when shown in its parent's. */
+export const approvalCommand = (
+  approval: Pick<ApprovalRequest, "id" | "sessionId">,
+  decision: ApprovalDecision
+): Command =>
   Command.cases.RespondToApproval.make({
     sessionId: approval.sessionId,
     requestId: approval.id,
-    decision: decisionOf(reply),
+    decision,
   });
+
+export const respondCommand = (approval: ApprovalRequest, reply: Reply): Command =>
+  approvalCommand(approval, decisionOf(reply));
 
 export const respond = (
   client: DaemonClient,

@@ -207,7 +207,11 @@ export interface FakeHost extends FakeAsides {
   /** The next saveDraft fails, as when the connection drops mid-write. */
   readonly failNextSave: () => void;
   /** Each `secret.provide` the Host accepted: the request and the value it would write. */
-  readonly secrets: ReadonlyArray<{ readonly requestId: RequestId; readonly value: string }>;
+  readonly secrets: ReadonlyArray<{
+    readonly sessionId: SessionId;
+    readonly requestId: RequestId;
+    readonly value: string;
+  }>;
   /** The next `secret.provide` is refused with `SecretRejected`. */
   readonly rejectNextSecret: (reason: SecretRejectedReason, message: string) => void;
   readonly release: () => Effect.Effect<void>;
@@ -236,7 +240,13 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
   const reads: Array<number> = [];
   const summariesAsked: Array<string> = [];
   const pagesAsked: Array<number> = [];
-  const secrets: Array<{ readonly requestId: RequestId; readonly value: string }> = [];
+
+  const secrets: Array<{
+    readonly sessionId: SessionId;
+    readonly requestId: RequestId;
+    readonly value: string;
+  }> = [];
+
   let secretRefusal: SecretRejected | null = null;
   const drafts = new Map<SessionId, ComposerDraft>();
   let readPosition: ReadPosition | null = null;
@@ -369,14 +379,14 @@ export const makeFakeHost = Effect.fnUntraced(function* (options: FakeHostOption
           hasMore: page.length < before.length,
         });
       }),
-    "secret.provide": ({ requestId, value }) => {
+    "secret.provide": ({ sessionId: asked, requestId, value }) => {
       const refused = secretRefusal;
       secretRefusal = null;
 
       if (refused !== null) return Effect.fail(refused);
 
       return Effect.sync(() => {
-        secrets.push({ requestId, value: Redacted.value(value) });
+        secrets.push({ sessionId: asked, requestId, value: Redacted.value(value) });
       });
     },
     "review.watchRiskSummary": ({ summaryId }) =>

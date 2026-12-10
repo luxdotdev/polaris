@@ -48,6 +48,7 @@ import { newCommandId, type ThreadFailure, type ThreadSource } from "./source.ts
 import type { TurnDetail } from "@polaris/protocol";
 import { type AsideController, askFromComposer, openAsides } from "../aside/controller.ts";
 import { asideView } from "../aside/model.ts";
+import { approvalCommand } from "../home/model/respond.ts";
 
 export interface ThreadState {
   readonly fold: SessionFold | null;
@@ -500,13 +501,18 @@ export const openThread = (
     set({ answering: state.answering.filter((id) => id !== requestId), requestErrors: after });
   };
 
+  /** The session that asked: a Polaris Subagent's request shows in its parent's thread. */
+  const askedBy = (requestId: RequestId): SessionId =>
+    state.fold?.pendingApprovals.find((request) => request.id === requestId)?.sessionId ??
+    sessionId;
+
   const respond = async (requestId: RequestId, decision: ApprovalDecision) => {
     const slot = `request:${requestId}`;
     const first = !inFlight.has(slot);
 
     const sending = send(
       slot,
-      Command.cases.RespondToApproval.make({ sessionId, requestId, decision })
+      approvalCommand({ id: requestId, sessionId: askedBy(requestId) }, decision)
     );
 
     if (!first) return void (await sending);
@@ -521,7 +527,7 @@ export const openThread = (
       return set({ requestErrors: new Map(state.requestErrors).set(requestId, value.failure) });
 
     const sending = Effect.runPromise(
-      source.provideSecret(sessionId, requestId, value.success).pipe(
+      source.provideSecret(askedBy(requestId), requestId, value.success).pipe(
         Effect.match({
           onSuccess: () => null,
           onFailure: (error) =>
