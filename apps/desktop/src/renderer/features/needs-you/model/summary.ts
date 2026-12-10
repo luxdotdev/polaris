@@ -176,6 +176,7 @@ export const toSummary = ({
     title: w.entry.session.title,
     harness: harnessHue(w.entry.session.harness).name,
     requests: w.requests.map((r) => ({
+      ownerSessionId: r.sessionId,
       requestId: r.id,
       kind: r.kind,
       // A Data Source Approval reads as its card does: "Backfill currency wants to read analytics".

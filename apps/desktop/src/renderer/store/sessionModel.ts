@@ -11,6 +11,8 @@ import {
   type EventEnvelope,
   inStartOrder,
   placeItem,
+  type RequestId,
+  type SessionId,
   type SessionStreamItem,
   type Subagent,
   type Turn,
@@ -197,10 +199,8 @@ const upsertTurn = (model: SessionModel, turn: Turn): SessionModel => {
 const patchSession = (model: SessionModel, fields: Partial<SessionData>): SessionModel =>
   model.session === null ? model : { ...model, session: { ...model.session, ...fields } };
 
-const withoutRequest = (model: SessionModel, requestId: string): SessionModel => ({
-  ...model,
-  pendingApprovals: model.pendingApprovals.filter((r) => r.id !== requestId),
-});
+const matchesRequest = (request: ApprovalRequest, sessionId: SessionId, requestId: RequestId) =>
+  request.sessionId === sessionId && request.id === requestId;
 
 /** An Allow or Answer can't settle a secret (the Daemon refuses both), so it reads as ended. */
 const secretOutcomeOf = (decision: ApprovalDecision): SecretOutcome =>
@@ -237,19 +237,29 @@ interface Ending {
 }
 
 /** Drops the request from pending; a Secret Request or a write is kept, settled, so its card stays. */
-const settle = (model: SessionModel, requestId: string, ending: Ending): SessionModel => {
-  const request = model.pendingApprovals.find((r) => r.id === requestId);
-  const next = withoutRequest(model, requestId);
+const settle = (
+  model: SessionModel,
+  sessionId: SessionId,
+  requestId: RequestId,
+  ending: Ending
+): SessionModel => {
+  const matches = (request: ApprovalRequest) => matchesRequest(request, sessionId, requestId);
+  const request = model.pendingApprovals.find(matches);
 
-  if (request?.dataWrite !== undefined)
-    return {
-      ...next,
-      settledWrites: [...(model.settledWrites ?? []), { request, outcome: ending.write }],
-    };
+  if (request === undefined) return model;
 
-  if (request?.kind !== "secret") return next;
-  // A request asked again after a resync settles once: its card replaces the earlier one.
-  const others = (model.settledSecrets ?? []).filter((s) => s.request.id !== request.id);
+  const next = { ...model, pendingApprovals: model.pendingApprovals.filter((r) => !matches(r)) };
+
+  // A request asked again after a resync replaces only its own earlier card.
+  if (request.dataWrite !== undefined) {
+    const others = (model.settledWrites ?? []).filter((s) => !matches(s.request));
+
+    return { ...next, settledWrites: [...others, { request, outcome: ending.write }] };
+  }
+
+  if (request.kind !== "secret") return next;
+
+  const others = (model.settledSecrets ?? []).filter((s) => !matches(s.request));
 
   return { ...next, settledSecrets: [...others, { request, outcome: ending.secret }] };
 };
@@ -586,19 +596,22 @@ const fold = (event: DomainEvent): Fold =>
         ({ request }): Fold =>
         (m) => ({
           ...m,
-          pendingApprovals: [...withoutRequest(m, request.id).pendingApprovals, request],
+          pendingApprovals: [
+            ...m.pendingApprovals.filter((r) => !matchesRequest(r, request.sessionId, request.id)),
+            request,
+          ],
         }),
       ApprovalResolved:
-        ({ requestId, decision, resolvedBy }): Fold =>
+        ({ sessionId, requestId, decision, resolvedBy }): Fold =>
         (m) =>
-          settle(m, requestId, {
+          settle(m, sessionId, requestId, {
             secret: secretOutcomeOf(decision),
             write: writeOutcomeOf(decision, resolvedBy),
           }),
       ApprovalWithdrawn:
-        ({ requestId, withdrawnBy, reason }): Fold =>
+        ({ sessionId, requestId, withdrawnBy, reason }): Fold =>
         (m) =>
-          settle(m, requestId, {
+          settle(m, sessionId, requestId, {
             secret: "ended",
             write: { kind: "expired", by: withdrawnBy, reason },
           }),

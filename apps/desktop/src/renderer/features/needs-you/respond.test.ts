@@ -1,3 +1,4 @@
+import { hostApprovalKey } from "../../../shared/approvalKey.ts";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { ApprovalRequest, RequestId, SessionId, TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
@@ -39,7 +40,7 @@ describe("Approve from the inbox, a hover card or a notification (F4)", () => {
     async (remember) => {
       const request = data();
 
-      setApprovalScope(request.id, "server");
+      setApprovalScope(hostApprovalKey("local", request), "server");
       await approve({ hostKey: "local", sessionId, request }, remember);
 
       expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "server" })]);
@@ -55,11 +56,18 @@ describe("Approve from the inbox, a hover card or a notification (F4)", () => {
   test("a notification's Approve finds the request and answers it the same way", async () => {
     const request = data();
 
-    setApprovalScope(request.id, "server");
+    setApprovalScope(hostApprovalKey("local", request), "server");
     onNeedsYouEvent(
-      { kind: "needs-you", action: "approve", hostKey: "local", sessionId, requestId: request.id },
+      {
+        kind: "needs-you",
+        action: "approve",
+        hostKey: "local",
+        sessionId,
+        ownerSessionId: sessionId,
+        requestId: request.id,
+      },
       actions,
-      (_host, _session, id) => (id === request.id ? request : undefined)
+      () => [request]
     );
 
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -68,7 +76,14 @@ describe("Approve from the inbox, a hover card or a notification (F4)", () => {
 
   test("a notification for a request already resolved answers nothing", async () => {
     onNeedsYouEvent(
-      { kind: "needs-you", action: "approve", hostKey: "local", sessionId, requestId: "r-gone" },
+      {
+        kind: "needs-you",
+        action: "approve",
+        hostKey: "local",
+        sessionId,
+        ownerSessionId: sessionId,
+        requestId: "r-gone",
+      },
       actions,
       () => undefined
     );
@@ -82,14 +97,13 @@ describe("A Polaris Subagent's Approval answered from its parent's Needs You (EN
   const parent = SessionId.make("s-lead");
   const child = SessionId.make("s-neon");
 
-  const asked = (kind: "command" | "question", id: string) =>
+  const asked = (kind: "command" | "question", id: string, owner = child) =>
     new ApprovalRequest({
       id: RequestId.make(id),
-      sessionId: child,
+      sessionId: owner,
       turnId: TurnId.make("turn-neon"),
       kind,
       subagentId: null,
-      subagent: { sessionId: child, name: "neon" },
       title: kind === "command" ? "bun test" : "Which parser?",
       detail: null,
       options: [],
@@ -115,23 +129,28 @@ describe("A Polaris Subagent's Approval answered from its parent's Needs You (EN
     expect(answeredOn()).toEqual([String(child)]);
   });
 
-  test("a notification's typed answer finds the request and answers on its own session", async () => {
-    const request = asked("question", "r-q");
+  test.each([true, false])(
+    "a notification reply answers only its still-pending owner (%p)",
+    async (live) => {
+      const request = asked("question", "r-q");
+      const other = asked("question", "r-q", parent);
 
-    onNeedsYouEvent(
-      {
-        kind: "needs-you",
-        action: "answer",
-        hostKey: "local",
-        sessionId: parent,
-        requestId: request.id,
-        text: "the fast one",
-      },
-      actions,
-      (_host, _session, id) => (id === request.id ? request : undefined)
-    );
+      onNeedsYouEvent(
+        {
+          kind: "needs-you",
+          action: "answer",
+          hostKey: "local",
+          sessionId: parent,
+          ownerSessionId: child,
+          requestId: request.id,
+          text: "the fast one",
+        },
+        actions,
+        () => (live ? [other, request] : [other])
+      );
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(answeredOn()).toEqual([String(child)]);
-  });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(answeredOn()).toEqual(live ? [String(child)] : []);
+    }
+  );
 });

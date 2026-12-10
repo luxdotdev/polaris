@@ -210,7 +210,7 @@ describe("its Approval in the parent", () => {
 
   test("is answered on the Subagent's session, and its question on its card, not the composer", () => {
     expect(approvalSession(request(), parent)).toBe(child);
-    expect(openQuestion([request("question")])).toBeNull();
+    expect(openQuestion([request("question")], request("question").sessionId)).toBeNull();
   });
 });
 
