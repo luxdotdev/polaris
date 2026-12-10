@@ -1,7 +1,7 @@
 import { AgentSession, CommandId, DomainEvent, SessionId, WorkspaceId } from "@polaris/protocol";
 import type { HostScheduler, Schedule, SchedulerSettle } from "@anomaly/tear/host";
 import { StepScheduler } from "@anomaly/tear/host/schedule";
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import {
   Clock,
   Context,
@@ -339,19 +339,48 @@ const daemon = host<App, Act, Reply, Snap>({
   },
 });
 
-interface StepReply {
-  readonly step: number;
-  readonly id: IdKey;
-  readonly session: SessionKey;
-  readonly tag: string;
-  readonly nowMs: number;
+type NotifyReply = Extract<Reply, { op: "notify" }>;
+
+/** The model at the start of a step: the clock, each session's last Sent time and every Sent id. */
+interface State {
+  nowMs: number;
+  lastSent: Partial<Record<SessionKey, number>>;
+  sentIds: Array<string>;
+  lastStep: number;
+  stepAdvanceMs: number;
+  stepReplies: Array<NotifyReply>;
 }
 
-interface State {
-  sentIds: Array<string>;
-  stepReplies: Array<StepReply>;
-  lastStep: number;
+/** What the checks read of the model; `check` sees the state read-only. */
+interface ModelView {
+  readonly nowMs: number;
+  readonly lastSent: Readonly<Partial<Record<SessionKey, number>>>;
+  readonly sentIds: ReadonlyArray<string>;
+  readonly stepAdvanceMs: number;
 }
+
+const retryAfter = (at: number, last: number) =>
+  Math.ceil((NOTIFY_INTERVAL_MS - (at - last)) / 1000);
+
+/** The times a notify in this step may have read: the step's start, or after a concurrent advance. */
+const candidateTimes = (state: ModelView) =>
+  state.stepAdvanceMs === 0 ? [state.nowMs] : [state.nowMs, state.nowMs + state.stepAdvanceMs];
+
+const foldStep = (state: State, events: ReadonlyArray<RecordedEvent>) => {
+  state.nowMs += state.stepAdvanceMs;
+
+  for (const ev of events) {
+    if (ev.automatic) continue;
+
+    if (!state.sentIds.includes(ev.id)) state.sentIds.push(ev.id);
+    // SAFETY: the host only creates the sessions in SESSIONS.
+    const session = ev.sessionId as SessionKey;
+    state.lastSent[session] = Math.max(state.lastSent[session] ?? ev.atMs, ev.atMs);
+  }
+
+  state.stepAdvanceMs = 0;
+  state.stepReplies = [];
+};
 
 const collectEventsById = (events: ReadonlyArray<RecordedEvent>) => {
   const eventById = new Map<string, RecordedEvent>();
@@ -378,30 +407,78 @@ const collectEventsById = (events: ReadonlyArray<RecordedEvent>) => {
   return eventById;
 };
 
-const checkStepReply = (
-  reply: StepReply,
-  ev: RecordedEvent,
-  priorSentIds: ReadonlyArray<string>,
-  stepReplies: ReadonlyArray<StepReply>
-) => {
+/** A reply against the model at the step's start; same-step races are checked at quiet. */
+const checkReplyAgainstModel = (state: ModelView, reply: NotifyReply) => {
   const key = commandIdFor(reply.session, reply.id);
 
-  const concurrentSameIdSent =
-    reply.tag === "RateLimited" &&
-    !priorSentIds.includes(key) &&
-    reply.nowMs === ev.atMs &&
-    stepReplies.some(
-      (other) => other.session === reply.session && other.id === reply.id && other.tag === "Sent"
-    );
+  if (state.sentIds.includes(key)) {
+    expect(reply.tag, "retry-returns-already-sent").toEqual("AlreadySent");
 
-  if (concurrentSameIdSent)
-    knownBug("notify-concurrent-same-id-rate-limited", { issue: "ENG-1441" });
+    return;
+  }
+
+  const last = state.lastSent[reply.session];
+  const times = candidateTimes(state);
+  const limitedAt = times.filter((at) => last !== undefined && at - last < NOTIFY_INTERVAL_MS);
+
+  if (last === undefined || limitedAt.length < times.length) return;
+  expect(reply.tag, "within-interval-rate-limited").toEqual("RateLimited");
+  const retries = limitedAt.map((at) => retryAfter(at, last));
 
   assert(
-    reply.tag === "Sent" || reply.tag === "AlreadySent",
-    "same-id-sent-or-already-sent",
-    `concurrent notify for committed id ${key} returned ${reply.tag}`
+    reply.retryInSeconds !== null && retries.includes(reply.retryInSeconds),
+    "retry-in-seconds-counts-down",
+    `retryInSeconds ${reply.retryInSeconds}, expected one of ${JSON.stringify(retries)}`
   );
+};
+
+/** A session free at the step's start sends exactly one of its notifies; the rest see that one. */
+const checkFreeSession = (
+  state: ModelView,
+  session: SessionKey,
+  replies: ReadonlyArray<NotifyReply>,
+  eventById: ReadonlyMap<string, RecordedEvent>
+) => {
+  const fresh = replies.filter((r) => !state.sentIds.includes(commandIdFor(session, r.id)));
+  const last = state.lastSent[session];
+
+  const free = candidateTimes(state).every(
+    (at) => last === undefined || at - last >= NOTIFY_INTERVAL_MS
+  );
+
+  if (!free || fresh.length === 0) return;
+  const sent = fresh.filter((r) => r.tag === "Sent");
+
+  assert(
+    sent.length === 1,
+    "free-session-sends-one",
+    `session ${session} sent ${sent.length} of ${JSON.stringify(fresh.map((r) => r.tag))}`
+  );
+  const first = sent[0];
+
+  if (first === undefined) return;
+  const at = eventById.get(commandIdFor(session, first.id))?.atMs ?? state.nowMs;
+
+  for (const other of fresh) {
+    if (other === first) continue;
+
+    if (other.id === first.id) {
+      expect(other.tag, "concurrent-retry-already-sent").toEqual("AlreadySent");
+      continue;
+    }
+
+    expect(other.tag, "concurrent-other-rate-limited").toEqual("RateLimited");
+
+    const retries = candidateTimes(state)
+      .filter((t) => t >= at)
+      .map((t) => retryAfter(t, at));
+
+    assert(
+      other.retryInSeconds !== null && retries.includes(other.retryInSeconds),
+      "concurrent-retry-in-seconds",
+      `retryInSeconds ${other.retryInSeconds}, expected one of ${JSON.stringify(retries)}`
+    );
+  }
 };
 
 export default test<Act, State, { daemon: typeof daemon }>({
@@ -409,10 +486,19 @@ export default test<Act, State, { daemon: typeof daemon }>({
   maxSteps: 18,
   concurrency: 2,
   hosts: { daemon },
-  state: () => ({ sentIds: [], stepReplies: [], lastStep: 0 }),
+  state: () => ({
+    nowMs: EPOCH_MS,
+    lastSent: {},
+    sentIds: [],
+    lastStep: 0,
+    stepAdvanceMs: 0,
+    stepReplies: [],
+  }),
   choices(): Choice<Act>[] {
     const items: Choice<Act>[] = [
       choice<Act>({ op: "advance", ms: 15_000 }, 2),
+      choice<Act>({ op: "advance", ms: NOTIFY_INTERVAL_MS - 1 }, 2),
+      choice<Act>({ op: "advance", ms: 1 }, 2),
       choice<Act>({ op: "advance", ms: NOTIFY_INTERVAL_MS }, 2),
     ];
 
@@ -423,36 +509,19 @@ export default test<Act, State, { daemon: typeof daemon }>({
   },
   act(w, action) {
     if (w.state.lastStep !== w.step) {
-      for (const prev of w.state.stepReplies) {
-        const key = commandIdFor(prev.session, prev.id);
-
-        if (prev.tag === "Sent" && !w.state.sentIds.includes(key)) w.state.sentIds.push(key);
-      }
-
-      w.state.stepReplies = [];
+      foldStep(w.state, w.snapshots.daemon.events);
       w.state.lastStep = w.step;
     }
 
+    if (action.op === "advance") w.state.stepAdvanceMs += action.ms;
     w.hosts.daemon.send(action);
   },
-  reply(w, sent, rawReply) {
+  reply(w, _sent, rawReply) {
     const reply = decodeReply(rawReply);
 
     if (reply.op !== "notify") return;
-
-    const key = commandIdFor(reply.session, reply.id);
-
-    if (w.state.sentIds.includes(key)) {
-      expect(reply.tag, "retry-returns-already-sent").toEqual("AlreadySent");
-    }
-
-    w.state.stepReplies.push({
-      step: sent.step,
-      id: reply.id,
-      session: reply.session,
-      tag: reply.tag,
-      nowMs: reply.nowMs,
-    });
+    checkReplyAgainstModel(w.state, reply);
+    w.state.stepReplies.push(reply);
   },
   check(w) {
     const eventById = collectEventsById(w.snapshots.daemon.events);
@@ -462,15 +531,28 @@ export default test<Act, State, { daemon: typeof daemon }>({
       const key = commandIdFor(r.session, r.id);
 
       if (r.tag === "Sent") sentCountById.set(key, (sentCountById.get(key) ?? 0) + 1);
-      const ev = eventById.get(key);
-
-      if (ev !== undefined && r.nowMs >= ev.atMs)
-        checkStepReply(r, ev, w.state.sentIds, w.state.stepReplies);
     }
 
     for (const [id, count] of sentCountById) {
       assert(count === 1, "at-most-one-sent-per-id", `id ${id} returned Sent ${count} times`);
       assert(eventById.has(id), "sent-recorded-in-store", `sent id ${id} missing from store`);
+      assert(!w.state.sentIds.includes(id), "sent-only-once-ever", `id ${id} was Sent before`);
+    }
+
+    for (const ev of eventById.values()) {
+      const known = w.state.sentIds.includes(ev.id) || sentCountById.has(ev.id);
+
+      assert(
+        known,
+        "recorded-only-when-sent",
+        `notification ${ev.id} recorded without a Sent reply`
+      );
+    }
+
+    for (const session of SESSIONS) {
+      const replies = w.state.stepReplies.filter((r) => r.session === session);
+
+      checkFreeSession(w.state, session, replies, eventById);
     }
   },
 });
