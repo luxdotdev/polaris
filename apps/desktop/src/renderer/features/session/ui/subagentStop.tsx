@@ -12,6 +12,7 @@ import { send, stopSubagent } from "../dispatch.ts";
 import { hasCapability, useHost, useHostAway } from "../hooks.ts";
 import { harnessName } from "../model/polarisTools/words.ts";
 import type { SessionTarget } from "./polarisTool/target.ts";
+import { useSubagentGate } from "./subagentGate.ts";
 
 /** Whether Stop works here; else why not, or null while the Harness's answer is pending. */
 export type StopAbility =
@@ -71,17 +72,7 @@ export const StopSubagent = ({
 
   if (session !== undefined && session !== null)
     return (
-      <button
-        type="button"
-        onClick={() =>
-          void send(target.hostKey, Commands.Interrupt({ sessionId: session }), "Couldn't stop")
-        }
-        aria-label={`Stop ${label}`}
-        data-testid="subagent-stop"
-        className={cn(BUTTON, className)}
-      >
-        Stop
-      </button>
+      <PolarisStop hostKey={target.hostKey} session={session} label={label} className={className} />
     );
 
   if (ability.can)
@@ -100,6 +91,39 @@ export const StopSubagent = ({
   if (!explain || ability.reason === null) return null;
 
   return <UnableStop label={label} reason={ability.reason} className={className} />;
+};
+
+/** A Polaris Subagent's Stop interrupts its own session's Turn, once its gate is open. */
+const PolarisStop = ({
+  hostKey,
+  session,
+  label,
+  className,
+}: {
+  readonly hostKey: string;
+  readonly session: SessionId;
+  readonly label: string;
+  readonly className?: string | undefined;
+}) => {
+  const gate = useSubagentGate(hostKey, session);
+
+  if (gate.reason !== null)
+    return <UnableStop label={label} reason={gate.reason} className={className} />;
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (gate.still())
+          void send(hostKey, Commands.Interrupt({ sessionId: session }), "Couldn't stop");
+      }}
+      aria-label={`Stop ${label}`}
+      data-testid="subagent-stop"
+      className={cn(BUTTON, className)}
+    >
+      Stop
+    </button>
+  );
 };
 
 /** Stop shown unavailable, with why on hover and in its accessible name. */

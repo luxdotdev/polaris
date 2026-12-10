@@ -45,6 +45,8 @@ export interface Outgoing<A extends OutboxAttachment = OutboxAttachment> {
   readonly shell?: boolean;
   /** A steer's dispatch `commandId`, which `RecallSteer` names; set when it's sent. */
   readonly commandId?: string;
+  /** A failed steer on its way again as the next Turn ("Send as next turn"). */
+  readonly asTurn?: boolean;
 }
 
 /** Said when a steer's Turn ended without the Harness reporting it. */

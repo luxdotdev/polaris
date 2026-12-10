@@ -1,7 +1,8 @@
 /**
  * Evidence for Polaris Subagents (ENG-1426, ADR 0143) on fixture data: the inline cards beside a
  * Harness's Subagent, roster rows, the strip's Approval, and the Output tab: a queued message, its
- * Host away, a queue paused by Stop, a steer landed and on its way, and its feed catching up.
+ * Host away, a queue paused by Stop, a steer landed and on its way, a retry sending as the next
+ * Turn, and its feed catching up with every action waiting.
  * `?theme=light` switches the look.
  */
 import "../../../styles.css";
@@ -57,6 +58,9 @@ const STEERED = "evidence-steered";
 
 /** A Host whose neon shows cached Turns before its feed's Snapshot is in. */
 const CATCHING = "evidence-catching";
+
+/** A Host whose neon's refused steer is on its way again as the next Turn. */
+const RETRYING = "evidence-retrying";
 
 const parent = SessionId.make("parent");
 
@@ -220,6 +224,7 @@ const store = createStore<AppState>(() => ({
     hostOf(STOPPED, "studio", "connected"),
     hostOf(STEERED, "studio", "connected"),
     hostOf(CATCHING, "studio", "connected"),
+    hostOf(RETRYING, "studio", "connected"),
   ],
   sessions: {
     [sessionKey(STOPPED, parent)]: model(parentTurns, parent, "idle"),
@@ -244,7 +249,27 @@ const store = createStore<AppState>(() => ({
     [sessionKey(CATCHING, NEON.source.sessionId)]: {
       ...model(childTurns, NEON.source.sessionId, "working"),
       synchronized: false,
+      queuedTurns: [
+        asPlain(
+          new QueuedTurn({
+            id: TurnId.make("q2"),
+            sessionId: NEON.source.sessionId,
+            prompt: "Then check the error paths",
+            attachments: [],
+            actor: Actor.cases.Client.make({}),
+            queuedAt: at,
+            editedAt: null,
+            approves: true,
+          })
+        ),
+      ],
     },
+    [sessionKey(RETRYING, parent)]: model(parentTurns, parent, "idle"),
+    [sessionKey(RETRYING, NEON.source.sessionId)]: model(
+      stoppedTurns,
+      NEON.source.sessionId,
+      "idle"
+    ),
     [sessionKey(STEERED, parent)]: model(parentTurns, parent, "idle"),
     [sessionKey(STEERED, NEON.source.sessionId)]: model(
       steeredTurns,
@@ -296,6 +321,30 @@ const stoppedTarget = { hostKey: STOPPED, sessionId: parent };
 const steeredTarget = { hostKey: STEERED, sessionId: parent };
 
 const catchingTarget = { hostKey: CATCHING, sessionId: parent };
+
+const retryingTarget = { hostKey: RETRYING, sessionId: parent };
+
+// While its feed catches up: a refused steer whose retry waits, and Edit still takes it back.
+patchSessionUi(uiKey(CATCHING, NEON.source.sessionId), () => ({
+  outbox: [
+    {
+      ...steerOutgoing(childTurns, "c0", "Check the fixtures too"),
+      status: "failed",
+      error: "The turn ended before it landed",
+    },
+  ],
+}));
+
+// "Send as next turn" clicked: claimed at once, no Edit or retry until the Host answers.
+patchSessionUi(uiKey(RETRYING, NEON.source.sessionId), () => ({
+  outbox: [
+    {
+      ...steerOutgoing(stoppedTurns, "c0", "Check the fixtures too"),
+      status: "sending",
+      asTurn: true,
+    },
+  ],
+}));
 
 // One steer on its way and one the Daemon refused, under the landed one.
 patchSessionUi(uiKey(STEERED, NEON.source.sessionId), () => ({
@@ -463,7 +512,14 @@ createRoot(root).render(
               </SessionTargetContext.Provider>
             </div>
           </Section>
-          <Section label="Output · cached Turns while its feed catches up: dimmed, still, nothing sends">
+          <Section label="Output · a refused steer going again as the next Turn: sending, no Edit or retry">
+            <div data-testid="evidence-retrying">
+              <SessionTargetContext.Provider value={retryingTarget}>
+                <Pane on={retryingTarget} shows={stopped} />
+              </SessionTargetContext.Provider>
+            </div>
+          </Section>
+          <Section label="Output · cached Turns while its feed catches up: Stop, queue and retry wait; Edit stays">
             <div data-testid="evidence-catching">
               <SessionTargetContext.Provider value={catchingTarget}>
                 <Pane on={catchingTarget} />

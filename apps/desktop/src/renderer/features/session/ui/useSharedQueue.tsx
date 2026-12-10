@@ -12,6 +12,7 @@ import { send } from "../dispatch.ts";
 import { hasCapability, useHost } from "../hooks.ts";
 import { type QueueViewer, queueView } from "../model/queue.ts";
 import { QueuedTurns } from "./QueuedTurns.tsx";
+import type { SubagentGate } from "./subagentGate.ts";
 
 const OWNER: QueueViewer = { kind: "owner" };
 
@@ -46,7 +47,9 @@ export interface SharedQueue {
 export const useSharedQueue = (
   hostKey: string,
   sessionId: SessionId,
-  model: SessionModel
+  model: SessionModel,
+  /** A Polaris Subagent's readiness gate: its queue's actions wait while it is closed. */
+  gate?: SubagentGate
 ): SharedQueue => {
   const teammate = useOnSharedHost(hostKey);
   const owned = useIsShared(hostKey, sessionId);
@@ -58,20 +61,30 @@ export const useSharedQueue = (
   const shared =
     hasCapability(host, "session.queued-turns") && (teammate || owned || queue.turns.length > 0);
 
+  const open = () => gate === undefined || gate.still();
+
   const view = (
     <QueuedTurns
       queue={queue}
       viewer={viewer}
       names={names}
-      onCancel={(turnId) =>
-        void send(hostKey, Commands.CancelQueuedTurn({ sessionId, turnId }), "Couldn't cancel")
-      }
-      onEdit={(turnId, prompt) =>
-        void send(hostKey, Commands.EditQueuedTurn({ sessionId, turnId, prompt }), "Couldn't edit")
-      }
-      onResume={() =>
-        void send(hostKey, Commands.ResumeQueue({ sessionId }), "Couldn't resume the queue")
-      }
+      blocked={gate?.reason ?? null}
+      onCancel={(turnId) => {
+        if (open())
+          void send(hostKey, Commands.CancelQueuedTurn({ sessionId, turnId }), "Couldn't cancel");
+      }}
+      onEdit={(turnId, prompt) => {
+        if (open())
+          void send(
+            hostKey,
+            Commands.EditQueuedTurn({ sessionId, turnId, prompt }),
+            "Couldn't edit"
+          );
+      }}
+      onResume={() => {
+        if (open())
+          void send(hostKey, Commands.ResumeQueue({ sessionId }), "Couldn't resume the queue");
+      }}
     />
   );
 

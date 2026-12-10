@@ -27,7 +27,6 @@ import { useDeveloperModeOn } from "../../settings/developerModeSync.ts";
 import { useHostAway, useSession } from "../hooks.ts";
 import { cycleSubagent, followTarget } from "../model/subagentNav.ts";
 import { feedStill, findSubagent, type SubagentCard, subagentRoster } from "../model/subagents.ts";
-import { polarisFeed } from "../model/polarisCard.ts";
 import { useFrontSnapshot } from "../output/front/store.ts";
 import { reportShown, showSubagent, uiKey } from "../state.ts";
 import { SubagentReport, SubagentTranscript } from "./entries.tsx";
@@ -37,7 +36,8 @@ import { polarisSource, subagentHarness, subagentName } from "../model/polarisSu
 import { usePolarisCard } from "./polarisCard.tsx";
 import { StillContext } from "./marks.tsx";
 import { SubagentByline } from "./subagentByline.tsx";
-import { CATCHING_UP, SubagentComposer, useCanSteer } from "./subagentComposer.tsx";
+import { SubagentComposer, useCanSteer } from "./subagentComposer.tsx";
+import { CATCHING_UP, useSubagentGate } from "./subagentGate.ts";
 import { type UserItem } from "./entries.tsx";
 import { useSubagentSteers } from "./subagentSteers.tsx";
 import { useSharedQueue } from "./useSharedQueue.tsx";
@@ -159,14 +159,6 @@ export const useSubagentTabKeys = (
   }, [key, kept]);
 };
 
-/** A Polaris Subagent's own feed is current: connected and its Snapshot in. */
-const usePolarisFeedLive = (hostKey: string, session: SessionId) => {
-  const model = useSession(hostKey, session);
-  const { state } = useHostAway(hostKey);
-
-  return !feedStill(polarisFeed(model, state));
-};
-
 /** The tab's moon: it moves only while what the tab shows is current (the pane's guard). */
 const TabMoon = ({
   hostKey,
@@ -195,7 +187,7 @@ const PolarisTabMoon = (
   props: Omit<Parameters<typeof TabMoon>[0], "current"> & {
     readonly session: SessionId;
   }
-) => <TabMoon {...props} current={usePolarisFeedLive(props.hostKey, props.session)} />;
+) => <TabMoon {...props} current={useSubagentGate(props.hostKey, props.session).ready} />;
 
 /** The Subagent's tab: its moon and agent type (in full on hover), and a close back to Changes. */
 export const SubagentTab = ({
@@ -270,19 +262,18 @@ const PolarisPane = (props: SubagentPaneProps & { readonly session: SessionId })
   const { hostKey } = target;
   const card = usePolarisCard(hostKey, session, shown.card);
   const own = useSession(hostKey, session);
-  const catchingUp = card.feed === "stale" || card.feed === "loading";
+  const gate = useSubagentGate(hostKey, session);
   const source = polarisSource(shown.card.subagent);
   const name = subagentName(shown.card.subagent);
   const harness = source?.harness ?? null;
 
-  // Whether it works counts only from a feed that caught up: a cached Turn may be over.
+  // Whether it works counts only behind an open gate: a cached Turn may be over.
   const ownWorking =
-    own.synchronized &&
-    (own.session?.state === "working" || own.turns.at(-1)?.turn.status === "working");
+    gate.ready && (own.session?.state === "working" || own.turns.at(-1)?.turn.status === "working");
 
   const canSteer = useCanSteer(hostKey, harness, ownWorking);
-  const steers = useSubagentSteers({ hostKey, session, model: own, harness, canSteer });
-  const queue = useSharedQueue(hostKey, session, own);
+  const steers = useSubagentSteers({ hostKey, session, model: own, harness, canSteer, gate });
+  const queue = useSharedQueue(hostKey, session, own, gate);
 
   const footer = (
     <>
@@ -293,7 +284,7 @@ const PolarisPane = (props: SubagentPaneProps & { readonly session: SessionId })
         name={name}
         harness={harness}
         working={ownWorking}
-        catchingUp={catchingUp}
+        gate={gate}
         onSteer={steers.steer}
       />
     </>

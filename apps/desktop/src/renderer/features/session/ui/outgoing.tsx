@@ -77,6 +77,8 @@ export interface OutgoingProps {
   readonly onEdit: () => void;
   /** The message ↑ took into the composer, if any (`../model/recall.ts`). */
   readonly held: Recallable | null;
+  /** Why Retry waits (a Subagent's feed catching up); Edit stays, since it sends nothing. */
+  readonly retryBlocked?: string | null;
 }
 
 /** Said under a follow-up while ↑ holds it in the composer. */
@@ -88,7 +90,12 @@ const isHeld = (entry: Outgoing, held: Recallable | null) =>
 const takingBack = (entry: Outgoing, held: Recallable | null) =>
   held?.kind === "steer" && held.id === entry.id && held.answer === "asking";
 
+/** Said under a failed steer while it goes again as the next Turn. */
+export const SENDING_AS_TURN = "Sending as next turn…";
+
 const waitingLabel = (entry: Outgoing, editing: boolean): string => {
+  if (entry.asTurn === true) return SENDING_AS_TURN;
+
   if (entry.kind === "steer") return editing ? TAKING_BACK : "Steering…";
 
   if (editing) return EDITING_IN_COMPOSER;
@@ -103,6 +110,7 @@ export const OutgoingMessage = ({
   onRetry,
   onEdit,
   held,
+  retryBlocked = null,
 }: OutgoingProps) => {
   const above = <SentAttachments hostKey={where.hostKey} attachments={entry.attachments} />;
 
@@ -133,7 +141,13 @@ export const OutgoingMessage = ({
       <Button variant="ghost" size="sm" onClick={onEdit}>
         Edit
       </Button>
-      <Button variant="secondary" size="sm" onClick={onRetry}>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={retryBlocked !== null}
+        title={retryBlocked ?? undefined}
+        onClick={onRetry}
+      >
         {again}
       </Button>
     </Bubble>
