@@ -176,8 +176,8 @@ const pairValue = (pair: Pair, start: number): Range | undefined => {
   return credential(text, start, from + nextIndex(stopFor(stop), text.slice(from, clip), 0));
 };
 
-// What follows a redacted attribute or element value: `/>`, `>`, `}`, `]`, `,`, a quote or a blank.
-const markerEnd = /^(?:\/>|[>}\],"'\s]|$)/;
+// An unquoted `value=` attribute ends at a blank, `>`, `/>` or a closing bracket.
+const attributeStop = /[\s>,}\]]|\/>/g;
 
 const nameField = /^(?:name|key|header|headername|field|param|parameter|variable|env)$/i;
 
@@ -202,13 +202,12 @@ const siblingCredential = (pair: Pair, start: number): Range | undefined => {
   const before = match.index + match[0].search(/value/i);
   const valuePair = { text, label: "value", before, offset, separator };
   const valueAt = valueStart(valuePair);
-  const after = valueAt + marker.length;
 
-  if (text.startsWith(marker, valueAt) && markerEnd.test(text.slice(after, after + 2))) {
-    return { start: valueAt, end: after, keep: true };
-  }
+  if (separator === ":" || openLength(text, valueAt) > 0) return pairValue(valuePair, valueAt);
 
-  return pairValue(valuePair, valueAt);
+  const from = text.startsWith(marker, valueAt) ? valueAt + marker.length : valueAt;
+
+  return credential(text, valueAt, nextIndex(attributeStop, text, from));
 };
 
 // `key := value` assigns like `=`.
@@ -218,6 +217,9 @@ const colonEquals = (pair: Pair): Pair =>
     : pair;
 
 const pathVariable = /^(?:OLD)?PWD$/;
+
+// `PWD=/home/bob/project`: an absolute path of two or more segments, nothing else.
+const workingDirectory = /(?:~|\/[\w.@%+-]+)(?:\/[\w.@%+-]+)+\/?(?=[\s"']|$)/y;
 
 /** The range of a credential under the key that `pair` names, if it names one. */
 export const pairCredential = (found: Pair): Range | undefined => {
@@ -241,7 +243,7 @@ export const pairCredential = (found: Pair): Range | undefined => {
 
   if (sourceFile.test(label) && endOf(location, text, pair.offset) > pair.offset) return keyRange;
 
-  if (pathVariable.test(name) && /[/~]/.test(text[start] ?? "")) return keyRange;
+  if (pathVariable.test(name) && endOf(workingDirectory, text, start) > start) return keyRange;
   const value = pairValue(pair, start);
 
   if (keyRange === undefined || value === undefined) return value ?? keyRange;

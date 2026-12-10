@@ -70,6 +70,7 @@ test("attributes hide the value of a sensitive name/value pair, tuple or mixed a
       },
     },
     { key: "plain", value: kvlist({ name: "region", value: "us-east-1" }) },
+    { key: "headers", value: strings("accept", "json", "x-api-key", "abc123") },
   ]);
 
   expect(stored).toEqual({
@@ -77,5 +78,6 @@ test("attributes hide the value of a sensitive name/value pair, tuple or mixed a
     hdr: ["x-api-key", "[redacted]"],
     argv: "--password [redacted]",
     plain: { name: "region", value: "us-east-1" },
+    headers: ["accept", "json", "x-api-key", "[redacted]"],
   });
 });

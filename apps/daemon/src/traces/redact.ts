@@ -36,12 +36,18 @@ const scalarArray = (value: OtlpValue | undefined): ReadonlyArray<string> | unde
   return texts.length > 0 && texts.length === values.length ? texts : undefined;
 };
 
-// A `[name, value]` tuple such as `["x-api-key", "abc"]` hides its value.
-const tupleValue = (argv: ReadonlyArray<string>): Schema.Json | undefined => {
-  const [name, value] = argv;
+// An element after a sensitive name is its value: `["x-api-key", "abc", "accept", "json"]`.
+const pairValues = (value: OtlpValue): Schema.Json | undefined => {
+  const values = value.arrayValue?.values ?? [];
 
-  return argv.length === 2 && name !== undefined && value !== undefined && sensitive(name)
-    ? [name, "[redacted]"]
+  const hidden = values.map((_, index) => {
+    const name = values[index - 1]?.stringValue;
+
+    return name !== undefined && sensitive(name);
+  });
+
+  return hidden.includes(true)
+    ? values.map((part, index) => (hidden[index] === true ? "[redacted]" : attributeValue(part)))
     : undefined;
 };
 
@@ -54,12 +60,9 @@ const arrayValue = (value: OtlpValue): Schema.Json => {
     const redacted = redactText(joined);
 
     if (redacted !== joined) return redacted;
-    const tuple = tupleValue(argv);
-
-    if (tuple !== undefined) return tuple;
   }
 
-  return (value.arrayValue?.values ?? []).map(attributeValue);
+  return pairValues(value) ?? (value.arrayValue?.values ?? []).map(attributeValue);
 };
 
 const nameKey = /^(?:name|key|header|headername|field|param|parameter|variable|env)$/i;

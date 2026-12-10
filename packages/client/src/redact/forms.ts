@@ -33,12 +33,24 @@ export const userinfoCredential = (text: string, match: RegExpExecArray, offset:
   return end > offset ? credential(text, offset, end - 1) : undefined;
 };
 
-export const xmlCredential = (text: string, name: string, offset: number) => {
-  if (!sensitive(name)) return;
-  const close = text.slice(offset, offset + 1024).indexOf(`</${name}>`);
+const closingTag = /<\/[^\S\r\n]*([\w.-]{1,64})/g;
 
-  return close < 0 ? undefined : credential(text, offset, offset + close);
+// The element's own closer, any case or spacing; else the first closer; else the line's end.
+const elementEnd = (text: string, name: string, offset: number): number => {
+  const window = text.slice(offset, offset + 1024);
+  let first = -1;
+
+  for (const closer of window.matchAll(closingTag)) {
+    if (closer[1]?.toLowerCase() === name.toLowerCase()) return offset + closer.index;
+
+    if (first < 0) first = offset + closer.index;
+  }
+
+  return first < 0 ? lineEnd(text, offset) : first;
 };
+
+export const xmlCredential = (text: string, name: string, offset: number) =>
+  sensitive(name) ? credential(text, offset, elementEnd(text, name, offset)) : undefined;
 
 // Prose says "a basic example"; a credential has a token shape, or follows the HTTP spelling.
 const looksLikeCredential = (scheme: string, token: string): boolean => {
