@@ -10,6 +10,8 @@ export const PolarisSubagentRef = Schema.Struct({
 
 /** A spawn link, not a Fork. Its presence marks a session that lists leave out. */
 export const SessionSubagent = Schema.Struct({
+  /** The Harness has not confirmed the child's native work stopped (ADR 0143). */
+  stopPending: Schema.optionalKey(Schema.Boolean),
   parentSessionId: SessionId,
   parentTurnId: TurnId,
   parentItemId: Schema.optionalKey(Schema.String),

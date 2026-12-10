@@ -7,6 +7,8 @@ import { type SessionRecord, workingTurn } from "../store/model.ts";
 import { endTurn, withdrawPending } from "./session.events.ts";
 import type { SessionInput } from "./session.inputs.ts";
 import { type Enqueue, HANDLED, reject, settle } from "./session.settle.ts";
+import { childStopPending, confirmedChildStop } from "./session.childStop.ts";
+import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
 import { endBackgroundWork } from "./session.subagents.ts";
 
 /** Dormant's reason when the Harness never ended an interrupted Turn and was closed. */
@@ -55,12 +57,14 @@ const endHere = (
   at: string,
   enq: Enqueue,
   reason: string | null | false,
-  keepHarness = false
+  keepHarness = false,
+  confirmed = false
 ) =>
   settle(
     enq,
     record,
     [
+      ...confirmedChildStop(record, confirmed),
       ...(keepHarness ? [] : endBackgroundWork(record, at)),
       ...withdrawPending(record, "daemon", "Interrupted", keepHarness ? turn.id : undefined),
       endTurn(turn, "interrupted", at),
@@ -77,7 +81,8 @@ export const interruptUnattended = (
 ) => {
   const turn = workingTurn(record);
 
-  if (turn === undefined) return HANDLED;
+  // An absent attachment is not evidence that a pending child's Turn was never delivered.
+  if (turn === undefined || (target == null && childStopPending(record))) return HANDLED;
 
   if (
     target != null &&
@@ -85,7 +90,15 @@ export const interruptUnattended = (
   )
     return HANDLED;
 
-  return endHere(record, turn, at, enq, withState && null, target?.keepHarness);
+  return endHere(
+    record,
+    turn,
+    at,
+    enq,
+    withState && null,
+    target?.keepHarness,
+    target != null && !waitingOnBackgroundWork(record)
+  );
 };
 
 interface Expired {
@@ -126,5 +139,5 @@ export const interruptExpired = (
   enq.emit({ type: "effect", effect: "stopHarness" });
   const reason = turn.interruptUnconfirmedAt == null ? INTERRUPT_UNCONFIRMED : INTERRUPT_FORCED;
 
-  return endHere(record, turn, event.at, enq, withState && reason);
+  return endHere(record, turn, event.at, enq, withState && reason, false, true);
 };

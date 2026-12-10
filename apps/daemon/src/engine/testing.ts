@@ -126,7 +126,7 @@ export const makeFakeDriver = (
     readonly interruptReply?: Effect.Effect<void, HarnessError>;
     /**
      * These sessions run on one server that closing a session doesn't stop, like Codex's
-     * app-server: `stopsOnClose` is false, and `restartServer` ends every open session.
+     * app-server: `closeIfExclusive` refuses, and `restartServer` ends every open session.
      */
     readonly sharedServer?: (sessionId: SessionId) => boolean;
     /** Offer `terminalFollow`, like Claude's hooks. */
@@ -150,6 +150,8 @@ export const makeFakeDriver = (
 
     for (const queue of serverQueues) Queue.endUnsafe(queue);
     serverQueues.clear();
+
+    return true;
   });
 
   const followQueues = new Map<SessionId, Queue.Queue<HarnessEvent, Cause.Done>>();
@@ -266,7 +268,10 @@ export const makeFakeDriver = (
             session.interrupts++;
             session.emit(...(options.onInterrupt?.(session) ?? []));
           }).pipe(Effect.andThen(options.interruptReply ?? Effect.void)),
-          stopsOnClose: Effect.sync(() => !shared()),
+          restartServer:
+            sharedServer === undefined ? undefined : () => ({ owner: server, stop: restartServer }),
+          closeIfExclusive: (begin: Effect.Effect<boolean>) =>
+            Effect.suspend(() => (shared() ? Effect.succeed(false) : begin)),
           stopBackground: (taskIds) => Effect.sync(() => void session.stopped.push(...taskIds)),
           stopSubagent: (id) => Effect.sync(() => void session.stoppedSubagents.push(id)),
           backgroundCommand: (itemId) =>
@@ -281,12 +286,7 @@ export const makeFakeDriver = (
       }),
   };
 
-  const withoutFollow: HarnessDriver =
-    sharedServer === undefined ? perSession : { ...perSession, restartServer };
-
-  const driver: HarnessDriver = options.follow
-    ? { ...withoutFollow, terminalFollow }
-    : withoutFollow;
+  const driver: HarnessDriver = options.follow ? { ...perSession, terminalFollow } : perSession;
 
   return {
     driver,

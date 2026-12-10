@@ -13,7 +13,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { dirname, join } from "node:path";
 import { Duration, Effect, Option, Schema, type Scope, Semaphore } from "effect";
 import { paths } from "../../paths.ts";
-import { HarnessError } from "../HarnessDriver.ts";
+import { HarnessError, type HarnessRestart } from "../HarnessDriver.ts";
 import { commandLineOf, killTree, stopChild } from "../../platform/processes.ts";
 
 export const opencodeError = (message: string, cause?: unknown) =>
@@ -26,20 +26,18 @@ export interface ServerHandle {
   readonly opencodePath: string;
 }
 
+export interface ServerLease extends ServerHandle {
+  readonly restartServer: HarnessRestart;
+  readonly closeIfExclusive: (begin: Effect.Effect<boolean>) => Effect.Effect<boolean>;
+}
+
 export interface OpenCodeServer {
   /** A lease on the running server, starting it if needed; released when the scope closes. */
-  readonly lease: Effect.Effect<ServerHandle, HarnessError, Scope.Scope>;
+  readonly lease: Effect.Effect<ServerLease, HarnessError, Scope.Scope>;
   /** The file holding the running server's password (0600), for the terminal UI. */
   readonly passwordFile: string;
   /** Whether a server is running now (for tests and the bench). */
   readonly running: Effect.Effect<boolean>;
-  /** Whether one lease holds the server: releasing it stops the server and all its work. */
-  readonly sole: Effect.Effect<boolean>;
-  /**
-   * Stops the running server under its leases, with every session on it; the next lease starts
-   * a new one. The only way to stop a Turn the server won't interrupt.
-   */
-  readonly restart: Effect.Effect<void, HarnessError>;
 }
 
 export interface ServerOptions {
@@ -231,31 +229,65 @@ export const acquireServer = (
       return Effect.andThen(stopProcess(entry.proc), Effect.sync(forget));
     });
 
+    const release = (entry: Running) => {
+      entry.leases -= 1;
+
+      return entry.leases === 0 && running === entry ? stop : Effect.void;
+    };
+
     const acquire = lock.withPermits(1)(
       Effect.gen(function* () {
         running ??= yield* start;
         running.leases += 1;
 
-        return running;
+        const entry = running;
+        let held = true;
+
+        const closeIfExclusive = (begin: Effect.Effect<boolean>) =>
+          lock.withPermits(1)(
+            Effect.gen(function* () {
+              if (!held || running !== entry || entry.leases !== 1 || !(yield* begin)) return false;
+
+              if (running !== entry) return false;
+              held = false;
+              yield* release(entry);
+
+              return true;
+            }).pipe(Effect.uninterruptible)
+          );
+
+        return {
+          lease: {
+            ...entry.handle,
+            closeIfExclusive,
+            restartServer: {
+              owner: entry,
+              stop: lock.withPermits(1)(
+                Effect.suspend(() =>
+                  held && running === entry ? stop.pipe(Effect.as(true)) : Effect.succeed(false)
+                )
+              ),
+            },
+          },
+          release: lock.withPermits(1)(
+            Effect.suspend(() => {
+              if (!held) return Effect.void;
+              held = false;
+
+              return release(entry);
+            })
+          ),
+        };
       })
     );
-
-    const release = (entry: Running) =>
-      lock.withPermits(1)(
-        Effect.suspend(() => {
-          entry.leases -= 1;
-
-          return entry.leases === 0 && running === entry ? stop : Effect.void;
-        })
-      );
 
     yield* Effect.addFinalizer(() => lock.withPermits(1)(stop));
 
     return {
-      lease: Effect.acquireRelease(acquire, release).pipe(Effect.map((entry) => entry.handle)),
+      lease: Effect.acquireRelease(acquire, (held) => held.release).pipe(
+        Effect.map((held) => held.lease)
+      ),
       passwordFile,
       running: Effect.sync(() => running !== null),
-      sole: Effect.sync(() => running !== null && running.leases === 1),
-      restart: lock.withPermits(1)(stop),
     } satisfies OpenCodeServer;
   });

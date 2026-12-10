@@ -5,7 +5,7 @@
  * and call the MCP servers the driver hosts through `mcp`.
  */
 import { type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Schema, Semaphore, Stream } from "effect";
 import { HarnessEvent, type HarnessSession, type OpenOptions } from "../../HarnessDriver.ts";
 import { openSession, type SessionDeps } from "../OpenCodeSession.ts";
 import type { Payload, PermissionRuleset } from "../protocol.ts";
@@ -56,7 +56,7 @@ export interface FakeServer {
   readonly dropEvents: () => void;
   /** How many `/api/event` streams are open now; a session that closed has left. */
   readonly openStreams: () => number;
-  /** How many times `asServer().restart` ran. */
+  /** How many times `a lease’s restartServer` ran. */
   readonly restarts: () => number;
   /** Overrides a route, e.g. `respond("GET /api/session/active", () => ({ data: {} }))`. */
   readonly respond: (route: string, handler: Handler) => void;
@@ -100,7 +100,8 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
   const sessionId = options.sessionId ?? FAKE_SESSION_ID;
   const requests: Array<RecordedRequest> = [];
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
-  let leases = 0;
+  let leases = new Set<symbol>();
+  const admission = Semaphore.makeUnsafe(1);
   let restarts = 0;
   const encoder = new TextEncoder();
   let rules: PermissionRuleset = [];
@@ -277,23 +278,50 @@ export const makeFakeServer = (options: { readonly sessionId?: string } = {}): F
     restarts: () => restarts,
     asServer: (passwordFile = "/nonexistent/opencode-server.password") => ({
       lease: Effect.acquireRelease(
-        Effect.sync(() => {
-          leases += 1;
+        admission.withPermits(1)(
+          Effect.sync(() => {
+            const token = Symbol();
+            leases.add(token);
 
-          return { url, password, opencodePath: "/usr/local/bin/opencode" };
-        }),
-        () => Effect.sync(() => void (leases -= 1))
+            return {
+              url,
+              password,
+              opencodePath: "/usr/local/bin/opencode",
+              token,
+              restartServer: {
+                owner: leases,
+                stop: admission.withPermits(1)(
+                  Effect.sync(() => {
+                    if (!leases.has(token)) return false;
+                    restarts += 1;
+                    leases = new Set();
+
+                    for (const controller of streams) controller.close();
+                    streams.clear();
+
+                    return true;
+                  })
+                ),
+              },
+              closeIfExclusive: (begin: Effect.Effect<boolean>) =>
+                admission.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (!leases.has(token) || leases.size !== 1 || !(yield* begin)) return false;
+                    leases.delete(token);
+
+                    for (const controller of streams) controller.close();
+                    streams.clear();
+
+                    return true;
+                  })
+                ),
+            };
+          })
+        ),
+        ({ token }) => Effect.sync(() => void leases.delete(token))
       ),
       passwordFile,
       running: Effect.succeed(true),
-      sole: Effect.sync(() => leases === 1),
-      // A restart ends every run on the server and drops its event streams.
-      restart: Effect.sync(() => {
-        restarts += 1;
-
-        for (const controller of streams) controller.close();
-        streams.clear();
-      }),
     }),
     stop: () => {
       for (const controller of streams) controller.close();

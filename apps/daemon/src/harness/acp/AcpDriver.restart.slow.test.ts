@@ -1,6 +1,6 @@
 /** Stop on an ACP agent (engine/README.md, "Stop"): what closing a session ends, and the restart. */
 import { afterEach, expect, test } from "bun:test";
-import { SessionId } from "@polaris/protocol";
+import { SessionId, TurnId } from "@polaris/protocol";
 import { Effect, Exit, Scope } from "effect";
 import { HarnessEvent } from "../HarnessDriver.ts";
 import { makeAcpDriver } from "./AcpDriver.ts";
@@ -16,13 +16,17 @@ afterEach(async () => {
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
 
 /** A Copilot driver on the fake agent, and sessions opened on it. */
-const start = async () => {
+const start = async (dedicated = false) => {
   const fake = fakeBinary({});
   const scope = Effect.runSync(Scope.make());
 
   const driver = await run(
     Scope.provide(
-      makeAcpDriver({ harness: COPILOT, binaryPath: () => fake.binary, listCwd: fake.dir }),
+      makeAcpDriver({
+        harness: { ...COPILOT, processPerSession: dedicated },
+        binaryPath: () => fake.binary,
+        listCwd: fake.dir,
+      }),
       scope
     )
   );
@@ -53,6 +57,7 @@ const start = async () => {
       session,
       ...collect(session),
       close: () => run(Scope.close(sessionScope, Exit.void)),
+      tryClose: () => run(session.closeIfExclusive!(Effect.succeed(true))),
     };
   };
 
@@ -65,15 +70,38 @@ test("only the last session on the agent stops its work by closing; a restart en
   const second = await agent.open("s-2");
 
   // Beside another session the process outlives a close, so a Turn it won't cancel runs on.
-  expect(await run(first.session.stopsOnClose!)).toBe(false);
+  expect(await first.tryClose()).toBe(false);
   await second.close();
-  expect(await run(first.session.stopsOnClose!)).toBe(true);
+  expect(await first.tryClose()).toBe(true);
 
+  await first.close();
+  const replacement = await agent.open("s-2b");
   const third = await agent.open("s-3");
-  await run(agent.driver.restartServer!);
-  expect(await first.waitFor("Exited")).toEqual(HarnessEvent.Exited({ error: null }));
+  expect(await run(first.session.restartServer!()!.stop)).toBe(false);
+  expect(await run(replacement.session.restartServer!()!.stop)).toBe(true);
+  expect(await replacement.waitFor("Exited")).toEqual(HarnessEvent.Exited({ error: null }));
   expect(await third.waitFor("Exited")).toEqual(HarnessEvent.Exited({ error: null }));
 
   await agent.open("s-4");
-  expect(agent.initialized()).toHaveLength(2);
+  expect(agent.initialized()).toHaveLength(3);
+});
+
+test("forcing one dedicated ACP owner ends its process but leaves the other session able to work", async () => {
+  const agent = await start(true);
+  const target = await agent.open("dedicated-target");
+  const neighbor = await agent.open("dedicated-neighbor");
+  expect(await run(target.session.restartServer!()!.stop)).toBe(true);
+  expect(await target.waitFor("Exited")).toEqual(HarnessEvent.Exited({ error: null }));
+  await run(
+    neighbor.session.sendTurn({
+      turnId: TurnId.make("still-open"),
+      prompt: "Continue",
+      attachments: [],
+      effort: null,
+      model: null,
+    })
+  );
+  expect(await neighbor.waitFor("TurnEnded")).toMatchObject({ status: "completed" });
+  await neighbor.close();
+  await target.close();
 });

@@ -13,6 +13,7 @@ import {
   type SessionState,
 } from "@polaris/protocol";
 import { Effect, Predicate } from "effect";
+import { childStopPending, CHILD_STOP_PENDING } from "./session.childStop.ts";
 import { navigatedLeads } from "../constellation/navigator/budget.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
 
@@ -136,6 +137,8 @@ export const subagentModeRefusal = (
 
 export const subagentTurnRefusal = (model: ReadModel, record: SessionRecord) => {
   if (record.session.subagent === undefined) return null;
+
+  if (childStopPending(record)) return CHILD_STOP_PENDING;
   const parent = subagentParent(model, record);
 
   return parent?.state === "archived"

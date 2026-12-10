@@ -1,4 +1,5 @@
 /** Why the Agent Session machine refuses a steer or its recall (`turn.steer`, `turn.recall`). */
+import { childStopPending, CHILD_STOP_PENDING } from "./session.childStop.ts";
 import type { SessionInput } from "./session.inputs.ts";
 import { type SessionRecord, workingTurn } from "../store/model.ts";
 
@@ -10,6 +11,8 @@ export const steerRefusal = (
   record: SessionRecord,
   input: Extract<SessionInput, { type: "turn.steer" }>
 ): string | null => {
+  if (childStopPending(record)) return CHILD_STOP_PENDING;
+
   if (noTurn(record)) return "there is no Turn in flight to steer";
 
   if (!input.canSteer) return `${record.session.harness} does not support steering`;

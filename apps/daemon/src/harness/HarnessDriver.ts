@@ -268,6 +268,13 @@ export interface ShellCommandRun {
   readonly failure: string | null;
 }
 
+export interface HarnessRestart {
+  /** Identifies the process generation shared by attachments that would lose their owner. */
+  readonly owner: object | string;
+  /** True only once this attachment’s owner process has actually exited. */
+  readonly stop: Effect.Effect<boolean, HarnessError>;
+}
+
 export interface HarnessSession {
   /** Signal the owned process before the Engine waits for session scopes to close at shutdown. */
   readonly signalShutdown?: Effect.Effect<void> | undefined;
@@ -296,11 +303,13 @@ export interface HarnessSession {
   readonly recallSteer?: ((steerId: string) => Effect.Effect<boolean, HarnessError>) | undefined;
   readonly interrupt: Effect.Effect<void, HarnessError>;
   /**
-   * Whether closing this session ends its work. Absent: yes, the Harness is its own process.
-   * False on a shared server that would keep running the Turn: the Engine then keeps the Turn
-   * working (`InterruptUnconfirmed`) instead of reporting a stop it can't make.
+   * Under exclusive ownership, ask `begin` whether this Stop is still current, then stop the
+   * process and confirm its exit. A shared owner refuses without detaching. Absent for a
+   * dedicated Harness whose scope closure stops the work.
    */
-  readonly stopsOnClose?: Effect.Effect<boolean>;
+  readonly closeIfExclusive?: (begin: Effect.Effect<boolean>) => Effect.Effect<boolean>;
+  /** Force a Stop by restarting this attachment’s owner. Missing means no confirmed restart. */
+  readonly restartServer?: (() => HarnessRestart | undefined) | undefined;
   /** Stop these background tasks (ids from `BackgroundTasksChanged`); needs `stopBackground`. */
   readonly stopBackground?: (taskIds: ReadonlyArray<string>) => Effect.Effect<void, HarnessError>;
   /**
@@ -404,12 +413,6 @@ export interface HarnessDriver {
    * effects; absent when it offers none Polaris can run.
    */
   readonly listCommands?: (cwd: string) => Effect.Effect<ReadonlyArray<SlashCommand>, HarnessError>;
-  /**
-   * Restart the server this driver's sessions share (`Interrupt { force }`): the only way to stop
-   * a Turn the server won't interrupt. Every session on it loses its Harness and resumes from
-   * its cursor on its next Turn. Absent where each session is its own process.
-   */
-  readonly restartServer?: Effect.Effect<void, HarnessError>;
   /** Starts or resumes a Harness session. Closing the scope stops it (the session goes Dormant). */
   readonly open: (options: OpenOptions) => Effect.Effect<HarnessSession, HarnessError, Scope.Scope>;
 }

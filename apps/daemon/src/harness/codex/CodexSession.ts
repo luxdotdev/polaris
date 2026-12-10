@@ -53,7 +53,7 @@ import {
 } from "./mapping.ts";
 import * as P from "./protocol.ts";
 import { type ApprovalPrompt, approvalPrompts } from "./approvalPrompts.ts";
-import { codexError, Incoming, type RpcConnection } from "./RpcConnection.ts";
+import { codexError, Incoming } from "./RpcConnection.ts";
 import { ReasoningTimes } from "./reasoning.ts";
 import { CodexProcesses, terminateProcess } from "./processes.ts";
 import { CodexCompaction } from "./compaction.ts";
@@ -174,7 +174,7 @@ export const openSession = (
     };
 
     yield* logStart(options.sessionId, `connecting to the Codex app-server (${config.codexPath})`);
-    const conn: RpcConnection = yield* config.appServer.connect;
+    const conn = yield* config.appServer.connect;
     const daybreak = daybreakSession(options.model);
     const startup = startupMemory(options);
 
@@ -881,7 +881,8 @@ export const openSession = (
               .pipe(Effect.asVoid)
       ),
       // Closing only unsubscribes: app-server has no request that ends one thread (README.md).
-      stopsOnClose: Effect.succeed(false),
+      restartServer: () => conn.restartServer,
+      closeIfExclusive: () => Effect.succeed(false),
       respond: (requestId, decision) =>
         Effect.gen(function* () {
           const request = pending.get(requestId);

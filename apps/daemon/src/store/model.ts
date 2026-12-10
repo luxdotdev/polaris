@@ -54,7 +54,13 @@ import { foldEndedLeadTurn, foldReopenedLeadTurn } from "./navigatorWatch.ts";
 import { replyPreview } from "./replyPreview.ts";
 import { markSeen, unseenAfter } from "./unseen.ts";
 import { replyText, userTurnAfter } from "./userTurns.ts";
-import { patchSession, patchTurn, withTurnAttempt, type SessionPatch } from "./patch.ts";
+import {
+  childStopPatch,
+  patchSession,
+  patchTurn,
+  withTurnAttempt,
+  type SessionPatch,
+} from "./patch.ts";
 
 export {
   patchQueuedTurn,
@@ -132,27 +138,13 @@ export {
   constellationOnlyEventTypes,
   hostOmittedEventTypes,
   isHostStreamEvent,
+  isSubagentEvent,
   reviewOnlyEventTypes,
   sessionOf,
   sessionOnlyEventTypes,
 } from "./eventStreams.ts";
 
 export { approvalCapability, eventCapability, gatingCapabilities } from "./eventCapability.ts";
-
-/**
- * Events only Clients that announced `session.subagents` get: a Subagent's
- * lifecycle and its own items. Older Clients would show those items as the Turn's.
- */
-export const isSubagentEvent = (event: DomainEvent): boolean =>
-  DomainEvent.matchOrElse(
-    event,
-    {
-      SubagentStarted: () => true,
-      SubagentEnded: () => true,
-      TurnItemCompleted: (completed) => completed.subagentId !== null,
-    },
-    () => false
-  );
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -639,6 +631,10 @@ const apply: (event: DomainEvent) => Reducer = DomainEvent.match<Reducer>({
     updateSession(fold, event.sessionId, () => ({ session: { worktreeSetup: event.setup } })),
   SessionContextUsed: (event) => (fold) =>
     updateSession(fold, event.sessionId, () => ({ session: { contextUsage: event.usage } })),
+  SessionChildStopChanged: (event) => (fold) =>
+    updateSession(fold, event.sessionId, ({ session }) => ({
+      session: childStopPatch(session, event.pending),
+    })),
   SessionBackgroundTasksChanged: (event) => (fold) =>
     updateSession(fold, event.sessionId, () => ({
       session: {

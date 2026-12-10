@@ -139,6 +139,7 @@ export const eventSchemas = {
   "terminal.open": Nothing,
   "terminal.return": Nothing,
   // Engine signals
+  "child.stopRequested": standard(Schema.Struct(At)),
   "turn.deliver": standard(
     Schema.Struct({ turn: Turn, targetTurnId: TurnId, refusal: Schema.NullOr(Schema.String) })
   ),

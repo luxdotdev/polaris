@@ -3,6 +3,9 @@ import { AgentSession, QueuedTurn, Turn } from "@polaris/protocol";
 
 export type SessionPatch = Partial<typeof AgentSession.Type>;
 
+export const childStopPatch = ({ subagent }: AgentSession, stopPending: boolean): SessionPatch =>
+  subagent === undefined ? {} : { subagent: { ...subagent, stopPending } };
+
 /** A copy of `session` with `patch` applied. */
 export const patchSession = (session: AgentSession, patch: SessionPatch): AgentSession => {
   const fields = {

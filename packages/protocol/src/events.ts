@@ -134,6 +134,7 @@ export const DomainEvent = Schema.TaggedUnion({
   SessionReplySuggested: { sessionId: SessionId, reply: SuggestedReply },
   /** Asides (`aside.ts`, capability `session.asides`): no Turn, Session State or approval changes. */
   ...asideEventFields,
+  SessionChildStopChanged: { sessionId: SessionId, pending: Schema.Boolean },
   SessionBackgroundTasksChanged: {
     sessionId: SessionId,
     tasks: Schema.Array(BackgroundTask),

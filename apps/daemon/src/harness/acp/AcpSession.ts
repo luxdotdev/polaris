@@ -35,7 +35,7 @@ import {
 } from "../HarnessDriver.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { sessionAttachments } from "../../constellation/skills/preamble.ts";
-import type { AgentConnection } from "./AgentConnection.ts";
+import type { AgentConnection, StopConnection } from "./AgentConnection.ts";
 import type { BridgeFiles } from "./bridgeFiles.ts";
 import { acpMcpServers } from "./mcpServers.ts";
 import type { AcpCommands } from "./commands.ts";
@@ -79,8 +79,8 @@ export interface SessionConfig {
     HarnessError,
     Scope.Scope
   >;
-  /** Whether this is the only session on the agent process: closing it ends the process. */
-  readonly sole?: Effect.Effect<boolean>;
+  /** Admit no other lease while closing the last session on this process. */
+  readonly stopConnection?: StopConnection;
   /** Where the commands the session reports go (`commands.ts`). */
   readonly commands?: AcpCommands;
   /** Where the session's stdio bridge entries keep their URLs (`bridgeFiles.ts`). */
@@ -842,7 +842,16 @@ export const openSession = (
       steer: () => Effect.fail(fail(`${name} can't take guidance mid-Turn; wait or interrupt`)),
       interrupt,
       // The agent process ends with its last session; beside others it keeps running.
-      stopsOnClose: config.sole ?? Effect.succeed(false),
+      closeIfExclusive: (begin) =>
+        config.stopConnection?.(agent.conn, begin, true) ?? Effect.succeed(false),
+      restartServer: () => {
+        const { conn } = agent;
+
+        return {
+          owner: conn,
+          stop: config.stopConnection?.(conn, Effect.succeed(true), false) ?? Effect.succeed(false),
+        };
+      },
       respond,
       setPermissionMode: (mode) =>
         Effect.suspend(() => {
