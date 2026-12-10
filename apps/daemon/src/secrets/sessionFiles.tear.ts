@@ -131,6 +131,12 @@ interface Model {
   latest: Record<SKey, Partial<Record<Slot, number>>>;
 }
 
+/** A Model as the test's world hands it back: read-only throughout. */
+interface Frozen {
+  readonly tokens: Readonly<Record<SKey, ReadonlyArray<Readonly<Token>>>>;
+  readonly latest: Readonly<Record<SKey, Readonly<Partial<Record<Slot, number>>>>>;
+}
+
 interface State {
   step: number;
   /** Shadow stores the observations so far allow; concurrent rounds can end more than one way. */
@@ -140,10 +146,13 @@ interface State {
 
 const emptyModel = (): Model => ({ tokens: { s1: [], s2: [] }, latest: { s1: {}, s2: {} } });
 
-const cloneModel = (m: Model): Model => structuredClone(m);
+const cloneModel = (m: Frozen): Model => ({
+  tokens: { s1: m.tokens.s1.map((t) => ({ ...t })), s2: m.tokens.s2.map((t) => ({ ...t })) },
+  latest: { s1: { ...m.latest.s1 }, s2: { ...m.latest.s2 } },
+});
 
 /** Each action takes its path when sent, in order, and runs whole, in some order. */
-const registered = (m: Model, round: ReadonlyArray<Act>) => {
+const registered = (m: Frozen, round: ReadonlyArray<Act>) => {
   const model = cloneModel(m);
 
   const targets = round.map((a) => {
@@ -172,7 +181,7 @@ const orders = (n: number): number[][] =>
         [...Array(n).keys()].map((i) => [...o.slice(0, i), n - 1, ...o.slice(i)])
       );
 
-const outcomes = (models: ReadonlyArray<Model>, round: ReadonlyArray<Act>): Model[] => {
+const outcomes = (models: ReadonlyArray<Frozen>, round: ReadonlyArray<Act>): Model[] => {
   const seen = new Map<string, Model>();
 
   for (const m of models) {
@@ -189,12 +198,12 @@ const outcomes = (models: ReadonlyArray<Model>, round: ReadonlyArray<Act>): Mode
   return [...seen.values()];
 };
 
-const expectedLive = (m: Model, session: SKey) =>
+const expectedLive = (m: Frozen, session: SKey) =>
   [
     ...new Set(m.tokens[session].filter((t) => t.live).map((t) => secretValue(session, t.slot))),
   ].sort();
 
-const matches = (m: Model, snap: Snap) =>
+const matches = (m: Frozen, snap: Snap) =>
   SESSIONS.every(
     (session) =>
       JSON.stringify(expectedLive(m, session)) === JSON.stringify(snap[session].liveValues)

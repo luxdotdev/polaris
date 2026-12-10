@@ -76,7 +76,13 @@ const isSensitive = (key: string, known: Known) => {
 const maskSensitive = (value: Schema.Json, known: Known): Schema.Json => {
   if (Arrays.isArray<Schema.Json>(value)) return value.map((item) => maskSensitive(item, known));
 
-  if (!Predicate.isObject(value)) return value;
+  if (
+    value === null ||
+    Predicate.isString(value) ||
+    Predicate.isNumber(value) ||
+    Predicate.isBoolean(value)
+  )
+    return value;
 
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => [
