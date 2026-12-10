@@ -5,12 +5,13 @@
  * own transcript, grouped the same way, and its final report.
  */
 import { CheckIcon, cn, DisclosureChevron, PixelFailedIcon } from "@polaris/ui";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { chooseCollapse, initialOpen } from "../model/collapse.ts";
 import { formatElapsed } from "../model/format.ts";
 import { summaryText } from "../model/gitClauses.ts";
+import type { ItemView } from "../model/items.ts";
 import type { Entry } from "../model/runs.ts";
-import type { SubagentCard } from "../model/subagents.ts";
+import { feedStill, type SubagentCard } from "../model/subagents.ts";
 import { useElapsed, useHostAway } from "../hooks.ts";
 import { type Hue, Item, LiveMark, WELL } from "./items.tsx";
 import { StillContext } from "./marks.tsx";
@@ -48,7 +49,11 @@ export interface EntryContext {
   readonly onOpenFile?: ((path: string) => void) | undefined;
   /** Opens a Subagent in Output's Subagent tab, or at its report; absent where it shows there. */
   readonly onOpenSubagent?: (subagentId: string, at?: "report") => void;
+  /** Draws a message the user sent; absent where the conversation's own rows draw them. */
+  readonly renderUser?: ((item: UserItem) => ReactNode) | undefined;
 }
+
+export type UserItem = Extract<ItemView, { readonly kind: "user" }>;
 
 type Context = EntryContext;
 
@@ -100,7 +105,7 @@ const STATUS_LABEL = {
 const StatusMark = ({ card, hue }: { card: SubagentCard; hue: Hue }) => {
   switch (card.subagent.status) {
     case "working":
-      return <LiveMark hue={hue} still={card.feed === "away"} />;
+      return <LiveMark hue={hue} still={feedStill(card.feed)} />;
     case "completed":
       return <CheckIcon size={14} className="text-text-subtle shrink-0" />;
     case "failed":
@@ -111,7 +116,7 @@ const StatusMark = ({ card, hue }: { card: SubagentCard; hue: Hue }) => {
 
 const Elapsed = ({ card }: { card: SubagentCard }) => {
   const { startedAt, endedAt, status } = card.subagent;
-  const running = useElapsed(startedAt, status === "working" && card.feed !== "away");
+  const running = useElapsed(startedAt, status === "working" && !feedStill(card.feed));
   const ms = endedAt === null ? running : Date.parse(endedAt) - Date.parse(startedAt);
 
   return (
@@ -153,7 +158,7 @@ const FeedNote = ({ card }: { readonly card: SubagentCard }) => {
   const target = useSessionTarget();
   const { away } = useHostAway(target?.hostKey ?? "");
 
-  const note = { loading: "Loading its transcript", away, empty: null, live: null }[
+  const note = { loading: "Loading its transcript", away, empty: null, live: null, stale: null }[
     card.feed ?? "live"
   ];
 
@@ -217,7 +222,7 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
       className={cn(
         WELL,
         "flex flex-col overflow-clip",
-        card.feed === "away" && "opacity-(--opacity-dimmed)"
+        feedStill(card.feed) && "opacity-(--opacity-dimmed)"
       )}
       data-testid="subagent"
       data-status={subagent.status}
@@ -277,7 +282,7 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
           className="border-hairline flex flex-col gap-1.5 border-t px-3 py-2"
           data-testid="subagent-transcript"
         >
-          <StillContext.Provider value={card.feed === "away"}>
+          <StillContext.Provider value={feedStill(card.feed)}>
             <SubagentTranscript card={card} ctx={own} />
           </StillContext.Provider>
           <SubagentReport card={card} className="border-hairline mt-1.5 border-t pt-2" />
@@ -321,6 +326,9 @@ const entryId = (entry: Entry) => {
 export const EntryView = ({ entry, ctx }: { readonly entry: Entry; readonly ctx: Context }) => {
   switch (entry.kind) {
     case "item":
+      if (entry.item.kind === "user" && ctx.renderUser !== undefined)
+        return ctx.renderUser(entry.item);
+
       return (
         <Item
           item={entry.item}

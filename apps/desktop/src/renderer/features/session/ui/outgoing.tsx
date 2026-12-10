@@ -50,15 +50,18 @@ export const Steered = ({
   where,
   above = null,
   time = null,
+  caption = "Steered this turn",
 }: {
   readonly text: string;
   readonly where: SentWhere;
   /** The attachments it carried. */
   readonly above?: ReactNode;
   readonly time?: ReactNode;
+  /** A Subagent's message that started its Turn says "Sent" instead. */
+  readonly caption?: string | undefined;
 }) => (
   <Bubble text={text} where={where} above={above} testId="steered">
-    Steered this turn
+    {caption}
     {time === null ? null : <span aria-hidden="true">·</span>}
     {time}
   </Bubble>

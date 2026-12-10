@@ -1,13 +1,15 @@
 /**
  * Evidence for Polaris Subagents (ENG-1426, ADR 0143) on fixture data: the inline cards beside a
- * Harness's Subagent, roster rows, the strip's Approval, and the Output tab: a queued message, and
- * its Host away.
+ * Harness's Subagent, roster rows, the strip's Approval, and the Output tab: a queued message, its
+ * Host away, a queue paused by Stop, and a steer landed and on its way.
  * `?theme=light` switches the look.
  */
 import "../../../styles.css";
 import "../../../app/slots.tsx";
 import {
+  Actor,
   ApprovalRequest,
+  QueuedTurn,
   ModelId,
   RequestId,
   SessionId,
@@ -28,10 +30,12 @@ import { session as sessionFixture, turnWith } from "../../../store/fixtures.tes
 import { asPlain } from "../../../store/plain.ts";
 import type { SessionModel, SubagentView, TurnView } from "../../../store/sessionModel.ts";
 import { type AppState, type Connection, initialState, sessionKey } from "../../../store/store.ts";
+import { standInBridge } from "../../bridge.ts";
 import { triggerPhrase } from "../model/background.ts";
 import { approvalNotice } from "../model/notices.ts";
 import { subagentCard, subagentRoster } from "../model/subagents.ts";
-import { uiKey } from "../state.ts";
+import { steerOutgoing } from "../model/outbox.ts";
+import { patchSessionUi, uiKey } from "../state.ts";
 import { editSubagentDraft } from "../subagentDrafts.ts";
 import { EntryView } from "./entries.tsx";
 import { ConversationRow, type RowContext } from "./rows.tsx";
@@ -45,6 +49,11 @@ const HOST = "evidence";
 
 /** A second Host, reconnecting, for the away state. */
 const AWAY = "evidence-away";
+
+/** Hosts whose neon was stopped with a follow-up queued, and was steered. */
+const STOPPED = "evidence-stopped";
+
+const STEERED = "evidence-steered";
 
 const parent = SessionId.make("parent");
 
@@ -104,6 +113,28 @@ const turn = (
   live: new Map(),
   subagents: [],
 });
+
+const stoppedTurns: ReadonlyArray<TurnView> = [
+  {
+    ...turn("c0", "Review the parser split for edge cases", "completed", [
+      I.AssistantMessage.make({ id: "m1", text: "Reading `splitTokens` and its callers." }),
+    ]),
+    turn: turnWith({
+      id: TurnId.make("c0"),
+      prompt: "Review the parser split for edge cases",
+      status: "interrupted",
+      startedAt: at,
+    }),
+  },
+];
+
+const steeredTurns: ReadonlyArray<TurnView> = [
+  turn("c0", "Review the parser split for edge cases", "working", [
+    I.AssistantMessage.make({ id: "m1", text: "Reading `splitTokens` and its callers." }),
+    I.UserMessage.make({ id: "u1", text: "Skip the lexer, it's covered", startedAt: at }),
+    I.AssistantMessage.make({ id: "m2", text: "Understood: leaving the lexer out." }),
+  ]),
+];
 
 const childTurns: ReadonlyArray<TurnView> = [
   turn("c0", "Review the parser split for edge cases", "completed", [
@@ -180,8 +211,37 @@ const hostOf = (key: string, label: string, state: "connected" | "reconnecting")
 const store = createStore<AppState>(() => ({
   ...initialState,
   theme: light ? "light" : "dark",
-  hosts: [hostOf(HOST, "studio", "connected"), hostOf(AWAY, "build-box", "reconnecting")],
+  hosts: [
+    hostOf(HOST, "studio", "connected"),
+    hostOf(AWAY, "build-box", "reconnecting"),
+    hostOf(STOPPED, "studio", "connected"),
+    hostOf(STEERED, "studio", "connected"),
+  ],
   sessions: {
+    [sessionKey(STOPPED, parent)]: model(parentTurns, parent, "idle"),
+    [sessionKey(STOPPED, NEON.source.sessionId)]: {
+      ...model(stoppedTurns, NEON.source.sessionId, "idle"),
+      queuedTurns: [
+        asPlain(
+          new QueuedTurn({
+            id: TurnId.make("q1"),
+            sessionId: NEON.source.sessionId,
+            prompt: "Then check the error paths",
+            attachments: [],
+            actor: Actor.cases.Client.make({}),
+            queuedAt: at,
+            editedAt: null,
+            approves: true,
+          })
+        ),
+      ],
+    },
+    [sessionKey(STEERED, parent)]: model(parentTurns, parent, "idle"),
+    [sessionKey(STEERED, NEON.source.sessionId)]: model(
+      steeredTurns,
+      NEON.source.sessionId,
+      "working"
+    ),
     [sessionKey(AWAY, parent)]: model(parentTurns, parent, "idle"),
     [sessionKey(AWAY, NEON.source.sessionId)]: model(childTurns, NEON.source.sessionId, "working"),
     [sessionKey(HOST, parent)]: model(parentTurns, parent, "idle"),
@@ -201,6 +261,14 @@ const store = createStore<AppState>(() => ({
   },
 }));
 
+// Nothing answers: the shared-queue and accounts lookups the pane makes come back unsupported.
+standInBridge({
+  request: () =>
+    Promise.resolve({ ok: false, error: { code: "Unsupported", message: "evidence" } }),
+  subscribe: () => () => undefined,
+  onAppEvent: () => () => undefined,
+});
+
 const connection: Connection = {
   store,
   openSession: () => () => {},
@@ -214,13 +282,31 @@ const target = { hostKey: HOST, sessionId: parent };
 
 const awayTarget = { hostKey: AWAY, sessionId: parent };
 
+const stoppedTarget = { hostKey: STOPPED, sessionId: parent };
+
+const steeredTarget = { hostKey: STEERED, sessionId: parent };
+
+// One steer on its way and one the Daemon refused, under the landed one.
+patchSessionUi(uiKey(STEERED, NEON.source.sessionId), () => ({
+  outbox: [
+    { ...steerOutgoing(steeredTurns, "c0", "And note any panics"), status: "sent" },
+    {
+      ...steerOutgoing(steeredTurns, "c0", "Check the fixtures too"),
+      status: "failed",
+      error: "The turn ended before it landed",
+    },
+  ],
+}));
+
 editSubagentDraft(uiKey(HOST, NEON.source.sessionId), "Also check a file that ends mid-token");
 
-const Pane = ({ on }: { readonly on: typeof target }) => (
+const stopped = subagent("sub-neon", "Review the parser split for edge cases", "interrupted", NEON);
+
+const Pane = ({ on, shows = neon }: { readonly on: typeof target; readonly shows?: Subagent }) => (
   <div className="border-hairline rounded-card flex h-[360px] flex-col border">
     <SubagentPane
       shown={{
-        card: subagentCard(viewOf(neon), undefined),
+        card: subagentCard(viewOf(shows), undefined),
         index: 0,
         preview: false,
         follow: false,
@@ -350,6 +436,20 @@ createRoot(root).render(
           <Section label="Output · while neon works on Antigravity, a message queues">
             <div data-testid="evidence-queued">
               <Pane on={target} />
+            </div>
+          </Section>
+          <Section label="Output · stopped with a follow-up queued: paused, Resume and Cancel">
+            <div data-testid="evidence-stopped">
+              <SessionTargetContext.Provider value={stoppedTarget}>
+                <Pane on={stoppedTarget} shows={stopped} />
+              </SessionTargetContext.Provider>
+            </div>
+          </Section>
+          <Section label="Output · a steer landed in its Turn, one on its way, one refused">
+            <div data-testid="evidence-steered">
+              <SessionTargetContext.Provider value={steeredTarget}>
+                <Pane on={steeredTarget} />
+              </SessionTargetContext.Provider>
             </div>
           </Section>
           <Section label="Output · its Host away (reconnecting): dimmed, still, Stop off">

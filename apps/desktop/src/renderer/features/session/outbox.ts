@@ -60,7 +60,7 @@ const steerFields = (sessionId: SessionId, entry: Outbound) =>
 const append = (draft: string, text: string) => (draft.trim() === "" ? text : `${draft}\n${text}`);
 
 /** Dispatch an entry's command; it goes `sent`, or `failed` with the Daemon's reason. */
-const deliver = (hostKey: string, uiKey: string, entry: Outbound, sessionId: SessionId) => {
+export const deliver = (hostKey: string, uiKey: string, entry: Outbound, sessionId: SessionId) => {
   const command =
     entry.kind === "steer"
       ? Commands.Steer(steerFields(sessionId, entry))
@@ -84,7 +84,11 @@ const deliver = (hostKey: string, uiKey: string, entry: Outbound, sessionId: Ses
 };
 
 /** Drops what landed and fails steers whose Turn ended, as the feed changes. */
-const useSettle = (uiKey: string, turns: SessionModel["turns"], outbox: ReadonlyArray<Outbound>) =>
+export const useSettle = (
+  uiKey: string,
+  turns: SessionModel["turns"],
+  outbox: ReadonlyArray<Outbound>
+) =>
   useEffect(() => {
     const next = settleOutbox(outbox, turns);
 
