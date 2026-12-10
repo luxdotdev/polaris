@@ -2,7 +2,14 @@ import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
 import { Schema } from "effect";
 import type { Fetcher } from "../log";
-import { hideFromVisitor, readSession, SESSION_COOKIE } from "./adminSession";
+import {
+  hideFromVisitor,
+  lapsedSession,
+  readSession,
+  SESSION_COOKIE,
+  SESSION_COOKIE_MAX_AGE_S,
+  SESSION_TTL_S,
+} from "./adminSession";
 import {
   DEV_ORIGIN,
   finishSignIn,
@@ -275,6 +282,47 @@ test("the callback checks /v1/me once, signs in an admin and never returns the C
   expect(rejected.status).toBe(404);
   expect(valueOf(rejected, SESSION_COOKIE)).toBeUndefined();
   expect(browser.accounts.lookups).toEqual(["p_admin", "p_member"]);
+});
+
+async function signInReturningTo(browser: ReturnType<typeof setup>, next: string) {
+  const startUrl = `${SITE_ORIGIN}/telemetry/sign-in/start?next=${encodeURIComponent(next)}`;
+  const headers = { origin: SITE_ORIGIN };
+
+  const started = await startSignIn(
+    new Request(startUrl, { method: "POST", headers }),
+    ADDRESS,
+    browser.instance()
+  );
+
+  const authUrl = new URL(started.headers.get("location") ?? "");
+  const callback = browser.accounts.approve(authUrl, "p_admin");
+  const request = callbackRequest(callback, valueOf(started, SIGN_IN_COOKIE));
+
+  return finishSignIn(request, ADDRESS, browser.instance());
+}
+
+test("a lapsed admin signs in again and returns to the dashboard they asked for (ENG-1439)", async () => {
+  const browser = setup();
+  const signedIn = await signInReturningTo(browser, "/telemetry/latency?range=7d");
+  expect(signedIn.headers.get("location")).toBe("/telemetry/latency?range=7d");
+  expect(signedIn.headers.getSetCookie().join()).toContain(
+    `Path=/telemetry; Max-Age=${SESSION_COOKIE_MAX_AGE_S}`
+  );
+
+  const session = valueOf(signedIn, SESSION_COOKIE);
+  const expired = now + SESSION_TTL_S * 1000;
+  expect(await lapsedSession(session, env, expired, browser.instance().store)).toBe(true);
+
+  browser.redis.clear();
+  await signIn(browser, "p_admin");
+  expect(await lapsedSession(session, env, expired, browser.instance().store)).toBe(false);
+});
+
+test("an off-site or non-dashboard return path is dropped at sign-in", async () => {
+  for (const next of ["//evil.example.test/telemetry", "/docs"]) {
+    const signedIn = await signInReturningTo(setup(), next);
+    expect(signedIn.headers.get("location")).toBe("/telemetry");
+  }
 });
 
 test("sign-out clears the browser cookie and revokes all signed sessions across instances", async () => {

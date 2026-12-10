@@ -23,6 +23,9 @@ export const SESSION_COOKIE = "polaris_telemetry_session";
 
 export const SESSION_TTL_S = 12 * 60 * 60;
 
+/** The cookie outlives its session so a lapsed admin is sent to sign-in; `exp` still bounds access. */
+export const SESSION_COOKIE_MAX_AGE_S = 14 * 24 * 60 * 60;
+
 export const SIGN_IN_PATH = "/telemetry/sign-in";
 
 export const START_PATH = `${SIGN_IN_PATH}/start`;
@@ -93,6 +96,7 @@ const SignInPayload = Schema.Struct({
   state: Schema.String,
   verifier: Schema.String,
   expires: Schema.Number,
+  next: Schema.optional(Schema.String),
 });
 
 export const decodePending = Schema.decodeUnknownOption(Schema.fromJsonString(SignInPayload));
@@ -140,13 +144,14 @@ export function issueSession(
   return sign(secret, "session", { p: personId, g: generation, iat, exp: iat + SESSION_TTL_S });
 }
 
-/** Only a signed, unexpired and allowlisted session in the current shared generation is an admin. */
-export async function readSession(
+type Session = typeof SessionPayload.Type;
+
+/** A session cookie this site signed, for an allowlisted person, in the current generation. */
+async function signedSession(
   value: string | undefined,
   env: AdminEnv,
-  now = Date.now(),
-  store: AdminStore | null = adminStore(env)
-): Promise<Admin | null> {
+  store: AdminStore | null
+): Promise<Session | null> {
   const secret = sessionSecret(env);
 
   if (value === undefined || secret === null || store === null) return null;
@@ -156,16 +161,68 @@ export async function readSession(
 
   if (payload === undefined || !parseAllowlist(env).has(payload.p)) return null;
 
+  if (payload.g !== (await store.generation().catch(() => null))) return null;
+
+  return payload;
+}
+
+const wellFormed = (payload: Session, at: number) =>
+  payload.iat <= at + CLOCK_SKEW_S && payload.exp - payload.iat <= SESSION_TTL_S;
+
+/** Only a signed, unexpired and allowlisted session in the current shared generation is an admin. */
+export async function readSession(
+  value: string | undefined,
+  env: AdminEnv,
+  now = Date.now(),
+  store: AdminStore | null = adminStore(env)
+): Promise<Admin | null> {
+  const payload = await signedSession(value, env, store);
   const at = nowSeconds(now);
 
-  const fresh =
-    payload.exp > at &&
-    payload.iat <= at + CLOCK_SKEW_S &&
-    payload.exp - payload.iat <= SESSION_TTL_S;
-
-  if (!fresh || payload.g !== (await store.generation().catch(() => null))) return null;
+  if (payload === null || payload.exp <= at || !wellFormed(payload, at)) return null;
 
   return { personId: payload.p };
+}
+
+/** A session that would still be an admin's but for its age, within the cookie's lifetime. */
+export async function lapsedSession(
+  value: string | undefined,
+  env: AdminEnv,
+  now = Date.now(),
+  store: AdminStore | null = adminStore(env)
+): Promise<boolean> {
+  if (!gateConfigured(env)) return false;
+
+  const payload = await signedSession(value, env, store);
+  const at = nowSeconds(now);
+
+  return (
+    payload !== null &&
+    payload.exp <= at &&
+    at < payload.exp + SESSION_COOKIE_MAX_AGE_S &&
+    wellFormed(payload, at)
+  );
+}
+
+const NEXT_BASE = "https://next.invalid";
+
+const MAX_NEXT_LENGTH = 512;
+
+/** A same-site dashboard path to return to after sign-in, or null for anything else. */
+export function safeNext(value: string | null | undefined): string | null {
+  if (!value || value.length > MAX_NEXT_LENGTH || !value.startsWith("/")) return null;
+
+  if (value.startsWith("//") || value.includes("\\")) return null;
+
+  const url = URL.parse(value, NEXT_BASE);
+
+  if (url === null || url.origin !== NEXT_BASE) return null;
+
+  const path = url.pathname;
+  const dashboard = path === "/telemetry" || path.startsWith("/telemetry/");
+  const gate = path.startsWith(SIGN_IN_PATH) || path.startsWith(SIGN_OUT_PATH);
+
+  return dashboard && !gate ? `${path}${url.search}` : null;
 }
 
 export const cookieHeader = (name: string, value: string, path: string, maxAge: number) =>

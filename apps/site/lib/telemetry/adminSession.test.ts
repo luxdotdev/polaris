@@ -4,7 +4,10 @@ import {
   gateStartupWarning,
   hideFromVisitor,
   issueSession,
+  lapsedSession,
   readSession,
+  safeNext,
+  SESSION_COOKIE_MAX_AGE_S,
   SESSION_TTL_S,
 } from "./adminSession";
 import { adminStore } from "./adminStore";
@@ -130,5 +133,67 @@ describe("the proxy gate", () => {
         store
       )
     ).toBe(false);
+  });
+});
+
+describe("a lapsed session (ENG-1439)", () => {
+  const expired = now + SESSION_TTL_S * 1000;
+
+  test("is one this site signed for an admin, past its 12 hours but within the cookie's life", async () => {
+    expect(await lapsedSession(session, env, now, store)).toBe(false);
+    expect(await lapsedSession(session, env, expired, store)).toBe(true);
+    expect(await hideFromVisitor("/telemetry/latency", session, env, expired, store)).toBe(true);
+
+    const pastCookie = now + (SESSION_TTL_S + SESSION_COOKIE_MAX_AGE_S) * 1000;
+    expect(await lapsedSession(session, env, pastCookie, store)).toBe(false);
+  });
+
+  test("is never a missing, forged, garbage or non-admin cookie, nor one on an unconfigured gate", async () => {
+    const forged = issueSession(
+      key("another-secret-0123456789abcdefghijkl"),
+      "p_admin",
+      generation,
+      now
+    );
+
+    const [body] = session.split(".");
+    const member = issueSession(key(SECRET), "p_member", generation, now);
+    const otherGeneration = issueSession(key(SECRET), "p_admin", "g_revoked", now);
+
+    for (const value of [undefined, "", "garbage", `${body}.`, forged, member, otherGeneration]) {
+      expect(await lapsedSession(value, env, expired, store)).toBe(false);
+    }
+
+    const unconfigured = { ...env, TELEMETRY_ADMIN_PERSON_IDS: "" };
+    expect(await lapsedSession(session, unconfigured, expired, store)).toBe(false);
+  });
+});
+
+describe("the sign-in return path", () => {
+  test("keeps a dashboard path and its query", () => {
+    expect(safeNext("/telemetry")).toBe("/telemetry");
+    expect(safeNext("/telemetry/latency?range=7d")).toBe("/telemetry/latency?range=7d");
+  });
+
+  test("refuses other sites, other pages, the gate itself and path tricks", () => {
+    for (const value of [
+      null,
+      undefined,
+      "",
+      "telemetry",
+      "https://evil.example.test/telemetry",
+      "//evil.example.test/telemetry",
+      "/\\evil.example.test/telemetry",
+      "/\t/evil.example.test/telemetry",
+      "/telemetry/../docs",
+      "/telemetryx",
+      "/docs",
+      "/telemetry/sign-in",
+      "/telemetry/sign-in/start",
+      "/telemetry/sign-out",
+      `/telemetry/${"a".repeat(600)}`,
+    ]) {
+      expect(safeNext(value)).toBeNull();
+    }
   });
 });
