@@ -14,6 +14,7 @@ import {
   planTearPasses,
   schedulesForSource,
   selectTearFiles,
+  unmatchedTearTargets,
 } from "./tear.ts";
 
 describe("Tear model-test selection and CLI arguments", () => {
@@ -74,6 +75,34 @@ describe("Tear model-test selection and CLI arguments", () => {
 
     expect(shard1).toEqual(["a.tear.ts", "sub/c.tear.ts"]);
     expect(shard2).toEqual(["b.tear.ts", "sub/d.tear.ts"]);
+  });
+
+  test("selectTearFiles matches an absolute or ./ path to the same file as its relative path", () => {
+    const cwd = join(tmpdir(), "pkg");
+    const files = ["src/a.tear.ts", "src/sub/b.tear.ts"];
+
+    expect(selectTearFiles(files, [join(cwd, "src/a.tear.ts")], cwd)).toEqual(["src/a.tear.ts"]);
+    expect(selectTearFiles(files, [join(cwd, "src/sub")], cwd)).toEqual(["src/sub/b.tear.ts"]);
+    expect(selectTearFiles(files, ["./src/sub/b.tear.ts"], cwd)).toEqual(["src/sub/b.tear.ts"]);
+  });
+
+  test("unmatchedTearTargets names a selected *.tear.ts that would run no model test", () => {
+    const cwd = join(tmpdir(), "pkg");
+    const files = ["src/a.tear.ts", "src/b.tear.ts"];
+
+    expect(unmatchedTearTargets(files, [join(cwd, "src/a.tear.ts"), "src/b.tear.ts"], cwd)).toEqual(
+      []
+    );
+    expect(unmatchedTearTargets(files, ["--shard=2/2", "src/a.tear.ts"], cwd)).toEqual([]);
+    expect(unmatchedTearTargets(files, ["src/x.test.ts", "src"], cwd)).toEqual([]);
+    expect(unmatchedTearTargets(files, ["src/missing.tear.ts"], cwd)).toEqual([
+      "src/missing.tear.ts",
+    ]);
+    const outside = join(tmpdir(), "other", "src/a.tear.ts");
+    expect(unmatchedTearTargets(files, [outside], cwd)).toEqual([outside]);
+    expect(unmatchedTearTargets(files, ["-t", "x", "src/a.tear.ts"], cwd)).toEqual([
+      "src/a.tear.ts",
+    ]);
   });
 
   test("onlyTearTargets is true only when every positional filter is a *.tear.ts file", () => {
@@ -168,6 +197,30 @@ describe("Tear model-test selection and CLI arguments", () => {
     expect(
       schedulesForSource("// tear-schedules: none\nconst h = host({ scheduler: (a) => a.s });")
     ).toEqual([]);
+  });
+
+  test.each([
+    ["shorthand", "const scheduler = (a) => a.s;\nconst h = host({ open, scheduler });"],
+    ["shorthand last", "const h = host<A, B>({ open: () => ({}), scheduler\n});"],
+    ["async method", "const h = host({ async scheduler(app) { return app.s; } });"],
+    [
+      "after a nested object",
+      'const h = host({ open: () => ({ a: { b: "}" } }), scheduler: (a) => a.s });',
+    ],
+    ["after a template", "const h = host({ name: `x ${`}`}`, scheduler: (a) => a.s });"],
+  ])("schedulesForSource adds a random pass for a host scheduler hook (%s)", (_, source) => {
+    expect(schedulesForSource(source)).toEqual(["random"]);
+  });
+
+  test.each([
+    ["a type member", "interface App { readonly scheduler: Sched }\nconst h = host({ open });"],
+    ["a local binding", "const scheduler: Scheduler = make();\nconst h = host({ open });"],
+    ["a nested key", "const h = host({ open: () => ({ scheduler: s }) });"],
+    ["a string", 'const h = host({ name: "scheduler: random", open });'],
+    ["a regex", "const h = host({ open, check: /scheduler: x/ });"],
+    ["another call", "const o = other({ scheduler: (a) => a.s });\nconst h = host({ open });"],
+  ])("schedulesForSource ignores a scheduler key outside host options (%s)", (_, source) => {
+    expect(schedulesForSource(source)).toEqual([]);
   });
 
   test("planTearPasses adds scheduled passes per strategy and defers to explicit --schedule/--replay/--json", () => {

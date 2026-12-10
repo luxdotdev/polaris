@@ -63,7 +63,6 @@ interface ResumeSnap {
   readonly maxConcurrentRuns: number;
   readonly overlapKind: "none" | "concurrent-subscribe" | "release-then-retain";
   readonly fatalActive: boolean;
-  readonly interruptDisconnectFired: boolean;
   readonly subscribers: ReadonlyArray<SubSnap>;
 }
 
@@ -98,7 +97,6 @@ class ResumeApp {
   tearingDownRuns = 0;
   fatalActive = false;
   lastFatalSeq: number | null = null;
-  interruptDisconnectFired = false;
   nextSubId = 1;
   epoch = 1;
 
@@ -288,10 +286,7 @@ class ResumeApp {
           Queue.failCauseUnsafe(run.queue, Cause.fail(new Disconnected()))
         );
       case "disconnectInterrupt":
-        return this.withActiveRun((run) => {
-          this.interruptDisconnectFired = true;
-          Queue.failCauseUnsafe(run.queue, Cause.interrupt(0));
-        });
+        return this.withActiveRun((run) => Queue.failCauseUnsafe(run.queue, Cause.interrupt(0)));
       case "fatalError":
         return this.withActiveRun((run) =>
           Queue.failCauseUnsafe(run.queue, Cause.fail(new FatalFeedError()))
@@ -310,7 +305,6 @@ class ResumeApp {
       maxConcurrentRuns: this.maxConcurrentRuns,
       overlapKind: this.overlapKind,
       fatalActive: this.fatalActive,
-      interruptDisconnectFired: this.interruptDisconnectFired,
       subscribers: [...this.subscribers.values()].map((s) => ({
         id: s.id,
         status: s.status,

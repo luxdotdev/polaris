@@ -33,6 +33,7 @@ import {
   parseBunArgsForTear,
   runTear,
   selectTearFiles,
+  unmatchedTearTargets,
 } from "./tear.ts";
 import { parseTier, tierFlags } from "./tier.ts";
 
@@ -245,6 +246,15 @@ const runBunTest = async (
   }
 };
 
+const noModelTestsMessage = (targets: ReadonlyArray<string>, tier: string) => {
+  const why =
+    tier === "fast"
+      ? "*.tear.ts model tests run only in the slow tier; drop --tier=fast or pass --tier=slow."
+      : "No *.tear.ts model test in this package matches it, and -t does not select model tests.";
+
+  return `Selected model tests would run 0 trials: ${targets.join(", ")}\n${why}`;
+};
+
 const run = async (requested: ReadonlyArray<string>): Promise<number> => {
   // Quarantine first: in --quarantined mode it drops --tier, whose filter would drop slow files.
   const quarantine = quarantinePlan(requested, process.cwd(), readQuarantine(), currentOs());
@@ -263,6 +273,15 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
     quarantine.mode !== "only" && parsedTier.tier !== "fast"
       ? selectTearFiles(discoverTearFiles(process.cwd()), parsedTier.rest)
       : [];
+
+  const unmatched =
+    quarantine.mode === "only" ? [] : unmatchedTearTargets(tearFiles, parsedTier.rest);
+
+  if (unmatched.length > 0) {
+    console.error(noModelTestsMessage(unmatched, parsedTier.tier));
+
+    return 1;
+  }
 
   const tiered = tieredArgs(quarantine.args, tearFiles.length > 0);
   const args = [...parallelFlags(tiered.args, process.env), ...tiered.args];
