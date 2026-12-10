@@ -42,8 +42,14 @@
     "typecheck": { "dependsOn": ["^typecheck"] },
     "test": {
       "dependsOn": ["^build"],
-      "env": ["POLARIS_PBT_*", "POLARIS_EXPECT_ELEVATED"],
-      "passThroughEnv": ["POLARIS_TEST_PARALLEL", "POLARIS_RELAY_BIN", "CI", "GITHUB_STEP_SUMMARY"]
+      "env": ["POLARIS_PBT_*", "POLARIS_TEAR_*", "PBT_*", "POLARIS_EXPECT_ELEVATED"],
+      "passThroughEnv": [
+        "POLARIS_TEST_PARALLEL",
+        "POLARIS_RELAY_BIN",
+        "TEAR_*",
+        "CI",
+        "GITHUB_STEP_SUMMARY"
+      ]
     },
     "dev": { "cache": false, "persistent": true },
     "bench": {

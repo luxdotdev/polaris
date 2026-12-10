@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 const WATCHDOG = join(import.meta.dir, "watchdog.ts");
+
+const REPO_NODE_MODULES = join(import.meta.dir, "../../node_modules");
 
 const alive = (pid: number) => {
   try {
@@ -247,4 +249,136 @@ describe("the test watchdog", () => {
     expect(home).not.toBe(callerHome);
     expect(home).toMatch(/polaris-test-run-[^/\\]+[/\\]polaris-home$/);
   }, 20_000);
+
+  const tearSuite = (files: Record<string, string>) => {
+    const dir = suite(files);
+
+    symlinkSync(REPO_NODE_MODULES, join(dir, "node_modules"), "junction");
+
+    return dir;
+  };
+
+  const tearModel = (id: string, checkBody: string, openBody = "({ n: 0 })") =>
+    `import { choice, expect, host, knownBug, test } from "@anomaly/tear/mbt";
+const h = host<{ n: number }, { op: "inc" }, number, number>({
+  open: () => ${openBody},
+  act: (app) => ++app.n,
+  observe: (app) => app.n,
+});
+export default test<{ op: "inc" }, { n: number }, { h: typeof h }>({
+  id: ${JSON.stringify(id)},
+  maxSteps: 3,
+  hosts: { h },
+  state: () => ({ n: 0 }),
+  choices: () => [choice({ op: "inc" })],
+  act: (w, a) => { w.state.n += 1; w.hosts.h.send(a); },
+  check: (w) => { ${checkBody} },
+});
+`;
+
+  test("*.tear.ts runs in slow and all tiers, skips fast tier, and passes on knownBug", async () => {
+    const dir = tearSuite({
+      "fast.test.ts": PASSES,
+      "ok.tear.ts": tearModel("ok-model", 'expect(w.snapshots.h, "count").toEqual(w.state.n);'),
+      "masked.tear.ts": tearModel(
+        "masked-model",
+        'if (w.snapshots.h >= 2) knownBug("example-bug", { issue: "ENG-1441" });'
+      ),
+    });
+
+    const env = { POLARIS_TEAR_RUNS: "10" };
+    const fast = await watch(dir, 30, false, ["--tier=fast"], "1", env);
+
+    expect(fast.code).toBe(0);
+    expect(fast.output).not.toContain("ok-model");
+    expect(fast.output).not.toContain("masked-model");
+
+    const slow = await watch(dir, 30, false, ["--tier=slow"], "1", env);
+
+    expect(slow.code).toBe(0);
+    expect(slow.output).toContain("PASS test ok-model");
+    expect(slow.output).toContain("PASS (masked) test masked-model");
+
+    const all = await watch(dir, 30, false, ["--tier=all"], "1", env);
+
+    expect(all.code).toBe(0);
+    expect(all.output).toContain("PASS test ok-model");
+    expect(all.output).toContain("PASS (masked) test masked-model");
+  }, 30_000);
+
+  test("a failing *.tear.ts fails the slow tier even when bun tests pass", async () => {
+    const dir = tearSuite({
+      "ok.test.ts": PASSES,
+      "broken.tear.ts": tearModel(
+        "broken-model",
+        'expect(w.snapshots.h, "always-zero").toEqual(0);'
+      ),
+    });
+
+    const { code, output } = await watch(dir, 30, false, ["--tier=all"], "1", {
+      POLARIS_TEAR_RUNS: "10",
+    });
+
+    expect(code).toBe(1);
+    expect(output).toContain("FAIL test broken-model");
+    expect(output).toContain("always-zero");
+  }, 30_000);
+
+  test("--shard splits *.tear.ts files across shards and isolates POLARIS_HOME", async () => {
+    const dir = tearSuite({
+      "a.tear.ts": tearModel(
+        "shard-a",
+        'expect(w.snapshots.h, "count").toEqual(w.state.n);',
+        '(() => { require("node:fs").writeFileSync("tear-home.txt", process.env.POLARIS_HOME ?? ""); return { n: 0 }; })()'
+      ),
+      "b.tear.ts": tearModel("shard-b", 'expect(w.snapshots.h, "count").toEqual(w.state.n);'),
+    });
+
+    const callerHome = join(dir, "real-home");
+    const env = { POLARIS_TEAR_RUNS: "5", POLARIS_HOME: callerHome };
+
+    const s1 = await watch(dir, 30, false, ["--tier=slow", "--shard=1/2"], "1", env);
+
+    expect(s1.code).toBe(0);
+    expect(s1.output).toContain("PASS test shard-a");
+    expect(s1.output).not.toContain("shard-b");
+
+    const home = readFileSync(join(dir, "tear-home.txt"), "utf8");
+
+    expect(home).not.toBe(callerHome);
+    expect(home).toMatch(/polaris-tear-run-[^/\\]+[/\\]polaris-home$/);
+
+    const s2 = await watch(dir, 30, false, ["--tier=slow", "--shard=2/2"], "1", env);
+
+    expect(s2.code).toBe(0);
+    expect(s2.output).toContain("PASS test shard-b");
+    expect(s2.output).not.toContain("shard-a");
+  }, 30_000);
+
+  test("a hung *.tear.ts trips the stall watchdog and exits non-zero", async () => {
+    const dir = tearSuite({
+      "hang.tear.ts": `import { choice, host, test } from "@anomaly/tear/mbt";
+const h = host<{ n: number }, { op: "hang" }, number, number>({
+  open: () => ({ n: 0 }),
+  act: () => new Promise<number>(() => {}),
+  observe: (app) => app.n,
+});
+export default test<{ op: "hang" }, undefined, { h: typeof h }>({
+  id: "hang-model",
+  maxSteps: 2,
+  hosts: { h },
+  choices: () => [choice({ op: "hang" })],
+  act: (w, a) => { w.hosts.h.send(a); },
+});
+`,
+    });
+
+    const { code, output } = await watch(dir, 1, false, ["--tier=slow"], "1", {
+      POLARIS_TEAR_RUNS: "5",
+      TEAR_CALL_TIMEOUT_MS: "15000",
+    });
+
+    expect(code).toBe(1);
+    expect(output).toContain("tear test stalled: no output for 1s, in hang.tear.ts");
+  }, 30_000);
 });
