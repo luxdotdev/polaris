@@ -480,7 +480,7 @@ A shell, or another command, that the Daemon runs on a Host in a pseudo-terminal
 _Avoid_: Console, PTY (that is how it runs)
 
 **Shell Integration**:
-What Polaris adds to a Terminal's shell when it starts so the shell tells Polaris where each prompt begins and ends and what is typed at it; the user can turn it off for a Host.
+What Polaris adds to a Terminal's shell when it starts so the shell tells Polaris where each prompt begins and ends and what is typed at it, and inserts the Command Completion the user picks; the user can turn it off for a Host.
 
 **Command Completion**:
 The subcommands, options and arguments a Terminal offers for the command being typed at a shell prompt, inserted only when the user picks one.
