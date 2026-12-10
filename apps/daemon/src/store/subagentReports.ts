@@ -2,6 +2,8 @@ import { type DomainEvent, SessionId, Turn, TurnItem, TurnTrigger } from "@polar
 import { createHash } from "node:crypto";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { framedCallTexts } from "../cli/mcpGateway/callFrames.ts";
+import { GATEWAY_NAME, GATEWAY_TOOLS, parseTarget } from "../cli/mcpGateway/file.ts";
 import { storeError } from "./errors.ts";
 import { json } from "./json.ts";
 
@@ -68,11 +70,42 @@ const reportToolNames = new Set([
   "mcp__polaris__subagent",
 ]);
 
-const reportsTool = (item: Extract<TurnItem, { _tag: "ToolCall" }>) => {
-  if (item.mcp != null)
-    return item.mcp.tool === "subagent" && /^polaris(?:_\d+)?$/.test(item.mcp.server);
+const gatewayCallName = `mcp_${GATEWAY_NAME}_${GATEWAY_TOOLS.call}`;
 
-  return reportToolNames.has(item.name) || (item.title != null && reportToolNames.has(item.title));
+const isReportTarget = (server: string, tool: string) =>
+  tool === "subagent" && /^polaris(?:_\d+)?$/.test(server);
+
+type ToolCall = Extract<TurnItem, { _tag: "ToolCall" }>;
+
+const reportToolKind = ({ mcp, name, title }: ToolCall) => {
+  if (mcp != null) {
+    if (mcp.server === GATEWAY_NAME && mcp.tool === GATEWAY_TOOLS.call) return "gateway";
+
+    return isReportTarget(mcp.server, mcp.tool) ? "direct" : null;
+  }
+
+  if (name === gatewayCallName || title === `Run ${gatewayCallName}`) return "gateway";
+
+  return reportToolNames.has(name) || (title != null && reportToolNames.has(title))
+    ? "direct"
+    : null;
+};
+
+const decodeGatewayCalls = Schema.decodeUnknownOption(
+  Schema.Struct({ calls: Schema.NonEmptyArray(Schema.Struct({ tool: Schema.String })) })
+);
+
+const gatewayReportTexts = (item: ToolCall, texts: ReadonlyArray<string>) => {
+  const args = decodeGatewayCalls(item.input);
+
+  if (Option.isNone(args)) return [];
+  const tools = args.value.calls.map(({ tool }) => tool);
+
+  return framedCallTexts(tools, texts).flatMap((frame, index) => {
+    const target = parseTarget(tools[index]!);
+
+    return target !== null && isReportTarget(target.server, target.tool) ? frame : [];
+  });
 };
 
 const matches = (text: string, length: number, expected: string) => {
@@ -90,15 +123,20 @@ export const confirmForegroundReports = (
   if (
     subagentId !== null ||
     !TurnItem.guards.ToolCall(item) ||
-    !reportsTool(item) ||
     (item.status !== "completed" && item.status !== "failed")
   )
     return Effect.void;
 
+  const kind = reportToolKind(item);
+
+  if (kind === null) return Effect.void;
   const parsed = decodeJson(item.output);
 
   if (Option.isNone(parsed)) return Effect.void;
-  const texts = outputTexts(parsed.value);
+  const output = outputTexts(parsed.value);
+  const texts = kind === "direct" ? output : gatewayReportTexts(item, output);
+
+  if (texts.length === 0) return Effect.void;
 
   return Effect.gen(function* () {
     const rows = yield* sql<{

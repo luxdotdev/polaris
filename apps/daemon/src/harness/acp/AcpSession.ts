@@ -211,6 +211,7 @@ export const openSession = (
 
     let configOptions: ReadonlyArray<P.ConfigOption> = [];
     let modes: P.ModeState | null = null;
+    const legacyModeReports = new Set<(modeId: string) => void>();
     let permissionMode = options.permissionMode;
     let activeTurn: TurnId | null = null;
     let committedPermissionMode: TurnDelivery["permissionMode"] | undefined;
@@ -239,6 +240,8 @@ export const openSession = (
           configOptions = configOptions.map((o) =>
             isModeConfig(o) ? { ...o, currentValue: modeId } : o
           );
+
+        for (const listener of legacyModeReports) listener(modeId);
       },
       onConfigOptions: observeConfigOptions,
     });
@@ -643,6 +646,11 @@ export const openSession = (
       setConfig,
       rememberLegacyMode: (id) =>
         translator.update(null, { sessionUpdate: "current_mode_update", currentModeId: id }),
+      observeLegacyMode: (listener) => {
+        legacyModeReports.add(listener);
+
+        return () => void legacyModeReports.delete(listener);
+      },
     });
 
     const applyPermissionMode = Effect.suspend(() => nativeMode.apply(permissionMode, agent));

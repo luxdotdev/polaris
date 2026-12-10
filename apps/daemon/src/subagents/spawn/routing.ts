@@ -201,7 +201,7 @@ const checkFollowUp = (registry: HarnessRegistry["Service"] | undefined) =>
     const driver = found.value;
 
     if (driver.capabilities.refusedModes?.[child.permissionMode] === undefined) return;
-    const supported = highestSupported(driver, capPermission(child.permissionMode, parentMode));
+    const supported = highestSupported(driver, parentMode);
 
     return yield* rejection(
       "E-SUBAGENT-PERMISSION",

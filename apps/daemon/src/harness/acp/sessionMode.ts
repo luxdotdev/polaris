@@ -1,5 +1,5 @@
 import type { PermissionMode } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Latch } from "effect";
 import type { HarnessError } from "../HarnessDriver.ts";
 import type { AgentConnection } from "./AgentConnection.ts";
 import { type AcpHarness, modeFor } from "./harnesses.ts";
@@ -19,6 +19,12 @@ interface ModeOptions {
     readonly value: string;
   }) => Effect.Effect<void, HarnessError>;
   readonly rememberLegacyMode: (id: string) => void;
+  readonly observeLegacyMode: (listener: (modeId: string) => void) => () => void;
+}
+
+interface ModeAgent {
+  readonly conn: AgentConnection;
+  readonly sessionId: string;
 }
 
 export const isModeConfig = (o: P.ConfigOption) => o.category === "mode" && o.type === "select";
@@ -62,10 +68,34 @@ export const sessionMode = (options: ModeOptions) => {
     return id !== null && id === current ? null : unconfirmed(mode);
   };
 
-  const change = Effect.fnUntraced(function* (
+  const changeLegacy = Effect.fnUntraced(function* (
     mode: PermissionMode,
-    { conn, sessionId }: { readonly conn: AgentConnection; readonly sessionId: string }
+    modeId: string,
+    { conn, sessionId }: ModeAgent
   ) {
+    const request = conn.request("session/set_mode", { sessionId, modeId });
+
+    if (required(mode)) {
+      const confirmed = yield* Latch.make();
+
+      return yield* Effect.acquireUseRelease(
+        Effect.sync(() =>
+          options.observeLegacyMode((reported) => {
+            if (reported === modeId) confirmed.openUnsafe();
+            else confirmed.closeUnsafe();
+          })
+        ),
+        () => request.pipe(Effect.andThen(confirmed.await)),
+        (unsubscribe) => Effect.sync(unsubscribe)
+      );
+    }
+
+    yield* request;
+
+    if (!capped) options.rememberLegacyMode(modeId);
+  });
+
+  const change = Effect.fnUntraced(function* (mode: PermissionMode, agent: ModeAgent) {
     const { id, current, configId } = selected(mode);
 
     if (id === null) {
@@ -89,13 +119,10 @@ export const sessionMode = (options: ModeOptions) => {
       return;
     }
 
-    yield* conn.request("session/set_mode", { sessionId, modeId: id });
-
-    // An empty legacy response does not report the current mode. Capped Sessions use the agent update.
-    if (!capped) options.rememberLegacyMode(id);
+    yield* changeLegacy(mode, id, agent);
   });
 
-  const apply = (mode: PermissionMode, agent: Parameters<typeof change>[1]) => {
+  const apply = (mode: PermissionMode, agent: ModeAgent) => {
     const changed = change(mode, agent);
 
     return required(mode)

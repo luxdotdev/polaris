@@ -299,6 +299,45 @@ test("MCP refuses a follow-up in an unsupported capped mode before recording a T
   );
 });
 
+test("MCP suggests a supported mode up to the parent's cap without raising the Subagent", () => {
+  const { composition, start } = setup({
+    mode: "supervised",
+    antigravityRefusedModes: { plan: "This Harness does not support plan" },
+  });
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+        const result = yield* call(client, { start: [task] });
+        const { name, sessionId } = started(result.structuredContent).started[0];
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        yield* setMode(parent, "plan");
+        yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
+        yield* setMode(parent, "supervised");
+
+        const args = { send: { to: name, message: "Review the result" } };
+        const denied = yield* call(client, args);
+        expect(denied.isError).toBe(true);
+        expect(text(denied)).toContain(
+          `Ask the user to set ${name}'s permission mode to supervised`
+        );
+        const store = yield* EventStore;
+        expect((yield* store.model).sessions.get(sessionId)?.session).toMatchObject({
+          permissionMode: "plan",
+          turnCount: 1,
+        });
+
+        yield* setMode(sessionId, "supervised");
+        expect(text(yield* call(client, args))).toContain(`Sent to ${name}.`);
+        yield* waitUntil(
+          () => antigravity.latest(sessionId)?.turns[0]?.prompt === args.send.message
+        );
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
 test("a Subagent whose Harness cannot enforce the cap stops and cannot run again in that mode", () => {
   const refusal = "This Harness does not support plan";
 
