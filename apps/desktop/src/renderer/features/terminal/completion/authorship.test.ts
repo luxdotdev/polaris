@@ -395,6 +395,26 @@ describe("authorship restarts on an emptied signed prompt", () => {
     expect(h.names()).toContain("main");
   });
 
+  test("keys typed before the emptied line echoes still count as the user's", async () => {
+    const h = harness();
+
+    h.prompt();
+    h.type("\x1b[A", "git log --oneline");
+    h.completion.noteKeystroke();
+    h.completion.noteInput("\x15");
+
+    for (const ch of "git checkout ma") {
+      h.completion.noteKeystroke();
+      h.completion.noteInput(ch);
+    }
+
+    h.show("");
+    h.show("git checkout ma");
+    await h.settle();
+
+    expect(h.names()).toContain("main");
+  });
+
   test("an emptied unsigned prompt stays fail-closed", async () => {
     const h = harness();
 

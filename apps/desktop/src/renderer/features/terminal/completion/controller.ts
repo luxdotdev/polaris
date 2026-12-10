@@ -345,16 +345,20 @@ const createAuthorship = () => {
 
       seen = caret;
 
-      if (consumed > 0) {
-        pending.splice(0, consumed);
-      } else if (promptSigned && caret.text === "" && caret.cursor === 0) {
-        // An emptied line on a signed prompt starts over as a fresh one (ADR 0143, E5).
-        origin = "signedPrompt";
-        pending = [];
-      } else {
-        origin = "unknown";
-        pending = [];
+      if (consumed > 0) pending.splice(0, consumed);
+
+      if (consumed > 0 && origin !== "unknown") return;
+
+      if (promptSigned && caret.text === "" && caret.cursor === 0) {
+        // An emptied signed prompt starts over; keys not yet echoed replay from "" (ADR 0143, E5).
+        origin = pending.length > 0 ? "userInput" : "signedPrompt";
+
+        return;
       }
+
+      origin = "unknown";
+
+      if (consumed <= 0) pending = [];
     },
     keystroke(reading: PromptReading) {
       if (origin !== "signedPrompt") return;
@@ -367,7 +371,8 @@ const createAuthorship = () => {
       acceptRedraw = "waiting";
     },
     input(data: string) {
-      if (origin !== "userInput") return;
+      // An unknown line on a signed prompt still tracks keys, for a restart at an empty line.
+      if (origin === "signedPrompt" || (origin === "unknown" && !promptSigned)) return;
 
       for (const edit of parseInputEdits(data)) {
         if (pending.length === 0 && seen !== null && isNoOpAt(edit, seen)) continue;

@@ -83,9 +83,10 @@ A Host generator also requires that the user wrote the line (E5). After an authe
 must match the exact edits their keys or an accept could produce. Any other change, such as ↑
 history recall, the shell's own completion or background output, makes the line's author unknown.
 When a prompt that began at an authenticated `133;B` reads as empty again, authorship restarts as
-if the prompt were fresh, so clearing a recalled line and typing re-enables Host generators. The
-same rules then apply: text that appears before a keystroke, or that no edit explains, stays
-unknown. A prompt that never had an authenticated `133;B` does not restart.
+if the prompt were fresh, so clearing a recalled line and typing re-enables Host generators. Keys
+typed since the previous reading, which the shell may not have echoed yet, replay from the empty
+line. The same rules then apply: text that appears before a keystroke, or that no edit explains,
+stays unknown. A prompt that never had an authenticated `133;B` does not restart.
 
 An accept request carries the same nonce, and the shell drops a request whose nonce is not its
 own, so bytes a program manages to feed into the PTY's input cannot edit the line. Pasted bytes
