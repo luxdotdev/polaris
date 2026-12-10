@@ -56,20 +56,22 @@ const setDraft = (key: string, draft: CommentDraft | null) =>
     return { drafts: next };
   });
 
-/** Opens a draft at `anchor`; one already there keeps its text. */
+/** Opens a draft at `anchor`; one already there keeps its text, and stays busy while posting. */
 export const openCommentDraft = (hostKey: string, sessionId: string, anchor: DraftAnchor) => {
   const key = sessionKey(hostKey, sessionId);
   const current = drafts.getState().drafts[key];
   const same = current !== undefined && JSON.stringify(current.anchor) === JSON.stringify(anchor);
 
+  if (same && current.busy) return;
   setDraft(key, { anchor, text: same ? current.text : "", busy: false, error: null });
 };
 
+/** An edit while posting makes a new draft: the post in flight no longer closes or patches it. */
 export const editCommentDraft = (hostKey: string, sessionId: string, text: string) => {
   const key = sessionKey(hostKey, sessionId);
   const current = drafts.getState().drafts[key];
 
-  if (current !== undefined) setDraft(key, { ...current, text, error: null });
+  if (current !== undefined) setDraft(key, { ...current, text, busy: false, error: null });
 };
 
 export const discardCommentDraft = (hostKey: string, sessionId: string) =>
@@ -126,10 +128,15 @@ export const postCommentDraft = async (hostKey: string, sessionId: string): Prom
 
   if (draft === undefined || draft.busy || draft.text.trim() === "")
     return { ok: false, message: "Write a comment first" };
-  setDraft(key, { ...draft, busy: true, error: null });
+  const posting: CommentDraft = { ...draft, busy: true, error: null };
+
+  setDraft(key, posting);
   const done = await addComment(hostKey, sessionId, draft.anchor, draft.text);
 
-  setDraft(key, done.ok ? null : { ...draft, busy: false, error: done.message });
+  // Only the draft this post sent: one reopened, edited or discarded since is left as it is.
+  if (drafts.getState().drafts[key] === posting) {
+    setDraft(key, done.ok ? null : { ...draft, busy: false, error: done.message });
+  }
 
   return done;
 };

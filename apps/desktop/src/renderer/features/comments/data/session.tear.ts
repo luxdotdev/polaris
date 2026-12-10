@@ -2,7 +2,7 @@ import "../../../test/dom.testing.ts";
 import { act as reactAct, cleanup, render } from "@testing-library/react";
 import { Predicate } from "effect";
 import { createElement, useEffect } from "react";
-import { choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { RequestOutput, Result } from "../../../../shared/api.ts";
 import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
@@ -253,46 +253,22 @@ const sessionCommentsHost = host<SessionCommentsApp, Act, Reply, Snap>({
 interface State {
   unsubmittedDraft: { readonly line: number; readonly text: string } | null;
   discarded: boolean;
-  inFlightPosts: number;
-  stalePostOk: boolean;
-  stalePostFail: boolean;
-  reopenedInFlight: boolean;
 }
 
 const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
   state.discarded = false;
 
-  if (r.sameLine && (r.wasBusy || state.inFlightPosts > 0)) state.reopenedInFlight = true;
-
   if (!r.sameLine) {
     state.unsubmittedDraft = { line: r.line, text: "" };
-    state.stalePostOk = false;
-    state.stalePostFail = false;
   }
-};
-
-const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
-  state.inFlightPosts = Math.max(0, state.inFlightPosts - 1);
-
-  if (r.ok && state.unsubmittedDraft !== null) state.stalePostOk = true;
-
-  if (!r.ok && (state.unsubmittedDraft !== null || state.discarded)) state.stalePostFail = true;
 };
 
 const checkUnsubmittedDraft = (state: State, snap: Snap) => {
   if (state.unsubmittedDraft === null) return;
 
-  if (snap.draft === null && state.stalePostOk) {
-    knownBug("session-post-closes-wrong-draft", { issue: "ENG-1441" });
-  }
-
   expect(snap.draft !== null, "only-submitted-draft-closes").toEqual(true);
 
   if (snap.draft !== null) {
-    if (snap.draft.text !== state.unsubmittedDraft.text && state.stalePostFail) {
-      knownBug("session-post-overwrites-draft", { issue: "ENG-1441" });
-    }
-
     expect(snap.draft.text, "stale-post-does-not-overwrite-draft").toEqual(
       state.unsubmittedDraft.text
     );
@@ -307,10 +283,6 @@ export default test<Act, State, { session: typeof sessionCommentsHost }>({
   state: () => ({
     unsubmittedDraft: null,
     discarded: false,
-    inFlightPosts: 0,
-    stalePostOk: false,
-    stalePostFail: false,
-    reopenedInFlight: false,
   }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.session;
@@ -349,27 +321,19 @@ export default test<Act, State, { session: typeof sessionCommentsHost }>({
         if (r.text !== null) {
           w.state.discarded = false;
           w.state.unsubmittedDraft = { line: w.snapshots.session.draft?.line ?? 12, text: r.text };
-          w.state.stalePostOk = false;
-          w.state.stalePostFail = false;
         }
 
         return;
       case "discarded":
         w.state.unsubmittedDraft = null;
         w.state.discarded = true;
-        w.state.stalePostFail = false;
 
         return;
       case "posted":
         if (r.id !== null) {
           w.state.unsubmittedDraft = null;
           w.state.discarded = false;
-          w.state.inFlightPosts += 1;
         }
-
-        return;
-      case "answered":
-        applyAnswered(w.state, r);
 
         return;
       default:
@@ -382,15 +346,7 @@ export default test<Act, State, { session: typeof sessionCommentsHost }>({
     checkUnsubmittedDraft(w.state, snap);
 
     if (w.state.discarded) {
-      if (snap.draft !== null && w.state.stalePostFail) {
-        knownBug("session-post-resurrects-discarded", { issue: "ENG-1441" });
-      }
-
       expect(snap.draft, "failed-post-does-not-resurrect-discarded").toEqual(null);
-    }
-
-    if (snap.duplicateBodies.length > 0 && w.state.reopenedInFlight) {
-      knownBug("session-open-draft-resets-busy", { issue: "ENG-1441" });
     }
 
     expect(snap.duplicateBodies.length, "draft-sent-at-most-once").toEqual(0);
