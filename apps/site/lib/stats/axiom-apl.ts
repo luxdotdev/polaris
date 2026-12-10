@@ -47,14 +47,18 @@ const reportEligibility = (floor: number): ReadonlyArray<string> =>
         `| extend eligible = isnotnull(thirdDay) and todatetime(day) >= ageDay and todatetime(day) >= thirdDay`,
       ];
 
-const reports = (dataset: string, window: DayWindow, { floor, origin }: StatsOptions) => [
+const reportRows = (dataset: string, window: DayWindow, { floor, origin }: StatsOptions) => [
   ...(floor === 0 ? [] : [eligibility(dataset)]),
   statement("ReportRows", [
     datasetRef(dataset),
     `| where ${daemonsOf(origin)} and ${timeOf(window)}`,
     `| extend day = ${reportDay}, host = tostring(${aplColumn("installationId")})`,
   ]),
-  statement("Reports", ["ReportRows", ...reportEligibility(floor)]),
+];
+
+const reports = (dataset: string, window: DayWindow, options: StatsOptions) => [
+  ...reportRows(dataset, window, options),
+  statement("Reports", ["ReportRows", ...reportEligibility(options.floor)]),
 ];
 
 const modelVariants = TELEMETRY_MODELS.filter((model) => modelKey(model) !== model);
@@ -177,15 +181,45 @@ const environmentMix = (floor: number) =>
     '| extend secondary = ""',
   ].join("\n");
 
-export const countsApl = (dataset: string, window: DayWindow, options: StatsOptions): string =>
+const publicHarnessReach = (floor: number) =>
   [
-    ...reports(dataset, window, options),
-    usage,
-    support,
-    `Support | union (${activeUsage}), (${winners("model", "preference")}), (${winners("harness", "harnessMix")}), (${harnessReach(options.floor)}), (${environmentMix(options.floor)})`,
-    "| project day, metric, label, secondary, hosts",
-    `| limit ${ROW_LIMIT}`,
+    "Usage",
+    `| extend label = iff(eligible, harness, ${quote(OTHER)})`,
+    "| summarize by day, host, label, eligible",
+    "| summarize members = make_set(host), total = count(), supported = countif(eligible) by day, label",
+    `| extend label = iff(supported >= ${floor}, label, ${quote(OTHER)}), truncated = array_length(members) != total`,
+    "| mv-expand members",
+    "| summarize truncations = countif(truncated) by day, host = tostring(members), label",
+    "| summarize hosts = count(), truncations = sum(truncations) by day, label",
+    // A count outside the row schema fails the snapshot rather than silently undercounting.
+    '| extend hosts = iff(truncations > 0, -1, hosts), metric = "harnessReach", secondary = ""',
   ].join("\n");
+
+const countOutput = ["| project day, metric, label, secondary, hosts", `| limit ${ROW_LIMIT}`];
+
+export const countQueries = (dataset: string, window: DayWindow, options: StatsOptions) => {
+  const { floor } = options;
+  const usageSource = [...reports(dataset, window, options), usage];
+  const preference = winners("model", "preference");
+  const harnessMix = winners("harness", "harnessMix");
+  const environment = environmentMix(floor);
+
+  if (floor === 0) {
+    const union = `Support | union (${activeUsage}), (${preference}), (${harnessMix}), (${harnessReach(floor)}), (${environment})`;
+
+    return [{ name: "combined", apl: [...usageSource, support, union, ...countOutput].join("\n") }];
+  }
+
+  // Axiom cannot reuse a let that depends on a join within the same request.
+  return [
+    { name: "support", stages: [...usageSource, support, "Support"] },
+    { name: "active", stages: [...usageSource, activeUsage] },
+    { name: "preference", stages: [...usageSource, preference] },
+    { name: "harnessMix", stages: [...usageSource, harnessMix] },
+    { name: "harnessReach", stages: [...usageSource, publicHarnessReach(floor)] },
+    { name: "environment", stages: [...reportRows(dataset, window, options), environment] },
+  ].map(({ name, stages }) => ({ name, apl: [...stages, ...countOutput].join("\n") }));
+};
 
 /** Keep range headline counts distinct over the whole range, not the sum of daily counts. */
 export const rangeHostsApl = (
