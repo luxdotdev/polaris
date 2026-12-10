@@ -1,0 +1,65 @@
+/** Shape-based redaction for the Send Log, after known secrets are masked: credentials nobody declared. */
+import { Option, Predicate, Schema } from "effect";
+import { redactText, sensitive } from "../traces/redact.ts";
+
+const REDACTED = "[redacted]";
+
+type Json = typeof Schema.Json.Type;
+
+const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+const isObject = (value: Json): value is { readonly [key: string]: Json } =>
+  Predicate.isObject(value) && !Array.isArray(value);
+
+/** Values under credential keys become the marker; every other string goes through redactText. */
+const scrubJson = (value: Json): Json => {
+  if (Predicate.isString(value)) return redactText(value);
+
+  if (Array.isArray(value)) return value.map(scrubJson);
+
+  if (!isObject(value)) return value;
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [
+      key,
+      sensitive(key) && child !== null && child !== "" ? REDACTED : scrubJson(child),
+    ])
+  );
+};
+
+/** A body with credential-shaped values redacted; JSON stays valid JSON. */
+export const scrubBody = (body: string): string =>
+  parseJson(body).pipe(
+    Option.map((parsed) => {
+      const scrubbed = scrubJson(parsed);
+
+      return JSON.stringify(scrubbed) === JSON.stringify(parsed) ? body : JSON.stringify(scrubbed);
+    }),
+    Option.getOrElse(() => redactText(body))
+  );
+
+const decoded = (segment: string) => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+};
+
+const tokenSegment = (segment: string) =>
+  redactText(segment) !== segment || redactText(decoded(segment)) !== decoded(segment);
+
+/** A URL path (or whole URL) whose segments that look like credentials are replaced whole. */
+export const scrubPath = (url: string): string => {
+  const end = url.search(/[?#]/);
+  const head = end < 0 ? url : url.slice(0, end);
+  const origin = /^[a-z][a-z\d+.-]*:\/\/[^/]*/i.exec(head)?.[0] ?? "";
+
+  const path = head
+    .slice(origin.length)
+    .split("/")
+    .map((segment) => (tokenSegment(segment) ? REDACTED : segment))
+    .join("/");
+
+  return `${origin}${path}${end < 0 ? "" : url.slice(end)}`;
+};

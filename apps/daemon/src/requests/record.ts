@@ -12,12 +12,15 @@ import { Option, Schema } from "effect";
 import { redactDeep } from "../secrets/redaction.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
+import { scrubBody, scrubPath } from "./scrub.ts";
 import type { WireResponse } from "./transmit.ts";
 
 export interface Masker {
   readonly text: (text: string) => string;
   readonly url: (url: string) => string;
   readonly headers: (headers: ReadonlyArray<HttpHeader>) => HttpHeader[];
+  /** A URL path, with segments that look like credentials replaced. */
+  readonly path: (path: string) => string;
   /** A body: its text masked, and, when it is JSON, its decoded strings too. */
   readonly body: (body: string) => string;
 }
@@ -146,17 +149,19 @@ export const masker = (secrets: ReadonlyArray<string>): Masker => {
 
         return JSON.stringify(deep) === JSON.stringify(parsed) ? masked : JSON.stringify(deep);
       }),
-      Option.getOrElse(() => masked)
+      Option.getOrElse(() => masked),
+      scrubBody
     );
   };
 
   return {
     text,
-    url: (url) => redactUrls(text(url)),
+    url: (url) => redactUrls(scrubPath(text(url))),
+    path: (path) => scrubPath(text(path)),
     headers: (headers) =>
       headers.map(({ name, value }) => ({
-        name: text(name),
-        value: sensitive(name) && value !== "" ? MASK : text(value),
+        name: redactText(text(name)),
+        value: sensitive(name) && value !== "" ? MASK : redactText(text(value)),
       })),
     body,
   };
@@ -192,7 +197,7 @@ const responseFields = (response: WireResponse | undefined, mask: Masker) => {
 
   return {
     status: response.status,
-    statusText: mask.text(response.statusText),
+    statusText: redactText(mask.text(response.statusText)),
     responseHeaders: mask.headers(response.headers),
     responseBody: mask.body(response.body),
     ...(response.truncated ? { responseBytes: response.bytes } : undefined),

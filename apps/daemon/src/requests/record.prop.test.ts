@@ -343,3 +343,37 @@ test("record-escape-heavy-secret-still-masked-in-whole-value-forms", () => {
 
   for (const echo of echoes) expect(mask.body(`<${echo}>`), echo).toBe(`<${MASK}>`);
 });
+
+test("record-undeclared-credentials-redacted-by-shape (V-207, V-236)", () => {
+  const ghp = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+  const live = "sk_live_51Habcdefghijklmnop";
+  const google = "AIzaSyA1234567890abcdefghijklmnopqrstu";
+  const pat = "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz";
+
+  const record = sendRecord(
+    {
+      ...baseFacts(),
+      url: `https://api.test/v1/${ghp}/repos?page=2`,
+      headers: [{ name: "X-Debug", value: `key ${live}` }],
+      body: JSON.stringify({ access_token: "at-0123456789abcdef", note: `use ${google}` }),
+      response: {
+        ...baseFacts().response!,
+        headers: [{ name: "X-Echo", value: pat }],
+        body: `{"refresh_token":"rt-0123456789abcdef","n":1}\n{"k":"${live}"}`,
+      },
+    },
+    masker([])
+  );
+
+  const stored = JSON.stringify(record);
+
+  for (const leak of [ghp, live, google, pat, "at-0123456789abcdef", "rt-0123456789abcdef"])
+    expect(stored, leak).not.toContain(leak);
+
+  expect(record.url).toBe("https://api.test/v1/[redacted]/repos?page=2");
+  expect(JSON.parse(record.requestBody!)).toEqual({
+    access_token: "[redacted]",
+    note: "use [redacted]",
+  });
+  expect(stored).toContain("page=2");
+});
