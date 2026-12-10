@@ -221,9 +221,10 @@ export const openPolaris = Effect.fn("openPolaris")(function* (
     return link === undefined ? Effect.fail(new UnknownHost({ hostId })) : Effect.succeed(link);
   };
 
-  const dispatch = (hostId: string, command: Command, id: string = randomId()) =>
+  // Each run of the Effect is a new command unless the caller fixed its id; a retry keeps it.
+  const dispatch = (hostId: string, command: Command, id?: string) =>
     Effect.flatMap(linkOf(hostId), (link) => {
-      const commandId = CommandId.make(id);
+      const commandId = CommandId.make(id ?? randomId());
 
       // A retried commandId is applied once, so a dispatch lost with its connection is resent.
       return link
