@@ -76,16 +76,19 @@ pub enum Effect {
     Away { host: Address, timer: u64, wait_ms: u64 },
 }
 
-/// The slices one push carries, by host address; past six, those with work or Needs You win.
-fn merge(slots: &BTreeMap<Address, Slot>) -> Vec<String> {
+/// The slices one push carries, by host address; past six, the alerting host's, then those
+/// with work or Needs You win.
+fn merge(slots: &BTreeMap<Address, Slot>, alerting: Option<Address>) -> Vec<String> {
     if slots.len() <= MAX_LIVE_HOSTS {
         return slots.values().map(|slot| slot.slice.clone()).collect();
     }
 
-    let working = slots.iter().filter(|(_, slot)| slot.active);
-    let resting = slots.iter().filter(|(_, slot)| !slot.active);
+    let first = slots.iter().filter(|(host, _)| Some(**host) == alerting);
+    let others = slots.iter().filter(|(host, _)| Some(**host) != alerting);
+    let working = others.clone().filter(|(_, slot)| slot.active);
+    let resting = others.filter(|(_, slot)| !slot.active);
     let kept: HashSet<&Address> =
-        working.chain(resting).take(MAX_LIVE_HOSTS).map(|(host, _)| host).collect();
+        first.chain(working).chain(resting).take(MAX_LIVE_HOSTS).map(|(host, _)| host).collect();
 
     slots
         .iter()
@@ -160,7 +163,11 @@ impl Activities {
         activity.slots.insert(put.host, Slot { slice, active: put.active });
         self.keys_of.entry(put.host).or_default().insert(key.clone());
 
-        if put.alert { self.send(&key, true, now_ms) } else { self.schedule(&key, now_ms) }
+        if put.alert {
+            self.send(&key, Some(put.host), now_ms)
+        } else {
+            self.schedule(&key, now_ms)
+        }
     }
 
     /// Whether `host` may hold a slice in the activity at `key`, new or not.
@@ -249,7 +256,7 @@ impl Activities {
         let due = activity.last_sent + self.limits.interval_ms;
 
         if due <= now_ms {
-            return self.send(key, false, now_ms);
+            return self.send(key, None, now_ms);
         }
 
         activity.timer = Some(timer);
@@ -257,7 +264,8 @@ impl Activities {
         Some(Effect::Timer { key: key.clone(), id: activity.id, timer, wait_ms: due - now_ms })
     }
 
-    fn send(&mut self, key: &Key, alert: bool, now_ms: u64) -> Option<Effect> {
+    /// Sends the merged update, with the alert when `alerting` names the host that raised it.
+    fn send(&mut self, key: &Key, alerting: Option<Address>, now_ms: u64) -> Option<Effect> {
         let activity = self.activities.get_mut(key)?;
         activity.timer = None;
         activity.last_sent = now_ms;
@@ -266,8 +274,8 @@ impl Activities {
             key: key.clone(),
             id: activity.id,
             timestamp: now_ms / 1000,
-            slices: merge(&activity.slots),
-            alert,
+            slices: merge(&activity.slots, alerting),
+            alert: alerting.is_some(),
             hosts: activity.slots.len(),
         }))
     }
@@ -280,7 +288,7 @@ impl Activities {
             return None;
         }
 
-        self.send(key, false, now_ms)
+        self.send(key, None, now_ms)
     }
 
     /// A push came back. When APNs no longer knows the token the activity ends, and the
