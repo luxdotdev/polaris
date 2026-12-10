@@ -548,10 +548,13 @@ export class LanguageAccess {
     this.pendingCalls++;
     const operation = this.beginContextOperation(method, input);
 
+    let invoked: Promise<unknown> | null = null;
+
     try {
       await this.installEligible(method, input, joined);
 
-      const result = await abortable(this.transport.invoke(method, input, joined), joined);
+      invoked = this.transport.invoke(method, input, joined);
+      const result = await abortable(invoked, joined);
       this.guard(method);
       // SAFETY: the method indexes its corresponding validated success schema.
       const decoded = decodeLanguage(languageMethods[method].successSchema, result);
@@ -562,21 +565,41 @@ export class LanguageAccess {
 
       return decoded;
     } catch (error) {
-      if (this.transport.signal.aborted || this.lifetime.signal.aborted)
-        throw languageFailure("not-connected");
+      if (method === "languages.context.acquire") this.releaseLate(invoked, input, joined);
 
-      if (timeout.aborted) throw languageFailure("timeout");
-
-      if (joined.aborted) throw languageFailure("cancelled");
-
-      if (Schema.is(P.LanguageError)(error)) throw error;
-      throw languageFailure("server-failed");
+      throw this.failure(error, timeout, joined);
     } finally {
       this.pendingCalls--;
 
       if (operation !== null && this.contextOperations.get(operation.contextId) === operation.token)
         this.contextOperations.delete(operation.contextId);
     }
+  }
+
+  private failure(error: unknown, timeout: AbortSignal, joined: AbortSignal) {
+    if (this.transport.signal.aborted || this.lifetime.signal.aborted)
+      return languageFailure("not-connected");
+
+    if (timeout.aborted) return languageFailure("timeout");
+
+    if (joined.aborted) return languageFailure("cancelled");
+
+    return Schema.is(P.LanguageError)(error) ? error : languageFailure("server-failed");
+  }
+
+  /** A cancelled acquire may still succeed on the Host; release what it returns. */
+  private releaseLate(invoked: Promise<unknown> | null, input: unknown, joined: AbortSignal) {
+    if (invoked === null || !joined.aborted) return;
+    void invoked
+      .then((result) => {
+        if (this.transport.signal.aborted) return;
+        const { context } = decodeLanguage(P.AcquireLanguageContext.successSchema, result);
+        const { interestId } = decodeLanguage(P.AcquireLanguageContext.payloadSchema, input);
+        const signal = AbortSignal.any([this.transport.signal, AbortSignal.timeout(1000)]);
+
+        return this.transport.invoke("languages.context.release", { context, interestId }, signal);
+      })
+      .catch(() => undefined);
   }
 
   async *watch<K extends LanguageFeed>(

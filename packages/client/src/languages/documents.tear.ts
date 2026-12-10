@@ -1,4 +1,4 @@
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import * as P from "@polaris/protocol";
 import { Predicate } from "effect";
 import { LanguageDocuments, type LanguageOpenSnapshot } from "./documents.ts";
@@ -78,6 +78,9 @@ interface DeferredAcquire {
   readonly resolve: (snapshot: ContextSnapshot) => void;
 }
 
+const continuesHostVersion = (state: HostContextState, note: P.LanguageDocumentNotification) =>
+  !Predicate.isTagged(note, "Change") || state.versions.get(note.uri) === note.previousVersion;
+
 class FakeLanguageHost {
   nextGeneration = 0;
   readonly liveContexts = new Map<number, HostContextState>();
@@ -118,34 +121,8 @@ class FakeLanguageHost {
         return undefined;
       }
 
-      if (method === "languages.document.sync") {
-        const req = decodeLanguage(P.SyncLanguageDocument.payloadSchema, input);
-        const state = this.liveContexts.get(req.context.generation);
-
-        if (state === undefined) throw languageFailure("not-owner");
-
-        if (req.sequence !== state.acceptedSequence + 1) throw languageFailure("stale-document");
-
-        state.acceptedSequence = req.sequence;
-
-        if (Predicate.isTagged(req.notification, "Close"))
-          state.versions.delete(req.notification.uri);
-        else state.versions.set(req.notification.uri, req.notification.version);
-
-        const failNow = Predicate.isTagged(req.notification, "Change")
-          ? (this.syncFailByVersion.get(req.notification.version) ?? false)
-          : false;
-
-        if (failNow) throw new Error("transport failed after host applied sync");
-
-        const documents = [...state.versions.entries()].map(([uri, version]) => ({ uri, version }));
-
-        return P.LanguageSyncAck.make({
-          context: state.context,
-          acceptedSequence: state.acceptedSequence,
-          documents,
-        });
-      }
+      if (method === "languages.document.sync")
+        return this.sync(decodeLanguage(P.SyncLanguageDocument.payloadSchema, input));
 
       if (method === "languages.request") {
         const req = decodeLanguage(P.RequestLanguageFeature.payloadSchema, input);
@@ -168,6 +145,35 @@ class FakeLanguageHost {
       invoke,
       watch: async function* () {},
       takeBlob: async () => new Uint8Array(),
+    });
+  }
+
+  private sync(req: (typeof P.SyncLanguageDocument)["payloadSchema"]["Type"]): P.LanguageSyncAck {
+    const state = this.liveContexts.get(req.context.generation);
+
+    if (state === undefined) throw languageFailure("not-owner");
+
+    if (req.sequence !== state.acceptedSequence + 1) throw languageFailure("stale-document");
+
+    if (!continuesHostVersion(state, req.notification)) throw languageFailure("stale-document");
+
+    state.acceptedSequence = req.sequence;
+
+    if (Predicate.isTagged(req.notification, "Close")) state.versions.delete(req.notification.uri);
+    else state.versions.set(req.notification.uri, req.notification.version);
+
+    const failNow = Predicate.isTagged(req.notification, "Change")
+      ? (this.syncFailByVersion.get(req.notification.version) ?? false)
+      : false;
+
+    if (failNow) throw new Error("transport failed after host applied sync");
+
+    const documents = [...state.versions.entries()].map(([uri, version]) => ({ uri, version }));
+
+    return P.LanguageSyncAck.make({
+      context: state.context,
+      acceptedSequence: state.acceptedSequence,
+      documents,
     });
   }
 
@@ -209,7 +215,6 @@ interface DocsHarness {
   readonly docs: LanguageDocuments;
   docVersion: number;
   connected: boolean;
-  clientSequence: number;
   requestSeq: number;
   reconnectsInFlight: number;
   hadOverlappingAcquire: boolean;
@@ -241,7 +246,6 @@ const createHarness = (): DocsHarness => {
       docVersion = v;
     },
     connected: false,
-    clientSequence: 0,
     requestSeq: 0,
     reconnectsInFlight: 0,
     hadOverlappingAcquire: false,
@@ -261,7 +265,7 @@ const snapshotOf = (h: DocsHarness): Snap => {
     pendingAcquires: h.fakeHost.pendingAcquires.length,
     liveHostContexts: h.fakeHost.liveContexts.size,
     hostAcceptedSequence: latest?.acceptedSequence ?? null,
-    clientSequence: h.clientSequence,
+    clientSequence: h.docs.acceptedSequence ?? 0,
     staleSyncFailures: h.fakeHost.staleSyncFailures,
     hadOverlappingAcquire: h.hadOverlappingAcquire,
     hadFailAfterApply: h.hadFailAfterApply,
@@ -273,7 +277,6 @@ const perform = async (h: DocsHarness, a: Act): Promise<Snap> => {
     case "reconnect": {
       if (h.reconnectsInFlight > 0) h.hadOverlappingAcquire = true;
       h.connected = false;
-      h.clientSequence = 0;
       h.hadFailAfterApply = false;
       h.reconnectsInFlight++;
       const access = h.fakeHost.makeAccess();
@@ -283,8 +286,6 @@ const perform = async (h: DocsHarness, a: Act): Promise<Snap> => {
         .then(
           () => {
             h.connected = true;
-            // Initial Open snapshot syncs as sequence 1.
-            h.clientSequence = 1;
           },
           () => undefined
         )
@@ -306,7 +307,6 @@ const perform = async (h: DocsHarness, a: Act): Promise<Snap> => {
       if (h.reconnectsInFlight > 0) h.hadOverlappingAcquire = true;
       h.docs.disconnect();
       h.connected = false;
-      h.clientSequence = 0;
       h.hadFailAfterApply = false;
       await flushMicrotasks();
       break;
@@ -331,9 +331,7 @@ const perform = async (h: DocsHarness, a: Act): Promise<Snap> => {
       }
 
       void h.docs.sync(note).then(
-        () => {
-          h.clientSequence++;
-        },
+        () => undefined,
         (err) => {
           if (!failAfterApply && err instanceof P.LanguageError && err.reason === "stale-document")
             h.fakeHost.staleSyncFailures++;
@@ -407,9 +405,6 @@ export default test<Act, undefined, { docs: typeof docsHost }>({
     const s = w.snapshots.docs;
 
     if (s.pendingAcquires === 0) {
-      if (s.liveHostContexts > 1 && s.hadOverlappingAcquire)
-        knownBug("lsp-reconnect-leaks-stale-context", { issue: "ENG-1441" });
-
       assert(
         s.liveHostContexts <= 1,
         "at-most-one-host-context",
@@ -417,9 +412,6 @@ export default test<Act, undefined, { docs: typeof docsHost }>({
       );
 
       if (s.connected && s.hostAcceptedSequence !== null) {
-        if (s.clientSequence !== s.hostAcceptedSequence && s.hadFailAfterApply)
-          knownBug("lsp-deliver-error-after-apply-lags-sequence", { issue: "ENG-1441" });
-
         assert(
           s.clientSequence === s.hostAcceptedSequence,
           "client-host-sequence-match",
@@ -427,9 +419,6 @@ export default test<Act, undefined, { docs: typeof docsHost }>({
         );
       }
     }
-
-    if (s.staleSyncFailures > 0 && s.hadFailAfterApply)
-      knownBug("lsp-deliver-error-after-apply-lags-sequence", { issue: "ENG-1441" });
 
     assert(
       s.staleSyncFailures === 0,
