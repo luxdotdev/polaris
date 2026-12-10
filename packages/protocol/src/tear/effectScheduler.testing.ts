@@ -318,22 +318,32 @@ export class EffectStepScheduler implements HostScheduler {
   }
 
   private settleResult(settled: boolean, reason: string, pendingIo: ReadonlyArray<string>) {
-    return { settled, reason, pendingIo, nextTimerNs: null } satisfies SchedulerSettle;
+    return {
+      settled,
+      reason,
+      pendingIo,
+      nextTimerNs: this.nextTimerNs(),
+    } satisfies SchedulerSettle;
+  }
+
+  /** The earliest pending `Effect.sleep`'s due time on the virtual monotonic clock, or null. */
+  nextTimerNs(): bigint | null {
+    let best: bigint | null = null;
+
+    for (const s of this.sleeps) {
+      if (!s.cancelled && (best === null || s.dueNs < best)) best = s.dueNs;
+    }
+
+    return best;
   }
 
   /** Advances the virtual clock to the earliest pending `Effect.sleep` and wakes due sleeps. */
   advanceToNextSleep(): boolean {
-    let best: PendingSleep | null = null;
+    const due = this.nextTimerNs();
 
-    for (const s of this.sleeps) {
-      if (s.cancelled) continue;
+    if (due === null) return false;
 
-      if (best === null || s.dueNs < best.dueNs) best = s;
-    }
-
-    if (best === null) return false;
-
-    if (best.dueNs > this.nowNs) this.nowNs = best.dueNs;
+    if (due > this.nowNs) this.nowNs = due;
     this.wakeDueSleeps();
 
     return true;
@@ -425,21 +435,33 @@ export class EffectStepScheduler implements HostScheduler {
     return true;
   }
 
-  /** Pumps all runnable fibers to quiet, asking `StepScheduler` whenever 2+ fibers are runnable. */
+  /**
+   * Pumps all runnable fibers to quiet, asking `StepScheduler` whenever 2+ fibers are runnable.
+   * Throws `SchedulerStalled` when fibers are still runnable after `maxQuanta` quanta.
+   */
   pump(maxQuanta = 50_000): void {
     for (let q = 0; q < maxQuanta; q++) {
       if (!this.runOne()) return;
     }
+
+    if (this.hasRunnable()) {
+      throw new SchedulerStalled(`fibers still runnable after ${maxQuanta} scheduler quanta`);
+    }
   }
 
-  /** Pumps to quiet, advancing across up to `maxSleeps` pending virtual `Effect.sleep` timers. */
-  pumpWithSleeps(maxSleeps = 4): void {
-    this.pump();
+  /**
+   * Pumps to quiet, advancing across up to `maxSleeps` pending virtual `Effect.sleep` timers.
+   * Throws as `pump` does; returns the next timer still pending (`nextTimerNs`), or null.
+   */
+  pumpWithSleeps(maxSleeps = 4, maxQuanta = 50_000): bigint | null {
+    this.pump(maxQuanta);
 
     for (let i = 0; i < maxSleeps; i++) {
       if (!this.advanceToNextSleep()) break;
-      this.pump();
+      this.pump(maxQuanta);
     }
+
+    return this.nextTimerNs();
   }
 
   teardown(): void {

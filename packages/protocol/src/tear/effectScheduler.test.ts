@@ -93,6 +93,24 @@ describe("EffectStepScheduler.settle", () => {
     expect(out).toMatchObject({ settled: false, reason: "quanta" });
   });
 
+  test("reports the earliest pending virtual timer, so idle-with-timers isn't truly idle", async () => {
+    const sched = new EffectStepScheduler();
+    const later = sched.fork(Effect.sleep("45 millis"));
+    sched.fork(Effect.sleep("20 millis"));
+    sched.fork(Effect.sleep("35 millis"));
+
+    expect(await sched.settle()).toMatchObject({ settled: true, nextTimerNs: 20_000_000n });
+
+    sched.advanceMs(20);
+
+    expect((await sched.settle()).nextTimerNs).toBe(35_000_000n);
+
+    later.interruptUnsafe();
+    sched.advanceMs(15);
+
+    expect((await sched.settle()).nextTimerNs).toBeNull();
+  });
+
   test("waits for declared outside work however long the machine takes", async () => {
     const sched = new EffectStepScheduler();
     let arrived = false;
@@ -122,5 +140,31 @@ describe("EffectStepScheduler clock", () => {
     sched.pump();
 
     expect(woke).toEqual([1_050]);
+  });
+});
+
+describe("EffectStepScheduler.pump", () => {
+  test("throws when fibers are still runnable after its quanta budget", () => {
+    const sched = new EffectStepScheduler();
+    sched.fork(Effect.forever(Effect.yieldNow));
+
+    expect(() => sched.pump(100)).toThrow(SchedulerStalled);
+    sched.teardown();
+  });
+
+  test("pumpWithSleeps throws when a woken fiber never goes quiet", () => {
+    const sched = new EffectStepScheduler();
+    sched.fork(Effect.sleep("10 millis").pipe(Effect.andThen(Effect.forever(Effect.yieldNow))));
+
+    expect(() => sched.pumpWithSleeps(4, 100)).toThrow(SchedulerStalled);
+    sched.teardown();
+  });
+
+  test("pumpWithSleeps returns the timer still pending after its sleep budget", () => {
+    const sched = new EffectStepScheduler();
+    sched.fork(Effect.forever(Effect.sleep("10 millis")));
+
+    expect(sched.pumpWithSleeps(2)).toBe(30_000_000n);
+    sched.teardown();
   });
 });
