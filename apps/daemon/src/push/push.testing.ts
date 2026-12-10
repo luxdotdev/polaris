@@ -156,7 +156,8 @@ export const approvalRequested = (id: string, kind?: ApprovalRequest["kind"]) =>
 
 export const CHILD_ID = SessionId.make("s-child");
 
-export const childApproval = (id: string) => approval(id, "command", "bun test", CHILD_ID);
+export const childApproval = (id: string) =>
+  approval(id, "command", "cd /repo && bun test", CHILD_ID);
 
 export const childApprovalRequested = (id: string) =>
   event(DomainEvent.cases.ApprovalRequested.make({ request: childApproval(id) }), SESSION_ID);

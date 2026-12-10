@@ -89,7 +89,10 @@ const needOf = (request: ApprovalRequest, displaySessionId: string, cwd: string)
   need: {
     at: seconds(request.openedAt),
     sessionId: request.sessionId,
-    line: request.kind === "command" ? commandLine(request.title, [cwd]) : request.title,
+    line:
+      request.kind === "command"
+        ? commandLine(request.title, request.sessionId === displaySessionId ? [cwd] : [])
+        : request.title,
     requestId: request.id,
     // A secret is typed in the app, which the question takeover opens.
     kind:

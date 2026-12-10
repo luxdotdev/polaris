@@ -125,7 +125,7 @@ describe("a Host's slice", () => {
         snapshot({
           sessions: [
             summary(session({ id: "parent", state: "needs-you", title: "Release" }), [
-              commandApproval("child", "r1", "bun test"),
+              commandApproval("child", "r1", "cd /code/polaris && bun test"),
             ]),
           ],
         }),
@@ -137,7 +137,7 @@ describe("a Host's slice", () => {
       session: "Release",
       harness: "Claude Code",
       requestId: "r1",
-      line: "bun test",
+      line: "cd /code/polaris && bun test",
     });
   });
 

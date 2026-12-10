@@ -64,7 +64,12 @@ const needOf = ({
   sessionId: request.sessionId,
   ...named(display),
   line:
-    request.kind === "command" ? commandLine(request.title, [display.session.cwd]) : request.title,
+    request.kind === "command"
+      ? commandLine(
+          request.title,
+          request.sessionId === display.session.id ? [display.session.cwd] : []
+        )
+      : request.title,
   requestId: request.id,
   // A secret has no Approve: like a question, the takeover opens the app.
   kind:

@@ -164,7 +164,12 @@ test.each(["snapshot", "live"])("colliding Approval IDs stay separate (%s)", (so
 
   expect(renderSlice(withdrawn, host)).toMatchObject({
     needs: 1,
-    need: { session: session.title, sessionId: CHILD_ID, requestId: "r0" },
+    need: {
+      session: session.title,
+      sessionId: CHILD_ID,
+      requestId: "r0",
+      line: "cd /repo && bun test",
+    },
   });
 });
 
