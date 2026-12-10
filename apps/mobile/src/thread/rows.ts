@@ -530,7 +530,13 @@ const withReceipt = (
   const opening = members[0];
   const last = members.at(-1);
 
-  if (opening === undefined || last === undefined || last.turn.status === "working") return rowsOf;
+  if (opening === undefined || last === undefined) return rowsOf;
+
+  // A working tail holds back the facts, menu and receipt; earlier endings still show.
+  if (last.turn.status === "working")
+    return rowsOf.map((rows, n) =>
+      n === rowsOf.length - 1 ? rows : [...rows, ...boundary(members[n])]
+    );
   const all = rowsOf.flat();
 
   // A completed Turn that showed nothing has nothing to report or offer: no lone "0s" (ENG-551).
