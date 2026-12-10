@@ -78,6 +78,15 @@ prompt window. An authenticated `133;C` clears both the previous cwd and any pen
 With an older Daemon that provides no nonce, prompt marks can still drive built-in spec matches,
 but cwd reports are ignored and no Host generator can run.
 
+A Host generator also requires that the user wrote the line (E5). After an authenticated
+`133;B`, the first keystroke on an empty line makes the line the user's, and every later reading
+must match the exact edits their keys or an accept could produce. Any other change, such as ↑
+history recall, the shell's own completion or background output, makes the line's author unknown.
+When a prompt that began at an authenticated `133;B` reads as empty again, authorship restarts as
+if the prompt were fresh, so clearing a recalled line and typing re-enables Host generators. The
+same rules then apply: text that appears before a keystroke, or that no edit explains, stays
+unknown. A prompt that never had an authenticated `133;B` does not restart.
+
 An accept request carries the same nonce, and the shell drops a request whose nonce is not its
 own, so bytes a program manages to feed into the PTY's input cannot edit the line. Pasted bytes
 cannot either: the nonce is never printed, so it is not on screen to copy. The request is a
