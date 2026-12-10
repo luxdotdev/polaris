@@ -49,3 +49,33 @@ test("attributes keep harmless keys and partially redacted text", () => {
     "process.command_line": "git commit --author Ann",
   });
 });
+
+const kvlist = (entries: Record<string, string>) => ({
+  kvlistValue: {
+    values: Object.entries(entries).map(([key, stringValue]) => ({ key, value: { stringValue } })),
+  },
+});
+
+// V-245 and V-210 (S1 round 2): name/value pairs, tuples and mixed argv arrays hide the value.
+test("attributes hide the value of a sensitive name/value pair, tuple or mixed argv", () => {
+  const stored = attributes([
+    { key: "env", value: kvlist({ name: "DB_PASSWORD", value: "hunter2" }) },
+    { key: "hdr", value: strings("x-api-key", "abc123") },
+    {
+      key: "argv",
+      value: {
+        arrayValue: {
+          values: [{ stringValue: "--password" }, { intValue: 5 }, { stringValue: "hunter2" }],
+        },
+      },
+    },
+    { key: "plain", value: kvlist({ name: "region", value: "us-east-1" }) },
+  ]);
+
+  expect(stored).toEqual({
+    env: { name: "DB_PASSWORD", value: "[redacted]" },
+    hdr: ["x-api-key", "[redacted]"],
+    argv: "--password [redacted]",
+    plain: { name: "region", value: "us-east-1" },
+  });
+});

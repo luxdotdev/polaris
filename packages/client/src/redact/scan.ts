@@ -1,0 +1,268 @@
+/** Value scanning shared by every rule: where a value starts, where it stops, and its range. */
+export const marker = "[redacted]";
+
+/** A value to replace with the marker; `keep` is a value that is already only the marker. */
+export type Range = { readonly start: number; readonly end: number; readonly keep?: boolean };
+
+export type Stop = "assign" | "colon" | "sql" | "word";
+
+export const spaces = /[^\S\r\n]*/y;
+
+export const lineBreak = /[\r\n]/g;
+
+export const endOf = (pattern: RegExp, text: string, start: number): number => {
+  pattern.lastIndex = start;
+
+  return pattern.test(text) ? pattern.lastIndex : start;
+};
+
+export const nextIndex = (pattern: RegExp, text: string, start: number): number => {
+  pattern.lastIndex = start;
+
+  return pattern.exec(text)?.index ?? text.length;
+};
+
+export const isQuote = (char: string | undefined): boolean =>
+  char === '"' || char === "'" || char === "`";
+
+export const isBreak = (char: string | undefined): boolean => char === "\r" || char === "\n";
+
+// Punctuation belongs to the value unless it introduces another field.
+const fieldAhead = String.raw`(?=[^\S\r\n]*(?:\\*["'\x60])?[\w.-]+(?:\[[\w.-]*\])*(?:\\*["'\x60])?[^\S\r\n]*(?:[:=]|%3[aAdD]))`;
+
+// `\n` in JSON-stringified text ends a line like a real line break.
+const escapedBreak = String.raw`\\+[nr]`;
+
+const fieldStop = String.raw`(?:[\s,;&]|%26)${fieldAhead}`;
+
+// An unquoted `key=value` runs to the end of the line unless another field or a flag follows.
+const assignStop = new RegExp(
+  String.raw`[\r\n]|${escapedBreak}|${fieldStop}|[^\S\r\n](?=-{1,2}[A-Za-z])`,
+  "g"
+);
+
+const colonStop = new RegExp(String.raw`[\r\n]|${escapedBreak}|${fieldStop}`, "g");
+
+// After a closed quoted value, a following structure such as `{` or `"` is not part of it.
+const colonTailStop = new RegExp(String.raw`${colonStop.source}|\s(?=[{[("'])`, "g");
+
+// A shell word: `-u user:pass` and `-phunter2` end at whitespace.
+const wordStop = new RegExp(String.raw`\s|${escapedBreak}|${fieldStop}`, "g");
+
+const sqlStop = /[\s;]/g;
+
+const stops: Record<Stop, RegExp> = {
+  assign: assignStop,
+  colon: colonStop,
+  sql: sqlStop,
+  word: wordStop,
+};
+
+export const stopFor = (stop: Stop): RegExp => stops[stop];
+
+// Only punctuation and blanks after the marker: nothing of a credential is left.
+const settled = /[^\p{L}\p{N}_\r\n]*/uy;
+
+/** The value between `start` and `end`, or a kept range when it is already just the marker. */
+export const credential = (text: string, start: number, end: number): Range | undefined => {
+  if (start >= end) return;
+
+  if (text.startsWith(marker, start) && endOf(settled, text, start + marker.length) >= end) {
+    return { start, end, keep: true };
+  }
+
+  return { start, end };
+};
+
+let lineCache = { text: "", from: 0, end: 0 };
+
+/** The next line break at or after `at`, remembered so repeated asks on one line stay linear. */
+export const lineEnd = (text: string, at: number): number => {
+  if (lineCache.text === text && at >= lineCache.from && at <= lineCache.end) return lineCache.end;
+  const end = nextIndex(lineBreak, text, at);
+
+  lineCache = { text, from: at, end };
+
+  return end;
+};
+
+const escapedQuote = /\\+["'`]/y;
+
+export const quotedEnd = (text: string, start: number, isSql = false): number => {
+  const quote = text[start];
+  let offset = start + 1;
+
+  for (; offset < text.length && !isBreak(text[offset]); offset++) {
+    const char = text[offset];
+
+    if (char === "\\") offset++;
+    else if (char === quote && isSql && text[offset + 1] === quote) offset++;
+    else if (char === quote) return offset + 1;
+  }
+
+  return start;
+};
+
+// `\"secret\"` closes at the same escape depth it opened with, on the same line.
+const escapedEnd = (text: string, start: number): number => {
+  const open = endOf(escapedQuote, text, start);
+  const closing = text.slice(start, open);
+  const stop = lineEnd(text, open);
+
+  for (
+    let at = text.indexOf(closing, open);
+    at >= 0 && at < stop;
+    at = text.indexOf(closing, at + 1)
+  ) {
+    if (text[at - 1] !== "\\") return at + closing.length;
+  }
+
+  return start;
+};
+
+export const openLength = (text: string, start: number): number =>
+  isQuote(text[start]) ? 1 : endOf(escapedQuote, text, start) - start;
+
+export const closeOf = (text: string, start: number, isSql: boolean): number =>
+  isQuote(text[start]) ? quotedEnd(text, start, isSql) : escapedEnd(text, start);
+
+// What a quoted value glues on as one shell word; the marker followed by it is still live.
+export const gluedTail = /[\w'"`\\]/;
+
+// `key: "x" more words` runs on like an unquoted `key: value`, unless another field follows.
+const colonTail = (text: string, end: number): number => {
+  const stop = nextIndex(colonTailStop, text, end);
+
+  return stop === end ? end : nextIndex(colonTailStop, text, end + 1);
+};
+
+// Quoted words glued to more text are one shell word: `'abc'tail` is `abctail`.
+const quotedValueEnd = (text: string, start: number, stop: Stop): number => {
+  let end = start;
+
+  while (openLength(text, end) > 0) {
+    const close = closeOf(text, end, stop === "sql");
+
+    if (close === end) return end === start ? lineEnd(text, start) : end;
+    end = close;
+
+    if (stop === "colon" && /[^\S\r\n]/.test(text[end] ?? "")) return colonTail(text, end);
+
+    if (!gluedTail.test(text[end] ?? "")) return end;
+
+    if (openLength(text, end) === 0) return nextIndex(stopFor(stop), text, end);
+  }
+
+  return end;
+};
+
+export const pemEnd = (text: string, from: number): number => {
+  const end = text.indexOf("-----END", from);
+
+  if (end < 0) return text.length;
+  const close = text.indexOf("-----", end + 8);
+
+  return close < 0 ? text.length : close + 5;
+};
+
+export const valueEnd = (text: string, start: number, stop: Stop): number => {
+  const open = openLength(text, start);
+
+  if (text.startsWith("-----BEGIN", start + open)) {
+    const pemClose = pemEnd(text, start);
+
+    const end = text.startsWith(text.slice(start, start + open), pemClose)
+      ? pemClose + open
+      : pemClose;
+
+    if (!gluedTail.test(text[end] ?? "")) return end;
+
+    return openLength(text, end) > 0
+      ? quotedValueEnd(text, end, stop)
+      : nextIndex(stopFor(stop), text, end);
+  }
+
+  if (open > 0) return quotedValueEnd(text, start, stop);
+
+  return nextIndex(stopFor(stop), text, start);
+};
+
+const opensBracket = (char: string | undefined) => char === "[" || char === "{";
+
+const closesBracket = (char: string | undefined) => char === "]" || char === "}";
+
+/** A JSON or YAML flow value starting with `[` or `{`, not the marker itself. */
+export const isBracketValue = (text: string, start: number): boolean =>
+  opensBracket(text[start]) && !text.startsWith(marker, start);
+
+// Past the string that opens at `at`: to its closing quote, or to the line break it can't cross.
+const stringEnd = (text: string, at: number): number => {
+  const quote = text[at];
+  let offset = at + 1;
+
+  for (; offset < text.length && text[offset] !== quote && !isBreak(text[offset]); offset++) {
+    if (text[offset] === "\\") offset++;
+  }
+
+  return offset;
+};
+
+/** The end of the bracketed value at `start`, quote-aware; an unbalanced one runs to the end. */
+export const bracketEnd = (text: string, start: number): number => {
+  let depth = 0;
+
+  for (let at = start; at < text.length; at++) {
+    const char = text[at];
+
+    if (char === "\\") at++;
+    else if (char === '"' || char === "'") at = stringEnd(text, at);
+    else if (opensBracket(char)) depth++;
+    else if (closesBracket(char) && --depth === 0) return at + 1;
+  }
+
+  return text.length;
+};
+
+const listItem = /-(?=\s|$)/y;
+
+const ends = (text: string, content: number, lineStart: number, indent: number, list: boolean) => {
+  const depth = content - lineStart;
+
+  if (depth > indent) return false;
+
+  return !(list && endOf(listItem, text, content) > content);
+};
+
+/** A value left empty at a line break, or a YAML block scalar or list, on the lines below. */
+export const indentedBlock = (
+  text: string,
+  indent: number,
+  from: number,
+  list = false
+): Range | undefined => {
+  let first = -1;
+  let end = from;
+
+  for (let at = from; isBreak(text[at]);) {
+    const lineStart = at + (text[at] === "\r" && text[at + 1] === "\n" ? 2 : 1);
+    const content = endOf(spaces, text, lineStart);
+    const lineStop = nextIndex(lineBreak, text, content);
+
+    if (content < lineStop && ends(text, content, lineStart, indent, list)) break;
+
+    if (content < lineStop && first < 0) first = content;
+
+    if (content < lineStop) end = lineStop;
+    at = lineStop;
+  }
+
+  return first < 0 ? undefined : { start: first, end };
+};
+
+export const indentOf = (text: string, at: number): number => {
+  const lineStart = at === 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1;
+
+  return endOf(spaces, text, lineStart) - lineStart;
+};
+
+export const recent = (text: string, at: number): string => text.slice(Math.max(0, at - 256), at);
