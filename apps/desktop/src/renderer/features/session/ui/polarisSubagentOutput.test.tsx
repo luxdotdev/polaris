@@ -2,7 +2,9 @@ import "../../../test/dom.testing.ts";
 // Loaded first, as the app does: SessionOutput alone enters the shell's import cycle mid-way.
 import "../../../app/slots.tsx";
 import {
+  Actor,
   type ConnectionState,
+  QueuedTurn,
   type HarnessKind,
   ModelId,
   SessionId,
@@ -35,6 +37,7 @@ import { openSubagent } from "../output/actions.ts";
 import { setOutputOpen, useOutputOpen } from "../output/open.ts";
 import { uiKey } from "../state.ts";
 import { SessionOutput } from "./SessionOutput.tsx";
+import { CATCHING_UP } from "./subagentComposer.tsx";
 
 afterEach(() => {
   cleanup();
@@ -105,6 +108,9 @@ interface Case {
   readonly own?: SessionModel;
   readonly subagent?: Subagent;
 }
+
+/** Its own session as the Daemon lists it. */
+const own0 = (): SessionData => ({ ...asPlain(sessionFixture), id: child, state: "working" });
 
 let hosts = 0;
 
@@ -202,7 +208,15 @@ const mount = (options: Case = {}) => {
   act(() => setOutputOpen(uiKey(hostKey, parent), true));
   show(shown);
 
-  return { screen, bridge, show };
+  /** Replaces its own feed, as a new Snapshot or event would. */
+  const feed = (model: SessionModel) =>
+    act(() =>
+      store.setState((state) => ({
+        sessions: { ...state.sessions, [sessionKey(hostKey, child)]: model },
+      }))
+    );
+
+  return { screen, bridge, show, feed, own: own(child) };
 };
 
 const commands = (bridge: ReturnType<typeof installFakeBridge>) =>
@@ -295,8 +309,8 @@ test("each Subagent keeps its own draft: switching in the roster never carries o
   expect(draftOf(screen, "neon")).toBe("For neon only");
 });
 
-test("a slow acknowledgement clears only the text it sent, not what was typed since", async () => {
-  const { screen, bridge } = mount({ working: false });
+/** Holds the next dispatch until `land` answers it. */
+const holdDispatch = (bridge: ReturnType<typeof installFakeBridge>) => {
   let land: (() => void) | undefined;
 
   bridge.answer(
@@ -306,16 +320,167 @@ test("a slow acknowledgement clears only the text it sent, not what was typed si
         land = () => resolve({ ok: true, value: { sequence: null } });
       })
   );
-  type(screen, "neon", "First");
+
+  return () =>
+    act(async () => {
+      land?.();
+      await Bun.sleep(5);
+    });
+};
+
+test("a slow acknowledgement never clears a draft edited since it was sent", async () => {
+  const { screen, bridge } = mount({ working: false });
+  const land = holdDispatch(bridge);
+  type(screen, "neon", "Check tests");
   fireEvent.click(pane(screen).getByRole("button", { name: "Send" }));
   await settle();
-  type(screen, "neon", "First\nAnd a second thought");
-  await act(async () => {
-    land?.();
-    await Bun.sleep(5);
+  type(screen, "neon", "Check tests and lint");
+  await land();
+
+  expect(draftOf(screen, "neon")).toBe("Check tests and lint");
+});
+
+test("an acknowledgement clears the draft it sent, left as it was", async () => {
+  const { screen, bridge } = mount({ working: false });
+  const land = holdDispatch(bridge);
+  type(screen, "neon", "Check tests");
+  fireEvent.click(pane(screen).getByRole("button", { name: "Send" }));
+  await settle();
+
+  expect(draftOf(screen, "neon")).toBe("Check tests");
+  await land();
+
+  expect(draftOf(screen, "neon")).toBe("");
+});
+
+const queued = (id: string, prompt: string) =>
+  new QueuedTurn({
+    id: TurnId.make(id),
+    sessionId: child,
+    prompt,
+    attachments: [],
+    actor: Actor.cases.Client.make({}),
+    queuedAt: at,
+    editedAt: null,
+    approves: true,
   });
 
-  expect(draftOf(screen, "neon")).toBe("And a second thought");
+test("after Stop, its queued follow-up shows paused, with Resume and Cancel", async () => {
+  const stopped = [
+    view(
+      "c0",
+      { prompt: "Review the parser split", status: "interrupted" },
+      { items: [TurnItem.cases.AssistantMessage.make({ id: "m0", text: "Reading parser.ts" })] }
+    ),
+  ];
+
+  const { screen, bridge } = mount({
+    working: false,
+    own: {
+      ...modelOf(stopped, { ...own0(), state: "idle" }),
+      queuedTurns: [asPlain(queued("q1", "Then check the lexer"))],
+    },
+  });
+
+  await settle();
+
+  expect(pane(screen).getByTestId("queue-paused").textContent).toContain("Queue paused · 1 turn");
+  expect(pane(screen).getByTestId("queued-turn").textContent).toContain("Then check the lexer");
+  fireEvent.click(pane(screen).getByTestId("queue-resume"));
+  fireEvent.click(pane(screen).getByTestId("queued-turn-cancel"));
+  await settle();
+
+  expect(commands(bridge)).toEqual([
+    Commands.ResumeQueue({ sessionId: child }),
+    Commands.CancelQueuedTurn({ sessionId: child, turnId: TurnId.make("q1") }),
+  ]);
+});
+
+const steerTurn = (items: ReadonlyArray<TurnItem>) => [
+  view("c0", { prompt: "Review the parser split", status: "working" }, { items }),
+];
+
+test("a steer shows Steering… at once, then lands in its Turn as the user's own bubble", async () => {
+  const { screen, feed, own } = mount({ steers: true });
+  await settle();
+  type(screen, "neon", "Skip the lexer");
+  fireEvent.click(pane(screen).getByRole("button", { name: "Steer" }));
+
+  expect(draftOf(screen, "neon")).toBe("");
+  expect(pane(screen).getByTestId("outgoing").textContent).toContain("Skip the lexer");
+  expect(pane(screen).getByTestId("outgoing-status").textContent).toBe("Steering…");
+  await settle();
+  feed(
+    modelOf(
+      steerTurn([
+        TurnItem.cases.AssistantMessage.make({ id: "m0", text: "Reading parser.ts" }),
+        TurnItem.cases.UserMessage.make({ id: "u1", text: "Skip the lexer", startedAt: at }),
+      ]),
+      own
+    )
+  );
+  await settle();
+
+  expect(pane(screen).queryByTestId("outgoing")).toBeNull();
+  expect(pane(screen).getByTestId("steered").textContent).toContain("Skip the lexer");
+  expect(pane(screen).getByTestId("steered").textContent).toContain("Steered this turn");
+});
+
+test("a steer the Daemon refuses stays, with the reason, Edit and Retry", async () => {
+  const { screen, bridge } = mount({ steers: true });
+  await settle();
+  bridge.refuse("dispatch", { code: "Conflict", message: "The turn already ended" });
+  type(screen, "neon", "Skip the lexer");
+  fireEvent.click(pane(screen).getByRole("button", { name: "Steer" }));
+  await settle();
+
+  const failed = pane(screen).getByTestId("outgoing-failed");
+
+  expect(failed.textContent).toContain("Skip the lexer");
+  expect(within(failed).getByRole("button", { name: "Retry" })).not.toBeNull();
+  fireEvent.click(within(failed).getByRole("button", { name: "Edit" }));
+
+  expect(pane(screen).queryByTestId("outgoing-failed")).toBeNull();
+  expect(draftOf(screen, "neon")).toBe("Skip the lexer");
+});
+
+test("its cached output catches up before it reads as live: stilled, dimmed, and nothing sends", async () => {
+  const cached = {
+    ...modelOf(
+      steerTurn([TurnItem.cases.AssistantMessage.make({ id: "m0", text: "Reading parser.ts" })]),
+      { ...own0(), state: "working" as const }
+    ),
+    synchronized: false,
+  };
+
+  const { screen, bridge } = mount({ steers: true, own: cached });
+  await settle();
+  const transcript = pane(screen).getByTestId("subagent-pane-transcript");
+
+  expect(transcript.getAttribute("data-feed")).toBe("stale");
+  expect(transcript.className).toContain("opacity-(--opacity-dimmed)");
+  expect(within(transcript).getByText("Reading parser.ts")).not.toBeNull();
+  expect(pane(screen).getByTestId("subagent-status").textContent).toBe(CATCHING_UP);
+  expect(
+    screen.getByTestId("output-tab-subagent").querySelector("[data-working], [data-moving]")
+  ).toBeNull();
+  expect(
+    screen.getByTestId("subagent-pane").querySelector("[data-working], [data-moving]")
+  ).toBeNull();
+  type(screen, "neon", "Hello");
+
+  expect(pane(screen).getByTestId("subagent-composer").getAttribute("data-mode")).toBe("away");
+  expect(pane(screen).getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
+  expect(commands(bridge)).toEqual([]);
+});
+
+test("while its Host is away the tab's moon stands still too", async () => {
+  const { screen } = mount({ connection: "reconnecting" });
+  await settle();
+
+  expect(
+    screen.getByTestId("output-tab-subagent").querySelector("[data-working], [data-moving]")
+  ).toBeNull();
 });
 
 test("before its feed's Snapshot lands it says so, and a synchronized empty feed says nothing yet", async () => {
