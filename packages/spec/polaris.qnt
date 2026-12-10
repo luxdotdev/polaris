@@ -55,6 +55,8 @@ module polaris {
   /**
    * A stream's upstream dies (a chunk fails to decode, ENG-492): "none" never; "fails" ends the
    * feed visibly (resume.ts); "freezes" is finding 5, the pump ending with the feed left open.
+   * Beside "none", upstreams may also be interrupted (the connection closes) and caches overflow.
+   * "freshOnce" is "fails" with the ENG-1479 mutant: the fresh-Snapshot request lasts one open.
    */
   const FEED_DEFECT: str
   /**
@@ -170,14 +172,21 @@ module polaris {
     pre: List[Item], // snapshot or replay, then Synchronized
     buf: List[int], // the bounded hub queue (sequences)
     dropped: bool, // fell CAPACITY behind: removed from the hub, ends once drained
+    epoch: int, // the Client connection it was opened on
   }
+
+  /** A Client's connection to the Daemon (`HostConnection`): its epoch, and whether it is up. */
+  type Conn = { epoch: int, live: bool }
 
   /**
    * The Client side (`makeFeed`): survives reconnects and Daemon restarts.
    * `failed`: a defect ended it; its subscribers saw the failure and it never resubscribes.
    * One Sub per feed: the feed serializes joins and leaves, so one upstream runs at a time.
+   * `base`: it holds a Snapshot, the base a local subscriber's replay starts from.
+   * `fresh`: the mutant's pending request for a fresh Snapshot ("freshOnce").
+   * `minEpoch`: the connection epoch its next open waits for.
    */
-  type Feed = { last: int, seen: List[int], failed: bool }
+  type Feed = { last: int, seen: List[int], failed: bool, base: bool, fresh: bool, minEpoch: int }
 
   /**
    * `requested` lists requests in the order they were opened (the order the
@@ -223,6 +232,7 @@ module polaris {
   var harness: Set[str]
   var subs: FeedKey -> Sub
   // Clients: outlive the Daemon.
+  var conns: str -> Conn
   var feeds: FeedKey -> Feed
   var sentBy: str -> str // command id -> the Client that uses it ("" unused)
   var sentCmd: str -> Command
@@ -567,7 +577,8 @@ module polaris {
   pure def handle(f: Feed, it: Item, st: str, events: List[Event]): Handled =
     match it {
       | Snap(cut) =>
-        { feed: { ...f, last: cut, seen: streamSeqs(events, st).select(x => x <= cut) }, reopen: false }
+        val seen = streamSeqs(events, st).select(x => x <= cut)
+        { feed: { ...f, last: cut, seen: seen, base: true, fresh: false }, reopen: false }
       | Sync(_) => { feed: f, reopen: false }
       | Ev(seq) =>
         if (f.last != NONE and seq <= f.last) { feed: f, reopen: false }
@@ -579,7 +590,11 @@ module polaris {
 
   pure val FEED_KEYS: Set[FeedKey] = tuples(CLIENTS, STREAMS)
   pure val closedSub: Sub =
-    { phase: "closed", after: NONE, cut: 0, pre: [], buf: [], dropped: false }
+    { phase: "closed", after: NONE, cut: 0, pre: [], buf: [], dropped: false, epoch: 0 }
+  pure val emptyFeed: Feed =
+    { last: NONE, seen: [], failed: false, base: false, fresh: false, minEpoch: 0 }
+  /** Connection epochs a Client may reach: bounds the state space. */
+  pure val MAX_EPOCH = 3
 
   action init = all {
     log' = [],
@@ -592,7 +607,8 @@ module polaris {
     reactor' = Set(),
     harness' = Set(),
     subs' = FEED_KEYS.mapBy(_ => closedSub),
-    feeds' = FEED_KEYS.mapBy(_ => { last: NONE, seen: [], failed: false }),
+    conns' = CLIENTS.mapBy(_ => { epoch: 1, live: true }),
+    feeds' = FEED_KEYS.mapBy(_ => emptyFeed),
     sentBy' = CMD_IDS.mapBy(_ => ""),
     sentCmd' = CMD_IDS.mapBy(_ => SendTurn(SESSION_LIST[0])),
     answers' = CMD_IDS.mapBy(_ => []),
@@ -603,7 +619,7 @@ module polaris {
   // ── Actions ───────────────────────────────────────────────────────────────
 
   action unchangedClients = all {
-    feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    conns' = conns, feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
   }
   action unchangedGhosts = all { lastRestart' = lastRestart, crashes' = crashes }
 
@@ -616,7 +632,7 @@ module polaris {
     queue' = queue.append(ClientCmd({ id: id, client: c, cmd: cmd })),
     sentBy' = sentBy.set(id, c),
     sentCmd' = sentCmd.set(id, cmd),
-    feeds' = feeds, answers' = answers,
+    conns' = conns, feeds' = feeds, answers' = answers,
     log' = log, receipts' = receipts, up' = up, toPublish' = toPublish, toSettle' = toSettle,
     toReact' = toReact, reactor' = reactor, harness' = harness, subs' = subs,
     unchangedGhosts,
@@ -738,7 +754,7 @@ module polaris {
     toPublish' = [],
     toSettle' = [],
     toReact' = Set(),
-    feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd,
+    conns' = conns, feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd,
     log' = log, receipts' = receipts, up' = up, queue' = queue, harness' = harness,
     unchangedGhosts,
   }
@@ -764,15 +780,34 @@ module polaris {
     unchangedGhosts,
   }
 
-  /** A feed may (re)open its stream: it is closed and has not failed. */
-  def canSubscribe(c: str, st: str): bool =
-    up and subs.get((c, st)).phase == "closed" and not(feeds.get((c, st)).failed)
+  /** A feed may (re)open its stream: it is closed, has not failed, and its connection is up. */
+  def canSubscribe(c: str, st: str): bool = all {
+    up,
+    subs.get((c, st)).phase == "closed",
+    not(feeds.get((c, st)).failed),
+    conns.get(c).live,
+    conns.get(c).epoch >= feeds.get((c, st)).minEpoch,
+  }
+
+  /** The cursor a feed opens from (`resumeFrom`): none until it holds a Snapshot (ENG-1479). */
+  pure def resumeFrom(f: Feed): int =
+    if (FEED_DEFECT == "freshOnce") (if (f.fresh) NONE else f.last)
+    else if (f.base) f.last
+    else NONE
+
+  /** A stream is served on the Client's live connection, the one it was opened on. */
+  def onLiveConn(c: str, sub: Sub): bool = conns.get(c).live and sub.epoch == conns.get(c).epoch
 
   /** A feed opens its stream: `store.subscribe` first (the hub subscriber)… */
   action subscribe(c: str, st: str): bool = all {
     canSubscribe(c, st),
-    subs' = subs.set((c, st), { ...closedSub, phase: "registered", after: feeds.get((c, st)).last }),
-    unchangedClients,
+    val f = feeds.get((c, st))
+    all {
+      subs' = subs.set((c, st), { ...closedSub, phase: "registered", after: resumeFrom(f), epoch: conns.get(c).epoch }),
+      // The mutant consumes its fresh-Snapshot request when it opens.
+      feeds' = feeds.set((c, st), { ...f, fresh: false }),
+    },
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -788,6 +823,7 @@ module polaris {
       else streamSeqs(log, st).select(x => x > sub.after and x <= cut).foldl([], (l, x) => l.append(Ev(x)))
     all {
       sub.phase == "registered",
+      onLiveConn(c, sub),
       subs' = subs.set((c, st), { ...sub, phase: "open", cut: cut, pre: replay.append(Sync(cut)) }),
     },
     unchangedClients,
@@ -804,6 +840,7 @@ module polaris {
     val fromHead = sub.pre.length() > 0
     all {
       sub.phase == "open",
+      onLiveConn(c, sub),
       fromHead or sub.buf.length() > 0,
       if (fromHead) {
         val h = handle(feeds.get(k), sub.pre.head(), st, log)
@@ -825,7 +862,7 @@ module polaris {
         }
       },
     },
-    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -835,7 +872,7 @@ module polaris {
   action streamEnds(c: str, st: str): bool = all {
     up,
     val sub = subs.get((c, st))
-    all { sub.phase == "open", sub.dropped, sub.pre.length() == 0, sub.buf.length() == 0 },
+    all { sub.phase == "open", onLiveConn(c, sub), sub.dropped, sub.pre.length() == 0, sub.buf.length() == 0 },
     subs' = subs.set((c, st), closedSub),
     unchangedClients,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
@@ -863,22 +900,36 @@ module polaris {
         feeds' = feeds.set(k, { ...feeds.get(k), failed: true }),
       },
     },
-    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
   }
 
   /**
-   * An open stream's upstream ends interrupted (its connection's scope closed): a
-   * disconnect, so the feed resubscribes from `last` (ENG-1479). It never fails the feed.
+   * A stream's upstream ends interrupted: its connection's scope closed, which ends every stream
+   * of that Client on it. A disconnect, so each feed waits for the next connection epoch, then
+   * resubscribes (ENG-1479); it never fails the feed.
    */
   action upstreamInterrupted(c: str, st: str): bool = all {
     up,
     FEED_DEFECT != "none",
-    subs.get((c, st)).phase == "open",
-    subs' = subs.set((c, st), closedSub),
-    unchangedClients,
+    val conn = conns.get(c)
+    val onConn = STREAMS.filter(o => {
+      val sub = subs.get((c, o))
+      (sub.phase == "registered" or sub.phase == "open") and sub.epoch == conn.epoch
+    })
+    all {
+      conn.live,
+      conn.epoch < MAX_EPOCH,
+      onConn.contains(st),
+      subs' = FEED_KEYS.mapBy(k => if (k._1 == c and onConn.contains(k._2)) closedSub else subs.get(k)),
+      feeds' = FEED_KEYS.mapBy(k =>
+        if (k._1 == c and onConn.contains(k._2)) { ...feeds.get(k), minEpoch: conn.epoch + 1 }
+        else feeds.get(k)),
+      conns' = conns.set(c, { ...conn, live: false }),
+    },
+    sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -894,9 +945,43 @@ module polaris {
     all {
       feeds.get(k).failed,
       subs.get(k).phase == "closed",
-      feeds' = feeds.set(k, { last: NONE, seen: [], failed: false }),
+      feeds' = feeds.set(k, emptyFeed),
     },
-    subs' = subs, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    subs' = subs, conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
+  /**
+   * The feed's cache overflows (`maxCachedEvents`): it drops its Snapshot and events and reopens
+   * the stream on the same connection, asking for a fresh Snapshot (ENG-1479).
+   */
+  action cacheOverflows(c: str, st: str): bool = all {
+    up,
+    FEED_DEFECT != "none",
+    val k = (c, st)
+    val sub = subs.get(k)
+    val f = feeds.get(k)
+    all {
+      sub.phase == "open",
+      onLiveConn(c, sub),
+      f.base,
+      subs' = subs.set(k, closedSub),
+      feeds' = feeds.set(k, { ...f, base: false, fresh: true, minEpoch: sub.epoch }),
+    },
+    conns' = conns, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
+    log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
+    toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
+    unchangedGhosts,
+  }
+
+  /** The Client reconnects (`HostConnection`): the next connection epoch is up. */
+  action reconnect(c: str): bool = all {
+    FEED_DEFECT != "none",
+    not(conns.get(c).live),
+    conns' = conns.set(c, { epoch: conns.get(c).epoch + 1, live: true }),
+    subs' = subs, feeds' = feeds, sentBy' = sentBy, sentCmd' = sentCmd, answers' = answers,
     log' = log, receipts' = receipts, up' = up, queue' = queue, toPublish' = toPublish,
     toSettle' = toSettle, toReact' = toReact, reactor' = reactor, harness' = harness,
     unchangedGhosts,
@@ -984,10 +1069,24 @@ module polaris {
     if (FEED_DEFECT == "none") any { subscribe(c, st), readCut(c, st), deliver(c, st), streamEnds(c, st) }
     else any {
       subscribe(c, st), readCut(c, st), deliver(c, st), streamEnds(c, st),
-      upstreamDefect(c, st), upstreamInterrupted(c, st), feedRestarts(c, st),
+      upstreamDefect(c, st), upstreamInterrupted(c, st), feedRestarts(c, st), reconnect(c),
     },
     crash,
     restart,
+  }
+
+  /**
+   * `step`, with caches overflowing and a feed's own steps once more: overflows in `step` would
+   * take most feeds fresh and thin `witnessResumedAfterDrop` (ENG-1479).
+   */
+  action feedStep = any {
+    step,
+    nondet c = CLIENTS.oneOf()
+    nondet st = STREAMS.oneOf()
+    any {
+      cacheOverflows(c, st), subscribe(c, st), readCut(c, st), deliver(c, st),
+      upstreamInterrupted(c, st), reconnect(c),
+    },
   }
 
   /**
@@ -1240,6 +1339,14 @@ module polaris {
     FEED_KEYS.forall(k => subs.get(k).phase != "frozen"
       and (feeds.get(k).failed implies subs.get(k).phase == "closed"))
 
+  /**
+   * A feed resumes from a cursor only while it holds a Snapshot: a cursor gets only the suffix
+   * after it, so a local subscriber joining with no cached base would start mid-stream (ENG-1479).
+   */
+  val feedsResumeFromABase: bool =
+    FEED_KEYS.forall(k => (subs.get(k).phase != "closed" and subs.get(k).after != NONE)
+      implies feeds.get(k).base)
+
   /** The index of the latest event of `session` before `before` satisfying `p`; NONE if none. */
   pure def lastBefore(events: List[Event], session: str, before: int, p: EventKind => bool): int =
     events.indices().filter(j => j < before and events[j].session == session and p(events[j].kind))
@@ -1286,6 +1393,7 @@ module polaris {
     archivedIsClosed,
     hostFeedCanProgress,
     feedsFailVisibly,
+    feedsResumeFromABase,
     acceptedNeverInFlight,
     acceptedOnlyForward,
     removalNeedsArchived,
@@ -1298,6 +1406,13 @@ module polaris {
 
   val witnessDropped: bool = FEED_KEYS.exists(k => subs.get(k).dropped)
   val witnessFeedFailed: bool = FEED_KEYS.exists(k => feeds.get(k).failed)
+  /** A feed whose cache overflowed reopened fresh, then took a Snapshot again. */
+  val witnessOverflowResumed: bool =
+    FEED_KEYS.exists(k => subs.get(k).phase == "open" and subs.get(k).after == NONE
+      and feeds.get(k).last != NONE and subs.get(k).pre.length() > 0)
+  /** A feed resumed on a later connection epoch, from its cursor. */
+  val witnessReconnected: bool =
+    FEED_KEYS.exists(k => subs.get(k).phase == "open" and subs.get(k).epoch > 1 and subs.get(k).after != NONE)
   val witnessResumedAfterDrop: bool =
     FEED_KEYS.exists(k => subs.get(k).phase == "open" and subs.get(k).after != NONE
       and subs.get(k).pre.length() > 1)
@@ -1413,7 +1528,7 @@ module polaris {
 
   val vars = (
     log, receipts, up, queue, toPublish, toSettle, toReact, reactor, harness, subs,
-    feeds, sentBy, sentCmd, answers, lastRestart, crashes,
+    conns, feeds, sentBy, sentCmd, answers, lastRestart, crashes,
   )
 
   /** Every feed has seen its stream up to the last committed event, or failed visibly. */
@@ -1523,6 +1638,33 @@ module finding3 {
     WORKSPACE_REMOVAL = false,
     INTERRUPTS = false,
     FEED_DEFECT = "none",
+    UNSEEN = "off",
+    CLIENTS = Set("mac", "phone"),
+    SESSION_LIST = ["s1", "s2"],
+    CMD_IDS = Set("k1", "k2", "k3", "k4"),
+    REQUESTS = Set("r1", "r2"),
+    REQUEST_SESSION = Map("r1" -> "s1", "r2" -> "s1"),
+    CAPACITY = 2,
+    MAX_LOG = 10,
+    MAX_CRASHES = 2,
+  ).*
+}
+
+/**
+ * The ENG-1479 mutant: the fresh-Snapshot request after an overflow lasts one open, so an
+ * interruption before the Snapshot resumes from a cursor with no base. Violates `feedsResumeFromABase`.
+ */
+module feed_fresh_once_mutant {
+  import polaris(
+    HOST_FEED_GAPLESS = false,
+    ARCHIVE_IGNORES_TURN = false,
+    RECORDS_LATE_REQUESTS = false,
+    CONTINUES_ACCEPTED = false,
+    REVIEW_COMMANDS = false,
+    USAGE_LIMITS = false,
+    WORKSPACE_REMOVAL = false,
+    INTERRUPTS = false,
+    FEED_DEFECT = "freshOnce",
     UNSEEN = "off",
     CLIENTS = Set("mac", "phone"),
     SESSION_LIST = ["s1", "s2"],
