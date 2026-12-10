@@ -99,15 +99,15 @@ export function* encodeBlob(blobId: string, bytes: Uint8Array): Generator<Uint8A
   }
 }
 
-/** Frames up to this size (any blob chunk) get their buffer up front; larger ones as bytes arrive. */
+/** A split frame's first buffer holds up to this (any blob chunk); a larger one doubles as bytes arrive. */
 const EAGER_FRAME_BYTES = BLOB_CHUNK_BYTES + 1024;
 
 /**
  * Incremental decoder: feed arbitrary byte chunks, get whole frames back.
  *
- * A frame split across chunks is copied as its pieces arrive: straight into a
- * buffer of its size when it is at most EAGER_FRAME_BYTES, so a header never
- * reserves more than that before its bytes come. A blob frame inside one chunk
+ * A frame split across chunks is copied into one buffer as its pieces arrive.
+ * The buffer starts at most EAGER_FRAME_BYTES and doubles up to the frame's size,
+ * so memory follows the bytes received, not the header. A blob frame inside one chunk
  * has its bytes copied out. Nothing aliases the caller's chunk once `push`
  * returns, so the caller may reuse it.
  */
@@ -118,10 +118,8 @@ export class FrameDecoder {
   /** Size of the frame being assembled from several chunks (header included); 0 when none. */
   private total = 0;
   private fill = 0;
-  /** Its buffer, for a frame of at most EAGER_FRAME_BYTES. */
-  private frame: Uint8Array | null = null;
-  /** Its pieces (copies), for a larger frame. */
-  private pieces: Array<Uint8Array> = [];
+  /** Its bytes so far, in a buffer of at most `total`. */
+  private frame = new Uint8Array(0);
 
   push(chunk: Uint8Array): Array<Frame> {
     const frames: Array<Frame> = [];
@@ -152,7 +150,7 @@ export class FrameDecoder {
 
   private start(total: number): void {
     this.total = total;
-    this.frame = total <= EAGER_FRAME_BYTES ? new Uint8Array(total) : null;
+    this.frame = new Uint8Array(Math.min(total, EAGER_FRAME_BYTES));
   }
 
   /** Gathers a header split across chunks; once whole, starts the frame it sizes. */
@@ -171,9 +169,16 @@ export class FrameDecoder {
   }
 
   private append(piece: Uint8Array): void {
-    if (this.frame === null) this.pieces.push(piece.slice());
-    else this.frame.set(piece, this.fill);
-    this.fill += piece.byteLength;
+    const need = this.fill + piece.byteLength;
+
+    if (need > this.frame.byteLength) {
+      const grown = new Uint8Array(Math.min(this.total, Math.max(need, 2 * this.frame.byteLength)));
+      grown.set(this.frame.subarray(0, this.fill));
+      this.frame = grown;
+    }
+
+    this.frame.set(piece, this.fill);
+    this.fill = need;
   }
 
   /** Copies what `chunk` has of the frame being assembled; emits it once whole. */
@@ -182,11 +187,10 @@ export class FrameDecoder {
     this.append(chunk.subarray(at, at + n));
 
     if (this.fill === this.total) {
-      const frame = this.frame ?? concat(this.pieces);
+      const frame = this.frame;
       this.total = 0;
       this.fill = 0;
-      this.frame = null;
-      this.pieces = [];
+      this.frame = new Uint8Array(0);
       frames.push(decodeBody(frame[4], frame.subarray(5), false));
     }
 
