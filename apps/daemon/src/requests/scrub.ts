@@ -101,6 +101,17 @@ const base64Decodings = (run: string) => {
   );
 };
 
+/** Whether a percent-decoded run holds a secret, directly or in base64 inside it (`%2F`, `%2B`). */
+const percentHolds = (run: string, holdsSecret: (decoded: string) => boolean) => {
+  const once = percentDecoded(run);
+
+  return [once, percentDecoded(once)].some(
+    (decoded) =>
+      holdsSecret(decoded) ||
+      [...decoded.matchAll(BASE64_RUN)].some((match) => base64Decodings(match[0]).some(holdsSecret))
+  );
+};
+
 /**
  * `text` with every run whose decoded form still holds a secret replaced by `mask`: percent
  * escapes in any mix (decoded twice), and base64 that encloses a secret among other bytes.
@@ -112,12 +123,7 @@ export const maskDecoded = (
 ): string =>
   text
     .split(RUN_BOUNDARY)
-    .map((run) => {
-      if (!PERCENT_ESCAPE.test(run)) return run;
-      const once = percentDecoded(run);
-
-      return holdsSecret(once) || holdsSecret(percentDecoded(once)) ? mask : run;
-    })
+    .map((run) => (PERCENT_ESCAPE.test(run) && percentHolds(run, holdsSecret) ? mask : run))
     .join("")
     .replace(BASE64_RUN, (run) => (base64Decodings(run).some(holdsSecret) ? mask : run));
 
@@ -130,12 +136,8 @@ export const decodedRanges = (
   let offset = 0;
 
   for (const run of text.split(RUN_BOUNDARY)) {
-    if (PERCENT_ESCAPE.test(run)) {
-      const once = percentDecoded(run);
-
-      if (holdsSecret(once) || holdsSecret(percentDecoded(once)))
-        ranges.push({ start: offset, end: offset + run.length });
-    }
+    if (PERCENT_ESCAPE.test(run) && percentHolds(run, holdsSecret))
+      ranges.push({ start: offset, end: offset + run.length });
 
     offset += run.length;
   }

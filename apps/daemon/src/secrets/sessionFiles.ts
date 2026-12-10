@@ -21,6 +21,7 @@ import {
   streamRedactor,
   type TextRedaction,
 } from "./redaction.ts";
+import { registerLiveRedaction } from "./liveRedaction.ts";
 import { sessionRedaction } from "./sessionRedaction.ts";
 
 export class SessionSecretError extends Schema.TaggedError<SessionSecretError>()(
@@ -228,6 +229,8 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
 
     return cached;
   };
+
+  yield* registerLiveRedaction(redaction);
 
   const files: SessionSecretFiles = {
     reserve: (sessionId) => join(root, segmentOf(sessionId), randomBytes(16).toString("hex")),
