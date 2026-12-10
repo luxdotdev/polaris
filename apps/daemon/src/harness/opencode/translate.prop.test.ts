@@ -89,6 +89,9 @@ const assertItemLifecycle = (events: ReadonlyArray<HarnessEvent>, label: string)
     if (HarnessEvent.$is("ItemUpdated")(event)) {
       const key = `${event.subagentId ?? ""}:${event.item.id}`;
       expect(completed.has(key), `${label}:updated-never-completed:${key}`).toBe(true);
+    } else if (HarnessEvent.$is("ItemDelta")(event)) {
+      const key = `${event.subagentId ?? ""}:${event.itemId}`;
+      expect(completed.has(key), `${label}:delta-never-completed:${key}`).toBe(true);
     }
   }
 };
@@ -180,6 +183,8 @@ test("recorded OpenCode fixtures obey item lifecycle", () => {
     ["subagent.jsonl", "ses_dcc899445ffeKqh8PBVeriGYgW"],
   ];
 
+  let items = 0;
+
   for (const [file, fallbackSession] of fixtures) {
     const payloads = readFixture(file);
 
@@ -193,11 +198,15 @@ test("recorded OpenCode fixtures obey item lifecycle", () => {
     translator.beginLocalTurn({ id: TurnId.make(`fix-${file}`) });
 
     for (const p of payloads) translator.handle(p);
+    expect(out.length, `${file}:translated`).toBeGreaterThan(0);
     assertItemLifecycle(out, file);
+    items += out.filter(HarnessEvent.$is("ItemCompleted")).length;
   }
+
+  expect(items, "fixtures-have-items").toBeGreaterThan(0);
 });
 
-test.failing("known bug: opencode-duplicate-content-ended-emits-twice (ENG-1441)", () => {
+test("opencode-duplicate-content-ended-emits-twice (ENG-1472)", () => {
   const out: Array<HarnessEvent> = [];
   const translator = translatorFor("/repo", (e) => out.push(e), SESSION);
   translator.beginLocalTurn({ id: TurnId.make("turn-1") });
@@ -209,7 +218,7 @@ test.failing("known bug: opencode-duplicate-content-ended-emits-twice (ENG-1441)
   assertItemLifecycle(out, "opencode-dup-text");
 });
 
-test.failing("known bug: opencode-open-tool-uncompleted-on-turn-end (ENG-1441)", () => {
+test("opencode-open-tool-uncompleted-on-turn-end (ENG-1472)", () => {
   const out: Array<HarnessEvent> = [];
   const translator = translatorFor("/repo", (e) => out.push(e), SESSION);
   translator.beginLocalTurn({ id: TurnId.make("turn-1") });
@@ -221,7 +230,7 @@ test.failing("known bug: opencode-open-tool-uncompleted-on-turn-end (ENG-1441)",
   assertItemLifecycle(out, "opencode-open-tool");
 });
 
-test.failing("known bug: opencode-replayed-tool-after-end-reopens-item (ENG-1441)", () => {
+test("opencode-replayed-tool-after-end-reopens-item (ENG-1472)", () => {
   const out: Array<HarnessEvent> = [];
   const translator = translatorFor("/repo", (e) => out.push(e), SESSION);
   translator.beginLocalTurn({ id: TurnId.make("turn-1") });
