@@ -459,7 +459,7 @@ const asideHost = host<App, Act, Reply, Snap>({
   scheduler: (app) => app.sched,
   async settle(app) {
     // Wait for scratch mkdtemp/rm promises so newly started runners are ready and ended ones reaped.
-    await app.sched.settle(() => {
+    await app.sched.settleOrThrow(() => {
       const hasAnswering = app.answering.size() > 0;
       const hasActive = currentRunner(app) !== undefined;
       const inFlight = Effect.runSync(app.asides.inFlight);

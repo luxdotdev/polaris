@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   buildTearArgs,
   DEFAULT_TEAR_RUNS,
@@ -77,32 +77,67 @@ describe("Tear model-test selection and CLI arguments", () => {
     expect(shard2).toEqual(["b.tear.ts", "sub/d.tear.ts"]);
   });
 
-  test("selectTearFiles matches an absolute or ./ path to the same file as its relative path", () => {
-    const cwd = join(tmpdir(), "pkg");
-    const files = ["src/a.tear.ts", "src/sub/b.tear.ts"];
+  /** A package dir holding `src/a`, `src/sub/b` and a decoy `nested/src/a` model, plus a symlink to it. */
+  const withPackage = (body: (pkg: { dir: string; link: string; files: string[] }) => void) => {
+    const root = mkdtempSync(join(tmpdir(), "polaris-tear-select-"));
+    const dir = join(root, "pkg");
+    const files = ["nested/src/a.tear.ts", "src/a.tear.ts", "src/sub/b.tear.ts"];
 
-    expect(selectTearFiles(files, [join(cwd, "src/a.tear.ts")], cwd)).toEqual(["src/a.tear.ts"]);
-    expect(selectTearFiles(files, [join(cwd, "src/sub")], cwd)).toEqual(["src/sub/b.tear.ts"]);
-    expect(selectTearFiles(files, ["./src/sub/b.tear.ts"], cwd)).toEqual(["src/sub/b.tear.ts"]);
+    for (const file of files) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), "");
+    }
+
+    mkdirSync(join(root, "other", "src"), { recursive: true });
+    writeFileSync(join(root, "other", "src", "a.tear.ts"), "");
+    symlinkSync(dir, join(root, "link"));
+
+    try {
+      body({ dir, link: join(root, "link"), files });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test("selectTearFiles matches an absolute path to exactly that file or directory", () => {
+    withPackage(({ dir, link, files }) => {
+      expect(selectTearFiles(files, [join(dir, "src/a.tear.ts")], dir)).toEqual(["src/a.tear.ts"]);
+      expect(selectTearFiles(files, [join(dir, "src/sub")], dir)).toEqual(["src/sub/b.tear.ts"]);
+      expect(selectTearFiles(files, [dir], dir)).toEqual(files);
+      // Both sides are canonicalized, as macOS's /var and /private/var are.
+      expect(selectTearFiles(files, [join(dir, "src/a.tear.ts")], link)).toEqual(["src/a.tear.ts"]);
+      expect(selectTearFiles(files, [join(link, "src/a.tear.ts")], dir)).toEqual(["src/a.tear.ts"]);
+    });
+  });
+
+  test("selectTearFiles keeps the relative substring shorthand", () => {
+    withPackage(({ dir, files }) => {
+      expect(selectTearFiles(files, ["src/a.tear.ts"], dir)).toEqual([
+        "nested/src/a.tear.ts",
+        "src/a.tear.ts",
+      ]);
+      expect(selectTearFiles(files, ["./src/sub/b.tear.ts"], dir)).toEqual(["src/sub/b.tear.ts"]);
+    });
   });
 
   test("unmatchedTearTargets names a selected *.tear.ts that would run no model test", () => {
-    const cwd = join(tmpdir(), "pkg");
-    const files = ["src/a.tear.ts", "src/b.tear.ts"];
-
-    expect(unmatchedTearTargets(files, [join(cwd, "src/a.tear.ts"), "src/b.tear.ts"], cwd)).toEqual(
-      []
-    );
-    expect(unmatchedTearTargets(files, ["--shard=2/2", "src/a.tear.ts"], cwd)).toEqual([]);
-    expect(unmatchedTearTargets(files, ["src/x.test.ts", "src"], cwd)).toEqual([]);
-    expect(unmatchedTearTargets(files, ["src/missing.tear.ts"], cwd)).toEqual([
-      "src/missing.tear.ts",
-    ]);
-    const outside = join(tmpdir(), "other", "src/a.tear.ts");
-    expect(unmatchedTearTargets(files, [outside], cwd)).toEqual([outside]);
-    expect(unmatchedTearTargets(files, ["-t", "x", "src/a.tear.ts"], cwd)).toEqual([
-      "src/a.tear.ts",
-    ]);
+    withPackage(({ dir, files }) => {
+      expect(
+        unmatchedTearTargets(files, [join(dir, "src/a.tear.ts"), "src/sub/b.tear.ts"], dir)
+      ).toEqual([]);
+      expect(unmatchedTearTargets(files, ["--shard=2/2", "src/a.tear.ts"], dir)).toEqual([]);
+      expect(unmatchedTearTargets(files, ["src/x.test.ts", "src"], dir)).toEqual([]);
+      expect(unmatchedTearTargets(files, ["src/missing.tear.ts"], dir)).toEqual([
+        "src/missing.tear.ts",
+      ]);
+      const missing = join(dir, "src/missing.tear.ts");
+      expect(unmatchedTearTargets(files, [missing], dir)).toEqual([missing]);
+      const outside = join(dir, "..", "other", "src", "a.tear.ts");
+      expect(unmatchedTearTargets(files, [outside], dir)).toEqual([outside]);
+      expect(unmatchedTearTargets(files, ["-t", "x", "src/a.tear.ts"], dir)).toEqual([
+        "src/a.tear.ts",
+      ]);
+    });
   });
 
   test("onlyTearTargets is true only when every positional filter is a *.tear.ts file", () => {

@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
 } from "node:fs";
@@ -227,11 +228,42 @@ export const discoverTearFiles = (dir: string): ReadonlyArray<string> => {
   return found.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 };
 
-/** A path filter as a POSIX path relative to `cwd`, so absolute and `./` paths match discovered files. */
-export const normalizeFilter = (filter: string, cwd: string): string =>
-  toPosix(isAbsolute(filter) ? relative(cwd, filter) : filter);
+type FileMatcher = (file: string) => boolean;
 
-const matchesFilter = (file: string, filter: string) => file.includes(filter);
+const matchesNothing: FileMatcher = () => false;
+
+const realpathOrNull = (path: string): string | null => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A path filter as a test on discovered files (POSIX paths relative to `cwd`). A relative filter
+ * matches by substring; an absolute one must exist under `cwd` and names that file or directory exactly.
+ */
+export const filterMatcher = (filter: string, cwd: string): FileMatcher => {
+  if (!isAbsolute(filter)) {
+    const shorthand = toPosix(filter);
+
+    return (file) => file.includes(shorthand);
+  }
+
+  const real = realpathOrNull(filter);
+  const root = realpathOrNull(cwd);
+
+  if (real === null || root === null) return matchesNothing;
+  const rel = relative(root, real);
+
+  if (isAbsolute(rel) || rel.split(sep)[0] === "..") return matchesNothing;
+  const exact = toPosix(rel);
+
+  if (statSync(real).isFile()) return (file) => file === exact;
+
+  return (file) => exact === "" || file.startsWith(`${exact}/`);
+};
 
 /** Filters and shards discovered `*.tear.ts` files to match a `watchdog.ts` invocation. */
 export const selectTearFiles = (
@@ -243,12 +275,10 @@ export const selectTearFiles = (
 
   if (parsed.hasTestNameFilter) return [];
 
-  const normalizedFilters = parsed.filters.map((filter) => normalizeFilter(filter, cwd));
+  const matchers = parsed.filters.map((filter) => filterMatcher(filter, cwd));
 
   const matched =
-    normalizedFilters.length === 0
-      ? files
-      : files.filter((file) => normalizedFilters.some((filter) => matchesFilter(file, filter)));
+    matchers.length === 0 ? files : files.filter((file) => matchers.some((match) => match(file)));
 
   if (parsed.shard === null) return matched;
   const { index, total } = parsed.shard;
@@ -269,9 +299,9 @@ export const unmatchedTearTargets = (
 
   return filters.filter((filter) => {
     if (!TEAR_FILE.test(toPosix(filter))) return false;
-    const normalized = normalizeFilter(filter, cwd);
+    const match = filterMatcher(filter, cwd);
 
-    return hasTestNameFilter || !files.some((file) => matchesFilter(file, normalized));
+    return hasTestNameFilter || !files.some(match);
   });
 };
 
