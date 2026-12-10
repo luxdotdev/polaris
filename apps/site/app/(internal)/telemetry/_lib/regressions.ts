@@ -3,6 +3,7 @@
  * query rows, and `monitor.ts` turns the same list into the Axiom monitor's APL.
  */
 import { HISTOGRAM_SPECS, type HistogramName } from "@polaris/telemetry";
+import { aplColumn } from "@polaris/telemetry/query";
 import { bucketMidpoints, REGRESSION_PERCENT_DECIMALS, type Worse } from "./stats";
 
 export interface RegressionMetric {
@@ -41,14 +42,16 @@ export const REGRESSION_METRICS: ReadonlyArray<RegressionMetric> = [
 export const MIN_SAMPLES = 200;
 
 const channelSum = (path: string, i: number, channel: string): string =>
-  `sumif(tolong(${path}.counts[${i}]), channel == "${channel}")`;
+  `sumif(tolong(${path}[${i}]), ${aplColumn("channel")} == "${channel}")`;
 
 /** APL aggregations for one metric's sample count and midpoint-weighted sum on one channel. */
 export const channelMeanTerms = (
   metric: RegressionMetric,
   channel: "stable" | "nightly"
 ): ReadonlyArray<string> => {
-  const path = metric.scope === "usage" ? `usage.${metric.name}` : `histograms.${metric.name}`;
+  const path =
+    metric.scope === "usage" ? `usageEntry.${metric.name}.counts` : `${metric.name}Counts`;
+
   const mids = bucketMidpoints(metric.name);
   const buckets = HISTOGRAM_SPECS[metric.name].bounds.length + 1;
   const indexes = Array.from({ length: buckets }, (_, i) => i);

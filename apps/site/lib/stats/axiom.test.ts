@@ -3,7 +3,7 @@ import { bundledPrices } from "@polaris/client/usage";
 import { emptyHistogram, HISTOGRAM_SPECS } from "@polaris/telemetry";
 import { Schema } from "effect";
 import { axiomActiveHosts, axiomSnapshotSource } from "./axiom";
-import { gateApl, ROW_LIMIT } from "./axiom-apl";
+import { countQueries, gateApl, rangeHostsApl, ROW_LIMIT, usageApl } from "./axiom-apl";
 import { PUBLIC_STATS } from "./floor";
 import { buildSnapshot } from "./snapshot";
 
@@ -54,7 +54,40 @@ const finalPipeline = (apl: string) => apl.slice(apl.lastIndexOf(";\n") + 2);
 const dailyReply = (apl: string) => {
   if (!apl.includes(`_time < datetime(2026-12-09T00:00:00Z)`)) return table([]);
 
-  return table(finalPipeline(apl).startsWith("Usage\n") ? [sampleUsage] : sampleCounts);
+  const pipeline = finalPipeline(apl);
+
+  if (pipeline.includes("| project day, model =")) return table([sampleUsage]);
+
+  return table(
+    sampleCounts.filter(({ metric }) =>
+      pipeline.startsWith("Support\n")
+        ? metric === "model"
+        : pipeline.includes('metric = "active"') && metric === "active"
+    )
+  );
+};
+
+const reusedJoinedLets = (apl: string): ReadonlyArray<string> => {
+  const stages = apl.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "").split(";\n");
+  const joined: Array<string> = [];
+
+  return stages.flatMap((stage, index) => {
+    const [, name, body] = /^let (\w+) = ([\s\S]*)$/.exec(stage) ?? [];
+
+    if (name === undefined || body === undefined) return [];
+
+    if (
+      !/\| join\b/.test(body) &&
+      !joined.some((source) => new RegExp(`\\b${source}\\b`).test(body))
+    ) {
+      return [];
+    }
+
+    joined.push(name);
+    const rest = stages.slice(index + 1).join("\n");
+
+    return Array.from(rest.matchAll(new RegExp(`\\b${name}\\b`, "g"))).length > 1 ? [name] : [];
+  });
 };
 
 test("the Axiom snapshot reads day/label totals, preserves exact range Host counts and folds under-floor usage", async () => {
@@ -78,7 +111,10 @@ test("the Axiom snapshot reads day/label totals, preserves exact range Host coun
 
   const snapshot = await buildSnapshot(source, bundledPrices(), PUBLIC_STATS, now);
 
-  expect(daily.filter(({ apl }) => finalPipeline(apl).startsWith("Usage\n"))).toHaveLength(12);
+  expect(daily).toHaveLength(84);
+  expect(
+    daily.filter(({ apl }) => finalPipeline(apl).includes("| project day, model ="))
+  ).toHaveLength(12);
   expect(daily.every(({ apl }) => finalPipeline(apl).endsWith(`| limit ${ROW_LIMIT}`))).toBe(true);
   expect(daily.every(({ startTime }) => startTime === "2026-06-11T00:00:00Z")).toBe(true);
   expect(daily.some(({ apl }) => apl.includes("_time >= datetime(2026-06-12T00:00:00Z)"))).toBe(
@@ -100,14 +136,85 @@ test("the Axiom snapshot reads day/label totals, preserves exact range Host coun
   expect(snapshot.models).toEqual({});
 });
 
+const dayWindow = { first: through, last: through };
+
+test.each([
+  ["usage", () => usageApl("reports", dayWindow, PUBLIC_STATS)],
+  ["range hosts", () => rangeHostsApl("reports", dayWindow, PUBLIC_STATS)],
+  ["gate", () => gateApl("reports", through, "live")],
+] as const)("public %s uses numeric UTC days for the registration-age aggregate", (_, build) => {
+  const apl = build();
+
+  expect(apl).toContain(
+    'registered = max(datetime_diff("day", registeredDay, datetime(1970-01-01)))'
+  );
+  expect(apl).toContain(
+    'ageDay = datetime_add("day", toint(registered) + 7, datetime(1970-01-01))'
+  );
+});
+
+test.each([PUBLIC_STATS.floor, 0])(
+  "stats days come from the stored timestamp (floor %i)",
+  (floor) => {
+    const options = { ...PUBLIC_STATS, floor };
+
+    for (const apl of [
+      usageApl("reports", dayWindow, options),
+      ...countQueries("reports", dayWindow, options).map(({ apl }) => apl),
+      rangeHostsApl("reports", dayWindow, options),
+      gateApl("reports", through, "live"),
+    ]) {
+      expect(apl).not.toMatch(/["']hour["']/);
+      expect(apl).toContain('day = format_datetime(_time, "yyyy-MM-dd")');
+    }
+  }
+);
+
+test.each([PUBLIC_STATS.floor, 0])(
+  "latest environment excludes eligibility from arg_max (floor %i)",
+  (floor) => {
+    const apl = countQueries("reports", dayWindow, { ...PUBLIC_STATS, floor }).find(
+      ({ name }) => name === (floor === 0 ? "combined" : "environment")
+    )?.apl;
+
+    expect(apl).toMatch(
+      /\| summarize arg_max\(_time, os, class\) by day, host\n(?:\| join kind=leftouter \(Eligible\) on host\n)?\| extend eligible = /
+    );
+  }
+);
+
+test.each([PUBLIC_STATS.floor, 0])(
+  "a joined let or its descendants aren't reused (floor %i)",
+  (floor) => {
+    const options = { ...PUBLIC_STATS, floor };
+    const queries = countQueries("reports", dayWindow, options);
+
+    expect(queries.map(({ name }) => name)).toEqual(
+      floor === 0
+        ? ["combined"]
+        : ["support", "active", "preference", "harnessMix", "harnessReach", "environment"]
+    );
+
+    for (const { apl } of [
+      ...queries,
+      { apl: usageApl("reports", dayWindow, options) },
+      { apl: rangeHostsApl("reports", dayWindow, options) },
+      { apl: gateApl("reports", through, "live") },
+    ]) {
+      expect(reusedJoinedLets(apl)).toEqual([]);
+    }
+  }
+);
+
 test("the isolated last-day query uses receipt evidence and rejects a partial count", async () => {
   const apl = gateApl("reports", through, "live");
 
-  expect(apl).toContain('processKind == "daemon" and origin == "live"');
+  expect(apl).toContain(
+    'column_ifexists("processKind", "") == "daemon" and column_ifexists("origin", "") == "live"'
+  );
   expect(apl).toContain('column_ifexists("registrationDay", "")');
   expect(apl).toContain('column_ifexists("receivedDay", "")');
   expect(apl).toContain("make_set(receiptDay)");
-  expect(apl).toContain("registered + 7d");
   expect(apl).toContain("todatetime(sorted[2])");
   await Promise.resolve(
     expect(
@@ -124,7 +231,7 @@ test("the isolated last-day query uses receipt evidence and rejects a partial co
   );
 });
 
-test("one incomplete daily chunk rejects the entire snapshot", async () => {
+test("one incomplete count branch rejects the entire snapshot", async () => {
   const source = axiomSnapshotSource({
     dataset: "reports",
     token: "fake",
@@ -133,7 +240,7 @@ test("one incomplete daily chunk rejects the entire snapshot", async () => {
 
       const cappedChunk =
         apl.includes(`_time < datetime(2026-11-24T00:00:00Z)`) &&
-        finalPipeline(apl).startsWith("Usage\n");
+        finalPipeline(apl).includes('metric = "harnessReach"');
 
       return cappedChunk ? table([], true) : table([]);
     },

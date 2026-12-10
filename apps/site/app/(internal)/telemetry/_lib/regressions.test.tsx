@@ -101,16 +101,20 @@ describe("the Axiom monitors", () => {
       expect(owners.length).toBe(1);
     }
 
-    for (const monitor of monitors) expect(monitor.aplQuery).toContain(`origin == "live"`);
+    for (const monitor of monitors)
+      expect(monitor.aplQuery).toContain(`column_ifexists("origin", "") == "live"`);
   });
 
   test("only the latency monitor expands usage entries, so budgets aren't counted once per Model", () => {
     const [latency, budgets] = monitors;
 
-    expect(latency?.aplQuery).toContain("| mv-expand usage");
-    expect(latency?.aplQuery).toContain("usage.ttftMs.counts[0]");
+    expect(latency?.aplQuery).toContain("| mv-expand usageEntry");
+    expect(latency?.aplQuery).toContain("usageEntry.ttftMs.counts[0]");
     expect(budgets?.aplQuery).not.toContain("mv-expand");
-    expect(budgets?.aplQuery).toContain("histograms.memoryMb.counts[0]");
+    expect(budgets?.aplQuery).toContain(
+      'memoryMbCounts = column_ifexists("histograms.memoryMb.counts", dynamic([]))'
+    );
+    expect(budgets?.aplQuery).toContain("memoryMbCounts[0]");
   });
 
   test("ends with only the computed percentages as threshold inputs", () => {

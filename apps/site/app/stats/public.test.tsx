@@ -63,6 +63,24 @@ test("a rejected Axiom query leaves /stats and its downloads unavailable with no
   }
 });
 
+test("an empty Axiom dataset renders the normal closed-gate page", async () => {
+  process.env.TELEMETRY_AXIOM_DATASET = "empty-stats-reports";
+
+  const upstream = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(async () => Response.json({ status: { isPartial: false }, tables: [] }), {
+      preconnect: globalThis.fetch.preconnect,
+    })
+  );
+
+  try {
+    expect(renderToStaticMarkup(await StatsPage())).toContain(UNAVAILABLE_MESSAGE);
+    expect(await generateMetadata()).toMatchObject({ robots: { index: false, follow: true } });
+    expect(upstream).toHaveBeenCalled();
+  } finally {
+    upstream.mockRestore();
+  }
+});
+
 test("the shared nav hides Stats on a failed gate check and recovers without fetching a snapshot", async () => {
   const upstream = spyOn(globalThis, "fetch")
     .mockRejectedValueOnce(new Error("Axiom is unreachable"))
