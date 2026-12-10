@@ -313,11 +313,11 @@ export class EffectStepScheduler implements HostScheduler {
     const budget: QuantaBudget = { left: this.maxQuanta };
 
     for (;;) {
-      // Sampled before the pump, so work the outside I/O queued as it finished is pumped too.
-      const ioDone = waitFor === undefined || waitFor();
       const outcome = await this.pumpAsync(() => false, budget);
 
       if (outcome === "quanta") return this.settleResult(false, "quanta", []);
+      // Read after the pump (a fiber may have started I/O), then check what finishing I/O queued.
+      const ioDone = waitFor === undefined || waitFor();
 
       if (this.hasDueWork()) continue;
 
