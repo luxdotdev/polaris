@@ -1,4 +1,4 @@
-import { choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { Result } from "../../../../shared/api.ts";
 import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
@@ -198,16 +198,6 @@ export default test<Act, State, { viewed: typeof viewed }>({
   },
   check(w) {
     const snap = w.snapshots.viewed;
-
-    if (
-      w.state.staleFailureAfterLatest &&
-      snap.pending === null &&
-      w.state.lastClickViewed !== null &&
-      (w.state.lastClickStatus === "in-flight" || w.state.lastClickStatus === "accepted") &&
-      snap.shown !== w.state.lastClickViewed
-    ) {
-      knownBug("viewed-stale-failure-clears-pending", { issue: "ENG-1441" });
-    }
 
     if (w.state.lastClickStatus === "in-flight" && w.state.lastClickViewed !== null) {
       expect(snap.shown, "shown-matches-in-flight-click").toEqual(w.state.lastClickViewed);

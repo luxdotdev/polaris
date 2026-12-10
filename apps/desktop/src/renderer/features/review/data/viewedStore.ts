@@ -82,29 +82,55 @@ export interface PullFileRef {
   readonly path: string;
 }
 
+/** Per pending key: the latest click's number and how many clicks GitHub hasn't answered. */
+const clicks = new Map<string, { latest: number; inFlight: number }>();
+
+let clickCount = 0;
+
 /** Marks a pull request's file on GitHub; resolves false (and undoes the click) on refusal. */
 export const markPull = async ({ pull, pullId, path }: PullFileRef, viewed: boolean) => {
   const key = pendingKey(pullId, path);
+  const click = ++clickCount;
+  const entry = clicks.get(key) ?? { latest: click, inFlight: 0 };
 
+  entry.latest = click;
+  entry.inFlight += 1;
+  clicks.set(key, entry);
   withPending(key, viewed);
 
-  const result = await polaris().request("github.files.setViewed", { pull, pullId, path, viewed });
+  try {
+    const result = await polaris().request("github.files.setViewed", {
+      pull,
+      pullId,
+      path,
+      viewed,
+    });
 
-  if (!result.ok) withPending(key, null);
+    // A refused click is undone only while it's the latest; a later click keeps its mark.
+    if (!result.ok && entry.latest === click) withPending(key, null);
 
-  return result.ok;
+    return result.ok;
+  } finally {
+    entry.inFlight -= 1;
+
+    if (entry.inFlight === 0 && clicks.get(key) === entry) clicks.delete(key);
+  }
 };
 
-/** A fresh `github.pull.detail`: clicks GitHub now agrees with are settled. */
+/**
+ * A fresh `github.pull.detail`: clicks GitHub now agrees with are settled. A file with a
+ * click still in flight stays pending, since the detail may predate it.
+ */
 export const settlePull = (pullId: string, remote: (path: string) => boolean) => {
   const prefix = `${pullId}\u0000`;
   const before = viewedStore.getState().pending;
 
-  const pending = new Map(
-    [...before].filter(
-      ([key, viewed]) => !key.startsWith(prefix) || remote(key.slice(prefix.length)) !== viewed
-    )
-  );
+  const settles = (key: string, viewed: boolean) =>
+    key.startsWith(prefix) &&
+    clicks.get(key) === undefined &&
+    remote(key.slice(prefix.length)) === viewed;
+
+  const pending = new Map([...before].filter(([key, viewed]) => !settles(key, viewed)));
 
   if (pending.size !== before.size) viewedStore.setState({ pending });
 };

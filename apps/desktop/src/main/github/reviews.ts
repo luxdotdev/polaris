@@ -254,6 +254,7 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
   const dirtyDetails = new Set<string>();
   const details = new Map<string, { readonly pull: PullRef; readonly view: PullDetailView }>();
   const detailLock = Semaphore.makeUnsafe(1);
+  let detailRevision = 0;
 
   const detailKey = (pull: PullRef, accountId: number) =>
     `${accountId}:${repoKey(pull.repo)}#${pull.number}`;
@@ -314,7 +315,8 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
         if (view.pendingReview === null) pending.delete(pr.id);
         else pending.set(pr.id, view.pendingReview.id);
 
-        const full = { ...view, ...(yield* fetchOverview(client, accountId, view)) };
+        const overview = yield* fetchOverview(client, accountId, view);
+        const full = { ...view, ...overview, revision: ++detailRevision };
         dirtyDetails.delete(key);
         details.delete(key);
         details.set(key, { pull, view: full });
