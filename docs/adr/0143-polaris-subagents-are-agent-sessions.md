@@ -44,9 +44,9 @@ parent; Polaris shows it with the same rows, cards and Output tab as a Harness's
   Subagent, and put the parent in Needs You.
 - **The user.** The user can open a Subagent and message or stop it. It is left out of session
   lists and reached through its parent.
-- **Lifetime.** Interrupting the parent's Turn leaves background Subagents running; stopping or
-  archiving the parent ends them. A finished Subagent stays dormant, open to `send`, while its
-  parent exists.
+- **Lifetime.** Interrupting the parent's Turn leaves Subagents running; archiving or removing
+  the parent ends them. A Subagent is stopped on its own, by the parent's agent or the user.
+  A finished Subagent stays Dormant, open to `send`, while its parent exists.
 - **Moon.** A Polaris Subagent's moon is drawn in its own Harness's hue, not the parent's, so the
   mix of models shows at a glance. Harness Subagents keep the parent's hue.
 

@@ -32,7 +32,7 @@ import {
   workerBinding,
 } from "../testing.ts";
 import { McpBinding } from "../binding.ts";
-import { SubagentInput } from "./subagent.ts";
+import { isForegroundStart, SubagentInput } from "./subagent.ts";
 
 const navigatorBinding = McpBinding.cases.Navigator.make({
   sessionId: leadBinding.sessionId,
@@ -99,7 +99,20 @@ test("subagent starts in the background unless the caller asks to wait", () => {
   expect(decode({ start, background: false })).toMatchObject({ background: false });
 });
 
-test("subagent accepts each action but refuses to run it until implemented", async () => {
+test("only a valid foreground start qualifies for the longer HTTP wait", () => {
+  const start = [{ model: "gemini-4-neon", prompt: "Trace the callers" }];
+
+  expect(isForegroundStart({ start, background: false, requestId: "retry" })).toBe(true);
+  expect(isForegroundStart({ start })).toBe(false);
+  expect(isForegroundStart({ start, background: true })).toBe(false);
+  expect(isForegroundStart({ start: [], background: false })).toBe(false);
+  expect(isForegroundStart({ start, background: false, stop: { to: "neon" } })).toBe(false);
+  expect(
+    isForegroundStart({ send: { to: "neon", message: "Keep working" }, background: false })
+  ).toBe(false);
+});
+
+test("subagent validates each action and refuses if the Daemon runtime is not mounted", async () => {
   const fake = fakeCommands();
   const tools = constellationTools(workerBinding, fake.commands);
   const start = [{ model: "Gemini 4 Neon", prompt: "Trace the callers" }];

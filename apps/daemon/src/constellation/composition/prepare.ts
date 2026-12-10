@@ -108,6 +108,20 @@ const provisionedTitle = (input: WorkerPreparation, hostId: HostId) =>
   hostId === input.graph.hostId ? input.task.id : `${input.task.id} · ${input.task.title}`;
 
 /** Provision only the Session; the committed Attempt's acquired startup hook owns its first Turn. */
+const existingSessionRefusal = (session: AgentSession | undefined) => {
+  if (session?.subagent !== undefined)
+    return finding(
+      "E-SESSION",
+      "A Polaris Subagent cannot join a Constellation",
+      "Choose an independent Agent Session."
+    );
+
+  if (session?.state === "archived")
+    return finding("E-SESSION", "The selected Session is archived", "Choose an active Session.");
+
+  return null;
+};
+
 export const prepareSession = Effect.fn("Constellation.prepareSession")(function* (
   input: WorkerPreparation,
   hostId: HostId
@@ -135,10 +149,10 @@ export const prepareSession = Effect.fn("Constellation.prepareSession")(function
     existing ?? lead ?? BUILT_IN
   );
 
-  if (existing?.state === "archived")
-    return yield* refusal(model.constellations.get(input.graph.id), [
-      finding("E-SESSION", "The selected Session is archived", "Choose an active Session."),
-    ]);
+  const refusalForSession = existingSessionRefusal(existing);
+
+  if (refusalForSession !== null)
+    return yield* refusal(model.constellations.get(input.graph.id), [refusalForSession]);
 
   // A pair is compared as its Harness and Model: a reused Session must be running on them.
   if (

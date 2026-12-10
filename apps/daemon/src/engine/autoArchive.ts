@@ -87,6 +87,7 @@ export const dueForArchive = (
         record.session.state === "dormant" &&
         record.session.pinnedAt == null &&
         record.session.origin == null &&
+        record.session.subagent === undefined &&
         !held.has(record.session.id) &&
         workingTurn(record) === undefined &&
         Date.parse(record.session.updatedAt) <= cutoff

@@ -19,6 +19,8 @@ return `E-START-FIRST`. This does not preload the Navigator catalog (ENG-1177).
 
 The transport supports the installed MCP clients' 2025 Streamable HTTP revisions with JSON responses and no session ids. Tests connect the actual MCP SDK client through HTTP and in-memory Claude transports, exercise referenced Claim schemas, restart/revocation, role spoofing, malformed requests and loopback restrictions.
 
+An authenticated, valid foreground `subagent` start bypasses Bun's socket idle timeout for that request only. The report wait has its own 45-minute limit and the request remains cancellable.
+
 The shared Data-tool tail also exposes read-only `traces`, `trace` and `span` on Plain, Lead and
 Worker bindings, including HTTP and Claude in-process transports. `sessions/traces.ts` resolves the
 caller through the Host's existing TraceSessions/TraceRuntime services and reads its TraceStore; it

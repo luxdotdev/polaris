@@ -311,7 +311,9 @@ export const constellationTools = (
     notifyTool(binding.sessionId, sessions, idsFor(commands)),
     requestSecretTool(binding.sessionId, sessions, idsFor(commands)),
     ...historyTools(binding.sessionId, sessions, idsFor(commands)),
-    subagentTool,
+    ...("polarisSubagent" in binding
+      ? []
+      : [subagentTool({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions.subagent)]),
     // Each group loads only where its service runs; the Daemon attaches them before serving.
     ...(sessions.data === undefined ? [] : dataTools(binding.sessionId, sessions)),
     settingsTool(binding.sessionId, sessions),

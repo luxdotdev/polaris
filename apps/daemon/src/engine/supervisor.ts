@@ -177,7 +177,7 @@ const make = (
       );
 
       const startup =
-        startupTurn !== undefined && delivery !== undefined
+        startupTurn !== undefined && record.session.subagent === undefined && delivery !== undefined
           ? yield* sharedMemoryAtStartup({
               turnId: startupTurn,
               canDeliver: delivery.canDeliver,
