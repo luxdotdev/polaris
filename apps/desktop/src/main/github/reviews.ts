@@ -155,6 +155,14 @@ export const threadInput = (thread: NewThread, reviewId: string): Json => {
   };
 };
 
+/** One file's Viewed clicks while any is unacked; `sent` is the last click a sent mark covers. */
+interface ViewedBurst {
+  clicks: number;
+  waiting: number;
+  wish: boolean;
+  sent: number;
+}
+
 export interface ReviewsInput {
   readonly client: Client;
   readonly routing: Routing;
@@ -166,9 +174,7 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
   const authors = new Map<string, { readonly author: string | null; readonly viewer: string }>();
   const locks = new Map<number, Semaphore.Semaphore>();
   const lastMutation = new Map<number, number>();
-  const sentViewed = new Map<string, boolean>();
-  const wantViewed = new Map<string, boolean>();
-  const queuedViewed = new Map<string, number>();
+  const viewedBursts = new Map<string, ViewedBurst>();
 
   const accountFor = (pull: PullRef) =>
     Effect.flatMap(routing.resolve(pull.repo, null), (access) =>
@@ -511,47 +517,50 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
     });
 
   /**
-   * Rapid toggles collapse: a queued mark sends only the latest wish, and nothing if it's already
-   * sent in this burst. A push can dismiss a sent mark, so the dedupe ends with the burst.
+   * Rapid toggles collapse: a mark sends the latest wish of its file's clicks so far, and acks
+   * every click that came before it started. A click acks only from a mutation issued after it.
    * Acks with the detail revision reached by then: only a later-stamped detail saw the mark.
    */
   const setViewed = (input: ViewedMark) =>
     Effect.gen(function* () {
       const key = `${input.pullId}:${input.path}`;
+      const burst = viewedBursts.get(key) ?? { clicks: 0, waiting: 0, wish: input.viewed, sent: 0 };
 
-      wantViewed.set(key, input.viewed);
-      queuedViewed.set(key, (queuedViewed.get(key) ?? 0) + 1);
+      viewedBursts.set(key, burst);
+      burst.clicks += 1;
+      burst.waiting += 1;
+      burst.wish = input.viewed;
 
-      const sendWish = (accountId: number) =>
+      const click = burst.clicks;
+
+      const sendLatest = (accountId: number) =>
         Effect.gen(function* () {
-          const want = wantViewed.get(key) ?? input.viewed;
+          if (burst.sent >= click) return;
 
-          if (sentViewed.get(key) === want) return;
+          const covers = burst.clicks;
+
           yield* paced(
             accountId,
             AnyData,
-            (want ? markViewed : unmarkViewed)({
+            (burst.wish ? markViewed : unmarkViewed)({
               input: { pullRequestId: input.pullId, path: input.path },
             })
           );
-          sentViewed.set(key, want);
+          burst.sent = Math.max(burst.sent, covers);
         });
 
-      const endOfBurst = Effect.sync(() => {
-        const left = (queuedViewed.get(key) ?? 1) - 1;
+      const leave = Effect.sync(() => {
+        burst.waiting -= 1;
 
-        if (left > 0) return queuedViewed.set(key, left);
-        queuedViewed.delete(key);
-        sentViewed.delete(key);
-        wantViewed.delete(key);
+        if (burst.waiting === 0) viewedBursts.delete(key);
       });
 
       yield* Effect.gen(function* () {
         const accountId = yield* accountFor(input.pull);
         const lock = yield* lockOf(accountId);
 
-        yield* lock.withPermit(sendWish(accountId));
-      }).pipe(Effect.ensuring(endOfBurst));
+        yield* lock.withPermit(sendLatest(accountId));
+      }).pipe(Effect.ensuring(leave));
 
       return { revision: detailRevision };
     });

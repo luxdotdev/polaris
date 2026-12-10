@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Effect, Exit, Fiber } from "effect";
+import { Effect, Exit, Fiber, Predicate } from "effect";
 import type { PullRef } from "../../shared/github.ts";
 import { harness, signIn, until } from "./github.testing.ts";
 import { GitHub, type NewThread } from "./index.ts";
@@ -379,6 +379,57 @@ describe("Viewed", () => {
     );
 
     expect(views).toEqual(["dismissed", "viewed"]);
+  });
+
+  test("a click after a push dismissed an earlier mark reaches GitHub while another waits", async () => {
+    const h = open();
+    const path = "src/webhooks/deliver.ts";
+    const marks = () => h.fake.requests.filter((r) => r.name.endsWith("FileAsViewed")).length;
+    const fetch = h.fake.fetch;
+    const probes: Array<PromiseWithResolvers<void>> = [];
+
+    // Each click's routing probe waits until the test lets it through.
+    h.fake.fetch = (url, init) => {
+      if (!Predicate.isString(init?.body) || !init.body.includes("ProbeRepo"))
+        return fetch(url, init);
+
+      const gate = Promise.withResolvers<void>();
+
+      probes.push(gate);
+
+      return gate.promise.then(() => fetch(url, init));
+    };
+
+    const result = await asMona(
+      h,
+      GitHub.use((gh) =>
+        Effect.gen(function* () {
+          const mark = () => gh.setViewed({ pull: PR42, pullId: ID42, path, viewed: true });
+          const one = yield* Effect.forkChild(mark());
+
+          while (probes.length < 1) yield* Effect.yieldNow;
+          const two = yield* Effect.forkChild(mark());
+
+          while (probes.length < 2) yield* Effect.yieldNow;
+          probes[0]?.resolve();
+          yield* Fiber.join(one);
+
+          h.fake.push("acme/widgets", 42);
+          const beforeThird = marks();
+
+          yield* mark();
+          const afterThird = marks();
+
+          probes[1]?.resolve();
+          yield* Fiber.join(two);
+
+          return { beforeThird, afterThird, total: marks() };
+        })
+      )
+    );
+
+    expect(result).toEqual({ beforeThird: 1, afterThird: 2, total: 2 });
+    expect(h.fake.world.viewed.get(`${ID42}:mona:${path}`)).toBe("VIEWED");
   });
 
   test("rapid toggles send only the latest wish", async () => {
