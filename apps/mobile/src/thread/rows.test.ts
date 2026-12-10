@@ -596,6 +596,34 @@ describe("a Turn Polaris began with Subagent reports", () => {
     expect(replies[0]?.turn?.output).toBe("Started neon and sol\n\nBoth agree: fix the tokenizer");
   });
 
+  test.each([
+    ["Stopped", "interrupted"],
+    ["Failed", "failed"],
+  ] as const)(
+    "%s: the Turn before it keeps its outcome as a quiet line where it ended",
+    (text, status) => {
+      const opening = {
+        turn: turn(0, { prompt: "Audit the parser", status }),
+        items: [reply("a", "Started neon and sol")],
+      };
+
+      const later = reported(["neon"], {}, [reply("b", "Both agree: fix the tokenizer")]);
+      const rows = threadRows(foldOf([snapshot([opening, later])])?.turns ?? [], new Set());
+
+      expect(rows.map(line)).toEqual([
+        "prompt: Audit the parser",
+        "reply: Started neon and sol",
+        `quiet: ${text}`,
+        "quiet: A subagent reported",
+        "reply: Both agree: fix the tokenizer",
+      ]);
+      expect(rows.flatMap((row) => (row.kind === "reply" ? [row.receipt] : []))).toEqual([
+        null,
+        "0s",
+      ]);
+    }
+  );
+
   test("with no Turn before it listed, it ends on a receipt of its own", () => {
     const rows = threadRows(foldOf([snapshot([reported(["neon"])])])?.turns ?? [], new Set());
 

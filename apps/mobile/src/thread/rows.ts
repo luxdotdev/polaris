@@ -540,8 +540,21 @@ const withReceipt = (
   return rowsOf.map((rows, n) =>
     n === rowsOf.length - 1
       ? endWith(last, rows, turn)
-      : rows.map((row) => (row.kind === "reply" ? { ...row, turn, receipt: null } : row))
+      : [
+          ...rows.map((row) => (row.kind === "reply" ? { ...row, turn, receipt: null } : row)),
+          ...boundary(members[n]),
+        ]
   );
+};
+
+/** An earlier member that was stopped or failed says so where it ended; the receipt has the last. */
+const boundary = (member: TurnEntry | undefined): ReadonlyArray<ThreadRow> => {
+  const ending = member === undefined ? null : ENDINGS[member.turn.status];
+
+  if (member === undefined || ending === null) return [];
+  const { id } = member.turn;
+
+  return [{ kind: "quiet", key: `${id}:ending`, turnId: id, text: ending, ends: false }];
 };
 
 export type StepRow = Extract<ThreadRow, { kind: "step" }>;
