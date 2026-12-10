@@ -497,3 +497,7 @@ mod tests {
         assert_eq!(live.size(), 2);
     }
 }
+
+#[cfg(test)]
+#[path = "live_props.rs"]
+mod prop_tests;
