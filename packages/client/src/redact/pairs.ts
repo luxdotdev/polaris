@@ -231,7 +231,11 @@ export const pairCredential = (found: Pair): Range | undefined => {
   const name = keyName(text, label, before);
   const start = valueStart(pair);
 
-  if (!sensitiveName(text, name.replace(sourceFile, ""), before)) {
+  const named = (candidate: string) =>
+    sensitiveName(text, candidate.replace(sourceFile, ""), before);
+
+  // `C:\temp\token=` is a path, not an escaped `\t` before `oken`.
+  if (!named(name) && !named(decodeLabel(label))) {
     return nameField.test(name) ? (siblingCredential(pair, start) ?? keyRange) : keyRange;
   }
 

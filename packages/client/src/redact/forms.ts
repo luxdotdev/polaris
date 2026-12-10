@@ -35,12 +35,9 @@ export const userinfoCredential = (text: string, match: RegExpExecArray, offset:
 
 export const xmlCredential = (text: string, name: string, offset: number) => {
   if (!sensitive(name)) return;
-  const value = text.slice(offset, offset + 1024);
-  const close = value.indexOf("</");
+  const close = text.slice(offset, offset + 1024).indexOf(`</${name}>`);
 
-  return close < 0 || /[\r\n]/.test(value.slice(0, close))
-    ? undefined
-    : credential(text, offset, offset + close);
+  return close < 0 ? undefined : credential(text, offset, offset + close);
 };
 
 // Prose says "a basic example"; a credential has a token shape, or follows the HTTP spelling.

@@ -24,6 +24,8 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
   ["V-200", 'setPassword("hunter2")', ["hunter2"]],
   ["V-200", "token%3Dabc123 password%3A%20hunter2", ["abc123", "hunter2"]],
   ["V-200", 'password := "hunter2"', ["hunter2"]],
+  ["V-200", "<password>\n  hunter2\n</password>", ["hunter2"]],
+  ["V-200", "C:\\temp\\token=abc123", ["abc123"]],
   ["V-242", '{"secrets": {"db": "hunter2", "api": "abc"}}', ["hunter2", "abc"]],
   ["V-242", '{"secret": {"value": "hunter2"}}', ["hunter2"]],
   ["V-242", '{"passwords": ["hunter2", "hunter3"]}', ["hunter2", "hunter3"]],
