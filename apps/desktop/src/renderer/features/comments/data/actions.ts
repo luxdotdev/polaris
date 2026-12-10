@@ -331,8 +331,10 @@ export const sendNow = (
     setBatch(subjectKey, addDraft(batchOf(subjectKey), draft));
     const done = await send(subjectKey);
 
-    // Refused: the comment goes back to its composer, or stays a draft when that has closed.
-    if (!done.ok && isOpen(subjectKey, composer)) removeFeedback(subjectKey, draft.id);
+    // Refused: the comment goes back to its composer if that still holds it, else stays a draft.
+    const held = composerOf(subjectKey)?.text.trim() === draft.note;
+
+    if (!done.ok && held && isOpen(subjectKey, composer)) removeFeedback(subjectKey, draft.id);
 
     return done;
   });

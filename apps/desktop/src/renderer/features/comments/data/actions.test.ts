@@ -28,6 +28,7 @@ import {
   commentsStore,
   composerOf,
   openComposer,
+  patchComposer,
   setBatch,
   setPullComments,
   setSessionComments,
@@ -341,5 +342,20 @@ describe("an Agent Session's feedback", () => {
     expect(done).toEqual({ ok: false, message: "Not connected" });
     expect(batchOf(SESSION)).toEqual({ message: "Earlier", comments: [] });
     expect(composerOf(SESSION)).toMatchObject({ text: "Now", error: "Not connected" });
+  });
+
+  test("send now refused after typing another note keeps the sent one as a draft", async () => {
+    setBatch(SESSION, { message: "", comments: [] });
+    openComposer(SESSION, anchor(), { text: "Sent" });
+
+    const done = sendNow(SESSION, () => {
+      patchComposer(SESSION, { text: "Typed meanwhile" });
+
+      return Promise.resolve({ ok: false, message: "Not connected" });
+    });
+
+    expect(await done).toEqual({ ok: false, message: "Not connected" });
+    expect(batchOf(SESSION).comments.map((c) => c.note)).toEqual(["Sent"]);
+    expect(composerOf(SESSION)).toMatchObject({ text: "Typed meanwhile", error: "Not connected" });
   });
 });

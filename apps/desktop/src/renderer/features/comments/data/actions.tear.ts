@@ -50,6 +50,8 @@ interface CommentsApp {
   inFlight: PendingDispatch[];
   succeededNotes: Set<string>;
   duplicateNotes: DuplicateRecord[];
+  /** The composer's note each "Send now" dispatch carried, by dispatch id. */
+  nowNotes: Map<number, string>;
 }
 
 type Act =
@@ -74,6 +76,8 @@ type Reply =
       source: "sendFeedback" | "sendNow";
       notes: ReadonlyArray<string>;
       ok: boolean;
+      nowNote: string | null;
+      composer: { readonly line: number; readonly text: string } | null;
     }
   | { kind: "stale" };
 
@@ -163,8 +167,20 @@ const answerDispatch = async (app: CommentsApp, index: number, ok: boolean): Pro
 
   await req.done;
   await Promise.resolve();
+  const nowNote = app.nowNotes.get(req.id) ?? null;
+  const c = composerOf(SESSION);
 
-  return { kind: "answered", id: req.id, source: req.source, notes: req.notes, ok };
+  app.nowNotes.delete(req.id);
+
+  return {
+    kind: "answered",
+    id: req.id,
+    source: req.source,
+    notes: req.notes,
+    ok,
+    nowNote,
+    composer: c === undefined ? null : { line: c.anchor.end, text: c.text },
+  };
 };
 
 const commentsHost = host<CommentsApp, Act, Reply, Snap>({
@@ -179,6 +195,7 @@ const commentsHost = host<CommentsApp, Act, Reply, Snap>({
       inFlight: [],
       succeededNotes: new Set(),
       duplicateNotes: [],
+      nowNotes: new Map(),
     };
 
     bridge.answer("dispatch", (input) => {
@@ -236,11 +253,15 @@ const commentsHost = host<CommentsApp, Act, Reply, Snap>({
           kind: "startedSendFeedback",
           ...startSend(app, "sendFeedback", () => sendFeedback(SESSION)),
         };
-      case "sendNow":
-        return {
-          kind: "startedSendNow",
-          ...startSend(app, "sendNow", () => sendNow(SESSION)),
-        };
+      case "sendNow": {
+        const note = composerOf(SESSION)?.text.trim() ?? "";
+        const started = startSend(app, "sendNow", () => sendNow(SESSION));
+
+        if (started.id !== null) app.nowNotes.set(started.id, note);
+
+        return { kind: "startedSendNow", ...started };
+      }
+
       case "answer":
         return answerDispatch(app, a.index, a.ok);
     }
@@ -276,6 +297,8 @@ interface UnsubmittedComposer {
 
 interface State {
   expectedDrafts: string[];
+  /** Notes the user removed: a refusal answered after the removal doesn't bring them back. */
+  removedNotes: string[];
   unsubmittedComposer: UnsubmittedComposer | null;
 }
 
@@ -283,8 +306,21 @@ const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
   if (r.fresh) state.unsubmittedComposer = { line: r.line, text: r.text, duringSend: false };
 };
 
+/** A refused "Send now" note goes back to the composer still holding it, else stays a draft. */
+const applyRefusedNow = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
+  const note = r.nowNote;
+
+  if (note === null || state.removedNotes.includes(note)) return;
+
+  if (r.composer !== null && r.composer.text.trim() === note) {
+    state.unsubmittedComposer = { line: r.composer.line, text: r.composer.text, duringSend: true };
+  } else {
+    state.expectedDrafts.push(note);
+  }
+};
+
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
-  if (!r.ok) return;
+  if (!r.ok) return applyRefusedNow(state, r);
   const sent = new Set(r.notes);
 
   state.expectedDrafts = state.expectedDrafts.filter((n) => !sent.has(n));
@@ -326,6 +362,7 @@ export default test<Act, State, { comments: typeof commentsHost }>({
   hosts: { comments: commentsHost },
   state: () => ({
     expectedDrafts: [],
+    removedNotes: [],
     unsubmittedComposer: null,
   }),
   choices(w): Choice<Act>[] {
@@ -385,6 +422,7 @@ export default test<Act, State, { comments: typeof commentsHost }>({
         return;
       case "removed":
         if (r.note !== null) {
+          w.state.removedNotes.push(r.note);
           w.state.expectedDrafts = w.state.expectedDrafts.filter((n) => n !== r.note);
         }
 
