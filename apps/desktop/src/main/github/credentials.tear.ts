@@ -1,4 +1,4 @@
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import { existsSync } from "node:fs";
 import {
   type Context,
@@ -527,24 +527,6 @@ export default test<Act, State, { credentials: typeof credentialsHost }>({
   },
   check(w) {
     const snap = w.snapshots.credentials;
-
-    if (
-      snap.staleOpenOverlap &&
-      (snap.voidedRefreshSent !== null ||
-        snap.signedOutUnexpectedly ||
-        snap.voidedAccessServed !== null)
-    ) {
-      knownBug("credentials-current-stale-cache", { issue: "ENG-1441" });
-    }
-
-    if (
-      snap.putSealOverlap &&
-      (snap.voidedAccessServed !== null ||
-        snap.voidedRefreshSent !== null ||
-        snap.signedOutUnexpectedly)
-    ) {
-      knownBug("credentials-put-unlocked", { issue: "ENG-1441" });
-    }
 
     assert(
       snap.maxConcurrentRefreshes <= 1,

@@ -42,40 +42,67 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
   const locks = new Map<number, Semaphore.Semaphore>();
 
   const lockOf = (accountId: number) =>
-    Effect.gen(function* () {
-      const existing = locks.get(accountId);
+    Effect.sync(() => {
+      const lock = locks.get(accountId) ?? Semaphore.makeUnsafe(1);
 
-      if (existing !== undefined) return existing;
+      locks.set(accountId, lock);
 
-      const made = yield* Semaphore.make(1);
-
-      locks.set(accountId, made);
-
-      return made;
+      return lock;
     });
 
   const authError = (accountId: number, message: string) =>
     Effect.andThen(signedOut(accountId), Effect.fail(new GitHubAuthError({ accountId, message })));
 
-  const put = (accountId: number, pair: TokenPair) =>
-    Effect.tap(store.writeTokens(accountId, pair), () =>
-      Effect.sync(() => cache.set(accountId, pair))
-    );
+  /** Bumped on every cache change, so a store read that raced one is discarded. */
+  const versions = new Map<number, number>();
+
+  const versionOf = (accountId: number) => versions.get(accountId) ?? 0;
+
+  const remember = (accountId: number, pair: TokenPair) =>
+    Effect.sync(() => {
+      cache.set(accountId, pair);
+      versions.set(accountId, versionOf(accountId) + 1);
+    });
+
+  const evict = (accountId: number) =>
+    Effect.sync(() => {
+      cache.delete(accountId);
+      versions.set(accountId, versionOf(accountId) + 1);
+    });
+
+  const save = (accountId: number, pair: TokenPair) =>
+    Effect.andThen(store.writeTokens(accountId, pair), remember(accountId, pair));
 
   const drop = (accountId: number) =>
-    Effect.tap(store.removeTokens(accountId), () => Effect.sync(() => cache.delete(accountId)));
+    Effect.andThen(store.removeTokens(accountId), evict(accountId));
+
+  /**
+   * A new sign-in's pair. Cached at once, so callers stop refreshing the old pair while
+   * it is sealed; written under the lock, so no refresh interleaves with the write.
+   */
+  const put = (accountId: number, pair: TokenPair) =>
+    Effect.gen(function* () {
+      yield* remember(accountId, pair);
+      const lock = yield* lockOf(accountId);
+
+      yield* lock.withPermit(save(accountId, pair));
+    });
 
   /** Waits out a refresh in flight, so its new pair can't outlive the removal. */
   const forget = (accountId: number) =>
     Effect.flatMap(lockOf(accountId), (lock) => lock.withPermit(drop(accountId)));
 
-  const current = (accountId: number) =>
+  /** The cached pair, else the stored one; a read that raced a cache change is retried. */
+  const current = (accountId: number): Effect.Effect<TokenPair, CredentialsError> =>
     Effect.gen(function* () {
       const cached = cache.get(accountId);
 
       if (cached !== undefined) return cached;
 
+      const before = versionOf(accountId);
       const stored = yield* store.readTokens(accountId);
+
+      if (versionOf(accountId) !== before) return yield* current(accountId);
 
       if (Option.isNone(stored)) return yield* authError(accountId, "no token stored");
       cache.set(accountId, stored.value);
@@ -118,8 +145,7 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
 
       const next = yield* exchange(accountId, pair.refreshToken);
 
-      yield* store.writeTokens(accountId, next);
-      cache.set(accountId, next);
+      yield* save(accountId, next);
 
       return next;
     });
@@ -185,7 +211,7 @@ export const newCredentials = ({ store, transport, signedOut, accessOf }: Creden
             return false;
           }
 
-          yield* put(accountId, yield* exchange(accountId, refreshToken));
+          yield* save(accountId, yield* exchange(accountId, refreshToken));
 
           return true;
         })
