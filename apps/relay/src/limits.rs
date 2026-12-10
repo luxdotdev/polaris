@@ -31,6 +31,11 @@ impl TokenBucket {
 
         true
     }
+
+    /// Whether the bucket would be back at its burst by `now_ms`, as good as a new one.
+    pub fn refilled(&self, now_ms: f64) -> bool {
+        self.tokens + (now_ms - self.last_ms) / 1000.0 * self.per_second >= self.burst
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -148,9 +153,10 @@ impl ConnectionGate {
         self.open = self.open.saturating_sub(1);
     }
 
-    /// Forgets addresses with nothing open, so the map does not grow with every visitor.
-    pub fn sweep(&mut self) {
-        self.ips.retain(|_, state| state.open > 0);
+    /// Forgets addresses with nothing open whose connect bucket has refilled, so the map
+    /// does not grow with every visitor and a sweep never hands back spent connects.
+    pub fn sweep(&mut self, now_ms: f64) {
+        self.ips.retain(|_, state| state.open > 0 || !state.bucket.refilled(now_ms));
     }
 
     pub fn connections(&self) -> usize {
@@ -254,7 +260,7 @@ mod tests {
         gate.release("a");
         assert_eq!(gate.admit("a", 0.0), None);
         gate.release("b");
-        gate.sweep();
+        gate.sweep(0.0);
         assert_eq!(gate.connections(), 2);
     }
 
@@ -416,7 +422,7 @@ mod prop_tests {
                         }
                     }
                     GateOp::Sweep => {
-                        gate.sweep();
+                        gate.sweep(now_ms);
                     }
                 }
 
@@ -454,10 +460,9 @@ mod prop_tests {
         .check();
     }
 
-    // known bug: limits-sweep-resets-connect-bucket (ENG-1441)
-    // Replay: PBT_REPLAY=tpbt1_VFBCVAEAV_CBjLw3SIATAAEAAAUAAAIAAAIAAQIAAQUAAAIAAAIAAQIABAUAAQIAAAUAAAIAAAIAAQIAAAUAAAIAAAIAAAIAEwAAEwEAEwIABAMBAwQCAgMDAQIEBAMFAwQGAgIIAgMJAQIKBAMLAwQMAgMNAQIOBAMPAwQQAgMRAYVpWEU cargo test limits::prop_tests::gate_connect_rate_bucket_survives_gateway_promotion_and_sweep
+    // Regression: limits-sweep-resets-connect-bucket (ENG-1463). Replay it with
+    // PBT_REPLAY=tpbt1_VFBCVAEAV_CBjLw3SIATAAEAAAUAAAIAAAIAAQIAAQUAAAIAAAIAAQIABAUAAQIAAAUAAAIAAAIAAQIAAAUAAAIAAAIAAAIAEwAAEwEAEwIABAMBAwQCAgMDAQIEBAMFAwQGAgIIAgMJAQIKBAMLAwQMAgMNAQIOBAMPAwQQAgMRAYVpWEU
     #[tear_pbt::test]
-    #[ignore = "known bug: limits-sweep-resets-connect-bucket (ENG-1441)"]
     fn gate_connect_rate_bucket_survives_gateway_promotion_and_sweep() {
         property(r#gen::vec(gen_gate_op(), 1..=30), |_cx, ops| {
             let limits = small_limits();
@@ -517,7 +522,7 @@ mod prop_tests {
                         }
                     }
                     GateOp::Sweep => {
-                        gate.sweep();
+                        gate.sweep(now_ms);
                     }
                 }
             }
@@ -526,17 +531,21 @@ mod prop_tests {
         .check();
     }
 
-    // Direct repro for known bug: limits-sweep-resets-connect-bucket (ENG-1441)
+    // Regression: limits-sweep-resets-connect-bucket (ENG-1463).
     #[test]
-    #[ignore = "known bug: limits-sweep-resets-connect-bucket (ENG-1441)"]
-    fn repro_sweep_after_gateway_promotion_resets_ip_connect_rate_bucket() {
+    fn a_sweep_after_gateway_promotion_keeps_the_address_connect_bucket() {
         let mut gate = ConnectionGate::new(small_limits());
         assert_eq!(gate.admit("10.0.0.1", 0.0), None);
         assert!(gate.to_gateway("10.0.0.1", 0));
-        // All sockets for 10.0.0.1 are now under gateway key 0; sweep drops the IP and its bucket.
-        gate.sweep();
-        // With burst 2.0 at t=0, only 1 token should remain; the 3rd admission at t=0 must fail.
+        // Every socket of 10.0.0.1 is under key 0 now; its bucket still has one token spent.
+        gate.sweep(0.0);
         assert_eq!(gate.admit("10.0.0.1", 0.0), None);
         assert_eq!(gate.admit("10.0.0.1", 0.0), Some(Refusal::ConnectingTooFast));
+        gate.release("10.0.0.1");
+        // Once the bucket has refilled (2 tokens at 1/s), the address is forgotten.
+        gate.sweep(1_999.0);
+        assert!(gate.ips.contains_key("10.0.0.1"));
+        gate.sweep(2_000.0);
+        assert!(!gate.ips.contains_key("10.0.0.1"));
     }
 }
