@@ -1,0 +1,304 @@
+import { expect, test } from "bun:test";
+import { DataSource } from "@polaris/protocol";
+import { Predicate } from "effect";
+import { gen, property } from "@anomaly/tear/pbt";
+import { propTest } from "@anomaly/tear/pbt/bun";
+import {
+  loadModule,
+  parseSync,
+  type InsertStmt,
+  type Node,
+  type ParamRef,
+  type UpdateStmt,
+} from "libpg-query";
+import type { LexicalMode } from "./guard.ts";
+import { credentialColumn, writeParams } from "./writeRedaction.ts";
+import { writePlan } from "./writeSql.ts";
+
+await loadModule();
+
+const makeSource = (engine: "postgres" | "mysql") =>
+  new DataSource({
+    id: "s",
+    name: "app",
+    engine,
+    host: "localhost",
+    port: 5432,
+    database: "app",
+    locality: "local",
+    foundIn: { kind: "manual" },
+    access: "read",
+    writes: "ask",
+    label: { text: "", colour: "none" },
+  });
+
+const PG_SOURCE = makeSource("postgres");
+
+const PG_MODE: LexicalMode = { engine: "postgres", standardConformingStrings: true };
+
+interface AstParamNode {
+  readonly ParamRef?: ParamRef;
+}
+
+type AstTree = Node | AstParamNode | ReadonlyArray<AstTree>;
+
+function collectParamIndexes(value: AstTree, out: Set<number>): void {
+  if (Array.isArray(value)) {
+    for (const item of value)
+      if (Predicate.isObject(item) || Array.isArray(item)) collectParamIndexes(item, out);
+
+    return;
+  }
+
+  if ("ParamRef" in value && Predicate.isObject(value.ParamRef)) {
+    // SAFETY: `libpg-query` AST nodes under key `ParamRef` match `@pgsql/types`'s `ParamRef`.
+    const ref = value.ParamRef as ParamRef;
+
+    if (ref.number !== undefined) out.add(ref.number - 1);
+  }
+
+  for (const child of Object.values(value)) {
+    if (Predicate.isObject(child) || Array.isArray(child)) collectParamIndexes(child, out);
+  }
+}
+
+function valueNodeForTarget(val: Node | undefined): Node | undefined {
+  if (val === undefined || !("MultiAssignRef" in val)) return val;
+  const { colno, source } = val.MultiAssignRef;
+
+  if (colno === undefined || source === undefined || !("RowExpr" in source)) return val;
+
+  return source.RowExpr.args?.[colno - 1] ?? val;
+}
+
+function updateSensitiveParams(stmt: UpdateStmt, out: Set<number>): void {
+  for (const entry of stmt.targetList ?? []) {
+    if (!("ResTarget" in entry)) continue;
+    const col = entry.ResTarget.name;
+
+    if (col === undefined || !credentialColumn(col)) continue;
+    const node = valueNodeForTarget(entry.ResTarget.val);
+
+    if (node !== undefined) collectParamIndexes(node, out);
+  }
+}
+
+function insertSensitiveParams(stmt: InsertStmt, out: Set<number>): void {
+  const cols = (stmt.cols ?? []).map((entry) =>
+    "ResTarget" in entry ? (entry.ResTarget.name ?? "") : ""
+  );
+
+  const select = stmt.selectStmt;
+
+  if (select === undefined || !("SelectStmt" in select)) return;
+
+  for (const row of select.SelectStmt.valuesLists ?? []) {
+    if (!("List" in row)) continue;
+    const items = row.List.items ?? [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+
+      if (item !== undefined && credentialColumn(cols[i] ?? "")) collectParamIndexes(item, out);
+    }
+  }
+}
+
+/** Independent Postgres AST oracle: 0-based parameter indexes bound to credential columns. */
+function astSensitiveParams(sql: string): ReadonlySet<number> {
+  const ast = parseSync(sql);
+  const stmt = ast.stmts?.[0]?.stmt;
+  const sensitive = new Set<number>();
+
+  if (stmt === undefined) return sensitive;
+
+  if ("UpdateStmt" in stmt) updateSensitiveParams(stmt.UpdateStmt, sensitive);
+  else if ("InsertStmt" in stmt) insertSensitiveParams(stmt.InsertStmt, sensitive);
+
+  return sensitive;
+}
+
+function assertPgRedactionMatchesAst(sql: string, params: ReadonlyArray<string | number>) {
+  const sensitive = astSensitiveParams(sql);
+  const plan = writePlan(sql, PG_SOURCE, PG_MODE);
+  const out = writeParams(plan, PG_MODE, params, []);
+
+  for (let i = 0; i < params.length; i++) {
+    if (sensitive.has(i)) expect(out[i], `credential-param-redacted:$${i + 1}`).toBe("[redacted]");
+    else expect(out[i], `non-credential-param-preserved:$${i + 1}`).toBe(params[i]);
+  }
+}
+
+const colGen = gen.record({
+  name: gen.constantFrom(
+    "v",
+    "note",
+    "email",
+    "password",
+    "password_hash",
+    "api_token",
+    "client_secret",
+    "private_key"
+  ),
+  quoted: gen.bool(),
+  exprKind: gen.constantFrom<"direct" | "concat" | "coalesce">("direct", "concat", "coalesce"),
+});
+
+const renderIdent = (name: string, quoted: boolean, quote: '"' | "`") =>
+  quoted ? `${quote}${name}${quote}` : name;
+
+const renderExpr = (kind: "direct" | "concat" | "coalesce", placeholder: string) => {
+  if (kind === "concat") return `concat(${placeholder}, '$1,WHERE')`;
+
+  if (kind === "coalesce") return `coalesce(${placeholder}, 'SET ?')`;
+
+  return placeholder;
+};
+
+propTest(
+  "Postgres UPDATE writeParams agrees with libpg-query AST on credential bindings",
+  property(
+    gen.array(colGen, { minLength: 1, maxLength: 4 }),
+    gen.bool(),
+    gen.bool(),
+    (cols, hasWhere, reuseFirstInWhere) => {
+      const unique = cols.filter((c, i) => cols.findIndex((o) => o.name === c.name) === i);
+      const params: Array<string | number> = [];
+
+      const sets = unique.map((col) => {
+        const idx = params.length + 1;
+        params.push(`val_${idx}`);
+
+        return `${renderIdent(col.name, col.quoted, '"')} = ${renderExpr(col.exprKind, `$${idx}`)}`;
+      });
+
+      let where = "";
+
+      if (hasWhere) {
+        if (reuseFirstInWhere) {
+          where = " WHERE id = $1";
+        } else {
+          const idx = params.length + 1;
+          params.push(idx);
+          where = ` WHERE id = $${idx}`;
+        }
+      }
+
+      const sql = `UPDATE users SET ${sets.join(", ")}${where}`;
+      assertPgRedactionMatchesAst(sql, params);
+    }
+  )
+);
+
+propTest(
+  "Postgres INSERT writeParams agrees with libpg-query AST on credential bindings",
+  property(
+    gen.array(colGen, { minLength: 1, maxLength: 3 }),
+    gen.int({ min: 1, max: 2 }),
+    (cols, rowCount) => {
+      const unique = cols.filter((c, i) => cols.findIndex((o) => o.name === c.name) === i);
+      const params: Array<string | number> = [];
+      const rows: Array<string> = [];
+
+      for (let r = 0; r < rowCount; r++) {
+        const values = unique.map((col) => {
+          const idx = params.length + 1;
+          params.push(`val_${idx}`);
+
+          return renderExpr(col.exprKind, `$${idx}`);
+        });
+
+        rows.push(`(${values.join(", ")})`);
+      }
+
+      const colNames = unique.map((c) => renderIdent(c.name, c.quoted, '"')).join(", ");
+      const sql = `INSERT INTO users (${colNames}) VALUES ${rows.join(", ")}`;
+      assertPgRedactionMatchesAst(sql, params);
+    }
+  )
+);
+
+propTest(
+  "MySQL UPDATE and INSERT writeParams redact every credential binding",
+  property(
+    gen.constantFrom<"UPDATE" | "INSERT">("UPDATE", "INSERT"),
+    gen.array(colGen, { minLength: 1, maxLength: 3 }),
+    gen.constantFrom("", "NO_BACKSLASH_ESCAPES"),
+    (kind, cols, sqlMode) => {
+      const unique = cols.filter((c, i) => cols.findIndex((o) => o.name === c.name) === i);
+      const mode: LexicalMode = { engine: "mysql", sqlMode };
+      const source = makeSource("mysql");
+      const params: Array<string | number> = [];
+      const expectedSensitive = new Set<number>();
+
+      let sql: string;
+
+      if (kind === "UPDATE") {
+        const sets = unique.map((col) => {
+          const idx = params.length;
+          params.push(`val_${idx}`);
+
+          if (credentialColumn(col.name)) expectedSensitive.add(idx);
+
+          return `${renderIdent(col.name, col.quoted, "`")} = ${renderExpr(col.exprKind, "?")}`;
+        });
+
+        params.push(42);
+        sql = `UPDATE users SET ${sets.join(", ")} WHERE id = ?`;
+      } else {
+        const values = unique.map((col) => {
+          const idx = params.length;
+          params.push(`val_${idx}`);
+
+          if (credentialColumn(col.name)) expectedSensitive.add(idx);
+
+          return renderExpr(col.exprKind, "?");
+        });
+
+        const colNames = unique.map((c) => renderIdent(c.name, c.quoted, "`")).join(", ");
+        sql = `INSERT INTO users (${colNames}) VALUES (${values.join(", ")})`;
+      }
+
+      const plan = writePlan(sql, source, mode);
+      const out = writeParams(plan, mode, params, []);
+
+      for (let i = 0; i < params.length; i++) {
+        if (expectedSensitive.has(i))
+          expect(out[i], `mysql-credential-redacted:${kind}:${i}`).toBe("[redacted]");
+        else expect(out[i], `mysql-non-credential-preserved:${kind}:${i}`).toBe(params[i]);
+      }
+    }
+  )
+);
+
+// Known write-redaction credential leaks; pinned as test.failing until fixed.
+
+test.failing("known bug: write-redaction-multi-digit-param", () => {
+  const sql =
+    "UPDATE users SET c1=$1,c2=$2,c3=$3,c4=$4,c5=$5,c6=$6,c7=$7,c8=$8,c9=$9,password=$10 WHERE id=$1";
+
+  assertPgRedactionMatchesAst(sql, [1, 2, 3, 4, 5, 6, 7, 8, 9, "SUPERSECRET"]);
+});
+
+test.failing("known bug: write-redaction-insert-array-comma", () => {
+  assertPgRedactionMatchesAst("INSERT INTO users (tags, password) VALUES (ARRAY[1, 2], $1)", [
+    "SUPERSECRET",
+  ]);
+});
+
+test.failing("known bug: write-redaction-update-tuple-set", () => {
+  assertPgRedactionMatchesAst("UPDATE users SET (v, password) = ($1, $2) WHERE id = $3", [
+    1,
+    "SUPERSECRET",
+    3,
+  ]);
+});
+
+test.failing("known bug: write-redaction-mysql-qualified-column", () => {
+  const mode: LexicalMode = { engine: "mysql", sqlMode: "" };
+  const source = makeSource("mysql");
+  const plan = writePlan("UPDATE users SET users.password = ? WHERE id = ?", source, mode);
+  const out = writeParams(plan, mode, ["SUPERSECRET", 1], []);
+
+  expect(out[0], "qualified-column-redacted").toBe("[redacted]");
+});
