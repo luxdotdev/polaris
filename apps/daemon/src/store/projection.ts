@@ -52,8 +52,10 @@ import {
 } from "./vulnerabilityRows.ts";
 import { EventJson } from "./eventJson.ts";
 import {
+  confirmForegroundReports,
   queueSubagentReport,
   receiptSubagentReports,
+  releaseForegroundReports,
   retireSubagentReports,
 } from "./subagentReports.ts";
 import {
@@ -465,7 +467,9 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
       const parent =
         link === undefined ? undefined : target.after.sessions.get(link.parentSessionId);
 
-      const write = turnRow(turn)(target);
+      const write = turnRow(turn)(target).pipe(
+        Effect.andThen(releaseForegroundReports(target.sql, turn))
+      );
 
       return parent === undefined || parent.session.state === "archived"
         ? write
@@ -500,7 +504,7 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
 
       // A reply sets its Turn's preview (`recordReply` in model.ts).
       return replyText(event) === null
-        ? item
+        ? item.pipe(Effect.andThen(confirmForegroundReports(sql, event)))
         : Effect.all([item, upsertTurn(sql, turnIn(after, event.sessionId, event.turnId))]);
     }),
   ApprovalRequested: ({ request }) =>

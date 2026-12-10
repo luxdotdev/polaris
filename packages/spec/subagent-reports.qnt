@@ -1,4 +1,4 @@
-// ADR 0143: report receipts and Turn delivery; prose and Harness transport are abstracted away.
+// ADR 0143: report reservations, journaled Turns, and durable Harness confirmation.
 module subagent_reports {
   type Report = { id: int, size: int }
   type View = {
@@ -6,9 +6,12 @@ module subagent_reports {
     foreground: Set[int],
     finished: Set[int],
     pending: List[Report],
+    provisional: Set[int],
     taken: Set[int],
     batches: List[List[Report]],
-    liveDelivery: bool,
+    activeBatch: int,
+    confirmedBatches: Set[int],
+    resumePrompt: str,
   }
   var v: View
 
@@ -18,7 +21,8 @@ module subagent_reports {
   pure val IDS = Set(1, 2, 3, 4)
   pure val empty: View = {
     parent: "working", foreground: Set(1, 2), finished: Set(), pending: [],
-    taken: Set(), batches: [], liveDelivery: false,
+    provisional: Set(), taken: Set(), batches: [], activeBatch: -1,
+    confirmedBatches: Set(), resumePrompt: "none",
   }
   pure def ids(reports: List[Report]): Set[int] = reports.indices().map(i => reports[i].id)
   pure def chars(reports: List[Report]): int = reports.foldl(0, (n, r) => n + r.size + if (n == 0) 0 else 2)
@@ -33,36 +37,57 @@ module subagent_reports {
       id: id, size: if (textLength > REPORT_CAP) REPORT_CAP else textLength,
     }) },
   }
-  action boundary = all { v.parent == "working", v' = { ...v, parent: "ready", foreground: Set() } }
+  action boundary = all {
+    v.parent == "working",
+    v' = { ...v, parent: "ready", foreground: Set(), provisional: Set(),
+      activeBatch: -1, resumePrompt: "none" },
+  }
   action userTurn = all { v.parent == "ready", v' = { ...v, parent: "working" } }
   action handoff = all { v.foreground != Set(), v' = { ...v, foreground: Set() } }
   action takeForeground(id: int): bool = all {
     v.parent == "working", v.foreground.contains(id), ids(v.pending).contains(id),
-    v' = { ...v, foreground: v.foreground.exclude(Set(id)), taken: v.taken.union(Set(id)),
-      pending: v.pending.select(r => r.id != id) },
+    v' = { ...v, foreground: v.foreground.exclude(Set(id)), provisional: v.provisional.union(Set(id)) },
+  }
+  action confirmForeground = all {
+    v.provisional != Set(),
+    v' = { ...v, taken: v.taken.union(v.provisional), provisional: Set(),
+      pending: v.pending.select(r => not(v.provisional.contains(r.id))) },
   }
   action deliver = all {
     v.parent == "ready", v.pending.length() > 0,
     val batch = prefix(v.pending)
-    v' = { ...v, parent: "working", batches: v.batches.append(batch),
-      pending: v.pending.slice(batch.length(), v.pending.length()), liveDelivery: v.parent != "ready" },
+    v' = { ...v, parent: "working", batches: v.batches.append(batch), activeBatch: v.batches.length(),
+      pending: v.pending.slice(batch.length(), v.pending.length()) },
   }
-  action restart = v' = { ...v, parent: "held", foreground: Set() }
-  action resume = all { v.parent == "held", v' = { ...v, parent: "ready" } }
+  action confirmBackground = all {
+    v.parent == "working", v.activeBatch != -1,
+    v' = { ...v, confirmedBatches: v.confirmedBatches.union(Set(v.activeBatch)) },
+  }
+  action restart = v' = { ...v, parent: "held", foreground: Set(), provisional: Set(), resumePrompt: "none" }
+  action resume = all {
+    v.parent == "held",
+    v' = if (v.activeBatch == -1) { ...v, parent: "ready" }
+      else { ...v, parent: "working", resumePrompt:
+        if (v.confirmedBatches.contains(v.activeBatch)) "generic" else "saved" },
+  }
   action step = {
     nondet id = IDS.oneOf()
     nondet textLength = Set(2, 14000, 18000).oneOf()
-    any { complete(id, textLength), takeForeground(id), boundary, userTurn, handoff, deliver, restart, resume }
+    any { complete(id, textLength), takeForeground(id), confirmForeground, boundary, userTurn,
+      handoff, deliver, confirmBackground, restart, resume }
   }
 
-  val delivered = v.batches.foldl([], (acc, batch) => acc.concat(batch))
+  val journaled = v.batches.foldl([], (acc, batch) => acc.concat(batch))
   val safety = and {
-    not(v.liveDelivery),
     v.batches.indices().forall(i => v.batches[i].length() > 0 and fits(v.batches[i])),
-    delivered.length() == ids(delivered).size(),
-    ids(v.pending).intersect(ids(delivered).union(v.taken)) == Set(),
-    ids(delivered).intersect(v.taken) == Set(),
-    v.finished == ids(v.pending).union(ids(delivered)).union(v.taken),
+    journaled.length() == ids(journaled).size(),
+    ids(v.pending).intersect(ids(journaled).union(v.taken)) == Set(),
+    ids(journaled).intersect(v.taken) == Set(),
+    v.finished == ids(v.pending).union(ids(journaled)).union(v.taken),
+    v.provisional.subseteq(ids(v.pending)),
+    v.parent != "working" implies v.provisional == Set(),
+    v.confirmedBatches.subseteq(v.batches.indices()),
+    v.resumePrompt == "generic" implies v.confirmedBatches.contains(v.activeBatch),
     v.pending.indices().forall(i => v.pending[i].size <= REPORT_CAP),
   }
 
@@ -75,7 +100,21 @@ module subagent_reports {
     .expect(ids(v.batches[1]) == Set(4, 1) and safety)
 
   run foregroundAndHandoffDoNotDoubleDeliverTest = init
-    .then(complete(1, 100)).then(takeForeground(1)).then(handoff).then(complete(2, 50))
-    .then(restart).then(resume).then(deliver)
+    .then(complete(1, 100)).then(takeForeground(1)).then(handoff).then(confirmForeground)
+    .then(complete(2, 50)).then(restart).then(resume).then(deliver)
     .expect(ids(v.batches[0]) == Set(2) and v.taken == Set(1) and safety)
+
+  run cancelledForegroundReturnsAtBoundaryTest = init
+    .then(complete(1, 100)).then(takeForeground(1)).then(boundary).then(deliver)
+    .expect(ids(v.batches[0]) == Set(1) and v.taken == Set() and safety)
+
+  run lostForegroundSurvivesRestartTest = init
+    .then(complete(1, 100)).then(takeForeground(1)).then(restart).then(resume).then(deliver)
+    .expect(ids(v.batches[0]) == Set(1) and v.taken == Set() and safety)
+
+  run journaledReportReplaysUntilConfirmedTest = init
+    .then(complete(3, 100)).then(boundary).then(deliver).then(restart).then(resume)
+    .expect(v.activeBatch == 0 and v.resumePrompt == "saved" and v.batches.length() == 1 and safety)
+    .then(confirmBackground).then(restart).then(resume)
+    .expect(v.activeBatch == 0 and v.resumePrompt == "generic" and v.batches.length() == 1 and safety)
 }
