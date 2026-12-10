@@ -415,10 +415,11 @@ module polaris_test {
         feeds.get(("phone", "s1")).minEpoch == 2,
         // Not on the connection that closed: it waits for the reconnect.
         not(canSubscribe("phone", "s1")),
-        not(onLiveConn("phone", subs.get(("phone", "s2")))),
+        // The close ended the device's other stream on that connection too.
+        subs.get(("phone", "s2")).phase == "closed",
+        feeds.get(("phone", "s2")).minEpoch == 2,
         safety,
       })
-      .then(upstreamInterrupted("phone", "s2"))
       .then(reconnect("phone"))
       .then(subscribe("phone", "s1"))
       .expect(all {
