@@ -44,6 +44,13 @@ const rawSegment = gen.stringOf(ATOM, { minLength: 0, maxLength: 6 });
 
 const safeSegment = gen.stringOf(SAFE_ATOM, { minLength: 1, maxLength: 6 });
 
+/** Segments around the 256-character cap, with an encoded space so encoded and decoded differ. */
+const longSegment = gen
+  .tuple(gen.int(250, 262), gen.constantFrom("", "%20"))
+  .map(([n, lead]) => `${lead}${"a".repeat(n)}`);
+
+const anySegment = gen.oneOf(safeSegment, rawSegment, longSegment);
+
 const polarisScheme = gen.constantFrom("polaris://", "POLARIS://", "PoLaRiS://");
 
 const anyScheme = gen.constantFrom("polaris://", "POLARIS://", "https://", "file://", "");
@@ -61,13 +68,7 @@ const structuredLink = gen.oneOf(
     .tuple(polarisScheme, docsAuth, gen.constantFrom(...DOC_SLUGS), trailing)
     .map(([s, a, slug, t]) => `${s}${a}/${slug}${t}`),
   gen
-    .tuple(
-      polarisScheme,
-      gen.oneOf(sessionAuth, workspaceAuth),
-      gen.oneOf(safeSegment, rawSegment),
-      gen.oneOf(safeSegment, rawSegment),
-      trailing
-    )
+    .tuple(polarisScheme, gen.oneOf(sessionAuth, workspaceAuth), anySegment, anySegment, trailing)
     .map(([s, a, h, id, t]) => `${s}${a}/${h}/${id}${t}`)
 );
 
@@ -180,6 +181,55 @@ propTest(
       const res = parseDeepLink(original);
       cx.collect("link" in res ? `link:${res.link.target}` : "ignored");
       expect(parseDeepLink(flipped), "authority-case-independent").toEqual(res);
+    }
+  )
+);
+
+const decodedLength = (segment: string) => decodeURIComponent(segment).length;
+
+propTest(
+  "parseDeepLink opens every well-formed session and workspace link up to the 256 cap",
+  property(
+    polarisScheme,
+    gen.oneOf(sessionAuth, workspaceAuth),
+    gen.oneOf(safeSegment, longSegment),
+    gen.oneOf(safeSegment, longSegment),
+    trailing,
+    (scheme, auth, host, id, tail, cx) => {
+      const result = parseDeepLink(`${scheme}${auth}/${host}/${id}${tail}`);
+
+      if (decodedLength(host) > 256 || decodedLength(id) > 256) {
+        cx.collect("over-cap");
+        expect("ignored" in result, "segment-over-cap-ignored").toBe(true);
+
+        return;
+      }
+
+      const hostId = decodeURIComponent(host);
+      const other = decodeURIComponent(id);
+
+      cx.collect(decodedLength(host) > 200 || decodedLength(id) > 200 ? "near-cap" : "short");
+      expect(result, "well-formed-link-opens-decoded").toEqual({
+        link:
+          auth.toLowerCase() === "session"
+            ? { target: "session", hostId, sessionId: other }
+            : { target: "workspace", hostId, workspaceId: other },
+      });
+    }
+  )
+);
+
+propTest(
+  "parseDeepLink opens every known docs page, whatever the authority case",
+  property(
+    polarisScheme,
+    docsAuth,
+    gen.constantFrom("install", "first-session"),
+    trailing,
+    (scheme, auth, slug, tail) => {
+      expect(parseDeepLink(`${scheme}${auth}/${slug}${tail}`), "known-docs-page-opens").toEqual({
+        link: { target: "docs", slug },
+      });
     }
   )
 );
