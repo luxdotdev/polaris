@@ -13,7 +13,7 @@ export const foregroundReportReceipt = (turnId: Turn["id"]) =>
 export const createSubagentReports = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
-    CREATE TABLE subagent_reports (
+    CREATE TABLE IF NOT EXISTS subagent_reports (
       turn_id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL,
       parent_session_id TEXT NOT NULL,
@@ -21,7 +21,7 @@ export const createSubagentReports = Effect.gen(function* () {
       delivered INTEGER NOT NULL DEFAULT 0
     )`;
   yield* sql`
-    CREATE INDEX subagent_reports_pending ON subagent_reports (parent_session_id, ended_sequence)
+    CREATE INDEX IF NOT EXISTS subagent_reports_pending ON subagent_reports (parent_session_id, ended_sequence)
     WHERE delivered = 0`;
 });
 
