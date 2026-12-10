@@ -41,7 +41,7 @@ export interface SeedFixturePaths {
 /**
  * Creates a small realistic `state.sqlite` + `usage.sqlite` spanning three hours:
  * - Pre-window session creation (2026-12-01T08:00Z) + pre-window Turn
- * - Hour 1 (2026-12-07T10:00Z): catalogue model `claude-opus-5-5` with usage.sqlite overlay + visualize feature
+ * - Hour 1 (2026-12-07T10:00Z): session alias `opus`, resolved to `claude-opus-5-5` by usage.sqlite, plus visualize
  * - Hour 2 (2026-12-08T14:00Z): `gpt-6.2-sol` (reviewer) + custom model folded to `custom`
  * - Current in-progress hour (2026-12-09T12:00Z): must be excluded when `now` is 2026-12-09T12:30Z
  */
@@ -113,7 +113,7 @@ export const createSeedFixture = (paths: SeedFixturePaths): void => {
       sClaude,
       "2026-12-01T08:00:00.000Z",
       DomainEvent.cases.SessionCreated.make({
-        session: session(sClaude, "claude", "claude-opus-5-5", null, "2026-12-01T08:00:00.000Z"),
+        session: session(sClaude, "claude", "opus", null, "2026-12-01T08:00:00.000Z"),
       })
     );
     push(
@@ -180,7 +180,7 @@ export const createSeedFixture = (paths: SeedFixturePaths): void => {
           index: 1,
           prompt: "hour 1",
           attachments: [],
-          model: "claude-opus-5-5",
+          model: null,
           effort: null,
           status: "completed",
           checkpointBefore: null,

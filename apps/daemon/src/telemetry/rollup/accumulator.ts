@@ -13,9 +13,11 @@ import type {
   UsageBucket,
 } from "@polaris/protocol";
 import {
+  CUSTOM_CATALOGUE_VALUE,
   emptyHistogram,
   HISTOGRAM_SPECS,
   histogramSampleCount,
+  mergeHistograms,
   normalizeTelemetryHarness,
   normalizeTelemetryModel,
   ONBOARDING_MILESTONES,
@@ -74,6 +76,11 @@ interface UsageAcc {
   turnDurationMs: FixedHistogram;
 }
 
+interface UnresolvedUsage {
+  readonly sessionId: SessionId;
+  readonly metrics: UsageAcc;
+}
+
 interface TokenOverlay {
   inputTokens: number;
   outputTokens: number;
@@ -83,6 +90,8 @@ interface TokenOverlay {
 
 interface HourAcc {
   readonly usage: Map<string, UsageAcc>;
+  readonly unresolved: Map<string, UnresolvedUsage>;
+  readonly modelOutput: Map<SessionId, Map<string, { model: TelemetryModel; output: number }>>;
   readonly overlays: Map<string, TokenOverlay>;
   readonly features: Map<FeatureKey, number>;
   readonly errors: Map<ErrorTag, number>;
@@ -94,6 +103,8 @@ interface HourAcc {
 
 const createHourAcc = (): HourAcc => ({
   usage: new Map(),
+  unresolved: new Map(),
+  modelOutput: new Map(),
   overlays: new Map(),
   features: new Map(),
   errors: new Map(),
@@ -180,10 +191,112 @@ const buildUsageEntry = (acc: UsageAcc, overlay: TokenOverlay | undefined): Agen
   return entry;
 };
 
+const createUsageAcc = (
+  harness: TelemetryHarness,
+  model: TelemetryModel,
+  sessionStart: SessionStartKind
+): UsageAcc => ({
+  harness,
+  model,
+  sessionStart,
+  turns: 0,
+  replyOutputTokens: 0,
+  generationMs: 0,
+  ttftMs: emptyHistogram(HISTOGRAM_SPECS.ttftMs.bounds),
+  tokensPerSec: emptyHistogram(HISTOGRAM_SPECS.tokensPerSec.bounds),
+  turnDurationMs: emptyHistogram(HISTOGRAM_SPECS.turnDurationMs.bounds),
+});
+
+const turnUsage = (
+  bucket: HourAcc,
+  sessionId: SessionId,
+  harness: TelemetryHarness,
+  model: TelemetryModel,
+  sessionStart: SessionStartKind
+): UsageAcc => {
+  if (model === CUSTOM_CATALOGUE_VALUE) {
+    const key = `${sessionStart}|${sessionId}`;
+    const existing = bucket.unresolved.get(key);
+
+    if (existing !== undefined) return existing.metrics;
+    const metrics = createUsageAcc(harness, model, sessionStart);
+    bucket.unresolved.set(key, { sessionId, metrics });
+
+    return metrics;
+  }
+
+  const key = usageKey(harness, model, sessionStart);
+  const existing = bucket.usage.get(key);
+
+  if (existing !== undefined) return existing;
+  const metrics = createUsageAcc(harness, model, sessionStart);
+  bucket.usage.set(key, metrics);
+
+  return metrics;
+};
+
+const trackModelOutput = (
+  acc: HourAcc,
+  sessionId: SessionId,
+  rawModel: string,
+  model: TelemetryModel,
+  output: number
+): void => {
+  let candidates = acc.modelOutput.get(sessionId);
+
+  if (candidates === undefined) {
+    candidates = new Map();
+    acc.modelOutput.set(sessionId, candidates);
+  }
+
+  const key = model === CUSTOM_CATALOGUE_VALUE ? `unknown:${rawModel}` : model;
+  const total = (candidates.get(key)?.output ?? 0) + output;
+  candidates.set(key, { model, output: total });
+};
+
+const highestOutputModel = (bucket: HourAcc, sessionId: SessionId): TelemetryModel => {
+  let model: TelemetryModel = CUSTOM_CATALOGUE_VALUE;
+  let output = -1;
+
+  for (const candidate of bucket.modelOutput.get(sessionId)?.values() ?? []) {
+    if (candidate.output > output || (candidate.output === output && candidate.model < model)) {
+      model = candidate.model;
+      output = candidate.output;
+    }
+  }
+
+  return model;
+};
+
+const mergeUsage = (a: UsageAcc, b: UsageAcc): UsageAcc => ({
+  ...a,
+  turns: a.turns + b.turns,
+  replyOutputTokens: a.replyOutputTokens + b.replyOutputTokens,
+  generationMs: a.generationMs + b.generationMs,
+  ttftMs: mergeHistograms(a.ttftMs, b.ttftMs),
+  tokensPerSec: mergeHistograms(a.tokensPerSec, b.tokensPerSec),
+  turnDurationMs: mergeHistograms(a.turnDurationMs, b.turnDurationMs),
+});
+
+const resolvedUsage = (bucket: HourAcc): ReadonlyMap<string, UsageAcc> => {
+  if (bucket.unresolved.size === 0) return bucket.usage;
+  const usage = new Map(bucket.usage);
+
+  // Usage arrives after Turn events. Resolve on read so snapshots never mutate counts.
+  for (const { sessionId, metrics } of bucket.unresolved.values()) {
+    const model = highestOutputModel(bucket, sessionId);
+    const key = usageKey(metrics.harness, model, metrics.sessionStart);
+    const existing = usage.get(key);
+    usage.set(key, existing === undefined ? { ...metrics, model } : mergeUsage(existing, metrics));
+  }
+
+  return usage;
+};
+
 const buildUsageEntries = (bucket: HourAcc): ReadonlyArray<AgentUsageEntry> => {
   const entries: Array<AgentUsageEntry> = [];
 
-  for (const [key, acc] of bucket.usage) {
+  for (const [key, acc] of resolvedUsage(bucket)) {
     if (acc.turns <= 0) continue;
     entries.push(buildUsageEntry(acc, bucket.overlays.get(key)));
   }
@@ -471,24 +584,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
         turn.serviceTier ?? session.serviceTier
       );
 
-      const key = usageKey(harness, model, session.sessionStart);
-      let acc = bucket.usage.get(key);
-
-      if (acc === undefined) {
-        acc = {
-          harness,
-          model,
-          sessionStart: session.sessionStart,
-          turns: 0,
-          replyOutputTokens: 0,
-          generationMs: 0,
-          ttftMs: emptyHistogram(HISTOGRAM_SPECS.ttftMs.bounds),
-          tokensPerSec: emptyHistogram(HISTOGRAM_SPECS.tokensPerSec.bounds),
-          turnDurationMs: emptyHistogram(HISTOGRAM_SPECS.turnDurationMs.bounds),
-        };
-        bucket.usage.set(key, acc);
-      }
-
+      const acc = turnUsage(bucket, turn.sessionId, harness, model, session.sessionStart);
       recordTurnMetrics(bucket, acc, turn, endedMs);
     }
 
@@ -673,11 +769,14 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
 
     if (acc === null) return;
 
-    const key = usageKey(
-      normalizeTelemetryHarness(bucket.harness),
-      normalizeTelemetryModel(bucket.model),
-      session.sessionStart
-    );
+    const model = normalizeTelemetryModel(bucket.model);
+    const output = clampNonNegInt(bucket.tokens.output);
+
+    if (bucket.harness === session.harness) {
+      trackModelOutput(acc, bucket.sessionId, bucket.model, model, output);
+    }
+
+    const key = usageKey(normalizeTelemetryHarness(bucket.harness), model, session.sessionStart);
 
     const existing = acc.overlays.get(key) ?? {
       inputTokens: 0,
@@ -687,7 +786,7 @@ export const createRollupAccumulator = (options?: RollupOptions): RollupAccumula
     };
 
     existing.inputTokens += clampNonNegInt(bucket.tokens.input);
-    existing.outputTokens += clampNonNegInt(bucket.tokens.output);
+    existing.outputTokens += output;
     existing.cacheReadTokens += clampNonNegInt(bucket.tokens.cacheRead);
     existing.cacheWriteTokens += clampNonNegInt(bucket.tokens.cacheWrite);
     acc.overlays.set(key, existing);
