@@ -14,7 +14,7 @@ type ModeInput = Extract<SessionInput, { type: "permissionMode.set" }>;
 
 // Some Harnesses only apply a new mode on their next Turn.
 const stopForCap = (record: SessionRecord, at: string) =>
-  decideSession(record, { type: "turn.interrupt", force: false, at }).events;
+  decideSession(record, { type: "child.stopRequested", at }).events;
 
 const capChildren = (model: ReadModel, parent: SessionId, { permissionMode, at }: ModeInput) => {
   const events: Array<DomainEvent> = [];

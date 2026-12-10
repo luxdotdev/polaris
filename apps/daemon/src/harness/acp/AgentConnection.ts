@@ -55,9 +55,15 @@ export interface AgentConnection {
   readonly closeSession: (sessionId: string) => Effect.Effect<void>;
   /** Waits for the child and its owned descendants to exit. */
   readonly awaitExit: Effect.Effect<void, HarnessError>;
-  /** Ends the process now, under every session on it (`HarnessDriver.restartServer`). */
+  /** Ends the process now, under every session on it (`HarnessSession.restartServer`). */
   readonly stop: Effect.Effect<void>;
 }
+
+export type StopConnection = (
+  conn: AgentConnection,
+  begin: Effect.Effect<boolean>,
+  exclusive: boolean
+) => Effect.Effect<boolean>;
 
 export interface SpawnOptions {
   readonly harness: string;

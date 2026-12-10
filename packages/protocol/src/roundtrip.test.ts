@@ -217,6 +217,7 @@ const sessionEvents: ReadonlyArray<DomainEvent> = [
   }),
   DomainEvent.cases.SubagentStarted.make({ subagent: subagent("working", null) }),
   DomainEvent.cases.SubagentEnded.make({ subagent: subagent("completed", at) }),
+  DomainEvent.cases.SessionChildStopChanged.make({ sessionId: s, pending: true }),
   DomainEvent.cases.SessionBackgroundTasksChanged.make({
     sessionId: s,
     tasks: [

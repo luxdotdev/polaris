@@ -1,178 +1,25 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
-import {
-  BackgroundTask,
-  Command,
-  CommandRejected,
-  DomainEvent,
-  SessionId,
-  SessionPlacement,
-  SubagentId,
-} from "@polaris/protocol";
+import { Command, CommandRejected } from "@polaris/protocol";
 import { Effect, Fiber, Result } from "effect";
 import { Rpc } from "effect/rpc";
-import { HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
+import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
-import { patchSession } from "../store/patch.ts";
 import { queueOf } from "../store/queuedTurns.ts";
 import { Engine } from "./Engine.ts";
 import { dispatchForClient } from "./rpc.ts";
 import {
-  cid,
-  engineLayer,
-  fakeRepo,
-  makeFakeDriver,
-  makeFakes,
-  tempDir,
-  waitFor,
-  waitUntil,
-} from "./testing.ts";
-
-const parent = SessionId.make("parent");
-
-const child = SessionId.make("child");
-
-const worker = SubagentId.make("native-worker");
-
-const commandTask = new BackgroundTask({
-  id: "terminal",
-  kind: "command",
-  description: "Watch files",
-});
-
-const end = (turnId: Parameters<typeof HarnessEvent.TurnEnded>[0]["turnId"]) =>
-  HarnessEvent.TurnEnded({ turnId, status: "completed", error: null });
-
-const dispatch = (command: Command) =>
-  Effect.flatMap(Engine, (engine) =>
-    engine.dispatch({ command, commandId: cid(), deviceLabel: "test" })
-  );
-
-const archive = Command.cases.ArchiveSession.make({ sessionId: parent, deleteMergedBranch: false });
-
-const tighten = Command.cases.SetPermissionMode.make({
-  sessionId: parent,
-  permissionMode: "supervised",
-});
-
-interface NativeStopRequests {
-  readonly commands: string[];
-  readonly workers: SubagentId[];
-}
-
-const setup = ({ refuse = false, endChildTurn = true, shared = true } = {}) => {
-  const fake = makeFakeDriver("codex", {
-    sharedServer: () => shared,
-    onTurn: (input, session) =>
-      session.options.sessionId === parent && session.turns.length > 1 ? [end(input.turnId)] : [],
-  });
-
-  const requests: NativeStopRequests = { commands: [], workers: [] };
-
-  const driver = {
-    ...fake.driver,
-    open: (options: Parameters<typeof fake.driver.open>[0]) =>
-      Effect.map(fake.driver.open(options), (session) => ({
-        ...session,
-        stopBackground: (ids: ReadonlyArray<string>) =>
-          Effect.gen(function* () {
-            requests.commands.push(...ids);
-
-            if (refuse)
-              return yield* new HarnessError({
-                harness: "codex",
-                message: "Cannot stop the terminal",
-              });
-          }),
-        stopSubagent: (id: SubagentId) =>
-          Effect.sync(() => {
-            requests.workers.push(id);
-          }),
-      })),
-  };
-
-  const layer = engineLayer({
-    filename: join(tempDir(), "state.sqlite"),
-    fakes: makeFakes(),
-    drivers: [{ ...fake, driver }],
-    interruptGrace: "200 millis",
-  });
-
-  const start = Effect.gen(function* () {
-    const store = yield* EventStore;
-    yield* dispatch(Command.cases.RegisterWorkspace.make({ path: fakeRepo(), name: null }));
-    const { workspaces } = yield* waitFor((m) => m.workspaces.size === 1);
-    yield* dispatch(
-      Command.cases.StartSession.make({
-        sessionId: parent,
-        workspaceId: [...workspaces.keys()][0]!,
-        harness: "codex",
-        placement: SessionPlacement.cases.InPlace.make({}),
-        permissionMode: "full-access",
-        model: null,
-        effort: null,
-        prompt: "Check the parser",
-        attachments: [],
-      })
-    );
-    yield* waitUntil(() => fake.latest(parent)?.turns.length === 1);
-    const parentHarness = fake.latest(parent)!;
-    const parentTurn = parentHarness.turns[0]!;
-    const record = (yield* store.model).sessions.get(parent)!;
-
-    const session = patchSession(record.session, {
-      id: child,
-      title: "Check fixtures",
-      state: "dormant",
-      turnCount: 0,
-      currentUserTurn: null,
-      subagent: {
-        parentSessionId: parent,
-        parentTurnId: parentTurn.turnId,
-        name: "fixtures",
-        background: true,
-      },
-    });
-
-    yield* store.commit({
-      commandId: null,
-      decide: () => Effect.succeed([DomainEvent.cases.SessionCreated.make({ session })]),
-    });
-    yield* dispatch(
-      Command.cases.SendTurn.make({ sessionId: child, prompt: "Check fixtures", attachments: [] })
-    );
-    yield* waitUntil(() => fake.latest(child)?.turns.length === 1);
-    const harness = fake.latest(child)!;
-    const { turnId } = harness.turns[0]!;
-    harness.emit(
-      HarnessEvent.SubagentStarted({
-        subagentId: worker,
-        turnId,
-        title: "Native worker",
-        agent: null,
-        model: null,
-        parentItemId: null,
-        background: true,
-      }),
-      HarnessEvent.BackgroundTasksChanged({ tasks: [commandTask] })
-    );
-    yield* waitFor((m) => m.sessions.get(child)?.session.backgroundTasks.length === 1);
-
-    if (!endChildTurn) return harness;
-    harness.emit(end(turnId));
-    yield* waitFor((m) => m.sessions.get(child)?.session.state === "idle");
-    parentHarness.emit(end(parentTurn.turnId));
-    yield* waitFor(
-      (m) =>
-        m.sessions.get(parent)?.turns.length === 2 &&
-        m.sessions.get(parent)?.session.state === "idle"
-    );
-
-    return harness;
-  });
-
-  return { fake, requests, layer, start };
-};
+  archive,
+  child,
+  commandTask,
+  dispatch,
+  end,
+  legacyArchive,
+  parent,
+  setup,
+  tighten,
+  worker,
+} from "./subagentBackground.testing.ts";
+import { cid, waitFor, waitUntil } from "./testing.ts";
 
 for (const [name, trigger] of [
   ["archiving", archive],
@@ -184,7 +31,7 @@ for (const [name, trigger] of [
       Effect.gen(function* () {
         const harness = yield* start;
         const store = yield* EventStore;
-        yield* dispatch(trigger);
+        const dispatching = yield* Effect.forkChild(dispatch(trigger));
         yield* waitUntil(
           () => requests.commands.length > 0 && requests.workers.length > 0,
           600,
@@ -196,10 +43,14 @@ for (const [name, trigger] of [
           commandTask,
         ]);
         expect((yield* store.model).sessions.get(child)?.subagents.has(worker)).toBe(true);
+
+        if (name === "archiving")
+          expect((yield* store.model).sessions.get(parent)?.session.state).not.toBe("archived");
         harness.emit(
           HarnessEvent.BackgroundTasksChanged({ tasks: [] }),
           HarnessEvent.SubagentEnded({ subagentId: worker, status: "interrupted" })
         );
+        yield* Fiber.join(dispatching);
         const model = yield* waitFor((m) => m.sessions.get(child)?.session.state === "dormant");
         expect(model.sessions.get(child)?.session.backgroundTasks).toEqual([]);
         expect(model.sessions.get(child)?.subagents.has(worker)).toBe(false);
@@ -229,7 +80,7 @@ test("a refused stop and an unconfirmed stop leave shared native work attached a
 });
 
 test("a queued Turn waits for native stop reports even if the interrupted Turn completes", async () => {
-  const { layer, start, requests } = setup({ endChildTurn: false });
+  const { fake, layer, start, requests } = setup({ endChildTurn: false });
   await Effect.runPromise(
     Effect.gen(function* () {
       const harness = yield* start;
@@ -254,14 +105,21 @@ test("a queued Turn waits for native stop reports even if the interrupted Turn c
       yield* dispatch(tighten);
       yield* waitUntil(() => requests.commands.length > 0 && requests.workers.length > 0);
       harness.emit(end(harness.turns[0]!.turnId));
-      yield* waitFor((m) => m.sessions.get(child)?.turns.length === 2);
+      yield* waitUntil(() => harness.modes.includes("supervised")); // The grace expired.
       expect(harness.turns.map(({ prompt }) => prompt)).toEqual(["Check fixtures"]);
+      const resume = Command.cases.ResumeQueue.make({ sessionId: child });
+      const blocked = yield* dispatch(resume).pipe(Effect.result);
+
+      if (!Result.isFailure(blocked) || !(blocked.failure instanceof CommandRejected))
+        throw new Error("Expected the pending native Stop to fence the queue");
+      expect(blocked.failure.reason).toContain("not confirmed");
       harness.emit(
         HarnessEvent.BackgroundTasksChanged({ tasks: [] }),
         HarnessEvent.SubagentEnded({ subagentId: worker, status: "interrupted" })
       );
-      yield* waitUntil(() => harness.turns.length === 2);
-      expect(harness.turns[1]?.prompt).toBe("Follow up");
+      yield* waitFor((m) => m.sessions.get(child)?.subagents.size === 0);
+      yield* dispatch(resume);
+      yield* waitUntil(() => fake.latest(child)?.turns.at(-1)?.prompt === "Follow up");
       expect(harness.modes.at(-1)).toBe("supervised");
     }).pipe(Effect.provide(layer))
   );
@@ -293,14 +151,12 @@ for (const [outcome, behavior] of [
         const harness = yield* start;
         const store = yield* EventStore;
         const workspaceId = (yield* store.model).sessions.get(parent)!.session.workspaceId;
-        yield* dispatch(archive);
-        yield* waitUntil(() => requests.commands.length === 1 && requests.workers.length === 1);
+        yield* legacyArchive;
         const remove = Command.cases.RemoveWorkspace.make({ workspaceId });
         const pending = yield* dispatch(remove).pipe(Effect.result, Effect.forkChild);
 
-        // Archive's first attempt receives no acknowledgement. Removal must try again before purging.
         yield* waitUntil(
-          () => requests.commands.length === 2 && requests.workers.length === 2,
+          () => requests.commands.length === 1 && requests.workers.length === 1,
           1200,
           "Workspace removal's native Stop requests"
         );
@@ -320,7 +176,6 @@ for (const [outcome, behavior] of [
 
         if (outcome === "detached") {
           harness.emit(HarnessEvent.Exited({ error: "Shared Harness subscription closed" }));
-          yield* waitFor((m) => m.sessions.get(child)?.session.backgroundTasks.length === 0);
         }
 
         const refused = yield* Fiber.join(pending);
@@ -330,7 +185,11 @@ for (const [outcome, behavior] of [
         expect(refused.failure.reason).toContain("not confirm");
         expect((yield* store.model).workspaces.has(workspaceId)).toBe(true);
 
-        if (outcome === "unanswered") {
+        if (outcome === "detached") {
+          const retry = yield* dispatch(remove).pipe(Effect.result);
+          expect(Result.isFailure(retry)).toBe(true);
+          expect((yield* store.model).workspaces.has(workspaceId)).toBe(true);
+        } else {
           expect((yield* store.model).sessions.get(child)?.session.backgroundTasks).toEqual([
             commandTask,
           ]);

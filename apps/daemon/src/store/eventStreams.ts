@@ -108,6 +108,7 @@ export const sessionOf: (event: DomainEvent) => SessionId | null =
     AsideStopped: bySessionId,
     AsideCleared: bySessionId,
     SessionNotified: bySessionId,
+    SessionChildStopChanged: bySessionId,
     SessionBackgroundTasksChanged: bySessionId,
     SessionBackgroundCommandFailed: bySessionId,
     InterruptRequested: bySessionId,
@@ -244,3 +245,18 @@ export const hostOmittedEventTypes: ReadonlyArray<DomainEvent["_tag"]> = [
 
 export const isHostStreamEvent = (event: DomainEvent): boolean =>
   !hostOmittedEventTypes.includes(event._tag);
+
+/**
+ * Events only Clients that announced `session.subagents` get: a Subagent's
+ * lifecycle and its own items. Older Clients would show those items as the Turn's.
+ */
+export const isSubagentEvent = (event: DomainEvent): boolean =>
+  DomainEvent.matchOrElse(
+    event,
+    {
+      SubagentStarted: () => true,
+      SubagentEnded: () => true,
+      TurnItemCompleted: (completed) => completed.subagentId !== null,
+    },
+    () => false
+  );

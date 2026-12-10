@@ -94,6 +94,17 @@ const run = (label: string, argv: ReadonlyArray<string>, expectFailure = false) 
 
 run("typecheck polaris.qnt", ["typecheck", "polaris.qnt"]);
 
+run("Polaris Subagent child Stop scenarios", ["test", "child-stop.qnt"]);
+
+run("Polaris Subagent child Stop safety", [
+  "run",
+  "child-stop.qnt",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  "--max-steps=30",
+  `--seed=${seed}`,
+]);
+
 run("Polaris Subagent report scenarios", ["test", "subagent-reports.qnt"]);
 
 run("Polaris Subagent report safety", [

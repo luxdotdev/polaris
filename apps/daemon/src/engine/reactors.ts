@@ -43,7 +43,7 @@ import { Worktrees } from "./worktrees.ts";
 import { refreshWorkspacePresence } from "../workspaces/presence.ts";
 import { recoverSession } from "./recovery.constellation.ts";
 import { capPermission } from "./sessionGrantPolicy.ts";
-import { childrenOf, stopChildBackground } from "../subagents/spawn/lifetime.ts";
+import { stopChildBackground } from "../subagents/spawn/lifetime.ts";
 
 export type Reaction = Effect.Effect<void, ServiceError | HarnessError | NotFound>;
 
@@ -190,39 +190,68 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const requestedAt = turn.interruptRequestedAt;
 
-      if (requestedAt == null || turn.interruptUnconfirmedAt == null) return;
-      const others = [...live].filter(([id, e]) => id !== sessionId && e.driver === entry.driver);
+      const restart = entry.session.restartServer?.();
+
+      if (
+        requestedAt == null ||
+        turn.interruptUnconfirmedAt == null ||
+        entry.stopping ||
+        restart === undefined
+      )
+        return;
+
+      const others = [...live].filter(
+        ([id, e]) =>
+          id !== sessionId &&
+          e.driver === entry.driver &&
+          e.session.restartServer?.()?.owner === restart.owner &&
+          !e.stopping
+      );
 
       // Their streams end with the server: that is this Stop, not each Harness exiting.
       const stopped = [entry, ...others.map(([, other]) => other)];
 
       for (const each of stopped) each.stopping = true;
 
-      yield* (entry.driver.restartServer ?? Effect.void).pipe(
-        Effect.onError(() =>
-          Effect.sync(() => {
-            for (const each of stopped) each.stopping = false;
-          })
-        )
-      );
-      const at = yield* rt.now;
-
-      yield* rt.signal(sessionId, {
-        type: "turn.interruptExpired",
-        turnId: turn.id,
-        requestedAt,
-        stopped: true,
-        at,
+      const restore = Effect.sync(() => {
+        for (const each of stopped) each.stopping = false;
       });
 
-      for (const [id] of others) {
+      const confirmed = yield* restart.stop.pipe(Effect.onError(() => restore));
+
+      if (confirmed !== true) return yield* restore;
+
+      const at = yield* rt.now;
+
+      if (live.get(sessionId) === entry && entry.session.restartServer?.()?.owner === restart.owner)
+        yield* rt.signal(sessionId, {
+          type: "turn.interruptExpired",
+          turnId: turn.id,
+          requestedAt,
+          stopped: true,
+          at,
+        });
+      else entry.stopping = false;
+
+      for (const [id, other] of others) {
         yield* rt
           .serially(id)(
             // Its Harness went with the server: the recovery rule, so no Turn ends unnoticed.
-            Effect.andThen(
-              rt.stopHarness(id),
-              recoverSession(rt, id, "restart", at, "harness-restart")
-            )
+            Effect.suspend(() => {
+              if (
+                live.get(id) !== other ||
+                other.session.restartServer?.()?.owner !== restart.owner
+              ) {
+                other.stopping = false;
+
+                return Effect.void;
+              }
+
+              return Effect.andThen(
+                rt.stopHarness(id),
+                recoverSession(rt, id, "restart", at, "harness-restart")
+              );
+            })
           )
           .pipe(
             Effect.catchCause((cause) =>
@@ -231,7 +260,7 @@ const make = Effect.gen(function* () {
             Effect.forkIn(rt.engineScope)
           );
       }
-    });
+    }).pipe(Effect.uninterruptible);
 
   const interrupt = (
     sessionId: SessionId,
@@ -276,7 +305,10 @@ const make = Effect.gen(function* () {
 
   const stopChild = Effect.fnUntraced(function* (child: SessionRecord) {
     const id = child.session.id;
-    const turn = workingTurn(child);
+    const latest = (yield* rt.store.model).sessions.get(id);
+
+    if (latest === undefined) return false;
+    const turn = workingTurn(latest);
 
     const request =
       turn?.interruptRequestedAt == null
@@ -290,7 +322,7 @@ const make = Effect.gen(function* () {
         )
       );
 
-    const stopped = yield* stopChildBackground(rt, id, request?.turnId);
+    const stopped = yield* stopChildBackground(rt, id);
 
     if (!stopped)
       yield* Effect.logWarning(`Native work stop for Polaris Subagent ${id} is unconfirmed`);
@@ -413,20 +445,9 @@ const make = Effect.gen(function* () {
       yield* entry.session.respond(requestId, decision);
     });
 
-  const archive = (command: CommandOf<"ArchiveSession">, committed: Committed) =>
+  const archive = (command: CommandOf<"ArchiveSession">) =>
     Effect.gen(function* () {
       const { sessionId } = command;
-
-      for (const child of childrenOf(committed.result.model, sessionId)) {
-        yield* rt
-          .serially(child.session.id)(stopChild(child))
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning(`Stopping Polaris Subagent ${child.session.id} failed`, cause)
-            ),
-            Effect.forkIn(rt.engineScope)
-          );
-      }
 
       if (Option.isSome(snapshots)) yield* snapshots.value.remove(sessionId).pipe(Effect.ignore);
 
@@ -584,7 +605,7 @@ const make = Effect.gen(function* () {
       // The next Turn carries the Model and effort to the Harness (TurnInput).
       SetSessionStartLimit: () => Effect.void,
       SetModel: () => Effect.void,
-      ArchiveSession: (command) => archive(command, committed),
+      ArchiveSession: archive,
       OpenInTerminal: (command) => terminal.openInTerminal(command.sessionId),
       ReturnFromTerminal: (command) => terminal.returnFromTerminal(command.sessionId),
       ForkSession: (command) => worktrees.createForFork(command, committed.result.model),

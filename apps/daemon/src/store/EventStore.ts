@@ -126,8 +126,11 @@ export class EventStore extends Context.Service<
     readonly commit: <E extends Rejection = never>(
       options: CommitOptions<E>
     ) => Effect.Effect<CommitResult, E | ServiceError>;
-    /** Successful command receipts survive the bounded Session Turn window. */
-    readonly hasCommandReceipt: (id: CommandId) => Effect.Effect<boolean, ServiceError>;
+    /** Any durable outcome suppresses duplicate preflight; other callers need successful receipts. */
+    readonly hasCommandReceipt: (
+      id: CommandId,
+      outcome?: "success" | "any"
+    ) => Effect.Effect<boolean, ServiceError>;
     /**
      * Subscribe before reading a snapshot, so nothing committed in between is
      * missed. The subscription lives as long as the scope; `filter` keeps
@@ -412,9 +415,11 @@ export class EventStore extends Context.Service<
         startupGraphs: (sessionId) =>
           Effect.map(Ref.get(modelRef), (model) => startupIndex.graphs(model, sessionId)),
         commit,
-        hasCommandReceipt: (id) =>
-          sql`SELECT command_id FROM command_receipts WHERE command_id = ${id} AND rejection IS NULL`.pipe(
-            Effect.map((rows) => rows.length > 0),
+        hasCommandReceipt: (id, outcome = "success") =>
+          sql<{
+            accepted: number;
+          }>`SELECT rejection IS NULL AS accepted FROM command_receipts WHERE command_id = ${id}`.pipe(
+            Effect.map(([row]) => row !== undefined && (outcome === "any" || row.accepted === 1)),
             Effect.mapError(storeError("read a command receipt"))
           ),
         subscribe: (options) => hub.subscribe(options),

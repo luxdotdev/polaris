@@ -447,6 +447,8 @@ const fold = (event: DomainEvent, tracksUnseen: boolean, approvalSessionId?: str
         onSession(sessionId, patch({ worktreeSetup: setup })),
       SessionContextUsed: ({ sessionId, usage }) =>
         onSession(sessionId, patch({ contextUsage: usage })),
+      // Child Stops belong to the child session stream, not its parent's Host row.
+      SessionChildStopChanged: () => unchanged,
       SessionBackgroundTasksChanged: ({ sessionId, tasks, reportsPending }) =>
         onSession(
           sessionId,

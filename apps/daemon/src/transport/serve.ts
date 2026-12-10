@@ -410,6 +410,7 @@ export const daemonCapabilities: ReadonlyArray<Capability> = [
   "session.live-items",
   "session.subagents",
   "session.polaris-subagents",
+  "session.child-stop",
   "session.background-tasks",
   "session.turn-paging",
   "session.stop-background",

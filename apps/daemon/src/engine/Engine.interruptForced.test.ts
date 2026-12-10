@@ -20,6 +20,8 @@ import {
   tagsFor,
   working,
 } from "./Engine.interrupt.testing.ts";
+import { child, commandTask, setup, tighten, worker } from "./subagentBackground.testing.ts";
+import { EventStore } from "../store/EventStore.ts";
 import { type FakeDriver, makeFakeDriver, makeFakes, waitFor, waitUntil } from "./testing.ts";
 
 const layerFor = (driver: FakeDriver, interruptGrace: Duration.Input = GRACE) =>
@@ -105,6 +107,54 @@ describe("Stop on a shared Harness server", () => {
       })
     );
   });
+
+  test.each(["missing", "unconfirmed"])(
+    "forcing a pending child Stop with a %s restart owner keeps its Turn, roster and attachment",
+    async (mode) => {
+      const { fake, start } = setup({ endChildTurn: false });
+      const { kind, capabilities, probe, open } = fake.driver;
+
+      const driver = {
+        ...fake,
+        driver: {
+          kind,
+          capabilities,
+          probe,
+          open: (options: Parameters<typeof open>[0]) =>
+            open(options).pipe(
+              Effect.map((session) => ({
+                ...session,
+                restartServer:
+                  mode === "missing"
+                    ? undefined
+                    : () => ({ owner: fake.server, stop: Effect.succeed(false) }),
+              }))
+            ),
+        },
+      };
+
+      await run(
+        layerFor(driver),
+        Effect.gen(function* () {
+          const harness = yield* start;
+          const store = yield* EventStore;
+          yield* dispatch(tighten);
+          yield* waitFor((m) => m.sessions.get(child)?.turns[0]?.interruptUnconfirmedAt != null);
+          const before = harness.interrupts;
+          yield* dispatch(Command.cases.Interrupt.make({ sessionId: child, force: true }));
+          // A subsequent interrupt in the same lane proves the force has finished.
+          yield* dispatch(Command.cases.Interrupt.make({ sessionId: child })).pipe(Effect.ignore);
+          yield* waitUntil(() => harness.closed || harness.interrupts > before);
+          const record = (yield* store.model).sessions.get(child)!;
+          expect(record.session.subagent?.stopPending).toBe(true);
+          expect(record.turns[0]?.status).toBe("working");
+          expect(record.session.backgroundTasks).toEqual([commandTask]);
+          expect(record.subagents.has(worker)).toBe(true);
+          expect(harness.closed).toBe(false);
+        })
+      );
+    }
+  );
 
   test("InterruptUnconfirmed is held from Clients that didn't announce it too", async () => {
     const driver = makeFakeDriver("codex", { sharedServer: () => true });

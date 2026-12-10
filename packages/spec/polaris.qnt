@@ -2101,10 +2101,12 @@ module session_grants {
       underParent(child, s.modes.get(child))
     s' = { ...s, refused: not(ok), running: if (ok) s.running.union(Set(child)) else s.running }
   }
+  // A child's Stop must finish before Archive commits. child-stop.qnt models the native confirmation.
   action archiveParent(parent: int): bool = all {
     s.present.contains(parent), not(s.running.contains(parent)),
-    s' = { ...s, archived: s.archived.union(Set(parent)),
-      running: s.running.filter(child => s.subagentParent.get(child) != parent) }
+    val busy = s.running.exists(child => s.subagentParent.get(child) == parent)
+    s' = if (busy) { ...s, refused: true }
+      else { ...s, archived: s.archived.union(Set(parent)), refused: false }
   }
   action raiseLimit(a: int): bool = s' = { ...s, limits: s.limits.set(a, limitOf(a) + 1) }
   action raiseHostLimit = s' = { ...s, hostLimit: s.hostLimit + 1 }
@@ -2166,8 +2168,9 @@ module session_grants {
     .expect(s.refused and not(s.present.contains(2)) and safety)
   run parentInterruptLeavesSubagentTest = init.then(subagentStart(0,1,0)).then(stop(0))
     .expect(s.running == Set(1) and safety)
-  run parentArchiveStopsSubagentTest = init.then(subagentStart(0,1,0)).then(stop(0)).then(archiveParent(0))
-    .then(subagentSend(1)).expect(s.refused and s.running == Set() and s.archived == Set(0) and safety)
+  run parentArchiveWaitsForSubagentTest = init.then(subagentStart(0,1,0)).then(stop(0)).then(archiveParent(0))
+    .expect(s.refused and s.running == Set(1) and s.archived == Set())
+    .then(stop(1)).then(archiveParent(0)).then(subagentSend(1)).expect(s.refused and s.running == Set() and s.archived == Set(0) and safety)
   run parentTighteningCapsAllSubagentsTest = init.then(setPermissionMode(0,4))
     .then(subagentStart(0,1,4)).then(subagentStart(0,2,3)).then(subagentStart(0,3,0))
     .then(stop(2)).then(setPermissionMode(0,1))

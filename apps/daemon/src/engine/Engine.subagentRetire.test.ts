@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   BackgroundTask,
   Command,
+  CommandRejected,
   DomainEvent,
   SessionId,
   SessionPlacement,
@@ -15,6 +16,7 @@ import { patchSession } from "../store/patch.ts";
 import { endChildWork } from "../subagents/spawn/lifetime.ts";
 import { Engine } from "./Engine.ts";
 import { decideSession } from "./session.ts";
+import * as background from "./subagentBackground.testing.ts";
 import {
   cid,
   engineLayer,
@@ -84,7 +86,7 @@ const seedChild = Effect.fnUntraced(function* () {
   );
 });
 
-const archiveAsHandover = Effect.fnUntraced(function* () {
+const archiveAsHandover = Effect.fnUntraced(function* (lead: SessionId) {
   const store = yield* EventStore;
   const at = new Date().toISOString();
 
@@ -93,8 +95,8 @@ const archiveAsHandover = Effect.fnUntraced(function* () {
     commandId: null,
     decide: (model) =>
       Effect.succeed([
-        ...decideSession(model.sessions.get(parent), { type: "session.archive", at }).events,
-        ...endChildWork(model, parent, at),
+        ...decideSession(model.sessions.get(lead), { type: "session.archive", at }).events,
+        ...endChildWork(model, lead, at),
       ]),
   });
 });
@@ -170,7 +172,7 @@ test("retiring a Lead stops and confirms an idle Polaris Subagent's native work"
       );
       const retiring = fake.latest(parent)!;
 
-      yield* archiveAsHandover();
+      yield* archiveAsHandover(parent);
       expect((yield* store.model).sessions.get(parent)?.session.state).toBe("archived");
       expect(retiring.closed).toBe(false);
       const retirement = yield* Effect.forkChild(engine.retireLead(parent));
@@ -193,6 +195,23 @@ test("retiring a Lead stops and confirms an idle Polaris Subagent's native work"
       const pending = (yield* store.model).sessions.get(child);
       expect(pending?.session.backgroundTasks).toEqual([task]);
       expect(pending?.subagents.has(worker)).toBe(true);
+
+      // Restoring the retired Lead removes the archived-parent guard, not the child's native Stop fence.
+      yield* dispatch(Command.cases.UnarchiveSession.make({ sessionId: parent }));
+
+      const blocked = yield* Effect.flip(
+        dispatch(
+          Command.cases.SendTurn.make({
+            sessionId: child,
+            prompt: "Work after retirement",
+            attachments: [],
+          })
+        )
+      );
+
+      if (!(blocked instanceof CommandRejected)) throw blocked;
+      expect(blocked.reason).toContain("not confirmed");
+      expect(harness.turns.map(({ prompt }) => prompt)).toEqual(["Watch fixtures"]);
       harness.emit(
         HarnessEvent.BackgroundTasksChanged({ tasks: [] }),
         HarnessEvent.SubagentEnded({ subagentId: worker, status: "interrupted" })
@@ -206,3 +225,49 @@ test("retiring a Lead stops and confirms an idle Polaris Subagent's native work"
     }).pipe(Effect.provide(layer))
   );
 });
+
+test.each(["native end reports", "a shared Harness disconnect"] as const)(
+  "Workspace removal after Lead retirement distinguishes %s from an unanswered Stop",
+  async (outcome) => {
+    const { start, layer, requests } = background.setup();
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const harness = yield* start;
+        const store = yield* EventStore;
+        const model = yield* store.model;
+        const workspaceId = model.sessions.get(background.parent)!.session.workspaceId;
+        const remove = Command.cases.RemoveWorkspace.make({ workspaceId });
+        yield* archiveAsHandover(background.parent);
+        yield* (yield* Engine).retireLead(background.parent);
+        yield* waitUntil(() => requests.workers.length > 0);
+        const rejected = yield* Effect.flip(dispatch(remove));
+
+        if (!(rejected instanceof CommandRejected)) throw rejected;
+        expect(rejected.reason).toContain("not confirm");
+        expect((yield* store.model).workspaces.has(workspaceId)).toBe(true);
+
+        if (outcome === "a shared Harness disconnect") {
+          harness.emit(HarnessEvent.Exited({ error: "Shared Harness detached" }));
+          yield* waitFor(
+            (m) => m.sessions.get(background.child)?.session.backgroundTasks.length === 0
+          );
+          const retried = yield* Effect.flip(dispatch(remove));
+
+          if (!(retried instanceof CommandRejected)) throw retried;
+          expect(retried.reason).toContain("not confirm");
+          expect((yield* store.model).workspaces.has(workspaceId)).toBe(true);
+
+          return;
+        }
+
+        harness.emit(
+          HarnessEvent.BackgroundTasksChanged({ tasks: [] }),
+          HarnessEvent.SubagentEnded({ subagentId: background.worker, status: "interrupted" })
+        );
+        yield* waitFor((m) => m.sessions.get(background.child)?.subagents.size === 0);
+        yield* dispatch(remove);
+        expect((yield* store.model).workspaces.has(workspaceId)).toBe(false);
+      }).pipe(Effect.provide(layer))
+    );
+  }
+);

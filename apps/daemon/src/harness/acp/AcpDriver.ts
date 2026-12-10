@@ -6,7 +6,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { HARNESS_CATALOGUE, harnessEntry, type PermissionMode } from "@polaris/protocol";
-import { Deferred, Effect, RcRef, type Scope } from "effect";
+import { Deferred, Effect, RcRef, type Scope, Semaphore } from "effect";
 import { polarisHome } from "../../paths.ts";
 import { probeHarness } from "../availability/probe.ts";
 import { HarnessError, type HarnessDriver, type HarnessProbe } from "../HarnessDriver.ts";
@@ -129,7 +129,41 @@ export const makeAcpDriver = (
     /** The sessions open on the agent process, and the process they are on. */
     let open = 0;
     let running: AgentConnection | null = null;
-    const sole = harness.processPerSession ? Effect.succeed(true) : Effect.sync(() => open === 1);
+    const admission = yield* Semaphore.make(1);
+
+    const stopConnection = (
+      conn: AgentConnection,
+      begin: Effect.Effect<boolean>,
+      exclusive: boolean
+    ) => {
+      const stop = Effect.gen(function* () {
+        if (!(yield* begin)) return false;
+        yield* conn.stop;
+
+        return yield* conn.awaitExit.pipe(Effect.timeout("5 seconds"), Effect.isSuccess);
+      });
+
+      return harness.processPerSession
+        ? stop
+        : admission.withPermits(1)(
+            Effect.suspend(() =>
+              running === conn && (!exclusive || open === 1)
+                ? stop.pipe(Effect.tap((stopped) => (stopped ? invalidate : Effect.void)))
+                : Effect.succeed(false)
+            )
+          );
+    };
+
+    const sharedLease = admission.withPermits(1)(
+      RcRef.get(agent).pipe(
+        Effect.tap(() =>
+          Effect.acquireRelease(
+            Effect.sync(() => void (open += 1)),
+            () => Effect.sync(() => void (open -= 1))
+          )
+        )
+      )
+    );
 
     const acquireAgent = (
       settings: SessionSettings,
@@ -138,14 +172,7 @@ export const makeAcpDriver = (
     ) =>
       harness.processPerSession
         ? Effect.suspend(() => startAgent(harness.sessionArgs?.(settings), onSpawn, mcpServers))
-        : RcRef.get(agent).pipe(
-            Effect.tap(() =>
-              Effect.acquireRelease(
-                Effect.sync(() => void (open += 1)),
-                () => Effect.sync(() => void (open -= 1))
-              )
-            )
-          );
+        : sharedLease;
 
     const commands = new AcpCommands();
 
@@ -165,7 +192,7 @@ export const makeAcpDriver = (
         mkdirSync(cwd, { recursive: true });
 
         if (harness.kind === "muse") yield* guardMuseWorkspace(cwd);
-        const { conn } = yield* harness.processPerSession ? startAgent() : RcRef.get(agent);
+        const { conn } = yield* harness.processPerSession ? startAgent() : sharedLease;
         const session = yield* newSession(conn, harness, { cwd, mcpServers: [] });
 
         yield* conn.closeSession(session.sessionId);
@@ -207,13 +234,9 @@ export const makeAcpDriver = (
           yield* refusedMode(openOptions.permissionMode);
 
           return yield* openSession(
-            { harness, acquireAgent, sole, commands, bridge, toolServers, limits },
+            { harness, acquireAgent, stopConnection, commands, bridge, toolServers, limits },
             openOptions
           );
         }),
-      // Ends the agent process under its sessions; the next one opened starts another.
-      restartServer: Effect.suspend(() => running?.stop ?? Effect.void).pipe(
-        Effect.andThen(invalidate)
-      ),
     } satisfies HarnessDriver;
   });

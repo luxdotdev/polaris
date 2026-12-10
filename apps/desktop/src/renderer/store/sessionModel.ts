@@ -544,6 +544,12 @@ const fold = (event: DomainEvent): Fold =>
           (m.turns.at(-1)?.turn.id ?? reply.turnId) === reply.turnId
             ? patchSession(m, { suggestedReply: reply })
             : m,
+      SessionChildStopChanged:
+        ({ pending }): Fold =>
+        (m) =>
+          m.session?.subagent === undefined
+            ? m
+            : patchSession(m, { subagent: { ...m.session.subagent, stopPending: pending } }),
       SessionBackgroundTasksChanged:
         ({ tasks, reportsPending }): Fold =>
         (m) =>

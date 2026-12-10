@@ -1,33 +1,55 @@
-import { type Command, type CommandId, CommandRejected, type WorkspaceId } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Command, type CommandId, CommandRejected } from "@polaris/protocol";
+import { Effect, Option, RcMap, Semaphore } from "effect";
+import { CommitResult } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { decide, type DecideContext } from "./decider.ts";
 import type { Reactors } from "./reactors.ts";
 import type { EngineRuntime } from "./runtime.ts";
-import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
+import { needsChildStop, requestChildStop } from "./session.childStop.ts";
 
-const pendingChildren = (model: ReadModel, workspaceId: WorkspaceId) =>
-  [...model.sessions.values()].filter(
-    (record) =>
-      record.session.workspaceId === workspaceId &&
-      record.session.subagent !== undefined &&
-      waitingOnBackgroundWork(record)
-  );
+export const needsStopPreflight = Command.isAnyOf(["ArchiveSession", "RemoveWorkspace"]);
 
-/** Workspace removal purges the sessions that receive the Harness's Stop confirmations. */
-export const prepareWorkspaceRemoval = Effect.fnUntraced(function* (
+type Destructive = Extract<Command, { _tag: "ArchiveSession" | "RemoveWorkspace" }>;
+
+const pendingChildren = (model: ReadModel, command: Destructive) =>
+  [...model.sessions.values()].filter((record) => {
+    const { session } = record;
+
+    if (session.subagent === undefined) return false;
+
+    const targeted = Command.guards.ArchiveSession(command)
+      ? session.id === command.sessionId || session.subagent.parentSessionId === command.sessionId
+      : session.workspaceId === command.workspaceId;
+
+    return targeted && needsChildStop(record);
+  });
+
+const prepare = Effect.fnUntraced(function* (
   rt: EngineRuntime["Service"],
   stopChild: Reactors["Service"]["stopChild"],
-  command: Extract<Command, { _tag: "RemoveWorkspace" }>,
+  command: Destructive,
   ctx: DecideContext
 ) {
-  const model = yield* rt.store.model;
-  const pending = pendingChildren(model, command.workspaceId);
+  if (yield* rt.store.hasCommandReceipt(ctx.commandId, "any").pipe(Effect.orDie)) return true;
 
-  if (pending.length === 0 || !(yield* Effect.isSuccess(decide(model, command, ctx)))) return true;
+  // Fence all children together: a shared Harness can detach while its reactor lane is busy.
+  const admission = yield* rt.store
+    .commit({
+      commandId: null,
+      decide: (model) =>
+        decide(model, command, ctx).pipe(
+          Effect.map(() =>
+            pendingChildren(model, command).flatMap((record) => requestChildStop(record, ctx.now))
+          )
+        ),
+    })
+    .pipe(Effect.catchTag("ServiceError", Effect.die), Effect.option);
+
+  // An invalid command gets its normal (receipted) rejection from the final decision.
+  if (Option.isNone(admission) || !CommitResult.$is("Committed")(admission.value)) return true;
 
   const confirmed = yield* Effect.forEach(
-    pending,
+    pendingChildren(admission.value.model, command),
     (child) =>
       rt
         .serially(child.session.id)(stopChild(child))
@@ -45,18 +67,44 @@ export const prepareWorkspaceRemoval = Effect.fnUntraced(function* (
   return confirmed.every(Boolean);
 });
 
-export const requireWorkspaceBackgroundStopped = (
+/** A retry must see the first dispatch's receipt before issuing any Harness Stops of its own. */
+export const childStopAdmission = Effect.fnUntraced(function* (
+  rt: EngineRuntime["Service"],
+  stopChild: Reactors["Service"]["stopChild"]
+) {
+  const locks = yield* RcMap.make({ lookup: (_id: CommandId) => Semaphore.make(1) });
+
+  return <A, E>(
+    command: Destructive,
+    ctx: DecideContext,
+    commit: (confirmed: boolean) => Effect.Effect<A, E>
+  ) =>
+    Effect.scoped(
+      RcMap.get(locks, ctx.commandId).pipe(
+        Effect.flatMap((lock) =>
+          lock.withPermit(Effect.flatMap(prepare(rt, stopChild, command, ctx), commit))
+        )
+      )
+    );
+});
+
+/** Recheck against the model in the commit: another Turn or task may have started during Stop. */
+export const requireChildStopsConfirmed = (
   model: ReadModel,
-  workspaceId: WorkspaceId,
+  command: Destructive,
   commandId: CommandId,
   preflightConfirmed: boolean
-) =>
-  preflightConfirmed && pendingChildren(model, workspaceId).length === 0
-    ? Effect.void
-    : Effect.fail(
-        new CommandRejected({
-          commandId,
-          reason:
-            "Polaris could not confirm that its Subagents' background work stopped. Stop the work and retry removing the Workspace.",
-        })
-      );
+) => {
+  if (preflightConfirmed && pendingChildren(model, command).length === 0) return Effect.void;
+
+  const action = Command.guards.ArchiveSession(command)
+    ? "archiving the session"
+    : "removing the Workspace";
+
+  return Effect.fail(
+    new CommandRejected({
+      commandId,
+      reason: `Polaris could not confirm that its Subagents' work stopped. Stop the work and retry ${action}.`,
+    })
+  );
+};

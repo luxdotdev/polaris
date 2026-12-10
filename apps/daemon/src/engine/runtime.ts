@@ -39,7 +39,7 @@ import {
 import { wakingBudgetRefusal } from "./sessionGrantPolicy.ts";
 import { type CommitResult, EventStore } from "../store/EventStore.ts";
 import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
-import type { ReadModel, SessionRecord } from "../store/model.ts";
+import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
 import { decideSession, type SessionEffect, type SessionInput } from "./session.ts";
 import type { ShellJob } from "./shellCommands.ts";
 
@@ -264,27 +264,69 @@ const make = Effect.gen(function* () {
 
   const signal = (sessionId: SessionId, input: SessionInput) => signalWith(sessionId, () => input);
 
-  const stopsOnClose = (entry: LiveHarness) => entry.session.stopsOnClose ?? Effect.succeed(true);
+  const confirmClose = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    entry: LiveHarness,
+    current: (record: SessionRecord) => boolean
+  ) {
+    let began = false;
+
+    const begin = Effect.map(store.model, (model) => {
+      const record = model.sessions.get(sessionId);
+
+      if (
+        record === undefined ||
+        !current(record) ||
+        live.get(sessionId) !== entry ||
+        entry.stopping
+      )
+        return false;
+      began = true;
+      entry.stopping = true;
+
+      return true;
+    });
+
+    const attempt = entry.session.closeIfExclusive?.(begin) ?? begin;
+
+    const restore = () => {
+      if (began) entry.stopping = false;
+    };
+
+    const confirmed = yield* attempt.pipe(Effect.onError(() => Effect.sync(restore)));
+
+    if (!confirmed || !began || live.get(sessionId) !== entry) {
+      restore();
+
+      return false;
+    }
+
+    yield* stopHarness(sessionId);
+
+    return true;
+  });
 
   const expireIdle = Effect.fnUntraced(function* (
     sessionId: SessionId,
-    backgroundExpired: boolean
+    backgroundExpired: boolean,
+    expected: LiveHarness | undefined = live.get(sessionId)
   ) {
+    if (expected === undefined || live.get(sessionId) !== expected || expected.stopping)
+      return false;
     backgroundIdle.delete(sessionId);
-    const entry = live.get(sessionId);
-
-    if (entry === undefined) return false;
-
-    // On a shared Harness, preserve both the live work and the means to stop it.
-    if (backgroundExpired) {
-      const record = (yield* store.model).sessions.get(sessionId);
-
-      if (record?.session.subagent !== undefined && !(yield* stopsOnClose(entry))) return false;
-    }
-
     const at = yield* now;
 
-    if (live.get(sessionId) !== entry || entry.stopping) return false;
+    const child =
+      backgroundExpired &&
+      (yield* store.model).sessions.get(sessionId)?.session.subagent !== undefined;
+
+    if (live.get(sessionId) !== expected || expected.stopping) return false;
+
+    if (
+      child &&
+      !(yield* confirmClose(sessionId, expected, (record) => record.session.state === "idle"))
+    )
+      return false;
 
     const result = yield* signal(sessionId, {
       type: "idle.timeout",
@@ -294,7 +336,7 @@ const make = Effect.gen(function* () {
     });
 
     return result.effects.includes("stopHarness");
-  });
+  }, Effect.uninterruptible);
 
   const goDormant = (sessionId: SessionId, backgroundExpired: boolean) =>
     expireIdle(sessionId, backgroundExpired).pipe(
@@ -302,17 +344,8 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.logError("idle stop failed", cause))
     );
 
-  const stopIdleChildHarness = Effect.fnUntraced(function* (
-    sessionId: SessionId,
-    entry: LiveHarness
-  ) {
-    if (live.get(sessionId) !== entry || entry.stopping) return false;
-    const record = (yield* store.model).sessions.get(sessionId);
-
-    if (record?.session.state !== "idle" || live.get(sessionId) !== entry) return false;
-
-    return yield* expireIdle(sessionId, true);
-  });
+  const stopIdleChildHarness = (sessionId: SessionId, entry: LiveHarness) =>
+    expireIdle(sessionId, true, entry);
 
   const backgroundStop = (sessionId: SessionId, activity: { lastEvent: number }) =>
     Effect.gen(function* () {
@@ -359,14 +392,21 @@ const make = Effect.gen(function* () {
     return FiberMap.remove(interruptTimers, key);
   };
 
-  /** The grace ran out: the machine decides, told whether closing the Harness stops its work. */
+  /** Tell the machine whether the interrupted Turn’s owner actually closed under this Stop. */
   const expireInterrupt = (stop: PendingStop) =>
     serially(stop.sessionId)(
       Effect.gen(function* () {
-        const session = live.get(stop.sessionId)?.session;
-        const stopped = session?.stopsOnClose === undefined ? true : yield* session.stopsOnClose;
-        const { turnId, requestedAt } = stop;
+        const { sessionId, turnId, requestedAt } = stop;
         const at = yield* now;
+        const entry = live.get(sessionId);
+
+        const stopped =
+          entry !== undefined &&
+          (yield* confirmClose(sessionId, entry, (record) => {
+            const turn = workingTurn(record);
+
+            return turn?.id === turnId && turn.interruptRequestedAt === requestedAt;
+          }));
 
         yield* signal(stop.sessionId, {
           type: "turn.interruptExpired",
@@ -375,7 +415,7 @@ const make = Effect.gen(function* () {
           stopped,
           at,
         });
-      })
+      }).pipe(Effect.uninterruptible)
     ).pipe(
       Effect.catchCause((cause) => Effect.logError("ending an unconfirmed interrupt failed", cause))
     );

@@ -22,6 +22,7 @@ import { selectWorker } from "../../harness/constellation/index.ts";
 import { pickCelestial } from "../../store/celestial.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel, SessionRecord } from "../../store/model.ts";
+import { endChildWork } from "../../subagents/spawn/lifetime.ts";
 import { ConstellationHarness } from "../composition/attachments.ts";
 import { BUILT_IN } from "../composition/prepare.ts";
 import { ConstellationDefaultsPath, getDefaults } from "../defaults.ts";
@@ -289,11 +290,14 @@ const make = Effect.gen(function* () {
         decide: (current) => {
           const record = current.sessions.get(id);
 
+          if (record === undefined || working(record)) return Effect.succeed([]);
+          const at = new Date().toISOString();
+          const archived = decideSession(record, { type: "session.archive", at });
+
           return Effect.succeed(
-            record === undefined || working(record)
-              ? []
-              : decideSession(record, { type: "session.archive", at: new Date().toISOString() })
-                  .events
+            archived.rejection === null
+              ? [...archived.events, ...endChildWork(current, id, at)]
+              : []
           );
         },
       })

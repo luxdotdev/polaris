@@ -62,7 +62,11 @@ import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmiss
 import { resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 import { subagentSendTurnId } from "../subagents/delivery/attribution.ts";
-import { prepareWorkspaceRemoval, requireWorkspaceBackgroundStopped } from "./workspaceRemoval.ts";
+import {
+  childStopAdmission,
+  needsStopPreflight,
+  requireChildStopsConfirmed,
+} from "./workspaceRemoval.ts";
 
 export interface DispatchInput {
   readonly commandId: CommandId;
@@ -171,6 +175,7 @@ const make = Effect.gen(function* () {
   const grants = yield* SessionGrants;
   const { react, stopChild } = yield* Reactors;
   const { store } = rt;
+  const withChildStops = yield* childStopAdmission(rt, stopChild);
 
   const approvalAuthority = (
     model: ReadModel,
@@ -447,7 +452,7 @@ const make = Effect.gen(function* () {
     input: PreparedInput,
     ctx: DecideContext,
     argvSession: SessionId | null,
-    workspaceStopsConfirmed: boolean
+    childStopsConfirmed: boolean
   ) {
     const { commandId, command, agentSessionId } = input;
     const target = sessionOfCommand(command);
@@ -503,15 +508,10 @@ const make = Effect.gen(function* () {
 
           const decision = decide(model, command, ctx);
 
-          if (Predicate.isTagged(command, "RemoveWorkspace"))
+          if (needsStopPreflight(command))
             return decision.pipe(
               Effect.tap(() =>
-                requireWorkspaceBackgroundStopped(
-                  model,
-                  command.workspaceId,
-                  commandId,
-                  workspaceStopsConfirmed
-                )
+                requireChildStopsConfirmed(model, command, commandId, childStopsConfirmed)
               )
             );
 
@@ -607,18 +607,15 @@ const make = Effect.gen(function* () {
       judgedSummary: yield* judgedSummary(command),
     };
 
-    const workspaceStopsConfirmed = Predicate.isTagged(command, "RemoveWorkspace")
-      ? yield* prepareWorkspaceRemoval(rt, stopChild, command, ctx)
-      : true;
+    const submit = (confirmed: boolean) =>
+      commitPrepared(input, ctx, modes?.argvSession ?? null, confirmed);
 
-    const prepared = commitPrepared(
-      input,
-      ctx,
-      modes?.argvSession ?? null,
-      workspaceStopsConfirmed
-    );
+    const destructive = needsStopPreflight(command);
+
+    const prepared = destructive ? withChildStops(command, ctx, submit) : submit(true);
 
     if (
+      !destructive &&
       !Predicate.isTagged(command, "Interrupt") &&
       !Predicate.isTagged(command, "SetPermissionMode")
     )
