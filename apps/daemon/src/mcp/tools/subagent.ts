@@ -30,7 +30,8 @@ export const SubagentStartEntry = Schema.Struct({
     description: "The complete task for a fresh Agent Session (1–32,000 characters).",
   }),
   model: Selection.annotate({
-    description: "The model name or id (1–200 characters). Required; no fallback.",
+    description:
+      "The model name or id (1–200 characters). An id can end in -low, -medium, -high or -xhigh if the model supports that effort and effort is omitted.",
   }),
   effort: Schema.optionalKey(
     Selection.annotate({
@@ -138,11 +139,10 @@ const startedResult = ({
     lines.push(foreground);
   }
 
-  return {
-    isError: findings.length > 0,
-    ...text([...lines, ...findingLines(findings)]),
-    structuredContent: { started, findings },
-  };
+  const result = { isError: findings.length > 0, ...text([...lines, ...findingLines(findings)]) };
+
+  // Harnesses that prefer structured results must see the exact text reserved for the receipt.
+  return foreground === null ? { ...result, structuredContent: { started, findings } } : result;
 };
 
 export const subagentTool = (caller: ToolCaller, run: SubagentSessions | undefined): BoundTool => ({

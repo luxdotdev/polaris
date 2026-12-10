@@ -49,7 +49,7 @@ Pass exactly one action:
 
 | Action | Input | Result |
 |---|---|---|
-| Start | `{start: [{prompt, model, effort?, harness?, name?, worktree?}], background?, requestId?}` | Starts 1–16 Subagents in parallel. The default Harness comes from the Host preference; omit `effort` for the model default. Omit `name` for model-based names such as `neon` and `neon-2`. Names are unique under the parent. Omit `worktree` or pass `false` to use the parent's checkout; `true` makes a new Worktree. |
+| Start | `{start: [{prompt, model, effort?, harness?, name?, worktree?}], background?, requestId?}` | Starts 1–16 Subagents in parallel. The default Harness comes from the Host preference. Omit `effort` for the model default, or use a model id ending in a supported `-low`, `-medium`, `-high` or `-xhigh` suffix. Omit `name` for model-based names such as `neon` and `neon-2`. Names are unique under the parent. Omit `worktree` or pass `false` to use the parent's checkout; `true` makes a new Worktree. |
 | Send | `{send: {to, message}, requestId?}` | Addresses a working or finished Subagent by name. |
 | Stop | `{stop: {to}, requestId?}` | Stops the named Subagent's work without stopping the parent. |
 

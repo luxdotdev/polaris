@@ -22,11 +22,16 @@ const families = [
 
 export const preferredHarness = (
   model: string,
-  settings: typeof SubagentHarnesses.Type
+  settings: typeof SubagentHarnesses.Type,
+  baseId?: string
 ): HarnessKind | undefined => {
   const key = modelKey(model);
   const family = families.find(({ words }) => words.test(key))?.family;
   const lookup = (name: string) => (Object.hasOwn(settings, name) ? settings[name] : undefined);
 
-  return lookup(key) ?? (family === undefined ? undefined : lookup(family));
+  return (
+    lookup(key) ??
+    (baseId === undefined ? undefined : lookup(baseId)) ??
+    (family === undefined ? undefined : lookup(family))
+  );
 };
