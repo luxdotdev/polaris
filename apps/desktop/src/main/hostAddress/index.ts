@@ -79,9 +79,18 @@ export const createHostAddresses = <R>({
   let namesAsked = 0;
   const namesApplied = new Map<string, number>();
 
+  const canonical = (hostname: string) => hostname.toLowerCase().replace(/\.$/, "");
+
+  /** The proxy's rule: the Host's names as of its latest setup. */
   const isHostAddressOn = (hostKey: string) => (hostname: string) =>
-    isHostAddress(hostname) ||
-    (hostNames.get(hostKey)?.has(hostname.toLowerCase().replace(/\.$/, "")) ?? false);
+    isHostAddress(hostname) || (hostNames.get(hostKey)?.has(canonical(hostname)) ?? false);
+
+  /** A partition's certificate rule: exactly the names its proxy rules send to the Host. */
+  const isHostAddressFor = (route: PartitionRoute) => {
+    const routed = new Set(route.kind === "remote" ? route.names.map(canonical) : []);
+
+    return (hostname: string) => isHostAddress(hostname) || routed.has(canonical(hostname));
+  };
 
   const servers = new Map<string, Promise<ProxyServer>>();
   const started = new Map<string, ProxyServer>();
@@ -155,12 +164,13 @@ export const createHostAddresses = <R>({
     return { kind: "remote", proxyPort: server.port, names: known };
   };
 
-  const setUp = async (hostKey: string, session: Session, current: () => boolean) =>
-    configure(
-      session,
-      isLocal(hostKey) ? { kind: "local" } : await remoteRoute(hostKey, current),
-      isHostAddressOn(hostKey)
-    );
+  const setUp = async (hostKey: string, session: Session, current: () => boolean) => {
+    const route: PartitionRoute = isLocal(hostKey)
+      ? { kind: "local" }
+      : await remoteRoute(hostKey, current);
+
+    await configure(session, route, isHostAddressFor(route));
+  };
 
   const forget = async (hostKey: string) => {
     const starting = servers.get(hostKey);
