@@ -31,6 +31,7 @@ import { triggerPhrase } from "../model/background.ts";
 import { approvalNotice } from "../model/notices.ts";
 import { subagentCard, subagentRoster } from "../model/subagents.ts";
 import { EntryView } from "./entries.tsx";
+import { ConversationRow, type RowContext } from "./rows.tsx";
 import { SessionTargetContext } from "./polarisTool/target.ts";
 import { SubagentPane } from "./SubagentOutput.tsx";
 import { RosterKicker, SubagentMoon, SubagentRows } from "./subagentRow.tsx";
@@ -217,6 +218,26 @@ const Section = ({
 
 const notice = approvalNotice(request);
 
+const question = new ApprovalRequest({
+  id: RequestId.make("r2"),
+  sessionId: NEON.source.sessionId,
+  turnId: TurnId.make("c1"),
+  kind: "question",
+  title: "Which parser should I keep?",
+  detail: null,
+  options: ["The fast one", "The strict one"],
+  openedAt: at,
+  subagent: { sessionId: NEON.source.sessionId, name: "neon" },
+});
+
+const rowCtx: Pick<RowContext, "harness" | "diff" | "where" | "onRespond" | "subagents"> = {
+  harness: "claude",
+  diff: { hostKey: HOST, cwd: "/r", sessionId: parent },
+  where: "local",
+  onRespond: () => {},
+  subagents: roster.rows,
+};
+
 const root = document.getElementById("root");
 
 if (root === null) throw new Error("no root");
@@ -261,6 +282,15 @@ createRoot(root).render(
               <code className="text-code-inline bg-well rounded-[5px] px-1.5 py-0.5 font-mono">
                 {notice.shown}
               </code>
+            </div>
+          </Section>
+          <Section label="Conversation · a Subagent's question, tagged">
+            <div data-testid="evidence-question">
+              <ConversationRow
+                row={{ kind: "approval", key: "r2", request: question, settled: null, wrote: null }}
+                // SAFETY: an approval row reads only these fields of its context.
+                ctx={rowCtx as RowContext}
+              />
             </div>
           </Section>
           <Section label="Report Turn's quiet line">

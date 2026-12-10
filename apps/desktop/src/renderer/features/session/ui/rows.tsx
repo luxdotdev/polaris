@@ -50,7 +50,9 @@ import { answerDecision, questionSteps, questionViews } from "../model/question.
 import { questionProgress, setQuestionProgress, uiKey, useSessionUi } from "../state.ts";
 import type { OutboxActions } from "../outbox.ts";
 import type { Entry } from "../model/runs.ts";
-import { approvalAsker } from "../model/polarisSubagent.ts";
+import { approvalAsker, approvalSession } from "../model/polarisSubagent.ts";
+import type { RosterRow } from "../model/subagents.ts";
+import { askingContext, SubagentApprovalTag } from "./subagentApprovalTag.tsx";
 import { Trigger, Waiting } from "./background.tsx";
 import { SetupCard } from "./SetupCard.tsx";
 import { Command } from "./command.tsx";
@@ -117,6 +119,8 @@ export interface RowContext {
   readonly onCopyTurn: (turnId: string) => void;
   /** Forks from a Turn; null when the Host or Harness can't. */
   readonly onForkTurn: ((turnId: string) => void) | null;
+  /** The session's Subagents with their moons, for a Polaris Subagent's Approval tag. */
+  readonly subagents?: ReadonlyArray<RosterRow>;
 }
 
 const AVATAR = "w-6 shrink-0";
@@ -455,7 +459,7 @@ const Secret = ({
 
   const target = {
     hostKey: ctx.diff.hostKey,
-    sessionId: ctx.diff.sessionId,
+    sessionId: approvalSession(request, ctx.diff.sessionId),
     requestId: request.id,
   };
 
@@ -463,7 +467,10 @@ const Secret = ({
     <SecretCard
       key={request.id}
       request={request}
-      who={ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name}
+      who={
+        approvalAsker(request) ??
+        (ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name)
+      }
       onProvide={(value) => provideSecret(target, value)}
       onDecline={() => ctx.onRespond(request, Decisions.Deny({ reason: null }))}
     />
@@ -492,7 +499,7 @@ const DataApproval = ({
       hostKey={hostKey}
       request={request}
       target={target}
-      who={askedBy(title)}
+      who={approvalAsker(request) ?? askedBy(title)}
       hostLabel={hostLabel}
       alreadyApproved={sourceForTarget(listed, target)?.access === "approved"}
     />
@@ -518,7 +525,7 @@ const OriginApproval = ({
       hostKey={hostKey}
       request={request}
       target={target}
-      who={askedBy(title)}
+      who={approvalAsker(request) ?? askedBy(title)}
       turn={null}
       hostLabel={hostLabel}
     />
@@ -550,7 +557,7 @@ const DataWriteApproval = ({
       hostKey={hostKey}
       request={request}
       write={write}
-      who={askedBy(title)}
+      who={approvalAsker(request) ?? askedBy(title)}
       source={sourceForTarget(listed, write.target)}
       outcome={wrote}
       entry={entry}
@@ -569,13 +576,15 @@ const Approval = ({
   request,
   settled,
   wrote,
-  ctx,
+  ctx: shown,
 }: {
   request: ApprovalRequest;
   settled: SecretOutcome | null;
   wrote: WriteOutcome | null;
   ctx: RowContext;
 }) => {
+  const ctx = askingContext(request, shown);
+
   if (request.kind === "secret") return <Secret request={request} settled={settled} ctx={ctx} />;
 
   if (request.kind === "computer-use")
@@ -780,7 +789,9 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
     case "approval":
       return (
         <ShownApproval requestId={row.request.id}>
-          <Approval request={row.request} settled={row.settled} wrote={row.wrote} ctx={ctx} />
+          <SubagentApprovalTag request={row.request} roster={ctx.subagents} harness={ctx.harness}>
+            <Approval request={row.request} settled={row.settled} wrote={row.wrote} ctx={ctx} />
+          </SubagentApprovalTag>
         </ShownApproval>
       );
     case "ending":

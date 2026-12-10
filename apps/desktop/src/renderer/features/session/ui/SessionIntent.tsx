@@ -175,6 +175,8 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   const harness: Harness | null = forkHarness;
   const lastTurn = model.turns.at(-1)?.turn ?? null;
 
+  const roster = subagentRoster(model.turns);
+
   const listed = conversationRows({
     setup: session.worktreeSetup,
     turns: model.turns,
@@ -184,11 +186,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     folds: ui.folds,
     outbox: ui.outbox,
     developerMode,
-    waiting: waitingFor(
-      session,
-      subagentRoster(model.turns),
-      hasCapability(host, "session.subagents")
-    ),
+    waiting: waitingFor(session, roster, hasCapability(host, "session.subagents")),
   });
 
   const rows =
@@ -238,6 +236,7 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
     outbox,
     chrome,
     latestDoneTurnId: lastDone?.id ?? null,
+    subagents: roster.rows,
     onCopyTurn: (turnId) => copyTurnOutput(model.turns, turnId),
     onForkTurn: forkAction(canFork, (turnId) => void startFork(turnId)),
   };

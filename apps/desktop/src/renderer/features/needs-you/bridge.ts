@@ -51,14 +51,16 @@ export const onNeedsYouEvent = (
     return;
   }
 
+  // Approve sends what the request's card would, and every answer goes to its own session.
+  const request = find(event.hostKey, sessionId, event.requestId);
+
   if (event.action === "answer") {
-    void answer({ ...target, requestId: event.requestId }, event.text);
+    const owner = request?.sessionId ?? sessionId;
+
+    void answer({ ...target, sessionId: owner, requestId: event.requestId }, event.text);
 
     return;
   }
-
-  // Approve sends what the request's card would, so the request itself is needed.
-  const request = find(event.hostKey, sessionId, event.requestId);
 
   if (request === undefined) return;
 

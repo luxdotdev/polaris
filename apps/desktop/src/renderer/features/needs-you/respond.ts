@@ -38,17 +38,24 @@ export const respond = async ({ hostKey, sessionId, requestId, decision }: Respo
 /** An approval as the inbox, hover cards and notifications hold it. */
 export interface ApprovalTarget {
   readonly hostKey: string;
+  /** The session it shows in, which may be a Polaris Subagent's parent; never where it's answered. */
   readonly sessionId: SessionId;
   readonly request: ApprovalRequest;
 }
 
-/** Answers `request`, recording a Data Source Approval's decision for every view of it. */
-export const decide = async (
-  { hostKey, sessionId, request }: ApprovalTarget,
-  decision: ApprovalDecision
-) => {
+/**
+ * Answers `request` on its own session (a Polaris Subagent's, when its parent shows it),
+ * recording a Data Source Approval's decision for every view of it.
+ */
+export const decide = async ({ hostKey, request }: ApprovalTarget, decision: ApprovalDecision) => {
   noteDecision(request, decision);
-  const sent = await respond({ hostKey, sessionId, requestId: request.id, decision });
+
+  const sent = await respond({
+    hostKey,
+    sessionId: request.sessionId,
+    requestId: request.id,
+    decision,
+  });
 
   if (sent) noteGrant(hostKey, request, decision);
   else forgetDecision(request.id);

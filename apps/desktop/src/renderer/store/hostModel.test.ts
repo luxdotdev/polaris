@@ -348,32 +348,51 @@ describe("host model", () => {
     });
   });
 
-  test("a Turn Polaris started for a Constellation is the session's user Turn, as the Daemon counts it", () => {
-    const digest = turnWith({
-      id: TurnId.make("t-digest"),
-      index: 1,
-      prompt: "A1 claimed",
-      trigger: TurnTrigger.cases.ConstellationDigest.make({
-        constellationId: ConstellationId.make("c1"),
+  const polarisTurns = [
+    [
+      "a Constellation's digest",
+      TurnTrigger.cases.ConstellationDigest.make({ constellationId: ConstellationId.make("c1") }),
+      "A1 claimed",
+    ],
+    [
+      "Polaris Subagent reports",
+      TurnTrigger.cases.SubagentsReported.make({
+        reports: [{ sessionId: SessionId.make("s-neon"), name: "neon", turnId: TurnId.make("tn") }],
       }),
-      startedAt: "2026-10-19T09:40:00.000Z",
-    });
+      "neon reported: the parser is split",
+    ],
+  ] as const;
 
-    const model = applyHostItems(
-      emptyHostModel,
-      cloned([
-        snapshot,
-        event(4, E.TurnStarted.make({ turn })),
-        event(5, E.TurnStarted.make({ turn: digest })),
-      ])
-    );
+  test.each(polarisTurns)(
+    "a Turn Polaris started for %s is the session's user Turn, as the Daemon counts it, but its prompt isn't the user's",
+    (_label, trigger, prompt) => {
+      const authored = turnWith({
+        id: TurnId.make("t-polaris"),
+        index: 1,
+        prompt,
+        trigger,
+        startedAt: "2026-10-19T09:40:00.000Z",
+      });
 
-    expect(model.sessions.get(sessionId)?.userTurn).toEqual({
-      id: digest.id,
-      startedAt: digest.startedAt,
-      prompt: "A1 claimed",
-    });
-  });
+      const model = applyHostItems(
+        emptyHostModel,
+        cloned([
+          snapshot,
+          event(4, E.TurnStarted.make({ turn })),
+          event(5, E.TurnStarted.make({ turn: authored })),
+        ])
+      );
+
+      const entry = model.sessions.get(sessionId);
+
+      expect(entry?.userTurn).toEqual({
+        id: authored.id,
+        startedAt: authored.startedAt,
+        prompt: "count to three",
+      });
+      expect(entry?.lastTurnPreview).toBe("count to three");
+    }
+  );
 
   test("idle compaction's Turn leaves the session's last prompt, user Turn and reply as they were", () => {
     const answered = turnWith({
