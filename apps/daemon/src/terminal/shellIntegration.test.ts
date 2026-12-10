@@ -106,9 +106,7 @@ for (const [label, scriptName, bin] of [
   test.skipIf(process.platform === "win32" || !bin)(
     `${label} integration script parses with no syntax errors`,
     () => {
-      const result = Bun.spawnSync([bin!, "-n"], {
-        stdin: new TextEncoder().encode(integrationScripts[scriptName]),
-      });
+      const result = Bun.spawnSync([bin!, "-n", "-c", integrationScripts[scriptName]]);
 
       expect(result.exitCode).toBe(0);
       expect(result.stderr.toString()).toBe("");

@@ -557,6 +557,8 @@ end
 
 function _polaris_accept_bind
     set --global --unexport _polaris_accept_ok 0
+    # Fish 4's CSI parser consumes ESC[= sequences before bind and leaks long bodies.
+    builtin string match --quiet --regex '^[0-3]\.' -- "$FISH_VERSION"; or return 1
     set -l modes (builtin bind --list-modes 2>/dev/null)
     set -l target_modes
     for m in $modes
