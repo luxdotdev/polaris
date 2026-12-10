@@ -520,47 +520,58 @@ const runAction = async (app: LiveApp, a: Act): Promise<Reply> => {
   return { op: a.op, ok: Exit.isSuccess(exit), state: await accountStateOf(app.ctx) };
 };
 
+const roundOf = async (app: LiveApp, actions: ReadonlyArray<Act>): Promise<Array<Reply>> => {
+  app.stepStartGen = app.generation;
+  const signInIndex = actions.findIndex((a) => a.op === "reSignIn");
+  const hasCall = actions.some((a) => a.op === "call");
+
+  if (signInIndex !== -1 && hasCall && actions.length === 2) {
+    // Hold `reSignIn`'s `put()` mid-seal so the concurrent `call` races it without lock exclusion.
+    app.holdNextSeal = true;
+    app.sealEntered = Promise.withResolvers<void>();
+    const signInPromise = runAction(app, actions[signInIndex]!);
+
+    await Promise.race([app.sealEntered.promise, signInPromise]);
+    app.holdNextSeal = false;
+    app.sealEntered = null;
+
+    const otherIndex = signInIndex === 0 ? 1 : 0;
+    const otherReply = await runAction(app, actions[otherIndex]!);
+
+    app.releaseSeal();
+    const signInReply = await signInPromise;
+
+    return signInIndex === 0 ? [signInReply, otherReply] : [otherReply, signInReply];
+  }
+
+  if (actions.some((a) => a.op === "restart" || a.op === "reSignIn" || a.op === "replace")) {
+    const replies: Array<Reply> = [];
+
+    for (const a of actions) replies.push(await runAction(app, a));
+
+    return replies;
+  }
+
+  return Promise.all(actions.map((a) => runAction(app, a)));
+};
+
+/** A step ends once the polls it set off are answered, so none spills into the next. */
+const settledAfter = async <A>(app: LiveApp, step: Promise<A>) => {
+  const result = await step;
+
+  await settled(app);
+
+  return result;
+};
+
 const credentialsHost = host<LiveApp, Act, Reply, Snap>({
   open: () => createApp(),
   act: (app, a) => {
     app.stepStartGen = app.generation;
 
-    return runAction(app, a);
+    return settledAfter(app, runAction(app, a));
   },
-  round: async (app, actions) => {
-    app.stepStartGen = app.generation;
-    const signInIndex = actions.findIndex((a) => a.op === "reSignIn");
-    const hasCall = actions.some((a) => a.op === "call");
-
-    if (signInIndex !== -1 && hasCall && actions.length === 2) {
-      // Hold `reSignIn`'s `put()` mid-seal so the concurrent `call` races it without lock exclusion.
-      app.holdNextSeal = true;
-      app.sealEntered = Promise.withResolvers<void>();
-      const signInPromise = runAction(app, actions[signInIndex]!);
-
-      await Promise.race([app.sealEntered.promise, signInPromise]);
-      app.holdNextSeal = false;
-      app.sealEntered = null;
-
-      const otherIndex = signInIndex === 0 ? 1 : 0;
-      const otherReply = await runAction(app, actions[otherIndex]!);
-
-      app.releaseSeal();
-      const signInReply = await signInPromise;
-
-      return signInIndex === 0 ? [signInReply, otherReply] : [otherReply, signInReply];
-    }
-
-    if (actions.some((a) => a.op === "restart" || a.op === "reSignIn" || a.op === "replace")) {
-      const replies: Array<Reply> = [];
-
-      for (const a of actions) replies.push(await runAction(app, a));
-
-      return replies;
-    }
-
-    return Promise.all(actions.map((a) => runAction(app, a)));
-  },
+  round: (app, actions) => settledAfter(app, roundOf(app, actions)),
   observe: async (app) => {
     const accountState = await accountStateOf(app.ctx);
 
