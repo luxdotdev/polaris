@@ -16,6 +16,7 @@ import {
   type Turn,
   TurnId,
   TurnItem,
+  TurnTrigger,
 } from "@polaris/protocol";
 import { event, sessionId, snapshot, turn } from "./daemon.testing.ts";
 import { visualsLive, visualsTurns } from "../visualization/gallery.testing.ts";
@@ -116,7 +117,7 @@ const DEMO_SUBAGENTS = [
     model: "gemini-4-neon-medium",
     status: "completed",
     report:
-      "No blocking issues. **Hosts** reads its list twice on mount; `useHosts` could share one subscription. The section headings match DESIGN.md.",
+      "No blocking issues. **Hosts** reads its list twice on mount; `useHosts` could share one subscription. The section headings match [DESIGN.md](https://example.com/design).",
   },
   {
     id: "sol",
@@ -177,6 +178,18 @@ const DEMO: GalleryData = {
     {
       turn: ended(1, 300, 24, { prompt: "Run the tests again" }),
       items: [command("a", "bun test"), reply("b", "All 412 tests pass.")],
+    },
+    {
+      // As the Daemon delivers it (ADR 0143): the rendered report is the prompt, never shown.
+      turn: ended(2, 330, 12, {
+        prompt: "neon (Gemini 4 Neon Medium, Antigravity) finished in 20s:\nNo blocking issues.",
+        trigger: TurnTrigger.cases.SubagentsReported.make({
+          reports: [
+            { name: "neon", sessionId: SessionId.make("sub-neon"), turnId: TurnId.make("sub-t") },
+          ],
+        }),
+      }),
+      items: [reply("a", "neon found no blocking issues; I'll share `useHosts` next.")],
     },
   ],
   live: demoSubagents(),
