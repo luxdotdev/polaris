@@ -92,7 +92,7 @@ const Subagents = ({
             onClick={() => onOpen(m.id)}
             className={cn("flex cursor-default rounded-full", i > 0 && "-ml-1.5")}
           >
-            <SubagentMoon index={m.index} working harness={harness} />
+            <SubagentMoon index={m.index} working harness={m.harness ?? harness} />
           </button>
         ))}
       </span>

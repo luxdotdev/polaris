@@ -51,8 +51,13 @@ import { EngineRuntime } from "./runtime.ts";
 import { RecallAnswers, recallWithin } from "./steerRecall.ts";
 import { authorizeMemoryDecision, isMemoryDecision } from "../sharedMemory/decisionAuthority.ts";
 import { withSessionInput } from "./sessionBoundary.ts";
+import { subagentDecisionRefusal } from "./approvals/subagents.ts";
 import { admitSessionControl } from "../sharedMemory/crossSession.ts";
-import { sessionActionGrant, type SubagentDispatch } from "./sessionGrantPolicy.ts";
+import {
+  loadSubagentPairing,
+  sessionActionGrant,
+  type SubagentDispatch,
+} from "./sessionGrantPolicy.ts";
 import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
@@ -164,6 +169,27 @@ const make = Effect.gen(function* () {
   const grants = yield* SessionGrants;
   const { react } = yield* Reactors;
   const { store } = rt;
+
+  const approvalAuthority = (
+    model: ReadModel,
+    command: Extract<Command, { _tag: "RespondToApproval" }>,
+    ctx: DecideContext,
+    memoryOwner: DispatchInput["memoryOwner"]
+  ) => {
+    const refused = subagentDecisionRefusal(
+      model.sessions.get(command.sessionId)?.session,
+      ctx.actor,
+      ctx.agentSessionId !== undefined
+    );
+
+    if (refused !== null) return refused;
+
+    return isMemoryDecision(command.requestId) &&
+      !authorizeMemoryDecision(store, model, command.requestId, command.sessionId, memoryOwner)
+      ? "Only an enrolled desktop app can answer this pending Shared Memory approval."
+      : null;
+  };
+
   const book = yield* Effect.serviceOption(ShareBook);
   const pairings = yield* Effect.serviceOption(PairingBook);
   const startTrust = yield* Effect.serviceOption(WorkspaceStartTrust);
@@ -457,24 +483,12 @@ const make = Effect.gen(function* () {
           if (reset !== undefined && !ownsReset(model, reset.sessionId, assigned, reset.key))
             return refuseReset(commandId);
 
-          if (
-            Predicate.isTagged(command, "RespondToApproval") &&
-            isMemoryDecision(command.requestId) &&
-            !authorizeMemoryDecision(
-              store,
-              model,
-              command.requestId,
-              command.sessionId,
-              input.memoryOwner
-            )
-          )
-            return Effect.fail(
-              new CommandRejected({
-                commandId,
-                reason:
-                  "Only an enrolled desktop app can answer this pending Shared Memory approval.",
-              })
-            );
+          const approvalRefusal = Predicate.isTagged(command, "RespondToApproval")
+            ? approvalAuthority(model, command, ctx, input.memoryOwner)
+            : null;
+
+          if (approvalRefusal !== null)
+            return Effect.fail(new CommandRejected({ commandId, reason: approvalRefusal }));
 
           if (argvSession !== null) {
             const running =
@@ -542,6 +556,7 @@ const make = Effect.gen(function* () {
       commandId,
       agentSessionId: input.agentSessionId,
       subagentAction: input.subagentAction,
+      subagentPairing: input.subagentAction === undefined ? undefined : yield* loadSubagentPairing,
       starter: input.starter,
       now: yield* rt.now,
       deviceLabel: input.deviceLabel,

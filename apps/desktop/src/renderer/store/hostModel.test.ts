@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ApprovalDecision,
+  ApprovalRequest,
   ConstellationId,
   DomainEvent,
   HostStreamItem,
   ReviewCheckout,
   ReviewCheckoutId,
   ReviewSubject,
+  SessionId,
   SessionSummary,
+  sessionNeedsYou,
   SuggestedReply,
   Turn,
   TurnId,
@@ -75,6 +79,62 @@ const reviewCheckout = (state: ReviewCheckout["state"]) =>
   });
 
 describe("host model", () => {
+  test("a hidden Polaris Subagent's live Approval puts its parent in Needs You", () => {
+    const child = SessionId.make("child");
+
+    const request = ApprovalRequest.make({
+      id: approval.id,
+      turnId: approval.turnId,
+      openedAt: approval.openedAt,
+      title: "Check fixtures?",
+      options: [],
+      detail: null,
+      sessionId: child,
+      kind: "question",
+      subagent: { sessionId: child, name: "fixtures" },
+    });
+
+    const opened = applyHostItems(
+      emptyHostModel,
+      cloned([
+        snapshot,
+        H.Event.make({
+          envelope: envelope(4, E.ApprovalRequested.make({ request })),
+          approvalSessionId: sessionId,
+        }),
+      ])
+    );
+
+    const parent = opened.sessions.get(sessionId)!;
+
+    expect([...opened.sessions.keys()]).toEqual([sessionId]);
+    expect(parent.pendingApprovals).toEqual([request]);
+    expect(sessionNeedsYou({ ...parent, quietLead: true })).toBe(true);
+
+    const closed = applyHostItems(
+      opened,
+      cloned([
+        H.Event.make({
+          envelope: envelope(
+            5,
+            E.ApprovalResolved.make({
+              sessionId: child,
+              requestId: request.id,
+              resolvedBy: "Phone",
+              decision: ApprovalDecision.cases.Answer.make({ text: "Continue" }),
+            })
+          ),
+          approvalSessionId: sessionId,
+        }),
+      ])
+    );
+
+    const answered = closed.sessions.get(sessionId)!;
+
+    expect(answered.pendingApprovals).toEqual([]);
+    expect(answered.resolved?.[0]?.request.sessionId).toBe(child);
+  });
+
   test("Review Checkouts arrive in the Snapshot and follow their events", () => {
     const withCheckout = H.Snapshot.make({
       ...snapshot,

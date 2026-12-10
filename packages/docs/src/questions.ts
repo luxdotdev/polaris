@@ -345,4 +345,16 @@ export const questions: readonly Question[] = [
     question: "what tools does a constellation worker get",
     answers: ["mcp-reference#constellation-worker-tools"],
   },
+  {
+    question: "ask gemini for a second opinion from claude code",
+    answers: ["subagents#", "subagents#how-polaris-subagents-start"],
+  },
+  {
+    question: "where do approvals from a subagent appear",
+    answers: ["subagents#approvals-and-permissions"],
+  },
+  {
+    question: "what inputs does the subagent mcp tool take",
+    answers: ["mcp-reference#subagent"],
+  },
 ];

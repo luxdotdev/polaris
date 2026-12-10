@@ -34,11 +34,25 @@ import {
   isHostStreamEvent,
   isSubagentEvent,
   lastTurn,
+  sessionOf,
+  type ReadModel,
   type SessionRecord,
 } from "../store/model.ts";
 import { EngineRuntime } from "./runtime.ts";
 import { newestWithin } from "./turnBudget.ts";
 import { markedWorker, workerSessions } from "./workers.ts";
+import { attributeApproval } from "./approvals/subagents.ts";
+import { polarisSubagent } from "./session.subagents.ts";
+import {
+  childDetails,
+  childReplay,
+  childrenByParent,
+  hostEvent,
+  isApprovalEvent,
+  isRosterEvent,
+  polarisParent,
+  rowEnvelope,
+} from "./polarisSubagentFeeds.ts";
 
 export interface SessionSubscription {
   readonly sessionId: SessionId;
@@ -52,12 +66,15 @@ export interface SessionSubscription {
   readonly capabilities?: ReadonlyArray<Capability>;
   /** A Share may read its own attention flag, not a Constellation listing. */
   readonly sharedAttention?: boolean;
+  /** False for a Share or agent connection: a parent feed is not a Share of the child. */
+  readonly includePolarisChildren?: boolean;
 }
 
 export interface TurnPageRequest {
   readonly sessionId: SessionId;
   readonly beforeIndex: number;
   readonly limit: number;
+  readonly polarisSubagents?: boolean;
   /** Include Subagents and their items (the Client announced `session.subagents`). */
   readonly subagents?: boolean;
 }
@@ -70,6 +87,7 @@ export interface HostSubscription {
   readonly subagents?: boolean;
   /** What the Client announced (see `eventCapability`). Default none. */
   readonly capabilities?: ReadonlyArray<Capability>;
+  readonly includePolarisChildren?: boolean;
 }
 
 /** Whether a Client with `capabilities` can decode `event` (`eventCapability`). */
@@ -82,8 +100,17 @@ const decodes =
   };
 
 /** Pending requests a Client can decode: a gated kind only with its capability. */
-const pendingFor = (record: SessionRecord, capabilities: ReadonlyArray<Capability>) =>
-  [...record.pending.values()].filter((request) => {
+const pendingFor = (
+  record: SessionRecord,
+  capabilities: ReadonlyArray<Capability>,
+  children: ReadonlyArray<SessionRecord>
+) =>
+  [
+    ...record.pending.values(),
+    ...children.flatMap((child) =>
+      [...child.pending.values()].map((r) => attributeApproval(child.session, r))
+    ),
+  ].filter((request) => {
     const needed = approvalCapability(request.kind);
 
     return needed === null || capabilities.includes(needed);
@@ -93,13 +120,24 @@ const summaryOf = (
   record: SessionRecord,
   subagents: boolean,
   workers: ReturnType<typeof workerSessions>,
-  capabilities: ReadonlyArray<Capability>
+  capabilities: ReadonlyArray<Capability>,
+  children: ReadonlyArray<SessionRecord>,
+  withPolarisRoster: boolean
 ) => {
   const fields = {
     session: markedWorker(record.session, workers),
-    pendingApprovals: pendingFor(record, capabilities),
+    pendingApprovals: pendingFor(record, capabilities, children),
     lastTurnPreview: lastTurn(record)?.prompt.slice(0, 140) ?? null,
-    subagents: subagents ? [...record.subagents.values()] : [],
+    subagents: [
+      ...(subagents ? record.subagents.values() : []),
+      ...(withPolarisRoster
+        ? children.flatMap((child) => {
+            const row = polarisSubagent(child);
+
+            return row?.status === "working" ? [row] : [];
+          })
+        : []),
+    ],
   };
 
   // Only a Client that gets `SessionSeenChanged` can keep Unseen current.
@@ -114,15 +152,11 @@ const withoutSubagents = (item: LiveItem): boolean =>
     ? !isSubagentEvent(item.envelope.event)
     : Predicate.isTagged(item, "AsideDelta") || item.subagentId === null;
 
-const listable = (event: DomainEvent) =>
-  !Predicate.isTagged(event, "SessionCreated") || event.session.subagent === undefined;
-
 const hostItem =
   (subagents: boolean, capabilities: ReadonlyArray<Capability>) =>
   (item: LiveItem): boolean =>
     Predicate.isTagged(item, "Event") &&
     isHostStreamEvent(item.envelope.event) &&
-    listable(item.envelope.event) &&
     (subagents || !isSubagentEvent(item.envelope.event)) &&
     decodes(capabilities)(item.envelope.event);
 
@@ -157,6 +191,94 @@ const make = (
 ): Streams["Service"] => {
   const { store } = rt;
 
+  const projectHost = (
+    envelope: Parameters<typeof hostEvent>[0],
+    parent: SessionId | undefined,
+    model: ReadModel,
+    showChildren: boolean,
+    withPolarisRoster: boolean
+  ) => {
+    if (parent === undefined) return hostEvent(envelope);
+
+    if (!showChildren) return null;
+
+    const child =
+      withPolarisRoster && isRosterEvent(envelope.event)
+        ? model.sessions.get(sessionOf(envelope.event)!)
+        : undefined;
+
+    return hostEvent(envelope, parent, child === undefined ? null : polarisSubagent(child));
+  };
+
+  const hostSnapshot = (
+    model: ReadModel,
+    cut: Sequence,
+    withSubagents: boolean,
+    capabilities: ReadonlyArray<Capability>,
+    showChildren: boolean,
+    withPolarisRoster: boolean
+  ) => {
+    const workers = workerSessions(model);
+    const children = showChildren ? childrenByParent(model) : undefined;
+
+    return HostStreamItem.cases.Snapshot.make({
+      sequence: cut,
+      resources: capabilities.includes("host.resources")
+        ? [...(model.hostResources?.resources.values() ?? [])].filter(
+            (r) => r.name !== WORKERS_RESOURCE
+          )
+        : [],
+      resourceLeases: capabilities.includes("host.resources")
+        ? [...(model.hostResources?.leases.values() ?? [])]
+        : [],
+      workspaces: [...model.workspaces.values()],
+      worktrees: [...model.worktrees.values()],
+      sessions: [...model.sessions.values()].flatMap((r) =>
+        r.session.subagent === undefined
+          ? [
+              summaryOf(
+                r,
+                withSubagents,
+                workers,
+                capabilities,
+                children?.get(r.session.id) ?? [],
+                withPolarisRoster
+              ),
+            ]
+          : []
+      ),
+      constellations: capabilities.includes("constellation")
+        ? [...model.constellations.values()].map((record) => constellationSummaryOf(record.graph))
+        : [],
+      reviewCheckouts: capabilities.includes("review.checkouts")
+        ? [...model.reviewCheckouts.values()]
+        : [],
+    });
+  };
+
+  const liveHostItem =
+    (cut: Sequence, showChildren: boolean, withPolarisRoster: boolean) => (item: LiveItem) => {
+      if (!Predicate.isTagged(item, "Event") || item.envelope.sequence <= cut)
+        return Effect.succeed(Result.failVoid);
+
+      if (item.polarisParent === undefined)
+        return Effect.succeed(
+          Result.succeed(HostStreamItem.cases.Event.make({ envelope: item.envelope }))
+        );
+
+      return Effect.map(store.model, (current) => {
+        const projected = projectHost(
+          item.envelope,
+          item.polarisParent,
+          current,
+          showChildren,
+          withPolarisRoster
+        );
+
+        return projected === null ? Result.failVoid : Result.succeed(projected);
+      });
+    };
+
   const subscribeHost = (
     afterSequence: Sequence | null,
     options: HostSubscription = {}
@@ -165,9 +287,21 @@ const make = (
       Effect.gen(function* () {
         const withSubagents = options.subagents === true;
         const capabilities = options.capabilities ?? [];
+        const showChildren = options.includePolarisChildren !== false;
+
+        const withPolarisRoster =
+          showChildren && capabilities.includes("session.polaris-subagents");
+
+        const accepts = hostItem(withSubagents, capabilities);
 
         const subscription = yield* store.subscribe({
-          filter: hostItem(withSubagents, capabilities),
+          filter: (item) =>
+            accepts(item) &&
+            (!Predicate.isTagged(item, "Event") ||
+              item.polarisParent === undefined ||
+              (showChildren &&
+                (isApprovalEvent(item.envelope.event) ||
+                  (withPolarisRoster && isRosterEvent(item.envelope.event))))),
         });
 
         const model = yield* store.model;
@@ -175,35 +309,8 @@ const make = (
         const head: Array<HostStreamItem> = [];
 
         if (afterSequence === null || afterSequence > cut) {
-          const workers = workerSessions(model);
-
           head.push(
-            HostStreamItem.cases.Snapshot.make({
-              sequence: cut,
-              resources: capabilities.includes("host.resources")
-                ? [...(model.hostResources?.resources.values() ?? [])].filter(
-                    (r) => r.name !== WORKERS_RESOURCE
-                  )
-                : [],
-              resourceLeases: capabilities.includes("host.resources")
-                ? [...(model.hostResources?.leases.values() ?? [])]
-                : [],
-              workspaces: [...model.workspaces.values()],
-              worktrees: [...model.worktrees.values()],
-              sessions: [...model.sessions.values()].flatMap((record) =>
-                record.session.subagent === undefined
-                  ? [summaryOf(record, withSubagents, workers, capabilities)]
-                  : []
-              ),
-              constellations: capabilities.includes("constellation")
-                ? [...model.constellations.values()].map((record) =>
-                    constellationSummaryOf(record.graph)
-                  )
-                : [],
-              reviewCheckouts: capabilities.includes("review.checkouts")
-                ? [...model.reviewCheckouts.values()]
-                : [],
-            })
+            hostSnapshot(model, cut, withSubagents, capabilities, showChildren, withPolarisRoster)
           );
         } else {
           const events = yield* store.readEvents({
@@ -212,20 +319,23 @@ const make = (
             sessionId: null,
           });
 
-          for (const envelope of events
-            .filter(allowedEvent(withSubagents, capabilities))
-            .filter(({ event }) => listable(event)))
-            head.push(HostStreamItem.cases.Event.make({ envelope }));
+          for (const envelope of events.filter(allowedEvent(withSubagents, capabilities))) {
+            const item = projectHost(
+              envelope,
+              polarisParent(model, envelope.event),
+              model,
+              showChildren,
+              withPolarisRoster
+            );
+
+            if (item !== null) head.push(item);
+          }
         }
 
         head.push(HostStreamItem.cases.Synchronized.make({ sequence: cut }));
 
         const liveItems = subscription.pipe(
-          Stream.filterMap((item) =>
-            Predicate.isTagged(item, "Event") && item.envelope.sequence > cut
-              ? Result.succeed(HostStreamItem.cases.Event.make({ envelope: item.envelope }))
-              : Result.failVoid
-          )
+          Stream.filterMapEffect(liveHostItem(cut, showChildren, withPolarisRoster))
         );
 
         return Stream.concat(Stream.fromIterable(head), liveItems);
@@ -239,6 +349,8 @@ const make = (
     turnLimit: number | null,
     withSubagents: boolean,
     capabilities: ReadonlyArray<Capability>,
+    children: ReadonlyArray<SessionRecord>,
+    withPolarisRoster: boolean,
     quietLead?: boolean
   ) =>
     Effect.gen(function* () {
@@ -258,8 +370,15 @@ const make = (
       const fields = {
         sequence: cut,
         session: record.session,
-        turns: newestWithin(yield* turnDetails([...older, ...recent], cut, withSubagents)),
-        pendingApprovals: pendingFor(record, capabilities),
+        turns: newestWithin(
+          yield* turnDetails(
+            [...older, ...recent],
+            cut,
+            withSubagents,
+            withPolarisRoster ? children : []
+          )
+        ),
+        pendingApprovals: pendingFor(record, capabilities, children),
         comments: capabilities.includes("session.comments") ? [...commentsOf(record).values()] : [],
         queuedTurns: capabilities.includes("session.queued-turns") ? [...queueOf(record)] : [],
       };
@@ -275,7 +394,12 @@ const make = (
     }).pipe(Effect.orDie);
 
   /** Turns with their items (and Subagents, when asked) as of `cut`. */
-  const turnDetails = (turns: ReadonlyArray<Turn>, cut: Sequence, withSubagents: boolean) =>
+  const turnDetails = (
+    turns: ReadonlyArray<Turn>,
+    cut: Sequence,
+    withSubagents: boolean,
+    children: ReadonlyArray<SessionRecord>
+  ) =>
     Effect.gen(function* () {
       const turnIds = turns.map((t) => t.id);
       const items = yield* store.readTurnItems({ turnIds, upTo: cut });
@@ -284,12 +408,27 @@ const make = (
         ? yield* store.readSubagents({ turnIds, upTo: cut })
         : new Map<TurnId, ReadonlyArray<SubagentDetail>>();
 
+      const included = new Set(turnIds);
+
+      const polaris = yield* childDetails(
+        store,
+        children.filter(
+          (child) =>
+            child.session.subagent !== undefined &&
+            included.has(child.session.subagent.parentTurnId)
+        ),
+        cut
+      );
+
       return turns.map(
         (turn) =>
           new TurnDetail({
             turn,
             items: [...(items.get(turn.id) ?? [])],
-            subagents: [...(subagents.get(turn.id) ?? [])],
+            subagents: [
+              ...(subagents.get(turn.id) ?? []),
+              ...polaris.filter(({ subagent }) => subagent.turnId === turn.id),
+            ],
           })
       );
     });
@@ -313,7 +452,16 @@ const make = (
         .pipe(Effect.orDie);
 
       const page = turns.slice(Math.max(0, turns.length - limit));
-      const details = yield* turnDetails(page, cut, options.subagents === true).pipe(Effect.orDie);
+
+      const children =
+        options.polarisSubagents === true
+          ? (childrenByParent(model, options.sessionId).get(options.sessionId) ?? [])
+          : [];
+
+      const details = yield* turnDetails(page, cut, options.subagents === true, children).pipe(
+        Effect.orDie
+      );
+
       const fit = newestWithin(details);
 
       return new TurnPage({
@@ -371,7 +519,21 @@ const make = (
     if (shared === true)
       return store.subscribe({ filter: sharedAttentionSource(sessionId, filter) });
 
-    return store.subscribe(filter === undefined ? { sessionId } : { sessionId, filter });
+    if (options.includePolarisChildren === false)
+      return store.subscribe(filter === undefined ? { sessionId } : { sessionId, filter });
+
+    const withPolarisRoster = capabilities.includes("session.polaris-subagents");
+
+    return store.subscribe({
+      sessionId,
+      includePolarisSubagents: true,
+      filter: (item) =>
+        (filter === undefined || filter(item)) &&
+        (item.sessionId === sessionId ||
+          (Predicate.isTagged(item, "Event") &&
+            (isApprovalEvent(item.envelope.event) ||
+              (withPolarisRoster && isRosterEvent(item.envelope.event))))),
+    });
   };
 
   const pendingProgress = (sessionId: SessionId, withSubagents: boolean) => {
@@ -385,6 +547,59 @@ const make = (
 
     return items;
   };
+
+  const livePolarisItem = (cut: Sequence, sessionId: SessionId) => {
+    const ownItem = liveSessionItem(cut);
+
+    return Effect.fnUntraced(function* (item: LiveItem) {
+      if (item.sessionId === sessionId) return ownItem(item);
+
+      if (
+        !Predicate.isTagged(item, "Event") ||
+        item.envelope.sequence <= cut ||
+        item.polarisParent !== sessionId
+      )
+        return Result.failVoid;
+      const { envelope } = item;
+
+      if (isApprovalEvent(envelope.event))
+        return Result.succeed(SessionStreamItem.cases.Event.make({ envelope }));
+
+      if (!isRosterEvent(envelope.event) || item.sessionId === null) return Result.failVoid;
+      const model = yield* store.model;
+      const child = model.sessions.get(item.sessionId);
+
+      if (child === undefined) return Result.failVoid;
+      const [detail] = yield* childDetails(store, [child], model.sequence).pipe(Effect.orDie);
+
+      return detail === undefined
+        ? Result.failVoid
+        : Result.succeed(
+            SessionStreamItem.cases.Event.make({ envelope: rowEnvelope(envelope, detail.subagent) })
+          );
+    });
+  };
+
+  const replaySession = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    after: Sequence,
+    cut: Sequence,
+    withSubagents: boolean,
+    capabilities: ReadonlyArray<Capability>,
+    children: ReadonlyArray<SessionRecord>,
+    withPolarisRoster: boolean
+  ) {
+    const events = yield* store.readEvents({ after, upTo: cut, sessionId });
+    const related = yield* childReplay(store, children, after, cut, withPolarisRoster);
+    const own = events.filter(allowedEvent(withSubagents, capabilities));
+    const known = decodes(capabilities);
+    const projected = related.filter(({ event }) => known(event));
+
+    const ordered =
+      projected.length === 0 ? own : [...own, ...projected].sort((a, b) => a.sequence - b.sequence);
+
+    return ordered.map((envelope) => SessionStreamItem.cases.Event.make({ envelope }));
+  }, Effect.orDie);
 
   const subscribeSession = (
     options: SessionSubscription
@@ -405,6 +620,17 @@ const make = (
         }
 
         const cut = Sequence.make(model.sequence);
+
+        const showChildren =
+          options.includePolarisChildren !== false && options.sharedAttention !== true;
+
+        const withPolarisRoster =
+          showChildren && capabilities.includes("session.polaris-subagents");
+
+        const children = showChildren
+          ? (childrenByParent(model, sessionId).get(sessionId) ?? [])
+          : [];
+
         const head: Array<SessionStreamItem> = [];
 
         const attention =
@@ -419,18 +645,23 @@ const make = (
               options.turnLimit,
               withSubagents,
               capabilities,
+              children,
+              withPolarisRoster,
               attention?.quietLead
             )
           );
         } else {
-          const events = yield* store
-            .readEvents({ after: afterSequence, upTo: cut, sessionId })
-            .pipe(Effect.orDie);
-
-          for (const envelope of events
-            .filter(allowedEvent(withSubagents, capabilities))
-            .filter(({ event }) => listable(event)))
-            head.push(SessionStreamItem.cases.Event.make({ envelope }));
+          head.push(
+            ...(yield* replaySession(
+              sessionId,
+              afterSequence,
+              cut,
+              withSubagents,
+              capabilities,
+              children,
+              withPolarisRoster
+            ))
+          );
         }
 
         head.push(SessionStreamItem.cases.Synchronized.make({ sequence: cut }));
@@ -447,11 +678,15 @@ const make = (
         if (answering !== undefined && answering.text !== "")
           head.push(SessionStreamItem.cases.AsideDelta.make({ ...answering, offset: 0 }));
 
-        const liveItems = subscription.pipe(
-          Stream.filterMap(
-            attention === null ? liveSessionItem(cut) : liveSharedItem(cut, sessionId, attention)
-          )
-        );
+        const liveItems = withPolarisRoster
+          ? subscription.pipe(Stream.filterMapEffect(livePolarisItem(cut, sessionId)))
+          : subscription.pipe(
+              Stream.filterMap(
+                attention === null
+                  ? liveSessionItem(cut)
+                  : liveSharedItem(cut, sessionId, attention)
+              )
+            );
 
         return Stream.concat(Stream.fromIterable(head), liveItems);
       })

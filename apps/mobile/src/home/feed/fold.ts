@@ -90,10 +90,12 @@ const patch =
   (entry) => ({ ...entry, session: { ...entry.session, ...fields } });
 
 const withoutRequest =
-  (requestId: string): Change =>
+  (sessionId: string, requestId: string): Change =>
   (entry) => ({
     ...entry,
-    pendingApprovals: entry.pendingApprovals.filter((request) => request.id !== requestId),
+    pendingApprovals: entry.pendingApprovals.filter(
+      (request) => request.id !== requestId || request.sessionId !== sessionId
+    ),
   });
 
 /** Idle compaction's Turn (ENG-570) moves nothing the user reads: the last reply stays. */
@@ -137,21 +139,34 @@ const sessionFolds = {
   ) => onSession(event.sessionId, patch({ backgroundTasks: event.tasks })),
   TurnStarted: ({ turn }: { readonly turn: Turn }) => onTurn(turn),
   TurnEnded: ({ turn }: { readonly turn: Turn }) => onTurn(turn),
-  ApprovalRequested: ({ request }: { readonly request: ApprovalRequest }) =>
-    onSession(request.sessionId, (entry) => ({
-      ...entry,
-      pendingApprovals: [...withoutRequest(request.id)(entry).pendingApprovals, request],
-    })),
-  ApprovalResolved: (event: Extract<DomainEvent, { _tag: "ApprovalResolved" }>) =>
-    onSession(event.sessionId, withoutRequest(event.requestId)),
-  ApprovalWithdrawn: (event: Extract<DomainEvent, { _tag: "ApprovalWithdrawn" }>) =>
-    onSession(event.sessionId, withoutRequest(event.requestId)),
 };
 
-const fold = (event: DomainEvent): Fold =>
+const approvalFolds = (approvalSessionId?: string) => ({
+  ApprovalRequested: ({ request }: { readonly request: ApprovalRequest }) =>
+    onSession(approvalSessionId ?? request.sessionId, (entry) => ({
+      ...entry,
+      pendingApprovals: [
+        ...withoutRequest(request.sessionId, request.id)(entry).pendingApprovals,
+        request,
+      ],
+    })),
+  ApprovalResolved: (event: Extract<DomainEvent, { _tag: "ApprovalResolved" }>) =>
+    onSession(
+      approvalSessionId ?? event.sessionId,
+      withoutRequest(event.sessionId, event.requestId)
+    ),
+  ApprovalWithdrawn: (event: Extract<DomainEvent, { _tag: "ApprovalWithdrawn" }>) =>
+    onSession(
+      approvalSessionId ?? event.sessionId,
+      withoutRequest(event.sessionId, event.requestId)
+    ),
+});
+
+const fold = (event: DomainEvent, approvalSessionId?: string): Fold =>
   Match.value(event).pipe(
     Match.tags({
       ...sessionFolds,
+      ...approvalFolds(approvalSessionId),
       WorkspaceRegistered: ({ workspace }) => withWorkspace(workspace),
       WorkspaceUpdated: ({ workspace }) => withWorkspace(workspace),
       // A removed Workspace takes its sessions and constellations with it (docs/adr/0086).
@@ -200,11 +215,11 @@ export const applyHostItem = (state: HostFeedState, item: HostStreamItem): HostF
   Match.value(item).pipe(
     Match.tagsExhaustive({
       Snapshot: fromSnapshot,
-      Event: ({ envelope }) =>
+      Event: ({ envelope, approvalSessionId }) =>
         envelope.sequence <= state.sequence
           ? state
           : {
-              ...fold(envelope.event)(state, envelope.occurredAt),
+              ...fold(envelope.event, approvalSessionId)(state, envelope.occurredAt),
               sequence: envelope.sequence,
               constellations: foldConstellationListings(state.constellations, envelope.event),
             },

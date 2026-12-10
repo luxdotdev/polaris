@@ -2,12 +2,13 @@
  * Stop on a working Subagent (ENG-1142), where the Host and the session's Harness can stop one
  * while its Turn goes on. The Subagent tab says why not elsewhere; the transcript card stays quiet.
  */
-import type { SubagentId } from "@polaris/protocol";
+import type { SessionId, SubagentId } from "@polaris/protocol";
 import { cn, Tooltip, TooltipContent, TooltipTrigger } from "@polaris/ui";
 import { useApp } from "../../../shell/hooks.ts";
 import { hostTextOf } from "../../../store/hostKinds.ts";
 import { useHarnessModels } from "../../harness/index.ts";
-import { stopSubagent } from "../dispatch.ts";
+import { Commands } from "../../../commands.ts";
+import { send, stopSubagent } from "../dispatch.ts";
 import { hasCapability, useHost } from "../hooks.ts";
 import { harnessName } from "../model/polarisTools/words.ts";
 import type { SessionTarget } from "./polarisTool/target.ts";
@@ -51,6 +52,7 @@ export const StopSubagent = ({
   label,
   explain = false,
   className,
+  session,
 }: {
   readonly target: SessionTarget;
   readonly subagentId: SubagentId;
@@ -58,8 +60,25 @@ export const StopSubagent = ({
   readonly label: string;
   readonly explain?: boolean;
   readonly className?: string;
+  /** A Polaris Subagent's own session: Stop interrupts its Turn there, on any Harness. */
+  readonly session?: SessionId | null;
 }) => {
   const ability = useSubagentStop(target);
+
+  if (session !== undefined && session !== null)
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          void send(target.hostKey, Commands.Interrupt({ sessionId: session }), "Couldn't stop")
+        }
+        aria-label={`Stop ${label}`}
+        data-testid="subagent-stop"
+        className={cn(BUTTON, className)}
+      >
+        Stop
+      </button>
+    );
 
   if (ability.can)
     return (

@@ -11,10 +11,9 @@ import {
   type Starter,
   type SessionState,
 } from "@polaris/protocol";
-import { Predicate } from "effect";
+import { Effect, Predicate } from "effect";
 import { navigatedLeads } from "../constellation/navigator/budget.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
-import { pairingVisibility } from "../constellation/sweeps/visibility.ts";
 
 const SETTINGS_COMMANDS = new Set(["SetModel", "SetPermissionMode", "SetResumeAtReset"]);
 
@@ -114,12 +113,21 @@ export const capPermission = (mode: PermissionMode, ceiling: PermissionMode) =>
 /** Only trusted Daemon dispatch code can supply this context, not a wire Command. */
 export type SubagentDispatch = { readonly start: SessionSubagent } | { readonly control: true };
 
+export type SubagentPairing = (model: ReadModel, caller: SessionId) => boolean;
+
+export const loadSubagentPairing = Effect.promise(async (): Promise<SubagentPairing> => {
+  const { pairingVisibility } = await import("../constellation/sweeps/visibility.ts");
+
+  return (model, caller) => pairingVisibility(model.constellations, caller).sides.length > 0;
+});
+
 /** The only Grant exemption for the Polaris Subagent tool; recheck against the committed model. */
 export const subagentActionRefusal = (
   model: ReadModel,
   caller: SessionId | undefined,
   command: Command,
-  action: SubagentDispatch
+  action: SubagentDispatch,
+  isPair: SubagentPairing | undefined
 ): string | null => {
   const parent = caller === undefined ? undefined : model.sessions.get(caller);
 
@@ -129,7 +137,9 @@ export const subagentActionRefusal = (
   if (parent.session.subagent !== undefined)
     return "A Polaris Subagent can't spawn another Polaris Subagent (depth limit 1).";
 
-  if (pairingVisibility(model.constellations, parent.session.id).sides.length > 0)
+  if (isPair === undefined) return "Polaris Subagent admission is unavailable.";
+
+  if (isPair(model, parent.session.id))
     return "A pair in a running paired Sweep works alone until its review settles.";
 
   return "start" in action

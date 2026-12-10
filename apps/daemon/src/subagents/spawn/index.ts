@@ -15,7 +15,7 @@ import type { EventStore } from "../../store/EventStore.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../../store/model.ts";
 import type { SubagentInput } from "../../mcp/tools/subagent.ts";
 import { rejection, type McpCallMeta } from "../../mcp/tools/shared.ts";
-import { pairingVisibility } from "../../constellation/sweeps/visibility.ts";
+import { loadSubagentPairing } from "../../engine/sessionGrantPolicy.ts";
 import type { SubagentRoute } from "./routing.ts";
 
 export const subagentDepth = () =>
@@ -376,7 +376,9 @@ export const subagentSessions = Effect.fnUntraced(function* (
 
     if (parent.subagent !== undefined) return yield* subagentDepth();
 
-    if (pairingVisibility(model.constellations, caller).sides.length > 0)
+    const isPair = yield* loadSubagentPairing;
+
+    if (isPair(model, caller))
       return yield* rejection(
         "E-SUBAGENT-PAIRED-SWEEP",
         "A pair in a running paired Sweep works alone until its review settles.",

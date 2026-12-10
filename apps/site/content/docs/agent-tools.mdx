@@ -11,6 +11,7 @@ This page lists these features. For each one, it gives a request that you can ty
 | "How do I add a remote host in Polaris?" | The agent [searches the Polaris docs](#ask-how-polaris-works) for instructions. | Plain sessions, leads and workers |
 | "What did we decide about the retry backoff last week?" | The agent [searches earlier agent sessions](#search-earlier-agent-sessions) and reads the turn that matches. | Every agent session |
 | "Why does this function retry five times?" | The agent [finds the agent session that wrote the code](#find-out-why-code-was-written), and the request behind it. | Every agent session |
+| "Ask Gemini 4 Neon for a second opinion on this design" | The agent starts a [Polaris subagent](/docs/subagents) on that model and gets its report back at the end of the turn. | Every agent session, except Polaris subagents |
 | "Start a Codex session to write the migration in the api workspace" | The agent [starts another agent session](#ask-an-agent-to-start-another-agent-session) and gives it the prompt. | Every agent session, after a grant |
 | "Tell me when the tests pass" | The agent [sends you a notification](#get-a-notification) on your Mac and your phone. | Every agent session |
 | "Use my Stripe test key" | The agent [asks you for the key](#give-the-agent-a-secret) in a masked field. | Every agent session |
@@ -201,6 +202,7 @@ Ask any agent session: "Lead a constellation for this change." The agent becomes
 
 - [Polaris in two minutes](/docs/tldr)
 - [Approvals and Needs You](/docs/approvals)
+- [Subagents](/docs/subagents)
 - [Constellations](/docs/constellations)
 - [Visualizations](/docs/visualizations)
 - [Vulnerabilities and sweeps](/docs/vulnerabilities)

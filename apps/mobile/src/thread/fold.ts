@@ -33,6 +33,14 @@ export interface TurnEntry {
   readonly live: ReadonlyArray<TurnItem>;
   /** Text streaming into an item that hasn't completed, by item id. */
   readonly streaming: ReadonlyArray<{ readonly itemId: string; readonly text: string }>;
+  /** The Subagents this Turn started, in the order they started; absent is none. */
+  readonly subagents?: ReadonlyArray<HeldSubagent>;
+}
+
+/** A Subagent and its place among the session's, which picks its moon. */
+export interface HeldSubagent {
+  readonly subagent: Subagent;
+  readonly moon: number;
 }
 
 /** How a Secret Request this feed saw open ended; the value itself never reaches a Client. */
@@ -118,15 +126,36 @@ const settle =
         };
   };
 
-/** A Subagent's latest state, kept in the place it started. */
+/** The Subagent's latest state in its Turn's entry, at the moon it was given. */
+const heldIn = (entry: TurnEntry, held: HeldSubagent): TurnEntry => {
+  const current = entry.subagents ?? [];
+  const id = held.subagent.id;
+
+  return {
+    ...entry,
+    subagents: current.some((one) => one.subagent.id === id)
+      ? current.map((one) => (one.subagent.id === id ? held : one))
+      : [...current, held],
+  };
+};
+
+/** A Subagent's latest state, kept in the place it started, and on the Turn that started it. */
 const withSubagent =
   (subagent: Subagent): Fold =>
-  (state) => ({
-    ...state,
-    subagents: state.subagents.some((held) => held.id === subagent.id)
-      ? state.subagents.map((held) => (held.id === subagent.id ? subagent : held))
-      : [...state.subagents, subagent],
-  });
+  (state) => {
+    const known = state.subagents.findIndex((held) => held.id === subagent.id);
+    const moon = known === -1 ? state.subagents.length : known;
+
+    const subagents =
+      known === -1
+        ? [...state.subagents, subagent]
+        : state.subagents.map((held) => (held.id === subagent.id ? subagent : held));
+
+    return withTurn(subagent.turnId, (entry) => heldIn(entry, { subagent, moon }))({
+      ...state,
+      subagents,
+    });
+  };
 
 const entryOf = (turn: Turn, items: ReadonlyArray<TurnItem> = []): TurnEntry => ({
   turn,
@@ -149,6 +178,10 @@ const userTurnAfter = (state: SessionFold, turn: Turn): CurrentUserTurn | null =
   return { turnId: turn.id, number: current.number + 1, startedAt: turn.startedAt };
 };
 
+/** A Turn's entry afresh; one started again keeps the Subagents it already started. */
+const restarted = (held: TurnEntry | undefined, turn: Turn): TurnEntry =>
+  held?.subagents === undefined ? entryOf(turn) : { ...entryOf(turn), subagents: held.subagents };
+
 const startTurn =
   (turn: Turn): Fold =>
   (state) => ({
@@ -158,7 +191,13 @@ const startTurn =
       turnCount: Math.max(state.session.turnCount, turn.index + 1),
       currentUserTurn: userTurnAfter(state, turn),
     },
-    turns: [...state.turns.filter((entry) => entry.turn.id !== turn.id), entryOf(turn)],
+    turns: [
+      ...state.turns.filter((entry) => entry.turn.id !== turn.id),
+      restarted(
+        state.turns.find((entry) => entry.turn.id === turn.id),
+        turn
+      ),
+    ],
   });
 
 const completeItem = (turnId: string, item: TurnItem): Fold =>
@@ -226,6 +265,18 @@ const progress = (turnId: string, item: TurnItem): Fold =>
       : { ...entry, live: [...entry.live.filter((running) => running.id !== item.id), item] }
   );
 
+type SnapshotTurns = Extract<SessionStreamItem, { _tag: "Snapshot" }>["turns"];
+
+/** Each Turn with its items and Subagents, moons counted across the session in order. */
+const snapshotTurns = (details: SnapshotTurns): ReadonlyArray<TurnEntry> => {
+  let moon = 0;
+
+  return details.map((detail) => ({
+    ...entryOf(detail.turn, detail.items),
+    subagents: detail.subagents.map((held) => ({ subagent: held.subagent, moon: moon++ })),
+  }));
+};
+
 /** Applies one item of a session's feed; null before the first Snapshot. */
 export const applySessionItem = (
   state: SessionFold | null,
@@ -237,7 +288,7 @@ export const applySessionItem = (
         sequence: snapshot.sequence,
         synchronized: false,
         session: snapshot.session,
-        turns: snapshot.turns.map((detail) => entryOf(detail.turn, detail.items)),
+        turns: snapshotTurns(snapshot.turns),
         pendingApprovals: snapshot.pendingApprovals,
         checkpoints: state?.checkpoints ?? new Map(),
         subagents: snapshot.turns.flatMap((detail) =>

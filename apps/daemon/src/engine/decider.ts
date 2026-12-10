@@ -53,6 +53,7 @@ import {
   remoteAgentRefusal,
   subagentActionRefusal,
   type SubagentDispatch,
+  type SubagentPairing,
 } from "./sessionGrantPolicy.ts";
 import { userTurn } from "./session.turns.ts";
 import { reviewDeciders } from "./review.ts";
@@ -73,6 +74,7 @@ export interface DecideContext {
   readonly extensionGrant?: Grant | null;
   readonly agentSessionId?: SessionId | undefined;
   readonly subagentAction?: SubagentDispatch | undefined;
+  readonly subagentPairing?: SubagentPairing | undefined;
   readonly starter?: Starter | undefined;
   /** A Teammate's Share role on the session; null for the owner's Clients (`mayResolveComment`). */
   readonly shareRole?: ShareRole | null;
@@ -655,7 +657,13 @@ export const decide = (model: ReadModel, command: Command, ctx: DecideContext): 
   const subagentRefusal =
     ctx.subagentAction === undefined
       ? null
-      : subagentActionRefusal(model, ctx.agentSessionId, command, ctx.subagentAction);
+      : subagentActionRefusal(
+          model,
+          ctx.agentSessionId,
+          command,
+          ctx.subagentAction,
+          ctx.subagentPairing
+        );
 
   if (subagentRefusal !== null) return d.reject(subagentRefusal);
   const reserved = asideCommandRefusal(command);

@@ -77,11 +77,12 @@ export const isReviewSession = (session: Identified) =>
   session.title.startsWith("Reviewer · ") ||
   session.title.startsWith("Walkthrough · ");
 
-/** Sessions that count as active: everything but Archived. */
+/** Sessions that count as active: everything but Archived and Polaris Subagents (ADR 0143). */
 export const activeSessions = (model: HostModel, workspaceId?: WorkspaceId) =>
   [...model.sessions.values()].filter(
     (e) =>
       e.session.state !== "archived" &&
+      e.session.subagent === undefined &&
       (workspaceId === undefined || e.session.workspaceId === workspaceId)
   );
 

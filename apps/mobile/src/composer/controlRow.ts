@@ -2,7 +2,8 @@
  * The control row's readouts (Paper MX-E): the running Subagents as moons with a count, and
  * the context ring, as the Desktop App's composer reads them (`ComposerStatus.tsx`).
  */
-import type { ContextUsage, Subagent } from "@polaris/protocol";
+import type { ContextUsage, HarnessKind, Subagent } from "@polaris/protocol";
+import { subagentHarness } from "../thread/subagents.ts";
 import { CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 
 /** Moons drawn before the count says the rest. */
@@ -12,8 +13,15 @@ export const MOONS_SHOWN = 3;
 export const CONTEXT_NEARLY_FULL = 0.85;
 
 export interface Moons {
-  /** Each shown moon's place among the session's Subagents, which picks its body. */
-  readonly moons: ReadonlyArray<{ readonly id: string; readonly index: number }>;
+  /**
+   * Each shown moon's place among the session's Subagents, which picks its body, and its own
+   * Harness for a Polaris Subagent (null takes the parent's hue).
+   */
+  readonly moons: ReadonlyArray<{
+    readonly id: string;
+    readonly index: number;
+    readonly harness: HarnessKind | null;
+  }>;
   readonly running: number;
 }
 
@@ -24,7 +32,11 @@ export const moonsOf = (subagents: ReadonlyArray<Subagent>): Moons => {
   );
 
   return {
-    moons: working.slice(0, MOONS_SHOWN).map(({ subagent, index }) => ({ id: subagent.id, index })),
+    moons: working.slice(0, MOONS_SHOWN).map(({ subagent, index }) => ({
+      id: subagent.id,
+      index,
+      harness: subagentHarness(subagent),
+    })),
     running: working.length,
   };
 };

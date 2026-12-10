@@ -9,12 +9,14 @@
     ]
   },
   "what-you-can-ask-for": {
-    "hash": "dde520ed90af50c2",
+    "hash": "1ce591c87eb36ff9",
     "questions": [
-      "examples of useful prompts for Polaris agents",
-      "can my coding assistant help me manage other agents?",
-      "which agents can inspect my data and send notifications?",
-      "what can I ask an agent besides writing code?"
+      "list of things i can ask my agent in plain words",
+      "features in polaris that have no button",
+      "what can an agent do with polaris tools",
+      "can i ask my agent for a second opinion from another model",
+      "can my agent search past chats or query my database",
+      "which agent requests need a grant approval first"
     ]
   },
   "ask-how-polaris-works": {
@@ -184,12 +186,12 @@
     ]
   },
   "related-pages": {
-    "hash": "312a5ff9475889de",
+    "hash": "29246e6f0c9c1d27",
     "questions": [
-      "where can I learn more about managing several agents?",
-      "where are the exact inputs for Polaris tools documented?",
-      "where can I read about approvals and interactive charts?",
-      "what should I read after learning what agents can do?"
+      "more docs for agent tools cli and mcp reference",
+      "links to constellations loops and subagents pages",
+      "where to read about approvals and visualizations",
+      "full reference for tools agents can call"
     ]
   }
 }

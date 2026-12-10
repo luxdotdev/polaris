@@ -1,7 +1,7 @@
 /**
  * Output's Subagent tab, next to Changes: one Subagent's moon, agent type, task and status,
  * then its transcript streaming live through the inline card's renderers, its report last.
- * Read-only for now: no composer. Closing it, or Escape inside it, returns to Changes.
+ * A Polaris Subagent adds a composer to message it. Closing it, or Escape, returns to Changes.
  */
 import type { SessionId } from "@polaris/protocol";
 import {
@@ -32,6 +32,10 @@ import { reportShown, showSubagent, uiKey } from "../state.ts";
 import { SubagentReport, SubagentTranscript } from "./entries.tsx";
 import { type SessionTarget, SessionTargetContext } from "./polarisTool/target.ts";
 import { SubagentElapsed, SubagentMoon } from "./subagentRow.tsx";
+import { polarisSource, subagentHarness, subagentName } from "../model/polarisSubagent.ts";
+import { usePolarisCard } from "./polarisCard.tsx";
+import { SubagentByline } from "./subagentByline.tsx";
+import { SubagentComposer } from "./subagentComposer.tsx";
 import { StopSubagent } from "./subagentStop.tsx";
 
 /** One of Output's tabs: Changes, a Lead's Constellation. */
@@ -161,7 +165,7 @@ export const SubagentTab = ({
   readonly onClose: () => void;
 }) => {
   const { subagent } = shown.card;
-  const name = subagent.agent ?? "Subagent";
+  const name = subagentName(subagent);
 
   return (
     <span className="flex items-center" data-testid="output-tab-subagent">
@@ -171,7 +175,7 @@ export const SubagentTab = ({
             <SubagentMoon
               index={shown.index}
               working={subagent.status === "working"}
-              harness={harness}
+              harness={subagentHarness(subagent, harness)}
             />
             <span className="max-w-40 truncate">{name}</span>
             {shown.preview || shown.follow ? (
@@ -206,16 +210,49 @@ export interface SubagentPaneProps {
   readonly onOpenDiff: () => void;
 }
 
-export const SubagentPane = ({
+/** A Polaris Subagent's pane: its own session's transcript, Stop while that works, a composer. */
+const PolarisPane = (props: SubagentPaneProps & { readonly session: SessionId }) => {
+  const { target, session, shown } = props;
+  const card = usePolarisCard(target.hostKey, session, shown.card);
+  const ownState = useSession(target.hostKey, session).session?.state;
+
+  return (
+    <PaneBody
+      {...props}
+      shown={{ ...shown, card }}
+      working={card.subagent.status === "working" || ownState === "working"}
+      session={session}
+    />
+  );
+};
+
+export const SubagentPane = (props: SubagentPaneProps) => {
+  const session = polarisSource(props.shown.card.subagent)?.sessionId;
+
+  return session === undefined ? (
+    <PaneBody {...props} working={props.shown.card.subagent.status === "working"} session={null} />
+  ) : (
+    <PolarisPane {...props} session={session} />
+  );
+};
+
+const PaneBody = ({
   shown,
-  harness,
+  harness: parentHarness,
   target,
   onClose,
   onOpenDiff,
-}: SubagentPaneProps) => {
+  working,
+  session,
+}: SubagentPaneProps & {
+  /** It works now: the roster says so, or a Polaris Subagent's own session runs a Turn. */
+  readonly working: boolean;
+  readonly session: SessionId | null;
+}) => {
   const { card } = shown;
   const { subagent } = card;
-  const working = subagent.status === "working";
+  const harness = subagentHarness(subagent, parentHarness);
+  const name = subagentName(subagent);
   const scrollRef = useRef<HTMLDivElement>(null);
   const reportRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -265,8 +302,9 @@ export const SubagentPane = ({
       <header className="border-hairline gap-row-x flex shrink-0 items-center border-b px-4 py-3">
         <SubagentMoon index={shown.index} working={working} harness={harness} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <span className="text-caption text-text-subtle truncate">
-            {subagent.agent ?? "Subagent"}
+          <span className="text-caption text-text-subtle flex min-w-0 gap-1.5">
+            <span className="shrink-0">{name}</span>
+            <SubagentByline subagent={subagent} />
           </span>
           <span className="text-label text-text-strong truncate">{subagent.title}</span>
         </div>
@@ -285,8 +323,9 @@ export const SubagentPane = ({
           <StopSubagent
             target={target}
             subagentId={subagent.id}
-            label={subagent.agent ?? "subagent"}
+            label={name}
             explain
+            session={session}
           />
         ) : null}
       </header>
@@ -294,7 +333,7 @@ export const SubagentPane = ({
         ref={scrollRef}
         onScroll={onScroll}
         tabIndex={0}
-        aria-label={`${subagent.agent ?? "Subagent"} transcript`}
+        aria-label={`${name} transcript`}
         className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-4 py-3 select-text"
         data-testid="subagent-pane-transcript"
       >
@@ -305,6 +344,9 @@ export const SubagentPane = ({
           <SubagentReport card={card} className="border-hairline mt-1.5 border-t pt-3" />
         </div>
       </div>
+      {session === null ? null : (
+        <SubagentComposer hostKey={target.hostKey} session={session} name={name} />
+      )}
     </div>
   );
 };
