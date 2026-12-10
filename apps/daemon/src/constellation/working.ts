@@ -233,7 +233,9 @@ export const workingAttemptsLayer = <E>(hooks: WorkingAttemptHooks<E>) =>
           hooks.acquireWorker(attempt.sessionId),
           mayRelease,
           () => ({ attemptId: attempt.id, mirrored: false, eligible: !abandoned })
-        );
+        ).pipe(Effect.catchTag("WorkerAdmissionClosed", () => Effect.succeed(undefined)));
+
+        if (admission === undefined) return;
 
         working.set(attempt.id, {
           scope,

@@ -1,9 +1,15 @@
 import type { AttemptId, SessionId, DomainEvent } from "@polaris/protocol";
-import { Deferred, Effect, Exit, Option, Scope, Semaphore, Predicate } from "effect";
+import { Deferred, Effect, Exit, Option, Schema, Scope, Semaphore, Predicate } from "effect";
 import type { EventStore } from "../store/EventStore.ts";
 import type { SessionRecord } from "../store/model.ts";
 
 type Store = EventStore["Service"];
+
+/** The admission's owning scope closed before it was published, so it never was. */
+export class WorkerAdmissionClosed extends Schema.TaggedError<WorkerAdmissionClosed>()(
+  "WorkerAdmissionClosed",
+  { sessionId: Schema.String }
+) {}
 
 export interface ResetAdmission {
   readonly attemptId: AttemptId;
@@ -299,6 +305,9 @@ export const registerWorkerAdmission = <E>(
     // Visible only with its finalizer in place: an interrupt never leaves it registered unowned.
     yield* Effect.uninterruptible(
       Effect.gen(function* () {
+        // A closed scope would run the finalizer now and leave the entry published behind it.
+        if (Predicate.isTagged(parent.state, "Closed"))
+          return yield* new WorkerAdmissionClosed({ sessionId });
         yield* Scope.addFinalizer(
           parent,
           gate
@@ -367,6 +376,13 @@ export const registerWorkerAdmission = <E>(
 
 export const hasWorkerAdmission = (store: Store, sessionId: SessionId) =>
   admissions.get(store)?.has(sessionId) === true;
+
+/** A live admission, not the closed one that fences a failed assignment. */
+export const hasLiveWorkerAdmission = (store: Store, sessionId: SessionId) => {
+  const entry = admissions.get(store)?.get(sessionId);
+
+  return entry !== undefined && entry !== closedAdmission;
+};
 
 export const resetAdmissionOf = (store: Store, sessionId: SessionId) =>
   admissions.get(store)?.get(sessionId)?.resetAdmission() ?? null;
