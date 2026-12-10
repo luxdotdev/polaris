@@ -1,4 +1,4 @@
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { ManagedRuntime, Option, Schema } from "effect";
@@ -185,7 +185,6 @@ interface State {
   step: number;
   prevStored: Record<Key, string | null>;
   stepWriters: Record<Key, Array<string | null>>;
-  stepHadGet: Record<Key, boolean>;
 }
 
 const emptyWriters = (): Record<Key, Array<string | null>> => ({
@@ -193,17 +192,11 @@ const emptyWriters = (): Record<Key, Array<string | null>> => ({
   "github/tokens/2": [],
 });
 
-const emptyGets = (): Record<Key, boolean> => ({
-  "github/tokens/1": false,
-  "github/tokens/2": false,
-});
-
 const checkKeyState = (
   key: Key,
   actual: string | null,
   prev: string | null,
-  writers: ReadonlyArray<string | null>,
-  hadGet: boolean
+  writers: ReadonlyArray<string | null>
 ) => {
   if (writers.length === 0) {
     expect(actual, "reads-preserve-value").toEqual(prev);
@@ -214,10 +207,6 @@ const checkKeyState = (
   const onlyDelete = writers.every((v) => v === null);
 
   if (onlyDelete) {
-    if (actual !== null && hadGet && actual === prev) {
-      knownBug("secure-reencrypt-resurrects-deleted", { issue: "ENG-1441" });
-    }
-
     assert(
       actual === null,
       "deleted-secret-stays-deleted",
@@ -225,10 +214,6 @@ const checkKeyState = (
     );
 
     return;
-  }
-
-  if (!writers.includes(actual) && hadGet && actual === prev) {
-    knownBug("secure-reencrypt-lost-update", { issue: "ENG-1441" });
   }
 
   assert(
@@ -247,7 +232,6 @@ export default test<Act, State, { secure: typeof secureHost }>({
     step: 0,
     prevStored: { "github/tokens/1": null, "github/tokens/2": null },
     stepWriters: emptyWriters(),
-    stepHadGet: emptyGets(),
   }),
   choices(): Choice<Act>[] {
     return [
@@ -265,12 +249,10 @@ export default test<Act, State, { secure: typeof secureHost }>({
       w.state.step = w.step;
       w.state.prevStored = { ...w.snapshots.secure.stored };
       w.state.stepWriters = emptyWriters();
-      w.state.stepHadGet = emptyGets();
     }
 
     if (a.op === "set") w.state.stepWriters[a.key].push(a.value);
     else if (a.op === "delete") w.state.stepWriters[a.key].push(null);
-    else if (a.op === "get") w.state.stepHadGet[a.key] = true;
 
     w.hosts.secure.send(a);
   },
@@ -280,13 +262,7 @@ export default test<Act, State, { secure: typeof secureHost }>({
     const stored = w.snapshots.secure.stored;
 
     for (const key of KEYS) {
-      checkKeyState(
-        key,
-        stored[key],
-        w.state.prevStored[key],
-        w.state.stepWriters[key],
-        w.state.stepHadGet[key]
-      );
+      checkKeyState(key, stored[key], w.state.prevStored[key], w.state.stepWriters[key]);
     }
   },
 });
