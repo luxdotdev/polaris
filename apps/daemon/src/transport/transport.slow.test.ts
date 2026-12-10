@@ -616,7 +616,7 @@ describe("transport", () => {
     );
 
     expect(first.map((i) => i._tag)).toEqual(["Snapshot", "Synchronized"]);
-    expect(first.map(sequenceOf)).toEqual([1, 1]);
+    expect(first.map((i) => Number(sequenceOf(i)))).toEqual([1, 1]);
     expect(opens).toEqual([null]);
   }, 10_000);
 
