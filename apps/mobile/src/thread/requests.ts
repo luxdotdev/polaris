@@ -7,6 +7,12 @@ import { ApprovalDecision, type ApprovalRequest } from "@polaris/protocol";
 import { Match } from "effect";
 import { approvalDetail, askLine } from "../home/model/lines.ts";
 
+export type RequestTarget = Pick<ApprovalRequest, "id" | "sessionId">;
+
+/** Requests in one parent thread can share an id, but not an owner and id. */
+export const requestKey = ({ sessionId, id }: RequestTarget): string =>
+  JSON.stringify([sessionId, id]);
+
 export interface RequestQuestion {
   readonly header: string;
   readonly question: string;

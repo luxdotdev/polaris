@@ -592,9 +592,8 @@ export const ThreadScreen = ({
                 answering: state.answering,
                 errors: state.requestErrors,
                 enabled: live,
-                onRespond: (requestId, decision) => void controller?.respond(requestId, decision),
-                onProvideSecret: (requestId, typed) =>
-                  void controller?.provideSecret(requestId, typed),
+                onRespond: (request, decision) => void controller?.respond(request, decision),
+                onProvideSecret: (request, typed) => void controller?.provideSecret(request, typed),
                 settled: latestSecretOutcome(fold),
                 host: { hostId: connection.hostId, name: connection.name },
               }}

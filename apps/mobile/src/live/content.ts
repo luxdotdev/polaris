@@ -4,6 +4,7 @@
  * the same. Pure; the native module seals the slices.
  */
 import {
+  type ApprovalRequest,
   attentionRequests,
   CELESTIAL_PLANETS,
   harnessEntry,
@@ -15,6 +16,7 @@ import {
   fitSlice,
   type HostSlice,
   type LiveLine,
+  type LiveNeed,
   MAX_LIVE_CELESTIALS,
   MAX_LIVE_HOSTS,
 } from "@polaris/protocol/relay";
@@ -44,14 +46,32 @@ const isUsers = ({ session }: SessionEntry) =>
 const since = ({ session }: SessionEntry) =>
   seconds(session.currentUserTurn?.startedAt ?? session.updatedAt);
 
-const cwdOf = (entry: SessionEntry | undefined) => (entry === undefined ? [] : [entry.session.cwd]);
-
 const named = (entry: SessionEntry | undefined) => {
   if (entry === undefined) return { session: "" };
   const { title, harness } = entry.session;
 
   return { session: title, harness: harnessEntry(harness)?.name ?? harness };
 };
+
+const needOf = ({
+  request,
+  display,
+}: {
+  request: ApprovalRequest;
+  display: SessionEntry;
+}): LiveNeed => ({
+  at: seconds(request.openedAt),
+  sessionId: request.sessionId,
+  ...named(display),
+  line:
+    request.kind === "command" ? commandLine(request.title, [display.session.cwd]) : request.title,
+  requestId: request.id,
+  // A secret has no Approve: like a question, the takeover opens the app.
+  kind:
+    request.kind === "question" || request.kind === "secret" || request.profileAttach !== undefined
+      ? "question"
+      : "approval",
+});
 
 /** One Host's slice: its user's sessions working, its newest step, its oldest open request. */
 export const hostSlice = (host: LiveHost): HostSlice => {
@@ -63,10 +83,15 @@ export const hostSlice = (host: LiveHost): HostSlice => {
   const quiet = navigatedLeads(host.feed.constellations);
 
   const requests = users.flatMap((entry) =>
-    attentionRequests({ ...entry, quietLead: quiet.has(entry.session.id) })
+    attentionRequests({ ...entry, quietLead: quiet.has(entry.session.id) }).map((request) => ({
+      request,
+      display: entry,
+    }))
   );
 
-  const oldest = [...requests].sort((a, b) => seconds(a.openedAt) - seconds(b.openedAt))[0];
+  const oldest = requests.sort(
+    (a, b) => seconds(a.request.openedAt) - seconds(b.request.openedAt)
+  )[0];
 
   const stepLine: LiveLine | null =
     step === null ? null : { ...step, ...named(sessions.get(step.sessionId)) };
@@ -79,26 +104,7 @@ export const hostSlice = (host: LiveHost): HostSlice => {
     working: working.length,
     since: starts.length === 0 ? null : Math.min(...starts),
     step: stepLine,
-    need:
-      oldest === undefined
-        ? null
-        : {
-            at: seconds(oldest.openedAt),
-            sessionId: oldest.sessionId,
-            ...named(sessions.get(oldest.sessionId)),
-            line:
-              oldest.kind === "command"
-                ? commandLine(oldest.title, cwdOf(sessions.get(oldest.sessionId)))
-                : oldest.title,
-            requestId: oldest.id,
-            // A secret has no Approve: like a question, the takeover opens the app.
-            kind:
-              oldest.kind === "question" ||
-              oldest.kind === "secret" ||
-              oldest.profileAttach !== undefined
-                ? "question"
-                : "approval",
-          },
+    need: oldest === undefined ? null : needOf(oldest),
     needs: requests.length,
     celestials: [...working]
       .sort((a, b) => since(b) - since(a))

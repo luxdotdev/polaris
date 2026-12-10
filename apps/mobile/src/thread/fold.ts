@@ -15,6 +15,7 @@ import {
   type DomainEvent,
   harnessTriggered,
   RequestId,
+  type SessionId,
   type SessionStreamItem,
   type Subagent,
   type Turn,
@@ -89,12 +90,11 @@ const withTurn =
     turns: state.turns.map((entry) => (entry.turn.id === turnId ? change(entry) : entry)),
   });
 
-const withoutRequest =
-  (requestId: string): Fold =>
-  (state) => ({
-    ...state,
-    pendingApprovals: state.pendingApprovals.filter((request) => request.id !== requestId),
-  });
+const isRequest = (request: ApprovalRequest, sessionId: SessionId, requestId: RequestId) =>
+  request.sessionId === sessionId && request.id === requestId;
+
+const withoutRequest = (state: SessionFold, sessionId: SessionId, requestId: RequestId) =>
+  state.pendingApprovals.filter((request) => !isRequest(request, sessionId, requestId));
 
 const secretOutcomeOf = (decision: ApprovalDecision | null): SecretOutcome["outcome"] =>
   decision === null
@@ -107,23 +107,20 @@ const secretOutcomeOf = (decision: ApprovalDecision | null): SecretOutcome["outc
 
 /** The request leaves; a secret's outcome is kept to show how it ended. */
 const settle =
-  (requestId: string, decision: ApprovalDecision | null): Fold =>
+  (sessionId: SessionId, requestId: RequestId, decision: ApprovalDecision | null): Fold =>
   (state) => {
     const secret = state.pendingApprovals.find(
-      (request) => request.id === requestId && request.kind === "secret"
+      (request) => request.kind === "secret" && isRequest(request, sessionId, requestId)
     );
 
-    const next = withoutRequest(requestId)(state);
-
-    return secret === undefined
-      ? next
-      : {
-          ...next,
-          secretOutcomes: [
-            ...state.secretOutcomes,
-            { request: secret, outcome: secretOutcomeOf(decision) },
-          ],
-        };
+    return {
+      ...state,
+      pendingApprovals: withoutRequest(state, sessionId, requestId),
+      secretOutcomes:
+        secret === undefined
+          ? state.secretOutcomes
+          : [...state.secretOutcomes, { request: secret, outcome: secretOutcomeOf(decision) }],
+    };
   };
 
 /** The Subagent's latest state in its Turn's entry, at the moon it was given. */
@@ -230,15 +227,16 @@ const foldEvent = (event: DomainEvent): Fold =>
         ({ request }): Fold =>
         (state) => ({
           ...state,
-          pendingApprovals: [...withoutRequest(request.id)(state).pendingApprovals, request],
+          pendingApprovals: [...withoutRequest(state, request.sessionId, request.id), request],
         }),
       CheckpointRecorded:
         ({ ref, commit }): Fold =>
         (state) => ({ ...state, checkpoints: new Map(state.checkpoints).set(ref, commit) }),
       SubagentStarted: ({ subagent }) => withSubagent(subagent),
       SubagentEnded: ({ subagent }) => withSubagent(subagent),
-      ApprovalResolved: ({ requestId, decision }) => settle(requestId, decision),
-      ApprovalWithdrawn: ({ requestId }) => settle(requestId, null),
+      ApprovalResolved: ({ sessionId, requestId, decision }) =>
+        settle(sessionId, requestId, decision),
+      ApprovalWithdrawn: ({ sessionId, requestId }) => settle(sessionId, requestId, null),
     }),
     Match.orElse(() => unchanged)
   );
