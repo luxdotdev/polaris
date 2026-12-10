@@ -213,17 +213,25 @@ const onCompactionTurn = (turn: TurnFacts) =>
     },
   }));
 
+/** The user's own prompt; a Turn Polaris or the Harness started (any trigger) keeps the last one. */
+const promptPreview = <K extends string | null>(turn: TurnFacts, kept: K): string | K =>
+  turn.trigger == null ? turn.prompt.slice(0, 140) : kept;
+
 const onUserOrHarnessTurn = (turn: TurnFacts, ended: boolean, quietNavigator: boolean) =>
   onSession(turn.sessionId, (entry) => ({
     ...entry,
-    lastTurnPreview: turn.prompt.slice(0, 140),
+    lastTurnPreview: promptPreview(turn, entry.lastTurnPreview),
     lastTurnId: turn.id,
     watchTurn: watchTriggered(turn.trigger),
     quietTurnEnd:
       ended &&
       (quietNavigator || !turnNotifies(entry.quietLead === true, watchTriggered(turn.trigger))),
     userTurn: !harnessTriggered(turn.trigger)
-      ? { id: turn.id, startedAt: turn.startedAt, prompt: turn.prompt.slice(0, 140) }
+      ? {
+          id: turn.id,
+          startedAt: turn.startedAt,
+          prompt: promptPreview(turn, entry.userTurn?.prompt ?? ""),
+        }
       : entry.userTurn,
     session: {
       ...entry.session,
