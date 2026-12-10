@@ -8,12 +8,19 @@ import { FAKE_EFFECTIVE_CONFIG, FAKE_USER_AGENT, turn } from "./session.ts";
 export const TEAR_THREAD = "thr_tear";
 
 const TurnStartParams = Schema.Struct({
+  approvalPolicy: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
   effort: Schema.optional(Schema.String),
   input: Schema.Array(Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) })),
 });
 
 const decodeTurnStartParams = Schema.decodeUnknownOption(TurnStartParams);
+
+const SettingsParams = Schema.Struct({
+  collaborationMode: Schema.Struct({ mode: Schema.String }),
+});
+
+const decodeSettingsParams = Schema.decodeUnknownOption(SettingsParams);
 
 export interface PendingTurnRpc {
   readonly id: number;
@@ -43,6 +50,14 @@ export interface SentTurnRecord {
   readonly effort: string | null;
 }
 
+/** Every `turn/start` the server received, including those it steered into a busy turn. */
+export interface TurnStartRequest extends SentTurnRecord {
+  readonly steered: boolean;
+  readonly approvalPolicy: string | null;
+  /** The thread's collaboration mode when the request arrived. */
+  readonly collaboration: string;
+}
+
 export interface FakeServer {
   readonly appServer: AppServer;
   readonly pendingTurnStarts: Array<PendingTurnRpc>;
@@ -52,6 +67,9 @@ export interface FakeServer {
   readonly completedTurns: Set<string>;
   readonly approvals: Array<ServerApproval>;
   readonly sentTurnStarts: Array<SentTurnRecord>;
+  readonly turnStartRequests: Array<TurnStartRequest>;
+  /** The most `turn/start` RPCs ever awaiting a reply at once. */
+  readonly maxTurnStartOverlap: () => number;
   readonly notify: (method: string, params: RpcPayload) => void;
   readonly requestApproval: (codexTurnId: string) => void;
   readonly emitAsyncQuestion: (codexTurnId: string) => void;
@@ -112,6 +130,9 @@ export const createFakeServer = (): FakeServer => {
   const completedTurns = new Set<string>();
   const approvals: Array<ServerApproval> = [];
   const sentTurnStarts: Array<SentTurnRecord> = [];
+  const turnStartRequests: Array<TurnStartRequest> = [];
+  let collaboration = "default";
+  let maxOverlap = 0;
 
   const handleRequest = (
     method: string,
@@ -125,8 +146,12 @@ export const createFakeServer = (): FakeServer => {
       if (method === "thread/settings/update") {
         const deferred = yield* Deferred.make<RpcPayload, HarnessError>();
         pendingCollabs.push({ id: nextRpcId++, deferred });
+        const reply = yield* Deferred.await(deferred);
+        const settings = decodeSettingsParams(params);
 
-        return yield* Deferred.await(deferred);
+        if (Option.isSome(settings)) collaboration = settings.value.collaborationMode.mode;
+
+        return reply;
       }
 
       if (method === "turn/start") {
@@ -137,10 +162,23 @@ export const createFakeServer = (): FakeServer => {
         const model = Option.isSome(decoded) ? (decoded.value.model ?? null) : null;
         const effort = Option.isSome(decoded) ? (decoded.value.effort ?? null) : null;
         const prompt = Option.isSome(decoded) ? (decoded.value.input[0]?.text ?? "") : "";
+
+        const approvalPolicy = Option.isSome(decoded)
+          ? (decoded.value.approvalPolicy ?? null)
+          : null;
+
         const deferred = yield* Deferred.make<RpcPayload, HarnessError>();
         pendingTurnStarts.push({ id: nextRpcId++, codexTurnId, prompt, model, effort, deferred });
+        maxOverlap = Math.max(maxOverlap, pendingTurnStarts.length);
+        const record = { codexTurnId, prompt, model, effort };
+        turnStartRequests.push({
+          ...record,
+          steered: active !== undefined,
+          approvalPolicy,
+          collaboration,
+        });
 
-        if (active === undefined) sentTurnStarts.push({ codexTurnId, prompt, model, effort });
+        if (active === undefined) sentTurnStarts.push(record);
 
         return yield* Deferred.await(deferred);
       }
@@ -276,6 +314,8 @@ export const createFakeServer = (): FakeServer => {
     completedTurns,
     approvals,
     sentTurnStarts,
+    turnStartRequests,
+    maxTurnStartOverlap: () => maxOverlap,
     notify,
     requestApproval,
     emitAsyncQuestion,
