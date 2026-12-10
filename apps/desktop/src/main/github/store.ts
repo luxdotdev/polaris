@@ -50,11 +50,19 @@ export const AccountsFile = Schema.Struct({
   accounts: Schema.Array(AccountRecord),
   owners: Schema.Record(Schema.String, Schema.Number),
   workspaces: Schema.Record(Schema.String, Schema.Number),
+  /** The lowest negative id ever given out, so a removed account's id is never reused. */
+  lowestId: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
 });
 
 export type AccountsFile = typeof AccountsFile.Type;
 
-export const EMPTY_ACCOUNTS: AccountsFile = { hosts: [], accounts: [], owners: {}, workspaces: {} };
+export const EMPTY_ACCOUNTS: AccountsFile = {
+  hosts: [],
+  accounts: [],
+  owners: {},
+  workspaces: {},
+  lowestId: 0,
+};
 
 /** The account's id on its own host. */
 export const userIdOf = (account: AccountRecord) => account.userId ?? account.id;
