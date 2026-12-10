@@ -1,4 +1,4 @@
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import {
   decodeDataFrame,
   encodeControl,
@@ -454,9 +454,6 @@ export default test<Act, undefined, { relay: typeof relayHost }>({
       "at-most-one-probe-in-flight",
       `${s.maxProbesInFlight} probes in flight`
     );
-
-    if (s.maxUnlistenCalls > 1)
-      knownBug("relay-handshake-double-settle-evicts-listener", { issue: "ENG-1441" });
 
     assert(
       s.maxUnlistenCalls <= 1,
