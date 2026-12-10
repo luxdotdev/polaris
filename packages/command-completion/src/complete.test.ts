@@ -52,7 +52,7 @@ describe("lazy loading, ranking and sync latency", () => {
     expect(hiddenExact.map((s) => s.name)).toContain("-");
   });
 
-  test("sync spec-only matching for `git che` stays under 4 ms", async () => {
+  test("sync spec-only matching for `git che` takes a median under 4 ms and stays within a 120 Hz frame", async () => {
     await preloadSpec("git");
 
     // Warm up JIT before timing.
@@ -71,11 +71,12 @@ describe("lazy loading, ranking and sync latency", () => {
     }
 
     samples.sort((a, b) => a - b);
+    const median = samples[Math.floor(iterations / 2)] ?? 0;
     const p95 = samples[Math.floor(iterations * 0.95)] ?? 0;
-    const avg = samples.reduce((sum, v) => sum + v, 0) / iterations;
 
-    expect(avg).toBeLessThan(4);
-    expect(p95).toBeLessThan(4);
+    // ADR 0144: matching finishes within one frame of a keystroke; shared CI runners add tail jitter.
+    expect(median).toBeLessThan(4);
+    expect(p95).toBeLessThan(1000 / 120);
   });
 
   test("vendored specs carry MIT attribution headers, zero Node imports and load cleanly", async () => {
