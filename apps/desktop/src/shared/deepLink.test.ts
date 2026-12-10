@@ -36,6 +36,8 @@ describe("parseDeepLink", () => {
     ["polaris://session/junk/../h1/s1", "not a supported link"],
     ["polaris://session/junk/%2e%2e/h1/s1", "not a supported link"],
     ["polaris://user@session/h1/s1", "unexpected authority"],
+    ["polaris://%73ession/h1/s1", "unexpected authority"],
+    ["polaris://%53ession/h1/s1", "unexpected authority"],
     ["polaris://session/h1/%E0%A4%A", "malformed percent-encoding"],
     ["polaris://session/h1", "not a supported link"],
     ["polaris://session/h1/s1/extra", "not a supported link"],
