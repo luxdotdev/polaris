@@ -55,7 +55,7 @@ function tupleRanges(assignment: Tokens): Array<Range> | undefined {
   const columns = commaList(assignment.slice(1, close));
   const value = assignment.slice(close + 2);
 
-  if (!columns.some(namesCredential)) return [];
+  if (!columns.some(namesCredential)) return namesCredential(assignment) ? [span(assignment)] : [];
   const open = value[0]?.word === "ROW" ? 1 : 0;
   const values = value[open]?.word === "(" ? commaList(value.slice(open + 1, -1)) : [];
 
@@ -69,6 +69,63 @@ function tupleRanges(assignment: Tokens): Array<Range> | undefined {
   return values.filter((_, i) => namesCredential(columns[i]!)).map(span);
 }
 
+/** Tracks bracket and CASE nesting; AND and OR split a WHERE clause only outside both. */
+function nesting() {
+  let depth = 0;
+  let cases = 0;
+
+  return (token: Tokens[number]) => {
+    if (opens(token)) depth++;
+    else if (closes(token)) depth--;
+    else if (depth === 0 && token.word === "CASE") cases++;
+    else if (depth === 0 && token.word === "END") cases--;
+
+    return depth === 0 && cases === 0;
+  };
+}
+
+/** Splits a WHERE clause at top-level AND and OR, keeping BETWEEN's AND and CASE bodies whole. */
+function predicates(clause: Tokens) {
+  const items: Array<Tokens> = [[]];
+  const atTop = nesting();
+  let between = false;
+
+  for (const token of clause) {
+    const top = atTop(token);
+    const joins = top && (token.word === "AND" || token.word === "OR");
+
+    if (top && token.word === "BETWEEN") between = true;
+
+    if (joins && token.word === "AND" && between) between = false;
+    else if (joins) {
+      items.push([]);
+      continue;
+    }
+
+    items.at(-1)!.push(token);
+  }
+
+  return items.filter((item) => item.length > 0);
+}
+
+/** A predicate naming a credential anywhere, `WHERE token = $1` included, keeps its params hidden. */
+function whereRanges(tokens: Tokens, where: Tokens[number] | undefined): Array<Range> {
+  if (where === undefined) return [];
+
+  return predicates(tokens.filter((t) => t.start > where.start))
+    .filter(namesCredential)
+    .map(span);
+}
+
+function deleteRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
+  const tokens = sqlTokens(plan.sql, mode);
+
+  return whereRanges(
+    tokens,
+    topLevel(tokens).find((token) => token.word === "WHERE")
+  );
+}
+
 function assignmentRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
   const tokens = sqlTokens(plan.sql, mode);
   const top = topLevel(tokens);
@@ -77,7 +134,7 @@ function assignmentRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode)
   if (set === undefined) return undefined;
   const where = top.find((token) => token.word === "WHERE" && token.start > set.start);
   const clause = tokens.filter((t) => t.start > set.start && (!where || t.start < where.start));
-  const ranges: Array<Range> = [];
+  const ranges = whereRanges(tokens, where);
 
   for (const assignment of commaList(clause)) {
     if (assignment.length === 0) return undefined;
@@ -94,7 +151,7 @@ function assignmentRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode)
 
     if (equals < 0) return undefined;
 
-    if (namesCredential(assignment.slice(0, equals))) ranges.push(span(assignment));
+    if (namesCredential(assignment)) ranges.push(span(assignment));
   }
 
   return ranges;
@@ -162,7 +219,8 @@ export function writeParams(
   const ranges = Match.value(plan.keyword).pipe(
     Match.when("UPDATE", () => assignmentRanges(plan, mode)),
     Match.when("INSERT", () => insertRanges(plan, mode)),
-    Match.orElse(() => [])
+    Match.when("DELETE", () => deleteRanges(plan, mode)),
+    Match.orElse(() => (namesCredential(tokens) ? undefined : []))
   );
 
   for (const token of parameterIndexes(tokens, mode.engine))
