@@ -321,3 +321,28 @@ export const onVoiceFailed = (state: AppState, error: string): AppState =>
   withVoice(state, (voice) => ({ ...voice, phase: "failed", error }));
 
 export const onNotice = (state: AppState, notice: string): AppState => ({ ...state, notice });
+
+/** A send that failed returns to its review, if the session is still on screen, to send again. */
+export const onSendFailed = (
+  state: AppState,
+  key: SessionKey,
+  sent: { readonly text: string; readonly requestId: string | null },
+  notice: string
+): AppState =>
+  state.screen.kind === "session" && sameKey(state.screen.key, key)
+    ? {
+        ...state,
+        screen: {
+          kind: "voice",
+          key,
+          voice: {
+            requestId: sent.requestId,
+            phase: "review",
+            finalText: sent.text,
+            interimText: "",
+            error: null,
+          },
+        },
+        notice,
+      }
+    : onNotice(state, notice);

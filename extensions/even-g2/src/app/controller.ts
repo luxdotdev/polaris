@@ -15,6 +15,7 @@ import {
   onInput,
   onLastTurn,
   onNotice,
+  onSendFailed,
   onTranscript,
   onVoiceFailed,
 } from "../model/app.ts";
@@ -53,6 +54,8 @@ export interface App {
   readonly settled: () => Promise<void>;
   readonly close: () => Promise<void>;
 }
+
+const RECONNECTING = "Reconnecting. Send again in a moment.";
 
 const keyString = (key: SessionKey) => `${key.hostId}/${key.sessionId}`;
 
@@ -149,7 +152,8 @@ export const startApp = (options: AppOptions): App => {
   const attempt = (
     key: SessionKey,
     work: (polaris: PolarisClient) => Promise<void>,
-    done: string
+    done: string,
+    failed: (notice: string) => void = notify
   ) => {
     if (client === null) return;
     const mine = generation;
@@ -162,7 +166,7 @@ export const startApp = (options: AppOptions): App => {
       (cause: unknown) => {
         log(`${done} failed: ${describeCause(cause)}`);
 
-        if (mine === generation) notify(describeError(cause, hostName(key.hostId)));
+        if (mine === generation) failed(describeError(cause, hostName(key.hostId)));
       }
     );
   };
@@ -216,7 +220,8 @@ export const startApp = (options: AppOptions): App => {
             requestId === null
               ? p.sendTurn(key.hostId, key.sessionId, text)
               : p.respondToApproval(key.hostId, key.sessionId, requestId, { kind: "answer", text }),
-          requestId === null ? "Sent" : "Answered"
+          requestId === null ? "Sent" : "Answered",
+          (notice) => set(onSendFailed(state, key, { text, requestId }, notice))
         );
       }
 
@@ -235,6 +240,8 @@ export const startApp = (options: AppOptions): App => {
       return;
     const [next, act] = onInput(state, event);
 
+    // Without a client, Send keeps the transcript on its review until the reconnect lands.
+    if (act?.kind === "send-voice" && client === null) return set(onNotice(state, RECONNECTING));
     set(next);
 
     if (act !== null) run(act);

@@ -208,3 +208,92 @@ test("a reconnect on the review screen keeps the transcript, and Send uses the n
   expect(sent).toEqual(["2:run the tests"]);
   await app.close();
 });
+
+test("Send while a reconnect has no client keeps the transcript, and Send after it delivers", async () => {
+  const glasses = fakeGlasses();
+  const sent: Array<string> = [];
+  let clients = 0;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => {
+      const mine = ++clients;
+
+      return {
+        ...client(views, async () => {}),
+        transcribe: async function* () {
+          yield { finalText: "run the tests", interimText: "", finished: true };
+        },
+        sendTurn: async (_host, _session, text) => {
+          sent.push(`${mine}:${text}`);
+        },
+      };
+    },
+  });
+
+  await app.pair(["paired"]);
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await app.settled();
+  glasses.send({ kind: "long-press" });
+  await tick();
+  await app.settled();
+  const reconnecting = app.reconnect();
+  glasses.send({ kind: "click", index: 0 });
+  await reconnecting;
+  await tick();
+  expect(sent).toEqual([]);
+  expect(app.state()).toMatchObject({
+    screen: { kind: "voice", voice: { phase: "review", finalText: "run the tests" } },
+    notice: "Reconnecting. Send again in a moment.",
+  });
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(sent).toEqual(["2:run the tests"]);
+  await app.close();
+});
+
+test("a failed Send returns to its review with the reason, so it can be sent again", async () => {
+  const glasses = fakeGlasses();
+  const sent: Array<string> = [];
+  let fail = true;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => ({
+      ...client(views, async () => {}),
+      transcribe: async function* () {
+        yield { finalText: "run the tests", interimText: "", finished: true };
+      },
+      sendTurn: async (_host, _session, text) => {
+        if (fail) throw new Error("socket closed");
+        sent.push(text);
+      },
+    }),
+  });
+
+  await app.pair(["paired"]);
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await app.settled();
+  glasses.send({ kind: "long-press" });
+  await tick();
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(app.state().screen).toMatchObject({
+    kind: "voice",
+    voice: { phase: "review", finalText: "run the tests" },
+  });
+  expect(app.state().notice).not.toBeNull();
+  fail = false;
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(sent).toEqual(["run the tests"]);
+  expect(app.state()).toMatchObject({ screen: { kind: "session" }, notice: "Sent" });
+  await app.close();
+});
