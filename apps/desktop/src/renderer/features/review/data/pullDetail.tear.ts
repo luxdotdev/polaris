@@ -1,7 +1,7 @@
 import "../../../test/dom.testing.ts";
 import { act as reactAct, cleanup, render } from "@testing-library/react";
 import { createElement, useEffect } from "react";
-import { choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import type { Result } from "../../../../shared/api.ts";
 import type { PullDetailView } from "../../../../shared/github.ts";
 import { standInBridge } from "../../bridge.ts";
@@ -83,6 +83,7 @@ const makeDetail = (app: PullDetailApp, rev: number, viewed: boolean): PullDetai
     number: app.pullNumber,
     commits: rev,
     headRefOid: `oid-${rev}`,
+    revision: rev,
     files: [
       {
         path: PATH,
@@ -355,23 +356,6 @@ export default test<Act, State, { pull: typeof pullHost }>({
   },
   check(w) {
     const snap = w.snapshots.pull;
-
-    if (
-      w.state.staleDeliveredSinceClick &&
-      w.state.unansweredPendingViewed !== null &&
-      snap.pendingViewed !== w.state.unansweredPendingViewed
-    ) {
-      knownBug("pull-detail-stale-settles-pending", { issue: "ENG-1441" });
-    }
-
-    if (
-      w.state.lastDeliveredStale &&
-      w.state.maxStoredRev > 0 &&
-      snap.storedRev !== null &&
-      snap.storedRev < w.state.maxStoredRev
-    ) {
-      knownBug("pull-detail-stale-overwrites-newer", { issue: "ENG-1441" });
-    }
 
     if (w.state.maxStoredRev > 0) {
       expect(snap.storedRev, "stored-detail-keeps-latest").toEqual(w.state.maxStoredRev);
