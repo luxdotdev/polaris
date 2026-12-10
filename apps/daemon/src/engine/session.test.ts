@@ -266,6 +266,33 @@ describe("session machine", () => {
       );
     });
 
+    test("Unarchive caps the mode before the session can take another Turn", () => {
+      const archived = record(run(["start", "complete", "archive"]));
+      const input = { type: "session.unarchive", permissionCeiling: "plan" } as const;
+      const { events, next } = decideSession(archived, input);
+
+      expect(folded(archived, events.slice(0, 1)).session).toMatchObject({
+        state: "archived",
+        permissionMode: "plan",
+      });
+      const restored = { state: "dormant", permissionMode: "plan" };
+
+      expect(next.context.record?.session).toMatchObject(restored);
+      expect(folded(archived, events).session).toMatchObject(restored);
+    });
+
+    test("Unarchive never raises a mode below the ceiling", () => {
+      const archived = record(run(["fork", "archive"]));
+      const input = { type: "session.unarchive", permissionCeiling: "full-access" } as const;
+      const { events, next } = decideSession(archived, input);
+
+      expect(events.map((event) => event._tag)).toEqual(["SessionStateChanged"]);
+      expect(next.context.record?.session).toMatchObject({
+        state: "dormant",
+        permissionMode: "supervised",
+      });
+    });
+
     // Finding 2 (ENG-209): Archive used to be refused only in the live states.
     test("a Turn in flight must be interrupted before archiving, in every state", () => {
       expect(refusal(run(["start"]), "archive")).toBe(

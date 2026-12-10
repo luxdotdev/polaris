@@ -258,10 +258,10 @@ const fxPreApproved = (
   );
 };
 
-const FX_MODES: Readonly<Partial<Record<PermissionMode, string>>> = {
-  supervised: "ask",
-  auto: "auto",
-  "full-access": "full-access",
+const FX_MODES: Readonly<Partial<Record<PermissionMode, readonly [string]>>> = {
+  supervised: ["ask"],
+  auto: ["auto"],
+  "full-access": ["full-access"],
 };
 
 export const FX: AcpHarness = {
@@ -274,11 +274,12 @@ export const FX: AcpHarness = {
   resumeArgs: (cursor) => ["--resume", cursor],
   processPerSession: true,
   modeOnArgv: true,
+  modeIds: FX_MODES,
   modelOptionId: "model",
   constellations: false,
   constellationWorker: true,
   sessionArgs: ({ permissionMode, model }) => {
-    const mode = FX_MODES[permissionMode];
+    const mode = FX_MODES[permissionMode]?.[0];
 
     if (mode === undefined) throw new Error(`Unsupported fx permission mode: ${permissionMode}`);
 

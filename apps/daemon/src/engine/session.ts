@@ -53,7 +53,7 @@ import {
 } from "./session.approvals.ts";
 import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
 import { failureItem, turnEndState } from "./session.failure.ts";
-import { changePermissionMode } from "./session.permissionMode.ts";
+import { changePermissionMode, unarchive } from "./session.permissionMode.ts";
 
 export type { SessionEffect, SessionInput } from "./session.inputs.ts";
 
@@ -512,7 +512,7 @@ export const sessionMachine = createMachine({
       );
     },
     "turn.interruptUnattended": ({ context, event }, enq) =>
-      interruptUnattended(need(context), event.at, enq, true),
+      interruptUnattended(need(context), event, enq, true),
     "turn.interruptExpired": ({ context, event }, enq) =>
       interruptExpired(need(context), event, enq, true),
     "daemon.recover": ({ context, event }, enq) => recover(need(context), event, enq),
@@ -740,8 +740,7 @@ export const sessionMachine = createMachine({
       id: "archived",
       on: {
         "session.archive": (_, enq) => reject(enq, "the session is already Archived"),
-        "session.unarchive": ({ context }, enq) =>
-          settle(enq, need(context), [], { state: "dormant" }),
+        "session.unarchive": unarchive,
         "permissionMode.set": (_, enq) => reject(enq, "the session is Archived"),
         "model.set": (_, enq) => reject(enq, "the session is Archived"),
         "turns.accept": (_, enq) => reject(enq, "the session is Archived"),
@@ -757,7 +756,7 @@ export const sessionMachine = createMachine({
         "session.fail": ignore,
         // Only Unarchive leaves Archived.
         "turn.interruptUnattended": ({ context, event }, enq) =>
-          interruptUnattended(need(context), event.at, enq, false),
+          interruptUnattended(need(context), event, enq, false),
         "turn.interruptExpired": ({ context, event }, enq) =>
           interruptExpired(need(context), event, enq, false),
         // Nothing to recover, except in logs from before Archive refused a Turn in flight:

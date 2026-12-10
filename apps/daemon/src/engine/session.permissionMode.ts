@@ -2,7 +2,27 @@ import { DomainEvent, type PermissionMode } from "@polaris/protocol";
 import { type SessionRecord, workingTurn } from "../store/model.ts";
 import type { SessionInput } from "./session.inputs.ts";
 import { stopRequest } from "./session.interrupt.ts";
-import { type Enqueue, reject, settle } from "./session.settle.ts";
+import { type Context, type Enqueue, need, reject, settle } from "./session.settle.ts";
+import { capPermission } from "./sessionGrantPolicy.ts";
+
+export const unarchive = (
+  {
+    context,
+    event,
+  }: { context: Context; event: Extract<SessionInput, { type: "session.unarchive" }> },
+  enq: Enqueue
+) => {
+  const record = need(context);
+  const { id: sessionId, permissionMode: prior } = record.session;
+  const permissionMode = capPermission(prior, event.permissionCeiling ?? prior);
+
+  const events =
+    permissionMode === prior
+      ? []
+      : [DomainEvent.cases.SessionPermissionModeChanged.make({ sessionId, permissionMode })];
+
+  return settle(enq, record, events, { state: "dormant" });
+};
 
 const modeRank: Record<PermissionMode, number> = {
   plan: 0,

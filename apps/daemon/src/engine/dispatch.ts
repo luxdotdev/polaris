@@ -62,6 +62,7 @@ import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmiss
 import { resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
 import { subagentSendTurnId } from "../subagents/delivery/attribution.ts";
+import { prepareWorkspaceRemoval, requireWorkspaceBackgroundStopped } from "./workspaceRemoval.ts";
 
 export interface DispatchInput {
   readonly commandId: CommandId;
@@ -168,7 +169,7 @@ const controlDelivery = (
 const make = Effect.gen(function* () {
   const rt = yield* EngineRuntime;
   const grants = yield* SessionGrants;
-  const { react } = yield* Reactors;
+  const { react, stopChild } = yield* Reactors;
   const { store } = rt;
 
   const approvalAuthority = (
@@ -501,6 +502,13 @@ const make = Effect.gen(function* () {
 
           const decision = decide(model, command, ctx);
 
+          if (Predicate.isTagged(command, "RemoveWorkspace"))
+            return decision.pipe(
+              Effect.tap(() =>
+                requireWorkspaceBackgroundStopped(model, command.workspaceId, commandId)
+              )
+            );
+
           if (admitDelivery === undefined || !Predicate.isTagged(command, "EditQueuedTurn"))
             return decision;
 
@@ -592,6 +600,9 @@ const make = Effect.gen(function* () {
       namedTurn: yield* namedTurn(command),
       judgedSummary: yield* judgedSummary(command),
     };
+
+    if (Predicate.isTagged(command, "RemoveWorkspace"))
+      yield* prepareWorkspaceRemoval(rt, stopChild, command, ctx);
 
     const prepared = commitPrepared(input, ctx, modes?.argvSession ?? null);
 

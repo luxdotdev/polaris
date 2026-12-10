@@ -11,7 +11,12 @@ import { polarisHome } from "../../paths.ts";
 import { probeHarness } from "../availability/probe.ts";
 import { HarnessError, type HarnessDriver, type HarnessProbe } from "../HarnessDriver.ts";
 import { AcpCommands } from "./commands.ts";
-import { newSession, openSession, type SessionSettings } from "./AcpSession.ts";
+import {
+  type AcpOpenOptions,
+  newSession,
+  openSession,
+  type SessionSettings,
+} from "./AcpSession.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { type AgentConnection, spawnAgent } from "./AgentConnection.ts";
 import { bridgeFiles } from "./bridgeFiles.ts";
@@ -21,6 +26,8 @@ import { toModels } from "./models.ts";
 import { museLimitReader } from "./museLimits.ts";
 import { guardMuseWorkspace } from "./museMcp.ts";
 import type * as P from "./protocol.ts";
+
+export type { AcpOpenOptions } from "./AcpSession.ts";
 
 export interface AcpDriverOptions extends ToolServers {
   readonly harness: AcpHarness;
@@ -190,7 +197,7 @@ export const makeAcpDriver = (
       listModels,
       listCommands: (cwd) => Effect.sync(() => commands.list(cwd)),
       validatePermissionMode: (requested) => refusedMode(requested.permissionMode),
-      open: (openOptions) =>
+      open: (openOptions: AcpOpenOptions) =>
         Effect.gen(function* () {
           // An ACP agent reads files with its own tools, which Polaris can't hold to a checkout.
           if (openOptions.readOnly === true)

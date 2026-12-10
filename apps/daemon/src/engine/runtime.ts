@@ -264,21 +264,55 @@ const make = Effect.gen(function* () {
 
   const signal = (sessionId: SessionId, input: SessionInput) => signalWith(sessionId, () => input);
 
+  const stopsOnClose = (entry: LiveHarness) => entry.session.stopsOnClose ?? Effect.succeed(true);
+
+  const expireIdle = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    backgroundExpired: boolean
+  ) {
+    backgroundIdle.delete(sessionId);
+    const entry = live.get(sessionId);
+
+    if (entry === undefined) return false;
+
+    // On a shared Harness, preserve both the live work and the means to stop it.
+    if (backgroundExpired) {
+      const record = (yield* store.model).sessions.get(sessionId);
+
+      if (record?.session.subagent !== undefined && !(yield* stopsOnClose(entry))) return false;
+    }
+
+    const at = yield* now;
+
+    if (live.get(sessionId) !== entry || entry.stopping) return false;
+
+    const result = yield* signal(sessionId, {
+      type: "idle.timeout",
+      harnessLive: true,
+      backgroundExpired,
+      at,
+    });
+
+    return result.effects.includes("stopHarness");
+  });
+
   const goDormant = (sessionId: SessionId, backgroundExpired: boolean) =>
-    Effect.sync(() => backgroundIdle.delete(sessionId))
-      .pipe(
-        Effect.andThen(
-          Effect.flatMap(now, (at) =>
-            signalWith(sessionId, () => ({
-              type: "idle.timeout",
-              harnessLive: live.has(sessionId),
-              backgroundExpired,
-              at,
-            }))
-          )
-        )
-      )
-      .pipe(Effect.catchCause((cause) => Effect.logError("idle stop failed", cause)));
+    expireIdle(sessionId, backgroundExpired).pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) => Effect.logError("idle stop failed", cause))
+    );
+
+  const stopIdleChildHarness = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    entry: LiveHarness
+  ) {
+    if (live.get(sessionId) !== entry || entry.stopping) return false;
+    const record = (yield* store.model).sessions.get(sessionId);
+
+    if (record?.session.state !== "idle" || live.get(sessionId) !== entry) return false;
+
+    return yield* expireIdle(sessionId, true);
+  });
 
   const backgroundStop = (sessionId: SessionId, activity: { lastEvent: number }) =>
     Effect.gen(function* () {
@@ -457,6 +491,7 @@ const make = Effect.gen(function* () {
     touchIdle,
     interruptDeadline,
     stopHarness,
+    stopIdleChildHarness,
     findTurn,
   };
 
@@ -525,6 +560,11 @@ export class EngineRuntime extends Context.Service<
     readonly interruptDeadline: (stop: PendingStop) => Effect.Effect<void>;
     /** Stop the Harness on purpose. Never call from the session's own event consumer. */
     readonly stopHarness: (sessionId: SessionId) => Effect.Effect<void>;
+    /** Close an idle Polaris Subagent's Harness only if that ends its work. */
+    readonly stopIdleChildHarness: (
+      sessionId: SessionId,
+      entry: LiveHarness
+    ) => Effect.Effect<boolean, ServiceError>;
     /** A Turn of any age: recent ones are in memory, older ones in SQL. */
     readonly findTurn: (
       sessionId: SessionId,

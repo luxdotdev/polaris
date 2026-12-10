@@ -9,7 +9,6 @@ import {
   subagentParent,
 } from "../../engine/sessionGrantPolicy.ts";
 import type { ReadModel, SessionRecord } from "../../store/model.ts";
-import { patchSession } from "../../store/patch.ts";
 
 type ModeInput = Extract<SessionInput, { type: "permissionMode.set" }>;
 
@@ -66,29 +65,14 @@ export const setPermissionMode = (d: Deciding, id: SessionId, input: ModeInput):
 
 export const unarchiveAtCappedMode = (d: Deciding, id: SessionId): Decision =>
   d.withSession(id, (record) => {
-    const unarchived = d.lifecycle(record, { type: "session.unarchive" });
-    const { session } = record;
+    if (record.session.subagent === undefined)
+      return d.lifecycle(record, { type: "session.unarchive", permissionCeiling: null });
     const parent = subagentParent(d.model, record);
 
-    if (session.subagent === undefined) return unarchived;
-
-    if (parent === undefined) return d.reject("The Polaris Subagent's parent is missing.");
-    const permissionMode = capPermission(session.permissionMode, parent.permissionMode);
-
-    if (permissionMode === session.permissionMode) return unarchived;
-    const restored = { ...record, session: patchSession(session, { state: "dormant" }) };
-
-    return unarchived.pipe(
-      Effect.flatMap((events) =>
-        d
-          .lifecycle(restored, {
-            type: "permissionMode.set",
-            permissionMode,
-            modeRefusal: null,
-            argvMode: null,
-            at: d.ctx.now,
-          })
-          .pipe(Effect.map((changed) => [...changed, ...events]))
-      )
-    );
+    return parent === undefined
+      ? d.reject("The Polaris Subagent's parent is missing.")
+      : d.lifecycle(record, {
+          type: "session.unarchive",
+          permissionCeiling: parent.permissionMode,
+        });
   });
