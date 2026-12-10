@@ -141,6 +141,23 @@ export const patchOutgoing = (
     outbox: outbox.map((e) => (e.id === id ? { ...e, ...patch(e) } : e)),
   }));
 
+/**
+ * Takes a failed entry for one retry: patched at once, so a second click finds it no longer
+ * failed. False when it isn't failed (already retrying, or gone).
+ */
+export const claimFailed = (
+  key: string,
+  id: string,
+  patch: Partial<Outgoing<StagedAttachment>>
+): boolean => {
+  const entry = (store.getState()[key] ?? EMPTY).outbox.find((e) => e.id === id);
+
+  if (entry?.status !== "failed") return false;
+  patchOutgoing(key, id, () => patch);
+
+  return true;
+};
+
 export const dropOutgoing = (key: string, id: string) =>
   patchSessionUi(key, ({ outbox }) => ({ outbox: outbox.filter((e) => e.id !== id) }));
 

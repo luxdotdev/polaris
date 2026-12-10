@@ -103,6 +103,8 @@ export const turnInterrupt = (view: TurnView): TurnInterrupt =>
 export interface SessionModel {
   readonly sequence: Sequence;
   readonly synchronized: boolean;
+  /** Bumped each time the feed reopens or its Host leaves `connected`; absent reads as 0. */
+  readonly feedEpoch?: number;
   readonly session: SessionData | null;
   readonly turns: ReadonlyArray<TurnView>;
   readonly pendingApprovals: ReadonlyArray<ApprovalRequest>;
@@ -659,22 +661,30 @@ const onHolder = (
     ? updateTurn(model, turnId, (view) => change(view))
     : updateSubagent(model, turnId, subagentId, (view) => change(view));
 
+/** A Snapshot replaces the model but stays in the feed's epoch. */
+const keepEpoch = (was: SessionModel, next: SessionModel): SessionModel => {
+  if (was.feedEpoch === undefined) return next;
+
+  return { ...next, feedEpoch: was.feedEpoch };
+};
+
 export const applySessionItem = (model: SessionModel, item: SessionStreamItem): SessionModel =>
   Match.value(item).pipe(
     Match.tagsExhaustive({
-      Snapshot: (snapshot): SessionModel => ({
-        sequence: snapshot.sequence,
-        synchronized: false,
-        session: snapshot.session,
-        turns: snapshot.turns.map(turnViewOf),
-        pendingApprovals: snapshot.pendingApprovals,
-        // A resync keeps the cards of secrets and writes settled since this feed opened.
-        settledSecrets: model.settledSecrets ?? [],
-        settledWrites: model.settledWrites ?? [],
-        comments: snapshot.comments,
-        queuedTurns: snapshot.queuedTurns,
-        asides: snapshot.asides,
-      }),
+      Snapshot: (snapshot): SessionModel =>
+        keepEpoch(model, {
+          sequence: snapshot.sequence,
+          synchronized: false,
+          session: snapshot.session,
+          turns: snapshot.turns.map(turnViewOf),
+          pendingApprovals: snapshot.pendingApprovals,
+          // A resync keeps the cards of secrets and writes settled since this feed opened.
+          settledSecrets: model.settledSecrets ?? [],
+          settledWrites: model.settledWrites ?? [],
+          comments: snapshot.comments,
+          queuedTurns: snapshot.queuedTurns,
+          asides: snapshot.asides,
+        }),
       Event: ({ envelope }) => applyEnvelope(model, envelope),
       SessionAttention: () => model,
       Delta: ({ turnId, itemId, field, text, subagentId }) =>
@@ -700,6 +710,16 @@ export const applySessionItem = (model: SessionModel, item: SessionStreamItem): 
       Synchronized: (): SessionModel => ({ ...model, synchronized: true }),
     })
   );
+
+/**
+ * A new feed epoch: what it shows stays, but nothing reads as current until this epoch's own
+ * `Synchronized` arrives (its feed reopened, or its Host left `connected`).
+ */
+export const resetFeed = (model: SessionModel): SessionModel => ({
+  ...model,
+  synchronized: false,
+  feedEpoch: (model.feedEpoch ?? 0) + 1,
+});
 
 /**
  * A page of older Turns (`session.turns`) merged in: Turns the model doesn't have yet,

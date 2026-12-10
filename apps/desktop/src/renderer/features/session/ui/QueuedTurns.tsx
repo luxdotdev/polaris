@@ -25,6 +25,8 @@ export interface QueuedTurnsProps {
   readonly onEdit: (turnId: SessionQueuedTurn["id"], prompt: string) => void;
   /** Starts the head of a paused queue; null when the viewer may not send Turns. */
   readonly onResume: (() => void) | null;
+  /** Why Resume, Edit and Cancel wait (a Subagent's feed catching up); the rows stay readable. */
+  readonly blocked?: string | null;
 }
 
 const ROW = "pr-gap flex h-[38px] shrink-0 items-center gap-2 pl-[18px]";
@@ -92,6 +94,7 @@ const QueuedRow = ({
 }) => {
   const [editing, setEditing] = useState(false);
   const changes = mayChange(queued, props.viewer);
+  const blocked = props.blocked ?? null;
 
   return (
     <li className={ROW} data-testid="queued-turn">
@@ -125,6 +128,8 @@ const QueuedRow = ({
                 variant="ghost"
                 size="sm"
                 className="rounded-full"
+                disabled={blocked !== null}
+                title={blocked ?? undefined}
                 onClick={() => setEditing(true)}
               >
                 Edit
@@ -134,6 +139,8 @@ const QueuedRow = ({
                 size="sm"
                 className="rounded-full"
                 data-testid="queued-turn-cancel"
+                disabled={blocked !== null}
+                title={blocked ?? undefined}
                 onClick={() => props.onCancel(queued.id)}
               >
                 Cancel
@@ -167,6 +174,8 @@ export const QueuedTurns = (props: QueuedTurnsProps) => {
               size="sm"
               className="rounded-full"
               data-testid="queue-resume"
+              disabled={(props.blocked ?? null) !== null}
+              title={props.blocked ?? undefined}
               onClick={props.onResume}
             >
               Resume

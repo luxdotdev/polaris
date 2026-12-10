@@ -28,14 +28,14 @@ export interface SubagentCard {
 
 /**
  * Where a Polaris Subagent's own feed stands: its Snapshot not in yet, in and empty, live,
- * cached Turns shown while it catches up (stale), or its Host away. Stale and away keep what
- * was shown, dimmed and stilled, and take no action.
+ * cached Turns shown while it catches up (stale), or its Host away. Only live and empty take
+ * actions; stale and away keep what was shown, dimmed and stilled.
  */
 export type SubagentFeed = "loading" | "empty" | "live" | "stale" | "away";
 
-/** What it shows is not current: its Host away, or its feed still catching up. */
+/** What it shows is not current: its Host away, or its feed still loading or catching up. */
 export const feedStill = (feed: SubagentFeed | undefined): boolean =>
-  feed === "away" || feed === "stale";
+  feed === "away" || feed === "stale" || feed === "loading";
 
 /** The Daemon cuts a Polaris Subagent's report to its final message's first 16,000 characters. */
 const REPORT_LIMIT = 16_000;

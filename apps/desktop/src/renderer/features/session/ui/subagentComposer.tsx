@@ -8,7 +8,7 @@ import type { KeyboardEvent } from "react";
 import { Commands } from "../../../commands.ts";
 import { useHarnessModels } from "../../harness/index.ts";
 import { send } from "../dispatch.ts";
-import { hasCapability, useHost, useHostAway } from "../hooks.ts";
+import { hasCapability, useHost } from "../hooks.ts";
 import {
   editSubagentDraft,
   readSubagentDraft,
@@ -18,6 +18,9 @@ import {
   takeSubagentDraft,
   useSubagentDraft,
 } from "../subagentDrafts.ts";
+import type { SubagentGate } from "./subagentGate.ts";
+
+export { CATCHING_UP } from "./subagentGate.ts";
 
 /** ↵ sends; ⇧↵ is a new line; nothing sends while blank or a send is in flight. */
 export const sendsOn = (event: Pick<KeyboardEvent, "key" | "shiftKey" | "nativeEvent">) =>
@@ -29,24 +32,18 @@ export type SubagentSendMode =
   | { readonly kind: "away"; readonly reason: string };
 
 export const subagentSendMode = (input: {
+  /** Why nothing sends now (the readiness gate's reason); null when it may. */
   readonly away: string | null;
-  /** Its own feed hasn't caught up: whether it works isn't known yet. */
-  readonly catchingUp?: boolean;
   readonly working: boolean;
   /** The Host and the Subagent's Harness both steer; false while the Harness's answer is pending. */
   readonly canSteer: boolean;
 }): SubagentSendMode => {
   if (input.away !== null) return { kind: "away", reason: input.away };
 
-  if (input.catchingUp === true) return { kind: "away", reason: CATCHING_UP };
-
   if (!input.working) return { kind: "send" };
 
   return { kind: input.canSteer ? "steer" : "queue" };
 };
-
-/** Said while its own feed catches up, before anything can be sent. */
-export const CATCHING_UP = "Catching up on its transcript…";
 
 const COPY = {
   send: { button: "Send", placeholder: "Message {name}", failure: "Couldn't message {name}" },
@@ -78,7 +75,7 @@ export const SubagentComposer = ({
   name,
   harness,
   working,
-  catchingUp,
+  gate,
   onSteer,
 }: {
   readonly hostKey: string;
@@ -89,16 +86,15 @@ export const SubagentComposer = ({
   readonly harness: HarnessKind | null;
   /** Its own session runs a Turn now. */
   readonly working: boolean;
-  /** Its own feed hasn't caught up yet: nothing sends until it has. */
-  readonly catchingUp: boolean;
+  /** The pane's readiness gate: nothing sends until it opens. */
+  readonly gate: SubagentGate;
   /** Steers through its outbox, which shows the steer until it lands; false when it can't. */
   readonly onSteer: (text: string) => boolean;
 }) => {
   const key = subagentDraftKey(hostKey, session);
   const draft = useSubagentDraft(key);
-  const { away } = useHostAway(hostKey);
   const canSteer = useCanSteer(hostKey, harness, working);
-  const mode = subagentSendMode({ away, catchingUp, working, canSteer });
+  const mode = subagentSendMode({ away: gate.reason, working, canSteer });
   const text = draft.text.trim();
   const blocked = mode.kind === "away" || draft.sending !== null;
 
@@ -106,7 +102,7 @@ export const SubagentComposer = ({
     const draftNow = readSubagentDraft(key);
     const sent = draftNow.text.trim();
 
-    if (mode.kind === "away" || sent === "" || draftNow.sending !== null) return;
+    if (mode.kind === "away" || sent === "" || draftNow.sending !== null || !gate.still()) return;
 
     // A steer leaves the draft at once: the pane shows it until it lands, or why it didn't.
     if (mode.kind === "steer") {
