@@ -1,10 +1,11 @@
 /**
- * Why a Turn began without user input: the Harness continued on its own, or Polaris started it
- * for a Constellation (ADR 0124).
+ * Why a Turn began without user input: the Harness continued on its own or Polaris started it
+ * for a Constellation (ADR 0124) or for Subagent reports (ADR 0143).
  */
 import { Schema } from "effect";
 import { ConstellationId, Revision } from "./constellation/domain.ts";
 import { TurnId } from "./ids.ts";
+import { SubagentReportRef } from "./subagents.ts";
 
 export const BackgroundTaskKind = Schema.Literals(["subagent", "command"]);
 
@@ -17,6 +18,8 @@ export type BackgroundTaskRef = typeof BackgroundTaskRef.Type;
 export const TurnTrigger = Schema.TaggedUnion({
   /** The Harness began the Turn when its background tasks reported. */
   BackgroundTasksReported: { tasks: Schema.Array(BackgroundTaskRef) },
+  /** Polaris delivered these reports at the parent's Turn boundary (`session.polaris-subagents`). */
+  SubagentsReported: { reports: Schema.NonEmptyArray(SubagentReportRef) },
   /** Polaris delivered a Constellation's digest to its Lead. */
   ConstellationDigest: { constellationId: ConstellationId },
   /** A Watch Turn on the Navigator: the Lead Turns that ended and the graph revision it last saw. */

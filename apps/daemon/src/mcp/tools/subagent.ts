@@ -1,0 +1,107 @@
+import { HarnessKind } from "@polaris/protocol";
+import { Effect, Schema } from "effect";
+import { RequestId } from "./idempotency.ts";
+import { sessionTool } from "./session.ts";
+import { flatJsonSchema, jsonSchema, rejection, type BoundTool } from "./shared.ts";
+
+export const SUBAGENT_DESCRIPTION =
+  "Get help inside this Turn: start one or more Polaris Subagents on this Host, or send or stop one by name. Pass exactly one of start, send or stop. Give each start entry a model and a self-contained prompt; the Host picks the Harness unless you override it, and never reroutes. Start returns their names. By default reports arrive in a new Turn after this one ends; background: false waits up to 45 minutes, then hands off any still running. Subagents share your checkout unless you ask for a worktree, have no looser permissions and cannot spawn Polaris Subagents. Use a Constellation for planned multi-part work, or session_control for an independent session the user will carry on.";
+
+export const SUBAGENT_FOREGROUND_LIMIT_MS = 45 * 60_000;
+
+const WorkText = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(32_000));
+
+const Selection = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(200));
+
+const Name = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/));
+
+export const SubagentStartEntry = Schema.Struct({
+  prompt: WorkText.annotate({
+    description: "The complete task for a fresh Agent Session (1–32,000 characters).",
+  }),
+  model: Selection.annotate({
+    description: "The model name or id (1–200 characters). Required; no fallback.",
+  }),
+  effort: Schema.optionalKey(
+    Selection.annotate({
+      description:
+        "Reasoning effort the model supports (1–200 characters); defaults to the model's own.",
+    })
+  ),
+  harness: Schema.optionalKey(
+    HarnessKind.check(Schema.isMaxLength(200)).annotate({
+      description:
+        "Harness id to use instead of the Host's preference for this model (at most 200 characters).",
+    })
+  ),
+  name: Schema.optionalKey(
+    Name.annotate({
+      description:
+        "A name unique under this parent, 1–64 letters, digits, hyphens or underscores, starting with a letter or digit. Defaults to a model-based name such as neon or neon-2.",
+    })
+  ),
+  worktree: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Use a new Worktree for this Subagent. Default false: use the parent's checkout.",
+    })
+  ),
+});
+
+const requestId = Schema.optionalKey(RequestId);
+
+const To = Name.annotate({
+  description: "The Subagent's name from start, not an Agent Session id.",
+});
+
+const Start = Schema.Struct({
+  start: Schema.NonEmptyArray(SubagentStartEntry).check(Schema.isMaxLength(16)).annotate({
+    description: "Start 1–16 Polaris Subagents in parallel.",
+  }),
+  background: Schema.Boolean.annotate({
+    description:
+      "Default true: return names now. False waits up to 45 minutes for reports, then hands off any still running.",
+  }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  requestId,
+});
+
+const Send = Schema.Struct({
+  send: Schema.Struct({
+    to: To,
+    message: WorkText.annotate({ description: "What to tell the Subagent (1–32,000 characters)." }),
+  }).annotate({ description: "Send a message to a working or finished Subagent." }),
+  requestId,
+});
+
+const Stop = Schema.Struct({
+  stop: Schema.Struct({ to: To }).annotate({ description: "Stop a Subagent's current work." }),
+  requestId,
+});
+
+const alternatives = [Start, Send, Stop] as const;
+
+export const SubagentInput = Schema.Union(alternatives);
+
+export type SubagentInput = typeof SubagentInput.Type;
+
+const notImplemented = rejection(
+  "E-SUBAGENT-NOT-IMPLEMENTED",
+  "The Polaris Subagent tool is not implemented yet.",
+  "Continue this Turn without a Polaris Subagent."
+);
+
+const sdkInputSchema = flatJsonSchema(alternatives);
+
+export const subagentTool: BoundTool = {
+  ...sessionTool(
+    "subagent",
+    SUBAGENT_DESCRIPTION,
+    SubagentInput,
+    () => Effect.fail(notImplemented),
+    {
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    }
+  ),
+  inputSchema: { ...sdkInputSchema, ...jsonSchema(SubagentInput) },
+  sdkInputSchema,
+};

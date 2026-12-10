@@ -38,6 +38,7 @@ import {
 } from "./models.ts";
 import { WorktreeSetup, WorktreeSetupRun } from "./worktreeSetup.ts";
 import { SuggestedReply } from "./suggestedReply.ts";
+import { PolarisSubagentRef, SessionSubagent, SubagentSource } from "./subagents.ts";
 import { BackgroundTaskKind, TurnTrigger } from "./turnTrigger.ts";
 
 export * from "./turnTrigger.ts";
@@ -291,6 +292,8 @@ export class AgentSession extends Schema.Class<AgentSession>("AgentSession")({
   reviewSubject: optionalNullable(ReviewSubject),
   /** Set by the Daemon on a Constellation worker's session (`SessionWorker`); null for the rest. */
   worker: optionalNullable(SessionWorker),
+  /** A Polaris Subagent, reached through its parent and left out of session lists (ADR 0143). */
+  subagent: Schema.optionalKey(SessionSubagent),
   /** When the user pinned it to the top of the list (`PinSession`); null when it isn't. */
   pinnedAt: optionalNullable(Timestamp),
   /** While Limited: when the usage limit resets; null when the Harness didn't say. */
@@ -393,26 +396,24 @@ export const SubagentStatus = Schema.Literals(["working", "completed", "failed",
 
 export type SubagentStatus = typeof SubagentStatus.Type;
 
-/**
- * A helper a Harness spawns inside an Agent Session (CONTEXT.md: Subagent).
- * It belongs to the Turn that spawned it, has its own items, and may outlive
- * that Turn (Claude's background agents); it ends when the Harness says so, or
- * `interrupted` when the Harness goes away first.
- */
+/** A Subagent as the parent Turn shows it, whether spawned by a Harness or by Polaris. */
 export class Subagent extends Schema.Class<Subagent>("Subagent")({
   id: SubagentId,
+  /** The parent's Agent Session, not the Polaris Subagent's own session (`source.sessionId`). */
   sessionId: SessionId,
   turnId: TurnId,
-  /** The parent Turn's item that spawned it (Claude's Task call), when there is one. */
+  /** Absent for a Harness Subagent written without source information. */
+  source: Schema.optionalKey(SubagentSource),
+  /** The parent Turn's item that spawned it, when there is one. */
   parentItemId: Schema.NullOr(Schema.String),
-  /** Its job in a few words, as the Harness describes it. */
+  /** Its job in a few words. */
   title: Schema.String,
   /** The kind of helper as the Harness names it (`Explore`, a Codex agent's name), when known. */
   agent: Schema.NullOr(Schema.String),
   model: Schema.NullOr(ModelId),
   /** True when this helper can keep working after its parent Turn ends. */
   background: optionalNullable(Schema.Boolean),
-  /** Markdown report supplied by the Harness, distinct from interim assistant text. */
+  /** The Subagent's Markdown report, distinct from interim assistant text. */
   report: optionalNullable(Schema.String),
   status: SubagentStatus,
   startedAt: Timestamp,
@@ -660,6 +661,8 @@ export class ApprovalRequest extends Schema.Class<ApprovalRequest>("ApprovalRequ
    * request, and from Daemons before ENG-547.
    */
   subagentId: optionalNullable(SubagentId),
+  /** Polaris Subagent attribution in the parent; `sessionId` and `turnId` still own the request. */
+  subagent: Schema.optionalKey(PolarisSubagentRef),
   profileAttach: Schema.optionalKey(
     Schema.Struct({
       pid: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),

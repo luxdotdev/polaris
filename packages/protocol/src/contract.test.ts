@@ -7,7 +7,8 @@ import { Predicate, Schema } from "effect";
 import { HarnessAvailability, HostHarnesses } from "./availability.ts";
 import { CapabilityList } from "./capabilities.ts";
 import { Command } from "./commands.ts";
-import { ApprovalDecision, TurnItem } from "./domain.ts";
+import { ApprovalDecision, TurnItem, TurnTrigger } from "./domain.ts";
+import { SubagentSource } from "./subagents.ts";
 import { DomainEvent } from "./events.ts";
 import { HARNESS_CATALOGUE, harnessEntry } from "./harnesses.ts";
 import { RequestId, Sequence, SessionId, TurnId } from "./ids.ts";
@@ -113,6 +114,70 @@ describe("contract compatibility", () => {
       model: null,
       effort: null,
       trigger: null,
+    });
+  });
+
+  const legacySubagent =
+    '{"id":"a","sessionId":"s","turnId":"t","parentItemId":null,"title":"Find the callers",' +
+    '"agent":"Explore","model":null,"status":"working","startedAt":"2026-01-01T00:00:00Z","endedAt":null}';
+
+  const legacyApproval =
+    '{"id":"r","sessionId":"s","turnId":"t","kind":"command","title":"Run tests",' +
+    '"detail":null,"options":[],"openedAt":"2026-01-01T00:00:00Z"}';
+
+  test("pre-Polaris Subagent logs keep their Harness roster and unattributed approvals", () => {
+    const created = decodeEventJson(`{"_tag":"SessionCreated","session":${legacySession}}`);
+    const started = decodeEventJson(`{"_tag":"SubagentStarted","subagent":${legacySubagent}}`);
+    const approval = decodeEventJson(`{"_tag":"ApprovalRequested","request":${legacyApproval}}`);
+
+    expect(DomainEvent.guards.SessionCreated(created) && created.session.subagent).toBeUndefined();
+    expect(DomainEvent.guards.SubagentStarted(started) && started.subagent.source).toBeUndefined();
+    expect(
+      DomainEvent.guards.ApprovalRequested(approval) && approval.request.subagent
+    ).toBeUndefined();
+  });
+
+  test("Polaris Subagent and Fork links decode as different relationships", () => {
+    const session = `${legacySession.slice(0, -1)},"subagent":{"parentSessionId":"p","parentTurnId":"pt","name":"neon","background":true}}`;
+
+    expect(decodeEventJson(`{"_tag":"SessionCreated","session":${session}}`)).toMatchObject({
+      session: {
+        parentSessionId: null,
+        subagent: { parentSessionId: "p", parentTurnId: "pt", name: "neon", background: true },
+      },
+    });
+  });
+
+  test("a Polaris roster row and its report Turn carry the separate session and Turn ids", () => {
+    const subagent = `${legacySubagent.slice(0, -1)},"source":{"_tag":"Polaris","sessionId":"child","harness":"antigravity","name":"neon"}}`;
+
+    const reports =
+      '{"_tag":"SubagentsReported","reports":[{"sessionId":"child","turnId":"ct","name":"neon"}]}';
+
+    const turn = `${legacyTurn.slice(0, -1)},"trigger":${reports}}`;
+    const request = `${legacyApproval.slice(0, -1)},"subagent":{"sessionId":"s","name":"neon"}}`;
+    const sessionId = SessionId.make("child");
+
+    expect(decodeEventJson(`{"_tag":"SubagentStarted","subagent":${subagent}}`)).toMatchObject({
+      subagent: {
+        sessionId: "s",
+        turnId: "t",
+        source: SubagentSource.cases.Polaris.make({
+          sessionId,
+          harness: "antigravity",
+          name: "neon",
+        }),
+      },
+    });
+    expect(decodeEventJson(`{"_tag":"TurnStarted","turn":${turn}}`)).toMatchObject({
+      turn: {
+        trigger: TurnTrigger.cases.SubagentsReported.make({
+          reports: [{ sessionId, turnId: TurnId.make("ct"), name: "neon" }],
+        }),
+      },
+    });
+    expect(decodeEventJson(`{"_tag":"ApprovalRequested","request":${request}}`)).toMatchObject({
+      request: { sessionId: "s", turnId: "t", subagent: { sessionId: "s", name: "neon" } },
     });
   });
 

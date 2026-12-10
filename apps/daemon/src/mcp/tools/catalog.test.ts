@@ -32,6 +32,7 @@ import {
   workerBinding,
 } from "../testing.ts";
 import { McpBinding } from "../binding.ts";
+import { SubagentInput } from "./subagent.ts";
 
 const navigatorBinding = McpBinding.cases.Navigator.make({
   sessionId: leadBinding.sessionId,
@@ -88,6 +89,37 @@ test("worker tools cannot forge role, Constellation, Attempt or operator authori
     constellationId: workerBinding.constellationId,
     attemptId: workerBinding.attemptId,
   });
+});
+
+test("subagent starts in the background unless the caller asks to wait", () => {
+  const decode = Schema.decodeUnknownSync(SubagentInput);
+  const start = [{ model: "Gemini 4 Neon", prompt: "Trace the callers" }];
+
+  expect(decode({ start })).toMatchObject({ background: true });
+  expect(decode({ start, background: false })).toMatchObject({ background: false });
+});
+
+test("subagent accepts each action but refuses to run it until implemented", async () => {
+  const fake = fakeCommands();
+  const tools = constellationTools(workerBinding, fake.commands);
+  const start = [{ model: "Gemini 4 Neon", prompt: "Trace the callers" }];
+  const stop = { to: "neon" };
+
+  for (const input of [{ start }, { send: { to: "neon", message: "Check tests" } }, { stop }]) {
+    const result = await invoke(tools, "subagent", { ...input, requestId: "retry-key" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toBe(
+      "E-SUBAGENT-NOT-IMPLEMENTED: The Polaris Subagent tool is not implemented yet.\nFix: Continue this Turn without a Polaris Subagent."
+    );
+  }
+
+  for (const input of [{ start, stop }, { start: [] }, { stop, parentSessionId: "other" }]) {
+    const result = await invoke(tools, "subagent", input);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toMatch(/^E-INPUT:.*\nFix: /s);
+  }
+
+  expect(fake.calls).toHaveLength(0);
 });
 
 test("block binds the worker and validates nonempty reasons and Task ids", async () => {

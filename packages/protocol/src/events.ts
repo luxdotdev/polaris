@@ -180,7 +180,7 @@ export const DomainEvent = Schema.TaggedUnion({
     replyWithoutPreview: Schema.optionalKey(Schema.Literal(true)),
   },
 
-  /** A Harness spawned a Subagent in a Turn (capability `session.subagents`). */
+  /** A Subagent began work in a Turn (capability `session.subagents`). */
   SubagentStarted: { subagent: Subagent },
   /** It finished, failed, or the Harness went away first (`interrupted`). */
   SubagentEnded: { subagent: Subagent },

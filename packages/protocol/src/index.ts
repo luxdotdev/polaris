@@ -54,6 +54,8 @@ export * from "./hostAddress.ts";
 
 export * from "./domain.ts";
 
+export * from "./subagents.ts";
+
 export * from "./filePatch.ts";
 
 export * from "./events.ts";

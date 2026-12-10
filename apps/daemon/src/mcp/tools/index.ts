@@ -26,6 +26,7 @@ import { exposureTool } from "../../exposure/tool.ts";
 import { requestSecretTool } from "./secret.ts";
 import { vulnerabilityTools } from "./vulnerabilities.ts";
 import { usageSnapshotTools } from "./usageSnapshot.ts";
+import { subagentTool } from "./subagent.ts";
 import {
   toolFactory,
   rejection,
@@ -310,6 +311,7 @@ export const constellationTools = (
     notifyTool(binding.sessionId, sessions, idsFor(commands)),
     requestSecretTool(binding.sessionId, sessions, idsFor(commands)),
     ...historyTools(binding.sessionId, sessions, idsFor(commands)),
+    subagentTool,
     // Each group loads only where its service runs; the Daemon attaches them before serving.
     ...(sessions.data === undefined ? [] : dataTools(binding.sessionId, sessions)),
     settingsTool(binding.sessionId, sessions),

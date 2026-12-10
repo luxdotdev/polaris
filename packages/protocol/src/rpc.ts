@@ -167,7 +167,7 @@ export class SessionSummary extends Schema.Class<SessionSummary>("SessionSummary
   pendingApprovals: Schema.Array(ApprovalRequest),
   quietLead: Schema.optionalKey(Schema.Boolean),
   lastTurnPreview: Schema.NullOr(Schema.String),
-  /** Subagents still working, for Clients that announced `session.subagents`. */
+  /** The live roster (`session.subagents`); `Subagent.source` distinguishes Polaris entries. */
   subagents: addedArray(Subagent),
   /**
    * Unseen (ADR 0140): when the Turn that made it Unseen ended; null once seen on any Client.
