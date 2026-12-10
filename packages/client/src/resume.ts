@@ -19,6 +19,9 @@
  * items; if the feed was idle, the upstream restarts from the cached sequence
  * and revalidates. A Snapshot may arrive at any point (e.g. after the cache
  * overflowed and the feed asked for a fresh one), and replaces all prior state.
+ * The feed resumes from `lastSequence` only while it holds a Snapshot: a cursor
+ * gets only the suffix after it, so with no cached base every reopen asks for a
+ * fresh Snapshot, whatever ended the last upstream (ENG-1479).
  *
  * A defect on the upstream (a chunk that fails to decode) ends the feed with
  * that cause for every subscriber, as a non-connection error does; it never
@@ -96,13 +99,11 @@ type Message<A, E> = Exit.Exit<A, E>;
 
 class Reopen {
   readonly _tag = "Reopen";
-  constructor(readonly fresh: boolean) {}
 }
 
-/** Where a pump resumes from: the epoch to wait for, a fresh Snapshot, reopens in a row that stalled. */
+/** Where a pump resumes from: the epoch to wait for, and reopens in a row that stalled. */
 interface Resume {
   minEpoch: number;
-  fresh: boolean;
   stalled: number;
 }
 
@@ -151,7 +152,7 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
             if (lastSequence !== null && mark.sequence <= lastSequence) return Effect.void;
 
             if (options.gapless && lastSequence !== null && mark.sequence !== lastSequence + 1)
-              return Effect.fail(new Reopen(false));
+              return Effect.fail(new Reopen());
             lastSequence = mark.sequence;
 
             if (snapshot !== null) {
@@ -162,7 +163,7 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
                 events = [];
                 synchronized = null;
 
-                return Effect.andThen(publish(Exit.succeed(item)), Effect.fail(new Reopen(true)));
+                return Effect.andThen(publish(Exit.succeed(item)), Effect.fail(new Reopen()));
               }
             }
 
@@ -195,7 +196,6 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
     Effect.gen(function* () {
       if (error instanceof Reopen) {
         at.minEpoch = epoch;
-        at.fresh = error.fresh;
         at.stalled = lastSequence !== before ? 0 : at.stalled + 1;
 
         if (at.stalled > 0) yield* Effect.sleep(reopenBackoff(at.stalled));
@@ -213,13 +213,12 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
     });
 
   const run = Effect.gen(function* () {
-    const at: Resume = { minEpoch: 0, fresh: false, stalled: 0 };
+    const at: Resume = { minEpoch: 0, stalled: 0 };
 
     while (true) {
       const live = yield* options.source.next(at.minEpoch);
-      const after: number | null = at.fresh ? null : lastSequence;
+      const after = yield* lock.withPermit(Effect.sync(resumeFrom));
       const before = lastSequence;
-      at.fresh = false;
 
       const exit: Exit.Exit<void, E | Reopen> = yield* options
         .open(live.client, after)
@@ -246,6 +245,9 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
       if (fatal !== null) return yield* end(Cause.fail(fatal.error));
     }
   });
+
+  /** The cursor to open from: none until a Snapshot is cached, so the stream starts with one. */
+  const resumeFrom = (): number | null => (snapshot === null ? null : lastSequence);
 
   /** A failed feed with no upstream restarts empty: nothing from before the failure is replayed. */
   const resetIfFailed = () => {

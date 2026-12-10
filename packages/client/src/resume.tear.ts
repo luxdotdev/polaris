@@ -63,6 +63,8 @@ interface ResumeSnap {
   readonly maxConcurrentRuns: number;
   readonly overlapKind: "none" | "concurrent-subscribe" | "release-then-retain";
   readonly fatalActive: boolean;
+  /** The open upstream was opened with no `afterSequence` and has not sent its Snapshot yet. */
+  readonly awaitingSnapshot: boolean;
   readonly subscribers: ReadonlyArray<SubSnap>;
 }
 
@@ -71,6 +73,7 @@ interface UpstreamRun {
   readonly afterSequence: number | null;
   readonly queue: Queue.Queue<FeedItem, UpstreamError | Cause.Done>;
   closed: boolean;
+  snapshotSent: boolean;
 }
 
 interface SubEntry {
@@ -117,6 +120,8 @@ class ResumeApp {
         mark: markItem,
         isDisconnect: (e) => e instanceof Disconnected,
         gapless: false,
+        // Small, so a run reaches the overflow that asks for a fresh Snapshot.
+        maxCachedEvents: 2,
         reopenDelayMs: 10,
       }).pipe(Effect.provideService(Scope.Scope, this.scope)),
       "openFeed"
@@ -155,7 +160,7 @@ class ResumeApp {
     queue: Queue.Queue<FeedItem, UpstreamError | Cause.Done>
   ): UpstreamRun {
     const runId = ++this.openCount;
-    const entry: UpstreamRun = { runId, afterSequence, queue, closed: false };
+    const entry: UpstreamRun = { runId, afterSequence, queue, closed: false, snapshotSent: false };
     this.runs.push(entry);
     this.currentRun = entry;
     this.activeRuns += 1;
@@ -274,9 +279,10 @@ class ResumeApp {
       }
 
       case "emitSnapshot":
-        return this.withActiveRun((run) =>
-          Queue.offerUnsafe(run.queue, Snapshot({ sequence: action.sequence }))
-        );
+        return this.withActiveRun((run) => {
+          run.snapshotSent = true;
+          Queue.offerUnsafe(run.queue, Snapshot({ sequence: action.sequence }));
+        });
       case "emitEvent":
         return this.withActiveRun((run) =>
           Queue.offerUnsafe(run.queue, Event({ sequence: action.sequence }))
@@ -305,6 +311,11 @@ class ResumeApp {
       maxConcurrentRuns: this.maxConcurrentRuns,
       overlapKind: this.overlapKind,
       fatalActive: this.fatalActive,
+      awaitingSnapshot:
+        this.currentRun !== null &&
+        !this.currentRun.closed &&
+        this.currentRun.afterSequence === null &&
+        !this.currentRun.snapshotSent,
       subscribers: [...this.subscribers.values()].map((s) => ({
         id: s.id,
         status: s.status,
@@ -368,6 +379,14 @@ const checkSubscriberItems = (sub: SubSnap): void => {
     );
   }
 
+  // A cursor the feed resumes from only has the suffix after it: no base without a Snapshot.
+  const first = sub.items.find((item) => item.kind !== "synchronized");
+  assert(
+    first === undefined || first.kind === "snapshot",
+    "subscriber-starts-from-snapshot",
+    `sub ${sub.id}: first item is ${first?.kind} ${first?.sequence}`
+  );
+
   assert(
     sub.status !== "interrupted" || sub.unsubscribed,
     "only-unsubscribe-interrupts",
@@ -417,10 +436,14 @@ export default test<ResumeAction, ModelState, { feed: typeof resumeHost }>({
 
     if (snap.activeRuns > 0) {
       out.push(choice<ResumeAction>({ op: "emitSnapshot", sequence: w.state.nextSeq }, 2));
-      out.push(choice<ResumeAction>({ op: "emitEvent", sequence: w.state.nextSeq }, 3));
+
+      // As the Daemon does: a stream opened with no cursor starts with a Snapshot.
+      if (!snap.awaitingSnapshot) {
+        out.push(choice<ResumeAction>({ op: "emitEvent", sequence: w.state.nextSeq }, 4));
+      }
 
       // Replay overlap (<= lastSequence) to test deduplication.
-      if (snap.lastSequence !== null) {
+      if (snap.lastSequence !== null && !snap.awaitingSnapshot) {
         out.push(choice<ResumeAction>({ op: "emitEvent", sequence: snap.lastSequence }, 2));
       }
 
