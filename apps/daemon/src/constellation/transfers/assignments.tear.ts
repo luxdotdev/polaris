@@ -5,6 +5,8 @@ import {
   AttemptId,
   Constellation,
   ConstellationId,
+  ConstellationOutboxEntry,
+  ConstellationOutboxPacket,
   ConstellationSettings,
   DomainEvent,
   HostId,
@@ -16,7 +18,7 @@ import {
 } from "@polaris/protocol";
 import type { HostScheduler, Schedule, SchedulerSettle } from "@anomaly/tear/host";
 import { StepScheduler } from "@anomaly/tear/host/schedule";
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import {
   Clock,
   Context,
@@ -29,7 +31,7 @@ import {
   Scope,
   Struct,
 } from "effect";
-import { draft } from "../../engine/constellation.testing.ts";
+import { C, draft, report } from "../../engine/constellation.testing.ts";
 import { McpTokens } from "../../mcp/index.ts";
 import { HostResources } from "../../resources/index.ts";
 import { hasWorkerAdmission, resetAdmissionOf } from "../../resources/workerAdmission.ts";
@@ -114,6 +116,7 @@ interface Snap {
   readonly peakHolds: number;
   readonly hasAdmission: boolean;
   readonly resetEligible: boolean | null;
+  readonly claimed: boolean;
 }
 
 const flushMicrotasks = async (rounds = 4) => {
@@ -223,7 +226,17 @@ class EffectStepScheduler implements HostScheduler {
     return until();
   }
 
-  async run<A, E>(effect: Effect.Effect<A, E, never>): Promise<A> {
+  /** Runs one effect to its end now, outside a step's batch (open, observe, close). */
+  runNow<A, E>(effect: Effect.Effect<A, E, never>): Promise<A> {
+    return this.runIn(effect, true);
+  }
+
+  /** Runs a step's effect; the batch starts once every concurrent call of the step has arrived. */
+  run<A, E>(effect: Effect.Effect<A, E, never>): Promise<A> {
+    return this.runIn(effect, false);
+  }
+
+  private async runIn<A, E>(effect: Effect.Effect<A, E, never>, solo: boolean): Promise<A> {
     const entry = { done: false };
     const fiber = Effect.runForkWith(this.context)(Effect.yieldNow.pipe(Effect.andThen(effect)));
 
@@ -236,11 +249,12 @@ class EffectStepScheduler implements HostScheduler {
       });
     });
 
-    this.running.push(entry);
+    if (!solo) this.running.push(entry);
 
-    if (this.running.length >= this.steps.expectedCalls()) {
-      const batch = this.running;
-      this.running = [];
+    if (solo || this.running.length >= this.steps.expectedCalls()) {
+      const batch = solo ? [entry] : this.running;
+
+      if (!solo) this.running = [];
       const ok = await this.pump(() => batch.every((e) => e.done));
 
       if (!ok) throw new Error("EffectStepScheduler: effect stalled before settling");
@@ -342,7 +356,32 @@ interface App {
   readonly assignments: RemoteAssignments["Service"];
   readonly workers: RemoteWorkerHooks;
   readonly getHolds: () => { readonly active: number; readonly peak: number };
+  readonly claims: { count: number };
 }
+
+/** As the outbox queues a Claim: the packet first, so the Attempt reads as claimed, then the stop. */
+const queueClaim = (app: App, n: number) =>
+  app.storage
+    .enqueue(
+      ConstellationOutboxPacket.make({
+        entry: ConstellationOutboxEntry.make({
+          id: `claim-${n}`,
+          ownerHostId: OWNER_HOST,
+          workerHostId: WORKER_HOST,
+          constellationId: CID,
+          sessionId: WORKER_SESSION,
+          attemptId: ATTEMPT_ID,
+          command: C.WorkerClaim.make({
+            constellationId: CID,
+            attemptId: ATTEMPT_ID,
+            claim: report(),
+          }),
+        }),
+        claimProbe: null,
+        recordedChecks: [],
+      })
+    )
+    .pipe(Effect.orDie, Effect.andThen(app.workers.claimed(ATTEMPT_ID)));
 
 const daemon = host<App, Act, Reply, Snap>({
   async open(ctx) {
@@ -390,10 +429,10 @@ const daemon = host<App, Act, Reply, Snap>({
     }).pipe(Layer.provideMerge(baseLayer));
 
     const fullLayer = RemoteAssignments.layer.pipe(Layer.provideMerge(workersLayer));
-    const built = await scheduler.run(Layer.buildWithScope(fullLayer, scope));
+    const built = await scheduler.runNow(Layer.buildWithScope(fullLayer, scope));
     const store = Context.get(built, EventStore);
 
-    await scheduler.run(
+    await scheduler.runNow(
       store.commit({
         commandId: null,
         decide: () => Effect.succeed([seedWorkerSession()]),
@@ -409,6 +448,7 @@ const daemon = host<App, Act, Reply, Snap>({
       assignments: Context.get(built, RemoteAssignments),
       workers: Context.get(built, RemoteWorkers),
       getHolds: () => ({ active: activeHolds, peak: peakHolds }),
+      claims: { count: 0 },
     };
   },
   scheduler: (app) => app.scheduler,
@@ -427,7 +467,7 @@ const daemon = host<App, Act, Reply, Snap>({
     }
 
     if (action.op === "claimed") {
-      await app.scheduler.run(app.workers.claimed(ATTEMPT_ID));
+      await app.scheduler.run(queueClaim(app, ++app.claims.count));
 
       return { op: "claimed", ok: true };
     }
@@ -437,7 +477,7 @@ const daemon = host<App, Act, Reply, Snap>({
     return { op: "restartStartup", ok: true, restarted };
   },
   async observe(app) {
-    const stored = await app.scheduler.run(
+    const stored = await app.scheduler.runNow(
       Effect.map(app.storage.assignments.pipe(Effect.orDie), (list) =>
         list.find((a) => a.attemptId === ATTEMPT_ID)
       )
@@ -454,37 +494,22 @@ const daemon = host<App, Act, Reply, Snap>({
       peakHolds: holds.peak,
       hasAdmission: hasWorkerAdmission(app.store, WORKER_SESSION),
       resetEligible: resetAdmissionOf(app.store, WORKER_SESSION)?.eligible ?? null,
+      claimed: (await app.scheduler.runNow(app.storage.claimedAttempts.pipe(Effect.orDie))).has(
+        ATTEMPT_ID
+      ),
     };
   },
   async close(app) {
-    await app.scheduler.run(Scope.close(app.scope, Exit.void));
+    await app.scheduler.runNow(Scope.close(app.scope, Exit.void));
   },
 });
 
 interface State {
   maxRevision: number;
-  lastStep: number;
-  stepOps: Array<Act["op"]>;
-  stepSetRevisions: Array<number>;
 }
 
-const checkRevisionMonotonic = (
-  snap: Snap,
-  maxRevision: number,
-  stepSetRevisions: ReadonlyArray<number>
-) => {
+const checkRevisionMonotonic = (snap: Snap, maxRevision: number) => {
   if (maxRevision <= 0) return;
-
-  if (snap.storedRevision === null || snap.storedRevision < maxRevision) {
-    const concurrentLowerOverwrite =
-      snap.storedRevision !== null &&
-      stepSetRevisions.length >= 2 &&
-      stepSetRevisions.includes(snap.storedRevision) &&
-      Math.max(...stepSetRevisions) > snap.storedRevision;
-
-    if (concurrentLowerOverwrite)
-      knownBug("assignment-set-concurrent-revision-overwrite", { issue: "ENG-1441" });
-  }
 
   assert(
     snap.storedRevision !== null && snap.storedRevision >= maxRevision,
@@ -493,24 +518,36 @@ const checkRevisionMonotonic = (
   );
 };
 
-const checkWorkerAdmissions = (snap: Snap, stepOps: ReadonlyArray<Act["op"]>) => {
-  if (snap.peakHolds > 1 || snap.activeHolds > 1) {
-    const startCallers = stepOps.filter(
-      (op) => op === "set" || op === "resumeWorking" || op === "restartStartup"
-    ).length;
-
-    if (startCallers >= 2)
-      knownBug("remote-working-concurrent-start-double-scope", { issue: "ENG-1441" });
-
-    if (snap.activeHolds <= 1 && startCallers >= 1 && stepOps.includes("claimed"))
-      knownBug("remote-working-stop-start-overlap", { issue: "ENG-1441" });
-  }
-
+const checkWorkerAdmissions = (snap: Snap) => {
   assert(
     snap.peakHolds <= 1 && snap.activeHolds <= 1,
     "at-most-one-worker-admission",
     `observed activeHolds=${snap.activeHolds}, peakHolds=${snap.peakHolds}`
   );
+
+  if (snap.storedState === "accepted" || snap.claimed) {
+    assert(
+      snap.activeHolds === 0 && !snap.hasAdmission,
+      "every-forked-scope-closes",
+      `expected 0 holds and no admission once claimed or accepted, got holds=${snap.activeHolds} hasAdmission=${String(snap.hasAdmission)}`
+    );
+  }
+
+  if ((snap.storedState === "working" || snap.storedState === "blocked") && !snap.claimed) {
+    assert(
+      snap.hasAdmission,
+      "unclaimed-assignment-holds-admission",
+      `expected an admission for the stored ${snap.storedState} Attempt, got none`
+    );
+  }
+
+  if (snap.storedGraphState === "paused" && snap.hasAdmission) {
+    assert(
+      snap.resetEligible === false,
+      "paused-withdraws-reset-eligibility",
+      `expected resetEligible=false while paused, got ${String(snap.resetEligible)}`
+    );
+  }
 };
 
 export default test<Act, State, { daemon: typeof daemon }>({
@@ -518,7 +555,7 @@ export default test<Act, State, { daemon: typeof daemon }>({
   maxSteps: 16,
   concurrency: 2,
   hosts: { daemon },
-  state: () => ({ maxRevision: 0, lastStep: 0, stepOps: [], stepSetRevisions: [] }),
+  state: () => ({ maxRevision: 0 }),
   choices(): Choice<Act>[] {
     const items: Choice<Act>[] = [
       choice<Act>({ op: "resumeWorking" }, 2),
@@ -532,46 +569,17 @@ export default test<Act, State, { daemon: typeof daemon }>({
     return items;
   },
   act(w, action) {
-    if (w.state.lastStep !== w.step) {
-      w.state.lastStep = w.step;
-      w.state.stepOps = [];
-      w.state.stepSetRevisions = [];
-    }
-
     w.hosts.daemon.send(action);
   },
   reply(w, _sent, rawReply) {
     const reply = decodeReply(rawReply);
-    w.state.stepOps.push(reply.op);
 
-    if (reply.op === "set" && reply.ok) {
-      w.state.stepSetRevisions.push(reply.revision);
-
-      if (reply.revision > w.state.maxRevision) w.state.maxRevision = reply.revision;
-    }
+    if (reply.op === "set" && reply.ok && reply.revision > w.state.maxRevision)
+      w.state.maxRevision = reply.revision;
   },
   check(w) {
     const snap = w.snapshots.daemon;
-    checkRevisionMonotonic(snap, w.state.maxRevision, w.state.stepSetRevisions);
-    checkWorkerAdmissions(snap, w.state.stepOps);
-
-    const onlyClaimedThisStep =
-      w.state.stepOps.length > 0 && w.state.stepOps.every((op) => op === "claimed");
-
-    if (snap.storedState === "accepted" || onlyClaimedThisStep) {
-      assert(
-        snap.activeHolds === 0 && !snap.hasAdmission,
-        "every-forked-scope-closes",
-        `expected 0 holds and no admission after stop/settle, got holds=${snap.activeHolds} hasAdmission=${String(snap.hasAdmission)}`
-      );
-    }
-
-    if (snap.storedGraphState === "paused" && snap.hasAdmission) {
-      assert(
-        snap.resetEligible === false,
-        "paused-withdraws-reset-eligibility",
-        `expected resetEligible=false while paused, got ${String(snap.resetEligible)}`
-      );
-    }
+    checkRevisionMonotonic(snap, w.state.maxRevision);
+    checkWorkerAdmissions(snap);
   },
 });
