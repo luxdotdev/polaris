@@ -137,14 +137,36 @@ These report and block no merge:
 - **Nightly**, once a night on main: every package in both tiers on Ubuntu and macOS, and on Windows what CI runs there. A red job files a `ci-red` issue.
 - **Apalache**, the spec's bounded check: a step that continues on error in CI, its own job in the nightly.
 - **Quarantined tests**, run by the nightly on each OS. The job stays green whatever they do; their issues track them.
-- **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`), in the nightly on a random seed it prints with the replay command.
+- **Property and model-based tests at 500 runs** (`POLARIS_PBT_RUNS=500`, `POLARIS_TEAR_RUNS=500`), in the nightly on random seeds it prints with the replay commands.
 
 ### Test tiers
 
-- **Fast tier**: every test file not named `*.slow.test.ts`. Each file has a budget of 2 s. A run lists the files over it, in the job summary under CI; the list warns and fails nothing. Speed a listed file up or rename it.
-- **Slow tier**: files named `*.slow.test.ts` (or `.tsx`). A file belongs here when it runs a real daemon process, real network or SSH, heavy real git, model-based or property runs, or Quint, or when it takes over 2 s.
+- **Fast tier**: every test file not named `*.slow.test.ts` (including fast Tear property tests, `*.prop.test.ts`). Each file has a budget of 2 s. A run lists the files over it, in the job summary under CI; the list warns and fails nothing. Speed a listed file up or rename it.
+- **Slow tier**: files named `*.slow.test.ts` (or `.tsx`, including `*.prop.slow.test.ts`) and Tear model tests (`*.tear.ts`). A file belongs here when it runs a real daemon process, real network or SSH, heavy real git, model-based or property runs, or Quint, or when it takes over 2 s.
 
-The watchdog behind each package's `test` script takes `--tier=fast|slow|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the details.
+The watchdog behind each package's `test` script takes `--tier=fast|slow|all` and defaults to `all`, so `bun run --cwd <package> test --tier=slow` runs a package's slow tier (including its `*.tear.ts` model tests at 200 runs, overridable with `POLARIS_TEAR_RUNS`) by hand. No hook runs it; CI is the first place it runs by itself. [ADR 0096](docs/adr/0096-tests-split-into-a-fast-and-a-slow-tier.md) has the tier split, and [ADR 0143](docs/adr/0143-tear-for-model-and-property-tests.md) sets the Tear conventions and the `fast-check` rule (existing `fast-check` suites stay as they are; new model, concurrency and property tests use Tear).
+
+#### Tear model and property tests
+
+- **Files**: property tests live beside the code as `<name>.prop.test.ts` (or `<name>.prop.slow.test.ts`) using `@anomaly/tear/pbt/bun`; model tests live beside the code as `<name>.tear.ts` with `export default test({...})` from `@anomaly/tear/mbt`. Effect 4 fiber-scheduled models use `EffectStepScheduler` from `@polaris/protocol/tear-effect` (not `@anomaly/tear/host/effect`; see ADR 0143).
+- **Scheduled passes**: any `*.tear.ts` whose host provides a `scheduler` hook automatically gets a second pass with `--schedule random` in CI, nightly and `bun run test:tear`; override with a `// tear-schedules: pct, random` (or `none`) comment directive.
+- **Confirmed, unfixed bugs**: model tests call `knownBug(slug, { issue })` (passes as `PASS (masked)` under default `--masks skip`; `--masks run` fails on them); property tests use `test.failing("known bug: <slug>", …)` with the minimal input pinned via `.example([...])`.
+- **Run**:
+
+  ```sh
+  bun run test:tear                                          # every workspace's *.tear.ts (200 runs + scheduled passes)
+  bun run test:tear packages/client --runs 50                # one package or file with tear flags
+  cd packages/client && bunx tear test src/foo.tear.ts --runs 200
+  ```
+
+- **Replay a failure token** (add `--twice` to confirm determinism):
+
+  ```sh
+  cd packages/client && bunx tear test src/foo.tear.ts --test <id> --replay tpbt1_… --twice
+  PBT_REPLAY=tpbt1_… bun test packages/client/src/foo.prop.test.ts -t '<name>$'
+  ```
+
+- **Plant a bug** before trusting a new test: temporarily break one line of the code under test (or declare `bug: "<name>"` in `test({...})` and pass `--plant-bug`), confirm the shrunk failure and replay token reproduce it, then revert and confirm the test passes. `.tear-failures/` is gitignored.
 
 ### The heavy lease
 

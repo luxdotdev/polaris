@@ -10,7 +10,7 @@ name: CI
 #   test              per package, the Daemon in 3 shards: ubuntu and Windows (Daemon only); macOS in two
 #                     jobs, the Daemon unsharded and the other packages with scripts and the release
 #                     signer (test-macos); `turbo run test --affected` on a PR. An unaffected part passes in seconds.
-#                     Both test tiers (fast and *.slow.test.ts, ADR 0096); fast files over 2 s are listed in
+#                     Both test tiers (fast, *.slow.test.ts and *.tear.ts, ADRs 0096 and 0143); fast files over 2 s are listed in
 #                     the job summary.
 #   spec, spec-simulate, spec-traces  the Quint spec (typecheck and scenario tests; the simulator,
 #                     in parallel to fit the budget) and Engine trace replays: spec, engine, store,

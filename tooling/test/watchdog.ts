@@ -14,17 +14,26 @@
  * Local runs are parallel by default (`parallel.ts`); `POLARIS_TEST_PARALLEL=N` overrides, 1 is serial.
  *
  * `--tier=fast|slow|all` (default all) picks the test files by tier (`tier.ts`). Runs that include
- * the fast tier end by listing the fast files over their 2 s budget (`budget.ts`).
+ * the fast tier end by listing the fast files over their 2 s budget (`budget.ts`). Runs that
+ * include the slow tier also run matching `*.tear.ts` model tests (`tear.ts`, ADR 0143).
  *
  * Tests in `quarantine.json` are skipped, and named; `--quarantined` runs only them (`quarantine.ts`).
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { reportBudget, timingsFor } from "./budget.ts";
 import { PROGRESS_MARKER } from "./marker.ts";
 import { parallelFlags } from "./parallel.ts";
+import { killProcessTree } from "./process.ts";
 import { currentOs, quarantinePlan, readQuarantine } from "./quarantine.ts";
+import {
+  discoverTearFiles,
+  onlyTearTargets,
+  parseBunArgsForTear,
+  runTear,
+  selectTearFiles,
+} from "./tear.ts";
 import { parseTier, tierFlags } from "./tier.ts";
 
 /** What the run has shown so far, read from bun's per-file reporter and the progress markers. */
@@ -129,71 +138,54 @@ const hidden = (line: string) =>
 
 const ISOLATING = /^--(?:parallel|isolate)(?:=|$)/;
 
-/** Every process below `root`, from `ps` (POSIX). */
-const descendants = (root: number): ReadonlyArray<number> => {
-  const listing = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).stdout ?? "";
-  const children = new Map<number, Array<number>>();
-
-  for (const line of listing.split("\n")) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-
-    if (pid && ppid) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-  }
-
-  const found: Array<number> = [];
-
-  for (let queue = [root]; queue.length > 0;) {
-    const next = queue.flatMap((pid) => children.get(pid) ?? []);
-
-    found.push(...next);
-    queue = next;
-  }
-
-  return found;
-};
-
 const NO_TESTS_OK = "--pass-with-no-tests";
 
 /** The `bun test` args for a tier: a package may have no files in one tier. */
-const tieredArgs = (given: ReadonlyArray<string>) => {
+const tieredArgs = (given: ReadonlyArray<string>, hasTearFiles: boolean) => {
   const { tier, rest } = parseTier(given);
   const timings = tier === "slow" ? null : timingsFor(rest);
-  const lenient = tier !== "all" && !rest.includes(NO_TESTS_OK) ? [NO_TESTS_OK] : [];
+  const needLenient = (tier !== "all" || hasTearFiles) && !rest.includes(NO_TESTS_OK);
+  const lenient = needLenient ? [NO_TESTS_OK] : [];
 
   return {
+    tier,
+    rest,
     args: [...tierFlags(tier), ...lenient, ...(timings?.flags ?? []), ...rest],
     timings,
   };
 };
 
-const run = async (requested: ReadonlyArray<string>): Promise<number> => {
-  // Quarantine first: in --quarantined mode it drops --tier, whose filter would drop slow files.
-  const quarantine = quarantinePlan(requested, process.cwd(), readQuarantine(), currentOs());
+const tearJobs = (
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string | undefined>>
+): number | null => {
+  const fromFlag = parseBunArgsForTear(args).jobs;
 
-  for (const line of quarantine.notice) console.error(line);
+  if (fromFlag !== null) return fromFlag;
+  const raw = env.POLARIS_TEST_PARALLEL?.trim();
+  const parsed = raw ? Number(raw) : Number.NaN;
 
-  if (quarantine.empty) {
-    console.log("No quarantined test in this package on this OS.");
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+};
 
-    return 0;
-  }
-
-  const tiered = tieredArgs(quarantine.args);
-  const args = [...parallelFlags(tiered.args, process.env), ...tiered.args];
-  const stallSeconds = Number(process.env.POLARIS_TEST_STALL_S ?? 300);
+const runBunTest = async (
+  args: ReadonlyArray<string>,
+  quarantineMode: "skip" | "only" | undefined,
+  stallSeconds: number
+): Promise<{ readonly code: number; readonly stalled: boolean }> => {
   const isolated = args.some((arg) => ISOLATING.test(arg));
   const env = { ...process.env };
 
   for (const name of AGENT_ENV) delete env[name];
 
-  if (quarantine.mode) env.POLARIS_TEST_QUARANTINE = quarantine.mode;
+  if (quarantineMode) env.POLARIS_TEST_QUARANTINE = quarantineMode;
 
   // bun runs a preload once even when bunfig.toml names it too.
   const preload = [
     "--preload",
     join(import.meta.dir, "tmpdir.ts"),
     ...(isolated ? ["--preload", join(import.meta.dir, "progress.ts")] : []),
-    ...(quarantine.mode ? ["--preload", join(import.meta.dir, "quarantinePreload.ts")] : []),
+    ...(quarantineMode ? ["--preload", join(import.meta.dir, "quarantinePreload.ts")] : []),
   ];
 
   const child = spawn("bun", ["test", ...preload, ...args], {
@@ -202,31 +194,18 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
     stdio: ["inherit", "pipe", "pipe"],
   });
 
-  const killGroup = (signal: NodeJS.Signals) => {
-    if (!child.pid) return;
-
-    // Windows has no process groups: taskkill ends bun and the parallel workers below it.
-    if (process.platform === "win32") {
-      spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
-
-      return;
-    }
-
-    // Parallel workers each lead a process group of their own, outliving bun's.
-    for (const pid of [child.pid, ...descendants(child.pid)]) {
-      try {
-        process.kill(-pid, signal);
-      } catch {
-        // Not a group leader, or already gone.
-      }
-    }
+  const onSigInt = () => {
+    killProcessTree(child, "SIGINT");
+    process.exit(130);
   };
 
-  for (const signal of ["SIGINT", "SIGTERM"] as const)
-    process.on(signal, () => {
-      killGroup(signal);
-      process.exit(130);
-    });
+  const onSigTerm = () => {
+    killProcessTree(child, "SIGTERM");
+    process.exit(143);
+  };
+
+  process.on("SIGINT", onSigInt);
+  process.on("SIGTERM", onSigTerm);
 
   let progress = initialProgress;
   let stalled = false;
@@ -237,7 +216,7 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
     timer = setTimeout(() => {
       stalled = true;
       console.error(`\n${stallReport(progress, stallSeconds, isolated)}`);
-      killGroup("SIGKILL");
+      killProcessTree(child, "SIGKILL");
     }, stallSeconds * 1000);
   };
 
@@ -253,17 +232,67 @@ const run = async (requested: ReadonlyArray<string>): Promise<number> => {
   follow(child.stderr, (line) => console.error(line));
   arm();
 
-  const code = await new Promise<number>((resolve) =>
-    child.on("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 1 : 0)))
-  );
+  try {
+    const code = await new Promise<number>((resolve) =>
+      child.on("exit", (exitCode, signal) => resolve(exitCode ?? (signal ? 1 : 0)))
+    );
 
-  clearTimeout(timer);
+    return { code: stalled ? 1 : code, stalled };
+  } finally {
+    clearTimeout(timer);
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
+  }
+};
 
-  const timings = tiered.timings?.read() ?? null;
+const run = async (requested: ReadonlyArray<string>): Promise<number> => {
+  // Quarantine first: in --quarantined mode it drops --tier, whose filter would drop slow files.
+  const quarantine = quarantinePlan(requested, process.cwd(), readQuarantine(), currentOs());
 
-  if (!stalled) reportBudget(timings, process.cwd(), process.env);
+  for (const line of quarantine.notice) console.error(line);
 
-  return stalled ? 1 : code;
+  if (quarantine.empty) {
+    console.log("No quarantined test in this package on this OS.");
+
+    return 0;
+  }
+
+  const parsedTier = parseTier(quarantine.args);
+
+  const tearFiles =
+    quarantine.mode !== "only" && parsedTier.tier !== "fast"
+      ? selectTearFiles(discoverTearFiles(process.cwd()), parsedTier.rest)
+      : [];
+
+  const tiered = tieredArgs(quarantine.args, tearFiles.length > 0);
+  const args = [...parallelFlags(tiered.args, process.env), ...tiered.args];
+  const stallSeconds = Number(process.env.POLARIS_TEST_STALL_S ?? 300);
+
+  let bunCode = 0;
+
+  if (!(tearFiles.length > 0 && onlyTearTargets(tiered.rest))) {
+    const bunResult = await runBunTest(args, quarantine.mode, stallSeconds);
+    const timings = tiered.timings?.read() ?? null;
+
+    if (!bunResult.stalled) reportBudget(timings, process.cwd(), process.env);
+
+    if (bunResult.stalled) return 1;
+    bunCode = bunResult.code;
+  } else {
+    tiered.timings?.read();
+  }
+
+  if (tearFiles.length === 0) return bunCode;
+
+  const tearCode = await runTear({
+    cwd: process.cwd(),
+    files: tearFiles,
+    env: process.env,
+    jobs: tearJobs(args, process.env),
+    stallSeconds,
+  });
+
+  return bunCode !== 0 ? bunCode : tearCode;
 };
 
 if (import.meta.main) process.exit(await run(process.argv.slice(2)));
