@@ -31,8 +31,10 @@ const PG_DANGEROUS = [
   "pg_file_write",
   "txid_current",
   "pg_current_xact_id",
+  "pg_sleep",
   "pg_sleep_for",
   "pg_sleep_until",
+  "pg_logical_emit_message",
   "ts_stat",
   "ts_rewrite",
   "query_to_xml",
@@ -135,7 +137,7 @@ function assertPgGuardAgrees(sql: string, mode: LexicalMode = PG_MODE) {
   }
 }
 
-const safeFunc = gen.constantFrom("lower", "upper", "coalesce", "pg_backend_pid", "pg_sleep");
+const safeFunc = gen.constantFrom("lower", "upper", "coalesce", "pg_backend_pid", "now");
 
 const deniedFunc = gen.constantFrom(...PG_DANGEROUS);
 
