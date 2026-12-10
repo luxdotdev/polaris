@@ -52,8 +52,10 @@ export const eventSchemas = {
   "turn.send": standard(
     Schema.Struct({
       turn: Turn,
-      /** The session is shared: with a Turn in flight the Turn joins the queue (`session.queue.ts`). */
+      /** The session's default allows queuing behind a user or Polaris Turn. */
       queue: Schema.optionalKey(Schema.Boolean),
+      /** The Client asked to queue, even behind a Harness-started Turn. */
+      queueRequested: Schema.optionalKey(Schema.Boolean),
       /** False when its sender holds no `approve` Grant; a queued Turn keeps it. */
       approves: Schema.optionalKey(Schema.Boolean),
     })
@@ -287,7 +289,12 @@ export const normalizedInput = (input: SessionInput, at: string) => {
     return { ...input, backgroundExpired: input.backgroundExpired ?? false, at: input.at ?? at };
 
   if (input.type === "turn.send")
-    return { ...input, queue: input.queue ?? false, approves: input.approves ?? true };
+    return {
+      ...input,
+      queue: input.queue ?? false,
+      queueRequested: input.queueRequested ?? false,
+      approves: input.approves ?? true,
+    };
 
   if (input.type === "approval.respond") return { ...input, actor: input.actor ?? null };
 

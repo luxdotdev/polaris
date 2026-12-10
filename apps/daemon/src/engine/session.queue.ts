@@ -31,12 +31,14 @@ export const isPaused = (record: SessionRecord): boolean =>
   queueOf(record).length > 0 && workingTurn(record) === undefined;
 
 /**
- * Whether a sent Turn waits: asked to queue, with a Turn in flight the Harness is running; or
- * the queue is paused, where it joins the back whoever sent it.
+ * Whether a sent Turn waits: the Client asked or the session allows it, and a Turn is in flight;
+ * or the queue is paused, where it joins the back whoever sent it.
  */
 export const queuesTurn = (record: SessionRecord, input: SendInput): boolean =>
   (isPaused(record) && takesTurn(record)) ||
-  (input.queue === true && workingTurn(record) !== undefined && QUEUES.has(record.session.state));
+  ((input.queueRequested === true || input.queue === true) &&
+    workingTurn(record) !== undefined &&
+    QUEUES.has(record.session.state));
 
 /** `turn` as it waits: a `SendFeedback`'s batch and Comments go with it. */
 const waiting = (record: SessionRecord, turn: Turn, approves: boolean): QueuedTurn => {
@@ -208,8 +210,8 @@ export const queueOrRefuse = (
 };
 
 /**
- * A Turn sent while one works: a Turn the Harness began takes it as input (the reactor steers
- * it in); any other Turn, Polaris's own included (ADR 0124), queues it or refuses.
+ * A Turn the Harness began takes an ordinary send as input (the reactor steers it in).
+ * An explicit Queue or a send behind any other Turn goes through queue admission.
  */
 export const sendWhileWorking = (
   { context, event }: { context: Context; event: SendInput },
@@ -217,7 +219,7 @@ export const sendWhileWorking = (
 ) => {
   const record = need(context);
 
-  return harnessTriggered(workingTurn(record)?.trigger)
+  return event.queueRequested !== true && harnessTriggered(workingTurn(record)?.trigger)
     ? settle(enq, record, [])
     : queueOrRefuse({ context, event }, enq);
 };

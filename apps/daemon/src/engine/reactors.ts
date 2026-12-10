@@ -502,6 +502,9 @@ const make = Effect.gen(function* () {
       RegisterWorkspace: () => registerWorkspace(committed),
       StartSession: (command) => startSession(command, committed),
       SendTurn: (command) => {
+        const { envelopes } = committed.result;
+
+        if (envelopes.some(({ event }) => DomainEvent.guards.TurnQueued(event))) return Effect.void;
         const record = committed.before.sessions.get(command.sessionId);
 
         const autonomous = record?.turns.find(
@@ -509,7 +512,7 @@ const make = Effect.gen(function* () {
         );
 
         return autonomous === undefined
-          ? runStartedTurn(command.sessionId, committed.result.envelopes)
+          ? runStartedTurn(command.sessionId, envelopes)
           : supervisor.runTurn({
               sessionId: command.sessionId,
               turnId: autonomous.id,

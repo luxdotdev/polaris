@@ -666,6 +666,7 @@ const sendTurn = (d: Deciding, c: CommandOf<"SendTurn">): Decision =>
       type: "turn.send",
       turn: d.newTurn(record.session, c.prompt),
       queue: ctx.shared === true || subagent,
+      queueRequested: c.queue === true,
       approves: sendsWithApprove(ctx),
     });
   });

@@ -271,15 +271,19 @@ test("while it works on a Harness that can't steer, the composer says it queues,
 
   expect(field.getAttribute("placeholder")).toBe("Queue a message for neon after this turn");
   type(screen, "neon", "Check the error paths too");
-  await act(async () => {
-    fireEvent.click(pane(screen).getByRole("button", { name: "Queue" }));
-    await Bun.sleep(5);
-  });
+  expect(pane(screen).getByRole("button", { name: "Queue" })).not.toBeNull();
+  fireEvent.keyDown(field, { key: "Enter" });
+  await settle();
   fireEvent.click(pane(screen).getByRole("button", { name: "Stop neon" }));
   await settle();
 
   expect(commands(bridge)).toEqual([
-    Commands.SendTurn({ sessionId: child, prompt: "Check the error paths too", attachments: [] }),
+    Commands.SendTurn({
+      sessionId: child,
+      prompt: "Check the error paths too",
+      attachments: [],
+      queue: true,
+    }),
     Commands.Interrupt({ sessionId: child }),
   ]);
 });

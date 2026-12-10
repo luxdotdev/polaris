@@ -86,11 +86,13 @@ export const Command = Schema.TaggedUnion({
   /**
    * A new Turn. In a shared session with a Turn in flight it joins the queue instead
    * (`TurnQueued`, capability `session.queued-turns`) and starts when the Turns ahead end.
+   * With `queue: true`, wait even behind a Harness-started Turn instead of steering it.
    */
   SendTurn: {
     sessionId: SessionId,
     prompt: Schema.String,
     attachments: Schema.Array(AttachmentId),
+    queue: Schema.optionalKey(Schema.Boolean),
   },
   /**
    * Take a queued Turn out of the session's queue (capability `session.queued-turns`): its

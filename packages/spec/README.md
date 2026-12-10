@@ -963,8 +963,10 @@ machine decides.
 | Model | Real code |
 |---|---|
 | `Send` with no Turn in flight and nothing queued | `turn.send` in `engine/session.ts`: the Turn starts |
-| `Send` with a Turn in flight | `queueOrRefuse`, `queueTurn` (`engine/session.queue.ts`): `TurnQueued`, or refused at `LIMIT` (`QUEUE_LIMIT`) |
-| `SendToSubagent` | In `engine/decider.ts`, the user's Client or Linked Device and the parent's validated `subagent send` use the same queue; other senders are refused before the machine. `Engine.polarisSubagents.test.ts` checks the committed Dispatcher path with a fake Harness. |
+| `Send` with a Turn in flight | `sendWhileWorking`, `queueOrRefuse`, `queueTurn` (`engine/session.queue.ts`): an ordinary send merges into a Harness-started Turn without an event at commit (`Nothing`); otherwise it queues when eligible, subject to `LIMIT` (`QUEUE_LIMIT`). |
+| `StartFromHarness` | `harness.turnStarted` with `BackgroundTasksReported`, here starting from Idle. |
+| `Queue` | `SendTurn` with `queue: true` takes the queue path even when the Harness started the Turn. After a `TurnQueued` commit, `engine/reactors.ts` skips delivery until the machine starts the queued Turn. |
+| `SendToSubagent` | In `engine/decider.ts`, the user's Client or Linked Device and the parent's validated `subagent send` use the same queue; other senders are refused before the machine. `Engine.polarisSubagents.test.ts` checks the committed Dispatcher path with a fake Harness, including Queue and legacy merge during a Harness-started Turn. |
 | `Send` behind a paused queue | `isPaused` in `sendTurn` and `queuesTurn`: the Turn joins the back, shared or not |
 | `Cancel`, `Edit` | `changeQueued` behind `queue.cancel` and `queue.edit`; `mayChange` is `mayChangeQueuedTurn` (`@polaris/protocol`) |
 | `End("completed")` | `afterTurn`, `nextQueued`: the head starts (`runQueuedTurn`), or the session goes Idle |
