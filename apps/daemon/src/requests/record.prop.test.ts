@@ -4,6 +4,7 @@ import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { Result } from "effect";
 import { MASK, maskSecrets, resolveRequest, type VariableSources } from "./format/variables.ts";
+import { basicCredential } from "./prepare.ts";
 import { masker, sendRecord, type SendFacts } from "./record.ts";
 
 const secretChar = gen.constantFrom("a", "b", "Z", "1", "9", "/", "+", " ", "!", "&", "=", "?");
@@ -150,7 +151,15 @@ propTest(
 
     if (Result.isFailure(resolved)) return;
 
-    const { variables, secrets } = resolved.success;
+    const { request, variables, secrets } = resolved.success;
+    const pubRecord = variables.find((v) => v.name === "pub");
+
+    expect(pubRecord?.masked, "public-not-masked").toBe(false);
+    expect(pubRecord?.value, "public-value-kept").toBe("visible");
+    expect(secrets.includes("visible"), "public-not-a-secret").toBe(false);
+    expect(request.url, "public-in-url").toBe("https://api.test/visible");
+    expect(maskSecrets(request.url, secrets), "public-survives-mask").toBe(request.url);
+
     const derivedRecord = variables.find((v) => v.name === "derived");
 
     expect(derivedRecord?.masked, "derived-marked-masked").toBe(true);
@@ -165,8 +174,7 @@ propTest(
   })
 );
 
-test.failing("known bug: record-percent-encoded-secret-leaked", () => {
-  // apps/daemon/src/requests/format/variables.ts:249-253, record.ts:22-34 — maskSecrets only matches raw strings.
+test("record-percent-encoded-secret-leaked", () => {
   const s = "s3c/a+b!1";
   const encoded = encodeURIComponent(s);
 
@@ -182,8 +190,7 @@ test.failing("known bug: record-percent-encoded-secret-leaked", () => {
   expect(JSON.stringify(record).includes(encoded), "no-percent-encoded-secret").toBe(false);
 });
 
-test.failing("known bug: record-base64-secret-leaked", () => {
-  // apps/daemon/src/requests/format/variables.ts:249-253, record.ts:22-34 — maskSecrets does not mask base64 forms.
+test("record-base64-secret-leaked", () => {
   const s = "s3c_hunter2";
   const b64 = Buffer.from(s, "utf8").toString("base64");
 
@@ -200,8 +207,7 @@ test.failing("known bug: record-base64-secret-leaked", () => {
   expect(JSON.stringify(record).includes(b64), "no-base64-secret").toBe(false);
 });
 
-test.failing("known bug: record-header-name-secret-leaked", () => {
-  // apps/daemon/src/requests/record.ts:28-32, variables.ts:223 — header.name is resolved but never masked.
+test("record-header-name-secret-leaked", () => {
   const s = "s3c_aaaaaa";
 
   const record = sendRecord(
@@ -215,8 +221,7 @@ test.failing("known bug: record-header-name-secret-leaked", () => {
   expect(JSON.stringify(record).includes(s), "no-secret-in-header-name").toBe(false);
 });
 
-test.failing("known bug: record-status-text-secret-leaked", () => {
-  // apps/daemon/src/requests/record.ts:66 — response.statusText is stored without mask.text.
+test("record-status-text-secret-leaked", () => {
   const s = "s3c_aaaaaa";
 
   const record = sendRecord(
@@ -228,4 +233,53 @@ test.failing("known bug: record-status-text-secret-leaked", () => {
   );
 
   expect(JSON.stringify(record).includes(s), "no-secret-in-status-text").toBe(false);
+});
+
+test("record-basic-credential-echo-masked", () => {
+  const s = "s3c_hunter2";
+  const basic = Buffer.from(`alice:${s}`, "utf8").toString("base64");
+
+  const record = sendRecord(
+    { ...baseFacts(), response: { ...baseFacts().response!, body: `{"auth":"Basic ${basic}"}` } },
+    masker([
+      s,
+      ...basicCredential(RequestAuth.cases.Basic.make({ user: "alice", password: s }), [s]),
+    ])
+  );
+
+  expect(JSON.stringify(record).includes(basic), "no-basic-credential").toBe(false);
+});
+
+test("record-json-escaped-secret-masked", () => {
+  const s = 's3c_"quoted"/x';
+  const escapedBody = JSON.stringify({ k: s, u: "\\u0073" });
+  const unicodeBody = '{"k":"\\u0073\\u0033c_hunter2"}';
+
+  const record = sendRecord(
+    {
+      ...baseFacts(),
+      body: escapedBody,
+      response: { ...baseFacts().response!, body: unicodeBody },
+    },
+    masker([s, "s3c_hunter2"])
+  );
+
+  expect(record.requestBody?.includes(JSON.stringify(s).slice(1, -1)), "no-escaped-secret").toBe(
+    false
+  );
+  expect(record.responseBody?.includes("\\u0073\\u0033c_hunter2"), "no-unicode-escaped").toBe(
+    false
+  );
+  expect(record.responseBody, "json-body-still-json").toBe(`{"k":"${MASK}"}`);
+});
+
+test("record-masks-nothing-ordinary", () => {
+  const facts = baseFacts();
+  const record = sendRecord(facts, masker(["s3c_hunter2"]));
+
+  expect(record.url).toBe(facts.url);
+  expect(record.requestBody).toBe(facts.body);
+  expect(record.responseBody).toBe(facts.response!.body);
+  expect(record.statusText).toBe("OK");
+  expect(record.requestHeaders).toEqual(facts.headers);
 });

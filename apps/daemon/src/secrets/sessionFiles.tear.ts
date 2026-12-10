@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { SessionId } from "@polaris/protocol";
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { Effect, Exit, Redacted, Scope } from "effect";
 import { REDACTED, sessionSecretFiles, type SessionSecretFiles } from "./sessionFiles.ts";
 
@@ -119,19 +119,102 @@ const secretHost = host<App, Act, Reply, Snap>({
   },
 });
 
+/** One file the test asked for: its slot and whether its secret should be live. */
+interface Token {
+  slot: Slot;
+  live: boolean;
+}
+
+/** The shadow store: each session's files, and the path each slot's discard would target. */
+interface Model {
+  tokens: Record<SKey, Token[]>;
+  latest: Record<SKey, Partial<Record<Slot, number>>>;
+}
+
+/** A Model as the test's world hands it back: read-only throughout. */
+interface Frozen {
+  readonly tokens: Readonly<Record<SKey, ReadonlyArray<Readonly<Token>>>>;
+  readonly latest: Readonly<Record<SKey, Readonly<Partial<Record<Slot, number>>>>>;
+}
+
 interface State {
   step: number;
-  roundForgets: SKey[];
-  roundWrites: SKey[];
-  roundDiscards: SKey[];
+  /** Shadow stores the observations so far allow; concurrent rounds can end more than one way. */
+  models: Model[];
+  round: Act[];
 }
+
+const emptyModel = (): Model => ({ tokens: { s1: [], s2: [] }, latest: { s1: {}, s2: {} } });
+
+const cloneModel = (m: Frozen): Model => ({
+  tokens: { s1: m.tokens.s1.map((t) => ({ ...t })), s2: m.tokens.s2.map((t) => ({ ...t })) },
+  latest: { s1: { ...m.latest.s1 }, s2: { ...m.latest.s2 } },
+});
+
+/** Each action takes its path when sent, in order, and runs whole, in some order. */
+const registered = (m: Frozen, round: ReadonlyArray<Act>) => {
+  const model = cloneModel(m);
+
+  const targets = round.map((a) => {
+    if (a.op === "write") {
+      model.tokens[a.session].push({ slot: a.slot, live: false });
+      model.latest[a.session][a.slot] = model.tokens[a.session].length - 1;
+
+      return model.tokens[a.session].length - 1;
+    }
+
+    return a.op === "discard" ? model.latest[a.session][a.slot] : undefined;
+  });
+
+  return { model, targets };
+};
+
+const execute = (m: Model, a: Act, target: number | undefined) => {
+  if (a.op === "forget") for (const t of m.tokens[a.session]) t.live = false;
+  else if (target !== undefined) m.tokens[a.session][target]!.live = a.op === "write";
+};
+
+const orders = (n: number): number[][] =>
+  n <= 1
+    ? [[...Array(n).keys()]]
+    : orders(n - 1).flatMap((o) =>
+        [...Array(n).keys()].map((i) => [...o.slice(0, i), n - 1, ...o.slice(i)])
+      );
+
+const outcomes = (models: ReadonlyArray<Frozen>, round: ReadonlyArray<Act>): Model[] => {
+  const seen = new Map<string, Model>();
+
+  for (const m of models) {
+    const { model, targets } = registered(m, round);
+
+    for (const order of orders(round.length)) {
+      const next = cloneModel(model);
+
+      for (const i of order) execute(next, round[i]!, targets[i]);
+      seen.set(JSON.stringify(next), next);
+    }
+  }
+
+  return [...seen.values()];
+};
+
+const expectedLive = (m: Frozen, session: SKey) =>
+  [
+    ...new Set(m.tokens[session].filter((t) => t.live).map((t) => secretValue(session, t.slot))),
+  ].sort();
+
+const matches = (m: Frozen, snap: Snap) =>
+  SESSIONS.every(
+    (session) =>
+      JSON.stringify(expectedLive(m, session)) === JSON.stringify(snap[session].liveValues)
+  );
 
 export default test<Act, State, { store: typeof secretHost }>({
   id: "session-secret-files",
   maxSteps: 10,
   concurrency: 2,
   hosts: { store: secretHost },
-  state: () => ({ step: 0, roundForgets: [], roundWrites: [], roundDiscards: [] }),
+  state: () => ({ step: 0, models: [emptyModel()], round: [] }),
   choices(): Choice<Act>[] {
     return [
       choice<Act>({ op: "write", session: "s1", slot: 0 }, 3),
@@ -144,62 +227,43 @@ export default test<Act, State, { store: typeof secretHost }>({
   },
   act(w, a) {
     if (w.state.step !== w.step) {
+      const snap = w.snapshots.store;
+      const previous = outcomes(w.state.models, w.state.round);
+      w.state.models = previous.filter((m) => matches(m, snap));
       w.state.step = w.step;
-      w.state.roundForgets = [];
-      w.state.roundWrites = [];
-      w.state.roundDiscards = [];
+      w.state.round = [];
     }
 
-    if (a.op === "forget") w.state.roundForgets.push(a.session);
-    else if (a.op === "write") w.state.roundWrites.push(a.session);
-    else w.state.roundDiscards.push(a.session);
+    w.state.round.push(a);
     w.hosts.store.send(a);
   },
-  reply(w, sent, raw) {
+  reply(_w, _sent, raw) {
     // SAFETY: secretHost.act always returns a Reply object.
     const reply = raw as Reply;
-
-    if (sent.action.op === "write" && !reply.ok) {
-      if (
-        w.state.roundForgets.includes(sent.action.session) &&
-        /\b(?:ENOENT|EINVAL|EEXIST)\b/.test(reply.error ?? "")
-      )
-        knownBug("sessionFiles-write-forget-race-fs-error", { issue: "ENG-1441" });
-      assert(reply.ok, "write-succeeds", reply.error ?? "write failed");
-    }
+    assert(reply.ok, "write-succeeds", reply.error ?? "write failed");
   },
   check(w) {
+    const snap = w.snapshots.store;
+    const possible = outcomes(w.state.models, w.state.round);
+
+    assert(
+      possible.some((m) => matches(m, snap)),
+      "live-matches-model",
+      `live ${JSON.stringify({ s1: snap.s1.liveValues, s2: snap.s2.liveValues })} after ${JSON.stringify(w.state.round)}`
+    );
+
     for (const session of SESSIONS) {
-      const snap = w.snapshots.store[session];
-      expect(snap.tmpFiles, `no-stray-tmp-${session}`).toEqual(0);
-
-      const forgetDiscardRace =
-        w.state.roundForgets.includes(session) &&
-        w.state.roundDiscards.includes(session) &&
-        !w.state.roundWrites.includes(session) &&
-        snap.liveValues.length === 0 &&
-        (snap.dirExists || snap.diskValues.length > 0);
-
-      if (forgetDiscardRace)
-        knownBug("sessionFiles-forget-discard-leaves-files", { issue: "ENG-1441" });
-
-      const writeForgetGhostLive =
-        w.state.roundForgets.includes(session) &&
-        w.state.roundWrites.includes(session) &&
-        snap.diskValues.length === 0 &&
-        snap.liveValues.length > 0;
-
-      if (writeForgetGhostLive)
-        knownBug("sessionFiles-write-forget-ghost-live", { issue: "ENG-1441" });
-
-      expect([...new Set(snap.diskValues)].sort(), `disk-matches-live-${session}`).toEqual(
-        snap.liveValues
+      const view = snap[session];
+      expect(view.tmpFiles, `no-stray-tmp-${session}`).toEqual(0);
+      expect([...new Set(view.diskValues)].sort(), `disk-matches-live-${session}`).toEqual(
+        view.liveValues
       );
 
-      if (w.state.roundForgets.includes(session) && !w.state.roundWrites.includes(session)) {
-        expect(snap.dirExists, `forget-removes-dir-${session}`).toEqual(false);
-        expect(snap.liveValues, `forget-clears-live-${session}`).toEqual([]);
-      }
+      const forgotten = w.state.round.some((a) => a.op === "forget" && a.session === session);
+      const written = w.state.round.some((a) => a.op === "write" && a.session === session);
+
+      if (forgotten && !written && possible.every((m) => expectedLive(m, session).length === 0))
+        expect(view.dirExists, `forget-removes-dir-${session}`).toEqual(false);
     }
   },
 });

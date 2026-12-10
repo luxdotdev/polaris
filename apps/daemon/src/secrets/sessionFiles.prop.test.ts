@@ -8,9 +8,12 @@ import { REDACTED, sessionSecretFiles, type SessionSecretFiles } from "./session
 
 const SESSION = SessionId.make("s-prop");
 
+// Every run opens a store on disk, so the nightly profile outlasts bun's 5 s default.
+const SLOW = { timeout: 120_000 };
+
 const bodyChar = gen.constantFrom("a", "b", "0", "9", "-", "_", "\n", "\t", '"', "\\", "é");
 
-// Prefix avoids known bugs (JSON escape collision, schema key collision, "[secret]" overlap).
+// The prefix keeps the secret out of the item's fixed fields, so "no secret left" is checkable.
 const safeSecret = gen
   .array(bodyChar, { minLength: 4, maxLength: 10 })
   .map((chars) => `k_${chars.join("")}`);
@@ -59,6 +62,7 @@ const withStore = async <A>(
 
 propTest(
   "redact removes live secrets (raw and JSON-escaped) without throwing and is idempotent",
+  SLOW,
   property(safeSecretList, filler, filler, async (secrets, pre, post) => {
     await withStore(secrets, (files) => {
       const combined = secrets.map((s) => `${pre}${s}${post}`).join(" ");
@@ -83,8 +87,46 @@ propTest(
   })
 );
 
+const hostileChar = gen.constantFrom("a", "c", "e", "s", "r", "t", "[", "]", "\\", "n", '"', ":");
+
+const hostileSecretList = gen
+  .array(
+    gen.array(hostileChar, { minLength: 6, maxLength: 10 }).map((c: string[]) => c.join("")),
+    {
+      minLength: 1,
+      maxLength: 3,
+    }
+  )
+  .map((list: string[]) => [...new Set(list)]);
+
+propTest(
+  "redact never corrupts an item, whatever the secrets overlap, and is idempotent",
+  SLOW,
+  property(hostileSecretList, filler, async (secrets, pre) => {
+    await withStore(secrets, (files) => {
+      const text = `${pre}${secrets.join(pre)}${REDACTED}${secrets[0]!}`;
+      const once = files.redact(makeItem(text, text));
+      const output = JSON.stringify(Predicate.isTagged(once, "ToolCall") ? once.output : "");
+      const status = Predicate.isTagged(once, "ToolCall") ? once.status : "";
+
+      expect(status, "status-preserved").toBe("completed");
+
+      for (const s of secrets) {
+        const escaped = JSON.stringify(s).slice(1, -1);
+        expect(output.includes(escaped), "no-secret-in-output").toBe(false);
+      }
+
+      expect(files.redact(once), "redact-idempotent").toEqual(once);
+      expect(files.redactText(files.redactText(text)), "text-idempotent").toBe(
+        files.redactText(text)
+      );
+    });
+  })
+);
+
 propTest(
   "redact preserves items containing no live secret",
+  SLOW,
   property(safeSecret, filler, filler, async (secret, pre, post) => {
     await withStore([secret], (files) => {
       const item = makeItem(`${pre}plain-output${post}`, `${pre}arg${post}`);
@@ -95,8 +137,7 @@ propTest(
   })
 );
 
-test.failing("known bug: sessionFiles-json-escape-corruption", async () => {
-  // apps/daemon/src/secrets/sessionFiles.ts:49-53, 189-191 — matching inside \n leaves \[secret].
+test("sessionFiles-json-escape-corruption", async () => {
   await withStore(["naaaaa"], (files) => {
     const item = makeItem("\naaaaa", "ok");
     const redacted = files.redact(item);
@@ -106,8 +147,7 @@ test.failing("known bug: sessionFiles-json-escape-corruption", async () => {
   });
 });
 
-test.failing("known bug: sessionFiles-longest-first-ordering", async () => {
-  // apps/daemon/src/secrets/sessionFiles.ts:49-53, 142-145, 198 — short secret replaces prefix of long secret.
+test("sessionFiles-longest-first-ordering", async () => {
   await withStore(["abcdef", "abcdef123456"], (files) => {
     const item = makeItem("abcdef123456", "ok");
     const redacted = files.redact(item);
@@ -118,8 +158,7 @@ test.failing("known bug: sessionFiles-longest-first-ordering", async () => {
   });
 });
 
-test.failing("known bug: sessionFiles-json-structure-corruption", async () => {
-  // apps/daemon/src/secrets/sessionFiles.ts:49-53, 188-191 — secret matching TurnItem enum/key breaks decodeItem.
+test("sessionFiles-json-structure-corruption", async () => {
   await withStore(["completed"], (files) => {
     const item = makeItem("completed", "ok");
     const redacted = files.redact(item);
@@ -129,8 +168,7 @@ test.failing("known bug: sessionFiles-json-structure-corruption", async () => {
   });
 });
 
-test.failing("known bug: sessionFiles-marker-substring-not-idempotent", async () => {
-  // apps/daemon/src/secrets/sessionFiles.ts:23, 49-53, 198 — secret "secret" is a substring of "[secret]".
+test("sessionFiles-marker-substring-not-idempotent", async () => {
   await withStore(["secret"], (files) => {
     const item = makeItem("val=secret", "ok");
     const once = files.redact(item);

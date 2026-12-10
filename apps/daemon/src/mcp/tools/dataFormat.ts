@@ -1,7 +1,7 @@
 /** Text-first Data output; the JSON view uses the same sanitized, clipped values. */
 import { homedir } from "node:os";
 import { stripVTControlCharacters } from "node:util";
-import { Array as Arrays, Match, Schema, Predicate, Redacted } from "effect";
+import { Array as Arrays, Match, Option, Schema, Predicate, Redacted } from "effect";
 import {
   DataValueTags,
   scrubCredentials,
@@ -35,15 +35,74 @@ const boundedText = (value: string, known: Known) => {
 };
 
 /** Bound work before generic scanning; the rendering window is smaller than this guard. */
-export const safeDataText = (value: string, known: Known = []): string =>
-  stripVTControlCharacters(scrubCredentials(boundedText(value, known), known))
+export const safeDataText = (value: string, known: Known = []): string => {
+  // Strip first, so control and VT sequences can't split a secret or keyword past the scrub.
+  const stripped = stripVTControlCharacters(boundedText(value, known)).replace(
+    /(?![\r\n\t])\p{Cc}/gu,
+    ""
+  );
+
+  const escaped = scrubCredentials(stripped, known)
     .replace(/\r/g, "\\r")
     .replace(/\n/g, "\\n")
-    .replace(/\t/g, "\\t")
-    .replace(/\p{Cc}/gu, "");
+    .replace(/\t/g, "\\t");
+
+  return scrubCredentials(escaped, known);
+};
+
+const CLIP = 200;
+
+const clipped = new RegExp(`^[\\s\\S]{${CLIP}}…\\(\\+\\d+ chars\\)$`);
 
 const clip = (value: string) =>
-  value.length > 200 ? `${value.slice(0, 200)}…(+${value.length - 200} chars)` : value;
+  value.length > CLIP && !clipped.test(value)
+    ? `${value.slice(0, CLIP)}…(+${value.length - CLIP} chars)`
+    : value;
+
+const stripControls = (text: string) => stripVTControlCharacters(text).replace(/\p{Cc}/gu, "");
+
+/** A key is sensitive by name, raw or stripped, or when it holds a known secret. */
+const isSensitive = (key: string, known: Known) => {
+  const stripped = stripControls(key);
+
+  return (
+    sensitive.test(key) ||
+    sensitive.test(stripped) ||
+    safeDataText(key, known) !== safeDataText(key)
+  );
+};
+
+/** `value` with everything under a sensitive key, of any type, replaced by `[redacted]`. */
+const maskSensitive = (value: Schema.Json, known: Known): Schema.Json => {
+  if (Arrays.isArray<Schema.Json>(value)) return value.map((item) => maskSensitive(item, known));
+
+  if (
+    value === null ||
+    Predicate.isString(value) ||
+    Predicate.isNumber(value) ||
+    Predicate.isBoolean(value)
+  )
+    return value;
+
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [
+      k,
+      isSensitive(k, known) ? "[redacted]" : maskSensitive(v, known),
+    ])
+  );
+};
+
+const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+const jsonText = (text: string, known: Known) =>
+  parseJson(text).pipe(
+    Option.map((parsed) => {
+      const masked = maskSensitive(parsed, known);
+
+      return JSON.stringify(masked) === JSON.stringify(parsed) ? text : JSON.stringify(masked);
+    }),
+    Option.getOrElse(() => text)
+  );
 
 type DataCell = Schema.Json;
 
@@ -52,7 +111,7 @@ export const dataValue = (
   key = "",
   known: Known = []
 ): typeof Schema.Json.Type => {
-  if (sensitive.test(key)) return "[redacted]";
+  if (isSensitive(key, known)) return "[redacted]";
 
   if (value === null || value === undefined) return null;
 
@@ -64,7 +123,7 @@ export const dataValue = (
       Match.tag("Truncated", (v) => clip(safeDataText(v.preview, known))),
       Match.tag("Json", (v) =>
         clip(
-          safeDataText(v.text, known).replace(
+          safeDataText(jsonText(v.text, known), known).replace(
             /("(?:\\.|[^"\\])*")(\s*:\s*)("(?:\\.|[^"\\])*")/g,
             (entry, key: string, separator: string) =>
               sensitive.test(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String))(key))
@@ -87,7 +146,11 @@ export const dataValue = (
   }
 
   return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [clip(safeDataText(k, known)), dataValue(v, k, known)])
+    Object.entries(value).map(([k, v]) => {
+      const safeKey = clip(safeDataText(k, known));
+
+      return [safeKey, dataValue(v, k, known)];
+    })
   );
 };
 
