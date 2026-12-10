@@ -1,8 +1,15 @@
+import { realpathSync, writeSync } from "node:fs";
 import * as Option from "effect/Option";
 import { childEnv } from "../../service/childEnv.ts";
 import { executableOf } from "../executable.ts";
 import { DARWIN_OWNER_READY } from "./launchArgs.ts";
-import { decodeControl, STOP_PROCESS } from "./messages.ts";
+import {
+  decodeControl,
+  INVALID_GENERATOR_CWD,
+  type ProcessStart,
+  PROCESS_STARTED,
+  STOP_PROCESS,
+} from "./messages.ts";
 import type { Child } from "./tree.ts";
 
 interface Invocation {
@@ -11,24 +18,45 @@ interface Invocation {
   readonly args: ReadonlyArray<string>;
 }
 
+interface SpawnDirectory {
+  cwd?: string;
+}
+
 type Cleanup = (child: Child) => () => Promise<void | boolean>;
+
+const verifyCwd = (cwd: string, expected: string) => {
+  try {
+    process.chdir(cwd);
+
+    if (realpathSync.native(".") === expected) return;
+  } catch {}
+
+  throw new Error(INVALID_GENERATOR_CWD);
+};
 
 const launch = async (
   { cwd, program, args }: Invocation,
-  env: Readonly<Record<string, string>>,
+  start: ProcessStart,
   stopped: AbortSignal,
   detached: boolean,
   setup?: Cleanup
 ): Promise<number> => {
   if (stopped.aborted) return 0;
+  const expected = start.expectedCanonicalCwd;
+  const directory: SpawnDirectory = {};
+
+  // The generator inherits the directory we checked; do not pass its path back to spawn.
+  if (expected === undefined) directory.cwd = cwd;
+  else verifyCwd(cwd, expected);
 
   const child = Bun.spawn([executableOf(program), ...args], {
-    cwd,
-    env: childEnv(env),
+    ...directory,
+    env: childEnv(start.env),
+    windowsVerbatimArguments: start.windowsVerbatimArguments ?? false,
     detached,
     stdin: "inherit",
     stdout: "inherit",
-    stderr: "inherit",
+    stderr: start.reportLaunch ? "ignore" : "inherit",
   });
 
   const cleanup = setup?.(child);
@@ -36,6 +64,14 @@ const launch = async (
   const retire = () => (retirement ??= cleanup?.() ?? Promise.resolve());
 
   stopped.addEventListener("abort", retire, { once: true });
+
+  // With launch reporting, the supervisor owns stderr; the CLI cannot forge the marker.
+  if (start.reportLaunch) {
+    try {
+      writeSync(2, PROCESS_STARTED);
+    } catch {}
+  }
+
   const code = await child.exited;
 
   // The Daemon treats a signalled supervisor as unconfirmed, independent of CLI exit codes.
@@ -57,7 +93,7 @@ export const runGatedProcess = async (
   startTimeout: number
 ): Promise<number> => {
   const stopped = new AbortController();
-  const start = Promise.withResolvers<Record<string, string> | undefined>();
+  const start = Promise.withResolvers<ProcessStart | undefined>();
   const linux = process.platform === "linux";
 
   const onDisconnect = () => {
@@ -69,7 +105,7 @@ export const runGatedProcess = async (
     const control = Option.getOrUndefined(decodeControl(message));
 
     if (control === STOP_PROCESS) onDisconnect();
-    else if (control !== undefined) start.resolve(control.env);
+    else if (control !== undefined) start.resolve(control);
   };
 
   process.once("disconnect", onDisconnect);
@@ -84,15 +120,15 @@ export const runGatedProcess = async (
     const anchor = darwin ? await darwinCleanup() : undefined;
 
     if (anchor !== undefined && !stopped.signal.aborted) process.send?.(DARWIN_OWNER_READY);
-    const env = await start.promise;
+    const message = await start.promise;
     clearTimeout(deadline);
 
     if (stopped.signal.aborted) return 0;
 
-    if (env === undefined) throw new Error("Timed out waiting to start the supervised process");
+    if (message === undefined) throw new Error("Timed out waiting to start the supervised process");
     const setup = linux ? (await import("./subreaper.ts")).becomeSubreaper() : anchor;
 
-    return await launch(invocation, env, stopped.signal, linux || darwin, setup);
+    return await launch(invocation, message, stopped.signal, linux || darwin, setup);
   } finally {
     clearTimeout(deadline);
     process.off("disconnect", onDisconnect);

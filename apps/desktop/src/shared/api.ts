@@ -494,10 +494,18 @@ export interface RequestOutputs
   "usage.query": UsageQueryView;
   "usage.codexbar": boolean | null;
   "usage.setCodexbar": null;
-  "terminal.open": { readonly terminalId: TerminalId };
+  "terminal.open": { readonly terminalId: TerminalId; readonly shellIntegrationNonce?: string };
   "terminal.input": null;
   "terminal.resize": null;
   "terminal.close": null;
+  "terminal.completionGenerate": {
+    readonly stdout: string;
+    readonly exitCode: number;
+    readonly truncated: boolean;
+    readonly cached: boolean;
+  };
+  "terminal.shellIntegration": boolean | null;
+  "terminal.setShellIntegration": null;
   "attachments.stage": Attachment;
   "attachments.settings": {
     readonly settings: Plain<AttachmentSettings>;
@@ -572,7 +580,12 @@ export type RequestOutput<M extends RequestMethod> = RequestOutputs[M];
 // ── Subscriptions ───────────────────────────────────────────────────────────
 
 export type TerminalItem =
-  | { readonly _tag: "Output"; readonly data: Uint8Array }
+  | {
+      readonly _tag: "Output";
+      readonly data: Uint8Array;
+      readonly shellIntegrationNonce?: string;
+      readonly replayBytes?: number;
+    }
   | { readonly _tag: "Exit"; readonly code: number | null };
 
 export interface SubscriptionItems

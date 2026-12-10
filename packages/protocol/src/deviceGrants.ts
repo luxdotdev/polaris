@@ -252,6 +252,7 @@ export const DEVICE_RPCS = {
   "terminal.attach": "local",
   "terminal.attachBinary": "local",
   "terminal.input": "local",
+  "terminal.completionGenerate": "local",
   "terminal.resize": "local",
   "terminal.close": "local",
   "constellation.answer": "local",

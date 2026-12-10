@@ -146,6 +146,14 @@ export const registry: ReadonlyMap<string, Schema.Codec<unknown>> = new Map([
   [SUBAGENT_HARNESSES_KEY, SubagentHarnesses],
   [PRODUCT_TELEMETRY_SETTING_KEY, ProductTelemetrySetting],
   [
+    "terminal.shellIntegration",
+    setting(Schema.Boolean, {
+      description: "Enable Shell Integration in new Terminals on this Host.",
+      default: true,
+      userOnly: true,
+    }),
+  ],
+  [
     "sessions.startLimit",
     setting(SessionStartLimit, {
       description:

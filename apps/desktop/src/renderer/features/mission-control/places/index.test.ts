@@ -30,6 +30,7 @@ const ALL_SECTIONS: Readonly<Record<SettingsSection, true>> = {
   sessions: true,
   workspaces: true,
   editor: true,
+  terminal: true,
   traces: true,
   telemetry: true,
   memory: true,

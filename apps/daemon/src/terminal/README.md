@@ -1,6 +1,6 @@
 # terminal/
 
-The `Terminals` service and the `terminal.open/attach/attachBinary/input/resize/close` handlers, built on `Bun.Terminal` (never node-pty).
+The `Terminals` service and the `terminal.open/attach/attachBinary/input/completionGenerate/resize/close` handlers, built on `Bun.Terminal` (never node-pty).
 
 ## Design
 
@@ -12,8 +12,40 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/resize/
 - When the process exits, `Exit { code }` is sent (after 200 ms for the PTY to drain) and attach streams end. A signal gives `code: null`. An exited terminal still replays its scrollback and `Exit` until it is closed.
 - `close` sends SIGHUP (as closing a terminal window does), closes the PTY, sends `Exit { code: null }`, and forgets the terminal. Closing the layer's scope (Daemon shutdown) closes every terminal.
 - **On Windows** (ConPTY, docs/adr/0061-windows-process-trees.md): the default shell is `pwsh`, else `powershell`, else `ComSpec` (`shell.ts`), with `-NoLogo`; the spawn gets three stdio entries (ConPTY refuses more); there is no PTY fd to note or hand over (upgrades are off there). `close` runs `taskkill /T /F` on the shell before closing the console, since closing it leaves the shell's children running; Daemon shutdown does the same synchronously.
-- **Handlers**: `TerminalRpcsLive` is a partial `DaemonRpcs` handler layer. It needs `Terminals`: `TerminalsDaemonLive` in `polaris serve` (recorded under `~/.polaris/`, handed across upgrades), `TerminalsLive` (in memory only) in tests. It also needs `EventStore`: a terminal whose cwd is inside a Review Checkout starts with `repositoryEnv` (`environment.ts`, docs/adr/0054-repository-code-gets-an-allowlisted-environment.md).
+- **Handlers**: `TerminalRpcsLive` is a partial `DaemonRpcs` handler layer. It needs `Terminals`: `TerminalsDaemonLive` in `polaris serve` (recorded under `~/.polaris/`, handed across upgrades), `TerminalsLive` (in memory only) in tests. It also needs `EventStore`: a Terminal whose cwd is inside a Review Checkout starts with `repositoryEnv`. The path used to select the policy is the same canonical cwd passed to spawn (`environment.ts`, docs/adr/0054-repository-code-gets-an-allowlisted-environment.md).
 - The login shell (`shell.ts`) comes from `userInfo().shell`, then `/etc/passwd`, then `$SHELL`, then `/bin/sh`. Bun reports `"unknown"` for the passwd shell in some containers (seen in Alpine and Debian), which is why the passwd file is read directly.
+
+## Shell Integration
+
+[ADR 0144](../../../../docs/adr/0144-command-completion-reads-the-prompt-through-shell-integration.md) adds Shell Integration to implicit zsh, bash and fish login shells. Explicit commands are untouched. The Host setting `terminal.shellIntegration` defaults on and applies to new Terminals; turning it off leaves the original argv and environment unchanged.
+
+- **zsh** redirects `ZDOTDIR` only for the `.zshenv` shim. It restores the user's `ZDOTDIR` before sourcing their `.zshenv`, then zsh reads the remaining system and user startup files normally. The prompt, preexec and ZLE hooks emit command marks and edit reports.
+- **bash** runs as a login shell, including on Bash 3.2. A one-time `PROMPT_COMMAND` bootstrap reads `/etc/profile`, the first readable user login profile, and its chosen history file before drawing the first prompt. It preserves existing prompt commands, including exported arrays, and uses bash-preexec's hook arrays when present. Bash runs its native logout hook. Bash 3 leaves an unrelated DEBUG trap alone rather than replacing it to add command marks.
+- **fish** loads its usual config before `--init-command`. Polaris uses fish events for the agreed BEL-terminated prompt marks and wraps the existing left prompt to mark its end. No bindings are changed. Fish has no hook for every edit, so it sends marks only and the Client reads the line after OSC 133;B.
+
+The Daemon writes static shims at startup to a private, content-addressed directory under `POLARIS_HOME` (0700 directory, 0600 files). It falls back to the original shell if shims cannot be installed safely. Nothing is added to the user's startup files or the Daemon's idle loop. Running shells retain their hooks across an execve upgrade, and the previous shims remain available to shells still starting.
+
+## Command Completion
+
+`terminal.completionGenerate` (capability `terminal.completion`, ADR 0144) has the same access as
+`terminal.input`. The requested cwd must be at or below the Terminal's canonical starting directory
+both before any filesystem lookup and after resolving symlinks. A generator runs argv directly or a
+string through the Host user's shell. It uses the allowlisted environment if either the Terminal
+opened with that policy or the resolved cwd is inside a Review Checkout. It does not read exports
+from the live shell.
+
+A generator keeps at most 256 KiB of stdout and has a 1 s request deadline by default (5 s maximum),
+including cwd resolution and waiting for a replacement slot. The limits are two per Terminal and
+sixteen per Host, tracked separately for outstanding cwd lookups and generator keys. A timed-out
+filesystem lookup counts until the underlying operation returns. When the Terminal exits or closes,
+its generators are cancelled. The RPC still waits for the reaper's attempt at tree retirement (using
+a Job Object on Windows). An unconfirmed tree counts and blocks replacements while its Terminal is
+alive, until the reaper confirms retirement. Ending the Terminal releases that accounting without
+stopping the reaper.
+
+Successful results are cached by Terminal, cwd, script and effective environment policy for 2 s,
+with a 32-entry bound and no idle timer. When the cwd could change the environment policy, the
+Daemon resolves it before using the cache; otherwise a hit needs no filesystem lookup.
 
 ## Across Daemon restarts
 
@@ -25,7 +57,7 @@ The `Terminals` service and the `terminal.open/attach/attachBinary/input/resize/
 How the upgrade hand-off works (verified by `handoff.slow.test.ts` on macOS arm64, Debian arm64 (glibc) and Alpine arm64 (musl)):
 
 1. `open` notes the PTY **master fd** that `Bun.Terminal` opened: the lowest fd that was not open before the spawn and has a slave device (`ptsname`). Bun keeps a few dups of it; one is enough. `Bun.Terminal` does not expose its fd, hence the scan (1024 `fcntl` probes, synchronous with the spawn).
-2. The terminals register a `HandoffContributor` (`service/upgrade.ts`): at upgrade time they hand over `terminal:<id>` → master fd and shell pid (the shell stays our child: same PID), and write `~/.polaris/terminals-handoff.json` (ids, cwd, argv, size, slave device, exit states, base64 scrollback).
+2. The terminals register a `HandoffContributor` (`service/upgrade.ts`): at upgrade time they hand over `terminal:<id>` → master fd and shell pid (the shell stays our child: same PID), and write `~/.polaris/terminals-handoff.json` (ids, cwd, argv, environment policy, size, slave device, exit states, base64 scrollback).
 3. The new image finds `terminal:<id>` in the hand-off and **adopts** the fd: reads with `Bun.file(fd).stream()` (the fd is non-blocking; Bun's reader waits for readiness, while `fs.createReadStream` and `tty.ReadStream` fail with EAGAIN), writes with `writeSync` plus a retry queue on EAGAIN, and resizes with `stty -f/-F <slave> cols C rows R` (`ioctl(TIOCSWINSZ)` is variadic, which bun:ffi can't call correctly on Apple arm64). Bun doesn't know the adopted shell, so it is reaped with `waitpid` every 200 ms to get its exit code.
 
 Output read by the old image after the hand-off file is written (a few ms before the exec) is lost from the scrollback; Clients were disconnected by the exec anyway and see everything after it.

@@ -4,8 +4,16 @@
  *   resize and the exit code;
  * - a crash ends terminals cleanly: the next Daemon reports them ended.
  */
+import {
+  OSC_BEL,
+  OSC_PREFIX,
+  SHELL_NONCE_FIELD,
+  SHELL_PROMPT_OSC,
+  ShellIntegrationNonce,
+} from "@polaris/protocol";
 import { afterEach, beforeEach, describe, expect } from "bun:test";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
 import { Effect, Schema } from "effect";
@@ -25,7 +33,16 @@ let daemon: Subprocess | null = null;
 
 const previousHome = process.env.POLARIS_HOME;
 
+let started = 0;
+
+const timeline: Array<string> = [];
+
+const checkpoint = (step: string) =>
+  timeline.push(`${step} @${Math.round(performance.now() - started)}ms`);
+
 beforeEach(() => {
+  started = performance.now();
+  timeline.length = 0;
   home = newTempDir("polaris-term-up-");
   process.env.POLARIS_HOME = home;
 });
@@ -44,7 +61,7 @@ const socketPath = () => join(home, "daemon.sock");
 
 /** A request line for the fixture Daemon (see fixtures/terminal-daemon.ts). */
 interface FixtureRequest {
-  readonly op: "info" | "open" | "input" | "resize" | "read" | "list";
+  readonly op: "info" | "open" | "input" | "resize" | "read" | "list" | "environment" | "nonce";
   readonly id?: string;
   readonly cwd?: string;
   readonly text?: string;
@@ -65,38 +82,42 @@ const Listed = Schema.Array(
 
 const Ok = Schema.Literal("ok");
 
+const Nonce = Schema.NullOr(ShellIntegrationNonce);
+
+const redactNonce = (text: string) =>
+  text.replaceAll(/polaris-nonce=[0-9a-f]{32}/g, "polaris-nonce=<nonce>");
+
 /** One request to the fixture Daemon, its reply parsed with `reply`. */
 const call = <A>(request: FixtureRequest, reply: Schema.ConstraintDecoder<A>): Promise<A> =>
   new Promise((resolve, reject) => {
     const decode = Schema.decodeUnknownSync(Schema.fromJsonString(reply));
+    const socket = createConnection(socketPath());
     let buffered = "";
-    Bun.connect({
-      unix: socketPath(),
-      socket: {
-        open(socket) {
-          socket.write(`${JSON.stringify(request)}\n`);
-        },
-        data(socket, data) {
-          buffered += data.toString();
+    socket.setEncoding("utf8");
+    socket.setTimeout(5_000, () => {
+      socket.destroy(
+        new Error(
+          `${request.op}: no progress for 5s (${Buffer.byteLength(buffered)} reply bytes); ${timeline.join(", ")}`
+        )
+      );
+    });
+    socket.once("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.on("data", (chunk: string) => {
+      buffered += chunk;
+      const newline = buffered.indexOf("\n");
 
-          if (buffered.includes("\n")) {
-            try {
-              resolve(decode(buffered.slice(0, buffered.indexOf("\n"))));
-            } catch (error) {
-              reject(error);
-            }
+      if (newline < 0) return;
 
-            socket.end();
-          }
-        },
-        close() {
-          reject(new Error("closed before answering"));
-        },
-        connectError(_socket, error) {
-          reject(error);
-        },
-      },
-    }).catch(reject);
+      try {
+        resolve(decode(buffered.slice(0, newline)));
+      } catch (error) {
+        reject(error);
+      }
+
+      socket.end();
+    });
+    socket.once("error", reject);
+    socket.once("close", () => reject(new Error(`${request.op}: closed before answering`)));
   });
 
 const waitFor = async (condition: () => boolean | Promise<boolean>, timeoutMs = 10_000) => {
@@ -108,22 +129,30 @@ const waitFor = async (condition: () => boolean | Promise<boolean>, timeoutMs = 
   }
 };
 
-const readUntil = async (id: string, needle: string | RegExp) => {
+const readUntil = async (id: string, needle: string | RegExp, from = 0) => {
   let text = "";
   await waitFor(async () => {
     text = await call({ op: "read", id }, Schema.String);
 
-    return needle instanceof RegExp ? needle.test(text) : text.includes(needle);
-  }).catch(() => {
-    throw new Error(`timed out waiting for ${needle}; got ${JSON.stringify(text)}`);
+    return needle instanceof RegExp ? needle.test(text.slice(from)) : text.includes(needle, from);
+  }).catch((cause) => {
+    throw new Error(
+      `waiting for ${redactNonce(String(needle))}; last replay tail: ${JSON.stringify(redactNonce(text).slice(-512))}; ${timeline.join(", ")}`,
+      { cause }
+    );
   });
 
   return text;
 };
 
-const start = async (version: string) => {
+const start = async (version: string, shell?: string) => {
   daemon = Bun.spawn([process.execPath, fixture, "--as", version], {
-    env: { ...process.env, POLARIS_HOME: home },
+    env: {
+      ...process.env,
+      POLARIS_HOME: home,
+      POLARIS_TEST_TERMINAL_SHELL: shell,
+      ZDOTDIR: home,
+    },
     stdio: ["ignore", "inherit", "inherit"],
   });
   await waitFor(() => existsSync(socketPath()) && runningDaemonPid() !== null);
@@ -137,12 +166,26 @@ const start = async (version: string) => {
 
 describe("terminals across Daemon restarts", () => {
   posixTest("execve, which Windows upgrades don't use (ADR 0060)")(
-    "an execve upgrade keeps the shell, its scrollback, input, resize and exit code",
+    "an execve upgrade keeps the shell, its environment policy, scrollback, input, resize and exit code",
     async () => {
-      await start("1.0.0");
+      const zsh = Bun.which("zsh");
+      await start("1.0.0", zsh ?? undefined);
+      checkpoint("Daemon ready");
       const id = await call({ op: "open", cwd: home }, Schema.String);
+
+      const nonce = await call({ op: "nonce", id }, Nonce);
+
+      const mark = (kind: "B" | "C") =>
+        `${OSC_PREFIX}${SHELL_PROMPT_OSC};${kind}${SHELL_NONCE_FIELD}${nonce}${OSC_BEL}`;
+
+      if (zsh !== null) {
+        expect(nonce !== null).toBe(true);
+        await readUntil(id, mark("B"));
+      }
+
       await call({ op: "input", id, text: "X=kept; echo ready-$$\n" }, Ok);
       const before = await readUntil(id, /ready-\d+/);
+      checkpoint("shell ready");
       const shellPid = before.match(/ready-(\d+)/)![1];
 
       const next = join(home, "polaris-2.0.0");
@@ -161,21 +204,37 @@ exec "${process.execPath}" "${fixture}" --as 2.0.0
         )
       );
 
+      checkpoint("upgrade returned");
       expect(status).toMatchObject({ state: "done", pid: daemon!.pid });
       expect(await call({ op: "info" }, Info)).toMatchObject({ version: "2.0.0", adopted: true });
+
+      expect(await call({ op: "environment", id }, Schema.String)).toBe("user");
+      expect((await call({ op: "nonce", id }, Nonce)) === nonce).toBe(true);
 
       // Same terminal id, scrollback replayed, same shell with its variables.
       expect(await call({ op: "read", id }, Schema.String)).toContain(`ready-${shellPid}`);
       await call({ op: "input", id, text: "echo $X-after-$$\n" }, Ok);
-      await readUntil(id, `kept-after-${shellPid}`);
+      const after = await readUntil(id, `kept-after-${shellPid}`);
 
+      if (zsh !== null) {
+        const commandOutput = `${mark("C")}kept-after-${shellPid}`;
+        expect(after.includes(commandOutput)).toBe(true);
+        await readUntil(id, mark("B"), after.indexOf(commandOutput) + commandOutput.length);
+      }
+
+      checkpoint("post-upgrade input replayed");
       await call({ op: "resize", id, cols: 100, rows: 40 }, Ok);
       await Bun.sleep(200); // the adopted PTY resizes through stty
       await call({ op: "input", id, text: "stty size\n" }, Ok);
       await readUntil(id, "40 100");
 
-      await call({ op: "input", id, text: "exit 3\n" }, Ok);
-      await readUntil(id, "<exit 3>");
+      checkpoint("resize verified");
+
+      // The final replay must survive a short socket write, including its trailing exit marker.
+      await call({ op: "input", id, text: "printf '%65536s' ''; exit 3\n" }, Ok);
+      checkpoint("exit input acknowledged");
+      const final = await readUntil(id, "<exit 3>");
+      expect(final.includes(" ".repeat(65_536))).toBe(true);
       const list = await call({ op: "list" }, Listed);
       expect(list.find((t) => t.id === id)).toMatchObject({ exit: { code: 3 }, endedBy: "exit" });
     },

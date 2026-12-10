@@ -32,6 +32,7 @@ export type SettingsSection =
   | "sessions"
   | "workspaces"
   | "editor"
+  | "terminal"
   | "traces"
   | "telemetry"
   | "memory"

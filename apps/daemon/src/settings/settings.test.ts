@@ -61,6 +61,17 @@ test("CodexBar auto-detection is the default and can be disabled on this Host", 
   expect(hostSettings(path).get("usage.codexbar").value).toBeNull();
 });
 
+test("Shell Integration defaults on and can be disabled on one Host", () => {
+  const { store, path } = fixture();
+  const other = fixture().store;
+  const key = "terminal.shellIntegration";
+
+  expect(store.get(key)).toMatchObject({ value: true, overridden: false, userOnly: true });
+  store.set(key, false);
+  expect(hostSettings(path).get(key)).toMatchObject({ value: false, overridden: true });
+  expect(other.get(key).value).toBe(true);
+});
+
 test("shared memory defaults off and only an enrolled Desktop App can opt in", async () => {
   const { path, store } = fixture();
   const key = SHARED_MEMORY_ENABLED_KEY;

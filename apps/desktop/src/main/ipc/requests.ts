@@ -373,6 +373,7 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
         sessions: sessionPrefsOf(settings),
         version: ctx.appVersion,
         developmentBuild: ctx.developmentBuild,
+        commandCompletion: settings.commandCompletionEnabled ?? true,
         welcomeSeen: settings.welcomeSeen ?? false,
         hosts: (settings.hosts ?? []).map((h) => ({
           alias: h.alias,
@@ -642,6 +643,16 @@ export const requestHandlers = (ctx: RequestContext): Handlers => ({
     onLive(hostKey, (s) => s.client["terminal.resize"](payload)).pipe(done),
   "terminal.close": ({ hostKey, ...payload }) =>
     onLive(hostKey, (s) => s.client["terminal.close"](payload)).pipe(done),
+  "terminal.completionGenerate": ({ hostKey, ...payload }) =>
+    onLive(hostKey, (s) => s.client["terminal.completionGenerate"](payload)),
+  "terminal.shellIntegration": ({ hostKey }) =>
+    onLive(hostKey, (s) =>
+      s.client["settings.get"]({ key: "terminal.shellIntegration", scope: "host" })
+    ).pipe(Effect.map(({ value }) => (Schema.is(Schema.Boolean)(value) ? value : null))),
+  "terminal.setShellIntegration": ({ hostKey, enabled }) =>
+    onLive(hostKey, (s) =>
+      s.client["settings.set"]({ key: "terminal.shellIntegration", scope: "host", value: enabled })
+    ).pipe(done),
   "attachments.stage": ({ hostKey, bytes, ...payload }) =>
     onHost(hostKey, (c) =>
       c.withBlob(bytes, (blobId, s) => s.client["attachments.stage"]({ ...payload, blobId }))

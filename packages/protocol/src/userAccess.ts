@@ -272,6 +272,7 @@ export const USER_RPCS = {
   "terminal.attach": "any",
   "terminal.attachBinary": "any",
   "terminal.input": "user",
+  "terminal.completionGenerate": "user",
   "terminal.resize": "user",
   "terminal.close": "user",
   "constellation.answer": "user",

@@ -57,6 +57,7 @@ const terminalDefaults = TerminalRpcs.toLayer({
     Stream.fail(new NotFound({ what: "terminal", id: terminalId })),
   "terminal.input": ({ terminalId }) =>
     Effect.fail(new NotFound({ what: "terminal", id: terminalId })),
+  "terminal.completionGenerate": unsupported("terminal.completion"),
   "terminal.resize": ({ terminalId }) =>
     Effect.fail(new NotFound({ what: "terminal", id: terminalId })),
   "terminal.close": ({ terminalId }) =>

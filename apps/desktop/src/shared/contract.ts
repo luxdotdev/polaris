@@ -445,6 +445,17 @@ export const RequestInputs = {
   "terminal.input": onHost({ terminalId: TerminalId, data: Schema.Uint8Array }),
   "terminal.resize": onHost({ terminalId: TerminalId, cols: Schema.Int, rows: Schema.Int }),
   "terminal.close": onHost({ terminalId: TerminalId }),
+  /** A Command Completion generator on the Host (capability `terminal.completion`, ADR 0144). */
+  "terminal.completionGenerate": onHost({
+    terminalId: TerminalId,
+    cwd: Schema.String,
+    script: Schema.Union([Schema.Array(Schema.String), Schema.String]),
+    timeoutMs: Schema.optionalKey(Schema.Int),
+    cacheKey: Schema.optionalKey(Schema.String),
+  }),
+  /** The Host's `terminal.shellIntegration` setting; null when its Daemon doesn't have it. */
+  "terminal.shellIntegration": onHost({}),
+  "terminal.setShellIntegration": onHost({ enabled: Schema.Boolean }),
   /** Pasted or dropped bytes: sent as a blob, then staged, on one connection. */
   "attachments.stage": onHost({
     sessionId: Schema.NullOr(SessionId),

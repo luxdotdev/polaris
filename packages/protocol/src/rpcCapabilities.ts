@@ -242,6 +242,7 @@ export const RPC_CAPABILITIES = {
   "terminal.attach": terminal,
   "terminal.attachBinary": "terminal.binary",
   "terminal.input": terminal,
+  "terminal.completionGenerate": "terminal.completion",
   "terminal.resize": terminal,
   "terminal.close": terminal,
   "data.schemaDiff": "data.schemaDiff",
