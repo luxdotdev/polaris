@@ -192,20 +192,24 @@ const make = (options: AsidesOptions & AsideSeams) =>
      * text is sealed first, so a delta lands in the answer or is dropped; `decide` only reads it.
      */
     const end = (sessionId: SessionId, entryId: AsideEntryId, ending: Ending) =>
-      Effect.gen(function* () {
-        const endedAt = yield* now;
-        const written = answering.seal(sessionId, entryId);
+      // Sealed means committed: a cancelled Stop would drop text from an answer that goes on, and
+      // a commit cancelled mid-batch is still written, so undoing the seal can't be told apart.
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const endedAt = yield* now;
+          const written = answering.seal(sessionId, entryId);
 
-        // A failed batch decides each command again (EventStore's writeBatch), so this stays pure.
-        yield* record((model) => {
-          const aside = stillAnswering(model, sessionId, entryId);
+          // A failed batch decides each command again (EventStore's writeBatch), so this stays pure.
+          yield* record((model) => {
+            const aside = stillAnswering(model, sessionId, entryId);
 
-          return aside === undefined
-            ? []
-            : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, written, endedAt)];
-        });
-        answering.end(sessionId, entryId);
-      });
+            return aside === undefined
+              ? []
+              : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, written, endedAt)];
+          });
+          answering.end(sessionId, entryId);
+        })
+      );
 
     /** The Harness that answers this session's Asides now, or null. */
     const answererOf = (session: SessionRecord["session"]) =>
@@ -431,18 +435,21 @@ const make = (options: AsidesOptions & AsideSeams) =>
      * event is recorded first, and the runner is ended and reaped behind it.
      */
     const stopEntry = (sessionId: SessionId, entryId: AsideEntryId) =>
-      Effect.gen(function* () {
-        const current = answering.current(sessionId);
-        const mine = current?.entryId === entryId;
+      // A cancelled Stop whose ending is recorded still ends its runner.
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const current = answering.current(sessionId);
+          const mine = current?.entryId === entryId;
 
-        yield* end(sessionId, entryId, { kind: "stopped" });
+          yield* end(sessionId, entryId, { kind: "stopped" });
 
-        if (!mine) return;
-        const fiber = Option.getOrUndefined(FiberMap.getUnsafe(running, entryId));
+          if (!mine) return;
+          const fiber = Option.getOrUndefined(FiberMap.getUnsafe(running, entryId));
 
-        // Interrupted without waiting; it stays in the map until its runner is reaped.
-        fiber?.interruptUnsafe();
-      });
+          // Interrupted without waiting; it stays in the map until its runner is reaped.
+          fiber?.interruptUnsafe();
+        })
+      );
 
     const stop = Effect.fn("aside.stop")(function* (sessionId: SessionId, entryId: AsideEntryId) {
       if (!(yield* store.model).sessions.has(sessionId)) return yield* notFound(sessionId);

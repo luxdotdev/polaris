@@ -123,6 +123,8 @@ export interface WorldOptions {
   readonly silence?: Duration.Input;
   /** Runs right after each live subscription opens, before its stream reads anything else. */
   readonly afterSubscribe?: () => Effect.Effect<void>;
+  /** Runs as each commit is called, before it is queued. */
+  readonly beforeCommit?: () => void;
   /** Runs after each commit, before its caller goes on. */
   readonly afterCommit?: () => Effect.Effect<void>;
   /** When true for a commit, its `decide` runs once and is dropped first, as in a failed batch. */
@@ -154,10 +156,14 @@ export const world = (options: WorldOptions): Layer.Layer<World> => {
       ...store,
       subscribe: (o) => Effect.tap(store.subscribe(o), hook ?? (() => Effect.void)),
       commit: (o) =>
-        Effect.tap(
-          retried(store, o, options.failFirstBatch?.() === true),
-          options.afterCommit ?? (() => Effect.void)
-        ),
+        Effect.suspend(() => {
+          options.beforeCommit?.();
+
+          return Effect.tap(
+            retried(store, o, options.failFirstBatch?.() === true),
+            options.afterCommit ?? (() => Effect.void)
+          );
+        }),
     }),
   }).pipe(Layer.provideMerge(AsideAnswering.layer));
 
