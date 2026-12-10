@@ -181,7 +181,7 @@ propTest(
   })
 );
 
-test.failing("known bug: chord-trailing-plus-throws", () => {
+test('a trailing or bare "+" parses as the Equal key', () => {
   expect(parseChord("CmdOrCtrl++").code, "trailing-plus-parses").toBe("Equal");
   expect(parseChord("+").code, "bare-plus-parses").toBe("Equal");
 });

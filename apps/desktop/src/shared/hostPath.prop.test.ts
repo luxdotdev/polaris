@@ -16,12 +16,19 @@ const posixDir = gen.oneOf(
 
 const winDrive = gen.constantFrom("C:", "c:", "D:");
 
-// Backslash-spelled Windows dirs; forward-slash Windows dirs fail `pathWithin` (known bug below).
+// Windows dirs spelled with backslashes, forward slashes, or both.
 const windowsDir = gen.oneOf(
   gen.tuple(winDrive, gen.constantFrom("", "\\", "/")).map(([d, s]) => `${d}${s}`),
   gen
     .tuple(winDrive, gen.array(SEG, { minLength: 1, maxLength: 3 }), gen.constantFrom("", "\\"))
     .map(([drive, parts, tail]) => `${drive}\\${parts.join("\\")}${tail}`),
+  gen
+    .tuple(
+      winDrive,
+      gen.array(SEG, { minLength: 1, maxLength: 3 }),
+      gen.constantFrom("", "/", "\\")
+    )
+    .map(([drive, parts, tail]) => `${drive}/${parts.join("/")}${tail}`),
   gen
     .tuple(gen.array(SEG, { minLength: 2, maxLength: 4 }), gen.constantFrom("", "\\"))
     .map(([parts, tail]) => `\\\\${parts.join("\\")}${tail}`)
@@ -77,6 +84,6 @@ propTest(
   )
 );
 
-test.failing("known bug: hostpath-windows-forward-slash-dir", () => {
+test("a forward-slash Windows dir contains what joinPath puts under it", () => {
   expect(pathWithin(joinPath("C:/a", "a"), "C:/a"), "pathWithin-inverts-joinPath").toBe("a");
 });
