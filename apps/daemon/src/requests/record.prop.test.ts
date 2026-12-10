@@ -1,0 +1,231 @@
+import { expect, test } from "bun:test";
+import { RequestAuth, type AdHocRequest } from "@polaris/protocol";
+import { gen, property } from "@anomaly/tear/pbt";
+import { propTest } from "@anomaly/tear/pbt/bun";
+import { Result } from "effect";
+import { MASK, maskSecrets, resolveRequest, type VariableSources } from "./format/variables.ts";
+import { masker, sendRecord, type SendFacts } from "./record.ts";
+
+const secretChar = gen.constantFrom("a", "b", "Z", "1", "9", "/", "+", " ", "!", "&", "=", "?");
+
+const secret = gen
+  .array(secretChar, { minLength: 6, maxLength: 10 })
+  .map((cs) => `s3c_${cs.join("")}`);
+
+const secretPair = gen
+  .tuple(secret, gen.array(secretChar, { minLength: 1, maxLength: 5 }))
+  .map(([short, tail]) => [short, `${short}${tail.join("")}`] as const);
+
+const sensitiveHeaderName = gen.constantFrom(
+  "Authorization",
+  "Cookie",
+  "X-Api-Key",
+  "X-Auth-Token",
+  "X-Secret",
+  "Proxy-Authorization"
+);
+
+const safePlacement = gen.constantFrom(
+  "url",
+  "reqHeaderValue",
+  "reqBody",
+  "resHeaderValue",
+  "resBody",
+  "errorMessage"
+);
+
+const baseFacts = (): SendFacts => ({
+  id: "send-1",
+  checkout: "/repo",
+  ref: null,
+  method: "POST",
+  url: "https://api.test/items",
+  headers: [{ name: "Accept", value: "application/json" }],
+  body: "{}",
+  response: {
+    status: 200,
+    statusText: "OK",
+    headers: [{ name: "Content-Type", value: "application/json" }],
+    body: "{}",
+    bytes: 2,
+    truncated: false,
+  },
+  outcome: "ok",
+  errorMessage: "ok",
+  traceId: null,
+  startedAt: new Date("2026-12-01T00:00:00.000Z"),
+  durationMs: 5,
+  by: { kind: "user" },
+});
+
+const placeInFacts = (facts: SendFacts, place: string, value: string): SendFacts => {
+  switch (place) {
+    case "url":
+      return { ...facts, url: `https://api.test/p/${value}?q=${value}` };
+    case "reqHeaderValue":
+      return { ...facts, headers: [{ name: "X-Trace", value: `v=${value}` }] };
+    case "reqBody":
+      return { ...facts, body: `payload=${value}` };
+    case "resHeaderValue":
+      return {
+        ...facts,
+        response: { ...facts.response!, headers: [{ name: "X-Echo", value }] },
+      };
+    case "resBody":
+      return { ...facts, response: { ...facts.response!, body: `echo=${value}` } };
+    default:
+      return { ...facts, errorMessage: `failed: ${value}` };
+  }
+};
+
+propTest(
+  "sendRecord masks raw overlapping secrets across masked fields",
+  property(secretPair, safePlacement, ([short, long], place) => {
+    const facts = placeInFacts(baseFacts(), place, long);
+    const record = sendRecord(facts, masker([short, long]));
+    const serialized = JSON.stringify(record);
+
+    expect(serialized.includes(long), `no-long-secret:${place}`).toBe(false);
+    expect(serialized.includes(short), `no-short-secret:${place}`).toBe(false);
+
+    if (place === "reqBody")
+      expect(record.requestBody, "exact-reqBody-masked").toBe(`payload=${MASK}`);
+    else if (place === "resBody")
+      expect(record.responseBody, "exact-resBody-masked").toBe(`echo=${MASK}`);
+    else if (place === "reqHeaderValue")
+      expect(record.requestHeaders[0]?.value, "exact-reqHeader-masked").toBe(`v=${MASK}`);
+    else if (place === "resHeaderValue")
+      expect(record.responseHeaders[0]?.value, "exact-resHeader-masked").toBe(MASK);
+    else if (place === "url")
+      expect(record.url, "exact-url-masked").toBe(`https://api.test/p/${MASK}?q=${MASK}`);
+    else expect(record.errorMessage, "exact-error-masked").toBe(`failed: ${MASK}`);
+  })
+);
+
+propTest(
+  "sendRecord masks sensitive header values and URL credentials even without known secrets",
+  property(sensitiveHeaderName, secret, (headerName, value) => {
+    const cleanToken = value.replace(/[^a-zA-Z0-9_-]/g, "a");
+
+    const facts: SendFacts = {
+      ...baseFacts(),
+      url: `https://ops:${cleanToken}@api.test/items?token=${cleanToken}`,
+      headers: [{ name: headerName, value }],
+      response: {
+        ...baseFacts().response!,
+        headers: [{ name: headerName, value }],
+      },
+    };
+
+    const record = sendRecord(facts, masker([]));
+    const serialized = JSON.stringify(record);
+
+    expect(serialized.includes(cleanToken), "url-creds-redacted").toBe(false);
+    expect(record.requestHeaders[0]?.value, "req-sensitive-header-masked").toBe(MASK);
+    expect(record.responseHeaders[0]?.value, "res-sensitive-header-masked").toBe(MASK);
+  })
+);
+
+propTest(
+  "maskSecrets is idempotent and resolveRequest marks transitive secrets",
+  property(secret, gen.constantFrom("private", "dotenv"), (s, sourceKind) => {
+    const sources: VariableSources = {
+      file: { derived: `prefix-${sourceKind === "private" ? "{{sec}}" : "{{$dotenv SEC}}"}` },
+      public: { pub: "visible" },
+      private: sourceKind === "private" ? { sec: s } : {},
+      dotenv: sourceKind === "dotenv" ? { SEC: s } : {},
+    };
+
+    const req: AdHocRequest = {
+      method: "POST",
+      url: "https://api.test/{{pub}}",
+      headers: [{ name: "X-Derived", value: "{{derived}}" }],
+      body: "{{derived}}",
+      auth: RequestAuth.cases.Bearer.make({ token: "{{derived}}" }),
+    };
+
+    const resolved = resolveRequest(req, sources);
+
+    expect(Result.isSuccess(resolved), "resolve-succeeds").toBe(true);
+
+    if (Result.isFailure(resolved)) return;
+
+    const { variables, secrets } = resolved.success;
+    const derivedRecord = variables.find((v) => v.name === "derived");
+
+    expect(derivedRecord?.masked, "derived-marked-masked").toBe(true);
+    expect(derivedRecord?.value, "derived-value-omitted").toBeUndefined();
+    expect(secrets.includes(s), "leaf-secret-collected").toBe(true);
+    expect(secrets.includes(`prefix-${s}`), "derived-secret-collected").toBe(true);
+
+    const once = maskSecrets(`a prefix-${s} b ${s}`, secrets);
+
+    expect(once.includes(s), "masked-removes-secret").toBe(false);
+    expect(maskSecrets(once, secrets), "maskSecrets-idempotent").toBe(once);
+  })
+);
+
+test.failing("known bug: record-percent-encoded-secret-leaked", () => {
+  // apps/daemon/src/requests/format/variables.ts:249-253, record.ts:22-34 — maskSecrets only matches raw strings.
+  const s = "s3c/a+b!1";
+  const encoded = encodeURIComponent(s);
+
+  const record = sendRecord(
+    {
+      ...baseFacts(),
+      url: `https://api.test/items/${encoded}?q=${encoded}`,
+      body: `k=${encoded}`,
+    },
+    masker([s])
+  );
+
+  expect(JSON.stringify(record).includes(encoded), "no-percent-encoded-secret").toBe(false);
+});
+
+test.failing("known bug: record-base64-secret-leaked", () => {
+  // apps/daemon/src/requests/format/variables.ts:249-253, record.ts:22-34 — maskSecrets does not mask base64 forms.
+  const s = "s3c_hunter2";
+  const b64 = Buffer.from(s, "utf8").toString("base64");
+
+  const record = sendRecord(
+    {
+      ...baseFacts(),
+      headers: [{ name: "X-Debug", value: b64 }],
+      body: b64,
+      response: { ...baseFacts().response!, body: b64 },
+    },
+    masker([s])
+  );
+
+  expect(JSON.stringify(record).includes(b64), "no-base64-secret").toBe(false);
+});
+
+test.failing("known bug: record-header-name-secret-leaked", () => {
+  // apps/daemon/src/requests/record.ts:28-32, variables.ts:223 — header.name is resolved but never masked.
+  const s = "s3c_aaaaaa";
+
+  const record = sendRecord(
+    {
+      ...baseFacts(),
+      headers: [{ name: `X-${s}`, value: "1" }],
+    },
+    masker([s])
+  );
+
+  expect(JSON.stringify(record).includes(s), "no-secret-in-header-name").toBe(false);
+});
+
+test.failing("known bug: record-status-text-secret-leaked", () => {
+  // apps/daemon/src/requests/record.ts:66 — response.statusText is stored without mask.text.
+  const s = "s3c_aaaaaa";
+
+  const record = sendRecord(
+    {
+      ...baseFacts(),
+      response: { ...baseFacts().response!, statusText: `Bad ${s}` },
+    },
+    masker([s])
+  );
+
+  expect(JSON.stringify(record).includes(s), "no-secret-in-status-text").toBe(false);
+});
