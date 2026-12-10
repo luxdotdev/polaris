@@ -282,6 +282,91 @@ describe("accepting writes one accept request (ADR 0143)", () => {
     expect(h.key("Tab").taken).toBe(true);
     expect(h.requests()).toEqual([{ expected: "che", replacement: "checkout", separator: true }]);
   });
+
+  test("Enter and Tab never leak to the PTY when a frame is pending", () => {
+    let reading: PromptReading = {
+      atPrompt: true,
+      line: "git che",
+      cursor: 7,
+      anchor: { col: 9, row: 3 },
+    };
+
+    const frames: Array<() => void> = [];
+    const written: Array<string> = [];
+
+    const completion = createCompletion({
+      terminalId: "t-pending-frame",
+      reading: () => reading,
+      nonce: () => NONCE,
+      write: (text) => written.push(text),
+      frame: (fn) => frames.push(fn),
+      setTimer: () => () => undefined,
+    });
+
+    const flush = () => {
+      for (const fn of frames.splice(0)) fn();
+    };
+
+    const key = (k: string) => {
+      let prevented = false;
+
+      const taken = completion.handleKey({
+        key: k,
+        type: "keydown",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        preventDefault: () => {
+          prevented = true;
+        },
+      });
+
+      return { taken, prevented };
+    };
+
+    completion.setEnabled(true);
+    completion.announceAccept();
+    completion.changed();
+    flush();
+    expect(completion.view().open).toBe(true);
+
+    // A scroll/no-op queues a frame while the reading still matches: flush and accept.
+    completion.changed();
+    expect(frames).toHaveLength(1);
+    expect(key("Enter")).toEqual({ taken: true, prevented: true });
+    expect(written).toHaveLength(1);
+    expect(decodeShellAcceptRequest(written[0]!, NONCE)).toEqual({
+      expected: "git che",
+      replacement: "git checkout",
+      separator: true,
+    });
+
+    // Stale queued callback must not resurrect or double-run anything.
+    flush();
+    expect(completion.view().open).toBe(false);
+
+    // An echo changes the line while a frame is pending: swallow the key and refresh.
+    reading = { atPrompt: true, line: "git chec", cursor: 8, anchor: { col: 10, row: 3 } };
+    completion.changed();
+    flush();
+    expect(completion.view().open).toBe(true);
+
+    reading = { atPrompt: true, line: "git ch", cursor: 6, anchor: { col: 8, row: 3 } };
+    completion.changed();
+    expect(frames).toHaveLength(1);
+    expect(key("Enter")).toEqual({ taken: true, prevented: true });
+    expect(written).toHaveLength(1);
+    expect(completion.view().open).toBe(true);
+
+    // Same for Tab when a pending frame's reading changed.
+    reading = { atPrompt: true, line: "git che", cursor: 7, anchor: { col: 9, row: 3 } };
+    completion.changed();
+    expect(key("Tab")).toEqual({ taken: true, prevented: true });
+    expect(written).toHaveLength(1);
+    expect(completion.view().open).toBe(true);
+  });
 });
 
 describe("the window for accept requests", () => {
@@ -638,6 +723,82 @@ describe("Host generators", () => {
 
     expect(h.generated).toEqual([]);
     expect(h.completion.view().open).toBe(true);
+  });
+
+  test.each(["bash5", "fish3", "fish3-b-only"] as const)(
+    "accept redraw (%s) keeps Host generators enabled for subsequent typing",
+    async (mode) => {
+      const h = harness({ generators: true });
+
+      h.prompt();
+      h.completion.noteKeystroke();
+      h.completion.noteInput("git che");
+      h.show("git che");
+      expect(h.key("Tab").taken).toBe(true);
+
+      // Simulate an erase chunk before the shell re-emits its prompt marks.
+      h.show("");
+
+      if (mode === "fish3") h.completion.announceAccept();
+
+      if (mode !== "fish3-b-only") h.completion.promptBoundary("promptStart", true);
+      h.completion.promptBoundary("inputStart", true);
+      h.show("git checkout ");
+
+      h.completion.noteKeystroke();
+      h.completion.noteInput("m");
+      h.show("git checkout m");
+      h.completion.noteKeystroke();
+      h.completion.noteInput("a");
+      h.show("git checkout ma");
+      h.advance(GENERATOR_DEBOUNCE_MS);
+      await Bun.sleep(0);
+      await Bun.sleep(0);
+
+      expect(h.generated.length).toBeGreaterThan(0);
+      expect(h.names()).toContain("main");
+    }
+  );
+
+  test("accepting a background-written line and redrawing still blocks Host generators", async () => {
+    const h = harness({ generators: true });
+
+    h.prompt();
+    h.show("git che");
+    expect(h.key("Tab").taken).toBe(true);
+    h.completion.promptBoundary("promptStart", true);
+    h.completion.promptBoundary("inputStart", true);
+    h.show("git checkout ");
+
+    h.completion.noteKeystroke();
+    h.completion.noteInput("ma");
+    h.show("git checkout ma");
+    h.advance(GENERATOR_DEBOUNCE_MS);
+    await Bun.sleep(0);
+    await Bun.sleep(0);
+
+    expect(h.generated).toEqual([]);
+  });
+
+  test("Ctrl+C after an accept resets authorship before the next prompt", async () => {
+    const h = harness({ generators: true });
+
+    h.prompt();
+    h.completion.noteKeystroke();
+    h.completion.noteInput("git che");
+    h.show("git che");
+    expect(h.key("Tab").taken).toBe(true);
+
+    h.completion.noteInput("\x03");
+    h.completion.announceAccept();
+    h.completion.promptBoundary("promptStart", true);
+    h.completion.promptBoundary("inputStart", true);
+    h.show("git checkout ma");
+    h.advance(GENERATOR_DEBOUNCE_MS);
+    await Bun.sleep(0);
+    await Bun.sleep(0);
+
+    expect(h.generated).toEqual([]);
   });
 });
 

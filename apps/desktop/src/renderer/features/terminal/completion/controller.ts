@@ -86,6 +86,9 @@ type KeyEventLike = KeyLike & {
 
 const submits = (data: string) => data.includes("\r") || data.includes("\n");
 
+const interrupts = (data: string) =>
+  submits(data) || data.includes("\x03") || data.includes("\x04") || data.includes("\x0f");
+
 /** Whether completion applies: a command is named and part of the current word is typed. */
 const wantsCompletion = (line: string, cursor: number) => {
   const tokenized = tokenize(line, cursor);
@@ -118,17 +121,42 @@ const createAuthorship = () => {
   let origin: "unknown" | "signedPrompt" | "userInput" = "unknown";
   let seen: { text: string; cursor: number } | null = null;
   let credit = 0;
+  let acceptRedraw: "idle" | "waiting" | "inPrompt" = "idle";
+
+  const reset = (signed: boolean) => {
+    origin = signed ? "signedPrompt" : "unknown";
+    seen = signed ? { text: "", cursor: 0 } : null;
+    credit = 0;
+    acceptRedraw = "idle";
+  };
 
   return {
     userAuthored: () => origin === "userInput",
-    reset(signed: boolean) {
-      origin = signed ? "signedPrompt" : "unknown";
-      seen = signed ? { text: "", cursor: 0 } : null;
-      credit = 0;
+    reset,
+    boundary(kind: "commandStart" | "promptStart" | "inputStart", authenticated: boolean) {
+      if (authenticated && kind === "promptStart" && acceptRedraw === "waiting") {
+        acceptRedraw = "inPrompt";
+
+        return;
+      }
+
+      if (authenticated && kind === "inputStart" && acceptRedraw !== "idle") {
+        acceptRedraw = "idle";
+        seen = { text: "", cursor: 0 };
+
+        return;
+      }
+
+      reset(authenticated && kind === "inputStart");
     },
     observe(caret: { text: string; cursor: number }) {
       if (seen !== null && seen.text === caret.text && seen.cursor === caret.cursor) return;
       seen = caret;
+
+      // A shell clearing the line before re-emitting 133;A/B isn't the accepted text yet.
+      if (acceptRedraw === "waiting" && caret.text === "" && caret.cursor === 0) return;
+
+      acceptRedraw = "idle";
 
       if (credit > 0) credit--;
       else origin = "unknown";
@@ -138,7 +166,15 @@ const createAuthorship = () => {
       // Text already on the signed prompt before the first key isn't the user's.
       origin = reading.atPrompt && reading.line === "" ? "userInput" : "unknown";
     },
+    accept() {
+      credit++;
+
+      if (origin === "userInput") acceptRedraw = "waiting";
+    },
     input: () => credit++,
+    cancelAcceptRedraw: () => {
+      acceptRedraw = "idle";
+    },
   };
 };
 
@@ -158,6 +194,7 @@ export const createCompletion = (deps: CompletionDeps) => {
   /** Suspended for a reattach: replayed announcements don't count until the replay is parsed. */
   let suspended = false;
   let framePending = false;
+  let frameToken = 0;
   let cancelTimer: (() => void) | null = null;
   let inFlight: AbortController | null = null;
   let swallowing: string | null = null;
@@ -205,17 +242,24 @@ export const createCompletion = (deps: CompletionDeps) => {
     });
   };
 
-  /** The prompt still reads as `current` did. */
-  const unchanged = (current: Line) => {
+  const sameLine = (a: Line | null, b: Line) =>
+    a !== null && a.text === b.text && a.cursor === b.cursor;
+
+  /** The prompt still reads as `current` did (ignoring whether a frame is pending). */
+  const readingMatches = (current: Line) => {
     const reading = deps.reading();
 
     return (
-      !framePending &&
+      !betweenPrompts &&
       reading.atPrompt &&
+      reading.anchor !== null &&
       reading.line === current.text &&
       utf16Index(reading.line, reading.cursor) === current.cursor
     );
   };
+
+  /** The prompt still reads as `current` did and no unread change is queued. */
+  const unchanged = (current: Line) => !framePending && readingMatches(current);
 
   const runAsync = (current: Line, ticket: number) => {
     const runGenerator = config.runGenerator;
@@ -289,7 +333,7 @@ export const createCompletion = (deps: CompletionDeps) => {
   ) => {
     // Any C, even one a program printed, closes the window for accept requests (ADR 0143).
     if (kind === "commandStart") acceptReady = false;
-    authorship.reset(authenticated && kind === "inputStart");
+    authorship.boundary(kind, authenticated);
     leavePrompt();
     betweenPrompts = kind !== "inputStart";
   };
@@ -330,11 +374,21 @@ export const createCompletion = (deps: CompletionDeps) => {
     completeLine(line);
   };
 
+  const flushFrame = () => {
+    if (!framePending) return;
+    framePending = false;
+    frameToken++;
+    recompute();
+  };
+
   /** Called on every write and cursor move; reads at most once a frame. */
   const changed = () => {
     if (framePending) return;
     framePending = true;
+    const token = ++frameToken;
+
     deps.frame(() => {
+      if (token !== frameToken) return;
       framePending = false;
       recompute();
     });
@@ -366,18 +420,23 @@ export const createCompletion = (deps: CompletionDeps) => {
    */
   const accept = (index: number, rendered = view) => {
     if (line === null || rendered !== view || !view.open) return false;
+    const current = line;
+    const item = view.items[index];
+    const flushed = framePending;
 
-    if (!unchanged(line)) {
-      changed();
+    if (flushed) flushFrame();
+
+    if (!sameLine(line, current) || !readingMatches(current)) {
+      if (!flushed) recompute();
 
       return false;
     }
 
-    const bytes = requestFor(view.items[index]);
+    const bytes = requestFor(item);
 
     if (bytes === null) return false;
     // The shell's redraw of the edit is the user's doing.
-    authorship.input();
+    authorship.accept();
     deps.write(bytes);
     dismiss();
 
@@ -444,7 +503,7 @@ export const createCompletion = (deps: CompletionDeps) => {
         select((view.selected + action.by + view.items.length) % view.items.length);
         break;
       case "accept":
-        if (!accept(view.selected)) return false;
+        accept(view.selected);
         held.add(event.key);
         break;
       case "close":
@@ -490,6 +549,8 @@ export const createCompletion = (deps: CompletionDeps) => {
 
       if (reading.atPrompt) authorship.observe(caretOf(reading));
       authorship.input();
+
+      if (interrupts(data)) authorship.cancelAcceptRedraw();
 
       if (!submits(data)) return;
       acceptReady = false;

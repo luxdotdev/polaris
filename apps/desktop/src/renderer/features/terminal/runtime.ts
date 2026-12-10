@@ -43,6 +43,8 @@ interface TerminalState {
   pending: Array<Uint8Array> | null;
   sending: boolean;
   readonly heldKeys: Set<string>;
+  /** True after eviction so remounting ignores replayed scrollback announcements. */
+  evicted: boolean;
 }
 
 interface Instance {
@@ -89,6 +91,7 @@ const terminalStateOf = (hostKey: string, terminalId: string) => {
     pending: [],
     sending: false,
     heldKeys: new Set<string>(),
+    evicted: false,
   };
 
   terminalStates.set(key, state);
@@ -143,8 +146,9 @@ const send = (state: TerminalState, data: Uint8Array) => {
 };
 
 const attach = (inst: Instance) => {
-  const reattaching = inst.dropped;
+  const reattaching = inst.dropped || inst.state.evicted;
   inst.dropped = false;
+  inst.state.evicted = false;
   inst.completion?.dispose();
   inst.stopPromptReader?.();
   inst.term.reset();
@@ -375,7 +379,7 @@ const evict = () => {
     .sort((a, b) => b.lastUsed - a.lastUsed);
 
   for (const inst of hidden.slice(KEPT)) {
-    inst.completion?.suspend();
+    inst.state.evicted = true;
     dispose(inst);
   }
 };
