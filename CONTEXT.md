@@ -144,7 +144,7 @@ The collection of Lessons available to the user's Agent Sessions across Harnesse
 A durable preference, correction, decision, or verified discovery that can guide later work. Its scope is a Workspace or the whole Host.
 
 **Starter**:
-Who started an Agent Session: the user, another Agent Session, an Extension, a Remote Agent, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget.
+Who started an Agent Session: the user, another Agent Session, an Extension, a Remote Agent, or the CLI; recorded when it starts and never changed. An Agent Session started by another counts against its Starter's limit on running sessions: those Starting or Working; Constellation Workers have their own budget, and Subagents count against none.
 _Avoid_: Origin (that is the session that wrote code), parent (that is a Subagent's or a Task's), creator, requester
 
 **Worktree**:
@@ -263,7 +263,7 @@ _Avoid_: Internal Turn, background Turn, hidden Turn
 
 **Worker**:
 An Agent Session that carries a Constellation's Attempts and isn't its Lead. It belongs to its Constellation: session lists leave it out and reach it through its Lead, and it notifies the user only when it Needs You.
-_Avoid_: Child session, subagent (that is a Harness's own helper)
+_Avoid_: Child session, subagent (that is an Agent Session's helper inside its Turn)
 
 **Task**:
 A stable unit of work in a Constellation, with dependencies on other Tasks; it is carried out by one or more Attempts, and its state follows its latest Attempt.
@@ -323,7 +323,8 @@ _Avoid_: Last task, finish gate
 Intent for work not yet started. In Constellations v1, a pending Task proposal shows this intent; a mapped unstarted Task projects ready or waiting from its dependencies, without a separate Future state.
 
 **Subagent**:
-A helper a Harness spawns inside an Agent Session; Polaris shows it under its parent and lets the user view it on its own.
+A helper an Agent Session spawns for work inside its Turn, either through its own Harness or through Polaris on any Harness and model; Polaris shows both kinds the same way, under their parent, and lets the user view each on its own. One spawned through Polaris is itself an Agent Session, left out of session lists, working in its parent's checkout with permissions no looser than its parent's, which its parent's agent and the user can both message; it cannot spawn Subagents through Polaris, and it is never part of a Constellation.
+_Avoid_: Delegate, consult, helper session, child session
 
 ### Sharing
 

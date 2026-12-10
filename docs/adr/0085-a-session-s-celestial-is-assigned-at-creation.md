@@ -37,6 +37,9 @@ spec is unchanged.
 
 ## Consequences
 
+- Amended by ADR 0143: a Subagent spawned through Polaris is an Agent Session, and its moon is
+  drawn in its own Harness's hue.
+
 - Planets are reused once a session is archived; an archived session keeps its own.
 - Changing the picker or the planet order would move only sessions logged before this ADR,
   whose planet is derived on every fold; logged planets never move.
