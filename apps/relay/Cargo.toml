@@ -39,6 +39,9 @@ tokio = { version = "1.54.1", features = [
   "io-util",
 ] }
 
+[dev-dependencies]
+tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "ab8703c1ab15d3626a98dd42e90226ad270f20b1" }
+
 [profile.release]
 opt-level = 3
 lto = "fat"
