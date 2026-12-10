@@ -12,7 +12,7 @@ import {
   DomainEvent,
   HarnessAvailability,
   HostHarnesses,
-  type HostStreamItem,
+  HostStreamItem,
   Model,
   RequestId,
   Sequence,
@@ -21,6 +21,7 @@ import {
   type SessionStreamItem,
   SubagentId,
   SubagentSource,
+  type Turn,
   TurnItem,
   TurnTrigger,
   sessionNeedsYou,
@@ -169,7 +170,7 @@ const completeTurn = (fake: FakeDriver, sessionId: SessionId, reply?: string) =>
 
 type FeedItem = HostStreamItem | SessionStreamItem;
 
-const feedEvents = <A extends FeedItem>(items: ReadonlyArray<A>) =>
+const feedEvents = (items: ReadonlyArray<FeedItem>) =>
   items.flatMap((item) => (Predicate.isTagged(item, "Event") ? [item.envelope.event] : []));
 
 const watchFeed = <A extends FeedItem, E>(stream: Stream.Stream<A, E>) =>
@@ -205,19 +206,13 @@ const isPolarisRowEvent = (event: DomainEvent) =>
   (DomainEvent.guards.SubagentStarted(event) || DomainEvent.guards.SubagentEnded(event)) &&
   Predicate.isTagged(event.subagent.source, "Polaris");
 
-const hasHostApproval = (items: ReadonlyArray<HostStreamItem>, approvalId: RequestId) =>
-  items.some(
-    (item) =>
-      Predicate.isTagged(item, "Event") &&
-      item.approvalSessionId === PARENT &&
-      DomainEvent.guards.ApprovalRequested(item.envelope.event) &&
-      item.envelope.event.request.id === approvalId
-  );
+const requestedApprovals = (items: ReadonlyArray<FeedItem>) =>
+  feedEvents(items).filter(DomainEvent.guards.ApprovalRequested);
 
 const reportTurnStarted = (items: ReadonlyArray<FeedItem>) =>
   feedEvents(items)
     .filter(DomainEvent.guards.TurnStarted)
-    .find((event) => event.turn.index === 1);
+    .find(({ turn }) => turn.sessionId === PARENT && turn.index === 1)?.turn;
 
 const setupDaemon = () => {
   const claude = makeDriver("claude", CLAUDE_MODEL, "Claude Opus 5.5");
@@ -360,67 +355,62 @@ const setupDaemon = () => {
 
 type RpcConn = Effect.Success<ReturnType<typeof setupDaemon>["boot"]>["owner"];
 
-const assertTrigger = (trigger: TurnTrigger | null | undefined, capable: boolean) => {
-  if (capable) expect(TurnTrigger.guards.SubagentsReported(trigger)).toBe(true);
-  else expect(trigger ?? null).toBeNull();
+const assertReportTurn = (turn: Turn | undefined, capable: boolean) => {
+  expect(turn).toMatchObject({ sessionId: PARENT, index: 1 });
+
+  if (capable) expect(TurnTrigger.guards.SubagentsReported(turn?.trigger)).toBe(true);
+  else expect(turn?.trigger ?? null).toBeNull();
 };
 
 const assertClientViews = Effect.fnUntraced(function* (
-  conn: RpcConn,
-  capable: boolean,
-  liveHost: ReadonlyArray<HostStreamItem>,
-  liveSession: ReadonlyArray<SessionStreamItem>,
+  [conn, capable, liveHost, liveSession]: readonly [
+    RpcConn,
+    boolean,
+    ReadonlyArray<HostStreamItem>,
+    ReadonlyArray<SessionStreamItem>,
+  ],
   cursor: Sequence,
   harnessSubagent: SubagentId,
   childIds: ReadonlySet<SessionId>,
-  approvalId: RequestId
+  approval: {
+    id: RequestId;
+    sessionId: SessionId;
+    subagent: { sessionId: SessionId; name: string };
+  }
 ) {
-  // Child SessionCreated never leaks into Host lists; Approvals always route to the parent.
-  expect(
-    feedEvents(liveHost)
-      .filter(DomainEvent.guards.SessionCreated)
-      .some((e) => childIds.has(e.session.id))
-  ).toBe(false);
-  expect(hasHostApproval(liveHost, approvalId)).toBe(true);
-  expect(
-    feedEvents(liveSession).some(
-      (e) => DomainEvent.guards.ApprovalRequested(e) && e.request.id === approvalId
-    )
-  ).toBe(true);
-  expect(feedEvents(liveHost).some(isPolarisRowEvent)).toBe(capable);
-  expect(feedEvents(liveSession).some(isPolarisRowEvent)).toBe(capable);
-  assertTrigger(reportTurnStarted(liveHost)?.turn.trigger, capable);
-  assertTrigger(reportTurnStarted(liveSession)?.turn.trigger, capable);
-
   const hostReplay = yield* collectReplay(conn.client.subscribeHost({ afterSequence: cursor }));
-  expect(hasHostApproval(hostReplay, approvalId)).toBe(true);
-  expect(feedEvents(hostReplay).some(isPolarisRowEvent)).toBe(capable);
-  assertTrigger(reportTurnStarted(hostReplay)?.turn.trigger, capable);
+
+  for (const items of [liveHost, hostReplay]) {
+    const created = feedEvents(items).filter(DomainEvent.guards.SessionCreated);
+    expect(new Set(created.map(({ session }) => session.id))).toEqual(
+      new Set(capable ? [] : childIds)
+    );
+
+    const approvals = items
+      .filter(HostStreamItem.guards.Event)
+      .filter(({ envelope }) => DomainEvent.guards.ApprovalRequested(envelope.event));
+
+    expect(approvals).toMatchObject([{ envelope: { event: { request: approval } } }]);
+    expect(approvals[0]?.approvalSessionId).toBe(capable ? PARENT : undefined);
+    expect(feedEvents(items).some(isPolarisRowEvent)).toBe(capable);
+    assertReportTurn(reportTurnStarted(items), capable);
+  }
 
   const sessionReplay = yield* collectReplay(
     conn.client.subscribeSession({ sessionId: PARENT, afterSequence: cursor, turnLimit: 10 })
   );
 
-  expect(
-    feedEvents(sessionReplay).some(
-      (e) => DomainEvent.guards.ApprovalRequested(e) && e.request.id === approvalId
-    )
-  ).toBe(true);
-  expect(feedEvents(sessionReplay).some(isPolarisRowEvent)).toBe(capable);
-  assertTrigger(reportTurnStarted(sessionReplay)?.turn.trigger, capable);
+  for (const items of [liveSession, sessionReplay]) {
+    expect(requestedApprovals(items)).toMatchObject(capable ? [{ request: approval }] : []);
+    expect(feedEvents(items).some(isPolarisRowEvent)).toBe(capable);
+    assertReportTurn(reportTurnStarted(items), capable);
+  }
 
   const snap = yield* takeSnapshot(
     conn.client.subscribeSession({ sessionId: PARENT, afterSequence: null, turnLimit: 10 })
   );
 
   if (!("turns" in snap)) throw new Error("expected session snapshot");
-  expect(snap.turns[0]?.subagents.map(({ subagent }) => subagent.id)).toContain(harnessSubagent);
-  expect(
-    snap.turns[0]!.subagents.filter(({ subagent }) =>
-      Predicate.isTagged(subagent.source, "Polaris")
-    )
-  ).toHaveLength(capable ? 3 : 0);
-  assertTrigger(snap.turns[1]?.turn.trigger, capable);
 
   const page = yield* conn.client["session.turns"]({
     sessionId: PARENT,
@@ -428,13 +418,14 @@ const assertClientViews = Effect.fnUntraced(function* (
     limit: 5,
   });
 
-  expect(page.turns[0]?.subagents.map(({ subagent }) => subagent.id)).toContain(harnessSubagent);
-  expect(
-    page.turns[0]!.subagents.filter(({ subagent }) =>
-      Predicate.isTagged(subagent.source, "Polaris")
-    )
-  ).toHaveLength(capable ? 3 : 0);
-  assertTrigger(page.turns[1]?.turn.trigger, capable);
+  for (const { turns } of [snap, page]) {
+    const roster = turns[0]!.subagents.map(({ subagent }) => subagent);
+    expect(roster.map(({ id }) => id)).toContain(harnessSubagent);
+    expect(roster.filter(({ source }) => Predicate.isTagged(source, "Polaris"))).toHaveLength(
+      capable ? childIds.size : 0
+    );
+    assertReportTurn(turns[1]?.turn, capable);
+  }
 });
 
 test("advertises session.polaris-subagents, fans out across fx/Antigravity/Claude, folds reports, routes Approvals, and downgrades older Clients", () => {
@@ -515,14 +506,16 @@ test("advertises session.polaris-subagents, fans out across fx/Antigravity/Claud
             claude.latest(claudeChild.sessionId)?.turns.length === 1
         );
 
-        // Working Host snapshots: child sessions hidden; only capable Client gets Polaris rows.
+        // Capable Clients get nested rows; legacy owner Clients get standalone sessions.
         const capSnap = yield* takeSnapshot(owner.client.subscribeHost({ afterSequence: null }));
         const legSnap = yield* takeSnapshot(legacy.client.subscribeHost({ afterSequence: null }));
 
         if (!("sessions" in capSnap) || !("sessions" in legSnap))
           throw new Error("expected Host snapshot");
         expect(capSnap.sessions.map((s) => s.session.id)).toEqual([PARENT]);
-        expect(legSnap.sessions.map((s) => s.session.id)).toEqual([PARENT]);
+        expect(new Set(legSnap.sessions.map((s) => s.session.id))).toEqual(
+          new Set([PARENT, ...childIds])
+        );
         expect(
           capSnap.sessions[0]!.subagents.filter((row) =>
             Predicate.isTagged(row.source, "Polaris")
@@ -533,21 +526,18 @@ test("advertises session.polaris-subagents, fans out across fx/Antigravity/Claud
             })
           )
         ).toEqual(["fx", "antigravity", "claude"]);
-        expect(legSnap.sessions[0]!.subagents.map((row) => row.id)).toEqual([harnessSub]);
+        const legacyParent = legSnap.sessions.find(({ session }) => session.id === PARENT);
+        expect(legacyParent?.subagents.map((row) => row.id)).toEqual([harnessSub]);
 
-        // Direct child session feed remains openable by sessionId.
-        const direct = yield* takeSnapshot(
-          owner.client.subscribeSession({
-            sessionId: neonChild.sessionId,
-            afterSequence: null,
-            turnLimit: 5,
-          })
-        );
+        const legacyChildFeed = legacy.client.subscribeSession({
+          sessionId: neonChild.sessionId,
+          afterSequence: null,
+          turnLimit: 5,
+        });
 
-        if (!("session" in direct)) throw new Error("expected child snapshot");
-        expect(direct.session.id).toBe(neonChild.sessionId);
+        const legChild = yield* watchFeed(legacyChildFeed);
 
-        // Child Approval shows in parent for capable, legacy and navigator-only Clients.
+        // The legacy Client sees and answers the Approval directly on the child.
         const approvalId = RequestId.make("neon-cmd-approval");
         const neonHarness = antigravity.latest(neonChild.sessionId)!;
         neonHarness.emit(
@@ -569,7 +559,9 @@ test("advertises session.polaris-subagents, fans out across fx/Antigravity/Claud
         );
 
         if (!("sessions" in pendingHost)) throw new Error("expected Host snapshot");
-        expect(sessionNeedsYou(pendingHost.sessions[0]!)).toBe(true);
+        expect(
+          pendingHost.sessions.filter(sessionNeedsYou).map(({ session }) => session.id)
+        ).toEqual([neonChild.sessionId]);
 
         const expectedApproval = {
           id: approvalId,
@@ -577,14 +569,32 @@ test("advertises session.polaris-subagents, fans out across fx/Antigravity/Claud
           subagent: { sessionId: neonChild.sessionId, name: neonChild.name },
         };
 
-        expect(pendingHost.sessions[0]!.pendingApprovals[0]).toMatchObject(expectedApproval);
+        const pendingChild = pendingHost.sessions.find(
+          ({ session }) => session.id === neonChild.sessionId
+        )!;
 
-        const pendingSess = yield* takeSnapshot(
-          legacy.client.subscribeSession({ sessionId: PARENT, afterSequence: null, turnLimit: 5 })
+        expect(pendingChild.pendingApprovals).toMatchObject([expectedApproval]);
+        expect(
+          pendingHost.sessions.find(({ session }) => session.id === PARENT)?.pendingApprovals
+        ).toEqual([]);
+
+        const parentSnap = yield* takeSnapshot(
+          legacy.client.subscribeSession({
+            sessionId: PARENT,
+            afterSequence: null,
+            turnLimit: 5,
+          })
         );
 
-        if (!("pendingApprovals" in pendingSess)) throw new Error("expected session snapshot");
-        expect(pendingSess.pendingApprovals[0]).toMatchObject(expectedApproval);
+        expect(parentSnap).toMatchObject({ pendingApprovals: [] });
+
+        const childSnap = yield* takeSnapshot(legacyChildFeed);
+        expect(childSnap).toMatchObject({
+          session: { id: neonChild.sessionId },
+          pendingApprovals: [expectedApproval],
+        });
+        yield* waitUntil(() => requestedApprovals(legChild).length > 0);
+        expect(requestedApprovals(legChild)).toMatchObject([{ request: expectedApproval }]);
 
         const wrongTarget = yield* Effect.exit(
           owner.dispatch(
@@ -597,10 +607,10 @@ test("advertises session.polaris-subagents, fans out across fx/Antigravity/Claud
         );
 
         expect(Exit.isFailure(wrongTarget)).toBe(true);
-        yield* owner.dispatch(
+        yield* legacy.dispatch(
           Command.cases.RespondToApproval.make({
-            sessionId: neonChild.sessionId,
-            requestId: approvalId,
+            sessionId: pendingChild.session.id,
+            requestId: pendingChild.pendingApprovals[0]!.id,
             decision: ApprovalDecision.cases.Allow.make({ remember: false }),
           })
         );
@@ -636,39 +646,30 @@ test("advertises session.polaris-subagents, fans out across fx/Antigravity/Claud
         yield* waitUntil(() => claude.latest(PARENT)?.turns.length === 2);
         completeTurn(claude, PARENT, "Synthesized all three reports.");
         yield* waitUntil(() =>
-          feedEvents(navSess).some((e) => DomainEvent.guards.TurnEnded(e) && e.turn.index === 1)
+          [capHost, capSess, legHost, legSess, navHost, navSess].every((items) =>
+            feedEvents(items)
+              .filter(DomainEvent.guards.TurnEnded)
+              .some(({ turn }) => turn.sessionId === PARENT && turn.index === 1)
+          )
         );
 
-        yield* assertClientViews(
-          owner,
-          true,
-          capHost,
-          capSess,
-          cursor,
-          harnessSub,
-          childIds,
-          approvalId
+        const childReplay = yield* collectReplay(
+          legacy.client.subscribeSession({
+            sessionId: neonChild.sessionId,
+            afterSequence: cursor,
+            turnLimit: 5,
+          })
         );
-        yield* assertClientViews(
-          legacy,
-          false,
-          legHost,
-          legSess,
-          cursor,
-          harnessSub,
-          childIds,
-          approvalId
-        );
-        yield* assertClientViews(
-          navOnly,
-          false,
-          navHost,
-          navSess,
-          cursor,
-          harnessSub,
-          childIds,
-          approvalId
-        );
+
+        expect(requestedApprovals(childReplay)).toMatchObject([{ request: expectedApproval }]);
+
+        for (const view of [
+          [owner, true, capHost, capSess],
+          [legacy, false, legHost, legSess],
+          [navOnly, false, navHost, navSess],
+        ] as const) {
+          yield* assertClientViews(view, cursor, harnessSub, childIds, expectedApproval);
+        }
       })
     ).pipe(Effect.provide(layer))
   );
