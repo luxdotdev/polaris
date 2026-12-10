@@ -18,6 +18,7 @@ import {
 import { Context, Effect, Exit, Layer, Option, Predicate, Scope, Stream } from "effect";
 import { SecretRequests } from "./secretRequests.ts";
 import { type HarnessError, HarnessEvent, type TurnDelivery } from "../harness/HarnessDriver.ts";
+import type { AcpOpenOptions } from "../harness/acp/AcpDriver.ts";
 import { ApprovalPolicy, type ServiceError } from "../services.ts";
 import {
   ConstellationHarness,
@@ -71,6 +72,7 @@ import { TurnPatchBudgets } from "./patchBudget.ts";
 import { harnessRecordedError } from "./supervisor.errors.ts";
 import { inspectorDenial, inspectorRefusal, isInspector } from "./supervisor.inspector.ts";
 import { shortHostName } from "../service/hostName.ts";
+import { blocksDelivery, stopUndelivered } from "./supervisor.delivery.ts";
 
 type HarnessEventOf<Tag extends HarnessEvent["_tag"]> = Extract<HarnessEvent, { _tag: Tag }>;
 
@@ -206,7 +208,8 @@ const make = (
         resumeCursor: record.session.harnessCursor,
         delivery,
         readOnly,
-      };
+        requireNativePermissionMode: record.session.subagent !== undefined,
+      } satisfies AcpOpenOptions;
 
       const session = yield* driver
         .open(startup === undefined ? options : { ...options, sharedMemoryStartup: startup })
@@ -622,7 +625,9 @@ const make = (
 
   const deliverTurn = (input: TurnToRun): Effect.Effect<boolean, ServiceError> =>
     Effect.suspend(() => {
+      const wasLive = live.has(input.sessionId);
       let refusalReported = false;
+      let beforeDelivery = true;
 
       return Effect.scoped(
         Effect.gen(function* () {
@@ -699,7 +704,8 @@ const make = (
             serviceTier: turn.serviceTier,
           };
 
-          if (entry.subagentMode !== undefined && !(yield* delivery.canDeliver)) return true;
+          if (yield* blocksDelivery(rt, entry, input, delivery, wasLive)) return true;
+          beforeDelivery = false;
 
           if (input.shellCommand != null) {
             yield* startShellTurn({ sessionId, command: input.shellCommand, turnInput });
@@ -720,17 +726,23 @@ const make = (
           return true;
         })
       ).pipe(
-        Effect.catch((error) => {
-          // Let the committed Stop's reactor settle the Turn with no Harness left to ask.
-          if (Predicate.isTagged(error, "HarnessError") && error.reconnectStopped)
-            return rt.stopHarness(input.sessionId).pipe(Effect.as(true));
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            if (Predicate.isTagged(error, "HarnessError") && error.reconnectStopped) {
+              const keepHarness = wasLive && live.get(input.sessionId)?.driver.kind === "codex";
 
-          return input.steerExisting === true
-            ? (refusalReported ? Effect.void : refuseUserTurn(rt, input, error.message)).pipe(
-                Effect.as(true)
-              )
-            : rt.failSession(input.sessionId, error.message).pipe(Effect.as(true));
-        })
+              return yield* stopUndelivered(rt, input, keepHarness);
+            }
+
+            if (input.steerExisting === true) {
+              if (!refusalReported) yield* refuseUserTurn(rt, input, error.message);
+            } else if (!beforeDelivery || !(yield* stopUndelivered(rt, input, wasLive))) {
+              yield* rt.failSession(input.sessionId, error.message);
+            }
+
+            return true;
+          })
+        )
       );
     });
 

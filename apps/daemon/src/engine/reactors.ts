@@ -26,7 +26,7 @@ import { sessionRestartNote } from "../constellation/restartNote.ts";
 import type { HarnessError } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import type { CommitResult } from "../store/EventStore.ts";
-import { type ReadModel, workingTurn } from "../store/model.ts";
+import { type ReadModel, type SessionRecord, workingTurn } from "../store/model.ts";
 import { CONTINUE_PROMPT } from "./decider.ts";
 import { CheckpointPruning } from "./pruning.ts";
 import { daemonOwned, isComputerUseApproval } from "./session.approvals.ts";
@@ -42,6 +42,8 @@ import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
 import { refreshWorkspacePresence } from "../workspaces/presence.ts";
 import { recoverSession } from "./recovery.constellation.ts";
+import { capPermission } from "./sessionGrantPolicy.ts";
+import { childrenOf, stopChildBackground } from "../subagents/spawn/lifetime.ts";
 
 export type Reaction = Effect.Effect<void, ServiceError | HarnessError | NotFound>;
 
@@ -261,28 +263,51 @@ const make = Effect.gen(function* () {
         return event;
   };
 
+  const stopChild = Effect.fnUntraced(function* (child: SessionRecord) {
+    const id = child.session.id;
+    const turn = workingTurn(child);
+
+    const request =
+      turn?.interruptRequestedAt == null
+        ? undefined
+        : { turnId: turn.id, requestedAt: turn.interruptRequestedAt };
+
+    if (request !== undefined)
+      yield* interrupt(id, false, request).pipe(
+        Effect.catchTag("HarnessError", (error) =>
+          Effect.logWarning(`Interrupting Polaris Subagent ${id} failed`, error)
+        )
+      );
+
+    const stopped = yield* stopChildBackground(rt, id, request?.turnId);
+
+    if (!stopped)
+      yield* Effect.logWarning(`Native work stop for Polaris Subagent ${id} is unconfirmed`);
+
+    return stopped;
+  });
+
   const changeSubagentMode = (committed: Committed, id: SessionId) =>
     Effect.gen(function* () {
-      const request = recordedStop(committed, id);
+      const before = committed.before.sessions.get(id)?.session.permissionMode;
+      const child = committed.result.model.sessions.get(id);
 
-      if (request !== undefined) yield* interrupt(id, false, request);
+      if (
+        before !== undefined &&
+        child !== undefined &&
+        capPermission(before, child.session.permissionMode) !== before
+      ) {
+        yield* stopChild(child);
+      }
+
       const entry = live.get(id);
       const record = (yield* rt.store.model).sessions.get(id);
 
       if (entry === undefined || record === undefined) return;
+      // Idle shutdown runs through the machine; keep the attachment if work is unconfirmed.
       yield* applySubagentMode(entry, record.session.permissionMode).pipe(
         Effect.catchTag("HarnessError", (error) =>
-          Effect.gen(function* () {
-            const current = (yield* rt.store.model).sessions.get(id);
-
-            // Retain control of an unconfirmed Stop on a shared Harness.
-            if (current !== undefined && workingTurn(current) === undefined)
-              yield* rt.stopHarness(id);
-            yield* Effect.logWarning(
-              `Applying the permission mode to Polaris Subagent ${id} failed`,
-              error
-            );
-          })
+          Effect.logWarning(`Applying the permission mode to Polaris Subagent ${id} failed`, error)
         )
       );
     });
@@ -381,13 +406,12 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const { sessionId } = command;
 
-      for (const { event } of committed.result.envelopes) {
-        if (!DomainEvent.guards.InterruptRequested(event)) continue;
+      for (const child of childrenOf(committed.result.model, sessionId)) {
         yield* rt
-          .serially(event.sessionId)(interrupt(event.sessionId, false, event))
+          .serially(child.session.id)(stopChild(child))
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(`Stopping Polaris Subagent ${event.sessionId} failed`, cause)
+              Effect.logWarning(`Stopping Polaris Subagent ${child.session.id} failed`, cause)
             ),
             Effect.forkIn(rt.engineScope)
           );
@@ -432,6 +456,7 @@ const make = Effect.gen(function* () {
         { discard: true }
       );
 
+      // The removal decision already required native work to stop; now drop any idle attachments.
       const stopChildren = Effect.forEach(
         [...before.sessions.values()].flatMap(({ session }) =>
           session.workspaceId === command.workspaceId && session.subagent !== undefined
@@ -574,13 +599,17 @@ const make = Effect.gen(function* () {
       ReopenComment: () => Effect.void,
     });
 
-  return Reactors.of({ react });
+  return Reactors.of({ react, stopChild });
 });
 
 /** What runs after a command commits. */
 export class Reactors extends Context.Service<
   Reactors,
-  { readonly react: (committed: Committed) => Reaction }
+  {
+    readonly react: (committed: Committed) => Reaction;
+    /** Ask for the committed Stop and confirm native work ended, inside the child's reactor lane. */
+    readonly stopChild: (child: SessionRecord) => Effect.Effect<boolean, ServiceError>;
+  }
 >()("polaris/daemon/engine/Reactors") {
   static readonly layer = Layer.effect(Reactors, make);
 }

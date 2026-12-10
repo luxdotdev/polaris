@@ -131,7 +131,9 @@ export const eventSchemas = {
     })
   ),
   "session.archive": standard(Schema.Struct(At)),
-  "session.unarchive": Nothing,
+  "session.unarchive": standard(
+    Schema.Struct({ permissionCeiling: Schema.NullOr(PermissionMode) })
+  ),
   "terminal.open": Nothing,
   "terminal.return": Nothing,
   // Engine signals
@@ -218,7 +220,16 @@ export const eventSchemas = {
   ),
   "session.setup": standard(Schema.Struct({ setup: WorktreeSetupRun })),
   "session.fail": standard(Schema.Struct({ message: Schema.String, ...At })),
-  "turn.interruptUnattended": standard(Schema.Struct(At)),
+  "turn.interruptUnattended": standard(
+    Schema.Struct({
+      ...At,
+      target: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({ turnId: TurnId, requestedAt: Schema.String, keepHarness: Schema.Boolean })
+        )
+      ),
+    })
+  ),
   /**
    * The Stop of `turnId` asked at `requestedAt` got no answer (`session.interrupt.ts`). `stopped`:
    * closing the Harness ends its work, or a forced restart just did; false leaves the Turn working.
@@ -308,6 +319,8 @@ export const normalizedInput = (input: SessionInput, at: string) => {
 
   if (input.type === "harness.exited")
     return { ...input, errorRecorded: input.errorRecorded ?? false };
+
+  if (input.type === "turn.interruptUnattended") return { ...input, target: input.target ?? null };
 
   return input.type === "harness.turnEnded"
     ? {

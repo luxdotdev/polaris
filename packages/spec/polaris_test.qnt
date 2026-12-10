@@ -698,6 +698,46 @@ module polaris_test {
       .then(publishBatch)
       .expect(answers.get("k4") == [Rejected] and safety)
 
+  run unattendedStopDuringFirstOpenTest =
+    init
+      .then(clientSends("mac", "k1", SendTurn("s1")))
+      .then(commitBatch).then(publishBatch)
+      .then(clientSends("mac", "k2", Interrupt("s1")))
+      .then(commitBatch).then(publishBatch)
+      .expect(reactor.contains("s1") and not(harness.contains("s1")) and safety)
+      .then(harnessReports("s1", HStopUnattended))
+      .then(commitBatch).then(publishBatch)
+      .then(reactorRuns("s1"))
+      .expect(all {
+        viewOf(log, "s1").turns == 1,
+        viewOf(log, "s1").turn == "interrupted",
+        viewOf(log, "s1").state == "dormant",
+        not(harness.contains("s1")),
+        safety,
+      })
+
+  run unattendedStopKeepsAttachedHarnessTest =
+    turnRunning
+      .then(harnessReports("s1", HTurnEnded))
+      .then(commitBatch).then(publishBatch)
+      .then(clientSends("mac", "k2", SendTurn("s1")))
+      .then(commitBatch).then(publishBatch)
+      .then(clientSends("mac", "k3", Interrupt("s1")))
+      .then(commitBatch).then(publishBatch)
+      .then(harnessReports("s1", HRequest("r1")))
+      .then(commitBatch).then(publishBatch)
+      .then(harnessReports("s1", HStopUnattendedAttached))
+      .then(commitBatch).then(publishBatch)
+      .then(reactorRuns("s1"))
+      .expect(all {
+        viewOf(log, "s1").turns == 2,
+        viewOf(log, "s1").turn == "interrupted",
+        viewOf(log, "s1").state == "idle",
+        log.indices().exists(i => log[i].kind == ApprovalWithdrawn({ req: "r1", by: "daemon" })),
+        harness.contains("s1"),
+        safety,
+      })
+
   /** ENG-1252: a pending start reactor and a Stop that cancels its reconnect. */
   action unattendedStopPending =
     turnRunning
