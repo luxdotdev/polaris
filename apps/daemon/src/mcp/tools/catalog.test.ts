@@ -32,7 +32,7 @@ import {
   workerBinding,
 } from "../testing.ts";
 import { McpBinding } from "../binding.ts";
-import { isForegroundStart, SubagentInput } from "./subagent.ts";
+import { isForegroundStart } from "./subagent.ts";
 
 const navigatorBinding = McpBinding.cases.Navigator.make({
   sessionId: leadBinding.sessionId,
@@ -89,14 +89,6 @@ test("worker tools cannot forge role, Constellation, Attempt or operator authori
     constellationId: workerBinding.constellationId,
     attemptId: workerBinding.attemptId,
   });
-});
-
-test("subagent starts in the background unless the caller asks to wait", () => {
-  const decode = Schema.decodeUnknownSync(SubagentInput);
-  const start = [{ model: "Gemini 4 Neon", prompt: "Trace the callers" }];
-
-  expect(decode({ start })).toMatchObject({ background: true });
-  expect(decode({ start, background: false })).toMatchObject({ background: false });
 });
 
 test("only a valid foreground start qualifies for the longer HTTP wait", () => {

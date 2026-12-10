@@ -73,7 +73,7 @@ export const buildReport = (
 
   if (name === undefined || turn.status === "working") return null;
   const harness = (harnessEntry(session.harness)?.name ?? session.harness).replace(/ CLI$/, "");
-  const heading = `${name} (${modelLabel(turn.model)}, ${harness}) finished in ${elapsed(turn)}:`;
+  const heading = `${name} (${modelLabel(turn.model).slice(0, 200)}, ${harness}) finished in ${elapsed(turn)}:`;
 
   if (!allowed) return { name, turn, heading: "", message: PRIVATE_REPORT_WITHHELD, guidance: "" };
   const final = items.findLast(TurnItem.guards.AssistantMessage)?.text.trim();
