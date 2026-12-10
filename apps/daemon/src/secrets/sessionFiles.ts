@@ -19,8 +19,9 @@ import {
   redactValid,
   type StreamRedactor,
   streamRedactor,
-  textRedactor,
+  type TextRedaction,
 } from "./redaction.ts";
+import { sessionRedaction } from "./sessionRedaction.ts";
 
 export class SessionSecretError extends Schema.TaggedError<SessionSecretError>()(
   "SessionSecretError",
@@ -151,10 +152,24 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
     }
   }
 
-  const redactable = () =>
-    [...live.values()]
+  /** The redaction for the live secrets, rebuilt only when they change. */
+  let cachedKey = "";
+  let cached: TextRedaction | null = null;
+
+  const redaction = () => {
+    const secrets = [...live.values()]
       .flatMap((paths) => [...paths.values()])
       .filter((secret) => secret.length >= MIN_REDACTED_LENGTH);
+
+    const key = secrets.map((secret) => `${secret}\u0000`).join("");
+
+    if (key !== cachedKey) {
+      cachedKey = key;
+      cached = sessionRedaction(secrets);
+    }
+
+    return cached;
+  };
 
   const files: SessionSecretFiles = {
     reserve: (sessionId) => join(root, segmentOf(sessionId), randomBytes(16).toString("hex")),
@@ -196,17 +211,17 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
         })
       ),
     redact: (item) => {
-      const text = textRedactor(redactable());
+      const text = redaction()?.text;
 
-      if (text === null) return item;
+      if (text === undefined) return item;
       // SAFETY: a TurnItem is plain JSON data, so JSON.parse of it yields Json.
       const plain = JSON.parse(JSON.stringify(item)) as Json;
       const redacted = redactValid(plain, text, decodesAsItem);
 
       return JSON.stringify(redacted) === JSON.stringify(plain) ? item : decodeItem(redacted);
     },
-    redactText: (text) => textRedactor(redactable())?.(text) ?? text,
-    deltas: streamRedactor(redactable),
+    redactText: (text) => redaction()?.text(text) ?? text,
+    deltas: streamRedactor(redaction),
   };
 
   return files;

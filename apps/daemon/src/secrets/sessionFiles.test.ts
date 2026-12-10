@@ -200,3 +200,41 @@ test("a secret holding a quote or backslash is redacted in JSON text inside a fi
 
   expect(output).toBe('{"stdout":"[secret]"} "{\\"stdout\\":\\"[secret]\\"}"');
 });
+
+test("an encoded secret is redacted in Turn text and items, as the Send Log masks it (V-231)", async () => {
+  const dir = root();
+  const secret = "long-secret/value";
+  const b64 = Buffer.from(secret).toString("base64");
+
+  const encoded = [
+    b64,
+    Buffer.from(secret).toString("base64url"),
+    Buffer.from(`user:${secret}`).toString("base64"),
+    "long-secret%2Fval%75e",
+    encodeURIComponent(encodeURIComponent(secret)),
+    "long\\u002dsecret\\/value",
+    "long&#45;secret&#x2f;value",
+  ];
+
+  const [text, item, streamed] = await run(
+    Effect.gen(function* () {
+      const files = yield* sessionSecretFiles(dir);
+      yield* files.write(S, files.reserve(S), Redacted.make(secret));
+      const stream = [S, "turn-1", "item-1", "output", ""];
+
+      const deltas = [`x ${b64.slice(0, 9)}`, `${b64.slice(9)} y`].map((chunk) =>
+        files.deltas.push(stream, chunk)
+      );
+
+      return [
+        encoded.map((form) => files.redactText(`out ${form} end`)),
+        outputOf(files.redact(command(encoded.join(" ")))),
+        deltas.join(""),
+      ] as const;
+    })
+  );
+
+  expect(text).toEqual(encoded.map(() => "out [secret] end"));
+  expect(item).toBe(encoded.map(() => "[secret]").join(" "));
+  expect(streamed).toBe("x [secret] y");
+});
