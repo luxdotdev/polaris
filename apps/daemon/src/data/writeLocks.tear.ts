@@ -1,6 +1,6 @@
 import { Context, Deferred, Effect, Fiber, Scheduler } from "effect";
 import { TaskHostScheduler } from "@anomaly/tear/host";
-import { assert, choice, expect, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
 import { targetLocks } from "./writeLocks.ts";
 
 type Act =
@@ -248,6 +248,16 @@ interface State {
   expectedCrossKey: number;
 }
 
+function expectedReply(action: Act): Reply {
+  if (action.op === "single") return { ok: !action.fail, count: 1 };
+
+  if (action.op === "overlap-warm") return { ok: !action.failHolder, count: 3 };
+
+  if (action.op === "overlap-cold") return { ok: !action.failFirst, count: action.keys.length };
+
+  return { ok: true, count: 1 };
+}
+
 export default test<Act, State, { locks: typeof locksHost }>({
   id: "data-write-locks",
   maxSteps: 10,
@@ -290,6 +300,15 @@ export default test<Act, State, { locks: typeof locksHost }>({
 
     w.hosts.locks.send(action);
   },
+  reply(_w, sent, raw) {
+    // SAFETY: the locks host's act resolves with a Reply.
+    const reply = raw as Reply;
+    const action = sent.action;
+    const expected = expectedReply(action);
+
+    expect(reply.ok, `reply-ok:${action.op}`).toEqual(expected.ok);
+    expect(reply.count, `reply-count:${action.op}`).toEqual(expected.count);
+  },
   check(w) {
     const snap = w.snapshots.locks;
     const warmOverlaps = snap.overlaps.filter((overlap) => !overlap.cold);
@@ -302,8 +321,11 @@ export default test<Act, State, { locks: typeof locksHost }>({
 
     const coldOverlaps = snap.overlaps.filter((overlap) => overlap.cold);
 
-    // data/writeLocks.ts:8-14 yields on Semaphore.make(1) before writing locks, letting concurrent cold fibers create separate semaphores.
-    if (coldOverlaps.length > 0) knownBug("write-locks-duplicate-semaphore", { issue: "ENG-1441" });
+    assert(
+      coldOverlaps.length === 0,
+      "at-most-one-active-per-cold-key",
+      `cold overlap: ${JSON.stringify(coldOverlaps)}`
+    );
 
     expect(snap.active, "no-leaked-active-after-quiet").toEqual({});
     expect(snap.completed, "completed-count").toEqual(w.state.expectedCompleted);

@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { unquotePath as diffUnquotePath } from "./diffIndex.ts";
-import { unquotePath as gitUnquotePath } from "./quotePath.ts";
+import { unquotePath } from "./quotePath.ts";
 
 const ESCAPES = new Map<number, string>([
   [0x07, "\\a"],
@@ -61,60 +60,23 @@ const commonChar = gen.constantFrom(
   "😀"
 );
 
-const quotePathSafeChar = gen.oneOf(commonChar, gen.constantFrom("\x07", "\x08"));
+const controlChar = gen.constantFrom("\x07", "\x08", "\v", "\f", "\r");
 
-const commonPath = gen
-  .array(commonChar, { minLength: 1, maxLength: 10 })
+const pathGen = gen
+  .array(gen.oneOf(commonChar, controlChar), { minLength: 1, maxLength: 10 })
   .map((chars) => chars.join(""));
 
-const quotePathSafe = gen
-  .array(quotePathSafeChar, { minLength: 1, maxLength: 10 })
-  .map((chars) => chars.join(""));
-
-// Excludes \v, \f, \r (pinned below in known bug: quotePath-missing-vfr-escapes).
 propTest(
-  "quotePath.unquotePath round-trips git C-quoted paths",
-  property(quotePathSafe, (path) => {
-    const quoted = gitQuotePath(path);
-    expect(gitUnquotePath(quoted), "quotePath-roundtrip").toBe(path);
+  "unquotePath round-trips git C-quoted paths",
+  property(pathGen, (path) => {
+    expect(unquotePath(gitQuotePath(path)), "quotePath-roundtrip").toBe(path);
   })
 );
 
-// Excludes \a, \b, \v, \f, \r (pinned in the known-bug failing tests below).
-propTest(
-  "diffIndex.unquotePath round-trips git C-quoted paths",
-  property(commonPath, (path) => {
-    const quoted = gitQuotePath(path);
-    expect(diffUnquotePath(quoted), "diffIndex-roundtrip").toBe(path);
-  })
+// Formerly missing escapes (ENG-1450): every one git's quote_c_style writes.
+test.each(["\x07", "\x08", "\t", "\n", "\v", "\f", "\r", '"', "\\"])(
+  "unquotePath decodes git's escape for %p",
+  (char) => {
+    expect(unquotePath(gitQuotePath(`a${char}b`))).toBe(`a${char}b`);
+  }
 );
-
-// Excludes \a, \b where the two implementations disagree (pinned below).
-propTest(
-  "both unquotePath implementations agree on git-quoted paths",
-  property(commonPath, (path) => {
-    const quoted = gitQuotePath(path);
-    expect(diffUnquotePath(quoted), "unquoters-agree").toBe(gitUnquotePath(quoted));
-  })
-);
-
-test.failing("known bug: quotePath-missing-vfr-escapes", () => {
-  for (const ch of ["\r", "\v", "\f"]) {
-    const quoted = gitQuotePath(ch);
-    expect(gitUnquotePath(quoted), "quotePath-vfr").toBe(ch);
-  }
-});
-
-test.failing("known bug: diffIndex-missing-vfr-escapes", () => {
-  for (const ch of ["\r", "\v", "\f"]) {
-    const quoted = gitQuotePath(ch);
-    expect(diffUnquotePath(quoted), "diffIndex-vfr").toBe(ch);
-  }
-});
-
-test.failing("known bug: unquotePath-copies-disagree-ab", () => {
-  for (const ch of ["\x07", "\x08"]) {
-    const quoted = gitQuotePath(ch);
-    expect(diffUnquotePath(quoted), "unquoters-agree-ab").toBe(gitUnquotePath(quoted));
-  }
-});

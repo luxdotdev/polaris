@@ -1,4 +1,4 @@
-/** Paths as git prints them: C-quoted when they hold unusual bytes. */
+/** Paths as git prints them: C-quoted when they hold unusual bytes; every escape quote_c_style writes. */
 const ESCAPES = new Map([
   ["n", 10],
   ["t", 9],
@@ -6,6 +6,9 @@ const ESCAPES = new Map([
   ["\\", 92],
   ["a", 7],
   ["b", 8],
+  ["v", 11],
+  ["f", 12],
+  ["r", 13],
 ]);
 
 /** git C-quotes a path with unusual bytes ("a\303\251.ts"); octal escapes are UTF-8 bytes. */
