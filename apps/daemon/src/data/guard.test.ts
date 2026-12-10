@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { guardSql } from "./guard.ts";
+import { attributeNames, functionCalls, guardSql } from "./guard.ts";
 import { mysqlMatrix } from "./guard.matrix.ts";
 
 for (const [sql, sqlMode, allowed] of mysqlMatrix) {
@@ -109,6 +109,10 @@ for (const name of [
   "IS_USED_LOCK",
   "BENCHMARK",
   "SLEEP",
+  "WAIT_FOR_EXECUTED_GTID_SET",
+  "WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS",
+  "SOURCE_POS_WAIT",
+  "MASTER_POS_WAIT",
 ])
   test(`MySQL refuses ${name} through reads and execute`, () => {
     for (const write of [false, true])
@@ -126,6 +130,28 @@ test("shared-lock token sequences ignore comments but not literals", () => {
   for (const sql of ["SELECT 1 FOR/**/SHARE", "SELECT 1 LOCK -- comment\n IN SHARE MODE"])
     expect(() => guardSql(sql, { engine: "mysql", sqlMode: "" })).toThrow();
   expect(() => guardSql("SELECT 'FOR SHARE'", { engine: "mysql", sqlMode: "" })).not.toThrow();
+});
+
+test("Postgres reads refuse every row-locking clause; writes and literals keep them", () => {
+  const pg = { engine: "postgres" } as const;
+
+  for (const clause of ["FOR SHARE", "FOR KEY SHARE", "FOR NO KEY UPDATE", "FOR UPDATE"]) {
+    const sql = `SELECT id FROM t ${clause.replace(" ", " /* gap */ ")} OF t`;
+    expect(() => guardSql(sql, pg)).toThrow(expect.objectContaining({ code: "E-DATA-READ-ONLY" }));
+    expect(() => guardSql(sql, pg, true)).not.toThrow();
+  }
+
+  expect(() => guardSql("SELECT 'FOR SHARE', substring('ab' FROM 1 FOR 1)", pg)).not.toThrow();
+});
+
+test("MySQL function names may start with $ or digits", () => {
+  const mode = { engine: "mysql", sqlMode: "" } as const;
+
+  expect(functionCalls("SELECT $evil(), 1_evil(), db.$x1(), 1e5, 0x1f", mode)).toEqual([
+    { name: "$evil" },
+    { name: "1_evil" },
+    { name: "$x1", schema: "db" },
+  ]);
 });
 
 test("MySQL user-variable assignment is refused before metadata probing", () => {
@@ -149,4 +175,19 @@ test("MySQL lexes `--` comments as the server does around control characters and
     );
 
   expect(guardSql("SELECT 1 --\tsleep(1)", mode).keyword).toBe("SELECT");
+});
+
+test("Postgres attribute notation names every identifier after a dot as a possible call", () => {
+  const pg = { engine: "postgres" } as const;
+
+  for (const [sql, names] of [
+    ["SELECT ('/etc/hostname').pg_read_file", ["pg_read_file"]],
+    ["SELECT ( '.' ) . /* gap */ \"pg_ls_dir\"", ["pg_ls_dir"]],
+    ["SELECT (x.a).pg_ls_dir.length FROM x", ["a", "pg_ls_dir", "length"]],
+    ["SELECT pg_catalog.pg_sleep(1), 'a.pg_sleep', \"a.b\" FROM t", []],
+    ["SELECT 1 -- (x).pg_sleep", []],
+  ] as const)
+    expect(attributeNames(sql, pg)).toEqual([...names]);
+
+  expect(attributeNames("SELECT t.a FROM t", { engine: "mysql", sqlMode: "" })).toEqual([]);
 });
