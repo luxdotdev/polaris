@@ -60,6 +60,11 @@ const polaris = {
     leadTurnIds: [TurnId.make("l1")],
     sinceRevision: 3,
   }),
+  SubagentsReported: TurnTrigger.cases.SubagentsReported.make({
+    reports: [
+      { sessionId: SessionId.make("sub"), turnId: TurnId.make("child-turn"), name: "neon" },
+    ],
+  }),
 };
 
 /** What a Client built before ADR 0124 decodes: the one trigger it knew. */
@@ -73,10 +78,36 @@ const OldTrigger = Schema.NullOr(
 const oldDecodes = (sent: Turn) =>
   Schema.decodeUnknownSync(OldTrigger)(Schema.encodeSync(Turn)(sent).trigger ?? null);
 
-test("a Client that announced constellation.navigator gets every trigger as is", () => {
-  expect(triggerHostItemsFor(["constellation.navigator"])).toBeNull();
-  expect(triggerSessionItemsFor(["constellation.navigator"])).toBeNull();
-  expect(triggerTurnPageFor(["constellation.navigator"])).toBeNull();
+test("a Client that announced both capabilities needs no projection", () => {
+  const capabilities = ["constellation.navigator", "session.polaris-subagents"] as const;
+  expect(triggerHostItemsFor(capabilities)).toBeNull();
+  expect(triggerSessionItemsFor(capabilities)).toBeNull();
+  expect(triggerTurnPageFor(capabilities)).toBeNull();
+});
+
+test("Navigator and Polaris Subagent triggers are independently negotiated", () => {
+  const reported = TurnTrigger.cases.SubagentsReported.make({
+    reports: [
+      { sessionId: SessionId.make("sub"), turnId: TurnId.make("child-turn"), name: "neon" },
+    ],
+  });
+
+  const navigatorOnly = triggerTurnPageFor(["constellation.navigator"])!;
+  const subagentsOnly = triggerTurnPageFor(["session.polaris-subagents"])!;
+
+  const page = new TurnPage({
+    sequence: Sequence.make(7),
+    hasMore: false,
+    turns: [polaris.WatchTurn, reported].map(
+      (trigger) => new TurnDetail({ turn: turn(trigger), items: [], subagents: [] })
+    ),
+  });
+
+  expect(navigatorOnly(page).turns.map(({ turn }) => turn.trigger)).toEqual([
+    polaris.WatchTurn,
+    null,
+  ]);
+  expect(subagentsOnly(page).turns.map(({ turn }) => turn.trigger)).toEqual([null, reported]);
 });
 
 for (const [name, trigger] of Object.entries(polaris))

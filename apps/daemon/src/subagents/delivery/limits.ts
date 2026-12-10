@@ -1,0 +1,1 @@
+export const SUBAGENT_FOREGROUND_LIMIT_MS = 45 * 60_000;

@@ -2,19 +2,14 @@
  * Session history for every agent: list the Host's sessions, search their Turns for words,
  * and read one's Turns (`sessions`, `search_history`, `read_history`).
  */
-import {
-  type AgentSession,
-  type SessionId,
-  type Turn,
-  TurnId,
-  type TurnItem,
-} from "@polaris/protocol";
+import { type AgentSession, type SessionId, type Turn, TurnId, TurnItem } from "@polaris/protocol";
 import { Data, Effect, Match } from "effect";
 import { type PairingVisibility, pairingVisibility } from "../../constellation/sweeps/index.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
 import type { ServiceError } from "../../services.ts";
 import { readTranscript } from "./read.ts";
+import { replyPage } from "./replyPage.ts";
 import { type SessionReadAccess, readWithSessionPrivacy } from "../../sharedMemory/crossSession.ts";
 
 export type HistoryScope = "session" | "workspace" | "host";
@@ -55,6 +50,8 @@ export interface ReadOptions {
   readonly since: number | null;
   /** A Turn id: read from that Turn on, in `session` or (when null) whichever session holds it. */
   readonly turn?: string | null;
+  /** Page the selected Turn's final reply instead of rendering the compact transcript. */
+  readonly replyOffset?: number;
 }
 
 /** A search reads at most this many Turns, newest first, then says it stopped. */
@@ -429,6 +426,22 @@ const locateTurn = Effect.fnUntraced(function* (
   return { session: only, number: turn.index + 1 };
 });
 
+const readFinalReply = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  reader: Reader,
+  session: SessionId,
+  turn: TurnId,
+  offset: number
+) {
+  const { sequence } = yield* store.model;
+  const items = yield* store.readTurnItems({ turnIds: [turn], upTo: sequence });
+  const reply = items.get(turn)?.findLast(TurnItem.guards.AssistantMessage)?.text.trim() ?? "";
+
+  if (offset < reply.length) reader.privacy.copies(session);
+
+  return HistoryOutcome.Text({ text: replyPage(session, turn, reply, offset) });
+});
+
 const read = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   reader: Reader,
@@ -439,6 +452,15 @@ const read = Effect.fnUntraced(function* (
 
   const session =
     turn?.session ?? (yield* resolveSession(yield* store.model, reader, options.session));
+
+  if (turn !== null && options.turn != null && options.replyOffset !== undefined)
+    return yield* readFinalReply(
+      store,
+      reader,
+      session.id,
+      TurnId.make(options.turn),
+      options.replyOffset
+    );
 
   const transcript = yield* readTranscript(store, session.id, {
     turns: options.turns,

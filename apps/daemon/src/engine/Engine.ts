@@ -65,6 +65,7 @@ import { UserDecisions } from "./userDecisions.ts";
 import { Supervisor } from "./supervisor.ts";
 import { TerminalHandoff } from "./terminal.ts";
 import { Worktrees } from "./worktrees.ts";
+import { followSubagentReports } from "../subagents/delivery/index.ts";
 import { pendingChildStops } from "../subagents/spawn/lifetime.ts";
 
 export { EngineConfig, type EngineSettings } from "./runtime.ts";
@@ -76,7 +77,7 @@ export { UserDecisionOutcome, type UserDecisionInput } from "./userDecisions.ts"
 export class Engine extends Context.Service<
   Engine,
   {
-    /** Internal committed-Turn adapter for atomic Constellation journal batches. */
+    /** Internal adapter for running an already-committed Polaris Turn. */
     readonly runCommittedTurn: (
       turn: Turn,
       prompt: string,
@@ -239,6 +240,26 @@ const make = Effect.gen(function* () {
   yield* autoArchive.start;
   yield* idleCompaction.start;
 
+  const runCommittedTurn: Engine["Service"]["runCommittedTurn"] = (turn, prompt, origin) =>
+    runtime
+      .serially(turn.sessionId)(
+        supervisor.runTurn({
+          sessionId: turn.sessionId,
+          turnId: turn.id,
+          prompt,
+          attachments: turn.attachments,
+          fresh: origin === "new-turn" && turn.index === 0,
+        })
+      )
+      .pipe(
+        Effect.catchCause((cause) => Effect.logError("Committed Turn failed", cause)),
+        Effect.asVoid
+      );
+
+  yield* followSubagentReports(runtime.store, runtime.engineScope, (turn) =>
+    runCommittedTurn(turn, turn.prompt)
+  );
+
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
       const dedicated = [...runtime.live].filter(([, entry]) => entry.session.signalShutdown);
@@ -262,21 +283,7 @@ const make = Effect.gen(function* () {
   return Engine.of({
     refreshLimitResumes: limitResume.refresh,
     recoveredTurns,
-    runCommittedTurn: (turn, prompt, origin) =>
-      runtime
-        .serially(turn.sessionId)(
-          supervisor.runTurn({
-            sessionId: turn.sessionId,
-            turnId: turn.id,
-            prompt,
-            attachments: turn.attachments,
-            fresh: origin === "new-turn" && turn.index === 0,
-          })
-        )
-        .pipe(
-          Effect.catchCause((c) => Effect.logError("Constellation Turn failed", c)),
-          Effect.asVoid
-        ),
+    runCommittedTurn,
     canSteerSession: Effect.fnUntraced(function* (sessionId) {
       const record = (yield* runtime.store.model).sessions.get(sessionId);
 

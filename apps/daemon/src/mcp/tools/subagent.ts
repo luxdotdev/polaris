@@ -17,7 +17,7 @@ import {
 export const SUBAGENT_DESCRIPTION =
   "Get help inside this Turn: start one or more Polaris Subagents on this Host, or send or stop one by name. Pass exactly one of start, send or stop. Give each start entry a model and a self-contained prompt; the Host picks the Harness unless you override it, and never reroutes. Start returns their names. By default reports arrive in a new Turn after this one ends; background: false waits up to 45 minutes, then hands off any still running. Subagents share your checkout unless you ask for a worktree, have no looser permissions and cannot spawn Polaris Subagents. Use a Constellation for planned multi-part work, or session_control for an independent session the user will carry on.";
 
-export const SUBAGENT_FOREGROUND_LIMIT_MS = 45 * 60_000;
+export { SUBAGENT_FOREGROUND_LIMIT_MS } from "../../subagents/delivery/limits.ts";
 
 const WorkText = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(32_000));
 
@@ -108,6 +108,29 @@ const notImplemented = rejection(
 
 const sdkInputSchema = flatJsonSchema(alternatives);
 
+const startedResult = ({
+  started,
+  findings,
+  foreground,
+}: Exclude<Effect.Success<ReturnType<SubagentSessions>>, string>) => {
+  if (started.length === 0) return findingsResult(findings);
+  const line = `Started: ${started.map(({ name }) => name).join(", ")}.`;
+  const background = "Reports will arrive after this Turn ends. Use subagent send or stop by name.";
+  const lines: string[] = [];
+
+  if (foreground === null) lines.push(line, background);
+  else {
+    if (findings.length > 0) lines.push(line);
+    lines.push(foreground);
+  }
+
+  return {
+    isError: findings.length > 0,
+    ...text([...lines, ...findingLines(findings)]),
+    structuredContent: { started, findings },
+  };
+};
+
 export const subagentTool = (caller: ToolCaller, run: SubagentSessions | undefined): BoundTool => ({
   ...sessionTool(
     "subagent",
@@ -118,27 +141,7 @@ export const subagentTool = (caller: ToolCaller, run: SubagentSessions | undefin
       const id = (yield* CallCommandId) ?? CommandId.make(crypto.randomUUID());
       const outcome = yield* run(caller.sessionId, input, id, meta);
 
-      if (Predicate.isString(outcome)) return text([outcome]);
-      const { started, findings, background } = outcome;
-
-      if (started.length === 0) return findingsResult(findings);
-
-      const next = background
-        ? "Reports will arrive after this Turn ends. Use subagent send or stop by name."
-        : "Started in the background. Use subagent send or stop by name.";
-
-      return {
-        isError: findings.length > 0,
-        ...text([
-          `Started: ${started.map(({ name }) => name).join(", ")}.`,
-          next,
-          ...findingLines(findings),
-        ]),
-        structuredContent: {
-          started: started.map(({ name, sessionId }) => ({ name, sessionId })),
-          findings,
-        },
-      };
+      return Predicate.isString(outcome) ? text([outcome]) : startedResult(outcome);
     }),
     {
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },

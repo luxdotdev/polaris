@@ -61,6 +61,7 @@ import {
 import { resetAdmissionOf, withWorkerAdmission } from "../resources/workerAdmission.ts";
 import { resumeDue } from "../constellation/liveness/resume.ts";
 import { startsTrusted, WorkspaceStartTrust } from "../workspaces/startTrust.ts";
+import { subagentSendTurnId } from "../subagents/delivery/attribution.ts";
 
 export interface DispatchInput {
   readonly commandId: CommandId;
@@ -568,7 +569,12 @@ const make = Effect.gen(function* () {
       barred: Predicate.isTagged(command, "ResumeQueue")
         ? yield* queueAccess(store, book, pairings, command.sessionId)
         : [],
-      newTurnId: TurnId.make(`turn_${crypto.randomUUID()}`),
+      newTurnId:
+        input.subagentAction !== undefined &&
+        "control" in input.subagentAction &&
+        Command.guards.SendTurn(command)
+          ? subagentSendTurnId()
+          : TurnId.make(`turn_${crypto.randomUUID()}`),
       newWorkspaceId: WorkspaceId.make(`ws_${crypto.randomUUID()}`),
       attachments: yield* resolveAttachments(commandId, command),
       pathProbe: Predicate.isTagged(command, "RegisterWorkspace") ? probePath(command.path) : null,

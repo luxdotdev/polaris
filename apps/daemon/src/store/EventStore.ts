@@ -78,6 +78,7 @@ import {
   writeEvent,
   writeProjection,
 } from "./projection.ts";
+import { subagentReportReads } from "./subagentReports.ts";
 
 export { type EphemeralItem, LiveItem } from "./hub.ts";
 
@@ -110,6 +111,7 @@ export class EventStore extends Context.Service<
   {
     readonly model: Effect.Effect<ReadModel>;
     readonly memoryPrivacy: MemoryPrivacyBoundary;
+    readonly subagentReports: ReturnType<typeof subagentReportReads>;
     readonly hasStartupGraphs?: (sessionId: SessionId) => boolean;
     /** Current worker assignment on a remote owner's mirror, read when committing a fresh Turn. */
     readonly setTurnAttemptSource?: (source: TurnAttemptSource) => () => void;
@@ -389,6 +391,7 @@ export class EventStore extends Context.Service<
       return EventStore.of({
         model: Ref.get(modelRef),
         memoryPrivacy,
+        subagentReports: subagentReportReads(sql),
         hasStartupGraphs: (sessionId) => startupIndex.sessions.has(sessionId),
         setTurnAttemptSource: (source) => {
           mirror = source;

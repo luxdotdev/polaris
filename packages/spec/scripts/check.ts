@@ -94,6 +94,17 @@ const run = (label: string, argv: ReadonlyArray<string>, expectFailure = false) 
 
 run("typecheck polaris.qnt", ["typecheck", "polaris.qnt"]);
 
+run("Polaris Subagent report scenarios", ["test", "subagent-reports.qnt"]);
+
+run("Polaris Subagent report safety", [
+  "run",
+  "subagent-reports.qnt",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  "--max-steps=30",
+  `--seed=${seed}`,
+]);
+
 run("Fork permission-mode scenarios", ["test", "polaris.qnt", "--main=fork_permission_mode"]);
 
 run("Shared Memory privacy scenarios", ["test", "polaris.qnt", "--main=shared_memory_privacy"]);

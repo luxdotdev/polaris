@@ -11,11 +11,12 @@ import {
 } from "@polaris/protocol";
 import { Effect, Match, Option, Result, Schema, Semaphore } from "effect";
 import type { Dispatch } from "../../engine/dispatch.ts";
-import type { EventStore } from "../../store/EventStore.ts";
+import { EventStore } from "../../store/EventStore.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../../store/model.ts";
 import type { SubagentInput } from "../../mcp/tools/subagent.ts";
 import { rejection, type McpCallMeta } from "../../mcp/tools/shared.ts";
 import { loadSubagentPairing } from "../../engine/sessionGrantPolicy.ts";
+import { awaitForegroundReports } from "../delivery/index.ts";
 import type { SubagentRoute } from "./routing.ts";
 
 export const subagentDepth = () =>
@@ -290,7 +291,7 @@ const startAll = (
         }
     }
 
-    return { started, findings, background: input.background };
+    return { started, findings };
   });
 
 const controlChild = (store: EventStore["Service"], dispatch: Dispatch) =>
@@ -385,9 +386,21 @@ export const subagentSessions = Effect.fnUntraced(function* (
         "Continue in this Agent Session until the paired Sweep settles."
       );
 
-    return "start" in input
-      ? yield* start(model, record, input, id, meta)
-      : yield* control(parent, input, id);
+    if (!("start" in input)) return yield* control(parent, input, id);
+
+    const outcome = yield* start(model, record, input, id, meta);
+
+    const foreground =
+      input.background || outcome.started.length === 0
+        ? null
+        : yield* awaitForegroundReports(parent.id, outcome.started).pipe(
+            Effect.provideService(EventStore, store),
+            Effect.catchTag("ServiceError", (error) =>
+              Effect.logWarning("Couldn't wait for Subagent reports", error).pipe(Effect.as(null))
+            )
+          );
+
+    return { ...outcome, foreground };
   });
 });
 

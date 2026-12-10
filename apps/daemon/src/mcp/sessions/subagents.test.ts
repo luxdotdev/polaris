@@ -15,6 +15,8 @@ import {
   PlanLimit,
   SessionId,
   SessionPlacement,
+  TurnItem,
+  TurnTrigger,
   type HarnessStatus,
   type PermissionMode,
   type WorkspaceId,
@@ -316,6 +318,129 @@ test("MCP fans out without a Grant or Starter payment, caps permissions, shares 
         expect(Option.getOrThrow(snapshot)).toMatchObject({
           sessions: [{ session: { id: parent } }, { session: { id: independent } }],
         });
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+test("foreground MCP waits without holding the spawn lock and replays the same reply on retry", () => {
+  const { composition, start } = setup();
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity } = yield* start;
+
+        const args = {
+          start: [{ ...task, name: "foreground" }],
+          background: false,
+          requestId: "foreground-call",
+        };
+
+        const inFlight = yield* call(client, args).pipe(Effect.forkScoped);
+
+        yield* waitUntil(() => antigravity.sessions[0]?.turns.length === 1);
+        const harness = antigravity.sessions[0]!;
+        const turnId = harness.turns[0]!.turnId;
+        expect(inFlight.pollUnsafe()).toBeUndefined();
+
+        const parallel = yield* call(client, { start: [{ ...task, name: "parallel" }] });
+        expect(text(parallel)).toContain("Started: parallel.");
+        expect(inFlight.pollUnsafe()).toBeUndefined();
+        harness.emit(
+          HarnessEvent.ItemCompleted({
+            turnId,
+            item: TurnItem.cases.AssistantMessage.make({ id: "reply", text: "Foreground result" }),
+          }),
+          HarnessEvent.TurnEnded({ turnId, status: "completed", error: null })
+        );
+        const result = yield* Fiber.join(inFlight);
+        expect(result.isError).toBe(false);
+        expect(text(result)).toContain("Finished: foreground.");
+        expect(text(result)).toContain("Foreground result");
+        const retried = yield* call(client, args);
+        expect(text(retried)).toBe(text(result));
+        expect(started(retried.structuredContent)).toEqual(started(result.structuredContent));
+        const store = yield* EventStore;
+        expect(yield* store.subagentReports.pending(parent)).toEqual([]);
+        expect((yield* store.model).sessions.size).toBe(3);
+      })
+    ).pipe(Effect.provide(composition))
+  );
+});
+
+test("queued parent sends are not attributed to the user in the child's next report", () => {
+  const { composition, start } = setup();
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, antigravity, fx } = yield* start;
+
+        const { name, sessionId } = started(
+          (yield* call(client, { start: [task] })).structuredContent
+        ).started[0];
+
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.length === 1);
+        const original = antigravity.latest(sessionId)!;
+        const fromParent = "Follow up from the parent agent";
+        const fromUser = "Follow up from the user";
+
+        const send = yield* call(client, { send: { to: name, message: fromParent } });
+        expect(text(send)).toContain(`Queued a message for ${name}`);
+        original.emit(
+          HarnessEvent.TurnEnded({
+            turnId: original.turns[0]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.at(-1)?.prompt === fromParent);
+        const controlled = antigravity.latest(sessionId)!;
+        controlled.emit(
+          HarnessEvent.TurnEnded({
+            turnId: controlled.turns.at(-1)!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor(
+          (model) => model.sessions.get(sessionId)?.session.state === "dormant",
+          2000,
+          "Polaris Subagent dormant"
+        );
+        yield* dispatch(
+          Command.cases.SendTurn.make({ sessionId, prompt: fromUser, attachments: [] })
+        );
+        yield* waitUntil(() => antigravity.latest(sessionId)?.turns.at(-1)?.prompt === fromUser);
+        const guided = antigravity.latest(sessionId)!;
+        guided.emit(
+          HarnessEvent.TurnEnded({
+            turnId: guided.turns.at(-1)!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor(
+          (model) => model.sessions.get(sessionId)?.turns.at(-1)?.status === "completed"
+        );
+
+        const parentHarness = fx.latest(parent)!;
+        parentHarness.emit(
+          HarnessEvent.TurnEnded({
+            turnId: parentHarness.turns[0]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+
+        const model = yield* waitFor((model) =>
+          TurnTrigger.guards.SubagentsReported(model.sessions.get(parent)?.turns.at(-1)?.trigger)
+        );
+
+        const report = model.sessions.get(parent)?.turns.at(-1)?.prompt;
+        expect(report).toContain(`The user sent ${name}:\n${fromUser}`);
+        expect(report).not.toContain(fromParent);
       })
     ).pipe(Effect.provide(composition))
   );
