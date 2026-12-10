@@ -281,15 +281,6 @@ export const registerWorkerAdmission = <E>(
       admissions.set(store, registered);
     }
 
-    registered.set(sessionId, admission);
-    const waiting = registrations.get(store);
-    const registration = waiting?.get(sessionId);
-
-    if (registration !== undefined) {
-      waiting?.delete(sessionId);
-      yield* Deferred.succeed(registration, admission);
-    }
-
     const changed = workerResetEligibilityChanged(store, sessionId);
     const entries = registered;
 
@@ -305,19 +296,32 @@ export const registerWorkerAdmission = <E>(
       )
       .pipe(Effect.andThen(changed));
 
-    yield* Scope.addFinalizer(
-      parent,
-      gate
-        .withPermit(
-          Effect.gen(function* () {
-            closed = true;
+    // Visible only with its finalizer in place: an interrupt never leaves it registered unowned.
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* Scope.addFinalizer(
+          parent,
+          gate
+            .withPermit(
+              Effect.gen(function* () {
+                closed = true;
 
-            if (entries.get(sessionId) === admission) entries.delete(sessionId);
-            yield* clearClosedWorkerAdmission(store, sessionId);
-            yield* release;
-          })
-        )
-        .pipe(Effect.andThen(changed))
+                if (entries.get(sessionId) === admission) entries.delete(sessionId);
+                yield* clearClosedWorkerAdmission(store, sessionId);
+                yield* release;
+              })
+            )
+            .pipe(Effect.andThen(changed))
+        );
+        entries.set(sessionId, admission);
+        const waiting = registrations.get(store);
+        const registration = waiting?.get(sessionId);
+
+        if (registration !== undefined) {
+          waiting?.delete(sessionId);
+          yield* Deferred.succeed(registration, admission);
+        }
+      })
     );
 
     const observe = (event: DomainEvent) =>

@@ -103,10 +103,15 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
       >();
 
       const stopLocked = Effect.fnUntraced(function* (id: AttemptId) {
-        const entry = working.get(id);
-        working.delete(id);
+        // Unpublished and closed as one step, so an interrupt never leaves a scope no stop can find.
+        yield* Effect.uninterruptible(
+          Effect.suspend(() => {
+            const entry = working.get(id);
+            working.delete(id);
 
-        if (entry !== undefined) yield* Scope.close(entry.scope, Exit.void);
+            return entry === undefined ? Effect.void : Scope.close(entry.scope, Exit.void);
+          })
+        );
 
         const assignment = (yield* storage.assignments.pipe(Effect.orDie)).find(
           (a) => a.attemptId === id
@@ -177,13 +182,6 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           return;
         }
 
-        const scope = yield* Scope.fork(parent);
-
-        if (retainsAssignment(attempt))
-          yield* tokens
-            .continueWorker(attempt.sessionId, assignment.graph.id, attempt.id)
-            .pipe(Effect.orDie);
-
         const currentAssignment = Effect.map(
           storage.assignments.pipe(Effect.orDie),
           (assignments) =>
@@ -211,43 +209,68 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           );
         });
 
-        const admission = yield* registerWorkerAdmission(
-          store,
-          attempt.sessionId,
-          scope,
-          resources.acquireWorker(attempt.sessionId),
-          mayRelease,
-          (purpose) => {
-            const current = storage.currentMirror(attempt.sessionId, hostId);
+        const register = (scope: Scope.Scope) =>
+          Effect.gen(function* () {
+            if (retainsAssignment(attempt))
+              yield* tokens
+                .continueWorker(attempt.sessionId, assignment.graph.id, attempt.id)
+                .pipe(Effect.orDie);
 
-            if (
-              current?.attempt.id !== attempt.id ||
-              current.graph.id !== assignment.graph.id ||
-              current.graph.hostId !== assignment.graph.hostId
-            )
-              return null;
+            return yield* registerWorkerAdmission(
+              store,
+              attempt.sessionId,
+              scope,
+              resources.acquireWorker(attempt.sessionId),
+              mayRelease,
+              (purpose) => {
+                const current = storage.currentMirror(attempt.sessionId, hostId);
 
-            return {
-              attemptId: attempt.id,
-              mirrored: true,
-              eligible:
-                !abandoned && (purpose === "native" || eligibleAt(current.graph, current.attempt)),
-            };
-          }
+                if (
+                  current?.attempt.id !== attempt.id ||
+                  current.graph.id !== assignment.graph.id ||
+                  current.graph.hostId !== assignment.graph.hostId
+                )
+                  return null;
+
+                return {
+                  attemptId: attempt.id,
+                  mirrored: true,
+                  eligible:
+                    !abandoned &&
+                    (purpose === "native" || eligibleAt(current.graph, current.attempt)),
+                };
+              }
+            );
+          });
+
+        // Forked, registered and published as one step; an interrupt in between closes the scope.
+        const { scope, admission } = yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const scope = yield* Scope.fork(parent);
+
+            const admission = yield* restore(register(scope)).pipe(
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, Exit.void)
+              )
+            );
+
+            working.set(attempt.id, {
+              scope,
+              updateReset: (open) =>
+                Effect.suspend(() => {
+                  if (open === resetAllowed) return Effect.void;
+                  resetAllowed = open;
+
+                  return workerResetEligibilityChanged(store, attempt.sessionId);
+                }),
+              suspend: admission.suspend,
+              observe: admission.observe,
+            });
+
+            return { scope, admission };
+          })
         );
 
-        working.set(attempt.id, {
-          scope,
-          updateReset: (open) =>
-            Effect.suspend(() => {
-              if (open === resetAllowed) return Effect.void;
-              resetAllowed = open;
-
-              return workerResetEligibilityChanged(store, attempt.sessionId);
-            }),
-          suspend: admission.suspend,
-          observe: admission.observe,
-        });
         yield* Effect.gen(function* () {
           if (!(yield* mayRelease) && !(yield* admission.ensure)) return;
           const current = yield* currentAssignment;
