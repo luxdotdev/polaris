@@ -33,6 +33,7 @@
     "worktree:setup": "bun run --cwd packages/docs build"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.3.0",
     "@types/bun": "latest",
     "effect": "4.0.0-rc.118",
     "oxfmt": "0.71.0",
