@@ -22,7 +22,7 @@ export const placementMachine = setup({
     events: {
       probe: types<Record<never, never>>(),
       probed: types<Probed>(),
-      failed: types<Record<never, never>>(),
+      failed: types<{ readonly side: PredictionSide }>(),
       fallback: types<Record<never, never>>(),
       off: types<Record<never, never>>(),
     },
@@ -50,16 +50,14 @@ export const placementMachine = setup({
       on: {
         probe,
         off,
-        failed: ({ context }) => ({
-          target: "degraded",
-          context: {
-            serving: null,
-            failedSides:
-              context.serving === null
-                ? context.failedSides
-                : [...context.failedSides, context.serving.side],
-          },
-        }),
+        failed: ({ context, event }) => {
+          if (context.serving?.side !== event.side) return;
+
+          return {
+            target: "degraded",
+            context: { serving: null, failedSides: [...context.failedSides, event.side] },
+          };
+        },
       },
     },
     degraded: {
