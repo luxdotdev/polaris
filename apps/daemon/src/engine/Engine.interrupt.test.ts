@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Command } from "@polaris/protocol";
-import { Deferred, Duration, Effect, Fiber } from "effect";
+import { Deferred, Duration, Effect, Fiber, Struct } from "effect";
 import { Engine } from "./Engine.ts";
 import {
   confirms,
@@ -122,6 +122,36 @@ describe("Stop", () => {
         )).sessions.get(S)!.turns[0]!;
 
         expect(continued).toMatchObject({ status: "working", interruptRequestedAt: null });
+      })
+    );
+  });
+
+  test("a Harness without exit confirmation stays attached after the grace", async () => {
+    const fake = makeFakeDriver("claude");
+
+    const driver: FakeDriver = {
+      ...fake,
+      driver: {
+        ...fake.driver,
+        open: (options) =>
+          fake.driver
+            .open(options)
+            .pipe(Effect.map((session) => Struct.omit(session, ["closeIfExclusive"]))),
+      },
+    };
+
+    await run(
+      layerFor(driver),
+      Effect.gen(function* () {
+        const harness = yield* working(driver);
+        yield* interrupt;
+        yield* waitFor((m) => {
+          const turn = m.sessions.get(S)?.turns[0];
+
+          return turn?.endedAt != null || turn?.interruptUnconfirmedAt != null;
+        });
+        expect((yield* session).turns[0]).toMatchObject({ status: "working", endedAt: null });
+        expect(harness.closed).toBe(false);
       })
     );
   });

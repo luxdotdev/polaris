@@ -9,6 +9,7 @@ import {
   backgroundTasksChanged,
   idleStopEffect,
   backgroundIdleStop,
+  waitingOnBackgroundWork,
 } from "./session.backgroundTasks.ts";
 import { deferredDelivery, refusedInput } from "./session.deferred.ts";
 import { canAdoptLimitedTurn, harnessTurn, takesTurn, turnRefusal } from "./session.turns.ts";
@@ -53,7 +54,13 @@ import {
 import { endTurn, RECOVERY_DORMANT, RECOVERY_REASON, withdrawPending } from "./session.events.ts";
 import { failureItem } from "./session.failure.ts";
 import { turnEnded } from "./session.turnEnded.ts";
-import { requestChildStop, nativeEndReport, childStopPending } from "./session.childStop.ts";
+import {
+  requestChildStop,
+  nativeEndReport,
+  childStopPending,
+  childOwnerLost,
+  confirmedChildStop,
+} from "./session.childStop.ts";
 import { changePermissionMode, unarchive } from "./session.permissionMode.ts";
 
 export type { SessionEffect, SessionInput } from "./session.inputs.ts";
@@ -115,6 +122,16 @@ const retryTurn = (
   return sendTurn({ context, event: { type: "turn.send", turn: event.turn } }, enq);
 };
 
+const reportBackground = (
+  record: SessionRecord,
+  event: Parameters<typeof backgroundTasksChanged>[1],
+  enq: Enqueue
+) => {
+  for (const effect of idleStopEffect(record)) enq.emit(effect);
+
+  return settle(enq, record, nativeEndReport(record, backgroundTasksChanged(record, event)));
+};
+
 type ExitedInput = Extract<SessionInput, { type: "harness.exited" }>;
 
 /** The Harness went away: its Turn ends, its requests go, the session Fails or goes Dormant. */
@@ -124,6 +141,7 @@ const exited = (record: SessionRecord, event: ExitedInput, enq: Enqueue, withSta
   const failed = turn !== undefined && event.error !== null;
 
   const events = [
+    ...childOwnerLost(record),
     ...(failed ? failureItem(record.session.id, turn, event.error, event.errorRecorded) : []),
     ...endBackgroundWork(record, event.at),
     ...(turn ? [endTurn(turn, failed ? "failed" : "interrupted", event.at)] : []),
@@ -158,11 +176,14 @@ const recover = (record: SessionRecord, event: RecoverInput, enq: Enqueue) => {
   const stoppedFor = event.stoppedFor ?? event.cause;
   const setup = interruptedSetup(record, event.at, stoppedFor);
 
-  if (setup.length > 0) return settle(enq, record, setup);
+  const fence = childOwnerLost(record, event.ownerStopped);
 
-  if (state === "dormant") return HANDLED;
+  if (setup.length > 0) return settle(enq, record, [...fence, ...setup]);
+
+  if (state === "dormant") return settle(enq, record, fence);
 
   const events = [
+    ...fence,
     ...endBackgroundWork(record, event.at),
     ...(turn ? [endTurn(turn, "interrupted", event.at)] : []),
     ...withdrawPending(record, "daemon", RECOVERY_REASON[stoppedFor]),
@@ -365,6 +386,8 @@ export const sessionMachine = createMachine({
       reject(enq, subagentStopRefusal(need(context), event)),
     "command.background": ({ context, event }, enq) =>
       reject(enq, commandBackgroundRefusal(need(context), event)),
+    "child.ownerExited": ({ context }, enq) =>
+      settle(enq, need(context), confirmedChildStop(need(context), true)),
     "child.stopRequested": ({ context, event }, enq) =>
       settle(enq, need(context), requestChildStop(need(context), event.at)),
     "turn.interrupt": ({ context, event }, enq) => interruptRequested(need(context), event, enq),
@@ -472,12 +495,27 @@ export const sessionMachine = createMachine({
       const record = need(context);
       const turn = workingTurn(record);
 
+      const target = event.delivery;
+
+      if (target != null && (!target.currentOwner || turn?.id !== target.turnId)) return HANDLED;
+      const error = turn ? failureItem(record.session.id, turn, event.message) : [];
+      const child = record.session.subagent !== undefined;
+
+      if (child && target?.uncertain)
+        return settle(enq, record, [...childOwnerLost(record), ...error]);
+
+      const rejectedOnlyWork =
+        target?.uncertain === false &&
+        turn?.interruptRequestedAt != null &&
+        !waitingOnBackgroundWork(record);
+
       return settle(
         enq,
         record,
         [
-          ...(turn ? failureItem(record.session.id, turn, event.message) : []),
-          ...endBackgroundWork(record, event.at),
+          ...error,
+          ...confirmedChildStop(record, rejectedOnlyWork),
+          ...(child ? [] : endBackgroundWork(record, event.at)),
           ...(turn ? [endTurn(turn, "failed", event.at)] : []),
           ...withdrawPending(record, "daemon", event.message),
           ...dropQueue(record, event.message),
@@ -536,17 +574,8 @@ export const sessionMachine = createMachine({
       initial: "idle",
       on: {
         "permissionMode.set": setLivePermissionMode,
-        "harness.backgroundTasksChanged": ({ context, event }, enq) => {
-          const record = need(context);
-
-          for (const effect of idleStopEffect(record)) enq.emit(effect);
-
-          return settle(
-            enq,
-            record,
-            nativeEndReport(record, backgroundTasksChanged(record, event))
-          );
-        },
+        "harness.backgroundTasksChanged": ({ context, event }, enq) =>
+          reportBackground(need(context), event, enq),
       },
       states: {
         idle: {
@@ -663,6 +692,10 @@ export const sessionMachine = createMachine({
     failed: {
       id: "failed",
       on: {
+        "harness.backgroundTasksChanged": ({ context, event }, enq) =>
+          need(context).session.subagent === undefined
+            ? HANDLED
+            : reportBackground(need(context), event, enq),
         "turn.send": sendTurn,
         "turn.continue": continueTurn,
         "turn.retry": retryTurn,
@@ -713,6 +746,7 @@ export const sessionMachine = createMachine({
           const turn = workingTurn(record);
 
           return settle(enq, record, [
+            ...childOwnerLost(record, event.ownerStopped),
             ...interruptedSetup(record, event.at, event.stoppedFor ?? event.cause),
             ...endBackgroundWork(record, event.at),
             ...(turn ? [endTurn(turn, "interrupted", event.at)] : []),

@@ -7,7 +7,7 @@ import { type SessionRecord, workingTurn } from "../store/model.ts";
 import { endTurn, withdrawPending } from "./session.events.ts";
 import type { SessionInput } from "./session.inputs.ts";
 import { type Enqueue, HANDLED, reject, settle } from "./session.settle.ts";
-import { childStopPending, confirmedChildStop } from "./session.childStop.ts";
+import { childOwnerLost, confirmedChildStop } from "./session.childStop.ts";
 import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
 import { endBackgroundWork } from "./session.subagents.ts";
 
@@ -64,7 +64,9 @@ const endHere = (
     enq,
     record,
     [
-      ...confirmedChildStop(record, confirmed),
+      ...(keepHarness || confirmed
+        ? confirmedChildStop(record, confirmed)
+        : childOwnerLost(record)),
       ...(keepHarness ? [] : endBackgroundWork(record, at)),
       ...withdrawPending(record, "daemon", "Interrupted", keepHarness ? turn.id : undefined),
       endTurn(turn, "interrupted", at),
@@ -81,8 +83,11 @@ export const interruptUnattended = (
 ) => {
   const turn = workingTurn(record);
 
-  // An absent attachment is not evidence that a pending child's Turn was never delivered.
-  if (turn === undefined || (target == null && childStopPending(record))) return HANDLED;
+  if (turn === undefined) return HANDLED;
+
+  // Only the delivery path knows this Turn was never sent. An absent attachment is not a witness.
+  if (target == null && record.session.subagent !== undefined)
+    return settle(enq, record, childOwnerLost(record));
 
   if (
     target != null &&

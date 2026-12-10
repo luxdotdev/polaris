@@ -294,13 +294,18 @@ const make = (
         const accepts = hostItem(withSubagents, capabilities);
 
         const subscription = yield* store.subscribe({
-          filter: (item) =>
-            accepts(item) &&
-            (!Predicate.isTagged(item, "Event") ||
-              item.polarisParent === undefined ||
-              projection === "standalone" ||
-              (projection === "nested" &&
-                (isApprovalEvent(item.envelope.event) || isRosterEvent(item.envelope.event)))),
+          filter: (item) => {
+            if (!Predicate.isTagged(item, "Event")) return false;
+
+            if (item.polarisParent === undefined || projection === "standalone")
+              return accepts(item);
+
+            return (
+              projection === "nested" &&
+              (isRosterEvent(item.envelope.event) ||
+                (isApprovalEvent(item.envelope.event) && accepts(item)))
+            );
+          },
         });
 
         const model = yield* store.model;
@@ -316,13 +321,18 @@ const make = (
             sessionId: null,
           });
 
-          for (const envelope of events.filter(allowedEvent(withSubagents, capabilities))) {
-            const item = projectHost(
-              envelope,
-              polarisParent(model, envelope.event),
-              model,
-              projection
-            );
+          const known = allowedEvent(withSubagents, capabilities);
+
+          for (const envelope of events) {
+            const parent = polarisParent(model, envelope.event);
+
+            // A nested Client gets the roster row, never the child event that changed it.
+            if (
+              !known(envelope) &&
+              !(parent !== undefined && projection === "nested" && isRosterEvent(envelope.event))
+            )
+              continue;
+            const item = projectHost(envelope, parent, model, projection);
 
             if (item !== null) head.push(item);
           }
@@ -519,11 +529,16 @@ const make = (
     return store.subscribe({
       sessionId,
       includePolarisSubagents: true,
-      filter: (item) =>
-        (filter === undefined || filter(item)) &&
-        (item.sessionId === sessionId ||
-          (Predicate.isTagged(item, "Event") &&
-            (isApprovalEvent(item.envelope.event) || isRosterEvent(item.envelope.event)))),
+      filter: (item) => {
+        if (item.sessionId === sessionId) return filter === undefined || filter(item);
+
+        if (!Predicate.isTagged(item, "Event")) return false;
+
+        return (
+          isRosterEvent(item.envelope.event) ||
+          (isApprovalEvent(item.envelope.event) && (filter === undefined || filter(item)))
+        );
+      },
     });
   };
 

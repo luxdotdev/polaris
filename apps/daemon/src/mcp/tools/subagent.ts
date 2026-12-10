@@ -1,6 +1,7 @@
 import { CommandId, HarnessKind, type ConstellationFinding } from "@polaris/protocol";
 import { Effect, Option, Predicate, Schema } from "effect";
 import type { SubagentSessions } from "../../subagents/spawn/index.ts";
+import { unconfirmedStop, userStop } from "../../subagents/stopNotice.ts";
 import { inputDecodeOptions } from "../inputIssues.ts";
 import { CallCommandId, RequestId } from "./idempotency.ts";
 import { sessionTool, text } from "./session.ts";
@@ -133,7 +134,12 @@ const startedResult = ({
   const background = "Reports will arrive after this Turn ends. Use subagent send or stop by name.";
   const lines: string[] = [];
 
-  if (foreground === null) lines.push(line, background);
+  const pending = started.flatMap(({ name, stopPending }) => (stopPending === true ? [name] : []));
+
+  const notice =
+    pending.length > 0 ? `${unconfirmedStop(pending.join(", "))} ${userStop}` : undefined;
+
+  if (foreground === null) lines.push(line, notice ?? background);
   else {
     if (findings.length > 0) lines.push(line);
     lines.push(foreground);
@@ -142,7 +148,13 @@ const startedResult = ({
   const result = { isError: findings.length > 0, ...text([...lines, ...findingLines(findings)]) };
 
   // Harnesses that prefer structured results must see the exact text reserved for the receipt.
-  return foreground === null ? { ...result, structuredContent: { started, findings } } : result;
+  if (foreground !== null) return result;
+  const structuredContent = { started, findings };
+
+  return {
+    ...result,
+    structuredContent: notice === undefined ? structuredContent : { ...structuredContent, notice },
+  };
 };
 
 export const subagentTool = (caller: ToolCaller, run: SubagentSessions | undefined): BoundTool => ({

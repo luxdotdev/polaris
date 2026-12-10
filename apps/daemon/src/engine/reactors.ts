@@ -23,7 +23,7 @@ import { SchemaSnapshots } from "../data/schemaSnapshotService.ts";
 import { watchOutsideCommands } from "../data/outsideSubscriber.ts";
 import { revertAfterAccept } from "../accept/reactor.ts";
 import { sessionRestartNote } from "../constellation/restartNote.ts";
-import type { HarnessError } from "../harness/HarnessDriver.ts";
+import type { HarnessError, HarnessRestart } from "../harness/HarnessDriver.ts";
 import type { ServiceError } from "../services.ts";
 import type { CommitResult } from "../store/EventStore.ts";
 import { type ReadModel, type SessionRecord, workingTurn } from "../store/model.ts";
@@ -182,6 +182,35 @@ const make = Effect.gen(function* () {
       });
     });
 
+  const recoverPeer = (
+    id: SessionId,
+    other: LiveHarness,
+    owner: HarnessRestart["owner"],
+    at: string
+  ) =>
+    rt
+      .serially(id)(
+        Effect.gen(function* () {
+          const stillOwned = () =>
+            live.get(id) === other && other.session.restartServer?.()?.owner === owner;
+
+          const resume = Effect.sync(() => {
+            other.stopping = false;
+          });
+
+          yield* recoverSession(rt, id, "restart", at, "harness-restart", stillOwned).pipe(
+            Effect.onError(() => resume)
+          );
+          yield* stillOwned() ? rt.stopHarness(id) : resume;
+        })
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError(`stopping ${id} with its Harness server failed`, cause)
+        ),
+        Effect.forkIn(rt.engineScope)
+      );
+
   /**
    * `Interrupt { force }` on a Turn that didn't stop: restart its Harness server, then end the
    * Turn. Every other session on that server loses its Harness too, as a deliberate stop.
@@ -223,6 +252,9 @@ const make = Effect.gen(function* () {
 
       const at = yield* rt.now;
 
+      for (const [id, other] of others) yield* recoverPeer(id, other, restart.owner, at);
+      yield* rt.detachedOwners.confirm(entry.driver, restart.owner);
+
       if (live.get(sessionId) === entry && entry.session.restartServer?.()?.owner === restart.owner)
         yield* rt.signal(sessionId, {
           type: "turn.interruptExpired",
@@ -232,34 +264,6 @@ const make = Effect.gen(function* () {
           at,
         });
       else entry.stopping = false;
-
-      for (const [id, other] of others) {
-        yield* rt
-          .serially(id)(
-            // Its Harness went with the server: the recovery rule, so no Turn ends unnoticed.
-            Effect.suspend(() => {
-              if (
-                live.get(id) !== other ||
-                other.session.restartServer?.()?.owner !== restart.owner
-              ) {
-                other.stopping = false;
-
-                return Effect.void;
-              }
-
-              return Effect.andThen(
-                rt.stopHarness(id),
-                recoverSession(rt, id, "restart", at, "harness-restart")
-              );
-            })
-          )
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logError(`stopping ${id} with its Harness server failed`, cause)
-            ),
-            Effect.forkIn(rt.engineScope)
-          );
-      }
     }).pipe(Effect.uninterruptible);
 
   const interrupt = (

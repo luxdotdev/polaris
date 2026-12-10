@@ -27,6 +27,7 @@ export interface ServerHandle {
 }
 
 export interface ServerLease extends ServerHandle {
+  readonly ownerExit?: Effect.Effect<void>;
   readonly restartServer: HarnessRestart;
   readonly closeIfExclusive: (begin: Effect.Effect<boolean>) => Effect.Effect<boolean>;
 }
@@ -259,6 +260,7 @@ export const acquireServer = (
         return {
           lease: {
             ...entry.handle,
+            ownerExit: Effect.promise(() => entry.proc.exited).pipe(Effect.asVoid),
             closeIfExclusive,
             restartServer: {
               owner: entry,

@@ -7,7 +7,7 @@ import {
   SessionPlacement,
   SubagentId,
 } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Latch } from "effect";
 import { HarnessError, HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
 import { patchSession } from "../store/patch.ts";
@@ -62,6 +62,7 @@ export const setup = ({
       session.options.sessionId === parent && session.turns.length > 1 ? [end(input.turnId)] : [],
   });
 
+  const ownerExit = Latch.makeUnsafe(false);
   const requests: NativeStopRequests = { commands: [], workers: [] };
 
   const driver = {
@@ -69,6 +70,7 @@ export const setup = ({
     open: (options: Parameters<typeof fake.driver.open>[0]) =>
       Effect.map(fake.driver.open(options), (session) => ({
         ...session,
+        ownerExit: () => ownerExit.await,
         stopBackground: (ids: ReadonlyArray<string>) =>
           Effect.gen(function* () {
             requests.commands.push(...ids);
@@ -166,7 +168,7 @@ export const setup = ({
     return harness;
   });
 
-  return { fake, requests, layer, start };
+  return { fake, requests, layer, start, ownerExit };
 };
 
 /** A Workspace opened from a log written before archive waited for native Stops. */

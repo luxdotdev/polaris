@@ -41,6 +41,7 @@ import { type CommitResult, EventStore } from "../store/EventStore.ts";
 import { waitingOnBackgroundWork } from "./session.backgroundTasks.ts";
 import { workingTurn, type ReadModel, type SessionRecord } from "../store/model.ts";
 import { decideSession, type SessionEffect, type SessionInput } from "./session.ts";
+import { detachedOwners } from "./detachedOwners.ts";
 import type { ShellJob } from "./shellCommands.ts";
 
 type AtCommit<A> = (
@@ -287,7 +288,7 @@ const make = Effect.gen(function* () {
       return true;
     });
 
-    const attempt = entry.session.closeIfExclusive?.(begin) ?? begin;
+    const attempt = entry.session.closeIfExclusive?.(begin) ?? Effect.succeed(false);
 
     const restore = () => {
       if (began) entry.stopping = false;
@@ -514,6 +515,7 @@ const make = Effect.gen(function* () {
     config,
     engineScope,
     live,
+    detachedOwners: detachedOwners(recordFor),
     launchingArgvMode: new Map(),
     terminalLaunch: new Map(),
     followers: new Map(),
@@ -551,6 +553,7 @@ export class EngineRuntime extends Context.Service<
     /** Fibers forked here live as long as the Engine. */
     readonly engineScope: Scope.Scope;
     readonly live: Map<SessionId, LiveHarness>;
+    readonly detachedOwners: ReturnType<typeof detachedOwners>;
     readonly launchingArgvMode: Map<
       SessionId,
       { readonly turnId: TurnId; readonly mode: PermissionMode }

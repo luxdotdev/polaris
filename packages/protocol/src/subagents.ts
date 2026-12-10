@@ -25,7 +25,12 @@ export type SessionSubagent = typeof SessionSubagent.Type;
 /** Absent on old Subagent records, which all came from the Harness. */
 export const SubagentSource = Schema.TaggedUnion({
   Harness: {},
-  Polaris: { ...PolarisSubagentRef.fields, harness: HarnessKind },
+  Polaris: {
+    ...PolarisSubagentRef.fields,
+    harness: HarnessKind,
+    /** The child's Turn may have ended, but its Harness has not confirmed all prior work stopped. */
+    stopPending: Schema.optionalKey(Schema.Boolean),
+  },
 });
 
 export type SubagentSource = typeof SubagentSource.Type;

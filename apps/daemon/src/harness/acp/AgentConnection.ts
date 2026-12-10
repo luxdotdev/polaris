@@ -76,6 +76,9 @@ export interface SpawnOptions {
   readonly onSpawn?: ((stop: Effect.Effect<void>) => Effect.Effect<void>) | undefined;
 }
 
+/** This request lost its transport; unlike an AgentRpcError it has no answer from the agent. */
+export class AgentDisconnected extends HarnessError {}
+
 /** A JSON-RPC error the agent answered with; `code` tells auth and missing methods apart. */
 export class AgentRpcError extends Schema.TaggedError<AgentRpcError>()("AgentRpcError", {
   method: Schema.String,
@@ -188,8 +191,13 @@ export const spawnAgent = (
       if (Deferred.isDoneUnsafe(closed)) return;
       input.close();
 
+      const disconnected = new AgentDisconnected({
+        harness: options.harness,
+        message: reason ?? `${options.harness} stopped`,
+      });
+
       for (const deferred of pending.values())
-        Deferred.doneUnsafe(deferred, Effect.fail(fail(reason ?? `${options.harness} stopped`)));
+        Deferred.doneUnsafe(deferred, Effect.fail(disconnected));
       pending.clear();
       cursorToolOwners?.clear();
       Deferred.doneUnsafe(closed, Effect.succeed(reason));
@@ -280,7 +288,12 @@ export const spawnAgent = (
     const writeRaw = (message: OutgoingMessage) =>
       Effect.suspend(() => {
         if (stopping || Deferred.isDoneUnsafe(closed))
-          return Effect.fail(fail(`${options.harness} is no longer running`));
+          return Effect.fail(
+            new AgentDisconnected({
+              harness: options.harness,
+              message: `${options.harness} is no longer running`,
+            })
+          );
 
         return Effect.try({
           try: () => {
@@ -478,3 +491,15 @@ export const spawnAgent = (
       stop: stop(agent),
     } satisfies AgentConnection;
   });
+
+/** Capture the connection at the request, even when this session later replaces its process. */
+export const ownerControls = (current: () => AgentConnection, stop?: StopConnection) => ({
+  ownerExit: () => current().awaitExit.pipe(Effect.catch(() => Effect.never)),
+  closeIfExclusive: (begin: Effect.Effect<boolean>) =>
+    stop?.(current(), begin, true) ?? Effect.succeed(false),
+  restartServer: () => {
+    const owner = current();
+
+    return { owner, stop: stop?.(owner, Effect.succeed(true), false) ?? Effect.succeed(false) };
+  },
+});

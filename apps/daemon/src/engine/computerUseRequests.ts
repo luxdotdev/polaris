@@ -9,6 +9,7 @@ import {
   type DomainEvent,
   RequestId,
   type SessionId,
+  type TurnId,
 } from "@polaris/protocol";
 import { Context, Effect, Layer, Match, Option, Predicate, Stream } from "effect";
 import {
@@ -16,8 +17,9 @@ import {
   ComputerUseOutcome,
   type RequestComputerUse,
 } from "../harness/desktop/service.ts";
-import { workingTurn } from "../store/model.ts";
-import { EngineRuntime } from "./runtime.ts";
+import { lastTurn, workingTurn } from "../store/model.ts";
+import { EngineRuntime, type LiveHarness } from "./runtime.ts";
+import { needsChildStop } from "./session.childStop.ts";
 
 /** The withdrawal reasons the outcome is read back from. */
 export const COMPUTER_USE_ON = "Computer use is on";
@@ -97,17 +99,42 @@ const make = (rt: EngineRuntime["Service"]): ComputerUseRequests["Service"] => {
       );
   });
 
-  /** After the Turn the request was on ends, the Harness stops; the next Turn reopens it. */
-  const reopenAfterTurn = Effect.fnUntraced(function* (sessionId: SessionId) {
+  /** Only refresh the requesting Turn's attachment; leave a child with unconfirmed native work attached. */
+  const reopenAfterTurn = Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    turnId: TurnId,
+    attachment: LiveHarness
+  ) {
     const ends = yield* rt.store.subscribe({
       sessionId,
       filter: (item) =>
-        Predicate.isTagged(item, "Event") && Predicate.isTagged(item.envelope.event, "TurnEnded"),
+        Predicate.isTagged(item, "Event") &&
+        Predicate.isTagged(item.envelope.event, "TurnEnded") &&
+        item.envelope.event.turn.id === turnId,
     });
 
-    yield* Stream.runHead(ends);
+    const before = (yield* rt.store.model).sessions.get(sessionId);
+
+    if (before === undefined || rt.live.get(sessionId) !== attachment) return;
+
+    if (workingTurn(before)?.id === turnId) yield* Stream.runHead(ends);
     yield* rt.serially(sessionId)(
-      Effect.andThen(rt.cancelIdle(sessionId), rt.stopHarness(sessionId))
+      Effect.gen(function* () {
+        const current = (yield* rt.store.model).sessions.get(sessionId);
+
+        if (
+          current === undefined ||
+          lastTurn(current)?.id !== turnId ||
+          workingTurn(current) !== undefined ||
+          rt.live.get(sessionId) !== attachment ||
+          attachment.stopping ||
+          needsChildStop(current) ||
+          (current.session.subagent !== undefined && current.session.backgroundReportsPending)
+        )
+          return;
+        yield* rt.stopHarness(sessionId);
+        yield* rt.cancelIdle(sessionId);
+      })
     );
   });
 
@@ -121,6 +148,7 @@ const make = (rt: EngineRuntime["Service"]): ComputerUseRequests["Service"] => {
 
     if (record === undefined) return ComputerUseOutcome.NotFound();
     const turn = workingTurn(record);
+    const attachment = rt.live.get(sessionId);
 
     if (turn === undefined) return ComputerUseOutcome.NoTurn();
     const openedAt = yield* rt.now;
@@ -163,8 +191,11 @@ const make = (rt: EngineRuntime["Service"]): ComputerUseRequests["Service"] => {
       yield* withdraw(sessionId, requestId, COMPUTER_USE_TIMED_OUT);
     const outcome = outcomeOf(yield* closing(sessionId, requestId, after));
 
-    if (Predicate.isTagged(outcome, "Ready"))
-      yield* Effect.forkIn(Effect.scoped(reopenAfterTurn(sessionId)), rt.engineScope);
+    if (Predicate.isTagged(outcome, "Ready") && attachment !== undefined)
+      yield* Effect.forkIn(
+        Effect.scoped(reopenAfterTurn(sessionId, turn.id, attachment)),
+        rt.engineScope
+      );
 
     return outcome;
   });

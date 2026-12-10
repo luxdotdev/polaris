@@ -112,7 +112,7 @@ const initial = () => {
   ] satisfies SessionInput[])
     log = advance(log, input);
 
-  return advance(log, request);
+  return log;
 };
 
 const destructive = [
@@ -159,9 +159,19 @@ const checkAdmission = (log: ReadonlyArray<DomainEvent>, pending: boolean) => {
   expect(native.effects).toContain("interruptNativeTurn");
 };
 
+const disconnect = { type: "harness.exited", error: "subscription closed", at: AT } as const;
+
+const peerRecovery = {
+  type: "daemon.recover",
+  cause: "restart",
+  stoppedFor: "harness-restart",
+  at: AT,
+} as const;
+
 const losses = [
-  { type: "harness.exited", error: "subscription closed", at: AT },
+  disconnect,
   { type: "daemon.recover", cause: "restart", at: AT },
+  peerRecovery,
 ] satisfies SessionInput[];
 
 const orders: Kind[][] = [
@@ -173,9 +183,59 @@ const orders: Kind[][] = [
   ["command", "turn", "worker"],
 ];
 
+for (const loss of losses) {
+  test(`${"stoppedFor" in loss ? loss.stoppedFor : loss.type} before Stop preflight fences exactly the work without a native end report`, () => {
+    for (const remaining of ["turn", "worker", "command", null] as const) {
+      let log = initial();
+
+      if (remaining !== "turn") log = advance(log, { ...reports.turn, status: "interrupted" });
+
+      if (remaining !== "worker") log = advance(log, reports.worker);
+
+      if (remaining !== "command") log = advance(log, reports.command);
+
+      const lost = advance(log, loss);
+      checkAdmission(lost, remaining !== null);
+      checkAdmission(advance(lost, request), remaining !== null);
+    }
+  });
+}
+
+test("an unattended Stop without a delivery witness cannot discard live child work", () => {
+  const requested = advance(initial(), { type: "turn.interrupt", force: false, at: AT });
+  const lost = advance(requested, { type: "turn.interruptUnattended", at: AT });
+  expect(replay(lost).session.subagent?.stopPending).toBe(true);
+  expect(workingTurn(replay(lost))?.id).toBe(first.id);
+  expect(replay(lost).subagents.has(worker.id)).toBe(true);
+  checkAdmission(lost, true);
+});
+
+test("a peer on the confirmed stopped Harness owner releases its Stop fence on replay", () => {
+  const pending = advance(initial(), request);
+  checkAdmission(advance(pending, peerRecovery), true);
+  checkAdmission(advance(pending, { ...peerRecovery, ownerStopped: true }), false);
+});
+
+test.each(["before", "after"] as const)(
+  "a dedicated owner detached %s preflight must exit before Archive or queue resume",
+  (cut) => {
+    const paused = advance(initial(), { ...reports.turn, status: "interrupted" });
+    const lost = advance(cut === "before" ? paused : advance(paused, request), disconnect);
+    checkAdmission(lost, true);
+    const pending = cut === "before" ? advance(lost, request) : lost;
+    expect(queueOf(replay(pending)).map(({ id }) => id)).toEqual([queued.id]);
+    checkAdmission(pending, true);
+
+    const exited = advance(pending, { type: "child.ownerExited" });
+    checkAdmission(exited, false);
+    expect(workingTurn(replay(exited))).toBeUndefined();
+    expect(workingTurn(replay(advance(exited, resume)))?.id).toBe(queued.id);
+  }
+);
+
 for (const order of orders) {
   test(`child Stop waits for ${order.join(" → ")}; loss at any earlier cut is not confirmation`, () => {
-    let log = initial();
+    let log = advance(initial(), request);
     expect(workingTurn(replay(log))?.interruptRequestedAt).toBe(AT);
     const withoutAttachment = replay(advance(log, { type: "turn.interruptUnattended", at: AT }));
     expect(workingTurn(withoutAttachment)?.id).toBe(first.id);

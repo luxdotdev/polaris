@@ -1,6 +1,7 @@
 import { Actor, type AgentSession, harnessEntry, type Turn, TurnItem } from "@polaris/protocol";
 import { Match } from "effect";
 import { readReplyCall, replySlice } from "../../mcp/sessions/replyPage.ts";
+import { unconfirmedStop, userStop } from "../stopNotice.ts";
 import { isSubagentSendTurn } from "./attribution.ts";
 
 export const REPORT_LIMIT = 16_000;
@@ -79,12 +80,20 @@ export const buildReport = (
   const final = items.findLast(TurnItem.guards.AssistantMessage)?.text.trim();
   const reason = items.findLast(TurnItem.guards.Error)?.message;
 
+  const pending = session.subagent?.stopPending === true;
+
   const message = Match.value(turn.status).pipe(
-    Match.when("completed", () => final || `${name} finished without a report.`),
-    Match.when("failed", () => `${name} failed: ${singleLine(reason || "the Turn failed")}`),
     Match.when(
-      "interrupted",
-      () => `${name} stopped: ${singleLine(reason || "the Turn was interrupted")}`
+      "completed",
+      () =>
+        final ||
+        (pending ? "The turn ended without a report." : `${name} finished without a report.`)
+    ),
+    Match.when("failed", () => `${name} failed: ${singleLine(reason || "the Turn failed")}`),
+    Match.when("interrupted", () =>
+      pending
+        ? `${name}'s turn was interrupted.`
+        : `${name} stopped: ${singleLine(reason || "the Turn was interrupted")}`
     ),
     Match.exhaustive
   );
@@ -92,7 +101,11 @@ export const buildReport = (
   return {
     name,
     turn,
-    heading: turn.status === "completed" ? heading : "",
+    heading: pending
+      ? `${unconfirmedStop(name)} ${userStop}`
+      : turn.status === "completed"
+        ? heading
+        : "",
     message,
     guidance: userGuidance(name, turn, items),
   };

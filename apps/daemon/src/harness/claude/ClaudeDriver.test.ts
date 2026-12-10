@@ -691,19 +691,15 @@ describe("Claude driver", () => {
     expect(t.events.at(-1)).toEqual(HarnessEvent.Exited({ error: null }));
   });
 
-  test("claude exiting mid-Turn fails the Turn and reports the exit", async () => {
+  test("unexpected EOF reports attachment loss without claiming the Turn ended", async () => {
     const t = await openFake();
     await t.run(t.session.sendTurn(turn(T1, "hi")));
     t.fake.exit();
     await t.until(t.isEnded, "stream end");
-    expect(t.events.slice(-2)).toEqual([
-      HarnessEvent.TurnEnded({
-        turnId: T1,
-        status: "failed",
-        error: "Claude Code exited unexpectedly",
-      }),
-      HarnessEvent.Exited({ error: "Claude Code exited unexpectedly" }),
-    ]);
+    expect(t.events.some(HarnessEvent.$is("TurnEnded"))).toBe(false);
+    expect(t.events.at(-1)).toEqual(
+      HarnessEvent.Exited({ error: "Claude Code exited unexpectedly" })
+    );
     await t.close();
   });
 });

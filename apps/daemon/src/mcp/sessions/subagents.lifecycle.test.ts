@@ -160,7 +160,9 @@ test("tightening atomically caps a working Subagent and its next send runs at th
             permissionMode: "supervised",
           }),
         ]);
-        expect(new Set(changes.map(({ commandId }) => commandId)).size).toBe(1);
+        const fence = events.find(({ event }) => DomainEvent.guards.SessionChildStopChanged(event));
+        expect(fence?.event).toMatchObject({ sessionId, pending: true });
+        expect(changes.every(({ commandId }) => commandId === fence?.commandId)).toBe(true);
         yield* waitFor((m) => m.sessions.get(sessionId)?.session.state === "dormant");
         expect(running.interrupts).toBe(1);
 

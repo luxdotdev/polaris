@@ -20,6 +20,7 @@ import { attachmentProvider } from "../../constellation/composition/provider.ts"
 import { ConstellationOwner } from "../../constellation/runtime.ts";
 import { TransferStorage } from "../../constellation/transfers/storage.ts";
 import { HOST } from "../../engine/constellation.testing.ts";
+import { DEFAULT_INTERRUPT_GRACE } from "../../engine/runtime.ts";
 import { Engine } from "../../engine/Engine.ts";
 import {
   cid,
@@ -118,19 +119,22 @@ const driver = (
   kind: "fx" | "antigravity" | "codex" | "cursor" | "copilot",
   model: string,
   name: string,
-  refusedModes: Partial<Record<PermissionMode, string>> = {}
+  refusedModes: Partial<Record<PermissionMode, string>> = {},
+  shared = false
 ) => {
-  const fake = makeFakeDriver(kind, {
+  const defaults = {
     refusedModes,
     constellations: true,
-    onInterrupt: (session) => {
+    onInterrupt: (session: FakeHarnessSession) => {
       const last = session.turns.at(-1);
 
       return last === undefined
         ? []
         : [HarnessEvent.TurnEnded({ turnId: last.turnId, status: "interrupted", error: null })];
     },
-  });
+  };
+
+  const fake = makeFakeDriver(kind, shared ? { ...defaults, sharedServer: () => true } : defaults);
 
   return {
     ...fake,
@@ -171,6 +175,7 @@ export const setup = (
     readonly mode?: PermissionMode;
     readonly antigravity?: HarnessStatus;
     readonly antigravityInterim?: HarnessStatus;
+    readonly sharedAntigravity?: boolean;
     readonly antigravityRefusedModes?: Partial<Record<PermissionMode, string>>;
     readonly worktree?: boolean;
     readonly repo?: string;
@@ -179,7 +184,15 @@ export const setup = (
   } = {}
 ) => {
   const fx = driver("fx", sol, "GPT 6.2 Sol");
-  const antigravity = driver("antigravity", neon, "Gemini 4 Neon", options.antigravityRefusedModes);
+
+  const antigravity = driver(
+    "antigravity",
+    neon,
+    "Gemini 4 Neon",
+    options.antigravityRefusedModes,
+    options.sharedAntigravity
+  );
+
   const codex = driver("codex", sol, "GPT 6.2 Sol");
   const cursor = driver("cursor", "cursor-model", "Cursor model", CURSOR.refusedModes);
   const copilot = driver("copilot", sol, "GPT 6.2 Sol");
@@ -203,6 +216,7 @@ export const setup = (
 
   const engineOptions = {
     filename: join(root, "state.sqlite"),
+    interruptGrace: options.sharedAntigravity ? 60 : DEFAULT_INTERRUPT_GRACE,
     fakes: makeFakes(),
     drivers,
   };

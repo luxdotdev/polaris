@@ -23,24 +23,27 @@ export const polarisSubagent = (record: SessionRecord, report: string | null = n
   if (link === undefined) return null;
   const turn = lastTurn(record);
 
-  const status = Match.value(session.state).pipe(
-    Match.when("starting", () => "working" as const),
-    Match.when("failed", () => "failed" as const),
-    Match.when("archived", () =>
-      turn === undefined || turn.status === "working" ? ("interrupted" as const) : turn.status
-    ),
-    Match.orElse(() => turn?.status ?? "working")
-  );
+  const status =
+    link.stopPending === true
+      ? "working"
+      : Match.value(session.state).pipe(
+          Match.when("starting", () => "working" as const),
+          Match.when("failed", () => "failed" as const),
+          Match.when("archived", () =>
+            turn === undefined || turn.status === "working" ? ("interrupted" as const) : turn.status
+          ),
+          Match.orElse(() => turn?.status ?? "working")
+        );
+
+  const source = { sessionId: session.id, harness: session.harness, name: link.name };
 
   return Subagent.make({
     id: SubagentId.make(`polaris:${session.id}`),
     sessionId: link.parentSessionId,
     turnId: link.parentTurnId,
-    source: SubagentSource.cases.Polaris.make({
-      sessionId: session.id,
-      harness: session.harness,
-      name: link.name,
-    }),
+    source: SubagentSource.cases.Polaris.make(
+      link.stopPending === true ? { ...source, stopPending: true } : source
+    ),
     parentItemId: link.parentItemId ?? null,
     title: session.title,
     agent: null,
