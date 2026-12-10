@@ -14,6 +14,8 @@ const row = (id: string, over: Partial<RosterRow> = {}): RosterRow => ({
   id,
   index: 0,
   agent: "general-purpose",
+  harness: null,
+  session: null,
   task: `Task ${id}`,
   status: "Thinking",
   working: true,

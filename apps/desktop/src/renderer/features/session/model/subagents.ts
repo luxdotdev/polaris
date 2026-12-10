@@ -5,8 +5,9 @@
  * its last message, else what its Agent call returned to the Turn.
  */
 import { Option, Predicate, Schema } from "effect";
-import type { Subagent, TurnItem } from "@polaris/protocol";
+import type { HarnessKind, SessionId, Subagent, TurnItem } from "@polaris/protocol";
 import type { SubagentView, TurnView } from "../../../store/sessionModel.ts";
+import { polarisSource, subagentName } from "./polarisSubagent.ts";
 import { completedItemView, type ItemView, liveItemView } from "./items.ts";
 import { withLiveWell } from "./liveWell.ts";
 import { type Entry, groupItems, toolActivity } from "./runs.ts";
@@ -138,7 +139,12 @@ export interface RosterRow {
   readonly id: string;
   /** Its place among its Turn's Subagents: its moon. */
   readonly index: number;
+  /** Its agent type, or a Polaris Subagent's name. */
   readonly agent: string;
+  /** A Polaris Subagent's own Harness, for its moon's hue; null keeps the parent's. */
+  readonly harness: HarnessKind | null;
+  /** A Polaris Subagent's own Agent Session; null for a Harness's Subagent. */
+  readonly session: SessionId | null;
   readonly task: string;
   /** What it is doing while it works, else "done", "failed" or "stopped". */
   readonly status: string;
@@ -153,10 +159,14 @@ const ENDED: Record<Exclude<Subagent["status"], "working">, string> = {
   interrupted: "stopped",
 };
 
-const statusOf = (view: SubagentView): string =>
-  view.subagent.status === "working"
+/** A Polaris Subagent's items are in its own session, so the roster can't say what it does. */
+const statusOf = (view: SubagentView): string => {
+  if (view.subagent.status !== "working") return ENDED[view.subagent.status];
+
+  return polarisSource(view.subagent) === null
     ? (subagentCard(view, undefined).activity ?? "Working")
-    : ENDED[view.subagent.status];
+    : "working";
+};
 
 interface Placed {
   readonly view: SubagentView;
@@ -179,7 +189,9 @@ export const subagentRoster = (turns: ReadonlyArray<TurnView>) => {
   const rows: ReadonlyArray<RosterRow> = rosterViews(turns).map(({ view, index }) => ({
     id: view.subagent.id,
     index,
-    agent: view.subagent.agent ?? "Subagent",
+    agent: subagentName(view.subagent),
+    harness: polarisSource(view.subagent)?.harness ?? null,
+    session: polarisSource(view.subagent)?.sessionId ?? null,
     task: view.subagent.title,
     status: statusOf(view),
     working: view.subagent.status === "working",

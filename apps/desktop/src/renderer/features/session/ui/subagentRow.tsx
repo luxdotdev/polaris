@@ -8,7 +8,10 @@ import { useElapsed } from "../hooks.ts";
 import { formatElapsed } from "../model/format.ts";
 import type { RosterRow } from "../model/subagents.ts";
 
-/** A Subagent's moon: its place among its Turn's Subagents; still once it has ended. */
+/**
+ * A Subagent's moon: its place among its Turn's Subagents; still once it has ended. Pass a Polaris
+ * Subagent's own Harness (`subagentHarness`), so the mix of models shows (ADR 0143).
+ */
 export const SubagentMoon = ({
   index,
   working,
@@ -66,7 +69,7 @@ export const SubagentRowBody = ({
   readonly harness: Harness | null;
 }) => (
   <>
-    <SubagentMoon index={row.index} working={row.working} harness={harness} />
+    <SubagentMoon index={row.index} working={row.working} harness={row.harness ?? harness} />
     <span className="text-label text-text-strong shrink-0">{row.agent}</span>
     <span className="text-body text-text-default min-w-0 flex-1 truncate">{row.task}</span>
     <span className="text-caption text-text-subtle max-w-[40%] shrink-0 truncate">
