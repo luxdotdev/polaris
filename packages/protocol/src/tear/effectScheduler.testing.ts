@@ -3,13 +3,16 @@
  *
  * `@anomaly/tear@0.3.0`'s `@anomaly/tear/host/effect` imports `effect/crypto/SecureRandom` and
  * `effect/crypto/WebCrypto`, which require Effect >= 4.1; Polaris pins `effect@4.0.0-rc.118`.
- * This small shim bridges Tear's `StepScheduler` directly onto Effect 4's `Scheduler.Scheduler`
+ * This shim bridges Tear's `StepScheduler` directly onto Effect 4's `Scheduler.Scheduler`
  * and a virtual `Clock.Clock` so local `host()` tests get fiber-level `--schedule random|pct`
  * interleavings, `concurrency` rounds, and `--twice`-deterministic replays without upgrading Effect.
+ *
+ * Whether work is stuck is decided by scheduler progress (no runnable fiber, no due timer), never
+ * by wall-clock time, so a model test behaves the same under any machine load. See the README.
  */
 import type { HostScheduler, Schedule, ScheduleLog, SchedulerSettle } from "@anomaly/tear/host";
 import { StepScheduler } from "@anomaly/tear/host/schedule";
-import { Clock, Context, Duration, Effect, Fiber, Scheduler } from "effect";
+import { Cause, Clock, Context, Duration, Effect, Exit, Fiber, Layer, Scheduler } from "effect";
 
 /** Stable label read when a fiber allocates its dispatcher, used by saved Tear schedules. */
 export const TaskLabel = Context.Reference<string | null>("polaris/tear/TaskLabel", {
@@ -35,10 +38,45 @@ interface PendingSleep {
   readonly wake: () => void;
 }
 
+interface RunEntry {
+  done: boolean;
+  readonly fail: (error: Error) => void;
+}
+
+type PumpOutcome = "done" | "idle" | "quanta";
+
 export interface EffectStepSchedulerOptions {
   /** Fiber operation budget before automatic yield (clamped to >= 3 for Effect 4's trampoline). */
   readonly maxOpsBeforeYield?: number;
+  /** The virtual wall clock's start, in Unix-epoch milliseconds (default 0); monotonic time starts at 0. */
+  readonly epochMs?: number;
+  /** A safety cap on scheduler quanta per `run`, `runNow` or `settle` (default 100 000). */
+  readonly maxQuanta?: number;
+  /**
+   * How long `settle(waitFor)` waits, in real milliseconds, for outside work the caller declared
+   * (default 10 000). Only declared outside work can spend real time; fibers never do.
+   */
+  readonly ioDeadlineMs?: number;
 }
+
+/** Thrown (or rejected) when awaited effects can't finish: no fiber runnable and no timer due. */
+export class SchedulerStalled extends Error {
+  constructor(reason: string) {
+    super(`EffectStepScheduler: effect stalled before settling (${reason})`);
+    this.name = "SchedulerStalled";
+  }
+}
+
+const microtasks = async (rounds = 4) => {
+  for (let i = 0; i < rounds; i++) await Promise.resolve();
+};
+
+const macrotask = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+const realDelay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const byDue = (a: PendingSleep, b: PendingSleep) =>
+  a.dueNs < b.dueNs ? -1 : a.dueNs > b.dueNs ? 1 : a.id - b.id;
 
 /**
  * Local `HostScheduler` that drives Effect 4 fibers through Tear's `StepScheduler` and a virtual
@@ -49,6 +87,11 @@ export class EffectStepScheduler implements HostScheduler {
   private nextDispatcherId = 1;
   private nextSleepId = 1;
   private nowNs = 0n;
+  private readonly epochNs: bigint;
+  private readonly maxQuanta: number;
+  private readonly ioDeadlineMs: number;
+  private observing = false;
+  private running: Array<RunEntry> = [];
   private readonly queue: Array<QueuedTask> = [];
   private readonly sleeps: Array<PendingSleep> = [];
   private readonly labels = new Map<number, string>();
@@ -56,80 +99,115 @@ export class EffectStepScheduler implements HostScheduler {
   readonly scheduler: Scheduler.Scheduler;
   readonly clock: Clock.Clock;
   readonly context: Context.Context<never>;
+  /** The scheduler and virtual clock as a Layer, to build an app's services on. */
+  readonly layer: Layer.Layer<never>;
 
   constructor(options: EffectStepSchedulerOptions = {}) {
     const capOps = Math.max(3, options.maxOpsBeforeYield ?? 4);
+    this.epochNs = BigInt(options.epochMs ?? 0) * 1_000_000n;
+    this.maxQuanta = options.maxQuanta ?? 100_000;
+    this.ioDeadlineMs = options.ioDeadlineMs ?? 10_000;
     this.scheduler = {
       executionMode: "async",
       shouldYield: (fiber) => fiber.currentOpCount >= capOps,
-      makeDispatcher: () => {
-        const dispatcherId = this.nextDispatcherId++;
-        const current = Fiber.getCurrent();
-        const label = current?.getRef(TaskLabel) ?? null;
-
-        if (label !== null) this.labels.set(dispatcherId, label);
-
-        return {
-          scheduleTask: (task, priority) => {
-            this.queue.push({ dispatcherId, priority, run: task });
-          },
-          flush: () => {
-            while (this.runHeadFor(dispatcherId)) {
-              // Drain tasks queued on this dispatcher.
-            }
-          },
-        };
-      },
+      makeDispatcher: () => this.makeDispatcher(),
     };
-
-    this.clock = {
-      currentTimeMillisUnsafe: () => Number(this.nowNs / 1_000_000n),
-      currentTimeMillis: Effect.sync(() => Number(this.nowNs / 1_000_000n)),
-      currentTimeNanosUnsafe: () => this.nowNs,
-      currentTimeNanos: Effect.sync(() => this.nowNs),
-      monotonicTimeNanosUnsafe: () => this.nowNs,
-      monotonicTimeNanos: Effect.sync(() => this.nowNs),
-      sleep: (duration) => {
-        if (Duration.isZero(duration) || Duration.isNegative(duration)) return Effect.void;
-
-        if (!Duration.isFinite(duration)) return Effect.never;
-        const deltaNs = Duration.toNanosUnsafe(duration);
-
-        return Effect.callback((resume) => {
-          const entry: PendingSleep = {
-            id: this.nextSleepId++,
-            dueNs: this.nowNs + deltaNs,
-            cancelled: false,
-            wake: () => resume(Effect.void),
-          };
-
-          this.sleeps.push(entry);
-
-          return Effect.sync(() => {
-            entry.cancelled = true;
-          });
-        });
-      },
-    };
-
+    this.clock = this.makeClock();
     this.context = Context.make(Scheduler.Scheduler, this.scheduler).pipe(
       Context.add(Scheduler.MaxOpsBeforeYield, capOps),
       Context.add(Clock.Clock, this.clock)
     );
+    this.layer = Layer.succeedContext(this.context);
   }
 
-  begin(schedule: Schedule | undefined, continuation?: boolean): void {
+  private makeDispatcher(): Scheduler.SchedulerDispatcher {
+    const dispatcherId = this.nextDispatcherId++;
+    // A fiber allocates its dispatcher lazily, on its first yield, so `current` is that fiber.
+    const label = Fiber.getCurrent()?.getRef(TaskLabel) ?? null;
+
+    if (label !== null) this.labels.set(dispatcherId, label);
+
+    return {
+      scheduleTask: (task, priority) => {
+        this.queue.push({ dispatcherId, priority, run: task });
+      },
+      flush: () => {
+        while (this.runHeadFor(dispatcherId)) {
+          // Drain tasks queued on this dispatcher.
+        }
+      },
+    };
+  }
+
+  private makeClock(): Clock.Clock {
+    const wallMs = () => Number((this.epochNs + this.nowNs) / 1_000_000n);
+
+    return {
+      currentTimeMillisUnsafe: wallMs,
+      currentTimeMillis: Effect.sync(wallMs),
+      currentTimeNanosUnsafe: () => this.epochNs + this.nowNs,
+      currentTimeNanos: Effect.sync(() => this.epochNs + this.nowNs),
+      monotonicTimeNanosUnsafe: () => this.nowNs,
+      monotonicTimeNanos: Effect.sync(() => this.nowNs),
+      sleep: (duration) => this.sleep(duration),
+    };
+  }
+
+  private sleep(duration: Duration.Duration): Effect.Effect<void> {
+    if (Duration.isZero(duration) || Duration.isNegative(duration)) return Effect.yieldNow;
+
+    if (!Duration.isFinite(duration)) return Effect.never;
+    const deltaNs = Duration.toNanosUnsafe(duration);
+
+    return Effect.callback<void>((resume) => {
+      const entry: PendingSleep = {
+        id: this.nextSleepId++,
+        dueNs: this.nowNs + deltaNs,
+        cancelled: false,
+        wake: () => resume(Effect.void),
+      };
+
+      this.sleeps.push(entry);
+
+      return Effect.sync(() => {
+        entry.cancelled = true;
+      });
+    });
+  }
+
+  begin(schedule: Schedule | undefined, continuation = false): void {
     this.steps.begin(schedule, continuation);
+    this.running = [];
   }
 
   log(): ScheduleLog {
     return this.steps.log();
   }
 
+  /** A read-only hook (observe, choices, check) runs each effect alone, in default order. */
+  beginObserve(): void {
+    this.observing = true;
+  }
+
+  endObserve(): void {
+    this.observing = false;
+  }
+
+  /** The virtual wall clock, in Unix-epoch milliseconds. */
+  nowMs(): number {
+    return Number((this.epochNs + this.nowNs) / 1_000_000n);
+  }
+
+  /** Moves the virtual clock forward by `ms` and wakes every sleep due by then, in due order. */
+  advanceMs(ms: number): void {
+    this.nowNs += BigInt(Math.max(0, Math.round(ms * 1_000_000)));
+    this.wakeDueSleeps();
+  }
+
   /** Forks `eff` onto this deterministic scheduler and virtual clock, yielding before its first op. */
   fork<A, E>(eff: Effect.Effect<A, E>, label?: string): Fiber.Fiber<A, E> {
-    const labeled = label === undefined ? eff : labelTask(label, eff);
-    const wrapped = Effect.andThen(Effect.yieldNow, labeled);
+    const body = Effect.andThen(Effect.yieldNow, eff);
+    const wrapped = label === undefined ? body : labelTask(label, body);
     const fiber = Effect.runForkWith(this.context)(wrapped, { scheduler: this.scheduler });
 
     if (!fiber.pollUnsafe()) {
@@ -142,26 +220,137 @@ export class EffectStepScheduler implements HostScheduler {
     return fiber;
   }
 
-  /** Advances the virtual clock to the earliest pending `Effect.sleep` and wakes due sleeps. */
-  advanceToNextSleep(): boolean {
-    let best: PendingSleep | null = null;
+  /**
+   * Runs a step's effect to its end. Within a concurrent round the batch starts once every call
+   * of the round has arrived (`calls` in the step's schedule); in a read-only hook it runs alone.
+   * Rejects with `SchedulerStalled` when the batch can't finish, every call of it alike.
+   */
+  run<A, E>(effect: Effect.Effect<A, E>, label?: string): Promise<A> {
+    const { entry, result } = this.start(effect, label);
 
-    for (const s of this.sleeps) {
-      if (s.cancelled) continue;
+    if (this.observing) return this.drive([entry]).then(() => result);
 
-      if (best === null || s.dueNs < best.dueNs) best = s;
+    this.running.push(entry);
+
+    if (this.running.length < this.steps.expectedCalls()) return result;
+    const batch = this.running;
+    this.running = [];
+
+    return this.drive(batch).then(() => result);
+  }
+
+  /** Runs one effect to its end now, outside any step's batch (open, close, a whole round). */
+  runNow<A, E>(effect: Effect.Effect<A, E>, label?: string): Promise<A> {
+    const { entry, result } = this.start(effect, label);
+
+    return this.drive([entry]).then(() => result);
+  }
+
+  private start<A, E>(effect: Effect.Effect<A, E>, label: string | undefined) {
+    const { promise: result, resolve, reject } = Promise.withResolvers<A>();
+    const entry: RunEntry = { done: false, fail: reject };
+    // A stall rejects every call of a batch; each caller handles its own promise.
+    result.catch(() => {});
+
+    this.fork(effect, label).addObserver((exit) => {
+      entry.done = true;
+
+      if (Exit.isSuccess(exit)) resolve(exit.value);
+      else reject(Cause.squash(exit.cause));
+    });
+
+    return { entry, result };
+  }
+
+  private async drive(batch: ReadonlyArray<RunEntry>): Promise<void> {
+    const outcome = await this.pumpAsync(() => batch.every((e) => e.done));
+
+    if (outcome === "done") return;
+
+    const reason =
+      outcome === "quanta"
+        ? `no result after ${this.maxQuanta} scheduler quanta`
+        : "no fiber runnable and no timer due";
+
+    for (const e of batch) if (!e.done) e.fail(new SchedulerStalled(reason));
+  }
+
+  /**
+   * Pumps until `until()` holds or nothing can move: no fiber runnable after the microtasks and
+   * one macrotask (for outside callbacks that already completed) have run.
+   */
+  private async pumpAsync(until: () => boolean): Promise<PumpOutcome> {
+    for (let q = 0; q < this.maxQuanta; q++) {
+      if (until()) return "done";
+
+      if (this.runOne()) continue;
+      await microtasks();
+
+      if (until() || this.hasRunnable()) continue;
+      await macrotask();
+      await microtasks();
+
+      if (until() || this.hasRunnable()) continue;
+
+      return "idle";
     }
 
-    if (best === null) return false;
+    return until() ? "done" : "quanta";
+  }
 
-    if (best.dueNs > this.nowNs) this.nowNs = best.dueNs;
+  /**
+   * Runs the step's remaining work to quiet. `waitFor` declares outside work the scheduler can't
+   * see (a real `mkdtemp`, say): settling waits for it up to `ioDeadlineMs`, else reports `io`.
+   */
+  async settle(waitFor?: () => boolean): Promise<SchedulerSettle> {
+    const deadline = performance.now() + this.ioDeadlineMs;
+
+    for (;;) {
+      const outcome = await this.pumpAsync(() => false);
+
+      if (outcome === "quanta") return this.settleResult(false, "quanta", []);
+
+      if (waitFor === undefined || waitFor()) return this.settleResult(true, "idle", []);
+
+      if (performance.now() >= deadline) return this.settleResult(false, "io", ["waitFor"]);
+      await realDelay(1);
+    }
+  }
+
+  private settleResult(settled: boolean, reason: string, pendingIo: ReadonlyArray<string>) {
+    return {
+      settled,
+      reason,
+      pendingIo,
+      nextTimerNs: this.nextTimerNs(),
+    } satisfies SchedulerSettle;
+  }
+
+  /** The earliest pending `Effect.sleep`'s due time on the virtual monotonic clock, or null. */
+  nextTimerNs(): bigint | null {
+    let best: bigint | null = null;
+
+    for (const s of this.sleeps) {
+      if (!s.cancelled && (best === null || s.dueNs < best)) best = s.dueNs;
+    }
+
+    return best;
+  }
+
+  /** Advances the virtual clock to the earliest pending `Effect.sleep` and wakes due sleeps. */
+  advanceToNextSleep(): boolean {
+    const due = this.nextTimerNs();
+
+    if (due === null) return false;
+
+    if (due > this.nowNs) this.nowNs = due;
     this.wakeDueSleeps();
 
     return true;
   }
 
   private wakeDueSleeps(): void {
-    this.sleeps.sort((a, b) => (a.dueNs < b.dueNs ? -1 : a.dueNs > b.dueNs ? 1 : a.id - b.id));
+    this.sleeps.sort(byDue);
 
     while (this.sleeps.length > 0 && this.sleeps[0]!.dueNs <= this.nowNs) {
       const s = this.sleeps.shift()!;
@@ -188,6 +377,10 @@ export class EffectStepScheduler implements HostScheduler {
     return true;
   }
 
+  private hasRunnable(): boolean {
+    return this.queue.length > 0;
+  }
+
   private computeHeads(): Array<QueuedTask> {
     const firstByDisp = new Map<number, QueuedTask>();
 
@@ -210,52 +403,65 @@ export class EffectStepScheduler implements HostScheduler {
       .sort((a, b) => a.dispatcherId - b.dispatcherId);
   }
 
-  /** Pumps all runnable fibers to quiet, asking `StepScheduler` whenever 2+ fibers are runnable. */
+  /** The head to run next: Tear's pick when 2+ fibers can run, default order in a read-only hook. */
+  private pickHead(heads: ReadonlyArray<QueuedTask>): QueuedTask {
+    if (heads.length === 1 || this.observing) return heads[0]!;
+
+    const picked = this.steps.pick(
+      heads.map((h) => {
+        const label = this.labels.get(h.dispatcherId);
+
+        return label === undefined
+          ? { id: String(h.dispatcherId) }
+          : { id: String(h.dispatcherId), label };
+      })
+    );
+
+    return heads.find((h) => String(h.dispatcherId) === picked.id) ?? heads[0]!;
+  }
+
+  /** Runs one scheduler quantum; false when no fiber is runnable. */
+  private runOne(): boolean {
+    this.wakeDueSleeps();
+    const heads = this.computeHeads();
+
+    if (heads.length === 0) return false;
+    const chosen = this.pickHead(heads);
+    const index = this.queue.indexOf(chosen);
+
+    if (index !== -1) this.queue.splice(index, 1);
+    chosen.run();
+
+    return true;
+  }
+
+  /**
+   * Pumps all runnable fibers to quiet, asking `StepScheduler` whenever 2+ fibers are runnable.
+   * Throws `SchedulerStalled` when fibers are still runnable after `maxQuanta` quanta.
+   */
   pump(maxQuanta = 50_000): void {
     for (let q = 0; q < maxQuanta; q++) {
-      this.wakeDueSleeps();
-      const heads = this.computeHeads();
+      if (!this.runOne()) return;
+    }
 
-      if (heads.length === 0) return;
-
-      const chosen =
-        heads.length === 1
-          ? heads[0]!
-          : (() => {
-              const picked = this.steps.pick(
-                heads.map((h) => {
-                  const label = this.labels.get(h.dispatcherId);
-
-                  return label === undefined
-                    ? { id: String(h.dispatcherId) }
-                    : { id: String(h.dispatcherId), label };
-                })
-              );
-
-              return heads.find((h) => String(h.dispatcherId) === picked.id) ?? heads[0]!;
-            })();
-
-      const index = this.queue.indexOf(chosen);
-
-      if (index !== -1) this.queue.splice(index, 1);
-      chosen.run();
+    if (this.hasRunnable()) {
+      throw new SchedulerStalled(`fibers still runnable after ${maxQuanta} scheduler quanta`);
     }
   }
 
-  /** Pumps to quiet, advancing across up to `maxSleeps` pending virtual `Effect.sleep` timers. */
-  pumpWithSleeps(maxSleeps = 4): void {
-    this.pump();
+  /**
+   * Pumps to quiet, advancing across up to `maxSleeps` pending virtual `Effect.sleep` timers.
+   * Throws as `pump` does; returns the next timer still pending (`nextTimerNs`), or null.
+   */
+  pumpWithSleeps(maxSleeps = 4, maxQuanta = 50_000): bigint | null {
+    this.pump(maxQuanta);
 
     for (let i = 0; i < maxSleeps; i++) {
       if (!this.advanceToNextSleep()) break;
-      this.pump();
+      this.pump(maxQuanta);
     }
-  }
 
-  async settle(): Promise<SchedulerSettle> {
-    this.pump();
-
-    return { settled: true, reason: "idle", pendingIo: [], nextTimerNs: null };
+    return this.nextTimerNs();
   }
 
   teardown(): void {
@@ -272,5 +478,6 @@ export class EffectStepScheduler implements HostScheduler {
 
     this.liveFibers.clear();
     this.queue.length = 0;
+    this.running = [];
   }
 }
