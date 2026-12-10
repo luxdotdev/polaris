@@ -194,9 +194,6 @@ export interface FakeServer {
   readonly completedTurns: Set<string>;
   readonly approvals: Array<ServerApproval>;
   readonly sentTurnStarts: Array<SentTurnRecord>;
-  readonly staleTurnReplyFired: { value: boolean };
-  readonly repliedBeforeStarted: { value: boolean };
-  readonly tuiDuringPending: { value: boolean };
   readonly notify: (method: string, params: RpcPayload) => void;
   readonly requestApproval: (codexTurnId: string) => void;
   readonly emitAsyncQuestion: (codexTurnId: string) => void;
@@ -257,9 +254,6 @@ export const createFakeServer = (): FakeServer => {
   const completedTurns = new Set<string>();
   const approvals: Array<ServerApproval> = [];
   const sentTurnStarts: Array<SentTurnRecord> = [];
-  const staleTurnReplyFired = { value: false };
-  const repliedBeforeStarted = { value: false };
-  const tuiDuringPending = { value: false };
 
   const handleRequest = (
     method: string,
@@ -379,10 +373,6 @@ export const createFakeServer = (): FakeServer => {
     if (rpc === undefined) return;
     pendingTurnStarts.splice(index, 1);
 
-    if (completedTurns.has(rpc.codexTurnId)) staleTurnReplyFired.value = true;
-
-    if (!startedTurns.includes(rpc.codexTurnId) && !completedTurns.has(rpc.codexTurnId))
-      repliedBeforeStarted.value = true;
     Deferred.doneUnsafe(rpc.deferred, Effect.succeed({ turn: turn(rpc.codexTurnId) }));
   };
 
@@ -398,7 +388,6 @@ export const createFakeServer = (): FakeServer => {
     if (activeServerTurns({ sentTurnStarts, startedTurns, completedTurns }).length > 0) return null;
     const id = `tui_${nextTuiTurn++}`;
 
-    if (pendingCollabs.length > 0) tuiDuringPending.value = true;
     tuiTurns.add(id);
     startedTurns.push(id);
     notify("turn/started", { threadId: TEAR_THREAD, turn: turn(id) });
@@ -426,9 +415,6 @@ export const createFakeServer = (): FakeServer => {
     completedTurns,
     approvals,
     sentTurnStarts,
-    staleTurnReplyFired,
-    repliedBeforeStarted,
-    tuiDuringPending,
     notify,
     requestApproval,
     emitAsyncQuestion,
