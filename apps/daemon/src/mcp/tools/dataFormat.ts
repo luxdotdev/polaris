@@ -59,7 +59,18 @@ const clip = (value: string) =>
     ? `${value.slice(0, CLIP)}…(+${value.length - CLIP} chars)`
     : value;
 
-const isSensitive = (key: string, known: Known) => sensitive.test(safeDataText(key, known));
+const stripControls = (text: string) => stripVTControlCharacters(text).replace(/\p{Cc}/gu, "");
+
+/** A key is sensitive by name, raw or stripped, or when it holds a known secret. */
+const isSensitive = (key: string, known: Known) => {
+  const stripped = stripControls(key);
+
+  return (
+    sensitive.test(key) ||
+    sensitive.test(stripped) ||
+    safeDataText(key, known) !== safeDataText(key)
+  );
+};
 
 /** `value` with everything under a sensitive key, of any type, replaced by `[redacted]`. */
 const maskSensitive = (value: Schema.Json, known: Known): Schema.Json => {
@@ -132,7 +143,7 @@ export const dataValue = (
     Object.entries(value).map(([k, v]) => {
       const safeKey = clip(safeDataText(k, known));
 
-      return [safeKey, dataValue(v, safeKey, known)];
+      return [safeKey, dataValue(v, k, known)];
     })
   );
 };

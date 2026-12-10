@@ -188,3 +188,11 @@ test("dataFormat-json-tag-non-string-sensitive-leak", () => {
   expect(arrOut.includes("sec_aaaaaa"), "json-tag-array-redacted").toBe(false);
   expect(objOut.includes("sec_aaaaaa"), "json-tag-object-redacted").toBe(false);
 });
+
+test("dataFormat-key-holding-known-secret-masks-value", () => {
+  const known = [Redacted.make("assw")];
+
+  expect(dataValue({ password: "hunter2" }, "", known), "scrubbed-key-still-sensitive").toEqual({
+    "p[redacted]ord": "[redacted]",
+  });
+});
