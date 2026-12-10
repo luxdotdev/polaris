@@ -283,3 +283,36 @@ test("record-masks-nothing-ordinary", () => {
   expect(record.statusText).toBe("OK");
   expect(record.requestHeaders).toEqual(facts.headers);
 });
+
+test("record-reencoded-and-escaped-echoes-masked (V-228)", () => {
+  const s = "pa'ss!w*rd(1)é/x y";
+  const mask = masker([s]);
+
+  const strict = encodeURIComponent(s).replace(
+    /[!'()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+
+  const asciiJson = JSON.stringify(s).replace(
+    /[\u0080-\uffff]/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`
+  );
+
+  const echoes = {
+    "RFC 3986 strict": `q=${strict}`,
+    "WHATWG URL query": new URL(`https://h/?q=${s}`).search,
+    "double-encoded": encodeURIComponent(encodeURIComponent(s)),
+    "html entities": `<p>pa&#39;ss!w*rd(1)&#xe9;/x y</p>`,
+    "json ensure_ascii (truncated)": `{"echo":${asciiJson},"more":"aaaa`,
+    "json in NDJSON": `{"a":${asciiJson}}\n{"b":1}`,
+  };
+
+  for (const [name, echo] of Object.entries(echoes)) {
+    expect(mask.body(echo).includes(MASK), name).toBe(true);
+    expect(mask.body(echo), name).not.toContain("w*rd");
+    expect(mask.body(echo), name).not.toContain("w%2A");
+  }
+
+  const [location] = mask.headers([{ name: "Location", value: `/cb?t=${strict}` }]);
+  expect(location!.value).toBe(`/cb?t=${MASK}`);
+});
