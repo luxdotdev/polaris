@@ -33,7 +33,10 @@ export const scrubBody = (body: string): string =>
     Option.map((parsed) => {
       const scrubbed = scrubJson(parsed);
 
-      return JSON.stringify(scrubbed) === JSON.stringify(parsed) ? body : JSON.stringify(scrubbed);
+      // Unchanged parsed JSON may still hide a duplicate key's earlier value; the raw text decides.
+      return JSON.stringify(scrubbed) === JSON.stringify(parsed)
+        ? redactText(body)
+        : JSON.stringify(scrubbed);
     }),
     Option.getOrElse(() => redactText(body))
   );
@@ -46,20 +49,26 @@ const decoded = (segment: string) => {
   }
 };
 
-const tokenSegment = (segment: string) =>
-  redactText(segment) !== segment || redactText(decoded(segment)) !== decoded(segment);
+/** A segment with its credential-shaped part redacted, or whole when only its decoding has one. */
+const scrubSegment = (segment: string) => {
+  const redacted = redactText(segment);
 
-/** A URL path (or whole URL) whose segments that look like credentials are replaced whole. */
+  if (redacted !== segment) return redacted;
+
+  return redactText(decoded(segment)) === decoded(segment) ? segment : REDACTED;
+};
+
+/** A URL path (or whole URL) with credential-shaped segments redacted; `/` and `\\` both separate. */
 export const scrubPath = (url: string): string => {
   const end = url.search(/[?#]/);
   const head = end < 0 ? url : url.slice(0, end);
-  const origin = /^[a-z][a-z\d+.-]*:\/\/[^/]*/i.exec(head)?.[0] ?? "";
+  const origin = /^[a-z][a-z\d+.-]*:[/\\]{2}[^/\\]*/i.exec(head)?.[0] ?? "";
 
   const path = head
     .slice(origin.length)
-    .split("/")
-    .map((segment) => (tokenSegment(segment) ? REDACTED : segment))
-    .join("/");
+    .split(/([/\\]|%2[fF]|%5[cC])/)
+    .map((part, index) => (index % 2 === 1 ? part : scrubSegment(part)))
+    .join("");
 
   return `${origin}${path}${end < 0 ? "" : url.slice(end)}`;
 };

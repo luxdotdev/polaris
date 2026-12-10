@@ -407,3 +407,16 @@ test("record-decoded-masking-stays-linear-on-long-lines", () => {
   expect(masker(["hunter2"]).body(line)).toBe(line);
   expect(performance.now() - started).toBeLessThan(1500);
 });
+
+test("record-shape-redaction-has-no-parser-gaps", () => {
+  const ghp = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+  const mask = masker([]);
+
+  expect(mask.body(`{"access_token":"at-0123456789abcdef","access_token":""}`)).not.toContain(
+    "at-0123456789abcdef"
+  );
+  expect(mask.url(`https://api.test\\v1\\${ghp}\\repos`)).not.toContain(ghp);
+  expect(mask.url(`https://api.test/v1%2F${ghp}`)).not.toContain(ghp);
+  // A partial match keeps the rest of the segment, so an approval still shows the action.
+  expect(mask.path("/v1/delete;token=abcdef0123456789")).toBe("/v1/delete;token=[redacted]");
+});
