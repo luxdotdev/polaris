@@ -7,7 +7,7 @@ import { flatJsonSchema, jsonSchema, rejection, type BoundTool } from "./shared.
 export const SUBAGENT_DESCRIPTION =
   "Get help inside this Turn: start one or more Polaris Subagents on this Host, or send or stop one by name. Pass exactly one of start, send or stop. Give each start entry a model and a self-contained prompt; the Host picks the Harness unless you override it, and never reroutes. Start returns their names. By default reports arrive in a new Turn after this one ends; background: false waits up to 45 minutes, then hands off any still running. Subagents share your checkout unless you ask for a worktree, have no looser permissions and cannot spawn Polaris Subagents. Use a Constellation for planned multi-part work, or session_control for an independent session the user will carry on.";
 
-export const SUBAGENT_FOREGROUND_LIMIT_MS = 45 * 60_000;
+export { SUBAGENT_FOREGROUND_LIMIT_MS } from "../../subagents/delivery/limits.ts";
 
 const WorkText = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(32_000));
 

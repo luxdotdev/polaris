@@ -4,8 +4,8 @@ import { AgentSession, QueuedTurn, Turn } from "@polaris/protocol";
 export type SessionPatch = Partial<typeof AgentSession.Type>;
 
 /** A copy of `session` with `patch` applied. */
-export const patchSession = (session: AgentSession, patch: SessionPatch): AgentSession =>
-  new AgentSession({
+export const patchSession = (session: AgentSession, patch: SessionPatch): AgentSession => {
+  const fields = {
     starter: session.starter,
     grant: session.grant,
     startLimit: session.startLimit,
@@ -47,8 +47,14 @@ export const patchSession = (session: AgentSession, patch: SessionPatch): AgentS
     resumeAtReset: session.resumeAtReset,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
-    ...patch,
-  });
+  };
+
+  const subagent = session.subagent;
+
+  return new AgentSession(
+    subagent === undefined ? { ...fields, ...patch } : { ...fields, subagent, ...patch }
+  );
+};
 
 export type TurnPatch = Partial<typeof Turn.Type>;
 
