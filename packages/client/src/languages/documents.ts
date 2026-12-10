@@ -58,8 +58,9 @@ export class LanguageDocuments {
       .catch(() => undefined);
   }
 
-  private enqueue<A>(work: () => Promise<A>): Promise<A> {
-    if (this.queued >= 32) return Promise.reject(languageFailure("queue-full"));
+  /** Recovery is always admitted: it supersedes everything queued, which then settles stale. */
+  private enqueue<A>(work: () => Promise<A>, recovery = false): Promise<A> {
+    if (!recovery && this.queued >= 32) return Promise.reject(languageFailure("queue-full"));
     this.queued++;
 
     const next = this.tail.then(work).finally(() => {
@@ -98,7 +99,7 @@ export class LanguageDocuments {
       this.covered = this.issued;
 
       for (const snapshot of this.snapshots()) await this.deliver(snapshot);
-    });
+    }, true);
   }
 
   private async deliver(notification: P.LanguageDocumentNotification) {

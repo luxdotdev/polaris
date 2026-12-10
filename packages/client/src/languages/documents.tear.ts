@@ -48,22 +48,24 @@ const ACQUIRE_INPUT = {
 };
 
 type Act =
-  | { readonly op: "reconnect" }
-  | { readonly op: "finish-acquire" }
+  | { readonly op: "reconnect"; readonly abortRejects: boolean }
+  | { readonly op: "finish-acquire"; readonly index: number }
   | { readonly op: "disconnect" }
   | { readonly op: "sync"; readonly failAfterApply: boolean }
   | { readonly op: "request" };
 
 interface HostContextState {
   readonly context: P.LanguageContextIdentity;
+  readonly interests: Set<string>;
   acceptedSequence: number;
   readonly versions: Map<string, number>;
 }
 
 interface Snap {
   readonly connected: boolean;
+  readonly quiet: boolean;
   readonly pendingAcquires: number;
-  readonly liveHostContexts: number;
+  readonly hostInterests: number;
   readonly hostAcceptedSequence: number | null;
   readonly clientSequence: number;
   readonly staleSyncFailures: number;
@@ -74,49 +76,45 @@ interface Snap {
 type ContextSnapshot = (typeof P.LanguageContextSnapshot)["Type"];
 
 interface DeferredAcquire {
-  readonly context: P.LanguageContextIdentity;
+  readonly interestId: string;
   readonly resolve: (snapshot: ContextSnapshot) => void;
 }
 
 const continuesHostVersion = (state: HostContextState, note: P.LanguageDocumentNotification) =>
   !Predicate.isTagged(note, "Change") || state.versions.get(note.uri) === note.previousVersion;
 
+/** Like the Daemon's broker: one identity per live context, reused by every acquire; interests are a set. */
 class FakeLanguageHost {
   nextGeneration = 0;
-  readonly liveContexts = new Map<number, HostContextState>();
+  entry: HostContextState | null = null;
   readonly pendingAcquires: Array<DeferredAcquire> = [];
   readonly syncFailByVersion = new Map<number, boolean>();
   staleSyncFailures = 0;
 
-  makeAccess(): LanguageAccess {
+  /** abortRejects mirrors the production RPC adapter, which rejects on abort before a late success. */
+  makeAccess(abortRejects: boolean): LanguageAccess {
     const controller = new AbortController();
 
-    const invoke: LanguageTransport["invoke"] = async (method, input) => {
+    const invoke: LanguageTransport["invoke"] = async (method, input, signal) => {
       if (method === "languages.context.acquire") {
-        const generation = ++this.nextGeneration;
-
-        const context = P.LanguageContextIdentity.make({
-          hostId,
-          clientId: "client",
-          contextId: "context",
-          checkout,
-          projectRoot: "/fixture",
-          providerId: "typescript",
-          configurationFingerprint: "a".repeat(64),
-          generation,
-        });
-
-        this.liveContexts.set(generation, { context, acceptedSequence: 0, versions: new Map() });
-
+        const req = decodeLanguage(P.AcquireLanguageContext.payloadSchema, input);
         const deferred = Promise.withResolvers<ContextSnapshot>();
-        this.pendingAcquires.push({ context, resolve: deferred.resolve });
+        this.pendingAcquires.push({ interestId: req.interestId, resolve: deferred.resolve });
+
+        if (abortRejects)
+          signal.addEventListener("abort", () => deferred.reject(languageFailure("cancelled")), {
+            once: true,
+          });
 
         return deferred.promise;
       }
 
       if (method === "languages.context.release") {
         const req = decodeLanguage(P.ReleaseLanguageContext.payloadSchema, input);
-        this.liveContexts.delete(req.context.generation);
+        const entry = this.owned(req.context);
+        entry.interests.delete(req.interestId);
+
+        if (entry.interests.size === 0) this.entry = null;
 
         return undefined;
       }
@@ -148,10 +146,15 @@ class FakeLanguageHost {
     });
   }
 
-  private sync(req: (typeof P.SyncLanguageDocument)["payloadSchema"]["Type"]): P.LanguageSyncAck {
-    const state = this.liveContexts.get(req.context.generation);
+  private owned(context: P.LanguageContextIdentity): HostContextState {
+    if (this.entry === null || this.entry.context.generation !== context.generation)
+      throw languageFailure("not-owner");
 
-    if (state === undefined) throw languageFailure("not-owner");
+    return this.entry;
+  }
+
+  private sync(req: (typeof P.SyncLanguageDocument)["payloadSchema"]["Type"]): P.LanguageSyncAck {
+    const state = this.owned(req.context);
 
     if (req.sequence !== state.acceptedSequence + 1) throw languageFailure("stale-document");
 
@@ -168,6 +171,10 @@ class FakeLanguageHost {
 
     if (failNow) throw new Error("transport failed after host applied sync");
 
+    return this.ack(state);
+  }
+
+  private ack(state: HostContextState) {
     const documents = [...state.versions.entries()].map(([uri, version]) => ({ uri, version }));
 
     return P.LanguageSyncAck.make({
@@ -177,36 +184,39 @@ class FakeLanguageHost {
     });
   }
 
-  completeNextAcquire(): boolean {
-    const next = this.pendingAcquires.shift();
+  completeAcquire(index: number): boolean {
+    const [next] = this.pendingAcquires.splice(index, 1);
 
     if (next === undefined) return false;
 
-    const ack = P.LanguageSyncAck.make({
-      context: next.context,
+    this.entry ??= {
+      context: P.LanguageContextIdentity.make({
+        hostId,
+        clientId: "client",
+        contextId: "context",
+        checkout,
+        projectRoot: "/fixture",
+        providerId: "typescript",
+        configurationFingerprint: "a".repeat(64),
+        generation: ++this.nextGeneration,
+      }),
+      interests: new Set(),
       acceptedSequence: 0,
-      documents: [],
-    });
+      versions: new Map(),
+    };
+
+    this.entry.interests.add(next.interestId);
 
     next.resolve(
       P.LanguageContextSnapshot.make({
-        context: next.context,
-        ack,
+        context: this.entry.context,
+        ack: this.ack(this.entry),
         limits: LIMITS,
         runtime: P.LanguageRuntime.cases.Starting.make({}),
       })
     );
 
     return true;
-  }
-
-  latestContext(): HostContextState | null {
-    let best: HostContextState | null = null;
-
-    for (const ctx of this.liveContexts.values())
-      if (best === null || ctx.context.generation > best.context.generation) best = ctx;
-
-    return best;
   }
 }
 
@@ -254,17 +264,18 @@ const createHarness = (): DocsHarness => {
 };
 
 const flushMicrotasks = async () => {
-  for (let i = 0; i < 12; i++) await Promise.resolve();
+  for (let i = 0; i < 40; i++) await Promise.resolve();
 };
 
 const snapshotOf = (h: DocsHarness): Snap => {
-  const latest = h.fakeHost.latestContext();
+  const entry = h.fakeHost.entry;
 
   return {
     connected: h.connected,
+    quiet: h.reconnectsInFlight === 0 && h.fakeHost.pendingAcquires.length === 0,
     pendingAcquires: h.fakeHost.pendingAcquires.length,
-    liveHostContexts: h.fakeHost.liveContexts.size,
-    hostAcceptedSequence: latest?.acceptedSequence ?? null,
+    hostInterests: entry?.interests.size ?? 0,
+    hostAcceptedSequence: entry?.acceptedSequence ?? null,
     clientSequence: h.docs.acceptedSequence ?? 0,
     staleSyncFailures: h.fakeHost.staleSyncFailures,
     hadOverlappingAcquire: h.hadOverlappingAcquire,
@@ -279,7 +290,7 @@ const perform = async (h: DocsHarness, a: Act): Promise<Snap> => {
       h.connected = false;
       h.hadFailAfterApply = false;
       h.reconnectsInFlight++;
-      const access = h.fakeHost.makeAccess();
+      const access = h.fakeHost.makeAccess(a.abortRejects);
 
       void h.docs
         .reconnect(access)
@@ -298,7 +309,7 @@ const perform = async (h: DocsHarness, a: Act): Promise<Snap> => {
     }
 
     case "finish-acquire": {
-      h.fakeHost.completeNextAcquire();
+      h.fakeHost.completeAcquire(a.index);
       await flushMicrotasks();
       break;
     }
@@ -369,7 +380,7 @@ const docsHost = host<DocsHarness, Act, Snap, Snap>({
   close: (h) => {
     h.docs.disconnect();
 
-    while (h.fakeHost.completeNextAcquire()) {
+    while (h.fakeHost.completeAcquire(0)) {
       // Drain deferred acquire promises so no handles linger after trial close.
     }
   },
@@ -384,11 +395,13 @@ export default test<Act, undefined, { docs: typeof docsHost }>({
     const s = w.snapshots.docs;
 
     const list: Array<Choice<Act>> = [
-      choice<Act>({ op: "reconnect" }, 2),
+      choice<Act>({ op: "reconnect", abortRejects: true }, 1),
+      choice<Act>({ op: "reconnect", abortRejects: false }, 1),
       choice<Act>({ op: "disconnect" }, 1),
     ];
 
-    if (s.pendingAcquires > 0) list.push(choice<Act>({ op: "finish-acquire" }, 4));
+    for (let index = 0; index < s.pendingAcquires; index++)
+      list.push(choice<Act>({ op: "finish-acquire", index }, index === 0 ? 4 : 2));
 
     if (s.connected) {
       list.push(choice<Act>({ op: "sync", failAfterApply: false }, 3));
@@ -404,11 +417,23 @@ export default test<Act, undefined, { docs: typeof docsHost }>({
   check(w) {
     const s = w.snapshots.docs;
 
-    if (s.pendingAcquires === 0) {
+    if (s.quiet) {
       assert(
-        s.liveHostContexts <= 1,
-        "at-most-one-host-context",
-        `host holds ${s.liveHostContexts} live contexts for one interest`
+        s.hostInterests <= 1,
+        "at-most-one-host-interest",
+        `host holds ${s.hostInterests} interests for one editor`
+      );
+
+      assert(
+        s.connected || s.hostInterests === 0,
+        "no-interest-after-disconnect",
+        `disconnected Client left ${s.hostInterests} interests on the Host`
+      );
+
+      assert(
+        !s.connected || s.hostInterests === 1,
+        "connected-holds-interest",
+        "a late release dropped the interest the connected Client holds"
       );
 
       if (s.connected && s.hostAcceptedSequence !== null) {

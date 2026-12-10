@@ -156,7 +156,10 @@ export class LanguageAccess {
   private readonly contexts = new Map<string, P.LanguageContextIdentity>();
   private readonly contextOperations = new Map<string, symbol>();
   private readonly lifetime = new AbortController();
-  private readonly interests = new Map<string, Set<string>>();
+  /** Per context: the caller's interest to the per-acquire interest sent to the Host. */
+  private readonly interests = new Map<string, Map<string, string>>();
+  private readonly nonce = crypto.randomUUID().slice(0, 8);
+  private acquisitions = 0;
   private readonly lost = () => this.dispose();
 
   constructor(readonly transport: LanguageTransport) {
@@ -176,7 +179,7 @@ export class LanguageAccess {
 
         if (context === undefined) continue;
 
-        for (const interestId of interests)
+        for (const interestId of interests.values())
           void Promise.resolve()
             .then(() =>
               this.transport.invoke("languages.context.release", { context, interestId }, signal)
@@ -302,6 +305,7 @@ export class LanguageAccess {
   private track(
     method: LanguageMethod,
     input: unknown,
+    wire: unknown,
     output: unknown,
     operation: ContextOperation | null
   ) {
@@ -326,13 +330,49 @@ export class LanguageAccess {
       this.contexts.set(snapshot.context.contextId, snapshot.context);
       this.acks.set(snapshot.context.contextId, snapshot.ack);
 
-      if (method === "languages.context.acquire") {
-        const acquired = decodeLanguage(P.AcquireLanguageContext.payloadSchema, input);
-        const interests = this.interests.get(acquired.contextId) ?? new Set<string>();
-        interests.add(acquired.interestId);
-        this.interests.set(acquired.contextId, interests);
-      }
+      if (method === "languages.context.acquire") this.held(input, wire, snapshot.context);
     }
+  }
+
+  /** Records a new acquire's own interest and releases the one it supersedes for the same caller. */
+  private held(input: unknown, wire: unknown, context: P.LanguageContextIdentity) {
+    const { contextId, interestId } = decodeLanguage(P.AcquireLanguageContext.payloadSchema, input);
+    const own = decodeLanguage(P.AcquireLanguageContext.payloadSchema, wire).interestId;
+    const interests = this.interests.get(contextId) ?? new Map<string, string>();
+    const previous = interests.get(interestId);
+    interests.set(interestId, own);
+    this.interests.set(contextId, interests);
+
+    if (previous !== undefined && previous !== own) this.releaseOwn(context, previous);
+  }
+
+  private releaseOwn(context: P.LanguageContextIdentity, interestId: string) {
+    const signal = AbortSignal.any([this.transport.signal, AbortSignal.timeout(1000)]);
+    void Promise.resolve()
+      .then(() =>
+        this.transport.invoke("languages.context.release", { context, interestId }, signal)
+      )
+      .catch(() => undefined);
+  }
+
+  /** Acquires get a unique interest so a late release only ever drops the acquire it came from. */
+  private wireInput(method: LanguageMethod, input: unknown) {
+    if (method === "languages.context.acquire") {
+      const acquire = decodeLanguage(P.AcquireLanguageContext.payloadSchema, input);
+      const suffix = `.${this.nonce}-${++this.acquisitions}`;
+      const interestId = `${acquire.interestId.slice(0, 128 - suffix.length)}${suffix}`;
+
+      return { ...acquire, interestId };
+    }
+
+    if (method === "languages.context.release") {
+      const release = decodeLanguage(P.ReleaseLanguageContext.payloadSchema, input);
+      const own = this.interests.get(release.context.contextId)?.get(release.interestId);
+
+      return own === undefined ? release : { ...release, interestId: own };
+    }
+
+    return input;
   }
 
   private trackRestarts(
@@ -506,11 +546,15 @@ export class LanguageAccess {
     }
   }
 
-  private released(method: LanguageMethod, input: LanguageInput<LanguageMethod>) {
+  private released(method: LanguageMethod, input: unknown, wire: unknown) {
     if (method !== "languages.context.release") return;
     const release = decodeLanguage(P.ReleaseLanguageContext.payloadSchema, input);
+    const sent = decodeLanguage(P.ReleaseLanguageContext.payloadSchema, wire).interestId;
     const interests = this.interests.get(release.context.contextId);
-    interests?.delete(release.interestId);
+
+    // A newer acquire of the same caller interest replaced what this release dropped.
+    if (interests?.get(release.interestId) !== sent) return;
+    interests.delete(release.interestId);
 
     if (interests?.size === 0) {
       this.interests.delete(release.context.contextId);
@@ -545,6 +589,7 @@ export class LanguageAccess {
     if (joined.aborted) throw languageFailure("cancelled");
 
     if (this.pendingCalls >= 128) throw languageFailure("queue-full");
+    const wire = this.wireInput(method, input);
     this.pendingCalls++;
     const operation = this.beginContextOperation(method, input);
 
@@ -553,19 +598,25 @@ export class LanguageAccess {
     try {
       await this.installEligible(method, input, joined);
 
-      invoked = this.transport.invoke(method, input, joined);
+      // An acquire runs to its outcome even after the caller gives up, so its interest can be released.
+      const transportSignal =
+        method === "languages.context.acquire"
+          ? AbortSignal.any([this.transport.signal, timeout])
+          : joined;
+
+      invoked = this.transport.invoke(method, wire, transportSignal);
       const result = await abortable(invoked, joined);
       this.guard(method);
       // SAFETY: the method indexes its corresponding validated success schema.
       const decoded = decodeLanguage(languageMethods[method].successSchema, result);
-      this.track(method, input, decoded, operation);
+      this.track(method, input, wire, decoded, operation);
 
       this.completed(method, input, decoded);
-      this.released(method, input);
+      this.released(method, input, wire);
 
       return decoded;
     } catch (error) {
-      if (method === "languages.context.acquire") this.releaseLate(invoked, input, joined);
+      if (method === "languages.context.acquire") this.releaseLate(invoked, wire);
 
       throw this.failure(error, timeout, joined);
     } finally {
@@ -587,17 +638,17 @@ export class LanguageAccess {
     return Schema.is(P.LanguageError)(error) ? error : languageFailure("server-failed");
   }
 
-  /** A cancelled acquire may still succeed on the Host; release what it returns. */
-  private releaseLate(invoked: Promise<unknown> | null, input: unknown, joined: AbortSignal) {
-    if (invoked === null || !joined.aborted) return;
+  /** A failed or cancelled acquire may still succeed on the Host; release its own interest. */
+  private releaseLate(invoked: Promise<unknown> | null, wire: unknown) {
+    if (invoked === null) return;
+    const { contextId, interestId } = decodeLanguage(P.AcquireLanguageContext.payloadSchema, wire);
     void invoked
       .then((result) => {
         if (this.transport.signal.aborted) return;
-        const { context } = decodeLanguage(P.AcquireLanguageContext.successSchema, result);
-        const { interestId } = decodeLanguage(P.AcquireLanguageContext.payloadSchema, input);
-        const signal = AbortSignal.any([this.transport.signal, AbortSignal.timeout(1000)]);
 
-        return this.transport.invoke("languages.context.release", { context, interestId }, signal);
+        if ([...(this.interests.get(contextId)?.values() ?? [])].includes(interestId)) return;
+        const { context } = decodeLanguage(P.AcquireLanguageContext.successSchema, result);
+        this.releaseOwn(context, interestId);
       })
       .catch(() => undefined);
   }
