@@ -1,16 +1,21 @@
 /** Bound write-card display data without losing redacted change facts. */
-import { dataJsonBytes, scrubCredentials, scrubDataValue, type DataValue } from "@polaris/protocol";
+import { dataJsonBytes, scrubCredentials, type DataValue } from "@polaris/protocol";
 import { knownCredentials } from "./execution.ts";
 import type { Column, RawResult } from "./values.ts";
 import type { WriteInput } from "./writeExecution.ts";
-import { credentialColumn } from "./writeRedaction.ts";
+import { credentialColumn, scrubWriteValue } from "./writeRedaction.ts";
 
 export function cappedPreview(
   before: { columns: ReadonlyArray<Column>; rows: DataValue[][]; raw?: RawResult | undefined },
   after: DataValue[][],
   input: WriteInput,
-  changes?: ReadonlyArray<ReadonlyArray<boolean>>
+  changes?: ReadonlyArray<ReadonlyArray<boolean>>,
+  /** The table is named like a credential (`api_tokens`), so every cell is hidden. */
+  credentialTable = false
 ) {
+  const hidden = (column: number) =>
+    credentialTable || credentialColumn(before.columns[column]?.name ?? "");
+
   const columns = before.columns
     .slice(0, 256)
     .map((c) => scrubCredentials(c.name, knownCredentials(input.connection)).slice(0, 256));
@@ -24,9 +29,7 @@ export function cappedPreview(
     row
       .slice(0, 256)
       .map((value, i) =>
-        credentialColumn(before.columns[i]?.name ?? "")
-          ? "[redacted]"
-          : scrubDataValue(value, knownCredentials(input.connection))
+        hidden(i) ? "[redacted]" : scrubWriteValue(value, knownCredentials(input.connection))
       );
 
   for (let i = 0; i < Math.max(before.rows.length, after.length); i++) {
@@ -34,7 +37,7 @@ export function cappedPreview(
     const right = after[i] ? scrub(after[i]!) : undefined;
 
     const cells = columns.flatMap((_, column) =>
-      credentialColumn(before.columns[column]!.name)
+      hidden(column)
         ? [
             {
               row: i,

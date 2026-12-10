@@ -8,7 +8,6 @@ import {
   SchemaTree,
   TableDetail,
   scrubCredentials,
-  scrubDataValue,
   dataJsonBytes,
   type SessionId,
 } from "@polaris/protocol";
@@ -26,6 +25,7 @@ import { resultChunks } from "./chunks.ts";
 import { isDaemonSource } from "./daemonSources.ts";
 import { resolveReadSource } from "./readSource.ts";
 import { writeQueries } from "./writeQueries.ts";
+import { readParams } from "./writeRedaction.ts";
 import { type DataAgentContext } from "./approvalRequired.ts";
 import { annotateDescribed, annotateRead, annotateSource } from "./spanAttributes.ts";
 
@@ -137,7 +137,7 @@ export const queries = Effect.gen(function* () {
       if (resolved.source.locality === "local" && dataJsonBytes([...(input.params ?? [])]) < 16000)
         entry = new QueryLogEntry({
           ...Schema.decodeUnknownSync(Schema.Struct(QueryLogEntry.fields))(entry),
-          params: (input.params ?? []).map((value) => scrubDataValue(value, known)),
+          params: readParams(input.sql, input.params ?? [], known),
         });
       yield* log.put(entry);
 
