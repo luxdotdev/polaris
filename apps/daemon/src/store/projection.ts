@@ -239,7 +239,8 @@ const withdrawnRequest = (event: {
 }) =>
   sessionRow(
     event.sessionId,
-    ({ sql }) => sql`DELETE FROM pending_approvals WHERE request_id = ${event.requestId}`
+    ({ sql }) =>
+      sql`DELETE FROM pending_approvals WHERE session_id = ${event.sessionId} AND request_id = ${event.requestId}`
   );
 
 const subagentRow = (subagent: Subagent) =>
@@ -512,8 +513,8 @@ const projectionOf: (event: DomainEvent) => Projection = DomainEvent.match<Proje
       request.sessionId,
       ({ sql }) =>
         sql`INSERT OR REPLACE INTO pending_approvals ${sql.insert({
-          request_id: request.id,
           session_id: request.sessionId,
+          request_id: request.id,
           data: ApprovalJson.encode(request),
         })}`
     ),
