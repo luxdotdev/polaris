@@ -1,14 +1,6 @@
 import "../../../test/dom.testing.ts";
 import { Predicate } from "effect";
-import {
-  choice,
-  expect,
-  host,
-  knownBug,
-  test,
-  type Choice,
-  type DeepReadonly,
-} from "@anomaly/tear/mbt";
+import { choice, expect, host, test, type Choice, type DeepReadonly } from "@anomaly/tear/mbt";
 import type { RequestOutput, Result } from "../../../../shared/api.ts";
 import { standInBridge } from "../../bridge.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
@@ -256,45 +248,17 @@ const commentsHost = host<CommentsApp, Act, Reply, Snap>({
 interface State {
   expectedDrafts: string[];
   unsubmittedComposer: { readonly line: number; readonly text: string } | null;
-  inFlightSendNow: number;
-  draftAddedDuringSendNow: boolean;
-  sendOkWithExtraDrafts: boolean;
-  sendNowFailWithExtraDrafts: boolean;
-  staleSendNowOk: boolean;
-  staleSendNowFail: boolean;
-  reopenedBusyNote: string | null;
 }
 
 const applyOpened = (state: State, r: Extract<Reply, { kind: "opened" }>) => {
-  if (r.wasBusy && !r.fresh && r.text.trim() !== "") state.reopenedBusyNote = r.text.trim();
-
-  if (r.fresh) {
-    state.unsubmittedComposer = { line: r.line, text: r.text };
-    state.staleSendNowOk = false;
-    state.staleSendNowFail = false;
-  }
+  if (r.fresh) state.unsubmittedComposer = { line: r.line, text: r.text };
 };
 
 const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
+  if (!r.ok) return;
   const sent = new Set(r.notes);
-  const unsentExpected = state.expectedDrafts.filter((n) => !sent.has(n));
 
-  if (r.source === "sendNow") state.inFlightSendNow = Math.max(0, state.inFlightSendNow - 1);
-
-  if (r.ok) {
-    if (unsentExpected.length > 0) state.sendOkWithExtraDrafts = true;
-    state.expectedDrafts = unsentExpected;
-
-    if (r.source === "sendNow" && state.unsubmittedComposer !== null) state.staleSendNowOk = true;
-  } else if (r.source === "sendNow") {
-    if (unsentExpected.length > 0 || state.draftAddedDuringSendNow) {
-      state.sendNowFailWithExtraDrafts = true;
-    }
-
-    if (state.unsubmittedComposer !== null) state.staleSendNowFail = true;
-  }
-
-  if (state.inFlightSendNow === 0) state.draftAddedDuringSendNow = false;
+  state.expectedDrafts = state.expectedDrafts.filter((n) => !sent.has(n));
 };
 
 const checkDrafts = (state: DeepReadonly<State>, snap: Snap) => {
@@ -303,31 +267,15 @@ const checkDrafts = (state: DeepReadonly<State>, snap: Snap) => {
 
   if (missing.length === 0) return;
 
-  if (state.sendNowFailWithExtraDrafts) {
-    knownBug("comments-failed-send-now-drops-new-drafts", { issue: "ENG-1441" });
-  }
-
-  if (state.sendOkWithExtraDrafts) {
-    knownBug("comments-send-feedback-wipes-new-drafts", { issue: "ENG-1441" });
-  }
-
   expect(missing.length, "no-draft-lost").toEqual(0);
 };
 
 const checkComposer = (state: DeepReadonly<State>, snap: Snap) => {
   if (state.unsubmittedComposer === null) return;
 
-  if (snap.composer === null && state.staleSendNowOk) {
-    knownBug("comments-with-composer-closes-wrong", { issue: "ENG-1441" });
-  }
-
   expect(snap.composer !== null, "only-submitted-composer-closes").toEqual(true);
 
   if (snap.composer !== null) {
-    if (snap.composer.error !== null && state.staleSendNowFail) {
-      knownBug("comments-with-composer-patches-wrong", { issue: "ENG-1441" });
-    }
-
     expect(snap.composer.error, "only-submitted-composer-patches").toEqual(null);
   }
 };
@@ -340,13 +288,6 @@ export default test<Act, State, { comments: typeof commentsHost }>({
   state: () => ({
     expectedDrafts: [],
     unsubmittedComposer: null,
-    inFlightSendNow: 0,
-    draftAddedDuringSendNow: false,
-    sendOkWithExtraDrafts: false,
-    sendNowFailWithExtraDrafts: false,
-    staleSendNowOk: false,
-    staleSendNowFail: false,
-    reopenedBusyNote: null,
   }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.comments;
@@ -391,8 +332,6 @@ export default test<Act, State, { comments: typeof commentsHost }>({
         if (r.ok && r.note !== null) {
           w.state.expectedDrafts.push(r.note);
           w.state.unsubmittedComposer = null;
-
-          if (w.state.inFlightSendNow > 0) w.state.draftAddedDuringSendNow = true;
         }
 
         return;
@@ -405,7 +344,6 @@ export default test<Act, State, { comments: typeof commentsHost }>({
       case "startedSendNow":
         if (r.id !== null) {
           w.state.unsubmittedComposer = null;
-          w.state.inFlightSendNow += 1;
         }
 
         return;
@@ -422,16 +360,6 @@ export default test<Act, State, { comments: typeof commentsHost }>({
 
     checkDrafts(w.state, snap);
     checkComposer(w.state, snap);
-
-    if (snap.duplicateNotes.length > 0) {
-      const fromReopen = snap.duplicateNotes.some(
-        (d) =>
-          d.source === "sendNow" && d.composerNote === d.note && d.note === w.state.reopenedBusyNote
-      );
-
-      if (fromReopen) knownBug("comments-open-composer-resets-busy", { issue: "ENG-1441" });
-      knownBug("comments-concurrent-send-feedback-duplicates", { issue: "ENG-1441" });
-    }
 
     expect(snap.duplicateNotes.length, "comment-sent-at-most-once").toEqual(0);
   },

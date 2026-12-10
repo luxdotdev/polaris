@@ -12,7 +12,7 @@ import { polaris } from "../../bridge.ts";
 import { pullReviewed, refreshPullDetail, surfaceOf, updateSurface } from "../../review/index.ts";
 import { linkThread } from "./links.ts";
 import { dispatch, refusalText } from "../../session/dispatch.ts";
-import { addDraft, emptyBatch, removeDraft, toFeedback } from "../model/feedback.ts";
+import { addDraft, type DraftBatch, removeDraft, toFeedback } from "../model/feedback.ts";
 import {
   batchOf,
   commentsStore,
@@ -70,6 +70,10 @@ const addThread = (pull: PullComments, composer: ComposerState) => {
   });
 };
 
+/** Still the composer `composer` was: patches keep its anchor, and every open makes a new one. */
+const isOpen = (subjectKey: string, composer: ComposerState) =>
+  composerOf(subjectKey)?.anchor === composer.anchor;
+
 /** Runs `work` with the composer marked busy; a failure stays in the composer, as GitHub said it. */
 const withComposer = async (
   subjectKey: string,
@@ -83,6 +87,9 @@ const withComposer = async (
 
   patchComposer(subjectKey, { busy: true, error: null });
   const done = await work(composer);
+
+  // A composer opened since is another comment: this one's outcome leaves it alone.
+  if (!isOpen(subjectKey, composer)) return done;
 
   if (done.ok) closeComposer(subjectKey);
   else patchComposer(subjectKey, { busy: false, error: done.message });
@@ -239,27 +246,61 @@ export const removeFeedback = (subjectKey: string, id: string) =>
 export const setFeedbackMessage = (subjectKey: string, message: string) =>
   setBatch(subjectKey, { ...batchOf(subjectKey), message });
 
+/** What a send has in flight, per subject (draft ids, and the message): a second send skips it. */
+const sending = new Set<string>();
+
+const MESSAGE = "\u0000message";
+
+const heldKey = (subjectKey: string, id: string) => `${subjectKey}\u0000${id}`;
+
+/** The part of the batch no other send has in flight. */
+const unsent = (subjectKey: string, batch: DraftBatch): DraftBatch => ({
+  message: sending.has(heldKey(subjectKey, MESSAGE)) ? "" : batch.message,
+  comments: batch.comments.filter((c) => !sending.has(heldKey(subjectKey, c.id))),
+});
+
+/** Once the Host has them, the sent drafts leave the batch; drafts added since stay. */
+const clearSent = (subjectKey: string, sent: DraftBatch) => {
+  const ids = new Set(sent.comments.map((c) => c.id));
+  const now = batchOf(subjectKey);
+
+  setBatch(subjectKey, {
+    message: sent.message.trim() !== "" && now.message === sent.message ? "" : now.message,
+    comments: now.comments.filter((c) => !ids.has(c.id)),
+  });
+};
+
 /** Sends the batch as one Turn; it clears only once the Host has it. */
 export const sendFeedback = async (subjectKey: string): Promise<Done> => {
   const session = commentsStore.getState().sessions[subjectKey];
-  const feedback = toFeedback(batchOf(subjectKey));
+  const batch = unsent(subjectKey, batchOf(subjectKey));
+  const feedback = toFeedback(batch);
 
   if (session === undefined || feedback === null) return { ok: false, message: "Nothing to send" };
+  const held = batch.comments.map((c) => heldKey(subjectKey, c.id));
 
-  const sent = await dispatch(
-    session.hostKey,
-    Commands.SendFeedback({
-      // SAFETY: the session id is the open subject's, from the Host.
-      sessionId: session.sessionId as SessionId,
-      feedback,
-      attachments: [],
-    })
-  );
+  if (feedback.message !== null) held.push(heldKey(subjectKey, MESSAGE));
 
-  if (!sent.ok) return failed(sent.error);
-  setBatch(subjectKey, emptyBatch);
+  for (const key of held) sending.add(key);
 
-  return ok;
+  try {
+    const sent = await dispatch(
+      session.hostKey,
+      Commands.SendFeedback({
+        // SAFETY: the session id is the open subject's, from the Host.
+        sessionId: session.sessionId as SessionId,
+        feedback,
+        attachments: [],
+      })
+    );
+
+    if (!sent.ok) return failed(sent.error);
+    clearSent(subjectKey, batch);
+
+    return ok;
+  } finally {
+    for (const key of held) sending.delete(key);
+  }
 };
 
 /** "Send now": this comment and the rest of the batch, at once (to a worker, its own way). */
@@ -268,12 +309,13 @@ export const sendNow = (
   send: (subjectKey: string) => Promise<Done> = sendFeedback
 ) =>
   withComposer(subjectKey, async (composer) => {
-    const before = batchOf(subjectKey);
+    const draft = draftFrom(composer);
 
-    setBatch(subjectKey, addDraft(before, draftFrom(composer)));
+    setBatch(subjectKey, addDraft(batchOf(subjectKey), draft));
     const done = await send(subjectKey);
 
-    if (!done.ok) setBatch(subjectKey, before);
+    // Refused: the comment goes back to its composer, or stays a draft when that has closed.
+    if (!done.ok && isOpen(subjectKey, composer)) removeFeedback(subjectKey, draft.id);
 
     return done;
   });
