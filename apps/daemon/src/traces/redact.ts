@@ -5,12 +5,9 @@ import type { OtlpAttribute, OtlpValue } from "./otlp.ts";
 
 export { redactText, redactUrls, sensitive };
 
-const stringValue = (text: string) => {
-  const urls = redactUrls(text);
-  // Preserve URL-only edits; other credential-bearing attributes keep the literal redaction marker.
-
-  return redactOutsideUrls(urls) === urls ? urls : "[redacted]";
-};
+// Preserve URL-only edits; other credential-bearing attributes keep the literal redaction marker.
+const stringValue = (text: string) =>
+  redactOutsideUrls(text) === text ? redactUrls(text) : "[redacted]";
 
 export const attributes = (items: ReadonlyArray<OtlpAttribute> = []): TraceAttributes =>
   Object.fromEntries(
