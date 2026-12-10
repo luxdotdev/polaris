@@ -158,7 +158,7 @@ export const redactValid = (
 };
 
 /** Length of the longest suffix of `text` that could still grow into one of `forms`. */
-const pendingTail = (text: string, forms: ReadonlyArray<string>) => {
+export const pendingTail = (text: string, forms: ReadonlyArray<string>) => {
   const longest = Math.max(0, ...forms.map((form) => form.length - 1));
 
   for (let start = Math.max(0, text.length - longest); start < text.length; start++) {
@@ -187,21 +187,50 @@ export interface TextRedaction {
   readonly forms: ReadonlyArray<string>;
 }
 
+/** A held run longer than this is released, so one endless run can't stall a stream. */
+const MAX_HELD_RUN = 16 * 1024;
+
+/** Characters of an encoded run (base64, percent, JSON or HTML escapes) a secret may be inside. */
+const ENCODED = /[A-Za-z0-9+/=_%\\&#;.-]/;
+
+/** Length of the encoded run ending `text`, scanned backwards so the cost is the run's length. */
+const encodedRun = (text: string) => {
+  let start = text.length;
+
+  while (start > 0 && text.length - start <= MAX_HELD_RUN && ENCODED.test(text[start - 1]!))
+    start--;
+
+  return text.length - start;
+};
+
+/** The redaction a held tail was checked against, then `next`'s, so a change can't release it. */
+const both = (held: TextRedaction | null, next: TextRedaction | null): TextRedaction | null =>
+  held === null || held === next
+    ? next
+    : next === null
+      ? held
+      : {
+          text: (text) => next.text(held.text(text)),
+          forms: [...new Set([...held.forms, ...next.forms])],
+        };
+
 export const streamRedactor = (current: () => TextRedaction | null): StreamRedactor => {
-  const held = new Map<string, string>();
+  const held = new Map<string, { text: string; redaction: TextRedaction }>();
 
   return {
     push: (parts, text) => {
       const key = keyOf(parts);
-      const redaction = current();
-      const combined = (held.get(key) ?? "") + text;
+      const before = held.get(key);
+      const redaction = both(before?.redaction ?? null, current());
+      const combined = (before?.text ?? "") + text;
       held.delete(key);
 
       if (redaction === null) return combined;
       const redacted = redaction.text(combined);
-      const tail = pendingTail(redacted, redaction.forms);
+      const run = encodedRun(redacted);
+      const tail = Math.max(pendingTail(redacted, redaction.forms), run > MAX_HELD_RUN ? 0 : run);
 
-      if (tail > 0) held.set(key, redacted.slice(redacted.length - tail));
+      if (tail > 0) held.set(key, { text: redacted.slice(redacted.length - tail), redaction });
 
       return redacted.slice(0, redacted.length - tail);
     },

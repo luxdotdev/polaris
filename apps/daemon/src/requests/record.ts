@@ -9,7 +9,7 @@ import {
   type SendOutcome,
 } from "@polaris/protocol";
 import { Option, Schema } from "effect";
-import { redactDeep } from "../secrets/redaction.ts";
+import { pendingTail, redactDeep } from "../secrets/redaction.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
 import { MASK } from "./format/index.ts";
 import { maskDecoded, scrubBody, scrubPath } from "./scrub.ts";
@@ -23,6 +23,8 @@ export interface Masker {
   readonly path: (path: string) => string;
   /** A body: its text masked, and, when it is JSON, its decoded strings too. */
   readonly body: (body: string) => string;
+  /** A body cut at the cap: masked, and a tail that may begin a secret masked too. */
+  readonly truncatedBody: (body: string) => string;
 }
 
 /** A secret's whole value in base64, unpadded base64 and base64url. */
@@ -160,8 +162,18 @@ export const masker = (secrets: ReadonlyArray<string>): Masker => {
     );
   };
 
+  const forms = [...new Set(secrets.flatMap((s) => [...enumeratedForms(s), ...base64Forms(s)]))];
+
+  const truncatedBody = (value: string) => {
+    const masked = body(value);
+    const tail = pendingTail(masked, forms);
+
+    return tail === 0 ? masked : `${masked.slice(0, masked.length - tail)}${MASK}`;
+  };
+
   return {
     text,
+    truncatedBody,
     url: (url) => redactUrls(scrubPath(text(url))),
     path: (path) => scrubPath(text(path)),
     headers: (headers) =>
@@ -205,7 +217,7 @@ const responseFields = (response: WireResponse | undefined, mask: Masker) => {
     status: response.status,
     statusText: redactText(mask.text(response.statusText)),
     responseHeaders: mask.headers(response.headers),
-    responseBody: mask.body(response.body),
+    responseBody: response.truncated ? mask.truncatedBody(response.body) : mask.body(response.body),
     ...(response.truncated ? { responseBytes: response.bytes } : undefined),
     responseTruncated: response.truncated,
   };

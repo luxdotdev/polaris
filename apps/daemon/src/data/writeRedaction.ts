@@ -5,11 +5,11 @@ import { credentialName } from "../secrets/credentialNames.ts";
 import type { LexicalMode } from "./guard.ts";
 import { sqlTokens, topLevel, type writePlan } from "./writeSql.ts";
 
+const credentialWord =
+  /password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential/i;
+
 /** Substring matches keep writes fail-closed for names like `usertoken`; key parts add `pwd`, `pin`, `otp`. */
-export const credentialColumn = (name: string) =>
-  /password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential/i.test(
-    name
-  ) || credentialName(name);
+export const credentialColumn = (name: string) => credentialWord.test(name) || credentialName(name);
 
 type Tokens = ReturnType<typeof sqlTokens>;
 
@@ -219,13 +219,17 @@ export function writeParams(
 ) {
   const tokens = sqlTokens(plan.sql, mode);
   const sensitive = new Set<number>();
+  // A table that names a credential (`api_tokens`, `secrets`) hides every binding.
+  const credentialTable = plan.target !== undefined && credentialWord.test(plan.target.table);
 
-  const ranges = Match.value(plan.keyword).pipe(
-    Match.when("UPDATE", () => assignmentRanges(plan, mode)),
-    Match.when("INSERT", () => insertRanges(plan, mode)),
-    Match.when("DELETE", () => deleteRanges(plan, mode)),
-    Match.orElse(() => (namesCredential(tokens) ? undefined : []))
-  );
+  const ranges = credentialTable
+    ? undefined
+    : Match.value(plan.keyword).pipe(
+        Match.when("UPDATE", () => assignmentRanges(plan, mode)),
+        Match.when("INSERT", () => insertRanges(plan, mode)),
+        Match.when("DELETE", () => deleteRanges(plan, mode)),
+        Match.orElse(() => (namesCredential(tokens) ? undefined : []))
+      );
 
   for (const token of parameterIndexes(tokens, mode.engine))
     if (
