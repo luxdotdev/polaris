@@ -88,24 +88,29 @@ const at = (time: string) => Date.parse(`2026-12-09T${time}:00Z`);
 
 const sessionId = SessionId.make("telemetry-session");
 
-const setupSession = (store: EventStore["Service"]) =>
+const setupSession = (store: EventStore["Service"], model: string | null = "gpt-6.2-sol") =>
   commitEvents(store, "setup", [
     DomainEvent.cases.WorkspaceRegistered.make({
       workspace: makeWorkspace("2026-12-09T09:00:00Z"),
     }),
     DomainEvent.cases.SessionCreated.make({
-      session: makeSession(sessionId, { harness: "codex", model: "gpt-6.2-sol" }),
+      session: makeSession(sessionId, { harness: "codex", model }),
     }),
   ]);
 
-const turnEvents = (key: string, time: string, outputTokens: number) => {
+const turnEvents = (
+  key: string,
+  time: string,
+  outputTokens: number,
+  model: string | null = "gpt-6.2-sol"
+) => {
   const turnId = TurnId.make(key);
   const startedAt = new Date(at(time)).toISOString();
   const endedAt = new Date(at(time) + 2_000).toISOString();
 
   return [
     DomainEvent.cases.TurnStarted.make({
-      turn: makeTurn(sessionId, turnId, { startedAt, model: "gpt-6.2-sol" }),
+      turn: makeTurn(sessionId, turnId, { startedAt, model }),
     }),
     DomainEvent.cases.TurnItemCompleted.make({
       sessionId,
@@ -122,7 +127,7 @@ const turnEvents = (key: string, time: string, outputTokens: number) => {
         startedAt,
         endedAt,
         status: "completed",
-        model: "gpt-6.2-sol",
+        model,
       }),
     }),
   ] as const;
@@ -283,24 +288,29 @@ describe("live DaemonTelemetrySource collector", () => {
         const store = yield* EventStore;
         const source = yield* DaemonTelemetrySource;
         yield* TestClock.setTime(at("09:30"));
-        yield* setupSession(store);
+        yield* setupSession(store, null);
         source.consentChanged?.(sendingWith(false, true));
         yield* TestClock.setTime(at("10:20"));
         source.consentChanged?.(sendingConsent);
-        yield* commitEvents(store, "partial", turnEvents("partial", "10:25", 7));
+        yield* commitEvents(store, "partial", turnEvents("partial", "10:25", 7, null));
         yield* TestClock.setTime(at("11:20"));
         source.consentChanged?.(sendingWith(true, false));
-        yield* commitEvents(store, "changed", turnEvents("changed", "11:25", 11));
+        yield* commitEvents(store, "changed", turnEvents("changed", "11:25", 11, null));
         yield* TestClock.setTime(at("12:20"));
-        yield* commitEvents(store, "full", turnEvents("full", "12:25", 19));
+        yield* commitEvents(store, "full", turnEvents("full", "12:25", 19, null));
 
         const drafts = yield* source.collect(at("13:05"), sendingWith(true, false));
         expect(
-          drafts.map((d) => [d.hour, d.usage[0]?.inputTokens, d.usage[0]?.outputTokens])
+          drafts.map((d) => [
+            d.hour,
+            d.usage[0]?.model,
+            d.usage[0]?.inputTokens,
+            d.usage[0]?.outputTokens,
+          ])
         ).toEqual([
-          ["2026-12-09T10:00:00Z", 0, 7],
-          ["2026-12-09T11:00:00Z", 0, 11],
-          ["2026-12-09T12:00:00Z", 800, 900],
+          ["2026-12-09T10:00:00Z", "custom", 0, 7],
+          ["2026-12-09T11:00:00Z", "custom", 0, 11],
+          ["2026-12-09T12:00:00Z", "gpt-6.2-sol", 800, 900],
         ]);
       }).pipe(Effect.provide(collectorLayer(path)))
     );
