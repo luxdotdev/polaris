@@ -9,23 +9,92 @@ export const credentialColumn = (name: string) =>
 
 type Tokens = ReturnType<typeof sqlTokens>;
 
+type Range = { start: number; end: number };
+
+const opens = (token: Tokens[number]) => token.word === "(" || token.word === "[";
+
+const closes = (token: Tokens[number]) => token.word === ")" || token.word === "]";
+
+/** Index of the bracket closing the one at `open`, or -1 when it never closes. */
+function closing(tokens: Tokens, open: number) {
+  let depth = 0;
+
+  for (let i = open; i < tokens.length; i++) {
+    if (opens(tokens[i]!)) depth++;
+    else if (closes(tokens[i]!) && --depth === 0) return i;
+  }
+
+  return -1;
+}
+
+/** Splits at commas outside any parentheses or brackets. */
+function commaList(tokens: Tokens) {
+  const items: Array<Tokens> = [[]];
+  let depth = 0;
+
+  for (const token of tokens) {
+    if (opens(token)) depth++;
+    else if (closes(token)) depth--;
+
+    if (depth === 0 && token.word === ",") items.push([]);
+    else items.at(-1)!.push(token);
+  }
+
+  return items;
+}
+
+const span = (tokens: Tokens): Range => ({ start: tokens[0]!.start, end: tokens.at(-1)!.end });
+
+const namesCredential = (tokens: Tokens) => tokens.some((token) => credentialColumn(token.raw));
+
+/** `(a, b) = (x, y)` maps each value to its column; any other right side is redacted whole. */
+function tupleRanges(assignment: Tokens): Array<Range> | undefined {
+  const close = closing(assignment, 0);
+
+  if (close < 0 || assignment[close + 1]?.word !== "=") return undefined;
+  const columns = commaList(assignment.slice(1, close));
+  const value = assignment.slice(close + 2);
+
+  if (!columns.some(namesCredential)) return [];
+  const open = value[0]?.word === "ROW" ? 1 : 0;
+  const values = value[open]?.word === "(" ? commaList(value.slice(open + 1, -1)) : [];
+
+  if (
+    closing(value, open) !== value.length - 1 ||
+    values.length !== columns.length ||
+    values.some((item) => item.length === 0 || ["SELECT", "WITH", "VALUES"].includes(item[0]!.word))
+  )
+    return value.length ? [span(value)] : undefined;
+
+  return values.filter((_, i) => namesCredential(columns[i]!)).map(span);
+}
+
 function assignmentRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
-  const top = topLevel(sqlTokens(plan.sql, mode));
-  const set = top.findIndex((token) => token.word === "SET");
-  const end = top.findIndex((token) => token.word === "WHERE");
-  const assignments = top.slice(set + 1, end < 0 ? undefined : end);
-  const ranges: Array<{ start: number; end: number }> = [];
-  let beginning = true;
+  const tokens = sqlTokens(plan.sql, mode);
+  const top = topLevel(tokens);
+  const set = top.find((token) => token.word === "SET");
 
-  for (let i = 0; i < assignments.length; i++) {
-    const token = assignments[i]!;
+  if (set === undefined) return undefined;
+  const where = top.find((token) => token.word === "WHERE" && token.start > set.start);
+  const clause = tokens.filter((t) => t.start > set.start && (!where || t.start < where.start));
+  const ranges: Array<Range> = [];
 
-    if (beginning && credentialColumn(token.raw)) {
-      const next = assignments.slice(i + 1).find((value) => value.word === ",");
-      ranges.push({ start: token.start, end: next?.start ?? plan.whereOffset });
+  for (const assignment of commaList(clause)) {
+    if (assignment.length === 0) return undefined;
+
+    if (assignment[0]!.word === "(") {
+      const tuple = tupleRanges(assignment);
+
+      if (tuple === undefined) return undefined;
+      ranges.push(...tuple);
+      continue;
     }
 
-    beginning = token.word === ",";
+    const equals = assignment.findIndex((token) => token.word === "=");
+
+    if (equals < 0) return undefined;
+
+    if (namesCredential(assignment.slice(0, equals))) ranges.push(span(assignment));
   }
 
   return ranges;
@@ -37,44 +106,45 @@ function parameterIndexes(tokens: Tokens, engine: LexicalMode["engine"]) {
   return tokens.flatMap((token, i) => {
     if (engine === "mysql" && token.word === "?") return [{ ...token, index: position++ }];
 
-    if (engine === "postgres" && token.raw === "$" && /^\d+$/.test(tokens[i + 1]?.raw ?? ""))
-      return [{ ...token, index: Number(tokens[i + 1]!.raw) - 1 }];
+    if (engine !== "postgres" || token.raw !== "$") return [];
+    let digits = "";
 
-    return [];
+    for (let next = tokens[i + 1]; next?.start === token.end + digits.length;) {
+      if (!/^\d$/.test(next.raw)) break;
+      digits += next.raw;
+      next = tokens[i + 1 + digits.length];
+    }
+
+    return digits ? [{ ...token, index: Number(digits) - 1 }] : [];
   });
 }
 
 function insertRanges(plan: ReturnType<typeof writePlan>, mode: LexicalMode) {
   const tokens = sqlTokens(plan.sql.slice(plan.targetEnd), mode);
+  const end = tokens[0]?.word === "(" ? closing(tokens, 0) : -1;
 
-  if (tokens[0]?.word !== "(") return undefined;
-  const end = tokens.findIndex((token) => token.word === ")");
-  const columns = tokens.slice(1, end).filter((token) => token.word !== ",");
+  if (end < 0 || tokens[end + 1]?.word !== "VALUES") return undefined;
+  const columns = commaList(tokens.slice(1, end));
+  const ranges: Array<Range> = [];
 
-  if (tokens[end + 1]?.word !== "VALUES") return undefined;
-  let depth = 0;
-  let column = 0;
-  let start = 0;
-  const ranges: Array<{ start: number; end: number }> = [];
+  for (let i = end + 2; i < tokens.length; i++) {
+    const word = tokens[i]!.word;
 
-  const addRange = (end: number) => {
-    if (credentialColumn(columns[column]?.raw ?? ""))
-      ranges.push({ start: start + plan.targetEnd, end: end + plan.targetEnd });
-  };
+    if (word === "," || word === "ROW") continue;
 
-  for (const token of tokens.slice(end + 2)) {
-    if (token.word === "(" && depth++ === 0) {
-      column = 0;
-      start = token.end;
-    } else if (token.word === ")") {
-      depth--;
+    if (word !== "(") return undefined;
+    const close = closing(tokens, i);
+    const values = commaList(tokens.slice(i + 1, close));
 
-      if (depth === 0) addRange(token.start);
-    } else if (token.word === "," && depth === 1) {
-      addRange(token.start);
-      column++;
-      start = token.end;
-    }
+    if (close < 0 || values.length !== columns.length) return undefined;
+
+    for (const [column, value] of values.entries())
+      if (value.length && namesCredential(columns[column]!)) {
+        const range = span(value);
+        ranges.push({ start: range.start + plan.targetEnd, end: range.end + plan.targetEnd });
+      }
+
+    i = close;
   }
 
   return ranges;

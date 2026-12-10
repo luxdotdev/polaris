@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { DataSource } from "@polaris/protocol";
-import { Predicate } from "effect";
+import { DataSource, type DataValue } from "@polaris/protocol";
+import { Predicate, Redacted } from "effect";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import {
@@ -118,16 +118,36 @@ function astSensitiveParams(sql: string): ReadonlySet<number> {
   return sensitive;
 }
 
+const KNOWN_SECRET = "hunter2-Kx9";
+
+const KNOWN = [Redacted.make(KNOWN_SECRET)];
+
+/** Credential columns are always redacted; elsewhere only a known secret is scrubbed. */
+function expectParam(
+  out: DataValue | undefined,
+  param: string | number,
+  sensitive: boolean,
+  label: string
+) {
+  if (sensitive) expect(out, `credential-redacted:${label}`).toBe("[redacted]");
+  else if (String(param).includes(KNOWN_SECRET)) {
+    const text = Predicate.isString(out) ? out : JSON.stringify(out);
+    expect(text, `known-secret-scrubbed:${label}`).not.toContain(KNOWN_SECRET);
+    expect(text, `surrounding-text-kept:${label}`).toContain("note:");
+  } else expect(out, `non-credential-preserved:${label}`).toBe(param);
+}
+
 function assertPgRedactionMatchesAst(sql: string, params: ReadonlyArray<string | number>) {
   const sensitive = astSensitiveParams(sql);
   const plan = writePlan(sql, PG_SOURCE, PG_MODE);
-  const out = writeParams(plan, PG_MODE, params, []);
+  const out = writeParams(plan, PG_MODE, params, KNOWN);
 
-  for (let i = 0; i < params.length; i++) {
-    if (sensitive.has(i)) expect(out[i], `credential-param-redacted:$${i + 1}`).toBe("[redacted]");
-    else expect(out[i], `non-credential-param-preserved:$${i + 1}`).toBe(params[i]);
-  }
+  for (let i = 0; i < params.length; i++)
+    expectParam(out[i], params[i]!, sensitive.has(i), `$${i + 1}`);
 }
+
+/** Some values embed the known secret, so it must be scrubbed outside credential columns too. */
+const paramValue = (idx: number, leak: boolean) => (leak ? `note: ${KNOWN_SECRET}!` : `val_${idx}`);
 
 const colGen = gen.record({
   name: gen.constantFrom(
@@ -141,6 +161,7 @@ const colGen = gen.record({
     "private_key"
   ),
   quoted: gen.bool(),
+  leak: gen.bool(),
   exprKind: gen.constantFrom<"direct" | "concat" | "coalesce">("direct", "concat", "coalesce"),
 });
 
@@ -167,7 +188,7 @@ propTest(
 
       const sets = unique.map((col) => {
         const idx = params.length + 1;
-        params.push(`val_${idx}`);
+        params.push(paramValue(idx, col.leak));
 
         return `${renderIdent(col.name, col.quoted, '"')} = ${renderExpr(col.exprKind, `$${idx}`)}`;
       });
@@ -203,7 +224,7 @@ propTest(
       for (let r = 0; r < rowCount; r++) {
         const values = unique.map((col) => {
           const idx = params.length + 1;
-          params.push(`val_${idx}`);
+          params.push(paramValue(idx, col.leak));
 
           return renderExpr(col.exprKind, `$${idx}`);
         });
@@ -236,7 +257,7 @@ propTest(
       if (kind === "UPDATE") {
         const sets = unique.map((col) => {
           const idx = params.length;
-          params.push(`val_${idx}`);
+          params.push(paramValue(idx, col.leak));
 
           if (credentialColumn(col.name)) expectedSensitive.add(idx);
 
@@ -248,7 +269,7 @@ propTest(
       } else {
         const values = unique.map((col) => {
           const idx = params.length;
-          params.push(`val_${idx}`);
+          params.push(paramValue(idx, col.leak));
 
           if (credentialColumn(col.name)) expectedSensitive.add(idx);
 
@@ -260,33 +281,30 @@ propTest(
       }
 
       const plan = writePlan(sql, source, mode);
-      const out = writeParams(plan, mode, params, []);
+      const out = writeParams(plan, mode, params, KNOWN);
 
-      for (let i = 0; i < params.length; i++) {
-        if (expectedSensitive.has(i))
-          expect(out[i], `mysql-credential-redacted:${kind}:${i}`).toBe("[redacted]");
-        else expect(out[i], `mysql-non-credential-preserved:${kind}:${i}`).toBe(params[i]);
-      }
+      for (let i = 0; i < params.length; i++)
+        expectParam(out[i], params[i]!, expectedSensitive.has(i), `mysql:${kind}:${i}`);
     }
   )
 );
 
-// Known write-redaction credential leaks; pinned as test.failing until fixed.
+// Regressions for write-redaction credential leaks, ENG-1455.
 
-test.failing("known bug: write-redaction-multi-digit-param", () => {
+test("write-redaction-multi-digit-param", () => {
   const sql =
     "UPDATE users SET c1=$1,c2=$2,c3=$3,c4=$4,c5=$5,c6=$6,c7=$7,c8=$8,c9=$9,password=$10 WHERE id=$1";
 
   assertPgRedactionMatchesAst(sql, [1, 2, 3, 4, 5, 6, 7, 8, 9, "SUPERSECRET"]);
 });
 
-test.failing("known bug: write-redaction-insert-array-comma", () => {
+test("write-redaction-insert-array-comma", () => {
   assertPgRedactionMatchesAst("INSERT INTO users (tags, password) VALUES (ARRAY[1, 2], $1)", [
     "SUPERSECRET",
   ]);
 });
 
-test.failing("known bug: write-redaction-update-tuple-set", () => {
+test("write-redaction-update-tuple-set", () => {
   assertPgRedactionMatchesAst("UPDATE users SET (v, password) = ($1, $2) WHERE id = $3", [
     1,
     "SUPERSECRET",
@@ -294,7 +312,7 @@ test.failing("known bug: write-redaction-update-tuple-set", () => {
   ]);
 });
 
-test.failing("known bug: write-redaction-mysql-qualified-column", () => {
+test("write-redaction-mysql-qualified-column", () => {
   const mode: LexicalMode = { engine: "mysql", sqlMode: "" };
   const source = makeSource("mysql");
   const plan = writePlan("UPDATE users SET users.password = ? WHERE id = ?", source, mode);
