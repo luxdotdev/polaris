@@ -358,6 +358,29 @@ describe("Viewed", () => {
     expect(late).toBeGreaterThan(ack);
   });
 
+  test("marking again after a push dismissed the mark reaches GitHub", async () => {
+    const h = open();
+    const path = "src/webhooks/deliver.ts";
+
+    const views = await asMona(
+      h,
+      GitHub.use((gh) =>
+        Effect.gen(function* () {
+          yield* gh.setViewed({ pull: PR42, pullId: ID42, path, viewed: true });
+          h.fake.push("acme/widgets", 42);
+          const pushed = yield* gh.detail(PR42, true);
+
+          yield* gh.setViewed({ pull: PR42, pullId: ID42, path, viewed: true });
+          const marked = yield* gh.detail(PR42, true);
+
+          return [pushed, marked].map((d) => d.files.find((f) => f.path === path)?.viewed);
+        })
+      )
+    );
+
+    expect(views).toEqual(["dismissed", "viewed"]);
+  });
+
   test("rapid toggles send only the latest wish", async () => {
     const h = open();
 
