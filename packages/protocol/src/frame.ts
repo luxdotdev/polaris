@@ -102,106 +102,95 @@ export function* encodeBlob(blobId: string, bytes: Uint8Array): Generator<Uint8A
 /**
  * Incremental decoder: feed arbitrary byte chunks, get whole frames back.
  *
- * Incoming chunks are queued, not merged: a frame split across chunks is
- * copied once, into a buffer of exactly its size. (Merging on every push copied
- * a 256 KiB blob chunk several times over while it arrived in socket-sized pieces.)
- *
- * The decoder never aliases the caller's chunk past `push`: blob bytes from a
- * frame inside one chunk are copied, and a partial frame left over is copied
- * before `push` returns, so the caller may reuse its buffer.
+ * A frame split across chunks is copied once, into a buffer of exactly its size,
+ * as its pieces arrive. A blob frame inside one chunk has its bytes copied out.
+ * Nothing aliases the caller's chunk once `push` returns, so it may reuse it.
  */
 export class FrameDecoder {
-  private chunks: Array<Uint8Array> = [];
-  private size = 0;
+  /** Header bytes of a frame whose length is not known yet. */
+  private readonly head = new Uint8Array(4);
+  private headFill = 0;
+  /** The frame being assembled from several chunks, once its length is known. */
+  private frame: Uint8Array | null = null;
+  private fill = 0;
 
   push(chunk: Uint8Array): Array<Frame> {
-    if (chunk.byteLength > 0) {
-      this.chunks.push(chunk);
-      this.size += chunk.byteLength;
-    }
-
     const frames: Array<Frame> = [];
+    let at = 0;
 
-    while (this.size >= 4) {
-      const length = this.peekLength();
+    while (at < chunk.byteLength) {
+      if (this.frame === null) {
+        if (this.headFill === 0 && chunk.byteLength - at >= 4) {
+          const length = frameLength(chunk, at);
 
-      if (length < 1 || length > MAX_FRAME_BYTES)
-        throw new FrameError(`bad frame length ${length}`);
+          if (chunk.byteLength - at - 4 >= length) {
+            frames.push(decodeBody(chunk[at + 4], chunk.subarray(at + 5, at + 4 + length), true));
+            at += 4 + length;
+            continue;
+          }
 
-      if (this.size - 4 < length) break;
-      const head = this.chunks[0]!;
-      const viewed = head.byteLength >= 4 + length && head.buffer === chunk.buffer;
-      const frame = this.take(4 + length);
-      frames.push(decodeBody(frame[4], frame.subarray(5), viewed));
+          this.frame = new Uint8Array(4 + length);
+        } else {
+          at = this.takeHead(chunk, at);
+          continue;
+        }
+      }
+
+      at = this.fillFrame(this.frame, chunk, at, frames);
     }
-
-    // What is left of the caller's chunk stays queued: own it, so the caller may reuse its buffer.
-    const last = this.chunks.length - 1;
-
-    if (last >= 0 && this.chunks[last]!.buffer === chunk.buffer)
-      this.chunks[last] = this.chunks[last]!.slice();
 
     return frames;
   }
 
   get pendingBytes(): number {
-    return this.size;
+    return this.headFill + this.fill;
   }
 
-  private peekLength(): number {
-    const first = this.chunks[0]!;
+  /** Gathers a header split across chunks; once whole, starts the frame it sizes. */
+  private takeHead(chunk: Uint8Array, at: number): number {
+    const n = Math.min(4 - this.headFill, chunk.byteLength - at);
+    this.head.set(chunk.subarray(at, at + n), this.headFill);
+    this.headFill += n;
 
-    if (first.byteLength >= 4) {
-      return new DataView(first.buffer, first.byteOffset, 4).getUint32(0);
+    if (this.headFill === 4) {
+      this.frame = new Uint8Array(4 + frameLength(this.head, 0));
+      this.frame.set(this.head);
+      this.fill = 4;
+      this.headFill = 0;
     }
 
-    const head = new Uint8Array(4);
-    let at = 0;
-
-    for (const chunk of this.chunks) {
-      const n = Math.min(4 - at, chunk.byteLength);
-      head.set(chunk.subarray(0, n), at);
-      at += n;
-
-      if (at === 4) break;
-    }
-
-    return new DataView(head.buffer).getUint32(0);
+    return at + n;
   }
 
-  /** Removes the next `n` bytes (n <= size): a view when they sit in one chunk, else a copy. */
-  private take(n: number): Uint8Array {
-    this.size -= n;
-    const first = this.chunks[0]!;
+  /** Copies what `chunk` has of the frame being assembled; emits it once whole. */
+  private fillFrame(
+    frame: Uint8Array,
+    chunk: Uint8Array,
+    at: number,
+    frames: Array<Frame>
+  ): number {
+    const n = Math.min(frame.byteLength - this.fill, chunk.byteLength - at);
+    frame.set(chunk.subarray(at, at + n), this.fill);
+    this.fill += n;
 
-    if (first.byteLength >= n) {
-      if (first.byteLength === n) this.chunks.shift();
-      else this.chunks[0] = first.subarray(n);
-
-      return first.subarray(0, n);
+    if (this.fill === frame.byteLength) {
+      this.frame = null;
+      this.fill = 0;
+      frames.push(decodeBody(frame[4], frame.subarray(5), false));
     }
 
-    const out = new Uint8Array(n);
-    let at = 0;
-
-    while (at < n) {
-      const chunk = this.chunks[0]!;
-      const need = n - at;
-
-      if (chunk.byteLength <= need) {
-        out.set(chunk, at);
-        at += chunk.byteLength;
-        this.chunks.shift();
-      } else {
-        out.set(chunk.subarray(0, need), at);
-        this.chunks[0] = chunk.subarray(need);
-        at = n;
-      }
-    }
-
-    return out;
+    return at + n;
   }
 }
+
+/** The length field at `at`; throws on one outside 1..MAX_FRAME_BYTES. */
+const frameLength = (bytes: Uint8Array, at: number): number => {
+  const length = new DataView(bytes.buffer, bytes.byteOffset + at, 4).getUint32(0);
+
+  if (length < 1 || length > MAX_FRAME_BYTES) throw new FrameError(`bad frame length ${length}`);
+
+  return length;
+};
 
 /** `viewed`: `body` is a view into the caller's chunk, so blob bytes are copied out of it. */
 const decodeBody = (kind: number | undefined, body: Uint8Array, viewed: boolean): Frame => {
