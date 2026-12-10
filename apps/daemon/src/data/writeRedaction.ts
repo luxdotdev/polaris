@@ -1,11 +1,15 @@
 /** Credential bindings are scrubbed before the approval is persisted, using the server's lexical mode. */
 import { scrubDataValue, type DataValue } from "@polaris/protocol";
 import { Match, type Redacted } from "effect";
+import { credentialName } from "../secrets/credentialNames.ts";
 import type { LexicalMode } from "./guard.ts";
 import { sqlTokens, topLevel, type writePlan } from "./writeSql.ts";
 
+/** Substring matches keep writes fail-closed for names like `usertoken`; key parts add `pwd`, `pin`, `otp`. */
 export const credentialColumn = (name: string) =>
-  /password|passwd|secret|token|api[_-]?key|private[_-]?key|credential/i.test(name);
+  /password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential/i.test(
+    name
+  ) || credentialName(name);
 
 type Tokens = ReturnType<typeof sqlTokens>;
 

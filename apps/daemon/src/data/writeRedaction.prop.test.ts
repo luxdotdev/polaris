@@ -320,3 +320,19 @@ test("write-redaction-mysql-qualified-column", () => {
 
   expect(out[0], "qualified-column-redacted").toBe("[redacted]");
 });
+
+test("write redaction covers pwd, pass, passphrase, pin, otp and access_key (V-226)", () => {
+  const update = writePlan("UPDATE users SET pwd = $1 WHERE id = $2", PG_SOURCE, PG_MODE);
+  expect(writeParams(update, PG_MODE, ["hunter2", 7], KNOWN)).toEqual(["[redacted]", 7]);
+
+  const insert = writePlan(
+    "INSERT INTO u (passphrase, pin, otp_seed, pass, auth_hash, access_key, note) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    PG_SOURCE,
+    PG_MODE
+  );
+
+  expect(writeParams(insert, PG_MODE, ["a", "b", "c", "d", "e", "f", "g"], KNOWN)).toEqual([
+    ...Array.from({ length: 6 }, () => "[redacted]"),
+    "g",
+  ]);
+});
