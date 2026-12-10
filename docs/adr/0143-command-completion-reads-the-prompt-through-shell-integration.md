@@ -82,14 +82,24 @@ With an older Daemon that provides no nonce, prompt marks can still drive built-
 but cwd reports are ignored and no Host generator can run.
 
 A Host generator also requires that the user wrote the line (E5). After an authenticated
-`133;B`, the first keystroke on an empty line makes the line the user's, and every later reading
-must match the exact edits their keys or an accept could produce. Any other change, such as ↑
-history recall, the shell's own completion or background output, makes the line's author unknown.
-When a prompt that began at an authenticated `133;B` reads as empty again, authorship restarts as
-if the prompt were fresh, so clearing a recalled line and typing re-enables Host generators. Keys
-typed since the previous reading, which the shell may not have echoed yet, replay from the empty
-line. The same rules then apply: text that appears before a keystroke, or that no edit explains,
-stays unknown. A prompt that never had an authenticated `133;B` does not restart.
+`133;B`, the first typed character on an empty line makes the line the user's, and every later
+reading must match the exact edits their keys or an accept could produce. Any other change, such
+as ↑ history recall, the shell's own completion or background output, makes the line's author
+unknown.
+
+Authorship restarts only when the user's own keys empty a prompt that began at an authenticated
+`133;B`: a tracked key such as Ctrl+U, Ctrl+W or Backspace must take the line to "". The prompt
+is then fresh again, so clearing a recalled line and typing re-enables Host generators. Keys typed
+after the clearing key, which the shell may not have echoed yet, replay from the empty line; keys
+before it, accepts, and keys that change nothing on an empty line do not. A line that reads empty
+with no key to explain it (background output, a widget the parser doesn't know) stays unknown and
+its tracked keys are dropped. Ctrl+C, Ctrl+D, Ctrl+O and Enter drop them too, a pending accept
+included. A prompt that never had an authenticated `133;B` does not restart.
+
+A paste never makes a line the user's. Data that reaches the Terminal without a key behind it (a
+bracketed or plain paste, IME or dictation input) is not credited on a fresh or restarted prompt,
+and on an unknown line it drops the tracked keys. Once typed characters have made the line the
+user's, a paste is tracked like their keys until the line is emptied again.
 
 An accept request carries the same nonce, and the shell drops a request whose nonce is not its
 own, so bytes a program manages to feed into the PTY's input cannot edit the line. Pasted bytes
