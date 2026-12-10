@@ -263,6 +263,29 @@ const decodeAxiomRequest = Schema.decodeUnknownSync(
   )
 );
 
+test.each([
+  ["latency", LatencyPage, "No Reports match these filters."],
+  ["budgets", BudgetsPage, "No Reports match these filters."],
+  ["tokens", TokensPage, "0 output tokens across 0 days"],
+  ["adoption", AdoptionPage, "of 0 that reported"],
+  ["onboarding", OnboardingPage, "Onboarding funnel"],
+  ["crashes", CrashesPage, "No crash reports match these filters."],
+  ["regressions", RegressionsPage, "No metric regressed on Nightly."],
+] as const)(
+  "an empty Axiom dataset renders the %s dashboard without data",
+  async (_, page, text) => {
+    sessionCookie = sessionFor("p_admin");
+    process.env.TELEMETRY_AXIOM_QUERY_TOKEN = "test-empty-token";
+    process.env.TELEMETRY_AXIOM_DATASET = "empty-reports";
+    globalThis.fetch = Object.assign(
+      async () => Response.json({ status: { isPartial: false }, tables: [] }),
+      { preconnect: realFetch.preconnect }
+    );
+
+    expect(await render(page)).toContain(text);
+  }
+);
+
 test("Axiom aggregates are reused only for the same normalized filters and window after the gate", async () => {
   process.env.TELEMETRY_AXIOM_QUERY_TOKEN = "test-cache-token";
   process.env.TELEMETRY_AXIOM_DATASET = "cache-reports";
@@ -299,8 +322,10 @@ test("Axiom aggregates are reused only for the same normalized filters and windo
     expect(first).toContain("aggregate-model");
     expect(cached).toContain("aggregate-model");
     expect(windows).toHaveLength(1);
-    expect(windows[0]?.apl).toContain('appVersion == "1.2.3"');
-    expect(windows[0]?.apl).toContain('environment.performanceClass == "mid"');
+    expect(windows[0]?.apl).toContain('column_ifexists("appVersion", "") == "1.2.3"');
+    expect(windows[0]?.apl).toContain(
+      'column_ifexists("environment.performanceClass", "") == "mid"'
+    );
 
     sessionCookie = undefined;
     expect(await digestOf(render(LatencyPage, selection))).toContain(

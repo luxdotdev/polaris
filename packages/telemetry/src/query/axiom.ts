@@ -5,6 +5,15 @@
  */
 import { Option, Schema } from "effect";
 import {
+  aplColumn,
+  expandAplArray,
+  expandErrors,
+  expandUsage,
+  hourlyReports,
+  quoteAplString,
+  reportDay,
+} from "./aplFields.ts";
+import {
   DailyModelShareRow,
   EnvironmentMixRow,
   FeatureAdoptionRow,
@@ -64,8 +73,7 @@ const decodeErrorMessage = Schema.decodeUnknownOption(Schema.instanceOf(Error));
 
 const decodeFilter = Schema.decodeUnknownOption(TelemetryQueryFilter);
 
-export const quoteAplString = (value: string): string =>
-  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+export { quoteAplString } from "./aplFields.ts";
 
 export const datasetRef = (dataset: string): string => `[${quoteAplString(dataset)}]`;
 
@@ -93,20 +101,24 @@ export const resolveWindow = (filter: TelemetryQueryFilter): ResolvedWindow => {
 export const whereClauses = (filter: TelemetryQueryFilter): string => {
   const clauses: Array<string> = [];
 
-  if (filter.channel !== undefined) clauses.push(`channel == ${quoteAplString(filter.channel)}`);
+  if (filter.channel !== undefined)
+    clauses.push(`${aplColumn("channel")} == ${quoteAplString(filter.channel)}`);
 
   if (filter.appVersion !== undefined) {
-    clauses.push(`appVersion == ${quoteAplString(filter.appVersion)}`);
+    clauses.push(`${aplColumn("appVersion")} == ${quoteAplString(filter.appVersion)}`);
   }
 
-  if (filter.origin !== undefined) clauses.push(`origin == ${quoteAplString(filter.origin)}`);
+  if (filter.origin !== undefined)
+    clauses.push(`${aplColumn("origin")} == ${quoteAplString(filter.origin)}`);
 
   if (filter.processKind !== undefined) {
-    clauses.push(`processKind == ${quoteAplString(filter.processKind)}`);
+    clauses.push(`${aplColumn("processKind")} == ${quoteAplString(filter.processKind)}`);
   }
 
   if (filter.performanceClass !== undefined) {
-    clauses.push(`environment.performanceClass == ${quoteAplString(filter.performanceClass)}`);
+    clauses.push(
+      `${aplColumn("environment.performanceClass")} == ${quoteAplString(filter.performanceClass)}`
+    );
   }
 
   if (clauses.length === 0) return "";
@@ -340,7 +352,7 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
   const sessionStartClause = (filter: TelemetryQueryFilter): string =>
     filter.sessionStart === undefined
       ? ""
-      : `| where usage.sessionStart == ${quoteAplString(filter.sessionStart)}`;
+      : `| where usageEntry.sessionStart == ${quoteAplString(filter.sessionStart)}`;
 
   const headline = async (rawFilter: TelemetryQueryFilter): Promise<HeadlineSummary> => {
     const filter = validateFilter(rawFilter);
@@ -348,11 +360,11 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
 
     const apl = [
       ds,
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| mv-expand usage`,
+      expandUsage,
       sessionStartClause(filter),
-      `| summarize outputTokens = sum(tolong(usage.outputTokens)), turns = sum(tolong(usage.turns)), activeHosts = dcount(installationId), medianTokensPerSec = iff(sum(tolong(usage.generationMs)) > 0, sum(todouble(usage.outputTokens)) / (sum(todouble(usage.generationMs)) / 1000.0), real(null))`,
+      `| summarize outputTokens = sum(tolong(usageEntry.outputTokens)), turns = sum(tolong(usageEntry.turns)), activeHosts = dcount(${aplColumn("installationId")}), medianTokensPerSec = iff(sum(tolong(usageEntry.generationMs)) > 0, sum(todouble(usageEntry.outputTokens)) / (sum(todouble(usageEntry.generationMs)) / 1000.0), real(null))`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -395,12 +407,12 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
 
     const apl = [
       ds,
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| mv-expand usage`,
+      expandUsage,
       sessionStartClause(filter),
-      `| extend day = format_datetime(todatetime(hour), "yyyy-MM-dd")`,
-      `| summarize turns = sum(tolong(usage.turns)), inputTokens = sum(tolong(usage.inputTokens)), outputTokens = sum(tolong(usage.outputTokens)), cacheReadTokens = sum(tolong(usage.cacheReadTokens)), cacheWriteTokens = sum(tolong(usage.cacheWriteTokens)), activeHosts = dcount(installationId) by day, model = tostring(usage.model), harness = tostring(usage.harness), sessionStart = tostring(usage.sessionStart)`,
+      `| extend day = ${reportDay}`,
+      `| summarize turns = sum(tolong(usageEntry.turns)), inputTokens = sum(tolong(usageEntry.inputTokens)), outputTokens = sum(tolong(usageEntry.outputTokens)), cacheReadTokens = sum(tolong(usageEntry.cacheReadTokens)), cacheWriteTokens = sum(tolong(usageEntry.cacheWriteTokens)), activeHosts = dcount(${aplColumn("installationId")}) by day, model = tostring(usageEntry.model), harness = tostring(usageEntry.harness), sessionStart = tostring(usageEntry.sessionStart)`,
       `| order by day asc`,
     ]
       .filter(Boolean)
@@ -423,12 +435,12 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
 
     const apl = [
       ds,
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| mv-expand usage`,
+      expandUsage,
       sessionStartClause(filter),
-      `| extend day = format_datetime(todatetime(hour), "yyyy-MM-dd")`,
-      `| summarize activeHosts = dcount(installationId), outputTokens = sum(tolong(usage.outputTokens)) by day, model = tostring(usage.model)`,
+      `| extend day = ${reportDay}`,
+      `| summarize activeHosts = dcount(${aplColumn("installationId")}), outputTokens = sum(tolong(usageEntry.outputTokens)) by day, model = tostring(usageEntry.model)`,
       `| extend totalHosts = activeHosts, reachShare = 1.0, preferredHosts = activeHosts, preferenceShare = 1.0`,
       `| project day, model, activeHosts, totalHosts, reachShare, preferredHosts, preferenceShare`,
     ]
@@ -454,11 +466,11 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
 
     const apl = [
       ds,
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| mv-expand usage`,
+      expandUsage,
       sessionStartClause(filter),
-      `| summarize turns = sum(tolong(usage.turns)), inputTokens = sum(tolong(usage.inputTokens)), outputTokens = sum(tolong(usage.outputTokens)), cacheReadTokens = sum(tolong(usage.cacheReadTokens)), cacheWriteTokens = sum(tolong(usage.cacheWriteTokens)), medianTokensPerSec = iff(sum(tolong(usage.generationMs)) > 0, sum(todouble(usage.outputTokens)) / (sum(todouble(usage.generationMs)) / 1000.0), real(null)), medianTtftMs = real(null), activeHosts = dcount(installationId) by model = tostring(usage.model), harness = tostring(usage.harness)`,
+      `| summarize turns = sum(tolong(usageEntry.turns)), inputTokens = sum(tolong(usageEntry.inputTokens)), outputTokens = sum(tolong(usageEntry.outputTokens)), cacheReadTokens = sum(tolong(usageEntry.cacheReadTokens)), cacheWriteTokens = sum(tolong(usageEntry.cacheWriteTokens)), medianTokensPerSec = iff(sum(tolong(usageEntry.generationMs)) > 0, sum(todouble(usageEntry.outputTokens)) / (sum(todouble(usageEntry.generationMs)) / 1000.0), real(null)), medianTtftMs = real(null), activeHosts = dcount(${aplColumn("installationId")}) by model = tostring(usageEntry.model), harness = tostring(usageEntry.harness)`,
       `| order by outputTokens desc`,
     ]
       .filter(Boolean)
@@ -484,7 +496,7 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
     const apl = [
       ds,
       whereClauses(filter),
-      `| summarize activeHosts = dcount(installationId) by bucket = tostring(environment.os)`,
+      `| summarize activeHosts = dcount(${aplColumn("installationId")}) by bucket = tostring(${aplColumn("environment.os")})`,
       `| extend dimension = "os", share = 1.0`,
       `| project dimension, bucket, activeHosts, share`,
     ]
@@ -506,9 +518,9 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
 
     const apl = [
       ds,
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| summarize sampleReports = count() by bucketTime = hour, channel, appVersion, performanceClass = tostring(environment.performanceClass)`,
+      `| summarize sampleReports = count() by bucketTime = ${aplColumn("hour")}, channel = ${aplColumn("channel")}, appVersion = ${aplColumn("appVersion")}, performanceClass = tostring(${aplColumn("environment.performanceClass")})`,
       `| extend p50WorkspaceSwitchMs = real(null), p95WorkspaceSwitchMs = real(null), p50FrameBudgetMs = real(null), p95FrameBudgetMs = real(null), p50MemoryMb = real(null), p95MemoryMb = real(null), p50CpuPct = real(null), p95CpuPct = real(null)`,
       `| order by bucketTime asc`,
     ]
@@ -530,10 +542,10 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
 
     const apl = [
       ds,
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| mv-expand features`,
-      `| summarize totalCount = sum(tolong(features.count)), activeHosts = dcount(installationId) by feature = tostring(features.feature)`,
+      expandAplArray("features", "featureEntry"),
+      `| summarize totalCount = sum(tolong(featureEntry.count)), activeHosts = dcount(${aplColumn("installationId")}) by feature = tostring(featureEntry.feature)`,
       `| order by activeHosts desc`,
     ]
       .filter(Boolean)
@@ -554,10 +566,10 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
 
     const apl = [
       ds,
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| mv-expand milestone = onboarding`,
-      `| summarize hosts = dcount(installationId) by milestone = tostring(milestone)`,
+      expandAplArray("onboarding", "milestone"),
+      `| summarize hosts = dcount(${aplColumn("installationId")}) by milestone = tostring(milestone)`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -577,10 +589,10 @@ export const createAxiomQuerySource = (config: AxiomQueryConfig): TelemetryQuery
 
     const apl = [
       ds,
-      `| where kind == "hourly"`,
+      hourlyReports,
       whereClauses(filter),
-      `| mv-expand errors`,
-      `| summarize totalCount = sum(tolong(errors.count)), affectedHosts = dcount(installationId) by tag = tostring(errors.tag)`,
+      expandErrors,
+      `| summarize totalCount = sum(tolong(errorEntry.count)), affectedHosts = dcount(${aplColumn("installationId")}) by tag = tostring(errorEntry.tag)`,
       `| order by totalCount desc`,
     ]
       .filter(Boolean)
