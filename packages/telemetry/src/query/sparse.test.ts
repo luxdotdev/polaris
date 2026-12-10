@@ -57,6 +57,7 @@ test("all Axiom query shapes resolve Report fields even on a dataset with no cus
     const { apl } = decodeBody(init.body);
 
     expect(bareFields(apl)).toEqual([]);
+    expect(apl).not.toMatch(/["']hour["']/);
 
     return Response.json({ status: { isPartial: false }, tables: [] });
   };
