@@ -306,32 +306,38 @@ describe("TS↔Rust wire parity", () => {
     })
   );
 
-  // known bug: ed25519-webcrypto-accepts-small-order-point (ENG-1441)
-  // Replay: PBT_REPLAY=tpbt1_VFBCVAEAYKBEBhL6WQkEAQIAAAcAAAcAAAQAAwAABAMABAQBA_UcH6I
-  test.skip("known bug: verify_ed25519 (verify_strict) rejects small-order identity key that WebCrypto accepts (ENG-1441)", async () => {
-    const identityPoint = SMALL_ORDER_POINTS[0]!;
-    const sig = new Uint8Array(64);
-    sig.set(identityPoint, 0);
-
-    const peer = await relayAddress(identityPoint);
+  test("verify_ed25519 and the TS verify agree on every small-order key: refused (ENG-1465)", async () => {
     const host = await relayAddress(new Uint8Array(32));
     const token = "a1".repeat(32);
 
-    const tsTicketOk = await verifyPushTicket(
-      { key: toBase64Url(identityPoint), sig: toBase64Url(sig) },
-      peer,
-      host,
-      "sandbox",
-      token
-    );
+    const forged = SMALL_ORDER_POINTS.map((point) => {
+      const sig = new Uint8Array(64);
+      sig.set(point, 0);
 
-    const tsVerifyOk = await verifyEd25519(identityPoint, new Uint8Array(0), sig);
+      return { point, sig };
+    });
 
-    const rustVerifyOk = runRust({
-      ed25519: [{ keyHex: toHex(identityPoint), msgHex: "", sigHex: toHex(sig) }],
-    }).ed25519[0]!;
+    const rustOk = runRust({
+      ed25519: forged.map(({ point, sig }) => ({
+        keyHex: toHex(point),
+        msgHex: "",
+        sigHex: toHex(sig),
+      })),
+    }).ed25519;
 
-    expect(tsTicketOk, "ts-accepts-identity-ticket").toBe(true);
-    expect(rustVerifyOk, "ed25519-small-order-parity").toBe(tsVerifyOk);
+    for (const [i, { point, sig }] of forged.entries()) {
+      const tsTicketOk = await verifyPushTicket(
+        { key: toBase64Url(point), sig: toBase64Url(sig) },
+        await relayAddress(point),
+        host,
+        "sandbox",
+        token
+      );
+
+      const tsVerifyOk = await verifyEd25519(point, new Uint8Array(0), sig);
+
+      expect(tsTicketOk, `ts-ticket:${toHex(point)}`).toBe(false);
+      expect(rustOk[i], `ed25519-small-order-parity:${toHex(point)}`).toBe(tsVerifyOk);
+    }
   });
 });
