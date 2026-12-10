@@ -316,3 +316,16 @@ test("record-reencoded-and-escaped-echoes-masked (V-228)", () => {
   const [location] = mask.headers([{ name: "Location", value: `/cb?t=${strict}` }]);
   expect(location!.value).toBe(`/cb?t=${MASK}`);
 });
+
+test("record-overlapping-secrets-mask-the-longest-whole", () => {
+  expect(masker(["xab-1", "ab-1cdef9"]).text("xab-1cdef9")).toBe(`x${MASK}`);
+});
+
+test("record-masking-stays-fast-for-a-secret-full-of-escape-characters", () => {
+  const s = `${"\\".repeat(24)}y`;
+  const started = performance.now();
+  const out = masker([s]).body(`${"\\".repeat(20_000)}${s}`);
+
+  expect(out.endsWith(MASK)).toBe(true);
+  expect(performance.now() - started).toBeLessThan(1500);
+});

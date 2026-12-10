@@ -69,34 +69,59 @@ const characterPattern = (char: string) => {
   return `(?:${forms.join("|")})`;
 };
 
-/**
- * One pattern for every secret as it may reach the wire or an echo: any mix of literal,
- * percent-encoded, JSON- or HTML-escaped characters, or the whole value in base64.
- */
-export const secretPattern = (secrets: ReadonlyArray<string>): RegExp | null => {
-  const values = [...new Set(secrets.filter((secret) => secret !== ""))].sort(
-    (a, b) => b.length - a.length
+/** Characters with a form that starts like another's, so each one multiplies backtracking. */
+const AMBIGUOUS = /[%\\&]/g;
+
+const MAX_AMBIGUOUS = 3;
+
+const strictPercent = (text: string) =>
+  encodeURIComponent(text).replace(
+    /[!'()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
   );
 
-  if (values.length === 0) return null;
+const jsonForm = (text: string) => JSON.stringify(text).slice(1, -1);
 
-  const alternatives = [
-    // Whole code points, so a character outside the BMP keeps both its UTF-16 units together.
-    ...values.map((secret) => Array.from(secret, characterPattern).join("")),
-    ...[...new Set(values.flatMap(base64Forms))]
-      .sort((a, b) => b.length - a.length)
-      .map(escapeRegExp),
-  ];
+/** Whole-value forms, for a secret too ambiguous for the per-character pattern. */
+const enumeratedForms = (secret: string) =>
+  [secret, encodeURIComponent(secret), strictPercent(secret), encodeURI(secret)]
+    .flatMap((form) => [
+      form,
+      form.replace(/%20/g, "+"),
+      form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+    ])
+    .concat(jsonForm(secret), jsonForm(secret).replaceAll("/", "\\/"));
 
-  return new RegExp(alternatives.join("|"), "g");
+/** One secret as it may reach the wire or an echo, matched in linear time. */
+const onePattern = (secret: string) => {
+  const literal = [...new Set(base64Forms(secret))].map(escapeRegExp);
+
+  // Whole code points, so a character outside the BMP keeps both its UTF-16 units together.
+  const characters =
+    (secret.match(AMBIGUOUS)?.length ?? 0) <= MAX_AMBIGUOUS
+      ? [Array.from(secret, characterPattern).join("")]
+      : [...new Set(enumeratedForms(secret))].map(escapeRegExp);
+
+  return new RegExp([...characters, ...literal].join("|"), "g");
 };
+
+/**
+ * Patterns for every secret, longest first: any mix of literal, percent-encoded, JSON- or
+ * HTML-escaped characters, or the whole value in base64. Applied in order, like the old split.
+ */
+export const secretPatterns = (secrets: ReadonlyArray<string>): ReadonlyArray<RegExp> =>
+  [...new Set(secrets.filter((secret) => secret !== ""))]
+    .sort((a, b) => b.length - a.length)
+    .map(onePattern);
 
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
 /** Resolved secrets become the mask; then the trace redactor's URL and header-name rules run. */
 export const masker = (secrets: ReadonlyArray<string>): Masker => {
-  const pattern = secretPattern(secrets);
-  const text = (value: string) => (pattern === null ? value : value.replace(pattern, MASK));
+  const patterns = secretPatterns(secrets);
+
+  const text = (value: string) =>
+    patterns.reduce((out, pattern) => out.replace(pattern, MASK), value);
 
   const body = (value: string) => {
     const masked = text(value);
