@@ -103,7 +103,9 @@ test("the Axiom snapshot reads day/label totals, preserves exact range Host coun
 test("the isolated last-day query uses receipt evidence and rejects a partial count", async () => {
   const apl = gateApl("reports", through, "live");
 
-  expect(apl).toContain('processKind == "daemon" and origin == "live"');
+  expect(apl).toContain(
+    'column_ifexists("processKind", "") == "daemon" and column_ifexists("origin", "") == "live"'
+  );
   expect(apl).toContain('column_ifexists("registrationDay", "")');
   expect(apl).toContain('column_ifexists("receivedDay", "")');
   expect(apl).toContain("make_set(receiptDay)");

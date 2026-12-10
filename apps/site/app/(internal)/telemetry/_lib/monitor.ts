@@ -2,6 +2,13 @@
  * The Axiom monitors for a >10% Nightly regression, as code (ENG-1389). `apps/site/scripts/telemetry-monitors.ts` upserts
  * them through Axiom's `/v2/monitors`; the Regressions page shows the same APL and threshold.
  */
+import {
+  aplColumn,
+  datasetRef,
+  expandUsage,
+  hourlyReports,
+  reportHistogram,
+} from "@polaris/telemetry/query";
 import { REGRESSION_THRESHOLD_PCT } from "./stats";
 import {
   channelMeanTerms,
@@ -28,9 +35,6 @@ export interface AxiomMonitor {
   readonly notifierIds: ReadonlyArray<string>;
 }
 
-const quote = (value: string): string =>
-  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-
 /** One row of `<metric>_pct` columns over the last day of live Reports; any above 10 alerts. */
 export const regressionApl = (dataset: string, scope: RegressionMetric["scope"]): string => {
   const metrics = REGRESSION_METRICS.filter((metric) => metric.scope === scope);
@@ -41,9 +45,10 @@ export const regressionApl = (dataset: string, scope: RegressionMetric["scope"])
   ]);
 
   return [
-    `[${quote(dataset)}]`,
-    `| where kind == "hourly" and origin == "live"`,
-    ...(scope === "usage" ? ["| mv-expand usage"] : []),
+    datasetRef(dataset),
+    hourlyReports,
+    `| where ${aplColumn("origin")} == "live"`,
+    ...(scope === "usage" ? [expandUsage] : metrics.map(({ name }) => reportHistogram(name))),
     `| summarize ${terms.join(", ")}`,
     `| extend ${metrics.map(regressionPctExpression).join(", ")}`,
     `| summarize ${metrics.map(({ name }) => `${name}_pct = max(${name}_pct)`).join(", ")}`,

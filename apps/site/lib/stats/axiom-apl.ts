@@ -5,6 +5,7 @@ import {
   TELEMETRY_HARNESSES,
   TELEMETRY_MODELS,
 } from "@polaris/telemetry";
+import { aplColumn, expandUsage, hourlyReports } from "@polaris/telemetry/query";
 import { PUBLIC_FLOOR } from "./floor";
 import { labOf, LABS } from "./labs";
 import { modelKey, OTHER } from "./names";
@@ -16,10 +17,10 @@ export const ROW_LIMIT = 50_000;
 const statement = (name: string, lines: ReadonlyArray<string>): string =>
   `let ${name} = ${lines.join("\n")};`;
 
+const daemons = `${aplColumn("processKind")} == "daemon"`;
+
 const daemonsOf = (origin: StatsOrigin) =>
-  origin === "both"
-    ? 'processKind == "daemon"'
-    : `processKind == "daemon" and origin == ${quote(origin)}`;
+  origin === "both" ? daemons : `${daemons} and ${aplColumn("origin")} == ${quote(origin)}`;
 
 const timeOf = ({ first, last }: DayWindow) =>
   `_time >= datetime(${first}T00:00:00Z) and _time < datetime(${shiftDay(last, 1)}T00:00:00Z)`;
@@ -29,9 +30,9 @@ const eligibility = (dataset: string) =>
   statement("Eligible", [
     datasetRef(dataset),
     `| where ${daemonsOf("live")}`,
-    `| extend registeredDay = todatetime(column_ifexists("registrationDay", "")), receiptDay = tostring(column_ifexists("receivedDay", ""))`,
+    `| extend registeredDay = todatetime(${aplColumn("registrationDay")}), receiptDay = tostring(${aplColumn("receivedDay")})`,
     `| where isnotnull(registeredDay) and todatetime(receiptDay) >= registeredDay`,
-    `| summarize receipts = make_set(receiptDay), registered = max(registeredDay) by host = tostring(installationId)`,
+    `| summarize receipts = make_set(receiptDay), registered = max(registeredDay) by host = tostring(${aplColumn("installationId")})`,
     `| where array_length(receipts) >= 3`,
     `| extend sorted = array_sort_asc(receipts)`,
     `| project host, ageDay = registered + 7d, thirdDay = todatetime(sorted[2])`,
@@ -42,7 +43,7 @@ const reports = (dataset: string, window: DayWindow, { floor, origin }: StatsOpt
   statement("Reports", [
     datasetRef(dataset),
     `| where ${daemonsOf(origin)} and ${timeOf(window)}`,
-    `| extend day = substring(hour, 0, 10), host = tostring(installationId)`,
+    `| extend day = substring(${aplColumn("hour")}, 0, 10), host = tostring(${aplColumn("installationId")})`,
     ...(floor === 0
       ? ["| extend eligible = true"]
       : [
@@ -64,9 +65,9 @@ const labLabel = `case(${LABS.map((lab) => {
 
 const usage = statement("Usage", [
   "Reports",
-  '| where kind == "hourly"',
-  "| mv-expand usage",
-  `| extend rawModel = tostring(usage.model), harness = tostring(usage.harness), sessionStart = tostring(usage.sessionStart)`,
+  hourlyReports,
+  expandUsage,
+  `| extend rawModel = tostring(usageEntry.model), harness = tostring(usageEntry.harness), sessionStart = tostring(usageEntry.sessionStart)`,
   `| where isnotempty(rawModel)`,
   `| extend model = ${modelLabel}, lab = ${labLabel}`,
 ]);
@@ -84,11 +85,11 @@ const HISTOGRAMS = ["tokensPerSec", "ttftMs"] as const;
 const histTerms = (name: (typeof HISTOGRAMS)[number]) =>
   Array.from(
     { length: HISTOGRAM_SPECS[name].bounds.length + 1 },
-    (_, i) => `sum(tolong(usage.${name}.counts[${i}]))`
+    (_, i) => `sum(tolong(usageEntry.${name}.counts[${i}]))`
   );
 
 const terms = [
-  ...TOKENS.map((name) => `${name} = sum(tolong(usage.${name}))`),
+  ...TOKENS.map((name) => `${name} = sum(tolong(usageEntry.${name}))`),
   ...HISTOGRAMS.flatMap((name) => histTerms(name).map((term, i) => `${name}${i} = ${term}`)),
 ];
 
@@ -132,7 +133,7 @@ const winners = (dimension: "model" | "harness", kind: "preference" | "harnessMi
 
   return [
     "Usage",
-    `| summarize tokens = sum(tolong(usage.outputTokens)) by day, host, label = iff(eligible, ${dimension}, ${quote(OTHER)})`,
+    `| summarize tokens = sum(tolong(usageEntry.outputTokens)) by day, host, label = iff(eligible, ${dimension}, ${quote(OTHER)})`,
     `| extend score = tokens * ${labels.length + 1} - ${rank}`,
     "| summarize arg_max(score, label) by day, host",
     "| summarize hosts = count() by day, label",
@@ -161,7 +162,7 @@ const harnessReach = (floor: number) =>
 
 const environmentMix = [
   "Reports",
-  `| extend os = tostring(environment.os), class = tostring(environment.performanceClass), reportTime = todatetime(hour)`,
+  `| extend os = tostring(${aplColumn("environment.os")}), class = tostring(${aplColumn("environment.performanceClass")}), reportTime = todatetime(${aplColumn("hour")})`,
   "| summarize arg_max(reportTime, os, class, eligible) by day, host",
   `| extend labels = pack_array(pack_array("os", iff(eligible, os, ${quote(OTHER)})), pack_array("performanceClass", iff(eligible, class, ${quote(OTHER)})))`,
   "| mv-expand labels",
