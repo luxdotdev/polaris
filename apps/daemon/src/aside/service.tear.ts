@@ -39,7 +39,8 @@ type Act =
   | { op: "fail" }
   | { op: "stop" }
   | { op: "clear" }
-  | { op: "advance"; ms: number };
+  | { op: "advance"; ms: number }
+  | { op: "batchFails" };
 
 type Reply =
   | { op: "ask"; ok: boolean; entry?: string; reason?: string }
@@ -49,7 +50,8 @@ type Reply =
   | { op: "fail"; sent: boolean }
   | { op: "stop"; ok: boolean }
   | { op: "clear"; ok: boolean }
-  | { op: "advance"; ms: number };
+  | { op: "advance"; ms: number }
+  | { op: "batchFails"; armed: boolean };
 
 interface Ending {
   readonly tag: string;
@@ -106,6 +108,8 @@ interface App {
   readonly traces: Map<AsideEntryId, EntryTrace>;
   readonly traceOf: (entryId: AsideEntryId) => EntryTrace;
   readonly runners: Array<ActiveRunner>;
+  /** The next commit's first batch fails after deciding, so the store decides it again. */
+  readonly batch: { failNext: boolean };
   lastEntryId: AsideEntryId | null;
 }
 
@@ -250,6 +254,15 @@ const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
           Effect.map((res) => ({ op: "clear" as const, ok: Result.isSuccess(res) }))
         )
       );
+    case "batchFails":
+      return labelTask(
+        "store.batchFails",
+        Effect.sync(() => {
+          app.batch.failNext = true;
+
+          return { op: "batchFails" as const, armed: true };
+        })
+      );
     case "advance":
       return labelTask(
         "clock.advance",
@@ -268,6 +281,7 @@ const asideHost = host<App, Act, Reply, Snap>({
     const scope = Effect.runSync(Scope.make());
     const traces = new Map<AsideEntryId, EntryTrace>();
     const runners: Array<ActiveRunner> = [];
+    const batch = { failNext: false };
     let latest: EntryTrace | undefined;
 
     const traceOf = (entryId: AsideEntryId): EntryTrace => {
@@ -337,6 +351,24 @@ const asideHost = host<App, Act, Reply, Snap>({
         })
       );
 
+    /** Traces what a commit wrote; a decision a failed batch dropped wrote nothing. */
+    const traceEvent = (ev: DomainEvent) => {
+      if (Predicate.isTagged(ev, "AsideAsked")) {
+        traceOf(ev.entryId);
+      } else if (
+        Predicate.isTagged(ev, "AsideAnswered") ||
+        Predicate.isTagged(ev, "AsideStopped") ||
+        Predicate.isTagged(ev, "AsideFailed")
+      ) {
+        traceOf(ev.entryId).endings.push({
+          tag: ev._tag,
+          answer: ev.answer,
+          error: Predicate.isTagged(ev, "AsideFailed") ? ev.error : null,
+          endedAtMs: Date.parse(ev.endedAt),
+        });
+      }
+    };
+
     const wrappedStore = Layer.effect(
       EventStore,
       Effect.gen(function* () {
@@ -345,31 +377,19 @@ const asideHost = host<App, Act, Reply, Snap>({
         return EventStore.of({
           ...inner,
           commit: (options) =>
-            inner.commit({
-              ...options,
-              decide: (model) =>
-                options.decide(model).pipe(
-                  Effect.tap((events) =>
-                    Effect.sync(() => {
-                      for (const ev of events) {
-                        if (Predicate.isTagged(ev, "AsideAsked")) {
-                          traceOf(ev.entryId);
-                        } else if (
-                          Predicate.isTagged(ev, "AsideAnswered") ||
-                          Predicate.isTagged(ev, "AsideStopped") ||
-                          Predicate.isTagged(ev, "AsideFailed")
-                        ) {
-                          traceOf(ev.entryId).endings.push({
-                            tag: ev._tag,
-                            answer: ev.answer,
-                            error: Predicate.isTagged(ev, "AsideFailed") ? ev.error : null,
-                            endedAtMs: Date.parse(ev.endedAt),
-                          });
-                        }
-                      }
-                    })
-                  )
-                ),
+            Effect.gen(function* () {
+              // Like EventStore's writeBatch: a failed batch wrote nothing, and each command decides again.
+              if (batch.failNext) {
+                batch.failNext = false;
+                yield* Effect.ignore(options.decide(yield* inner.model));
+              }
+
+              const result = yield* inner.commit(options);
+
+              if (Predicate.isTagged(result, "Committed"))
+                for (const { event } of result.envelopes) traceEvent(event);
+
+              return result;
             }),
           publishEphemeral: (item) =>
             Effect.sync(() => {
@@ -432,6 +452,7 @@ const asideHost = host<App, Act, Reply, Snap>({
       traces,
       traceOf,
       runners,
+      batch,
       lastEntryId: null,
     };
   },
@@ -501,7 +522,11 @@ export default test<Act, Record<string, never>, { aside: typeof asideHost }>({
     const snap = w.snapshots.aside;
 
     if (snap.answeringCount === 0 && !snap.hasActiveRunner) {
-      return [choice<Act>({ op: "ask" }, 3), choice<Act>({ op: "clear" }, 1)];
+      return [
+        choice<Act>({ op: "ask" }, 3),
+        choice<Act>({ op: "clear" }, 1),
+        choice<Act>({ op: "batchFails" }, 1),
+      ];
     }
 
     return [
@@ -516,6 +541,7 @@ export default test<Act, Record<string, never>, { aside: typeof asideHost }>({
       choice<Act>({ op: "advance", ms: 60 }, 1),
       choice<Act>({ op: "advance", ms: 130 }, 1),
       choice<Act>({ op: "ask" }, 1),
+      choice<Act>({ op: "batchFails" }, 2),
     ];
   },
   act(w, a) {

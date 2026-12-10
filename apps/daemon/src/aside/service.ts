@@ -189,20 +189,22 @@ const make = (options: AsidesOptions & AsideSeams) =>
 
     /**
      * Records the ending unless the entry already ended: the first of answer and Stop wins. The
-     * text is taken and closed under the commit lock, so a delta lands in the answer or is dropped.
+     * text is sealed first, so a delta lands in the answer or is dropped; `decide` only reads it.
      */
     const end = (sessionId: SessionId, entryId: AsideEntryId, ending: Ending) =>
       Effect.gen(function* () {
         const endedAt = yield* now;
+        const written = answering.seal(sessionId, entryId);
 
+        // A failed batch decides each command again (EventStore's writeBatch), so this stays pure.
         yield* record((model) => {
           const aside = stillAnswering(model, sessionId, entryId);
-          const written = answering.end(sessionId, entryId);
 
           return aside === undefined
             ? []
             : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, written, endedAt)];
         });
+        answering.end(sessionId, entryId);
       });
 
     /** The Harness that answers this session's Asides now, or null. */
@@ -384,6 +386,9 @@ const make = (options: AsidesOptions & AsideSeams) =>
             yield* record((model) => {
               const latest = model.sessions.get(sessionId);
 
+              // A retried batch decides again: only the last decision counts.
+              opened = null;
+
               if (latest === undefined) return [];
               const open = openAside(asidesOf(latest));
 
@@ -451,16 +456,21 @@ const make = (options: AsidesOptions & AsideSeams) =>
 
         if (entry !== undefined) yield* stopEntry(sessionId, entry.id);
         const clearedAt = yield* now;
+        let cleared: AsideId | null = null;
 
         yield* record((model) => {
           const latest = model.sessions.get(sessionId);
           const open = latest && openAside(asidesOf(latest));
 
+          cleared = null;
+
           if (open === undefined || answeringEntry(open) !== undefined) return [];
-          marks.delete(open.id);
+          cleared = open.id;
 
           return [DomainEvent.cases.AsideCleared.make({ sessionId, asideId: open.id, clearedAt })];
         });
+
+        if (cleared !== null) marks.delete(cleared);
       });
 
     const clear = Effect.fn("aside.clear")(function* (sessionId: SessionId) {

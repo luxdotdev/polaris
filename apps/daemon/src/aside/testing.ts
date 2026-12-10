@@ -14,7 +14,7 @@ import { engineLayer, type FakeDriver, fakeEngineParts } from "../engine/testing
 import { Availability } from "../harness/availability/Availability.ts";
 import { HarnessError } from "../harness/HarnessDriver.ts";
 import { asidesOf } from "../store/asides.ts";
-import { EventStore } from "../store/EventStore.ts";
+import { type CommitOptions, EventStore, type Rejection } from "../store/EventStore.ts";
 import { agentSession, report, sessionId, turn, workspace } from "../suggestedReply/testing.ts";
 import { AsideAnswering } from "./answering.ts";
 import type { AsideJob, AsideRunner } from "./runner.ts";
@@ -125,7 +125,21 @@ export interface WorldOptions {
   readonly afterSubscribe?: () => Effect.Effect<void>;
   /** Runs after each commit, before its caller goes on. */
   readonly afterCommit?: () => Effect.Effect<void>;
+  /** When true for a commit, its `decide` runs once and is dropped first, as in a failed batch. */
+  readonly failFirstBatch?: () => boolean;
 }
+
+/** A commit whose first batch failed after deciding: the store decides it again and writes that. */
+const retried = <E extends Rejection>(
+  store: EventStore["Service"],
+  options: CommitOptions<E>,
+  fails: boolean
+) =>
+  fails
+    ? Effect.flatMap(store.model, (model) =>
+        options.decide(model).pipe(Effect.ignore, Effect.andThen(store.commit(options)))
+      )
+    : store.commit(options);
 
 /** The Aside service over a real Engine and store, with a fake runner and Harness driver. */
 export const world = (options: WorldOptions): Layer.Layer<World> => {
@@ -139,7 +153,11 @@ export const world = (options: WorldOptions): Layer.Layer<World> => {
     wrapStore: (store) => ({
       ...store,
       subscribe: (o) => Effect.tap(store.subscribe(o), hook ?? (() => Effect.void)),
-      commit: (o) => Effect.tap(store.commit(o), options.afterCommit ?? (() => Effect.void)),
+      commit: (o) =>
+        Effect.tap(
+          retried(store, o, options.failFirstBatch?.() === true),
+          options.afterCommit ?? (() => Effect.void)
+        ),
     }),
   }).pipe(Layer.provideMerge(AsideAnswering.layer));
 
