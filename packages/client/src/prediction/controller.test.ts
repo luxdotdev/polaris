@@ -62,9 +62,11 @@ test("Cancellation never degrades a side; explicit override never falls back", a
   ).toBe(true);
   expect(controller.state.value).toBe("serving");
   await controller.probe(async () => ({ ...input(), override: "client" }));
+  const sides: string[] = [];
   expect(
     await controller
-      .run(async () => {
+      .run(async (target) => {
+        sides.push(target.side);
         throw new Error("failed");
       }, new AbortController().signal)
       .then(
@@ -72,8 +74,33 @@ test("Cancellation never degrades a side; explicit override never falls back", a
         () => true
       )
   ).toBe(true);
+  expect(sides).toEqual(["client"]);
   expect(controller.state.value).toBe("off");
 });
+
+test.each(["success", "failure"] as const)(
+  "A run from an older probe cannot move a newer placement (late %s)",
+  async (outcome) => {
+    const controller = new PlacementController();
+    await controller.probe(async () => input());
+    const { promise, resolve, reject } = Promise.withResolvers<string>();
+    const late = controller.run(async () => promise, new AbortController().signal);
+
+    await controller.probe(async () => input());
+
+    if (outcome === "success") resolve("client");
+    else reject(new Error("Client unavailable"));
+
+    expect(
+      await late.then(
+        () => "resolved",
+        () => "rejected"
+      )
+    ).toBe("rejected");
+    expect(controller.state.value).toBe("serving");
+    expect(controller.state.context.serving?.side).toBe("client");
+  }
+);
 
 test("A late probe cannot undo Off", async () => {
   const controller = new PlacementController();

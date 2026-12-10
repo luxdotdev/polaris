@@ -128,7 +128,7 @@ const withFakeClock = async <A>(run: (advance: (ms: number) => void) => Promise<
 };
 
 const limitsGen = gen.record({
-  messagesPerSecond: gen.int({ min: 2, max: 20 }),
+  messagesPerSecond: gen.int({ min: 1, max: 20 }),
   bytesPerSecond: gen.int({ min: 100, max: 2_000 }),
 });
 
@@ -267,7 +267,7 @@ propTest(
   )
 );
 
-test.failing("known bug: pacer-livelock-at-1-msg-per-sec (ENG-1441)", async () => {
+test("pacer-livelock-at-1-msg-per-sec (ENG-1458)", async () => {
   await withFakeClock(async () => {
     const pacer = new Pacer({ messagesPerSecond: 1, bytesPerSecond: 1_000 });
     let sent = 0;
