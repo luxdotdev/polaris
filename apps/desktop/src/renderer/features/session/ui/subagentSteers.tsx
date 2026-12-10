@@ -81,7 +81,7 @@ export const useSubagentSteers = ({
 
     void send(
       hostKey,
-      Commands.SendTurn({ sessionId: session, prompt: text, attachments: [] }),
+      Commands.SendTurn({ sessionId: session, prompt: text, attachments: [], queue: true }),
       "Couldn't send"
     ).then((ok) => {
       if (ok) dropOutgoing(key, id);

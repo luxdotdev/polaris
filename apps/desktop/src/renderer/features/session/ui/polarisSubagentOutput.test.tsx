@@ -13,6 +13,7 @@ import {
   SubagentSource,
   TurnId,
   TurnItem,
+  TurnTrigger,
 } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
@@ -33,6 +34,7 @@ import {
 import { type AppState, type Connection, initialState, sessionKey } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import { fetchModels } from "../../harness/listings.ts";
 import { openSubagent } from "../output/actions.ts";
 import { setOutputOpen, useOutputOpen } from "../output/open.ts";
 import { uiKey } from "../state.ts";
@@ -216,7 +218,7 @@ const mount = (options: Case = {}) => {
       }))
     );
 
-  return { screen, bridge, show, feed, own: own(child) };
+  return { screen, bridge, show, feed, hostKey, own: own(child) };
 };
 
 const commands = (bridge: ReturnType<typeof installFakeBridge>) =>
@@ -446,6 +448,41 @@ test("a steer the Daemon refuses stays, with the reason, Edit and Retry", async 
 
   expect(pane(screen).queryByTestId("outgoing-failed")).toBeNull();
   expect(draftOf(screen, "neon")).toBe("Skip the lexer");
+});
+
+test("Send as next turn requests a queue after a failed steer and a Harness-started Turn", async () => {
+  const { screen, bridge, feed, hostKey, own } = mount({ steers: true });
+  const text = "Check empty fixtures next";
+  await settle();
+  bridge.refuse("dispatch", { code: "Conflict", message: "The turn already ended" });
+  type(screen, "neon", text);
+  fireEvent.click(pane(screen).getByRole("button", { name: "Steer" }));
+  await settle();
+
+  feed(
+    modelOf(
+      [
+        view("c0", { status: "completed" }),
+        view("c1", {
+          status: "working",
+          trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }),
+        }),
+      ],
+      own
+    )
+  );
+  bridge.refuse("harness.models", { code: "NotFound", message: "Harness listing unavailable" });
+  await act(async () => {
+    await fetchModels(hostKey, "antigravity", true);
+  });
+  bridge.answerOk("dispatch", { sequence: null });
+  fireEvent.click(pane(screen).getByRole("button", { name: "Send as next turn" }));
+  await settle();
+
+  expect(commands(bridge)).toEqual([
+    Commands.Steer({ sessionId: child, text }),
+    Commands.SendTurn({ sessionId: child, prompt: text, attachments: [], queue: true }),
+  ]);
 });
 
 test("its cached output catches up before it reads as live: stilled, dimmed, and nothing sends", async () => {

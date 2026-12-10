@@ -160,7 +160,7 @@ test("a user's SendTurn waits for a working private Polaris Subagent's next Turn
   );
 });
 
-test("an explicit Queue waits behind a Harness-started Subagent Turn, but an ordinary send still merges", async () => {
+test("an explicit Queue retries a refused steer behind a Harness-started Subagent Turn; an ordinary send still merges", async () => {
   const fixture = setup();
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -182,6 +182,22 @@ test("an explicit Queue waits behind a Harness-started Subagent Turn, but an ord
         "Subagent waiting on background work"
       );
 
+      const prompt = "Check empty fixtures next";
+      const peer = new Rpc.ServerClient(1);
+
+      const refused = yield* Effect.flip(
+        dispatchForClient(
+          engine,
+          peer,
+          {
+            commandId: cid(),
+            command: Command.cases.Steer.make({ sessionId: child, text: prompt }),
+          },
+          true
+        )
+      );
+
+      expect(refused).toBeInstanceOf(CommandRejected);
       const autoId = TurnId.make("child-native");
       harness.emit(
         HarnessEvent.TurnStarted({
@@ -196,9 +212,6 @@ test("an explicit Queue waits behind a Harness-started Subagent Turn, but an ord
         2000,
         "Harness-started Turn"
       );
-
-      const prompt = "Check empty fixtures next";
-      const peer = new Rpc.ServerClient(1);
 
       const queued = yield* dispatchForClient(
         engine,
