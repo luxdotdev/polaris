@@ -118,18 +118,19 @@ const stillAnswering = (model: ReadModel, sessionId: SessionId, entryId: AsideEn
       );
 };
 
-/** How an answer ended, as its event records it. */
+/** How an answer ended; a failed or stopped one keeps the text written up to its ending. */
 type Ending =
   | { readonly kind: "answered"; readonly answer: string }
-  | { readonly kind: "failed"; readonly answer: string; readonly error: string }
-  | { readonly kind: "stopped"; readonly answer: string };
+  | { readonly kind: "failed"; readonly error: string }
+  | { readonly kind: "stopped" };
 
 const endingEvent = (
   ids: { readonly sessionId: SessionId; readonly asideId: AsideId; readonly entryId: AsideEntryId },
   ending: Ending,
+  written: string,
   endedAt: string
 ): DomainEvent => {
-  const fields = { ...ids, answer: ending.answer, endedAt };
+  const fields = { ...ids, answer: ending.kind === "answered" ? ending.answer : written, endedAt };
 
   if (ending.kind === "answered") return DomainEvent.cases.AsideAnswered.make(fields);
 
@@ -186,19 +187,22 @@ const make = (options: AsidesOptions & AsideSeams) =>
         .commit({ commandId: null, decide: (model) => Effect.succeed(events(model)) })
         .pipe(Effect.orDie);
 
-    /** Records the ending unless the entry already ended: the first of answer and Stop wins. */
+    /**
+     * Records the ending unless the entry already ended: the first of answer and Stop wins. The
+     * text is taken and closed under the commit lock, so a delta lands in the answer or is dropped.
+     */
     const end = (sessionId: SessionId, entryId: AsideEntryId, ending: Ending) =>
       Effect.gen(function* () {
         const endedAt = yield* now;
 
         yield* record((model) => {
           const aside = stillAnswering(model, sessionId, entryId);
+          const written = answering.end(sessionId, entryId);
 
           return aside === undefined
             ? []
-            : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, endedAt)];
+            : [endingEvent({ sessionId, asideId: aside.id, entryId }, ending, written, endedAt)];
         });
-        answering.end(sessionId, entryId);
       });
 
     /** The Harness that answers this session's Asides now, or null. */
@@ -279,11 +283,7 @@ const make = (options: AsidesOptions & AsideSeams) =>
       });
 
     const failed = (sessionId: SessionId, entryId: AsideEntryId, error: string) =>
-      end(sessionId, entryId, {
-        kind: "failed",
-        answer: answering.current(sessionId)?.text ?? "",
-        error,
-      });
+      end(sessionId, entryId, { kind: "failed", error });
 
     /** How the runner's own fiber ended, recorded; an interrupt is Stop's, which recorded its own. */
     const settle = (sessionId: SessionId, entryId: AsideEntryId) =>
@@ -430,7 +430,7 @@ const make = (options: AsidesOptions & AsideSeams) =>
         const current = answering.current(sessionId);
         const mine = current?.entryId === entryId;
 
-        yield* end(sessionId, entryId, { kind: "stopped", answer: mine ? current.text : "" });
+        yield* end(sessionId, entryId, { kind: "stopped" });
 
         if (!mine) return;
         const fiber = Option.getOrUndefined(FiberMap.getUnsafe(running, entryId));
