@@ -1,12 +1,12 @@
 import { ApprovalDecision, type PermissionMode, SessionId, TurnId } from "@polaris/protocol";
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import { Effect, Exit, Scope, Stream } from "effect";
+import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import { HarnessEvent, type HarnessSession } from "../HarnessDriver.ts";
 import { openSession } from "./CodexSession.ts";
 import {
   activeServerTurns,
   createFakeServer,
-  EffectStepScheduler,
   type FakeServer,
   TEAR_THREAD,
 } from "./testing/fakeServer.testing.ts";
@@ -292,12 +292,12 @@ const performAction = (app: CodexApp, a: Act): Effect.Effect<string> => {
 
 const codex = host<CodexApp, Act, string, Snap>({
   open: async () => {
-    const sched = new EffectStepScheduler(3);
+    const sched = new EffectStepScheduler({ maxOpsBeforeYield: 3 });
     const server = createFakeServer();
     const events: Array<HarnessEvent> = [];
     const openRequests: CodexApp["openRequests"] = [];
 
-    const { scope, session } = await sched.run(
+    const { scope, session } = await sched.runNow(
       Effect.gen(function* () {
         const scope = yield* Scope.make();
 
@@ -340,7 +340,7 @@ const codex = host<CodexApp, Act, string, Snap>({
       nextExtTurnAlias: 1,
     };
 
-    await sched.run(
+    await sched.runNow(
       session.events.pipe(
         Stream.runForEach((e) => Effect.sync(() => recordEvent(app, e))),
         Effect.forkIn(scope),
@@ -356,7 +356,7 @@ const codex = host<CodexApp, Act, string, Snap>({
   observe: (app) => snapshotOf(app),
   close: async (app) => {
     app.server.close();
-    await app.sched.run(Scope.close(app.scope, Exit.void)).catch(() => {});
+    await app.sched.runNow(Scope.close(app.scope, Exit.void)).catch(() => {});
   },
 });
 

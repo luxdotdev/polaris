@@ -16,21 +16,9 @@ import {
   TaskId,
   WorkspaceId,
 } from "@polaris/protocol";
-import type { HostScheduler, Schedule, SchedulerSettle } from "@anomaly/tear/host";
-import { StepScheduler } from "@anomaly/tear/host/schedule";
 import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
-import {
-  Clock,
-  Context,
-  Duration,
-  Effect,
-  Exit,
-  Layer,
-  Scheduler,
-  Schema,
-  Scope,
-  Struct,
-} from "effect";
+import { Context, Effect, Exit, Layer, Schema, Scope, Struct } from "effect";
+import { EffectStepScheduler } from "@polaris/protocol/tear-effect";
 import { C, draft, report } from "../../engine/constellation.testing.ts";
 import { McpTokens } from "../../mcp/index.ts";
 import { HostResources } from "../../resources/index.ts";
@@ -117,157 +105,6 @@ interface Snap {
   readonly hasAdmission: boolean;
   readonly resetEligible: boolean | null;
   readonly claimed: boolean;
-}
-
-const flushMicrotasks = async (rounds = 4) => {
-  for (let i = 0; i < rounds; i++) await Promise.resolve();
-};
-
-class EffectStepScheduler implements HostScheduler {
-  readonly steps = new StepScheduler();
-  private now = EPOCH_MS;
-  private nextDispatcherId = 1;
-  private readonly queues = new Map<number, Array<() => void>>();
-  private readonly sleeps: Array<{ due: number; wake: () => void }> = [];
-  private running: Array<{ done: boolean }> = [];
-  readonly context: Context.Context<never>;
-  readonly layer: Layer.Layer<never>;
-
-  constructor(maxOps = 4) {
-    const capOps = Math.max(3, maxOps);
-
-    const scheduler: Scheduler.Scheduler = {
-      executionMode: "async",
-      shouldYield: (fiber) => fiber.currentOpCount >= capOps,
-      makeDispatcher: () => {
-        const id = this.nextDispatcherId++;
-        const queue: Array<() => void> = [];
-        this.queues.set(id, queue);
-
-        return {
-          scheduleTask: (task) => {
-            queue.push(task);
-          },
-          flush: () => {
-            while (queue.length > 0) queue.shift()?.();
-          },
-        };
-      },
-    };
-
-    const clock: Clock.Clock = {
-      currentTimeMillisUnsafe: () => this.now,
-      currentTimeMillis: Effect.sync(() => this.now),
-      currentTimeNanosUnsafe: () => BigInt(this.now) * 1_000_000n,
-      currentTimeNanos: Effect.sync(() => BigInt(this.now) * 1_000_000n),
-      monotonicTimeNanosUnsafe: () => BigInt(this.now - EPOCH_MS) * 1_000_000n,
-      monotonicTimeNanos: Effect.sync(() => BigInt(this.now - EPOCH_MS) * 1_000_000n),
-      sleep: (duration) =>
-        Effect.callback<void>((resume) => {
-          const ms = Math.max(0, Math.ceil(Duration.toMillis(duration)));
-          const entry = { due: this.now + ms, wake: () => resume(Effect.void) };
-          this.sleeps.push(entry);
-
-          return Effect.sync(() => {
-            const idx = this.sleeps.indexOf(entry);
-
-            if (idx >= 0) this.sleeps.splice(idx, 1);
-          });
-        }),
-    };
-
-    this.context = Context.make(Scheduler.Scheduler, scheduler).pipe(
-      Context.add(Scheduler.MaxOpsBeforeYield, capOps),
-      Context.add(Clock.Clock, clock)
-    );
-    this.layer = Layer.succeedContext(this.context);
-  }
-
-  begin(schedule: Schedule | undefined, continuation = false) {
-    this.steps.begin(schedule, continuation);
-    this.running = [];
-  }
-
-  log() {
-    return this.steps.log();
-  }
-
-  teardown() {
-    this.queues.clear();
-    this.sleeps.length = 0;
-    this.running = [];
-  }
-
-  private runnableIds(): Array<{ id: string }> {
-    const ready: Array<{ id: string }> = [];
-
-    for (const [id, q] of this.queues) if (q.length > 0) ready.push({ id: String(id) });
-
-    return ready;
-  }
-
-  private async pump(until: () => boolean, maxQuanta = 30_000) {
-    for (let q = 0; q < maxQuanta; q++) {
-      if (until()) return true;
-      const ready = this.runnableIds();
-
-      if (ready.length > 0) {
-        const chosen = this.steps.pick(ready);
-        const task = this.queues.get(Number(chosen.id))?.shift();
-        task?.();
-        continue;
-      }
-
-      await flushMicrotasks();
-
-      if (this.runnableIds().length === 0) return until();
-    }
-
-    return until();
-  }
-
-  /** Runs one effect to its end now, outside a step's batch (open, observe, close). */
-  runNow<A, E>(effect: Effect.Effect<A, E, never>): Promise<A> {
-    return this.runIn(effect, true);
-  }
-
-  /** Runs a step's effect; the batch starts once every concurrent call of the step has arrived. */
-  run<A, E>(effect: Effect.Effect<A, E, never>): Promise<A> {
-    return this.runIn(effect, false);
-  }
-
-  private async runIn<A, E>(effect: Effect.Effect<A, E, never>, solo: boolean): Promise<A> {
-    const entry = { done: false };
-    const fiber = Effect.runForkWith(this.context)(Effect.yieldNow.pipe(Effect.andThen(effect)));
-
-    const result = new Promise<A>((resolve, reject) => {
-      fiber.addObserver((exit) => {
-        entry.done = true;
-
-        if (Exit.isSuccess(exit)) resolve(exit.value);
-        else reject(exit.cause);
-      });
-    });
-
-    if (!solo) this.running.push(entry);
-
-    if (solo || this.running.length >= this.steps.expectedCalls()) {
-      const batch = solo ? [entry] : this.running;
-
-      if (!solo) this.running = [];
-      const ok = await this.pump(() => batch.every((e) => e.done));
-
-      if (!ok) throw new Error("EffectStepScheduler: effect stalled before settling");
-    }
-
-    return result;
-  }
-
-  async settle(): Promise<SchedulerSettle> {
-    await this.pump(() => false);
-
-    return { settled: true, reason: "idle", pendingIo: [], nextTimerNs: null };
-  }
 }
 
 const makeAttempt = (spec: SnapshotSpec, repoPath: string) => {
@@ -385,7 +222,7 @@ const queueClaim = (app: App, n: number) =>
 
 const daemon = host<App, Act, Reply, Snap>({
   async open(ctx) {
-    const scheduler = new EffectStepScheduler(4);
+    const scheduler = new EffectStepScheduler({ epochMs: EPOCH_MS });
     const scope = Scope.makeUnsafe();
     const repoPath = ctx.dataDir;
     let activeHolds = 0;
@@ -477,7 +314,7 @@ const daemon = host<App, Act, Reply, Snap>({
     return { op: "restartStartup", ok: true, restarted };
   },
   async observe(app) {
-    const stored = await app.scheduler.runNow(
+    const stored = await app.scheduler.run(
       Effect.map(app.storage.assignments.pipe(Effect.orDie), (list) =>
         list.find((a) => a.attemptId === ATTEMPT_ID)
       )
@@ -494,7 +331,7 @@ const daemon = host<App, Act, Reply, Snap>({
       peakHolds: holds.peak,
       hasAdmission: hasWorkerAdmission(app.store, WORKER_SESSION),
       resetEligible: resetAdmissionOf(app.store, WORKER_SESSION)?.eligible ?? null,
-      claimed: (await app.scheduler.runNow(app.storage.claimedAttempts.pipe(Effect.orDie))).has(
+      claimed: (await app.scheduler.run(app.storage.claimedAttempts.pipe(Effect.orDie))).has(
         ATTEMPT_ID
       ),
     };
