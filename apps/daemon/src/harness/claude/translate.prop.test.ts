@@ -148,6 +148,9 @@ const assertItemLifecycle = (events: ReadonlyArray<HarnessEvent>, label: string)
     if (HarnessEvent.$is("ItemUpdated")(event)) {
       const key = `${event.subagentId ?? ""}:${event.item.id}`;
       expect(completed.has(key), `${label}:updated-never-completed:${key}`).toBe(true);
+    } else if (HarnessEvent.$is("ItemDelta")(event)) {
+      const key = `${event.subagentId ?? ""}:${event.itemId}`;
+      expect(completed.has(key), `${label}:delta-never-completed:${key}`).toBe(true);
     }
   }
 };
@@ -157,6 +160,7 @@ const emitThinkingStep = (
   events: Array<HarnessEvent>,
   messageId: string,
   blockIdx: number,
+  stepIdx: number,
   text: string,
   includeStreamEvents: boolean
 ) => {
@@ -195,7 +199,9 @@ const emitThinkingStep = (
   }
 
   events.push(
-    ...translator.onMessage(assistantFrame(messageId, [{ type: "thinking", thinking: text }]))
+    ...translator.onMessage(
+      assistantFrame(messageId, [{ type: "thinking", thinking: text, signature: `sig_${stepIdx}` }])
+    )
   );
 };
 
@@ -273,6 +279,9 @@ const emitStep = async (
   includeStreamEvents: boolean
 ) => {
   if (step.kind === "text") {
+    // Blocks are unique within a message: the translator drops a byte-identical block as redelivered.
+    const text = `${step.text} ${stepIdx}`;
+
     if (includeStreamEvents) {
       events.push(
         ...translator.onMessage(
@@ -280,22 +289,28 @@ const emitStep = async (
             JSON.stringify({
               type: "content_block_delta",
               index: blockIdx,
-              delta: { type: "text_delta", text: step.text },
+              delta: { type: "text_delta", text },
             })
           )
         )
       );
     }
 
-    events.push(
-      ...translator.onMessage(assistantFrame(messageId, [{ type: "text", text: step.text }]))
-    );
+    events.push(...translator.onMessage(assistantFrame(messageId, [{ type: "text", text }])));
 
     return;
   }
 
   if (step.kind === "thinking") {
-    emitThinkingStep(translator, events, messageId, blockIdx, step.text, includeStreamEvents);
+    emitThinkingStep(
+      translator,
+      events,
+      messageId,
+      blockIdx,
+      stepIdx,
+      step.text,
+      includeStreamEvents
+    );
 
     return;
   }
@@ -398,11 +413,12 @@ test("recorded Claude fixtures obey item lifecycle", () => {
     const events = lines.flatMap((line) => translator.onMessage(recorded(line)));
     events.push(...translator.closeOpenTools(turnId, "failed"));
     translator.endTurn("completed");
+    expect(events.some(HarnessEvent.$is("ItemCompleted")), `${name}:has-items`).toBe(true);
     assertItemLifecycle(events, name);
   }
 });
 
-test.failing("known bug: claude-duplicate-assistant-shifts-item-ids (ENG-1441)", () => {
+test("claude-duplicate-assistant-shifts-item-ids (ENG-1471)", () => {
   const translator = new ClaudeTranslator("/repo");
   translator.beginTurn(TurnId.make("turn-1"));
 
@@ -420,7 +436,7 @@ test.failing("known bug: claude-duplicate-assistant-shifts-item-ids (ENG-1441)",
   expect(secondIds, "duplicate-delivery-stable").toEqual([]);
 });
 
-test.failing("known bug: claude-repeated-tool-use-drops-previous (ENG-1441)", () => {
+test("claude-repeated-tool-use-drops-previous (ENG-1471)", () => {
   const translator = new ClaudeTranslator("/repo");
   translator.beginTurn(TurnId.make("turn-1"));
 
@@ -449,7 +465,7 @@ test.failing("known bug: claude-repeated-tool-use-drops-previous (ENG-1441)", ()
   }
 });
 
-test.failing("known bug: claude-repeated-tool-use-after-result-reopens-item (ENG-1441)", () => {
+test("claude-repeated-tool-use-after-result-reopens-item (ENG-1471)", () => {
   const translator = new ClaudeTranslator("/repo");
   translator.beginTurn(TurnId.make("turn-1"));
 
@@ -466,7 +482,7 @@ test.failing("known bug: claude-repeated-tool-use-after-result-reopens-item (ENG
   assertItemLifecycle(events, "replayed-tool-use-after-result");
 });
 
-test.failing("known bug: claude-read-previous-emits-after-end-turn (ENG-1441)", async () => {
+test("claude-read-previous-emits-after-end-turn (ENG-1471)", async () => {
   const asyncEvents: Array<HarnessEvent> = [];
   const pending: Array<(prev: Previous) => void> = [];
 
