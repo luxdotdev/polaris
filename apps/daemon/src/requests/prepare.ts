@@ -10,7 +10,7 @@ import {
   type RequestTarget,
   type ResolvedVariable,
 } from "@polaris/protocol";
-import { Match, Result } from "effect";
+import { Match, Predicate, Result } from "effect";
 import { read } from "../data/read.ts";
 import {
   REQUEST_FILE_LIMIT,
@@ -155,6 +155,14 @@ const allSecrets = (resolved: ReadonlyArray<string>, sources: VariableSources) =
   return [...new Set([...resolved, ...unused])];
 };
 
+/** A Basic credential holding a secret also goes out as `user:password`, base64-encoded. */
+export const basicCredential = (auth: AdHocRequest["auth"], secrets: ReadonlyArray<string>) =>
+  auth !== undefined &&
+  Predicate.isTagged(auth, "Basic") &&
+  secrets.some((secret) => auth.user.includes(secret) || auth.password.includes(secret))
+    ? [`${auth.user}:${auth.password}`]
+    : [];
+
 /** The headers to send: `auth` becomes Authorization unless the Request sets one itself. */
 export const wireHeaders = (request: AdHocRequest): HttpHeader[] => {
   const own = request.headers.some((header) => header.name.toLowerCase() === "authorization");
@@ -207,7 +215,10 @@ export const prepare = async (
     request: { ...resolved, ...(body === undefined ? undefined : { body }) },
     headers: wireHeaders(resolved),
     variables: resolution.success.variables,
-    secrets: allSecrets(resolution.success.secrets, sources.success),
+    secrets: [
+      ...allSecrets(resolution.success.secrets, sources.success),
+      ...basicCredential(resolved.auth, resolution.success.secrets),
+    ],
     ...(bodyFile === undefined ? undefined : { bodyFile }),
   });
 };

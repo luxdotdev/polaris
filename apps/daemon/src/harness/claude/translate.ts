@@ -239,9 +239,11 @@ export class ClaudeTranslator {
   private turnId: TurnId | null = null;
   /** Message id of the stream currently being delivered, per scope (`""` for the Turn's own). */
   private readonly streamMessageIds = new Map<string, string>();
-  /** How many content blocks of each assistant message id were delivered. */
-  private readonly delivered = new Map<string, number>();
+  /** The content blocks of each assistant message id delivered so far, as raw JSON, in order. */
+  private readonly delivered = new Map<string, Array<string>>();
   private readonly tools = new Map<string, OpenTool>();
+  /** Tool calls whose result came: a replayed `tool_use` for one must not reopen it. */
+  private readonly finished = new Set<string>();
   private readonly declined = new Set<string>();
   /** The latest TodoWrite plan of each Turn or Subagent (`planKey`), completed when it ends. */
   private readonly plans = new Map<string, { readonly scope: Scope; readonly item: TurnItem }>();
@@ -328,7 +330,10 @@ export class ClaudeTranslator {
     this.streamMessageIds.delete("");
 
     // A background Subagent may still be delivering blocks.
-    if (this.subagents.size === 0) this.delivered.clear();
+    if (this.subagents.size === 0) {
+      this.delivered.clear();
+      this.finished.clear();
+    }
   }
 
   /** A permission request's Turn, and the Subagent whose call it is once its `tool_use` was seen. */
@@ -365,6 +370,7 @@ export class ClaudeTranslator {
       }
 
       this.tools.delete(id);
+      this.finished.add(id);
 
       if (tool.name === "TodoWrite") continue;
       events.push(
@@ -605,13 +611,18 @@ export class ClaudeTranslator {
     if (Option.isNone(blocks)) return usage;
 
     const messageId = message.id;
+    const seen = this.delivered.get(messageId) ?? [];
+    this.delivered.set(messageId, seen);
+    const raw: ReadonlyArray<unknown> = Array.isArray(message.content) ? message.content : [];
 
     return blocks.value
-      .flatMap((block) => {
+      .flatMap((block, position) => {
         // Blocks of one message arrive in order, one or more per SDK message, so the running
-        // count is the block's index: the same id its stream deltas used.
-        const index = this.delivered.get(messageId) ?? 0;
-        this.delivered.set(messageId, index + 1);
+        // count is the block's index: the same id its stream deltas used. A redelivered block is dropped.
+        const signature = JSON.stringify(raw[position] ?? null);
+
+        if (seen.includes(signature)) return [];
+        const index = seen.push(signature) - 1;
 
         return block === null
           ? []
@@ -650,8 +661,10 @@ export class ClaudeTranslator {
   }
 
   private onToolUse(scope: Scope, id: string, name: string, input: ToolPayload): HarnessEvent[] {
-    this.tools.set(id, { name, input, scope });
-    const path = name === "Write" ? toolFields(input).file_path : null;
+    if (this.finished.has(id)) return [];
+    const open = this.tools.get(id);
+    this.tools.set(id, { name, input, scope, previous: open?.previous });
+    const path = name === "Write" && open === undefined ? toolFields(input).file_path : null;
 
     if (path !== null && this.files !== null) {
       const { readPrevious, emit } = this.files;
@@ -694,7 +707,7 @@ export class ClaudeTranslator {
   onPrevious(id: string, previous: Previous): HarnessEvent[] {
     const tool = this.tools.get(id);
 
-    if (tool === undefined || previous === undefined) return [];
+    if (tool === undefined || previous === undefined || !this.live(tool.scope)) return [];
 
     if (previous === toolFields(tool.input).content) return [];
     this.tools.set(id, { ...tool, previous });
@@ -711,6 +724,13 @@ export class ClaudeTranslator {
     });
 
     return [ItemUpdated({ ...scoped(tool.scope), item })];
+  }
+
+  /** Whether a scope still takes items: its Turn is in flight, or its Subagent still runs. */
+  private live(scope: Scope): boolean {
+    return scope.subagentId === null
+      ? this.turnId === scope.turnId
+      : this.subagents.has(scope.subagentId);
   }
 
   /** A Bash call's working tree is being snapshotted (ADR 0117): its changes will follow. */
@@ -757,6 +777,7 @@ export class ClaudeTranslator {
 
     if (!tool) return [];
     this.tools.delete(id);
+    this.finished.add(id);
 
     if (tool.name === "TodoWrite") return [];
 

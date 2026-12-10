@@ -12,15 +12,15 @@ import {
   writePrivateFile,
 } from "../platform/windowsNative.ts";
 import { SECRET_TTL_MS, SessionId, TurnItem } from "@polaris/protocol";
-import { Duration, Effect, Redacted, Schema } from "effect";
+import { Duration, Effect, Exit, Redacted, Schema, Semaphore } from "effect";
+import { type Json, REDACTED, redactValid, textRedactor } from "./redaction.ts";
 
 export class SessionSecretError extends Schema.TaggedError<SessionSecretError>()(
   "SessionSecretError",
   { message: Schema.String }
 ) {}
 
-/** What stands in for a live secret in anything Polaris records. */
-export const REDACTED = "[secret]";
+export { REDACTED };
 
 /** Shorter values would match ordinary text, so they aren't redacted. */
 const MIN_REDACTED_LENGTH = 6;
@@ -45,14 +45,10 @@ export interface SessionSecretFiles {
   readonly redactText: (text: string) => string;
 }
 
-/** `text` with each secret, as JSON escapes it, replaced by `[secret]`. */
-const replaceAll = (json: string, secrets: ReadonlyArray<string>) =>
-  secrets.reduce(
-    (acc, secret) => acc.split(JSON.stringify(secret).slice(1, -1)).join(REDACTED),
-    json
-  );
+const decodeItem = Schema.decodeUnknownSync(TurnItem);
 
-const decodeItem = Schema.decodeUnknownSync(Schema.fromJsonString(TurnItem));
+const decodesAsItem = (candidate: Json) =>
+  Exit.isSuccess(Schema.decodeUnknownExit(TurnItem)(candidate));
 
 const failed = (message: string) => (cause: unknown) =>
   new SessionSecretError({
@@ -68,7 +64,9 @@ const sessionOf = (segment: string): SessionId | null =>
     : null;
 
 const removeQuietly = (path: string) =>
-  Effect.promise(() => rm(path, { force: true, recursive: true }).catch(() => undefined));
+  Effect.promise(() =>
+    rm(path, { force: true, recursive: true, maxRetries: 3 }).catch(() => undefined)
+  );
 
 /** The store, swept and with its timers armed; timers end with the scope. */
 export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
@@ -80,6 +78,9 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   const scope = yield* Effect.scope;
   /** Live values by session, then by path. */
   const live = new Map<SessionId, Map<string, string>>();
+  /** Writes, discards and forgets run one at a time, so none removes what another is writing. */
+  const lock = Semaphore.makeUnsafe(1);
+  const serial = lock.withPermits(1);
 
   const drop = (sessionId: SessionId, path: string) => {
     const paths = live.get(sessionId);
@@ -89,11 +90,13 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
   };
 
   const discard = (path: string) =>
-    Effect.suspend(() => {
-      for (const [sessionId, paths] of live) if (paths.has(path)) drop(sessionId, path);
+    serial(
+      Effect.suspend(() => {
+        for (const [sessionId, paths] of live) if (paths.has(path)) drop(sessionId, path);
 
-      return removeQuietly(path);
-    });
+        return removeQuietly(path);
+      })
+    );
 
   const arm = (sessionId: SessionId, path: string, value: string, remainingMs: number) =>
     Effect.suspend(() => {
@@ -173,30 +176,27 @@ export const sessionSecretFiles = Effect.fn("sessionSecretFiles")(function* (
           await rename(temporary, path);
         },
         catch: failed("could not save the secret"),
-      }).pipe(Effect.andThen(arm(sessionId, path, Redacted.value(value), ttlMs))),
+      }).pipe(Effect.andThen(arm(sessionId, path, Redacted.value(value), ttlMs)), serial),
     discard,
     forget: (sessionId) =>
-      Effect.suspend(() => {
-        live.delete(sessionId);
+      serial(
+        Effect.suspend(() => {
+          live.delete(sessionId);
 
-        return removeQuietly(join(root, segmentOf(sessionId)));
-      }),
+          return removeQuietly(join(root, segmentOf(sessionId)));
+        })
+      ),
     redact: (item) => {
-      const secrets = redactable();
+      const text = textRedactor(redactable());
 
-      if (secrets.length === 0) return item;
-      const json = JSON.stringify(item);
-      const redacted = replaceAll(json, secrets);
+      if (text === null) return item;
+      // SAFETY: a TurnItem is plain JSON data, so JSON.parse of it yields Json.
+      const plain = JSON.parse(JSON.stringify(item)) as Json;
+      const redacted = redactValid(plain, text, decodesAsItem);
 
-      return redacted === json ? item : decodeItem(redacted);
+      return JSON.stringify(redacted) === JSON.stringify(plain) ? item : decodeItem(redacted);
     },
-    redactText: (text) => {
-      const secrets = redactable();
-
-      return secrets.length === 0
-        ? text
-        : secrets.reduce((acc, secret) => acc.split(secret).join(REDACTED), text);
-    },
+    redactText: (text) => textRedactor(redactable())?.(text) ?? text,
   };
 
   return files;

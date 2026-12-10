@@ -286,18 +286,17 @@ const make = Effect.gen(function* () {
 
         if (refused !== null) return yield* block(checkout, during, refused);
         yield* signal(checkout.id, { type: "checkout.fetched", ...fetched, at: yield* rt.now });
-      }).pipe(Effect.catchTag("ServiceError", (error) => failStep(checkoutId, error)))
+      }).pipe(Effect.catchTag("ServiceError", (error) => failStep(checkoutId, "place", error)))
     );
 
-  /** A git step failed outright: the checkout is blocked with git's message. */
-  const failStep = (checkoutId: ReviewCheckoutId, error: ServiceError) =>
+  /** A git step failed outright: the checkout is blocked with git's message, on that step. */
+  const failStep = (checkoutId: ReviewCheckoutId, step: "place" | "remove", error: ServiceError) =>
     Effect.gen(function* () {
       const checkout = (yield* store.model).reviewCheckouts.get(checkoutId);
 
       if (checkout === undefined) return;
-      let during: ReviewCheckoutBlock["during"] = checkout.head === null ? "fetch" : "update";
-
-      if (checkout.state === "removing") during = "remove";
+      const placing = checkout.head === null ? "fetch" : "update";
+      const during: ReviewCheckoutBlock["during"] = step === "remove" ? "remove" : placing;
       yield* block(checkout, during, fetchFailedBlocker(error.message));
     });
 
@@ -336,7 +335,7 @@ const make = Effect.gen(function* () {
           key: reviewKeyOf(checkout.subject),
         });
         yield* signal(checkout.id, { type: "checkout.removed" });
-      }).pipe(Effect.catchTag("ServiceError", (error) => failStep(checkoutId, error)))
+      }).pipe(Effect.catchTag("ServiceError", (error) => failStep(checkoutId, "remove", error)))
     );
 
   const opened = (checkoutId: ReviewCheckoutId) =>
@@ -449,22 +448,31 @@ const make = Effect.gen(function* () {
       });
     });
 
-  /** The Risk Summary covered `head`: record it in git and in the checkout. */
+  /** The Risk Summary covered `head`: record it in git and in the checkout, under its lock. */
   const reviewed = (checkoutId: ReviewCheckoutId, head: string, mergeBase: string) =>
-    Effect.gen(function* () {
-      const model = yield* store.model;
-      const checkout = model.reviewCheckouts.get(checkoutId);
-      const workspace = checkout && model.workspaces.get(checkout.workspaceId);
+    serially(checkoutId)(
+      Effect.gen(function* () {
+        const model = yield* store.model;
+        const checkout = model.reviewCheckouts.get(checkoutId);
+        const workspace = checkout && model.workspaces.get(checkout.workspaceId);
 
-      if (checkout === undefined || workspace === undefined) return;
-      yield* git.markReviewed({
-        repoPath: workspace.path,
-        key: reviewKeyOf(checkout.subject),
-        head,
-        mergeBase,
-      });
-      yield* signal(checkoutId, { type: "checkout.reviewed", head, mergeBase, at: yield* rt.now });
-    });
+        if (checkout === undefined || workspace === undefined) return;
+
+        if (checkout.state === "removing") return;
+        yield* git.markReviewed({
+          repoPath: workspace.path,
+          key: reviewKeyOf(checkout.subject),
+          head,
+          mergeBase,
+        });
+        yield* signal(checkoutId, {
+          type: "checkout.reviewed",
+          head,
+          mergeBase,
+          at: yield* rt.now,
+        });
+      })
+    );
 
   return ReviewCheckouts.of({
     opened,

@@ -66,7 +66,10 @@ export class PlacementController {
         signal.throwIfAborted();
 
         if (generation !== this.generation) throw error;
-        this.snapshot = placementMachine.transition(this.snapshot, { type: "failed" })[0];
+        this.snapshot = placementMachine.transition(this.snapshot, {
+          type: "failed",
+          side: target.side,
+        })[0];
         this.snapshot = placementMachine.transition(this.snapshot, { type: "fallback" })[0];
 
         if (this.snapshot.context.serving === null) throw error;

@@ -8,7 +8,17 @@ import {
   type RemoteWorkerAssignment,
   type ConstellationTransferError,
 } from "@polaris/protocol";
-import { Effect, Exit, Layer, Match, Scope, Predicate, Stream, SubscriptionRef } from "effect";
+import {
+  Effect,
+  Exit,
+  Layer,
+  Match,
+  Scope,
+  Predicate,
+  Semaphore,
+  Stream,
+  SubscriptionRef,
+} from "effect";
 import type { StartupAbandoned } from "../composition/startupAbandoned.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import {
@@ -79,6 +89,8 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         (sessionId) => storage.hasAssignmentsForSession?.(sessionId) !== false
       );
       const started = new Set<AttemptId>();
+      // Starts and stops run one at a time, so a working scope is never forked twice (ENG-1451).
+      const serial = yield* Semaphore.make(1);
 
       const working = new Map<
         AttemptId,
@@ -90,7 +102,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
         }
       >();
 
-      const stop = Effect.fnUntraced(function* (id: AttemptId) {
+      const stopLocked = Effect.fnUntraced(function* (id: AttemptId) {
         const entry = working.get(id);
         working.delete(id);
 
@@ -104,7 +116,19 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           yield* cancelWorkerAdmissionWait(store, assignmentAttempt(assignment).sessionId);
       });
 
-      const start = Effect.fnUntraced(function* (
+      const stop = (id: AttemptId) => serial.withPermits(1)(stopLocked(id));
+
+      // A late stop from an old scope's fiber leaves a newer scope for the same Attempt running.
+      const stopOwn = (id: AttemptId, scope: Scope.Closeable) =>
+        serial.withPermits(1)(
+          Effect.suspend(() => {
+            const current = working.get(id);
+
+            return current === undefined || current.scope === scope ? stopLocked(id) : Effect.void;
+          })
+        );
+
+      const startLocked = Effect.fnUntraced(function* (
         assignment: RemoteWorkerAssignment,
         resume: boolean
       ) {
@@ -118,7 +142,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           assignment.graph.state === "completed" ||
           assignment.graph.state === "archived"
         ) {
-          yield* stop(attempt.id);
+          yield* stopLocked(attempt.id);
 
           if (
             (attempt.state !== "review" && attempt.state !== "blocked") ||
@@ -136,7 +160,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           (yield* storage.claimedAttempts).has(attempt.id) ||
           (yield* store.model).sessions.get(attempt.sessionId)?.session.state === "archived"
         ) {
-          yield* stop(attempt.id);
+          yield* stopLocked(attempt.id);
 
           return;
         }
@@ -229,7 +253,7 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
           const current = yield* currentAssignment;
 
           if (current === undefined || !retainsAssignment(assignmentAttempt(current))) {
-            yield* stop(attempt.id).pipe(Effect.forkIn(parent), Effect.asVoid);
+            yield* stopOwn(attempt.id, scope).pipe(Effect.forkIn(parent), Effect.asVoid);
 
             return;
           }
@@ -258,13 +282,16 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
                 : Effect.void
             ).pipe(
               Effect.andThen(hooks.failed(attempt, error).pipe(Effect.provide(context))),
-              Effect.andThen(stop(attempt.id).pipe(Effect.forkIn(parent), Effect.asVoid))
+              Effect.andThen(stopOwn(attempt.id, scope).pipe(Effect.forkIn(parent), Effect.asVoid))
             )
           ),
           Scope.provide(scope),
           Effect.forkIn(scope)
         );
       });
+
+      const start = (assignment: RemoteWorkerAssignment, resume: boolean) =>
+        serial.withPermits(1)(startLocked(assignment, resume));
 
       const suspend = Effect.gen(function* () {
         for (const entry of working.values()) yield* entry.suspend;
@@ -355,11 +382,11 @@ export const remoteWorkingAttemptsLayer = <E, R>(hooks: RemoteWorkingHooks<E, R>
             return false;
 
         // The same path a Daemon restart takes: a fresh slot, then the brief exactly once.
-        yield* stop(attemptId);
-        yield* start(assignment, true).pipe(Effect.orDie);
+        yield* stopLocked(attemptId);
+        yield* startLocked(assignment, true).pipe(Effect.orDie);
 
         return true;
-      });
+      }, serial.withPermits(1));
 
       return {
         prepare: hooks.prepare,

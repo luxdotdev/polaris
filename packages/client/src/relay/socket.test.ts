@@ -111,3 +111,22 @@ describe("a relay socket a session found quiet", () => {
     expect(lost).toEqual(["the relay stopped answering"]);
   });
 });
+
+describe("a relay socket's listeners", () => {
+  test("keep a newer listener for the same peer when an old unlisten runs twice", async () => {
+    const { relay, socket } = await setup();
+    const peer = await relayAddress(generateRelayIdentity().publicKey);
+    const lost: Array<string> = [];
+
+    const unlistenOld = socket.listen(peer, { record: () => undefined, lost: () => undefined });
+    unlistenOld();
+    socket.listen(peer, { record: () => undefined, lost: (reason) => lost.push(reason) });
+    unlistenOld();
+
+    relay.state.answering = false;
+    socket.suspect("the relay stopped answering");
+    await until(() => relay.state.dials === 2);
+
+    expect(lost).toEqual(["the relay stopped answering"]);
+  });
+});

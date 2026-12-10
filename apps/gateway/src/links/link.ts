@@ -89,6 +89,7 @@ const handshake = (socket: LinkSocket, target: LinkTarget, router: Router) =>
       outcome();
       // The handshake is over either way: the unanswered init's secrets go (ADR 0127).
       hybrid.dispose();
+      classic.dispose();
     };
 
     const offline = (message: string) =>

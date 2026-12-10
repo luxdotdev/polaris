@@ -42,14 +42,7 @@ import {
   RATE_LIMITS_UPDATED,
   readRateLimits,
 } from "./planLimits.ts";
-import {
-  policyFor,
-  sandboxPolicyFor,
-  toPlanItem,
-  toTurnItem,
-  turnInput,
-  userMessageText,
-} from "./mapping.ts";
+import { policyFor, toPlanItem, toTurnItem, turnInput, userMessageText } from "./mapping.ts";
 import * as P from "./protocol.ts";
 import { type ApprovalPrompt, approvalPrompts } from "./approvalPrompts.ts";
 import { codexError, Incoming, type RpcConnection } from "./RpcConnection.ts";
@@ -60,7 +53,7 @@ import { CodexSteers } from "./steers.ts";
 import { type CodexReply, CodexReplyTimer, withStats } from "./replyStats.ts";
 import { CodexSubagents, type RequestScope } from "./subagents.ts";
 import { requestCompat } from "./compat.ts";
-import { daybreakSession, type DaybreakTurnStart, turnFailure } from "./daybreak.ts";
+import { daybreakSession, turnFailure } from "./daybreak.ts";
 import { Collaboration } from "./collaboration.ts";
 import { freshName, threadSandboxing, writableThread } from "./confinement.ts";
 import { polarisInstructions, sessionAttachments } from "../../constellation/skills/preamble.ts";
@@ -77,6 +70,7 @@ import { logStart } from "../startLog.ts";
 import { sessionTraceEnvironment } from "../../traces/environment.ts";
 import type { ToolServers } from "../toolServers.ts";
 import { codexToolServers } from "./toolServers.ts";
+import { type Chosen, TurnStartGuard, turnStartParams } from "./turnStart.ts";
 import { isSignInRefused } from "./signIn.ts";
 
 export interface SessionConfig extends ToolServers {
@@ -722,8 +716,9 @@ export const openSession = (
     );
 
     // --- Commands ---------------------------------------------------------
+
     /** The Model and effort of the latest Turn Polaris sent; answers to async questions reuse them. */
-    let chosen: Pick<TurnInput, "model" | "effort" | "serviceTier"> = {
+    let chosen: Chosen = {
       model: options.model,
       effort: options.effort,
       serviceTier: options.serviceTier ?? null,
@@ -742,15 +737,23 @@ export const openSession = (
       if (!endedTurns.has(codexTurnId)) activeCodexTurn ??= codexTurnId;
     };
 
+    const starting = new TurnStartGuard();
+
+    /** Clears the pending Turn only while it is still this start's, never the next one's. */
+    const releasePending = (turnId: TurnId) => {
+      if (pendingLocalTurn?.turnId === turnId) pendingLocalTurn = null;
+    };
+
     /** `/compact` and `/review` (`slash.ts`): Codex's own calls, each running as a Turn. */
     const startHarnessCall = (turnId: TurnId, prompt: string, call: HarnessCall) =>
       Effect.gen(function* () {
         compaction.request(call.method === "thread/compact/start");
+        pendingLocalTurn = { turnId, prompt };
 
         const result = yield* conn.request(call.method, call.params).pipe(
           Effect.onError(() =>
             Effect.sync(() => {
-              pendingLocalTurn = null;
+              releasePending(turnId);
               compaction.request(false);
             })
           )
@@ -758,7 +761,7 @@ export const openSession = (
 
         // Compaction's Turn arrives as `turn/started` and takes the pending Turn there.
         if (call.method === "thread/compact/start") return;
-        pendingLocalTurn = null;
+        releasePending(turnId);
         const started = decodeReviewStart(result);
 
         if (started === null)
@@ -771,60 +774,49 @@ export const openSession = (
         activeCodexTurn = started.turn.id;
       });
 
+    const busy = () => activeCodexTurn !== null || pendingLocalTurn !== null;
+
+    const alreadyInProgress = () =>
+      codexError("A Turn is already in progress; steer or interrupt it");
+
+    const startBase = { threadId, readOnly: options.readOnly };
+
+    /** Starts a Turn with the Model and effort captured for it, whatever later Turns ask for. */
     const startTurn = (
-      turn: Pick<TurnInput, "turnId" | "prompt" | "attachments" | "admitsStartupMemory">
+      turn: Pick<TurnInput, "turnId" | "prompt" | "attachments" | "admitsStartupMemory">,
+      pick: Chosen
     ) =>
       Effect.gen(function* () {
         const { turnId, prompt, attachments, admitsStartupMemory } = turn;
-        const readMemory = memory.take(turnId, admitsStartupMemory);
 
-        if (activeCodexTurn !== null || pendingLocalTurn !== null)
-          return yield* codexError("A Turn is already in progress; steer or interrupt it");
-        const model = chosen.model ?? modelNow;
+        if (busy() || !starting.take(turnId)) return yield* alreadyInProgress();
+        chosen = pick;
+        const readMemory = memory.take(turnId, admitsStartupMemory);
+        const model = pick.model ?? modelNow;
         const cyberAccessProgram = yield* daybreak.programFor(model);
-        const policy = policyFor(permissionMode, options.readOnly);
-        pendingLocalTurn = { turnId, prompt };
-        yield* collaboration
-          .apply(permissionMode, model, chosen.effort)
-          .pipe(Effect.onError(() => Effect.sync(() => (pendingLocalTurn = null))));
+        yield* collaboration.apply(permissionMode, model, pick.effort);
         const call = harnessCallOf(prompt, threadId);
 
-        if (call !== null) return yield* startHarnessCall(turnId, prompt, call);
-
+        // A Turn started elsewhere (the TUI) while this one was being prepared wins.
+        if (call !== null)
+          return yield* busy() ? alreadyInProgress() : startHarnessCall(turnId, prompt, call);
         const input = turnInput(prompt, attachments, yield* readInlineTexts(attachments));
+        const req = turnStartParams(startBase, { input, permissionMode, cyberAccessProgram, pick });
+        const sent = withStartupMemory(req.params, yield* readMemory);
 
-        const params: DaybreakTurnStart = {
-          threadId,
-          input,
-          approvalPolicy: policy.approvalPolicy,
-          approvalsReviewer: policy.approvalsReviewer,
-        };
+        if (busy()) return yield* alreadyInProgress();
+        pendingLocalTurn = { turnId, prompt };
 
-        // Kept in `older` too: a Daybreak Turn is refused rather than run without it.
-        if (cyberAccessProgram !== null) params.cyberAccessProgram = cyberAccessProgram;
-
-        // A legacy policy here would replace a read-only thread's profile for good.
-        if (options.readOnly !== true) params.sandboxPolicy = sandboxPolicyFor(policy.sandbox);
-
-        // Codex keeps a Turn's overrides for the thread's later Turns; null leaves them as they are.
-        if (chosen.model !== null) params.model = chosen.model;
-
-        if (chosen.effort !== null) params.effort = chosen.effort;
-
-        if (chosen.serviceTier != null) params.serviceTier = chosen.serviceTier;
-
-        const { approvalsReviewer: _reviewer, effort: _effort, ...older } = params;
-
-        const result = yield* Effect.flatMap(readMemory, (markdown) =>
-          requestCompat(conn, "turn/start", withStartupMemory(params, markdown), older)
-        ).pipe(Effect.ensuring(Effect.sync(() => (pendingLocalTurn = null))));
+        const result = yield* requestCompat(conn, "turn/start", sent, req.older).pipe(
+          Effect.ensuring(Effect.sync(() => releasePending(turnId)))
+        );
 
         const started = decodeTurnStart(result);
 
         if (started === null) return yield* codexError("Unexpected turn/start response from Codex");
         modelNow = model;
         bindStarted(started.turn.id, turnId, prompt);
-      });
+      }).pipe(Effect.ensuring(Effect.sync(() => starting.release(turn.turnId))));
 
     const steerText = (text: string, attachments: ReadonlyArray<Attachment> = []) =>
       Effect.gen(function* () {
@@ -849,14 +841,10 @@ export const openSession = (
     const session: HarnessSession = {
       events: Stream.fromQueue(events),
       sendTurn: (input: TurnInput) =>
-        Effect.suspend(() => {
-          chosen = {
-            model: input.model,
-            effort: input.effort,
-            serviceTier: input.serviceTier ?? null,
-          };
-
-          return startTurn(input);
+        startTurn(input, {
+          model: input.model,
+          effort: input.effort,
+          serviceTier: input.serviceTier ?? null,
         }),
       steer: steerText,
       stopBackground: (taskIds) =>
@@ -899,7 +887,11 @@ export const openSession = (
           if (!ApprovalDecision.guards.Answer(decision)) return;
 
           if (activeCodexTurn !== null) yield* steerText(decision.text);
-          else yield* startTurn({ turnId: newTurnId(), prompt: decision.text, attachments: [] });
+          else
+            yield* startTurn(
+              { turnId: newTurnId(), prompt: decision.text, attachments: [] },
+              chosen
+            );
         }),
       setPermissionMode: (mode) =>
         Effect.sync(() => {

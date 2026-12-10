@@ -165,3 +165,46 @@ test("a tap cannot send a finished transcript until Send is actually on the glas
   expect(sent).toEqual(["run the tests"]);
   await app.close();
 });
+
+test("a reconnect on the review screen keeps the transcript, and Send uses the new client", async () => {
+  const glasses = fakeGlasses();
+  const sent: Array<string> = [];
+  let clients = 0;
+
+  const app = startApp({
+    glasses,
+    renderDelayMs: 0,
+    connect: async () => {
+      const mine = ++clients;
+
+      return {
+        ...client(views, async () => {}),
+        transcribe: async function* () {
+          yield { finalText: "run the tests", interimText: "", finished: true };
+        },
+        sendTurn: async (_host, _session, text) => {
+          sent.push(`${mine}:${text}`);
+        },
+      };
+    },
+  });
+
+  await app.pair(["paired"]);
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await app.settled();
+  glasses.send({ kind: "long-press" });
+  await tick();
+  expect(app.state().screen).toMatchObject({ kind: "voice", voice: { phase: "review" } });
+  await app.reconnect();
+  await tick();
+  expect(app.state().screen).toMatchObject({
+    kind: "voice",
+    voice: { phase: "review", finalText: "run the tests" },
+  });
+  await app.settled();
+  glasses.send({ kind: "click", index: 0 });
+  await tick();
+  expect(sent).toEqual(["2:run the tests"]);
+  await app.close();
+});

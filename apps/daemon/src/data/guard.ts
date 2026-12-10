@@ -61,13 +61,18 @@ function commentEnd(sql: string, start: number, nested: boolean): number {
   return i;
 }
 
+/** PostgreSQL's ident_cont: any non-ASCII code unit continues an identifier, as in scan.l. */
+const PG_IDENT_CONT = /[a-z0-9_$\u0080-\uffff]/i;
+
+const PG_DOLLAR_TAG = /^\$(?:[a-z_\u0080-\uffff][a-z0-9_\u0080-\uffff]*)?\$/i;
+
 function literalEnd(sql: string, i: number, mode: LexicalMode): number | null {
   const quote = sql[i]!;
   const pg = mode.engine === "postgres";
 
-  if (["'", '"', "`"].includes(quote)) {
+  if ((pg ? ["'", '"'] : ["'", '"', "`"]).includes(quote)) {
     const modes = new Set((mode.sqlMode ?? "").split(","));
-    const pgEscapes = /[eE]/.test(sql[i - 1] ?? "") && !/[a-z0-9_$]/i.test(sql[i - 2] ?? "");
+    const pgEscapes = /[eE]/.test(sql[i - 1] ?? "") && !PG_IDENT_CONT.test(sql[i - 2] ?? "");
 
     const escapes = pg
       ? quote === "'" && (pgEscapes || mode.standardConformingStrings === false)
@@ -78,8 +83,8 @@ function literalEnd(sql: string, i: number, mode: LexicalMode): number | null {
     return quoteEnd(sql, i, quote, escapes);
   }
 
-  if (!pg || quote !== "$" || /[a-z0-9_$]/i.test(sql[i - 1] ?? "")) return null;
-  const delimiter = sql.slice(i).match(/^\$(?:[a-z_][a-z0-9_]*)?\$/i)?.[0];
+  if (!pg || quote !== "$" || PG_IDENT_CONT.test(sql[i - 1] ?? "")) return null;
+  const delimiter = sql.slice(i).match(PG_DOLLAR_TAG)?.[0];
 
   if (!delimiter) return null;
   const end = sql.indexOf(delimiter, i + delimiter.length);
@@ -87,6 +92,13 @@ function literalEnd(sql: string, i: number, mode: LexicalMode): number | null {
   if (end < 0) refuse("Close the PostgreSQL dollar-quoted value.");
 
   return end + delimiter.length;
+}
+
+/** PostgreSQL ends a line comment at CR or LF; MySQL only at LF. */
+function lineCommentEnd(sql: string, start: number, pg: boolean) {
+  const end = sql.slice(start).search(pg ? /[\r\n]/ : /\n/);
+
+  return end < 0 ? sql.length : start + end + 1;
 }
 
 export interface Token {
@@ -104,11 +116,7 @@ export function tokenAt(sql: string, i: number, mode: LexicalMode): Token {
   if (pair === "/*") return { end: commentEnd(sql, i, pg) };
   const line = pair === "--" && (pg || /\s/.test(sql[i + 2] ?? " "));
 
-  if (line || (!pg && sql[i] === "#")) {
-    const end = sql.indexOf("\n", i);
-
-    return { end: end < 0 ? sql.length : end + 1 };
-  }
+  if (line || (!pg && sql[i] === "#")) return { end: lineCommentEnd(sql, i, pg) };
 
   const literal = literalEnd(sql, i, mode);
 

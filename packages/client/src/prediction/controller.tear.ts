@@ -1,11 +1,20 @@
 import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
+import { Schema } from "effect";
 import { PlacementController } from "./controller.ts";
 import { input } from "./fixtures.testing.ts";
 
 // The client endpoint is down for the whole trial; the host endpoint always answers.
 type Act = { op: "probe" } | { op: "run" };
 
-type Reply = { ok: boolean; side?: string; state: string };
+const Reply = Schema.Struct({
+  ok: Schema.Boolean,
+  side: Schema.optional(Schema.String),
+  state: Schema.String,
+});
+
+type Reply = typeof Reply.Type;
+
+const decodeReply = Schema.decodeUnknownSync(Reply);
 
 interface Snap {
   state: string;
@@ -60,9 +69,11 @@ export default test<Act, State, { placement: typeof placement }>({
     if (a.op === "probe") w.state.probed = true;
     w.hosts.placement.send(a);
   },
-  reply(_w, sent, reply) {
-    if (sent.action.op === "run" && reply.ok)
-      assert(reply.side === "host", "served-by-host", JSON.stringify(reply));
+  reply(_w, sent, value) {
+    if (sent.action.op !== "run") return;
+    const reply = decodeReply(value);
+
+    if (reply.ok) assert(reply.side === "host", "served-by-host", JSON.stringify(reply));
   },
   check(w) {
     // Only the client ever fails, so a probed controller must still have the host to serve on.
