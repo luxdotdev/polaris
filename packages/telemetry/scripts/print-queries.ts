@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { regressionApl } from "../../../apps/site/app/(internal)/telemetry/_lib/monitor.ts";
 import {
-  countsApl,
+  countQueries,
   gateApl,
   rangeHostsApl,
   usageApl,
@@ -111,7 +111,13 @@ function printStats() {
     const label = options.floor === 0 ? "stats preview" : "/stats";
 
     print(`${label} / usage`, usageApl(reports, window, options), history, through);
-    print(`${label} / counts`, countsApl(reports, window, options), history, through);
+
+    for (const { apl, name } of countQueries(reports, window, options)) {
+      const suffix = options.floor === 0 ? "" : ` / ${name}`;
+
+      print(`${label} / counts${suffix}`, apl, history, through);
+    }
+
     print(`${label} / range hosts`, rangeHostsApl(reports, window, options), history, through);
   }
 
