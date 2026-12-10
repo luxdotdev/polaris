@@ -29,6 +29,8 @@ export const attachBinary = (
       const blobs = yield* BlobChannel;
       const exit = yield* Deferred.make<number | null>();
       const detached = yield* Deferred.make<void>();
+      const replayReady = yield* Deferred.make<number>();
+      let sawReplay = false;
 
       /** Output continues the blob; `Exit` settles `exit` and ends it. */
       const isOutput = (item: TerminalItem): item is TerminalOutput =>
@@ -43,19 +45,34 @@ export const attachBinary = (
 
       const output = terminals.attach(terminalId).pipe(
         Stream.takeWhile(isOutput),
-        Stream.map((item) => item.data),
+        Stream.map((item) => {
+          if (!sawReplay) {
+            sawReplay = true;
+            Deferred.doneUnsafe(replayReady, Exit.succeed(item.replayBytes ?? 0));
+          }
+
+          return item.data;
+        }),
         Stream.interruptWhen(Deferred.await(detached)),
         Stream.mapError(
           (error) => new ServiceError({ service: "terminal", message: `${error.what} gone` })
         ),
         // Closed between the check above and the attach: report it as ended.
-        Stream.ensuring(Deferred.succeed(exit, null))
+        Stream.ensuring(
+          Effect.sync(() => {
+            Deferred.doneUnsafe(replayReady, Exit.succeed(0));
+            Deferred.doneUnsafe(exit, Exit.succeed(null));
+          })
+        )
       );
 
       const blobId = yield* blobs.offer(output);
+      const replayBytes = yield* Deferred.await(replayReady);
 
       return Stream.concat(
-        Stream.succeed<BinaryItem>(BinaryItem.cases.Output.make({ blobId, ...shellIntegration })),
+        Stream.succeed<BinaryItem>(
+          BinaryItem.cases.Output.make({ blobId, ...shellIntegration, replayBytes })
+        ),
         Stream.fromEffect(
           Effect.map(Deferred.await(exit), (code): BinaryItem =>
             BinaryItem.cases.Exit.make({ code })

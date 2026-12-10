@@ -82,13 +82,24 @@ const until = async (done: () => boolean, label: string) => {
 
 const screen = (terminalId: string) => window.__polarisTerminal?.text(terminalId) ?? null;
 
-const output = (feed: Feed, text: string, shellIntegrationNonce?: string) => {
-  const data = bytes(text);
-  feed.listener.items([
-    TerminalOutput.Output(
-      shellIntegrationNonce === undefined ? { data } : { data, shellIntegrationNonce }
-    ),
-  ]);
+interface OutputInit {
+  data: Uint8Array;
+  shellIntegrationNonce?: string;
+  replayBytes?: number;
+}
+
+const output = (
+  feed: Feed,
+  text: string,
+  shellIntegrationNonce?: string,
+  replayBytes: number | null = shellIntegrationNonce === undefined ? null : 0
+) => {
+  const item: OutputInit = { data: bytes(text) };
+
+  if (shellIntegrationNonce !== undefined) item.shellIntegrationNonce = shellIntegrationNonce;
+
+  if (replayBytes !== null) item.replayBytes = replayBytes;
+  feed.listener.items([TerminalOutput.Output(item)]);
 };
 
 const nonce = "0123456789abcdef0123456789abcdef";
@@ -344,6 +355,97 @@ describe("accept requests", () => {
     await until(() => typed(id).includes("\r"), "Enter reaches the shell");
     expect(open(id)).toBe(false);
   });
+
+  test("Enter never leaks a raw carriage return while requestAnimationFrame is held", async () => {
+    const id = "t-accept-enter-raf";
+    const container = await ready(id);
+    const feed = latestFeed(id);
+    const queued: Array<FrameRequestCallback> = [];
+    const originalRaf = globalThis.requestAnimationFrame;
+
+    globalThis.requestAnimationFrame = (cb) => {
+      queued.push(cb);
+
+      return queued.length;
+    };
+
+    try {
+      // Deliver an echo while rAF is held so framePending is true when Enter arrives.
+      output(feed, "c");
+      await until(() => screen(id)?.includes("git chec") === true, "echo parsed");
+      expect(queued.length).toBeGreaterThan(0);
+
+      press(container, { key: "Enter", keyCode: 13 });
+      expect(typed(id).join("")).not.toContain("\r");
+
+      // A harmless scroll/write while rAF is held accepts instead of leaking \r.
+      output(feed, "\x1b[0m");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      press(container, { key: "Enter", keyCode: 13 });
+      expect(typed(id).join("")).not.toContain("\r");
+      expect(typed(id).map((b) => decodeShellAcceptRequest(b, nonce))).toEqual([
+        { expected: "git chec", replacement: "git checkout", separator: true },
+      ]);
+    } finally {
+      globalThis.requestAnimationFrame = originalRaf;
+    }
+  });
+
+  test.each([
+    [
+      "bash 5.3",
+      `\x1b]7;file://fixture.local/fixture/subdir;polaris-nonce=${nonce}\x07\x1b]6973;accept;1;polaris-nonce=${nonce}\x07\x1b[?2004h\x1b]133;A;polaris-nonce=${nonce}\x07$ \x1b]133;B;polaris-nonce=${nonce}\x07`,
+      `\r\x1b[K\r\x1b]133;A;polaris-nonce=${nonce}\x07$ \x1b]133;B;polaris-nonce=${nonce}\x07git checkout `,
+    ],
+    [
+      "fish 3.7.1",
+      `\x1b]7;file://fixture.local/fixture/subdir;polaris-nonce=${nonce}\x07\x1b]6973;accept;1;polaris-nonce=${nonce}\x07\x1b]133;A;polaris-nonce=${nonce}\x07fish-fixture> \x1b]133;B;polaris-nonce=${nonce}\x07`,
+      `\r\x1b[K\x1b]7;file://fixture.local/fixture/subdir;polaris-nonce=${nonce}\x07\x1b]6973;accept;1;polaris-nonce=${nonce}\x07\x1b]133;A;polaris-nonce=${nonce}\x07fish-fixture> \x1b]133;B;polaris-nonce=${nonce}\x07\x1b[32mgit\x1b[39m checkout `,
+    ],
+  ] as const)(
+    "%s redraw after accept keeps Host generators available for subsequent typing",
+    async (shellName, initialPrompt, redrawBytes) => {
+      const id = `t-redraw-${shellName.replaceAll(/[^a-z0-9]/g, "-")}`;
+      const { container, feed } = mountCompletion(id);
+
+      output(feed, initialPrompt, nonce);
+      await until(
+        () => screen(id)?.includes("$") === true || screen(id)?.includes("fish-fixture>") === true,
+        "prompt"
+      );
+      await new Promise(requestAnimationFrame);
+
+      type(container, "git che");
+      await until(() => typed(id).join("") === "git che", "typed git che");
+      output(feed, "git che");
+      await until(
+        () => open(id) && completionOf("host", id)?.view().keys === "tabOrEnter",
+        "popup open"
+      );
+
+      press(container, { key: "Tab", keyCode: 9 });
+      await until(
+        () => typed(id).some((chunk) => chunk.startsWith(SHELL_ACCEPT_INTRODUCER)),
+        "accept sent"
+      );
+
+      output(feed, redrawBytes);
+      await until(() => screen(id)?.includes("git checkout ") === true, "redrawn line");
+      await new Promise(requestAnimationFrame);
+
+      type(container, "ma");
+      output(feed, "ma");
+      await until(
+        () => sentOf("terminal.completionGenerate").some((request) => request.terminalId === id),
+        `${shellName} Host generator after redraw`
+      );
+      expect(sentOf("terminal.completionGenerate").find((r) => r.terminalId === id)).toMatchObject({
+        hostKey: "host",
+        terminalId: id,
+        cwd: "/fixture/subdir",
+      });
+    }
+  );
 });
 
 describe("input", () => {
@@ -494,6 +596,45 @@ describe("reattaching", () => {
     expect(typed(id)).toEqual(["\x1b"]);
   });
 
+  test("remounting after eviction ignores replayed accept;1 until a live prompt arrives", async () => {
+    const id = "t-evicted-replay-accept";
+    const original = mount("host", id);
+    output(latestFeed(id), shellPrompt("git che", true), nonce);
+    await until(
+      () =>
+        completionOf("host", id)?.view().open === true &&
+        completionOf("host", id)?.view().keys === "tabOrEnter",
+      "initial ready prompt"
+    );
+
+    original.unmount();
+    evictHidden(id);
+
+    const replacement = mount("host", id);
+    const reattached = latestFeed(id);
+    const replay = shellPrompt("git che", true);
+    output(reattached, replay, nonce, bytes(replay).byteLength);
+    await parsedOutput(id, "git che");
+    expect(completionOf("host", id)?.view().open).toBe(true);
+
+    press(replacement.container, { key: "Tab", keyCode: 9 });
+    expect(typed(id)).toEqual(["\t"]);
+
+    output(reattached, `\r\n${shellPrompt("git che", true)}`);
+    await until(
+      () =>
+        completionOf("host", id)?.view().open === true &&
+        completionOf("host", id)?.view().keys === "tabOrEnter",
+      "live prompt re-enables accept"
+    );
+    press(replacement.container, { key: "Tab", keyCode: 9 });
+    expect(
+      typed(id)
+        .slice(1)
+        .map((b) => decodeShellAcceptRequest(b, nonce))
+    ).toEqual([{ expected: "git che", replacement: "git checkout", separator: true }]);
+  });
+
   test.each([false, true])(
     "drop and reattach cannot edit partial pre-drop typeahead (evicted: %s)",
     async (evict) => {
@@ -521,7 +662,8 @@ describe("reattaching", () => {
 
       const next = latestFeed(id);
       expect(feedsOf(id)).toHaveLength(2);
-      output(next, "replayed running command\r\n", nonce);
+      const replay = "replayed running command\r\n";
+      output(next, replay, nonce, bytes(replay).byteLength);
       await parsedOutput(id, "replayed running command");
       output(next, shellPrompt("git che", true));
       await parsedOutput(id, "git che");

@@ -10,6 +10,7 @@ import {
   ReviewCheckoutId,
   ReviewSubject,
   TerminalAttach,
+  TerminalAttachBinary,
   TerminalCompletionError,
   WorkspaceId,
 } from "@polaris/protocol";
@@ -263,4 +264,70 @@ describe("terminal.open", () => {
 
     for (const value of Object.values(AMBIENT)) expect(outside).toContain(value);
   }, 20_000);
+
+  test.skipIf(windows)(
+    "terminal.attachBinary reports exact replayBytes matching the replay prefix in its blob (V-175)",
+    async () => {
+      const root = tempDir("polaris-binary-replay-");
+      cleanup.push(root);
+      const blobs = makeFakeBlobChannel();
+
+      const layer = TerminalRpcsLive.pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(TerminalsLive, EventStore.layerSqlite(":memory:"), blobs.layer)
+        )
+      );
+
+      const Binary = TerminalAttachBinary.successSchema.success;
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* RpcTest.makeClient(TerminalRpcs);
+
+            const { terminalId } = yield* client["terminal.open"]({
+              cwd: root,
+              cols: 80,
+              rows: 24,
+              argv: [
+                "/bin/sh",
+                "-c",
+                "printf 'BEFORE-🚀-REPLAY\\n'; sleep 0.08; printf 'AFTER-LIVE\\n'",
+              ],
+            });
+
+            // Wait until the pre-attach marker is in scrollback while the post-sleep output is still pending.
+            yield* client["terminal.attach"]({ terminalId }).pipe(
+              Stream.takeUntil(
+                (item) =>
+                  Attached.guards.Output(item) &&
+                  new TextDecoder().decode(item.data).includes("BEFORE-🚀-REPLAY")
+              ),
+              Stream.runDrain
+            );
+
+            const binaryItems = yield* client["terminal.attachBinary"]({ terminalId }).pipe(
+              Stream.runCollect,
+              Effect.timeout("5 seconds")
+            );
+
+            const outputItem = binaryItems.find(Binary.guards.Output);
+
+            expect(outputItem).toBeDefined();
+            const blobBytes = blobs.blobs.get(outputItem!.blobId)!;
+            const replayBytes = outputItem!.replayBytes!;
+
+            expect(replayBytes).toBeGreaterThan(0);
+            expect(replayBytes).toBeLessThan(blobBytes.byteLength);
+            expect(new TextDecoder().decode(blobBytes.subarray(0, replayBytes))).toContain(
+              "BEFORE-🚀-REPLAY"
+            );
+            expect(new TextDecoder().decode(blobBytes.subarray(replayBytes))).toContain(
+              "AFTER-LIVE"
+            );
+          }).pipe(Effect.provide(layer))
+        )
+      );
+    }
+  );
 });

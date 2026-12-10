@@ -12,7 +12,7 @@ import {
   type SpecRegistry,
   type Suggestion,
 } from "@polaris/command-completion";
-import { encodeShellAcceptRequest } from "@polaris/protocol";
+import { applyShellAcceptRequest, encodeShellAcceptRequest } from "@polaris/protocol";
 import type { PromptReading, ViewportCell } from "../prompt/index.ts";
 import { decideKey, insertKeysOf, type InsertKeys, type KeyLike } from "./keys.ts";
 import {
@@ -86,6 +86,9 @@ type KeyEventLike = KeyLike & {
 
 const submits = (data: string) => data.includes("\r") || data.includes("\n");
 
+const interrupts = (data: string) =>
+  submits(data) || data.includes("\x03") || data.includes("\x04") || data.includes("\x0f");
+
 /** Whether completion applies: a command is named and part of the current word is typed. */
 const wantsCompletion = (line: string, cursor: number) => {
   const tokenized = tokenize(line, cursor);
@@ -110,35 +113,268 @@ const caretOf = (reading: PromptReading) => ({
   cursor: utf16Index(reading.line, reading.cursor),
 });
 
+interface Caret {
+  readonly text: string;
+  readonly cursor: number;
+}
+
+type PendingEdit =
+  | { readonly kind: "insert"; readonly text: string }
+  | { readonly kind: "backspace" }
+  | { readonly kind: "deleteForward" }
+  | { readonly kind: "left" }
+  | { readonly kind: "right" }
+  | { readonly kind: "home" }
+  | { readonly kind: "end" }
+  | { readonly kind: "killStart" }
+  | { readonly kind: "killEnd" }
+  | { readonly kind: "deleteBefore" }
+  | { readonly kind: "accept"; readonly target: Caret; readonly fallback: Caret };
+
+const MAX_PENDING_EDITS = 256;
+
+const sameCaret = (a: Caret | null, b: Caret) =>
+  a !== null && a.text === b.text && a.cursor === b.cursor;
+
+const stepLeft = (text: string, cursor: number) => {
+  if (cursor <= 0) return 0;
+  const code = text.codePointAt(cursor - 2) ?? 0;
+
+  return Math.max(0, cursor - (code > 0xffff ? 2 : 1));
+};
+
+const stepRight = (text: string, cursor: number) => {
+  if (cursor >= text.length) return text.length;
+  const code = text.codePointAt(cursor) ?? 0;
+
+  return Math.min(text.length, cursor + (code > 0xffff ? 2 : 1));
+};
+
+const CONTROL_EDITS = new Map<string, PendingEdit>([
+  ["\x7f", { kind: "backspace" }],
+  ["\x08", { kind: "backspace" }],
+  ["\x1b[3~", { kind: "deleteForward" }],
+  ["\x1b[D", { kind: "left" }],
+  ["\x1bOD", { kind: "left" }],
+  ["\x1b[C", { kind: "right" }],
+  ["\x1bOC", { kind: "right" }],
+  ["\x1b[H", { kind: "home" }],
+  ["\x1bOH", { kind: "home" }],
+  ["\x1b[1~", { kind: "home" }],
+  ["\x01", { kind: "home" }],
+  ["\x1b[F", { kind: "end" }],
+  ["\x1bOF", { kind: "end" }],
+  ["\x1b[4~", { kind: "end" }],
+  ["\x05", { kind: "end" }],
+  ["\x15", { kind: "killStart" }],
+  ["\x0b", { kind: "killEnd" }],
+  ["\x17", { kind: "deleteBefore" }],
+  ["\x1b\x7f", { kind: "deleteBefore" }],
+]);
+
+const hasControlChar = (text: string) => {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+
+  return false;
+};
+
+const parseInputEdits = (data: string): ReadonlyArray<PendingEdit> => {
+  const control = CONTROL_EDITS.get(data);
+
+  if (control !== undefined) return [control];
+
+  const raw = data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~") ? data.slice(6, -6) : data;
+
+  // Reject C0/DEL/C1 control characters so shell-expanded keys never authorize arbitrary text.
+  if (raw === "" || hasControlChar(raw)) return [];
+
+  return Array.from(raw, (ch): PendingEdit => ({ kind: "insert", text: ch }));
+};
+
+const isNoOpAt = (edit: PendingEdit, caret: Caret) => {
+  if (
+    caret.cursor === 0 &&
+    (edit.kind === "backspace" ||
+      edit.kind === "left" ||
+      edit.kind === "home" ||
+      edit.kind === "killStart" ||
+      edit.kind === "deleteBefore")
+  )
+    return true;
+
+  return (
+    caret.cursor === caret.text.length &&
+    (edit.kind === "deleteForward" ||
+      edit.kind === "right" ||
+      edit.kind === "end" ||
+      edit.kind === "killEnd")
+  );
+};
+
+const applyEdit = (caret: Caret, edit: PendingEdit): ReadonlyArray<Caret> => {
+  switch (edit.kind) {
+    case "insert":
+      return [
+        {
+          text: caret.text.slice(0, caret.cursor) + edit.text + caret.text.slice(caret.cursor),
+          cursor: caret.cursor + edit.text.length,
+        },
+      ];
+    case "backspace": {
+      const prev = stepLeft(caret.text, caret.cursor);
+
+      return [{ text: caret.text.slice(0, prev) + caret.text.slice(caret.cursor), cursor: prev }];
+    }
+
+    case "deleteForward": {
+      const next = stepRight(caret.text, caret.cursor);
+
+      return [
+        { text: caret.text.slice(0, caret.cursor) + caret.text.slice(next), cursor: caret.cursor },
+      ];
+    }
+
+    case "left":
+      return [{ text: caret.text, cursor: stepLeft(caret.text, caret.cursor) }];
+    case "right":
+      return [{ text: caret.text, cursor: stepRight(caret.text, caret.cursor) }];
+    case "home":
+      return [{ text: caret.text, cursor: 0 }];
+    case "end":
+      return [{ text: caret.text, cursor: caret.text.length }];
+    case "killStart":
+      return [{ text: caret.text.slice(caret.cursor), cursor: 0 }];
+    case "killEnd":
+      return [{ text: caret.text.slice(0, caret.cursor), cursor: caret.cursor }];
+    case "deleteBefore": {
+      const cut = caret.text.slice(0, caret.cursor).replace(/\s*\S+\s*$/u, "").length;
+
+      return [{ text: caret.text.slice(0, cut) + caret.text.slice(caret.cursor), cursor: cut }];
+    }
+
+    case "accept":
+      return sameCaret(edit.target, edit.fallback) ? [edit.target] : [edit.target, edit.fallback];
+  }
+};
+
+const deletedBeforeCursor = (state: Caret, goal: Caret) =>
+  goal.cursor <= state.cursor &&
+  goal.text === state.text.slice(0, goal.cursor) + state.text.slice(state.cursor);
+
+const advanceStates = (states: ReadonlyArray<Caret>, edit: PendingEdit): Array<Caret> => {
+  const next: Array<Caret> = [];
+
+  for (const s of states) {
+    for (const candidate of applyEdit(s, edit)) {
+      if (!next.some((existing) => sameCaret(existing, candidate))) next.push(candidate);
+    }
+  }
+
+  return next;
+};
+
+/** Returns how many leading `pending` edits explain `start -> goal`, or -1 when none do. */
+const matchPending = (start: Caret, pending: ReadonlyArray<PendingEdit>, goal: Caret): number => {
+  let states: Array<Caret> = [start];
+
+  for (let i = 0; i < pending.length; i++) {
+    const edit = pending[i]!;
+
+    if (edit.kind === "deleteBefore" && states.some((s) => deletedBeforeCursor(s, goal)))
+      return i + 1;
+    states = advanceStates(states, edit);
+
+    if (states.some((s) => sameCaret(s, goal))) return i + 1;
+  }
+
+  return -1;
+};
+
 /**
  * Who wrote the line since the authenticated prompt (ADR 0143, E5): each change the reading
- * shows must be paid for by input the user sent, or the line counts as background output.
+ * shows must match the exact edits the user's keys or accept could produce, or the line
+ * counts as background output.
  */
 const createAuthorship = () => {
   let origin: "unknown" | "signedPrompt" | "userInput" = "unknown";
-  let seen: { text: string; cursor: number } | null = null;
-  let credit = 0;
+  let seen: Caret | null = null;
+  let pending: Array<PendingEdit> = [];
+  let acceptRedraw: "idle" | "waiting" | "inPrompt" = "idle";
+
+  const reset = (signed: boolean) => {
+    origin = signed ? "signedPrompt" : "unknown";
+    seen = signed ? { text: "", cursor: 0 } : null;
+    pending = [];
+    acceptRedraw = "idle";
+  };
 
   return {
     userAuthored: () => origin === "userInput",
-    reset(signed: boolean) {
-      origin = signed ? "signedPrompt" : "unknown";
-      seen = signed ? { text: "", cursor: 0 } : null;
-      credit = 0;
+    reset,
+    boundary(kind: "commandStart" | "promptStart" | "inputStart", authenticated: boolean) {
+      if (authenticated && kind === "promptStart" && acceptRedraw === "waiting") {
+        acceptRedraw = "inPrompt";
+
+        return;
+      }
+
+      if (authenticated && kind === "inputStart" && acceptRedraw !== "idle") {
+        acceptRedraw = "idle";
+        seen = { text: "", cursor: 0 };
+
+        return;
+      }
+
+      reset(authenticated && kind === "inputStart");
     },
-    observe(caret: { text: string; cursor: number }) {
-      if (seen !== null && seen.text === caret.text && seen.cursor === caret.cursor) return;
+    observe(caret: Caret) {
+      if (sameCaret(seen, caret)) return;
+
+      // A shell clearing the line before re-emitting 133;A/B isn't the accepted text yet.
+      if (acceptRedraw === "waiting" && caret.text === "" && caret.cursor === 0) return;
+
+      acceptRedraw = "idle";
+      const consumed = seen === null ? -1 : matchPending(seen, pending, caret);
+
       seen = caret;
 
-      if (credit > 0) credit--;
-      else origin = "unknown";
+      if (consumed > 0) {
+        pending.splice(0, consumed);
+      } else {
+        origin = "unknown";
+        pending = [];
+      }
     },
     keystroke(reading: PromptReading) {
       if (origin !== "signedPrompt") return;
       // Text already on the signed prompt before the first key isn't the user's.
       origin = reading.atPrompt && reading.line === "" ? "userInput" : "unknown";
     },
-    input: () => credit++,
+    accept(target: Caret, fallback: Caret) {
+      if (origin !== "userInput") return;
+      pending.push({ kind: "accept", target, fallback });
+      acceptRedraw = "waiting";
+    },
+    input(data: string) {
+      if (origin !== "userInput") return;
+
+      for (const edit of parseInputEdits(data)) {
+        if (pending.length === 0 && seen !== null && isNoOpAt(edit, seen)) continue;
+        pending.push(edit);
+      }
+
+      if (pending.length > MAX_PENDING_EDITS) {
+        origin = "unknown";
+        pending = [];
+      }
+    },
+    cancelAcceptRedraw: () => {
+      acceptRedraw = "idle";
+    },
   };
 };
 
@@ -155,9 +391,8 @@ export const createCompletion = (deps: CompletionDeps) => {
   let disposed = false;
   /** The current prompt announced the accept binding, and no Enter or 133;C has followed it. */
   let acceptReady = false;
-  /** Suspended for a reattach: replayed announcements don't count until the replay is parsed. */
-  let suspended = false;
   let framePending = false;
+  let frameToken = 0;
   let cancelTimer: (() => void) | null = null;
   let inFlight: AbortController | null = null;
   let swallowing: string | null = null;
@@ -205,17 +440,24 @@ export const createCompletion = (deps: CompletionDeps) => {
     });
   };
 
-  /** The prompt still reads as `current` did. */
-  const unchanged = (current: Line) => {
+  const sameLine = (a: Line | null, b: Line) =>
+    a !== null && a.text === b.text && a.cursor === b.cursor;
+
+  /** The prompt still reads as `current` did (ignoring whether a frame is pending). */
+  const readingMatches = (current: Line) => {
     const reading = deps.reading();
 
     return (
-      !framePending &&
+      !betweenPrompts &&
       reading.atPrompt &&
+      reading.anchor !== null &&
       reading.line === current.text &&
       utf16Index(reading.line, reading.cursor) === current.cursor
     );
   };
+
+  /** The prompt still reads as `current` did and no unread change is queued. */
+  const unchanged = (current: Line) => !framePending && readingMatches(current);
 
   const runAsync = (current: Line, ticket: number) => {
     const runGenerator = config.runGenerator;
@@ -289,7 +531,7 @@ export const createCompletion = (deps: CompletionDeps) => {
   ) => {
     // Any C, even one a program printed, closes the window for accept requests (ADR 0143).
     if (kind === "commandStart") acceptReady = false;
-    authorship.reset(authenticated && kind === "inputStart");
+    authorship.boundary(kind, authenticated);
     leavePrompt();
     betweenPrompts = kind !== "inputStart";
   };
@@ -330,11 +572,21 @@ export const createCompletion = (deps: CompletionDeps) => {
     completeLine(line);
   };
 
+  const flushFrame = () => {
+    if (!framePending) return;
+    framePending = false;
+    frameToken++;
+    recompute();
+  };
+
   /** Called on every write and cursor move; reads at most once a frame. */
   const changed = () => {
     if (framePending) return;
     framePending = true;
+    const token = ++frameToken;
+
     deps.frame(() => {
+      if (token !== frameToken) return;
       framePending = false;
       recompute();
     });
@@ -345,7 +597,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     close();
   };
 
-  /** The accept request's bytes for `item`, or null when the prompt can't take one. */
+  /** The accept request and its bytes for `item`, or null when the prompt can't take one. */
   const requestFor = (item: Suggestion | undefined) => {
     const nonce = deps.nonce?.();
 
@@ -354,7 +606,7 @@ export const createCompletion = (deps: CompletionDeps) => {
     for (const request of acceptRequestsOf(line.text, line.cursor, item)) {
       const bytes = encodeShellAcceptRequest(request, nonce);
 
-      if (bytes !== null) return bytes;
+      if (bytes !== null) return { request, bytes };
     }
 
     return null;
@@ -366,19 +618,34 @@ export const createCompletion = (deps: CompletionDeps) => {
    */
   const accept = (index: number, rendered = view) => {
     if (line === null || rendered !== view || !view.open) return false;
+    const current = line;
+    const item = view.items[index];
+    const flushed = framePending;
 
-    if (!unchanged(line)) {
-      changed();
+    if (flushed) flushFrame();
+
+    if (!sameLine(line, current) || !readingMatches(current)) {
+      if (!flushed) recompute();
 
       return false;
     }
 
-    const bytes = requestFor(view.items[index]);
+    const encoded = requestFor(item);
 
-    if (bytes === null) return false;
+    if (encoded === null) return false;
+
+    const applied = applyShellAcceptRequest(encoded.request, {
+      before: current.text.slice(0, current.cursor),
+      after: current.text.slice(current.cursor),
+    });
+
     // The shell's redraw of the edit is the user's doing.
-    authorship.input();
-    deps.write(bytes);
+    if (applied !== null)
+      authorship.accept(
+        { text: applied.before + applied.after, cursor: applied.before.length },
+        { text: current.text, cursor: current.cursor }
+      );
+    deps.write(encoded.bytes);
     dismiss();
 
     return true;
@@ -444,7 +711,7 @@ export const createCompletion = (deps: CompletionDeps) => {
         select((view.selected + action.by + view.items.length) % view.items.length);
         break;
       case "accept":
-        if (!accept(view.selected)) return false;
+        accept(view.selected);
         held.add(event.key);
         break;
       case "close":
@@ -470,13 +737,12 @@ export const createCompletion = (deps: CompletionDeps) => {
     promptBoundary,
     /** An authenticated `OSC 6973 ; accept ; 1`: this prompt's shell takes accept requests. */
     announceAccept: () => {
-      if (suspended && !(deps.canStartPrompt?.() ?? true)) return;
+      if (!(deps.canStartPrompt?.() ?? true)) return;
       acceptReady = true;
       refreshKeys();
     },
-    /** The feed dropped or the Instance is going: nothing on screen may be trusted. */
+    /** The feed dropped or is reattaching: nothing on screen may be trusted. */
     suspend: () => {
-      suspended = true;
       acceptReady = false;
       authorship.reset(false);
       leavePrompt();
@@ -489,7 +755,9 @@ export const createCompletion = (deps: CompletionDeps) => {
       const reading = deps.reading();
 
       if (reading.atPrompt) authorship.observe(caretOf(reading));
-      authorship.input();
+      authorship.input(data);
+
+      if (interrupts(data)) authorship.cancelAcceptRedraw();
 
       if (!submits(data)) return;
       acceptReady = false;

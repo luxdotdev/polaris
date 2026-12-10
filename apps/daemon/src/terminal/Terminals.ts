@@ -767,14 +767,19 @@ export const makeTerminalsWith = (options: TerminalsOptions) =>
       Stream.callback<TerminalItem, NotFound>((queue) =>
         Effect.gen(function* () {
           const live = yield* lookup(id);
+          // Flush pending PTY bytes first so pre-attach output lands in the replay snapshot.
+          flush(live);
           // Synchronous: no output can slip between the replay and the subscription.
           const replay = live.scrollback.snapshot();
 
-          if (replay.byteLength > 0 || live.shellIntegrationNonce !== undefined)
-            Queue.offerUnsafe(
-              queue,
-              TerminalItem.cases.Output.make({ data: replay, ...shellIntegrationOf(live) })
-            );
+          Queue.offerUnsafe(
+            queue,
+            TerminalItem.cases.Output.make({
+              data: replay,
+              ...shellIntegrationOf(live),
+              replayBytes: replay.byteLength,
+            })
+          );
 
           if (live.exit !== null) {
             Queue.offerUnsafe(queue, TerminalItem.cases.Exit.make({ code: live.exit.code }));

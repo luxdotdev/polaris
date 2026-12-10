@@ -577,7 +577,12 @@ export type RequestOutput<M extends RequestMethod> = RequestOutputs[M];
 // ── Subscriptions ───────────────────────────────────────────────────────────
 
 export type TerminalItem =
-  | { readonly _tag: "Output"; readonly data: Uint8Array; readonly shellIntegrationNonce?: string }
+  | {
+      readonly _tag: "Output";
+      readonly data: Uint8Array;
+      readonly shellIntegrationNonce?: string;
+      readonly replayBytes?: number;
+    }
   | { readonly _tag: "Exit"; readonly code: number | null };
 
 export interface SubscriptionItems
