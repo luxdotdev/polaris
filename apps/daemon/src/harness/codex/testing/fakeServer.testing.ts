@@ -272,14 +272,17 @@ export const createFakeServer = (): FakeServer => {
       }
 
       if (method === "turn/start") {
-        const codexTurnId = `ct_${nextCodexTurn++}`;
+        // Like Codex's `start_or_steer_turn`: a busy thread takes the input into its active turn.
+        const active = activeServerTurns({ sentTurnStarts, startedTurns, completedTurns })[0];
+        const codexTurnId = active ?? `ct_${nextCodexTurn++}`;
         const decoded = decodeTurnStartParams(params);
         const model = Option.isSome(decoded) ? (decoded.value.model ?? null) : null;
         const effort = Option.isSome(decoded) ? (decoded.value.effort ?? null) : null;
         const prompt = Option.isSome(decoded) ? (decoded.value.input[0]?.text ?? "") : "";
         const deferred = yield* Deferred.make<RpcPayload, HarnessError>();
         pendingTurnStarts.push({ id: nextRpcId++, codexTurnId, prompt, model, effort, deferred });
-        sentTurnStarts.push({ codexTurnId, prompt, model, effort });
+
+        if (active === undefined) sentTurnStarts.push({ codexTurnId, prompt, model, effort });
 
         return yield* Deferred.await(deferred);
       }
