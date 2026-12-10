@@ -2,7 +2,14 @@ import { expect, test } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { Effect, Queue, Stream } from "effect";
-import { encodeBlob, encodeBlobFrame, encodeJsonFrame, type Frame, FrameDecoder } from "./frame.ts";
+import {
+  EAGER_FRAME_BYTES,
+  encodeBlob,
+  encodeBlobFrame,
+  encodeJsonFrame,
+  type Frame,
+  FrameDecoder,
+} from "./frame.ts";
 import { makeWire } from "./wire.ts";
 
 const textGen = gen.stringOf(gen.constantFrom("a", "1", "{", "}", "\n", "é", "😀", '"'), {
@@ -176,22 +183,75 @@ test("wire-incoming-blob-buffer-is-not-aliased", async () => {
   expect(got, "wire-blob-unchanged").toEqual(new Uint8Array(16).fill(0x2a));
 });
 
-// A frame over one blob chunk is gathered piece by piece, each piece copied as it arrives.
-test("split-frame-over-a-blob-chunk-decodes-and-is-not-aliased", () => {
-  const text = "x".repeat(1024 * 1024);
-  const bytes = encodeJsonFrame(text);
+/** `bytes` as a Node Buffer viewing the middle of a much larger store, as socket reads arrive. */
+const inLargeBuffer = (bytes: Uint8Array): Buffer => {
+  const store = new ArrayBuffer(bytes.byteLength + 2 * 1024 * 1024);
+  const view = Buffer.from(store, 1024 * 1024, bytes.byteLength);
+  view.set(bytes);
+
+  return view;
+};
+
+const onlyBlob = (frames: ReadonlyArray<Frame>): Extract<Frame, { kind: "blob" }> => {
+  const [frame] = frames;
+
+  if (frames.length !== 1 || frame?.kind !== "blob") throw new Error("expected one blob frame");
+
+  return frame;
+};
+
+// ENG-1478: a Buffer's own `slice` is a view, so a blob frame inside one must still be copied out.
+test("a blob frame inside a large Node Buffer is copied out and keeps none of its store", () => {
+  const payload = new Uint8Array(64).fill(0x2a);
+  const chunk = inLargeBuffer(encodeBlobFrame("b", payload, true));
+  const frame = onlyBlob(new FrameDecoder().push(chunk));
+  chunk.fill(0xff);
+
+  expect(frame.bytes, "buffer-blob-unchanged").toEqual(payload);
+  expect(frame.bytes.buffer.byteLength, "buffer-blob-owns-exact-store").toBe(payload.byteLength);
+});
+
+// ENG-1478: a header alone reserves one eager buffer; past it the frame moves once to its own size.
+test("a split frame reserves one eager buffer, then exactly its own size", () => {
+  const payload = Uint8Array.from({ length: 1024 * 1024 }, (_, i) => i % 251);
+  const bytes = encodeBlobFrame("b", payload, true);
   const decoder = new FrameDecoder();
-  const cuts = [3, 300_000, 700_000, bytes.byteLength];
+  const reserved: Array<number> = [];
   const frames: Array<Frame> = [];
+  const cuts = [5, 64 * 1024, EAGER_FRAME_BYTES, EAGER_FRAME_BYTES + 1, 700_000, bytes.byteLength];
   let from = 0;
 
   for (const cut of cuts) {
-    const chunk = bytes.slice(from, cut);
+    const chunk = inLargeBuffer(bytes.subarray(from, cut));
     frames.push(...decoder.push(chunk));
     chunk.fill(0xff);
+    reserved.push(decoder.reservedBytes);
     from = cut;
   }
 
-  expect(frames, "large-split-frame").toEqual([{ kind: "json", text }]);
-  expect(decoder.pendingBytes, "large-no-pending-bytes").toBe(0);
+  const frame = onlyBlob(frames);
+  expect(reserved, "split-frame-reservations").toEqual([
+    EAGER_FRAME_BYTES,
+    EAGER_FRAME_BYTES,
+    EAGER_FRAME_BYTES,
+    bytes.byteLength,
+    bytes.byteLength,
+    0,
+  ]);
+  expect(frame.bytes, "split-frame-bytes").toEqual(payload);
+  expect(frame.bytes.buffer.byteLength, "split-frame-owns-its-store").toBe(bytes.byteLength);
+  expect(decoder.pendingBytes, "split-no-pending-bytes").toBe(0);
+});
+
+// A frame no larger than the eager buffer is gathered in a buffer of exactly its size.
+test("a small split frame reserves exactly its own size", () => {
+  const bytes = encodeJsonFrame("x".repeat(1000));
+  const decoder = new FrameDecoder();
+  expect(decoder.push(bytes.subarray(0, 2)), "small-head").toEqual([]);
+  expect(decoder.reservedBytes, "small-before-length").toBe(0);
+  expect(decoder.push(bytes.subarray(2, 600)), "small-middle").toEqual([]);
+  expect(decoder.reservedBytes, "small-reserved").toBe(bytes.byteLength);
+  expect(decoder.push(bytes.subarray(600)), "small-whole").toEqual([
+    { kind: "json", text: "x".repeat(1000) },
+  ]);
 });

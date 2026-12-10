@@ -54,3 +54,20 @@ test("JSON that is not a CDP message is refused at the boundary", () => {
     result: { ok: true },
   });
 });
+
+test("a message split across Node Buffers survives the transport reusing them", () => {
+  const bytes = encodeCdpMessage({ id: 7, method: "Runtime.evaluate", params: { x: "é😀" } });
+  const decoder = new CdpMessageDecoder();
+  const cuts = [0, 5, 31, 33, bytes.length];
+  const messages = [];
+
+  for (let i = 1; i < cuts.length; i++) {
+    const store = new ArrayBuffer(4096);
+    const chunk = Buffer.from(store, 1024, cuts[i]! - cuts[i - 1]!);
+    chunk.set(bytes.subarray(cuts[i - 1], cuts[i]));
+    messages.push(...decoder.feed(chunk));
+    chunk.fill(0xff);
+  }
+
+  expect(messages).toEqual([{ id: 7, method: "Runtime.evaluate", params: { x: "é😀" } }]);
+});
