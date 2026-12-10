@@ -7,13 +7,21 @@ import {
   type SpecRegistry,
   type Suggestion,
 } from "@polaris/command-completion";
+import {
+  applyShellAcceptRequest,
+  decodeShellAcceptRequest,
+  SHELL_ACCEPT_INTRODUCER,
+  type ShellAcceptRequest,
+} from "@polaris/protocol";
 import type { PromptReading } from "../prompt/index.ts";
 import { createCompletion, GENERATOR_DEBOUNCE_MS } from "./controller.ts";
-import { acceptInput, BACKSPACE, codePointLength, utf16Index, wordIsSelection } from "./text.ts";
+import { acceptRequestsOf, codePointLength, utf16Index, wordIsSelection } from "./text.ts";
 
 beforeAll(async () => {
   await preloadSpec("git");
 });
+
+const NONCE = "0123456789abcdef0123456789abcdef";
 
 interface Timer {
   readonly at: number;
@@ -21,12 +29,17 @@ interface Timer {
   cancelled: boolean;
 }
 
-/** A Terminal's completion over a prompt the test types into, with a clock it advances. */
+/**
+ * A Terminal's completion over a prompt the test types into, with a clock it advances.
+ * By default the Terminal has a nonce and its prompt announced the accept binding.
+ */
 const harness = (
   options: {
     readonly generators?: boolean;
     readonly registry?: SpecRegistry;
     readonly cwd?: string | null;
+    readonly nonce?: string | undefined;
+    readonly announced?: boolean;
   } = {}
 ) => {
   let reading: PromptReading = { atPrompt: true, line: "", cursor: 0, anchor: { col: 0, row: 0 } };
@@ -34,11 +47,13 @@ const harness = (
   const timers: Array<Timer> = [];
   const written: Array<string> = [];
   const generated: Array<GeneratorRequest> = [];
+  const nonce = "nonce" in options ? options.nonce : NONCE;
 
   const completion = createCompletion({
     terminalId: "t1",
     registry: options.registry ?? defaultRegistry,
     reading: () => reading,
+    nonce: () => nonce,
     write: (text) => written.push(text),
     frame: (fn) => fn(),
     setTimer: (fn, ms) => {
@@ -65,6 +80,8 @@ const harness = (
   });
   completion.setEnabled(true);
 
+  if (options.announced !== false) completion.announceAccept();
+
   /** The shell drew `line` with the cursor at its end (or at `cursor` code points)… */
   const draw = (line: string, cursor = codePointLength(line)) => {
     reading = { atPrompt: true, line, cursor, anchor: { col: 2 + cursor, row: 3 } };
@@ -80,6 +97,15 @@ const harness = (
   const show = (line: string, cursor = codePointLength(line)) => {
     draw(line, cursor);
     completion.changed();
+  };
+
+  /** A new prompt that announced the binding, as zsh with Shell Integration draws one. */
+  const prompt = () => {
+    completion.promptBoundary("commandStart", true);
+    completion.announceAccept();
+    completion.promptBoundary("promptStart", true);
+    completion.promptBoundary("inputStart", true);
+    show("");
   };
 
   const key = (key: string, type = "keydown", mods: Partial<KeyboardEventInit> = {}) => {
@@ -110,6 +136,16 @@ const harness = (
       else if (!timer.cancelled) timer.fn();
   };
 
+  /** Each write decoded with the Terminal's nonce; a write that isn't a request fails here. */
+  const requests = () =>
+    written.map((bytes) => {
+      const request = decodeShellAcceptRequest(bytes, NONCE);
+
+      if (request === null) throw new Error(`not an accept request: ${JSON.stringify(bytes)}`);
+
+      return request;
+    });
+
   const names = () => completion.view().items.map((i) => i.name);
   const selected = () => completion.view().items[completion.view().selected]?.name;
 
@@ -118,13 +154,22 @@ const harness = (
     draw,
     show,
     leave,
+    prompt,
     key,
     advance,
     written,
+    requests,
     generated,
     names,
     selected,
   };
+};
+
+/** What the shell's line becomes after `request`, from the reference every shell follows. */
+const applied = (request: ShellAcceptRequest, before: string, after = "") => {
+  const line = applyShellAcceptRequest(request, { before, after });
+
+  return line === null ? null : line.before + line.after;
 };
 
 describe("the popup opens itself", () => {
@@ -162,6 +207,187 @@ describe("the popup opens itself", () => {
   });
 });
 
+describe("accepting writes one accept request (ADR 0143)", () => {
+  test("Tab: the request replaces the line before the cursor, with a separator", () => {
+    const h = harness();
+
+    h.show("git che");
+    const { taken, prevented } = h.key("Tab");
+
+    expect(taken && prevented).toBe(true);
+    expect(h.written).toHaveLength(1);
+    expect(h.written[0]?.startsWith(SHELL_ACCEPT_INTRODUCER)).toBe(true);
+    expect(h.requests()).toEqual([
+      { expected: "git che", replacement: "git checkout", separator: true },
+    ]);
+    expect(applied(h.requests()[0]!, "git che")).toBe("git checkout ");
+    expect(h.completion.view().open).toBe(false);
+  });
+
+  test("Enter: the same request, and no carriage return reaches the PTY", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.key("ArrowDown");
+    const second = h.selected();
+
+    expect(h.key("Enter").taken).toBe(true);
+    expect(h.requests()).toEqual([
+      { expected: "git che", replacement: `git ${second}`, separator: true },
+    ]);
+    expect(h.written.join("")).not.toMatch(/[\r\n]/u);
+  });
+
+  test("a click on a row sends that row's request", () => {
+    const h = harness();
+
+    h.show("git che");
+    const third = h.names()[2];
+
+    expect(h.completion.accept(2)).toBe(true);
+    expect(h.requests()).toEqual([
+      { expected: "git che", replacement: `git ${third}`, separator: true },
+    ]);
+  });
+
+  test("the expected text is the prompt as it reads now, not as it was computed", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.draw("git ch");
+    expect(h.completion.accept(0)).toBe(false);
+    expect(h.written).toEqual([]);
+
+    h.completion.accept(0);
+    expect(h.requests()).toEqual([
+      { expected: "git ch", replacement: "git checkout", separator: true },
+    ]);
+  });
+
+  test("a click from an old render cannot insert the new occupant of its row", () => {
+    const h = harness();
+    h.show("git che");
+    const rendered = h.completion.view();
+    h.show("git sta");
+    h.completion.accept(0, rendered);
+    expect(h.written).toEqual([]);
+    expect(h.key("Tab").taken).toBe(true);
+  });
+
+  test("a line too long for one request narrows the expected text to the word", () => {
+    const h = harness();
+    const line = `echo ${"x".repeat(600)}; git che`;
+
+    h.show(line);
+    expect(h.key("Tab").taken).toBe(true);
+    expect(h.requests()).toEqual([{ expected: "che", replacement: "checkout", separator: true }]);
+  });
+});
+
+describe("the window for accept requests", () => {
+  const legacyKeys = (h: ReturnType<typeof harness>) => {
+    expect(h.completion.view().keys).toBe("none");
+    expect(h.key("Tab").taken).toBe(false);
+    h.show("git che");
+    expect(h.completion.accept(0)).toBe(false);
+    expect(h.written).toEqual([]);
+  };
+
+  test("without a nonce (an older Daemon) the popup shows; Tab, Enter and a click do nothing", () => {
+    const h = harness({ nonce: undefined });
+
+    h.show("git che");
+    expect(h.completion.view().open).toBe(true);
+    expect(h.key("Enter").taken).toBe(false);
+    legacyKeys(h);
+  });
+
+  test("a prompt that didn't announce the binding passes Tab and Enter to the shell", () => {
+    const h = harness({ announced: false });
+
+    h.show("git che");
+    expect(h.completion.view().open).toBe(true);
+    legacyKeys(h);
+  });
+
+  test("an authenticated 133;C closes the popup and the window until the next announcement", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.promptBoundary("commandStart", true);
+    expect(h.completion.view().open).toBe(false);
+    h.completion.promptBoundary("inputStart", true);
+    h.show("git che");
+    legacyKeys(h);
+
+    h.prompt();
+    h.show("git che");
+    expect(h.key("Tab").taken).toBe(true);
+    expect(h.requests()).toHaveLength(1);
+  });
+
+  test("an unauthenticated 133;C closes them too", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.promptBoundary("commandStart");
+    expect(h.completion.view().open).toBe(false);
+    h.completion.promptBoundary("inputStart", true);
+    h.show("git che");
+    legacyKeys(h);
+  });
+
+  test("an Enter that goes to the shell closes the popup and the window", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.noteInput("\r");
+    expect(h.completion.view().open).toBe(false);
+    // The same prompt redrawn without a new announcement, e.g. a continuation line.
+    h.completion.promptBoundary("inputStart", true);
+    h.show("git che");
+    legacyKeys(h);
+  });
+
+  test("a paste holding a newline counts as an Enter", () => {
+    const h = harness();
+
+    h.show("git che");
+    h.completion.noteInput("ls\ngit che");
+    h.completion.promptBoundary("inputStart", true);
+    h.show("git che");
+    legacyKeys(h);
+  });
+
+  test("an announcement replayed after a reattach doesn't count until the replay is parsed", () => {
+    let live = false;
+
+    const completion = createCompletion({
+      terminalId: "t1",
+      reading: () => ({ atPrompt: true, line: "git che", cursor: 7, anchor: { col: 9, row: 0 } }),
+      nonce: () => NONCE,
+      canStartPrompt: () => live,
+      write: () => {
+        throw new Error("no request may be written");
+      },
+      frame: (fn) => fn(),
+      setTimer: () => () => undefined,
+    });
+
+    completion.setEnabled(true);
+    completion.suspend();
+    completion.announceAccept();
+    completion.promptBoundary("inputStart", true);
+    completion.changed();
+    expect(completion.view().open).toBe(true);
+    expect(completion.accept(0)).toBe(false);
+
+    live = true;
+    completion.announceAccept();
+    expect(completion.view().keys).toBe("tabOrEnter");
+  });
+});
+
 describe("keys (ADR 0143)", () => {
   test("↓ and ↑ move through the list, wrapping at its ends", () => {
     const h = harness();
@@ -175,29 +401,6 @@ describe("keys (ADR 0143)", () => {
     h.key("ArrowUp");
     expect(h.selected()).toBe(names.at(-1));
     expect(h.written).toEqual([]);
-  });
-
-  test("Tab inserts the selection without running it: backspaces, then the text", () => {
-    const h = harness();
-
-    h.show("git che");
-    const { taken, prevented } = h.key("Tab");
-
-    expect(taken && prevented).toBe(true);
-    expect(h.written).toEqual([`${BACKSPACE.repeat(3)}checkout `]);
-    expect(h.completion.view().open).toBe(false);
-  });
-
-  test("Enter inserts the selection when the typed word differs from it", () => {
-    const h = harness();
-
-    h.show("git che");
-    h.key("ArrowDown");
-    const second = h.selected();
-
-    expect(h.key("Enter").taken).toBe(true);
-    expect(h.written).toEqual([`${BACKSPACE.repeat(3)}${second} `]);
-    expect(h.written.join("")).not.toContain("\r");
   });
 
   test("Enter goes to the shell when the word already equals the selection", () => {
@@ -265,72 +468,6 @@ describe("keys (ADR 0143)", () => {
     expect(h.key("ArrowDown", "keyup").taken).toBe(false);
   });
 
-  test("typing the shell hasn't echoed yet sends Tab and Enter to the shell, however long", () => {
-    const h = harness();
-
-    h.show("git che");
-    h.completion.noteInput("c");
-    h.advance(5000);
-
-    expect(h.key("ArrowDown").taken).toBe(true);
-    expect(h.key("Tab").taken).toBe(false);
-    expect(h.key("Enter").taken).toBe(false);
-    expect(h.written).toEqual([]);
-
-    h.show("git chec");
-    expect(h.key("Tab").taken).toBe(true);
-    expect(h.written).toEqual([`${BACKSPACE.repeat(4)}checkout `]);
-  });
-
-  test("a click on a row doesn't edit a line the shell hasn't echoed", () => {
-    const h = harness();
-
-    h.show("git che");
-    h.completion.noteInput("c");
-    h.advance(5000);
-    h.completion.accept(0);
-
-    expect(h.written).toEqual([]);
-  });
-
-  test("a click doesn't edit when the prompt now reads differently; it recomputes", () => {
-    const h = harness();
-
-    h.show("git che");
-    h.draw("git ch");
-    h.completion.accept(0);
-
-    expect(h.written).toEqual([]);
-    expect(h.completion.view().open).toBe(true);
-
-    h.completion.accept(0);
-    expect(h.written).toEqual([`${BACKSPACE.repeat(2)}checkout `]);
-  });
-
-  test("a click from an old render cannot insert the new occupant of its row", () => {
-    const h = harness();
-    h.show("git che");
-    const rendered = h.completion.view();
-    h.show("git sta");
-    h.completion.accept(0, rendered);
-    expect(h.written).toEqual([]);
-    expect(h.key("Tab").taken).toBe(true);
-  });
-
-  test("a held Enter that inserted never repeats into the shell", () => {
-    const h = harness();
-
-    h.show("git che");
-
-    expect(h.key("Enter").taken).toBe(true);
-
-    h.show("git checkout ");
-
-    expect(h.key("Enter", "keydown", { repeat: true }).taken).toBe(true);
-    expect(h.key("Enter", "keyup").taken).toBe(true);
-    expect(h.key("Enter").taken).toBe(false);
-  });
-
   test("a held Enter that inserted stays held through other keys until its own keyup", () => {
     const h = harness();
 
@@ -344,6 +481,7 @@ describe("keys (ADR 0143)", () => {
     expect(h.key("Enter", "keydown", { repeat: true }).taken).toBe(true);
     expect(h.key("Enter", "keyup").taken).toBe(true);
     expect(h.key("Enter").taken).toBe(false);
+    expect(h.written).toHaveLength(1);
   });
 
   test("a held Esc that closed stays held through other keys until its own keyup", () => {
@@ -356,148 +494,6 @@ describe("keys (ADR 0143)", () => {
     expect(h.key("Escape", "keyup").taken).toBe(true);
   });
 
-  /** Two keys typed; the shell has echoed only the first. */
-  const partlyEchoed = () => {
-    const h = harness();
-
-    h.show("git che");
-    h.completion.noteInput("c");
-    h.completion.noteInput("k");
-    h.show("git chec");
-
-    return h;
-  };
-
-  test("Tab doesn't edit while one of two typed keys is still unechoed", () => {
-    const h = partlyEchoed();
-
-    expect(h.key("Tab").taken).toBe(false);
-    expect(h.written).toEqual([]);
-
-    h.show("git check");
-    expect(h.key("Tab").taken).toBe(true);
-    expect(h.written).toEqual([`${BACKSPACE.repeat(5)}checkout `]);
-  });
-
-  test("a click doesn't edit while one of two typed keys is still unechoed", () => {
-    const h = partlyEchoed();
-
-    h.completion.accept(0);
-    expect(h.written).toEqual([]);
-
-    h.show("git check");
-    h.completion.accept(0);
-    expect(h.written).toEqual([`${BACKSPACE.repeat(5)}checkout `]);
-  });
-
-  test("a redraw already visible when a key is sent cannot acknowledge that key", () => {
-    const h = harness();
-    h.show("git che");
-    h.draw("git chec");
-    h.completion.noteInput("c");
-    h.show("git chec");
-    h.completion.accept(0);
-    expect(h.written).toEqual([]);
-  });
-
-  test("a repeated echo prefix cannot prove the c/k/Backspace suffix was consumed", () => {
-    const h = harness();
-
-    h.show("git che");
-
-    for (const key of ["c", "k", BACKSPACE]) h.completion.noteInput(key);
-    h.show("git chec");
-    h.completion.accept(0);
-    expect(h.written).toEqual([]);
-    expect(h.key("Tab").taken).toBe(false);
-  });
-
-  test("a delayed redraw of the old screen cannot witness a fresh key after suspension", () => {
-    const h = harness();
-    h.show("git che");
-    h.completion.noteInput("k");
-    h.completion.suspend();
-    h.completion.promptBoundary("inputStart", true);
-    h.show("git ch");
-    h.completion.noteKeystroke();
-    h.completion.noteInput("e");
-    h.show("git che");
-    expect(h.key("Tab").taken).toBe(false);
-    expect(h.written).toEqual([]);
-  });
-
-  test("a whole command between paints invalidates the old prompt and its pending input", () => {
-    const h = harness();
-
-    h.show("git che");
-    h.completion.noteInput("\r");
-
-    for (const mark of ["commandStart", "promptStart", "inputStart"] as const)
-      h.completion.promptBoundary(mark, true);
-    h.show("git che");
-    expect(h.key("Tab").taken).toBe(true);
-    expect(h.written).toEqual([`${BACKSPACE.repeat(3)}checkout `]);
-  });
-
-  test("a redraw in between doesn't count as the echo of the keys typed", () => {
-    const h = harness();
-
-    h.show("git che");
-    h.completion.noteInput("c");
-    h.completion.noteInput("k");
-    h.show("");
-    h.show("git chec");
-
-    expect(h.key("Tab").taken).toBe(false);
-  });
-
-  test("an insert, then typing before the shell echoes it, is followed exactly", () => {
-    const h = harness();
-
-    h.show("git che");
-    expect(h.key("Tab").taken).toBe(true);
-    h.key("Tab", "keyup");
-    h.completion.noteInput("-");
-    h.completion.noteInput("-");
-    h.show("git checkout -");
-    expect(h.completion.view().open).toBe(true);
-    h.completion.accept(0);
-    expect(h.written).toHaveLength(1);
-
-    h.show("git checkout --");
-    expect(h.key("Tab").taken).toBe(true);
-    expect(h.written).toHaveLength(2);
-  });
-
-  test("a control key echoed in the same frame as the next keystroke doesn't wedge the popup", () => {
-    const h = harness();
-
-    h.show("git checkoutX");
-    h.completion.noteInput("\u0015");
-    h.completion.noteInput("g");
-    h.show("g");
-
-    for (const char of "it che") h.completion.noteInput(char);
-    h.show("git che");
-
-    expect(h.key("Tab").taken).toBe(true);
-    expect(h.written).toEqual([`${BACKSPACE.repeat(3)}checkout `]);
-  });
-
-  test("a prompt without a submitted line cannot retire a key the shell never echoed", () => {
-    const h = harness();
-
-    h.show("git che");
-    h.completion.noteInput("(");
-    h.show("git che()");
-    h.completion.promptBoundary("commandStart", true);
-    h.leave();
-    h.completion.promptBoundary("inputStart", true);
-    h.show("git che");
-
-    expect(h.key("Tab").taken).toBe(false);
-  });
-
   test("mid-word, nothing is offered: accepting would leave the rest of the word", () => {
     const h = harness();
 
@@ -507,6 +503,35 @@ describe("keys (ADR 0143)", () => {
     expect(h.key("Tab").taken).toBe(false);
     expect(h.written).toEqual([]);
   });
+});
+
+/**
+ * RE6's scenarios: the screen and the shell's line disagree. The Desktop App writes only
+ * accept requests, and the shell (by the reference rules) edits only when its line matches.
+ */
+describe("a screen out of step with the shell never yields a Desktop-computed edit", () => {
+  const scenarios = [
+    // ↑ recalled a longer command the screen hasn't redrawn yet.
+    { name: "↑ history recall", screen: "git che", shell: "git cherry-pick main" },
+    // Tab went to the shell (popup closed) and zsh expanded the word.
+    { name: "the shell's own Tab", screen: "git che", shell: "git checkout " },
+    // Ctrl+Y yanked text the screen doesn't show yet.
+    { name: "Ctrl+Y yank", screen: "git che", shell: "git cheap-trick" },
+    // A reattached Terminal whose typeahead reached the shell but not the replay.
+    { name: "reattach with typeahead", screen: "git che", shell: "git chek" },
+  ];
+
+  for (const { name, screen, shell } of scenarios)
+    test(name, () => {
+      const h = harness();
+
+      h.show(screen);
+      h.key("Tab");
+      h.completion.accept(0);
+
+      for (const request of h.requests()) expect(applied(request, shell)).toBeNull();
+      expect(h.requests().length).toBeGreaterThan(0);
+    });
 });
 
 describe("lazy specs", () => {
@@ -634,23 +659,23 @@ describe("text", () => {
   });
 
   test("a word inside an open quote gets no separator", () => {
-    expect(acceptInput('ls "no"', 6, suggestion("notes.txt", 4, 6))).toBe(
-      `${BACKSPACE.repeat(2)}notes.txt`
-    );
-    expect(acceptInput("ls no", 5, suggestion("notes.txt", 3, 5))).toBe(
-      `${BACKSPACE.repeat(2)}notes.txt `
-    );
+    expect(acceptRequestsOf('ls "no', 6, suggestion("notes.txt", 4, 6))[0]).toEqual({
+      expected: 'ls "no',
+      replacement: 'ls "notes.txt',
+      separator: false,
+    });
+    expect(acceptRequestsOf("ls no", 5, suggestion("notes.txt", 3, 5))[0]?.separator).toBe(true);
+  });
+
+  test("an empty word's narrow request reaches back one code point, past an emoji", () => {
+    expect(acceptRequestsOf("cat 🚀", 6, suggestion("x", 6, 6)).at(-1)).toEqual({
+      expected: "🚀",
+      replacement: "🚀x",
+      separator: true,
+    });
   });
 
   test("the reader's code-point cursor maps to UTF-16 past an emoji", () => {
     expect(utf16Index("echo 🚀x", 7)).toBe(8);
-  });
-
-  test("accepting erases one backspace per code point typed", () => {
-    const line = "cat 🚀";
-
-    const input = acceptInput(line, line.length, suggestion("🚀.txt", 4, line.length));
-
-    expect(input).toBe(`${BACKSPACE}🚀.txt `);
   });
 });

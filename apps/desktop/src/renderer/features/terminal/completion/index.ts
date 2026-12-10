@@ -3,7 +3,14 @@
  * the surface configures it, and the popup renders its view.
  */
 import type { GeneratorRequest, RunGenerator } from "@polaris/command-completion";
-import { authenticateShellPayload, SHELL_PROMPT_OSC, type TerminalId } from "@polaris/protocol";
+import {
+  announcesShellAccept,
+  authenticateShellPayload,
+  SHELL_BUFFER_OSC,
+  SHELL_PROMPT_MARKS,
+  SHELL_PROMPT_OSC,
+  type TerminalId,
+} from "@polaris/protocol";
 import type { Terminal } from "@xterm/xterm";
 import { useCallback, useSyncExternalStore } from "react";
 import { polaris } from "../../bridge.ts";
@@ -11,7 +18,6 @@ import { settingsStore } from "../../settings/store.ts";
 import { parsePromptMark } from "../prompt/parse.ts";
 import { promptReadingOf } from "../prompt/index.ts";
 import { closedView, createCompletion, type Completion, type PopupView } from "./controller.ts";
-import type { PromptRecovery } from "./recovery.ts";
 import { trackCwd, type CwdTracker } from "./cwd.ts";
 
 export type { PopupView } from "./controller.ts";
@@ -58,12 +64,10 @@ export const attachCompletion = (
   write: (text: string) => void,
   {
     heldKeys,
-    recovery,
     hostName,
     canStartPrompt,
   }: {
     heldKeys: Set<string>;
-    recovery: PromptRecovery;
     hostName: () => string | null;
     canStartPrompt: () => boolean;
   }
@@ -74,8 +78,8 @@ export const attachCompletion = (
   const completion = createCompletion({
     terminalId,
     heldKeys,
-    recovery,
-    canStartPrompt: () => nonce !== undefined && canStartPrompt(),
+    nonce: () => nonce,
+    canStartPrompt,
     reading: () => promptReadingOf(hostKey, terminalId),
     write,
     frame: (fn) => requestAnimationFrame(fn),
@@ -109,6 +113,16 @@ export const attachCompletion = (
 
       if (mark !== null && mark !== "commandEnd")
         completion.promptBoundary(mark, nonce !== undefined);
+      // A forged C still closes the popup and the accept window; it can't open either.
+      else if (payload === null && data.split(";", 1)[0] === SHELL_PROMPT_MARKS.commandStart)
+        completion.promptBoundary("commandStart");
+
+      return false;
+    }),
+    term.parser.registerOscHandler(SHELL_BUFFER_OSC, (data) => {
+      const payload = authenticateShellPayload(data, nonce);
+
+      if (payload !== null && announcesShellAccept(payload)) completion.announceAccept();
 
       return false;
     }),

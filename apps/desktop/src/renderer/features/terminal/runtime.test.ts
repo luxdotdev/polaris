@@ -9,6 +9,11 @@ import type {
 } from "../../../shared/api.ts";
 import { setClientPlatform } from "../../../shared/platform.ts";
 import { standInBridge } from "../bridge.ts";
+import {
+  applyShellAcceptRequest,
+  decodeShellAcceptRequest,
+  SHELL_ACCEPT_INTRODUCER,
+} from "@polaris/protocol";
 import { completionOf, configureCompletion } from "./completion/index.ts";
 import { loaded } from "./loaded.ts";
 import {
@@ -90,11 +95,35 @@ const nonce = "0123456789abcdef0123456789abcdef";
 
 const commandStart = `\x1b]133;C;polaris-nonce=${nonce}\x07`;
 
-const shellPrompt = (line: string, authenticated: boolean) => {
+/** A prompt reading `line`; an authenticated one also announces the shell's accept binding. */
+const shellPrompt = (line: string, authenticated: boolean, announced = authenticated) => {
   const suffix = authenticated ? `;polaris-nonce=${nonce}` : "";
   const osc = (type: number, data: string) => `\x1b]${type};${data}${suffix}\x07`;
+  const announcement = announced ? osc(6973, "accept;1") : "";
 
-  return `${osc(7, "file:///fixture/subdir")}${osc(133, "A")}$ ${osc(133, "B")}${line}`;
+  return `${osc(7, "file:///fixture/subdir")}${announcement}${osc(133, "A")}$ ${osc(133, "B")}${line}`;
+};
+
+/**
+ * After the user's own `keys`, the Desktop wrote only accept requests, and the shell holding
+ * `shellLine` would drop each one (ADR 0143): no edit the Desktop worked out reaches the line.
+ */
+const expectNoEditOf = (bytes: string, keys: string, shellLine: string) => {
+  expect(bytes.startsWith(keys)).toBe(true);
+
+  const requests = bytes
+    .slice(keys.length)
+    .split(SHELL_ACCEPT_INTRODUCER)
+    .slice(1)
+    .map((body) => decodeShellAcceptRequest(SHELL_ACCEPT_INTRODUCER + body, nonce));
+
+  expect(bytes.slice(keys.length)).toStartWith(SHELL_ACCEPT_INTRODUCER);
+  expect(requests).not.toContain(null);
+
+  for (const request of requests)
+    expect(
+      request && applyShellAcceptRequest(request, { before: shellLine, after: "" })
+    ).toBeNull();
 };
 
 const mountCompletion = (id: string) => {
@@ -271,6 +300,52 @@ describe("Shell Integration", () => {
   });
 });
 
+describe("accept requests", () => {
+  const open = (id: string) => completionOf("host", id)?.view().open === true;
+
+  const ready = async (id: string) => {
+    const { container } = mount("host", id);
+    output(latestFeed(id), shellPrompt("git che", true), nonce);
+    await until(() => open(id) && completionOf("host", id)?.view().keys === "tabOrEnter", "ready");
+
+    return container;
+  };
+
+  test("Tab at an announced prompt writes one accept request to the PTY and nothing else", async () => {
+    const container = await ready("t-accept-tab");
+
+    press(container, { key: "Tab", keyCode: 9 });
+    expect(typed("t-accept-tab").map((bytes) => decodeShellAcceptRequest(bytes, nonce))).toEqual([
+      { expected: "git che", replacement: "git checkout", separator: true },
+    ]);
+  });
+
+  test("a 133;C printed without the nonce closes the popup, and Tab then goes to the shell", async () => {
+    const id = "t-accept-forged-c";
+    const container = await ready(id);
+
+    output(latestFeed(id), "\x1b]133;C\x07");
+    await until(() => !open(id), "the popup closed");
+    // The next prompt doesn't announce the binding, so only the forged C ended the window.
+    output(latestFeed(id), `\r\n${shellPrompt("git che", true, false)}`);
+    await until(() => open(id), "the popup again");
+    press(container, { key: "Tab", keyCode: 9 });
+    expect(typed(id)).toEqual(["\t"]);
+  });
+
+  test("an Enter that goes to the shell closes the popup", async () => {
+    const id = "t-accept-enter";
+    const container = await ready(id);
+
+    press(container, { key: "Escape", keyCode: 27 });
+    output(latestFeed(id), "c");
+    await until(() => open(id), "the popup on git chec");
+    press(container, { key: "Enter", keyCode: 13, ctrlKey: true });
+    await until(() => typed(id).includes("\r"), "Enter reaches the shell");
+    expect(open(id)).toBe(false);
+  });
+});
+
 describe("input", () => {
   test("typeahead after Ctrl+C is not lost when the first redraw shows only a prefix", async () => {
     const id = "t-review-interrupt-typeahead";
@@ -286,7 +361,7 @@ describe("input", () => {
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     press(container, { key: "Tab", keyCode: 9 });
-    expect(typed(id).join("")).toBe("\x03git chek\t");
+    expectNoEditOf(typed(id).join(""), "\x03git chek", "git chek");
   });
 
   test("keystrokes reach the PTY in order, batched behind the request in flight", async () => {
@@ -366,80 +441,6 @@ describe("reattaching", () => {
     await nextFrame();
   }
 
-  const cycle = (label: string) => `\r\n${commandStart}${label}\r\n${shellPrompt("", true)}`;
-
-  for (const delivery of ["drained live", "replay only", "live before reply"] as const) {
-    test(`fresh submitted commands recover after ${delivery}`, async () => {
-      const id = "t-proof-" + delivery;
-      const { container } = mount("host", id);
-      const first = latestFeed(id);
-      output(first, shellPrompt("git che", true), nonce);
-      await until(() => completionOf("host", id)?.view().open === true, "initial completion");
-
-      const submit = async (text: string) => {
-        const before = typed(id).join("");
-        type(container, text);
-        press(container, { key: "Enter", keyCode: 13 });
-        await until(() => typed(id).join("") === before + text + "\r", text + " delivered to Host");
-      };
-
-      if (delivery === "replay only") await submit("a");
-      first.listener.end?.(dropped);
-      reattachDropped("host");
-      const next = latestFeed(id);
-      output(
-        next,
-        "old scrollback" + (delivery === "replay only" ? cycle("first done") : "\r\n"),
-        nonce
-      );
-      await parsedOutput(id, "old scrollback");
-
-      if (delivery === "live before reply") {
-        type(container, "a");
-        await until(() => typed(id).join("") === "a", "command reaches Host");
-        await nextFrame();
-        let finish = () => {};
-
-        inFlight = new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-        press(container, { key: "Enter", keyCode: 13 });
-        expect(typed(id).join("")).toBe("a\r");
-        output(next, cycle("first done"));
-        await parsedOutput(id, "first done");
-        inFlight = null;
-        finish();
-        await nextFrame();
-      } else if (delivery === "drained live") {
-        await submit("a");
-        await nextFrame();
-        output(next, cycle("first done"));
-        await parsedOutput(id, "first done");
-      }
-
-      for (const text of ["b", "c", "d"]) {
-        await submit(text);
-        await nextFrame();
-        output(next, cycle(text + " done"));
-        await parsedOutput(id, text + " done");
-      }
-
-      const before = typed(id).join("");
-      type(container, "git che");
-      await until(
-        () => typed(id).join("") === before + "git che",
-        "fresh typing delivered to Host"
-      );
-      output(next, "git che");
-      await parsedOutput(id, "git che");
-      const taken = completionOf("host", id)?.accept(0);
-      expect({ accepted: taken, bytes: typed(id).join("").slice(before.length) }).toEqual({
-        accepted: true,
-        bytes: "git che\x7f\x7f\x7fcheckout ",
-      });
-    });
-  }
-
   const evictHidden = (id: string) => {
     for (let i = 0; i < 4; i++) mount("host", `evict-fill-${i}`).unmount();
     expect(screen(id)).toBeNull();
@@ -464,28 +465,7 @@ describe("reattaching", () => {
     await until(() => typed(id).join("") === "abc", "the ordered input after eviction");
   });
 
-  test.each(["end", "exit"])(
-    "a late %s from the evicted feed cannot forget the replacement's recovery",
-    async (event) => {
-      const id = "t-stale-feed";
-      const original = mount("host", id);
-      const stale = latestFeed(id);
-      original.unmount();
-      evictHidden(id);
-      const replacement = mount("host", id);
-
-      if (event === "end") stale.listener.end?.(null);
-      else stale.listener.items([TerminalOutput.Exit({ code: 0 })]);
-      replacement.unmount();
-      evictHidden(id);
-      mount("host", id);
-      output(latestFeed(id), shellPrompt("git che", true), nonce);
-      await parsedOutput(id, "git che");
-      expect(completionOf("host", id)?.view().open).toBe(false);
-    }
-  );
-
-  test("eviction keeps held keys and suspends completion; closing the evicted terminal forgets both", async () => {
+  test("eviction keeps held keys; closing the evicted terminal forgets them", async () => {
     const id = "t-evicted-key";
     const open = () => completionOf("host", id)?.view().open === true;
     const original = mount("host", id);
@@ -499,7 +479,6 @@ describe("reattaching", () => {
     const replacement = mount("host", id);
     output(latestFeed(id), shellPrompt("git che", true), nonce);
     await parsedOutput(id, "git che");
-    expect(open()).toBe(false);
     press(replacement.container, { ...escape, repeat: true });
     expect(typed(id)).toEqual([]);
     replacement.unmount();
@@ -547,79 +526,9 @@ describe("reattaching", () => {
       output(next, shellPrompt("git che", true));
       await parsedOutput(id, "git che");
       press(replacement.container, { key: "Tab", keyCode: 9 });
-      expect(typed(id).join("")).toBe("git chek\t");
+      expectNoEditOf(typed(id).join(""), "git chek", "git chek");
     }
   );
-
-  test("replayed prompts and live prompts before input drains cannot reenable completion", async () => {
-    const id = "t-replay-barrier";
-    const { container } = mount("host", id);
-    const open = () => completionOf("host", id)?.view().open === true;
-    const first = latestFeed(id);
-    output(first, shellPrompt("git che", true), nonce);
-    await until(open, "initial completion");
-    type(container, "c");
-    first.listener.end?.(dropped);
-    expect(open()).toBe(false);
-    reattachDropped("host");
-    const feed = latestFeed(id);
-
-    const parsed = async (text: string) => {
-      await until(() => screen(id)?.includes(text) === true, text);
-      await new Promise(requestAnimationFrame);
-    };
-
-    output(feed, shellPrompt("git che", true), nonce);
-    await parsed("git che");
-    expect(open()).toBe(false);
-
-    let finish = () => {};
-
-    inFlight = new Promise((resolve) => {
-      finish = resolve;
-    });
-    type(container, "x");
-    output(feed, `\r\n${shellPrompt("git check", true)}`);
-    await parsed("git check");
-    expect(open()).toBe(false);
-    inFlight = null;
-    finish();
-    output(feed, "o");
-    await parsed("git checko");
-    expect(open()).toBe(false);
-    output(feed, `\r\n${shellPrompt("git checkou", false)}`);
-    await parsed("git checkou");
-    expect(open()).toBe(false);
-    output(feed, `\r\n$ \x1b]133;B;polaris-nonce=${nonce}\x07git ch`);
-    await parsed("$ git ch\n");
-    expect(open()).toBe(false);
-
-    press(container, { key: "Enter", keyCode: 13 });
-    await new Promise(requestAnimationFrame);
-    output(feed, `\r\n${commandStart}running next command`);
-    await parsed("running next command");
-    type(container, "git che");
-    await until(() => typed(id).join("") === "cx\rgit che", "post-command-start typeahead");
-    output(feed, `\r\n${shellPrompt("git ch", true)}`);
-    await parsed("running next command\n$ git ch\n");
-    expect(completionOf("host", id)?.accept(0)).toBe(false);
-    output(feed, "e");
-    await parsed("running next command\n$ git che\n");
-    expect(open()).toBe(false);
-
-    press(container, { key: "Enter", keyCode: 13 });
-    await new Promise(requestAnimationFrame);
-    output(feed, `\r\n${commandStart}typeahead submitted\r\n${shellPrompt("", true)}`);
-    await parsed("typeahead submitted\n$");
-    type(container, "git che");
-    output(feed, "git che");
-    await until(
-      () => open() && completionOf("host", id)?.view().keys === "tabOrEnter",
-      "fresh prompt after typeahead submission"
-    );
-    press(container, { key: "Tab", keyCode: 9 });
-    expect(typed(id).join("")).toBe("cx\rgit che\rgit che\x7f\x7f\x7fcheckout ");
-  });
 
   test.each([
     ["Enter", 13, "\r"],
@@ -629,11 +538,15 @@ describe("reattaching", () => {
     const id = `t-held-${key}`;
     const { container } = mount("host", id);
     const feed = latestFeed(id);
-    output(feed, shellPrompt("git che", false));
+    output(feed, shellPrompt("git che", true), nonce);
     await until(() => completionOf("host", id)?.view().open === true, "the completion popup");
     press(container, { key, keyCode });
     const before = typed();
-    expect(before).toEqual(key === "Escape" ? [] : ["\x7f\x7f\x7fcheckout "]);
+    expect(before.map((bytes) => decodeShellAcceptRequest(bytes, nonce))).toEqual(
+      key === "Escape"
+        ? []
+        : [{ expected: "git che", replacement: "git checkout", separator: true }]
+    );
 
     feed.listener.end?.(dropped);
     reattachDropped("host");

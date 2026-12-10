@@ -16,8 +16,8 @@ export interface PopupKeyState {
   readonly open: boolean;
   /** The typed word already equals the selected suggestion. */
   readonly wordIsSelection: boolean;
-  /** Keystrokes went to the shell that the popup's line doesn't show yet. */
-  readonly stale: boolean;
+  /** An accept request can be sent for the selection: the prompt announced the binding. */
+  readonly canAccept: boolean;
 }
 
 export interface KeyLike {
@@ -34,9 +34,9 @@ const PASS: KeyAction = { kind: "pass" };
 const modified = (event: KeyLike) =>
   event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing;
 
-/** Tab or Enter on a stale line would erase the wrong characters, so they go to the shell. */
+/** Without an accept request to send, Tab and Enter go to the shell unchanged. */
 const insertKey = (state: PopupKeyState, enter: boolean): KeyAction => {
-  if (state.stale) return { kind: "closeAndPass" };
+  if (!state.canAccept) return { kind: "closeAndPass" };
 
   if (enter && state.wordIsSelection) return { kind: "closeAndPass" };
 

@@ -17,7 +17,6 @@ import { writeClipboard } from "../clipboard.ts";
 import { clipboardKey } from "./clipboardKeys.ts";
 import { type LinkHint, linkHinter, linkToOpen } from "./links.ts";
 import { loaded } from "./loaded.ts";
-import { createPromptRecovery, type PromptRecovery } from "./completion/recovery.ts";
 import { attachCompletion } from "./completion/index.ts";
 import { registerPromptReader } from "./prompt/index.ts";
 import { applyStatus } from "./store.ts";
@@ -44,7 +43,6 @@ interface TerminalState {
   pending: Array<Uint8Array> | null;
   sending: boolean;
   readonly heldKeys: Set<string>;
-  readonly recovery: PromptRecovery;
 }
 
 interface Instance {
@@ -76,7 +74,7 @@ const instances = new Map<string, Instance>();
 
 const keyOf = (hostKey: string, terminalId: string) => `${hostKey}\u0000${terminalId}`;
 
-/** A hidden terminal can outlive its xterm; its input history must survive that eviction. */
+/** A hidden terminal can outlive its xterm; its input queue and held keys must survive eviction. */
 const terminalStates = new Map<string, TerminalState>();
 
 const terminalStateOf = (hostKey: string, terminalId: string) => {
@@ -91,7 +89,6 @@ const terminalStateOf = (hostKey: string, terminalId: string) => {
     pending: [],
     sending: false,
     heldKeys: new Set<string>(),
-    recovery: createPromptRecovery(),
   };
 
   terminalStates.set(key, state);
@@ -168,7 +165,6 @@ const attach = (inst: Instance) => {
     (text) => send(inst.state, encoder.encode(text)),
     {
       heldKeys: inst.state.heldKeys,
-      recovery: inst.state.recovery,
       hostName: inst.hostName,
       canStartPrompt: () => live && replayParsed,
     }

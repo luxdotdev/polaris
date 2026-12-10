@@ -1,6 +1,7 @@
 /**
  * One Terminal's Command Completion (ADR 0143): reads its prompt at most once a frame,
- * shows spec matches at once, and refines them with Host generators after a pause.
+ * shows spec matches at once, refines them with Host generators after a pause, and asks
+ * the shell to insert the pick with an accept request.
  */
 import {
   complete,
@@ -11,13 +12,12 @@ import {
   type SpecRegistry,
   type Suggestion,
 } from "@polaris/command-completion";
+import { encodeShellAcceptRequest } from "@polaris/protocol";
 import type { PromptReading, ViewportCell } from "../prompt/index.ts";
-import { createPromptRecovery, type PromptRecovery } from "./recovery.ts";
 import { decideKey, insertKeysOf, type InsertKeys, type KeyLike } from "./keys.ts";
 import {
   acceptable,
-  acceptInput,
-  BACKSPACE,
+  acceptRequestsOf,
   codePointLength,
   replacementOf,
   utf16Index,
@@ -28,12 +28,6 @@ import {
 export const GENERATOR_DEBOUNCE_MS = 150;
 
 const MAX_SUGGESTIONS = 50;
-
-const MAX_PENDING = 512;
-
-const opaque = "\0";
-
-const isEnter = (c: string) => c === "\r" || c === "\n";
 
 export interface PopupView {
   readonly open: boolean;
@@ -61,8 +55,10 @@ export interface CompletionDeps {
   readonly frame: (fn: () => void) => void;
   readonly setTimer: (fn: () => void, ms: number) => () => void;
   readonly terminalId: string;
+  /** The Terminal's Shell Integration nonce from the Daemon; undefined on an older Daemon. */
+  readonly nonce?: () => string | undefined;
   readonly heldKeys?: Set<string>;
-  readonly recovery?: PromptRecovery;
+  /** False while a reattached Terminal replays scrollback the Daemon already had. */
   readonly canStartPrompt?: () => boolean;
   readonly registry?: SpecRegistry;
 }
@@ -88,60 +84,7 @@ type KeyEventLike = KeyLike & {
   readonly preventDefault: () => void;
 };
 
-interface Caret {
-  readonly text: string;
-  /** In UTF-16 units. */
-  readonly cursor: number;
-}
-
-const dropLastCodePoint = (text: string) => {
-  const code = text.codePointAt(text.length - 2) ?? 0;
-
-  return text.slice(0, code > 0xffff ? -2 : -1);
-};
-
-const emptyCaret: Caret = { text: "", cursor: 0 };
-
-const sameCaret = (a: Caret, b: Caret) => a.text === b.text && a.cursor === b.cursor;
-
-/** A prediction, not an acknowledgement: only a subsequent matching reading counts. */
-const typed = (from: Caret, char: string): Caret | null => {
-  const before = from.text.slice(0, from.cursor);
-  const after = from.text.slice(from.cursor);
-
-  if (char === "\u0015") return { text: after, cursor: 0 };
-
-  if (char === "\x1b[C" || char === "\x1bOC")
-    return { text: from.text, cursor: from.cursor + utf16Index(after, 1) };
-
-  if (char === "\x1b[D" || char === "\x1bOD")
-    return { text: from.text, cursor: dropLastCodePoint(before).length };
-  const erased = char === BACKSPACE || char === "\b";
-  const code = char.codePointAt(0) ?? 0;
-
-  if (!erased && (code < 0x20 || (code >= 0x7f && code < 0xa0))) return null;
-  const prefix = erased ? dropLastCodePoint(before) : before + char;
-
-  return { text: prefix + after, cursor: prefix.length };
-};
-
-/** Keep the earliest possible echo position, including zero. A later identical caret proves nothing. */
-const confirmedPrefix = (base: Caret, next: Caret, pending: readonly string[]) => {
-  let state = base;
-
-  if (sameCaret(state, next)) return 0;
-
-  for (const [index, char] of pending.entries()) {
-    const prediction = typed(state, char);
-
-    if (prediction === null) break;
-    state = prediction;
-
-    if (sameCaret(state, next)) return index + 1;
-  }
-
-  return 0;
-};
+const submits = (data: string) => data.includes("\r") || data.includes("\n");
 
 /** Whether completion applies: a command is named and part of the current word is typed. */
 const wantsCompletion = (line: string, cursor: number) => {
@@ -162,6 +105,43 @@ const wordAnchor = (line: Line, item: Suggestion | undefined): ViewportCell => {
   return { row: line.cursorCell.row, col: Math.max(0, line.cursorCell.col - back) };
 };
 
+const caretOf = (reading: PromptReading) => ({
+  text: reading.line,
+  cursor: utf16Index(reading.line, reading.cursor),
+});
+
+/**
+ * Who wrote the line since the authenticated prompt (ADR 0143, E5): each change the reading
+ * shows must be paid for by input the user sent, or the line counts as background output.
+ */
+const createAuthorship = () => {
+  let origin: "unknown" | "signedPrompt" | "userInput" = "unknown";
+  let seen: { text: string; cursor: number } | null = null;
+  let credit = 0;
+
+  return {
+    userAuthored: () => origin === "userInput",
+    reset(signed: boolean) {
+      origin = signed ? "signedPrompt" : "unknown";
+      seen = signed ? { text: "", cursor: 0 } : null;
+      credit = 0;
+    },
+    observe(caret: { text: string; cursor: number }) {
+      if (seen !== null && seen.text === caret.text && seen.cursor === caret.cursor) return;
+      seen = caret;
+
+      if (credit > 0) credit--;
+      else origin = "unknown";
+    },
+    keystroke(reading: PromptReading) {
+      if (origin !== "signedPrompt") return;
+      // Text already on the signed prompt before the first key isn't the user's.
+      origin = reading.atPrompt && reading.line === "" ? "userInput" : "unknown";
+    },
+    input: () => credit++,
+  };
+};
+
 export const createCompletion = (deps: CompletionDeps) => {
   const registry = deps.registry ?? defaultRegistry;
   let config: CompletionConfig = { runGenerator: null, cwd: () => null };
@@ -171,20 +151,17 @@ export const createCompletion = (deps: CompletionDeps) => {
   /** Esc or an insert closed the popup on this line; it stays closed until the line changes. */
   let dismissed: string | null = null;
   let generation = 0;
-  /** Input sent to the shell that the line doesn't show yet, oldest first, from `echoBase`. */
-  let pending: Array<string> = [];
-  let echoBase: Caret = emptyCaret;
-  // A signed input start establishes an empty line. Only verified echoes may extend that lineage.
-  let origin: "unknown" | "signedPrompt" | "userInput" = "unknown";
-  let signedInput = false;
-  let keyboard = false;
   let betweenPrompts = false;
   let disposed = false;
-  const recovery = deps.recovery ?? createPromptRecovery();
+  /** The current prompt announced the accept binding, and no Enter or 133;C has followed it. */
+  let acceptReady = false;
+  /** Suspended for a reattach: replayed announcements don't count until the replay is parsed. */
+  let suspended = false;
   let framePending = false;
   let cancelTimer: (() => void) | null = null;
   let inFlight: AbortController | null = null;
   let swallowing: string | null = null;
+  const authorship = createAuthorship();
   /** Keys that inserted or closed: their auto-repeat must not reach the shell until keyup. */
   const held = deps.heldKeys ?? new Set<string>();
   const listeners = new Set<() => void>();
@@ -228,11 +205,28 @@ export const createCompletion = (deps: CompletionDeps) => {
     });
   };
 
+  /** The prompt still reads as `current` did. */
+  const unchanged = (current: Line) => {
+    const reading = deps.reading();
+
+    return (
+      !framePending &&
+      reading.atPrompt &&
+      reading.line === current.text &&
+      utf16Index(reading.line, reading.cursor) === current.cursor
+    );
+  };
+
   const runAsync = (current: Line, ticket: number) => {
     const runGenerator = config.runGenerator;
     const cwd = config.cwd();
 
-    const authorized = () => ticket === generation && origin === "userInput" && fresh();
+    const authorized = () =>
+      !disposed &&
+      enabled &&
+      ticket === generation &&
+      authorship.userAuthored() &&
+      unchanged(current);
 
     if (runGenerator === null || cwd === null || !authorized()) return;
     const controller = new AbortController();
@@ -280,120 +274,42 @@ export const createCompletion = (deps: CompletionDeps) => {
     cancelTimer = deps.setTimer(() => runAsync(current, ticket), GENERATOR_DEBOUNCE_MS);
   };
 
-  const observe = (caret: Caret) => {
-    if (pending.length === 0) {
-      if (!sameCaret(echoBase, caret)) origin = "unknown";
-      echoBase = caret;
-
-      return true;
-    }
-
-    if (sameCaret(echoBase, caret)) return true;
-    const confirmed = confirmedPrefix(echoBase, caret, pending);
-
-    if (confirmed === 0) {
-      origin = "unknown";
-
-      return false;
-    }
-
-    pending = pending.slice(confirmed);
-
-    if (!pending.length) recovery.confirmed();
-    echoBase = caret;
-
-    return true;
-  };
-
-  function confirmRecovery(caret: Caret) {
-    const proof = recovery.observe(caret);
-
-    if (proof === null) return;
-    echoBase = caret;
-    pending = [];
-
-    if (!proof.fromEmpty) origin = "unknown";
-  }
-
-  const sendInput = (data: string) => {
-    const current = deps.reading();
-
-    const caret = current.atPrompt
-      ? { text: current.line, cursor: utf16Index(current.line, current.cursor) }
-      : null;
-
-    const witness = keyboard && signedInput && (deps.canStartPrompt?.() ?? true) ? caret : null;
-    keyboard = false;
-
-    if (caret !== null && recovery.suspended()) confirmRecovery(caret);
-
-    if (recovery.suspended()) {
-      recovery.sent(data, witness);
-
-      return;
-    }
-
-    if (caret !== null) {
-      // Never credit a future keystroke with a redraw that already existed when it was sent.
-      if (!observe(caret)) pending.push(opaque);
-    } else if (pending.length === 0) pending.push(opaque);
-    recovery.sent(data, null);
-    recordPending(data);
-  };
-
-  function recordPending(data: string) {
-    if (pending.length + data.length > MAX_PENDING) {
-      // Large pastes and full-screen programs must not grow an unbounded echo history.
-      pending = pending.some(isEnter) || /[\r\n]/u.test(data) ? [opaque, "\r", opaque] : [opaque];
-    } else if (data.startsWith("\x1b")) pending.push(data);
-    else for (const char of data) pending.push(char);
-
-    if (view.open && view.keys !== insertKeysOf(keyState(view))) publish({ ...view });
-  }
-
-  const promptBoundary = (
-    kind: "commandStart" | "promptStart" | "inputStart",
-    authenticated = false
-  ) => {
-    signedInput = authenticated && kind === "inputStart";
-    keyboard = false;
-    origin = signedInput ? "signedPrompt" : "unknown";
-
-    if (pending.length > 0) {
-      // A mark is not an echo. Transfer the uncertainty to the Terminal's submission ledger.
-      recovery.suspend(echoBase.text);
-      pending = [];
-    }
-
-    betweenPrompts = kind !== "inputStart";
-
-    recovery.mark(kind, authenticated && (deps.canStartPrompt?.() ?? true));
-    echoBase = emptyCaret;
+  const leavePrompt = () => {
+    betweenPrompts = true;
     line = null;
     dismissed = null;
     generation++;
     close();
   };
 
+  /** A 133 mark; `authenticated` when it carried the Terminal's nonce. */
+  const promptBoundary = (
+    kind: "commandStart" | "promptStart" | "inputStart",
+    authenticated = false
+  ) => {
+    // Any C, even one a program printed, closes the window for accept requests (ADR 0143).
+    if (kind === "commandStart") acceptReady = false;
+    authorship.reset(authenticated && kind === "inputStart");
+    leavePrompt();
+    betweenPrompts = kind !== "inputStart";
+  };
+
   const recompute = () => {
     if (disposed) return;
     const reading = deps.reading();
 
-    if (recovery.suspended() && reading.atPrompt && !betweenPrompts)
-      confirmRecovery({ text: reading.line, cursor: utf16Index(reading.line, reading.cursor) });
-
-    if (recovery.suspended() || betweenPrompts || !reading.atPrompt || reading.anchor === null) {
+    if (betweenPrompts || !reading.atPrompt || reading.anchor === null) {
       line = null;
       generation++;
 
       return close();
     }
 
-    const cursor = utf16Index(reading.line, reading.cursor);
-    const same = line !== null && line.text === reading.line && line.cursor === cursor;
+    const caret = caretOf(reading);
+    const same = line !== null && line.text === caret.text && line.cursor === caret.cursor;
 
-    line = { text: reading.line, cursor, cursorCell: reading.anchor };
-    observe(line);
+    line = { ...caret, cursorCell: reading.anchor };
+    authorship.observe(caret);
 
     if (!enabled) return close();
 
@@ -405,7 +321,7 @@ export const createCompletion = (deps: CompletionDeps) => {
 
     if (dismissed !== null && dismissed !== reading.line) dismissed = null;
 
-    if (dismissed !== null || !wantsCompletion(line.text, cursor)) {
+    if (dismissed !== null || !wantsCompletion(line.text, caret.cursor)) {
       generation++;
 
       return close();
@@ -429,47 +345,40 @@ export const createCompletion = (deps: CompletionDeps) => {
     close();
   };
 
-  /**
-   * Whether the suggestions still describe the shell's line: the prompt reads as it did
-   * when they were computed, and it shows every input sent. Fails closed.
-   */
-  const fresh = () => {
-    if (
-      disposed ||
-      !enabled ||
-      recovery.suspended() ||
-      framePending ||
-      betweenPrompts ||
-      line === null ||
-      pending.length > 0
-    )
-      return false;
-    const reading = deps.reading();
+  /** The accept request's bytes for `item`, or null when the prompt can't take one. */
+  const requestFor = (item: Suggestion | undefined) => {
+    const nonce = deps.nonce?.();
 
-    return (
-      reading.anchor !== null &&
-      reading.atPrompt &&
-      reading.line === line.text &&
-      utf16Index(reading.line, reading.cursor) === line.cursor
-    );
+    if (!acceptReady || nonce === undefined || line === null || item === undefined) return null;
+
+    for (const request of acceptRequestsOf(line.text, line.cursor, item)) {
+      const bytes = encodeShellAcceptRequest(request, nonce);
+
+      if (bytes !== null) return bytes;
+    }
+
+    return null;
   };
 
-  /** Inserts the suggestion at `index`; on a stale line it recomputes instead of editing. */
+  /**
+   * Asks the shell to insert the suggestion at `index` (ADR 0143, Accepting): one accept
+   * request and nothing else. Without one to send it does nothing.
+   */
   const accept = (index: number, rendered = view) => {
-    const item = view.items[index];
+    if (line === null || rendered !== view || !view.open) return false;
 
-    if (line === null || item === undefined) return false;
-
-    if (rendered !== view || !fresh()) {
+    if (!unchanged(line)) {
       changed();
 
       return false;
     }
 
-    const input = acceptInput(line.text, line.cursor, item);
+    const bytes = requestFor(view.items[index]);
 
-    sendInput(input);
-    deps.write(input);
+    if (bytes === null) return false;
+    // The shell's redraw of the edit is the user's doing.
+    authorship.input();
+    deps.write(bytes);
     dismiss();
 
     return true;
@@ -489,9 +398,13 @@ export const createCompletion = (deps: CompletionDeps) => {
       open: of.open,
       wordIsSelection:
         line !== null && item !== undefined && wordIsSelection(line.text, line.cursor, item),
-      stale: !fresh(),
+      canAccept: requestFor(item) !== null,
     };
   }
+
+  const refreshKeys = () => {
+    if (view.open && view.keys !== insertKeysOf(keyState(view))) publish({ ...view });
+  };
 
   /** True when the popup took the key, so the terminal must not send it. */
   const handleKey = (event: KeyEventLike): boolean => {
@@ -555,27 +468,38 @@ export const createCompletion = (deps: CompletionDeps) => {
     },
     changed,
     promptBoundary,
+    /** An authenticated `OSC 6973 ; accept ; 1`: this prompt's shell takes accept requests. */
+    announceAccept: () => {
+      if (suspended && !(deps.canStartPrompt?.() ?? true)) return;
+      acceptReady = true;
+      refreshKeys();
+    },
+    /** The feed dropped or the Instance is going: nothing on screen may be trusted. */
     suspend: () => {
-      signedInput = keyboard = false;
-      recovery.suspend(echoBase.text);
-      line = null;
-      generation++;
-      close();
+      suspended = true;
+      acceptReady = false;
+      authorship.reset(false);
+      leavePrompt();
     },
     handleKey,
     select,
     accept,
-    /** The user typed or pasted `data`: the line on screen lags until the shell echoes it. */
-    noteInput: sendInput,
-    noteKeystroke: () => {
-      keyboard = true;
+    /** The user typed or pasted `data`; an Enter in it ends the window for accept requests. */
+    noteInput: (data: string) => {
+      const reading = deps.reading();
 
-      if (origin === "signedPrompt") origin = "userInput";
+      if (reading.atPrompt) authorship.observe(caretOf(reading));
+      authorship.input();
+
+      if (!submits(data)) return;
+      acceptReady = false;
+      leavePrompt();
     },
+    noteKeystroke: () => authorship.keystroke(deps.reading()),
     configure: (next: CompletionConfig) => {
       config = next;
     },
-    /** Settings → Terminal's switch: off closes the popup without discarding input in flight. */
+    /** Settings → Terminal's switch: off closes the popup. */
     setEnabled: (next: boolean) => {
       if (next === enabled) return;
       enabled = next;

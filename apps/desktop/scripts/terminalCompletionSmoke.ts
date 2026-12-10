@@ -1,7 +1,8 @@
 /**
  * Command Completion over a real zsh with the Daemon's injected Shell Integration, in the
  * real app on an isolated profile (build first): node apps/desktop/scripts/terminalCompletionSmoke.ts
- * --out <dir>. In each theme: Enter inserts without running, mid-word offers nothing, a quoted
+ * --out <dir>. In each theme: Enter asks the shell to insert without running, an accept after
+ * ↑ history recall edits the recalled line, mid-word offers nothing, a quoted
  * file gets no space, and after `cd` the new folder's files are offered from Shell Integration's
  * own report, while an OSC 7 a background job prints at the prompt doesn't count (V-159).
  */
@@ -155,6 +156,21 @@ const flow = async (page: Page, name: string, first: boolean) => {
   assert.ok(closed, "the popup closed");
   assert.ok(!(await text(page, id)).includes("usage: git"), "Enter didn't run git");
   step(`${name}: Enter inserted "checkout" without running (announced "${announced}")`);
+  await clearLine(page);
+
+  // ↑ recalls a line the Desktop App never typed; the shell still applies the accept request.
+  await page.keyboard.type("true\n");
+  await until("back at a prompt after true", async () => (await lastRow(page, id)).endsWith("%"));
+  await page.keyboard.press("ArrowUp");
+  await until("true recalled", async () => (await lastRow(page, id)).endsWith("% true"));
+  await page.keyboard.type(" && git che");
+  await popup(page).waitFor({ timeout: 10_000 });
+  await until("ready to insert after recall", async () => ready.test(await status.innerText()));
+  await page.keyboard.press("Tab");
+  await until("the recalled line edited by the shell", async () =>
+    (await lastRow(page, id)).endsWith("% true && git checkout")
+  );
+  step(`${name}: after ↑ recalled "true", Tab made it "true && git checkout"`);
   await clearLine(page);
 
   // Mid-word: nothing is offered, so nothing is erased or left behind.

@@ -1,6 +1,7 @@
 /**
  * The Command Completion popup (ADR 0143): a menu surface (DESIGN.md, Menus) hung from
- * the typed word's cell. The terminal keeps focus; a click inserts, hover only highlights.
+ * the typed word's cell. The terminal keeps focus; a click asks the shell to insert, hover only
+ * highlights.
  */
 import type { Suggestion, SuggestionKind } from "@polaris/command-completion";
 import { cn } from "@polaris/ui";
@@ -26,7 +27,7 @@ export const KIND_LABEL: Readonly<Record<SuggestionKind, string>> = {
 const KEYS_HINT: Readonly<Record<PopupView["keys"], string>> = {
   tabOrEnter: "Tab or Enter inserts it, Escape closes.",
   tab: "Tab inserts it, Enter runs the command, Escape closes.",
-  none: "Tab and Enter go to the shell, Escape closes.",
+  none: "Tab and Enter go to the shell, a click does nothing, Escape closes.",
 };
 
 /**

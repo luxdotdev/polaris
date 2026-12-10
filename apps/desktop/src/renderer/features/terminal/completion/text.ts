@@ -1,11 +1,9 @@
 /**
  * Command Completion's text arithmetic (ADR 0143): the prompt reader counts code
- * points, `@polaris/command-completion` counts UTF-16 units, the PTY takes bytes.
+ * points, `@polaris/command-completion` counts UTF-16 units, the accept request UTF-8.
  */
 import { tokenize, type Suggestion } from "@polaris/command-completion";
-
-/** DEL: what xterm sends for Backspace, so every shell's line editor erases one character. */
-export const BACKSPACE = "\u007F";
+import type { ShellAcceptRequest } from "@polaris/protocol";
 
 const CURSOR_MARK = "{cursor}";
 
@@ -67,18 +65,36 @@ export const replacementOf = (
   };
 };
 
-/**
- * Accepting only backspaces, so it can't replace text after the cursor: no shell's
- * line editor reliably takes a forward delete (ADR 0143, Keys).
- */
+/** An accept request replaces only text before the cursor, so the rest of the word would stay. */
 export const acceptable = (cursor: number, suggestion: Suggestion) =>
   suggestion.replaceEnd <= cursor;
 
-/** What accepting writes to the PTY: backspaces over the typed part, then the text. */
-export const acceptInput = (line: string, cursor: number, suggestion: Suggestion) => {
-  const { start, text } = replacementOf(line, cursor, suggestion);
+const previousCodePoint = (text: string, index: number) => {
+  const code = text.codePointAt(index - 2) ?? 0;
 
-  return BACKSPACE.repeat(codePointLength(line.slice(start, cursor))) + text;
+  return Math.max(0, index - (code > 0xffff ? 2 : 1));
+};
+
+/**
+ * The accept requests for `suggestion`, widest first: expected text from the start of the
+ * line, then from the start of the replaced word (one code point earlier when it's empty).
+ */
+export const acceptRequestsOf = (
+  line: string,
+  cursor: number,
+  suggestion: Suggestion
+): ReadonlyArray<ShellAcceptRequest> => {
+  const { start, word, text } = replacementOf(line, cursor, suggestion);
+  const before = line.slice(0, cursor);
+  const narrow = start === cursor ? previousCodePoint(before, start) : start;
+
+  return [...new Set([0, narrow])].flatMap((from) => {
+    const expected = before.slice(from);
+
+    if (expected === "") return [];
+
+    return [{ expected, replacement: before.slice(from, start) + word, separator: text !== word }];
+  });
 };
 
 /** The whole replaced span already equals the suggestion, so Enter belongs to the shell. */
