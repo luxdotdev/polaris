@@ -230,6 +230,11 @@ const proofs: ReadonlyArray<readonly [string, string, ReadonlyArray<string>]> = 
   ],
   ["V-218", "password=[redacted]ActualSecret", ["ActualSecret"]],
   [
+    "V-212",
+    "TOKEN_2=VerTok1 api_key_v2=VerKey1 authentication=VerAuth1",
+    ["VerTok1", "VerKey1", "VerAuth1"],
+  ],
+  [
     "V-218",
     "Authorization: Bearer [redacted]ActualToken --token [redacted]ActualToken",
     ["ActualToken"],

@@ -6,7 +6,8 @@ const strongWord =
   /password|passwd|passphrase|credential|apikey|privatekey|accesskey|accountkey|cookie|jwt|secret(?:s|key)?$|authorization$|^pwd$/;
 
 // A key part that names a credential only as the key's last part (`max_tokens` is a count).
-const weakWord = /token$|^o?auth$|session$|sessid$|^(?:signature|sig|pass|pw|sid|jsessionid)$/;
+const weakWord =
+  /token$|^o?auth$|^authentication$|session$|sessid$|^(?:signature|sig|pass|pw|sid|jsessionid)$/;
 
 const keyQualifier =
   /^(?:api|private|access|account|secret|shared|signing|encryption|master|client|storage|sas)$/;
@@ -20,9 +21,18 @@ const keyParts = (key: string): string[] =>
     .split(/[^a-z0-9]+/)
     .filter((part) => part !== "");
 
+// `TOKEN_2` and `api_key_v2` name the same credential as `TOKEN` and `api_key`.
+const withoutVersion = (parts: ReadonlyArray<string>): ReadonlyArray<string> => {
+  let end = parts.length;
+
+  while (end > 1 && /^v?\d+$/.test(parts[end - 1] ?? "")) end--;
+
+  return parts.slice(0, end);
+};
+
 /** Match credential words on key-part boundaries: `authToken` and `API_KEY`, not `author` or `input_tokens`. */
 export const sensitive = (key: string): boolean => {
-  const parts = keyParts(key);
+  const parts = withoutVersion(keyParts(key));
 
   if (parts.some((part) => strongWord.test(part))) return true;
   const last = parts.length - 1;
