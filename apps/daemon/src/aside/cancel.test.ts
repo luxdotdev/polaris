@@ -116,17 +116,20 @@ test("a Stop cancelled while its commit waits for the writer still stops the ans
       yield* Deferred.succeed(gate, undefined);
       yield* Fiber.await(stopping);
       const afterStop = (yield* asides)[0]?.entries[0];
+      // Its runner is ended without being told anything more.
+      const reaped = yield* eventually(service.inFlight, (n) => n === 0);
 
       yield* Queue.offer(steps, "more");
       yield* Queue.offer(steps, "fail");
       yield* eventually(service.inFlight, (n) => n === 0);
 
-      return { afterStop, ended: (yield* asides)[0]?.entries[0], left: answering.size() };
+      return { afterStop, reaped, ended: (yield* asides)[0]?.entries[0], left: answering.size() };
     })
   );
 
   // The Stop is recorded whole, then its runner ended: no text is dropped from an answer that goes on.
   expect(seen.afterStop).toMatchObject({ status: "stopped", answer: "first" });
+  expect(seen.reaped).toBe(0);
   expect(seen.ended).toMatchObject({ status: "stopped", answer: "first" });
   expect(seen.left).toBe(0);
 });

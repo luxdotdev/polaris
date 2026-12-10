@@ -435,18 +435,21 @@ const make = (options: AsidesOptions & AsideSeams) =>
      * event is recorded first, and the runner is ended and reaped behind it.
      */
     const stopEntry = (sessionId: SessionId, entryId: AsideEntryId) =>
-      Effect.gen(function* () {
-        const current = answering.current(sessionId);
-        const mine = current?.entryId === entryId;
+      // A cancelled Stop whose ending is recorded still ends its runner.
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const current = answering.current(sessionId);
+          const mine = current?.entryId === entryId;
 
-        yield* end(sessionId, entryId, { kind: "stopped" });
+          yield* end(sessionId, entryId, { kind: "stopped" });
 
-        if (!mine) return;
-        const fiber = Option.getOrUndefined(FiberMap.getUnsafe(running, entryId));
+          if (!mine) return;
+          const fiber = Option.getOrUndefined(FiberMap.getUnsafe(running, entryId));
 
-        // Interrupted without waiting; it stays in the map until its runner is reaped.
-        fiber?.interruptUnsafe();
-      });
+          // Interrupted without waiting; it stays in the map until its runner is reaped.
+          fiber?.interruptUnsafe();
+        })
+      );
 
     const stop = Effect.fn("aside.stop")(function* (sessionId: SessionId, entryId: AsideEntryId) {
       if (!(yield* store.model).sessions.has(sessionId)) return yield* notFound(sessionId);
