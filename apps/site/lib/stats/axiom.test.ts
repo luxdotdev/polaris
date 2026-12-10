@@ -3,7 +3,7 @@ import { bundledPrices } from "@polaris/client/usage";
 import { emptyHistogram, HISTOGRAM_SPECS } from "@polaris/telemetry";
 import { Schema } from "effect";
 import { axiomActiveHosts, axiomSnapshotSource } from "./axiom";
-import { gateApl, ROW_LIMIT } from "./axiom-apl";
+import { countsApl, gateApl, rangeHostsApl, ROW_LIMIT, usageApl } from "./axiom-apl";
 import { PUBLIC_STATS } from "./floor";
 import { buildSnapshot } from "./snapshot";
 
@@ -100,6 +100,35 @@ test("the Axiom snapshot reads day/label totals, preserves exact range Host coun
   expect(snapshot.models).toEqual({});
 });
 
+const dayWindow = { first: through, last: through };
+
+test.each([
+  ["usage", () => usageApl("reports", dayWindow, PUBLIC_STATS)],
+  ["counts", () => countsApl("reports", dayWindow, PUBLIC_STATS)],
+  ["range hosts", () => rangeHostsApl("reports", dayWindow, PUBLIC_STATS)],
+  ["gate", () => gateApl("reports", through, "live")],
+] as const)("public %s uses numeric UTC days for the registration-age aggregate", (_, build) => {
+  const apl = build();
+
+  expect(apl).toContain(
+    'registered = max(datetime_diff("day", registeredDay, datetime(1970-01-01)))'
+  );
+  expect(apl).toContain(
+    'ageDay = datetime_add("day", toint(registered) + 7, datetime(1970-01-01))'
+  );
+});
+
+test.each([PUBLIC_STATS.floor, 0])(
+  "environment counts select the latest Report from a narrow projection (floor %s)",
+  (floor) => {
+    const apl = countsApl("reports", dayWindow, { ...PUBLIC_STATS, floor });
+
+    expect(apl).toMatch(
+      /\| project day, host, reportTime, os, class, eligible\n\| summarize arg_max\(reportTime, \*\) by day, host/
+    );
+  }
+);
+
 test("the isolated last-day query uses receipt evidence and rejects a partial count", async () => {
   const apl = gateApl("reports", through, "live");
 
@@ -109,7 +138,6 @@ test("the isolated last-day query uses receipt evidence and rejects a partial co
   expect(apl).toContain('column_ifexists("registrationDay", "")');
   expect(apl).toContain('column_ifexists("receivedDay", "")');
   expect(apl).toContain("make_set(receiptDay)");
-  expect(apl).toContain("registered + 7d");
   expect(apl).toContain("todatetime(sorted[2])");
   await Promise.resolve(
     expect(
