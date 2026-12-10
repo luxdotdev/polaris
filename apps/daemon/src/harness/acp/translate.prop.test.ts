@@ -26,7 +26,8 @@ type AcpToolOp = {
   readonly toolKind: P.ToolKind;
   readonly updates: number;
   readonly finalStatus: "completed" | "failed" | "declined";
-  readonly duplicatePermissionCall: boolean;
+  /** When the agent's permission request repeats the call: never, or after one of its stages. */
+  readonly permissionCallAt: "none" | "call" | "updates" | "end";
 };
 
 type AcpOp =
@@ -63,7 +64,12 @@ const acpOpGen = gen.oneOf<AcpOp>([
     ),
     updates: gen.int({ min: 0, max: 2 }),
     finalStatus: gen.constantFrom("completed" as const, "failed" as const, "declined" as const),
-    duplicatePermissionCall: gen.bool(),
+    permissionCallAt: gen.constantFrom(
+      "none" as const,
+      "call" as const,
+      "updates" as const,
+      "end" as const
+    ),
   }),
   gen.record({
     kind: gen.constant("plan" as const),
@@ -105,6 +111,10 @@ const assertItemLifecycle = (events: ReadonlyArray<HarnessEvent>, label: string)
         completed.has(event.item.id),
         `${label}:updated-never-completed:${event.item.id}`
       ).toBe(true);
+    } else if (HarnessEvent.$is("ItemDelta")(event)) {
+      expect(completed.has(event.itemId), `${label}:delta-never-completed:${event.itemId}`).toBe(
+        true
+      );
     }
   }
 };
@@ -121,9 +131,12 @@ const applyToolOp = (translator: Translator, turnId: TurnId, i: number, op: AcpT
     locations,
   };
 
-  translator.update(turnId, { sessionUpdate: "tool_call", ...fields });
+  const permissionCall = (at: AcpToolOp["permissionCallAt"]) => {
+    if (op.permissionCallAt === at) translator.toolCall(turnId, fields);
+  };
 
-  if (op.duplicatePermissionCall) translator.toolCall(turnId, fields);
+  translator.update(turnId, { sessionUpdate: "tool_call", ...fields });
+  permissionCall("call");
 
   for (let u = 0; u < op.updates; u++) {
     translator.update(turnId, {
@@ -132,6 +145,8 @@ const applyToolOp = (translator: Translator, turnId: TurnId, i: number, op: AcpT
       status: "in_progress",
     });
   }
+
+  permissionCall("updates");
 
   if (op.finalStatus === "declined") {
     translator.decline(turnId, toolCallId);
@@ -142,6 +157,8 @@ const applyToolOp = (translator: Translator, turnId: TurnId, i: number, op: AcpT
       status: op.finalStatus,
     });
   }
+
+  permissionCall("end");
 };
 
 const applyAcpOp = (translator: Translator, turnId: TurnId, i: number, op: AcpOp) => {
@@ -202,19 +219,13 @@ propTest(
 );
 
 propTest(
-  "acp translator item ids are stable under duplicate permission toolCall calls",
+  "acp translator ignores a permission request's repeat of an announced tool call",
   property(opsGen, (ops) => {
     const stripped: Array<AcpOp> = ops.map((op): AcpOp =>
-      op.kind === "tool" ? { ...op, duplicatePermissionCall: false } : op
+      op.kind === "tool" ? { ...op, permissionCallAt: "none" } : op
     );
 
-    const withoutDup = runOps(stripped);
-    const withDup = runOps(ops);
-
-    const completedIds = (events: ReadonlyArray<HarnessEvent>) =>
-      events.flatMap((e) => (HarnessEvent.$is("ItemCompleted")(e) ? [e.item.id] : []));
-
-    expect(completedIds(withDup), "stable-completed-ids").toEqual(completedIds(withoutDup));
+    expect(runOps(ops), "same-events").toEqual(runOps(stripped));
   })
 );
 
@@ -252,11 +263,12 @@ test("recorded ACP fixtures obey item lifecycle", () => {
     }
 
     translator.endTurn(turnId);
+    expect(events.some(HarnessEvent.$is("ItemCompleted")), `${file}:has-items`).toBe(true);
     assertItemLifecycle(events, file);
   }
 });
 
-test.failing("known bug: acp-duplicate-tool-completion-emits-twice (ENG-1441)", () => {
+test("acp-duplicate-tool-completion-emits-twice (ENG-1472)", () => {
   const events: Array<HarnessEvent> = [];
 
   const translator = newTranslator(
@@ -288,7 +300,7 @@ test.failing("known bug: acp-duplicate-tool-completion-emits-twice (ENG-1441)", 
   assertItemLifecycle(events, "acp-dup-complete");
 });
 
-test.failing("known bug: acp-open-tool-uncompleted-on-turn-end (ENG-1441)", () => {
+test("acp-open-tool-uncompleted-on-turn-end (ENG-1472)", () => {
   const events: Array<HarnessEvent> = [];
 
   const translator = newTranslator(
@@ -310,7 +322,7 @@ test.failing("known bug: acp-open-tool-uncompleted-on-turn-end (ENG-1441)", () =
   assertItemLifecycle(events, "acp-open-tool");
 });
 
-test.failing("known bug: acp-running-update-after-completed-emits-updated (ENG-1441)", () => {
+test("acp-running-update-after-completed-emits-updated (ENG-1472)", () => {
   const events: Array<HarnessEvent> = [];
 
   const translator = newTranslator(
