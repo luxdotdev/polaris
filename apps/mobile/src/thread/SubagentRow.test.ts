@@ -42,6 +42,7 @@ void mock.module("../theme/index.ts", () => ({
     <T>(factory: (c: MobileColours) => T) =>
     () =>
       factory(themes.midnight),
+  useTheme: () => ({ colours: themes.midnight }),
 }));
 
 const { SubagentRow } = await import("./SubagentRow.tsx");
