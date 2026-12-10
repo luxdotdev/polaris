@@ -431,29 +431,76 @@ test("fx checks a Polaris Subagent's committed mode after collecting prompt retr
     )
   ));
 
-test("an argv mode change cannot send a Polaris Subagent Turn if resume reports the old mode", () =>
-  withAgent(
-    FX,
-    {
-      initialize: {
-        protocolVersion: 1,
-        agentCapabilities: { sessionCapabilities: { resume: {} } },
-      },
-      setup: { configOptions: [modeConfig("auto")] },
-    },
-    "auto",
-    (fake) =>
+const staleFxResume = {
+  initialize: {
+    protocolVersion: 1,
+    agentCapabilities: { sessionCapabilities: { resume: {} } },
+  },
+  setup: { configOptions: [modeConfig("auto")] },
+} satisfies Scenario;
+
+test("a live fx Subagent reports a failed Turn when its replacement reports the old mode", () =>
+  Effect.runPromise(
+    Effect.scoped(
       Effect.gen(function* () {
-        yield* send();
-        const first = yield* settled(0);
-        expect(first.sessions.get(child)?.turns[0]?.status).toBe("completed");
-        yield* dispatch(
-          Command.cases.SetPermissionMode.make({ sessionId: parent, permissionMode: "supervised" })
+        const fake = yield* Effect.acquireRelease(
+          Effect.sync(() => fakeBinary(staleFxResume)),
+          (f) => Effect.sync(f.remove)
         );
-        yield* send();
-        const final = yield* settled(1);
+
+        const driver = yield* makeAcpDriver({
+          harness: { ...FX, configDir: () => fake.dir },
+          binaryPath: () => fake.binary,
+          bridgeDir: fake.dir,
+        });
+
+        const options = {
+          sessionId: child,
+          cwd: fake.dir,
+          permissionMode: "auto",
+          model: null,
+          effort: null,
+          resumeCursor: null,
+          requireNativePermissionMode: true,
+        } satisfies AcpOpenOptions;
+
+        const session = yield* driver.open(options);
+        const turnId = TurnId.make("stale-resume");
+        yield* session.setPermissionMode("supervised");
+        yield* session.sendTurn({
+          turnId,
+          prompt: "Check fixtures",
+          attachments: [],
+          model: null,
+          effort: null,
+        });
+
+        const ended = Option.getOrThrow(
+          yield* session.events.pipe(Stream.filter(HarnessEvent.$is("TurnEnded")), Stream.runHead)
+        );
+
+        expect(ended.turnId).toBe(turnId);
+        expect(ended.status).toBe("failed");
+        expect(ended.error).toContain("did not confirm the supervised permission mode");
         expect(fake.methods()).toContain("session/resume");
-        expect(prompts(fake)).toHaveLength(1);
-        yield* expectModeRefusal(final, 1);
+        expect(prompts(fake)).toHaveLength(0);
       })
+    )
+  ));
+
+test("an argv mode change cannot send a Polaris Subagent Turn if resume reports the old mode", () =>
+  withAgent(FX, staleFxResume, "auto", (fake) =>
+    Effect.gen(function* () {
+      yield* send();
+      const first = yield* settled(0);
+      expect(first.sessions.get(child)?.turns[0]?.status).toBe("completed");
+      yield* dispatch(
+        Command.cases.SetPermissionMode.make({ sessionId: parent, permissionMode: "supervised" })
+      );
+      yield* send();
+      const final = yield* settled(1);
+      expect(fake.methods()).toContain("session/resume");
+      expect(prompts(fake)).toHaveLength(1);
+      yield* expectModeRefusal(final, 1);
+    })
   ));

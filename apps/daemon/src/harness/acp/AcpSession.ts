@@ -798,7 +798,8 @@ export const openSession = (
             if (finished) return;
             yield* applyModel(input.model, input.effort);
 
-            if (harness.requireMode || nativeMode.required(permissionMode))
+            // For argv modes, the prompt guard reports refusal from the replacement owner.
+            if (harness.requireMode || (!modeOnArgv && nativeMode.required(permissionMode)))
               yield* applyPermissionMode;
 
             // Read before the Turn starts: nothing waits between its start and `session/prompt`.
