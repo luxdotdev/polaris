@@ -162,6 +162,11 @@ export const childApproval = (id: string) =>
 export const childApprovalRequested = (id: string) =>
   event(DomainEvent.cases.ApprovalRequested.make({ request: childApproval(id) }), SESSION_ID);
 
+export const childQuestion = (id: string) => approval(id, "question", "Which branch?", CHILD_ID);
+
+export const childQuestionRequested = (id: string) =>
+  event(DomainEvent.cases.ApprovalRequested.make({ request: childQuestion(id) }), SESSION_ID);
+
 export const backgroundTasks = (count: number) =>
   event(
     DomainEvent.cases.SessionBackgroundTasksChanged.make({

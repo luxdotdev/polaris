@@ -59,24 +59,31 @@ const needOf = ({
 }: {
   request: ApprovalRequest;
   display: SessionEntry;
-}): LiveNeed => ({
-  at: seconds(request.openedAt),
-  sessionId: request.sessionId,
-  ...named(display),
-  line:
+}): LiveNeed => {
+  const line =
     request.kind === "command"
       ? commandLine(
           request.title,
           request.sessionId === display.session.id ? [display.session.cwd] : []
         )
-      : request.title,
-  requestId: request.id,
-  // A secret has no Approve: like a question, the takeover opens the app.
-  kind:
-    request.kind === "question" || request.kind === "secret" || request.profileAttach !== undefined
-      ? "question"
-      : "approval",
-});
+      : request.title;
+
+  // Inline answers must carry the exact title; the question takeover opens the app.
+  const appOnly =
+    line !== request.title ||
+    request.kind === "question" ||
+    request.kind === "secret" ||
+    request.profileAttach !== undefined;
+
+  return {
+    at: seconds(request.openedAt),
+    sessionId: request.sessionId,
+    ...named(display),
+    line,
+    requestId: request.id,
+    kind: appOnly ? "question" : "approval",
+  };
+};
 
 /** One Host's slice: its user's sessions working, its newest step, its oldest open request. */
 export const hostSlice = (host: LiveHost): HostSlice => {

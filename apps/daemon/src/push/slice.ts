@@ -83,26 +83,31 @@ const tracked = (session: AgentSession): Tracked => ({
       : null,
 });
 
-const needOf = (request: ApprovalRequest, displaySessionId: string, cwd: string): TrackedNeed => ({
-  requestKind: request.kind,
-  displaySessionId,
-  need: {
-    at: seconds(request.openedAt),
-    sessionId: request.sessionId,
-    line:
-      request.kind === "command"
-        ? commandLine(request.title, request.sessionId === displaySessionId ? [cwd] : [])
-        : request.title,
-    requestId: request.id,
-    // A secret is typed in the app, which the question takeover opens.
-    kind:
-      request.kind === "question" ||
-      request.kind === "secret" ||
-      request.profileAttach !== undefined
-        ? "question"
-        : "approval",
-  },
-});
+const needOf = (request: ApprovalRequest, displaySessionId: string, cwd: string): TrackedNeed => {
+  const line =
+    request.kind === "command"
+      ? commandLine(request.title, request.sessionId === displaySessionId ? [cwd] : [])
+      : request.title;
+
+  // Inline answers must carry the exact title; the question takeover opens the app.
+  const appOnly =
+    line !== request.title ||
+    request.kind === "question" ||
+    request.kind === "secret" ||
+    request.profileAttach !== undefined;
+
+  return {
+    requestKind: request.kind,
+    displaySessionId,
+    need: {
+      at: seconds(request.openedAt),
+      sessionId: request.sessionId,
+      line,
+      requestId: request.id,
+      kind: appOnly ? "question" : "approval",
+    },
+  };
+};
 
 /** A tool step's one line, or null for items that aren't tool steps. */
 export const stepLine = (item: TurnItem): string | null =>
@@ -227,8 +232,8 @@ export const sliceItem = (state: SliceState, item: HostStreamItem): SliceState =
   );
 
 const visibleNeeds = (state: SliceState) =>
-  [...state.needs].filter(([, need]) =>
-    requestNotifies(state.quietLeads.has(need.displaySessionId), need.requestKind)
+  [...state.needs].filter(([, { need, requestKind }]) =>
+    requestNotifies(state.quietLeads.has(need.sessionId), requestKind)
   );
 
 export const visibleNeedKeys = (state: SliceState) => visibleNeeds(state).map(([key]) => key);

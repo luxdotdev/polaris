@@ -78,8 +78,6 @@ export interface PlanContext {
 /** What a push asks of the user: a Needs You is held at a Desktop App until answered (`hold.ts`). */
 export interface Need {
   readonly sessionId: string;
-  /** The parent when a Polaris Subagent owns the request. */
-  readonly displaySessionId?: string;
   /** Needs You: handled once this request is answered or withdrawn. */
   readonly requestId: string | null;
   /** A session waiting on Continue: handled once it leaves Needs You (`restoredNeeds`). */
@@ -288,7 +286,7 @@ const applyEvent = (
           send:
             session === undefined ||
             !state.synchronized ||
-            !requestNotifies(state.quietLeads.has(displaySessionId), request.kind)
+            !requestNotifies(state.quietLeads.has(request.sessionId), request.kind)
               ? []
               : [
                   {
@@ -296,7 +294,6 @@ const applyEvent = (
                       sessionId: request.sessionId,
                       requestId: request.id,
                       question: request.kind === "question",
-                      displaySessionId,
                     }),
                     ownerOnly: approvalSessionId !== undefined || request.kind === "secret",
                   },
@@ -473,10 +470,7 @@ export const nextSettle = (state: PlanState): number | null => {
   return next;
 };
 
-/** A question held for Desktop presence may now belong to a Navigator. */
+/** A held question's owning session may have become a quiet Lead. */
 export const pushStillNotifies = (state: PlanState, push: Push) =>
   push.need.question !== true ||
-  requestNotifies(
-    state.quietLeads.has(push.need.displaySessionId ?? push.need.sessionId),
-    "question"
-  );
+  requestNotifies(state.quietLeads.has(push.need.sessionId), "question");
