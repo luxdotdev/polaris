@@ -19,6 +19,9 @@ const streamEvent = (eventJson: string, parentToolUseId: string | null = null): 
     `{"type":"stream_event","parent_tool_use_id":${JSON.stringify(parentToolUseId)},"event":${eventJson}}`
   );
 
+let frames = 0;
+
+/** One SDK assistant message, with its own uuid; sending the same frame again is a redelivery. */
 const assistantFrame = (
   messageId: string,
   content: ReadonlyArray<object>,
@@ -27,6 +30,7 @@ const assistantFrame = (
   recorded(
     JSON.stringify({
       type: "assistant",
+      uuid: `uuid-${++frames}`,
       parent_tool_use_id: parentToolUseId,
       message: {
         id: messageId,
@@ -66,7 +70,7 @@ type ToolStep = {
 };
 
 type StepSpec =
-  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "text"; readonly text: string; readonly redeliver: boolean }
   | { readonly kind: "thinking"; readonly text: string }
   | ToolStep;
 
@@ -74,6 +78,7 @@ const stepGen = gen.oneOf<StepSpec>([
   gen.record({
     kind: gen.constant("text" as const),
     text: gen.constantFrom("hello", "world", "done"),
+    redeliver: gen.bool(),
   }),
   gen.record({
     kind: gen.constant("thinking" as const),
@@ -152,6 +157,35 @@ const assertItemLifecycle = (events: ReadonlyArray<HarnessEvent>, label: string)
       const key = `${event.subagentId ?? ""}:${event.itemId}`;
       expect(completed.has(key), `${label}:delta-never-completed:${key}`).toBe(true);
     }
+  }
+};
+
+/** Each text block completes once, under its block index (the id its deltas used), with its text. */
+const assertReplies = (
+  events: ReadonlyArray<HarnessEvent>,
+  expected: ReadonlyMap<string, string>
+) => {
+  const replies = new Map<string, string>();
+
+  for (const event of events) {
+    if (
+      HarnessEvent.$is("ItemCompleted")(event) &&
+      event.subagentId === undefined &&
+      TurnItem.guards.AssistantMessage(event.item)
+    )
+      replies.set(event.item.id, event.item.text);
+  }
+
+  expect(Object.fromEntries(replies), "replies-by-block-index").toEqual(
+    Object.fromEntries(expected)
+  );
+
+  // A text block's deltas stream under the id its completion has.
+  for (const event of events) {
+    const text = HarnessEvent.$is("ItemDelta")(event) ? expected.get(event.itemId) : undefined;
+
+    if (HarnessEvent.$is("ItemDelta")(event) && text !== undefined)
+      expect(event.text, `delta-text:${event.itemId}`).toBe(text);
   }
 };
 
@@ -279,8 +313,8 @@ const emitStep = async (
   includeStreamEvents: boolean
 ) => {
   if (step.kind === "text") {
-    // Blocks are unique within a message: the translator drops a byte-identical block as redelivered.
-    const text = `${step.text} ${stepIdx}`;
+    // Equal texts are legitimate blocks of their own; only a redelivered frame is dropped.
+    const { text } = step;
 
     if (includeStreamEvents) {
       events.push(
@@ -296,7 +330,10 @@ const emitStep = async (
       );
     }
 
-    events.push(...translator.onMessage(assistantFrame(messageId, [{ type: "text", text }])));
+    const frame = assistantFrame(messageId, [{ type: "text", text }]);
+    events.push(...translator.onMessage(frame));
+
+    if (step.redeliver) events.push(...translator.onMessage(frame));
 
     return;
   }
@@ -351,6 +388,7 @@ propTest(
     translator.beginTurn(turnId);
 
     let stepSeq = 0;
+    const expectedReplies = new Map<string, string>();
 
     for (const [mIdx, steps] of messages.entries()) {
       const messageId = `msg_${mIdx}`;
@@ -364,6 +402,7 @@ propTest(
       }
 
       for (const [bIdx, step] of steps.entries()) {
+        if (step.kind === "text") expectedReplies.set(`${messageId}:${bIdx}`, step.text);
         await emitStep(
           translator,
           events,
@@ -398,6 +437,7 @@ propTest(
     await Promise.resolve();
 
     assertItemLifecycle(events, "claude-multi");
+    assertReplies(events, expectedReplies);
   })
 );
 

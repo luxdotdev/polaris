@@ -307,10 +307,11 @@ export const newTranslator = (
   };
 
   const applyToolCall = (turnId: TurnId, fields: P.ToolCallFields, announced: boolean) => {
-    closeSegment(turnId);
     const previous = toolCalls.get(fields.toolCallId);
 
+    // A replay of an ended call changes nothing, the open text included.
     if (previous?.done === true) return;
+    closeSegment(turnId);
 
     const state = {
       fields: merge(previous?.fields, fields),

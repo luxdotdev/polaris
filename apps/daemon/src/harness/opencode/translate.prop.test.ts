@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { TurnId } from "@polaris/protocol";
+import { TurnId, type TurnItem } from "@polaris/protocol";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { HarnessEvent } from "../HarnessDriver.ts";
@@ -148,11 +148,52 @@ const runSequence = (
   return out;
 };
 
+/** What a completed item shows: its text, or its status. */
+const shown = (item: TurnItem) => ({
+  text: "text" in item ? item.text : "message" in item ? item.message : null,
+  status: "status" in item ? item.status : null,
+});
+
+/** The items a sequence must complete, by id: each op's own, the Plan, and the failure. */
+const expectedItems = (
+  ops: ReadonlyArray<OpSpec>,
+  ending: "succeeded" | "interrupted" | "failed"
+) => {
+  const expected = new Map<string, ReturnType<typeof shown>>();
+  const status = (outcome: ToolOp["outcome"]) => (outcome === "success" ? "completed" : "failed");
+
+  for (const [i, op] of ops.entries()) {
+    const text = op.kind === "text" || op.kind === "reasoning" ? op.deltas.join("") : "";
+
+    // Blank content shows nothing.
+    if ((op.kind === "text" || op.kind === "reasoning") && text.trim() !== "")
+      expected.set(`msg_${i}:${op.kind}:0`, { text, status: null });
+    else if (op.kind === "steer") expected.set(`inb_${i}`, { text: op.text, status: null });
+    else if (op.kind === "tool" && op.name !== "todowrite")
+      expected.set(`call_${i}`, { text: null, status: status(op.outcome) });
+  }
+
+  if (ops.some((op) => op.kind === "tool" && op.name === "todowrite" && op.outcome === "success"))
+    expected.set("plan:turn-1", { text: null, status: null });
+
+  if (ending === "failed") expected.set("turn-1:error:1", { text: "boom", status: null });
+
+  return expected;
+};
+
 propTest(
   "opencode translator preserves item lifecycle across generated SSE sequences and duplicate tool endings",
   property(turnOpsGen, endingGen, (ops, ending) => {
     const out = runSequence(ops, ending);
     assertItemLifecycle(out, "opencode");
+
+    const items = new Map(
+      out.flatMap((e) => (HarnessEvent.$is("ItemCompleted")(e) ? [[e.item.id, shown(e.item)]] : []))
+    );
+
+    expect(Object.fromEntries(items), "expected-items").toEqual(
+      Object.fromEntries(expectedItems(ops, ending))
+    );
   })
 );
 
@@ -243,4 +284,49 @@ test("opencode-replayed-tool-after-end-reopens-item (ENG-1472)", () => {
   translator.handle(ev.succeeded());
 
   assertItemLifecycle(out, "opencode-replay-tool");
+});
+
+test("opencode-replay-after-end-starts-no-turn (ENG-1472)", () => {
+  const out: Array<HarnessEvent> = [];
+  const translator = translatorFor("/repo", (e) => out.push(e), SESSION);
+  translator.beginLocalTurn({ id: TurnId.make("turn-1") });
+  translator.handle(ev.started());
+  translator.handle(ev.text("msg_0", "hi", 0));
+
+  for (const p of ev.toolCalled("call_0", "read", { path: "/repo/a.ts" })) translator.handle(p);
+  translator.handle(ev.toolSuccess("call_0", "ok"));
+  translator.handle(ev.succeeded());
+  const atEnd = out.length;
+
+  // OpenCode replays the ended Turn's content: no phantom Turn, nothing new.
+  translator.handle(ev.textDelta("msg_0", "hi", 0));
+  translator.handle(ev.text("msg_0", "hi", 0));
+
+  for (const p of ev.toolCalled("call_0", "read", { path: "/repo/a.ts" })) translator.handle(p);
+  translator.handle(ev.toolSuccess("call_0", "ok"));
+
+  expect(out.slice(atEnd), "nothing-after-end").toEqual([]);
+});
+
+test("opencode-background-subagent-dedupes-across-parent-end (ENG-1472)", () => {
+  const CHILD = "ses_child";
+  const child = eventsFor(CHILD);
+  const out: Array<HarnessEvent> = [];
+  const translator = translatorFor("/repo", (e) => out.push(e), SESSION);
+  translator.beginLocalTurn({ id: TurnId.make("turn-1") });
+  translator.handle(ev.started());
+
+  for (const p of ev.toolCalled("call_sub", "subagent", { description: "bg", agent: "general" }))
+    translator.handle(p);
+  translator.handle(ev.created(CHILD));
+  translator.handle(child.text("msg_c", "from child", 0));
+  translator.handle(ev.succeeded());
+  // The child is still running: its redelivered reply must not complete again.
+  translator.handle(child.text("msg_c", "from child", 0));
+
+  const childReplies = out.flatMap((e) =>
+    HarnessEvent.$is("ItemCompleted")(e) && e.subagentId === CHILD ? [e.item.id] : []
+  );
+
+  expect(childReplies, "child-reply-once").toEqual(["msg_c:text:0"]);
 });

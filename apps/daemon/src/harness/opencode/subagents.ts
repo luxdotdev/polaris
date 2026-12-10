@@ -73,6 +73,11 @@ export class OpenCodeSubagents {
   }
 
   /** The child's run ended: it is done, and its report is on its way to the parent. */
+  /** Whether `sessionId` is one of ours and still running. */
+  running(sessionId: string): boolean {
+    return this.children.get(sessionId)?.running === true;
+  }
+
   ended(sessionId: string, status: Ending): HarnessEvent[] {
     const child = this.children.get(sessionId);
 
