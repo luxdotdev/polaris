@@ -79,7 +79,10 @@ cd packages/spec && bun scripts/replay.ts /tmp/polaris-traces
 | `deliver` | the live filter `sequence > cut`, then the feed's `handle` |
 | `feeds`, `handle` | `makeFeed`: `lastSequence`, dedupe of `sequence <= last`, a Snapshot resets, and the `gapless` reopen |
 | `Feed.failed`, `upstreamDefect`, `canSubscribe` | `makeFeed`'s pump catching the upstream's whole Exit: a defect (a chunk that fails to decode, `orDie` in the RPC client) ends the feed with that cause for every subscriber, and the feed does not resubscribe (ENG-492). The model-based test's `Defect` step makes one feed's chunks die |
-| `FEED_DEFECT` | whether a stream's upstream may die: `"fails"` in `current` and the scenario tests, `"none"` in the other instances and replays, `"freezes"` for finding 5 |
+| `upstreamInterrupted` | `makeFeed`'s pump on an upstream that ends interrupted only (its connection's scope closed): a disconnect, so it resubscribes from `lastSequence` after the reconnect and never ends the feed (ENG-1479) |
+| `feedRestarts` | a new local subscriber joining a failed feed with no upstream: `makeFeed` clears its cache and `lastSequence` under the lock before it takes the subscriber's replay, so nothing from before the failure reaches it, and the stream opens with a Snapshot (ENG-1479) |
+| one `Sub` per `FeedKey` | `makeFeed`'s `retain` and `release` hold one lifecycle permit, and the last release waits for the old upstream to stop, so concurrent joins never fork a second upstream and a quick leave-then-join never overlaps two (ENG-1479). `resume.tear.ts` checks it on the real code (`single-active-upstream`) |
+| `FEED_DEFECT` | whether a stream's upstream may die (and, with `"fails"`, be interrupted or restart): `"fails"` in `current` and the scenario tests, `"none"` in the other instances and replays, `"freezes"` for finding 5 |
 | `HOST_FEED_GAPLESS` | `HostConnection.ts` opening the host feed with `gapless: true` (finding 1; now `false`) |
 | `ARCHIVE_IGNORES_TURN` | `session.archive` without the Turn-in-flight guard, as In Terminal and Starting had it (finding 2; now `false`) |
 | `RECORDS_LATE_REQUESTS` | `harness.approvalRequested` recorded whatever its Turn, and the last answer moving to Working with no Turn (finding 3; now `false`) |
