@@ -457,6 +457,7 @@ export const engineLayer = (options: {
   readonly reviewCheckoutGit?: Layer.Layer<ReviewCheckoutGit>;
   /** Default: the fake, which writes no refs; `CheckpointsLive` snapshots real repositories. */
   readonly checkpoints?: Layer.Layer<Checkpoints>;
+  readonly worktrees?: Layer.Layer<WorktreeTracker>;
   readonly resumeAtResetGrace?: Duration.Input;
   readonly harnessStartTimeout?: Duration.Input;
   /** Default: the Engine's own (5 seconds). */
@@ -511,6 +512,7 @@ export const engineLayer = (options: {
     Layer.provide(options.sharedMemory ?? Layer.empty),
     Layer.provideMerge(store),
     Layer.provide(options.checkpoints ?? Layer.empty),
+    Layer.provide(options.worktrees ?? Layer.empty),
     Layer.provide(
       options.checkpoints === undefined ? services : Layer.merge(services, options.checkpoints)
     ),

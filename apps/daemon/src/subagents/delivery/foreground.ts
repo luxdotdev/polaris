@@ -1,15 +1,8 @@
-import {
-  type CommandId,
-  CommandRejected,
-  DomainEvent,
-  type SessionId,
-  type Turn,
-} from "@polaris/protocol";
+import { DomainEvent, type SessionId, type Turn } from "@polaris/protocol";
 import { Duration, Effect, Predicate, Stream } from "effect";
 import { SUBAGENT_FOREGROUND_LIMIT_MS } from "./limits.ts";
 import { EventStore } from "../../store/EventStore.ts";
-import type { ReadModel } from "../../store/model.ts";
-import { foregroundReportReceipt } from "../../store/subagentReports.ts";
+import { type ReadModel, workingTurn } from "../../store/model.ts";
 import { buildReport, type Report, renderReport, REPORT_LIMIT } from "./report.ts";
 
 interface ForegroundChild {
@@ -122,54 +115,39 @@ const takeReport = Effect.fnUntraced(function* (
     (yield* store.readTurnItems({ turnIds: [turn.id], upTo: snapshot.sequence })).get(turn.id) ??
     [];
 
-  const commandId = foregroundReportReceipt(turn.id);
   let report: Report | null = null;
 
-  // The call owns results only while its original parent Turn can still receive the tool result.
-  const take = (receipt: CommandId | null) =>
-    store
-      .commit({
-        commandId: receipt,
-        internalReceipt: receipt === null ? undefined : "subagent-foreground",
-        recordRejection: false,
-        decide: (model, protect) =>
-          Effect.gen(function* () {
-            const session = model.sessions.get(child)?.session;
+  yield* store.commit({
+    commandId: null,
+    decide: (model, protect) =>
+      Effect.gen(function* () {
+        const session = model.sessions.get(child)?.session;
 
-            const latest =
-              initialTurn(model, target) ?? (pastInitialTurn(model, child) ? turn : undefined);
+        const latest =
+          initialTurn(model, target) ?? (pastInitialTurn(model, child) ? turn : undefined);
 
-            if (
-              session === undefined ||
-              !ownerWorking(model, parent, child) ||
-              !finished(model, latest) ||
-              latest.endedAt !== turn.endedAt
-            )
-              return yield* new CommandRejected({
-                commandId,
-                reason: "The report handed off to background delivery",
-              });
-            const allowed = protect !== undefined && (yield* protect(child, parent));
-            report = buildReport(session, latest, items, allowed);
+        if (
+          session !== undefined &&
+          ownerWorking(model, parent, child) &&
+          finished(model, latest) &&
+          latest.endedAt === turn.endedAt
+        ) {
+          const allowed = protect !== undefined && (yield* protect(child, parent));
+          report = buildReport(session, latest, items, allowed);
+        }
 
-            return [];
-          }),
-      })
-      .pipe(Effect.catchTag("CommandRejected", () => Effect.succeed(null)));
+        return [];
+      }),
+  });
 
-  const first = yield* take(commandId);
-  // Retry a lost tool response under the same privacy check, without another delivery receipt.
-
-  const committed =
-    first !== null && Predicate.isTagged(first, "Duplicate") ? yield* take(null) : first;
-
-  return committed !== null && Predicate.isTagged(committed, "Committed") ? report : null;
+  return report;
 });
 
 const resultText = (
   reports: ReadonlyArray<Report>,
   waiting: ReadonlyArray<string>,
-  timedOut: boolean
+  timedOut: boolean,
+  textLimit: number
 ) => {
   const title =
     waiting.length === 0
@@ -180,7 +158,7 @@ const resultText = (
     waiting.length === 0 ? "" : "The remaining reports will arrive after this Turn ends.";
 
   const room = Math.floor(
-    (REPORT_LIMIT - title.length - footer.length - 2 * (reports.length + 1)) /
+    (textLimit - title.length - footer.length - 2 * (reports.length + 1)) /
       Math.max(1, reports.length)
   );
 
@@ -193,9 +171,12 @@ const resultText = (
 export const awaitForegroundReports = Effect.fn("Subagents.awaitForegroundReports")(function* (
   parent: SessionId,
   children: ReadonlyArray<ForegroundChild>,
-  limitMs: number = SUBAGENT_FOREGROUND_LIMIT_MS
+  limitMs: number = SUBAGENT_FOREGROUND_LIMIT_MS,
+  responseOverhead = 0
 ) {
   const store = yield* EventStore;
+  const owner = (yield* store.model).sessions.get(parent);
+  const parentTurn = owner === undefined ? undefined : workingTurn(owner);
   const turnIds = yield* store.readTurnIds(children.map(({ sessionId }) => sessionId));
 
   const targets = children.map((child) => ({
@@ -212,5 +193,20 @@ export const awaitForegroundReports = Effect.fn("Subagents.awaitForegroundReport
   const reports = entries.flatMap((report) => (report === null ? [] : [report]));
   const waiting = children.flatMap(({ name }, i) => (entries[i] === null ? [name] : []));
 
-  return resultText(reports, waiting, Predicate.isTagged(wait, "None"));
+  const text = resultText(
+    reports,
+    waiting,
+    Predicate.isTagged(wait, "None"),
+    REPORT_LIMIT - responseOverhead
+  );
+
+  if (parentTurn !== undefined && reports.length > 0)
+    yield* store.subagentReports.reserveForeground(
+      parent,
+      parentTurn.id,
+      reports.map(({ turn }) => turn),
+      text
+    );
+
+  return text;
 });

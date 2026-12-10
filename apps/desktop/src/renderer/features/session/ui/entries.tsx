@@ -11,8 +11,9 @@ import { formatElapsed } from "../model/format.ts";
 import { summaryText } from "../model/gitClauses.ts";
 import type { Entry } from "../model/runs.ts";
 import type { SubagentCard } from "../model/subagents.ts";
-import { useElapsed } from "../hooks.ts";
+import { useElapsed, useHostAway } from "../hooks.ts";
 import { type Hue, Item, LiveMark, WELL } from "./items.tsx";
+import { StillContext } from "./marks.tsx";
 import { DesktopRunRow } from "./computerUse/DesktopRunRow.tsx";
 import { LiveWell } from "./liveWell.tsx";
 import { Markdown } from "./markdown/index.tsx";
@@ -99,7 +100,7 @@ const STATUS_LABEL = {
 const StatusMark = ({ card, hue }: { card: SubagentCard; hue: Hue }) => {
   switch (card.subagent.status) {
     case "working":
-      return <LiveMark hue={hue} />;
+      return <LiveMark hue={hue} still={card.feed === "away"} />;
     case "completed":
       return <CheckIcon size={14} className="text-text-subtle shrink-0" />;
     case "failed":
@@ -110,7 +111,7 @@ const StatusMark = ({ card, hue }: { card: SubagentCard; hue: Hue }) => {
 
 const Elapsed = ({ card }: { card: SubagentCard }) => {
   const { startedAt, endedAt, status } = card.subagent;
-  const running = useElapsed(startedAt, status === "working");
+  const running = useElapsed(startedAt, status === "working" && card.feed !== "away");
   const ms = endedAt === null ? running : Date.parse(endedAt) - Date.parse(startedAt);
 
   return (
@@ -143,11 +144,25 @@ export const SubagentTranscript = ({
     {card.entries.map((entry) => (
       <EntryView key={entryId(entry)} entry={entry} ctx={ctx} />
     ))}
-    {card.entries.length === 0 && card.report === null ? (
-      <p className="text-caption text-text-subtle">Nothing yet</p>
-    ) : null}
+    {card.entries.length === 0 && card.report === null ? <FeedNote card={card} /> : null}
   </>
 );
+
+/** Why a transcript shows nothing: its feed still loading, its Host away, or nothing done yet. */
+const FeedNote = ({ card }: { readonly card: SubagentCard }) => {
+  const target = useSessionTarget();
+  const { away } = useHostAway(target?.hostKey ?? "");
+
+  const note = { loading: "Loading its transcript", away, empty: null, live: null }[
+    card.feed ?? "live"
+  ];
+
+  return (
+    <p className="text-caption text-text-subtle" data-testid="subagent-feed-note">
+      {note ?? "Nothing yet"}
+    </p>
+  );
+};
 
 /** Its final report, once it has one. */
 export const SubagentReport = ({
@@ -199,9 +214,14 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
 
   return (
     <div
-      className={cn(WELL, "flex flex-col overflow-clip")}
+      className={cn(
+        WELL,
+        "flex flex-col overflow-clip",
+        card.feed === "away" && "opacity-(--opacity-dimmed)"
+      )}
       data-testid="subagent"
       data-status={subagent.status}
+      data-feed={card.feed ?? "live"}
     >
       {/* The hover fill spans the header and its activity line; the button's ::after covers both. */}
       <div className="hover:bg-fill-hover relative flex flex-col" data-testid="subagent-head">
@@ -257,7 +277,9 @@ const Subagent = ({ card, ctx }: { card: SubagentCard; ctx: Context }) => {
           className="border-hairline flex flex-col gap-1.5 border-t px-3 py-2"
           data-testid="subagent-transcript"
         >
-          <SubagentTranscript card={card} ctx={own} />
+          <StillContext.Provider value={card.feed === "away"}>
+            <SubagentTranscript card={card} ctx={own} />
+          </StillContext.Provider>
           <SubagentReport card={card} className="border-hairline mt-1.5 border-t pt-2" />
         </div>
       ) : null}

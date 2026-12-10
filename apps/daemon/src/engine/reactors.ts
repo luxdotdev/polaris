@@ -126,11 +126,16 @@ const make = Effect.gen(function* () {
       yield* recheckMissing(command.workspaceId, result.model);
 
       if (Predicate.isTagged(command.placement, "NewWorktree")) {
-        const created = yield* worktrees.create(command.sessionId, workspace, {
-          path: record.session.cwd,
-          branch: command.placement.branch.trim(),
-          baseRef: command.placement.baseRef,
-        });
+        const created = yield* worktrees.create(
+          command.sessionId,
+          workspace,
+          {
+            path: record.session.cwd,
+            branch: command.placement.branch.trim(),
+            baseRef: command.placement.baseRef,
+          },
+          record.session.subagent?.parentSessionId
+        );
 
         if (!created) return;
       }
@@ -162,11 +167,17 @@ const make = Effect.gen(function* () {
       if (turn === undefined) return;
       // Read as of just before this commit: its TurnStarted would clear the note.
       const before = result.envelopes[0]!.sequence - 1;
+
+      const replayReport =
+        Predicate.isTagged(turn.trigger, "SubagentsReported") &&
+        !(yield* rt.store.subagentReports.hasHarnessOutput(turn.id, before));
+
       const note = yield* sessionRestartNote(rt.store, sessionId, before);
+      const prompt = replayReport ? turn.prompt : CONTINUE_PROMPT;
       yield* supervisor.runTurn({
         sessionId,
         turnId: turn.id,
-        prompt: note === null ? CONTINUE_PROMPT : `${CONTINUE_PROMPT}\n\n${note}`,
+        prompt: note === null ? prompt : `${prompt}\n\n${note}`,
         attachments: [],
       });
     });
