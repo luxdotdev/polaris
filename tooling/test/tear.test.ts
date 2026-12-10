@@ -11,6 +11,8 @@ import {
   parseCliArgs,
   parseTearRuns,
   parseTearSeed,
+  planTearPasses,
+  schedulesForSource,
   selectTearFiles,
 } from "./tear.ts";
 
@@ -143,5 +145,62 @@ describe("Tear model-test selection and CLI arguments", () => {
       targets: ["packages/client"],
       tearFlags: ["--concurrency"],
     });
+  });
+
+  test("schedulesForSource detects host schedulers, ignores comments, and honors tear-schedules directives", () => {
+    expect(schedulesForSource("const h = host({ open: () => ({}), act: () => 0 });")).toEqual([]);
+    expect(
+      schedulesForSource("const h = host({ open: () => ({}), scheduler: (app) => app.sched });")
+    ).toEqual(["random"]);
+    expect(
+      schedulesForSource("const h = host({ open: () => ({}), scheduler(app) { return app.s; } });")
+    ).toEqual(["random"]);
+    expect(
+      schedulesForSource(
+        "// scheduler: commented out\n/* scheduler(app) {} */\nconst h = host({ open: () => ({}) });"
+      )
+    ).toEqual([]);
+    expect(
+      schedulesForSource(
+        "// tear-schedules: pct, random, pct\nconst h = host({ open: () => ({}) });"
+      )
+    ).toEqual(["pct", "random"]);
+    expect(
+      schedulesForSource("// tear-schedules: none\nconst h = host({ scheduler: (a) => a.s });")
+    ).toEqual([]);
+  });
+
+  test("planTearPasses adds scheduled passes per strategy and defers to explicit --schedule/--replay/--json", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tear-passes-"));
+
+    try {
+      writeFileSync(join(dir, "plain.tear.ts"), "export default host({ open: () => ({}) });\n");
+      writeFileSync(
+        join(dir, "sched.tear.ts"),
+        "export default host({ scheduler: (app) => app.sched });\n"
+      );
+      writeFileSync(
+        join(dir, "custom.tear.ts"),
+        "// tear-schedules: pct, random\nexport default host({ open: () => ({}) });\n"
+      );
+
+      const files = ["custom.tear.ts", "plain.tear.ts", "sched.tear.ts"];
+
+      expect(planTearPasses(dir, files)).toEqual([
+        { schedule: null, files },
+        { schedule: "pct", files: ["custom.tear.ts"] },
+        { schedule: "random", files: ["custom.tear.ts", "sched.tear.ts"] },
+      ]);
+
+      expect(planTearPasses(dir, files, ["--schedule", "pct"])).toEqual([
+        { schedule: null, files },
+      ]);
+      expect(planTearPasses(dir, files, ["--replay", "tpbt1_abc"])).toEqual([
+        { schedule: null, files },
+      ]);
+      expect(planTearPasses(dir, files, ["--json"])).toEqual([{ schedule: null, files }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

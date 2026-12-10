@@ -148,20 +148,21 @@ The watchdog behind each package's `test` script takes `--tier=fast|slow|all` an
 
 #### Tear model and property tests
 
-- **Files**: property tests live beside the code as `<name>.prop.test.ts` (or `<name>.prop.slow.test.ts`) using `@anomaly/tear/pbt/bun`; model tests live beside the code as `<name>.tear.ts` with `export default test({...})` from `@anomaly/tear/mbt`.
+- **Files**: property tests live beside the code as `<name>.prop.test.ts` (or `<name>.prop.slow.test.ts`) using `@anomaly/tear/pbt/bun`; model tests live beside the code as `<name>.tear.ts` with `export default test({...})` from `@anomaly/tear/mbt`. Effect 4 fiber-scheduled models use `EffectStepScheduler` from `@polaris/protocol/tear-effect` (not `@anomaly/tear/host/effect`; see ADR 0143).
+- **Scheduled passes**: any `*.tear.ts` whose host provides a `scheduler` hook automatically gets a second pass with `--schedule random` in CI, nightly and `bun run test:tear`; override with a `// tear-schedules: pct, random` (or `none`) comment directive.
 - **Confirmed, unfixed bugs**: model tests call `knownBug(slug, { issue })` (passes as `PASS (masked)` under default `--masks skip`; `--masks run` fails on them); property tests use `test.failing("known bug: <slug>", …)` with the minimal input pinned via `.example([...])`.
 - **Run**:
 
   ```sh
-  bun run test:tear                                          # every workspace's *.tear.ts (200 runs)
+  bun run test:tear                                          # every workspace's *.tear.ts (200 runs + scheduled passes)
   bun run test:tear packages/client --runs 50                # one package or file with tear flags
   cd packages/client && bunx tear test src/foo.tear.ts --runs 200
   ```
 
-- **Replay a failure token**:
+- **Replay a failure token** (add `--twice` to confirm determinism):
 
   ```sh
-  cd packages/client && bunx tear test src/foo.tear.ts --test <id> --replay tpbt1_…
+  cd packages/client && bunx tear test src/foo.tear.ts --test <id> --replay tpbt1_… --twice
   PBT_REPLAY=tpbt1_… bun test packages/client/src/foo.prop.test.ts -t '<name>$'
   ```
 

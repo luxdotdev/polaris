@@ -346,6 +346,69 @@ const cleanupTempRoot = (root: string): void => {
   }
 };
 
+const SCHEDULE_DIRECTIVE = /^\s*\/\/\s*tear-schedules:\s*(.+)$/m;
+
+const HOST_SCHEDULER_HOOK = /\bscheduler\s*(?::|\()/;
+
+const stripComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+/** Schedules a `*.tear.ts` file requests in addition to its plain pass. */
+export const schedulesForSource = (source: string): ReadonlyArray<string> => {
+  const directive = SCHEDULE_DIRECTIVE.exec(source)?.[1]?.trim();
+
+  if (directive !== undefined) {
+    const tokens = directive.split(/[\s,]+/).filter(Boolean);
+
+    if (tokens.length === 0 || tokens.some((t) => t === "none" || t === "off")) return [];
+
+    return [...new Set(tokens)];
+  }
+
+  return HOST_SCHEDULER_HOOK.test(stripComments(source)) ? ["random"] : [];
+};
+
+export interface TearPass {
+  readonly schedule: string | null;
+  readonly files: ReadonlyArray<string>;
+}
+
+/** Plans the plain pass plus one scheduled pass per strategy requested by `files`. */
+export const planTearPasses = (
+  cwd: string,
+  files: ReadonlyArray<string>,
+  extraFlags: ReadonlyArray<string> = [],
+  readSource: (absPath: string) => string = (path) => readFileSync(path, "utf8")
+): ReadonlyArray<TearPass> => {
+  if (files.length === 0) return [];
+
+  if (hasFlag(extraFlags, ["--schedule", "--replay", "--shrink", "--json"])) {
+    return [{ schedule: null, files }];
+  }
+
+  const bySchedule = new Map<string, Array<string>>();
+
+  for (const file of files) {
+    const abs = isAbsolute(file) ? file : join(cwd, file);
+    const schedules = existsSync(abs) ? schedulesForSource(readSource(abs)) : [];
+
+    for (const schedule of schedules) {
+      const list = bySchedule.get(schedule) ?? [];
+
+      list.push(file);
+      bySchedule.set(schedule, list);
+    }
+  }
+
+  return [
+    { schedule: null, files },
+    ...[...bySchedule.entries()].map(([schedule, scheduledFiles]) => ({
+      schedule,
+      files: scheduledFiles,
+    })),
+  ];
+};
+
 export interface RunTearOptions {
   readonly cwd: string;
   readonly files: ReadonlyArray<string>;
@@ -355,18 +418,23 @@ export interface RunTearOptions {
   readonly stallSeconds?: number;
 }
 
-/** Runs `tear test` in `cwd` under a stall watchdog and isolated temp `POLARIS_HOME`. */
-export const runTear = async (options: RunTearOptions): Promise<number> => {
-  if (options.files.length === 0) return 0;
-
+const runTearPass = async (
+  options: RunTearOptions,
+  pass: TearPass
+): Promise<{ readonly code: number; readonly stalled: boolean }> => {
   const runs = parseTearRuns(options.env);
   const seed = parseTearSeed(options.env);
 
-  const args = buildTearArgs(options.files, {
+  const extraFlags = [
+    ...(options.extraFlags ?? []),
+    ...(pass.schedule === null ? [] : ["--schedule", pass.schedule]),
+  ];
+
+  const args = buildTearArgs(pass.files, {
     runs,
     seed,
     jobs: options.jobs ?? null,
-    extraFlags: options.extraFlags ?? [],
+    extraFlags,
   });
 
   const bin = resolveTearBinaryPath({ env: options.env });
@@ -404,7 +472,7 @@ export const runTear = async (options: RunTearOptions): Promise<number> => {
     timer = setTimeout(() => {
       stalled = true;
       console.error(
-        `\ntear test stalled: no output for ${stallSeconds}s, in ${options.files.join(", ")}`
+        `\ntear test stalled: no output for ${stallSeconds}s, in ${pass.files.join(", ")}`
       );
       killProcessTree(child, "SIGKILL");
     }, stallSeconds * 1000);
@@ -427,13 +495,37 @@ export const runTear = async (options: RunTearOptions): Promise<number> => {
       child.on("exit", (exitCode, signal) => resolveExit(exitCode ?? (signal ? 1 : 0)))
     );
 
-    return stalled ? 1 : code;
+    return { code: stalled ? 1 : code, stalled };
   } finally {
     clearTimeout(timer);
     process.off("SIGINT", onSigInt);
     process.off("SIGTERM", onSigTerm);
     cleanupTempRoot(tempRoot);
   }
+};
+
+/** Runs `tear test` in `cwd` (plain plus any scheduled passes) under a stall watchdog and isolated `POLARIS_HOME`. */
+export const runTear = async (options: RunTearOptions): Promise<number> => {
+  const passes = planTearPasses(options.cwd, options.files, options.extraFlags ?? []);
+
+  if (passes.length === 0) return 0;
+
+  let status = 0;
+
+  for (const pass of passes) {
+    if (pass.schedule !== null) {
+      const noun = pass.files.length === 1 ? "model test" : "model tests";
+      console.log(`==> tear --schedule ${pass.schedule} (${pass.files.length} ${noun})`);
+    }
+
+    const result = await runTearPass(options, pass);
+
+    if (result.stalled) return 1;
+
+    if (result.code !== 0 && status === 0) status = result.code;
+  }
+
+  return status;
 };
 
 const StringList = Schema.Array(Schema.String);

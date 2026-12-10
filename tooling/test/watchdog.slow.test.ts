@@ -381,4 +381,77 @@ export default test<{ op: "hang" }, undefined, { h: typeof h }>({
     expect(code).toBe(1);
     expect(output).toContain("tear test stalled: no output for 1s, in hang.tear.ts");
   }, 30_000);
+
+  test("a scheduled *.tear.ts fails in its automatic --schedule random pass and its replay token reproduces with --twice", async () => {
+    const dir = tearSuite({
+      "race.tear.ts": `import { TaskHostScheduler } from "@anomaly/tear/host";
+import { choice, expect, host, test } from "@anomaly/tear/mbt";
+
+class OrderApp {
+  readonly sched = new TaskHostScheduler();
+  order = "";
+  async run() {
+    this.order = "";
+    const a = this.sched.defer("first", () => { this.order += "A"; });
+    const b = this.sched.defer("second", () => { this.order += "B"; });
+    await this.sched.run(() => Promise.all([a, b]));
+    return this.order;
+  }
+}
+
+const h = host<OrderApp, { op: "go" }, string, string>({
+  open: () => new OrderApp(),
+  act: (app) => app.run(),
+  scheduler: (app) => app.sched,
+  observe: (app) => app.order,
+});
+
+export default test<{ op: "go" }, undefined, { h: typeof h }>({
+  id: "scheduled-order",
+  maxSteps: 3,
+  hosts: { h },
+  choices: () => [choice({ op: "go" })],
+  act: (w, a) => { w.hosts.h.send(a); },
+  check: (w) => {
+    if (w.step > 0) expect(w.snapshots.h, "fifo-only").toEqual("AB");
+  },
+});
+`,
+    });
+
+    const { code, output } = await watch(dir, 30, false, ["--tier=slow"], "1", {
+      POLARIS_TEAR_RUNS: "20",
+    });
+
+    expect(code).toBe(1);
+    expect(output).toContain("PASS test scheduled-order");
+    expect(output).toContain("==> tear --schedule random (1 model test)");
+    expect(output).toContain("FAIL test scheduled-order");
+    expect(output).toContain("fifo-only");
+
+    const token = /--replay (tpbt1_\S+)/.exec(output)?.[1];
+
+    expect(token).toBeTruthy();
+
+    const replay = Bun.spawnSync(
+      [
+        "bunx",
+        "tear",
+        "test",
+        "race.tear.ts",
+        "--test",
+        "scheduled-order",
+        "--replay",
+        token!,
+        "--twice",
+      ],
+      { cwd: dir, stdout: "pipe", stderr: "pipe" }
+    );
+
+    const replayOutput = replay.stdout.toString() + replay.stderr.toString();
+
+    expect(replay.exitCode).toBe(1);
+    expect(replayOutput).toContain("reproduced the failure");
+    expect(replayOutput).not.toContain("diverged");
+  }, 30_000);
 });

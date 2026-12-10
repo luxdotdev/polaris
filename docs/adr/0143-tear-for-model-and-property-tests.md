@@ -12,7 +12,9 @@ Polaris tests stateful protocols, concurrent controllers, Effect 4 fibers and pu
 - **Effect 4 fiber interleavings** are hard to reproduce deterministically once a race depends on scheduling order.
 - **Triage and regression replay** need failures that automatically shrink to a minimal sequence and reproduce from a single copy-pasteable token instead of ad-hoc seed flags.
 
-`@anomaly/tear` (`@anomaly/tear/mbt`, `@anomaly/tear/pbt/bun`, `@anomaly/tear/host/effect`) addresses all three: local and process hosts with concurrent rounds (`concurrency: N`, `round`), `effectHost()` / `EffectHostScheduler` fiber scheduling (`--schedule pct|random`), virtual clocks (`clock: "virtual"`), automatic shrinking and exact `tpbt1_` replay tokens.
+`@anomaly/tear` (`@anomaly/tear/mbt`, `@anomaly/tear/pbt/bun`, `@anomaly/tear/host/schedule`) provides local hosts with concurrent rounds (`concurrency: N`, `round`), task scheduling via `HostScheduler` / `StepScheduler` (`--schedule random|pct`), virtual clocks (`clock: "virtual"`), automatic shrinking and exact `tpbt1_` replay tokens.
+
+**Effect 4.0 scheduler shim.** `@anomaly/tear@0.3.0`'s `@anomaly/tear/host/effect` (`effectHost()`) does **not** work on our pinned `effect@4.0.0-rc.118`: it statically imports `effect/crypto/SecureRandom` and `effect/crypto/WebCrypto` (added in Effect >= 4.1) and fails to load. Rather than upgrading Effect ahead of schedule, we bridge Tear's `StepScheduler` onto Effect 4's `Scheduler.Scheduler` and a virtual `Clock.Clock` in our own local shim exported as `@polaris/protocol/tear-effect` (`packages/protocol/src/tear/effectScheduler.testing.ts`). We will file the Effect 4.0 import compatibility issue upstream with `@anomaly/tear`. Because the initial Tear slices ran in parallel, D2 (`assignments.tear.ts`, `notify.tear.ts`), D5 (`aside/service.tear.ts`, `browser/hosting.tear.ts`), and D6 (`CodexSession.tear.ts` via `harness/codex/testing/fakeServer.testing.ts`) still carry their own copies of the shim and will be consolidated onto `@polaris/protocol/tear-effect` later.
 
 ## Decision
 
@@ -22,6 +24,7 @@ Polaris tests stateful protocols, concurrent controllers, Effect 4 fibers and pu
 
 - **Property tests**: `<name>.prop.test.ts` beside the code with `@anomaly/tear/pbt/bun`; slow ones `<name>.prop.slow.test.ts`. They run inside `bun test` (`*.prop.test.ts` in the fast tier under the 2 s budget; `*.prop.slow.test.ts` in the slow tier).
 - **Model tests**: `<name>.tear.ts` beside the code, default export `test({...})` from `@anomaly/tear/mbt`, runnable directly with `bunx tear test <file> --runs 200` from the package directory.
+- **Effect 4 fiber scheduling**: import `EffectStepScheduler` from `@polaris/protocol/tear-effect` (never `@anomaly/tear/host/effect` while pinned to `effect@4.0.0-rc.118`) and return it from `host({ scheduler: (app) => app.sched })`.
 - **Confirmed, unfixed bugs**:
   - Model tests mark the known failure with `knownBug(slug, { issue })`. Under Tear's default `--masks skip`, those trials pass as `PASS (masked)` so exploration continues past the known bug; `--masks run` fails on them.
   - Property tests use bun's `test.failing` with the minimal counterexample pinned via `.example([...])`, named `known bug: <slug>`.
@@ -30,9 +33,10 @@ Polaris tests stateful protocols, concurrent controllers, Effect 4 fibers and pu
 ### Toolchain and CI integration
 
 - **Slow tier through `tooling/test/watchdog.ts` (extending ADR 0096).** `*.tear.ts` model tests belong to the slow tier. `tooling/test/watchdog.ts` delegates to `tooling/test/tear.ts` whenever `--tier=slow` or `--tier=all` runs (skipping `*.tear.ts` under `--tier=fast`, which `pre-push` uses, and under `--quarantined`). Because every workspace's `test` script already invokes `watchdog.ts`, any package can add a `*.tear.ts` file without per-package `package.json` or CI changes.
-- **Sharding, isolation and stall protection.** `tooling/test/tear.ts` respects positional path filters, splits discovered `*.tear.ts` files across `--shard=K/N` so sharded CI jobs run each file once, isolates `TMPDIR` and `POLARIS_HOME` per run, forwards `--parallel` as `--jobs`, and kills hung host trees after `POLARIS_TEST_STALL_S`.
-- **Run counts and budgets.** The default trial count is 200 (`POLARIS_TEAR_RUNS=200`; `POLARIS_TEAR_SEED` optionally fixes the seed). Measured at ~1.3–1.8 s per file at 200 runs (`--jobs 2`), keeping the required lane well within its 8-minute budget. The nightly `pbt` job runs every workspace's `*.tear.ts` at 500 runs on a random seed (`POLARIS_TEAR_RUNS=500`, `POLARIS_TEAR_SEED`).
-- **Local repo-wide runner.** `bun run test:tear` runs every workspace's `*.tear.ts` model tests from each package's directory and accepts optional paths and `tear test` flags (such as `--runs`, `--seed`, `--masks run`, `--replay`).
+- **Scheduled passes.** Model tests whose bugs depend on fiber or task interleavings often pass plain runs and only hit races under a scheduler. In addition to the plain pass, `tooling/test/tear.ts` automatically runs a second pass with `--schedule random` for every `*.tear.ts` whose host provides a `scheduler` hook. A file can override this with a `// tear-schedules: pct, random` (or `// tear-schedules: none`) comment directive. Explicit `--schedule`, `--replay`, `--shrink` or `--json` flags from the caller run a single pass as requested. Failures in a scheduled pass print a `tpbt1_` replay token encoding the schedule decisions, reproducible with `--twice`.
+- **Sharding, isolation and stall protection.** `tooling/test/tear.ts` respects positional path filters, splits discovered `*.tear.ts` files across `--shard=K/N` so sharded CI jobs run each file (plain and scheduled) once, isolates `TMPDIR` and `POLARIS_HOME` per run, forwards `--parallel` as `--jobs`, and kills hung host trees after `POLARIS_TEST_STALL_S`.
+- **Run counts and budgets.** The default trial count is 200 (`POLARIS_TEAR_RUNS=200`; `POLARIS_TEAR_SEED` optionally fixes the seed). Measured at ~1.3–1.8 s per file at 200 runs (`--jobs 2`), keeping the required lane well within its 8-minute budget. The nightly `pbt` job runs every workspace's `*.tear.ts` (plain and scheduled) at 500 runs on a random seed (`POLARIS_TEAR_RUNS=500`, `POLARIS_TEAR_SEED`).
+- **Local repo-wide runner.** `bun run test:tear` runs every workspace's `*.tear.ts` model tests from each package's directory (including scheduled passes) and accepts optional paths and `tear test` flags (such as `--runs`, `--seed`, `--schedule`, `--masks run`, `--replay`).
 
 ### The `fast-check` rule
 
@@ -43,9 +47,11 @@ Polaris tests stateful protocols, concurrent controllers, Effect 4 fibers and pu
 
 - **Tear's Bun runner preload (`@anomaly/tear/bun/preload`).** Inspected in `@anomaly/tear@0.3.0`: the preload intercepts `*.test.ts` / `*.spec.ts` files that import `@anomaly/tear/bun` or `@anomaly/tear/dst` (static DST regressions compiled by `tear export --runner bun`, using `openTest`/`openSystem`/`openComponent`). It does not discover or run guided `*.tear.ts` model trials.
 - **Per-package `test:tear` scripts wired through Turborepo.** Rejected: every package adding its first `*.tear.ts` would need `package.json` plumbing, and CI would duplicate sharding, temp-home isolation and stall-watchdog handling that `watchdog.ts` already owns.
+- **Upgrading Effect to 4.1 for `@anomaly/tear/host/effect`.** Rejected for now: Effect is pinned across every package; a small `StepScheduler` shim keeps the Effect pin untouched until we upgrade intentionally or upstream drops the Effect 4.1 crypto import.
 
 ## Consequences
 
-- Dropping a `*.tear.ts` file into any workspace automatically puts it in CI's slow tier on Ubuntu, macOS and Windows (and in nightly at 500 runs), while keeping `pre-push` (`--tier=fast`) unaffected.
+- Dropping a `*.tear.ts` file into any workspace automatically puts it in CI's slow tier on Ubuntu, macOS and Windows (plain, plus `--schedule random` when it declares a `scheduler` hook) and in nightly at 500 runs, while keeping `pre-push` (`--tier=fast`) unaffected.
 - `turbo.json` hashes `POLARIS_TEAR_*` and `PBT_*` for the `test` task and passes `TEAR_*` through so Strict Mode never strips Tear configuration.
 - `bun test <dir>` invoked directly (bypassing `watchdog.ts`) runs `*.prop.test.ts` and `*.prop.slow.test.ts` but does not run `*.tear.ts`; use `bun run test:tear`, `bunx tear test <file> --runs 200`, or `bun run --cwd <package> test --tier=slow` for model tests.
+- Follow-up: file the `@anomaly/tear/host/effect` Effect 4.0 import issue upstream, and consolidate the local scheduler shim copies in D2, D5 and D6 onto `@polaris/protocol/tear-effect`.
