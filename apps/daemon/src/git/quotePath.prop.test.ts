@@ -80,3 +80,39 @@ test.each(["\x07", "\x08", "\t", "\n", "\v", "\f", "\r", '"', "\\"])(
     expect(unquotePath(gitQuotePath(`a${char}b`))).toBe(`a${char}b`);
   }
 );
+
+/** git with core.quotePath=false: only `"`, `\\` and control bytes are escaped, UTF-8 stays as is. */
+const gitQuotePathLiteral = (path: string): string => {
+  const plain = Array.from(path).every((char) => {
+    const code = char.codePointAt(0)!;
+
+    return code >= 0x20 && code !== 0x7f && char !== '"' && char !== "\\";
+  });
+
+  if (plain) return path;
+  let out = '"';
+
+  for (const char of path) {
+    const code = char.codePointAt(0)!;
+    const escaped = ESCAPES.get(code);
+
+    if (escaped !== undefined) out += escaped;
+    else if (code < 0x20 || code === 0x7f) out += `\\${code.toString(8).padStart(3, "0")}`;
+    else out += char;
+  }
+
+  return `${out}"`;
+};
+
+const wideChar = gen.constantFrom("a", " ", '"', "\\", "\t", "é", "😀", "𝄞", "\u{10FFFF}");
+
+const widePath = gen
+  .array(wideChar, { minLength: 1, maxLength: 10 })
+  .map((chars) => chars.join(""));
+
+propTest(
+  "unquotePath keeps literal non-BMP characters git leaves unescaped (core.quotePath=false)",
+  property(widePath, (path) => {
+    expect(unquotePath(gitQuotePathLiteral(path)), "quotePath-literal-roundtrip").toBe(path);
+  })
+);

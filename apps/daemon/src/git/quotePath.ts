@@ -18,10 +18,12 @@ export const unquotePath = (raw: string): string => {
   const body = raw.slice(1, -1);
 
   for (let at = 0; at < body.length; at++) {
-    const char = body[at]!;
+    // A whole code point: a surrogate half alone would encode as U+FFFD (core.quotePath=false).
+    const char = String.fromCodePoint(body.codePointAt(at)!);
 
     if (char !== "\\") {
       bytes.push(...Buffer.from(char));
+      at += char.length - 1;
       continue;
     }
 
