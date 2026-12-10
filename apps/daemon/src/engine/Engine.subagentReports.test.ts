@@ -5,8 +5,13 @@ import {
   Command,
   DomainEvent,
   ModelId,
+  PersonId,
   SessionId,
   SessionPlacement,
+  Share,
+  ShareId,
+  SharePerson,
+  ShareTarget,
   type SessionSubagent,
   type Turn,
   TurnItem,
@@ -382,6 +387,55 @@ test("foreground timeout returns the ready report and hands off only the still-r
       expectReferences(report, [late]);
       expect(report.prompt).toContain("late stopped: the Turn was interrupted");
       expect(report.prompt).not.toContain("Ready immediately");
+    }).pipe(Effect.provide(testLayer([driver])))
+  );
+});
+
+test("a shared parent gets no private reply from either delivery path", async () => {
+  const driver = makeFakeDriver("antigravity");
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const parent = yield* startParent(driver);
+      const foreground = childEvents(parent.session, parent.turns[0]!, "foreground", false);
+      const background = childEvents(parent.session, parent.turns[0]!, "background", true);
+      const privateText = "Private note from the Subagent";
+      yield* projectEnded([foreground, background], () => privateText);
+      const { memoryPrivacy } = yield* EventStore;
+      const target = ShareTarget.cases.Session.make({ sessionId: PARENT });
+
+      const share = new Share({
+        id: ShareId.make("report-parent-share"),
+        target,
+        issuer: "https://example.test",
+        person: new SharePerson({
+          id: PersonId.make("guest"),
+          login: "guest",
+          name: "Guest",
+          avatarUrl: null,
+          commitEmail: null,
+        }),
+        role: "commenter",
+        grant: ["read", "comment"],
+        createdAt: STARTED_AT,
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        revokedAt: null,
+      });
+
+      memoryPrivacy.bindShares(Effect.succeed([share]));
+      yield* memoryPrivacy.serialize(memoryPrivacy.recordExposure(foreground.id));
+      yield* memoryPrivacy.serialize(memoryPrivacy.recordExposure(background.id));
+
+      const response = yield* awaitForegroundReports(PARENT, [
+        { sessionId: foreground.id, name: foreground.name },
+      ]);
+
+      expect(response).toContain("Private subagent details were withheld.");
+      expect(response).not.toContain(privateText);
+      yield* finish(driver, PARENT, parent.turns[0]!.id);
+      const report = yield* reportTurn();
+      expectReferences(report, [background]);
+      expect(report.prompt).toContain("Private subagent details were withheld.");
+      expect(report.prompt).not.toContain(privateText);
     }).pipe(Effect.provide(testLayer([driver])))
   );
 });
