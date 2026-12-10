@@ -87,6 +87,14 @@ const clicks = new Map<string, { latest: number; inFlight: number }>();
 
 let clickCount = 0;
 
+/** Per pending key: the detail revision main had stamped when GitHub took its latest mark. */
+const acked = new Map<string, number>();
+
+const forget = (key: string) => {
+  acked.delete(key);
+  withPending(key, null);
+};
+
 /** Marks a pull request's file on GitHub; resolves false (and undoes the click) on refusal. */
 export const markPull = async ({ pull, pullId, path }: PullFileRef, viewed: boolean) => {
   const key = pendingKey(pullId, path);
@@ -106,8 +114,9 @@ export const markPull = async ({ pull, pullId, path }: PullFileRef, viewed: bool
       viewed,
     });
 
+    if (result.ok) acked.set(key, Math.max(acked.get(key) ?? 0, result.value.revision));
     // A refused click is undone only while it's the latest; a later click keeps its mark.
-    if (!result.ok && entry.latest === click) withPending(key, null);
+    else if (entry.latest === click) forget(key);
 
     return result.ok;
   } finally {
@@ -118,19 +127,22 @@ export const markPull = async ({ pull, pullId, path }: PullFileRef, viewed: bool
 };
 
 /**
- * A fresh `github.pull.detail`: clicks GitHub now agrees with are settled. A file with a
- * click still in flight stays pending, since the detail may predate it.
+ * A `github.pull.detail` stamped `revision`: clicks it agrees with are settled, if it was fetched
+ * after GitHub took them. A file with a click still in flight stays pending.
  */
-export const settlePull = (pullId: string, remote: (path: string) => boolean) => {
+export const settlePull = (pullId: string, revision: number, remote: (path: string) => boolean) => {
   const prefix = `${pullId}\u0000`;
   const before = viewedStore.getState().pending;
 
   const settles = (key: string, viewed: boolean) =>
     key.startsWith(prefix) &&
     clicks.get(key) === undefined &&
+    revision > (acked.get(key) ?? Number.NEGATIVE_INFINITY) &&
     remote(key.slice(prefix.length)) === viewed;
 
   const pending = new Map([...before].filter(([key, viewed]) => !settles(key, viewed)));
+
+  for (const key of before.keys()) if (!pending.has(key)) acked.delete(key);
 
   if (pending.size !== before.size) viewedStore.setState({ pending });
 };

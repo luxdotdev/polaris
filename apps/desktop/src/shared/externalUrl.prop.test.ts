@@ -122,3 +122,30 @@ propTest(
     }
   )
 );
+
+const ACCEPTED_HOSTS = gen.constantFrom(
+  "example.com",
+  "EXAMPLE.COM",
+  "localhost",
+  "localhost:3000",
+  "127.0.0.1:5173",
+  "[::1]:3000",
+  "sub.domain.test:8443",
+  "bücher.example"
+);
+
+const SAFE_PATH_ATOM = gen.constantFrom("/", "a", "b", "..", "?", "&", "=", "#", "%20", "%5c", "é");
+
+propTest(
+  "externalUrl accepts every http(s) URL with a host and no userinfo, whitespace or controls",
+  property(
+    WEB_SCHEMES,
+    ACCEPTED_HOSTS,
+    gen.stringOf(SAFE_PATH_ATOM, { minLength: 0, maxLength: 8 }),
+    (scheme, host, tail) => {
+      const input = `${scheme}${host}${tail === "" ? "" : `/${tail}`}`;
+
+      expect(externalUrl(input), "web-url-accepted-as-its-whatwg-href").toBe(new URL(input).href);
+    }
+  )
+);
