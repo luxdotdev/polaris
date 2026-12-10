@@ -128,3 +128,18 @@ test("MySQL user-variable assignment is refused before metadata probing", () => 
     ).toThrow();
   expect(() => guardSql("SELECT ':='", { engine: "mysql", sqlMode: "" })).not.toThrow();
 });
+
+test("MySQL lexes `--` comments as the server does around control characters and Unicode spaces", () => {
+  const mode = { engine: "mysql", sqlMode: "" } as const;
+
+  for (const sql of [
+    "SELECT 1 --\u0001'\n , sleep(1) -- '",
+    "SELECT id FROM t --\u0001'\n FOR SHARE -- '",
+    "SELECT 1 --\u00a0x + sleep(1)\n FROM (SELECT 1 AS \u00a0x) t",
+  ])
+    expect(() => guardSql(sql, mode), JSON.stringify(sql)).toThrow(
+      expect.objectContaining({ code: "E-DATA-READ-ONLY" })
+    );
+
+  expect(guardSql("SELECT 1 --\tsleep(1)", mode).keyword).toBe("SELECT");
+});
