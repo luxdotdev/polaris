@@ -281,8 +281,12 @@ test("an owning Harness can confirm an idle Polaris Subagent's work stopped by c
   );
 });
 
-for (const confirm of [true, false]) {
-  test(`Workspace removal ${confirm ? "waits for" : "refuses without"} native Stop confirmation`, async () => {
+for (const [outcome, behavior] of [
+  ["confirmed", "waits for native Stop confirmation"],
+  ["unanswered", "refuses without native Stop confirmation"],
+  ["detached", "refuses when the shared Harness detaches instead of confirming Stop"],
+] as const) {
+  test(`Workspace removal ${behavior}`, async () => {
     const { layer, start, requests } = setup();
     await Effect.runPromise(
       Effect.gen(function* () {
@@ -303,7 +307,7 @@ for (const confirm of [true, false]) {
         expect((yield* store.model).workspaces.has(workspaceId)).toBe(true);
         expect(harness.closed).toBe(false);
 
-        if (confirm) {
+        if (outcome === "confirmed") {
           harness.emit(
             HarnessEvent.BackgroundTasksChanged({ tasks: [] }),
             HarnessEvent.SubagentEnded({ subagentId: worker, status: "interrupted" })
@@ -314,15 +318,24 @@ for (const confirm of [true, false]) {
           return;
         }
 
+        if (outcome === "detached") {
+          harness.emit(HarnessEvent.Exited({ error: "Shared Harness subscription closed" }));
+          yield* waitFor((m) => m.sessions.get(child)?.session.backgroundTasks.length === 0);
+        }
+
         const refused = yield* Fiber.join(pending);
 
         if (!Result.isFailure(refused) || !(refused.failure instanceof CommandRejected))
           throw new Error("expected Workspace removal to be refused");
         expect(refused.failure.reason).toContain("not confirm");
-        expect((yield* store.model).sessions.get(child)?.session.backgroundTasks).toEqual([
-          commandTask,
-        ]);
-        expect(harness.closed).toBe(false);
+        expect((yield* store.model).workspaces.has(workspaceId)).toBe(true);
+
+        if (outcome === "unanswered") {
+          expect((yield* store.model).sessions.get(child)?.session.backgroundTasks).toEqual([
+            commandTask,
+          ]);
+          expect(harness.closed).toBe(false);
+        }
       }).pipe(Effect.provide(layer))
     );
   });

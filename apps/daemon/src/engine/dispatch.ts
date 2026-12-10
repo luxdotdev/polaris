@@ -446,7 +446,8 @@ const make = Effect.gen(function* () {
   const commitPrepared = Effect.fnUntraced(function* (
     input: PreparedInput,
     ctx: DecideContext,
-    argvSession: SessionId | null
+    argvSession: SessionId | null,
+    workspaceStopsConfirmed: boolean
   ) {
     const { commandId, command, agentSessionId } = input;
     const target = sessionOfCommand(command);
@@ -505,7 +506,12 @@ const make = Effect.gen(function* () {
           if (Predicate.isTagged(command, "RemoveWorkspace"))
             return decision.pipe(
               Effect.tap(() =>
-                requireWorkspaceBackgroundStopped(model, command.workspaceId, commandId)
+                requireWorkspaceBackgroundStopped(
+                  model,
+                  command.workspaceId,
+                  commandId,
+                  workspaceStopsConfirmed
+                )
               )
             );
 
@@ -601,10 +607,16 @@ const make = Effect.gen(function* () {
       judgedSummary: yield* judgedSummary(command),
     };
 
-    if (Predicate.isTagged(command, "RemoveWorkspace"))
-      yield* prepareWorkspaceRemoval(rt, stopChild, command, ctx);
+    const workspaceStopsConfirmed = Predicate.isTagged(command, "RemoveWorkspace")
+      ? yield* prepareWorkspaceRemoval(rt, stopChild, command, ctx)
+      : true;
 
-    const prepared = commitPrepared(input, ctx, modes?.argvSession ?? null);
+    const prepared = commitPrepared(
+      input,
+      ctx,
+      modes?.argvSession ?? null,
+      workspaceStopsConfirmed
+    );
 
     if (
       !Predicate.isTagged(command, "Interrupt") &&
