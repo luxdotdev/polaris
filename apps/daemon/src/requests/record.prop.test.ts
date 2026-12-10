@@ -435,3 +435,24 @@ test("record-decoding-reads-unaligned-base64-and-literal-unicode", () => {
   const heavy = "é%b\\c&d%e";
   expect(masker([heavy]).body("v é%25b%5Cc%26d%25e w")).toBe(`v ${MASK} w`);
 });
+
+test("record-response-cut-inside-a-secret-keeps-none-of-it (V-274)", () => {
+  const s = "p@ss'w/rd+1 Zq";
+  const echoed = `{"echo":"${s}"}`;
+
+  for (const cut of [echoed.indexOf("p@") + 4, echoed.indexOf("p@") + s.length - 3]) {
+    const facts = baseFacts();
+    const body = echoed.slice(0, cut);
+    const response = { ...facts.response!, body, bytes: 1_000_000, truncated: true };
+    const record = sendRecord({ ...facts, response }, masker([s]));
+
+    expect(record.responseBody, body).not.toContain("p@ss");
+    expect(record.responseBody, body).toStartWith('{"echo":"');
+  }
+
+  const whole = { ...baseFacts().response!, body: '{"echo":"plain"}', truncated: true };
+
+  expect(sendRecord({ ...baseFacts(), response: whole }, masker([s])).responseBody).toBe(
+    '{"echo":"plain"}'
+  );
+});

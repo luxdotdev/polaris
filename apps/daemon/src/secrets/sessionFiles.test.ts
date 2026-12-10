@@ -177,11 +177,11 @@ test("a held delta tail is dropped when its stream ends", async () => {
       const first = files.deltas.push(stream, "say tskey");
       files.deltas.end([S, "turn-1"]);
 
-      return [first, files.deltas.push(stream, "-auth-abc123")];
+      return [first, files.deltas.push(stream, "-auth-abc123\n")];
     })
   );
 
-  expect(sent).toEqual(["say ", "-auth-abc123"]);
+  expect(sent).toEqual(["say ", "-auth-abc123\n"]);
 });
 
 test("a secret holding a quote or backslash is redacted in JSON text inside a field (V-229)", async () => {
@@ -222,7 +222,7 @@ test("an encoded secret is redacted in Turn text and items, as the Send Log mask
       yield* files.write(S, files.reserve(S), Redacted.make(secret));
       const stream = [S, "turn-1", "item-1", "output", ""];
 
-      const deltas = [`x ${b64.slice(0, 9)}`, `${b64.slice(9)} y`].map((chunk) =>
+      const deltas = [`x ${b64.slice(0, 9)}`, `${b64.slice(9)} y\n`].map((chunk) =>
         files.deltas.push(stream, chunk)
       );
 
@@ -236,7 +236,7 @@ test("an encoded secret is redacted in Turn text and items, as the Send Log mask
 
   expect(text).toEqual(encoded.map(() => "out [secret] end"));
   expect(item).toBe(encoded.map(() => "[secret]").join(" "));
-  expect(streamed).toBe("x [secret] y");
+  expect(streamed).toBe("x [secret] y\n");
 });
 
 test("a short secret is redacted as a whole token, raw or encoded, and not inside words (V-230)", async () => {

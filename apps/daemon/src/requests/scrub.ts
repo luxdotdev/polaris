@@ -120,3 +120,29 @@ export const maskDecoded = (
     })
     .join("")
     .replace(BASE64_RUN, (run) => (base64Decodings(run).some(holdsSecret) ? mask : run));
+
+/** Where `maskDecoded` would mask in `text`: percent and base64 runs whose decoding holds a secret. */
+export const decodedRanges = (
+  text: string,
+  holdsSecret: (decoded: string) => boolean
+): Array<{ start: number; end: number }> => {
+  const ranges: Array<{ start: number; end: number }> = [];
+  let offset = 0;
+
+  for (const run of text.split(RUN_BOUNDARY)) {
+    if (PERCENT_ESCAPE.test(run)) {
+      const once = percentDecoded(run);
+
+      if (holdsSecret(once) || holdsSecret(percentDecoded(once)))
+        ranges.push({ start: offset, end: offset + run.length });
+    }
+
+    offset += run.length;
+  }
+
+  for (const match of text.matchAll(BASE64_RUN))
+    if (base64Decodings(match[0]).some(holdsSecret))
+      ranges.push({ start: match.index, end: match.index + match[0].length });
+
+  return ranges;
+};

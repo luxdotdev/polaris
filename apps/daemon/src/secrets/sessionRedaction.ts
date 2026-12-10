@@ -5,14 +5,27 @@
 import { base64Forms, enumeratedForms, secretPatterns } from "../requests/record.ts";
 import { maskDecoded } from "../requests/scrub.ts";
 import { escapeRegExp, MAX_PASSES, REDACTED, type TextRedaction, textForms } from "./redaction.ts";
+import { redactViews } from "./textViews.ts";
 
 /**
  * Shorter secrets would match inside ordinary words and hashes, so they are masked only as whole
- * tokens (not touching a letter, digit or `_`), and decoded runs aren't searched for them.
+ * tokens (not touching a letter or digit; an escape like `\n` or `%0A` before one is a boundary).
  */
 export const MIN_SUBSTRING_LENGTH = 6;
 
-const WORD = "[A-Za-z0-9_]";
+/** Decoded base64 and percent runs are searched for a short secret, as a whole token, from this length. */
+const MIN_DECODED_LENGTH = 4;
+
+const WORD = "[A-Za-z0-9]";
+
+const BEFORE = `(?:(?<=\\\\[nrtbf])|(?<=%[0-9A-Fa-f]{2})|(?<!${WORD}))`;
+
+/** A secret's UTF-8 bytes in hex, as `xxd -p` and `od -x`-like tools print them. */
+const hexForms = (secret: string) => {
+  const hex = Buffer.from(secret, "utf8").toString("hex");
+
+  return [hex, hex.toUpperCase()];
+};
 
 /** One secret's pattern: the Send Log's encodings plus the JSON-escaped forms Turn text carries. */
 const sourceOf = (secret: string) =>
@@ -24,13 +37,14 @@ const sourceOf = (secret: string) =>
 const boundedSourceOf = (secret: string) =>
   secret.length >= MIN_SUBSTRING_LENGTH
     ? sourceOf(secret)
-    : `(?<!${WORD})(?:${sourceOf(secret)})(?!${WORD})`;
+    : `${BEFORE}(?:${sourceOf(secret)})(?!${WORD})`;
 
 /** The literal forms a streamed tail may be the start of. */
 const formsOf = (secret: string) => [
   ...textForms([secret]),
   ...base64Forms(secret),
   ...enumeratedForms(secret),
+  ...(secret.length >= MIN_SUBSTRING_LENGTH ? hexForms(secret) : []),
 ];
 
 /** Redaction for `secrets`, or null when there are none. */
@@ -44,12 +58,25 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
   const sources = unique.map(boundedSourceOf);
   // The marker comes first so a secret inside an earlier marker is left alone.
   const pattern = new RegExp([escapeRegExp(REDACTED), ...sources].join("|"), "g");
+  const long = unique.filter((secret) => secret.length >= MIN_SUBSTRING_LENGTH);
 
   const holders = unique
-    .filter((secret) => secret.length >= MIN_SUBSTRING_LENGTH)
-    .map((secret) => new RegExp(sourceOf(secret)));
+    .filter((secret) => secret.length >= MIN_DECODED_LENGTH)
+    .map((secret) => new RegExp(boundedSourceOf(secret)));
 
   const holdsSecret = (decoded: string) => holders.some((holder) => holder.test(decoded));
+
+  const longHolders = long.map((secret) => new RegExp(sourceOf(secret)));
+
+  const plain = { pattern: new RegExp(sources.join("|"), "g"), holdsSecret };
+
+  const compact = {
+    pattern: new RegExp(
+      [...long.map(sourceOf), ...long.flatMap(hexForms).map(escapeRegExp)].join("|") || "(?!)",
+      "g"
+    ),
+    holdsSecret: (decoded: string) => longHolders.some((holder) => holder.test(decoded)),
+  };
 
   const once = (text: string) =>
     maskDecoded(text.replace(pattern, REDACTED), holdsSecret, REDACTED);
@@ -60,11 +87,11 @@ export const sessionRedaction = (secrets: ReadonlyArray<string>): TextRedaction 
     for (let pass = 0; pass < MAX_PASSES; pass++) {
       const next = once(current);
 
-      if (next === current) return current;
+      if (next === current) break;
       current = next;
     }
 
-    return current;
+    return redactViews(current, plain, compact, REDACTED);
   };
 
   return { text, forms: [...new Set(unique.flatMap(formsOf))] };
