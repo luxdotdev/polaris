@@ -302,27 +302,33 @@ export const registerWorkerAdmission = <E>(
       )
       .pipe(Effect.andThen(changed));
 
-    // Visible only with its finalizer in place: an interrupt never leaves it registered unowned.
+    // Attached first, then published in one synchronous step that sees any close (ENG-1451).
     yield* Effect.uninterruptible(
       Effect.gen(function* () {
-        // A closed scope would run the finalizer now and leave the entry published behind it.
-        if (Predicate.isTagged(parent.state, "Closed"))
-          return yield* new WorkerAdmissionClosed({ sessionId });
         yield* Scope.addFinalizer(
           parent,
-          gate
-            .withPermit(
-              Effect.gen(function* () {
-                closed = true;
+          Effect.sync(() => {
+            closed = true;
 
-                if (entries.get(sessionId) === admission) entries.delete(sessionId);
-                yield* clearClosedWorkerAdmission(store, sessionId);
-                yield* release;
-              })
-            )
-            .pipe(Effect.andThen(changed))
+            if (entries.get(sessionId) === admission) entries.delete(sessionId);
+          }).pipe(
+            Effect.andThen(
+              gate.withPermit(
+                clearClosedWorkerAdmission(store, sessionId).pipe(Effect.andThen(release))
+              )
+            ),
+            Effect.andThen(changed)
+          )
         );
-        entries.set(sessionId, admission);
+
+        const published = yield* Effect.sync(() => {
+          if (closed || Predicate.isTagged(parent.state, "Closed")) return false;
+          entries.set(sessionId, admission);
+
+          return true;
+        });
+
+        if (!published) return yield* new WorkerAdmissionClosed({ sessionId });
         const waiting = registrations.get(store);
         const registration = waiting?.get(sessionId);
 
