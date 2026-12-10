@@ -517,7 +517,7 @@ export class BrowserHosting extends Context.Service<
           return yield* new NotFound({ what: "session", id: sessionId });
 
         // The commit point: synchronous, and the registration must still be the live one.
-        yield* Effect.suspend(() => {
+        yield* Effect.suspend((): Effect.Effect<void, NotFound | Unsupported> => {
           if (registration.closed || registrations.get(connectionId) !== registration)
             return Effect.fail(new Unsupported({ capability: "browser.host" }));
 
