@@ -58,8 +58,11 @@ const COPY = {
   },
 } as const;
 
-const turnCommand = (sessionId: SessionId, text: string): Command =>
-  Commands.SendTurn({ sessionId, prompt: text, attachments: [] });
+const turnCommand = (sessionId: SessionId, text: string, mode: "send" | "queue"): Command => {
+  const turn = { sessionId, prompt: text, attachments: [] };
+
+  return mode === "queue" ? Commands.SendTurn({ ...turn, queue: true }) : Commands.SendTurn(turn);
+};
 
 /** Whether a steer reaches it: `steersAttachments` is the listing's only sign that it steers. */
 export const useCanSteer = (hostKey: string, harness: HarnessKind | null, working: boolean) => {
@@ -114,7 +117,7 @@ export const SubagentComposer = ({
 
     const revision = startSubagentSend(key);
     const failure = COPY[mode.kind].failure.replace("{name}", name);
-    const ok = await send(hostKey, turnCommand(session, sent), failure);
+    const ok = await send(hostKey, turnCommand(session, sent, mode.kind), failure);
 
     settleSubagentSend(key, revision, ok);
   };

@@ -1,7 +1,7 @@
 /**
  * The real session decider against `packages/spec/turn-queue.qnt` (ENG-941): random Turns
- * from three people into a shared or unshared session, cancels and edits, Turn ends and lost
- * Harnesses, compared step by step with a reference that transcribes the spec's `apply`.
+ * from three people into a shared or unshared session, including explicit Queue, Harness starts,
+ * cancels, edits, ends and losses, compared with a reference that transcribes the spec's `apply`.
  */
 import { expect, test } from "bun:test";
 import {
@@ -14,6 +14,7 @@ import {
   SessionId,
   ShareId,
   TurnId,
+  TurnTrigger,
   WorkspaceId,
 } from "@polaris/protocol";
 import { Effect, Exit, Predicate } from "effect";
@@ -60,6 +61,7 @@ type Outcome = "started" | "queued" | "refused" | "changed" | "nothing";
 interface View {
   readonly state: "idle" | "working" | "stopped";
   readonly inFlight: number;
+  readonly autonomous: boolean;
   readonly queue: ReadonlyArray<Queued>;
   readonly ran: ReadonlyArray<Queued>;
   readonly next: number;
@@ -69,6 +71,7 @@ interface View {
 const EMPTY: View = {
   state: "stopped",
   inFlight: -1,
+  autonomous: false,
   queue: [],
   ran: [],
   next: 0,
@@ -77,6 +80,8 @@ const EMPTY: View = {
 
 type Step =
   | { readonly type: "send"; readonly by: number; readonly shared: boolean }
+  | { readonly type: "queue"; readonly by: number }
+  | { readonly type: "startFromHarness" }
   | { readonly type: "cancel" | "edit"; readonly id: number; readonly by: number }
   | {
       readonly type: "end";
@@ -87,9 +92,10 @@ type Step =
   | { readonly type: "resume"; readonly by: number; readonly barred: ReadonlyArray<number> }
   | { readonly type: "lose"; readonly how: "exit" | "crash" | "restart" | "fail" };
 
-const send = (v: View, by: number, shared: boolean): View => {
+const send = (v: View, by: number, shared: boolean, explicit: boolean): View => {
+  if (v.autonomous && !explicit) return { ...v, last: "nothing" };
   const turn = { id: v.next, by, prompt: 0 };
-  const waits = v.inFlight < 0 ? v.queue.length > 0 : shared;
+  const waits = v.inFlight < 0 ? v.queue.length > 0 : shared || explicit;
 
   if (v.inFlight < 0 && !waits)
     return {
@@ -104,6 +110,21 @@ const send = (v: View, by: number, shared: boolean): View => {
   return waits && v.queue.length < QUEUE_LIMIT
     ? { ...v, queue: [...v.queue, turn], next: v.next + 1, last: "queued" }
     : { ...v, last: "refused" };
+};
+
+const startFromHarness = (v: View): View => {
+  if (v.state !== "idle") return { ...v, last: "nothing" };
+  const turn = { id: v.next, by: 0, prompt: 0 };
+
+  return {
+    ...v,
+    state: "working",
+    inFlight: turn.id,
+    autonomous: true,
+    ran: [...v.ran, turn],
+    next: v.next + 1,
+    last: "started",
+  };
 };
 
 const change = (v: View, id: number, by: number, cancel: boolean): View => {
@@ -124,6 +145,7 @@ const drop = (v: View): View => ({
   ...v,
   state: "stopped",
   inFlight: -1,
+  autonomous: false,
   queue: [],
   last: "nothing",
 });
@@ -133,11 +155,12 @@ const advance = (v: View, barred: ReadonlyArray<number>, idle: Outcome): View =>
   const [first, ...rest] = v.queue.filter((q) => !barred.includes(q.by));
 
   return first === undefined
-    ? { ...v, state: "idle", inFlight: -1, queue: [], last: idle }
+    ? { ...v, state: "idle", inFlight: -1, autonomous: false, queue: [], last: idle }
     : {
         ...v,
         state: "working",
         inFlight: first.id,
+        autonomous: false,
         ran: [...v.ran, first],
         queue: rest,
         last: "started",
@@ -150,7 +173,7 @@ const end = (v: View, status: string, barred: ReadonlyArray<number>): View => {
   if (status === "failed") return drop(v);
 
   return status === "interrupted"
-    ? { ...v, state: "idle", inFlight: -1, last: "nothing" }
+    ? { ...v, state: "idle", inFlight: -1, autonomous: false, last: "nothing" }
     : advance(v, barred, "nothing");
 };
 
@@ -164,7 +187,11 @@ const resume = (v: View, barred: ReadonlyArray<number>): View => {
 const apply = (v: View, step: Step): View => {
   switch (step.type) {
     case "send":
-      return send(v, step.by, step.shared);
+      return send(v, step.by, step.shared, false);
+    case "queue":
+      return send(v, step.by, false, true);
+    case "startFromHarness":
+      return startFromHarness(v);
     case "cancel":
     case "edit":
       return change(v, step.id, step.by, step.type === "cancel");
@@ -262,7 +289,15 @@ const context = (
 const after = (real: Real, events: ReadonlyArray<DomainEvent>, refused: boolean): Real => {
   const started = events.flatMap((event) =>
     DomainEvent.guards.TurnStarted(event)
-      ? [parse(event.turn.id, event.turn.prompt, event.turn.actor)]
+      ? [
+          parse(
+            event.turn.id,
+            Predicate.isTagged(event.turn.trigger, "BackgroundTasksReported")
+              ? "0:0"
+              : event.turn.prompt,
+            event.turn.actor
+          ),
+        ]
       : []
   );
 
@@ -319,17 +354,27 @@ const run = (real: Real, step: Step, expected: View): Real => {
 
   switch (step.type) {
     case "send":
+    case "queue": {
+      const turn = { sessionId: S, prompt: promptOf(expected.next, 0), attachments: [] };
+      const payload = step.type === "queue" ? { ...turn, queue: true } : turn;
+
       return command(
         real,
         step.by,
         expected.next,
-        step.shared,
-        Command.cases.SendTurn.make({
-          sessionId: S,
-          prompt: promptOf(expected.next, 0),
-          attachments: [],
-        })
+        step.type === "send" && step.shared,
+        Command.cases.SendTurn.make(payload)
       );
+    }
+
+    case "startFromHarness":
+      return signal(real, {
+        type: "harness.turnStarted",
+        turnId: turnId(expected.next),
+        prompt: "",
+        trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [] }),
+        at: AT,
+      });
     case "cancel":
       return command(
         real,
@@ -387,6 +432,7 @@ const observe = (real: Real): Omit<View, "next"> => {
     state:
       working !== undefined ? "working" : real.record.session.state === "idle" ? "idle" : "stopped",
     inFlight: working === undefined ? -1 : idOf(working.id),
+    autonomous: Predicate.isTagged(working?.trigger, "BackgroundTasksReported"),
     queue: queueOf(real.record).map((q) => parse(q.id, q.prompt, q.actor)),
     ran: real.ran,
     last: real.last,
@@ -403,6 +449,8 @@ const step: fc.Arbitrary<Step> = fc.oneof(
     weight: 5,
     arbitrary: fc.record({ type: fc.constant("send" as const), by: person, shared: fc.boolean() }),
   },
+  { weight: 2, arbitrary: fc.record({ type: fc.constant("queue" as const), by: person }) },
+  { weight: 2, arbitrary: fc.constant({ type: "startFromHarness" as const }) },
   {
     weight: 2,
     arbitrary: fc.record({ type: fc.constant("cancel" as const), id: near, by: person }),

@@ -6,6 +6,7 @@ import {
   CommandRejected,
   ConstellationId,
   ApprovalDecision,
+  BackgroundTask,
   Command,
   DomainEvent,
   type HostStreamItem,
@@ -17,7 +18,9 @@ import {
   type SessionStreamItem,
   SubagentId,
   SubagentSource,
+  TurnId,
   TurnItem,
+  TurnTrigger,
   sessionNeedsYou,
 } from "@polaris/protocol";
 import { Effect, Exit, Predicate, Stream } from "effect";
@@ -152,6 +155,96 @@ test("a user's SendTurn waits for a working private Polaris Subagent's next Turn
       harness.emit(HarnessEvent.TurnEnded({ turnId: firstTurn, status: "completed", error: null }));
       yield* waitUntil(() => harness.turns.length === 2);
       expect(harness.turns[1]).toMatchObject({ turnId: queued[0]!.id, prompt });
+      expect(queueOf((yield* store.model).sessions.get(child)!)).toEqual([]);
+    }).pipe(Effect.provide(fixture.layer))
+  );
+});
+
+test("an explicit Queue retries a refused steer behind a Harness-started Subagent Turn; an ordinary send still merges", async () => {
+  const fixture = setup();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const engine = yield* Engine;
+      const store = yield* EventStore;
+      yield* startParent(fixture);
+      const harness = yield* startChild(fixture);
+      const initial = harness.turns[0]!;
+      const task = { id: "fixture-check", kind: "command" } as const;
+      harness.emit(
+        HarnessEvent.BackgroundTasksChanged({
+          tasks: [new BackgroundTask({ ...task, description: "Check fixtures" })],
+        }),
+        HarnessEvent.TurnEnded({ turnId: initial.turnId, status: "completed", error: null })
+      );
+      yield* waitFor(
+        (m) => m.sessions.get(child)?.session.state === "idle",
+        2000,
+        "Subagent waiting on background work"
+      );
+
+      const prompt = "Check empty fixtures next";
+      const peer = new Rpc.ServerClient(1);
+
+      const refused = yield* Effect.flip(
+        dispatchForClient(
+          engine,
+          peer,
+          {
+            commandId: cid(),
+            command: Command.cases.Steer.make({ sessionId: child, text: prompt }),
+          },
+          true
+        )
+      );
+
+      expect(refused).toBeInstanceOf(CommandRejected);
+      const autoId = TurnId.make("child-native");
+      harness.emit(
+        HarnessEvent.TurnStarted({
+          turnId: autoId,
+          prompt: null,
+          trigger: TurnTrigger.cases.BackgroundTasksReported.make({ tasks: [task] }),
+        }),
+        HarnessEvent.BackgroundTasksChanged({ tasks: [] })
+      );
+      yield* waitFor(
+        (m) => m.sessions.get(child)?.turns.at(-1)?.id === autoId,
+        2000,
+        "Harness-started Turn"
+      );
+
+      const queued = yield* dispatchForClient(
+        engine,
+        peer,
+        {
+          commandId: cid(),
+          command: Command.cases.SendTurn.make({
+            sessionId: child,
+            prompt,
+            attachments: [],
+            queue: true,
+          }),
+        },
+        true
+      );
+
+      expect(queued.sequence).not.toBeNull();
+      const waiting = queueOf((yield* store.model).sessions.get(child)!);
+      expect(waiting.map((turn) => turn.prompt)).toEqual([prompt]);
+
+      const legacy = "Focus the background work on parser tests";
+      yield* dispatchForClient(engine, peer, sendToChild(legacy), true);
+      yield* waitUntil(() => harness.turns.some((turn) => turn.prompt === legacy));
+      expect(harness.turns.slice(1).map(({ turnId, prompt }) => ({ turnId, prompt }))).toEqual([
+        { turnId: autoId, prompt: legacy },
+      ]);
+
+      harness.emit(HarnessEvent.TurnEnded({ turnId: autoId, status: "completed", error: null }));
+      yield* waitUntil(() => harness.turns.some((turn) => turn.turnId === waiting[0]!.id));
+      expect(harness.turns.slice(1).map(({ turnId, prompt }) => ({ turnId, prompt }))).toEqual([
+        { turnId: autoId, prompt: legacy },
+        { turnId: waiting[0]!.id, prompt },
+      ]);
       expect(queueOf((yield* store.model).sessions.get(child)!)).toEqual([]);
     }).pipe(Effect.provide(fixture.layer))
   );
