@@ -1,9 +1,9 @@
 /**
  * A Subagent under the Turn that started it, read-only (ADR 0143): its moon in its own Harness's
- * hue, name and job, model and Harness, state, and its report, a few lines until opened.
+ * hue, name and job, model and Harness, state, and its report, a few lines until its own button
+ * opens it, so links in the report stay links.
  */
 import type { HarnessKind } from "@polaris/protocol";
-import { mobileType } from "@polaris/ui/tokens";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Celestial, subagentMoon } from "../celestial";
@@ -11,11 +11,12 @@ import { currentModel, modelLabel } from "../composer/modelSheet.ts";
 import { modelsFor } from "../composer/modelNames.ts";
 import { harnessName } from "../home/model/format.ts";
 import { Markdown, MarkdownLine } from "../markdown/index.ts";
-import { type MobileColours, themedStyles } from "../theme/index.ts";
+import { themedStyles } from "../theme/index.ts";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
+import { subagentRowStyles } from "./subagentRowStyles.ts";
 import type { SubagentLine } from "./subagents.ts";
 
-const useStyles = themedStyles((colours) => makeStyles(colours));
+const useStyles = themedStyles(subagentRowStyles);
 
 /** Lines of the report shown before it is opened. */
 const REPORT_LINES = 3;
@@ -36,11 +37,14 @@ export const SubagentRow = ({
   line,
   hostId,
   parentHarness,
+  away = false,
 }: {
   readonly line: SubagentLine;
   readonly hostId: string;
   /** The parent's Harness: a Harness's own Subagent runs on it and draws its moon in its hue. */
   readonly parentHarness: HarnessKind | undefined;
+  /** The Host is away: its last known Working is stale, so the moon holds still. */
+  readonly away?: boolean;
 }) => {
   const styles = useStyles();
   const [open, setOpen] = useState(false);
@@ -57,7 +61,7 @@ export const SubagentRow = ({
               body={subagentMoon(line.moon)}
               harness={harness}
               size={16}
-              working={line.status === "working"}
+              working={!away && line.status === "working"}
             />
           )}
         </View>
@@ -80,49 +84,25 @@ export const SubagentRow = ({
         </Text>
       )}
       {line.report === null ? null : (
-        <Pressable
-          style={styles.report}
-          onPress={() => setOpen((was) => !was)}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
-          accessibilityHint={open ? "Shows less of the report" : "Shows the whole report"}
-        >
+        <View style={styles.report}>
           {open ? (
             <Markdown text={line.report} />
           ) : (
             <MarkdownLine text={line.report} style={styles.preview} numberOfLines={REPORT_LINES} />
           )}
-        </Pressable>
+          <Pressable
+            style={styles.toggle}
+            onPress={() => setOpen((was) => !was)}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+          >
+            <Text style={styles.toggleText} maxFontSizeMultiplier={CONTENT_TEXT_SCALE}>
+              {open ? "Show less" : "Show full report"}
+            </Text>
+          </Pressable>
+        </View>
       )}
     </View>
   );
 };
-
-const makeStyles = (colours: MobileColours) =>
-  ({
-    well: {
-      backgroundColor: colours.panel,
-      borderColor: colours.hairline,
-      borderWidth: 1,
-      borderRadius: 14,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      marginBottom: 8,
-      gap: 2,
-    },
-    head: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 26 },
-    moon: { width: 16, alignItems: "center" },
-    name: { ...mobileType.subhead, fontWeight: "500", color: colours.textStrong, maxWidth: "45%" },
-    title: { ...mobileType.footnote, color: colours.textSubtle, flex: 1 },
-    state: { ...mobileType.index, color: colours.textFaint },
-    failed: { color: colours.failedText },
-    place: { ...mobileType.index, color: colours.textFaint, paddingLeft: 24 },
-    report: {
-      borderTopWidth: 1,
-      borderTopColor: colours.hairline,
-      marginTop: 6,
-      paddingTop: 8,
-      paddingLeft: 24,
-    },
-    preview: { ...mobileType.footnote, color: colours.textDefault },
-  }) as const;

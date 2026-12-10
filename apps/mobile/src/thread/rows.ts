@@ -20,7 +20,7 @@ import { elapsed } from "./labels.ts";
 import type { OutgoingSteer } from "./outbox.ts";
 import type { OutgoingSend } from "./sends.ts";
 import { runKind, runSummary, toolLabel } from "./steps.ts";
-import { type SubagentLine, subagentLine } from "./subagents.ts";
+import { reportsLine, type SubagentLine, subagentLine } from "./subagents.ts";
 import { type Visualization, visualizationOf } from "../visualization/model.ts";
 import { foldWatchTurns, isMessageUser, messageText } from "./watch.ts";
 
@@ -60,8 +60,11 @@ export type ThreadRow = RowBase &
         /** The Comments the Turn carried, shown as quoted cards. */
         readonly commentIds: ReadonlyArray<CommentId>;
       }
-    /** A Turn the user didn't send, as one quiet line after the Turn before it: idle compaction. */
-    | { readonly kind: "quiet"; readonly text: string }
+    /**
+     * A Turn the user didn't send, as one quiet line after the Turn before it: idle compaction,
+     * which ends there, or Subagent reports, whose replies follow (ADR 0143).
+     */
+    | { readonly kind: "quiet"; readonly text: string; readonly ends: boolean }
     /** A steer the Harness took, where it landed in the Turn. */
     | {
         readonly kind: "steered";
@@ -334,9 +337,12 @@ const openRows = (
   const rows: Array<ThreadRow> = [];
   let step = 0;
   const quiet = compactionLine(turn);
+  const reported = quiet === null ? reportsLine(turn) : null;
 
   if (quiet !== null)
-    rows.push({ kind: "quiet", key: `${turn.id}:q`, turnId: turn.id, text: quiet });
+    rows.push({ kind: "quiet", key: `${turn.id}:q`, turnId: turn.id, text: quiet, ends: true });
+  else if (reported !== null)
+    rows.push({ kind: "quiet", key: `${turn.id}:q`, turnId: turn.id, text: reported, ends: false });
   else if (turn.prompt.trim() !== "" || turn.attachments.length > 0)
     rows.push({
       kind: "prompt",
