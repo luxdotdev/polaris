@@ -1,4 +1,4 @@
-import { assert, choice, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, host, test, type Choice } from "@anomaly/tear/mbt";
 import { connect, createServer } from "node:net";
 import { Effect } from "effect";
 import type { Session } from "electron";
@@ -440,17 +440,13 @@ const hostAddressHost = host<HostAddressApp, Act, Reply, Snap>({
   },
 });
 
-const checkPartition = (sk: SessionKey, p: PartitionSnap, namesOverlappedMutation: boolean) => {
+const checkPartition = (sk: SessionKey, p: PartitionSnap) => {
   assert(p.currentLoginOk, "current-proxy-login-succeeds", `${sk} failed proxyLogin`);
   assert(
     !p.retiredLoginLeaked,
     "forgotten-host-gets-no-credentials",
     `${sk} got credentials for a retired or foreign proxy`
   );
-
-  if (p.staleNameResurrected && namesOverlappedMutation) {
-    knownBug("host-address-stale-names-overwrite", { issue: "ENG-1441" });
-  }
 
   assert(
     !p.staleNameResurrected,
@@ -503,12 +499,7 @@ export default test<Act, undefined, { ha: typeof hostAddressHost }>({
   check(w) {
     const snap = w.snapshots.ha;
 
-    for (const sk of SESSIONS)
-      checkPartition(sk, snap.partitions[sk], snap.namesOverlappedMutation);
-
-    if (snap.forgottenNamesLeaked && snap.namesOverlappedForget) {
-      knownBug("host-address-forgotten-names-resurrected", { issue: "ENG-1441" });
-    }
+    for (const sk of SESSIONS) checkPartition(sk, snap.partitions[sk]);
 
     assert(
       !snap.forgottenNamesLeaked,
