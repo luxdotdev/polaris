@@ -20,6 +20,7 @@ import { elapsed } from "./labels.ts";
 import type { OutgoingSteer } from "./outbox.ts";
 import type { OutgoingSend } from "./sends.ts";
 import { runKind, runSummary, toolLabel } from "./steps.ts";
+import { type SubagentLine, subagentLine } from "./subagents.ts";
 import { type Visualization, visualizationOf } from "../visualization/model.ts";
 import { foldWatchTurns, isMessageUser, messageText } from "./watch.ts";
 
@@ -124,6 +125,8 @@ export type ThreadRow = RowBase &
     | { readonly kind: "error"; readonly text: string }
     /** A `visualize` call: its own card, never folded into a run (DESIGN.md, Visualizations). */
     | { readonly kind: "visualization"; readonly visualization: Visualization }
+    /** A Subagent the Turn started, read-only, after the Turn's own items (ADR 0143). */
+    | { readonly kind: "subagent"; readonly subagent: SubagentLine }
   );
 
 const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1);
@@ -401,6 +404,14 @@ const openRows = (
     rows.push({ kind: "run", key, turnId: turn.id, summary, open, first: false, last: false });
     segment.run.forEach((one) => place(one, open));
   }
+
+  for (const held of entry.subagents ?? [])
+    rows.push({
+      kind: "subagent",
+      key: `${turn.id}:subagent:${held.subagent.id}`,
+      turnId: turn.id,
+      subagent: subagentLine(held),
+    });
 
   // Idle compaction belongs to the Turn before it: no receipt or Turn menu of its own.
   return quiet === null ? withReceipt(entry, grouped(rows)) : grouped(rows);

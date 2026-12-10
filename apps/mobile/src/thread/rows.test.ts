@@ -83,6 +83,8 @@ const line = (row: ThreadRow): string => {
       return `visualization: ${row.visualization.title}`;
     case "watch":
       return `watch: ${row.summary}${row.open ? " (open)" : ""}`;
+    case "subagent":
+      return `subagent: ${row.subagent.name}`;
     default:
       return `${row.kind}: ${row.text}`;
   }

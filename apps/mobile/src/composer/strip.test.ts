@@ -1,10 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { RequestId, SessionId, Subagent, SubagentId, TurnId } from "@polaris/protocol";
+import {
+  RequestId,
+  SessionId,
+  Subagent,
+  SubagentId,
+  SubagentSource,
+  TurnId,
+} from "@polaris/protocol";
 import { request } from "../thread/daemon.testing.ts";
 import { stripOf } from "./strip.ts";
 
-const helper = (id: string) =>
+const helper = (id: string, source: SubagentSource = SubagentSource.cases.Harness.make({})) =>
   new Subagent({
+    source,
     id: SubagentId.make(id),
     sessionId: SessionId.make("s-1"),
     turnId: TurnId.make("t-1"),
@@ -54,6 +62,36 @@ describe("the composer's notice strip", () => {
     });
 
     expect(strip?.notice).toMatchObject({ headline: "A subagent wants to run", moon: 1 });
+  });
+
+  test("a Polaris Subagent's request finds its moon by its session, in its own hue", () => {
+    const neon = helper(
+      "p",
+      SubagentSource.cases.Polaris.make({
+        sessionId: SessionId.make("child"),
+        name: "neon",
+        harness: "antigravity",
+      })
+    );
+
+    const strip = stripOf({
+      requests: [
+        request({
+          kind: "command",
+          detail: "ls",
+          subagent: { sessionId: SessionId.make("child"), name: "neon" },
+        }),
+      ],
+      working: true,
+      harness: "Claude Code",
+      subagents: [helper("a"), neon],
+    });
+
+    expect(strip?.notice).toMatchObject({
+      headline: "A subagent wants to run",
+      moon: 1,
+      moonHarness: "antigravity",
+    });
   });
 
   test("the lead's own request names the Harness, with no moon", () => {

@@ -189,7 +189,12 @@ const Permission = ({
         {notice.moon === null ? (
           <Spark colour={colours.needsYou} />
         ) : (
-          <Celestial body={subagentMoon(notice.moon)} harness={harness} size={12} working />
+          <Celestial
+            body={subagentMoon(notice.moon)}
+            harness={notice.moonHarness ?? harness}
+            size={12}
+            working
+          />
         )}
         <Pressable
           style={styles.text}
