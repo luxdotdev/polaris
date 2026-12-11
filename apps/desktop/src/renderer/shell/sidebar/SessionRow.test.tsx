@@ -2,7 +2,7 @@ import "../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../app/slots.tsx";
 import { TooltipProvider } from "@polaris/ui";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { FIXTURE_SESSIONS } from "../../features/data/preview/fixtures.ts";
@@ -13,6 +13,9 @@ import { type AppState, initialState } from "../../store/store.ts";
 import { AppProvider } from "../hooks.ts";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
 import { CompactSessionRow } from "./SessionRow.tsx";
+
+// Bound at call time: a top-level `screen` binds before dom.testing.ts gives a document.
+const screen = { get: () => within(document.body) };
 
 // The row watches the apps its session controls (`computerUse.watch`).
 beforeEach(() => {
@@ -53,7 +56,10 @@ const mount = () => {
     </AppProvider>
   );
 
-  return { row: screen.getByText(entry.session.title).closest("[role=button],button"), entry };
+  return {
+    row: screen.get().getByText(entry.session.title).closest("[role=button],button"),
+    entry,
+  };
 };
 
 test("F2 on a focused session row edits its title in place", () => {
@@ -62,7 +68,7 @@ test("F2 on a focused session row edits its title in place", () => {
   if (!(row instanceof HTMLElement)) throw new Error("No session row");
   fireEvent.keyDown(row, { key: "F2" });
 
-  const field = screen.getByRole("textbox", { name: "Session title" });
+  const field = screen.get().getByRole("textbox", { name: "Session title" });
 
   expect(field).toHaveProperty("value", entry.session.title);
   expect(document.activeElement).toBe(field);
@@ -74,5 +80,5 @@ test("⌘F2 leaves the row as it is", () => {
   if (!(row instanceof HTMLElement)) throw new Error("No session row");
   fireEvent.keyDown(row, { key: "F2", metaKey: true });
 
-  expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
+  expect(screen.get().queryByRole("textbox", { name: "Session title" })).toBeNull();
 });

@@ -3,7 +3,7 @@ import "../../test/dom.testing.ts";
 import "../../app/slots.tsx";
 import type { SessionState } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../routes/commands.ts";
@@ -15,6 +15,9 @@ import { type AppState, initialState } from "../../store/store.ts";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
 import { AppProvider } from "../hooks.ts";
 import { CompactSessionRow, SessionRow } from "./SessionRow.tsx";
+
+// Bound at call time: a top-level `screen` binds before dom.testing.ts gives a document.
+const screen = { get: () => within(document.body) };
 
 beforeEach(() => {
   installFakeBridge();
@@ -50,7 +53,7 @@ const mount = (row: React.ReactNode) => {
     </AppProvider>
   );
 
-  return screen.getByText("s").closest("[data-session-row]");
+  return screen.get().getByText("s").closest("[data-session-row]");
 };
 
 describe("a session row's parts agree (16-4)", () => {
