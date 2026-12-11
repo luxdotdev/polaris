@@ -39,7 +39,8 @@ export const TitleBar = () => {
   const windows = isWindows();
   const selection = useSelection();
   const { mode, hostKey } = selection;
-  const inSettings = Stage.$is("Settings")(stageOf(selection));
+  const stage = stageOf(selection);
+  const inSettings = Stage.$is("Settings")(stage);
   const { setMode, openJump, startNewSession } = useShellActions();
   const waiting = useNeedsYouCount();
   const requested = useRequestedCount();
@@ -132,7 +133,7 @@ export const TitleBar = () => {
         <Kbd>K</Kbd>
       </button>
       {/* Review has no New session (Paper R1); ⌘N still starts one. */}
-      {mode !== "review" && (
+      {!Stage.$is("Review")(stage) && (
         // Starlight fills New session and Send, nothing else (DESIGN.md, Chrome redesign: Controls).
         <Button
           variant="primary"

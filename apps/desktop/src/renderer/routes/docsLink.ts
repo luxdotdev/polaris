@@ -12,6 +12,7 @@ const samePlace = (a: NavState, b: NavState) =>
   a.pane === b.pane &&
   a.mode === b.mode &&
   a.settings === b.settings &&
+  a.shared === b.shared &&
   a.newSessionAsks === b.newSessionAsks;
 
 export const createDocsLinkOpener =

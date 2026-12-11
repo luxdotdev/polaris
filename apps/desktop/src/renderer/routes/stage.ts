@@ -43,7 +43,8 @@ export type StageInput = Pick<
 const inOrchestrate = (input: StageInput): Stage => {
   const { shared, pane, hostKey, workspaceId, sessionId } = input;
 
-  if (shared !== null) return Stage.Shared(shared);
+  // A page asked for after a shared session replaces it, as `resolveSelection` does.
+  if (shared !== null && pane === "session") return Stage.Shared(shared);
 
   if (hostKey === null || workspaceId === null)
     return Stage.Setup({ hostKey, pending: pane === "session" ? null : pane });
@@ -98,3 +99,7 @@ export type Overlay = Data.TaggedEnum<{
 export const Overlay = Data.taggedEnum<Overlay>();
 
 export const NO_OVERLAY: Overlay = Overlay.None();
+
+/** New session is the page on stage, or the page the setup waits to fill: ⌘O then starts there. */
+export const startsNewSession = (stage: Stage): boolean =>
+  Stage.$is("NewSession")(stage) || (Stage.$is("Setup")(stage) && stage.pending === "new-session");

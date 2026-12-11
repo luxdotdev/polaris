@@ -2,8 +2,9 @@
 import { PixelAlertIcon, showToast } from "@polaris/ui";
 import { createElement, useMemo } from "react";
 import type { HostView } from "../../../shared/api.ts";
+import { startsNewSession, stageOf } from "../../routes/stage.ts";
 import { barHosts } from "../../routes/topBar.ts";
-import { useApp, useConnection, useNav, useShellActions } from "../../shell/hooks.ts";
+import { useApp, useConnection, useSelection, useShellActions } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { createShowFolder } from "../onboarding/ensureWorkspace.ts";
 import { createOpenings, type Opened, type OpeningClient, useOpening } from "./opening.ts";
@@ -57,7 +58,7 @@ export const useOpenFolder = (host: HostView) => {
   const { store } = useConnection();
   const { selectWorkspace, startNewSessionIn, closeFolder } = useShellActions();
   // From the new-session page's "Open folder…", the session moves there; else it is selected.
-  const starting = useNav((s) => s.pane === "new-session");
+  const starting = startsNewSession(stageOf(useSelection()));
   const view = useOpening(openings, host.key);
 
   const client = ipcClient(createShowFolder({ api: polaris(), store }));

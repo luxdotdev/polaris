@@ -16,6 +16,7 @@ import { BackgroundTasksHover } from "../../features/session/ui/background.tsx";
 import { SharedTitle } from "../../features/sharing/index.ts";
 import { RenameField, SessionMenu, useRenaming } from "../../features/sessions/ui/SessionMenu.tsx";
 import type { SessionEntry } from "../../store/hostModel.ts";
+import { stageOf, viewedOf } from "../../routes/stage.ts";
 import { shownState } from "../../routes/topBar.ts";
 import { RowView, rowLabel, rowState, rowTone, sessionRowOf } from "./sessionRowView.ts";
 import { ScheduleLine, ScheduleTitle } from "../../features/schedule/index.ts";
@@ -109,7 +110,26 @@ export const WithHover = ({
   const waiting = useWaiting(hostKey, entry, dismissed);
   const view = sessionRowOf({ entry, dismissed, activity: null, waiting });
 
-  return RowView.$match(view, {
+  return (
+    <HoverFor hostKey={hostKey} entry={entry} view={view}>
+      {children}
+    </HoverFor>
+  );
+};
+
+/** The hover card a row's view calls for; the rows pass the view they already drew from. */
+const HoverFor = ({
+  hostKey,
+  entry,
+  view,
+  children,
+}: {
+  readonly hostKey: string;
+  readonly entry: SessionEntry;
+  readonly view: RowView;
+  readonly children: ReactElement;
+}) =>
+  RowView.$match(view, {
     NeedsYou: () => (
       <slots.NeedsYouHover hostKey={hostKey} sessionId={entry.session.id}>
         {children}
@@ -122,7 +142,6 @@ export const WithHover = ({
     ),
     Plain: () => children,
   });
-};
 
 /**
  * A row whose session is using an app previews its live view on Space (Paper CU5); a Lead's
@@ -153,14 +172,11 @@ const useLivePeekRow = (hostKey: string, entry: SessionEntry, lead: boolean) => 
   };
 };
 
-const useSelectedSession = (hostKey: string, entry: SessionEntry) => {
-  const selection = useSelection();
+/** The row's session is the one on stage (`viewedOf`), not merely the one chosen. */
+export const useOnStage = (hostKey: string, sessionId: string) => {
+  const viewed = viewedOf(stageOf(useSelection()));
 
-  return (
-    selection.pane === "session" &&
-    selection.hostKey === hostKey &&
-    selection.sessionId === entry.session.id
-  );
+  return viewed?.hostKey === hostKey && viewed.sessionId === sessionId;
 };
 
 /** DESIGN.md, Session rows: Harness tile with the state inside, title, what it's doing, age. */
@@ -168,7 +184,7 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
   const entry = rowEntry(live);
   const { selectSession } = useShellActions();
   const density = useApp((s) => s.density);
-  const selected = useSelectedSession(hostKey, entry);
+  const selected = useOnStage(hostKey, entry.session.id);
   const { session } = entry;
   const waiting = useWaiting(hostKey, entry, dismissed);
 
@@ -186,7 +202,7 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
   const button = buttonProps(() => selectSession({ hostKey, sessionId: session.id }));
 
   return (
-    <WithHover hostKey={hostKey} entry={entry} dismissed={dismissed}>
+    <HoverFor hostKey={hostKey} entry={entry} view={view}>
       <SessionMenu hostKey={hostKey} entry={entry} onRename={rename.start}>
         {livePeek.wrap(
           <Row
@@ -233,7 +249,7 @@ export const SessionRow = ({ hostKey, entry: live, now, dismissed = false }: Ses
           />
         )}
       </SessionMenu>
-    </WithHover>
+    </HoverFor>
   );
 };
 
@@ -246,7 +262,7 @@ export const CompactSessionRow = ({
 }: SessionRowProps & { readonly meta: string }) => {
   const entry = rowEntry(live);
   const { selectSession } = useShellActions();
-  const selected = useSelectedSession(hostKey, entry);
+  const selected = useOnStage(hostKey, entry.session.id);
 
   const view = sessionRowOf({
     entry,
@@ -295,7 +311,7 @@ export const CompactSessionRow = ({
   );
 
   return (
-    <WithHover hostKey={hostKey} entry={entry} dismissed={dismissed}>
+    <HoverFor hostKey={hostKey} entry={entry} view={view}>
       <SessionMenu hostKey={hostKey} entry={entry} onRename={rename.start}>
         {lead ? (
           <ConstellationPeek
@@ -310,7 +326,7 @@ export const CompactSessionRow = ({
           livePeek.wrap(row)
         )}
       </SessionMenu>
-    </WithHover>
+    </HoverFor>
   );
 };
 

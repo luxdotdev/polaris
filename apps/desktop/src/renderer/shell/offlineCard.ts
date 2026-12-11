@@ -4,6 +4,7 @@
  * click or the keyboard. Timers are the component's: the machine emits `wait` and `stop`.
  */
 import { Schema } from "effect";
+import { createMachineStore } from "@polaris/view-state";
 import { createMachine, types } from "xstate";
 
 export const HOVER_OPEN_MS = 300;
@@ -146,3 +147,51 @@ export const cardOpen = (state: CardState) =>
 
 /** Opened for the keyboard: focus starts on the first Retry. */
 export const cardTakesFocus = (state: CardState) => state === "pinned";
+
+/** The timers the card waits on; a test or a model passes a virtual one. */
+export interface CardClock {
+  /** Runs `run` after `ms`; the function it returns cancels that. */
+  readonly set: (run: () => void, ms: number) => () => void;
+}
+
+const realClock: CardClock = {
+  set: (run, ms) => {
+    const handle = setTimeout(run, ms);
+
+    return () => clearTimeout(handle);
+  },
+};
+
+const CARD = "title-bar";
+
+/** One card and its one timer: a `wait` replaces the pending timer, a `stop` cancels it. */
+export const createCardDriver = (clock: CardClock = realClock) => {
+  const cards = createMachineStore(offlineCardMachine);
+  let cancel = () => {};
+
+  const stop = () => {
+    cancel();
+    cancel = () => {};
+  };
+
+  const send = (event: CardEvent) => {
+    for (const effect of cards.step(CARD, event).emitted) {
+      stop();
+
+      if (effect.type === "wait") cancel = clock.set(() => send({ type: "elapsed" }), effect.ms);
+    }
+  };
+
+  return {
+    send,
+    get: (): CardState => cards.get(CARD).value,
+    subscribe: cards.subscribe,
+    /** Back to hidden with no timer: for tests, which share the window's one card. */
+    reset: () => {
+      stop();
+      cards.forget(CARD);
+    },
+  };
+};
+
+export type CardDriver = ReturnType<typeof createCardDriver>;

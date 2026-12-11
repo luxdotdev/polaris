@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
 import { type AppState, initialState } from "../store/store.ts";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
 import { handleOverlayEscape } from "./keyboard.ts";
-import { createNavigation, loadNav } from "./navigation.ts";
+import { createNavigation as makeNavigation, loadNav } from "./navigation.ts";
 import { NO_OVERLAY, Overlay } from "./stage.ts";
 
 const memoryStorage = () => {
@@ -39,6 +39,21 @@ const withData = (counts: Readonly<Record<string, number>>) => {
 
 // No animation frames under bun test; the switch timer only needs the function to exist.
 globalThis.requestAnimationFrame ??= () => 0;
+
+// Each navigation listens to the module-level Review route: let go after every test.
+const made: Array<ReturnType<typeof makeNavigation>> = [];
+
+const createNavigation = (input: Parameters<typeof makeNavigation>[0]) => {
+  const nav = makeNavigation(input);
+
+  made.push(nav);
+
+  return nav;
+};
+
+afterEach(() => {
+  for (const nav of made.splice(0)) nav.dispose();
+});
 
 describe("navigation", () => {
   test("opening a shared session keeps your Workspace; choosing a Workspace closes it", () => {

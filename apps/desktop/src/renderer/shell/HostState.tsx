@@ -13,14 +13,13 @@ import {
   PopoverTrigger,
   type IconProps,
 } from "@polaris/ui";
-import { createMachineStore } from "@polaris/view-state";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { HostView } from "../../shared/api.ts";
 import { call } from "../features/machines/hooks.tsx";
 import { hostSentence, isSlowLink } from "./hostCopy.ts";
 import { useApp, useShellActions } from "./hooks.ts";
 import { clockLabel, elapsedLabel, type OfflineRow, offlineView } from "./offline.ts";
-import { type CardEvent, cardOpen, cardTakesFocus, offlineCardMachine } from "./offlineCard.ts";
+import { cardOpen, cardTakesFocus, createCardDriver } from "./offlineCard.ts";
 
 export { clockLabel, elapsedLabel };
 
@@ -215,22 +214,15 @@ const HostRow = ({ row }: { readonly row: OfflineRow }) => {
   );
 };
 
-/** The title bar's one card, kept outside the component so a remount keeps its state. */
-const cards = createMachineStore(offlineCardMachine);
+/** The title bar's one card; unmounting the indicator hides it and stops its timer. */
+const card = createCardDriver();
 
-const CARD = "title-bar";
+const sendCard = card.send;
 
-let timer: ReturnType<typeof setTimeout> | undefined;
+/** Hides the card and stops its timer: tests share the window's one card. */
+export const resetOfflineCard = card.reset;
 
-const sendCard = (event: CardEvent) => {
-  for (const effect of cards.step(CARD, event).emitted) {
-    clearTimeout(timer);
-
-    if (effect.type === "wait") timer = setTimeout(() => sendCard({ type: "elapsed" }), effect.ms);
-  }
-};
-
-const useCard = () => useSyncExternalStore(cards.subscribe, () => cards.get(CARD)).value;
+const useCard = () => useSyncExternalStore(card.subscribe, card.get);
 
 /**
  * Beside the jump trigger while this Mac is offline or cut off from every remote Host.
@@ -243,7 +235,7 @@ export const OfflineIndicator = () => {
   const open = cardOpen(state);
   // Ticks only while the card is open: an offline Host can stay offline for days.
   const now = useTicking(open);
-  const card = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const view = offlineView({ hosts, online: net.online, offlineSince: net.since, now });
   const showing = view !== null;
 
@@ -287,14 +279,14 @@ export const OfflineIndicator = () => {
         align="center"
         sideOffset={4}
         className="rounded-control w-[320px] px-0 pt-2.5 pb-1.5"
-        ref={card}
+        ref={cardRef}
         data-testid="offline-card"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
 
           // Opened by a click or the keyboard: start on the first Retry.
-          if (cardTakesFocus(cards.get(CARD).value))
-            requestAnimationFrame(() => card.current?.querySelector("button")?.focus());
+          if (cardTakesFocus(card.get()))
+            requestAnimationFrame(() => cardRef.current?.querySelector("button")?.focus());
         }}
         {...hover}
       >

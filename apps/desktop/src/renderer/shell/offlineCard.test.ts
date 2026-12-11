@@ -5,8 +5,11 @@ import {
   type CardState,
   cardOpen,
   cardTakesFocus,
+  createCardDriver,
+  HOVER_OPEN_MS,
   offlineCardMachine,
 } from "./offlineCard.ts";
+import { virtualClock } from "./cardClock.testing.ts";
 
 const walk = walkMachine(offlineCardMachine, { events: CARD_EVENTS });
 
@@ -64,5 +67,49 @@ describe("the offline card (16-1)", () => {
       if (cardTakesFocus(nextState.value) && state.value !== nextState.value)
         expect(event.type).toBe("press");
     }
+  });
+});
+
+describe("the card's one timer (LA-H5)", () => {
+  test("a hover that left and came back opens only a full wait after it came back", () => {
+    const { clock, advance } = virtualClock();
+    const card = createCardDriver(clock);
+
+    card.send({ type: "shown" });
+    card.send({ type: "enter" });
+    advance(100);
+    card.send({ type: "leave" });
+    advance(200);
+    card.send({ type: "enter" });
+
+    advance(200 + HOVER_OPEN_MS - 1);
+    expect(card.get()).toBe("opening");
+    advance(200 + HOVER_OPEN_MS);
+    expect(card.get()).toBe("hover");
+  });
+
+  test("hiding stops the pending open, so the card waits closed when it shows again", () => {
+    const { clock, advance, pending } = virtualClock();
+    const card = createCardDriver(clock);
+
+    card.send({ type: "shown" });
+    card.send({ type: "enter" });
+    card.send({ type: "hidden" });
+    expect(pending()).toBe(0);
+
+    card.send({ type: "shown" });
+    advance(HOVER_OPEN_MS);
+    expect(card.get()).toBe("closed");
+  });
+
+  test("reset leaves the card hidden with no timer", () => {
+    const { clock, pending } = virtualClock();
+    const card = createCardDriver(clock);
+
+    card.send({ type: "shown" });
+    card.send({ type: "enter" });
+    card.reset();
+
+    expect([card.get(), pending()]).toEqual(["hidden", 0]);
   });
 });
