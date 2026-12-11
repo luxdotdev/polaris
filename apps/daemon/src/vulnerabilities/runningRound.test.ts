@@ -8,6 +8,7 @@ import {
   DomainEvent,
   type SessionId,
   SweepPairing,
+  VulnerabilityBookKey,
   VulnerabilityCheckout,
   type VulnerabilityId,
   Workspace,
@@ -313,5 +314,41 @@ test("R2: the Lead in the Workspace directory reads and writes a running Round's
       const stored = yield* (yield* Vulnerabilities).book(WS);
 
       expect(stored.vulnerabilities.get(v(2))?.title).toBe("Sibling's unpublished finding");
+    })
+  ));
+
+test("R1 finding 8: a fix and a dismissal proposal written from another checkout name the book they came from", () =>
+  run(
+    Effect.gen(function* () {
+      const { setup, rest } = seeded(2, false);
+
+      yield* setup;
+      yield* start(ONE);
+      yield* record(ONE, "First flaw", "src/one.ts");
+      yield* record(ONE, "Second flaw", "src/two.ts");
+      yield* finish(ONE);
+      yield* rest;
+
+      const proposal = VulnerabilityCommand.Update({
+        vulnerabilityId: v(2),
+        evidence: null,
+        suggestedFix: null,
+        fix: null,
+        proposeDismissal: { reason: "false-positive", note: "Not reachable" },
+        links: [],
+      });
+
+      expect(refusal(yield* homeWrite(LEAD, updateOn(v(1), { fix: "Patched" }), v(1)))).toBeNull();
+      expect(refusal(yield* homeWrite(LEAD, proposal, v(2)))).toBeNull();
+
+      const stored = (yield* (yield* Vulnerabilities).selected(
+        WS,
+        VulnerabilityCheckout.cases.All.make({})
+      )).book.vulnerabilities;
+
+      const workspace = VulnerabilityBookKey.cases.Workspace.make({});
+
+      expect(stored.get(v(1))?.fixes.at(-1)?.writtenFrom).toEqual(workspace);
+      expect(stored.get(v(2))?.proposedDismissal?.writtenFrom).toEqual(workspace);
     })
   ));
