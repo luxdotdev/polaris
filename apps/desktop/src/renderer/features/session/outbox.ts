@@ -11,6 +11,7 @@ import { dispatch, refusalText } from "./dispatch.ts";
 import { queuedCommand } from "./model/intent.ts";
 import {
   nextQueued,
+  nextTurnIndex,
   queuedOutgoing,
   settleOutbox,
   steerOutgoing,
@@ -102,16 +103,16 @@ const useSendQueued = (
   held: string | null
 ) => {
   const { hostKey, uiKey, sessionId, ready, model } = input;
-  const turnCount = model.turns.length;
+  const turnIndex = nextTurnIndex(model.turns);
 
   useEffect(() => {
     const next = ready ? nextQueued(outbox, held) : null;
 
     if (next === null) return;
-    const sending: Outbound = { ...next, status: "sending", baseline: turnCount, error: null };
+    const sending: Outbound = { ...next, status: "sending", baseline: turnIndex, error: null };
     patchOutgoing(uiKey, next.id, () => sending);
     deliver(hostKey, uiKey, sending, sessionId);
-  }, [ready, outbox, held, hostKey, uiKey, sessionId, turnCount]);
+  }, [ready, outbox, held, hostKey, uiKey, sessionId, turnIndex]);
 };
 
 export const useOutbox = (input: OutboxInput): OutboxActions => {
