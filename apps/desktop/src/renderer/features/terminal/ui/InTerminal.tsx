@@ -5,11 +5,10 @@
 import type { SessionId, SessionState } from "@polaris/protocol";
 import { Button, DropdownMenuItem, type MenuAction, PixelTerminalIcon } from "@polaris/ui";
 import { useState } from "react";
-import { activateTab } from "../actions.ts";
 import { claimFocusFromMenu } from "../focus.ts";
 import { openInTerminal, takeBack } from "../handoff.ts";
 import { loaded } from "../loaded.ts";
-import { handoffKey, tabOf } from "../model/tabs.ts";
+import { handoffKey, showTab, tabOf } from "../model/tabs.ts";
 import { drawerKey, getDrawer, updateDrawer } from "../store.ts";
 
 export interface HandoffSession {
@@ -27,8 +26,7 @@ const showOrOpen = (s: HandoffSession) => {
   const tab = tabOf(getDrawer(key), handoffKey(s.sessionId));
 
   if (tab !== undefined && tab.status.kind === "live") {
-    updateDrawer(key, (d) => ({ ...d, open: true }));
-    activateTab(s, tab.key);
+    updateDrawer(key, (d) => showTab(d, tab.key));
     // Already mounted, the surface won't autofocus again; focus it once React has shown it.
     requestAnimationFrame(() => {
       if (tab.terminalId !== null) loaded.runtime?.focusTerminal(s.hostKey, tab.terminalId);
