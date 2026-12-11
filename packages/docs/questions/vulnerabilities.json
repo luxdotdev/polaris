@@ -9,7 +9,7 @@
     ]
   },
   "what-a-sweep-is": {
-    "hash": "f56d8e07753835f9",
+    "hash": "d6530fe750cb6b8f",
     "questions": [
       "what does an agent security audit record?",
       "how do I tell tested security problems from code-only suspicions?",
@@ -40,11 +40,11 @@
     ]
   },
   "checkouts": {
-    "hash": "149f326eb75558d5",
+    "hash": "4c393d23f13dd91d",
     "questions": [
       "security issues from a deleted worktree",
       "see findings from just one branch",
-      "where did the vulnerabilities from my old worktree go",
+      "what does replaced mean on a worktree book",
       "filter findings by git worktree",
       "why does the list say more checkouts are not listed",
       "vulnerabilities from my main folder only",
@@ -83,7 +83,7 @@
     ]
   },
   "status-open-fixed-dismissed": {
-    "hash": "5f0a459227a19693",
+    "hash": "8d3df0b26b874c7b",
     "questions": [
       "why is my vulnerability still open after i fixed it",
       "how do i mark something a false positive",
@@ -96,7 +96,7 @@
     ]
   },
   "when-the-lead-dismisses": {
-    "hash": "d3ead566b0521a7e",
+    "hash": "b04fc6c0b68f5c2a",
     "questions": [
       "the agent dismissed a finding without asking me",
       "who closed this vulnerability",
@@ -104,6 +104,7 @@
       "undo a dismissal i didn't make",
       "why does a record say dismissed by the lead",
       "will a lead dismiss it again after i reopen it",
+      "can a lead dismiss a flaw its own sweep found",
       "can a worker dismiss a finding"
     ]
   },
@@ -118,19 +119,19 @@
     ]
   },
   "what-an-agents-work-looks-like-in-the-conversation": {
-    "hash": "ed43601d6bb6fa5f",
+    "hash": "1710bb7f7ea91f74",
     "questions": [
       "what does recorded V-12 mean in chat",
       "what are the cards the agent shows",
       "see the raw input of a security tool call",
       "jump from chat card to the vulnerability",
       "what does fix didn't hold mean",
-      "what does finished sweep show",
+      "what does ran vulnerability dismiss mean in chat",
       "how do i know what the agent actually checked"
     ]
   },
   "import-sarif-and-codex-security-results": {
-    "hash": "d7f2895c0918e792",
+    "hash": "464cbfd5c90c7adc",
     "questions": [
       "import semgrep results",
       "load a codeql sarif file into polaris",
@@ -143,7 +144,7 @@
     ]
   },
   "import-limits": {
-    "hash": "be8c548142cb0f18",
+    "hash": "1cb5c9bf88ce19b1",
     "questions": [
       "why was my security report rejected as too large?",
       "how many scanner findings can I import at once?",
@@ -153,31 +154,31 @@
     ]
   },
   "paired-sweeps-in-a-constellation": {
-    "hash": "58e429f23a679619",
+    "hash": "932419d16eaad81d",
     "questions": [
       "run security scans with two different models",
       "compare findings across agents",
       "why can't the workers see each other's results",
+      "why can't the lead see findings while paired sweeps run",
       "same bug found by two scans counted twice",
-      "multiple models review the same code for security",
       "flaw found by only one reviewer",
       "when do i see all the results"
     ]
   },
   "agents-across-checkouts": {
-    "hash": "fdcb142c9c02338a",
+    "hash": "726466955f0475be",
     "questions": [
       "can an agent see findings in another worktree",
       "agent fixes a bug found in a different branch",
       "why does the agent say unknown id for a vulnerability",
       "read findings of a removed worktree",
       "what can an agent do to records outside its own folder",
-      "why can't the review workers see other pairs' findings",
+      "why can't paired-sweep workers see other pairs' findings",
       "how do old worktree findings get closed"
     ]
   },
   "limits": {
-    "hash": "af4353da604c696d",
+    "hash": "d8ef8ba41b84119f",
     "questions": [
       "add a vulnerability manually",
       "can i import a report from the desktop app",

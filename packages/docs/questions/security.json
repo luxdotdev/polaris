@@ -9,7 +9,7 @@
     ]
   },
   "the-defensive-loop": {
-    "hash": "2db4dd61ff11a48e",
+    "hash": "e78f02bdddd5ed7e",
     "questions": [
       "how do i find security problems in my project",
       "what is the workflow for fixing security issues",
@@ -17,7 +17,7 @@
       "who verifies that a security fix really worked",
       "can the same model that wrote the fix check it",
       "how do i check which api routes need login",
-      "what does proved vs reasoned mean",
+      "who can dismiss a security finding",
       "how to keep fixing until no serious bugs remain"
     ]
   },

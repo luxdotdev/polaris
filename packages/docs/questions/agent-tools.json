@@ -146,7 +146,7 @@
     ]
   },
   "sweep-for-vulnerabilities": {
-    "hash": "3cde5cc9cef6f1ba",
+    "hash": "0d46527acf1c7fdb",
     "questions": [
       "can my ai agent scan my code for security bugs",
       "how do i get the agent to look for security holes",
