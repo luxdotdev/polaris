@@ -3,7 +3,6 @@
  * scoped to the open table or source, the needs-you row marked, and any row re-runs in a SQL tab.
  */
 import type { QueryLogEntry } from "@polaris/protocol";
-import { ResourceView } from "@polaris/view-state";
 import {
   ChevronDownIcon,
   cn,
@@ -31,25 +30,13 @@ import {
 import { type DataSessionKey, dataSessionKey, dataTabsStore, openSqlTab } from "../model/store.ts";
 import type { DataTab } from "../model/tabs.ts";
 import { queueRun, useSqlSource } from "../sql/state.ts";
-import { hostAwayLine } from "./hostAway.ts";
+import { unreadNotice } from "./hostAway.ts";
 import { useLogLookups } from "./sidebar/useLogLookups.ts";
 import type { DataSlotProps } from "./slots.ts";
 
 /** "This ran on app, which is gone or renamed. Choose a data source to run it." */
 export const goneSourceNotice = (name: string) =>
   `This ran on ${name}, which is gone or renamed. Choose a data source to run it.`;
-
-/** Why a re-run opened with no source when no list could be looked in. */
-const unreadNotice = (view: SourcesView) =>
-  ResourceView.$match(view, {
-    Failed: ({ error }) =>
-      `Couldn't load data sources: ${error.message}. Choose a data source to run it.`,
-    Away: ({ connection }) =>
-      `${hostAwayLine(connection)}. Choose a data source to run it once it's back.`,
-    Loading: () => "The data sources aren't read yet. Choose a data source to run it.",
-    Ready: () => undefined,
-    Empty: () => undefined,
-  });
 
 /**
  * Opens the query in a new SQL tab on the source it ran on, found by id, with its params, running
