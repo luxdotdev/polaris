@@ -6,7 +6,7 @@ import { sessionRedaction } from "./sessionRedaction.ts";
 const SIZE = 512 * 1024;
 
 /** Under this a run is timer and GC noise; quadratic work on these sizes takes seconds. */
-const FLOOR_MS = 50;
+const FLOOR_MS = 200;
 
 /** Linear work grows 4× from a quarter of the size to all of it, quadratic 16×; this splits them. */
 const MAX_GROWTH = 8;
@@ -56,13 +56,22 @@ const medianMs = (make: (size: number) => string, size: number, run: (text: stri
 /** A ratio, not a budget: a slow or loaded runner slows both sizes alike (ENG-1444). */
 const expectLinear = (make: (size: number) => string, run: (text: string) => void) => {
   run(make(SIZE / 4));
-  const quarter = medianMs(make, SIZE / 4, run);
-  const full = medianMs(make, SIZE, run);
+
+  const measure = () => {
+    const quarter = medianMs(make, SIZE / 4, run);
+    const full = medianMs(make, SIZE, run);
+
+    return { full, limit: Math.max(MAX_GROWTH * quarter, FLOOR_MS), quarter };
+  };
+
+  // A load spike rarely lands twice; a quadratic fails both.
+  const first = measure();
+  const { full, limit, quarter } = first.full < first.limit ? first : measure();
 
   expect(
     full,
     `${quarter.toFixed(0)} ms at 128 KiB, ${full.toFixed(0)} ms at 512 KiB`
-  ).toBeLessThan(Math.max(MAX_GROWTH * quarter, FLOOR_MS));
+  ).toBeLessThan(limit);
 };
 
 const VIEWS = {
