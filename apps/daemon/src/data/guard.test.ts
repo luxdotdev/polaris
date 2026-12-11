@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attributeNames, functionCalls, guardSql } from "./guard.ts";
+import { attributeNames, functionCalls, guardSql, sqlTokens } from "./guard.ts";
 import { mysqlMatrix } from "./guard.matrix.ts";
 
 for (const [sql, sqlMode, allowed] of mysqlMatrix) {
@@ -191,3 +191,57 @@ test("Postgres attribute notation names every identifier after a dot as a possib
 
   expect(attributeNames("SELECT t.a FROM t", { engine: "mysql", sqlMode: "" })).toEqual([]);
 });
+
+const mysql = { engine: "mysql", sqlMode: "" } as const;
+
+for (const sql of [
+  "SELECT * FROM t WHERE id<1.5FOR SHARE",
+  "SELECT * FROM t WHERE id<1e5FOR SHARE",
+  "SELECT * FROM t WHERE id<1e+5FOR SHARE",
+  "SELECT * FROM t WHERE id<.5e1LOCK IN SHARE MODE",
+  "SELECT * FROM t WHERE id<1.LOCK IN SHARE MODE",
+])
+  test(`V-295: MySQL refuses a lock clause glued to a number: ${sql}`, () => {
+    expect(() => guardSql(sql, mysql)).toThrow(
+      expect.objectContaining({ code: "E-DATA-READ-ONLY" })
+    );
+  });
+
+test("V-295: MySQL numbers end where sql_lex.cc ends them", () => {
+  const tokens = sqlTokens("SELECT 1e5x, 1.5FOR, .5e1LOCK, 1eFOR, 0x1F, t.5e1, 12", mysql);
+
+  expect(tokens.map((t) => t.token)).toEqual(
+    ["SELECT", "1e5", "X", ",", "1.5", "FOR", ",", ".5e1", "LOCK", ",", "1EFOR", ","].concat([
+      "0X1F",
+      ",",
+      "T",
+      ".",
+      "5E1",
+      ",",
+      "12",
+    ])
+  );
+});
+
+for (const sql of [
+  "SELECT ínnodb_set_open_files_limit(3999)",
+  "SELECT asynchronous_connection_failover_resét()",
+  "SELECT aſynchronous_connection_failover_reset()",
+])
+  test(`V-296: MySQL refuses a non-ASCII function name: ${sql}`, () => {
+    expect(() => guardSql(sql, mysql)).toThrow(
+      expect.objectContaining({ code: "E-DATA-READ-ONLY" })
+    );
+  });
+
+for (const sql of [
+  "UPDATE t SET a = pg_switch_wal()",
+  "UPDATE t SET a = pg_create_physical_replication_slot('s', true)",
+  "UPDATE t SET a = pg_stat_reset_shared('bgwriter')",
+  "UPDATE t SET a = setval('s', 1)",
+])
+  test(`V-300: Postgres writes refuse out-of-transaction admin functions: ${sql}`, () => {
+    expect(() => guardSql(sql, { engine: "postgres" }, true)).toThrow(
+      expect.objectContaining({ code: "E-DATA-READ-ONLY" })
+    );
+  });

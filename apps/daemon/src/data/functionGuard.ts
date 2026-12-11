@@ -92,6 +92,9 @@ export const PURE_EXTENSIONS = [
   "vector",
 ];
 
+/** Volatile built-ins a write may also call; setval is refused since a dry run can't undo it. */
+export const WRITE_VOLATILE = [...READ_VOLATILE, "nextval"];
+
 /** unsafe: flagged for a direct call; attribute: callable as `(arg).name` with one argument. */
 const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolean) =>
   tx<Proc[]>`
@@ -99,20 +102,27 @@ const postgresProcs = (tx: TransactionSQL, names: string[], builtinsOnly: boolea
       p.pronargs >= 1 AND p.pronargs - p.pronargdefaults <= 1
         AND p.proargtypes[0] <> 'pg_catalog.internal'::pg_catalog.regtype AS attribute,
       (${builtinsOnly} AND n.nspname <> 'pg_catalog')
-        OR (p.prosecdef AND (r.rolsuper OR NOT pg_catalog.pg_has_role(p.proowner, 'USAGE')))
-        OR NOT coalesce(ext.name = ANY(${PURE_EXTENSIONS}::text[]), true) OR (NOT ${builtinsOnly}
-        AND p.provolatile = 'v' AND (n.nspname = 'pg_catalog' OR ext.name IS NOT NULL)
-        AND NOT p.proname = ANY(${READ_VOLATILE}::text[]) AND left(p.proname, 12) <> 'pg_stat_get_') AS unsafe
+        OR (p.prosecdef AND (r.rolsuper OR NOT pg_catalog.pg_has_role(p.proowner, 'USAGE')
+          OR (r.rolbypassrls AND NOT me.rolbypassrls) OR (r.rolreplication AND NOT me.rolreplication)
+          OR (r.rolcreaterole AND NOT me.rolcreaterole) OR (r.rolcreatedb AND NOT me.rolcreatedb)))
+        OR NOT coalesce(ext.name = ANY(${PURE_EXTENSIONS}::text[]), true)
+        OR (p.provolatile = 'v' AND (n.nspname = 'pg_catalog' OR ext.name IS NOT NULL)
+        AND NOT p.proname = ANY(${builtinsOnly ? WRITE_VOLATILE : READ_VOLATILE}::text[])
+        AND left(p.proname, 12) <> 'pg_stat_get_') AS unsafe
     FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     JOIN pg_catalog.pg_roles r ON r.oid=p.proowner
+    JOIN pg_catalog.pg_roles me ON me.rolname=current_user
     LEFT JOIN LATERAL (SELECT e.extname AS name FROM pg_catalog.pg_depend d
       JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid
       WHERE d.classid='pg_catalog.pg_proc'::regclass AND d.objid=p.oid AND d.deptype='e' LIMIT 1) ext ON true
     WHERE p.proname = ANY(${names}::text[])`;
 
-/** Loadable functions from mysql.func and the UDF registration service (components). */
-const mysqlProcs = async (tx: TransactionSQL, builtinsOnly: boolean) => {
+/**
+ * Called names matching a loadable function, or a stored function the read path refuses, under the
+ * server's own identifier collation (utf8mb3_general_ci folds accents and trailing spaces).
+ */
+const mysqlUnsafe = async (tx: TransactionSQL, names: string[], builtinsOnly: boolean) => {
   const [ps] = await tx<
     Array<{ enabled: number | bigint | string }>
   >`SELECT @@performance_schema AS enabled`;
@@ -125,12 +135,17 @@ const mysqlProcs = async (tx: TransactionSQL, builtinsOnly: boolean) => {
       fix: "Turn performance_schema on, or remove function calls from this statement.",
     });
 
-  return tx<Array<{ name: string }>>`SELECT name FROM mysql.func
-    UNION ALL SELECT udf_name AS name FROM performance_schema.user_defined_functions
-    UNION ALL SELECT ROUTINE_NAME AS name FROM information_schema.ROUTINES WHERE ${builtinsOnly}`;
+  return tx<Array<{ name: string }>>`SELECT f.name FROM (
+      SELECT name FROM mysql.func
+      UNION ALL SELECT udf_name FROM performance_schema.user_defined_functions
+      UNION ALL SELECT ROUTINE_NAME FROM information_schema.ROUTINES
+        WHERE ${builtinsOnly} OR (ROUTINE_TYPE = 'FUNCTION' AND (SECURITY_TYPE = 'DEFINER'
+          OR SQL_DATA_ACCESS NOT IN ('READS SQL DATA', 'NO SQL')))) f
+    JOIN JSON_TABLE(${JSON.stringify(names)}, '$[*]' COLUMNS (called VARCHAR(255) PATH '$')) c
+      ON CONVERT(f.name USING utf8mb3) COLLATE utf8mb3_general_ci
+        = CONVERT(c.called USING utf8mb3) COLLATE utf8mb3_general_ci
+    LIMIT 1`;
 };
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export async function guardFunctions(
   tx: TransactionSQL,
@@ -145,9 +160,9 @@ export async function guardFunctions(
   if (calls.length === 0 && attributes.length === 0) return;
 
   if (mode.engine === "mysql") {
-    const loadable = await mysqlProcs(tx, builtinsOnly);
+    const names = calls.map((call) => call.name);
 
-    if (loadable.some((fn) => calls.some((call) => same(call.name, fn.name)))) refuse();
+    if ((await mysqlUnsafe(tx, names, builtinsOnly)).length) refuse();
 
     return;
   }
