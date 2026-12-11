@@ -37,7 +37,9 @@ const isReply = (event: OpeningEvent) =>
   event.type === "initialized" ||
   event.type === "shown";
 
-const isStart = (event: OpeningEvent) =>
+const isStart = (
+  event: OpeningEvent
+): event is Extract<OpeningEvent, { type: "pick" | "open" | "create" }> =>
   event.type === "pick" || event.type === "open" || event.type === "create";
 
 const emittedTypes = (actions: ReadonlyArray<unknown>) =>
@@ -122,5 +124,68 @@ describe("openingMachine graph walk (07-8)", () => {
         expect(view.error).toBe(error?.hostKey === hostKey ? error.message : null);
       }
     }
+  });
+
+  test("every state is reached, and each start from idle goes to its own step for its Host", () => {
+    expect(new Set(walk.states.map((state) => state.value))).toEqual(
+      new Set(["idle", "picking", "making", "initializing", "opening"])
+    );
+
+    const STEP = { pick: "picking", open: "opening", create: "making" } as const;
+
+    for (const { state, event, nextState } of walk.edges) {
+      if (state.value !== "idle" || !isStart(event)) continue;
+
+      expect([nextState.value, nextState.context.token, nextState.context.hostKey]).toEqual([
+        STEP[event.type],
+        event.token,
+        event.hostKey,
+      ]);
+      expect(nextState.context.error).toBeNull();
+    }
+  });
+
+  const current = walk.edges.filter(
+    ({ state, event }) => "token" in event && isReply(event) && event.token === state.context.token
+  );
+
+  test("a current pick's answer opens the folder picked, or ends with nothing picked", () => {
+    for (const { state, event, nextState } of current)
+      if (state.value === "picking" && event.type === "picked")
+        expect([nextState.value, nextState.context.path]).toEqual(
+          event.path === null ? ["idle", state.context.path] : ["opening", event.path]
+        );
+  });
+
+  test("a current make goes on to git init where it can, else to open, and fails on an error", () => {
+    const NEXT = { init: "initializing", open: "opening" } as const;
+
+    for (const { state, event, nextState } of current)
+      if (state.value === "making" && event.type === "made")
+        expect(nextState.value).toBe(
+          event.error === null ? NEXT[event.init ? "init" : "open"] : "idle"
+        );
+  });
+
+  test("a failed make or show keeps its message for the Host it was for", () => {
+    let failures = 0;
+
+    for (const { state, event, nextState } of walk.edges) {
+      if (event.type !== "made" && event.type !== "shown") continue;
+
+      if (event.token !== state.context.token || event.error === null) continue;
+
+      if (event.type === "shown" && event.workspaceId !== null) continue;
+
+      if (state.value !== (event.type === "made" ? "making" : "opening")) continue;
+
+      failures += 1;
+      expect([nextState.value, nextState.context.error]).toEqual([
+        "idle",
+        { hostKey: state.context.hostKey ?? "", message: event.error },
+      ]);
+    }
+
+    expect(failures).toBeGreaterThan(0);
   });
 });

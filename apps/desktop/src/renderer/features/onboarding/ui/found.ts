@@ -4,7 +4,7 @@
  */
 import { RefusableView } from "@polaris/view-state";
 import { Data, Match, Option } from "effect";
-import type { Availability } from "../model.ts";
+import { type Availability, installedHarnesses } from "../model.ts";
 
 export type Found = Data.TaggedEnum<{
   /** The local Daemon isn't connected yet, the ask is out, or an empty answer waits on the hosts. */
@@ -16,8 +16,11 @@ export type Found = Data.TaggedEnum<{
 
 export const Found = Data.taggedEnum<Found>();
 
-/** The local Host's Harness check: its ask's view, or no way to ask on a connected Daemon. */
-export type HarnessCheck = RefusableView<Availability, string> | "unsupported";
+/**
+ * The local Host's Harness check: its ask's view, no way to ask on a connected Daemon, or no
+ * local Host at all once the Hosts are listed (a Windows PC).
+ */
+export type HarnessCheck = RefusableView<Availability, string> | "unsupported" | "no-host";
 
 export interface FoundInput {
   readonly check: HarnessCheck;
@@ -27,7 +30,7 @@ export interface FoundInput {
 
 const found = (availability: Availability, sshHosts: number | null): Found =>
   // "No agents yet" waits for the hosts too, so it never turns into a hosts line a moment later.
-  availability.harnesses.length === 0 && sshHosts === null
+  installedHarnesses(availability).length === 0 && sshHosts === null
     ? Found.Looking()
     : Found.Found({ availability, sshHosts });
 
@@ -35,7 +38,7 @@ const fromLast = (last: Option.Option<Availability>, sshHosts: number | null): F
   Option.match(last, { onNone: () => Found.Looking(), onSome: (a) => found(a, sshHosts) });
 
 export const foundOf = ({ check, sshHosts }: FoundInput): Found =>
-  check === "unsupported"
+  check === "unsupported" || check === "no-host"
     ? Found.CouldNotLook({ sshHosts })
     : RefusableView.$match(check, {
         Loading: () => Found.Looking(),

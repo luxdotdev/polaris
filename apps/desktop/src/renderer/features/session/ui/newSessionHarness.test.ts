@@ -1,6 +1,7 @@
 import type { HarnessStatus, PermissionMode } from "@polaris/protocol";
 import { describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
+import { AvailabilityCheck } from "../../harness/model/check.ts";
 import { harnessOptions } from "../../harness/model/options.ts";
 import { HarnessView, harnessViewOf } from "./newSessionHarness.ts";
 
@@ -29,7 +30,11 @@ const DOMAINS = {
     { kind: "fork" },
   ] as const,
   forkHarness: [null, "claude", "codex", "mystery"],
-  loading: [false, true],
+  check: [
+    AvailabilityCheck.Checking(),
+    AvailabilityCheck.Reported(),
+    AvailabilityCheck.CannotCheck(),
+  ],
   options: [
     [],
     report(probe("codex", "ready")),
@@ -51,12 +56,13 @@ const MAY_START: Readonly<Record<HarnessStatus, boolean>> = {
 };
 
 describe("harnessViewOf", () => {
-  test("only a missing choice says checking or none ready; a fork without a source asks for one", () => {
+  test("exactly a missing choice shows no Harness, saying what the check knows; a fork without a source asks for one", () => {
     forEveryCombination(DOMAINS, (input) => {
       const view = harnessViewOf(input);
 
-      if (HarnessView.$is("Checking")(view) || HarnessView.$is("NoneReady")(view))
-        expect(input.choice).toBeNull();
+      expect(HarnessView.$is("NoHarness")(view)).toBe(input.choice === null);
+
+      if (HarnessView.$is("NoHarness")(view)) expect(view.check).toEqual(input.check);
 
       if (input.choice?.kind === "fork" && input.forkHarness === null)
         expect(view._tag).toBe("ChooseSource");
@@ -100,14 +106,14 @@ describe("harnessViewOf", () => {
       choice: { kind: "fork" },
       forkHarness: "claude",
       options,
-      loading: false,
+      check: AvailabilityCheck.Reported(),
     });
 
     const picked = harnessViewOf({
       choice: { kind: "harness", harness: "claude" },
       forkHarness: null,
       options,
-      loading: false,
+      check: AvailabilityCheck.Reported(),
     });
 
     expect(
@@ -120,7 +126,7 @@ describe("harnessViewOf", () => {
       choice: { kind: "fork" },
       forkHarness: "mystery",
       options: [],
-      loading: false,
+      check: AvailabilityCheck.Reported(),
     });
 
     expect(view).toEqual(HarnessView.Unsupported({ kind: "mystery" }));

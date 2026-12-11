@@ -26,10 +26,11 @@ import {
   windowName,
 } from "../model/limits.ts";
 import { ModelsView } from "../model/listing.ts";
-import { effortFor, effortNote, type ModelData } from "../model/models.ts";
+import { effortFor, effortNote, type ModelData, shortlist } from "../model/models.ts";
 import {
   accessBadge,
   type AccessData,
+  filterModels,
   type ModelFilter,
   unavailableReason,
 } from "../model/security.ts";
@@ -123,8 +124,8 @@ const FILTERS = [
 ] as const;
 
 export interface ModelsWellProps {
-  readonly top: ReadonlyArray<ModelData>;
-  readonly more: ReadonlyArray<ModelData>;
+  /** Whose Models: the shortlist is per Harness. */
+  readonly harness: string;
   readonly shown: string | null;
   readonly access: AccessData;
   /** The remembered filter; left out when the Harness lists no security Model. */
@@ -160,11 +161,15 @@ const statusLine = (view: ModelsView): string | null =>
 
 /** The Models: the newest four, the rest behind "More models", then refresh and setup. */
 export const ModelsWell = (props: ModelsWellProps) => {
-  const { top, more, shown, access, filter, onPick } = props;
+  const { harness, shown, access, filter, onPick } = props;
+  // The list is the view's: a listing with none, or none yet, renders no radiogroup.
+  const models = ModelsView.$is("Listed")(props.view) ? props.view.models : [];
+  const { top, more } = shortlist(harness, filterModels(filter?.value ?? "all", models));
   // A pick from the longer list keeps it open.
   const [expanded, setExpanded] = useState(() => more.some((m) => m.id === shown));
   const line = statusLine(props.view);
   const listed = ModelsView.$is("Listed")(props.view);
+  const rows = top.length + more.length > 0;
 
   return (
     <div className="flex flex-col p-1" onKeyDown={roveRows}>
@@ -181,7 +186,7 @@ export const ModelsWell = (props: ModelsWellProps) => {
       )}
       {props.note === undefined ? null : <Line>{props.note}</Line>}
       {line === null ? null : <Line>{line}</Line>}
-      {listed ? (
+      {rows ? (
         <div role="radiogroup" aria-label="Model" className="flex flex-col gap-px">
           {top.map((m) => (
             <ModelRow

@@ -13,9 +13,11 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import type { ModelData } from "../model/models.ts";
 import { HarnessChip } from "./HarnessChip.tsx";
+import { resetLive } from "../live.ts";
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
 });
 
@@ -176,6 +178,7 @@ describe("The model picker's Models list (06-11)", () => {
     await picker.answer(listed([]));
     await picker.toggle();
     expect(picker.card()).toContain("No models listed");
+    expect(document.querySelector('[role="radiogroup"][aria-label="Model"]')).toBeNull();
   });
 
   test("while a Turn blocks Model changes, only the reason shows: no loading line or error", async () => {

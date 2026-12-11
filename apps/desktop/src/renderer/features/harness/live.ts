@@ -13,7 +13,14 @@ import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { applyPlanLimitChange } from "@polaris/protocol";
 import { type LimitData, withoutCodexBar } from "./model/limits.ts";
-import { fetchModels, listingKey, listings, modelsStateOf, NO_MODELS } from "./listings.ts";
+import {
+  fetchModels,
+  listingKey,
+  listings,
+  modelsStateOf,
+  NOT_ASKED,
+  resetListings,
+} from "./listings.ts";
 import { type AvailabilityCheck, availabilityCheckOf } from "./model/check.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
@@ -33,6 +40,9 @@ interface Held {
 
 const feeds = new Map<string, Held>();
 
+/** Reopens waiting out REOPEN_MS, so a reset can cancel them. */
+const reopening = new Set<ReturnType<typeof setTimeout>>();
+
 /** A held feed that ended (its connection dropped before or after it opened) opens again after this. */
 const REOPEN_MS = 1_000;
 
@@ -51,9 +61,13 @@ const hold = (key: string, open: (ended: () => void) => () => void) => {
       held.close = open(() => {
         if (feeds.get(key) !== held) return;
 
-        setTimeout(() => {
+        const timer = setTimeout(() => {
+          reopening.delete(timer);
+
           if (feeds.get(key) === held) start();
         }, REOPEN_MS);
+
+        reopening.add(timer);
       });
     };
 
@@ -130,11 +144,14 @@ const useHostView = (hostKey: string): HostView | undefined =>
 const has = (host: HostView | undefined, capability: string) =>
   host?.status.capabilities.some((c) => c === capability) ?? false;
 
-/** Probes the Host's Harnesses again (after a sign-in, or on request). */
-export const refreshAvailability = async (hostKey: string) => {
+/** Probes the Host's Harnesses again (after a sign-in, or on request); why it failed, or null. */
+export const refreshAvailability = async (hostKey: string): Promise<string | null> => {
   const result = await polaris().request("harness.availability", { hostKey, refresh: true });
 
-  if (result.ok) setReport(hostKey, result.value);
+  if (!result.ok) return result.error.message;
+  setReport(hostKey, result.value);
+
+  return null;
 };
 
 export interface Availability {
@@ -143,7 +160,8 @@ export interface Availability {
   readonly loading: boolean;
   /** Whether the report is in, still out, or can't come (not connected, an older Daemon). */
   readonly check: AvailabilityCheck;
-  readonly refresh: () => void;
+  /** Asks again; resolves to why it failed, or null. */
+  readonly refresh: () => Promise<string | null>;
 }
 
 /** A Host's Harnesses, live; without the capability, its drivers (status unknown). */
@@ -161,7 +179,7 @@ export const useAvailability = (hostKey: string): Availability => {
     options: harnessOptions(canWatch ? (report ?? null) : null, host?.status.capabilities ?? []),
     loading: canWatch && report === undefined,
     check: availabilityCheckOf({ canWatch, reported: report !== undefined }),
-    refresh: () => void refreshAvailability(hostKey),
+    refresh: () => refreshAvailability(hostKey),
   };
 };
 
@@ -266,11 +284,24 @@ export const useHarnessModels = (
     if (enabled === true) void fetchModels(hostKey, harness, false);
   }, [enabled, hostKey, harness]);
 
+  const asked = enabled === true || entry !== undefined;
+
   return {
-    ...(enabled === false ? NO_MODELS : modelsStateOf(entry)),
+    ...(enabled === false || !asked ? NOT_ASKED : modelsStateOf(entry)),
     /** The listing as the picker's Models list reads it (`model/listing.ts`). */
     entry: enabled === false ? undefined : entry,
     load: () => void fetchModels(hostKey, harness, false),
     refresh: () => void fetchModels(hostKey, harness, true),
   };
+};
+
+/** For tests: closes every held feed, cancels pending reopens and forgets every report. */
+export const resetLive = () => {
+  for (const timer of reopening) clearTimeout(timer);
+  reopening.clear();
+
+  for (const held of feeds.values()) held.close();
+  feeds.clear();
+  live.setState({ reports: {}, limits: {}, codexBarOff: {} });
+  resetListings();
 };

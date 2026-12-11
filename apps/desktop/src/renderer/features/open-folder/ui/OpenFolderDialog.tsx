@@ -22,7 +22,6 @@ import { Overlay } from "../../../routes/stage.ts";
 import { useNav, useShellActions } from "../../../shell/hooks.ts";
 import { browsable, enter, START, up } from "../model.ts";
 import { type Target, useFolderRows } from "../rows.ts";
-import { useOpening } from "../opening.ts";
 import { openings, useDialogHosts, useOpenFolder } from "../useOpenFolder.ts";
 import { HostStrip } from "./HostStrip.tsx";
 
@@ -67,7 +66,6 @@ const Browser = ({ host, hosts, onHost, onHighlight }: BrowserProps) => {
   };
 
   const cycleHost = (step: number) => {
-    if (busy) return;
     const at = hosts.findIndex((h) => h.key === host.key);
     const next = hosts[(at + step + hosts.length) % hosts.length];
 
@@ -76,6 +74,9 @@ const Browser = ({ host, hosts, onHost, onHighlight }: BrowserProps) => {
 
   // Ctrl+Tab changes Host, mod+Up goes up, mod+Enter opens the highlighted folder, Tab steps into it.
   const actionFor = (event: KeyboardEvent<HTMLDivElement>): (() => void) | null => {
+    // An open or the OS picker is out: the path and the Host wait for it.
+    if (busy) return null;
+
     if (event.key === "Tab" && event.ctrlKey) return () => cycleHost(event.shiftKey ? -1 : 1);
 
     if (event.key === "ArrowUp" && modKey(event))
@@ -159,24 +160,26 @@ const Browser = ({ host, hosts, onHost, onHighlight }: BrowserProps) => {
 };
 
 /** A Host that can't be browsed says why, in its Connection State's words. */
-const Unavailable = ({ host, hosts, onHost }: BrowserProps) => (
-  <div className="contents">
-    <HostStrip
-      hosts={hosts}
-      value={host.key}
-      onChange={onHost}
-      locked={useOpening(openings, host.key).busy}
-    />
-    <p className="text-body text-text-default px-4 py-6" data-testid="folder-host-unavailable">
-      {hostSentence(host, undefined)}
-    </p>
-    <CommandFooter>
-      {hosts.length > 1 ? <span>{shortcutLabel(FIELD_CHORDS.nextHost)} Host</span> : null}
-      <span className="flex-1" />
-      <span>{shortcutLabel("Esc")}</span>
-    </CommandFooter>
-  </div>
-);
+const Unavailable = ({ host, hosts, onHost }: BrowserProps) => {
+  // An open out on a Host that stopped being browsable lands nowhere, and frees the Host choice.
+  useEffect(() => {
+    openings.dismiss();
+  }, []);
+
+  return (
+    <div className="contents">
+      <HostStrip hosts={hosts} value={host.key} onChange={onHost} locked={false} />
+      <p className="text-body text-text-default px-4 py-6" data-testid="folder-host-unavailable">
+        {hostSentence(host, undefined)}
+      </p>
+      <CommandFooter>
+        {hosts.length > 1 ? <span>{shortcutLabel(FIELD_CHORDS.nextHost)} Host</span> : null}
+        <span className="flex-1" />
+        <span>{shortcutLabel("Esc")}</span>
+      </CommandFooter>
+    </div>
+  );
+};
 
 const Body = ({ onHighlight }: Pick<BrowserProps, "onHighlight">) => {
   const route = useNav((s) => (Overlay.$is("Folder")(s.overlay) ? s.overlay : null));
@@ -207,6 +210,8 @@ export const OpenFolderDialog = () => {
   useEffect(() => {
     if (!open) openings.dismiss();
   }, [open]);
+
+  useEffect(() => () => openings.dismiss(), []);
 
   if (!open) return null;
 

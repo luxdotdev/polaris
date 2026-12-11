@@ -5,14 +5,12 @@
 import { isKnownHarness } from "@polaris/protocol";
 import type { Harness } from "@polaris/ui";
 import { Data } from "effect";
-import { type HarnessOption, noneReady } from "../../harness/index.ts";
+import { type AvailabilityCheck, type HarnessOption, noneReady } from "../../harness/index.ts";
 import type { HarnessChoice } from "../model/newSession.ts";
 
 export type HarnessView = Data.TaggedEnum<{
-  /** No Harness chosen while the first report is out. */
-  Checking: Record<never, never>;
-  /** No Harness chosen, and the report has none ready. */
-  NoneReady: Record<never, never>;
+  /** No Harness chosen: checking, none ready in the report, or a Host that can't report. */
+  NoHarness: { readonly check: AvailabilityCheck };
   /** Fork a turn, with no source session yet. */
   ChooseSource: Record<never, never>;
   /** Fork a turn from a session whose Harness this build doesn't know. */
@@ -33,11 +31,11 @@ export interface HarnessInput {
   /** The forked session's Harness kind; null until a source is chosen. */
   readonly forkHarness: string | null;
   readonly options: ReadonlyArray<HarnessOption>;
-  readonly loading: boolean;
+  readonly check: AvailabilityCheck;
 }
 
-export const harnessViewOf = ({ choice, forkHarness, options, loading }: HarnessInput) => {
-  if (choice === null) return loading ? HarnessView.Checking() : HarnessView.NoneReady();
+export const harnessViewOf = ({ choice, forkHarness, options, check }: HarnessInput) => {
+  if (choice === null) return HarnessView.NoHarness({ check });
 
   if (choice.kind === "fork" && forkHarness === null) return HarnessView.ChooseSource();
   const kind = choice.kind === "harness" ? choice.harness : (forkHarness ?? "");

@@ -20,6 +20,7 @@ import {
   type HarnessOption,
   lastUsedOf,
   type ModelChoice,
+  AvailabilityCheck,
   NoHarnessChip,
   useAvailability,
 } from "../../harness/index.ts";
@@ -137,7 +138,7 @@ export const StartSweepForm = ({
   const choices = useRunnerChoices(at);
   const { startNewSessionIn } = useShellActions();
   const host = useHost(at.hostKey);
-  const { options, loading } = useAvailability(at.hostKey);
+  const { options, check } = useAvailability(at.hostKey);
   const fallback = useFallbackHarness(at.hostKey, options);
   const defaults = useHostSessionDefaults(at.hostKey);
   const [scope, setScope] = useState(initialScope);
@@ -159,7 +160,7 @@ export const StartSweepForm = ({
   const view = startSweepViewOf({
     start,
     hasRunner: runner !== null,
-    checking: loading,
+    checking: AvailabilityCheck.$is("Checking")(check),
     away: disabled,
   });
 
@@ -217,7 +218,7 @@ export const StartSweepForm = ({
       </label>
       <div className="flex items-center gap-2">
         {runner === null ? (
-          <NoHarnessChip loading={loading} />
+          <NoHarnessChip check={check} />
         ) : (
           <HarnessChip
             key={runner.harness}

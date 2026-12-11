@@ -3,6 +3,7 @@
  * so the copy is tested; glossary words lowercase (rule/glossary-lowercase).
  */
 import { separatorOf, tildePath } from "../../../shared/hostPath.ts";
+import { AvailabilityCheck } from "../harness/model/check.ts";
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -49,6 +50,24 @@ export const connectHostCaption = (sshHosts: number, otherHosts: number): string
   if (otherHosts > 0) return `${plural(otherHosts, "other host")} added · optional`;
 
   return "Any machine you can reach over SSH · optional";
+};
+
+export interface ReadyCaptionInput {
+  readonly check: AvailabilityCheck;
+  readonly connected: boolean;
+  readonly ready: ReadonlyArray<ReadyHarness>;
+  readonly host: string;
+}
+
+/** The start row's caption: what is ready, only from a report on a connected Host. */
+export const readyCaptionOf = ({ check, connected, ready, host }: ReadyCaptionInput): string => {
+  if (!connected) return `Once ${host} is connected`;
+
+  return AvailabilityCheck.$match(check, {
+    Checking: () => `Checking harnesses on ${host}…`,
+    Reported: () => readyLine(ready, host),
+    CannotCheck: () => `Polaris on ${host} can't check its harnesses`,
+  });
 };
 
 export interface ReadyHarness {

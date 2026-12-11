@@ -21,6 +21,8 @@ export { connectModelGate, modelRefusal, whenGranted } from "./sendGate.ts";
 
 export { limitAge, withoutCodexBar } from "./model/limits.ts";
 
+export { AvailabilityCheck } from "./model/check.ts";
+
 export { useGrantedChoice, useModelGate } from "./granted.ts";
 
 export {
