@@ -5,6 +5,8 @@
  */
 import type { ResourceLease } from "@polaris/protocol";
 import { Button, cn, Input } from "@polaris/ui";
+import { RefusableView } from "@polaris/view-state";
+import { Option } from "effect";
 import { useMemo, useState } from "react";
 import { age } from "../../../shell/copy.ts";
 import { useApp } from "../../../shell/hooks.ts";
@@ -15,6 +17,7 @@ import {
   holdLine,
   RESOURCE_NAME,
   resourceRows,
+  type HostResourcesSnapshot,
   type ResourceRow,
   validCapacity,
 } from "../model/resources.ts";
@@ -138,24 +141,25 @@ const AddResource = ({ hostKey, run }: { readonly hostKey: string; readonly run:
   );
 };
 
-export const HostResources = ({ hostKey }: { readonly hostKey: string }) => {
-  const { state, run } = useHostResources(hostKey);
+const CAPTION = "text-caption text-text-subtle";
+
+const ResourceList = ({
+  hostKey,
+  snapshot,
+  run,
+}: {
+  readonly hostKey: string;
+  readonly snapshot: HostResourcesSnapshot;
+  readonly run: Run;
+}) => {
   const nameOf = useHolderName(hostKey);
   const now = useNow(60_000);
-
-  if (state.kind !== "loaded") return null;
-  const { snapshot } = state;
   const rows = resourceRows(snapshot, nameOf);
 
   return (
-    <div className="flex flex-col gap-0.5" data-testid="host-resources">
-      <span className="text-caption text-text-subtle">
-        Things only so many commands may use at once. A command takes one with{" "}
-        <span className="font-mono">polaris lease &lt;name&gt; -- &lt;command&gt;</span> and holds
-        it while it runs; others queue in order.
-      </span>
+    <>
       {rows.length === 0 ? (
-        <p className="text-caption text-text-subtle pt-1.5">None on this host.</p>
+        <p className={cn(CAPTION, "pt-1.5")}>None on this host.</p>
       ) : (
         <ul className="divide-hairline flex flex-col divide-y">
           {rows.map((row) => (
@@ -164,6 +168,46 @@ export const HostResources = ({ hostKey }: { readonly hostKey: string }) => {
         </ul>
       )}
       <AddResource hostKey={hostKey} run={run} />
+    </>
+  );
+};
+
+export const HostResources = ({ hostKey }: { readonly hostKey: string }) => {
+  const { view, run } = useHostResources(hostKey);
+
+  const list = (snapshot: HostResourcesSnapshot) => (
+    <ResourceList hostKey={hostKey} snapshot={snapshot} run={run} />
+  );
+
+  const last = (o: Option.Option<HostResourcesSnapshot>) =>
+    Option.match(o, { onNone: () => null, onSome: list });
+
+  return (
+    <div className="flex flex-col gap-0.5" data-testid="host-resources">
+      <span className={CAPTION}>
+        Things only so many commands may use at once. A command takes one with{" "}
+        <span className="font-mono">polaris lease &lt;name&gt; -- &lt;command&gt;</span> and holds
+        it while it runs; others queue in order.
+      </span>
+      {RefusableView.$match(view, {
+        Loading: () => <p className={cn(CAPTION, "pt-1.5")}>Reading resources…</p>,
+        Empty: () => null,
+        Ready: ({ value }) => list(value),
+        Failed: ({ error, last: kept }) => (
+          <>
+            <p className={cn(CAPTION, "pt-1.5")} role="status">
+              Couldn't read resources: {error.message}
+            </p>
+            {last(kept)}
+          </>
+        ),
+        Refused: ({ error }) => (
+          <p className={cn(CAPTION, "pt-1.5")} role="status">
+            {error.message}
+          </p>
+        ),
+        Away: ({ last: kept }) => last(kept),
+      })}
     </div>
   );
 };

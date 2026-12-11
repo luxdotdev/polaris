@@ -3,13 +3,22 @@
  * `.declare`, `.remove`, `.release`, `host.workers.setCap`); every call answers with the
  * Host's whole snapshot. The IPC client by default; previews swap in a fake.
  */
+import {
+  createLatest,
+  feedEnd,
+  feedStart,
+  feedValue,
+  RefusableView,
+  refusableOf,
+} from "@polaris/view-state";
+import { Data, Option } from "effect";
 import { useCallback, useEffect, useState } from "react";
-import type { Result } from "../../../shared/api.ts";
+import type { IpcError, Result } from "../../../shared/api.ts";
 import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { showRefusal } from "../session/dispatch.ts";
 import { newCommandId } from "../sessions/constellationApi.ts";
-import type { HostResourcesSnapshot } from "./model/resources.ts";
+import type { HostResourcesSnapshot, WorkerCap } from "./model/resources.ts";
 
 export interface ResourcesClient {
   readonly get: (hostKey: string) => Promise<Result<HostResourcesSnapshot>>;
@@ -42,45 +51,121 @@ export const setResourcesClient = (next: ResourcesClient) => {
   client = next;
 };
 
-export type ResourcesState =
-  | { readonly kind: "loading" }
-  | { readonly kind: "unavailable"; readonly reason: string }
-  | { readonly kind: "loaded"; readonly snapshot: HostResourcesSnapshot };
+/** What a Host's resources show: an Unsupported refusal is a Daemon without resources. */
+export type ResourcesView = RefusableView<HostResourcesSnapshot, IpcError>;
 
-/** One Host's resources, read when shown and again when its feed moves them (never polled). */
+const isRefusal = (error: IpcError) => error.code === "Unsupported";
+
+/** The snapshot on show: the newest read, or the last good one under a failed refetch. */
+export const shownSnapshot = (view: ResourcesView): Option.Option<HostResourcesSnapshot> =>
+  RefusableView.$match(view, {
+    Loading: () => Option.none(),
+    Empty: () => Option.none(),
+    Ready: ({ value }) => Option.some(value),
+    Failed: ({ last }) => last,
+    Refused: () => Option.none(),
+    Away: ({ last }) => last,
+  });
+
+/** One Host's line under Workers at once. */
+export type WorkersFact = Data.TaggedEnum<{
+  Slots: { readonly cap: WorkerCap };
+  Reading: Record<never, never>;
+  /** The read failed and nothing was read before. */
+  Failed: { readonly message: string };
+  /** The Daemon refused `host.resources`: it doesn't run workers. */
+  NoWorkers: Record<never, never>;
+  /** The Host is away with nothing read: its row says Offline. */
+  Away: Record<never, never>;
+}>;
+
+export const WorkersFact = Data.taggedEnum<WorkersFact>();
+
+export const workersFactOf = (view: ResourcesView): WorkersFact =>
+  Option.match(shownSnapshot(view), {
+    onSome: ({ workerCap }) => WorkersFact.Slots({ cap: workerCap }),
+    onNone: () =>
+      RefusableView.$match(view, {
+        Loading: () => WorkersFact.Reading(),
+        Empty: () => WorkersFact.Reading(),
+        Ready: () => WorkersFact.Reading(),
+        Failed: ({ error }) => WorkersFact.Failed({ message: error.message }),
+        Refused: () => WorkersFact.NoWorkers(),
+        Away: () => WorkersFact.Away(),
+      }),
+  });
+
+/**
+ * One Host's resources, read when shown and again when its feed moves them (never polled). A
+ * read and a mutation share one slot: only the newest one's answer lands (13-9).
+ */
 export const useHostResources = (hostKey: string) => {
-  const [state, setState] = useState<ResourcesState>({ kind: "loading" });
+  const [feed, setFeed] = useState(() => ({
+    hostKey,
+    feed: feedStart<HostResourcesSnapshot, IpcError>(),
+  }));
+
+  const [latest] = useState(() => createLatest<"resources">());
+
   const live = useApp((s) => s.hostModels[hostKey]?.resources);
+  const connection = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.state);
 
+  const current =
+    feed.hostKey === hostKey ? feed.feed : feedStart<HostResourcesSnapshot, IpcError>();
+
+  const land = useCallback(
+    (result: Result<HostResourcesSnapshot>) =>
+      setFeed((f) => {
+        const base = f.hostKey === hostKey ? f.feed : feedStart<HostResourcesSnapshot, IpcError>();
+
+        return {
+          hostKey,
+          feed: result.ok
+            ? feedEnd(feedValue(base, result.value), null)
+            : feedEnd(base, result.error),
+        };
+      }),
+    [hostKey]
+  );
+
+  const read = useCallback(
+    () =>
+      latest
+        .run("resources", () => client.get(hostKey))
+        .then((answer) => {
+          if (Option.isSome(answer)) land(answer.value);
+        }),
+    [hostKey, land, latest]
+  );
+
+  // Read when shown and each time the feed moves; the answer lands after the effect.
   useEffect(() => {
-    let live = true;
+    void read();
+  }, [read, live]);
 
-    void client.get(hostKey).then((result) => {
-      if (!live) return;
-      setState(
-        result.ok
-          ? { kind: "loaded", snapshot: result.value }
-          : { kind: "unavailable", reason: result.error.message }
-      );
-    });
+  useEffect(() => () => latest.cancel("resources"), [hostKey, latest]);
 
-    return () => {
-      live = false;
-    };
-  }, [hostKey, live]);
-
-  /** Runs a mutation; its answer replaces the snapshot, a refusal is toasted. */
+  /**
+   * Runs a mutation; its answer replaces the snapshot unless a newer read went out since, a
+   * refusal is toasted and read again. Answers whether the Host took it.
+   */
   const run = useCallback(
     async (title: string, call: (c: ResourcesClient) => Promise<Result<HostResourcesSnapshot>>) => {
+      const ticket = latest.begin("resources");
       const result = await call(client);
 
-      if (result.ok) setState({ kind: "loaded", snapshot: result.value });
-      else showRefusal(title, result.error);
+      if (result.ok) {
+        if (latest.isCurrent(ticket)) land(result);
+      } else {
+        showRefusal(title, result.error);
+        // A read it superseded may have carried a feed change.
+        void read();
+      }
 
       return result.ok;
     },
-    []
+    [land, latest, read]
   );
 
-  return { state, run };
+  return { view: refusableOf(current, connection, { isRefusal }), run };
 };
