@@ -1,0 +1,306 @@
+/**
+ * The keyed action store under interleavings: two submits in one round, replies in any order,
+ * views unmounting between a send and its reply, and records forgotten mid-flight.
+ */
+import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
+import { Option } from "effect";
+import { type ActionStore, createActionStore, type Outcome } from "./store.ts";
+
+const KEYS = ["request:a", "request:b"] as const;
+
+type Key = (typeof KEYS)[number];
+
+interface Call {
+  readonly id: number;
+  readonly key: Key;
+  readonly resolve: (outcome: Outcome<string, string>) => void;
+  readonly done: Promise<unknown>;
+  /** Its record was forgotten before it answered. */
+  orphan: boolean;
+}
+
+interface View {
+  shown: string;
+  readonly stop: () => void;
+}
+
+interface App {
+  readonly store: ActionStore<string, string>;
+  readonly calls: Call[];
+  readonly views: Map<Key, View>;
+  nextCall: number;
+}
+
+type Act =
+  | { readonly op: "submit"; readonly key: Key }
+  | { readonly op: "answer"; readonly index: number; readonly ok: boolean }
+  | { readonly op: "mount"; readonly key: Key }
+  | { readonly op: "unmount"; readonly key: Key }
+  | { readonly op: "reset"; readonly key: Key }
+  | { readonly op: "forget"; readonly key: Key };
+
+type Reply =
+  | { readonly kind: "submitted"; readonly key: Key; readonly call: number | null }
+  | {
+      readonly kind: "answered";
+      readonly key: Key;
+      readonly call: number;
+      readonly ok: boolean;
+      /** What `run` resolved to: `Some` (the store kept the reply) or `None`. */
+      readonly kept: boolean;
+    }
+  | { readonly kind: "other"; readonly act: Act };
+
+interface Snap {
+  readonly states: Readonly<
+    Record<Key, { state: string; value: string | null; error: string | null }>
+  >;
+  readonly inFlight: ReadonlyArray<{
+    readonly id: number;
+    readonly key: Key;
+    readonly orphan: boolean;
+  }>;
+  readonly views: ReadonlyArray<{ readonly key: Key; readonly shown: string }>;
+}
+
+const snapOf = (store: ActionStore<string, string>, key: Key) => {
+  const s = store.get(key);
+
+  return {
+    state: String(s.value),
+    value: Option.getOrNull(s.context.value),
+    error: Option.getOrNull(s.context.error),
+  };
+};
+
+const submit = (app: App, key: Key): Reply => {
+  let call: number | null = null;
+  let resolve: (outcome: Outcome<string, string>) => void = () => undefined;
+
+  const done = app.store.run(key, () => {
+    call = ++app.nextCall;
+
+    return new Promise((r) => {
+      resolve = r;
+    });
+  });
+
+  if (call !== null) app.calls.push({ id: call, key, resolve, done, orphan: false });
+
+  return { kind: "submitted", key, call };
+};
+
+const answer = async (app: App, index: number, ok: boolean): Promise<Reply> => {
+  const [call] = app.calls.splice(index, 1);
+
+  if (call === undefined) return { kind: "other", act: { op: "answer", index, ok } };
+  call.resolve(ok ? { ok, value: `sent ${call.id}` } : { ok, error: `refused ${call.id}` });
+  const result = await call.done;
+
+  return {
+    kind: "answered",
+    key: call.key,
+    call: call.id,
+    ok,
+    kept: Option.isOption(result) && Option.isSome(result),
+  };
+};
+
+const mount = (app: App, key: Key) => {
+  if (app.views.has(key)) return;
+
+  const view: View = {
+    shown: String(app.store.get(key).value),
+    stop: app.store.subscribe(() => {
+      view.shown = String(app.store.get(key).value);
+    }),
+  };
+
+  app.views.set(key, view);
+};
+
+const unmount = (app: App, key: Key) => {
+  app.views.get(key)?.stop();
+  app.views.delete(key);
+};
+
+const storeHost = host<App, Act, Reply, Snap>({
+  open: () => ({
+    store: createActionStore<string, string>({ defect: String }),
+    calls: [],
+    views: new Map(),
+    nextCall: 0,
+  }),
+  async act(app, a) {
+    switch (a.op) {
+      case "submit":
+        return submit(app, a.key);
+      case "answer":
+        return answer(app, a.index, a.ok);
+      case "mount":
+        mount(app, a.key);
+        break;
+      case "unmount":
+        unmount(app, a.key);
+        break;
+      case "reset":
+        app.store.reset(a.key);
+        break;
+      case "forget":
+        app.store.forget(a.key);
+
+        for (const call of app.calls) if (call.key === a.key) call.orphan = true;
+        break;
+    }
+
+    return { kind: "other", act: a };
+  },
+  observe: (app) => ({
+    states: {
+      "request:a": snapOf(app.store, "request:a"),
+      "request:b": snapOf(app.store, "request:b"),
+    },
+    inFlight: app.calls.map((c) => ({ id: c.id, key: c.key, orphan: c.orphan })),
+    views: [...app.views].map(([key, v]) => ({ key, shown: v.shown })),
+  }),
+  async close(app) {
+    for (const call of app.calls.splice(0)) {
+      call.resolve({ ok: false, error: "closed" });
+      await call.done;
+    }
+  },
+});
+
+interface Expected {
+  state: "idle" | "pending" | "done" | "failed";
+  /** The call the record waits on; its reply alone settles it. */
+  live: number | null;
+  value: string | null;
+  error: string | null;
+}
+
+/** This round's submits on a key: whether it was free when the round began, and how many ran. */
+interface Round {
+  free: boolean;
+  submits: number;
+  ran: number;
+  forgot: boolean;
+}
+
+interface State {
+  records: Record<Key, Expected>;
+  /** The step `round` belongs to; a new step starts an empty one. */
+  roundStep: number;
+  round: Partial<Record<Key, Round>>;
+}
+
+const idle = (): Expected => ({ state: "idle", live: null, value: null, error: null });
+
+const startRound = (state: State, step: number) => {
+  if (state.roundStep === step) return;
+  state.roundStep = step;
+  state.round = {};
+};
+
+const roundOf = (state: State, key: Key): Round =>
+  (state.round[key] ??= {
+    free: state.records[key].state !== "pending",
+    submits: 0,
+    ran: 0,
+    forgot: false,
+  });
+
+/** A submit keeps the last answer and waits on its own call. */
+const applySubmitted = (state: State, r: Extract<Reply, { kind: "submitted" }>) => {
+  if (r.call === null) return;
+  roundOf(state, r.key).ran++;
+  state.records[r.key] = { ...state.records[r.key], state: "pending", live: r.call, error: null };
+};
+
+const applyAnswered = (state: State, r: Extract<Reply, { kind: "answered" }>) => {
+  const record = state.records[r.key];
+  const counts = record.live === r.call;
+
+  // A forget racing this reply in the round may land on either side of it.
+  if (state.round[r.key]?.forgot !== true)
+    expect(r.kept, `run-answers-only-a-kept-reply:${r.key}`).toEqual(counts);
+
+  if (!counts) return;
+  state.records[r.key] = r.ok
+    ? { state: "done", live: null, value: `sent ${r.call}`, error: null }
+    : { state: "failed", live: null, value: record.value, error: `refused ${r.call}` };
+};
+
+const applyOther = (state: State, a: Act) => {
+  if (a.op === "forget") state.records[a.key] = idle();
+
+  if (a.op === "reset" && state.records[a.key].state !== "pending") state.records[a.key] = idle();
+};
+
+export default test<Act, State, { store: typeof storeHost }>({
+  id: "view-state-action-store",
+  maxSteps: 14,
+  concurrency: 2,
+  hosts: { store: storeHost },
+  state: () => ({ records: { "request:a": idle(), "request:b": idle() }, roundStep: 0, round: {} }),
+  choices(w): Choice<Act>[] {
+    const snap = w.snapshots.store;
+
+    const out: Choice<Act>[] = KEYS.flatMap((key) => [
+      choice<Act>({ op: "submit", key }, 4),
+      choice<Act>({ op: "mount", key }, 2),
+      choice<Act>({ op: "unmount", key }, 2),
+      choice<Act>({ op: "reset", key }),
+      choice<Act>({ op: "forget", key }),
+    ]);
+
+    for (let index = 0; index < snap.inFlight.length; index++) {
+      out.push(choice<Act>({ op: "answer", index, ok: true }, 3));
+      out.push(choice<Act>({ op: "answer", index, ok: false }, 3));
+    }
+
+    return out;
+  },
+  act(w, a) {
+    // The model, not the store, decides whether a submit had to run: one on a free record must.
+    startRound(w.state, w.step);
+
+    if (a.op === "submit") roundOf(w.state, a.key).submits++;
+
+    if (a.op === "forget") roundOf(w.state, a.key).forgot = true;
+    w.hosts.store.send(a);
+  },
+  reply(w, _sent, raw) {
+    // SAFETY: storeHost.act only returns Reply values.
+    const r = raw as Reply;
+
+    if (r.kind === "submitted") applySubmitted(w.state, r);
+    else if (r.kind === "answered") applyAnswered(w.state, r);
+    else applyOther(w.state, r.act);
+  },
+  check(w) {
+    const snap = w.snapshots.store;
+
+    for (const key of KEYS) {
+      const round = w.state.roundStep === w.step ? w.state.round[key] : undefined;
+
+      if (round !== undefined && round.free && round.submits > 0)
+        expect(round.ran, `a-submit-on-a-free-record-runs:${key}`).toEqual(1);
+    }
+
+    for (const key of KEYS) {
+      const { live: _live, ...expected } = w.state.records[key];
+
+      expect(snap.states[key], `outcome-on-its-own-record:${key}`).toEqual(expected);
+    }
+
+    for (const key of KEYS) {
+      const running = snap.inFlight.filter((c) => c.key === key && !c.orphan).length;
+
+      expect(running <= 1, `one-send-in-flight-per-record:${key}`).toEqual(true);
+    }
+
+    for (const view of snap.views)
+      expect(view.shown, "a-remounted-view-shows-the-store").toEqual(snap.states[view.key].state);
+  },
+});

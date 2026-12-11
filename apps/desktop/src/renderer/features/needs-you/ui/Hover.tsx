@@ -29,6 +29,7 @@ import { useOnSharedHost } from "../../sharing/index.ts";
 import { dataWantsLine } from "../../data/approval/model.ts";
 import { answerDecision, questionSteps, questionViews } from "../../session/model/question.ts";
 import { askingForSecret } from "../../session/model/secret.ts";
+import { questionProgress, setQuestionProgress, uiKey, useSessionUi } from "../../session/state.ts";
 import { approve, decide, deny } from "../respond.ts";
 import { where } from "./Inbox.tsx";
 
@@ -56,6 +57,9 @@ export const NeedsYouCard = ({ item, onOpen, approveKey = true }: NeedsYouCardPr
   const theirs = useOnSharedHost(item.hostKey);
   const { session } = item.entry;
   const request = item.requests[0];
+  // A question's progress is the conversation's, so a sent answer stays sent however the card reopens.
+  const kept = uiKey(item.hostKey, session.id);
+  const ui = useSessionUi(kept);
 
   if (request === undefined) return null;
   const target = { hostKey: item.hostKey, sessionId: session.id, request };
@@ -104,6 +108,7 @@ export const NeedsYouCard = ({ item, onOpen, approveKey = true }: NeedsYouCardPr
   if (request.kind === "question") {
     const views = questionViews(request);
     const typed = views.some((v) => v.answers.length === 0);
+    const progress = questionProgress(ui, request);
 
     return (
       <div className="flex flex-col">
@@ -113,7 +118,9 @@ export const NeedsYouCard = ({ item, onOpen, approveKey = true }: NeedsYouCardPr
           harness={session.harness}
           age={age(request.openedAt, now)}
           questions={questionSteps(views)}
-          onAnswer={(picks) => void decide(target, answerDecision(views, picks))}
+          {...(progress === null ? {} : { progress })}
+          onProgressChange={(next) => setQuestionProgress(kept, request, next)}
+          onAnswer={(picks) => decide(target, answerDecision(views, picks))}
         />
         {typed ? (
           <div className="border-hairline flex justify-end border-t px-3.5 py-2.5">

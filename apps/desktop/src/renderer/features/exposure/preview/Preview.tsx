@@ -2,7 +2,8 @@
  * Exposure on fixtures, for screenshots: `#exposure/<scene>` renders the whole app on the view
  * with ledger selected, no Daemon involved. `e1` opens api's differing export route, `e4` holds a
  * probe running, `none` has no Services, `worker` a Service with no routes, `offline` the Host
- * away with the last scan, `unlinked` a differing route with no Vulnerability (Paper E1–E4).
+ * away with the last scan, `unlinked` a differing route with no Vulnerability (Paper E1–E4),
+ * `failed` a remembered environment whose watch fails with nothing kept.
  */
 import { createRoot } from "react-dom/client";
 import { createStore } from "zustand/vanilla";
@@ -25,6 +26,8 @@ interface Scene {
   readonly empty?: boolean;
   readonly hold?: boolean;
   readonly offline?: boolean;
+  readonly noSnapshot?: boolean;
+  readonly fails?: boolean;
 }
 
 const SCENES = {
@@ -33,7 +36,9 @@ const SCENES = {
   none: { view: {}, empty: true },
   worker: { view: { service: "apps/worker" } },
   offline: { view: { route: "GET /admin/exports/:id" }, offline: true },
+  away: { view: {}, offline: true, noSnapshot: true },
   unlinked: { view: { route: "GET /v1/fx-rates" } },
+  failed: { view: { environment: "staging" }, fails: true },
 } satisfies Readonly<Record<string, Scene>>;
 
 const isScene = (s: string): s is keyof typeof SCENES => Object.hasOwn(SCENES, s);
@@ -47,16 +52,45 @@ export const mountExposurePreview = (
   const scene: Scene = isScene(name) ? SCENES[name] : SCENES.e1;
   const now = Date.now();
 
+  const state = exposureAppState({ offline: scene.offline === true });
+
   const store = createStore<AppState>(() => ({
-    ...exposureAppState({ offline: scene.offline === true }),
+    ...state,
+    // Scenes added since ENG-1540 use a synthetic Host name.
+    hosts:
+      scene.fails === true ? state.hosts.map((h) => ({ ...h, label: "lab-host" })) : state.hosts,
     ...shown,
   }));
 
   const scanned = scene.offline === true ? now - 2 * 3_600_000 : now;
 
-  const api = fixtureExposureApi(snapshot(now, scene.empty === true ? [] : undefined, scanned), {
-    hold: scene.hold === true,
-  });
+  const baseApi = fixtureExposureApi(
+    snapshot(now, scene.empty === true ? [] : undefined, scanned),
+    {
+      hold: scene.hold === true,
+    }
+  );
+
+  const failing: typeof baseApi = {
+    ...baseApi,
+    watch: (_at, _env, on) => {
+      queueMicrotask(() =>
+        on.end?.({ code: "Internal", message: "Couldn’t read the staging environment" })
+      );
+
+      return () => undefined;
+    },
+  };
+
+  const api =
+    scene.noSnapshot === true
+      ? {
+          ...baseApi,
+          watch: () => () => undefined,
+        }
+      : scene.fails === true
+        ? failing
+        : baseApi;
 
   const vulnerabilities = fixtureVulnerabilitiesApi({
     vulnerabilities: [exportsVulnerability(now)],

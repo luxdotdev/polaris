@@ -3,7 +3,9 @@
  * routes, and the Host offline with the last routes as of their scan.
  */
 import type { ExposureService } from "@polaris/protocol";
-import { Button, Kbd } from "@polaris/ui";
+import { Button, EmptyState, Kbd, PixelAlertIcon, PlugIcon } from "@polaris/ui";
+import type { AwayState } from "@polaris/view-state";
+import { Match } from "effect";
 import { commandShortcut } from "../../../../shared/keymap.ts";
 import { FRAMEWORKS, RECOGNISED } from "../model/copy.ts";
 import { ageOf, Kicker, LINK, useNow } from "./bits.tsx";
@@ -54,14 +56,41 @@ export const NoRoutes = ({
   </div>
 );
 
+const awayHeading = (connection: AwayState, host: string) =>
+  Match.value(connection).pipe(
+    Match.when("offline", () => `${host} is offline`),
+    Match.when("reconnecting", () => `Reconnecting to ${host}…`),
+    Match.when("needs-attention", () => `${host} needs attention`),
+    Match.exhaustive
+  );
+
+const awayPanelFact = (connection: AwayState, host: string, workspace: string) =>
+  Match.value(connection).pipe(
+    Match.when(
+      "offline",
+      () => `${workspace} lives on ${host}; its routes show once its daemon answers.`
+    ),
+    Match.when(
+      "reconnecting",
+      () => `${workspace} lives on ${host}; its routes show once its daemon answers.`
+    ),
+    Match.when(
+      "needs-attention",
+      () => `Settings → Hosts says what happened; ${workspace}’s routes show once it’s connected.`
+    ),
+    Match.exhaustive
+  );
+
 /** The banner over the last routes while the Host is away. */
 export const HostAway = ({
+  connection,
   host,
   scannedAt,
   workspace,
   onReconnect,
   onHostsSettings,
 }: {
+  readonly connection: AwayState;
   readonly host: string;
   readonly scannedAt: number | null;
   readonly workspace: string;
@@ -77,7 +106,9 @@ export const HostAway = ({
     >
       <div className="flex items-center gap-3">
         <span className="ring-text-subtle size-1.5 shrink-0 rounded-full ring-1" />
-        <span className="text-body text-text-strong font-medium">{host} is offline</span>
+        <span className="text-body text-text-strong font-medium">
+          {awayHeading(connection, host)}
+        </span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           <Button size="sm" variant="ghost" onClick={onHostsSettings}>
             Hosts settings
@@ -95,3 +126,42 @@ export const HostAway = ({
     </div>
   );
 };
+
+/** The whole panel when the Host is away before any snapshot arrived. */
+export const HostAwayPanel = ({
+  connection,
+  host,
+  workspace,
+  onReconnect,
+  onHostsSettings,
+}: {
+  readonly connection: AwayState;
+  readonly host: string;
+  readonly workspace: string;
+  readonly onReconnect: () => void;
+  readonly onHostsSettings: () => void;
+}) => (
+  <div className="grid flex-1 place-items-center p-6" data-testid="exposure-host-away-empty">
+    <div className="flex flex-col items-center gap-3">
+      <EmptyState
+        icon={
+          connection === "needs-attention" ? (
+            <PixelAlertIcon size={24} className="text-text-strong" />
+          ) : (
+            <PlugIcon size={20} className="text-text-strong" />
+          )
+        }
+        title={awayHeading(connection, host)}
+        fact={awayPanelFact(connection, host, workspace)}
+      />
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="ghost" onClick={onHostsSettings}>
+          Hosts settings
+        </Button>
+        <Button size="sm" onClick={onReconnect}>
+          Reconnect
+        </Button>
+      </div>
+    </div>
+  </div>
+);

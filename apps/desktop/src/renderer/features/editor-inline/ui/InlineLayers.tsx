@@ -12,7 +12,7 @@ import { hasCapability, useHost } from "../../session/hooks.ts";
 import { cardSource, closeInlineCard, openInlineCard } from "../actions.ts";
 import { cardHosts, layers, type ViewLayer } from "../cm/index.ts";
 import { openAsSession } from "../data/openAsSession.ts";
-import type { CardSession } from "../model/card.ts";
+import type { ProposedPhase } from "../model/view.ts";
 import { AddToSession, addSelectionToSession } from "./AddToSession.tsx";
 import { Card } from "./Card.tsx";
 import { SelectionBar } from "./SelectionBar.tsx";
@@ -50,12 +50,11 @@ const CardPortal = ({ layer, host }: { readonly layer: ViewLayer; readonly host:
 
   if (file === null || card === null) return null;
 
-  const onOpenAsSession = (session: CardSession) => {
-    const { phase } = session;
-    const request = phase.kind === "draft" ? cardSource(view, card.id) : phase.request;
+  const onOpenAsSession = (proposal: ProposedPhase | null) => {
+    const request = proposal?.request ?? cardSource(view, card.id);
 
     if (request === null) return;
-    const patch = phase.kind === "proposed" ? phase.patch : null;
+    const patch = proposal?.patch ?? null;
 
     void openAsSession(file.hostKey, request, patch, worktreeOf(worktrees, file.path)).then(
       (sessionId) => {
@@ -72,6 +71,7 @@ const CardPortal = ({ layer, host }: { readonly layer: ViewLayer; readonly host:
       id={card.id}
       hostKey={file.hostKey}
       lines={card}
+      version={card.version}
       unsupported={
         hasCapability(hostView, "inline.propose")
           ? null

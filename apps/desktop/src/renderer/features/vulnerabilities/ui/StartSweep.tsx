@@ -92,11 +92,14 @@ export const StartSweepForm = ({
   sweeps,
   initialScope,
   testId = "start-sweep",
+  disabled = false,
 }: {
   readonly at: VulnerabilitiesAt;
   readonly sweeps: ReadonlyArray<Sweep>;
   readonly initialScope: string;
   readonly testId?: string;
+  /** The Host is away: nothing can start until it is back. */
+  readonly disabled?: boolean;
 }) => {
   const choices = useRunnerChoices(at);
   const { startNewSessionIn } = useShellActions();
@@ -177,7 +180,7 @@ export const StartSweepForm = ({
         <Button
           variant="primary"
           className="ml-auto"
-          disabled={busy}
+          disabled={busy || disabled}
           data-testid="start-sweep-button"
           onClick={() => void start()}
         >
@@ -201,17 +204,24 @@ export const StartSweepButton = ({
   sweeps,
   scope,
   open,
+  disabled,
   onOpenChange,
 }: {
   readonly at: VulnerabilitiesAt;
   readonly sweeps: ReadonlyArray<Sweep>;
   readonly scope: string;
   readonly open: boolean;
+  readonly disabled: boolean;
   readonly onOpenChange: (open: boolean) => void;
 }) => (
   <Popover open={open} onOpenChange={onOpenChange}>
     <PopoverTrigger asChild>
-      <Button variant="primary" size="sm" data-testid="vulnerabilities-start-sweep">
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={disabled}
+        data-testid="vulnerabilities-start-sweep"
+      >
         Start a sweep
       </Button>
     </PopoverTrigger>

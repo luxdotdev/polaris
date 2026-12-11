@@ -101,3 +101,12 @@ export const summaryCaption = (summary: RiskSummary | null, files: number, now: 
 
   return `Read ${plural(files, "file")} at ${head} · ${ago(summary.endedAt ?? summary.startedAt, now)}`;
 };
+
+/** A diff load that broke without an error of its own (a defect). */
+export const DIFF_BROKE = "Couldn't read this Turn's diff";
+
+/** A Risk Summary watch that closed before its first answer. */
+export const RISK_ENDED = "The risk summary closed before it answered";
+
+/** A Risk Summary watch that broke without an error of its own (a defect). */
+export const RISK_BROKE = "Couldn't follow this Turn's risk summary";

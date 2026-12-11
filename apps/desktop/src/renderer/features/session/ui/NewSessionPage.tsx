@@ -9,13 +9,13 @@ import { fastToggle } from "../../harness/model/fast.ts";
 import {
   DEFAULT_PERMISSION_MODE,
   type Command,
-  isKnownHarness,
   type PermissionMode,
   permissionModeFor,
   type SessionId,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Clearing, type Harness, Scene } from "@polaris/ui";
+import { Data } from "effect";
 import { type ReactNode, useState } from "react";
 import { newSessionId } from "../../../commands.ts";
 import { emptyHostModel } from "../../../store/hostModel.ts";
@@ -27,7 +27,6 @@ import {
   defaultHarness,
   HarnessChip,
   NoHarnessChip,
-  noneReady,
   HarnessChoiceRow,
   lastUsedOf,
   type ModelChoice,
@@ -54,6 +53,7 @@ import { useComposerCommands } from "./useComposerCommands.ts";
 import { ForkSource, type ForkSourceValue } from "./ForkSource.tsx";
 import { PermissionChip, WhereLine } from "./placement.tsx";
 import { HostMenu, WorkspaceMenu } from "./whereMenus.tsx";
+import { harnessOfView, HarnessView, harnessViewOf } from "./newSessionHarness.ts";
 
 export interface NewSessionPageProps {
   readonly hostKey: string;
@@ -68,6 +68,8 @@ type Models = Readonly<Partial<Record<Harness, ModelChoice | null>>>;
 
 interface Choices {
   readonly choice: HarnessChoice | null;
+  /** The Harness the session runs on: the chosen one, or the forked session's. */
+  readonly harness: Harness | null;
   /** The chosen Harness is ready (or the Host couldn't say). */
   readonly startable: boolean;
   readonly models: Models;
@@ -78,16 +80,6 @@ interface Choices {
   readonly fork: ForkSourceValue | null;
 }
 
-/** The Harness the session runs on: the chosen one, or the forked session's. */
-const harnessOf = (choices: Pick<Choices, "choice" | "fork">): Harness | null => {
-  if (choices.choice === null) return null;
-
-  if (choices.choice.kind === "harness") return choices.choice.harness;
-  const kind = choices.fork?.session.harness ?? "";
-
-  return isKnownHarness(kind) ? kind : null;
-};
-
 /** The commands a submit sends, in order; null while the page can't start anything. */
 const commandsFor = (
   sessionId: SessionId,
@@ -95,7 +87,7 @@ const commandsFor = (
   choices: Choices,
   ui: SessionUi
 ): ReadonlyArray<Command> | null => {
-  const harness = harnessOf(choices);
+  const { harness } = choices;
 
   if (harness === null || !choices.startable) return null;
   const attachments = ui.attachments.map((a) => a.id);
@@ -130,19 +122,39 @@ const commandsFor = (
   return start === null ? null : [start];
 };
 
-/** Sends each command in turn, stopping at the first refusal; true if the first landed. */
+type Submitted = Data.TaggedEnum<{
+  /** The start or fork was refused: nothing exists. */
+  Refused: Record<never, never>;
+  Started: Record<never, never>;
+  /** The fork exists but its prompt was refused. */
+  Unsent: Record<never, never>;
+}>;
+
+const Submitted = Data.taggedEnum<Submitted>();
+
+/** Sends each command in turn, stopping at the first refusal. */
 const sendAll = async (hostKey: string, commands: ReadonlyArray<Command>) => {
   let first = true;
 
   for (const command of commands) {
     const ok = await send(hostKey, command, first ? "Couldn't start the session" : "Couldn't send");
 
-    if (!ok) return !first;
+    if (!ok) return first ? Submitted.Refused() : Submitted.Unsent();
     first = false;
   }
 
-  return true;
+  return Submitted.Started();
 };
+
+/** The picker while no Harness is chosen to run. */
+const PickerNote = ({ children }: { readonly children: string }) => (
+  <span
+    className="rounded-control bg-fill-selected text-caption text-text-subtle inline-flex h-[26px] shrink-0 items-center px-2"
+    data-testid="model-picker"
+  >
+    {children}
+  </span>
+);
 
 /** The composer's mono hint: the branch a new Worktree will take, once there's a prompt. */
 const branchLabel = (
@@ -239,8 +251,14 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
   const choice: HarnessChoice | null =
     picked ?? (fallback === null ? null : { kind: "harness", harness: fallback });
 
-  const option = options.find((o) => choice?.kind === "harness" && o.kind === choice.harness);
-  const chosen = harnessOf({ choice, fork });
+  const view = harnessViewOf({
+    choice,
+    forkHarness: fork?.session.harness ?? null,
+    options,
+    loading,
+  });
+
+  const chosen = harnessOfView(view);
   const saved = withSavedModels(models, defaults);
   // A saved Model the account can't run (a gated one, ENG-1084) starts on the default instead.
   const gated = useGrantedChoice(hostKey, chosen, chosen === null ? null : (saved[chosen] ?? null));
@@ -270,7 +288,7 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
     lastUsed,
     choice,
     setPicked,
-    option,
+    view,
     chosen,
     models: startModels,
     setModels: (next: Models) => setModels(next),
@@ -280,9 +298,9 @@ export const useStartChoices = (hostKey: string, fork: ForkSourceValue | null = 
     setPermissionMode,
     pickerOpen,
     setPickerOpen,
-    startable: option?.startable ?? choice?.kind === "fork",
-    /** No Harness chosen (none ready, or still checking): a neutral composer, never @claude. */
-    hue: (chosen ?? option?.kind ?? null) satisfies Harness | null,
+    startable: HarnessView.$is("Chosen")(view) && view.startable,
+    /** No Harness chosen (none ready, still checking, no fork source): neutral, never @claude. */
+    hue: chosen,
   };
 };
 
@@ -296,29 +314,33 @@ export const StartPicker = ({
   readonly hostKey: string;
   readonly start: StartChoices;
 }) => {
-  const { hue, models, host } = start;
+  const { models, host } = start;
 
-  return hue === null ? (
-    <NoHarnessChip loading={start.loading} />
-  ) : (
-    <HarnessChip
-      key={hue}
-      hostKey={hostKey}
-      harness={hue}
-      model={models[hue]?.model ?? null}
-      effort={models[hue]?.effort ?? null}
-      serviceTier={models[hue]?.serviceTier ?? null}
-      fastAvailable={hasCapability(host, "session.service-tier")}
-      disabled={!start.startable}
-      onModel={(next) => start.setModels({ ...models, [hue]: next })}
-      open={start.pickerOpen}
-      onOpenChange={start.setPickerOpen}
-      harnesses={{
-        onPick: (o) => start.setPicked({ kind: "harness", harness: o.kind }),
-        verb: (o) => o.name,
-      }}
-    />
-  );
+  return HarnessView.$match(start.view, {
+    Checking: () => <NoHarnessChip loading />,
+    NoneReady: () => <NoHarnessChip loading={false} />,
+    ChooseSource: () => <PickerNote>Choose a turn to fork</PickerNote>,
+    Unsupported: ({ kind }) => <PickerNote>{`${kind} isn't supported here`}</PickerNote>,
+    Chosen: ({ harness }) => (
+      <HarnessChip
+        key={harness}
+        hostKey={hostKey}
+        harness={harness}
+        model={models[harness]?.model ?? null}
+        effort={models[harness]?.effort ?? null}
+        serviceTier={models[harness]?.serviceTier ?? null}
+        fastAvailable={hasCapability(host, "session.service-tier")}
+        disabled={!start.startable}
+        onModel={(next) => start.setModels({ ...models, [harness]: next })}
+        open={start.pickerOpen}
+        onOpenChange={start.setPickerOpen}
+        harnesses={{
+          onPick: (o) => start.setPicked({ kind: "harness", harness: o.kind }),
+          verb: (o) => o.name,
+        }}
+      />
+    ),
+  });
 };
 
 /** The permission mode chip after the Harness chip. */
@@ -375,8 +397,8 @@ export const StartCards = ({
       loading={start.loading}
       onSignIn={start.signIn.begin}
     />
-    {start.option !== undefined && !start.option.startable && !noneReady(start.options) ? (
-      <SetupNote option={start.option} onSignIn={start.signIn.begin} />
+    {HarnessView.$is("Chosen")(start.view) && start.view.setup !== null ? (
+      <SetupNote option={start.view.setup} onSignIn={start.signIn.begin} />
     ) : null}
     {start.signIn.dialog}
   </>
@@ -445,6 +467,7 @@ export const NewSessionPage = ({
 
   const choices: Choices = {
     choice,
+    harness: chosen,
     startable: start.startable,
     models: start.models,
     permissionMode: start.starting.mode,
@@ -466,10 +489,16 @@ export const NewSessionPage = ({
 
     if (!canSubmit || commands === null) return;
     setBusy(true);
-    void sendAll(hostKey, commands).then((started) => {
+    const { draft, attachments } = ui;
+
+    void sendAll(hostKey, commands).then((outcome) => {
       setBusy(false);
 
-      if (!started) return;
+      if (Submitted.$is("Refused")(outcome)) return;
+
+      // The fork opens with the refused prompt in its own composer, to send again.
+      if (Submitted.$is("Unsent")(outcome))
+        patchSessionUi(uiKey(hostKey, sessionId), () => ({ draft, attachments }));
       patchSessionUi(key, () => ({
         draft: "",
         attachments: [],

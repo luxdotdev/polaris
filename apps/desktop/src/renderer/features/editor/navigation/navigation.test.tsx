@@ -9,6 +9,7 @@ import { LANGUAGE_NAVIGATION, shortcutOf } from "./commands.ts";
 import { navigationContributions } from "./contribute.ts";
 import { RenameField } from "./RenameField.tsx";
 import { runNavigation } from "./run.ts";
+import { clearRenames } from "./rename.ts";
 import { navigationStore, openRename, openSymbolSearch } from "./store.ts";
 import { Command } from "@polaris/ui";
 import { SymbolResults } from "./SymbolSearch.tsx";
@@ -26,6 +27,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  clearRenames();
   navigationStore.setState({ rename: null, symbols: null });
 });
 
@@ -157,6 +159,93 @@ describe("the rename field", () => {
     );
     fireEvent.keyDown(input, { key: "Escape" });
     expect(navigationStore.getState().rename).toBeNull();
+  });
+});
+
+describe("the rename field while the language server answers (05-2)", () => {
+  const field = { key: "file", initial: "answer", left: 10, top: 10, bottom: 30 };
+
+  /** A lookup that answers only when the test says, counting asks and runs. */
+  const pending = () => {
+    const answers: Array<(rows: LanguageRow[]) => void> = [];
+    const signals: AbortSignal[] = [];
+    const ran: string[] = [];
+
+    const lookup: Lookup["lookup"] = (_key, _command, query, signal) => {
+      signals.push(signal);
+
+      return new Promise((resolve) => answers.push(resolve));
+    };
+
+    const answer = async () => {
+      for (const resolve of answers)
+        resolve([{ label: "Rename", detail: "", run: () => void ran.push("run") }]);
+      await act(async () => undefined);
+    };
+
+    return { queries: { lookup, navigate: async () => undefined }, answers, signals, ran, answer };
+  };
+
+  const typeAndSubmit = async (input: HTMLElement) => {
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "renamed" } });
+    fireEvent.keyUp(input, { key: "d" });
+    await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
+  };
+
+  test("esc while renaming cancels it: the late answer runs nothing", async () => {
+    const lsp = pending();
+    openRename(field);
+    render(<RenameField queries={lsp.queries} />);
+    const input = dom().getByLabelText("New name");
+    await typeAndSubmit(input);
+
+    expect(dom().getByRole("status").textContent).toBe("Renaming…");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(navigationStore.getState().rename).toBeNull();
+    await lsp.answer();
+    expect(lsp.ran).toEqual([]);
+    expect(lsp.signals[0]?.aborted).toBe(true);
+  });
+
+  test("↵ again while renaming asks once and runs once", async () => {
+    const lsp = pending();
+    openRename(field);
+    render(<RenameField queries={lsp.queries} />);
+    const input = dom().getByLabelText("New name");
+    await typeAndSubmit(input);
+    await act(async () => void fireEvent.keyDown(input, { key: "Enter" }));
+    await lsp.answer();
+
+    expect(lsp.answers.length).toBe(1);
+    expect(lsp.ran).toEqual(["run"]);
+  });
+  test("a field unmounted while renaming drops it: the late answer runs nothing", async () => {
+    const lsp = pending();
+    openRename(field);
+    const { unmount } = render(<RenameField queries={lsp.queries} />);
+    await typeAndSubmit(dom().getByLabelText("New name"));
+    const open = navigationStore.getState().rename;
+    unmount();
+    await lsp.answer();
+
+    expect(lsp.ran).toEqual([]);
+    expect(lsp.signals[0]?.aborted).toBe(true);
+    expect(navigationStore.getState().rename).toBe(open);
+  });
+
+  test("a field opened again at the same place drops the old rename and starts afresh", async () => {
+    const lsp = pending();
+    openRename(field);
+    render(<RenameField queries={lsp.queries} />);
+    await typeAndSubmit(dom().getByLabelText("New name"));
+    act(() => openRename(field));
+    await lsp.answer();
+
+    expect(lsp.ran).toEqual([]);
+    expect(lsp.signals[0]?.aborted).toBe(true);
+    expect(dom().getByRole("status").textContent).toBe("↵ Rename");
+    expect(navigationStore.getState().rename).not.toBeNull();
   });
 });
 

@@ -20,6 +20,7 @@ import {
   type OpenInput,
   releaseBuffer,
   resetBuffers,
+  dirtyKeys,
   saveAll,
   saveBuffer,
   takeTheirs,
@@ -348,6 +349,15 @@ describe("saving", () => {
     expect(model(A)).toMatchObject({ dirty: true, saving: null, error: "Disk full" });
   });
 
+  test("a Daemon without files.write also locks the editor, so the text agrees with the banner", async () => {
+    configure({ [A]: "base" }, { readOnlyHosts: [HOST] });
+    await open(A);
+    type(A, "!");
+    await saveBuffer(keyOf(A));
+
+    expect(view(A).state.readOnly).toBe(true);
+  });
+
   test("a save refused because the file was deleted says so and marks it deleted", async () => {
     configure({ [A]: "base" }, {}, { watch: () => () => {} });
     await open(A);
@@ -357,6 +367,27 @@ describe("saving", () => {
     expect(await saveBuffer(keyOf(A))).toBe(false);
     expect(model(A).error).toBe("This file was deleted on disk.");
     expect(statusOf(A)?.deleted).toBe(true);
+  });
+
+  test("a file restored with the same bytes after a refused save drops the deleted error", async () => {
+    let muted = false;
+    configure(
+      { [A]: "base" },
+      {},
+      {
+        watch: (target, report) => files.watch(target, (version) => muted || report(version)),
+      }
+    );
+    await open(A);
+    type(A, "!");
+    muted = true;
+    files.remove(HOST, A);
+    await saveBuffer(keyOf(A));
+    muted = false;
+    files.agentWrite(HOST, A, "base");
+    await until(() => statusOf(A)?.deleted === false, "the restore");
+
+    expect(model(A).error).toBeNull();
   });
 });
 
@@ -377,6 +408,19 @@ describe("the disk changing", () => {
     await until(() => statusOf(A)?.deleted === true, "the deletion");
 
     expect(text(A)).toBe("still here");
+  });
+
+  test("a deleted file restored with the same bytes is no longer marked deleted, and saves again", async () => {
+    configure({ [A]: "same" });
+    await open(A);
+    files.remove(HOST, A);
+    await until(() => statusOf(A)?.deleted === true, "the deletion");
+    files.agentWrite(HOST, A, "same");
+    await until(() => statusOf(A)?.deleted === false, "the restore");
+    type(A, "!");
+
+    expect(await saveBuffer(keyOf(A))).toBe(true);
+    expect(files.text(HOST, A)).toBe("same!");
   });
 
   test("a change under unsaved edits is a conflict, and saving waits for a choice", async () => {
@@ -430,6 +474,45 @@ describe("the disk changing", () => {
 });
 
 describe("closing and drafts", () => {
+  test.each([
+    [
+      "too large",
+      (path: string) => files.agentWrite(HOST, path, "x".repeat(EDITOR_FILE_MAX_BYTES + 1)),
+    ],
+    ["missing", (path: string) => files.remove(HOST, path)],
+  ])("a draft for a file that reopens %s isn't listed as unsaved", async (_label, change) => {
+    configure({ [A]: "base" });
+    await open(A);
+    type(A, " unsaved");
+    releaseBuffer(keyOf(A));
+    change(A);
+    await open(A);
+
+    expect(statusOf(A)?.status.kind).not.toBe("ready");
+    expect(dirtyKeys()).toEqual([]);
+    expect(hasUnsaved(HOST, A)).toBe(false);
+  });
+
+  test("a draft for a file the Daemon now refuses to read isn't listed as unsaved", async () => {
+    let refuse = false;
+    configure(
+      { [A]: "base" },
+      {},
+      {
+        read: (target) => (refuse ? Promise.reject(new Error("EACCES")) : files.read(target)),
+      }
+    );
+    await open(A);
+    type(A, " unsaved");
+    releaseBuffer(keyOf(A));
+    refuse = true;
+    await open(A);
+
+    expect(statusOf(A)?.status.kind).toBe("error");
+    expect(dirtyKeys()).toEqual([]);
+    expect(hasUnsaved(HOST, A)).toBe(false);
+  });
+
   test("closing a dirty file keeps its edits as a draft, restored on the next open", async () => {
     configure({ [A]: "base" });
     await open(A);

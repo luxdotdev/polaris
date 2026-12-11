@@ -3,26 +3,35 @@
  * reach without signing in, per Service of the selected Agent Session's checkout. The sidebar on
  * the ground over the horizon, then one panel: header, routes beside the open route, status bar.
  */
-import { type ExposureService, type ExposureSnapshot, type Vulnerability } from "@polaris/protocol";
-import { EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
-import { type ReactNode, useEffect, useMemo } from "react";
+import { type ExposureService, type Vulnerability } from "@polaris/protocol";
+import { Button, EmptyState, Horizon, PixelAlertIcon, PixelHourglassIcon } from "@polaris/ui";
+import type { AwayState } from "@polaris/view-state";
+import { Option } from "effect";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import type { IpcError } from "../../../../shared/api.ts";
 import { openVulnerabilities } from "../../../routes/vulnerabilities.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { TopBar } from "../../../shell/TopBar.tsx";
 import { useOpenInEditor } from "../../editor-links/useOpenInEditor.ts";
 import { useRequestsApi } from "../../requests/index.ts";
 import { polaris } from "../../bridge.ts";
-import { isCurrent, useExposureSnapshot, useProbe } from "../data/hooks.tsx";
+import { useExposureSnapshot, useProbe } from "../data/hooks.tsx";
 import { openProbeSend } from "../data/openSend.ts";
 import { useLinkedVulnerabilities } from "../data/vulnerabilities.ts";
 import { groupRoutes, routeKey } from "../model/routes.ts";
 import { sessionFor } from "../model/session.ts";
 import { type ExposureAt, updateView, useExposureView } from "../model/store.ts";
+import {
+  exposureErrorFact,
+  exposureViewOf,
+  ExposureWorkbenchView,
+  sidebarOf,
+} from "../model/view.ts";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { RouteDetail } from "./RouteDetail.tsx";
 import { RouteRows } from "./Routes.tsx";
 import { ExposureSidebar } from "./Sidebar.tsx";
-import { HostAway, NoRoutes, NoServices } from "./States.tsx";
+import { HostAway, HostAwayPanel, NoRoutes, NoServices } from "./States.tsx";
 import { ExposureStatusBar } from "./StatusBar.tsx";
 
 const Centered = ({
@@ -41,11 +50,41 @@ const Centered = ({
   </div>
 );
 
-const useHost = (hostKey: string) => {
-  const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
+/** A failed watch: what went wrong, and a way out even when nothing was kept from before. */
+const FailedPanel = ({
+  error,
+  onRetry,
+  onClearEnvironment,
+}: {
+  readonly error: IpcError;
+  readonly onRetry: (() => void) | null;
+  readonly onClearEnvironment: (() => void) | null;
+}) => (
+  <div className="grid flex-1 place-items-center p-6" data-testid="exposure-unavailable">
+    <div className="flex flex-col items-center gap-3">
+      <EmptyState
+        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
+        title={error.message}
+        fact={exposureErrorFact(error)}
+      />
+      <div className="flex items-center gap-2">
+        {onClearEnvironment === null ? null : (
+          <Button size="sm" variant="ghost" onClick={onClearEnvironment}>
+            Use no environment
+          </Button>
+        )}
+        {onRetry === null ? null : (
+          <Button size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        )}
+      </div>
+    </div>
+  </div>
+);
 
-  return { label: host?.label ?? "this host", away: host?.status.state !== "connected" };
-};
+const useHostLabel = (hostKey: string) =>
+  useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "this host");
 
 const useActions = (at: ExposureAt) => {
   const { setMode, openSettings, selectSession } = useShellActions();
@@ -116,7 +155,7 @@ const Body = ({
   onProbe,
 }: ServicePanelProps & { readonly onProbe: (() => void) | null }) => {
   const view = useExposureView(at);
-  const host = useHost(at.hostKey);
+  const hostLabel = useHostLabel(at.hostKey);
   const actions = useActions(at);
   const linked = useLinkedVulnerabilities(at, service);
   const grouped = useMemo(() => groupRoutes(service.routes, view.filter), [service, view.filter]);
@@ -140,7 +179,7 @@ const Body = ({
         <RouteDetail
           key={routeKey(open)}
           route={open}
-          host={host.label}
+          host={hostLabel}
           vulnerability={linked(open)}
           onProbe={onProbe}
           probing={probing}
@@ -158,13 +197,18 @@ const ServicePanel = ({
   service,
   away,
   current,
-}: ServicePanelProps & { readonly current: boolean }) => {
+  canProbe,
+  hasRoutes,
+}: ServicePanelProps & {
+  readonly current: boolean;
+  readonly canProbe: boolean;
+  readonly hasRoutes: boolean;
+}) => {
   const view = useExposureView(at);
   const probe = useProbe(at);
   const actions = useActions(at);
   const probing = view.probing.includes(service.id);
-  const off = away || !current || service.origin === null;
-  const onProbe = off ? null : () => void probe(service.id);
+  const onProbe = canProbe ? () => void probe(service.id) : null;
 
   useProbeKey(probing ? null : onProbe);
 
@@ -178,87 +222,150 @@ const ServicePanel = ({
         onProbe={onProbe}
         switching={!current}
       />
-      {service.routes.length === 0 ? (
-        <NoRoutes service={service} onOpenFolder={() => actions.openLocation(service.id, null)} />
-      ) : (
+      {hasRoutes ? (
         <Body at={at} service={service} away={away} onProbe={onProbe} />
+      ) : (
+        <NoRoutes service={service} onOpenFolder={() => actions.openLocation(service.id, null)} />
       )}
     </>
   );
 };
 
-const Panel = ({
-  at,
-  snapshot,
-  current,
+const AwayBanner = ({
+  away,
+  host,
+  scannedAt,
+  workspace,
+  onReconnect,
+  onHostsSettings,
 }: {
-  readonly at: ExposureAt;
-  readonly snapshot: ExposureSnapshot;
-  readonly current: boolean;
-}) => {
+  readonly away: Option.Option<AwayState>;
+  readonly host: string;
+  readonly scannedAt: number | null;
+  readonly workspace: string;
+  readonly onReconnect: () => void;
+  readonly onHostsSettings: () => void;
+}) =>
+  Option.isNone(away) ? null : (
+    <HostAway
+      connection={away.value}
+      host={host}
+      scannedAt={scannedAt}
+      workspace={workspace}
+      onReconnect={onReconnect}
+      onHostsSettings={onHostsSettings}
+    />
+  );
+
+const Workbench = ({ at }: { readonly at: ExposureAt }) => {
   const view = useExposureView(at);
-  const host = useHost(at.hostKey);
+  const [retry, setRetry] = useState(0);
+  const resource = useExposureSnapshot(at, view.environment, retry);
+  const hostLabel = useHostLabel(at.hostKey);
   const actions = useActions(at);
-  const service = snapshot.services.find((s) => s.id === view.service) ?? snapshot.services[0];
 
   const workspace = useApp(
     (s) => s.hostModels[at.hostKey]?.workspaces.get(at.workspaceId)?.name ?? "this workspace"
   );
 
-  return (
-    <>
-      {host.away ? (
-        <HostAway
-          host={host.label}
-          scannedAt={snapshot.scannedAt}
-          workspace={workspace}
-          onReconnect={actions.reconnect}
-          onHostsSettings={actions.hostsSettings}
-        />
-      ) : null}
-      {service === undefined ? (
-        <NoServices workspace={workspace} />
-      ) : (
-        <ServicePanel at={at} service={service} away={host.away} current={current} />
-      )}
-    </>
-  );
-};
+  const shown = exposureViewOf({
+    resource,
+    environment: view.environment,
+    selectedServiceId: view.service,
+  });
 
-const Workbench = ({ at }: { readonly at: ExposureAt }) => {
-  const view = useExposureView(at);
-  const loaded = useExposureSnapshot(at, view.environment);
-  const snapshot = loaded.status === "ready" ? loaded.value : null;
-  const current = isCurrent(loaded, view.environment);
-  const selected = snapshot?.services.find((s) => s.id === view.service) ?? snapshot?.services[0];
-
-  if (loaded.status === "failed")
-    return (
-      <Centered
-        testId="exposure-unavailable"
-        icon={<PixelAlertIcon size={24} className="text-text-strong" />}
-        title={loaded.error.message}
-        fact={loaded.error.fix ?? "Update the daemon in Settings → Hosts to map this checkout"}
-      />
-    );
+  const sidebar = sidebarOf(shown);
 
   return (
     <div className="flex min-h-0 flex-1 gap-1.5 pr-1.5 pb-1.5" data-testid="exposure-mode">
       <div className="relative isolate flex min-h-0 shrink-0 flex-col">
         <ExposureSidebar
           at={at}
-          snapshot={snapshot}
-          selected={selected ?? null}
-          current={current}
+          snapshot={sidebar.snapshot}
+          selected={sidebar.selected}
+          current={sidebar.current}
         />
         <Horizon />
       </div>
       <section className="border-hairline bg-panel shadow-panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-[12px] border">
-        {snapshot === null ? (
-          <div className="flex-1" />
-        ) : (
-          <Panel at={at} snapshot={snapshot} current={current} />
-        )}
+        {ExposureWorkbenchView.$match(shown, {
+          Loading: () => (
+            <div className="grid flex-1 place-items-center" data-testid="exposure-loading">
+              <p className="text-caption text-text-subtle">Mapping this checkout’s services…</p>
+            </div>
+          ),
+          AwayEmpty: ({ connection }) => (
+            <HostAwayPanel
+              connection={connection}
+              host={hostLabel}
+              workspace={workspace}
+              onReconnect={actions.reconnect}
+              onHostsSettings={actions.hostsSettings}
+            />
+          ),
+          Failed: ({ error, canRetry, canClearEnvironment }) => (
+            <FailedPanel
+              error={error}
+              onRetry={canRetry ? () => setRetry((n) => n + 1) : null}
+              onClearEnvironment={
+                canClearEnvironment ? () => updateView(at, { environment: null }) : null
+              }
+            />
+          ),
+          NoServices: ({ away, scannedAt }) => (
+            <>
+              <AwayBanner
+                away={away}
+                host={hostLabel}
+                scannedAt={scannedAt}
+                workspace={workspace}
+                onReconnect={actions.reconnect}
+                onHostsSettings={actions.hostsSettings}
+              />
+              <NoServices workspace={workspace} />
+            </>
+          ),
+          NoRoutes: ({ snapshot, service, current, away }) => (
+            <>
+              <AwayBanner
+                away={away}
+                host={hostLabel}
+                scannedAt={snapshot.scannedAt}
+                workspace={workspace}
+                onReconnect={actions.reconnect}
+                onHostsSettings={actions.hostsSettings}
+              />
+              <ServicePanel
+                at={at}
+                service={service}
+                away={Option.isSome(away)}
+                current={current}
+                canProbe={false}
+                hasRoutes={false}
+              />
+            </>
+          ),
+          Routes: ({ snapshot, service, current, away, canProbe }) => (
+            <>
+              <AwayBanner
+                away={away}
+                host={hostLabel}
+                scannedAt={snapshot.scannedAt}
+                workspace={workspace}
+                onReconnect={actions.reconnect}
+                onHostsSettings={actions.hostsSettings}
+              />
+              <ServicePanel
+                at={at}
+                service={service}
+                away={Option.isSome(away)}
+                current={current}
+                canProbe={canProbe}
+                hasRoutes
+              />
+            </>
+          ),
+        })}
         <ExposureStatusBar at={at} />
       </section>
     </div>

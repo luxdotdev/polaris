@@ -6,8 +6,9 @@
 import { cn, Input, Textarea } from "@polaris/ui";
 import type { ReactNode } from "react";
 import type { AcceptBranchChoice } from "../../../../shared/acceptBranch.ts";
-import { type AcceptEnd, branchCaption, SUBMIT_LABELS, turnsLabel } from "../model/action.ts";
-import { STEP_LABELS } from "../model/flow.ts";
+import { branchCaption, SUBMIT_LABELS, turnsLabel } from "../model/action.ts";
+import { type AcceptProgress, STEP_LABELS } from "../model/flow.ts";
+import { PanelView } from "../model/panel.ts";
 import type { AcceptPanelState, Fields, Plain, AcceptPlan } from "./useAcceptPanel.ts";
 import { shortcutLabel } from "../../../../shared/chord.ts";
 import { FIELD_CHORDS } from "../../../../shared/keymap.ts";
@@ -125,15 +126,36 @@ const MessageWell = ({
   </div>
 );
 
-const draftCaption = (state: AcceptPanelState, harness: string) => {
-  if (state.draft.kind === "loading") return `${harness} is drafting the message…`;
+type Drafting = Exclude<AcceptPanelState["draft"], { readonly kind: "failed" }>;
 
-  if (state.draft.kind === "failed") return state.draft.message;
+const draftCaption = (draft: Drafting, harness: string) => {
+  if (draft.kind === "loading") return `${harness} is drafting the message…`;
 
-  return state.draft.value.source === "harness"
+  return draft.value.source === "harness"
     ? `Drafted by ${harness}`
-    : `From the turns' prompts${state.draft.value.note === null ? "" : ` · ${state.draft.value.note}`}`;
+    : `From the turns' prompts${draft.value.note === null ? "" : ` · ${draft.value.note}`}`;
 };
+
+const DraftFailed = ({
+  message,
+  onRetry,
+}: {
+  readonly message: string;
+  readonly onRetry: () => void;
+}) => (
+  <div className="bg-well border-hairline text-caption gap-gap flex items-center rounded-[12px] border px-3 py-2">
+    <span role="alert" className="text-failed-text min-w-0 flex-1">
+      {message}
+    </span>
+    <button
+      type="button"
+      onClick={onRetry}
+      className="text-text-default shrink-0 font-medium underline-offset-2 hover:underline"
+    >
+      Draft again
+    </button>
+  </div>
+);
 
 const BranchChoices = ({
   plan,
@@ -194,51 +216,31 @@ const BranchChoices = ({
   );
 };
 
-/** The footer's left side: who the pull request opens as, or what pushing uses. */
-const accountLine = (end: AcceptEnd | null, login: string | null, owner: string) => {
-  if (end === "pull") {
-    return login === null ? `Opens the pull request in ${owner}` : `As ${login}, for ${owner}`;
-  }
-
-  return end === "push" ? "Pushes with this host's git credentials" : "No remote: commits only";
-};
-
 const Footer = ({
-  state,
-  owner,
+  account,
+  label,
+  disabled,
+  onSubmit,
 }: {
-  readonly state: AcceptPanelState;
-  readonly owner: string | null;
-}) => {
-  const { run, end } = state;
-
-  const account = accountLine(end, state.login, owner ?? "GitHub");
-
-  const label =
-    run.kind === "running"
-      ? `${STEP_LABELS[run.step]}…`
-      : run.kind === "failed"
-        ? "Try again"
-        : end === null
-          ? "Accept"
-          : SUBMIT_LABELS[end];
-
-  return (
-    <div className="gap-gap bg-surface-sunken border-hairline flex items-center border-t px-[14px] py-2.5">
-      <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{account}</span>
-      <button
-        type="button"
-        data-testid="accept-submit"
-        disabled={!state.canSubmit || run.kind === "running"}
-        onClick={() => void state.submit()}
-        className="h-tree-row px-row-x rounded-control gap-gap bg-text-strong text-bg text-caption flex items-center font-medium disabled:opacity-(--opacity-dimmed)"
-      >
-        {label}
-        <span className="text-micro opacity-60">{shortcutLabel(FIELD_CHORDS.submit)}</span>
-      </button>
-    </div>
-  );
-};
+  readonly account: string;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onSubmit: () => void;
+}) => (
+  <div className="gap-gap bg-surface-sunken border-hairline flex items-center border-t px-[14px] py-2.5">
+    <span className="text-caption text-text-subtle min-w-0 flex-1 truncate">{account}</span>
+    <button
+      type="button"
+      data-testid="accept-submit"
+      disabled={disabled}
+      onClick={onSubmit}
+      className="h-tree-row px-row-x rounded-control gap-gap bg-text-strong text-bg text-caption flex items-center font-medium disabled:opacity-(--opacity-dimmed)"
+    >
+      {label}
+      <span className="text-micro opacity-60">{shortcutLabel(FIELD_CHORDS.submit)}</span>
+    </button>
+  </div>
+);
 
 export interface AcceptPanelProps {
   readonly state: AcceptPanelState;
@@ -251,6 +253,42 @@ export interface AcceptPanelProps {
 
 const laterLabel = (later: number) =>
   `Undo the ${later === 1 ? "later turn" : `${later} later turns`}`;
+
+/** The commit message: a refused draft offers another, else the drafted (or edited) message. */
+const DraftWell = ({
+  state,
+  fields,
+  harness,
+}: {
+  readonly state: AcceptPanelState;
+  readonly fields: Fields | null;
+  readonly harness: string;
+}) => {
+  const { draft } = state;
+
+  if (draft.kind === "failed")
+    return <DraftFailed message={draft.message} onRetry={state.redraft} />;
+
+  if (fields === null) {
+    return (
+      <div className="bg-well border-hairline text-caption text-text-subtle rounded-[12px] border px-3 py-2">
+        {draftCaption(draft, harness)}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <MessageWell
+        label="commit"
+        title={fields.title}
+        body={fields.body}
+        onChange={(title, body) => state.setFields({ title, body })}
+      />
+      <span className="text-micro text-text-subtle">{draftCaption(draft, harness)}</span>
+    </>
+  );
+};
 
 const PlanBody = ({
   state,
@@ -269,21 +307,7 @@ const PlanBody = ({
 }) => (
   <>
     <div className="flex flex-col gap-1 px-[14px] pb-3">
-      {fields === null ? (
-        <div className="bg-well border-hairline text-caption text-text-subtle rounded-[12px] border px-3 py-2">
-          {draftCaption(state, harness)}
-        </div>
-      ) : (
-        <MessageWell
-          label="commit"
-          title={fields.title}
-          body={fields.body}
-          onChange={(title, body) => state.setFields({ title, body })}
-        />
-      )}
-      {fields !== null && (
-        <span className="text-micro text-text-subtle">{draftCaption(state, harness)}</span>
-      )}
+      <DraftWell state={state} fields={fields} harness={harness} />
     </div>
     <div className="flex flex-col gap-[2px] px-[6px] pb-2.5">
       {state.choice !== null && (
@@ -326,13 +350,11 @@ const PlanBody = ({
   </>
 );
 
-const Done = ({ state }: { readonly state: AcceptPanelState }) => {
-  if (state.run.kind !== "done") return null;
-  const { progress } = state.run;
+const Done = ({ progress }: { readonly progress: AcceptProgress }) => {
   const commits = progress.commits.length;
 
   return (
-    <div data-testid="accept-done" className="flex flex-col gap-1 px-[14px] pb-[14px]">
+    <div data-testid="accept-done" className="flex flex-col gap-1 px-[14px] pt-2 pb-[14px]">
       <span className="text-body text-text-default">
         {commits === 0
           ? "Nothing new to commit"
@@ -353,67 +375,130 @@ const Done = ({ state }: { readonly state: AcceptPanelState }) => {
   );
 };
 
-export const AcceptPanel = ({ state, harness, turns, later, newBranchName }: AcceptPanelProps) => {
-  const { plan, run } = state;
+const Caption = ({
+  text,
+  failed = false,
+}: {
+  readonly text: string;
+  readonly failed?: boolean;
+}) => (
+  <p
+    className={cn(
+      "text-caption px-[14px] pb-2.5",
+      failed ? "text-failed-text" : "text-text-subtle"
+    )}
+  >
+    {text}
+  </p>
+);
 
-  const counts =
-    plan.kind === "ready"
-      ? `${plan.value.files} ${plan.value.files === 1 ? "file" : "files"} · +${plan.value.additions} −${plan.value.deletions}`
-      : null;
+type BodyProps = Omit<AcceptPanelProps, "turns">;
 
-  const caption =
-    plan.kind === "ready" && state.choice !== null
-      ? `${counts} · ${branchCaption(state.choice, plan.value.branch, plan.value.worktree)}`
-      : plan.kind === "failed"
-        ? plan.message
-        : "Reading the turns…";
+/** The plan's caption and body, or "Reading the turns…" while a reopened panel reads it again. */
+const Planned = ({
+  props,
+  plan,
+  children,
+}: {
+  readonly props: BodyProps;
+  readonly plan: Plain<AcceptPlan> | null;
+  readonly children: ReactNode;
+}) => {
+  const { state } = props;
+
+  if (plan === null) {
+    return (
+      <>
+        <Caption text="Reading the turns…" />
+        {children}
+      </>
+    );
+  }
+
+  const counts = `${plan.files} ${plan.files === 1 ? "file" : "files"} · +${plan.additions} −${plan.deletions}`;
 
   return (
-    <div
-      data-testid="accept-panel"
-      className="flex flex-col"
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          void state.submit();
+    <>
+      <Caption
+        text={
+          state.choice === null
+            ? counts
+            : `${counts} · ${branchCaption(state.choice, plan.branch, plan.worktree)}`
         }
-      }}
-    >
-      <div className="flex flex-col gap-[2px] px-[14px] pt-[14px] pb-2.5">
-        <h2 className="text-heading-sm text-text-strong font-medium">Accept {turnsLabel(turns)}</h2>
-        {run.kind !== "done" && (
-          <p
-            className={cn(
-              "text-caption",
-              plan.kind === "failed" ? "text-failed-text" : "text-text-subtle"
-            )}
-          >
-            {caption}
-          </p>
-        )}
-      </div>
-      {run.kind === "done" ? (
-        <Done state={state} />
-      ) : (
-        plan.kind === "ready" && (
-          <PlanBody
-            state={state}
-            plan={plan.value}
-            fields={state.fields}
-            harness={harness}
-            later={later}
-            newBranchName={newBranchName}
-          />
-        )
-      )}
-      {run.kind === "failed" && (
-        <p role="alert" className="text-caption text-failed-text px-[14px] pb-2">
-          {STEP_LABELS[run.step]} failed: {run.message}
-        </p>
-      )}
-      {run.kind !== "done" && plan.kind === "ready" && (
-        <Footer state={state} owner={state.repo?.owner ?? null} />
-      )}
-    </div>
+      />
+      <PlanBody
+        state={state}
+        plan={plan}
+        fields={state.fields}
+        harness={props.harness}
+        later={props.later}
+        newBranchName={props.newBranchName}
+      />
+      {children}
+    </>
   );
 };
+
+const submitOf = (state: AcceptPanelState) => () => void state.submit();
+
+/** Everything under the heading, from the panel's one view. */
+const PanelBody = (props: BodyProps) => {
+  const { state } = props;
+
+  return PanelView.$match(state.view, {
+    Reading: () => <Caption text="Reading the turns…" />,
+    PlanFailed: ({ message }) => <Caption text={message} failed />,
+    Ready: ({ plan }) => (
+      <Planned props={props} plan={plan}>
+        <Footer
+          account={state.account}
+          label={state.end === null ? "Accept" : SUBMIT_LABELS[state.end]}
+          disabled={!state.canSubmit}
+          onSubmit={submitOf(state)}
+        />
+      </Planned>
+    ),
+    Running: ({ step, plan, sent }) => (
+      <Planned props={props} plan={plan}>
+        <Footer
+          account={sent.account}
+          label={`${STEP_LABELS[step]}…`}
+          disabled
+          onSubmit={() => {}}
+        />
+      </Planned>
+    ),
+    RunFailed: ({ step, message, plan, sent }) => (
+      <Planned props={props} plan={plan}>
+        <p role="alert" className="text-caption text-failed-text px-[14px] pb-2">
+          {STEP_LABELS[step]} failed: {message}
+        </p>
+        <Footer
+          account={plan === null ? sent.account : state.account}
+          label="Try again"
+          disabled={!state.canSubmit}
+          onSubmit={submitOf(state)}
+        />
+      </Planned>
+    ),
+    Done: ({ progress }) => <Done progress={progress} />,
+  });
+};
+
+export const AcceptPanel = ({ turns, ...props }: AcceptPanelProps) => (
+  <div
+    data-testid="accept-panel"
+    className="flex flex-col"
+    onKeyDown={(e) => {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        void props.state.submit();
+      }
+    }}
+  >
+    <h2 className="text-heading-sm text-text-strong px-[14px] pt-[14px] pb-[2px] font-medium">
+      Accept {turnsLabel(turns)}
+    </h2>
+    <PanelBody {...props} />
+  </div>
+);

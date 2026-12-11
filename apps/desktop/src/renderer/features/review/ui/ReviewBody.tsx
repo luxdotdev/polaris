@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useMemo } from "react";
 import { useStore } from "zustand";
 import type { ReviewDiff } from "../data/useReviewDiff.ts";
 import { paneState } from "../model/paneState.ts";
+import { useRevealOwner } from "../model/reveal.ts";
 import { scaleNotice } from "../model/policy.ts";
 import { quoteLines } from "../model/quote.ts";
 import {
@@ -353,6 +354,8 @@ const Body = (props: ReviewBodyProps) => {
 
 export const ReviewBody = (props: ReviewBodyProps) => {
   usePublishReviewPlace(props.place);
+  // Here rather than in the diff's model: a reveal asked while the diff loads must be kept.
+  useRevealOwner(props.subjectKey);
 
   return (
     <EditorPlaceProvider value={props.place}>

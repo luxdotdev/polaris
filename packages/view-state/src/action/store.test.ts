@@ -1,0 +1,182 @@
+import { describe, expect, test } from "bun:test";
+import { Option } from "effect";
+import { type ActionStore, createActionStore, type Outcome } from "./store.ts";
+
+type Answer = Outcome<string, string>;
+
+const deferred = () => {
+  let resolve: (value: Answer) => void = () => undefined;
+  let reject: (cause: unknown) => void = () => undefined;
+
+  const promise = new Promise<Answer>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+
+  return { promise, resolve, reject };
+};
+
+const newStore = () =>
+  createActionStore<string, string>({ defect: (cause) => `defect: ${String(cause)}` });
+
+const answered = async (store: ActionStore<string, string>, key: string, outcome: Answer) => {
+  const reply = deferred();
+  const run = store.run(key, () => reply.promise);
+
+  reply.resolve(outcome);
+
+  return run;
+};
+
+describe("the keyed action store (08-1)", () => {
+  test("⌘↵ twice while sending runs the task once", async () => {
+    const store = newStore();
+    const reply = deferred();
+    let calls = 0;
+
+    const task = () => {
+      calls++;
+
+      return reply.promise;
+    };
+
+    const first = store.run("request:a", task);
+    const second = store.run("request:a", task);
+
+    reply.resolve({ ok: true, value: "200" });
+
+    expect([calls, await second, (await first, store.get("request:a").value)]).toEqual([
+      1,
+      Option.none(),
+      "done",
+    ]);
+  });
+
+  test("a view that unmounts mid-send and mounts again shows the store, not its own copy", async () => {
+    const store = newStore();
+    const reply = deferred();
+    const shown: Array<string> = [];
+    const stopFirst = store.subscribe(() => shown.push(`first:${store.get("request:a").value}`));
+    const run = store.run("request:a", () => reply.promise);
+
+    stopFirst();
+    const remounted = String(store.get("request:a").value);
+    const stopSecond = store.subscribe(() => shown.push(`second:${store.get("request:a").value}`));
+
+    reply.resolve({ ok: false, error: "timeout" });
+    await run;
+    stopSecond();
+    store.reset("request:a");
+
+    expect([remounted, shown, store.get("request:a").value]).toEqual([
+      "pending",
+      ["first:pending", "second:failed"],
+      "idle",
+    ]);
+  });
+
+  test("an answer lands on its own record, never on another", async () => {
+    const store = newStore();
+
+    await answered(store, "request:a", { ok: true, value: "200" });
+
+    expect([store.get("request:a").value, store.get("request:b").value]).toEqual(["done", "idle"]);
+  });
+
+  test("a forgotten record's late answer is dropped, and its run answers None", async () => {
+    const store = newStore();
+    const old = deferred();
+    const fresh = deferred();
+    const first = store.run("request:a", () => old.promise);
+
+    store.forget("request:a");
+    const second = store.run("request:a", () => fresh.promise);
+
+    old.resolve({ ok: true, value: "old" });
+    const late = await first;
+
+    expect([late, store.get("request:a").value]).toEqual([Option.none(), "pending"]);
+    fresh.resolve({ ok: true, value: "new" });
+    expect(await second).toEqual(Option.some({ ok: true, value: "new" }));
+    expect(store.get("request:a").context.value).toEqual(Option.some("new"));
+  });
+
+  test("a task that throws fails the action instead of leaving it pending", async () => {
+    const store = newStore();
+    const reply = deferred();
+    const run = store.run("request:a", () => reply.promise);
+
+    reply.reject("socket closed");
+    await run;
+
+    expect(store.get("request:a").context.error).toEqual(Option.some("defect: socket closed"));
+  });
+
+  test("a resend shows the last answer while sending and keeps it when the resend fails", async () => {
+    const store = newStore();
+
+    await answered(store, "request:a", { ok: true, value: "200" });
+    const reply = deferred();
+    const resend = store.run("request:a", () => reply.promise);
+    const sending = store.get("request:a");
+
+    reply.resolve({ ok: false, error: "timeout" });
+    await resend;
+    const failed = store.get("request:a");
+
+    expect([sending.value, sending.context.value, sending.context.error]).toEqual([
+      "pending",
+      Option.some("200"),
+      Option.none(),
+    ]);
+    expect([failed.value, failed.context.value, failed.context.error]).toEqual([
+      "failed",
+      Option.some("200"),
+      Option.some("timeout"),
+    ]);
+  });
+
+  test("closing a session forgets its records and no other's; clear forgets all", async () => {
+    const store = newStore();
+    const pending = deferred();
+    const keys = ["s1/req:a", "s1/req:b", "s2/req:a"];
+
+    for (const key of keys.slice(1)) await answered(store, key, { ok: true, value: key });
+    const run = store.run("s1/req:a", () => pending.promise);
+
+    store.forgetWhere((key) => key.startsWith("s1/"));
+    pending.resolve({ ok: true, value: "late" });
+
+    expect([await run, ...keys.map((key) => store.get(key).value)]).toEqual([
+      Option.none(),
+      "idle",
+      "idle",
+      "done",
+    ]);
+    store.clear();
+    expect(store.get("s2/req:a").value).toBe("idle");
+  });
+
+  test("reset dismisses a settled action and never a pending one", async () => {
+    const store = newStore();
+    const reply = deferred();
+    const run = store.run("request:a", () => reply.promise);
+    const whilePending = store.reset("request:a");
+
+    reply.resolve({ ok: false, error: "timeout" });
+    await run;
+
+    expect([whilePending, store.reset("request:a"), store.get("request:a").value]).toEqual([
+      false,
+      true,
+      "idle",
+    ]);
+  });
+
+  test("a caller cannot submit around run(), so attempts never collide", () => {
+    const store = newStore();
+
+    // @ts-expect-error: submit goes only through run(), which numbers attempts.
+    expect(store.send).toBeUndefined();
+  });
+});

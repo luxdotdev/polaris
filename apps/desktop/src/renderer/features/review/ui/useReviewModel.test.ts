@@ -12,9 +12,15 @@ import { noiseOf } from "../model/noise.ts";
 import { fingerprint, indexPatch } from "../model/patch.ts";
 import type { ReviewScale } from "../model/policy.ts";
 import { emptyBook } from "../model/viewed.ts";
-import { revealInDiff, revealStore, type ReviewAnnotation } from "../surface.ts";
+import { reveals, useRevealOwner } from "../model/reveal.ts";
+import { revealInDiff, type ReviewAnnotation } from "../surface.ts";
 import { headerStore } from "./FileHeader.tsx";
-import { type PullViewed, type ReviewModelInput, useReviewModel } from "./useReviewModel.ts";
+import {
+  type PullViewed,
+  type ReviewModel,
+  type ReviewModelInput,
+  useReviewModel,
+} from "./useReviewModel.ts";
 
 type ReadyDiff = Extract<ReviewDiff, { readonly kind: "ready" }>;
 
@@ -98,10 +104,18 @@ const inputOf = (patch: Partial<ReviewModelInput> = {}): ReviewModelInput => ({
   ...patch,
 });
 
+/** The model as ReviewBody mounts it: the Review takes reveals, the ready diff's model handles them. */
 const render = (input: ReviewModelInput) =>
-  renderHook(({ value }) => useReviewModel(value), { initialProps: { value: input } });
+  renderHook(
+    ({ value }) => {
+      useRevealOwner(value.subjectKey);
 
-const rowOf = (hook: ReturnType<typeof render>, key: string) =>
+      return useReviewModel(value);
+    },
+    { initialProps: { value: input } }
+  );
+
+const rowOf = (hook: { readonly result: { readonly current: ReviewModel } }, key: string) =>
   hook.result.current.rows.find((r) => r.file.key === key);
 
 const actions = () => {
@@ -124,7 +138,7 @@ afterEach(() => {
   viewedStore.setState({ book: emptyBook, pending: new Map() });
   testsStore.setState({ hidden: false });
   headerStore.setState({ rows: {}, actions: null });
-  revealStore.setState({ request: null });
+  reveals.clear();
 });
 
 describe("the layout", () => {
@@ -327,6 +341,58 @@ describe("revealing a place", () => {
 
     expect(testsStore.getState().hidden).toBe(false);
     expect(rowOf(hook, "t2:src/serve.test.ts")?.collapsed).toBe(false);
+  });
+
+  test("a reveal handled before an unmount is not replayed when the Review opens again", () => {
+    const first = render(inputOf());
+
+    act(() => revealInDiff("src/old.ts", 2));
+    expect(rowOf(first, "t1:src/old.ts")?.collapsed).toBe(false);
+    first.unmount();
+
+    const again = render(inputOf());
+
+    expect(rowOf(again, "t1:src/old.ts")).toMatchObject({
+      collapsed: true,
+      divider: { folded: true },
+    });
+  });
+
+  test("a reveal another Review asked for never fires in the next Review that has the path", () => {
+    const other = render(inputOf({ subjectKey: "session:h1:other", diff: diffOf("list-only") }));
+
+    act(() => revealInDiff("src/missing.ts", 1));
+    act(() => revealInDiff("src/old.ts", 2));
+    other.unmount();
+
+    const next = render(inputOf({ subjectKey: "session:h1:next" }));
+
+    expect(rowOf(next, "t1:src/old.ts")?.collapsed).toBe(true);
+  });
+
+  test("a reveal asked while the diff loads opens its file once the diff is ready", () => {
+    // ReviewBody takes reveals before the diff's model mounts.
+    const review = renderHook(() => useRevealOwner(SESSION));
+
+    act(() => revealInDiff("src/old.ts", 2));
+    const hook = renderHook(() => useReviewModel(inputOf()));
+
+    expect(rowOf(hook, "t1:src/old.ts")).toMatchObject({
+      collapsed: false,
+      divider: { folded: false },
+    });
+    review.unmount();
+  });
+
+  test("picking another file before the diff scrolls drops the reveal", () => {
+    const hook = render(inputOf({ diff: diffOf("list-only") }));
+
+    act(() => revealInDiff("src/old.ts", 2));
+    expect(reveals.get(SESSION).matches("opened")).toBe(true);
+    act(() => hook.result.current.open("t2:src/serve.ts"));
+
+    expect(reveals.get(SESSION).matches("idle")).toBe(true);
+    expect(hook.result.current.openFile).toBe("t2:src/serve.ts");
   });
 
   test("a list-only Review parses and shows only the file asked for", async () => {

@@ -7,9 +7,10 @@ import { requestsView } from "../../requests/index.ts";
 import { useSendLogView } from "../../requests/model/sendLogView.ts";
 import { fixtureRequestsApi } from "../../requests/preview/fixtureApi.ts";
 import { fixtureSend } from "../../requests/preview/sendLogFixtures.ts";
+import { updateView } from "../model/store.ts";
 import { HOST, SESSION } from "../preview/appState.ts";
 import { fixtureExposureApi } from "../preview/fixtureApi.ts";
-import { snapshot } from "../preview/fixtures.ts";
+import { LEDGER, snapshot } from "../preview/fixtures.ts";
 import { mount } from "./mount.testing.tsx";
 
 const groups = () =>
@@ -202,4 +203,195 @@ test("when the Host drops while open, the last routes stay dimmed as of their sc
   expect(screen.getAllByTestId("exposure-route").length).toBeGreaterThan(0);
   expect(screen.queryByTestId("exposure-unavailable")).toBeNull();
   expect(screen.queryByTestId("exposure-probe-button")).toBeNull();
+});
+
+test("06-7: opening Exposure while the Host is offline with no snapshot shows HostAway and Reconnect", async () => {
+  const api = fixtureExposureApi(snapshot(Date.now()));
+
+  const silentOfflineApi = {
+    ...api,
+    watch: (
+      _at: Parameters<typeof api.watch>[0],
+      _env: string | null,
+      on: Parameters<typeof api.watch>[2]
+    ) => {
+      queueMicrotask(() => on.end?.({ code: "Disconnected", message: "The connection closed" }));
+
+      return () => undefined;
+    },
+  };
+
+  mount(silentOfflineApi, { offline: true });
+
+  const away = await screen.findByTestId("exposure-host-away-empty");
+
+  expect(away.textContent).toContain("Mac Studio is offline");
+  expect(within(away).getByRole("button", { name: "Reconnect" })).toBeTruthy();
+  expect(screen.queryByTestId("exposure-unavailable")).toBeNull();
+});
+
+test("06-7: a failed environment switch shows the error in the panel and keeps the sidebar to switch back", async () => {
+  const base = fixtureExposureApi(snapshot(Date.now()), {
+    origins: { staging: "https://staging.example.test" },
+  });
+
+  const failingStagingApi = {
+    ...base,
+    watch: (
+      at: Parameters<typeof base.watch>[0],
+      env: string | null,
+      on: Parameters<typeof base.watch>[2]
+    ) => {
+      if (env === "staging") {
+        queueMicrotask(() =>
+          on.end?.({ code: "BadEnvironment", message: "Can’t read staging environment" })
+        );
+
+        return () => undefined;
+      }
+
+      return base.watch(at, env, on);
+    },
+  };
+
+  mount(failingStagingApi);
+  await screen.findByTestId("exposure-origin-pill");
+
+  fireEvent.click(await screen.findByText("staging"));
+
+  const failed = await screen.findByTestId("exposure-unavailable");
+
+  expect(failed.textContent).toContain("Can’t read staging environment");
+  expect(failed.textContent).not.toContain("Update the daemon");
+
+  // Sidebar stays mounted with Origins so the user can switch back.
+  fireEvent.click(screen.getByText("no environment"));
+  expect((await screen.findByTestId("exposure-origin-pill")).textContent).toContain(
+    "localhost:4000"
+  );
+});
+
+test("06-7: end(error) arriving before Host flips away still resolves to HostAway and recovers on reconnect", async () => {
+  const snap = snapshot(Date.now());
+  let emit: Parameters<typeof fixtureExposureApi>[0] | null = null;
+
+  let watcher: {
+    next: (s: typeof snap) => void;
+    end?: (e: { code: string; message: string } | null) => void;
+  } | null = null;
+
+  const base = fixtureExposureApi(snap);
+
+  const controlledApi = {
+    ...base,
+    watch: (
+      _at: Parameters<typeof base.watch>[0],
+      _env: string | null,
+      on: Parameters<typeof base.watch>[2]
+    ) => {
+      watcher = on;
+
+      if (emit !== null) {
+        const nextSnap = emit;
+
+        queueMicrotask(() => on.next(nextSnap));
+      }
+
+      return () => {
+        if (watcher === on) watcher = null;
+      };
+    },
+  };
+
+  const { store } = mount(controlledApi);
+
+  expect(screen.getByTestId("exposure-loading")).toBeTruthy();
+
+  // Disconnect error arrives before Connection State flips from connected to reconnecting.
+  act(() => {
+    watcher?.end?.({ code: "Disconnected", message: "The connection closed" });
+  });
+  expect(screen.getByTestId("exposure-unavailable")).toBeTruthy();
+
+  act(() => {
+    store.setState((s) => ({
+      hosts: s.hosts.map((h) => ({
+        ...h,
+        status: { ...h.status, state: "reconnecting" as const },
+      })),
+    }));
+  });
+
+  const away = await screen.findByTestId("exposure-host-away-empty");
+
+  expect(away.textContent).toContain("Reconnecting to Mac Studio");
+  expect(screen.queryByTestId("exposure-unavailable")).toBeNull();
+
+  // Reconnect bumps the epoch: watch reopens and recovers to Ready.
+  emit = snap;
+  act(() => {
+    store.setState((s) => ({
+      hosts: s.hosts.map((h) => ({
+        ...h,
+        status: { ...h.status, state: "connected" as const, epoch: h.status.epoch + 1 },
+      })),
+    }));
+  });
+
+  await screen.findByTestId("exposure-probe-button");
+});
+
+test("RVN 4 (ENG-1540): a remembered environment that fails with nothing kept offers Retry and a way back to no environment", async () => {
+  const base = fixtureExposureApi(snapshot(Date.now()), {
+    origins: { staging: "https://staging.example.test" },
+  });
+
+  let stagingWatches = 0;
+
+  const failingStagingApi = {
+    ...base,
+    watch: (
+      at: Parameters<typeof base.watch>[0],
+      env: string | null,
+      on: Parameters<typeof base.watch>[2]
+    ) => {
+      if (env === "staging") {
+        stagingWatches++;
+        queueMicrotask(() => on.end?.({ code: "Internal", message: "Can’t map the checkout" }));
+
+        return () => undefined;
+      }
+
+      return base.watch(at, env, on);
+    },
+  };
+
+  updateView(
+    { hostKey: HOST, workspaceId: LEDGER, sessionId: SESSION },
+    { environment: "staging" }
+  );
+  mount(failingStagingApi);
+
+  const failed = await screen.findByTestId("exposure-unavailable");
+
+  expect(failed.textContent).toContain("Retry to map them again");
+  expect(failed.textContent).not.toContain("Internal");
+  // Nothing was kept, so the sidebar has no Origins to switch back with.
+  expect(screen.queryByTestId("exposure-origin-pill")).toBeNull();
+
+  const before = stagingWatches;
+
+  fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(stagingWatches).toBe(before + 1));
+  expect(await screen.findByTestId("exposure-unavailable")).toBeTruthy();
+
+  fireEvent.click(
+    within(screen.getByTestId("exposure-unavailable")).getByRole("button", {
+      name: "Use no environment",
+    })
+  );
+  expect((await screen.findByTestId("exposure-origin-pill")).textContent).toContain(
+    "localhost:4000"
+  );
+  expect(screen.queryByTestId("exposure-unavailable")).toBeNull();
 });

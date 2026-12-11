@@ -1373,10 +1373,6 @@
     "apps/mobile/src/review/ReviewView/Hero.tsx": {
       "react/purity": 1
     },
-    "apps/mobile/src/review/useReview.ts": {
-      "react-hooks/exhaustive-deps": 2,
-      "react/set-state-in-effect": 2
-    },
     "apps/mobile/src/runtime/hostConnection.ts": {
       "react-hooks/rules-of-hooks": 1
     },

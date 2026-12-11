@@ -35,7 +35,7 @@ export interface Outgoing<A extends OutboxAttachment = OutboxAttachment> {
   readonly turnId: string | null;
   /**
    * What the conversation held when it was sent: a steer's Turn's user
-   * messages, or a follow-up's number of Turns. It lands past that.
+   * messages, or for a follow-up the session-wide `index` its Turn will take. It lands past that.
    */
   readonly baseline: number;
   readonly status: OutboxStatus;
@@ -105,6 +105,13 @@ export const queuedOutgoing = <A extends OutboxAttachment>(
   shell,
 });
 
+/**
+ * The `index` the session's next Turn takes. From the latest loaded Turn, never the count of
+ * loaded Turns: a Snapshot or an older page changes that count without a Turn starting.
+ */
+export const nextTurnIndex = (turns: ReadonlyArray<TurnView>): number =>
+  (turns.at(-1)?.turn.index ?? -1) + 1;
+
 type Settled<A extends OutboxAttachment> = Outgoing<A> | null;
 
 /** One steer against its Turn: null once landed (the landing index goes in `used`). */
@@ -147,7 +154,7 @@ export const settleOutbox = <A extends OutboxAttachment>(
     const settled =
       entry.kind === "steer"
         ? settleSteer(entry, turns, used)
-        : entry.status === "sent" && turns.length > entry.baseline
+        : entry.status === "sent" && nextTurnIndex(turns) > entry.baseline
           ? null
           : entry;
 

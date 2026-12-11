@@ -158,10 +158,12 @@ const CopyCommand = ({ text }: { readonly text: string }) => {
 export const FailedPanel = ({
   label,
   result,
+  onDismiss,
   onReinstall,
 }: {
   readonly label: string;
   readonly result: Failed;
+  readonly onDismiss: () => void;
   readonly onReinstall: () => void;
 }) => (
   <SettingsWell rows={false} data-testid="restart-failed">
@@ -175,6 +177,9 @@ export const FailedPanel = ({
       </pre>
       <div className="flex items-center justify-end gap-2">
         {result.command === null ? null : <CopyCommand text={result.command} />}
+        <SettingsButton variant="ghost" onClick={onDismiss}>
+          Dismiss
+        </SettingsButton>
         {result.reinstall ? (
           <SettingsButton onClick={onReinstall}>Reinstall service</SettingsButton>
         ) : null}

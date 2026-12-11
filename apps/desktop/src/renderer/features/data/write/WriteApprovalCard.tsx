@@ -19,13 +19,21 @@ import {
   PixelFailedIcon,
   Textarea,
 } from "@polaris/ui";
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef } from "react";
 import { revealApproval, useShownApproval, writeInView } from "../../../shell/approvalInView.ts";
 import type { WriteOutcome } from "../../../store/sessionModel.ts";
-import { decide } from "../../needs-you/respond.ts";
 import { kickerText, LABEL_TONES } from "../model/source.ts";
 import { BeforeAfter } from "./BeforeAfter.tsx";
-import { closeDeny, openDeny, setDenyDraft, useDeny } from "./deny.ts";
+import {
+  answerWrite,
+  CardView,
+  cardViewOf,
+  forgetAnswer,
+  sendingOf,
+  sentOf,
+  useAnswer,
+} from "./answer.ts";
+import { closeDeny, forgetDeny, openDeny, setDenyDraft, useDeny } from "./deny.ts";
 import {
   DENY_PROMPT,
   type DataWrite,
@@ -162,9 +170,11 @@ const Kicker = ({
 
 const DenyField = ({
   approval,
+  sending,
   onDeny,
 }: {
   readonly approval: string;
+  readonly sending: boolean;
   readonly onDeny: (decision: ApprovalDecision, reason: string) => void;
 }) => {
   const { draft, asked } = useDeny(approval);
@@ -177,13 +187,13 @@ const DenyField = ({
   }, [asked]);
 
   const keys = (event: KeyboardEvent) => {
-    if (event.key === "Escape") closeDeny(approval);
+    if (event.key === "Escape" && !sending) closeDeny(approval);
 
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
     event.stopPropagation();
 
-    if (decision !== null) onDeny(decision, draft.trim());
+    if (decision !== null && !sending) onDeny(decision, draft.trim());
   };
 
   return (
@@ -195,28 +205,68 @@ const DenyField = ({
         onKeyDown={keys}
         placeholder="Tell the agent why, so it can try another way"
         aria-label={DENY_PROMPT}
+        disabled={sending}
         className="max-h-32"
       />
       <div className="flex items-center justify-end gap-2">
         <span className="text-caption text-text-subtle mr-auto">
           {decision === null ? "A reason is required" : "The agent reads this"}
         </span>
-        <Button variant="ghost" className="rounded-full" onClick={() => closeDeny(approval)}>
+        <Button
+          variant="ghost"
+          className="rounded-full"
+          disabled={sending}
+          onClick={() => closeDeny(approval)}
+        >
           Cancel
         </Button>
         <Button
           variant="secondary"
           className="rounded-full"
-          disabled={decision === null}
+          disabled={decision === null || sending}
           onClick={() => decision !== null && onDeny(decision, draft.trim())}
           data-testid="data-write-deny-send"
         >
-          Deny
+          {sending ? "Denying…" : "Deny"}
         </Button>
       </div>
     </div>
   );
 };
+
+const RunButtons = ({
+  write,
+  sending,
+  onDenyOpen,
+  onRun,
+}: {
+  readonly write: DataWrite;
+  readonly sending: boolean;
+  readonly onDenyOpen: () => void;
+  readonly onRun: () => void;
+}) => (
+  <div className="flex items-center justify-end gap-2">
+    <Button
+      variant="ghost"
+      className="rounded-full"
+      disabled={sending}
+      onClick={onDenyOpen}
+      data-testid="data-write-deny-open"
+    >
+      {DENY_PROMPT}
+    </Button>
+    <Button
+      variant={notPreviewed(write) ? "secondary" : "primary"}
+      className="rounded-full"
+      disabled={sending}
+      onClick={onRun}
+      data-testid="data-write-run"
+    >
+      {sending ? "Running…" : runLabel(write)}
+      <Kbd variant="plain">{cmShortcut("Mod-Enter")}</Kbd>
+    </Button>
+  </div>
+);
 
 export const WriteApprovalCard = ({
   hostKey,
@@ -228,11 +278,21 @@ export const WriteApprovalCard = ({
   entry,
   onOpenTable,
 }: WriteApprovalCardProps) => {
-  const [sent, setSent] = useState<WriteOutcome | null>(null);
   const key = hostApprovalKey(hostKey, request);
   const deny = useDeny(key);
+  const answer = useAnswer(key);
   const shown = useShownApproval(key);
-  const ended = outcome ?? sent;
+
+  const view = cardViewOf({
+    outcome,
+    answer: answer.value,
+    sent: sentOf(answer),
+    sending: sendingOf(key, answer.value),
+    denyOpen: deny.open,
+  });
+
+  const settled = CardView.$is("Settled")(view);
+  const decided = outcome !== null;
 
   const card = useRef<HTMLElement | null>(null);
 
@@ -254,26 +314,79 @@ export const WriteApprovalCard = ({
     if (writeInView(element)) element.focus({ preventScroll: true });
   }, []);
 
-  if (ended !== null)
-    return <SettledWrite settled={settledLine(write, ended, entry)} onOpenTable={onOpenTable} />;
+  // Answered, here or elsewhere: the Deny field and its draft go with the request.
+  useEffect(() => {
+    if (settled) forgetDeny(key);
+  }, [settled, key]);
 
-  const answer = (decision: ApprovalDecision, as: WriteOutcome) => {
-    setSent(as);
-    void decide({ hostKey, sessionId: request.sessionId, request }, decision).then((ok) => {
-      if (!ok) setSent(null);
-      else closeDeny(key);
-    });
-  };
+  // The Daemon's outcome stands for the answer from now on, so the answer's entry goes.
+  useEffect(() => {
+    if (decided) forgetAnswer(key);
+  }, [decided, key]);
 
-  const run = () => answer(runDecision(), { kind: "allowed" });
+  const send = (decision: ApprovalDecision, as: WriteOutcome) =>
+    void answerWrite(key, { hostKey, request }, decision, as);
 
+  const run = () => send(runDecision(), { kind: "allowed" });
+
+  const denyField = (sending: boolean) => (
+    <DenyField
+      approval={key}
+      sending={sending}
+      onDeny={(decision, reason) => send(decision, { kind: "denied", reason })}
+    />
+  );
+
+  const buttons = (sending: boolean) => (
+    <RunButtons write={write} sending={sending} onDenyOpen={() => openDeny(key)} onRun={run} />
+  );
+
+  const body = (footer: ReactNode, ready: boolean) => (
+    <WriteBody
+      write={write}
+      who={who}
+      source={source}
+      cardRef={cardRef}
+      onRun={ready ? run : null}
+      onReveal={() => revealApproval(key)}
+    >
+      {footer}
+    </WriteBody>
+  );
+
+  return CardView.$match(view, {
+    Settled: ({ outcome: ended }) => (
+      <SettledWrite settled={settledLine(write, ended, entry)} onOpenTable={onOpenTable} />
+    ),
+    Asking: ({ denyOpen }) =>
+      denyOpen ? body(denyField(false), false) : body(buttons(false), true),
+    Sending: ({ answer: inFlight }) =>
+      body(inFlight === "deny" ? denyField(true) : buttons(true), false),
+  });
+};
+
+/** The write itself, with the run or deny controls below; `onRun` null while ⌘↵ may not run it. */
+const WriteBody = ({
+  write,
+  who,
+  source,
+  cardRef,
+  onRun,
+  onReveal,
+  children,
+}: Pick<WriteApprovalCardProps, "write" | "who" | "source"> & {
+  readonly cardRef: (element: HTMLElement | null) => void;
+  readonly onRun: (() => void) | null;
+  readonly onReveal: () => void;
+  readonly children: ReactNode;
+}) => {
   // ⌘↵ runs only what is in front of the user, as Approve from elsewhere does.
   const keys = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || deny.open) return;
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || onRun === null) return;
     event.preventDefault();
 
-    if (writeInView(event.currentTarget)) run();
-    else revealApproval(key);
+    if (writeInView(event.currentTarget)) onRun();
+    else onReveal();
   };
 
   const bar = topBarColour(source);
@@ -337,32 +450,7 @@ export const WriteApprovalCard = ({
         </div>
       </div>
       <div className="border-hairline border-t px-[18px] py-3" data-approval-part="run">
-        {deny.open ? (
-          <DenyField
-            approval={key}
-            onDeny={(decision, reason) => answer(decision, { kind: "denied", reason })}
-          />
-        ) : (
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              variant="ghost"
-              className="rounded-full"
-              onClick={() => openDeny(key)}
-              data-testid="data-write-deny-open"
-            >
-              {DENY_PROMPT}
-            </Button>
-            <Button
-              variant={unpreviewed ? "secondary" : "primary"}
-              className="rounded-full"
-              onClick={run}
-              data-testid="data-write-run"
-            >
-              {runLabel(write)}
-              <Kbd variant="plain">{cmShortcut("Mod-Enter")}</Kbd>
-            </Button>
-          </div>
-        )}
+        {children}
       </div>
     </section>
   );

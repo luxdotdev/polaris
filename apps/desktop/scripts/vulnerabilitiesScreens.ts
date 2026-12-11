@@ -43,9 +43,10 @@ const READY = {
   found: "sweep-detail",
   missing: "vulnerability-missing",
   stale: "vulnerabilities-link-problem",
+  offline: "vulnerability-proposal",
 } as const;
 
-const ALL = ["v1", "v2", "v3", "v4", "v5", "found", "missing", "stale"] as const;
+const ALL = ["v1", "v2", "v3", "v4", "v5", "found", "missing", "stale", "offline"] as const;
 
 /** `--scenes found,v1` shoots only those. */
 const only = process.argv.indexOf("--scenes");

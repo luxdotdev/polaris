@@ -9,7 +9,9 @@ import { Commands } from "../../../commands.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { usePulls } from "../../pulls/store.ts";
 import { send } from "../../session/dispatch.ts";
-import { refreshPullDetail, useLoadedPullDetail } from "../data/pullDetail.ts";
+import { refreshPullDetail, useLoadedPullDetail, usePullDetailState } from "../data/pullDetail.ts";
+import { useCheckoutAsk } from "../data/autoCheckout.ts";
+import { checkoutInputOf, checkoutViewOf } from "../model/checkoutView.ts";
 import { checkoutsOf } from "../data/source.ts";
 import type { Held } from "./actions.ts";
 import { type CloneState, type CloneTarget, forgetClone, useClone } from "./clone.ts";
@@ -104,6 +106,8 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
   const lastHostKey = useCheckoutMemory((s) => s.lastHost[repo] ?? null);
   const removed = useCheckoutMemory((s) => s.removed[pullName(pull)] ?? null);
   const detail = useLoadedPullDetail(pull);
+  const detailState = usePullDetailState(pull);
+  const ask = useCheckoutAsk(pull);
 
   const found = useMemo(() => checkoutsOf(pull, models), [pull, models]);
   const chosen = found.find((f) => f.hostKey === lastHostKey) ?? found[0] ?? null;
@@ -144,7 +148,17 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
     host: host === undefined ? null : hostFacts(host),
     places: places.length,
     firstConnected: labelOf(nextPlace?.hostKey),
-    firstPlace: labelOf(orderPlaces(places, lastHostKey)[0]?.hostKey),
+    noCheckout: checkoutViewOf(
+      checkoutInputOf({
+        wait: { kind: "none", hosts: places },
+        detail: detailState,
+        places,
+        lastHost: lastHostKey,
+        connected,
+        ask,
+      })
+    ),
+    labelOf: (key) => labelOf(key) ?? key,
     removed,
     now,
     command: command.kind === "found" ? command.command : null,

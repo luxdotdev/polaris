@@ -18,6 +18,7 @@ import type { HostView } from "../../../../shared/api.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { sectionInfo } from "../../settings/model/sections.ts";
+import { HOST_CARD_START, hostCardAfter } from "../hostCard.ts";
 import { livePairings } from "../model.ts";
 import { type Paired, useExtensions } from "../useExtensions.ts";
 import { PairForm } from "./PairForm.tsx";
@@ -84,25 +85,42 @@ export const HostPairings = ({
   hostKey,
   label,
   colour = FALLBACK_COLOUR,
+  connected = true,
+  epoch = 0,
 }: {
   readonly hostKey: string;
   readonly label: string;
   readonly colour?: string;
+  /** False while held through a reconnect: nothing is asked of the Host until it is back. */
+  readonly connected?: boolean;
+  readonly epoch?: number;
 }) => {
-  const { state, pair, revoke } = useExtensions(hostKey, true);
+  const { state, pair, revoke, reload } = useExtensions(hostKey, connected, epoch);
   const [panel, setPanel] = useState<Panel>({ kind: "closed" });
   const now = useNow();
 
-  if (state.kind !== "ready")
+  // A failed reload hides the reveal, so its pairing string is dropped, never held unshown (V-332).
+  if (state.kind === "failed" && panel.kind === "paired") setPanel({ kind: "closed" });
+
+  if (state.kind === "loading")
+    return <LineCard label={label} colour={colour} line={`Asking ${label}…`} />;
+
+  if (state.kind === "failed")
     return (
       <LineCard
         label={label}
         colour={colour}
-        line={state.kind === "loading" ? `Asking ${label}…` : state.message}
+        line={state.message}
+        action={connected ? <SettingsButton onClick={reload}>Try again</SettingsButton> : undefined}
       />
     );
 
   const pairings = livePairings(state.pairings);
+
+  // A reload after a reconnect may show the revealed Pairing revoked: drop its string.
+  if (panel.kind === "paired" && !pairings.some((p) => p.id === panel.paired.pairing.id))
+    setPanel({ kind: "closed" });
+
   const open = () => setPanel({ kind: "form" });
   const close = () => setPanel({ kind: "closed" });
 
@@ -171,27 +189,48 @@ const HostSection = ({ host }: { readonly host: HostView }) => {
   const { openSettings } = useShellActions();
   const colour = host.colour ?? FALLBACK_COLOUR;
 
-  if (host.status.state !== "connected")
-    return (
+  const connection = {
+    state: host.status.state,
+    capable: host.status.capabilities.includes(CAPABILITY),
+    hostId: host.status.host?.hostId ?? null,
+  };
+
+  const [card, setCard] = useState(() => hostCardAfter(HOST_CARD_START, connection));
+  const next = hostCardAfter(card, connection);
+
+  // Steps the card in this render, so a blip never unmounts HostPairings (06-10); a new
+  // Daemon gets a new `mount`, so its key drops the old one's reveal and list (V-331).
+  if (next !== card) setCard(next);
+
+  return Match.value(next.value).pipe(
+    Match.when("notConnected", () => (
       <LineCard
         label={host.label}
         colour={colour}
         offline
         line={`${host.label} isn't connected; its extensions show once it is`}
       />
-    );
-
-  if (!host.status.capabilities.includes(CAPABILITY))
-    return (
+    )),
+    Match.when("tooOld", () => (
       <LineCard
         label={host.label}
         colour={colour}
         line={`The daemon on ${host.label} is too old to pair extensions`}
         action={<SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>}
       />
-    );
-
-  return <HostPairings hostKey={host.key} label={host.label} colour={colour} />;
+    )),
+    Match.whenOr("pairings", "held", (value) => (
+      <HostPairings
+        key={next.context.mount}
+        hostKey={host.key}
+        label={host.label}
+        colour={colour}
+        connected={value === "pairings"}
+        epoch={host.status.epoch}
+      />
+    )),
+    Match.exhaustive
+  );
 };
 
 export const ExtensionsPage = () => {

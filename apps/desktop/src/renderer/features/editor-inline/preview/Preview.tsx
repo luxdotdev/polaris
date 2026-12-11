@@ -1,7 +1,7 @@
 /**
  * The selection bar, the inline card and the ⌘L picker on a plain CodeMirror view, for
  * screenshots against Paper E2a (47M-0) and E2 (3AG-0): `#editor-inline/<scene>` with scene
- * selection, card, thinking, proposed, answer, failed, stale, add.
+ * selection, card, thinking, proposed, answer, failed, stale, outdated, add.
  */
 import { javascript } from "@codemirror/lang-javascript";
 import { syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
@@ -255,6 +255,10 @@ const play = (view: EditorView, scene: string) => {
 
   if (scene === "stale")
     setTimeout(() => view.dispatch({ changes: { from: 0, insert: " " } }), 100);
+
+  // The proposal lands at 300 ms; an edit after it leaves the proposal outdated (04-5).
+  if (scene === "outdated")
+    setTimeout(() => view.dispatch({ changes: { from: 0, insert: " " } }), 900);
 };
 
 const Editor = ({ scene }: { readonly scene: string }) => {

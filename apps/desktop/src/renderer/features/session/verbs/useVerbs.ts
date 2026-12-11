@@ -6,6 +6,7 @@
 import type { SpinnerVerbs } from "@polaris/protocol";
 import { useEffect, useMemo, useState } from "react";
 import type { Plain } from "../../../../shared/api.ts";
+import { polaris } from "../../bridge.ts";
 import { useSettings } from "../../settings/index.ts";
 import { hasCapability, useHost } from "../hooks.ts";
 import { resolveVerbs } from "./model.ts";
@@ -30,10 +31,12 @@ export const useWorkingVerbs = ({ hostKey, harness, cwd, turnId }: VerbsInput) =
 
     let live = true;
 
-    void window.polaris.request("harness.spinnerVerbs", { hostKey, cwd }).then((result) => {
-      // A Host that can't say keeps the last answer, or the app's verbs.
-      if (live && result.ok) setAsked(result.value);
-    });
+    void polaris()
+      .request("harness.spinnerVerbs", { hostKey, cwd })
+      .then((result) => {
+        // A Host that can't say keeps the last answer, or the app's verbs.
+        if (live && result.ok) setAsked(result.value);
+      });
 
     return () => {
       live = false;

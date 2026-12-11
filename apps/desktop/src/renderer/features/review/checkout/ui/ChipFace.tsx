@@ -87,6 +87,14 @@ const face = (view: ChipView): Face =>
         fact: null,
         frame: "plain",
       }),
+      reading: () => progress("Reading the pull request"),
+      "not-checked-out": () => ({
+        glyph: null,
+        label: "Not checked out",
+        fact: null,
+        frame: "dashed",
+        quiet: true,
+      }),
       none: () => ({
         glyph: null,
         label: "No workspace has this repo",

@@ -5,6 +5,7 @@
  */
 import { type AttemptState, ReviewAction, WorkerPlacement } from "@polaris/protocol";
 import { Button, cn, Input, PixelHandIcon, SegmentedControl, Textarea } from "@polaris/ui";
+import { Option } from "effect";
 import { type ReactNode, useState } from "react";
 import { useLeadBranch } from "../hooks.ts";
 import {
@@ -20,7 +21,14 @@ import {
   type TaskData,
 } from "../model/index.ts";
 import type { ReviewMode } from "../state.ts";
-import { approveClaim, placeOf, reviewClaim, toastRefusal } from "./claimActions.ts";
+import { approveClaim, placeOf, runReviewClaim, toastRefusal } from "./claimActions.ts";
+import {
+  ClaimCardView,
+  claimCardViewOf,
+  type ClaimReviewForm,
+  claimReviews,
+  useClaimReview,
+} from "./claimReview.ts";
 import { reviewerNote } from "../model/reviewer.ts";
 import { TaskGlyph } from "./glyphs.tsx";
 import { CheckMark } from "./strip.tsx";
@@ -133,8 +141,11 @@ const Mono = ({ children }: { readonly children: ReactNode }) => (
   <span className="text-code-inline text-text-strong font-mono">{children}</span>
 );
 
-const Approve = ({ hostKey, record, task, attempt, place, onClose }: FormProps) => {
-  const approved = attempt.approvedByUserAt != null;
+/** A review form with the card's view: submitting, approved and refusal come only from it. */
+type ViewedForm = FormProps & { readonly view: ClaimReviewForm };
+
+const Approve = ({ hostKey, record, task, attempt, place, onClose, view }: ViewedForm) => {
+  const { submitting, approved } = view;
 
   return (
     <div className="flex flex-col gap-2 px-3.5 pb-3.5" data-testid="claim-approve">
@@ -146,7 +157,7 @@ const Approve = ({ hostKey, record, task, attempt, place, onClose }: FormProps) 
       <div className="flex items-center gap-2 pt-1">
         <Button
           variant="primary"
-          disabled={approved}
+          disabled={approved || submitting}
           onClick={() =>
             void approveClaim(hostKey, record, attempt, place).then((ok) =>
               ok ? onClose() : undefined
@@ -155,7 +166,14 @@ const Approve = ({ hostKey, record, task, attempt, place, onClose }: FormProps) 
         >
           {approved ? "Approved" : `Approve ${task.id}`}
         </Button>
-        <Button variant="ghost" onClick={onClose}>
+        <Button
+          variant="ghost"
+          disabled={submitting}
+          onClick={() => {
+            claimReviews.cancel(attempt.id);
+            onClose();
+          }}
+        >
           Cancel
         </Button>
         <span className="flex-1" />
@@ -166,14 +184,15 @@ const Approve = ({ hostKey, record, task, attempt, place, onClose }: FormProps) 
 };
 
 /** The Send back form alone: a reason, where the next Attempt runs, and a merge-first base. */
-export const SendBack = ({ hostKey, record, task, attempt, place, onClose }: FormProps) => {
+const SendBackForm = ({ hostKey, record, task, attempt, place, onClose, view }: ViewedForm) => {
+  const { submitting } = view;
   const [reason, setReason] = useState("");
   const [fresh, setFresh] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [base, setBase] = useState(attempt.base);
 
   const send = () =>
-    void reviewClaim(
+    void runReviewClaim(
       hostKey,
       {
         constellationId: record.constellation.id,
@@ -193,9 +212,12 @@ export const SendBack = ({ hostKey, record, task, attempt, place, onClose }: For
         }),
       },
       place
-    ).then((refused) =>
-      refused === null ? onClose() : toastRefusal(`Couldn't send ${task.id} back`, refused)
-    );
+    ).then((result) => {
+      if (Option.isNone(result)) return;
+
+      if (result.value === null) onClose();
+      else toastRefusal(`Couldn't send ${task.id} back`, result.value);
+    });
 
   return (
     <div className="flex flex-col gap-2 px-3.5 pb-3.5">
@@ -251,12 +273,19 @@ export const SendBack = ({ hostKey, record, task, attempt, place, onClose }: For
       <div className="flex items-center gap-2 pt-1">
         <Button
           variant="primary"
-          disabled={reason.trim() === "" || (conflict && base.trim() === "")}
+          disabled={submitting || reason.trim() === "" || (conflict && base.trim() === "")}
           onClick={send}
         >
           Send back to {task.id}
         </Button>
-        <Button variant="ghost" onClick={onClose}>
+        <Button
+          variant="ghost"
+          disabled={submitting}
+          onClick={() => {
+            claimReviews.cancel(attempt.id);
+            onClose();
+          }}
+        >
           Cancel
         </Button>
         <span className="flex-1" />
@@ -304,23 +333,24 @@ const Accept = ({
   onClose,
   onMode,
   facts,
-}: FormProps & { readonly facts: Facts }) => {
+  view,
+}: ViewedForm & { readonly facts: Facts }) => {
   // The Claim as the user last read it: Accept takes that head; an amendment waits to be read.
   const look = () => ({ head: claim.head, revision: attempt.revision });
+  const { submitting, refusal } = view;
   const [seen, setSeen] = useState(look);
-  const [refused, setRefused] = useState<RefusalCopy | null>(null);
   const [kept, setKept] = useState<ReadonlySet<number>>(new Set(claim.receipts.map((_, n) => n)));
   const views = claim.receipts.map((r) => receiptView(r, facts));
   const amended = claim.head !== seen.head;
 
   const read = () => {
     setSeen(look());
-    setRefused(null);
+    claimReviews.clearRefusal(attempt.id);
     setKept(new Set(claim.receipts.map((_, n) => n)));
   };
 
   const accept = () =>
-    void reviewClaim(
+    void runReviewClaim(
       hostKey,
       {
         constellationId: record.constellation.id,
@@ -332,7 +362,9 @@ const Accept = ({
         }),
       },
       { ...place, head: seen.head }
-    ).then((copy) => (copy === null ? onClose() : setRefused(copy)));
+    ).then((result) => {
+      if (Option.isSome(result) && result.value === null) onClose();
+    });
 
   return (
     <div className="flex flex-col gap-2 px-3.5 pb-3.5" data-testid="claim-accept">
@@ -368,12 +400,19 @@ const Accept = ({
           hint={r.tier}
         />
       ))}
-      {refused === null ? null : <Refused copy={refused} onApprove={() => onMode("approve")} />}
+      {refusal === null ? null : <Refused copy={refusal} onApprove={() => onMode("approve")} />}
       <div className="flex items-center gap-2 pt-1">
-        <Button variant="primary" disabled={amended} onClick={accept}>
+        <Button variant="primary" disabled={amended || submitting} onClick={accept}>
           Accept {task.id}
         </Button>
-        <Button variant="ghost" onClick={onClose}>
+        <Button
+          variant="ghost"
+          disabled={submitting}
+          onClick={() => {
+            claimReviews.cancel(attempt.id);
+            onClose();
+          }}
+        >
           Cancel
         </Button>
         <span className="flex-1" />
@@ -441,11 +480,9 @@ const ClaimHead = ({
   );
 };
 
-const footWord = (attempt: AttemptData, claim: ClaimData) => {
+const footWord = (attempt: AttemptData, claim: ClaimData, approved: boolean) => {
   if (attempt.state === "review")
-    return attempt.approvedByUserAt == null
-      ? "The lead is reviewing"
-      : "You approved · the lead merges and accepts";
+    return approved ? "You approved · the lead merges and accepts" : "The lead is reviewing";
 
   return attempt.state === "accepted"
     ? `Accepted at ${shortSha(attempt.mergedHead ?? claim.head)}`
@@ -455,13 +492,15 @@ const footWord = (attempt: AttemptData, claim: ClaimData) => {
 const ClaimFoot = ({
   props,
   claim,
+  approved,
 }: {
   readonly props: ClaimCardProps;
   readonly claim: ClaimData;
+  readonly approved: boolean;
 }) => (
   <div className="border-hairline flex h-10 items-center gap-2 border-t px-3.5">
     {props.leadMark}
-    <span className="text-body text-text-subtle">{footWord(props.attempt, claim)}</span>
+    <span className="text-body text-text-subtle">{footWord(props.attempt, claim, approved)}</span>
     <span className="flex-1" />
     <Button size="xs" variant="ghost" onClick={props.onOpenInReview}>
       Open in Review ↗
@@ -472,73 +511,92 @@ const ClaimFoot = ({
 
 export const ReviewArea = ({
   form,
-  mode,
+  view,
   facts,
 }: {
   readonly form: FormProps;
-  readonly mode: ReviewMode;
+  readonly view: ClaimReviewForm;
   readonly facts: Facts;
-}) => (
-  <>
-    <div className="px-3.5 pb-2.5">
-      <SegmentedControl
-        variant="fill"
-        aria-label="Review"
-        value={mode}
-        onValueChange={form.onMode}
-        options={[
-          { value: "approve", label: "Approve" },
-          { value: "accept", label: "Accept" },
-          { value: "send-back", label: "Send back" },
-        ]}
-      />
-    </div>
-    {mode === "approve" ? <Approve {...form} /> : null}
-    {mode === "accept" ? <Accept key={form.attempt.id} {...form} facts={facts} /> : null}
-    {mode === "send-back" ? <SendBack {...form} /> : null}
-  </>
-);
+}) => {
+  const { mode, submitting } = view;
 
-/**
- * Review here when the Lead handed the Claim up (Approve first, until approved) or the
- * Constellation is paused; else read it.
- */
-export const reviewMode = (
-  props: Pick<ClaimCardProps, "attempt" | "review" | "handed" | "paused">
-): ReviewMode | null => {
-  const { attempt } = props;
-
-  if (attempt.state !== "review") return null;
-
-  if (props.review !== null) return props.review;
-
-  if (props.handed && attempt.approvedByUserAt == null) return "approve";
-
-  return props.paused ? "send-back" : null;
+  return (
+    <>
+      <div className="px-3.5 pb-2.5">
+        <SegmentedControl
+          variant="fill"
+          aria-label="Review"
+          value={mode}
+          onValueChange={(next) => {
+            if (!submitting) form.onMode(next);
+          }}
+          options={[
+            { value: "approve", label: "Approve", disabled: submitting && mode !== "approve" },
+            { value: "accept", label: "Accept", disabled: submitting && mode !== "accept" },
+            {
+              value: "send-back",
+              label: "Send back",
+              disabled: submitting && mode !== "send-back",
+            },
+          ]}
+        />
+      </div>
+      {mode === "approve" ? <Approve key={form.attempt.id} {...form} view={view} /> : null}
+      {mode === "accept" ? (
+        <Accept key={form.attempt.id} {...form} view={view} facts={facts} />
+      ) : null}
+      {mode === "send-back" ? <SendBackForm key={form.attempt.id} {...form} view={view} /> : null}
+    </>
+  );
 };
 
 export const ClaimCard = (props: ClaimCardProps) => {
   const { attempt, task, facts } = props;
   const claim = attempt.claim;
   const leadBranch = useLeadBranch(props.hostKey, props.record.constellation.leadSessionId);
+  const snapshot = useClaimReview(attempt.id);
 
   if (claim == null) return null;
   const receipts = claim.receipts.map((r) => receiptView(r, facts));
-  const mode = reviewMode(props);
   const place = placeOf(attempt, leadBranch);
 
-  const form: FormProps = {
+  const view = claimCardViewOf(snapshot, {
+    attemptState: attempt.state,
+    claimHead: claim.head,
+    approvedByUser: attempt.approvedByUserAt != null,
+    handed: props.handed,
+    paused: props.paused,
+    requestedMode: props.review,
+  });
+
+  const makeForm = (mode: ReviewMode): FormProps => ({
     hostKey: props.hostKey,
     record: props.record,
     task,
     attempt,
     claim,
-    mode: mode ?? "accept",
+    mode,
     onMode: (m) => props.onReview(m),
     onClose: () => props.onReview(null),
     onOpenInReview: props.onOpenInReview,
     place,
-  };
+  });
+
+  const openDiffPrompt = ClaimCardView.$match(view, {
+    Reading: () => null,
+    ReviewForm: () => (
+      <p className="text-body text-text-subtle pl-1">
+        Read the diff first?{" "}
+        <button
+          type="button"
+          className="text-text-strong cursor-default"
+          onClick={props.onOpenInReview}
+        >
+          Open {task.id} in Review ↗
+        </button>
+      </p>
+    ),
+  });
 
   return (
     <div className="flex flex-col gap-3 pl-9">
@@ -559,7 +617,7 @@ export const ClaimCard = (props: ClaimCardProps) => {
         <EditorPlaceProvider value={{ hostKey: props.hostKey, root: attempt.worktree }}>
           <Facts_ claim={claim} task={task} />
         </EditorPlaceProvider>
-        {props.handed && attempt.state === "review" && attempt.approvedByUserAt == null ? (
+        {props.handed && attempt.state === "review" && !view.approved ? (
           <div className="bg-needs-you-fill text-needs-you-text text-body rounded-control mx-3.5 mb-2.5 flex items-center gap-2 px-3 py-2">
             <PixelHandIcon size={12} className="text-needs-you shrink-0" />
             <span className="shrink-0">The lead handed this claim to you</span>
@@ -570,24 +628,29 @@ export const ClaimCard = (props: ClaimCardProps) => {
             )}
           </div>
         ) : null}
-        {mode === null ? (
-          <ClaimFoot props={props} claim={claim} />
-        ) : (
-          <ReviewArea form={form} mode={mode} facts={facts} />
-        )}
+        {ClaimCardView.$match(view, {
+          Reading: ({ approved }) => <ClaimFoot props={props} claim={claim} approved={approved} />,
+          ReviewForm: (form) => <ReviewArea form={makeForm(form.mode)} view={form} facts={facts} />,
+        })}
       </div>
-      {mode === null ? null : (
-        <p className="text-body text-text-subtle pl-1">
-          Read the diff first?{" "}
-          <button
-            type="button"
-            className="text-text-strong cursor-default"
-            onClick={props.onOpenInReview}
-          >
-            Open {task.id} in Review ↗
-          </button>
-        </p>
-      )}
+      {openDiffPrompt}
     </div>
   );
+};
+
+/** Send back on its own (Mission Control), from the same view as the card's form. */
+export const SendBack = (props: FormProps) => {
+  const view = claimCardViewOf(useClaimReview(props.attempt.id), {
+    attemptState: props.attempt.state,
+    claimHead: props.claim.head,
+    approvedByUser: props.attempt.approvedByUserAt != null,
+    handed: false,
+    paused: false,
+    requestedMode: "send-back",
+  });
+
+  return ClaimCardView.$match(view, {
+    Reading: () => null,
+    ReviewForm: (form) => <SendBackForm {...props} view={form} />,
+  });
 };

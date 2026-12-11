@@ -116,14 +116,16 @@ const VulnerabilityFacets = ({
 export const VulnerabilitiesSidebar = ({
   at,
   book,
+  recorded,
   onSweepUnchecked,
 }: {
   readonly at: VulnerabilitiesAt;
   readonly book: VulnerabilityBook | null;
-  readonly onSweepUnchecked: (parts: ReadonlyArray<string>) => void;
+  readonly recorded: boolean;
+  /** Null while the Host is away: no sweep can start. */
+  readonly onSweepUnchecked: ((parts: ReadonlyArray<string>) => void) | null;
 }) => {
   const view = useVulnerabilitiesView(at);
-  const recorded = book !== null && (book.vulnerabilities.length > 0 || book.sweeps.length > 0);
 
   return (
     <aside

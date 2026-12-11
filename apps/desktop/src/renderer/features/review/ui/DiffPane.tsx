@@ -14,9 +14,8 @@ import type {
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
 import { Button, EmptyState, PixelForkIcon, reducedMotion } from "@polaris/ui";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { useStore } from "zustand";
 import type { ReviewAnnotation } from "../surface.ts";
-import { revealStore } from "../surface.ts";
+import { reveals, useReveal } from "../model/reveal.ts";
 import type { FindingInfo } from "../model/findings.ts";
 import { hunkLabel } from "../model/marks.ts";
 import {
@@ -171,8 +170,8 @@ export const DiffPane = ({
   const handle = useRef<Handle>(null);
   const synced = useRef<Synced>({ order: [], signatures: new Map(), versions: new Map() });
   const keys = useRef(itemKeys);
-  const reveal = useStore(revealStore, (s) => s.request);
-  const revealed = useRef<number | null>(null);
+  const revealing = useReveal(subjectKey);
+  const reveal = revealing.matches("idle") ? null : revealing.context.request;
   const overflow = useOverflow();
 
   useEffect(() => {
@@ -213,7 +212,7 @@ export const DiffPane = ({
   }, [items, attempt]);
 
   useEffect(() => {
-    if (reveal === null || handle.current === null || revealed.current === reveal.nonce) return;
+    if (reveal === null || handle.current === null) return;
 
     // The model opens the file first; scroll once it's there (and expanded, for a line).
     const target = items.find(
@@ -222,7 +221,7 @@ export const DiffPane = ({
 
     if (target === undefined) return;
 
-    revealed.current = reveal.nonce;
+    reveals.send(subjectKey, { type: "scrolled", nonce: reveal.nonce });
     const behavior = reducedMotion() ? "instant" : "smooth-auto";
 
     handle.current.scrollTo(
@@ -237,7 +236,7 @@ export const DiffPane = ({
             behavior,
           }
     );
-  }, [reveal, items]);
+  }, [reveal, items, subjectKey]);
 
   const options = useMemo(
     () => ({

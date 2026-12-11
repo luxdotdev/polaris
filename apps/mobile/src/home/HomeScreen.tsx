@@ -44,7 +44,13 @@ import {
   pageHeights,
   pageIndex,
 } from "./model/hero.ts";
-import { buildHome, type HomeRow, type SessionRow as Row, unreachableOf } from "./model/home.ts";
+import {
+  buildHome,
+  type HomeRow,
+  refusalOf,
+  type SessionRow as Row,
+  unreachableOf,
+} from "./model/home.ts";
 import {
   constellationsOnScreen,
   type HomeSection,
@@ -53,6 +59,7 @@ import {
 } from "./model/sections.ts";
 import { useConstellationProgress } from "./ui/constellationProgress.ts";
 import { DevDataToggle } from "./ui/DevDataToggle.tsx";
+import { emptyViewOf } from "./model/empty.ts";
 import { EmptyHome, raisesHorizon } from "./ui/EmptyHome.tsx";
 import { NeedsYouStar } from "./ui/glyphs.tsx";
 import { Header } from "./ui/Header.tsx";
@@ -448,6 +455,7 @@ export const HomeScreen = ({
 
   const home = useMemo(() => buildHome(shownHosts, workspace), [shownHosts, workspace]);
   const unreachable = useMemo(() => unreachableOf(shownHosts), [shownHosts]);
+  const refusal = useMemo(() => refusalOf(shownHosts), [shownHosts]);
 
   const hero: HeroActions = {
     now,
@@ -496,9 +504,7 @@ export const HomeScreen = ({
           ListEmptyComponent={
             home.empty === null ? undefined : (
               <EmptyHome
-                empty={home.empty}
-                unreachable={unreachable}
-                workspace={workspace}
+                view={emptyViewOf({ empty: home.empty, unreachable, refusal, workspace })}
                 onLink={actions.link}
                 onHosts={actions.openHosts}
                 onAll={() => setWorkspace(null)}
