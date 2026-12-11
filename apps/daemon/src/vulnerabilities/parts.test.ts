@@ -294,8 +294,9 @@ test("snapshotFeedItems accounts for Snapshot.books overhead so part 0 never cro
       const model = yield* store.model;
       const books = yield* listBooks(model, HOME);
       const selected = yield* selectBooks(model, HOME, VulnerabilityCheckout.cases.All.make({}));
-      const singleRec = measureItemBytes([...selected.book.vulnerabilities.values()][0]!);
-      const tightBudget = singleRec + measureBooksBytes(books) + 2000;
+      const [whole] = yield* snapshotFeedItems(selected, books);
+      // One byte short of both records with books: they fit together only if books are ignored.
+      const tightBudget = utf8JsonBytes(encodeFeedItem(whole!)) - 1;
       const items = yield* snapshotFeedItems(selected, books, tightBudget);
 
       return { items, booksBytes: tightBudget };

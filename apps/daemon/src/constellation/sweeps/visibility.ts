@@ -35,8 +35,8 @@ export interface PairingVisibility {
   readonly sides: ReadonlyArray<PairedSide>;
   /** The running review Task whose other pairs made this Sweep; null when the caller may see it. */
   readonly hidingSweep: (sweep: Sweep) => TaskId | null;
-  /** Whether a paired contribution belongs to a sibling's withheld Round. */
-  readonly hidesContributionBy: (pairing: SweepPairing) => boolean;
+  /** Whether a paired contribution, written at `at`, belongs to a sibling's withheld Round. */
+  readonly hidesContributionBy: (pairing: SweepPairing, at: string) => boolean;
   /** Legacy writes only name the session: hold them unless the earlier Round is known. */
   readonly hidesLegacyContribution: (sessionId: SessionId, at: string) => boolean;
   /** A Sweep of this review from a Round whose results have already been shared. */

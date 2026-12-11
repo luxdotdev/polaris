@@ -6,6 +6,7 @@
 import {
   type NotFound,
   type SessionId,
+  type SweepId,
   type VulnerabilityBookKey,
   type VulnerabilityBooks,
   type VulnerabilityCheckout,
@@ -23,7 +24,7 @@ import {
 import { Context, Effect, Layer, type Stream } from "effect";
 import type { ServiceError } from "../services.ts";
 import { listed, type VulnerabilityBook } from "../store/vulnerabilities.ts";
-import type { SelectedBooks } from "./books.ts";
+import type { FullBookListing, SelectedBooks } from "./books.ts";
 import type { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 
 export interface VulnerabilityRequest {
@@ -43,9 +44,18 @@ export interface VulnerabilityRequest {
 }
 
 /** What an agent's read of another book answers: published rows only, with placements. */
+/** Every book in one answer: the in-process agent path is not held to the wire's page. */
+export interface AllBooks extends FullBookListing {
+  readonly booksTotal: number;
+  readonly loopsTotal: number;
+  readonly next: null;
+}
+
 export interface SeenBooks extends SelectedBooks {
   /** The listing, for naming each record's book. */
-  readonly books: VulnerabilityBooks;
+  readonly books: AllBooks;
+  /** The book each visible Sweep is filed in, as the listing files it. */
+  readonly sweepHomes: ReadonlyMap<SweepId, VulnerabilityBookKey>;
 }
 
 /** An Agent Session as a caller: its Workspace, and the Harness and Model it runs on now. */

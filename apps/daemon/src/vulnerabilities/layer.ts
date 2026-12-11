@@ -35,7 +35,7 @@ import {
   workspaceOf,
 } from "../store/vulnerabilities.ts";
 import { loopBaseline } from "./baseline.ts";
-import { listBooks, selectBooks } from "./books.ts";
+import { fullBookListing, listBooks, selectBooks, sweepHomesOf } from "./books.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import {
   checkHoldingBookBudgets,
@@ -59,7 +59,7 @@ import {
   sameCheckout,
   sessionCheckout,
 } from "./scope.ts";
-import { heldVisibility } from "./seenBooks.ts";
+import { heldProjection, heldVisibility } from "./seenBooks.ts";
 import {
   type ImportRequest,
   listOf,
@@ -236,14 +236,21 @@ export const VulnerabilitiesLive = Layer.effect(
             ? checkoutBook(all, checkout)
             : scopedBook(model, workspaceId, checkout, sessionId);
 
-          return { checkout, all, scoped, writtenFrom: undefined };
+          // ADR 0146: an agent that is no pair writes without what running Rounds hold.
+          const projection =
+            sessionId === null
+              ? undefined
+              : yield* heldProjection(store, model, workspaceId, sessionId, all, scoped, staged);
+
+          return { checkout, all, scoped, projection, writtenFrom: undefined };
         });
 
       const result = yield* store.commit<VulnerabilityRefused | NotFound>({
         commandId: request.commandId,
         decide: (model, _protect, staged) =>
           Effect.gen(function* () {
-            const { checkout, all, scoped, writtenFrom } = yield* target(model, staged);
+            const aimed = yield* target(model, staged);
+            const { checkout, all, scoped, writtenFrom } = aimed;
 
             const paired = pairedSweeps(
               model.constellations,
@@ -254,19 +261,21 @@ export const VulnerabilitiesLive = Layer.effect(
             const lead = yield* asLead(model, workspaceId, request.caller, request.command, all);
 
             const projection =
-              lead !== undefined ||
-              paired.visibility.sides.length === 0 ||
-              VulnerabilityCommand.$is("StartSweep")(request.command)
+              lead !== undefined || VulnerabilityCommand.$is("StartSweep")(request.command)
                 ? undefined
-                : yield* pairBook(
-                    store,
-                    paired.visibility,
-                    scoped,
-                    all.sweeps,
-                    workspaceId,
-                    model.sequence,
-                    staged
-                  );
+                : paired.visibility.sides.length === 0
+                  ? "projection" in aimed
+                    ? aimed.projection
+                    : undefined
+                  : yield* pairBook(
+                      store,
+                      paired.visibility,
+                      scoped,
+                      all.sweeps,
+                      workspaceId,
+                      model.sequence,
+                      staged
+                    );
 
             const decided = yield* decide(
               {
@@ -302,7 +311,11 @@ export const VulnerabilitiesLive = Layer.effect(
               stamped,
               at,
               importing ? "E-IMPORT" : "E-TOO-LARGE",
-              writtenFrom !== undefined
+              {
+                crossBook: writtenFrom !== undefined,
+                command: request.command,
+                paired: paired.visibility.sides.length > 0,
+              }
             );
 
             if (budgetError !== null) return yield* budgetError;
@@ -352,7 +365,14 @@ export const VulnerabilitiesLive = Layer.effect(
         visibilitySession(model, sessionId)
       );
 
-      if (visibility.sides.length === 0) return shown;
+      // ADR 0146: no agent reads what a running Round has not published, its own checkout included.
+      if (visibility.sides.length === 0) {
+        const all = bookIn(model, workspaceId);
+
+        return (
+          (yield* heldProjection(store, model, workspaceId, sessionId, all, shown))?.book ?? shown
+        );
+      }
 
       const visible = yield* pairBook(
         store,
@@ -546,9 +566,18 @@ export const VulnerabilitiesLive = Layer.effect(
 
       const picked = yield* selectBooks(model, workspaceId, checkout, visibleAll);
       const known = yield* loadKnownWorktrees(store, model, workspaceId);
-      const listing = yield* listBooks(model, workspaceId, known, visibleAll);
+      const listing = fullBookListing(model, workspaceId, known, visibleAll);
 
-      return { ...picked, books: listing };
+      return {
+        ...picked,
+        books: {
+          ...listing,
+          booksTotal: listing.books.length,
+          loopsTotal: listing.loops.length,
+          next: null,
+        },
+        sweepHomes: sweepHomesOf(model, workspaceId, visibleAll),
+      };
     });
 
     return Vulnerabilities.of({

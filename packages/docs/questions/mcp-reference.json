@@ -20,28 +20,29 @@
     ]
   },
   "catalogs": {
-    "hash": "b0c311b80ad30759",
+    "hash": "631b1de6817d3cdb",
     "questions": [
-      "which mcp tools does my agent get",
-      "why can't my subagent see the subagent tool",
-      "E-START-FIRST error when calling dispatch",
-      "tools available to leads workers and plain sessions",
-      "why is visualize missing from my agent's tools",
-      "how do i get daemon_logs to show up in debug mode",
-      "what can a read-only checker session call",
-      "trace tools not listed for my agent"
+      "which tools does a worker get",
+      "why does my agent say E-START-FIRST",
+      "what tools can the orchestrator use",
+      "which tools are missing in a plain session",
+      "what can a read-only inspector do",
+      "why are trace tools not listed",
+      "how to turn on daemon_logs",
+      "tools only for developer mode"
     ]
   },
   "all-tools": {
-    "hash": "11f287c09b42839c",
+    "hash": "271a2845b543a556",
     "questions": [
-      "list of every polaris mcp tool",
-      "which tools run without asking for permission",
-      "can claude code call tools in plan mode without approval",
-      "which tools take an idempotency key",
-      "is subagent or execute destructive",
-      "who can use claim ask and subagent",
-      "table of mcp tools by group"
+      "which tools are read only",
+      "which tools run without asking in plan mode",
+      "what is a requestId for",
+      "list of all polaris mcp tools",
+      "which tools can retry safely",
+      "who can call loop or plan",
+      "is there a tool for sending notifications",
+      "which tools are destructive"
     ]
   },
   "results-and-errors": {
@@ -455,14 +456,16 @@
     ]
   },
   "track-vulnerabilities": {
-    "hash": "64454c3e148c442c",
+    "hash": "2b706476bca0cb2c",
     "questions": [
-      "are security flaws shared across branches and agent sessions?",
-      "what do V- and S- IDs identify?",
-      "why does a security tool return E-NO-SWEEP?",
-      "what does critical mean for a recorded security flaw?",
-      "why does a security tool say E-SWEEP-RUNNING?",
-      "can I choose the model recorded on a security check?"
+      "what does E-NO-SWEEP mean",
+      "error E-SWEEP-RUNNING",
+      "E-OTHER-CHECKOUT meaning",
+      "what do the severity levels mean",
+      "why do I get E-NOT-READY",
+      "what is a vulnerability id format",
+      "error when merging a vulnerability into itself",
+      "E-UNKNOWN but the record exists"
     ]
   },
   "sweep_start": {
@@ -479,16 +482,16 @@
     ]
   },
   "vulnerability_record": {
-    "hash": "06c78a0125642136",
+    "hash": "14e696eabe34cf12",
     "questions": [
-      "how does an agent log a security bug",
-      "agent says it fixed the vuln but it's still open",
-      "mark a security issue as false positive",
-      "merge two duplicate security issues",
-      "add a failing test as proof for a security flaw",
-      "difference between proved and reasoned",
-      "fixed issue came back reopened why",
-      "E-INPUT when merging with duplicateOf"
+      "how to record a security flaw from an agent",
+      "what fields are required for a finding",
+      "attach a failing test as evidence",
+      "how to mark a finding as already known",
+      "record that i fixed a vulnerability",
+      "propose closing a finding as a false positive",
+      "merge two duplicate findings",
+      "add a cwe to a record"
     ]
   },
   "sweep_finish": {
@@ -502,13 +505,29 @@
     ]
   },
   "vulnerabilities": {
-    "hash": "3a61d8c0031c87e8",
+    "hash": "8e7e55b4d0329c3b",
     "questions": [
-      "how do I list only fixed security flaws?",
-      "can I filter security reports to one folder?",
-      "how do I open the full evidence for a recorded flaw?",
-      "how are recorded security problems sorted?",
-      "can I inspect which areas a previous security check covered?"
+      "list open security issues from a tool",
+      "filter findings by file path",
+      "read findings of another worktree",
+      "show one sweep's coverage",
+      "how many results does it return by default",
+      "what does E-CHECKOUT-UNKNOWN mean",
+      "E-CHECKOUT-UNSUPPORTED error",
+      "how are findings ranked"
+    ]
+  },
+  "vulnerability_dismiss": {
+    "hash": "5ef2ab53f89ce860",
+    "questions": [
+      "how can the lead close a finding",
+      "what is E-LEAD-ONLY",
+      "E-LEAD-SCOPE error",
+      "why can't the lead dismiss this record",
+      "E-USER-REOPENED meaning",
+      "is a note needed to dismiss",
+      "who does the dismissal show as",
+      "can a worker use vulnerability_dismiss"
     ]
   },
   "constellation-lead-tools": {

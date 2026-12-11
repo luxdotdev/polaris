@@ -45,6 +45,24 @@ export const bookKeyOfScope = (scope: CheckoutScope): VulnerabilityBookKey =>
 const removalsOf = (model: ReadModel, workspaceId: WorkspaceId, worktreeId: WorktreeId) =>
   model.worktreeGenerations?.get(workspaceId)?.get(worktreeId) ?? [];
 
+/** The key of a Worktree generation that a removal ended, in a `KnownWorktrees` map. */
+export const endedKey = (worktreeId: WorktreeId, generation: number) =>
+  `${worktreeId}@${generation}`;
+
+/** Each ended generation's last `WorktreeDetected`, by `endedKey`. */
+export type KnownWorktrees = ReadonlyMap<string, Worktree>;
+
+/** Every generation of `worktreeId` a removal ended, with that removal's sequence. */
+export const endedGenerations = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  worktreeId: WorktreeId
+): ReadonlyArray<{ readonly generation: number; readonly endedAt: number }> =>
+  removalsOf(model, workspaceId, worktreeId).map((removal, n, all) => ({
+    generation: n === 0 ? 0 : all[n - 1]!.sequence,
+    endedAt: removal.sequence,
+  }));
+
 export const liveWorktreeOf = (
   model: ReadModel,
   workspaceId: WorkspaceId,
@@ -196,10 +214,12 @@ export const worktreeMetadata = (
   generation: number,
   state: VulnerabilityBookState,
   sweeps: ReadonlyArray<Sweep>,
-  knownWorktrees?: ReadonlyMap<WorktreeId, Worktree>
+  knownWorktrees?: KnownWorktrees
 ): BookMetadata => {
-  const live = liveWorktreeOf(model, workspaceId, worktreeId);
-  const rawKnown = knownWorktrees?.get(worktreeId);
+  const ended = removalsOf(model, workspaceId, worktreeId).some((r) => r.sequence > generation);
+  // A generation a removal ended keeps what it had: the live Worktree is a later one.
+  const live = ended ? undefined : liveWorktreeOf(model, workspaceId, worktreeId);
+  const rawKnown = knownWorktrees?.get(endedKey(worktreeId, generation));
   const known = rawKnown?.workspaceId === workspaceId ? rawKnown : undefined;
   const matched = matchingAttempt(model, workspaceId, worktreeId, generation, sweeps);
 

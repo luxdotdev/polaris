@@ -8,9 +8,7 @@ import {
   DomainEvent,
   type EventEnvelope,
   sameBook,
-  type Sweep,
   type SessionId,
-  type Vulnerability,
   VulnerabilityBookKey,
   VulnerabilityFix,
   type VulnerabilityId,
@@ -21,15 +19,12 @@ import { Effect } from "effect";
 import { CrossBookAccess, crossBookAccess } from "../constellation/sweeps/index.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
-import {
-  emptyBook,
-  resolveVulnerability,
-  type VulnerabilityBook,
-} from "../store/vulnerabilities.ts";
+import { emptyBook, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { bookKeyOfScope, crossBookWrite, holdingBooks, homeOf, selectBooks } from "./books.ts";
-import { overBudget } from "./listSize.ts";
+import { overBudget, overBudgetUncounted } from "./listSize.ts";
 import { pairBook } from "./pairBook.ts";
 import { checkoutBook, type CheckoutScope, relatedSweeps, sessionCheckout } from "./scope.ts";
+import { VulnerabilityCommand } from "./commands.ts";
 import { heldVisibility } from "./seenBooks.ts";
 import type { VulnerabilityRequest } from "./service.ts";
 
@@ -41,22 +36,6 @@ export const scopeOfBookKey = (key: VulnerabilityBookKey): CheckoutScope =>
         ? { worktreeId, checkoutGeneration: generation }
         : { worktreeId, checkoutGeneration: generation, checkoutIdentity: identity },
   });
-
-const exclusivelyHeld = (
-  all: VulnerabilityBook,
-  id: Vulnerability["id"],
-  held: (sweep: Sweep) => boolean
-): boolean => {
-  const record = resolveVulnerability(all, id);
-
-  if (record === undefined || record.credits.length === 0) return false;
-
-  return record.credits.every((credit) => {
-    const sweep = all.sweeps.get(credit.sweepId);
-
-    return sweep !== undefined && held(sweep);
-  });
-};
 
 const withFixOrigin = (
   fix: VulnerabilityFix,
@@ -135,7 +114,21 @@ const touchedVulnerabilityIds = (
   return [...ids];
 };
 
-/** Refuse a write if it would push `home` or any `alsoIn` book past the 8 MiB single-book budget. */
+/** The commands the decider already bounds on the book it decided against (`bounded`). */
+const boundedByDecider = (command: VulnerabilityCommand) =>
+  VulnerabilityCommand.$is("Record")(command) ||
+  VulnerabilityCommand.$is("Update")(command) ||
+  VulnerabilityCommand.$is("Import")(command);
+
+export interface BudgetCheck {
+  /** Written from another checkout: the target book was not bounded by the decider. */
+  readonly crossBook: boolean;
+  readonly command: VulnerabilityCommand;
+  /** A pair's refusal never says how far a book went over (ADR 0129). */
+  readonly paired: boolean;
+}
+
+/** Refuse a write that would push any book holding a touched record past the 8 MiB budget. */
 export const checkHoldingBookBudgets = (
   model: ReadModel,
   workspaceId: WorkspaceId,
@@ -145,10 +138,13 @@ export const checkHoldingBookBudgets = (
   events: ReadonlyArray<DomainEvent>,
   at: string,
   code: string,
-  recheckScoped: boolean
+  { crossBook, command, paired }: BudgetCheck
 ): VulnerabilityRefused | null => {
-  if (recheckScoped) {
-    const refused = overBudget(scoped, events, at, code);
+  const over = (book: VulnerabilityBook) =>
+    paired ? overBudgetUncounted(book, events, at, code) : overBudget(book, events, at, code);
+
+  if (crossBook) {
+    const refused = over(scoped);
 
     if (refused !== null) return refused;
   }
@@ -156,11 +152,11 @@ export const checkHoldingBookBudgets = (
   const touched = touchedVulnerabilityIds(events);
 
   if (touched.length === 0) return null;
-  const scopedKey = bookKeyOfScope(checkout);
+  const checked = crossBook || boundedByDecider(command) ? bookKeyOfScope(checkout) : undefined;
 
   for (const { key, book } of holdingBooks(model, workspaceId, all, touched)) {
-    if (sameBook(key, scopedKey)) continue;
-    const refused = overBudget(book, events, at, code);
+    if (checked !== undefined && sameBook(key, checked)) continue;
+    const refused = over(book);
 
     if (refused !== null) return refused;
   }
@@ -232,32 +228,41 @@ export const resolveHomeTarget = Effect.fnUntraced(function* (
     access.heldContribution
   );
 
-  const visibleAll =
-    visibility.sides.length === 0
-      ? all
-      : (yield* pairBook(
-          store,
-          visibility,
-          all,
-          all.sweeps,
-          request.workspaceId,
-          model.sequence,
-          staged
-        )).book;
+  if (visibility.sides.length === 0) {
+    const recordHome = yield* homeOf(model, request.workspaceId, homeId);
 
+    if (recordHome === null || sameBook(recordHome, ownKey))
+      return {
+        checkout: ownCheckout,
+        all,
+        scoped: ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all),
+        writtenFrom: undefined,
+      };
+
+    yield* crossBookWrite(request.command);
+    const picked = yield* selectBooks(model, request.workspaceId, checkoutOfBook(recordHome));
+
+    return { checkout: scopeOfBookKey(recordHome), all, scoped: picked.book, writtenFrom: ownKey };
+  }
+
+  const seen = (book: VulnerabilityBook) =>
+    pairBook(store, visibility, book, all.sweeps, request.workspaceId, model.sequence, staged);
+
+  const visibleAll = (yield* seen(all)).book;
   const recordHome = yield* homeOf(model, request.workspaceId, homeId, visibleAll);
 
-  if (
-    recordHome === null ||
-    sameBook(recordHome, ownKey) ||
-    exclusivelyHeld(all, homeId, access.held)
-  )
+  // A record only a running Round holds is decided as absent: E-UNKNOWN, naming no holder.
+  if (recordHome === null || sameBook(recordHome, ownKey)) {
+    const scoped = ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all);
+
     return {
       checkout: ownCheckout,
       all,
-      scoped: ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all),
+      scoped,
+      projection: yield* seen(scoped),
       writtenFrom: undefined,
     };
+  }
 
   yield* crossBookWrite(request.command);
   const picked = yield* selectBooks(model, request.workspaceId, checkoutOfBook(recordHome));
@@ -266,6 +271,7 @@ export const resolveHomeTarget = Effect.fnUntraced(function* (
     checkout: scopeOfBookKey(recordHome),
     all,
     scoped: picked.book,
+    projection: yield* seen(picked.book),
     writtenFrom: ownKey,
   };
 });

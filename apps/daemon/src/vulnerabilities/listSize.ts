@@ -209,3 +209,11 @@ export const overBudget = (
     code,
     visible === undefined ? undefined : () => after(visible, events, at, true)
   );
+
+/** `overBudget` for a pair: the refusal never says how far the list went (ADR 0129). */
+export const overBudgetUncounted = (
+  book: VulnerabilityBook,
+  events: ReadonlyArray<DomainEvent>,
+  at: string,
+  code: string
+) => (overBudget(book, events, at, code) === null ? null : limitRefusal(code));

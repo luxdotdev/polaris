@@ -29,12 +29,26 @@
     ]
   },
   "the-vulnerabilities-view": {
-    "hash": "b5b9ccc4fbaab103",
+    "hash": "96e0531f7439f223",
     "questions": [
-      "where can I see security findings for my project?",
-      "why can’t I find the security bugs tab?",
-      "does the security list include other branches?",
-      "what shortcut opens my recorded security issues?"
+      "where do i see security issues",
+      "keyboard shortcut for the security view",
+      "vulnerabilities tab is missing",
+      "how to add vulnerabilities to my layout",
+      "open security findings from the command palette",
+      "what is the sweeps tab"
+    ]
+  },
+  "checkouts": {
+    "hash": "149f326eb75558d5",
+    "questions": [
+      "security issues from a deleted worktree",
+      "see findings from just one branch",
+      "where did the vulnerabilities from my old worktree go",
+      "filter findings by git worktree",
+      "why does the list say more checkouts are not listed",
+      "vulnerabilities from my main folder only",
+      "find issues from a loop"
     ]
   },
   "the-list": {
@@ -69,14 +83,28 @@
     ]
   },
   "status-open-fixed-dismissed": {
-    "hash": "6c20f1b6ff17f3d0",
+    "hash": "5f0a459227a19693",
     "questions": [
-      "why is my patched security bug still open?",
-      "who can mark a vulnerability as a false positive?",
-      "can I reopen a dismissed security issue?",
-      "why did a fixed vulnerability become open again?",
-      "why didn’t a later audit lower the severity?",
-      "can I manually reopen a bug marked fixed?"
+      "why is my vulnerability still open after i fixed it",
+      "how do i mark something a false positive",
+      "ignore a finding because it's only in tests",
+      "can i reopen a dismissed issue",
+      "a fixed issue came back as open",
+      "why can't i manually mark a fix as done",
+      "what does severity mean when sweeps disagree",
+      "agent says it proposes dismissing, what do i click"
+    ]
+  },
+  "when-the-lead-dismisses": {
+    "hash": "d3ead566b0521a7e",
+    "questions": [
+      "the agent dismissed a finding without asking me",
+      "who closed this vulnerability",
+      "can the orchestrator ignore security issues",
+      "undo a dismissal i didn't make",
+      "why does a record say dismissed by the lead",
+      "will a lead dismiss it again after i reopen it",
+      "can a worker dismiss a finding"
     ]
   },
   "when-a-re-check-counts": {
@@ -90,16 +118,15 @@
     ]
   },
   "what-an-agents-work-looks-like-in-the-conversation": {
-    "hash": "43331e9a2980a1a7",
+    "hash": "ed43601d6bb6fa5f",
     "questions": [
-      "what do the security cards in the chat mean",
-      "agent said recorded V-12 what does that mean",
-      "how do i see the raw input of a security tool call",
-      "card says open until confirmed after the agent fixed it",
-      "jump from the chat to the security issue the agent logged",
-      "why does the card say proposed dismissing, you decide",
-      "what does merged V-9 into V-4 mean",
-      "security pass finished but some parts not checked"
+      "what does recorded V-12 mean in chat",
+      "what are the cards the agent shows",
+      "see the raw input of a security tool call",
+      "jump from chat card to the vulnerability",
+      "what does fix didn't hold mean",
+      "what does finished sweep show",
+      "how do i know what the agent actually checked"
     ]
   },
   "import-sarif-and-codex-security-results": {
@@ -137,15 +164,28 @@
       "when do i see all the results"
     ]
   },
-  "limits": {
-    "hash": "34b35fe9615b29b3",
+  "agents-across-checkouts": {
+    "hash": "fdcb142c9c02338a",
     "questions": [
-      "add a security issue manually",
-      "no import button in the app",
-      "how to import a scanner report",
-      "changed model mid scan still uses old one",
-      "can a worker peek at another worker's folder",
-      "what can't the security feature do"
+      "can an agent see findings in another worktree",
+      "agent fixes a bug found in a different branch",
+      "why does the agent say unknown id for a vulnerability",
+      "read findings of a removed worktree",
+      "what can an agent do to records outside its own folder",
+      "why can't the review workers see other pairs' findings",
+      "how do old worktree findings get closed"
+    ]
+  },
+  "limits": {
+    "hash": "af4353da604c696d",
+    "questions": [
+      "add a vulnerability manually",
+      "can i import a report from the desktop app",
+      "why is no import button",
+      "does changing the model mid-sweep change the result",
+      "sweeps from my other machine are missing",
+      "can a lead wrongly close a real flaw",
+      "can a review worker read another pair's files"
     ]
   },
   "related-pages": {

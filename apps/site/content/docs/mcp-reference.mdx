@@ -21,7 +21,7 @@ The role of the session decides which tools it gets.
 | Catalog | Who gets it | Role tools |
 | --- | --- | --- |
 | Plain session | Every agent session that is not part of a constellation | The lead tools. Until `plan` starts a constellation, the other lead tools fail with `E-START-FIRST`. |
-| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `amend_attempt`, `loop`, `retarget`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker` |
+| Lead | A constellation's lead | `plan`, `dispatch`, `review`, `answer`, `message`, `amend_attempt`, `loop`, `retarget`, `logbook_read`, `logbook_note`, `status`, `set_state`, `read_worker`, `vulnerability_dismiss` |
 | Worker | The session that holds a task's attempt | `block`, `progress`, `waiting_on`, `ask`, `claim`, `propose`, `message`, `logbook_read`, `logbook_note`, `status` |
 | Inspector | A read-only session that checks one claim | `verdict` only |
 
@@ -78,6 +78,7 @@ Two more tools exist only while Developer Mode is on: `daemon_logs` and `desktop
 | [`vulnerability_record`](#vulnerability_record) | Vulnerabilities | All | No | Yes |
 | [`sweep_finish`](#sweep_finish) | Vulnerabilities | All | No | Yes |
 | [`vulnerabilities`](#vulnerabilities) | Vulnerabilities | All | Yes | No |
+| [`vulnerability_dismiss`](#vulnerability_dismiss) | Vulnerabilities | Lead | No | Yes |
 | [`plan`](#plan) | Lead | Lead, plain | No | Yes |
 | [`dispatch`](#dispatch) | Lead | Lead, plain | No | Yes |
 | [`review`](#review) | Lead | Lead, plain | No | Yes |
@@ -692,7 +693,7 @@ Lists what anyone can reach without signing in, for each service of the caller's
 
 ## Track vulnerabilities
 
-The vulnerability tools act on the caller's workspace, across all of its agent sessions and branches. The harness and model of a sweep come from the calling session, never from the input. Every catalog except the inspector's has them. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
+The vulnerability tools write in the caller's own checkout, and read any checkout of its workspace. The harness and model of a sweep come from the calling session, never from the input. Every catalog except the inspector's has them. See [Vulnerabilities and sweeps](/docs/vulnerabilities).
 
 - A vulnerability id is `V-<n>`, and a sweep id is `S-<n>`.
 - Severity is `critical`, `high`, `medium` or `low`. Critical means anyone, without signing in, takes control. Low means a hardening gap.
@@ -704,7 +705,8 @@ The vulnerability tools act on the caller's workspace, across all of its agent s
 | `E-NO-SWEEP` | The session has no sweep running. Call `sweep_start` first. |
 | `E-SWEEP-RUNNING` | The session's sweep is still running. Finish it first. |
 | `E-SWEEP-ABANDONED` | The running sweep was started for a pair that this session no longer works. `sweep_start` closes it and starts a new one. |
-| `E-UNKNOWN` | No vulnerability or sweep by that id in this workspace. |
+| `E-UNKNOWN` | No vulnerability or sweep by that id that the caller can read. It names the checkout that holds one only when the caller may read that checkout. |
+| `E-OTHER-CHECKOUT` | The record is in another checkout, where only `fix` and `proposeDismissal` are accepted. |
 | `E-NOT-OPEN` | The action needs an open vulnerability. |
 | `E-EMPTY` | An update with nothing to change. |
 | `E-CONTRADICTION` | `noLongerFinds` names a vulnerability that this sweep found. |
@@ -770,7 +772,8 @@ With `id` instead of a new record's fields, `vulnerability_record` adds to a rec
 | `requestId` | string | no | |
 
 - A fix never makes a vulnerability Fixed. It stays open until a later sweep, on a different harness or model, no longer finds it.
-- Only the user dismisses. A proposal waits for the user, and the vulnerability stays open until then.
+- A proposal never dismisses. The user decides, or the lead of the constellation whose sweep found it (`vulnerability_dismiss`). The vulnerability stays open until then.
+- On a record of another checkout, only `fix` and `proposeDismissal` are accepted. Anything else is `E-OTHER-CHECKOUT`, naming the checkout.
 - `duplicateOf` with any other field fails with `E-INPUT`.
 
 ### `sweep_finish`
@@ -797,6 +800,22 @@ Reads the workspace's vulnerabilities, ranked by severity, then Proved before Re
 | `id` | vulnerability id | no | Opens one in full: description, attack scenario, evidence, fixes and who found it. |
 | `sweep` | sweep id | no | Opens one sweep's coverage. |
 | `limit` | integer, 1–100 | no | Default 30. |
+| `checkout` | `all`, `workspace` or a checkout's handle | no | Default: the caller's own checkout. A handle is `workspace` or the id of a sweep in that checkout, such as `S-12`; removed worktrees stay readable. `all` lists the checkouts that hold records. An unknown handle is `E-CHECKOUT-UNKNOWN`. |
+
+With `id` or `sweep` and no `checkout`, the lookup spans the workspace and the answer names the checkout of a record in another one. A sweep worker of a running paired review gets `E-SWEEP-INDEPENDENT` for `checkout`, and a record outside its view answers `E-UNKNOWN` with no checkout named. Review checkouts and unidentified checkouts get `E-CHECKOUT-UNSUPPORTED`.
+
+### `vulnerability_dismiss`
+
+Offered to a constellation's lead only. The daemon checks, inside the commit, that the caller is the lead of a constellation that is still open on this host, and that a sweep of that constellation found the record. No input names a constellation.
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `id` | vulnerability id | yes | An open vulnerability. |
+| `reason` | `false-positive`, `wont-fix`, `used-in-tests` or `mitigated` | yes | |
+| `note` | string | yes | What the lead checked. The user reads it beside the record and in the loop's exit report. |
+
+- The dismissal is stamped with the lead's session, harness, model and constellation, and shows as the lead's, not the user's.
+- Errors: `E-LEAD-ONLY` (the caller is not an open constellation's lead), `E-LEAD-SCOPE` (no sweep of its constellation found it), `E-USER-REOPENED` (the user reopened it, so only the user dismisses it), `E-NOT-OPEN`, `E-NOTE-REQUIRED`.
 
 ## Constellation lead tools
 
