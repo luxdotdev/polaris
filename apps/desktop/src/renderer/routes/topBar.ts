@@ -15,6 +15,7 @@ import { Data } from "effect";
 import type { HostView } from "../../shared/api.ts";
 import { acceleratorLabel, currentKeyPlatform, type KeyPlatform } from "../../shared/chord.ts";
 import { digitChord } from "../../shared/keymap.ts";
+import { rowEntry } from "../features/session/model/watchRuns.ts";
 import type { HostModel, SessionEntry } from "../store/hostModel.ts";
 
 export type TopBarMode = "workspaces" | "machines" | "hidden";
@@ -107,18 +108,14 @@ export const summarize = (
   quiet: (entry: SessionEntry) => boolean = () => false
 ): Summary => {
   let best: SessionEntry | null = null;
-  const loud = (entry: SessionEntry) => needsYou(entry) && !quiet(entry);
+  // As its row reads it (shell/sidebar/sessionRowView.ts): a Watch Turn is Idle, a dismissal calm.
+  const state = (entry: SessionEntry): SessionState => shownState(rowEntry(entry), quiet(entry));
+  const loud = (entry: SessionEntry) => state(entry) === "needs-you";
 
   const tucked = (entry: SessionEntry) =>
     isWorkerSession(entry.session) || isReviewSession(entry.session);
 
   const entries = all.filter((entry) => !tucked(entry) || loud(entry));
-
-  const state = (entry: SessionEntry): SessionState => {
-    if (loud(entry)) return "needs-you";
-
-    return entry.session.state === "needs-you" ? "idle" : entry.session.state;
-  };
 
   const rank = (entry: SessionEntry) => STATE_PRIORITY.indexOf(state(entry));
 
@@ -201,7 +198,7 @@ export interface OpenWorkspace {
 export interface BarInput {
   readonly hosts: ReadonlyArray<HostView>;
   readonly models: Readonly<Record<string, HostModel>>;
-  /** Sessions dismissed from Needs You on this Mac (`hostKey\u0000sessionId`): not counted. */
+  /** Sessions dismissed from Needs You on this Mac (`hostKey\u0000sessionId`): they read calm. */
   readonly quiet?: ReadonlySet<string>;
   readonly open?: OpenWorkspace;
   /** Hosts collapsed in the Workspace bar on this Mac. */
@@ -270,7 +267,8 @@ export const barHosts = ({
     const label = hostLabelOf({
       connection: host.status.state,
       collapsedByUser: collapsed.includes(host.key),
-      chips: workspaces.length > 0,
+      // Only shown chips fold: a Host with just a peeking hidden one keeps it in view.
+      chips: workspaces.some((w) => !w.hidden),
     });
 
     return {

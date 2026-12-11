@@ -22,7 +22,7 @@ import {
 } from "../features/machines/updates/UpgradeStatus.tsx";
 import { HostsButton } from "../features/machines/hostsCard/HostsCard.tsx";
 import { slots } from "../app/slots.tsx";
-import { useQuietSessions } from "../features/needs-you/index.ts";
+import { useDismissedSessions } from "../features/needs-you/index.ts";
 import { plural } from "./copy.ts";
 import { HostBarLabel, HostStateCaption } from "./HostState.tsx";
 import { isSlowLink } from "./hostCopy.ts";
@@ -39,7 +39,8 @@ interface ChipShortcut {
 const useBar = () => {
   const hosts = useApp((s) => s.hosts);
   const models = useApp((s) => s.hostModels);
-  const quiet = useQuietSessions();
+  // Every session dismissed here, Failed ones too, so a chip reads calm where its row does.
+  const quiet = useDismissedSessions();
   const collapsed = useNav((s) => s.collapsedHosts);
   const { hostKey, workspaceId } = useSelection();
 
@@ -119,8 +120,7 @@ const BarRow = ({
 
 const connected = (host: HostView) => host.status.state === "connected";
 
-/** The Host's chips show last known state, dimmed, while it isn't connected (rule/remote-is-normal). */
-/** A Host that isn't connected dims its chips, Needs Attention included. */
+/** A Host that isn't connected dims its chips, Needs Attention included (rule/remote-is-normal). */
 const dimmed = (host: HostView) => host.status.state !== "connected";
 
 /** Paper 57Q-1: a dashed chip that adds a Workspace (⌘O on this Mac). */

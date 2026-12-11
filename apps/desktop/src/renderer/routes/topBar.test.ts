@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
-import { SessionId, TurnId, WorkspaceId } from "@polaris/protocol";
+import { SessionId, SessionState, TurnId, WorkspaceId } from "@polaris/protocol";
+import { rowEntry } from "../features/session/model/watchRuns.ts";
+import { approval } from "../store/fixtures.testing.ts";
 import {
   activeSessions,
   barHosts,
@@ -12,6 +14,7 @@ import {
   edgeFade,
   revealOffset,
   shortcutLabel,
+  shownState,
   shownWorkspaces,
   summarize,
   topBarMode,
@@ -151,22 +154,30 @@ describe("collapsed Hosts (ENG-733)", () => {
     expect(barWorkspaces(barHosts({ hosts, models, collapsed: ["studio"] }))).toHaveLength(4);
   });
 
-  test("a Host's chips fold exactly when the user collapsed it, it has chips, and it is reachable (16-2)", () => {
+  test("a Host's chips fold exactly when the user collapsed it, it shows chips, and it is reachable (16-2, LA-H3)", () => {
     forEveryCombination(
       {
         connection: ["connected", "reconnecting", "offline", "needs-attention"],
         collapsedByUser: [false, true],
         chips: [0, 2],
+        // A hidden Workspace peeking because a session in it needs you: never a chip to fold.
+        peeking: [false, true],
       },
-      ({ connection, collapsedByUser, chips }) => {
+      ({ connection, collapsedByUser, chips, peeking }) => {
+        const hidden = { id: "tucked", hidden: true, sessions: [{ id: "s", state: "needs-you" }] };
+
         const bar = barHosts({
           hosts: [hostView("studio", connection)],
-          models: { studio: hostModel(workspaces("studio", chips)) },
+          models: {
+            studio: hostModel([...workspaces("studio", chips), ...(peeking ? [hidden] : [])]),
+          },
           collapsed: collapsedByUser ? ["studio"] : [],
         });
 
         const studio = bar[0];
         const folded = collapsedByUser && chips > 0 && connection !== "needs-attention";
+
+        expect(studio?.workspaces.some((w) => w.hidden)).toBe(peeking);
 
         expect(studio?.collapsed).toBe(folded);
         expect(HostLabel.$is("Attention")(studio?.label)).toBe(connection === "needs-attention");
@@ -290,5 +301,33 @@ describe("active sessions", () => {
     expect(activeSessions({ ...model, sessions }).map((e) => e.session.id)).toEqual([
       SessionId.make("parent"),
     ]);
+  });
+});
+
+describe("a chip's summary reads a session as its row does (LA-M1)", () => {
+  test("for every state, dismissal, approval and Watch Turn", () => {
+    forEveryCombination(
+      {
+        state: SessionState.literals,
+        dismissed: [false, true],
+        asks: [false, true],
+        watchTurn: [false, true],
+      },
+      ({ state, dismissed, asks, watchTurn }) => {
+        if (state === "archived") return;
+
+        const found = [
+          ...hostModel([{ id: "w", sessions: [{ id: "s", state }] }]).sessions.values(),
+        ][0];
+
+        if (found === undefined) throw new Error("fixture has no session");
+        const entry = { ...found, pendingApprovals: asks ? [approval] : [], watchTurn };
+        const row = shownState(rowEntry(entry), dismissed);
+        const summary = summarize([entry], () => dismissed);
+
+        expect(summary.state).toBe(row);
+        expect(summary.needsYou).toBe(row === "needs-you" ? 1 : 0);
+      }
+    );
   });
 });

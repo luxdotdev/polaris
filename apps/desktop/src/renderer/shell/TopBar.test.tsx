@@ -1,12 +1,13 @@
 import "../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../app/slots.tsx";
-import { WorkspaceId } from "@polaris/protocol";
+import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
-import { restoreDismissed } from "../features/needs-you/dismissed.ts";
+import { dismiss, restoreDismissed } from "../features/needs-you/dismissed.ts";
+import { inboxKey } from "../features/needs-you/index.ts";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../routes/fixtures.testing.ts";
 import { createNavigation } from "../routes/navigation.ts";
@@ -174,4 +175,40 @@ test("the chips of a Host that needs attention are dimmed, as an unreachable one
   const chip = page().getByText("studio0").closest("button");
 
   expect(chip?.className).toContain("opacity-(--opacity-dimmed)");
+});
+
+test("a collapsed Host with only a peeking hidden Workspace shows that chip, never a fold of 0 (LA-H3)", () => {
+  const { navigation } = mount([
+    { id: "local9", hidden: true, sessions: [{ id: "s", state: "needs-you" }] },
+  ]);
+
+  act(() => navigation.store.setState({ collapsedHosts: ["local"] }));
+
+  expect(page().queryByTestId("collapsed-local")).toBeNull();
+  expect(chipText().some((text) => text.startsWith("local9"))).toBe(true);
+});
+
+test("a Failed session dismissed here leaves its chip calm, as its row is (LA-M1)", () => {
+  const { store } = mount([{ id: "local0", sessions: [{ id: "f", state: "failed" }] }]);
+  const entry = store.getState().hostModels.local?.sessions.get(SessionId.make("f"));
+
+  if (entry === undefined) throw new Error("fixture has no session");
+  const bar = () => page().getByRole("navigation", { name: "Workspaces" });
+
+  expect(bar().querySelector('[data-state="failed"]')).not.toBeNull();
+  act(() =>
+    dismiss([
+      {
+        key: inboxKey("local", entry.session.id),
+        entry,
+        kind: "failed",
+        hostKey: "local",
+        hostLabel: "local",
+        workspace: "local0",
+        branch: null,
+      },
+    ])
+  );
+
+  expect(bar().querySelector('[data-state="failed"]')).toBeNull();
 });
