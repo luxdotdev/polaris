@@ -14,6 +14,7 @@ import { polaris } from "../bridge.ts";
 import { applyPlanLimitChange } from "@polaris/protocol";
 import { type LimitData, withoutCodexBar } from "./model/limits.ts";
 import { fetchModels, listingKey, listings, NO_MODELS } from "./listings.ts";
+import { type AvailabilityCheck, availabilityCheckOf } from "./model/check.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
 interface LiveState {
@@ -140,6 +141,8 @@ export interface Availability {
   readonly options: ReadonlyArray<HarnessOption>;
   /** Still waiting for the Host's first report. */
   readonly loading: boolean;
+  /** Whether the report is in, still out, or can't come (not connected, an older Daemon). */
+  readonly check: AvailabilityCheck;
   readonly refresh: () => void;
 }
 
@@ -157,6 +160,7 @@ export const useAvailability = (hostKey: string): Availability => {
   return {
     options: harnessOptions(canWatch ? (report ?? null) : null, host?.status.capabilities ?? []),
     loading: canWatch && report === undefined,
+    check: availabilityCheckOf({ canWatch, reported: report !== undefined }),
     refresh: () => void refreshAvailability(hostKey),
   };
 };
