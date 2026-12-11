@@ -4,16 +4,18 @@
  * revealing a place in the diff switches to Changes.
  */
 import { cn } from "@polaris/ui";
+import { Match } from "effect";
 import { type ReactNode, useEffect, useState } from "react";
+import type { OpenPull } from "../../../../../shared/api.ts";
 import type { PullDetailView } from "../../../../../shared/github.ts";
 import { useStore } from "zustand";
 import { useCommands, useShellActions } from "../../../../shell/hooks.ts";
-import type { ReviewSubject } from "../../../../routes/review.ts";
 import { runRiskSummary, useRisk } from "../../../risk/data/riskStore.ts";
 import { runWalkthrough, stopWalkthrough } from "../data/actions.ts";
 import { useRiskRequest } from "../../../risk/data/request.ts";
-import { useLoadedPullDetail } from "../../data/pullDetail.ts";
-import { emptySurface, type ReviewSlotProps, revealStore, surfaceStore } from "../../surface.ts";
+import { refreshPullDetail, usePullDetailState } from "../../data/pullDetail.ts";
+import { emptySurface, type ReviewSlotProps, surfaceStore } from "../../surface.ts";
+import { useReveal } from "../../model/reveal.ts";
 import { overviewOf, useWalkthroughs } from "../data/overview.ts";
 import { count } from "../model/copy.ts";
 import { setCommitScope, useCommitScope } from "../model/scope.ts";
@@ -27,12 +29,13 @@ import {
   useTab,
 } from "../model/tabs.ts";
 import { newSince } from "../model/timeline.ts";
+import { PaneView, paneViewOf } from "../model/pane.ts";
 import type { PullOverviewView } from "../model/types.ts";
 import { shortSha } from "../model/botSummary.ts";
 import { Checks } from "./Checks.tsx";
 import { Commits } from "./Commits.tsx";
 import { Conversation } from "./Conversation.tsx";
-import { PullOverview, type PullOverviewProps, SessionOverview } from "./OverviewTab.tsx";
+import { PullOverview, SessionOverview } from "./OverviewTab.tsx";
 import { TabBar } from "./TabBar.tsx";
 import type { WalkthroughActions } from "./Walkthrough.tsx";
 import type { PromptTurn } from "../model/prompts.ts";
@@ -71,10 +74,11 @@ const useNow = () => {
 
 /** Revealing a place in the diff (a finding, a path, a comment) shows Changes. */
 const useRevealShowsChanges = (subjectKey: string) => {
-  const nonce = useStore(revealStore, (s) => s.request?.nonce ?? 0);
-  const [seen, setSeen] = useState(nonce);
+  const revealing = useReveal(subjectKey);
+  const nonce = revealing.matches("asked") ? (revealing.context.request?.nonce ?? null) : null;
+  const [seen, setSeen] = useState<number | null>(null);
 
-  if (nonce !== seen) {
+  if (nonce !== null && nonce !== seen) {
     setSeen(nonce);
     setTab(subjectKey, "changes");
   }
@@ -195,11 +199,11 @@ const useWalkthroughModel = (
 };
 
 interface PanelsProps {
-  readonly tab: TabId;
+  readonly tab: "conversation" | "commits" | "checks";
   readonly subjectKey: string;
-  readonly subject: ReviewSubject;
-  readonly detail: PullDetailView | null;
-  readonly overview: PullOverviewView | null;
+  readonly pull: OpenPull;
+  readonly detail: PullDetailView;
+  readonly overview: PullOverviewView;
   readonly paths: ReadonlyArray<string>;
   readonly now: number;
   readonly mergeBase: string | null;
@@ -207,55 +211,70 @@ interface PanelsProps {
 }
 
 /** A pull request's Conversation, Commits and Checks. */
-const PullPanels = ({
+const PullPanel = ({
   tab,
   subjectKey,
-  subject,
+  pull,
   detail,
   overview,
   paths,
   now,
   mergeBase,
   pick,
-}: PanelsProps) => {
-  if (overview === null || detail === null || subject.kind !== "pull") return null;
+}: PanelsProps) =>
+  Match.value(tab).pipe(
+    Match.when("conversation", () => (
+      <Conversation
+        pull={pull}
+        subjectKey={subjectKey}
+        paths={paths}
+        now={now}
+        overview={overview}
+        viewer={detail.viewerLogin}
+        pending={detail.pendingReview !== null}
+      />
+    )),
+    Match.when("commits", () => (
+      <Commits
+        subjectKey={subjectKey}
+        commits={overview.commits}
+        mergeBase={mergeBase}
+        now={now}
+        onPicked={() => pick("changes")}
+      />
+    )),
+    Match.when("checks", () => <Checks runs={overview.checkRuns} />),
+    Match.exhaustive
+  );
 
-  if (tab === "conversation") {
-    return (
-      <Scroll tab="conversation">
-        <Conversation
-          pull={subject.pull}
-          subjectKey={subjectKey}
-          paths={paths}
-          now={now}
-          overview={overview}
-          viewer={detail.viewerLogin}
-          pending={detail.pendingReview !== null}
-        />
-      </Scroll>
-    );
-  }
+const Overview = ({ children }: { readonly children: ReactNode }) => (
+  <Scroll tab="overview">
+    <div className="mx-auto flex w-full max-w-[720px] flex-col px-5 py-4">{children}</div>
+  </Scroll>
+);
 
-  if (tab === "commits") {
-    return (
-      <Scroll tab="commits">
-        <Commits
-          subjectKey={subjectKey}
-          commits={overview.commits}
-          mergeBase={mergeBase}
-          now={now}
-          onPicked={() => pick("changes")}
-        />
-      </Scroll>
-    );
-  }
-
-  return tab === "checks" ? (
-    <Scroll tab="checks">
-      <Checks runs={overview.checkRuns} />
-    </Scroll>
-  ) : null;
-};
+const PullUnreadable = ({
+  pull,
+  message,
+}: {
+  readonly pull: OpenPull;
+  readonly message: string;
+}) => (
+  <div
+    className="gap-gap flex flex-col items-center py-6 text-center"
+    data-testid="pull-unreadable"
+  >
+    <p className="text-caption text-text-default">Couldn’t read the pull request</p>
+    <p className="text-caption text-text-subtle">{message}</p>
+    <button
+      type="button"
+      onClick={() => void refreshPullDetail(pull)}
+      className="text-caption text-text-default hover:text-text-strong cursor-default font-medium"
+    >
+      Try again
+    </button>
+  </div>
+);
 
 const ChangesPanel = ({
   shown,
@@ -287,8 +306,10 @@ export const CentrePane = (props: CentrePaneProps) => {
   const tab = tabs.includes(current) ? current : "overview";
   const now = useNow();
   const paths = useStore(surfaceStore, (s) => (s[subjectKey] ?? emptySurface).paths);
-  const detail = usePullDetailOf(subject);
-  const overview = detail === null ? null : overviewOf(detail);
+  const detail = usePullDetailState(subject.kind === "pull" ? subject.pull : NO_PULL);
+  const view = paneViewOf({ subject: session === null ? "pull" : "session", tab, detail });
+  const loaded = PaneView.$is("PullTab")(view) ? view.detail : null;
+  const overview = loaded === null ? null : overviewOf(loaded);
   const pick = (next: TabId) => setTab(subjectKey, next);
   const walkthrough = useWalkthroughModel(subjectKey, slotProps, pick);
 
@@ -302,8 +323,6 @@ export const CentrePane = (props: CentrePaneProps) => {
     now,
     onConversation: () => pick("conversation"),
   };
-
-  const panels = { tab, subjectKey, subject, detail, overview, paths, now, mergeBase, pick };
 
   return (
     <div
@@ -324,36 +343,58 @@ export const CentrePane = (props: CentrePaneProps) => {
         <ChangesPanel shown={tab === "changes"} subjectKey={subjectKey}>
           {changes}
         </ChangesPanel>
-        {tab === "overview" && (
-          <Scroll tab="overview">
-            <div className="mx-auto flex w-full max-w-[720px] flex-col px-5 py-4">
-              {session === null ? (
-                <PullOverviewPanel {...panels} common={common} />
-              ) : (
+        {PaneView.$match(view, {
+          Changes: () => null,
+          SessionOverview: () =>
+            session === null ? null : (
+              <Overview>
                 <SessionOverview {...common} {...session} />
-              )}
-            </div>
-          </Scroll>
-        )}
-        <PullPanels {...panels} />
+              </Overview>
+            ),
+          ReadingPull: () => (
+            <Overview>
+              <p className="text-caption text-text-subtle py-6 text-center">
+                Reading the pull request…
+              </p>
+            </Overview>
+          ),
+          PullUnreadable: ({ error }) =>
+            subject.kind === "pull" ? (
+              <Overview>
+                <PullUnreadable pull={subject.pull} message={error.message} />
+              </Overview>
+            ) : null,
+          PullTab: (shown) =>
+            subject.kind === "pull" && overview !== null ? (
+              shown.tab === "overview" ? (
+                <Overview>
+                  <PullOverview
+                    {...common}
+                    pull={subject.pull}
+                    detail={shown.detail}
+                    overview={overview}
+                  />
+                </Overview>
+              ) : (
+                <Scroll tab={shown.tab}>
+                  <PullPanel
+                    tab={shown.tab}
+                    subjectKey={subjectKey}
+                    pull={subject.pull}
+                    detail={shown.detail}
+                    overview={overview}
+                    paths={paths}
+                    now={now}
+                    mergeBase={mergeBase}
+                    pick={pick}
+                  />
+                </Scroll>
+              )
+            ) : null,
+        })}
       </div>
     </div>
   );
 };
 
-const PullOverviewPanel = ({
-  subject,
-  detail,
-  overview,
-  common,
-}: PanelsProps & { readonly common: Omit<PullOverviewProps, "pull" | "detail" | "overview"> }) =>
-  subject.kind === "pull" && detail !== null && overview !== null ? (
-    <PullOverview {...common} pull={subject.pull} detail={detail} overview={overview} />
-  ) : (
-    <p className="text-caption text-text-subtle py-6 text-center">Reading the pull request…</p>
-  );
-
-const usePullDetailOf = (subject: ReviewSubject) =>
-  useLoadedPullDetail(
-    subject.kind === "pull" ? subject.pull : { repo: { owner: "", name: "" }, number: 0 }
-  );
+const NO_PULL: Pick<OpenPull, "repo" | "number"> = { repo: { owner: "", name: "" }, number: 0 };

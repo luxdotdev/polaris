@@ -47,9 +47,15 @@ export const openCheckout = (place: CheckoutPlace, pull: OpenPull, detail: PullD
     "Couldn’t check out this pull request"
   );
 
+const askedKey = (pull: OpenPull) =>
+  `${pull.repo.owner}/${pull.repo.name}#${pull.number}`.toLowerCase();
+
+/** `checkOutOnce` already asked for this pull request in this launch. */
+export const askedBefore = (pull: OpenPull) => asked.has(askedKey(pull));
+
 /** Checks the pull request out once per launch; false when it already asked. */
 export const checkOutOnce = (place: CheckoutPlace, pull: OpenPull, detail: PullDetailView) => {
-  const key = `${pull.repo.owner}/${pull.repo.name}#${pull.number}`.toLowerCase();
+  const key = askedKey(pull);
 
   if (asked.has(key)) return false;
 
