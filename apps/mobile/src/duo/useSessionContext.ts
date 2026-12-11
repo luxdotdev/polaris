@@ -174,8 +174,11 @@ export const useTurnFiles = (
     // Keyed by the Turn's after-checkpoint and paths, not by every session re-read.
   }, [live, key, ended]);
 
+  // An ended Turn whose folder isn't known yet can't be read: it waits as an unfocused one.
+  const kind = ended ? "ended" : "working";
+
   return turnFilesOf({
-    turn: turn === null ? "none" : ended ? "ended" : "working",
+    turn: turn === null || (ended && input === null) ? "none" : kind,
     live: live !== null,
     read: input === null ? Option.none() : answerFor(read, input),
   });

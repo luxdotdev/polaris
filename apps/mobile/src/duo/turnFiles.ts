@@ -15,6 +15,7 @@ export interface FilesInput {
 }
 
 export interface TurnFilesInput {
+  /** `none` until the Turn and the session's folder are both known: no read can start before. */
   readonly turn: "none" | "working" | "ended";
   /** The Host's live connection is there. */
   readonly live: boolean;
@@ -25,9 +26,7 @@ export interface TurnFilesInput {
 export const turnFilesOf = ({ turn, live, read }: TurnFilesInput): TurnFiles => {
   if (turn === "working") return { kind: "working" };
 
-  if (turn === "none") return { kind: "loading" };
-
-  if (Option.isSome(read)) return read.value;
+  if (turn !== "none" && Option.isSome(read)) return read.value;
 
   return live ? { kind: "loading" } : { kind: "away" };
 };
