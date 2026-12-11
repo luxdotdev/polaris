@@ -85,12 +85,17 @@ export const HostPairings = ({
   hostKey,
   label,
   colour = FALLBACK_COLOUR,
+  connected = true,
+  epoch = 0,
 }: {
   readonly hostKey: string;
   readonly label: string;
   readonly colour?: string;
+  /** False while held through a reconnect: nothing is asked of the Host until it is back. */
+  readonly connected?: boolean;
+  readonly epoch?: number;
 }) => {
-  const { state, pair, revoke } = useExtensions(hostKey, true);
+  const { state, pair, revoke } = useExtensions(hostKey, connected, epoch);
   const [panel, setPanel] = useState<Panel>({ kind: "closed" });
   const now = useNow();
 
@@ -104,6 +109,11 @@ export const HostPairings = ({
     );
 
   const pairings = livePairings(state.pairings);
+
+  // A reload after a reconnect may show the revealed Pairing revoked: drop its string.
+  if (panel.kind === "paired" && !pairings.some((p) => p.id === panel.paired.pairing.id))
+    setPanel({ kind: "closed" });
+
   const open = () => setPanel({ kind: "form" });
   const close = () => setPanel({ kind: "closed" });
 
@@ -175,12 +185,14 @@ const HostSection = ({ host }: { readonly host: HostView }) => {
   const connection = {
     state: host.status.state,
     capable: host.status.capabilities.includes(CAPABILITY),
+    hostId: host.status.host?.hostId ?? null,
   };
 
   const [card, setCard] = useState(() => hostCardAfter(HOST_CARD_START, connection));
   const next = hostCardAfter(card, connection);
 
-  // Steps the card in this render, so a blip never unmounts HostPairings (06-10).
+  // Steps the card in this render, so a blip never unmounts HostPairings (06-10); a new
+  // Daemon gets a new `mount`, so its key drops the old one's reveal and list (V-331).
   if (next !== card) setCard(next);
 
   return Match.value(next.value).pipe(
@@ -200,8 +212,15 @@ const HostSection = ({ host }: { readonly host: HostView }) => {
         action={<SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>}
       />
     )),
-    Match.whenOr("pairings", "held", () => (
-      <HostPairings hostKey={host.key} label={host.label} colour={colour} />
+    Match.whenOr("pairings", "held", (value) => (
+      <HostPairings
+        key={next.context.mount}
+        hostKey={host.key}
+        label={host.label}
+        colour={colour}
+        connected={value === "pairings"}
+        epoch={host.status.epoch}
+      />
     )),
     Match.exhaustive
   );

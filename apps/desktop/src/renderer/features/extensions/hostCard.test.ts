@@ -3,16 +3,24 @@ import { ConnectionState } from "@polaris/protocol";
 import { walkMachine } from "@polaris/view-state/testing";
 import { HOST_CARD_START, hostCardAfter, hostCardMachine } from "./hostCard.ts";
 
+const HOST_IDS = [null, "daemon-a", "daemon-b"] as const;
+
 const EVENTS = ConnectionState.literals.flatMap((state) =>
-  [true, false].map((capable) => ({ type: "connection" as const, state, capable }))
+  [true, false].flatMap((capable) =>
+    HOST_IDS.map((hostId) => ({ type: "connection" as const, state, capable, hostId }))
+  )
 );
 
 const showsPairings = (card: string) => card === "pairings" || card === "held";
 
-const walk = walkMachine(hostCardMachine, { events: EVENTS });
+// The mount count only grows; two snapshots are the same card when value and Daemon match.
+const walk = walkMachine(hostCardMachine, {
+  events: EVENTS,
+  serialize: (s) => JSON.stringify([s.value, s.context.hostId]),
+});
 
 test("every card is reachable", () => {
-  expect(walk.states.map((s) => s.value).toSorted()).toEqual([
+  expect([...new Set(walk.states.map((s) => s.value))].toSorted()).toEqual([
     "held",
     "notConnected",
     "pairings",
@@ -20,18 +28,31 @@ test("every card is reachable", () => {
   ]);
 });
 
-test("the pairings card, and its reveal, outlive only a reconnect blip or a capable reconnect", () => {
+test("the mounted pairings card, and its reveal, outlive only a blip or a reconnect to the same Daemon", () => {
   for (const { state, event, nextState } of walk.edges) {
-    const kept = showsPairings(state.value) && showsPairings(nextState.value);
+    const kept =
+      showsPairings(state.value) &&
+      showsPairings(nextState.value) &&
+      nextState.context.mount === state.context.mount;
+
+    const sameDaemon = state.context.hostId !== null && event.hostId === state.context.hostId;
 
     const blipOrBack =
-      event.state === "reconnecting" || (event.state === "connected" && event.capable);
+      event.state === "reconnecting" ||
+      (event.state === "connected" && event.capable && sameDaemon);
 
-    expect({ from: state.value, event, kept }).toEqual({
+    expect({ from: state.value, bound: state.context.hostId, event, kept }).toEqual({
       from: state.value,
+      bound: state.context.hostId,
       event,
       kept: showsPairings(state.value) && blipOrBack,
     });
+  }
+});
+
+test("a pairings card is always bound to the Daemon it was shown for", () => {
+  for (const { event, nextState } of walk.edges) {
+    if (nextState.value === "pairings") expect(nextState.context.hostId).toBe(event.hostId);
   }
 });
 
@@ -46,7 +67,8 @@ test("a Host never connected, or too old, shows no pairings while it reconnects"
 });
 
 test("an unchanged card keeps its snapshot, so the page doesn't re-render in a loop", () => {
-  const connected = hostCardAfter(HOST_CARD_START, { state: "connected", capable: true });
+  const live = { state: "connected", capable: true, hostId: "daemon-a" } as const;
+  const connected = hostCardAfter(HOST_CARD_START, live);
 
-  expect(hostCardAfter(connected, { state: "connected", capable: true })).toBe(connected);
+  expect(hostCardAfter(connected, live)).toBe(connected);
 });
