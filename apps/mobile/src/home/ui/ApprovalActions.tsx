@@ -6,15 +6,24 @@ import { offersAlwaysAllow } from "../../thread/requests.ts";
  */
 import type { ApprovalRequest } from "@polaris/protocol";
 import { mobileFont } from "@polaris/ui/tokens";
-import { Match } from "effect";
+import { Match, Option } from "effect";
 import { ComputerUseApproval } from "../../computerUse/index.ts";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { themedStyles, useTheme } from "../../theme/index.ts";
 import { harnessName } from "../model/format.ts";
 import { approvalDetail, askLine, quickQuestion } from "../model/lines.ts";
 import { haptics } from "../../motion/index.ts";
 import type { Reply } from "../model/respond.ts";
+import {
+  type AnswerView,
+  answerKeyOf,
+  answers,
+  answerViewOf,
+  isLive,
+  sendAnswer,
+  showsFailure,
+} from "../model/answer.ts";
 import { CONTENT_TEXT_SCALE } from "../../theme/textScale.ts";
 
 export interface ApprovalActionsProps {
@@ -30,30 +39,28 @@ export interface ApprovalActionsProps {
   readonly where: { readonly hostId: string; readonly host: string; readonly harness: string };
 }
 
-type Sending =
-  | { readonly kind: "idle" }
-  | { readonly kind: "sending" }
-  | { readonly kind: "failed" };
+/** This request's answer, from the store keyed by the request (18-1); true once it was sent. */
+const useSend = ({ approval, enabled, onReply, where }: ApprovalActionsProps) => {
+  const key = answerKeyOf(where.hostId, approval.sessionId, approval.id);
+  const action = useSyncExternalStore(answers.subscribe, () => answers.get(key)).value;
+  const view = answerViewOf({ action, connected: enabled });
 
-const useSend = (onReply: ApprovalActionsProps["onReply"]) => {
-  const [sending, setSending] = useState<Sending>({ kind: "idle" });
+  const send = async (reply: Reply) => {
+    if (!isLive(view)) return false;
 
-  const send = (reply: Reply) => {
     if (reply.kind !== "deny") haptics.approve();
-    setSending({ kind: "sending" });
-    onReply(reply).then(
-      () => setSending({ kind: "idle" }),
-      () => setSending({ kind: "failed" })
-    );
+    const outcome = await sendAnswer(key, () => onReply(reply));
+
+    return Option.isSome(outcome) && outcome.value.ok;
   };
 
-  return { sending, send };
+  return { view, live: isLive(view), send };
 };
 
-const Failed = ({ sending }: { readonly sending: Sending }) => {
+const Failed = ({ view }: { readonly view: AnswerView }) => {
   const styles = useStyles();
 
-  return sending.kind === "failed" ? (
+  return showsFailure(view) ? (
     <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.failed}>
       Couldn't send. Try again.
     </Text>
@@ -99,11 +106,11 @@ const Button = ({
   );
 };
 
-const Permission = ({ approval, cwd, enabled, onReply, onOpen }: ApprovalActionsProps) => {
+const Permission = (props: ApprovalActionsProps) => {
+  const { approval, cwd, onOpen } = props;
   const styles = useStyles();
-  const { sending, send } = useSend(onReply);
+  const { view, live, send } = useSend(props);
   const detail = approvalDetail(approval, cwd);
-  const live = enabled && sending.kind !== "sending";
 
   return (
     <View style={styles.block}>
@@ -130,28 +137,35 @@ const Permission = ({ approval, cwd, enabled, onReply, onOpen }: ApprovalActions
             label="Approve"
             kind="filled"
             disabled={!live}
-            onPress={() => send({ kind: "approve" })}
+            onPress={() => void send({ kind: "approve" })}
           />
           {offersAlwaysAllow(approval) ? (
-            <Button label="Always here" disabled={!live} onPress={() => send({ kind: "always" })} />
+            <Button
+              label="Always here"
+              disabled={!live}
+              onPress={() => void send({ kind: "always" })}
+            />
           ) : null}
           <Button
             label="Deny"
             kind="quiet"
             disabled={!live}
-            onPress={() => send({ kind: "deny" })}
+            onPress={() => void send({ kind: "deny" })}
           />
         </View>
       )}
-      <Failed sending={sending} />
+      <Failed view={view} />
     </View>
   );
 };
 
+/** Keeps its text until a send lands, so a failed reply can be sent again (18-1). */
 const ReplyField = ({
+  live,
   onSend,
   onCancel,
 }: {
+  readonly live: boolean;
   readonly onSend: (text: string) => void;
   readonly onCancel: () => void;
 }) => {
@@ -163,13 +177,17 @@ const ReplyField = ({
     <TextInput
       maxFontSizeMultiplier={CONTENT_TEXT_SCALE}
       autoFocus
+      editable={live}
       style={styles.reply}
       value={text}
       onChangeText={setText}
       placeholder="Reply…"
       placeholderTextColor={colours.textFaint}
       returnKeyType="send"
-      onSubmitEditing={() => (text.trim() === "" ? onCancel() : onSend(text.trim()))}
+      onSubmitEditing={() => {
+        if (text.trim() === "") onCancel();
+        else if (live) onSend(text.trim());
+      }}
       onBlur={() => {
         if (text.trim() === "") onCancel();
       }}
@@ -177,12 +195,12 @@ const ReplyField = ({
   );
 };
 
-const Question = ({ approval, enabled, onReply, onOpen }: ApprovalActionsProps) => {
+const Question = (props: ApprovalActionsProps) => {
+  const { approval, onOpen } = props;
   const styles = useStyles();
-  const { sending, send } = useSend(onReply);
+  const { view, live, send } = useSend(props);
   const [replying, setReplying] = useState(false);
   const quick = quickQuestion(approval);
-  const live = enabled && sending.kind !== "sending";
 
   return (
     <View style={styles.block}>
@@ -194,10 +212,12 @@ const Question = ({ approval, enabled, onReply, onOpen }: ApprovalActionsProps) 
       </Text>
       {replying ? (
         <ReplyField
+          live={live}
           onCancel={() => setReplying(false)}
           onSend={(text) => {
-            setReplying(false);
-            send({ kind: "answer", text });
+            void send({ kind: "answer", text }).then((sent) => {
+              if (sent) setReplying(false);
+            });
           }}
         />
       ) : (
@@ -208,7 +228,7 @@ const Question = ({ approval, enabled, onReply, onOpen }: ApprovalActionsProps) 
               label={choice}
               kind={index === 0 ? "filled" : "outlined"}
               disabled={!live}
-              onPress={() => send({ kind: "answer", text: choice })}
+              onPress={() => void send({ kind: "answer", text: choice })}
             />
           ))}
           <Button
@@ -219,7 +239,7 @@ const Question = ({ approval, enabled, onReply, onOpen }: ApprovalActionsProps) 
           />
         </View>
       )}
-      <Failed sending={sending} />
+      <Failed view={view} />
     </View>
   );
 };
@@ -259,8 +279,9 @@ const Secret = ({ approval, onOpen }: ApprovalActionsProps) => {
   );
 };
 
-const ComputerUse = ({ approval, enabled, onReply, where }: ApprovalActionsProps) => {
-  const { sending, send } = useSend(onReply);
+const ComputerUse = (props: ApprovalActionsProps) => {
+  const { approval, where } = props;
+  const { view, live, send } = useSend(props);
 
   return (
     <>
@@ -269,20 +290,21 @@ const ComputerUse = ({ approval, enabled, onReply, where }: ApprovalActionsProps
         hostId={where.hostId}
         host={where.host}
         harness={harnessName(where.harness)}
-        live={enabled && sending.kind !== "sending"}
-        onReply={send}
+        live={live}
+        onReply={(reply) => void send(reply)}
       />
-      <Failed sending={sending} />
+      <Failed view={view} />
     </>
   );
 };
 
+/** Keyed by the request, so a session's next question opens on its choices, not a reply field. */
 export const ApprovalActions = (props: ApprovalActionsProps) =>
   Match.value(props.approval.kind).pipe(
-    Match.when("question", () => <Question {...props} />),
-    Match.when("secret", () => <Secret {...props} />),
-    Match.whenOr("app", "headed-input", () => <ComputerUse {...props} />),
-    Match.orElse(() => <Permission {...props} />)
+    Match.when("question", () => <Question key={props.approval.id} {...props} />),
+    Match.when("secret", () => <Secret key={props.approval.id} {...props} />),
+    Match.whenOr("app", "headed-input", () => <ComputerUse key={props.approval.id} {...props} />),
+    Match.orElse(() => <Permission key={props.approval.id} {...props} />)
   );
 
 /** Paper MX-C's approval block: 14pt medium controls, 34pt pills, the command in a ground well. */

@@ -44,7 +44,13 @@ import {
   pageHeights,
   pageIndex,
 } from "./model/hero.ts";
-import { buildHome, type HomeRow, type SessionRow as Row, unreachableOf } from "./model/home.ts";
+import {
+  buildHome,
+  type HomeRow,
+  refusalOf,
+  type SessionRow as Row,
+  unreachableOf,
+} from "./model/home.ts";
 import {
   constellationsOnScreen,
   type HomeSection,
@@ -448,6 +454,7 @@ export const HomeScreen = ({
 
   const home = useMemo(() => buildHome(shownHosts, workspace), [shownHosts, workspace]);
   const unreachable = useMemo(() => unreachableOf(shownHosts), [shownHosts]);
+  const refusal = useMemo(() => refusalOf(shownHosts), [shownHosts]);
 
   const hero: HeroActions = {
     now,
@@ -498,6 +505,7 @@ export const HomeScreen = ({
               <EmptyHome
                 empty={home.empty}
                 unreachable={unreachable}
+                refusal={refusal}
                 workspace={workspace}
                 onLink={actions.link}
                 onHosts={actions.openHosts}

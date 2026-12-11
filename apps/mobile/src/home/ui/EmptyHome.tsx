@@ -8,7 +8,7 @@ import { Match } from "effect";
 import { Pressable, Text, View } from "react-native";
 import { themedStyles } from "../../theme/index.ts";
 import { StatePanel } from "../../states/StatePanel.tsx";
-import type { HomeEmpty, Unreachable } from "../model/home.ts";
+import type { HomeEmpty, Refusal, Unreachable } from "../model/home.ts";
 
 interface Copy {
   readonly title: string;
@@ -69,7 +69,7 @@ const Loading = ({ styles }: { readonly styles: ReturnType<typeof useStyles> }) 
 
 /** Home's empties that raise the horizon (MX-AV): the screen drops its own foot horizon for them. */
 export const raisesHorizon = (empty: HomeEmpty | null) =>
-  empty === "no-hosts" || empty === "unreachable";
+  empty === "no-hosts" || empty === "unreachable" || empty === "refused";
 
 const UNREACHABLE_LINE = "Their agent sessions appear here as soon as one connects.";
 
@@ -102,6 +102,7 @@ export const UnreachablePanel = ({
 export const EmptyHome = ({
   empty,
   unreachable,
+  refusal,
   workspace,
   onLink,
   onHosts,
@@ -109,6 +110,7 @@ export const EmptyHome = ({
 }: {
   readonly empty: HomeEmpty;
   readonly unreachable: Unreachable;
+  readonly refusal: Refusal | null;
   readonly workspace: string | null;
   readonly onLink: () => void;
   readonly onHosts: () => void;
@@ -131,6 +133,20 @@ export const EmptyHome = ({
     return (
       <View style={styles.bleed}>
         <UnreachablePanel unreachable={unreachable} line={UNREACHABLE_LINE} onHosts={onHosts} />
+      </View>
+    );
+
+  // The Daemon said no: its words in mono, never wells that wait forever (18-2).
+  if (empty === "refused")
+    return (
+      <View style={styles.bleed}>
+        <StatePanel
+          title="Can't load agent sessions"
+          {...(refusal === null
+            ? { line: "A host refused to list its agent sessions." }
+            : { failure: `${refusal.host}: ${refusal.error}` })}
+          action={{ label: "See hosts", onPress: onHosts }}
+        />
       </View>
     );
 
