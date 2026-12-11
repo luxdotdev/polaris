@@ -5,7 +5,7 @@ import type { ViewerProps } from "../index.ts";
 import { openPdf } from "./document.ts";
 import { Page } from "./Page.tsx";
 import { fitScale, matches, pdfError, zoomStep, type Zoom } from "./model.ts";
-import { type OpenPdf, OpeningNotice, usePdfOpening } from "./opening.tsx";
+import { type OpenPdf, OpeningNotice, OpeningView, usePdfOpening } from "./opening.tsx";
 import "./pdf.css";
 
 const openWithPdfJs: OpenPdf = (file, failed) => {
@@ -21,12 +21,19 @@ const openWithPdfJs: OpenPdf = (file, failed) => {
 };
 
 export default function Viewer({ file, onClose }: ViewerProps) {
-  const { pdf, error, password } = usePdfOpening(file, openWithPdfJs);
+  const { view, submit, tryAgain } = usePdfOpening(file, openWithPdfJs);
 
-  if (error || password || !pdf)
-    return <OpeningNotice file={file} error={error} password={password} onClose={onClose} />;
+  if (OpeningView.$is("Open")(view)) return <Document key={file.path} pdf={view.pdf} />;
 
-  return <Document key={file.path} pdf={pdf} />;
+  return (
+    <OpeningNotice
+      file={file}
+      view={view}
+      onSubmit={submit}
+      onTryAgain={tryAgain}
+      onClose={onClose}
+    />
+  );
 }
 
 function Document({ pdf }: { pdf: PDFDocumentProxy }) {
