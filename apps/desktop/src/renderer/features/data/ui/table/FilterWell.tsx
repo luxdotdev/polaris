@@ -65,6 +65,9 @@ export interface FilterWellProps {
 export const FilterWell = ({ draftKey, engine, columns, value, onApply }: FilterWellProps) => {
   const { text: draft, pending } = useDraft(draftKey, value);
   const [held, setOpen] = useState<Open | null>(null);
+
+  // Another tab showed: its popup closes for good, so coming back never reopens it unasked.
+  if (held !== null && held.key !== draftKey) setOpen(null);
   const open = held?.key === draftKey ? held : null;
   const input = useRef<HTMLInputElement>(null);
   const mirror = useRef<HTMLDivElement>(null);

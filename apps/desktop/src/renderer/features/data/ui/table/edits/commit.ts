@@ -75,12 +75,18 @@ const UNSUPPORTED: IpcError = {
   fix: "Upgrade the Daemon on this Host to commit edits.",
 };
 
-/** ⌘S and the footer's Commit: confirm first when it should, else commit now. */
-export const requestCommit = (api: DataApi, target: CommitTarget) => {
-  const { staged } = editsOf(target.at, target.tabId);
-  const sorted = sendable(target, staged);
+/** Nothing staged can be sent now, or a conflict waits for its answer. */
+const sendNow = (target: CommitTarget) => {
+  const sorted = sendable(target, editsOf(target.at, target.tabId).staged);
 
-  if (sorted.send.size === 0 || sorted.changed.length > 0) return;
+  return { sorted, holds: sorted.send.size === 0 || sorted.changed.length > 0 };
+};
+
+/** ⌘S and the footer's Commit: confirm first when it should, else commit now. */
+export const requestCommit = async (api: DataApi, target: CommitTarget) => {
+  const { sorted, holds } = sendNow(target);
+
+  if (holds) return;
   const attempt = nextAttempt();
 
   const step = stepCommit(editsKey(target.at, target.tabId), {
@@ -89,7 +95,7 @@ export const requestCommit = (api: DataApi, target: CommitTarget) => {
     confirm: needsConfirm(target.source, { cells: sorted.send }),
   });
 
-  if (step.changed && step.snapshot.value === "committing") void send(api, target, attempt);
+  if (step.changed && step.snapshot.value === "committing") await send(api, target, attempt);
 };
 
 /** Cancel on the confirm, or its source no longer asks for one. */
@@ -97,19 +103,39 @@ export const cancelCommit = (at: DataSessionKey, tabId: string) =>
   stepCommit(editsKey(at, tabId), { type: "cancel" });
 
 /**
- * "Commit to …" on the confirm (or a commit with none due): sends unless one is on its way
- * already, so a second click sends nothing.
+ * "Commit to …" on the remote confirm: sends only while that confirm is open, so a second click
+ * or one after Cancel sends nothing; with nothing left to send it cancels instead.
  */
-export const runCommit = async (api: DataApi, target: CommitTarget) => {
+export const confirmCommit = async (api: DataApi, target: CommitTarget) => {
   const key = editsKey(target.at, target.tabId);
-  const attempt = nextAttempt();
 
-  const step =
-    commitOf(key).value === "confirming"
-      ? stepCommit(key, { type: "confirm", attempt })
-      : stepCommit(key, { type: "request", attempt, confirm: false });
+  if (commitOf(key).value !== "confirming") return;
+
+  if (sendNow(target).holds) return void cancelCommit(target.at, target.tabId);
+  const attempt = nextAttempt();
+  const step = stepCommit(key, { type: "confirm", attempt });
 
   if (step.changed && step.snapshot.value === "committing") await send(api, target, attempt);
+};
+
+const call = async (
+  api: DataApi,
+  target: CommitTarget,
+  sent: Pick<Staged, "cells">
+): Promise<Awaited<ReturnType<NonNullable<DataApi["commitEdits"]>>>> => {
+  if (api.commitEdits === undefined) return { ok: false, error: UNSUPPORTED };
+
+  try {
+    return await api.commitEdits(target.at, editsInput(target, sent));
+  } catch (error) {
+    // The IPC call itself threw or rejected: no answer from the database came back.
+    const message = error instanceof Error ? error.message : String(error);
+
+    return {
+      ok: false,
+      error: { code: "E-IPC", message, fix: "Commit again once the Host is connected." },
+    };
+  }
 };
 
 /**
@@ -124,10 +150,7 @@ const send = async (api: DataApi, target: CommitTarget, attempt: number) => {
   const { send: shown } = sendable(target, staged);
   const sent = keepCells(staged, (cell) => shown.has(cellId(cell.key, cell.column)));
 
-  const result =
-    api.commitEdits === undefined
-      ? ({ ok: false, error: UNSUPPORTED } as const)
-      : await api.commitEdits(at, editsInput(target, sent));
+  const result = await call(api, target, sent);
 
   if (!result.ok) {
     const { conflicts } = result.error;

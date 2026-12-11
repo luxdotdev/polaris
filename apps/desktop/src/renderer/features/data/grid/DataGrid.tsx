@@ -237,6 +237,7 @@ export const DataGrid = ({
     open: held,
     sameSubject: Object.is(opened.subject, subject),
     column: OpenPanel.$is("None")(held) ? null : (laid[held.at.col] ?? null),
+    row: !OpenPanel.$is("None")(held) && held.at.row < rows.length,
     editing: editing !== undefined,
     editable:
       OpenPanel.$is("Editing")(held) &&
