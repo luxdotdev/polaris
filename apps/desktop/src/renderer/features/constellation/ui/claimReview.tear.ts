@@ -215,8 +215,6 @@ interface Expected {
 }
 
 interface Round {
-  eligible: boolean;
-  ran: number;
   forgot: boolean;
 }
 
@@ -245,13 +243,17 @@ const startRound = (state: State, step: number) => {
   state.round = {};
 };
 
-const roundOf = (state: State, key: AttemptKey): Round =>
-  (state.round[key] ??= { eligible: false, ran: 0, forgot: false });
+const roundOf = (state: State, key: AttemptKey): Round => (state.round[key] ??= { forgot: false });
 
+// Replies arrive in completion order, which is the order the store took each submit.
 const applySubmitted = (state: State, r: Extract<Reply, { kind: "submitted" }>) => {
-  if (r.call === null) return;
-  roundOf(state, r.key).ran++;
   const prev = state.records[r.key];
+
+  expect(r.call !== null, `submit-runs-iff-model-allows:${r.key}:${r.mode}:${r.head}`).toEqual(
+    canSubmit(prev, r.mode, r.head)
+  );
+
+  if (r.call === null) return;
 
   state.records[r.key] = {
     state: "submitting",
@@ -359,9 +361,6 @@ export default test<Act, State, { review: typeof reviewHost }>({
   act(w, a) {
     startRound(w.state, w.step);
 
-    if (a.op === "submit" && canSubmit(w.state.records[a.key], a.kind, a.head))
-      roundOf(w.state, a.key).eligible = true;
-
     if (a.op === "forget") roundOf(w.state, a.key).forgot = true;
     w.hosts.review.send(a);
   },
@@ -375,14 +374,6 @@ export default test<Act, State, { review: typeof reviewHost }>({
   },
   check(w) {
     const snap = w.snapshots.review;
-
-    for (const key of ATTEMPTS) {
-      const round = w.state.roundStep === w.step ? w.state.round[key] : undefined;
-
-      // In a round with an eligible submit (and no racing forget/cancel/answer), exactly one submit ran.
-      if (round !== undefined && round.eligible && !round.forgot)
-        expect(round.ran <= 1, `at-most-one-submit-per-round:${key}`).toEqual(true);
-    }
 
     for (const key of ATTEMPTS) {
       const { live: _live, ...expected } = w.state.records[key];
