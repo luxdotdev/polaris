@@ -89,7 +89,7 @@ export const UpdateInput = Schema.Struct({
   proposeDismissal: Schema.optionalKey(
     Schema.Struct({ reason: DismissalReason, note: Text }).annotate({
       description:
-        "Propose that it be dismissed: the user, or the Lead whose Loop holds it, decides. You can't dismiss it yourself.",
+        "Propose that it be dismissed: the user, or the Lead of the Constellation whose Sweep found it, decides. You can't dismiss it yourself.",
     })
   ),
   commits: Schema.optionalKey(

@@ -160,7 +160,7 @@ export const detail = (v: Vulnerability): ReadonlyArray<string> => [
     "Dismissal proposed",
     v.proposedDismissal === null
       ? null
-      : `${DISMISSAL_REASON_LABELS[v.proposedDismissal.reason]}: ${v.proposedDismissal.note} (the user decides)`
+      : `${DISMISSAL_REASON_LABELS[v.proposedDismissal.reason]}: ${v.proposedDismissal.note} (the user, or the Lead of the Constellation whose Sweep found it, decides)`
   ),
   ...optional("Merged here", v.merged.length === 0 ? null : v.merged.join(", ")),
   ...optional("Links", v.links.length === 0 ? null : v.links.map(link).join("; ")),

@@ -299,7 +299,9 @@ test("an agent proposes a dismissal, only the user dismisses, and a later Sweep 
       });
 
       expect(proposed.error).toBe(false);
-      expect(proposed.text).toContain("the user decides. It stays Open until then.");
+      expect(proposed.text).toContain(
+        "the user, or the Lead of the Constellation whose Sweep found it, decides. It stays Open until then."
+      );
       expect(yield* read()).toMatchObject({
         status: "open",
         proposedDismissal: { reason: "false-positive", sessionId: FINDER },

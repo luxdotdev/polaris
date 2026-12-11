@@ -82,7 +82,7 @@ import {
 const View = VulnerabilityToolView.cases;
 
 const START =
-  'Start a Sweep: your security pass over one part of this workspace. Call it before looking for flaws; scope names the part ("the auth routes", "apps/api"). It answers the Sweep\'s id and the Open Vulnerabilities already recorded here, so you re-check the ones in your scope instead of recording them twice. One Sweep runs per session; end it with sweep_finish. Pass importPath instead of scope to import a scanner\'s report as a finished Sweep: a SARIF 2.1.0 file (Semgrep, CodeQL, any emitter), a Codex Security findings.json, or a Codex Security scan directory (~/.codex/state/plugins/codex-security/scans/<repo>/<scan>), in this workspace, your working directory or the Codex Security scans, relative to your working directory. Results already recorded are credited, not duplicated; importing the same report again changes nothing; suppressions become dismissal proposals for the user; an imported Sweep never makes a Vulnerability Fixed.';
+  'Start a Sweep: your security pass over one part of this workspace. Call it before looking for flaws; scope names the part ("the auth routes", "apps/api"). It answers the Sweep\'s id and the Open Vulnerabilities already recorded here, so you re-check the ones in your scope instead of recording them twice. One Sweep runs per session; end it with sweep_finish. Pass importPath instead of scope to import a scanner\'s report as a finished Sweep: a SARIF 2.1.0 file (Semgrep, CodeQL, any emitter), a Codex Security findings.json, or a Codex Security scan directory (~/.codex/state/plugins/codex-security/scans/<repo>/<scan>), in this workspace, your working directory or the Codex Security scans, relative to your working directory. Results already recorded are credited, not duplicated; importing the same report again changes nothing; suppressions become dismissal proposals; an imported Sweep never makes a Vulnerability Fixed.';
 
 const RECORD =
   "Record a security flaw you found in your running Sweep (sweep_start first). Give a title, severity (critical: anyone, without signing in, takes control; high; medium; low: a hardening gap), locations, a description, the attack scenario (who does what and gets what), and proof when you have it: with proof it is Proved, without it is Reasoned. Polaris matches it against this checkout's records and related paired Sweeps: a flaw already recorded answers its existing id and credits your Sweep, keeping your severity beside the others. Pass known when you know the id. To add to a recorded one, pass its id instead of a new record, with any of proof, suggestedFix, commits, or fix when you fixed it in this session: a fix never makes it Fixed, which takes a later Sweep on a different harness or model that no longer finds it. With id, proposeDismissal asks for it to be dismissed (false-positive, wont-fix, used-in-tests, mitigated) with a note saying why; you can't dismiss it yourself. { id, duplicateOf } merges it into the Vulnerability it repeats. A record of another checkout (vulnerabilities names it) takes only fix or proposeDismissal from you; new records, proof, merges and known stay in your own checkout.";
@@ -365,8 +365,8 @@ const updateNotes = (v: Vulnerability, input: typeof UpdateInput.Type) => {
   if (input.proposeDismissal !== undefined)
     notes.push(
       v.status === "open"
-        ? "Your proposal to dismiss it is recorded; the user decides. It stays Open until then."
-        : "Your proposal to dismiss it was recorded; the user decides."
+        ? "Your proposal to dismiss it is recorded; the user, or the Lead of the Constellation whose Sweep found it, decides. It stays Open until then."
+        : "Your proposal to dismiss it was recorded; the user, or the Lead of the Constellation whose Sweep found it, decides."
     );
 
   return notes;
@@ -505,7 +505,7 @@ const finish = (caller: ToolCaller, sessions: SessionTools) =>
             `Sweep ${sweep.id} finished: found ${sweep.found.length}, no longer finds ${sweep.noLongerFound.length}, made ${sweep.fixed.length} Fixed.`,
             ...outcomes(book, sweep),
             ...left.map((id) => `${id}: was not Open when your Sweep finished; nothing changed`),
-            "Next: Report what you found; the user decides what to dismiss.",
+            "Next: Report what you found; the user, or the Lead of the Constellation whose Sweep found it, decides what to dismiss.",
           ]),
           View.SweepFinished.make({
             sweep: sweepView(sweep),
