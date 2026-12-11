@@ -111,7 +111,7 @@ export const OutputRail = ({ hostKey, sessionId }: SessionViewProps) => {
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <ActivityBlock hostKey={hostKey} sessionId={sessionId} model={model} />
-        <ChangesBlock hostKey={hostKey} sessionId={sessionId} model={model} tick={tick} git={git} />
+        <ChangesBlock hostKey={hostKey} sessionId={sessionId} model={model} tick={tick} />
         <WhereBlock hostKey={hostKey} sessionId={sessionId} model={model} git={git} />
         <ToolsBlock hostKey={hostKey} sessionId={sessionId} harness={harness} away={away} />
       </div>

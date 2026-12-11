@@ -1,7 +1,15 @@
 import "../../../test/dom.testing.ts";
 // Loaded first, as the app does: the rail alone enters the shell's import cycle mid-way.
 import "../../../app/slots.tsx";
-import { PullRequestRef, RepoRef, SessionId, TurnId } from "@polaris/protocol";
+import {
+  GitStatusEntry,
+  PullRequestRef,
+  RepoRef,
+  Sequence,
+  SessionId,
+  TurnId,
+  TurnPage,
+} from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
@@ -284,89 +292,97 @@ describe("Activity and Where", () => {
   });
 });
 
-describe("opening Output on the session's first edit", () => {
-  const other = SessionId.make("s2");
+const other = SessionId.make("s2");
 
-  /** The rail on `first`, in a store that holds both sessions; `show` moves it to another. */
-  const mountTwo = (models: Readonly<Record<string, SessionModel>>, first: SessionId) => {
-    hosts += 1;
-    const hostKey = `rail-host-${hosts}`;
-    const bridge = installFakeBridge();
-    const bytes = new TextEncoder().encode(patchOf(2));
+/** The rail on `first`, in a store that holds both sessions; `show` moves it to another. */
+const mountTwo = (
+  models: Readonly<Record<string, SessionModel>>,
+  first: SessionId,
+  changed = 0
+) => {
+  hosts += 1;
+  const hostKey = `rail-host-${hosts}`;
+  const bridge = installFakeBridge();
+  const bytes = new TextEncoder().encode(patchOf(2));
 
-    bridge.answer("git.diff", () => ({ ok: true, value: { bytes, files: 0, fileIndex: [] } }));
-    bridge.answerOk("git.status", {
-      branch: "main",
-      head: "abc",
-      ahead: 0,
-      behind: 0,
-      entries: [],
-    });
-    bridge.answerOk("session.turns", { turns: [] });
-    const view = hostView(hostKey);
+  bridge.answer("git.diff", () => ({ ok: true, value: { bytes, files: 0, fileIndex: [] } }));
+  bridge.answerOk("git.status", {
+    branch: "main",
+    head: "abc",
+    ahead: 0,
+    behind: 0,
+    entries: Array.from(
+      { length: changed },
+      (_, i) => new GitStatusEntry({ path: `w${i}.ts`, origPath: null, index: "M", worktree: " " })
+    ),
+  });
+  bridge.answerOk(
+    "session.turns",
+    new TurnPage({ turns: [], sequence: Sequence.make(1), hasMore: false })
+  );
+  const view = hostView(hostKey);
 
-    const store: StoreApi<AppState> = createStore<AppState>(() => ({
-      ...initialState,
-      hosts: [{ ...view, status: { ...view.status, capabilities: ["git.diff-turns"] } }],
-      hostModels: {
-        [hostKey]: hostModel([
-          {
-            id: "w1",
-            sessions: Object.keys(models).map((id) => ({ id, state: "idle" as const })),
-          },
-        ]),
-      },
-      sessions: Object.fromEntries(
-        Object.entries(models).map(([id, model]) => [
-          sessionKey(hostKey, SessionId.make(id)),
-          model,
-        ])
-      ),
-    }));
+  const store: StoreApi<AppState> = createStore<AppState>(() => ({
+    ...initialState,
+    hosts: [{ ...view, status: { ...view.status, capabilities: ["git.diff-turns"] } }],
+    hostModels: {
+      [hostKey]: hostModel([
+        {
+          id: "w1",
+          sessions: Object.keys(models).map((id) => ({ id, state: "idle" as const })),
+        },
+      ]),
+    },
+    sessions: Object.fromEntries(
+      Object.entries(models).map(([id, model]) => [sessionKey(hostKey, SessionId.make(id)), model])
+    ),
+  }));
 
-    const connection: Connection = {
-      store,
-      openSession: () => () => undefined,
-      setDensity: () => undefined,
-      setAppearance: () => undefined,
-    };
-
-    const Rail = ({ id }: { readonly id: SessionId }) =>
-      useOutputOpen(uiKey(hostKey, id)) ? (
-        <span data-testid="output-open" />
-      ) : (
-        <OutputRail hostKey={hostKey} sessionId={id} />
-      );
-
-    const tree = (id: SessionId) => (
-      <AppProvider
-        value={{
-          connection,
-          navigation: createNavigation({ app: store, storage: null }),
-          commands: createCommandRegistry({ platform: "mac" }),
-        }}
-      >
-        <TooltipProvider>
-          <Rail id={id} />
-        </TooltipProvider>
-      </AppProvider>
-    );
-
-    const screen = render(tree(first));
-
-    return {
-      screen,
-      store,
-      hostKey,
-      show: (id: SessionId) => screen.rerender(tree(id)),
-    };
+  const connection: Connection = {
+    store,
+    openSession: () => () => undefined,
+    setDensity: () => undefined,
+    setAppearance: () => undefined,
   };
 
-  const working = (index: number): TurnView => ({
-    ...turnOf(index),
-    turn: turnWith({ id: TurnId.make(`t${index}`), index, status: "working" }),
-  });
+  const Rail = ({ id }: { readonly id: SessionId }) =>
+    useOutputOpen(uiKey(hostKey, id)) ? (
+      <span data-testid="output-open" />
+    ) : (
+      <OutputRail hostKey={hostKey} sessionId={id} />
+    );
 
+  const tree = (id: SessionId) => (
+    <AppProvider
+      value={{
+        connection,
+        navigation: createNavigation({ app: store, storage: null }),
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <TooltipProvider>
+        <Rail id={id} />
+      </TooltipProvider>
+    </AppProvider>
+  );
+
+  const screen = render(tree(first));
+
+  return {
+    screen,
+    store,
+    hostKey,
+    bridge,
+    show: (id: SessionId) => screen.rerender(tree(id)),
+  };
+};
+
+const working = (index: number): TurnView => ({
+  ...turnOf(index),
+  turn: turnWith({ id: TurnId.make(`t${index}`), index, status: "working" }),
+});
+
+describe("opening Output on the session's first edit", () => {
   test("another session whose last Turn is already over opens nothing when the rail moves to it", async () => {
     const { screen, show } = mountTwo(
       { s1: modelOf({}, [turnOf(0)]), s2: modelOf({}, [turnOf(5)]) },
@@ -411,5 +427,49 @@ describe("opening Output on the session's first edit", () => {
     await settle();
 
     expect(screen.getByTestId("output-open")).not.toBeNull();
+  });
+});
+
+describe("the Changes block when git.diff fails", () => {
+  const failing = { code: "Unavailable", message: "The host stopped answering" };
+
+  test("a refetch that fails keeps the files it listed", async () => {
+    const twoTurns = modelOf({}, [turnOf(0)]);
+    const { screen, store, hostKey, bridge } = mountTwo({ s1: twoTurns }, sessionId);
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    expect(paths(screen)).toHaveLength(2);
+    bridge.refuse("git.diff", failing);
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: { ...twoTurns, turns: [turnOf(0), turnOf(1)] } },
+      }))
+    );
+    await settle();
+
+    expect(paths(screen)).toHaveLength(2);
+    expect(screen.getByTestId("output-rail-changes").textContent).toBe("2 files+6");
+  });
+
+  test("a diff that fails with nothing listed says so, not “No changes yet” or the working tree's count", async () => {
+    const { screen, bridge, store, hostKey } = mountTwo(
+      { s1: modelOf({}, [turnOf(0)]) },
+      sessionId,
+      4
+    );
+
+    const key = sessionKey(hostKey, sessionId);
+
+    bridge.refuse("git.diff", failing);
+    // A Turn the rail never listed: its first answer is the failure.
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(1)]) },
+      }))
+    );
+    await settle();
+
+    expect(screen.getByTestId("output-rail-changes").textContent).toBe("Changes unavailable");
   });
 });
