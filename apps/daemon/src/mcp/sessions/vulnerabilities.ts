@@ -12,8 +12,8 @@ import {
   type VulnerabilityId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import type { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
-import { notYetAvailable } from "../../vulnerabilities/refusals.ts";
+import { resolveVulnerability } from "../../store/vulnerabilities.ts";
+import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import type { Vulnerabilities } from "../../vulnerabilities/service.ts";
 
 /** Where the Codex Security plugin keeps its scans; an agent may import from there. */
@@ -39,21 +39,33 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
     return yield* vulnerabilities.seenIn(sessionId, workspaceId, checkout);
   }),
   /**
-   * ADR 0146: the calling session dismisses as its Constellation's Lead. ENG-1623 sends
-   * `Dismiss` with `home` and a `Lead` caller the commit resolves (`leadOf`).
+   * ADR 0146: the calling session dismisses as its Constellation's Lead. The commit binds the
+   * session to its Lead seats (`asLead`); answers the record as stored after it.
    */
-  dismissAsLead: (
-    _sessionId: SessionId,
-    _commandId: CommandId,
-    _dismissal: {
+  dismissAsLead: Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    commandId: CommandId,
+    dismissal: {
       readonly vulnerabilityId: VulnerabilityId;
       readonly reason: DismissalReason;
       readonly note: string;
     }
-  ) =>
-    Effect.flatMap(vulnerabilities.agent(_sessionId), () =>
-      Effect.fail(notYetAvailable("A Lead dismissing a Vulnerability"))
-    ),
+  ) {
+    const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
+
+    const book = yield* vulnerabilities.command({
+      workspaceId,
+      caller,
+      commandId,
+      command: VulnerabilityCommand.Dismiss({
+        vulnerabilityId: dismissal.vulnerabilityId,
+        reason: dismissal.reason,
+        note: dismissal.note,
+      }),
+    });
+
+    return resolveVulnerability(book, dismissal.vulnerabilityId) ?? null;
+  }),
   /**
    * ADR 0146: a fix or a dismissal proposal on `home`, a record of another book. Answers every
    * book as the session reads them; a confined session is refused before anything is sent.

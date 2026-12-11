@@ -1,0 +1,365 @@
+/**
+ * A Lead's dismissal through the real `vulnerability_dismiss` tool, service and store (ADR 0146):
+ * the commit alone binds the caller to a Lead seat, whatever the call says.
+ */
+import { describe, expect, test } from "bun:test";
+import { leadDismissalsIn } from "../constellation/loop/leadDismissals.ts";
+import { stated } from "../mcp/tools/outcomes.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  Actor,
+  CommandId,
+  Constellation,
+  ConstellationId,
+  ConstellationResult,
+  DomainEvent,
+  LeadActor,
+  SessionId,
+  SetConstellationStateAction,
+  SweepId,
+  VULNERABILITY_VIEW_META,
+  VulnerabilityId,
+  Workspace,
+} from "@polaris/protocol";
+import { Effect, Predicate, Schema } from "effect";
+import { graphData } from "../constellation/data.ts";
+import { CID, dispatched, LEAD, WS } from "../engine/constellation.testing.ts";
+import { sessionVulnerabilityTools, unavailableSessions } from "../mcp/sessions/index.ts";
+import { idempotency } from "../mcp/tools/idempotency.ts";
+import { leadDismissTool } from "../mcp/tools/vulnerabilityDismiss.ts";
+import { EventStore } from "../store/EventStore.ts";
+import { resolveVulnerability } from "../store/vulnerabilities.ts";
+import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { Vulnerabilities } from "./service.ts";
+import { AT, finish, fixtureSession, layerAt, record, start } from "./service.testing.ts";
+
+/** `dispatched()`'s worker: its Attempt covers the Sweeps it runs. */
+const WORKER = SessionId.make("worker");
+
+const OUTSIDER = SessionId.make("outsider");
+
+const NAVIGATOR = SessionId.make("navigator");
+
+const NEXT_LEAD = SessionId.make("next-lead");
+
+const OTHER_LEAD = SessionId.make("other-lead");
+
+const OTHER = ConstellationId.make("c-other");
+
+const V1 = VulnerabilityId.make("V-1");
+
+const V2 = VulnerabilityId.make("V-2");
+
+const ours = new Constellation({ ...graphData(dispatched().graph), navigatorSessionId: NAVIGATOR });
+
+const theirs = new Constellation({
+  ...graphData(dispatched().graph),
+  id: OTHER,
+  leadSessionId: OTHER_LEAD,
+  attempts: [],
+});
+
+const commit = (events: ReadonlyArray<DomainEvent>) =>
+  EventStore.use((store) =>
+    store.commit({ commandId: null, decide: () => Effect.succeed(events) })
+  );
+
+const seeded = Effect.gen(function* () {
+  yield* commit([
+    DomainEvent.cases.WorkspaceRegistered.make({
+      workspace: new Workspace({
+        id: WS,
+        path: "/code/ws",
+        name: "ws",
+        isGitRepo: false,
+        worktreeRoot: "/code/ws.worktrees",
+        hidden: false,
+        registeredAt: AT,
+      }),
+    }),
+    ...[LEAD, WORKER, OUTSIDER, NAVIGATOR, NEXT_LEAD, OTHER_LEAD].map((id) =>
+      DomainEvent.cases.SessionCreated.make({
+        session: fixtureSession(id, WS, "claude", "claude-opus-5-5"),
+      })
+    ),
+    ...[ours, theirs].map((graph) =>
+      DomainEvent.cases.ConstellationStarted.make({
+        constellationId: graph.id,
+        revision: graph.revision,
+        constellation: graph,
+      })
+    ),
+  ]);
+  // V-1: our worker's Sweep found it. V-2: a session outside every Constellation did.
+  yield* start(WORKER);
+  yield* record(WORKER, "SQL injection in the search route");
+  yield* finish(WORKER);
+  yield* start(OUTSIDER);
+  yield* record(OUTSIDER, "Path traversal in the export route", "src/api/export.ts");
+  yield* finish(OUTSIDER);
+});
+
+const textOf = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ text: Schema.String })));
+
+/** A world where `as(session)` calls the real tool as that session; `stored(id)` reads the log's fold. */
+const world = <A>(
+  use: (w: {
+    readonly as: (
+      sessionId: SessionId,
+      id?: VulnerabilityId,
+      requestId?: string
+    ) => Promise<{ readonly error: boolean; readonly text: string; readonly view: unknown }>;
+    readonly stored: (
+      id: VulnerabilityId
+    ) => Effect.Effect<ReturnType<typeof resolveVulnerability>, never, EventStore>;
+  }) => Effect.Effect<A, unknown, EventStore | Vulnerabilities>,
+  at = ":memory:",
+  seed = true
+) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      if (seed) yield* seeded;
+      const service = yield* Vulnerabilities;
+
+      const sessions = {
+        ...unavailableSessions,
+        vulnerabilities: sessionVulnerabilityTools(service),
+      };
+
+      return yield* use({
+        as: async (sessionId, id = V1, requestId) => {
+          const tool = leadDismissTool({ sessionId, ids: idempotency() }, sessions);
+
+          const input = { id, reason: "false-positive", note: "The driver binds the term." };
+
+          const result = await tool.call(
+            requestId === undefined ? input : Object.assign({ requestId }, input)
+          );
+
+          return {
+            error: result.isError === true,
+            text: textOf(result.content)
+              .map((part) => part.text)
+              .join("\n"),
+            view: result._meta?.[VULNERABILITY_VIEW_META],
+          };
+        },
+        stored: (id) =>
+          EventStore.use((store) =>
+            Effect.map(store.model, (model) =>
+              resolveVulnerability(model.vulnerabilities!.get(WS)!, id)
+            )
+          ),
+      });
+    }).pipe(Effect.provide(layerAt(at)))
+  );
+
+const userReopens = (id: VulnerabilityId) =>
+  Vulnerabilities.use((service) =>
+    service.command({
+      workspaceId: WS,
+      caller: VulnerabilityCaller.User({ actor: Actor.cases.Client.make({}) }),
+      commandId: CommandId.make(`reopen-${id}`),
+      command: VulnerabilityCommand.Reopen({ vulnerabilityId: id }),
+    })
+  );
+
+describe("the bound Lead dismisses its own Constellation's record", () => {
+  test("recorded and said back as the Lead's, stamped with its session, Harness and Model", () =>
+    world(({ as, stored }) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() => as(LEAD));
+
+        expect(result.error).toBe(false);
+        expect(result.text).toStartWith(`V-1: Dismissed by the Lead of ${CID} (claude · `);
+        expect(result.text).toContain(
+          "), not the user as False positive: The driver binds the term."
+        );
+        expect(result.text).toContain("only the user can dismiss it again");
+        expect(Predicate.isTagged(result.view, "LeadDismissed")).toBe(true);
+        expect(result.view).toMatchObject({ note: "The driver binds the term." });
+
+        const v1 = yield* stored(V1);
+
+        expect(v1?.status).toBe("dismissed");
+        expect(v1?.dismissal?.lead?.lead).toMatchObject({
+          constellationId: CID,
+          sessionId: LEAD,
+          harness: "claude",
+          model: "claude-opus-5-5",
+        });
+      })
+    ));
+});
+
+describe("every other caller is refused, and nothing changes", () => {
+  test.each([
+    ["its worker, though the record is its own find", WORKER, V1, "E-LEAD-ONLY"],
+    ["its Navigator", NAVIGATOR, V1, "E-LEAD-ONLY"],
+    ["a session outside every Constellation", OUTSIDER, V1, "E-LEAD-ONLY"],
+    ["another Constellation's Lead", OTHER_LEAD, V1, "E-LEAD-SCOPE"],
+    ["the Lead, on a record no Sweep of its Constellation found", LEAD, V2, "E-LEAD-SCOPE"],
+  ] as const)("%s", (_name, session, id, code) =>
+    world(({ as, stored }) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() => as(session, id));
+
+        expect(result.error).toBe(true);
+        expect(result.text).toContain(code);
+        // The Clients render a refusal from its view (ADR 0123).
+        expect(Predicate.isTagged(result.view, "Refused")).toBe(true);
+        expect((yield* stored(id))?.status).toBe("open");
+      })
+    )
+  );
+
+  test("a former Lead, once it has handed over; its successor may", () =>
+    world(({ as, stored }) =>
+      Effect.gen(function* () {
+        yield* commit([
+          DomainEvent.cases.LeadChanged.make({
+            constellationId: CID,
+            revision: ours.revision + 1,
+            from: LEAD,
+            to: NEXT_LEAD,
+            summary: "Handing over.",
+            requestId: null,
+          }),
+        ]);
+
+        expect((yield* Effect.promise(() => as(LEAD))).text).toContain("E-LEAD-ONLY");
+        expect((yield* stored(V1))?.status).toBe("open");
+        expect((yield* Effect.promise(() => as(NEXT_LEAD))).error).toBe(false);
+      })
+    ));
+
+  test.each(["completed", "archived"] as const)("the Lead of a %s Constellation", (state) =>
+    world(({ as }) =>
+      Effect.gen(function* () {
+        yield* commit([
+          DomainEvent.cases.ConstellationStateChanged.make({
+            constellationId: CID,
+            revision: ours.revision + 1,
+            state,
+          }),
+        ]);
+
+        expect((yield* Effect.promise(() => as(LEAD))).text).toContain("E-LEAD-ONLY");
+      })
+    )
+  );
+});
+
+describe("the user's reopen ends the Lead's authority", () => {
+  test("a replay of the same call acts once, and a new call is refused", () =>
+    world(({ as, stored }) =>
+      Effect.gen(function* () {
+        expect((yield* Effect.promise(() => as(LEAD, V1, "dismiss-1"))).error).toBe(false);
+        yield* userReopens(V1);
+
+        const replayed = yield* Effect.promise(() => as(LEAD, V1, "dismiss-1"));
+
+        expect(replayed.error).toBe(true);
+        expect((yield* stored(V1))?.status).toBe("open");
+
+        const again = yield* Effect.promise(() => as(LEAD, V1, "dismiss-2"));
+
+        expect(again.text).toContain("E-USER-REOPENED");
+        expect((yield* stored(V1))?.reopenedByUser).toBe(true);
+      })
+    ));
+});
+
+test("the user's reopen still binds the Lead after the Daemon restarts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lead-dismissal-"));
+  const at = join(dir, "state.sqlite");
+
+  try {
+    await world(
+      ({ as }) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => as(LEAD, V1));
+          yield* userReopens(V1);
+        }),
+      at
+    );
+
+    await world(
+      ({ as, stored }) =>
+        Effect.gen(function* () {
+          const v = yield* stored(V1);
+
+          expect(v?.reopenedByUser).toBe(true);
+          expect(v?.lastLeadDismissal).toMatchObject({
+            note: "The driver binds the term.",
+            dismissal: { lead: { sessionId: LEAD } },
+          });
+          expect(v?.lastLeadDismissal?.reopenedAt).not.toBeNull();
+          expect((yield* Effect.promise(() => as(LEAD, V1))).text).toContain("E-USER-REOPENED");
+        }),
+      at,
+      false
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the Constellation's completion lists a Lead dismissal made outside any Loop, reopened or not", () =>
+  world(({ as }) =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => as(LEAD, V1));
+      yield* userReopens(V1);
+
+      const entries = yield* EventStore.use((store) =>
+        Effect.map(store.model, leadDismissalsIn(CID))
+      );
+
+      const completed = stated(
+        new ConstellationResult({ summary: "", next: "", revision: 1, sequence: null }),
+        SetConstellationStateAction.cases.Complete.make({}),
+        entries
+      );
+
+      expect(completed.summary).toContain(
+        "Dismissed by the lead, not the user: V-1 (High, False positive, reopened by the user, counted again): "
+      );
+      expect(completed.summary).toContain("The driver binds the term.");
+      expect(
+        yield* EventStore.use((store) => Effect.map(store.model, leadDismissalsIn(OTHER)))
+      ).toEqual([]);
+    })
+  ));
+
+test("a request that already calls itself a Lead is refused before anything is decided", () =>
+  world(({ stored }) =>
+    Effect.gen(function* () {
+      const forged = VulnerabilityCaller.Lead({
+        seats: [
+          {
+            lead: new LeadActor({
+              constellationId: CID,
+              sessionId: WORKER,
+              harness: "claude",
+              model: null,
+            }),
+            sweeps: new Set([SweepId.make("S-1"), SweepId.make("S-2")]),
+          },
+        ],
+      });
+
+      const refused = yield* Vulnerabilities.use((service) =>
+        service.command({
+          workspaceId: WS,
+          caller: forged,
+          commandId: CommandId.make("forged"),
+          command: VulnerabilityCommand.Merge({ from: V1, into: V2 }),
+        })
+      ).pipe(Effect.flip);
+
+      expect(refused).toMatchObject({ code: "E-LEAD-ONLY" });
+      expect((yield* stored(V1))?.mergedInto).toBeNull();
+    })
+  ));

@@ -1,10 +1,15 @@
 /** What a Loop check reads on this Host: the lead branch's checkout and the Vulnerabilities. */
-import type { Constellation, TaskId } from "@polaris/protocol";
+import {
+  type Constellation,
+  leadDismissalsOf,
+  leadDismissedReading,
+  type TaskId,
+} from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { gitText } from "../../git/git.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import type { ReadModel } from "../../store/model.ts";
-import { emptyBook, listed } from "../../store/vulnerabilities.ts";
+import { emptyBook, listed, type VulnerabilityBook } from "../../store/vulnerabilities.ts";
 import { loopBaseline, loopCountBasis } from "../../vulnerabilities/baseline.ts";
 import { loopAttribution } from "../../vulnerabilities/loopAttribution.ts";
 import {
@@ -15,7 +20,17 @@ import {
   sameCheckout,
 } from "../../vulnerabilities/scope.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
-import { countOpen, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
+import { countOpen, type CountReading, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
+
+/** The count with every Lead dismissal of the Loop beside it (ADR 0146). */
+const withDismissals = (
+  reading: CountReading,
+  book: VulnerabilityBook,
+  graph: Constellation
+): CountReading => ({
+  ...reading,
+  ...leadDismissedReading(leadDismissalsOf(listed(book), graph.id)),
+});
 
 const source = (model: ReadModel, requested: Constellation, taskId: TaskId) => {
   const graph = model.constellations.get(requested.id)?.graph ?? requested;
@@ -74,14 +89,18 @@ export const loopChecksLayer = Layer.effect(
           ) {
             const latest = source(after, requested, taskId);
 
-            return countOpen(
-              listed(latest.book).map(({ id, severity, status }) => ({ id, severity, status })),
-              of,
-              latest.graph === graph ? basis : loopCountBasis(loopBaseline(latest.graph, taskId))
+            return withDismissals(
+              countOpen(
+                listed(latest.book).map(({ id, severity, status }) => ({ id, severity, status })),
+                of,
+                latest.graph === graph ? basis : loopCountBasis(loopBaseline(latest.graph, taskId))
+              ),
+              latest.book,
+              latest.graph
             );
           }
 
-          return countOpen(records, of, basis);
+          return withDismissals(countOpen(records, of, basis), book, graph);
         }),
       timeoutMs: LOOP_CHECK_TIMEOUT_MS,
     };

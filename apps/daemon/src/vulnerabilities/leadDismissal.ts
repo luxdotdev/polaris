@@ -1,28 +1,181 @@
 /**
- * A Lead's own dismissal (ADR 0146, ENG-1623): who the Daemon binds to a Lead seat, and which
- * records that Lead may dismiss. Stubs: ENG-1623 fills them in.
+ * A Lead's own dismissal (ADR 0146, ENG-1623): which Lead seats the Daemon binds a session to,
+ * and which Sweeps it attributes to each seat's Constellation. Read inside the commit only.
  */
-import type { LeadActor, SessionId, Vulnerability, VulnerabilityRefused } from "@polaris/protocol";
+import {
+  BOOK_REFUSALS,
+  bookKeyOfSweep,
+  canonicalModel,
+  type Constellation,
+  LeadActor,
+  type SessionId,
+  type Sweep,
+  type SweepId,
+  type Vulnerability,
+  type VulnerabilityId,
+  VulnerabilityRefused,
+  type WorkspaceId,
+} from "@polaris/protocol";
 import { Effect } from "effect";
+import { sameBook } from "@polaris/protocol";
 import type { ReadModel } from "../store/model.ts";
-import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
-import { notYetAvailable } from "./refusals.ts";
+import { resolveVulnerability, type VulnerabilityBook } from "../store/vulnerabilities.ts";
+import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 
-type Refused<A> = Effect.Effect<A, VulnerabilityRefused>;
+const CLOSED: ReadonlySet<Constellation["state"]> = new Set(["completed", "archived"]);
 
-const unavailable = () => notYetAvailable("A Lead dismissing a Vulnerability");
+const PROPOSE =
+  "Propose it with vulnerability_record { id, proposeDismissal: { reason, note } }; the Lead or the user decides.";
+
+/** The session's stamp on this Constellation: a pair, a Loop origin, or an Attempt covering it. */
+const stampedBy = (graph: Constellation, sweep: Sweep) =>
+  sweep.pairing?.constellationId === graph.id ||
+  sweep.loopOrigin?.constellationId === graph.id ||
+  graph.attempts.some(
+    (attempt) =>
+      attempt.sessionId === sweep.sessionId &&
+      attempt.startedAt <= sweep.startedAt &&
+      (attempt.endedAt == null || sweep.startedAt <= attempt.endedAt)
+  );
+
+/** The Sweeps of `book` the Daemon attributes to `graph` by its own stamps. */
+export const constellationSweeps = (
+  graph: Constellation,
+  book: VulnerabilityBook
+): ReadonlySet<SweepId> =>
+  new Set(
+    [...book.sweeps.values()].flatMap((sweep) =>
+      sweep.workspaceId === graph.workspaceId && stampedBy(graph, sweep) ? [sweep.id] : []
+    )
+  );
 
 /**
- * The Lead seat `sessionId` holds now, from the Constellations in `model` alone: `E-LEAD-ONLY`
- * for any other session. Call it inside the commit's decide, never from a tool's input.
+ * The open Lead seats `sessionId` holds now in `workspaceId`, from `model` alone: `E-LEAD-ONLY`
+ * for a session that holds none. Never from a tool's input or a Turn's text.
  */
-export const leadOf = (_model: ReadModel, _sessionId: SessionId): Refused<LeadActor> =>
-  Effect.fail(unavailable());
+export const leadOf = (
+  model: ReadModel,
+  sessionId: SessionId,
+  workspaceId: WorkspaceId,
+  book: VulnerabilityBook
+): Effect.Effect<ReadonlyArray<LeadSeat>, VulnerabilityRefused> => {
+  const session = model.sessions.get(sessionId)?.session;
 
-/** `E-LEAD-SCOPE`, `E-USER-REOPENED` or `E-NOT-OPEN` unless `lead` may dismiss `vulnerability`. */
-export const leadMayDismiss = (
-  _model: ReadModel,
-  _book: VulnerabilityBook,
-  _lead: LeadActor,
-  _vulnerability: Vulnerability
-): Refused<void> => Effect.fail(unavailable());
+  const graphs = [...model.constellations.values()].flatMap(({ graph }) =>
+    graph.leadSessionId === sessionId && !CLOSED.has(graph.state) ? [graph] : []
+  );
+
+  const here = graphs.filter((graph) => graph.workspaceId === workspaceId);
+
+  if (session === undefined || graphs.length === 0)
+    return Effect.fail(
+      new VulnerabilityRefused({
+        code: BOOK_REFUSALS.leadOnly,
+        message: "Only the Lead of an open Constellation dismisses a Vulnerability on its own",
+        fix: PROPOSE,
+      })
+    );
+
+  if (here.length === 0)
+    return Effect.fail(
+      new VulnerabilityRefused({
+        code: BOOK_REFUSALS.leadScope,
+        message: "The Constellations you lead are in another Workspace",
+        fix: "A Lead dismisses only what its own Constellation's Sweeps found. Leave it Open.",
+      })
+    );
+
+  return Effect.succeed(
+    here.map((graph) => ({
+      lead: new LeadActor({
+        constellationId: graph.id,
+        sessionId,
+        harness: session.harness,
+        // As `agent` stamps a fix: an alias or default counts as unknown (ENG-1099).
+        model: canonicalModel(session.model) === null ? null : session.model,
+      }),
+      sweeps: constellationSweeps(graph, book),
+    }))
+  );
+};
+
+/** A request that arrives already calling itself a Lead: the commit alone binds one. */
+export const leadOutsideCommit = () =>
+  new VulnerabilityRefused({
+    code: BOOK_REFUSALS.leadOnly,
+    message: "A Lead is bound inside the commit, never by the request",
+    fix: "Send it as the calling agent session; the Daemon decides whether it holds a Lead seat.",
+  });
+
+/**
+ * An agent's `Dismiss`, as the commit decides it: the caller becomes the Lead seats the
+ * session holds now, decided against the whole Workspace's book. Undefined for anything else.
+ */
+export const asLead = (
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  caller: VulnerabilityCaller,
+  command: VulnerabilityCommand,
+  book: VulnerabilityBook
+) =>
+  VulnerabilityCaller.$is("Agent")(caller) && VulnerabilityCommand.$is("Dismiss")(command)
+    ? Effect.map(leadOf(model, caller.sessionId, workspaceId, book), (seats) => ({
+        caller: VulnerabilityCaller.Lead({ seats }),
+        book,
+      }))
+    : Effect.succeed(undefined);
+
+/**
+ * `v`'s home book within the Workspace's `book`: its oldest credited Sweep's checkout, with every
+ * Sweep of that checkout and the records they found. A Lead's dismissal is budgeted against it.
+ */
+export const homeBook = (book: VulnerabilityBook, v: Vulnerability): VulnerabilityBook => {
+  const oldest = v.credits
+    .flatMap((credit) => book.sweeps.get(credit.sweepId) ?? [])
+    .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))[0];
+
+  const key = oldest === undefined ? undefined : bookKeyOfSweep(oldest);
+
+  const sweeps = new Map(
+    [...book.sweeps].filter(
+      ([, sweep]) => key === undefined || sameBook(bookKeyOfSweep(sweep), key)
+    )
+  );
+
+  return {
+    sweeps,
+    vulnerabilities: new Map(
+      [...book.vulnerabilities].filter(
+        ([id, other]) => id === v.id || other.credits.some((credit) => sweeps.has(credit.sweepId))
+      )
+    ),
+  };
+};
+
+/**
+ * What a command answers once committed. Only the Lead's own dismissal reaches past the caller's
+ * checkout, and then only by the record it dismissed: never the rest of the Workspace.
+ */
+export const answerOf = (
+  caller: VulnerabilityCaller,
+  command: VulnerabilityCommand,
+  all: VulnerabilityBook,
+  scoped: VulnerabilityBook
+): VulnerabilityBook => {
+  if (!VulnerabilityCaller.$is("Agent")(caller) || !VulnerabilityCommand.$is("Dismiss")(command))
+    return scoped;
+  const id: VulnerabilityId = command.vulnerabilityId;
+  const record = resolveVulnerability(all, id);
+
+  if (record?.dismissal?.lead?.lead.sessionId !== caller.sessionId) return scoped;
+  const named = all.vulnerabilities.get(id);
+
+  return {
+    sweeps: scoped.sweeps,
+    vulnerabilities: new Map([
+      ...scoped.vulnerabilities,
+      ...(named === undefined ? [] : [[id, named] as const]),
+      [record.id, record],
+    ]),
+  };
+};

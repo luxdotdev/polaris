@@ -45,6 +45,7 @@ import {
   stampWrittenFrom,
 } from "./crossBookCommand.ts";
 import { decide } from "./decider.ts";
+import { answerOf, asLead, leadOutsideCommit } from "./leadDismissal.ts";
 import { importOutcome, loadImport } from "./import/index.ts";
 import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
@@ -194,6 +195,9 @@ export const VulnerabilitiesLive = Layer.effect(
 
     const command = Effect.fnUntraced(function* (request: VulnerabilityRequest) {
       const { workspaceId } = request;
+
+      // ADR 0146: a Lead caller exists only inside the commit (`asLead`), never as a request's.
+      if (VulnerabilityCaller.$is("Lead")(request.caller)) return yield* leadOutsideCommit();
       const sessionId = callerSession(request.caller);
       const snapshot = yield* store.model;
       const preExisting = yield* classification(snapshot, request, sessionId);
@@ -247,25 +251,29 @@ export const VulnerabilitiesLive = Layer.effect(
               sessionId === null ? null : visibilitySession(model, sessionId)
             );
 
-            const projection = VulnerabilityCommand.$is("StartSweep")(request.command)
-              ? undefined
-              : paired.visibility.sides.length === 0
-                ? "projection" in aimed
-                  ? aimed.projection
-                  : undefined
-                : yield* pairBook(
-                    store,
-                    paired.visibility,
-                    scoped,
-                    all.sweeps,
-                    workspaceId,
-                    model.sequence,
-                    staged
-                  );
+            // ADR 0146: an agent's Dismiss is a Lead's, bound to its seats here, under the lock.
+            const lead = yield* asLead(model, workspaceId, request.caller, request.command, all);
+
+            const projection =
+              lead !== undefined || VulnerabilityCommand.$is("StartSweep")(request.command)
+                ? undefined
+                : paired.visibility.sides.length === 0
+                  ? "projection" in aimed
+                    ? aimed.projection
+                    : undefined
+                  : yield* pairBook(
+                      store,
+                      paired.visibility,
+                      scoped,
+                      all.sweeps,
+                      workspaceId,
+                      model.sequence,
+                      staged
+                    );
 
             const decided = yield* decide(
               {
-                book: scoped,
+                book: lead?.book ?? scoped,
                 projection,
                 workspaceId,
                 ...checkout,
@@ -279,7 +287,7 @@ export const VulnerabilitiesLive = Layer.effect(
                   vulnerability: all.vulnerabilities.size + 1,
                 },
                 preExisting,
-                caller: request.caller,
+                caller: lead?.caller ?? request.caller,
                 at,
                 paired,
               },
@@ -311,7 +319,9 @@ export const VulnerabilitiesLive = Layer.effect(
         Duplicate: () => store.model,
       });
 
-      return (yield* target(current)).scoped;
+      const after = yield* target(current);
+
+      return answerOf(request.caller, request.command, after.all, after.scoped);
     });
 
     const agent = Effect.fnUntraced(function* (sessionId: SessionId) {
@@ -437,6 +447,7 @@ export const VulnerabilitiesLive = Layer.effect(
       });
 
     const importReport = Effect.fnUntraced(function* (request: ImportRequest) {
+      if (VulnerabilityCaller.$is("Lead")(request.caller)) return yield* leadOutsideCommit();
       const model = yield* store.model;
       const workspace = model.workspaces.get(request.workspaceId);
 

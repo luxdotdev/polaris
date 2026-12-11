@@ -260,7 +260,8 @@ export const constellationTools = (
         resolve,
         status,
         startTarget(binding, commands, started),
-        leadLogbookTools(binding, commands, define, submit)
+        leadLogbookTools(binding, commands, define, submit),
+        commands.leadDismissals
       ),
       readWorkerTool(binding, commands, resolve, sessions),
       ...usageSnapshotTools(commands),
