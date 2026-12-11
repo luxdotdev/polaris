@@ -58,11 +58,15 @@ describe("the '+n' list (20-2)", () => {
       { type: "requests", more: 1 },
     ];
 
-    const lists = [initialTransition(listMachine)[0]];
+    let list = initialTransition(listMachine)[0];
+    const lists = [list];
 
-    for (const e of steps) lists.push(transition(listMachine, lists.at(-1) ?? lists[0], e)[0]);
+    for (const e of steps) {
+      list = transition(listMachine, list, e)[0];
+      lists.push(list);
+    }
 
-    expect(lists.map((list) => viewOf(2, list.value)?.opened)).toEqual([
+    expect(lists.map((each) => viewOf(2, each.value)?.opened)).toEqual([
       false,
       false,
       true,
