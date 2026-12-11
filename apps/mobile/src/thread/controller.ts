@@ -184,25 +184,33 @@ export const openThread = (
   const inFlight = new Map<string, Promise<ThreadFailure | null>>();
   /** Per action, the command whose outcome is unknown and the id a retry of it reuses. */
   const retained = new Map<string, { readonly command: string; readonly id: CommandId }>();
+  /** A follow-up whose answer was lost, and the id it went under. */
+  const heldFollowUps = new WeakMap<FollowUp, CommandId>();
 
   /**
    * Sends one command per action (`slot`) at a time; answers how it failed, or
-   * null. A retry after a dropped connection reuses the command's id.
+   * null. A retry after a dropped connection reuses the command's id, or goes under `given`.
    */
-  const dispatch = (slot: string, command: Command): Promise<ThreadFailure | null> => {
+  const dispatch = (
+    slot: string,
+    command: Command,
+    given?: CommandId
+  ): Promise<ThreadFailure | null> => {
     const held = inFlight.get(slot);
 
     if (held !== undefined) return held;
     const key = JSON.stringify(command);
     const kept = retained.get(slot);
-    const id = kept?.command === key ? kept.id : newCommandId();
-    retained.set(slot, { command: key, id });
+    const id = given ?? (kept?.command === key ? kept.id : newCommandId());
+
+    if (given === undefined) retained.set(slot, { command: key, id });
 
     const sent = Effect.runPromise(
       source.dispatch(command, id).pipe(
         Effect.match({
           onFailure: (error) => {
-            if (error.ambiguous !== true) retained.delete(slot);
+            // A refused retry says nothing of the try whose answer was lost: its id stays.
+            if (error.ambiguous !== true && kept?.id !== id) retained.delete(slot);
 
             return error;
           },
@@ -226,15 +234,13 @@ export const openThread = (
     return sent;
   };
 
+  /** Why a dispatch failed, as the user reads it. */
+  const answerOf = (error: ThreadFailure) =>
+    error.ambiguous === true ? lostAnswer(options.hostName) : error.message;
+
   /** `dispatch`, answering why it failed as the user reads it. */
   const send = (slot: string, command: Command): Promise<string | null> =>
-    dispatch(slot, command).then((error) =>
-      error === null
-        ? null
-        : error.ambiguous === true
-          ? lostAnswer(options.hostName)
-          : error.message
-    );
+    dispatch(slot, command).then((error) => (error === null ? null : answerOf(error)));
 
   const drafts: DraftSync = makeDraftSync({
     delayMs: options.draftDelayMs ?? DRAFT_SAVE_DELAY_MS,
@@ -277,8 +283,14 @@ export const openThread = (
     followUpTurns = fold.session.turnCount;
     followingUp = true;
     set({ queued: state.queued.slice(1) });
-    void send("follow-up", followUpCommand(sessionId, next)).then((error) => {
+    const id = heldFollowUps.get(next) ?? newCommandId();
+
+    void dispatch("follow-up", followUpCommand(sessionId, next), id).then((failure) => {
       followingUp = false;
+
+      // The Host may hold it: every later try goes under this id, whatever else goes meanwhile.
+      if (failure?.ambiguous === true) heldFollowUps.set(next, id);
+      const error = failure === null ? null : answerOf(failure);
 
       if (error === null) {
         set({});
@@ -386,7 +398,7 @@ export const openThread = (
   const dispatchSend = async (entry: Pick<OutgoingSend, "id" | "command">) => {
     // A follow-up queued meanwhile waits for this Turn, not the one before it.
     followUpTurns = outbox.baselineOf(entry.id);
-    const failure = await dispatch(`send:${entry.id}`, entry.command);
+    const failure = await dispatch(`send:${entry.id}`, entry.command, outbox.commandIdOf(entry.id));
 
     if (failure !== null) followUpTurns = null;
 

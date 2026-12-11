@@ -1,14 +1,19 @@
 import { describe, expect, test } from "bun:test";
+import { CommandId } from "@polaris/protocol";
 import { renderEach, walkMachine } from "@polaris/view-state/testing";
 import { type SendEvent, sendMachine } from "./sendMachine.ts";
 import { sendStatusOf } from "./sends.ts";
 
 const COUNTS = [0, 1, 2];
 
+const FIRST = CommandId.make("c-1");
+
+const FRESH = CommandId.make("c-2");
+
 const EVENTS: ReadonlyArray<SendEvent> = [
   ...COUNTS.flatMap((baseline) => [
-    { type: "send" as const, baseline, away: false },
-    { type: "send" as const, baseline, away: true },
+    { type: "send" as const, baseline, away: false, commandId: FIRST },
+    { type: "send" as const, baseline, away: true, commandId: FIRST },
   ]),
   { type: "away" },
   { type: "back" },
@@ -21,8 +26,8 @@ const EVENTS: ReadonlyArray<SendEvent> = [
     { type: "turns" as const, count, own: false },
   ]),
   ...COUNTS.flatMap((turnCount) => [
-    { type: "again" as const, turnCount, away: false },
-    { type: "again" as const, turnCount, away: true },
+    { type: "again" as const, turnCount, away: false, commandId: FRESH },
+    { type: "again" as const, turnCount, away: true, commandId: FRESH },
   ]),
 ];
 
@@ -104,5 +109,29 @@ describe("a sent Turn's machine (20-6)", () => {
     }
 
     expect(new Set(again.map((edge) => edge.state.value))).toEqual(new Set(["refused", "lost"]));
+  });
+
+  test("once an answer is lost, no step gives the send another id: a refused retry keeps it", () => {
+    const held = moves.filter((edge) => edge.state.context.held);
+    const refusedRetries = held.filter((edge) => edge.event.type === "refused");
+
+    expect(refusedRetries.length).toBeGreaterThan(0);
+    expect(refusedRetries.map((edge) => edge.nextState.value)).not.toContain("refused");
+
+    const renamed = held.filter(
+      (edge) => edge.nextState.context.commandId !== edge.state.context.commandId
+    );
+
+    expect(renamed.map((edge) => [edge.state.value, edge.event.type])).toEqual([]);
+    expect(held.filter((edge) => !edge.nextState.context.held)).toEqual([]);
+  });
+
+  test("Send again after a refusal the Host never applied takes a fresh id", () => {
+    const retries = moves.filter(
+      (edge) => edge.state.value === "refused" && edge.event.type === "again"
+    );
+
+    expect(retries.length).toBeGreaterThan(0);
+    expect(retries.filter((edge) => edge.nextState.context.commandId !== FRESH)).toEqual([]);
   });
 });

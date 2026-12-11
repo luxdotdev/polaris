@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { Effect, Predicate } from "effect";
-import { type ThreadController, type ThreadState, openThread } from "./controller.ts";
+import { lostAnswer, type ThreadController, type ThreadState, openThread } from "./controller.ts";
 import {
+  ended,
   type FakeHost,
   makeFakeHost,
   sessionId,
   snapshot,
   started,
+  stateChanged,
   turn,
 } from "./daemon.testing.ts";
 import { daemonThreadSource } from "./source.ts";
@@ -101,6 +103,26 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
       })
     ));
 
+  test("a refused retry keeps the lost send's id: the next Send again reuses it", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const lost = yield* lose(host, thread);
+
+        // The retry is refused: the Host may still hold the first try under its id.
+        host.refuseNext("busy");
+        thread.sendAgain(lost.id);
+        yield* until(thread, (s) => s.sends[0]?.error === "busy");
+
+        // Another message lands and its Turn starts before the user tries once more.
+        yield* host.push(started(2, turn(1, { status: "working", endedAt: null, prompt: "lint" })));
+        yield* until(thread, (s) => s.fold?.session.turnCount === 2);
+        thread.sendAgain(lost.id);
+        yield* settle;
+
+        expect(host.commandIds).toEqual([host.commandIds[0]!, host.commandIds[0]!]);
+      })
+    ));
+
   test("a Turn that starts before the send's answer shows once, not again as a bubble", () =>
     withThread((host, thread) =>
       Effect.gen(function* () {
@@ -163,6 +185,35 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
         expect(
           host.commands.filter((c) => Predicate.isTagged(c, "SendTurn")).map((c) => c.prompt)
         ).toEqual(["run the tests", "then lint"]);
+      })
+    ));
+});
+
+describe("a follow-up whose answer was lost (20-6)", () => {
+  test("a follow-up whose answer was lost goes under its id again, even after a refused retry", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        yield* host.push(
+          snapshot([{ turn: turn(0) }, { turn: turn(1, { status: "working", endedAt: null }) }], {
+            state: "working",
+          })
+        );
+        yield* until(thread, (s) => s.fold !== null);
+        thread.type("then lint");
+        thread.queue();
+        host.dropNextAnswer();
+        yield* host.push(ended(2, turn(1)));
+        yield* host.push(stateChanged(3, "idle"));
+        yield* until(thread, (s) => s.error === lostAnswer("lucas-rpi"));
+
+        // The Host may hold it; its retry is refused, and the next one must still reuse its id.
+        host.refuseNext("busy");
+        yield* host.push(stateChanged(4, "idle"));
+        yield* until(thread, (s) => s.error === "busy");
+        yield* host.push(stateChanged(5, "idle"));
+        yield* until(thread, (s) => s.queued.length === 0 && host.commandIds.length === 2);
+
+        expect(host.commandIds[1]).toBe(host.commandIds[0]);
       })
     ));
 });
