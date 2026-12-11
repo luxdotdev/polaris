@@ -17,7 +17,6 @@ import {
   moonsOf,
   type RowFit,
   type RowParts,
-  sendDisabled,
   sendPress,
 } from "../composer/controlRow.ts";
 import {
@@ -33,6 +32,7 @@ import { haptics } from "../motion";
 import { useTheme } from "../theme";
 import { CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { type ComposerMode, placeholderFor } from "./composer.ts";
+import { composerViewOf, SendButtonView } from "./composerView.ts";
 import { PendingRequests, type PendingRequestsProps } from "./PendingRequests.tsx";
 import { Diamond } from "./Row.tsx";
 import type { Suggestion } from "./suggestions.ts";
@@ -215,11 +215,19 @@ export const Composer = (props: ComposerProps) => {
   const { mode, text, harness, workingSince, attach = null, voice = null } = props;
   const blocked = mode.kind === "blocked";
   const working = workingSince !== null;
-  const empty = text.trim() === "" || props.attaching === true || props.canSend === false;
-  const stop = working && text.trim() === "";
+
+  const view = composerViewOf({
+    mode: mode.kind,
+    working,
+    text: text.trim() === "" ? "empty" : "filled",
+    attaching: props.attaching === true,
+    canSend: props.canSend !== false,
+    away: props.asOf != null,
+  });
+
+  const stop = SendButtonView.$is("Stop")(view.button);
   const fieldId = usePastedImages(attach, !blocked);
   const moons = moonsOf(props.subagents ?? []);
-  const queue = mode.kind === "steer" && !empty;
 
   const [fit, measure] = useRowFit({
     running: moons.running,
@@ -238,7 +246,7 @@ export const Composer = (props: ComposerProps) => {
           subagents={props.subagents ?? []}
           workingSince={workingSince}
           asOf={props.asOf ?? null}
-          onQueue={queue ? props.onQueue : null}
+          onQueue={view.queue ? props.onQueue : null}
         />
       )}
       {props.head}
@@ -251,7 +259,7 @@ export const Composer = (props: ComposerProps) => {
           onChangeText={props.onChange}
           placeholder={props.placeholder ?? placeholderFor(mode)}
           placeholderTextColor={colours.textFaint}
-          editable={!blocked}
+          editable={view.editable}
           autoFocus={props.autoFocus}
           multiline
           accessibilityLabel="Message"
@@ -269,12 +277,14 @@ export const Composer = (props: ComposerProps) => {
           attach={blocked ? null : attach}
           voice={blocked ? null : voice}
         />
-        <SendButton
-          stop={stop}
-          disabled={sendDisabled({ stop, empty, blocked, away: props.asOf != null })}
-          label={mode.kind === "queue" ? "Queue a follow-up" : "Send"}
-          onPress={send}
-        />
+        {SendButtonView.$match(view.button, {
+          Stop: ({ disabled }) => (
+            <SendButton stop disabled={disabled} label="Send" onPress={send} />
+          ),
+          Send: ({ label, disabled }) => (
+            <SendButton stop={false} disabled={disabled} label={label} onPress={send} />
+          ),
+        })}
       </View>
     </View>
   );
