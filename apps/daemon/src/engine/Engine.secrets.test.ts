@@ -48,6 +48,9 @@ type Env = Engine | EventStore;
 
 const VALUE = "tskey-auth-k3y-never-logged";
 
+/** A path as one shell word: unquoted, bash would eat a Windows path's backslashes. */
+const shellPath = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+
 const dispatch = (command: Command) =>
   Effect.flatMap(Engine, (engine) =>
     engine.dispatch({ commandId: cid(), command, deviceLabel: "test" })
@@ -296,7 +299,7 @@ describe("Secret Requests", () => {
         yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
 
         yield* dispatch(
-          Command.cases.RunShellCommand.make({ sessionId: S, command: `cat ${file}` })
+          Command.cases.RunShellCommand.make({ sessionId: S, command: `cat ${shellPath(file)}` })
         );
         yield* waitUntil(() => loggedPayloads(filename).includes('"origin":"user"'), 10_000);
       })
@@ -365,7 +368,7 @@ describe("Secret Requests", () => {
         yield* dispatch(
           Command.cases.RunShellCommand.make({
             sessionId: S,
-            command: `head -c ${SHELL_OUTPUT_LIMIT * 2 - 10} /dev/zero | tr '\\0' B; cat ${file}`,
+            command: `head -c ${SHELL_OUTPUT_LIMIT * 2 - 10} /dev/zero | tr '\\0' B; cat ${shellPath(file)}`,
           })
         );
         yield* waitUntil(() => userItems() === 2 && harness.turns.length === 3, 10_000);
@@ -382,7 +385,7 @@ describe("Secret Requests", () => {
         yield* dispatch(
           Command.cases.RunShellCommand.make({
             sessionId: S,
-            command: `head -c 12 ${file}; touch ${printed}; sleep 30`,
+            command: `head -c 12 ${shellPath(file)}; touch ${shellPath(printed)}; sleep 30`,
           })
         );
         yield* waitUntil(() => existsSync(printed), 10_000);

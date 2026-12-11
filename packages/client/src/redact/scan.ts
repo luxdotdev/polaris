@@ -74,7 +74,17 @@ export const credential = (text: string, start: number, end: number): Range | un
   return { start, end };
 };
 
-let lineCache = { text: "", from: 0, end: 0 };
+const noLine = { text: "", from: 0, end: 0 };
+
+let lineCache = noLine;
+
+/**
+ * Drop the remembered line. Call it once a text is done: `===` on another text of the same length
+ * compares contents, so a cache kept across calls costs O(n) per ask (ENG-1443).
+ */
+export const forgetLine = () => {
+  lineCache = noLine;
+};
 
 /** The next line break at or after `at`, remembered so repeated asks on one line stay linear. */
 export const lineEnd = (text: string, at: number): number => {

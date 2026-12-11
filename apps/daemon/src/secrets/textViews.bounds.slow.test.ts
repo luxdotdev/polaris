@@ -3,10 +3,13 @@ import { masker } from "../requests/record.ts";
 import { streamRedactor } from "./redaction.ts";
 import { sessionRedaction } from "./sessionRedaction.ts";
 
-const MIB = 1024 * 1024;
+const SIZE = 512 * 1024;
 
-/** Quadratic work on 1 MiB takes minutes; linear work takes well under a second, also under load. */
-const BOUND_MS = 5_000;
+/** Under this a run is timer and GC noise; quadratic work on these sizes takes seconds. */
+const FLOOR_MS = 200;
+
+/** Linear work grows 4× from a quarter of the size to all of it, quadratic 16×; this splits them. */
+const MAX_GROWTH = 8;
 
 const live = sessionRedaction(["sk_live_9fQ2xLmT7vB4cZ81", "4821"])!;
 
@@ -37,27 +40,58 @@ const UNITS = {
   letter: "s",
 };
 
-const elapsed = (run: () => void) => {
-  const started = performance.now();
-  run();
+/** The median time of three runs, each on a freshly built text, so no run reuses another's string. */
+const medianMs = (make: (size: number) => string, size: number, run: (text: string) => void) => {
+  const times = [0, 1, 2].map(() => {
+    const text = make(size);
+    const started = performance.now();
+    run(text);
 
-  return performance.now() - started;
+    return performance.now() - started;
+  });
+
+  return times.sort((a, b) => a - b)[1]!;
 };
 
-test.each(Object.entries(UNITS))(
-  "1 MiB of %s redacts in linear time (V-298)",
-  (_, unit) => {
-    const text = unit.repeat(Math.ceil(MIB / unit.length)).slice(0, MIB);
+/** A ratio, not a budget: a slow or loaded runner slows both sizes alike (ENG-1444). */
+const expectLinear = (make: (size: number) => string, run: (text: string) => void) => {
+  run(make(SIZE / 4));
+
+  const measure = () => {
+    const quarter = medianMs(make, SIZE / 4, run);
+    const full = medianMs(make, SIZE, run);
+
+    return { full, limit: Math.max(MAX_GROWTH * quarter, FLOOR_MS), quarter };
+  };
+
+  // A load spike rarely lands twice; a quadratic fails both.
+  const first = measure();
+  const { full, limit, quarter } = first.full < first.limit ? first : measure();
+
+  expect(
+    full,
+    `${quarter.toFixed(0)} ms at 128 KiB, ${full.toFixed(0)} ms at 512 KiB`
+  ).toBeLessThan(limit);
+};
+
+const VIEWS = {
+  live: (text: string) => live.text(text),
+  send: (text: string) => send.text(text),
+  stream: (text: string) => {
     const stream = streamRedactor(() => live);
 
-    expect(elapsed(() => live.text(text))).toBeLessThan(BOUND_MS);
-    expect(elapsed(() => send.text(text))).toBeLessThan(BOUND_MS);
-    expect(
-      elapsed(() => {
-        for (let at = 0; at < text.length; at += 4096)
-          stream.push(["s"], text.slice(at, at + 4096));
-      })
-    ).toBeLessThan(BOUND_MS);
+    for (let at = 0; at < text.length; at += 4096) stream.push(["s"], text.slice(at, at + 4096));
+  },
+};
+
+test.each(
+  Object.entries(UNITS).flatMap(([name, unit]) =>
+    Object.entries(VIEWS).map(([view, run]) => [name, view, unit, run] as const)
+  )
+)(
+  "%s redacts in linear time in the %s view (V-298)",
+  (_, __, unit, run) => {
+    expectLinear((size) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size), run);
   },
   60_000
 );

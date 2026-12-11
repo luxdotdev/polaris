@@ -4,7 +4,9 @@ import { propTest } from "@anomaly/tear/pbt/bun";
 import { shellWords } from "./shellWords.ts";
 
 const bash = (script: string) => {
+  // A UTF-8 locale, as a pasting user's shell has; in C bash writes `\u` escapes as text.
   const proc = Bun.spawnSync(["bash", "-c", script], {
+    env: { ...process.env, LC_ALL: "C.UTF-8" },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -22,13 +24,13 @@ const bashSplit = (command: string): string[] => {
   return words.slice(0, Number(count));
 };
 
-/** bash before 4.2 (macOS's /bin/bash 3.2) leaves `\u` and `\U` literal and reads `\c?` as 0x1f. */
+/** bash before 4.3 (macOS's /bin/bash 3.2) keeps a non-scalar `\u`/`\U` literal and reads `\c?` as 0x1f. */
 const modernBash = (() => {
   const [major = 0, minor = 0] = bash('printf "%s %s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"')
     .split(" ")
     .map(Number);
 
-  return major > 4 || (major === 4 && minor >= 2);
+  return major > 4 || (major === 4 && minor >= 3);
 })();
 
 const plainAtom = gen
@@ -85,7 +87,7 @@ const ANSI_PARTS = [
   "\\xf0\\x9f\\x98\\x80",
 ];
 
-const MODERN_PARTS = ["\\u0042", "\\u", "\\U0001F600", "\\uD800", "\\c?"];
+const MODERN_PARTS = ["\\u0042", "\\u", "\\U0001F600", "\\uD800", "\\uDFFF", "\\U110000", "\\c?"];
 
 const ansiQuoted = gen
   .array(gen.constantFrom(...ANSI_PARTS, ...(modernBash ? MODERN_PARTS : [])), {
@@ -114,6 +116,11 @@ propTest(
   })
 );
 
+// Outside a UTF-8 locale bash writes `\u` escapes as text: all of them on Linux and Git bash, non-scalars on macOS.
+test.skipIf(!modernBash)("the oracle's bash runs in a UTF-8 locale", () => {
+  expect(bashSplit("$'\\U0001F600' $'\\U110000'")).toEqual(["😀", "\uFFFD".repeat(4)]);
+});
+
 test("the oracle reads no words as none, and an empty word as one", () => {
   expect(bashSplit("\\\n")).toEqual([]);
   expect(bashSplit("''")).toEqual([""]);
@@ -137,9 +144,18 @@ test.each([
   expect(shellWords(cmd)).toEqual(bashSplit(cmd));
 });
 
-test.skipIf(!modernBash).each(["$'\\u0042x'", "$'\\U0001F600'", "$'\\u\\uD800'", "$'\\c?'"])(
-  "shellWords splits %p as bash 4.2+ does",
-  (cmd) => {
-    expect(shellWords(cmd)).toEqual(bashSplit(cmd));
-  }
-);
+test
+  .skipIf(!modernBash)
+  .each([
+    "$'\\u0042x'",
+    "$'\\U0001F600'",
+    "$'\\u\\uD800'",
+    "$'\\c?'",
+    "$'\\uDFFFa'",
+    "$'\\U110000'",
+    "$'\\U3FFFFFF'",
+    "$'\\U7FFFFFFF'",
+    "$'a\\U80000000b'",
+  ])("shellWords splits %p as bash 4.3+ does", (cmd) => {
+  expect(shellWords(cmd)).toEqual(bashSplit(cmd));
+});
