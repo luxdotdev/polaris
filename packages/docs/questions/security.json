@@ -9,14 +9,16 @@
     ]
   },
   "the-defensive-loop": {
-    "hash": "239bae676e698f65",
+    "hash": "2db4dd61ff11a48e",
     "questions": [
-      "what do I do after an agent finds a security hole?",
-      "why is a vulnerability still open after the fix?",
-      "can I keep fixing and checking until no serious flaws remain?",
-      "how do I check whether protected routes are really private?",
-      "can an agent dismiss a false positive by itself?",
-      "should a different model check the security patch?"
+      "how do i find security problems in my project",
+      "what is the workflow for fixing security issues",
+      "why is my fixed vulnerability not marked fixed",
+      "who verifies that a security fix really worked",
+      "can the same model that wrote the fix check it",
+      "how do i check which api routes need login",
+      "what does proved vs reasoned mean",
+      "how to keep fixing until no serious bugs remain"
     ]
   },
   "gated-security-models": {
