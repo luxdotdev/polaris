@@ -1,12 +1,13 @@
 /** Advanced (SR-02, Paper L4): custom servers, executable overrides and Markdown images, per Host. */
 import * as P from "@polaris/protocol";
-import { SettingsCard, SettingsEmpty } from "@polaris/ui";
+import { SettingsButton, SettingsCard, SettingsEmpty } from "@polaris/ui";
 import { useMemo } from "react";
 import type { LanguageApi } from "../../../../shared/api.ts";
 import { CustomServers } from "./CustomServers.tsx";
 import { useRecord, type Committed } from "./hooks.ts";
 import { MarkdownImages, type PolicyWorkspace } from "./MarkdownImages.tsx";
 import { Overrides } from "./Overrides.tsx";
+import { RecordView, shownRecord } from "./record.ts";
 import { withKey } from "./records.ts";
 
 export interface AdvancedHost {
@@ -14,6 +15,13 @@ export interface AdvancedHost {
   readonly id: P.HostId;
   readonly label: string;
 }
+
+/** Why the forms can't be used yet; only a read still out says "Reading". */
+const disabledReason = (view: RecordView, host: string) => {
+  if (RecordView.$is("Reading")(view)) return `Reading ${host}'s language settings…`;
+
+  return shownRecord(view) === null ? `Couldn't read ${host}'s language settings` : null;
+};
 
 const Sections = ({
   api,
@@ -35,22 +43,37 @@ const Sections = ({
     [host.id]
   );
 
-  const { record, failed, update } = useRecord(api, host.key, scope, committed);
-  const disabled = record === null;
+  const { view, update, retry } = useRecord(api, host.key, scope, committed);
+  const record = shownRecord(view);
+  const disabled = disabledReason(view, host.label);
 
   return (
     <>
-      {failed && (
-        <p role="status" className="text-caption text-text-subtle px-panel">
-          Couldn't read or save {host.label}'s language settings. Try again.
-        </p>
-      )}
+      {RecordView.$match(view, {
+        Unavailable: () => null,
+        Reading: () => null,
+        Ready: () => null,
+        ReadFailed: () => (
+          <p
+            role="status"
+            className="text-caption text-text-subtle px-panel flex items-center gap-2"
+          >
+            Couldn't read {host.label}'s language settings.
+            <SettingsButton onClick={retry}>Try again</SettingsButton>
+          </p>
+        ),
+        SaveFailed: () => (
+          <p role="status" className="text-caption text-text-subtle px-panel">
+            Couldn't save the last change to {host.label}'s language settings. Try again.
+          </p>
+        ),
+      })}
       <CustomServers
         host={host.label}
         servers={record?.settings.customServers ?? []}
         disabled={disabled}
         onChange={(servers) =>
-          void update(withKey("customServers", servers.length > 0 ? servers : undefined))
+          update(withKey("customServers", servers.length > 0 ? servers : undefined))
         }
       />
       <Overrides
@@ -59,7 +82,7 @@ const Sections = ({
         providers={providers}
         disabled={disabled}
         onChange={(overrides) =>
-          void update(
+          update(
             withKey(
               "executableOverrides",
               Object.keys(overrides).length > 0 ? overrides : undefined
@@ -92,7 +115,8 @@ export const Advanced = (props: {
   return (
     <section aria-label="Advanced" className="gap-gap flex flex-col">
       {api && host ? (
-        <Sections {...props} api={api} host={host} />
+        // Keyed by Host: a draft or an edit started on one Host never follows the picker.
+        <Sections key={host.key} {...props} api={api} host={host} />
       ) : (
         <SettingsCard title="Advanced">
           <SettingsEmpty>Pick a connected host to change its language servers.</SettingsEmpty>

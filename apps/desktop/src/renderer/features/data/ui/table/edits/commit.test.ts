@@ -6,8 +6,9 @@ import { FIXTURE_SESSIONS, FIXTURE_SOURCES } from "../../../preview/fixtures.ts"
 import {
   type CommitTarget,
   needsConfirm,
+  cancelCommit,
+  confirmCommit,
   requestCommit,
-  runCommit,
   writesBlocked,
 } from "./commit.ts";
 import { cellId, noStaged, rowId, sortStaged, stage } from "./staged.ts";
@@ -119,7 +120,7 @@ test("a commit sends every staged cell keyed by primary key, then shows them as 
 
   stageRows(7, 9);
   stageEdit(at, "t", { key: [7], column: "currency", before: null, value: "EUR" });
-  await runCommit(api, target());
+  await requestCommit(api, target());
 
   expect(sent).toEqual([
     {
@@ -142,7 +143,7 @@ test("a failed commit keeps every edit staged with its code and fix", async () =
   const { api } = recording("fail");
 
   stageRows(7);
-  await runCommit(api, target());
+  await requestCommit(api, target());
 
   expect(editsOf(at, "t").staged.cells.size).toBe(1);
   expect(commitIn()).toMatchObject({
@@ -155,12 +156,11 @@ test("⌘S on a remote source commits one row at once but asks before two", asyn
   const { api, sent } = recording();
 
   stageRows(7);
-  requestCommit(api, target(branch));
-  await Promise.resolve();
+  await requestCommit(api, target(branch));
   expect(sent).toHaveLength(1);
 
   stageRows(8, 9);
-  requestCommit(api, target(branch));
+  void requestCommit(api, target(branch));
   expect(commitIn().status).toBe("confirming");
   expect(sent).toHaveLength(1);
 });
@@ -169,10 +169,10 @@ test("03-4: a second Commit to … while the first is on its way sends nothing",
   const { api, sent } = recording();
 
   stageRows(8, 9);
-  requestCommit(api, target(branch));
-  const first = runCommit(api, target(branch));
+  void requestCommit(api, target(branch));
+  const first = confirmCommit(api, target(branch));
 
-  await runCommit(api, target(branch));
+  await confirmCommit(api, target(branch));
   await first;
   expect(sent).toHaveLength(1);
   expect(editsOf(at, "t").staged.cells.size).toBe(0);
@@ -188,7 +188,7 @@ test("a conflict writes nothing, marks the cells it names, and holds ⌘S until 
     ],
   });
 
-  await runCommit(conflicted.api, target());
+  await requestCommit(conflicted.api, target());
 
   const { staged } = editsOf(at, "t");
   const commit = commitIn();
@@ -204,13 +204,13 @@ test("a conflict writes nothing, marks the cells it names, and holds ⌘S until 
 
   const next = recording();
 
-  requestCommit(next.api, target());
+  void requestCommit(next.api, target());
   await Promise.resolve();
   expect(next.sent).toEqual([]);
 
   // Overwrite: the next commit checks against the newer value, and the gone row isn't sent.
   overwriteEdit(at, "t", [cellId([7], "status")]);
-  requestCommit(next.api, target());
+  void requestCommit(next.api, target());
   await Promise.resolve();
   expect(next.sent[0]?.edits).toEqual([
     { key: [7], column: "status", before: "void", value: "paid" },
@@ -221,7 +221,7 @@ test("edits on rows not shown are neither counted nor sent", async () => {
   const { api, sent } = recording();
 
   stageRows(7, 9);
-  await runCommit(
+  await requestCommit(
     api,
     target(local, (row) => row !== rowId([9]))
   );
@@ -234,7 +234,7 @@ test("written cells take the database's own value, so the next edit checks again
   const { api } = recording("ok", [{ key: [7], column: "status", value: "PAID" }]);
 
   stageRows(7);
-  await runCommit(api, target());
+  await requestCommit(api, target());
 
   expect(editsOf(at, "t").written).toEqual([
     { key: [7], column: "status", before: "open", value: "PAID" },
@@ -256,10 +256,51 @@ test("a commit's answer never brings back a tab closed meanwhile", async () => {
   };
 
   stageRows(7);
-  const running = runCommit(api, target());
+  const running = requestCommit(api, target());
 
   dropTab(at, "t");
   land();
   await running;
   expect(Object.keys(editsStore.getState().tabs)).toEqual([]);
+});
+
+test("03-4: a commit whose call to the Host rejects fails with every edit still staged", async () => {
+  const api: DataApi = {
+    ...fixtureDataApi(),
+    commitEdits: () => Promise.reject(new Error("IPC channel closed")),
+  };
+
+  stageRows(7);
+  await requestCommit(api, target());
+  expect(commitIn()).toEqual({
+    status: "failed",
+    error: {
+      code: "E-IPC",
+      message: "IPC channel closed",
+      fix: "Commit again once the Host is connected.",
+    },
+  });
+  expect(editsOf(at, "t").staged.cells.size).toBe(1);
+});
+
+test("03-4: Commit to … clicked after Cancel sends nothing", async () => {
+  const { api, sent } = recording();
+
+  stageRows(8, 9);
+  await requestCommit(api, target(branch));
+  cancelCommit(at, "t");
+  await confirmCommit(api, target(branch));
+  expect([sent.length, commitIn().status]).toEqual([0, "idle"]);
+});
+
+test("03-4: Commit to … when nothing staged can be sent any more cancels instead of sending", async () => {
+  const { api, sent } = recording();
+
+  stageRows(8, 9);
+  await requestCommit(api, target(branch));
+  await confirmCommit(
+    api,
+    target(branch, () => false)
+  );
+  expect([sent.length, commitIn().status]).toEqual([0, "idle"]);
 });

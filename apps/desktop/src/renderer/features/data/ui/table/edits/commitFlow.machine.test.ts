@@ -65,10 +65,27 @@ test("a new edit clears the last commit's word, and never a commit on its way or
   }
 });
 
+test("cancel takes a confirm back to idle, and moves nothing else", () => {
+  for (const { state, event, nextState } of walk.edges) {
+    if (event.type !== "cancel") continue;
+
+    if (state.value === "confirming") expect(nextState.value).toBe("idle");
+    else expect(nextState).toBe(state);
+  }
+});
+
 test("the views read the error and the count exactly when the commit failed or landed", () => {
+  const landed = new Set<unknown>();
+
   for (const state of walk.states) {
     const shown = commitStateOf(state);
 
     expect(shown.status).toBe(state.value);
+
+    if (shown.status === "failed") expect(shown.error).toBe(ERROR);
+
+    if (shown.status === "committed") landed.add(shown.count);
   }
+
+  expect([...landed]).toEqual([COUNT]);
 });

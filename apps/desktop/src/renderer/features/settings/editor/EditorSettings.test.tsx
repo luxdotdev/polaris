@@ -89,6 +89,7 @@ const fakeApi = () => {
   const records = new Map<string, SettingsRecord>();
   const calls: Call[] = [];
   let conflictOnce = false;
+  let refuseGets = 0;
 
   const get = (scope: SettingsScope) =>
     records.get(JSON.stringify(scope)) ??
@@ -124,6 +125,12 @@ const fakeApi = () => {
   const answer = (method: string, input: Input): Reply => {
     if (method === "languages.settings.set") return set(input);
 
+    if (method === "languages.settings.get" && refuseGets > 0 && input.scope?._tag === "Host") {
+      refuseGets--;
+
+      return CONFLICT;
+    }
+
     if (method === "languages.settings.get") return { ok: true, value: get(input.scope ?? APP) };
 
     return { ok: true, value: method === "languages.catalog" ? catalog : null };
@@ -154,6 +161,9 @@ const fakeApi = () => {
     records,
     conflictNext: () => {
       conflictOnce = true;
+    },
+    refuseHostReads: (n: number) => {
+      refuseGets = n;
     },
   };
 };
@@ -414,5 +424,139 @@ describe("commit messages", () => {
     await act(async () => {});
     expect(bridge.sent("git.log")).toEqual([]);
     expect(preview()).toContain("Example");
+  });
+});
+
+const ZLS = {
+  id: "zls",
+  launch: { executable: "/usr/local/bin/zls", argv: ["--stdio"], environment: {} },
+  rootMarkers: [],
+  workingDirectory: null,
+  filePatterns: [],
+  documentLanguageId: "zig",
+  initializationOptions: {},
+  settings: {},
+};
+
+const hostScope = (hostId: P.HostId) => P.LanguageSettingsScope.cases.Host.make({ hostId });
+
+const seedServers = (fake: ReturnType<typeof fakeApi>, hostId: P.HostId) =>
+  fake.records.set(
+    JSON.stringify(hostScope(hostId)),
+    P.LanguageSettingsRecord.make({
+      scope: hostScope(hostId),
+      revision: 1,
+      settings: Schema.decodeUnknownSync(P.LanguageSettingsPatch)({ customServers: [ZLS] }),
+    })
+  );
+
+const openAdvanced = async () => {
+  fireEvent.click(page().getByRole("button", { name: /Advanced/ }));
+
+  return within(await page().findByRole("region", { name: "Custom language servers" }));
+};
+
+const pickHost = async (label: string, from: string) => {
+  await act(async () => {
+    fireEvent.keyDown(page().getByRole("button", { name: `Host: ${from}` }), { key: "ArrowDown" });
+  });
+  await act(async () => {
+    fireEvent.keyDown(page().getByRole("menuitemradio", { name: label }), { key: "Enter" });
+  });
+};
+
+describe("record (12-8)", () => {
+  test("three changes before the first reply all land, and the card never says it couldn't save", async () => {
+    const { fake } = renderPage();
+    const format = page().getByRole("switch", { name: "Format on save" });
+    const download = page().getByRole("switch", { name: "Download language tools automatically" });
+
+    await waitFor(() => expect(format.hasAttribute("disabled")).toBe(false));
+    await act(async () => {
+      fireEvent.click(format);
+      fireEvent.click(download);
+      fireEvent.click(format);
+    });
+
+    await waitFor(() => expect(download.getAttribute("aria-checked")).toBe("false"));
+    expect(appRecord(fake)?.settings).toEqual({
+      formatOnSave: false,
+      downloadLanguageToolsAutomatically: false,
+    });
+    expect(page().queryByText(/Couldn't read or save/)).toBeNull();
+  });
+
+  test("a failed read offers Try again, which reads the record again", async () => {
+    const fake = fakeApi();
+
+    seedServers(fake, HOST_ID);
+    fake.refuseHostReads(1);
+    renderPage(undefined, fake);
+    const servers = await openAdvanced();
+
+    await page().findByText(/Couldn't read this Mac's language settings/);
+    expect(servers.getByRole("button", { name: "Add server" }).hasAttribute("disabled")).toBe(true);
+    await act(async () => fireEvent.click(page().getByRole("button", { name: "Try again" })));
+    await waitFor(() =>
+      expect(servers.getByRole("button", { name: "Edit zls" }).hasAttribute("disabled")).toBe(false)
+    );
+    expect(page().queryByText(/Couldn't read/)).toBeNull();
+  });
+});
+
+describe("custom servers (12-9)", () => {
+  test("an edit started on one Host never saves into another Host's settings", async () => {
+    const fake = fakeApi();
+    const other = P.HostId.make("studio-id");
+
+    seedServers(fake, HOST_ID);
+    renderPage([host("local", "this Mac"), host("studio", "Studio")], fake);
+    const servers = await openAdvanced();
+
+    await waitFor(() =>
+      expect(servers.getByRole("button", { name: "Edit zls" }).hasAttribute("disabled")).toBe(false)
+    );
+    fireEvent.click(servers.getByRole("button", { name: "Edit zls" }));
+    await pickHost("Studio", "this Mac");
+    const now = within(await page().findByRole("region", { name: "Custom language servers" }));
+
+    await waitFor(() => expect(now.getByText("No custom servers on Studio")).toBeTruthy());
+    expect(now.queryByRole("button", { name: "Save server" })).toBeNull();
+    expect(now.getByLabelText("Server ID")).toHaveProperty("value", "");
+    expect(fake.records.get(JSON.stringify(hostScope(other)))).toBeUndefined();
+  });
+
+  test("removing the server being edited puts the form back to a new server", async () => {
+    const fake = fakeApi();
+
+    seedServers(fake, HOST_ID);
+    renderPage(undefined, fake);
+    const servers = await openAdvanced();
+
+    await waitFor(() =>
+      expect(servers.getByRole("button", { name: "Edit zls" }).hasAttribute("disabled")).toBe(false)
+    );
+    fireEvent.click(servers.getByRole("button", { name: "Edit zls" }));
+    fireEvent.click(servers.getByRole("button", { name: "Remove" }));
+    await act(async () => fireEvent.click(servers.getByRole("button", { name: "Remove zls" })));
+
+    await waitFor(() => expect(servers.getByText("No custom servers on this Mac")).toBeTruthy());
+    expect(servers.queryByRole("button", { name: "Save server" })).toBeNull();
+    expect(servers.getByLabelText("Server ID")).toHaveProperty("value", "");
+  });
+
+  test("an error goes once the fields change", async () => {
+    renderPage();
+    const servers = await openAdvanced();
+
+    await waitFor(() =>
+      expect(servers.getByRole("button", { name: "Add server" }).hasAttribute("disabled")).toBe(
+        false
+      )
+    );
+    fireEvent.click(servers.getByRole("button", { name: "Add server" }));
+    expect(servers.getByRole("alert")).toBeTruthy();
+    fireEvent.change(servers.getByLabelText("Server ID"), { target: { value: "zls" } });
+    expect(servers.queryByRole("alert")).toBeNull();
   });
 });

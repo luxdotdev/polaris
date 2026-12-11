@@ -7,6 +7,7 @@ import type { HostView, IpcError, Result } from "../../../../shared/api.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
 import { createNavigation, type Navigation } from "../../../routes/navigation.ts";
+import { Overlay } from "../../../routes/stage.ts";
 import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
@@ -139,7 +140,7 @@ describe("The ⌘O dialog's opens (07-8)", () => {
     expect(dialog.field().getAttribute("aria-label")).toBe("Folder on Alpha");
 
     await dialog.shown();
-    expect(dialog.navigation.store.getState().folder).toBeNull();
+    expect(Overlay.$is("Folder")(dialog.navigation.store.getState().overlay)).toBe(false);
     expect(dialog.navigation.store.getState().workspaceId).toBe(APP);
   });
 

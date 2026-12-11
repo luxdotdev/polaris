@@ -90,6 +90,13 @@ const FileGroups = ({
     (l) => Predicate.isTagged(l.scope, "Workspace") && l.scope.workspaceId === workspaceId
   );
 
+  if (hostWide.length === 0 && local.length === 0)
+    return (
+      <SettingsEmpty>
+        {searching ? "No lessons match this search." : "No lessons saved in this scope yet."}
+      </SettingsEmpty>
+    );
+
   return (
     <>
       <FileGroup
@@ -209,7 +216,6 @@ export const Navigator = ({
   workspaceId,
   connected,
   writable,
-  refresh,
   onAccessDenied,
 }: {
   readonly host: HostView;
@@ -218,7 +224,6 @@ export const Navigator = ({
   readonly connected: boolean;
   readonly writable: boolean;
   readonly onAccessDenied: () => void;
-  readonly refresh: () => void;
 }) => {
   const [selection, setSelection] = useState<{
     readonly id: LessonId;
@@ -270,6 +275,9 @@ export const Navigator = ({
 
   const picked = selection?.id ?? null;
 
+  // A Retry reads this navigator's list, brief and lesson again, never the Host's setting.
+  const retry = () => (selection === null ? setGeneration((n) => n + 1) : reload(selection.id));
+
   return (
     <SettingsWell rows={false} className="@container grid min-w-0">
       <div
@@ -317,7 +325,7 @@ export const Navigator = ({
             last={last}
             connected={connected}
             loading="Finding lessons…"
-            retry={refresh}
+            retry={retry}
             render={(result) => (
               <FileGroups
                 result={result}
@@ -337,7 +345,7 @@ export const Navigator = ({
             target={target}
             keyForRead={key}
             connected={connected}
-            retry={refresh}
+            retry={retry}
             onAccessDenied={onAccessDenied}
           />
         ) : (
@@ -351,7 +359,7 @@ export const Navigator = ({
             connected={connected}
             writable={writable}
             reload={() => reload(selection.id)}
-            refresh={refresh}
+            refresh={retry}
             changed={(forgotten) => reload(selection.id, forgotten)}
             onAccessDenied={onAccessDenied}
           />

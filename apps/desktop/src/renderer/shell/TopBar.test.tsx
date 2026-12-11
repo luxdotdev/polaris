@@ -49,7 +49,7 @@ const mount = (local = workspaces("local", 2)) => {
     </AppProvider>
   );
 
-  return { navigation };
+  return { navigation, store };
 };
 
 /** Each Workspace chip's name and its ⌃N, in bar order (Host names are `data-host` buttons). */
@@ -137,4 +137,36 @@ test("a Workspace whose folder is gone says so on its chip and in its menu", asy
   expect(within(menu).getByRole("menuitem", { name: /Hide/ }).getAttribute("aria-disabled")).toBe(
     null
   );
+});
+
+test("a collapsed Host that needs attention shows its chips again, with their ⌃N (16-2)", () => {
+  const { navigation, store } = mount();
+
+  act(() => {
+    fireEvent.click(page().getByRole("button", { expanded: true, name: /studio/ }));
+  });
+  act(() => store.setState({ hosts: [hostView("local"), hostView("studio", "needs-attention")] }));
+
+  expect(chipText()).toEqual([
+    `studio0${shortcutLabel(0)}`,
+    `studio1${shortcutLabel(1)}`,
+    `local0${shortcutLabel(2)}`,
+    `local1${shortcutLabel(3)}`,
+  ]);
+  act(() => navigation.actions.selectShortcut(1));
+  expect(String(navigation.current().workspaceId)).toBe("studio1");
+
+  // Connected again, the Host is collapsed as the user left it, keeping the open chip.
+  act(() => store.setState({ hosts: [hostView("local"), hostView("studio")] }));
+  expect(chipText()).toEqual(["studio1", `local0${shortcutLabel(0)}`, `local1${shortcutLabel(1)}`]);
+});
+
+test("the chips of a Host that needs attention are dimmed, as an unreachable one's are (16-2)", () => {
+  const { store } = mount();
+
+  act(() => store.setState({ hosts: [hostView("local"), hostView("studio", "needs-attention")] }));
+
+  const chip = page().getByText("studio0").closest("button");
+
+  expect(chip?.className).toContain("opacity-(--opacity-dimmed)");
 });

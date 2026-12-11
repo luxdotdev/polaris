@@ -1,10 +1,11 @@
 /** SR-02's Editing card: Vim, autosave, format on save, inline diagnostics and blame, a switch each. */
 import * as P from "@polaris/protocol";
-import { SettingsCard, SettingsToggleRow, SettingsWell } from "@polaris/ui";
+import { SettingsButton, SettingsCard, SettingsToggleRow, SettingsWell } from "@polaris/ui";
 import { currentKeyPlatform, shortcutLabel } from "../../../../shared/chord.ts";
 import { commandShortcut, digitChord } from "../../../../shared/keymap.ts";
 import type { ReactNode } from "react";
-import { withKey, type SettingsRecord } from "./records.ts";
+import { RecordView, shownRecord } from "./record.ts";
+import { withKey } from "./records.ts";
 
 const vimCaption = () => {
   const chip = shortcutLabel(digitChord(0, currentKeyPlatform()) ?? "Ctrl+1");
@@ -27,18 +28,29 @@ export interface EditorKeys {
   readonly commitMessages?: ReactNode;
 }
 
+/** What the card says about the App-scope record, beside its switches. */
+const statusOf = (view: RecordView) =>
+  RecordView.$match(view, {
+    Unavailable: () => "Format on save needs a newer Polaris",
+    Reading: () => undefined,
+    ReadFailed: () => "Couldn't read these preferences",
+    Ready: () => undefined,
+    SaveFailed: () => "Couldn't save the last change · try again",
+  });
+
 export const Preferences = ({
-  record,
-  failed,
+  view,
   onChange,
+  onRetry,
   keys,
 }: {
-  /** The App-scope language settings record; null while it loads. */
-  readonly record: SettingsRecord | null;
-  readonly failed: boolean;
+  /** The App-scope language settings record. */
+  readonly view: RecordView;
   readonly onChange: (change: Change) => void;
+  readonly onRetry: () => void;
   readonly keys: EditorKeys;
 }) => {
+  const record = shownRecord(view);
   const formatOnSave = record?.settings.formatOnSave ?? true;
 
   const on = [
@@ -53,7 +65,12 @@ export const Preferences = ({
     <SettingsCard
       title="Editing"
       aside={`${on} of 5 on`}
-      status={failed ? "Couldn't read or save these preferences · try again" : undefined}
+      status={statusOf(view)}
+      action={
+        RecordView.$is("ReadFailed")(view) ? (
+          <SettingsButton onClick={onRetry}>Try again</SettingsButton>
+        ) : undefined
+      }
     >
       <SettingsWell>
         <SettingsToggleRow

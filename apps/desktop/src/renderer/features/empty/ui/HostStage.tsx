@@ -15,6 +15,7 @@ import {
   SetupRow,
 } from "@polaris/ui";
 import type { HostView } from "../../../../shared/api.ts";
+import { Stage as ShellStage, stageOf } from "../../../routes/stage.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { useOnboardingState } from "../../onboarding/index.ts";
 import { useReadyLine } from "../hooks.ts";
@@ -162,7 +163,8 @@ const useStageHost = (hostKey: string | null) =>
 export const HostStage = ({ hostKey }: { readonly hostKey: string | null }) => {
   const host = useStageHost(hostKey);
   const hostCount = useApp((s) => s.hosts.length);
-  const starting = useSelection().pane === "new-session";
+  const stage = stageOf(useSelection());
+  const starting = ShellStage.$is("Setup")(stage) && stage.pending === "new-session";
 
   if (host === undefined) return <NoHostStage />;
   const card = setupViewOf({ host, starting });

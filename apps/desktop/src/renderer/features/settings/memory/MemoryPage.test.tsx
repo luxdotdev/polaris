@@ -350,6 +350,9 @@ test("reconnecting keeps the current view read-only, cancels forget confirmation
     hostId: HostId.make("mac"),
     epoch: 2,
   });
+  expect(fake.sent("memory.read").at(-1)?.epoch).toBe(2);
+  expect(screen.getByText(lesson.body)).not.toBeNull();
+  await click(/MEMORY\.md/);
   expect(readPreview()).toBe("Fresh private brief");
 });
 
@@ -464,4 +467,57 @@ test("Edit focuses the title field and Cancel returns focus to Edit", async () =
   button("Cancel").focus();
   await click("Cancel");
   expect(document.activeElement === button("Edit")).toBe(true);
+});
+
+test("Retry on a failed lesson read keeps the search and the picked lesson, and doesn't re-read the setting", async () => {
+  fake.refuse("memory.read", { code: "memory.storage", message: "PRIVATE_PATH" });
+  await mount();
+  await openLesson();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find lessons" }), {
+    target: { value: "ledger" },
+  });
+  const settingReads = fake.sent("memory.enabled").length;
+
+  fake.answerOk("memory.read", lesson);
+  await click("Retry");
+  expect(screen.getByText(lesson.body)).not.toBeNull();
+  expect(screen.getByRole("searchbox", { name: "Find lessons" })).toHaveProperty("value", "ledger");
+  expect(fake.sent("memory.enabled")).toHaveLength(settingReads);
+});
+
+test("while the setting is read again the files stay in place with the picked lesson", async () => {
+  const pending = Promise.withResolvers<Result<boolean>>();
+
+  fake.answerOk("memory.setEnabled", false);
+  await mount();
+  await openLesson();
+  fake.answer("memory.enabled", () => pending.promise);
+  await act(async () =>
+    fireEvent.click(screen.getByRole("switch", { name: "Shared memory on this host" }))
+  );
+  expect(screen.getByRole("navigation", { name: "Memory files" })).not.toBeNull();
+  expect(screen.getByText(lesson.body)).not.toBeNull();
+  await act(async () => pending.resolve({ ok: true, value: false }));
+  expect(screen.queryByRole("navigation", { name: "Memory files" })).toBeNull();
+});
+
+test("a search whose lessons all sit outside both groups says nothing matches", async () => {
+  await mount();
+  fake.answerOk("memory.search", {
+    lessons: [{ ...summary, scope: LessonScope.cases.Workspace.make({ workspaceId: another }) }],
+    truncated: false,
+  });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find lessons" }), {
+    target: { value: "ledger" },
+  });
+  expect(await screen.findByText("No lessons match this search.")).not.toBeNull();
+});
+
+test("offline with no last view says nothing loaded, never 'the last loaded view'", async () => {
+  fake.answerOk("memory.enabled", false);
+  const { store } = await mount();
+
+  await act(async () => store.setState({ hosts: [fixtureHost("mac", 1, "reconnecting")] }));
+  expect(screen.queryByText(/Only the last loaded view is available/)).toBeNull();
+  expect(screen.getByText(/read-only until mac reconnects/)).not.toBeNull();
 });

@@ -9,6 +9,7 @@ import { type KeyboardEvent, useEffect, useId, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import type { CommandContext } from "../../../../shared/keymap.ts";
 import type { FollowUp, PaletteCommand } from "../../../routes/commands.ts";
+import { Overlay } from "../../../routes/stage.ts";
 import { useCommands, useNav, useShellActions } from "../../../shell/hooks.ts";
 import { flatten, type GroupKey, paletteGroups } from "../model/groups.ts";
 import { highlighted, stepGroup, stepRow } from "../model/keyboard.ts";
@@ -214,7 +215,7 @@ export const PaletteBody = ({ onClose }: StepProps) => {
 
 /** Rendered only while open, like Mission Control, so no closing layer takes the next Escape. */
 export const CommandPalette = () => {
-  const open = useNav((s) => s.paletteOpen);
+  const open = useNav((s) => Overlay.$is("Palette")(s.overlay));
   const { setPaletteOpen } = useShellActions();
   const description = useId();
 
