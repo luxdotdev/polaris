@@ -4,6 +4,7 @@
  * cwd, and close tabs. Other features call `runInTerminal` and `toggleTerminal`.
  */
 import type { TerminalId } from "@polaris/protocol";
+import { createLatest } from "@polaris/view-state";
 import { showRefusal } from "../session/dispatch.ts";
 import { polaris } from "../bridge.ts";
 import {
@@ -36,16 +37,20 @@ export interface TerminalRun {
   readonly sessionId?: string | null;
 }
 
+/** One current `terminal.open` per tab: a reopen supersedes it, a close cancels it. */
+const opens = createLatest<string>();
+
+const slotOf = (drawer: string, tabKey: string) => `${drawer}\u0000${tabKey}`;
+
+const closeOnHost = (hostKey: string, terminalId: string) =>
+  // SAFETY: terminal ids come from `terminal.open` answers, persisted as strings.
+  void polaris().request("terminal.close", { hostKey, terminalId: terminalId as TerminalId });
+
 const closeProcess = (hostKey: string, tab: TerminalTab) => {
   if (tab.terminalId === null) return;
   loaded.runtime?.disposeTerminal(hostKey, tab.terminalId);
 
-  if (holdsProcess(tab))
-    void polaris().request("terminal.close", {
-      hostKey,
-      // SAFETY: terminal ids come from `terminal.open` answers, persisted as strings.
-      terminalId: tab.terminalId as TerminalId,
-    });
+  if (holdsProcess(tab)) closeOnHost(hostKey, tab.terminalId);
 };
 
 /** Opens a terminal running `run` in a tab (replacing an ended tab with its key) and shows the drawer. */
@@ -57,6 +62,7 @@ export const runInTerminal = async (
   const previous = tabOf(getDrawer(key), run.key);
 
   if (previous !== undefined) closeProcess(place.hostKey, previous);
+  const ticket = opens.begin(slotOf(key, run.key));
 
   updateDrawer(key, (d) =>
     putTab(d, {
@@ -76,6 +82,13 @@ export const runInTerminal = async (
     argv: run.argv === null ? null : [...run.argv],
     ...INITIAL,
   });
+
+  // Its tab closed or ran again meanwhile: the terminal it opened has no tab to show in.
+  if (!opens.isCurrent(ticket)) {
+    if (result.ok) closeOnHost(place.hostKey, result.value.terminalId);
+
+    return null;
+  }
 
   if (!result.ok) {
     updateDrawer(key, (d) =>
@@ -117,6 +130,7 @@ export const closeTab = (place: TerminalPlace, tabKey: string) => {
   const tab = tabOf(getDrawer(key), tabKey);
 
   if (tab !== undefined) closeProcess(place.hostKey, tab);
+  opens.cancel(slotOf(key, tabKey));
   updateDrawer(key, (d) => removeTab(d, tabKey));
 };
 
