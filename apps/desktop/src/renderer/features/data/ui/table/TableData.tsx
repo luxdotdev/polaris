@@ -72,7 +72,7 @@ const Count = ({
       </span>
     ),
     MoreFailed: ({ error }) => (
-      <span>
+      <span role="alert">
         <Read pages={pages} /> · couldn't read more: {error}{" "}
         <button
           type="button"

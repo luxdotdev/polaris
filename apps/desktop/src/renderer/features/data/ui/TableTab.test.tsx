@@ -3,6 +3,7 @@ import { Toaster, TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MAX_DRAFT_LENGTH, type SelfSpan } from "@polaris/protocol";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { type ReactNode, useLayoutEffect } from "react";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
@@ -423,6 +424,7 @@ test("a later page that fails keeps the rows and the staged edits, says why, and
     stageEdit(at, tab.id, { key: [id ?? null], column: "status", before: "paid", value: "void" })
   );
   await waitFor(() => expect(footer()).toContain(TIMEOUT.message));
+  expect(screen.getByRole("alert").textContent).toContain(TIMEOUT.message);
 
   expect(screen.queryByTestId("data-table-failed")).toBeNull();
   expect(document.querySelectorAll("[data-row]").length).toBe(3);
@@ -434,40 +436,79 @@ test("a later page that fails keeps the rows and the staged edits, says why, and
   expect(offsets.filter((o) => o > 0).length).toBe(2);
 });
 
+const CURRENCIES = { schema: "public", name: "currencies" };
+
+const currenciesTab = {
+  ...tab,
+  id: tableTabId("app", CURRENCIES),
+  table: "currencies",
+  ref: CURRENCIES,
+};
+
+/** The tab body alone, re-renderable with another tab; `probe` renders after it in the same commit. */
+const tabTree = (api: DataApi, shown: typeof tab, probe: ReactNode = null) => (
+  <AppProvider
+    value={{
+      connection: {
+        store: createStore<AppState>(() => initialState),
+        openSession: () => () => undefined,
+        setDensity: () => undefined,
+        setAppearance: () => undefined,
+      },
+      navigation: createNavigation({
+        app: createStore<AppState>(() => initialState),
+        storage: null,
+      }),
+      commands: createCommandRegistry({ platform: "mac" }),
+    }}
+  >
+    <TooltipProvider>
+      <DataLayer api={api}>
+        <TableTabBody at={at} tab={shown} />
+        {probe}
+      </DataLayer>
+    </TooltipProvider>
+  </AppProvider>
+);
+
 test("switching to another Table tab never reads its rows by the previous table's key", async () => {
   const { api, sent } = recording();
-  const currencies = { schema: "public", name: "currencies" };
-  const other = { ...tab, id: tableTabId("app", currencies), table: "currencies", ref: currencies };
 
-  const tree = (shown: typeof tab) => (
-    <AppProvider
-      value={{
-        connection: {
-          store: createStore<AppState>(() => initialState),
-          openSession: () => () => undefined,
-          setDensity: () => undefined,
-          setAppearance: () => undefined,
-        },
-        navigation: createNavigation({
-          app: createStore<AppState>(() => initialState),
-          storage: null,
-        }),
-        commands: createCommandRegistry({ platform: "mac" }),
-      }}
-    >
-      <TooltipProvider>
-        <DataLayer api={api}>
-          <TableTabBody at={at} tab={shown} />
-        </DataLayer>
-      </TooltipProvider>
-    </AppProvider>
-  );
-
-  const { rerender } = render(tree(tab));
+  const { rerender } = render(tabTree(api, tab));
   await waitFor(() => expect(footer()).toContain(`${FIXTURE_INVOICES.length} rows`));
-  rerender(tree(other));
+  rerender(tabTree(api, currenciesTab));
   await waitFor(() => expect(sent.some((sql) => sql.includes('"currencies"'))).toBe(true));
 
   const read = sent.filter((sql) => sql.includes('"currencies"'));
   expect(read.filter((sql) => !sql.includes('ORDER BY "code"'))).toEqual([]);
+});
+
+/** An invoice number, which only the invoices fixture holds. */
+const INVOICE_NUMBER = /INV-\d{4}/;
+
+/** The invoices rows in the document, read in a layout effect so it sees the commit before any later effect runs. */
+const InvoiceRowsProbe = ({ seen }: { readonly seen: Array<number> }) => {
+  useLayoutEffect(() => {
+    const rows = [...document.querySelectorAll("[data-row]")];
+
+    seen.push(rows.filter((row) => INVOICE_NUMBER.test(row.textContent ?? "")).length);
+  });
+
+  return null;
+};
+
+test("switching to another Table tab never shows a row of the previous table, not for one frame", async () => {
+  const api = fixtureDataApi();
+  const seen: Array<number> = [];
+
+  const { rerender } = render(tabTree(api, tab));
+  await waitFor(() => expect(footer()).toContain(`${FIXTURE_INVOICES.length} rows`));
+  expect(document.querySelectorAll("[data-row]").length).toBeGreaterThan(0);
+
+  rerender(tabTree(api, currenciesTab, <InvoiceRowsProbe seen={seen} />));
+  await waitFor(() => expect(screen.getByText("EUR")).not.toBeNull());
+
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((count) => count > 0)).toEqual([]);
+  expect(document.querySelectorAll("[data-row]").length).toBeGreaterThan(0);
 });
