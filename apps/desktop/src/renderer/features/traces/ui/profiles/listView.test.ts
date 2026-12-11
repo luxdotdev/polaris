@@ -102,7 +102,7 @@ test("the recordings region follows the list's read alone", () => {
       ready: listed(input) ? "Recordings" : "NoProfiles",
     }[input.snapshot.status];
 
-    expect(shown.records._tag).toBe(expected);
+    expect<string>(shown.records._tag).toBe(expected);
   });
 });
 
