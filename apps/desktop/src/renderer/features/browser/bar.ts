@@ -4,7 +4,7 @@
  * belong to the tab they were typed for, pick mode to its tab, and DevTools are open per tab.
  */
 import type { SessionId } from "@polaris/protocol";
-import { createMachineStore, type MachineStore } from "@polaris/view-state";
+import { createMachineStore } from "@polaris/view-state";
 import { useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
 import type { BrowserTabId } from "../../../shared/browserContract.ts";
@@ -157,7 +157,11 @@ export type BarEmitted =
   | { readonly type: "cancelPick"; readonly tabId: BrowserTabId }
   | { readonly type: "devtools"; readonly tabId: BrowserTabId; readonly open: boolean };
 
-export const bars: MachineStore<BarSnapshot, BarEvent, BarEmitted> = createMachineStore(barMachine);
+// The machine's `schemas.emitted` don't reach `EmittedFrom`: `isEmitted` narrows each one.
+export const bars = createMachineStore(barMachine);
+
+const isEmitted = (event: { readonly type: string }): event is BarEmitted =>
+  event.type === "cancelPick" || event.type === "devtools";
 
 export interface BarAt {
   readonly hostKey: string;
@@ -169,6 +173,7 @@ const keyOf = ({ hostKey, sessionId }: BarAt) => `${hostKey}\u0000${sessionId}`;
 /** Steps the session's bar and runs what it asked of main. */
 export const stepBar = (at: BarAt, event: BarEvent) => {
   for (const effect of bars.step(keyOf(at), event).emitted) {
+    if (!isEmitted(effect)) continue;
     const onTab = { ...at, tabId: effect.tabId };
 
     if (effect.type === "cancelPick") void polaris().request("browser.cancelPick", onTab);
