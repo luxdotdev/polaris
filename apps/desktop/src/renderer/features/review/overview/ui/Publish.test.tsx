@@ -103,3 +103,16 @@ test("a publish outlives the popover's owner: remounted, it still says it is pub
   expect(confirm()?.textContent).toContain("Publishing…");
   expect(held).toHaveLength(1);
 });
+
+test("a publish whose request throws says why in the popover, instead of publishing forever", async () => {
+  poster.current = {
+    ...poster.current,
+    publish: () => Promise.reject(new Error("the bridge closed")),
+  };
+  show();
+  startPublish();
+  await answer({ ok: true });
+
+  expect(confirm()?.textContent).toContain("the bridge closed");
+  expect(confirm()?.textContent).not.toContain("Publishing…");
+});
