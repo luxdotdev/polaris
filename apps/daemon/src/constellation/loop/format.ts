@@ -6,6 +6,7 @@ import {
   type Loop,
   LoopReading,
   type LoopRound,
+  type VulnerabilityStatus,
   type NotificationItem,
 } from "@polaris/protocol";
 import { Match } from "effect";
@@ -86,34 +87,83 @@ const remainingText = (reading: LoopReading | null | undefined) => {
 const reasonLabel = (reason: string) =>
   Object.entries(DISMISSAL_REASON_LABELS).find(([key]) => key === reason)?.[1] ?? reason;
 
-const dismissedRow = (entry: LeadDismissedEntry) =>
-  `${entry.id} (${title(entry.severity)}, ${reasonLabel(entry.reason)}${entry.reopened ? ", reopened by the user, counted again" : ""}): ${frameInline(entry.note)}`;
+/** A listed Lead dismissal; `now` is the record's status when the reader has the rows. */
+export interface ListedDismissal extends LeadDismissedEntry {
+  readonly now?: VulnerabilityStatus | undefined;
+}
 
-/** `rows` in words, "" for none; `total` counts any a reading left out. */
-const dismissedText = (rows: ReadonlyArray<LeadDismissedEntry>, total = rows.length) => {
-  if (rows.length === 0) return "";
-  const more = total - rows.length;
+/** At most this many dismissals are listed, each note cut to `NOTE_SHOWN`: a list stays short. */
+export const DISMISSALS_SHOWN = 20;
 
-  return ` Dismissed by the lead, not the user: ${rows.map(dismissedRow).join("; ")}${more > 0 ? ` and ${more} more` : ""}.`;
+export const NOTE_SHOWN = 240;
+
+const NOW: Readonly<Record<VulnerabilityStatus, string>> = {
+  open: "Open",
+  fixed: "Fixed",
+  dismissed: "dismissed by the user",
 };
 
-/** The Lead's dismissals a Count reading lists (ADR 0146); "" when it lists none. */
-export const leadDismissedText = (reading: LoopReading | null | undefined) =>
+const reopenedText = (entry: ListedDismissal) => {
+  if (!entry.reopened) return "";
+
+  return entry.now === undefined
+    ? ", reopened by the user since"
+    : `, reopened by the user, now ${NOW[entry.now]}`;
+};
+
+const noteText = (entry: ListedDismissal) =>
+  entry.note.length <= NOTE_SHOWN
+    ? frameInline(entry.note)
+    : `${frameInline(entry.note.slice(0, NOTE_SHOWN))}… (cut at ${NOTE_SHOWN} characters; vulnerabilities { id: "${entry.id}", checkout: "all" } has it whole)`;
+
+const dismissedRow = (entry: ListedDismissal) =>
+  `${entry.id} (${title(entry.severity)}, ${reasonLabel(entry.reason)}${reopenedText(entry)}): ${noteText(entry)}`;
+
+/**
+ * The Lead's dismissals as lines under `indent`, one per record: none when there are none.
+ * `total` counts any the list left out, and the last line says where to read them.
+ */
+const dismissedLines = (
+  rows: ReadonlyArray<ListedDismissal>,
+  total: number,
+  indent: string
+): ReadonlyArray<string> => {
+  if (total === 0) return [];
+  const shown = rows.slice(0, DISMISSALS_SHOWN);
+  const more = total - shown.length;
+
+  return [
+    `${indent}Dismissed by the lead, not the user (${total}):`,
+    ...shown.map((row) => `${indent}  ${dismissedRow(row)}`),
+    ...(more > 0
+      ? [
+          `${indent}  … and ${more} more left out: vulnerabilities { status: "dismissed", checkout: "all" } lists the standing ones.`,
+        ]
+      : []),
+  ];
+};
+
+/** The Lead's dismissals a Count reading lists (ADR 0146); none when it lists none. */
+export const leadDismissedLines = (
+  reading: LoopReading | null | undefined,
+  indent = "  "
+): ReadonlyArray<string> =>
   reading == null || !LoopReading.guards.Count(reading)
-    ? ""
-    : dismissedText(reading.leadDismissed ?? [], reading.leadDismissedTotal);
+    ? []
+    : dismissedLines(
+        reading.leadDismissed ?? [],
+        reading.leadDismissedTotal ?? (reading.leadDismissed ?? []).length,
+        indent
+      );
 
 /**
  * The Constellation's completion: every record its Lead dismissed (`leadDismissalsOf` over the
  * Workspace's rows), so none made outside a count Loop or after its last reading is left out.
  */
 export const leadDismissalLines = (
-  entries: ReadonlyArray<LeadDismissedEntry>
-): ReadonlyArray<string> => {
-  const text = dismissedText(entries);
-
-  return text === "" ? [] : [text.trimStart()];
-};
+  entries: ReadonlyArray<ListedDismissal>,
+  indent = ""
+): ReadonlyArray<string> => dismissedLines(entries, entries.length, indent);
 
 const roundOf = (loop: Loop, round: number): LoopRound | undefined =>
   loop.rounds.find((r) => r.round === round);
@@ -156,7 +206,8 @@ export const loopStatusLines = (loop: Loop, held = false): ReadonlyArray<string>
 
   if (last !== undefined)
     lines.push(
-      `  Round ${last.round} read: ${roundReading(loop, last.round)}${last.after === null ? "" : ` · checked after ${last.after}`}${remainingText(last.reading)}${leadDismissedText(last.reading)}`
+      `  Round ${last.round} read: ${roundReading(loop, last.round)}${last.after === null ? "" : ` · checked after ${last.after}`}${remainingText(last.reading)}`,
+      ...leadDismissedLines(last.reading, "    ")
     );
 
   if (loop.handedUpAt !== null)
@@ -188,10 +239,11 @@ export const loopNotificationLine = (
       () =>
         `${item.taskId}: round ${item.round} of ${loop.cap} started (${conditionText(loop.until)}).${read(item.round - 1)} Its Tasks are ready again: map this round's fix Tasks under ${item.taskId} and dispatch.`
     ),
-    Match.when(
-      "exited",
-      () =>
-        `${item.taskId}: exit condition met after round ${item.round} (${conditionText(loop.until)}).${read(item.round)}${remainingText(roundOf(loop, item.round)?.reading)}${leadDismissedText(roundOf(loop, item.round)?.reading)} The Loop is done.`
+    Match.when("exited", () =>
+      [
+        `${item.taskId}: exit condition met after round ${item.round} (${conditionText(loop.until)}).${read(item.round)}${remainingText(roundOf(loop, item.round)?.reading)} The Loop is done.`,
+        ...leadDismissedLines(roundOf(loop, item.round)?.reading),
+      ].join("\n")
     ),
     Match.when(
       "capped",
@@ -209,17 +261,27 @@ export const loopNotificationLine = (
 
 const who = (e: { readonly by: "user" | "lead" }) => (e.by === "user" ? "the user" : "the lead");
 
-/** One line per Loop event for the Lead's "what changed" list. */
-export const loopEventLine = (e: LoopEvent): string =>
+/**
+ * One entry per Loop event for the Lead's "what changed" list; a reading or an exit adds the
+ * Lead's dismissals on lines of their own. `loop` is the event's Loop as it stands.
+ */
+export const loopEventLine = (e: LoopEvent, loop?: Loop): string =>
   Match.value(e).pipe(
     Match.tagsExhaustive({
       LoopChecked: (x) =>
-        `${x.taskId}: round ${x.round} checked · ${readingText(x.reading)}${x.met ? " · met" : ""}.`,
+        [
+          `${x.taskId}: round ${x.round} checked · ${readingText(x.reading)}${x.met ? " · met" : ""}.`,
+          ...leadDismissedLines(x.reading),
+        ].join("\n"),
       LoopCheckStarted: (x) => `${x.taskId}: round ${x.round} check started.`,
       LoopCheckSpawned: (x) => `${x.taskId}: round ${x.round} check running.`,
       LoopCheckSettled: (x) => `${x.taskId}: round ${x.round} check run settled (${x.outcome}).`,
       LoopRoundStarted: (x) => `${x.taskId}: round ${x.round} started.`,
-      LoopExited: (x) => `${x.taskId}: exited after round ${x.round}.`,
+      LoopExited: (x) =>
+        [
+          `${x.taskId}: exited after round ${x.round}.`,
+          ...(loop === undefined ? [] : leadDismissedLines(roundOf(loop, x.round)?.reading)),
+        ].join("\n"),
       LoopStopped: (x) =>
         `${x.taskId}: stopped after round ${x.round} (${x.cause === "cap" ? "cap reached" : "check did not run"}).`,
       LoopCapRaised: (x) => `${x.taskId}: cap raised to ${x.cap} by ${who(x)}.`,

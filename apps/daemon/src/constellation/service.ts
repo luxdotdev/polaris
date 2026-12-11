@@ -14,7 +14,7 @@ import {
   type TaskProjection,
   inspecting,
 } from "@polaris/protocol";
-import { leadDismissalsIn } from "./loop/leadDismissals.ts";
+import { completedDismissals, leadDismissalsIn } from "./loop/leadDismissals.ts";
 import { Context, Effect, Layer, Option, Predicate, Result } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
 import type {
@@ -351,9 +351,11 @@ const make = Effect.gen(function* () {
       );
     });
 
+    const withDismissals = { ...view, leadDismissed: completedDismissals(model, full.graph) };
+
     return new ConstellationResult({
       summary: [
-        statusSince(record, shown, since, model.sessions, host, view, full),
+        statusSince(record, shown, since, model.sessions, host, withDismissals, full),
         ...cleaned,
       ].join("\n"),
       next: projected.next,

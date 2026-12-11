@@ -25,7 +25,7 @@ import { requestTools } from "./requests.ts";
 import { exposureTool } from "../../exposure/tool.ts";
 import { requestSecretTool } from "./secret.ts";
 import { vulnerabilityTools } from "./vulnerabilities.ts";
-import { leadDismissTool } from "./vulnerabilityDismiss.ts";
+import { LEAD_DISMISS_TOOL, leadDismissTool, withRefusalView } from "./vulnerabilityDismiss.ts";
 import { usageSnapshotTools } from "./usageSnapshot.ts";
 import { subagentTool } from "./subagent.ts";
 import { SCHEDULE_TOOL_NAMES, scheduleTools, scheduleToolsWithheld } from "./schedules.ts";
@@ -137,7 +137,11 @@ const plainLeadTools = (
       {
         ...tool,
         description: `Available after a plan start that makes you Lead. ${tool.description}`,
-        call: () => Promise.resolve(startFirst()),
+        // The Lead's Vulnerability tool refuses with its view, as it does once bound (ADR 0123).
+        call: () =>
+          Promise.resolve(
+            tool.name === LEAD_DISMISS_TOOL ? withRefusalView(startFirst()) : startFirst()
+          ),
       },
     ];
   });

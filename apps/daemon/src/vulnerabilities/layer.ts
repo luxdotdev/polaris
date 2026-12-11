@@ -45,7 +45,7 @@ import {
   stampWrittenFrom,
 } from "./crossBookCommand.ts";
 import { decide } from "./decider.ts";
-import { answerOf, asLead, leadOutsideCommit } from "./leadDismissal.ts";
+import { answerOf, asLead, leadOutsideCommit, leadProjection } from "./leadDismissal.ts";
 import { importOutcome, loadImport } from "./import/index.ts";
 import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
@@ -261,21 +261,23 @@ export const VulnerabilitiesLive = Layer.effect(
             const lead = yield* asLead(model, workspaceId, request.caller, request.command, all);
 
             const projection =
-              lead !== undefined || VulnerabilityCommand.$is("StartSweep")(request.command)
-                ? undefined
-                : paired.visibility.sides.length === 0
-                  ? "projection" in aimed
-                    ? aimed.projection
-                    : undefined
-                  : yield* pairBook(
-                      store,
-                      paired.visibility,
-                      scoped,
-                      all.sweeps,
-                      workspaceId,
-                      model.sequence,
-                      staged
-                    );
+              lead !== undefined
+                ? yield* leadProjection(store, model, workspaceId, sessionId, all, staged)
+                : VulnerabilityCommand.$is("StartSweep")(request.command)
+                  ? undefined
+                  : paired.visibility.sides.length === 0
+                    ? "projection" in aimed
+                      ? aimed.projection
+                      : undefined
+                    : yield* pairBook(
+                        store,
+                        paired.visibility,
+                        scoped,
+                        all.sweeps,
+                        workspaceId,
+                        model.sequence,
+                        staged
+                      );
 
             const decided = yield* decide(
               {

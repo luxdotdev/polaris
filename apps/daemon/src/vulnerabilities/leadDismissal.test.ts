@@ -252,8 +252,19 @@ describe("every other caller is refused, and nothing changes", () => {
   );
 });
 
+test("an id the Lead can't see points it at every checkout, not its own", () =>
+  world(({ as }) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() => as(LEAD, VulnerabilityId.make("V-999")));
+
+      expect(result.text).toContain("E-UNKNOWN");
+      expect(result.text).toContain('vulnerabilities { checkout: "all" }');
+      expect(result.text).not.toContain("in this checkout");
+    })
+  ));
+
 describe("the user's reopen ends the Lead's authority", () => {
-  test("a replay of the same call acts once, and a new call is refused", () =>
+  test("a replay of the same call acts once and says the user reopened it; a new call is refused", () =>
     world(({ as, stored }) =>
       Effect.gen(function* () {
         expect((yield* Effect.promise(() => as(LEAD, V1, "dismiss-1"))).error).toBe(false);
@@ -261,7 +272,12 @@ describe("the user's reopen ends the Lead's authority", () => {
 
         const replayed = yield* Effect.promise(() => as(LEAD, V1, "dismiss-1"));
 
-        expect(replayed.error).toBe(true);
+        // The retry is told what happened to its dismissal, not a store fault.
+        expect(replayed.error).toBe(false);
+        expect(replayed.text).toContain(
+          "V-1: your dismissal (False positive) was recorded, and the user has reopened it since."
+        );
+        expect(replayed.text).toContain("Only the user can dismiss it again");
         expect((yield* stored(V1))?.status).toBe("open");
 
         const again = yield* Effect.promise(() => as(LEAD, V1, "dismiss-2"));
@@ -324,7 +340,7 @@ test("the Constellation's completion lists a Lead dismissal made outside any Loo
       );
 
       expect(completed.summary).toContain(
-        "Dismissed by the lead, not the user: V-1 (High, False positive, reopened by the user, counted again): "
+        "Dismissed by the lead, not the user (1):\n  V-1 (High, False positive, reopened by the user, now Open): "
       );
       expect(completed.summary).toContain("The driver binds the term.");
       expect(

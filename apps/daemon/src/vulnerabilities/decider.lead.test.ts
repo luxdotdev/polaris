@@ -7,14 +7,9 @@ import {
   RiskFindingId,
   RiskSummaryId,
   SessionId,
-  Sweep,
-  VULNERABILITY_LIMITS,
-  WorktreeId,
 } from "@polaris/protocol";
-import { Schema } from "effect";
 import { emptyBook } from "../store/vulnerabilities.ts";
 import { answerOf } from "./leadDismissal.ts";
-import { measureList } from "./listSize.ts";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { CODEX, draft, NO_COVERAGE, OPUS, Scenario, USER, v } from "./decider.testing.ts";
 
@@ -160,64 +155,6 @@ describe("a merged-away id is the record it was merged into", () => {
     // V-1 carries CODEX's credit now: their Lead may dismiss it through either id.
     expect(s.send(theirs, leadDismissing(2))).toBeNull();
     expect(s.at(1).dismissal?.lead?.lead.constellationId).toBe(THEIRS);
-  });
-});
-
-const escaped = "\u0001".repeat(VULNERABILITY_LIMITS.text);
-
-const sweepCodec = Schema.decodeSync(Sweep);
-
-/** V-1 at home in the Workspace; CODEX's heavy records fill a Worktree's book to the budget. */
-const crowded = () => {
-  const s = world();
-  let n = 0;
-
-  s.start(CODEX);
-
-  while (
-    s.record(CODEX, {
-      ...draft(`Flaw ${n}`, "high", `src/flaw-${n}.ts`),
-      description: escaped,
-      attackScenario: escaped,
-      suggestedFix: escaped,
-    }) === null
-  )
-    n += 1;
-  s.finish(CODEX);
-
-  const worktree = WorktreeId.make("wt-heavy");
-
-  s.book = {
-    ...s.book,
-    sweeps: new Map(
-      [...s.book.sweeps].map(([id, sweep]) => [
-        id,
-        sweep.sessionId === CODEX.sessionId
-          ? sweepCodec({ ...Schema.encodeSync(Sweep)(sweep), worktreeId: worktree })
-          : sweep,
-      ])
-    ),
-  };
-
-  return s;
-};
-
-describe("a Lead's dismissal is budgeted against the record's home book", () => {
-  test("a Workspace past the budget in total does not refuse it", () => {
-    const s = crowded();
-    const note = "n".repeat(512 * 1024);
-
-    expect(measureList(s.book).within).toBe(true);
-    expect(s.send(ours(s), leadDismissing(1, note))).toBeNull();
-    // Measured over the Workspace, the same dismissal would pass the budget.
-    expect(measureList(s.book).within).toBe(false);
-  });
-
-  test("a home book it would push past the budget refuses it", () => {
-    const s = world();
-
-    expect(s.send(ours(s), leadDismissing(1, "n".repeat(9 * 1024 * 1024)))).toBe("E-TOO-LARGE");
-    expect(s.at(1).status).toBe("open");
   });
 });
 

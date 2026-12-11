@@ -11,92 +11,19 @@ import {
   VulnerabilityBookKey,
   VulnerabilityCheckout,
   type VulnerabilityId,
-  Workspace,
-  Worktree,
 } from "@polaris/protocol";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { unavailableSessions } from "../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../mcp/sessions/vulnerabilities.ts";
 import { idempotency } from "../mcp/tools/idempotency.ts";
 import { vulnerabilityTools } from "../mcp/tools/vulnerabilities.ts";
-import { loopedReview } from "../constellation/sweeps/loop.testing.ts";
 import { ONE, SR, SR1, TWO } from "../constellation/sweeps/testing.ts";
-import { AT as LOOP_AT, CID, draft, LEAD, WS } from "../engine/constellation.testing.ts";
-import { worktreeIdFor } from "../engine/decider.ts";
-import { EventStore } from "../store/EventStore.ts";
+import { CID, LEAD, WS } from "../engine/constellation.testing.ts";
 import { VulnerabilityCommand } from "./commands.ts";
 import { v } from "./decider.testing.ts";
-import { AT, finish, fixtureSession, layerAt, record, start } from "./service.testing.ts";
+import { commit, refusal, run, seeded } from "./runningRound.testing.ts";
+import { finish, record, start } from "./service.testing.ts";
 import { Vulnerabilities } from "./service.ts";
-
-const ROOT = "/code";
-
-const commit = (events: ReadonlyArray<DomainEvent>) =>
-  EventStore.use((store) =>
-    store.commit({ commandId: null, decide: () => Effect.succeed(events) })
-  );
-
-/** A pair's session in its Round-1 Worktree, or in the Workspace directory when `at` is null. */
-const pairSession = (id: SessionId, worktree: string | null) => {
-  const cwd = worktree ?? ROOT;
-
-  return [
-    ...(worktree === null
-      ? []
-      : [
-          DomainEvent.cases.WorktreeDetected.make({
-            worktree: new Worktree({
-              id: worktreeIdFor(worktree),
-              workspaceId: WS,
-              path: worktree,
-              branch: `branch-${id}`,
-              head: "base",
-              createdBySessionId: id,
-              isMain: false,
-            }),
-          }),
-        ]),
-    DomainEvent.cases.SessionCreated.make({
-      session: fixtureSession(id, WS, "claude", "claude-mythos-5-2", { cwd, worktreeId: null }),
-    }),
-  ];
-};
-
-/** After every write a test commits: the Loop's later Rounds start after the earlier Round's writes. */
-const LATER = "2099-01-01T00:00:00.000Z";
-
-const afterWrites = (event: DomainEvent) =>
-  Schema.decodeUnknownSync(DomainEvent)(
-    JSON.parse(JSON.stringify(Schema.encodeSync(DomainEvent)(event)).replaceAll(LOOP_AT, LATER))
-  );
-
-/** The Workspace, the Lead in its directory, and the pairs; the Loop's events up to Round `through`. */
-const seeded = (through: number, inRoot: boolean) => {
-  const { events, firstDispatch } = loopedReview(through);
-
-  return {
-    setup: commit([
-      DomainEvent.cases.WorkspaceRegistered.make({
-        workspace: new Workspace({
-          id: WS,
-          path: ROOT,
-          name: "Repo",
-          isGitRepo: false,
-          worktreeRoot: "/tmp",
-          hidden: false,
-          registeredAt: AT,
-        }),
-      }),
-      DomainEvent.cases.SessionCreated.make({
-        session: fixtureSession(LEAD, WS, "codex", null, { cwd: ROOT, worktreeId: null }),
-      }),
-      ...pairSession(ONE, inRoot ? null : draft(SR1, "w1", ONE).worktree),
-      ...pairSession(TWO, inRoot ? null : "/tmp/w2"),
-      ...events.slice(0, firstDispatch),
-    ]),
-    rest: commit(events.slice(firstDispatch).map(afterWrites)),
-  };
-};
 
 const updateOn = (id: VulnerabilityId, patch: { fix?: string; suggestedFix?: string }) =>
   VulnerabilityCommand.Update({
@@ -126,12 +53,6 @@ const homeWrite = (sessionId: SessionId, command: VulnerabilityCommand, home: Vu
       })
     );
   });
-
-const refusal = <A, E>(result: Result.Result<A, E>) =>
-  Result.isFailure(result) ? result.failure : null;
-
-const run = <A, E>(program: Effect.Effect<A, E, EventStore | Vulnerabilities>) =>
-  Effect.runPromise(program.pipe(Effect.provide(layerAt(":memory:"))));
 
 /**
  * Round 1: ONE filed V-1 and V-2 in w1 (S-1), the Lead recorded a fix on V-1, and Round 2 runs:

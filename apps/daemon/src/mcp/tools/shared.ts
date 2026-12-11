@@ -1,4 +1,4 @@
-import type { LeadDismissedEntry } from "@polaris/protocol";
+import type { ListedDismissal } from "../../constellation/loop/format.ts";
 import {
   CommandId,
   Constellation,
@@ -62,9 +62,7 @@ export interface ConstellationCommands {
    * ADR 0146: every record a Lead of `id` dismissed, from the Workspace's rows, for the
    * Constellation's completion; left out, none are listed.
    */
-  readonly leadDismissals?: (
-    id: ConstellationId
-  ) => Effect.Effect<ReadonlyArray<LeadDismissedEntry>>;
+  readonly leadDismissals?: (id: ConstellationId) => Effect.Effect<ReadonlyArray<ListedDismissal>>;
   /** What a worker's `claim` may leave out; left out, the worker must give it. */
   readonly claimDraft?: {
     /** The newest finished command item in the caller's own session and Attempt worktree. */

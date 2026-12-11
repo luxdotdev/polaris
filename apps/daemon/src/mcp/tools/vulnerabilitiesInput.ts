@@ -118,7 +118,10 @@ export const CheckoutInput = Schema.String.check(
 /** What a Lead's `vulnerability_dismiss` takes (ADR 0146); the Lead itself is never input. */
 export const LeadDismissInput = Schema.Struct({
   id: VulnerabilityId.annotate({ description: "The Open Vulnerability to dismiss (V-12)." }),
-  reason: DismissalReason,
+  reason: DismissalReason.annotate({
+    description:
+      "false-positive (not a flaw), mitigated (something else stops it), used-in-tests (only test code reaches it) or wont-fix (a flaw the user accepts).",
+  }),
   note: Text.annotate({
     description:
       "Why, from what you verified yourself: the user reads it beside the record and in the Loop's exit report.",

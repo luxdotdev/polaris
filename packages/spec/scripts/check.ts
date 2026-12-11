@@ -586,6 +586,7 @@ const VULNERABILITY_MUTANTS = [
   "lead_scope",
   "lead_reopen",
   "former_lead",
+  "lead_own_sweep",
 ];
 
 for (const mutant of VULNERABILITY_MUTANTS) {

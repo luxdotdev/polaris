@@ -4,39 +4,47 @@
  */
 import {
   BOOK_REFUSALS,
-  bookKeyOfSweep,
   canonicalModel,
   type Constellation,
+  type EventEnvelope,
   LeadActor,
   type SessionId,
   type Sweep,
   type SweepId,
-  type Vulnerability,
   type VulnerabilityId,
   VulnerabilityRefused,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
-import { sameBook } from "@polaris/protocol";
+import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import { resolveVulnerability, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { heldProjection } from "./seenBooks.ts";
 
 const CLOSED: ReadonlySet<Constellation["state"]> = new Set(["completed", "archived"]);
 
 const PROPOSE =
   "Propose it with vulnerability_record { id, proposeDismissal: { reason, note } }; the Lead or the user decides.";
 
-/** The session's stamp on this Constellation: a pair, a Loop origin, or an Attempt covering it. */
-const stampedBy = (graph: Constellation, sweep: Sweep) =>
-  sweep.pairing?.constellationId === graph.id ||
-  sweep.loopOrigin?.constellationId === graph.id ||
-  graph.attempts.some(
+/**
+ * The Daemon's stamp of `sweep` on this Constellation: its pairing or Loop origin when it has one,
+ * else an Attempt covering it. A Sweep the Lead's own session ran never counts (ADR 0146).
+ */
+const stampedBy = (graph: Constellation, sweep: Sweep) => {
+  if (sweep.sessionId === graph.leadSessionId) return false;
+
+  if (sweep.pairing != null) return sweep.pairing.constellationId === graph.id;
+
+  if (sweep.loopOrigin != null) return sweep.loopOrigin.constellationId === graph.id;
+
+  return graph.attempts.some(
     (attempt) =>
       attempt.sessionId === sweep.sessionId &&
       attempt.startedAt <= sweep.startedAt &&
       (attempt.endedAt == null || sweep.startedAt <= attempt.endedAt)
   );
+};
 
 /** The Sweeps of `book` the Daemon attributes to `graph` by its own stamps. */
 export const constellationSweeps = (
@@ -126,31 +134,20 @@ export const asLead = (
     : Effect.succeed(undefined);
 
 /**
- * `v`'s home book within the Workspace's `book`: its oldest credited Sweep's checkout, with every
- * Sweep of that checkout and the records they found. A Lead's dismissal is budgeted against it.
+ * The Workspace book as the Lead may see it (ADR 0146): without what a running Round has not
+ * published. Undefined when no Round holds anything.
  */
-export const homeBook = (book: VulnerabilityBook, v: Vulnerability): VulnerabilityBook => {
-  const oldest = v.credits
-    .flatMap((credit) => book.sweeps.get(credit.sweepId) ?? [])
-    .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))[0];
-
-  const key = oldest === undefined ? undefined : bookKeyOfSweep(oldest);
-
-  const sweeps = new Map(
-    [...book.sweeps].filter(
-      ([, sweep]) => key === undefined || sameBook(bookKeyOfSweep(sweep), key)
-    )
-  );
-
-  return {
-    sweeps,
-    vulnerabilities: new Map(
-      [...book.vulnerabilities].filter(
-        ([id, other]) => id === v.id || other.credits.some((credit) => sweeps.has(credit.sweepId))
-      )
-    ),
-  };
-};
+export const leadProjection = (
+  store: EventStore["Service"],
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId | null,
+  all: VulnerabilityBook,
+  staged: ReadonlyArray<EventEnvelope> = []
+) =>
+  sessionId === null
+    ? Effect.succeed(undefined)
+    : heldProjection(store, model, workspaceId, sessionId, all, all, staged);
 
 /**
  * What a command answers once committed. Only the Lead's own dismissal reaches past the caller's
@@ -167,7 +164,11 @@ export const answerOf = (
   const id: VulnerabilityId = command.vulnerabilityId;
   const record = resolveVulnerability(all, id);
 
-  if (record?.dismissal?.lead?.lead.sessionId !== caller.sessionId) return scoped;
+  const byThisLead =
+    record?.dismissal?.lead?.lead.sessionId === caller.sessionId ||
+    record?.lastLeadDismissal?.dismissal.lead.sessionId === caller.sessionId;
+
+  if (record === undefined || !byThisLead) return scoped;
   const named = all.vulnerabilities.get(id);
 
   return {
