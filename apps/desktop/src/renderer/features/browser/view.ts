@@ -54,7 +54,7 @@ export const barOf = (bar: BarContext, pane: PaneView): BarView => {
     draft: bar.draft?.on === target ? bar.draft.text : null,
     failed: bar.failed === target,
     autoFocus: bar.adding || PaneView.$is("Empty")(pane),
-    picking: shown !== null && bar.picking === shown.tabId && !shown.agentDriving,
+    picking: shown !== null && bar.picking?.on === shown.tabId && !shown.agentDriving,
     devtoolsOpen: shown !== null && bar.devtools.includes(shown.tabId),
   };
 };

@@ -10,6 +10,8 @@ import {
   BrowserTabOpener,
 } from "../../../shared/browserContract.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
+import { standInBridge } from "../bridge.ts";
+import { bars } from "./bar.ts";
 import { BrowserPane } from "./BrowserPane.tsx";
 import { useBrowserFeed } from "./feed.ts";
 
@@ -31,6 +33,9 @@ let sessionId: SessionId;
 /** Pick requests held open until the test ends them, as main holds them until a click. */
 let picks: Array<() => void> = [];
 
+/** Navigations held open until the test answers them: true is main's ok, false its refusal. */
+const navigations: Array<(ok: boolean) => void> = [];
+
 beforeEach(() => {
   fake = installFakeBridge();
   picks = [];
@@ -47,6 +52,8 @@ afterEach(async () => {
     for (const end of picks) end();
   });
   cleanup();
+  bars.clear();
+  standInBridge(null);
 });
 
 const tab = (tabId: BrowserTabId, url: string, agentDriving = false) =>
@@ -86,7 +93,7 @@ const main = async (...events: ReadonlyArray<BrowserTabEvent>) => {
   await act(async () => feed?.listener.items?.(events));
 };
 
-const mount = async () => {
+const render0 = async () => {
   await act(async () => {
     render(
       <TooltipProvider>
@@ -94,6 +101,10 @@ const mount = async () => {
       </TooltipProvider>
     );
   });
+};
+
+const mount = async () => {
+  await render0();
   await main(
     BrowserTabEvent.cases.Snapshot.make({
       tabs: [tab(A, "https://a.example/"), tab(B, "https://b.example/")],
@@ -130,6 +141,7 @@ describe("the Browser tab's toolbar follows the tab it shows (01-4)", () => {
     await main(BrowserTabEvent.cases.Closed.make({ tabId: A }));
 
     expect(screen.queryByTestId("browser-empty")).toBeNull();
+    expect(screen.getAllByTestId("browser-tab")).toHaveLength(1);
     expect(document.activeElement).not.toBe(url());
   });
 
@@ -208,5 +220,102 @@ describe("the Browser tab's toolbar follows the tab it shows (01-4)", () => {
     });
 
     expect(fake.sent("browser.navigate").filter((n) => n.tabId === C)).toEqual([]);
+  });
+
+  test("an answer to a ↵ the bar was left before never marks the clean bar", async () => {
+    fake.answer(
+      "browser.navigate",
+      () =>
+        new Promise((resolve) =>
+          navigations.push((ok) =>
+            resolve(
+              ok
+                ? { ok: true, value: null }
+                : { ok: false, error: { code: "Unknown", message: "No" } }
+            )
+          )
+        )
+    );
+    await mount();
+
+    await act(async () => {
+      url().focus();
+      fireEvent.change(url(), { target: { value: "ftp://nope" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(url(), { key: "Enter" });
+    });
+    await act(async () => url().blur());
+    await act(async () => navigations[0]?.(false));
+
+    expect(url().getAttribute("aria-invalid")).toBe("false");
+  });
+
+  test("an older pick's late end in the same tab leaves the newer pick on", async () => {
+    await mount();
+    await click("Pick an element");
+    await main(BrowserTabEvent.cases.Activated.make({ tabId: B }));
+    await main(BrowserTabEvent.cases.Activated.make({ tabId: A }));
+    await click("Pick an element");
+    expect(fake.sent("browser.pick").map((p) => p.tabId)).toEqual([A, A]);
+
+    // main answers the first pick only now, after the second began.
+    await act(async () => picks[0]?.());
+
+    expect(screen.queryByTestId("browser-picking")).not.toBeNull();
+  });
+
+  test("a pick main answers ends pick mode", async () => {
+    await mount();
+    await click("Pick an element");
+    await act(async () => picks[0]?.());
+
+    expect(screen.queryByTestId("browser-picking")).toBeNull();
+  });
+
+  test("Cancel ends pick mode at once and asks main once", async () => {
+    await mount();
+    await click("Pick an element");
+    await click("Cancel esc");
+
+    expect(screen.queryByTestId("browser-picking")).toBeNull();
+    expect(fake.sent("browser.cancelPick").map((p) => p.tabId)).toEqual([A]);
+  });
+
+  test("the URL bar takes the focus when main's Snapshot says there are no tabs", async () => {
+    await render0();
+    expect(document.activeElement).not.toBe(url());
+
+    await main(BrowserTabEvent.cases.Snapshot.make({ tabs: [], activeTabId: null }));
+
+    expect(screen.queryByTestId("browser-empty")).not.toBeNull();
+    expect(document.activeElement).toBe(url());
+  });
+
+  test("opening the first tab from the empty state hands the focus to the page", async () => {
+    await render0();
+    await main(BrowserTabEvent.cases.Snapshot.make({ tabs: [], activeTabId: null }));
+    // main folds Opened before it answers the request, as its registry does.
+    fake.answer("browser.openTab", () => {
+      fake
+        .feeds("browser.tabs")
+        .at(-1)
+        ?.listener.items?.([
+          BrowserTabEvent.cases.Opened.make({ tab: tab(C, "https://c.example/"), byAgent: false }),
+        ]);
+
+      return { ok: true, value: tab(C, "https://c.example/") };
+    });
+
+    await act(async () => {
+      fireEvent.change(url(), { target: { value: "c.example" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(url(), { key: "Enter" });
+    });
+
+    expect(fake.sent("browser.openTab").map((o) => o.url)).toEqual(["c.example"]);
+    expect(screen.getAllByTestId("browser-tab")).toHaveLength(1);
+    expect(document.activeElement).not.toBe(url());
   });
 });

@@ -62,22 +62,37 @@ const tabsOf = (i: Input): BrowserTabs => ({
 const barIn = (i: Input): BarContext => ({
   adding: i.adding,
   active: i.active,
+  driving: [],
   draft: i.draft === null ? null : { on: i.draft, text: "docs.example" },
+  sent: null,
   failed: i.failed,
-  picking: i.picking,
+  picking: i.picking === null ? null : { attempt: 1, on: i.picking },
   devtools: i.devtools,
 });
 
 /** The tab main has shown: listed and active. */
 const shownOf = (i: Input) => (i.active !== null && i.tabs.includes(i.active) ? i.active : null);
 
+/** The pane each input calls for, written from the inputs rather than from `paneOf`'s order. */
+const expectedPane = (i: Input) => {
+  if (shownOf(i) !== null) return "Showing";
+
+  if (i.tabs.length > 0) return "Settling";
+
+  return i.ready ? "Empty" : "NotReady";
+};
+
 test("the empty state shows exactly when main said there are no tabs; a tab shows exactly when it's listed and active", () => {
+  const seen = new Set<string>();
+
   forEveryCombination(DOMAINS, (i) => {
     const pane = paneOf(tabsOf(i));
 
-    expect(PaneView.$is("Empty")(pane)).toBe(i.ready && i.tabs.length === 0);
+    seen.add(pane._tag);
+    expect(pane._tag).toBe(expectedPane(i));
     expect(PaneView.$is("Showing")(pane) ? pane.tab.tabId : null).toBe(shownOf(i));
   });
+  expect([...seen].sort()).toEqual(["Empty", "NotReady", "Settling", "Showing"]);
 });
 
 test("the bar acts on the shown tab unless adding, and shows only its own draft and failure", () => {
