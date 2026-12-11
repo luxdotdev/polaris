@@ -298,3 +298,18 @@ test("a refused reply's error goes once a reply to the same thread lands from an
 
   expect(screen.queryByText(/The Host is offline/)).toBeNull();
 });
+
+test("a Comment whose request throws gives the draft back with why, instead of posting forever", async () => {
+  bridge.answer("dispatch", () => Promise.reject(new Error("the bridge closed")));
+  mount([], <MessageComments {...where} messageId="m1" />);
+  act(() => {
+    openCommentDraft(HOST, sessionId, onTheMessage);
+  });
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Flip them back" } });
+  fireEvent.click(screen.getByTestId("comment-post"));
+  await settle();
+  await settle();
+
+  expect(screen.getByText("the bridge closed")).not.toBeNull();
+  expect(screen.getByTestId("comment-post").hasAttribute("disabled")).toBe(false);
+});

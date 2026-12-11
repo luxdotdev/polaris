@@ -200,3 +200,16 @@ test("while its comment is on its way the composer says so, and nothing in it ca
   expect(screen.getByTestId("composer-note").textContent).toBe("Sending…");
   expect(screen.getByTestId("composer-add").hasAttribute("disabled")).toBe(true);
 });
+
+test("a comment whose request throws stays in its composer with why, instead of sending forever", async () => {
+  bridge.answer("github.review.addThread", () => Promise.reject(new Error("the bridge closed")));
+  showPull(true);
+  openComposer(PULL, at(12));
+  mount(<Composer subjectKey={PULL} />);
+  type("Why a second listener?");
+  fireEvent.click(screen.getByTestId("composer-add"));
+  await settle();
+
+  expect(screen.getByText("the bridge closed")).not.toBeNull();
+  expect(screen.getByTestId("composer-add").hasAttribute("disabled")).toBe(false);
+});

@@ -30,6 +30,13 @@ const failed = (error: IpcError): Done => ({ ok: false, message: refusalText(err
 
 const ok: Done = { ok: true };
 
+/** A request that threw answers as a refusal, so nothing waits on it forever. */
+export const answerOf = (request: () => Promise<Done>): Promise<Done> =>
+  request().catch((cause: unknown) => ({
+    ok: false,
+    message: cause instanceof Error ? cause.message : String(cause),
+  }));
+
 export { sendUnsent };
 
 const notLoaded: Done = { ok: false, message: "The pull request hasn’t loaded" };
@@ -85,7 +92,7 @@ const withComposer = async (
     return { ok: false, message: "Write a comment first" };
   }
 
-  const done = await work(composer);
+  const done = await answerOf(() => work(composer));
 
   stepComposer(subjectKey, done.ok ? { type: "succeed" } : { type: "fail", message: done.message });
 

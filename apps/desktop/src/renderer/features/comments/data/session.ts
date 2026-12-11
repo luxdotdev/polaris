@@ -9,7 +9,7 @@ import { Commands } from "../../../commands.ts";
 import { sessionKey } from "../../../store/store.ts";
 import { dispatch, refusalText } from "../../session/dispatch.ts";
 import { draftMachine } from "../model/draft.ts";
-import type { Done } from "./actions.ts";
+import { answerOf, type Done } from "./actions.ts";
 
 /** Where the owner's draft is: a message's text or a file's lines. */
 export type DraftAnchor =
@@ -133,7 +133,7 @@ export const postCommentDraft = async (hostKey: string, sessionId: string): Prom
 
   if (anchor === null || !drafts.send(key, { type: "send" }))
     return { ok: false, message: "Write a comment first" };
-  const done = await addComment(hostKey, sessionId, anchor, text);
+  const done = await answerOf(() => addComment(hostKey, sessionId, anchor, text));
 
   drafts.send(key, done.ok ? { type: "succeed" } : { type: "fail", message: done.message });
 
