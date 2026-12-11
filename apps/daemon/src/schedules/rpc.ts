@@ -1,5 +1,10 @@
 /** `schedules.*` over the wire: each handler names the caller and hands on to the services. */
-import { ScheduleRpcs } from "@polaris/protocol";
+import {
+  NotGranted,
+  ScheduleRpcs,
+  type ScheduleTimeReaderUnavailable,
+  type ScheduleTooOften,
+} from "@polaris/protocol";
 import { DateTime, Effect, Layer } from "effect";
 import type { Rpc } from "effect/rpc";
 import { type Actor, actorOf } from "../transport/actor.ts";
@@ -32,9 +37,20 @@ export const ScheduleRpcHandlers = ScheduleRpcs.middleware(ConnectionBlobs).toLa
         by(client, (actor) => schedules.runNow(scheduleId, actor, commandId)),
       "schedules.list": (filter, { client }) =>
         by(client, (actor) => schedules.list(filter, actor)),
-      "schedules.readTime": ({ words, zone }) =>
-        Effect.flatMap(DateTime.now, (now) =>
-          reader.read({ words, zone, now: DateTime.formatIso(now) })
+      // Only the user's Clients read words: each may start a model job on the user's plan.
+      "schedules.readTime": ({ words, zone }, { client }) =>
+        by(client, (actor) =>
+          actor.kind === "user"
+            ? Effect.flatMap(DateTime.now, (now) =>
+                reader.read({ words, zone, now: DateTime.formatIso(now) })
+              )
+            : Effect.fail<NotGranted | ScheduleTimeReaderUnavailable | ScheduleTooOften>(
+                new NotGranted({
+                  what: "schedules.readTime",
+                  needed: null,
+                  reason: "Only the user's Clients read a Schedule's time from words.",
+                })
+              )
         ),
     };
   })

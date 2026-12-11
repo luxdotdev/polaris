@@ -216,3 +216,36 @@ test("the Daemon's handlers read common words in code, with no Harness asked", (
     )
   );
 });
+
+// V-319: any connection that reached the RPC could start model jobs on the user's plan.
+test("an agent's connection can't read words; the reader is never asked", () => {
+  const asked: Array<ScheduleWords> = [];
+
+  const reader = Layer.succeed(
+    ScheduleTimeReader,
+    ScheduleTimeReader.of({
+      read: (words) => {
+        asked.push(words);
+
+        return Effect.succeed(ScheduleTimeReading.cases.Unreadable.make({}));
+      },
+    })
+  );
+
+  return run(
+    Effect.gen(function* () {
+      const call = yield* client;
+
+      const refused = yield* Effect.flip(
+        call["schedules.readTime"]({ words: "when the moon is full", zone: "UTC" })
+      );
+
+      expect(refused._tag).toBe("NotGranted");
+      expect(asked).toHaveLength(0);
+    }),
+    Layer.merge(
+      ScheduleRpcHandlers.pipe(Layer.provide(Layer.merge(schedulesTest(), reader))),
+      as(() => agent("maker"))
+    )
+  );
+});
