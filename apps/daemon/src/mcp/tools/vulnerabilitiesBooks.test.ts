@@ -131,10 +131,16 @@ test("checkout reads the Workspace directory, a live and a removed Worktree, and
       expect(answers.all.text).toContain("Checkouts holding records (3)");
       expect(answers.all.text).toContain("Worktree old/audit (S-3, removed)");
       expect(answers.all.text).toContain(" · in S-3");
+      expect(answers.all.view).toMatchObject({
+        checkout: "all",
+        booksTotal: 3,
+        books: [{ handle: "workspace" }, { handle: "S-2" }, { handle: "S-3", state: "removed" }],
+      });
       expect(answers.all.text).toContain(" · in workspace");
       expect(answers.unknown).toMatchObject({ error: true });
       expect(answers.unknown.text).toContain("E-CHECKOUT-UNKNOWN");
       expect(answers.byId.text).toContain("Old audit flaw");
+      expect(answers.byId.view).toMatchObject({ vulnerability: { id: "V-3", book: "S-3" } });
       expect(answers.byId.text).toContain(
         "V-3 is in Worktree old/audit (S-3, removed), not your checkout"
       );
@@ -182,7 +188,10 @@ test("a fix and a dismissal proposal land in another book's record, stamped with
       const fix = rows.get(v(1))?.fixes.at(-1);
       const proposal = rows.get(v(3))?.proposedDismissal;
 
-      expect(fixed).toMatchObject({ error: false });
+      expect(fixed).toMatchObject({
+        error: false,
+        view: { vulnerability: { id: "V-1", book: "workspace" } },
+      });
       expect(fixed.text).toContain("Updated V-1 in the Workspace directory");
       expect(proposed).toMatchObject({ error: false });
       expect({
