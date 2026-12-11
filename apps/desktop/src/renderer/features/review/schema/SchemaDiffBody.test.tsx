@@ -309,16 +309,15 @@ describe("the Schema Diff as the Review reads it", () => {
       <DataLayer api={api}>{children}</DataLayer>
     );
 
-    return renderHook((q: SchemaDiffQuery) => useSchemaDiffState(q), {
-      wrapper,
-      initialProps: {
-        hostKey: "local",
-        sessionId: SESSION,
-        turn: undefined,
-        supported: true,
-        ended: 1,
-      },
-    });
+    const initialProps: SchemaDiffQuery = {
+      hostKey: "local",
+      sessionId: SESSION,
+      turn: undefined,
+      supported: true,
+      ended: 1,
+    };
+
+    return renderHook((q: SchemaDiffQuery) => useSchemaDiffState(q), { wrapper, initialProps });
   };
 
   test("a new pick reads with the last answer kept, then says so when it fails", async () => {
