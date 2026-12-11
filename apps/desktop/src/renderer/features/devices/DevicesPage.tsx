@@ -63,6 +63,15 @@ const Row = ({
   />
 );
 
+/** A device's row; its Unlink sends to the Hosts the confirmation it was pressed on named. */
+const DeviceListRow = ({
+  reach,
+  unlink,
+  ...row
+}: Omit<Parameters<typeof Row>[0], "onUnlink"> & {
+  readonly unlink: ReturnType<typeof useDevices>["unlink"];
+}) => <Row {...row} reach={reach} onUnlink={() => unlink(row.device, reach)} />;
+
 /** The page for `hosts`; "Turn on" and "Open hosts" call `onOpenHosts`. */
 export const Devices = ({
   hosts,
@@ -122,13 +131,13 @@ export const Devices = ({
           Match.when("list", () => (
             <SettingsWell>
               {devices.map((device) => (
-                <Row
+                <DeviceListRow
                   key={device.noiseKey}
                   device={device}
                   now={now}
                   reach={unlinkReachOf(relays, device)}
                   actions={actions}
-                  onUnlink={() => unlink(device, unlinkReachOf(relays, device))}
+                  unlink={unlink}
                   onRetry={() => share(device)}
                 />
               ))}

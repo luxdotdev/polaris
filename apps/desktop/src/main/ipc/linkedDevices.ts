@@ -78,12 +78,16 @@ const startLink = (opened: (hostKey: string, linkId: string, expiresAt: string) 
     };
   });
 
-const finishLink = ({ hostKey, linkId, shareTo }: RequestInput<"devices.finishLink">) =>
+/** Waits for the link, then shares its device, unless the user cancelled the link first (V-350). */
+const finishLink = (
+  { hostKey, linkId, shareTo }: RequestInput<"devices.finishLink">,
+  cancelled: (hostKey: string, linkId: string) => boolean
+) =>
   Effect.gen(function* () {
     const device = yield* onHost(hostKey, (s) => s.client["devices.awaitLink"]({ linkId }));
 
     const shares = yield* Effect.forEach(
-      shareTo,
+      cancelled(hostKey, linkId) ? [] : shareTo,
       (key) =>
         onHost(key, (s) =>
           s.client["devices.add"]({
@@ -109,6 +113,8 @@ const linkCancels = (retryMs: number) => {
   // Each link this app opened that hasn't been seen to end: when it expires, in ms. No link string.
   const open = new Map<string, number>();
   const retrying = new Set<string>();
+  // Each link a cancel was asked for, until it expires or its wait answers: its device isn't shared.
+  const asked = new Map<string, number>();
 
   const once = (hostKey: string, linkId: string) =>
     onHost(hostKey, (s) => s.client["devices.cancelLink"]({ linkId })).pipe(
@@ -133,6 +139,7 @@ const linkCancels = (retryMs: number) => {
     const key = linkKey(hostKey, linkId);
 
     if (!open.has(key)) open.set(key, Date.now() + LINK_TTL_MS);
+    asked.set(key, open.get(key) ?? Date.now() + LINK_TTL_MS);
 
     return once(hostKey, linkId).pipe(
       Effect.tapError(() =>
@@ -149,12 +156,19 @@ const linkCancels = (retryMs: number) => {
     const now = Date.now();
 
     for (const [key, until] of open) if (until <= now) open.delete(key);
+
+    for (const [key, until] of asked) if (until <= now) asked.delete(key);
     open.set(linkKey(hostKey, linkId), Date.parse(expiresAt));
   };
 
-  const linked = (hostKey: string, linkId: string) => open.delete(linkKey(hostKey, linkId));
+  const linked = (hostKey: string, linkId: string) => {
+    open.delete(linkKey(hostKey, linkId));
+    asked.delete(linkKey(hostKey, linkId));
+  };
 
-  return { cancel, opened, linked };
+  const cancelled = (hostKey: string, linkId: string) => asked.has(linkKey(hostKey, linkId));
+
+  return { cancel, opened, linked, cancelled };
 };
 
 /** The handlers, with how often a refused link cancel is tried again. */
@@ -178,7 +192,7 @@ export const linkedDevicesHandlersWith = ({
       onHost(hostKey, (s) => s.client["devices.list"]()),
     "devices.startLink": () => startLink(cancels.opened),
     "devices.finishLink": (input: RequestInput<"devices.finishLink">) =>
-      finishLink(input).pipe(
+      finishLink(input, cancels.cancelled).pipe(
         Effect.tap(() => Effect.sync(() => cancels.linked(input.hostKey, input.linkId)))
       ),
     "devices.cancelLink": cancels.cancel,

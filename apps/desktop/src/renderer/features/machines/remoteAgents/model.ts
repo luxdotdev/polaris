@@ -209,3 +209,12 @@ export const revokeNote = (agent: RemoteAgentView, view: RemoteAgentsView): stri
 
   return agent.agentId === null ? "Revoked · can't renew its access" : null;
 };
+
+/** Whether two Grants and Permission Modes are the same, in any order (V-341). */
+export const sameGrant = (
+  a: Pick<RemoteAgentsView, "grant" | "permissionMode">,
+  b: Pick<RemoteAgentsView, "grant" | "permissionMode">
+): boolean =>
+  a.permissionMode === b.permissionMode &&
+  a.grant.length === b.grant.length &&
+  a.grant.every((kind) => b.grant.includes(kind));

@@ -25,6 +25,11 @@ interface App {
   readonly cancelSent: Set<string>;
   /** Links the user pressed Cancel on while the panel showed them. */
   readonly userCancelled: Set<string>;
+  /** Links a phone used: the Host's wait answers with its device. */
+  readonly used: Set<string>;
+  /** Devices the page was told of (finish answered ok while the page stayed), and its reloads. */
+  linkedShown: number;
+  linkedCalls: number;
   nextLink: number;
 }
 
@@ -34,6 +39,7 @@ type Act =
   | { readonly op: "retry" }
   | { readonly op: "dismiss" }
   | { readonly op: "leave" }
+  | { readonly op: "redeem" }
   | { readonly op: "answerStart"; readonly index: number; readonly ok: boolean }
   | { readonly op: "answerFinish"; readonly index: number; readonly ok: boolean }
   | { readonly op: "answerCancel"; readonly index: number; readonly ok: boolean };
@@ -45,6 +51,8 @@ interface Snap {
   readonly live: ReadonlyArray<string>;
   readonly cancelSent: ReadonlyArray<string>;
   readonly userCancelled: ReadonlyArray<string>;
+  readonly linkedShown: number;
+  readonly linkedCalls: number;
   readonly starts: number;
   readonly finishes: number;
   readonly cancels: number;
@@ -82,6 +90,9 @@ const panel = host<App, Act, null, Snap>({
       live: new Set(),
       cancelSent: new Set(),
       userCancelled: new Set(),
+      used: new Set(),
+      linkedShown: 0,
+      linkedCalls: 0,
       nextLink: 0,
     };
 
@@ -94,7 +105,9 @@ const panel = host<App, Act, null, Snap>({
 
         return new Promise((resolve) => daemon.cancels.push({ linkId: l.linkId, resolve }));
       },
-      linked: () => undefined,
+      linked: () => {
+        daemon.linkedCalls += 1;
+      },
     });
 
     return Object.assign(daemon, { link });
@@ -109,6 +122,18 @@ const panel = host<App, Act, null, Snap>({
       case "dismiss":
         app.link.send({ type: "dismiss", now: 0 });
         break;
+      case "redeem": {
+        // A phone uses the oldest link that still works.
+        const [id] = app.live;
+
+        if (id !== undefined) {
+          app.live.delete(id);
+          app.used.add(id);
+        }
+
+        break;
+      }
+
       case "cancel": {
         const held = heldLink(app.link.get().panel);
 
@@ -131,9 +156,11 @@ const panel = host<App, Act, null, Snap>({
         await answer(app.finishes, a.index, (call): Result<LinkResultView> => {
           const id = call.linkId ?? "";
 
-          // The Host answers a device only for a link that still works, and that uses it up.
-          if (!a.ok || !app.live.has(id)) return refused;
-          app.live.delete(id);
+          // The Host answers a device only for a link a phone used, cancelled after or not.
+          if (!a.ok || !app.used.has(id)) return refused;
+          app.used.delete(id);
+
+          if (!app.link.get().left) app.linkedShown += 1;
 
           // SAFETY: the panel reads only `ok` of a finished link.
           return { ok: true, value: {} as LinkResultView };
@@ -161,6 +188,8 @@ const panel = host<App, Act, null, Snap>({
       live: [...app.live].toSorted(),
       cancelSent: [...app.cancelSent].toSorted(),
       userCancelled: [...app.userCancelled].toSorted(),
+      linkedShown: app.linkedShown,
+      linkedCalls: app.linkedCalls,
       starts: app.starts.length,
       finishes: app.finishes.length,
       cancels: app.cancels.length,
@@ -196,6 +225,7 @@ export default test<Act, Record<string, never>, { panel: typeof panel }>({
       choice<Act>({ op: "retry" }, 2),
       choice<Act>({ op: "dismiss" }, 1),
       choice<Act>({ op: "leave" }, 1),
+      choice<Act>({ op: "redeem" }, 2),
       ...answers("answerStart", snap.starts),
       ...answers("answerFinish", snap.finishes),
       ...answers("answerCancel", snap.cancels),
@@ -223,5 +253,9 @@ export default test<Act, Record<string, never>, { panel: typeof panel }>({
       snap.panel === "waiting" ? snap.userCancelled.filter((id) => id === snap.held) : [];
 
     expect(reshown, "a-cancelled-link-is-never-shown-again").toEqual([]);
+
+    expect(snap.linkedCalls, "a-device-linked-while-the-page-is-open-is-never-unseen").toEqual(
+      snap.linkedShown
+    );
   },
 });
