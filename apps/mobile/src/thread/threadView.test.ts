@@ -1,24 +1,31 @@
 import { describe, expect, test } from "bun:test";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { snapshot, turn } from "./daemon.testing.ts";
-import { applySessionItem } from "./fold.ts";
+import { applySessionItem, type SessionFold } from "./fold.ts";
 import {
   MissingView,
+  STOPPED_COMPOSER,
   ThreadLine,
   ThreadView,
   type ThreadViewInput,
   threadViewOf,
 } from "./threadView.ts";
 
-const FOLD = applySessionItem(null, snapshot([{ turn: turn(0) }]));
+const foldIn = (state: "idle" | "working" | "starting"): SessionFold => {
+  const fold = applySessionItem(null, snapshot([{ turn: turn(0) }], { state }));
 
-if (FOLD === null) throw new Error("a Snapshot always folds");
+  if (fold === null) throw new Error("a Snapshot always folds");
+
+  return fold;
+};
+
+const FOLD = foldIn("idle");
 
 const STOPPED = "This session's feed stopped";
 
 const DOMAINS = {
   linked: [false, true],
-  snapshot: [false, true],
+  snapshot: [false, "idle", "working", "starting"],
   failure: [null, STOPPED],
   slow: [false, true],
   away: [false, true],
@@ -27,8 +34,10 @@ const DOMAINS = {
 const viewOf = ({
   snapshot: seen,
   ...input
-}: { readonly snapshot: boolean } & Omit<ThreadViewInput, "fold">) =>
-  threadViewOf({ ...input, fold: seen ? FOLD : null });
+}: { readonly snapshot: false | "idle" | "working" | "starting" } & Omit<
+  ThreadViewInput,
+  "fold"
+>) => threadViewOf({ ...input, fold: seen === false ? null : foldIn(seen) });
 
 const tagOf = (view: ThreadView) =>
   ThreadView.$match(view, {
@@ -51,7 +60,7 @@ describe("the thread screen, by Host, controller, feed and grace timers", () => 
       const tag = tagOf(viewOf(input));
 
       if (input.linked && input.away)
-        expect(tag).toBe(input.snapshot ? "Thread/Reconnecting" : "Reconnecting");
+        expect(tag).toBe(input.snapshot !== false ? "Thread/Reconnecting" : "Reconnecting");
     });
   });
 
@@ -60,7 +69,7 @@ describe("the thread screen, by Host, controller, feed and grace timers", () => 
       const view = viewOf(input);
 
       if (!input.linked) expect(view).toEqual(ThreadView.Missing({ why: MissingView.Unlinked() }));
-      else if (input.snapshot) expect(tagOf(view).startsWith("Thread/")).toBe(true);
+      else if (input.snapshot !== false) expect(tagOf(view).startsWith("Thread/")).toBe(true);
       else if (!input.away)
         expect(tagOf(view)).toBe(
           input.failure !== null ? "Failed" : input.slow ? "Connecting" : "Opening"
@@ -71,6 +80,37 @@ describe("the thread screen, by Host, controller, feed and grace timers", () => 
   test("a live thread with nothing wrong carries the fold it was given", () => {
     expect(
       threadViewOf({ linked: true, fold: FOLD, failure: null, slow: false, away: false })
-    ).toEqual(ThreadView.Thread({ fold: FOLD, line: ThreadLine.Live() }));
+    ).toEqual(
+      ThreadView.Thread({ fold: FOLD, line: ThreadLine.Live(), blocked: null, working: false })
+    );
+  });
+
+  test("a stopped feed blocks the composer, saying why, and nothing else does (20-5)", () => {
+    const blocked = new Set<string | null>();
+
+    forEveryCombination(DOMAINS, (input) => {
+      const view = viewOf(input);
+
+      if (!ThreadView.$is("Thread")(view)) return;
+      blocked.add(view.blocked);
+      expect(view.blocked).toBe(ThreadLine.$is("Stopped")(view.line) ? STOPPED_COMPOSER : null);
+    });
+    expect(blocked).toEqual(new Set([STOPPED_COMPOSER, null]));
+  });
+
+  test("the header works only while a live feed says the session works (20-5)", () => {
+    const working = new Set<boolean>();
+
+    forEveryCombination(DOMAINS, (input) => {
+      const view = viewOf(input);
+
+      if (!ThreadView.$is("Thread")(view)) return;
+      working.add(view.working);
+      expect(view.working).toBe(
+        ThreadLine.$is("Live")(view.line) &&
+          (input.snapshot === "working" || input.snapshot === "starting")
+      );
+    });
+    expect(working).toEqual(new Set([false, true]));
   });
 });

@@ -39,7 +39,14 @@ export const ThreadLine = Data.taggedEnum<ThreadLine>();
 
 export type ThreadView = Data.TaggedEnum<{
   Missing: { readonly why: MissingView };
-  Thread: { readonly fold: SessionFold; readonly line: ThreadLine };
+  Thread: {
+    readonly fold: SessionFold;
+    readonly line: ThreadLine;
+    /** Why the composer takes nothing: a send on a stopped feed could never settle. */
+    readonly blocked: string | null;
+    /** The header's celestial works: only a live feed can say the session still works. */
+    readonly working: boolean;
+  };
 }>;
 
 export const ThreadView = Data.taggedEnum<ThreadView>();
@@ -68,22 +75,34 @@ const feedOf = (
 
 const missing = (why: MissingView) => ThreadView.Missing({ why });
 
+export const STOPPED_COMPOSER = "Go back and open this session again to send a turn";
+
+const thread = (fold: SessionFold, line: ThreadLine) =>
+  ThreadView.Thread({
+    fold,
+    line,
+    blocked: ThreadLine.$is("Stopped")(line) ? STOPPED_COMPOSER : null,
+    working:
+      ThreadLine.$is("Live")(line) &&
+      (fold.session.state === "working" || fold.session.state === "starting"),
+  });
+
 /** The transcript, or why there is none; Away wins, as in `resourceOf`. */
 const resolve = (view: ResourceView<SessionFold, string>, slow: boolean): ThreadView =>
   ResourceView.$match(view, {
     Loading: () => missing(slow ? MissingView.Connecting() : MissingView.Opening()),
-    Ready: ({ value }) => ThreadView.Thread({ fold: value, line: ThreadLine.Live() }),
+    Ready: ({ value }) => thread(value, ThreadLine.Live()),
     // Unreachable: no fold counts as empty, a turnless thread shows "No turns yet".
     Empty: () => missing(MissingView.Opening()),
     Failed: ({ error, last }) =>
       Option.match(last, {
         onNone: () => missing(MissingView.Failed({ reason: error })),
-        onSome: (fold) => ThreadView.Thread({ fold, line: ThreadLine.Stopped({ reason: error }) }),
+        onSome: (fold) => thread(fold, ThreadLine.Stopped({ reason: error })),
       }),
     Away: ({ last }) =>
       Option.match(last, {
         onNone: () => missing(MissingView.Reconnecting()),
-        onSome: (fold) => ThreadView.Thread({ fold, line: ThreadLine.Reconnecting() }),
+        onSome: (fold) => thread(fold, ThreadLine.Reconnecting()),
       }),
   });
 
