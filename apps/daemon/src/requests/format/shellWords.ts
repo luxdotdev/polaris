@@ -45,7 +45,33 @@ const NUMERIC = [
   { pattern: /^U([0-9A-Fa-f]{1,8})/, radix: 16, byte: false },
 ] as const;
 
-const isScalar = (code: number) => code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+/** Each sequence length's first code point past it and its lead-byte marker, as bash 5's u32toutf8. */
+const UTF8_LENGTHS = [
+  { below: 0x80, lead: 0x00 },
+  { below: 0x800, lead: 0xc0 },
+  { below: 0x10000, lead: 0xe0 },
+  { below: 0x200000, lead: 0xf0 },
+  { below: 0x4000000, lead: 0xf8 },
+  { below: 0x80000000, lead: 0xfc },
+] as const;
+
+/**
+ * bash 4.3+ in a UTF-8 locale writes any `\u`/`\U` value as generalized UTF-8: surrogates and
+ * code points past U+10FFFF too, up to 6 bytes; past 0x7FFFFFFF it writes nothing.
+ */
+const generalizedUtf8 = (code: number): Uint8Array => {
+  const length = UTF8_LENGTHS.findIndex(({ below }) => code < below) + 1;
+
+  if (length === 0) return new Uint8Array();
+
+  if (length === 1) return Uint8Array.of(code);
+  const bytes = new Uint8Array(length);
+
+  for (let i = length - 1; i > 0; i--) bytes[i] = 0x80 | ((code >>> (6 * (length - 1 - i))) & 0x3f);
+  bytes[0] = UTF8_LENGTHS[length - 1]!.lead | (code >>> (6 * (length - 1)));
+
+  return bytes;
+};
 
 /** The bytes of one escape after its `\`, and its length; undefined keeps it literal. */
 const ansiEscape = (rest: string): { bytes: Uint8Array; length: number } | undefined => {
@@ -65,9 +91,7 @@ const ansiEscape = (rest: string): { bytes: Uint8Array; length: number } | undef
     if (match === null) continue;
     const code = Number.parseInt(match[1]!, radix);
 
-    // bash keeps an escape naming no Unicode scalar as written.
-    if (!byte && !isScalar(code)) return undefined;
-    const bytes = byte ? Uint8Array.of(code & 0xff) : encoder.encode(String.fromCodePoint(code));
+    const bytes = byte ? Uint8Array.of(code & 0xff) : generalizedUtf8(code);
 
     return { bytes, length: match[0].length };
   }
