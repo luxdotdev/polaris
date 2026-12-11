@@ -25,7 +25,7 @@ import { overBudget, overBudgetUncounted } from "./listSize.ts";
 import { pairBook } from "./pairBook.ts";
 import { checkoutBook, type CheckoutScope, relatedSweeps, sessionCheckout } from "./scope.ts";
 import { VulnerabilityCommand } from "./commands.ts";
-import { heldVisibility } from "./seenBooks.ts";
+import { heldProjection, heldVisibility } from "./seenBooks.ts";
 import type { VulnerabilityRequest } from "./service.ts";
 
 export const scopeOfBookKey = (key: VulnerabilityBookKey): CheckoutScope =>
@@ -211,13 +211,25 @@ export const resolveHomeTarget = Effect.fnUntraced(function* (
   const ownKey = bookKeyOfScope(ownCheckout);
   const access = crossBookAccess(model, sessionId);
 
-  if (CrossBookAccess.$is("Confined")(access))
+  if (CrossBookAccess.$is("Confined")(access)) {
+    const scoped = ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all);
+
     return {
       checkout: ownCheckout,
       all,
-      scoped: ownScopedBook(model, request.workspaceId, ownCheckout, sessionId, all),
+      scoped,
+      projection: yield* heldProjection(
+        store,
+        model,
+        request.workspaceId,
+        sessionId,
+        all,
+        scoped,
+        staged
+      ),
       writtenFrom: undefined,
     };
+  }
 
   // Resolve an agent's cross-book write on visible rows, never on unfiltered stored rows.
   const visibility = heldVisibility(

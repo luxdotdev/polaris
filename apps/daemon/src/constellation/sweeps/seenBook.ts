@@ -67,6 +67,7 @@ const heldDraft = (v: Vulnerability, review: TaskId) => {
 interface Projection {
   readonly visibility: PairingVisibility;
   readonly hidden: ReadonlyMap<SweepId, TaskId>;
+  readonly siblings: ReadonlySet<SweepId>;
   readonly published: ReadonlySet<SweepId>;
   readonly ids: ReadonlySet<VulnerabilityId>;
   readonly sweeps: ReadonlySet<SweepId>;
@@ -136,7 +137,8 @@ const readEvent = (view: Projection, book: VulnerabilityBook, { event, occurredA
     VulnerabilityFixed: (e) => {
       const record = resolveVulnerability(book, e.vulnerabilityId);
 
-      return view.hidden.has(e.sweepId) && !hasPublishedCredit(record, view.published)
+      return view.hidden.has(e.sweepId) &&
+        !(view.siblings.has(e.sweepId) && hasPublishedCredit(record, view.published))
         ? book
         : apply(e);
     },
@@ -155,6 +157,23 @@ const seenSweep = (sweep: Sweep, shown: ReadonlySet<VulnerabilityId>): Sweep => 
     noLongerFound: kept(sweep.noLongerFound),
     fixed: kept(sweep.fixed),
   });
+};
+
+/** A hidden Sweep written by a sibling pair of one of the caller's own running reviews. */
+export const siblingHiddenSweep = (visibility: PairingVisibility, sweep: Sweep): boolean => {
+  const { pairing } = sweep;
+
+  return (
+    pairing != null &&
+    visibility.hidingSweep(sweep) !== null &&
+    visibility.sides.some(
+      (side) =>
+        side.own.size > 0 &&
+        side.constellationId === pairing.constellationId &&
+        side.review === pairing.taskId &&
+        side.siblings.has(pairing.worker)
+    )
+  );
 };
 
 const ownCurrentSweep = (visibility: PairingVisibility, sweep: Sweep) => {
@@ -188,6 +207,11 @@ export const seenBook = (
   const view = {
     visibility,
     hidden,
+    siblings: new Set(
+      [...workspaceSweeps.values()].flatMap((sweep) =>
+        siblingHiddenSweep(visibility, sweep) ? [sweep.id] : []
+      )
+    ),
     published: new Set(
       [...workspaceSweeps.values()].flatMap((sweep) =>
         visibility.publishedSweep(sweep) ? [sweep.id] : []
