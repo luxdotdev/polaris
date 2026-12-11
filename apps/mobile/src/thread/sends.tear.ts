@@ -1,0 +1,214 @@
+/**
+ * A thread's outbox (20-6) under interleavings: answers, lost answers and refusals, the Host's
+ * Turns showing before or after them, the Host going away, and Send again on what failed.
+ */
+import { assert, choice, type Choice, host, test } from "@anomaly/tear/mbt";
+import { Command } from "@polaris/protocol";
+import { Match } from "effect";
+import { sessionId } from "./daemon.testing.ts";
+import type { SendEvent } from "./sendMachine.ts";
+import { openOutbox, type Outbox, type ShownTurn } from "./sends.ts";
+
+/**
+ * What the Host did with a send, as only the model knows it; `reapplying` is Send again on one it
+ * already applied, which it answers without a second Turn.
+ */
+type Truth = "inflight" | "applied" | "reapplying" | "refused" | "lost-unapplied";
+
+interface Message {
+  readonly id: string;
+  readonly prompt: string;
+  truth: Truth;
+  /** Its Turn shows in the thread. */
+  shown: boolean;
+}
+
+interface App {
+  readonly outbox: Outbox;
+  readonly messages: Message[];
+  readonly turns: ShownTurn[];
+  turnCount: number;
+  away: boolean;
+}
+
+type Act =
+  | { readonly op: "submit" }
+  | { readonly op: "answer"; readonly index: number; readonly as: "ok" | "refuse" | "lose" }
+  | { readonly op: "dropBeforeHost"; readonly index: number }
+  | { readonly op: "turn" }
+  | { readonly op: "away" }
+  | { readonly op: "back" }
+  | { readonly op: "again"; readonly index: number };
+
+interface Snap {
+  readonly away: boolean;
+  readonly inflight: ReadonlyArray<number>;
+  readonly failed: ReadonlyArray<number>;
+  readonly unshownApplied: number;
+  readonly pending: boolean;
+  readonly messages: ReadonlyArray<{
+    readonly truth: Truth;
+    readonly shown: boolean;
+    readonly status: string | null;
+  }>;
+}
+
+const command = (prompt: string) =>
+  Command.cases.SendTurn.make({ sessionId, prompt, attachments: [] });
+
+const statusOf = (app: App, id: string) =>
+  app.outbox.view().find((entry) => entry.id === id)?.status ?? null;
+
+const answer = (app: App, message: Message, as: "ok" | "refuse" | "lose") => {
+  // The Host answers a command id it applied as applied again.
+  message.truth = as === "refuse" && message.truth === "inflight" ? "refused" : "applied";
+  app.outbox.step(
+    message.id,
+    Match.value(as).pipe(
+      Match.when("ok", (): SendEvent => ({ type: "answered" })),
+      Match.when("refuse", (): SendEvent => ({ type: "refused", error: "refused" })),
+      Match.when("lose", (): SendEvent => ({ type: "lost", error: "lost" })),
+      Match.exhaustive
+    )
+  );
+};
+
+/** The Host shows the oldest applied send's Turn. */
+const showTurn = (app: App) => {
+  const next = app.messages.find(
+    (m) => (m.truth === "applied" || m.truth === "reapplying") && !m.shown
+  );
+
+  if (next === undefined) return;
+  next.shown = true;
+  app.turns.push({ index: app.turnCount, prompt: next.prompt });
+  app.turnCount += 1;
+  app.outbox.turns(app.turnCount, app.turns);
+};
+
+const onItsWay = (m: Message | undefined) => m?.truth === "inflight" || m?.truth === "reapplying";
+
+/** A message while a send is pending waits as a follow-up (the controller's `submit`). */
+const submit = (app: App) => {
+  if (app.outbox.pending()) return;
+  // Each message its own words: two of the same text are one message to the reader.
+  const prompt = `message ${app.messages.length}`;
+
+  const record = app.outbox.add(
+    { text: prompt, attachments: [], command: command(prompt) },
+    app.away
+  );
+
+  app.messages.push({ id: record.id, prompt, truth: "inflight", shown: false });
+};
+
+/** Send again, only with nothing pending (the controller's `sendAgain`). */
+const again = (app: App, target: Message) => {
+  if (app.outbox.pending() || app.outbox.again(target.id, app.away) === null) return;
+  // A lost send the Host already applied answers as applied again; it starts no second Turn.
+  target.truth = target.truth === "applied" ? "reapplying" : "inflight";
+};
+
+const run = (app: App, a: Act) => {
+  const target = "index" in a ? app.messages[a.index] : undefined;
+
+  if (a.op === "submit") return submit(app);
+
+  if (a.op === "turn") return showTurn(app);
+
+  if (a.op === "away" || a.op === "back") {
+    app.away = a.op === "away";
+
+    return void app.outbox.connection(a.op === "back");
+  }
+
+  if (target === undefined) return;
+
+  if (a.op === "again") return again(app, target);
+
+  if (!onItsWay(target)) return;
+
+  if (a.op === "answer") return answer(app, target, a.as);
+  target.truth = target.truth === "reapplying" ? "applied" : "lost-unapplied";
+  app.outbox.step(target.id, { type: "lost", error: "lost" });
+};
+
+const outboxHost = host<App, Act, null, Snap>({
+  open: () => ({ outbox: openOutbox(), messages: [], turns: [], turnCount: 0, away: false }),
+  act: (app, a) => {
+    run(app, a);
+
+    return null;
+  },
+  observe: (app) => ({
+    away: app.away,
+    inflight: app.messages.flatMap((m, i) => (onItsWay(m) ? [i] : [])),
+    failed: app.messages.flatMap((m, i) => (statusOf(app, m.id) === "failed" ? [i] : [])),
+    unshownApplied: app.messages.filter(
+      (m) => (m.truth === "applied" || m.truth === "reapplying") && !m.shown
+    ).length,
+    pending: app.outbox.pending(),
+    messages: app.messages.map((m) => ({
+      truth: m.truth,
+      shown: m.shown,
+      status: statusOf(app, m.id),
+    })),
+  }),
+  close: () => undefined,
+});
+
+export default test<Act, undefined, { outbox: typeof outboxHost }>({
+  id: "mobile-thread-outbox",
+  maxSteps: 14,
+  concurrency: 2,
+  hosts: { outbox: outboxHost },
+  choices(w): Choice<Act>[] {
+    const s = w.snapshots.outbox;
+    const list: Choice<Act>[] = [choice<Act>({ op: "turn" }, 3)];
+
+    if (!s.pending) list.push(choice<Act>({ op: "submit" }, 3));
+    list.push(choice<Act>({ op: s.away ? "back" : "away" }));
+
+    // The source waits for the Host: nothing answers while it is away.
+    if (!s.away)
+      for (const index of s.inflight) {
+        list.push(choice<Act>({ op: "answer", index, as: "ok" }, 3));
+
+        // A command id the Host applied is never refused on a retry.
+        if (s.messages[index]?.truth === "inflight")
+          list.push(choice<Act>({ op: "answer", index, as: "refuse" }));
+        list.push(choice<Act>({ op: "answer", index, as: "lose" }, 2));
+        list.push(choice<Act>({ op: "dropBeforeHost", index }));
+      }
+
+    for (const index of s.failed) list.push(choice<Act>({ op: "again", index }, 2));
+
+    return list;
+  },
+  act(w, a) {
+    w.hosts.outbox.send(a);
+  },
+  check(w) {
+    const s = w.snapshots.outbox;
+
+    for (const [i, m] of s.messages.entries()) {
+      assert(
+        !(m.shown && m.status !== null),
+        "turn-shown-once",
+        `message ${i}: its Turn shows and so does its bubble (${m.status})`
+      );
+      assert(
+        m.truth === "applied" || m.truth === "reapplying" || m.status !== null,
+        "unapplied-never-vanishes",
+        `message ${i} (${m.truth}) is neither on the Host nor in the thread`
+      );
+
+      if (m.truth === "refused" || m.truth === "lost-unapplied")
+        assert(m.status === "failed", "unapplied-offers-send-again", `message ${i}: ${m.status}`);
+    }
+
+    // Every answer in and every Turn shown: nothing holds the next message.
+    if (s.inflight.length === 0 && s.unshownApplied === 0)
+      assert(!s.pending, "quiet-outbox-holds-nothing", JSON.stringify(s.messages));
+  },
+});

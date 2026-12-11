@@ -36,13 +36,7 @@ import { applySessionItem, type SessionFold, summaryHead, withOlder } from "./fo
 import { type OutgoingSteer, outgoingSteer, settleSteers } from "./outbox.ts";
 import { requestKey, type RequestTarget } from "./requests.ts";
 import { newestEndedOnScreen } from "./rows.ts";
-import {
-  dispatchQueued,
-  type OutgoingSend,
-  outgoingSend,
-  pendingSend,
-  settleSends,
-} from "./sends.ts";
+import { openOutbox, type OutgoingSend } from "./sends.ts";
 import { secretValue } from "./secret.ts";
 import { newCommandId, ThreadFailure, type ThreadSource } from "./source.ts";
 import type { TurnDetail } from "@polaris/protocol";
@@ -177,6 +171,7 @@ export const openThread = (
   /** Older Turns paged in so far, oldest first; a fresh Snapshot keeps them. */
   let pages: ReadonlyArray<TurnDetail> = [];
   let away = false;
+  const outbox = openOutbox();
   const listeners = new Set<() => void>();
   const fibers: Array<Fiber.Fiber<void, ThreadFailure>> = [];
 
@@ -307,11 +302,11 @@ export const openThread = (
           : applied;
 
       if (fold === state.fold || fold === null) return;
-      set({
-        fold,
-        steers: settleSteers(state.steers, fold.turns),
-        sends: settleSends(state.sends, fold.session.turnCount),
-      });
+      outbox.turns(
+        fold.session.turnCount,
+        fold.turns.map((entry) => entry.turn)
+      );
+      set({ fold, steers: settleSteers(state.steers, fold.turns), sends: outbox.view() });
       followFindings(fold);
       sendFollowUp(fold);
     })
@@ -387,43 +382,36 @@ export const openThread = (
     return true;
   };
 
-  const updateSend = (id: string, patch: Partial<OutgoingSend>) =>
-    state.sends.map((held) => (held.id === id ? { ...held, ...patch } : held));
-
   /** Dispatches once the Host is live (the source waits for it); one slot per send, for its id. */
-  const dispatchSend = async (entry: OutgoingSend) => {
+  const dispatchSend = async (entry: Pick<OutgoingSend, "id" | "command">) => {
     // A follow-up queued meanwhile waits for this Turn, not the one before it.
-    followUpTurns = entry.baseline;
+    followUpTurns = outbox.baselineOf(entry.id);
     const failure = await dispatch(`send:${entry.id}`, entry.command);
 
     if (failure !== null) followUpTurns = null;
 
-    const error = failure?.ambiguous === true ? droppedSend(options.hostName) : failure?.message;
-
-    const sends = updateSend(
+    outbox.step(
       entry.id,
-      error === undefined ? { status: "sent" } : { status: "failed", error }
+      failure === null
+        ? { type: "answered" }
+        : failure.ambiguous === true
+          ? { type: "lost", error: droppedSend(options.hostName) }
+          : { type: "refused", error: failure.message }
     );
-
-    set({ sends: settleSends(sends, state.fold?.session.turnCount ?? entry.baseline) });
+    set({ sends: outbox.view() });
   };
 
   const sendAgain = (id: string) => {
     const held = state.sends.find((entry) => entry.id === id);
     const turnCount = state.fold?.session.turnCount;
 
-    if (held?.status !== "failed" || turnCount === undefined || pendingSend(state.sends) !== null)
-      return;
-
-    const again: OutgoingSend = {
-      ...held,
-      baseline: turnCount,
-      error: null,
-      status: away ? "queued" : "sending",
-    };
+    if (held?.status !== "failed" || turnCount === undefined || outbox.pending()) return;
 
     // Last in the outbox: it goes after anything that went meanwhile.
-    set({ sends: [...state.sends.filter((entry) => entry.id !== id), again] });
+    const again = outbox.again(id, away);
+
+    if (again === null) return;
+    set({ sends: outbox.view() });
     void dispatchSend(again);
   };
 
@@ -455,10 +443,7 @@ export const openThread = (
     });
 
     // A Turn still on its way: the next message waits for it, as a follow-up.
-    if (
-      sendQueues(mode, ids, steersAttachments) ||
-      (mode.kind === "send" && pendingSend(state.sends) !== null)
-    )
+    if (sendQueues(mode, ids, steersAttachments) || (mode.kind === "send" && outbox.pending()))
       return queue(attachments);
     const command = submitCommand(mode, sessionId, state.text, ids, steersAttachments);
 
@@ -468,15 +453,9 @@ export const openThread = (
     if (mode.kind === "steer") return steer(fold, command, attachments);
 
     if (mode.kind === "send") {
-      const entry = outgoingSend({
-        text: state.text,
-        attachments,
-        command,
-        turnCount: fold.session.turnCount,
-        away,
-      });
+      const entry = outbox.add({ text: state.text, attachments, command }, away);
 
-      set({ sends: [...state.sends, entry] });
+      set({ sends: outbox.view() });
       clearSent();
       void dispatchSend(entry);
 
@@ -608,16 +587,14 @@ export const openThread = (
       state.queued.length > 0 ||
       inFlight.size > 0 ||
       state.steers.some((entry) => entry.status !== "failed") ||
-      pendingSend(state.sends) !== null,
+      outbox.pending(),
     seen,
     loadOlder,
     reconnected: () => void drafts.retry(),
     hostLive: (live) => {
       away = !live;
 
-      const sends = live ? dispatchQueued(state.sends) : state.sends;
-
-      if (sends !== state.sends) set({ sends });
+      if (outbox.connection(live)) set({ sends: outbox.view() });
     },
     dispose: () => {
       void drafts.flush(sessionId).finally(() => drafts.dispose());
