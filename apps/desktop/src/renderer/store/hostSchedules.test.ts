@@ -115,3 +115,70 @@ describe("the Host feed folds Schedules", () => {
     expect([...schedules.keys()]).toEqual([fixtureSchedule(2).id]);
   });
 });
+
+describe("Schedule alerts", () => {
+  const sync = (sequence: number) =>
+    HostStreamItem.cases.Synchronized.make({ sequence: Sequence.make(sequence) });
+
+  const listed = fixtureSchedule(1);
+  const due = "2026-12-13T14:00:00.000Z";
+
+  const paused = (reason: "requested" | "failures" | "target") =>
+    DomainEvent.cases.SchedulePaused.make({ scheduleId: listed.id, reason });
+
+  const skipped = (reason: "missed" | "overlap") =>
+    DomainEvent.cases.ScheduleSkipped.make({
+      scheduleId: listed.id,
+      scheduledFor: due,
+      missed: 1,
+      reason,
+      nextFiringAt: null,
+    });
+
+  const failed = (reason: "start" | "revoked" | "limit" | "target") =>
+    DomainEvent.cases.ScheduleFailed.make({
+      scheduleId: listed.id,
+      scheduledFor: due,
+      manual: false,
+      reason,
+      detail: "",
+      consecutiveFailures: 1,
+      nextFiringAt: null,
+    });
+
+  const alerts = (...items: ReadonlyArray<HostStreamItem>): ReadonlyArray<unknown> =>
+    applyHostItems(emptyHostModel, items).scheduleAlerts.map(({ kind, ...rest }) => ({
+      kind,
+      reason: "reason" in rest ? rest.reason : undefined,
+    }));
+
+  test("a Snapshot's paused Schedule and events caught up before Synchronized raise nothing", () => {
+    const pausedBefore = fixtureSchedule(2, { state: "paused", pauseReason: "failures" });
+
+    expect(
+      alerts(snapshot(1, [listed, pausedBefore]), event(2, paused("failures")), sync(2))
+    ).toEqual([]);
+  });
+
+  test.each([
+    ["a pause Polaris made for failures", paused("failures"), "paused", "failures"],
+    ["a pause for a gone session", paused("target"), "paused", "target"],
+    ["a time missed past its grace", skipped("missed"), "skipped", undefined],
+    ["a firing refused for revoked authority", failed("revoked"), "refused", "revoked"],
+    ["a firing refused at the running limit", failed("limit"), "refused", "limit"],
+  ])("live, %s raises one", (_name, e, kind, reason) => {
+    expect(alerts(snapshot(1, [listed]), sync(1), event(2, e))).toEqual([{ kind, reason }]);
+  });
+
+  test.each([
+    ["a pause the user asked for", paused("requested")],
+    ["a skip for overlap", skipped("overlap")],
+    ["a firing that couldn't start", failed("start")],
+  ])("live, %s stays quiet", (_name, e) => {
+    expect(alerts(snapshot(1, [listed]), sync(1), event(2, e))).toEqual([]);
+  });
+
+  test("an event for a Schedule the model doesn't list raises nothing", () => {
+    expect(alerts(snapshot(1, []), sync(1), event(2, paused("failures")))).toEqual([]);
+  });
+});

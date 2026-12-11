@@ -135,6 +135,59 @@ export const seededSchedules = (
 ): HostSchedules | null =>
   list.sequence >= model.sequence ? schedulesFromSnapshot(list.schedules) : null;
 
+/**
+ * Trouble worth telling the user about (ADR 0145): a pause Polaris made, a time missed past its
+ * grace, or a firing refused for authority or the running limit. A skip for overlap stays quiet.
+ */
+export type ScheduleAlert = {
+  /** One per event: its Schedule, kind and commit time. */
+  readonly id: string;
+  readonly scheduleId: ScheduleData["id"];
+  readonly at: EventEnvelope["occurredAt"];
+} & (
+  | { readonly kind: "paused"; readonly reason: "failures" | "target" }
+  | { readonly kind: "skipped"; readonly scheduledFor: string; readonly missed: number }
+  | {
+      readonly kind: "refused";
+      readonly reason: "revoked" | "limit";
+      readonly scheduledFor: string;
+    }
+);
+
+/** The alert `event` raises for a Schedule already listed; null for everything else. */
+export const scheduleAlertOf = (
+  schedules: HostSchedules,
+  event: ScheduleEvent,
+  at: EventEnvelope["occurredAt"]
+): ScheduleAlert | null => {
+  if (!("scheduleId" in event) || !schedules.has(event.scheduleId)) return null;
+
+  const base = {
+    id: `${event.scheduleId}\u0000${event._tag}\u0000${at}`,
+    scheduleId: event.scheduleId,
+    at,
+  };
+
+  return Match.value(event).pipe(
+    Match.withReturnType<ScheduleAlert | null>(),
+    Match.tag("SchedulePaused", ({ reason }) =>
+      reason === "requested" ? null : { ...base, kind: "paused", reason }
+    ),
+    Match.tag("ScheduleSkipped", ({ reason, scheduledFor, missed }) =>
+      reason === "missed" ? { ...base, kind: "skipped", scheduledFor, missed } : null
+    ),
+    Match.tag("ScheduleFailed", ({ reason, scheduledFor }) =>
+      reason === "revoked" || reason === "limit"
+        ? { ...base, kind: "refused", reason, scheduledFor }
+        : null
+    ),
+    Match.orElse(() => null)
+  );
+};
+
+/** How many alerts a Host model keeps; older ones have been shown by then. */
+export const SCHEDULE_ALERTS_KEPT = 20;
+
 /** Soonest next firing first; paused and done ones last, newest first. */
 export const scheduleOrder = (schedules: HostSchedules): ReadonlyArray<ScheduleData> =>
   [...schedules.values()].sort((a, b) => {

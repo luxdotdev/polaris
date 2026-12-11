@@ -32,6 +32,8 @@ export { VisualsPublisher } from "./visualsSync.ts";
 
 export { SuggestedRepliesPublisher } from "./suggestedRepliesSync.ts";
 
+export { ScheduleTimeReaderPublisher } from "./scheduleTimeReaderSync.ts";
+
 export { DeveloperModePublisher } from "./developerModeSync.ts";
 
 export {

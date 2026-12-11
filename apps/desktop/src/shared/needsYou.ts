@@ -103,6 +103,18 @@ export interface NeedsYouNotification {
   readonly constellationId?: string | null;
 }
 
+/** A Schedule's trouble as it happened (ADR 0145): paused, skipped or refused. Each shown once. */
+export interface NeedsYouScheduleAlert {
+  readonly hostKey: string;
+  readonly workspaceId: string;
+  readonly scheduleId: string;
+  /** The alert's own id: its Schedule, kind and commit time. */
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly body: string;
+}
+
 export interface NeedsYouSummary {
   /** Sessions that need you across every Host: the menu bar and Dock count. */
   readonly count: number;
@@ -115,6 +127,8 @@ export interface NeedsYouSummary {
   readonly notifications?: ReadonlyArray<NeedsYouNotification>;
   /** The Review the window shows; no Review notification for it while the window is focused. */
   readonly reviewing?: ReviewTarget | null;
+  /** Recent Schedule trouble from live events; none if absent. */
+  readonly scheduleAlerts?: ReadonlyArray<NeedsYouScheduleAlert>;
 }
 
 /** What the menu bar and notifications ask the renderer to do. */
@@ -122,6 +136,13 @@ export type NeedsYouAction =
   | { readonly action: "open"; readonly hostKey: string; readonly sessionId: string }
   /** The Lead's session with its Constellation view in front. */
   | { readonly action: "open-constellation"; readonly hostKey: string; readonly sessionId: string }
+  /** The New schedule page with this Schedule loaded (a Schedule alert's click). */
+  | {
+      readonly action: "open-schedule";
+      readonly hostKey: string;
+      readonly workspaceId: string;
+      readonly scheduleId: string;
+    }
   | {
       readonly action: "approve" | "deny";
       readonly hostKey: string;

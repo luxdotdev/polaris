@@ -38,6 +38,9 @@ import { applyResourceEvent, type HostResources, resourcesFromSnapshot } from ".
 import {
   applyScheduleEvent,
   type HostSchedules,
+  SCHEDULE_ALERTS_KEPT,
+  type ScheduleAlert,
+  scheduleAlertOf,
   type ScheduleData,
   type ScheduleEvent,
   schedulesFromSnapshot,
@@ -113,6 +116,8 @@ export interface HostModel {
   readonly resources: HostResources;
   /** The Schedules this Client may see (ADR 0145), by id. */
   readonly schedules: HostSchedules;
+  /** Schedule trouble from events folded live, newest last; a Snapshot or seed adds none. */
+  readonly scheduleAlerts: ReadonlyArray<ScheduleAlert>;
 }
 
 export const emptyHostModel: HostModel = {
@@ -127,6 +132,7 @@ export const emptyHostModel: HostModel = {
   reviewCheckouts: new Map(),
   resources: resourcesFromSnapshot(),
   schedules: schedulesFromSnapshot(),
+  scheduleAlerts: [],
 };
 
 const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
@@ -313,9 +319,22 @@ const onResources =
     resources: applyResourceEvent(model.resources, event, at),
   });
 
+/** Only an event folded after `Synchronized` alerts: catching up and Snapshots stay quiet. */
+const alertsAfter = (model: HostModel, event: ScheduleEvent, at: string) => {
+  const alert = model.synchronized ? scheduleAlertOf(model.schedules, event, at) : null;
+
+  return alert === null
+    ? model.scheduleAlerts
+    : [...model.scheduleAlerts, alert].slice(-SCHEDULE_ALERTS_KEPT);
+};
+
 const onSchedules =
   (event: ScheduleEvent): Fold =>
-  (model, at) => ({ ...model, schedules: applyScheduleEvent(model.schedules, event, at) });
+  (model, at) => ({
+    ...model,
+    schedules: applyScheduleEvent(model.schedules, event, at),
+    scheduleAlerts: alertsAfter(model, event, at),
+  });
 
 const withCheckout =
   (checkoutId: string, checkout: ReviewCheckout | undefined): Fold =>
@@ -678,6 +697,7 @@ export const modelFromSnapshot = (snapshot: HostSnapshot): HostModel =>
     reviewCheckouts: new Map((snapshot.reviewCheckouts ?? []).map((c) => [c.id, c])),
     resources: resourcesFromSnapshot(snapshot.resources, snapshot.resourceLeases),
     schedules: schedulesFromSnapshot(snapshot.schedules),
+    scheduleAlerts: [],
     listings: constellationListings(),
   });
 

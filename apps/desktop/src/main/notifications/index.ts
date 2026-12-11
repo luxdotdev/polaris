@@ -28,6 +28,11 @@ import {
   planAgentNotifications,
 } from "./notifyPlan.ts";
 import {
+  emptyScheduleState,
+  planScheduleNotifications,
+  type ScheduleNotification,
+} from "./schedulePlan.ts";
+import {
   emptyNotificationState,
   type NotificationContent,
   notificationKey,
@@ -72,6 +77,8 @@ export interface NeedsYouProbe {
   readonly turns: () => ReadonlyArray<{ readonly key: string; readonly shown: boolean }>;
   /** Agent notifications planned so far, and whether each was shown on screen. */
   readonly agents: () => ReadonlyArray<{ readonly id: string; readonly shown: boolean }>;
+  /** Schedule alert banners planned so far, and whether each was shown on screen. */
+  readonly schedules: () => ReadonlyArray<{ readonly id: string; readonly shown: boolean }>;
 }
 
 export interface StandingNotification {
@@ -98,6 +105,8 @@ export const createNeedsYouCenter = ({
   let turnState = emptyTurnState;
   let agentState = emptyNotifyState;
   const agentsPlanned: Array<{ id: string; shown: boolean }> = [];
+  const schedulesPlanned: Array<{ id: string; shown: boolean }> = [];
+  let scheduleState = emptyScheduleState;
   let summary: NeedsYouSummary = { count: 0, sessions: [], focused: null, turns: [] };
   let planned = 0;
   const turnsPlanned: Array<{ key: string; shown: boolean }> = [];
@@ -107,7 +116,12 @@ export const createNeedsYouCenter = ({
   const focus = () => focusWindow(window());
 
   const act = (action: NeedsYouAction) => {
-    if (action.action === "open" || action.action === "open-constellation") focus();
+    if (
+      action.action === "open" ||
+      action.action === "open-constellation" ||
+      action.action === "open-schedule"
+    )
+      focus();
     send({ kind: "needs-you", ...action });
   };
 
@@ -252,12 +266,46 @@ export const createNeedsYouCenter = ({
     notification.show();
   };
 
+  /** A Schedule alert's banner; a click opens its Schedule (same switch as Needs You's). */
+  const showSchedule = ({ key, alert }: ScheduleNotification) => {
+    close(key);
+    schedulesPlanned.push({ id: alert.id, shown: notify() && Notification.isSupported() });
+
+    if (!notify() || !Notification.isSupported()) return;
+
+    const notification = new Notification({
+      title: alert.title,
+      subtitle: alert.subtitle,
+      body: alert.body,
+      actions: [{ type: "button", text: "Open schedule" }],
+    });
+
+    const open = () =>
+      act({
+        action: "open-schedule",
+        hostKey: alert.hostKey,
+        workspaceId: alert.workspaceId,
+        scheduleId: alert.scheduleId,
+      });
+
+    notification.on("click", open);
+    notification.on("action", open);
+    notification.on("close", () => {
+      if (live.get(key) === notification) live.delete(key);
+    });
+    live.set(key, notification);
+    notification.show();
+  };
+
   const publish = (next: NeedsYouSummary) => {
     summary = next;
     const windowFocused = window()?.isFocused() ?? false;
     const plan = planNotifications({ state, summary, windowFocused });
     const turns = planTurns(windowFocused);
     const agents = planAgentNotifications({ state: agentState, summary, windowFocused });
+    const schedules = planScheduleNotifications({ state: scheduleState, summary, windowFocused });
+
+    scheduleState = schedules.state;
 
     state = plan.state;
     agentState = agents.state;
@@ -269,6 +317,8 @@ export const createNeedsYouCenter = ({
     for (const content of turns.show) showTurn(content);
 
     for (const content of agents.show) showAgent(content);
+
+    for (const content of schedules.show) showSchedule(content);
 
     for (const n of agents.held) record(n, "here");
     tray.update(summary);
@@ -310,6 +360,7 @@ export const createNeedsYouCenter = ({
     },
     turns: () => [...turnsPlanned],
     agents: () => [...agentsPlanned],
+    schedules: () => [...schedulesPlanned],
   };
 
   return {

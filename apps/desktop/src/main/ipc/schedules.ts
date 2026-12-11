@@ -3,7 +3,15 @@
  * connection is the user's, so a Schedule made here is the user's own (`Starter.User`).
  */
 import type { LiveSession } from "@polaris/client";
-import { SCHEDULE_ERROR_CODES, SCHEDULES_CAPABILITY, Unsupported } from "@polaris/protocol";
+import {
+  SCHEDULE_AGENT_LIMIT_KEY,
+  SCHEDULE_ERROR_CODES,
+  SCHEDULE_TIME_READER_KEY,
+  ScheduleAgentLimit,
+  SCHEDULES_CAPABILITY,
+  ScheduleTimeReaderSetting,
+  Unsupported,
+} from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import type { IpcError } from "../../shared/api.ts";
 import type { RequestInput } from "../../shared/contract.ts";
@@ -40,6 +48,24 @@ const onHost = <A, E extends Tagged>(
   call: (session: LiveSession) => Effect.Effect<A, E>
 ) => live(hostKey).pipe(Effect.flatMap(call), Effect.mapError(toSchedulesIpcError));
 
+const hostSetting = <S extends Schema.Top>(session: LiveSession, key: string, schema: S) =>
+  session.client["settings.get"]({ key, scope: "host" }).pipe(
+    Effect.flatMap((setting) =>
+      Schema.decodeUnknownEffect(Schema.toCodecJson(schema))(setting.value)
+    )
+  );
+
+const setHostSetting = <S extends Schema.Top>(
+  session: LiveSession,
+  key: string,
+  schema: S,
+  value: S["Type"]
+) =>
+  Schema.encodeEffect(Schema.toCodecJson(schema))(value).pipe(
+    Effect.flatMap((json) => session.client["settings.set"]({ key, scope: "host", value: json })),
+    Effect.as(null)
+  );
+
 export const schedulesHandlers = {
   "schedules.create": ({ hostKey, ...input }: RequestInput<"schedules.create">) =>
     onHost(hostKey, (session) => session.client["schedules.create"](input)),
@@ -57,4 +83,19 @@ export const schedulesHandlers = {
     onHost(hostKey, (session) => session.client["schedules.readTime"](input)),
   "schedules.list": ({ hostKey, ...input }: RequestInput<"schedules.list">) =>
     onHost(hostKey, (session) => session.client["schedules.list"](input)),
+  "schedules.hostSettings": ({ hostKey }: RequestInput<"schedules.hostSettings">) =>
+    onHost(hostKey, (session) =>
+      Effect.all({
+        agentLimit: hostSetting(session, SCHEDULE_AGENT_LIMIT_KEY, ScheduleAgentLimit),
+        timeReader: hostSetting(session, SCHEDULE_TIME_READER_KEY, ScheduleTimeReaderSetting),
+      })
+    ),
+  "schedules.setAgentLimit": ({ hostKey, limit }: RequestInput<"schedules.setAgentLimit">) =>
+    onHost(hostKey, (session) =>
+      setHostSetting(session, SCHEDULE_AGENT_LIMIT_KEY, ScheduleAgentLimit, limit)
+    ),
+  "schedules.setTimeReader": ({ hostKey, choice }: RequestInput<"schedules.setTimeReader">) =>
+    onHost(hostKey, (session) =>
+      setHostSetting(session, SCHEDULE_TIME_READER_KEY, ScheduleTimeReaderSetting, choice)
+    ),
 };

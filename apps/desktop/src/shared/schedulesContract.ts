@@ -13,6 +13,8 @@ import {
   ResumeSchedule,
   RunScheduleNow,
   type Schedule,
+  ScheduleAgentLimit,
+  ScheduleTimeReaderSetting,
   type ScheduleList,
   type ScheduleTimeReading,
 } from "@polaris/protocol";
@@ -23,6 +25,17 @@ const OnHost = { hostKey: Schema.String.check(Schema.isMinLength(1)) };
 const onHost = <F extends Schema.Struct.Fields>(fields: F) =>
   Schema.Struct({ ...OnHost, ...fields });
 
+/** A Schedule alert's copy, published with the Needs You summary for its native banner. */
+export const ScheduleAlertInput = Schema.Struct({
+  ...OnHost,
+  workspaceId: Schema.String,
+  scheduleId: Schema.String,
+  id: Schema.String,
+  title: Schema.String,
+  subtitle: Schema.String,
+  body: Schema.String,
+});
+
 export const SchedulesRequestInputs = {
   "schedules.create": onHost(CreateSchedule.payloadSchema.fields),
   "schedules.change": onHost(ChangeSchedule.payloadSchema.fields),
@@ -32,7 +45,17 @@ export const SchedulesRequestInputs = {
   "schedules.runNow": onHost(RunScheduleNow.payloadSchema.fields),
   "schedules.readTime": onHost(ReadScheduleTime.payloadSchema.fields),
   "schedules.list": onHost(ListSchedules.payloadSchema.fields),
+  /** The Host Settings `schedules.agentLimit` and `schedules.timeReader`, read together. */
+  "schedules.hostSettings": onHost({}),
+  "schedules.setAgentLimit": onHost({ limit: ScheduleAgentLimit }),
+  "schedules.setTimeReader": onHost({ choice: ScheduleTimeReaderSetting }),
 } as const;
+
+/** A Host's Schedule settings as Settings shows them. */
+export interface ScheduleHostSettings {
+  readonly agentLimit: typeof ScheduleAgentLimit.Type;
+  readonly timeReader: typeof ScheduleTimeReaderSetting.Type;
+}
 
 export interface SchedulesRequestOutputs {
   readonly "schedules.create": Schedule;
@@ -43,4 +66,7 @@ export interface SchedulesRequestOutputs {
   readonly "schedules.runNow": Schedule;
   readonly "schedules.readTime": ScheduleTimeReading;
   readonly "schedules.list": ScheduleList;
+  readonly "schedules.hostSettings": ScheduleHostSettings;
+  readonly "schedules.setAgentLimit": null;
+  readonly "schedules.setTimeReader": null;
 }

@@ -11,6 +11,7 @@ import { pruneDismissed } from "../dismissed.ts";
 import { useInboxUntimedView } from "../hooks.ts";
 import { pullRows } from "../model/review.ts";
 import { notificationsOf, toSummary, turnsOf } from "../model/summary.ts";
+import { useScheduleAlerts } from "../../schedule/data/alerts.ts";
 
 const targetOf = (subject: ReviewSubject): ReviewTarget =>
   subject.kind === "pull"
@@ -64,6 +65,8 @@ export const NeedsYouPublisher = () => {
     [hosts, models, views]
   );
 
+  const scheduleAlerts = useScheduleAlerts();
+
   const summary = useMemo(() => {
     // Settings, Review and Edit cover the session pane: its session isn't on screen.
     const shown = pane === "session" && mode === "orchestrate" && settings === null;
@@ -76,8 +79,20 @@ export const NeedsYouPublisher = () => {
       turns,
       notifications,
       reviewing: reviewing ? targetOf(subject) : null,
+      scheduleAlerts,
     });
-  }, [inbox, pane, mode, settings, hostKey, sessionId, turns, notifications, subject]);
+  }, [
+    inbox,
+    pane,
+    mode,
+    settings,
+    hostKey,
+    sessionId,
+    turns,
+    notifications,
+    subject,
+    scheduleAlerts,
+  ]);
 
   useEffect(() => {
     publishSummary(summary);

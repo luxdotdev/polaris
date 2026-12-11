@@ -91,3 +91,17 @@ test("a list older than what the feed already brought is asked for again, not ap
   expect(bridge.sent("schedules.list")).toHaveLength(2);
   expect(store.getState().hostModels["local"]?.schedules.size).toBe(0);
 });
+
+test("a seeded paused Schedule raises no alert", async () => {
+  const paused = fixtureSchedule(1, { state: "paused", pauseReason: "failures" });
+
+  const { store, push } = connected(() =>
+    Promise.resolve({ sequence: Sequence.make(4), schedules: [paused] })
+  );
+
+  await Bun.sleep(20);
+  push([snapshot(4), HostStreamItem.cases.Synchronized.make({ sequence: Sequence.make(4) })]);
+  await settle(() => (store.getState().hostModels["local"]?.schedules.size ?? 0) > 0);
+  expect(store.getState().hostModels["local"]?.schedules.get(paused.id)?.state).toBe("paused");
+  expect(store.getState().hostModels["local"]?.scheduleAlerts).toEqual([]);
+});
