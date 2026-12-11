@@ -161,24 +161,29 @@ export const pairingVisibility = (
     );
   };
 
-  const sibling = (pairing: SweepPairing) => {
-    const side = sideOf(pairing.constellationId, pairing.taskId);
-
-    return side === undefined || side.own.has(pairing.worker) ? undefined : side;
-  };
+  const running = runningRounds(records);
 
   return {
     sides,
     publishedSweep,
     hidingSweep: (sweep) => {
-      const side = sweep.pairing == null ? undefined : sibling(sweep.pairing);
+      const { pairing } = sweep;
 
-      return side === undefined || publishedSweep(sweep) ? null : side.review;
+      if (pairing == null) return null;
+      const side = sideOf(pairing.constellationId, pairing.taskId);
+
+      if (side !== undefined)
+        return side.own.has(pairing.worker) || publishedSweep(sweep) ? null : side.review;
+
+      return running.sweep(sweep) ? pairing.taskId : null;
     },
-    hidesContributionBy: (pairing) => {
-      const side = sibling(pairing);
+    hidesContributionBy: (pairing, at) => {
+      const side = sideOf(pairing.constellationId, pairing.taskId);
 
-      return side !== undefined && !isPublishedRound(pairing.round, side.round);
+      if (side !== undefined)
+        return !side.own.has(pairing.worker) && !isPublishedRound(pairing.round, side.round);
+
+      return running.contribution({ pairing, sessionId: null, at });
     },
     hidesLegacyContribution: (sessionId, at) =>
       legacyContributionHeld(records, sides, sessionId, at),
@@ -195,30 +200,48 @@ export const pairingVisibility = (
 const isPublishedRound = (written: number | null | undefined, current: number | null) =>
   written != null && current !== null && written < current;
 
+const legacyPairHeld = (
+  record: ConstellationRecord,
+  sides: ReadonlyArray<PairedSide>,
+  sessionId: SessionId,
+  at: string
+): boolean => {
+  const sideFor = (review: TaskId) =>
+    sides.find((side) => side.constellationId === record.graph.id && side.review === review);
+
+  const pairs = record.graph.attempts.flatMap((attempt) => {
+    const pair = attempt.sessionId === sessionId ? pairOf(task(record, attempt.taskId)) : null;
+
+    if (pair === null || !reviewRunning(record, pair.of)) return [];
+    const side = sideFor(pair.of);
+
+    return side?.own.has(attempt.taskId) === true ? [] : [{ attempt, review: pair.of, side }];
+  });
+
+  const covering = pairs.filter(
+    ({ attempt }) => attempt.startedAt <= at && (attempt.endedAt == null || at <= attempt.endedAt)
+  );
+
+  return (
+    pairs.length > 0 &&
+    (covering.length === 0 ||
+      covering.some(({ attempt, review, side }) =>
+        side !== undefined
+          ? !isPublishedRound(attempt.round, side.round)
+          : !isPublishedRound(
+              attempt.round ?? roundAtTime(record, review, at),
+              currentRound(record, review)
+            )
+      ))
+  );
+};
+
 const legacyContributionHeld = (
   records: ConstellationRecords,
   sides: ReadonlyArray<PairedSide>,
   sessionId: SessionId,
   at: string
-): boolean =>
-  sides.some((side) => {
-    const siblings =
-      records
-        .get(side.constellationId)
-        ?.graph.attempts.filter(
-          (attempt) => attempt.sessionId === sessionId && side.siblings.has(attempt.taskId)
-        ) ?? [];
-
-    const covering = siblings.filter(
-      (attempt) => attempt.startedAt <= at && (attempt.endedAt == null || at <= attempt.endedAt)
-    );
-
-    return (
-      siblings.length > 0 &&
-      (covering.length === 0 ||
-        covering.some((attempt) => !isPublishedRound(attempt.round, side.round)))
-    );
-  });
+): boolean => [...records.values()].some((record) => legacyPairHeld(record, sides, sessionId, at));
 
 const previousRound = (
   record: ConstellationRecord | undefined,

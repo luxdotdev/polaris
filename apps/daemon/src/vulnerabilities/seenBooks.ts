@@ -19,9 +19,12 @@ import {
   pairedOf,
   type PairedSide,
   type PairingVisibility,
+  pairingVisibility,
   pairWorkers,
   reviewRunning,
+  runningRounds,
   SEES_EVERYTHING,
+  visibilitySession,
 } from "../constellation/sweeps/index.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
@@ -99,8 +102,9 @@ export const heldVisibility = (
 };
 
 /**
- * `book` as an agent that is no pair sees it: without what any running Round has not published
- * (ADR 0146). Undefined for a confined session, and when no Round holds anything.
+ * `book` as a non-pair sees it: without what any running Round has not published (ADR 0146).
+ * Undefined for a known running pair (which uses `pairingVisibility`) or when nothing is held;
+ * an unfollowable Subagent chain fails closed and hides every running Round.
  */
 export const heldProjection = Effect.fnUntraced(function* (
   store: EventStore["Service"],
@@ -113,8 +117,17 @@ export const heldProjection = Effect.fnUntraced(function* (
 ) {
   const access = crossBookAccess(model, sessionId);
 
-  if (CrossBookAccess.$is("Confined")(access)) return undefined;
-  const visibility = heldVisibility(model, workspaceId, all, access.held, access.heldContribution);
+  if (
+    CrossBookAccess.$is("Confined")(access) &&
+    pairingVisibility(model.constellations, visibilitySession(model, sessionId)).sides.length > 0
+  )
+    return undefined;
+
+  const running = CrossBookAccess.$is("Open")(access)
+    ? { sweep: access.held, contribution: access.heldContribution }
+    : runningRounds(model.constellations);
+
+  const visibility = heldVisibility(model, workspaceId, all, running.sweep, running.contribution);
 
   if (visibility.sides.length === 0) return undefined;
 
