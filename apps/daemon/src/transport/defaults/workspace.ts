@@ -62,6 +62,7 @@ const terminalDefaults = TerminalRpcs.toLayer({
     Effect.fail(new NotFound({ what: "terminal", id: terminalId })),
   "terminal.close": ({ terminalId }) =>
     Effect.fail(new NotFound({ what: "terminal", id: terminalId })),
+  "terminal.list": unsupported("terminal.list"),
 });
 
 const sessionSettingsDefaults = Layer.mergeAll(

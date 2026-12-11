@@ -245,6 +245,7 @@ export const RPC_CAPABILITIES = {
   "terminal.completionGenerate": "terminal.completion",
   "terminal.resize": terminal,
   "terminal.close": terminal,
+  "terminal.list": "terminal.list",
   "data.schemaDiff": "data.schemaDiff",
   "data.sources.watch": data,
   "data.describe": data,

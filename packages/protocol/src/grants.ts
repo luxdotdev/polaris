@@ -265,6 +265,7 @@ export const RPC_GRANTS = {
   "terminal.completionGenerate": "client",
   "terminal.resize": "client",
   "terminal.close": "client",
+  "terminal.list": "client",
   "constellation.answer": "client",
   "constellation.assignment.list": "client",
   "constellation.assignment.set": "client",

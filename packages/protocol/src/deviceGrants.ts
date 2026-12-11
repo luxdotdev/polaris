@@ -255,6 +255,7 @@ export const DEVICE_RPCS = {
   "terminal.completionGenerate": "local",
   "terminal.resize": "local",
   "terminal.close": "local",
+  "terminal.list": "local",
   "constellation.answer": "local",
   "constellation.assignment.list": "local",
   "constellation.assignment.set": "local",

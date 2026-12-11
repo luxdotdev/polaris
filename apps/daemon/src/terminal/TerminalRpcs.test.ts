@@ -331,3 +331,53 @@ describe("terminal.open", () => {
     }
   );
 });
+
+test("terminal.list names each terminal, running or ended, until it is closed", () => {
+  const root = tempDir("polaris-terminal-list-");
+  cleanup.push(root);
+  const exits = [process.execPath, "-e", "process.exit(3)"];
+
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(TerminalRpcs);
+        const { terminalId: running } = yield* client["terminal.open"](runningTerminal(root));
+
+        const { terminalId: ended } = yield* client["terminal.open"]({
+          ...runningTerminal(root),
+          argv: exits,
+        });
+
+        yield* client["terminal.attach"]({ terminalId: ended }).pipe(
+          Stream.runDrain,
+          Effect.timeout("5 seconds")
+        );
+
+        const listed = yield* client["terminal.list"]({});
+
+        const byId = (terminalId: string) => listed.find((t) => t.terminalId === terminalId);
+
+        expect(listed).toHaveLength(2);
+        expect(byId(running)).toEqual({
+          terminalId: running,
+          cwd: root,
+          argv: runningTerminal(root).argv,
+          exit: null,
+          endedBy: null,
+        });
+        expect(byId(ended)).toEqual({
+          terminalId: ended,
+          cwd: root,
+          argv: exits,
+          exit: { code: 3 },
+          endedBy: "exit",
+        });
+
+        yield* client["terminal.close"]({ terminalId: running });
+        const after = yield* client["terminal.list"]({});
+
+        expect(after.map((t) => t.terminalId)).toEqual([ended]);
+      }).pipe(Effect.provide(terminalLayer))
+    )
+  );
+});

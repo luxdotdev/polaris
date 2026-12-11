@@ -310,6 +310,8 @@ export const Capability = Schema.Literals([
   "terminal.binary",
   /** `terminal.completionGenerate` (ADR 0144); advertised only when implemented. */
   "terminal.completion",
+  /** `terminal.list`: every terminal on the Host, running or ended, until closed (ENG-1509). */
+  "terminal.list",
   "blobs",
   /** `hostAddress.open` and `byteStream.credit`: Host-address streams to the Host's loopback (ADR 0093). */
   "host-address",
