@@ -101,14 +101,18 @@ const Row = ({
 
 export const ScheduledList = ({ workspaceName, schedules, ...row }: ScheduledListProps) =>
   schedules.length === 0 ? null : (
-    <section className="flex flex-col gap-1 pt-[26px]" aria-label={`Scheduled in ${workspaceName}`}>
+    <section
+      className="flex flex-col gap-1 pt-[26px]"
+      aria-label={`Scheduled in ${workspaceName}`}
+      data-testid="scheduled-list"
+    >
       <h2 className="flex h-7 items-center gap-2 px-1.5">
         <span className="text-caption text-text-subtle font-medium">
           Scheduled in {workspaceName}
         </span>
         <span className="text-micro text-text-faint font-mono">{schedules.length}</span>
       </h2>
-      <ul className="flex flex-col gap-1" data-testid="scheduled-list">
+      <ul className="flex flex-col gap-1">
         {schedules.map((schedule) => (
           <Row key={schedule.id} schedule={schedule} {...row} />
         ))}
