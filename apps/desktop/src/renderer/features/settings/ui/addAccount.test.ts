@@ -1,6 +1,12 @@
 import { forEveryCombination, walkMachine } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
-import { AccountLine, accountLineOf, addAccountMachine, flowOf } from "./addAccount.ts";
+import {
+  AccountLine,
+  accountLineOf,
+  addAccountMachine,
+  flowOf,
+  flowRunning,
+} from "./addAccount.ts";
 
 const observe = (flow: string | null, failed: boolean, signedIn: number) =>
   ({ type: "observe", flow, failed, signedIn }) as const;
@@ -16,6 +22,7 @@ const EVENTS = [
   { type: "start", from: "device 1" },
   { type: "cancel" },
   { type: "cancelRefused" },
+  { type: "startRefused" },
 ] as const;
 
 const walk = walkMachine(addAccountMachine, { events: [...EVENTS] });
@@ -70,10 +77,57 @@ test("a sign-in the feed shows always has the card open, unless it is being canc
       expect(["signingIn", "restarting", "cancelling"]).toContain(nextState.value);
 });
 
-test("a refused cancel puts the running sign-in back", () => {
-  for (const { state, event, nextState } of walk.edges)
-    if (event.type === "cancelRefused" && state.value === "cancelling")
-      expect(nextState.value).toBe("signingIn");
+const edgesOf = (from: string, type: string) =>
+  walk.edges.filter(({ state, event }) => state.value === from && event.type === type);
+
+test("a refused cancel puts the card back, signing in only while the feed shows a flow", () => {
+  const refused = edgesOf("cancelling", "cancelRefused");
+
+  expect(refused.length).toBeGreaterThan(0);
+
+  for (const { nextState } of refused) {
+    expect(["choosing", "signingIn", "restarting"]).toContain(nextState.value);
+
+    if (nextState.value === "signingIn") expect(nextState.context.flow).not.toBeNull();
+  }
+});
+
+test("a cancel refused in a restart's gap leaves the restart waiting for its new flow", () => {
+  const gap = edgesOf("cancelling", "cancelRefused").filter(
+    ({ state }) => state.context.back === "restarting" && state.context.flow === null
+  );
+
+  expect(gap.length).toBeGreaterThan(0);
+
+  for (const { nextState } of gap) expect(nextState.value).toBe("restarting");
+});
+
+test("a restart ends in signing in once the feed shows a new flow", () => {
+  const fresh = edgesOf("restarting", "observe").filter(
+    ({ state, event }) =>
+      event.type === "observe" && event.flow !== null && event.flow !== state.context.from
+  );
+
+  expect(fresh.length).toBeGreaterThan(0);
+
+  for (const { nextState } of fresh) expect(nextState.value).toBe("signingIn");
+});
+
+test("a refused start never leaves the card locked waiting for a flow that won't come", () => {
+  const refused = edgesOf("restarting", "startRefused");
+
+  expect(refused.length).toBeGreaterThan(0);
+
+  for (const { nextState } of refused) expect(flowRunning(nextState.value)).toBeFalse();
+
+  // Refused while a Cancel was pending, then the Cancel refused too: still not restarting.
+  const both = edgesOf("cancelling", "cancelRefused").filter(
+    ({ state }) => state.context.back === "choosing"
+  );
+
+  expect(both.length).toBeGreaterThan(0);
+
+  for (const { nextState } of both) expect(nextState.value).not.toBe("restarting");
 });
 
 test("a flow is named by its kind and expiry, never its code, link or server", () => {

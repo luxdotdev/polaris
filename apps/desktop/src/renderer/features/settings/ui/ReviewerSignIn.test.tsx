@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import * as P from "@polaris/protocol";
 import { TooltipProvider } from "@polaris/ui";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createStore } from "zustand/vanilla";
+import { createStore, type StoreApi } from "zustand/vanilla";
 import type { HostView, Plain, RequestOutput } from "../../../../shared/api.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
@@ -93,11 +93,15 @@ const probe = async (hostKey: string, status: P.HarnessAvailability["status"]) =
   });
 };
 
+let app: StoreApi<AppState>;
+
 const mount = async () => {
   const store = createStore<AppState>(() => ({
     ...initialState,
     hosts: HOSTS.map(([key, label]) => host(key, label)),
   }));
+
+  app = store;
 
   const connection: Connection = {
     store,
@@ -138,6 +142,12 @@ const signIn = async (hostKey: string) => {
   );
 };
 
+/** A Host's open sign-in terminal, which sits beside the rows rather than in its row. */
+const terminal = (label: string) => screen.queryByLabelText(`Sign in to Claude Code on ${label}`);
+
+const pressed = (hostKey: string) =>
+  row(hostKey).getByRole("button", { name: "Sign in in terminal" }).getAttribute("aria-pressed");
+
 const opens = () => fake.sent("terminal.open").map((o) => o.hostKey);
 
 test("13-5: a sign-in never runs again by itself when its row stops and starts needing sign-in", async () => {
@@ -156,8 +166,9 @@ test("13-5: a second Host's sign-in leaves the first Host's terminal open", asyn
   await signIn("rv-studio");
   await signIn("rv-pi");
 
-  expect(row("rv-studio").queryByTestId("harness-terminal")).not.toBeNull();
-  expect(row("rv-pi").queryByTestId("harness-terminal")).not.toBeNull();
+  expect(terminal("Studio")).not.toBeNull();
+  expect(terminal("Pi")).not.toBeNull();
+  expect([pressed("rv-studio"), pressed("rv-pi")]).toEqual(["true", "true"]);
 });
 
 test("13-5: the command's last output stays after it exits, as on Harnesses, and the Host is probed again", async () => {
@@ -166,8 +177,28 @@ test("13-5: the command's last output stays after it exits, as on Harnesses, and
   await signIn("rv-studio");
   await act(async () => applyStatus(P.TerminalId.make("rv-t1"), { kind: "exited", code: 0 }));
 
-  expect(row("rv-studio").queryByTestId("harness-terminal")).not.toBeNull();
+  expect(terminal("Studio")).not.toBeNull();
   expect(fake.sent("harness.availability").filter((a) => a.refresh)).toEqual([
     { hostKey: "rv-studio", refresh: true },
   ]);
+});
+
+test("RVX-8: a sign-in is pressed only on its own row, and its terminal sits outside the rows", async () => {
+  await mount();
+  await signIn("rv-studio");
+
+  expect([pressed("rv-studio"), pressed("rv-pi")]).toEqual(["true", "false"]);
+  expect(terminal("Studio")?.closest("[data-testid=reviewer-host]")).toBeNull();
+});
+
+test("RVX-8: a Host that leaves the rows for a moment keeps its open sign-in, never running it again", async () => {
+  await mount();
+  await signIn("rv-studio");
+  const all = app.getState().hosts;
+
+  await act(async () => app.setState({ hosts: all.filter((h) => h.key !== "rv-studio") }));
+  await act(async () => app.setState({ hosts: all }));
+
+  expect(terminal("Studio")).not.toBeNull();
+  expect(opens()).toEqual(["rv-studio"]);
 });

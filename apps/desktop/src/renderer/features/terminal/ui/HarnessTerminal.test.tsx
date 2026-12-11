@@ -13,7 +13,7 @@ import { type AppState, type Connection, initialState } from "../../../store/sto
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { applyStatus } from "../store.ts";
-import { HarnessTerminal } from "./HarnessTerminal.tsx";
+import { HarnessTerminal, HOST_LOST, WAITING_FOR_HOST } from "./HarnessTerminal.tsx";
 
 let fake: FakeBridge;
 
@@ -58,8 +58,8 @@ const withHome = (home: boolean): HostView => {
   };
 };
 
-const mount = async (home: boolean) => {
-  const store = createStore<AppState>(() => ({ ...initialState, hosts: [withHome(home)] }));
+const mountHost = async (host: HostView) => {
+  const store = createStore<AppState>(() => ({ ...initialState, hosts: [host] }));
   const exits: Array<number | null> = [];
 
   const connection: Connection = {
@@ -92,8 +92,19 @@ const mount = async (home: boolean) => {
   return { store, exits };
 };
 
+const mount = (home: boolean) => mountHost(withHome(home));
+
 const setHome = async (store: StoreApi<AppState>, home: boolean) => {
   await act(async () => store.setState({ hosts: [withHome(home)] }));
+};
+
+/** The Host's Connection State changes; the client keeps its last `status.host` throughout. */
+const setState = async (store: StoreApi<AppState>, state: HostView["status"]["state"]) => {
+  const host = withHome(true);
+
+  await act(async () =>
+    store.setState({ hosts: [{ ...host, status: { ...host.status, state } }] })
+  );
 };
 
 const frame = () => screen.getByTestId("harness-terminal");
@@ -194,4 +205,28 @@ test("V-344: a slow Host's terminal never takes focus from a field the user move
 
   expect(document.activeElement).toBe(other);
   other.remove();
+});
+
+test("RVX-1: a Host that disconnects keeps its last home, yet the run closes its terminal and waits", async () => {
+  const { store } = await mount(true);
+
+  await setState(store, "offline");
+
+  expect(frame().dataset["phase"]).toBe("waiting");
+  expect(surface()).toBeNull();
+  expect(fake.sent("terminal.close").map((c) => String(c.terminalId))).toEqual(["t1"]);
+
+  await setState(store, "connected");
+
+  expect(fake.sent("terminal.open")).toHaveLength(1);
+  expect(frame().textContent).toContain(HOST_LOST);
+});
+
+test("RVX-1: opening on a once-connected Host that is now offline waits rather than opening", async () => {
+  const host = withHome(true);
+
+  await mountHost({ ...host, status: { ...host.status, state: "offline" } });
+
+  expect(frame().textContent).toContain(WAITING_FOR_HOST);
+  expect(fake.sent("terminal.open")).toEqual([]);
 });
