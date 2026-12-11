@@ -11,7 +11,7 @@ import {
   CommandItem,
   CommandList,
 } from "@polaris/ui";
-import { askAnswer, askFor, askStart, type Outcome } from "@polaris/view-state";
+import { askAgain, askAnswer, askFor, askStart, type Outcome } from "@polaris/view-state";
 import { useEffect, useState } from "react";
 import type { LanguageRow } from "../lsp/state.ts";
 import type { LanguageQueries } from "../lsp/queries.ts";
@@ -33,6 +33,9 @@ const useSymbols = (queries: Symbols | null, key: string, typed: string): Symbol
   const [ask, setAsk] = useState<SymbolAsk>(() => askStart(query));
 
   useEffect(() => {
+    // Every search is a new try, so a retry of the same name reads Searching, not its last answer.
+    setAsk((s) => askAgain(askFor(s, query), { keep: "none" }));
+
     if (query === "" || queries === null) return;
     const controller = new AbortController();
 
