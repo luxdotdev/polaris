@@ -15,6 +15,7 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
 | --- | --- |
 | `service.ts` | `Schedules`: create, change, pause, resume, cancel, run now and list. Each call names its caller (`Actor`), who becomes a new Schedule's creator and decides what the caller may see. `Schedules.layerUnavailable` is the Daemon's layer until the scheduler exists. |
 | `timeReader.ts` | `ScheduleTimeReader`: words, a zone and now in; a rule with its reading, or `Unreadable`, out. `ScheduleTimeReader.layerUnavailable` is the Daemon's layer until the reader exists. |
+| `timeReader/` | The live reader, `scheduleTimeReaderLive()`: common words in code, the rest by one small model with Suggested Reply's fallbacks (see its README). Not mounted yet. |
 | `rpc.ts` | `ScheduleRpcHandlers` serves `schedules.*` from the two services. `scheduleDefaults` is those handlers over the unavailable layers; `transport/defaults/features.ts` mounts it. |
 | `testing.ts` | `schedulesTest(options)` and `scheduleTimeReaderTest(readings)`: in-memory layers for other modules' tests. |
 | `unfolded.ts` | One no-op entry per Schedule event for the store's exhaustive maps (`store/model.ts`, `projection.ts`, `eventStreams.ts`, `eventCapability.ts`). The fold replaces the first two. |
