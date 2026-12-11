@@ -7,9 +7,9 @@ import { mobileType } from "@polaris/ui/tokens";
 import { type ReactNode, useEffect } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { InstrumentSheet, SheetHeader, SheetKicker, Well } from "../sheet";
-import { type MobileColours, useTheme } from "../theme";
+import { useTheme } from "../theme";
 import { harnessName } from "../thread/labels.ts";
-import { effortFor } from "./modelSheet.ts";
+import { effortFor, ModelSection, modelSectionOf, picks } from "./modelSheet.ts";
 import type { ModelSheetInput } from "./useModelSheet.ts";
 
 const Section = ({ title, children }: { readonly title: string; readonly children: ReactNode }) => (
@@ -60,7 +60,7 @@ const Option = ({
 const Efforts = ({ input, model }: { readonly input: ModelSheetInput; readonly model: Model }) => {
   const { colours } = useTheme();
   const current = effortFor(model, input.effort);
-  const locked = input.change.kind === "blocked";
+  const locked = !picks(input.change);
 
   return (
     <View style={styles.efforts}>
@@ -93,29 +93,42 @@ const Efforts = ({ input, model }: { readonly input: ModelSheetInput; readonly m
   );
 };
 
-const notes = (input: ModelSheetInput, colours: MobileColours) => {
-  const lines = [
-    input.change.kind === "blocked" ? input.change.reason : input.note,
-    input.error,
-  ].filter((line): line is string => line !== null);
+const Note = ({ line, failed = false }: { readonly line: string; readonly failed?: boolean }) => {
+  const { colours } = useTheme();
 
-  return lines.map((line) => (
-    <Text
-      key={line}
-      style={[
-        styles.note,
-        { color: line === input.error ? colours.failedText : colours.textSubtle },
-      ]}
-    >
+  return (
+    <Text style={[styles.note, { color: failed ? colours.failedText : colours.textSubtle }]}>
       {line}
     </Text>
-  ));
+  );
 };
 
+/** The Model section from one view: its Models and line, that it lists none, or that it's checking. */
+const Models = ({ input }: { readonly input: ModelSheetInput }) =>
+  ModelSection.$match(modelSectionOf(input), {
+    Models: ({ models, locked, line }) => (
+      <>
+        {models.map((model) => (
+          <Option
+            key={model.id}
+            title={model.name}
+            detail={model.description}
+            on={model.id === input.model?.id}
+            disabled={locked}
+            onPress={() => {
+              if (model.id !== input.model?.id) input.pickModel(model, input.effort);
+            }}
+          />
+        ))}
+        {line === null ? null : <Note line={line} />}
+      </>
+    ),
+    Unlisted: ({ line }) => <Note line={line} />,
+    Unchecked: ({ line }) => <Note line={line} />,
+  });
+
 export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
-  const { colours } = useTheme();
   const close = () => input.setOpen(false);
-  const locked = input.change.kind === "blocked";
 
   // Nothing here is typed: the composer's keyboard goes down rather than hide the choices.
   useEffect(() => {
@@ -138,25 +151,8 @@ export const ModelSheet = ({ input }: { readonly input: ModelSheetInput }) => {
         ))}
       </Section>
       <Section title="Model">
-        {input.models.length === 0 ? (
-          <Text style={[styles.note, { color: colours.textSubtle }]}>
-            {input.label} · this harness doesn't list its models
-          </Text>
-        ) : (
-          input.models.map((model) => (
-            <Option
-              key={model.id}
-              title={model.name}
-              detail={model.description}
-              on={model.id === input.model?.id}
-              disabled={locked}
-              onPress={() => {
-                if (model.id !== input.model?.id) input.pickModel(model, input.effort);
-              }}
-            />
-          ))
-        )}
-        {notes(input, colours)}
+        <Models input={input} />
+        {input.error === null ? null : <Note line={input.error} failed />}
       </Section>
       {input.model === null || input.model.efforts.length === 0 ? null : (
         <Section title="Effort">

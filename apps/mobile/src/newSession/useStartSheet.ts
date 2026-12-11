@@ -4,6 +4,7 @@
  */
 import type { HarnessKind } from "@polaris/protocol";
 import { useState } from "react";
+import { ModelChange } from "../composer/modelSheet.ts";
 import type { ModelSheetInput } from "../composer/useModelSheet.ts";
 import { modelLabel, shortlist } from "./harness.ts";
 import type { PermissionChoice } from "./permissionModes.ts";
@@ -32,7 +33,7 @@ export const useStartSheet = (
     model: shown,
     label: modelLabel(harness, choice.models, choice.model),
     effort: choice.effort,
-    change: { kind: "set" },
+    change: ModelChange.Set(),
     note: permission.note,
     forkTo: options.filter((o) => o.kind !== harness && o.startable),
     harnessPick: "choose",
