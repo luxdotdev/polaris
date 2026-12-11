@@ -4,7 +4,8 @@
  */
 import type { ReviewCheckoutBlocker } from "@polaris/protocol";
 import { Data } from "effect";
-import { orderPlaces } from "../checkout/model/hosts.ts";
+import { orderPlaces, placeToOpen } from "../checkout/model/hosts.ts";
+import type { PullDetail } from "../data/pullDetail.ts";
 import type { CheckoutPlace, CheckoutWait } from "../data/source.ts";
 
 /** The pull request's detail as the checkout needs it. */
@@ -65,3 +66,22 @@ export const checkoutViewOf = (input: CheckoutInput): CheckoutView => {
 
   return noneView(wait.hosts, input);
 };
+
+export interface CheckoutFacts {
+  readonly wait: CheckoutWait;
+  readonly detail: PullDetail;
+  /** The Workspaces that hold the repository. */
+  readonly places: ReadonlyArray<CheckoutPlace>;
+  readonly lastHost: string | null;
+  readonly connected: (hostKey: string) => boolean;
+  readonly alreadyAsked: boolean;
+}
+
+/** The one input both the placeholder and the checkout chip decide from. */
+export const checkoutInputOf = (facts: CheckoutFacts): CheckoutInput => ({
+  wait: facts.wait,
+  detail: facts.detail.kind === "ok" ? facts.detail.detail.state : facts.detail.kind,
+  place: placeToOpen(facts.places, facts.lastHost, facts.connected),
+  lastHost: facts.lastHost,
+  alreadyAsked: facts.alreadyAsked,
+});

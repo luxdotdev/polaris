@@ -1,3 +1,4 @@
+import { CheckoutView } from "../../model/checkoutView.ts";
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,7 +62,8 @@ const input = (patch: Partial<ChipInput> = {}): ChipInput => ({
   host: { label: "Linux VM", state: "connected", since: 0 },
   places: 2,
   firstConnected: "Mac Studio",
-  firstPlace: "Linux VM",
+  noCheckout: CheckoutView.WaitingForHost({ hostKey: "vm" }),
+  labelOf: (key) => (key === "vm" ? "Linux VM" : key),
   removed: null,
   now: 0,
   command: null,
@@ -145,7 +147,9 @@ describe("chipView", () => {
       kind: "waiting",
       host: "Linux VM",
     });
-    expect(chipView(input({ checkout: null, places: 0 }))).toEqual({ kind: "none" });
+    expect(
+      chipView(input({ checkout: null, places: 0, noCheckout: CheckoutView.NoWorkspace() }))
+    ).toEqual({ kind: "none" });
   });
 
   test("new commits offer Update; nothing else does", () => {
@@ -439,18 +443,29 @@ test("new commits read with their count, or as a force-push", () => {
 
 describe("Clone on…", () => {
   test("no Workspace has the repo: the chip offers Clone on…; a clone shows until matched", () => {
-    const none = chipView(input({ checkout: null, places: 0 }));
+    const none = chipView(
+      input({ checkout: null, places: 0, noCheckout: CheckoutView.NoWorkspace() })
+    );
 
     expect(chipAction(none)).toEqual({ kind: "clone", label: "Clone on…" });
 
     const clone = { host: "Linux VM", status: "cloning" as const, message: null };
 
-    expect(chipView(input({ checkout: null, places: 0, clone }))).toEqual({
+    expect(
+      chipView(input({ checkout: null, places: 0, noCheckout: CheckoutView.NoWorkspace(), clone }))
+    ).toEqual({
       kind: "cloning",
       host: "Linux VM",
     });
     expect(
-      chipView(input({ checkout: null, places: 0, clone: { ...clone, status: "added" } })).kind
+      chipView(
+        input({
+          checkout: null,
+          places: 0,
+          noCheckout: CheckoutView.NoWorkspace(),
+          clone: { ...clone, status: "added" },
+        })
+      ).kind
     ).toBe("cloning");
 
     const failed = chipView(

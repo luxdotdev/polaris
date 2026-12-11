@@ -317,6 +317,12 @@ const selectedOf = (scene: string) =>
     ? (findingsOf(scene)[0]?.id ?? null)
     : null;
 
+/** `#review/ov-unreadable` and `#review/pull-merged` name the Host synthetically. */
+const stateHosts = (scene: string, hosts: AppState["hosts"]): AppState["hosts"] =>
+  scene === "ov-unreadable" || scene === "pull-merged"
+    ? hosts.map((h) => (h.key === "studio" ? { ...h, label: "Build Box" } : h))
+    : hosts;
+
 export const mountReviewPreview = (root: HTMLElement, hash: string) => {
   const [scene = "", search = ""] = hash.replace(/^#review\//, "").split("?");
   const bench = scene === "bench";
@@ -327,7 +333,9 @@ export const mountReviewPreview = (root: HTMLElement, hash: string) => {
 
   const store = createStore<AppState>(() => ({
     ...initialState,
-    hosts: bench ? [] : tracesHosts(scene, schemaHosts(scene, worstHosts(HOSTS, scene))),
+    hosts: bench
+      ? []
+      : stateHosts(scene, tracesHosts(scene, schemaHosts(scene, worstHosts(HOSTS, scene)))),
     hostModels: bench
       ? benchModels(new URLSearchParams(search))
       : {

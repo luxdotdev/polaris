@@ -4,6 +4,7 @@
  * Pure: the UI renders a `ChipView` and runs its `CheckoutFix`.
  */
 import type { ReviewCheckout, ReviewCheckoutBlock, SessionId } from "@polaris/protocol";
+import { CheckoutView } from "../../model/checkoutView.ts";
 import { Match } from "effect";
 import { inSentence as localInSentence } from "../../../../../shared/clientCopy.ts";
 
@@ -172,6 +173,8 @@ export type ChipView =
     }
   | { readonly kind: "offline"; readonly host: string; readonly next: string | null }
   | { readonly kind: "waiting"; readonly host: string }
+  | { readonly kind: "reading" }
+  | { readonly kind: "not-checked-out" }
   | { readonly kind: "none" }
   | { readonly kind: "cloning"; readonly host: string }
   | { readonly kind: "clone-failed"; readonly host: string; readonly message: string }
@@ -185,8 +188,10 @@ export interface ChipInput {
   readonly places: number;
   /** The first connected Host holding it, other than the checkout's (null: none is). */
   readonly firstConnected: string | null;
-  /** The first Host with the repository, connected or not. */
-  readonly firstPlace: string | null;
+  /** What the Review decided with no checkout (`checkoutViewOf`), so the chip and the placeholder agree. */
+  readonly noCheckout: CheckoutView;
+  /** A Host's label by its key. */
+  readonly labelOf: (hostKey: string) => string;
   /** What this window last removed for the pull request, while none is checked out. */
   readonly removed: RemovedFacts | null;
   readonly now: number;
@@ -256,9 +261,24 @@ const withoutCheckout = (input: ChipInput): ChipView => {
   // A clone that finished is a Workspace once the PR list matches it.
   if (clone !== null && input.places === 0) return { kind: "cloning", host: clone.host };
 
-  if (input.places === 0) return { kind: "none" };
-
-  return { kind: "waiting", host: input.firstConnected ?? input.firstPlace ?? "" };
+  return CheckoutView.$match(input.noCheckout, {
+    NoWorkspace: (): ChipView => ({ kind: "none" }),
+    WaitingForHost: ({ hostKey }): ChipView => ({ kind: "waiting", host: input.labelOf(hostKey) }),
+    AutoCheckout: ({ place }): ChipView => ({
+      kind: "checking-out",
+      host: input.labelOf(place.hostKey),
+      commits: null,
+    }),
+    CheckingOut: ({ hostKey }): ChipView => ({
+      kind: "checking-out",
+      host: input.labelOf(hostKey),
+      commits: null,
+    }),
+    ReadingPull: (): ChipView => ({ kind: "reading" }),
+    PullUnreadable: (): ChipView => ({ kind: "not-checked-out" }),
+    NotCheckedOut: (): ChipView => ({ kind: "not-checked-out" }),
+    Blocked: (): ChipView => ({ kind: "not-checked-out" }),
+  });
 };
 
 /** The chip's state: the checkout's own, unless its Host is away. */

@@ -9,13 +9,12 @@ import { useEffect } from "react";
 import type { HostView } from "../../../../shared/api.ts";
 import type { PullSubject } from "../../../routes/review.ts";
 import { useApp } from "../../../shell/hooks.ts";
-import { placeToOpen } from "../checkout/model/hosts.ts";
 import { usePlaces } from "../checkout/useCheckout.ts";
 import { repoName, useCheckoutMemory } from "../checkout/store.ts";
 import { askedBefore, checkOutOnce } from "../data/autoCheckout.ts";
 import { type PullDetail, usePullDetail } from "../data/pullDetail.ts";
 import { pullSource, scopeSource } from "../data/source.ts";
-import { CheckoutView, checkoutViewOf, type DetailState } from "./checkoutPlaceholder.ts";
+import { checkoutInputOf, CheckoutView, checkoutViewOf } from "../model/checkoutView.ts";
 import { useCommitScope } from "../overview/model/scope.ts";
 import { useReviewDiff } from "../data/useReviewDiff.ts";
 import { reviewSlots, subjectKey } from "../surface.ts";
@@ -86,9 +85,6 @@ const checkingOut = (hosts: ReadonlyArray<HostView>, hostKey: string): Placehold
   fact: "Fetching the pull request with this host’s git credentials",
 });
 
-const detailState = (detail: PullDetail): DetailState =>
-  detail.kind === "ok" ? detail.detail.state : detail.kind;
-
 export const PullReview = ({ subject }: { readonly subject: PullSubject }) => {
   const { pull } = subject;
   const detail = usePullDetail(pull);
@@ -107,13 +103,16 @@ export const PullReview = ({ subject }: { readonly subject: PullSubject }) => {
 
   const checkoutView =
     state.kind === "waiting"
-      ? checkoutViewOf({
-          wait: state.wait,
-          detail: detailState(detail),
-          place: placeToOpen(places, lastHost, connected),
-          lastHost,
-          alreadyAsked: askedBefore(pull),
-        })
+      ? checkoutViewOf(
+          checkoutInputOf({
+            wait: state.wait,
+            detail,
+            places,
+            lastHost,
+            connected,
+            alreadyAsked: askedBefore(pull),
+          })
+        )
       : null;
 
   const autoPlace =
