@@ -13,13 +13,16 @@ import type { DataSessionTools } from "./sessions/data.ts";
 import type { TraceSessionTools } from "./tools/traces.ts";
 import type { ProfileSessionTools } from "./tools/profile.ts";
 import type { ExposureSessionTools } from "../exposure/agent.ts";
+import type { ScheduleSessionTools } from "./tools/schedules.ts";
 
-/** The tools a Daemon running Data, Traces, Profiles and Exposure adds, in catalog order. */
+/** The tools a Daemon running Data, Schedules, Traces, Profiles and Exposure adds, in catalog order. */
 export const SERVICE_TOOL_NAMES = [
   "data_sources",
   "describe",
   "query",
   "execute",
+  "schedules",
+  "schedule",
   "traces",
   "trace",
   "span",
@@ -43,6 +46,8 @@ export const everyServiceSessions = (): SessionTools => ({
   profiles: {} as ProfileSessionTools,
   // SAFETY: as above.
   exposure: {} as ExposureSessionTools,
+  // SAFETY: as above.
+  schedules: {} as ScheduleSessionTools,
 });
 
 export const workerBinding = McpBinding.cases.Worker.make({

@@ -85,6 +85,7 @@ import type { CommandRejected, NotFound, NotGranted } from "@polaris/protocol";
 export { StartRefusal } from "./placement.ts";
 
 import type { SubagentSessions } from "../../subagents/spawn/index.ts";
+import type { ScheduleSessionTools } from "../tools/schedules.ts";
 
 export interface SessionTools {
   readonly subagent?: SubagentSessions;
@@ -106,6 +107,8 @@ export interface SessionTools {
   readonly exposure?: ExposureSessionTools;
   /** The Vulnerability tools, where the Daemon runs `Vulnerabilities` (ADR 0123). */
   readonly vulnerabilities?: VulnerabilitySessionTools;
+  /** `schedules` and `schedule`, where the Daemon runs `Schedules` (ADR 0145). */
+  readonly schedules?: ScheduleSessionTools;
   /** The session's Turns as text; null when this Daemon doesn't hold the session. */
   readonly transcript: (
     caller: SessionId,
