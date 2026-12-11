@@ -48,7 +48,8 @@ const PersonRow = ({
   const act = async (what: PersonAct) => {
     const answer = await actOnPerson(hostKey, ShareId.make(share.id), what);
 
-    if (Option.isSome(answer)) onChanged();
+    // A refused act changed nothing: re-reading would only hide what failed.
+    if (Option.exists(answer, (a) => a.ok)) onChanged();
   };
 
   return (
@@ -81,7 +82,8 @@ const PersonRow = ({
 
 type SharesView = RefusableView<ReadonlyArray<ShareView>, IpcError>;
 
-const AccessFailed = ({ onRetry }: { readonly onRetry: () => void }) => (
+/** Without `onRetry` (a refusal) no Try again: the Host would refuse the same way. */
+const AccessFailed = ({ onRetry }: { readonly onRetry?: () => void }) => (
   <div
     className="bg-surface-sunken border-hairline flex items-center gap-3 border-t px-5 py-3"
     data-testid="share-access-failed"
@@ -89,9 +91,11 @@ const AccessFailed = ({ onRetry }: { readonly onRetry: () => void }) => (
     <span className="text-caption text-text-subtle flex-1">
       Couldn't read who has access to this session.
     </span>
-    <Button variant="ghost" size="xs" onClick={onRetry}>
-      Try again
-    </Button>
+    {onRetry === undefined ? null : (
+      <Button variant="ghost" size="xs" onClick={onRetry}>
+        Try again
+      </Button>
+    )}
   </div>
 );
 
@@ -111,7 +115,7 @@ export const Access = ({
     Empty: () => null,
     Ready: ({ value }) => <People hostKey={hostKey} shares={value} onChanged={onChanged} />,
     Failed: () => <AccessFailed onRetry={onRetry} />,
-    Refused: () => <AccessFailed onRetry={onRetry} />,
+    Refused: () => <AccessFailed />,
     // The Host is away: the last list read, if any, stays on show.
     Away: ({ last }) =>
       Option.match(last, {

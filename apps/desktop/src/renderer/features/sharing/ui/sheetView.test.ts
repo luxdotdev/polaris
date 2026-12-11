@@ -16,6 +16,8 @@ test("14-7: Share sends exactly with a signed-in account shown, a handle, and no
       // The field is held exactly while an invite is out, so the person shown is the one invited.
       expect(form.locked).toBe(input.invite === "pending");
       expect(form.locked && form.canSend).toBe(false);
+      // Why Share was refused shows exactly once the invite failed, and goes with a new try.
+      expect(form.refused).toBe(input.invite === "failed");
     }
   );
 });

@@ -57,7 +57,8 @@ export const actOnPerson = (hostKey: string, shareId: ShareId, act: PersonAct) =
 
     const result = await sent;
 
-    void refreshSharedSessions(hostKey);
+    // A refused renew or revoke changed no Share: there is nothing to read again.
+    if (result.ok) void refreshSharedSessions(hostKey);
 
     return result.ok
       ? { ok: true, value: act }
@@ -75,6 +76,10 @@ export const inviteState = (key: string) => invites.get(key).value;
 
 export const useInvite = (key: string) =>
   useSyncExternalStore(invites.subscribe, () => invites.get(key));
+
+/** One person's renew or revoke, as `usePersonAct` reads it. */
+export const personState = (hostKey: string, shareId: string) =>
+  people.get(personKey(hostKey, shareId)).value;
 
 export const usePersonAct = (hostKey: string, shareId: string) =>
   useSyncExternalStore(people.subscribe, () => people.get(personKey(hostKey, shareId)));

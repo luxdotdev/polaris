@@ -33,7 +33,7 @@ import { archiveSession, unarchiveSession } from "../archive.ts";
 import { waitingOn, waitingPhrase } from "../model/background.ts";
 import { BackgroundTasksHover } from "./background.tsx";
 import { useLeadConstellation } from "../../constellation/hooks.ts";
-import { HeaderShare, useOnSharedHost } from "../../sharing/index.ts";
+import { HeaderShare, HeaderShareView, useHeaderShare } from "../../sharing/index.ts";
 
 export interface SessionHeaderProps {
   readonly hostKey: string;
@@ -204,8 +204,9 @@ export const SessionHeader = (props: SessionHeaderProps) => {
   const { hostKey, session, harness, turnNumber, branch } = props;
   const waiting = waitingOn(session);
   const lead = useLeadConstellation(hostKey, session.id) !== null;
-  // A session shared with you: its owner renames, forks and archives it.
-  const theirs = useOnSharedHost(hostKey);
+  // Only on your own Host, once known: a Teammate's owner renames, forks and archives it.
+  const share = useHeaderShare(hostKey, session.id);
+  const owner = HeaderShareView.$is("Owner")(share);
 
   const state =
     waiting.length > 0
@@ -237,7 +238,7 @@ export const SessionHeader = (props: SessionHeaderProps) => {
         data-testid="session-celestial"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-px">
-        <Title hostKey={hostKey} session={session} renamable={!theirs} />
+        <Title hostKey={hostKey} session={session} renamable={owner} />
         <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           {harness === null ? (
             <span className="text-body text-text-default shrink-0">{session.harness}</span>
@@ -273,8 +274,9 @@ export const SessionHeader = (props: SessionHeaderProps) => {
         sessionId={session.id}
         workspaceId={session.workspaceId}
         title={session.title}
+        view={share}
       />
-      {theirs ? null : <SessionMenu {...props} />}
+      {owner ? <SessionMenu {...props} /> : null}
     </header>
   );
 };

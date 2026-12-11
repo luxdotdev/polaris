@@ -7,6 +7,7 @@ import type { Result } from "../../../../shared/api.ts";
 import type { InviteView } from "../../../../shared/sharingContract.ts";
 import {
   acceptInvite,
+  clearInvites,
   declineInvite,
   type InviteDeps,
   type InviteTarget,
@@ -26,6 +27,8 @@ interface App {
   place: number;
   readonly watchers: Set<() => void>;
   timer: (() => void) | null;
+  /** What `notify` said, in order. */
+  readonly notes: string[];
 }
 
 type Act =
@@ -40,6 +43,9 @@ interface Snap {
   readonly value: string;
   readonly sent: ReadonlyArray<Kind>;
   readonly opened: number;
+  /** A watcher or the 15 s timer is still held. */
+  readonly holding: boolean;
+  readonly notes: number;
 }
 
 const TARGET: InviteTarget = { hostKey: "shared-octo", sessionId: "s9" };
@@ -78,6 +84,7 @@ const depsOf = (app: App): InviteDeps => ({
       if (app.timer === run) app.timer = null;
     };
   },
+  notify: (text) => app.notes.push(text),
 });
 
 const notify = (app: App) => {
@@ -103,6 +110,7 @@ const card = host<App, Act, null, Snap>({
     place: 0,
     watchers: new Set(),
     timer: null,
+    notes: [],
   }),
   async act(app, a) {
     const deps = depsOf(app);
@@ -129,9 +137,11 @@ const card = host<App, Act, null, Snap>({
     value: String(invites.get(inviteKey(app.invite)).value),
     sent: [...app.sent],
     opened: app.opened.length,
+    holding: app.watchers.size > 0 || app.timer !== null,
+    notes: app.notes.filter((n) => n.includes("octocat")).length,
   }),
   close() {
-    invites.clear();
+    clearInvites();
   },
 });
 
@@ -143,15 +153,21 @@ interface State {
   /** The user moved since pressing Open. */
   moved: boolean;
   opened: number;
+  /** The "isn't connected yet" notes said. */
+  notes: number;
 }
 
 const ready = (s: State) => s.value === "idle" || s.value === "failed";
 
+/** Waiting: moving away ends it; otherwise it opens once the Host lists. */
 const land = (s: State) => {
-  if (s.value !== "waiting" || !s.listed) return;
-  s.value = "opened";
+  if (s.value !== "waiting") return;
 
-  if (!s.moved) s.opened += 1;
+  if (s.moved) s.value = "left";
+  else if (s.listed) {
+    s.value = "opened";
+    s.opened += 1;
+  }
 };
 
 const press = (s: State, kind: Kind) => {
@@ -178,7 +194,15 @@ export default test<Act, State, { card: typeof card }>({
   id: "share-invite-open",
   maxSteps: 10,
   hosts: { card },
-  state: () => ({ value: "idle", sent: [], out: [], listed: false, moved: false, opened: 0 }),
+  state: () => ({
+    value: "idle",
+    sent: [],
+    out: [],
+    listed: false,
+    moved: false,
+    opened: 0,
+    notes: 0,
+  }),
   choices(w): Choice<Act>[] {
     const out: Choice<Act>[] = [
       choice<Act>({ op: "open" }, 3),
@@ -205,8 +229,14 @@ export default test<Act, State, { card: typeof card }>({
     else if (a.op === "list") {
       s.listed = true;
       land(s);
-    } else if (a.op === "move") s.moved = true;
-    else if (s.value === "waiting") s.value = "unlisted";
+    } else if (a.op === "move") {
+      s.moved = true;
+      land(s);
+    } else if (s.value === "waiting") {
+      s.value = "unlisted";
+      s.notes += 1;
+    }
+
     w.hosts.card.send(a);
   },
   check(w) {
@@ -215,5 +245,11 @@ export default test<Act, State, { card: typeof card }>({
     expect(snap.sent, "one-request-per-press-while-none-is-out").toEqual(w.state.sent);
     expect(snap.value, "the-card-follows-its-replies").toEqual(w.state.value);
     expect(snap.opened, "opens-once-and-only-where-open-was-pressed").toEqual(w.state.opened);
+    expect(snap.holding, "holds-a-watcher-and-timer-only-while-waiting").toEqual(
+      w.state.value === "waiting"
+    );
+    expect(snap.notes, "says-the-host-isnt-connected-once-the-wait-runs-out").toEqual(
+      w.state.notes
+    );
   },
 });
