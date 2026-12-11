@@ -159,7 +159,7 @@ export const RunBar = ({
         `Couldn't format: ${formatProblem}`
       )}
     </span>
-    {catalog.status === "ready" || catalog.status === "failed" ? (
+    {formatProblem === null && (catalog.status === "ready" || catalog.status === "failed") ? (
       <Button variant="ghost" onClick={onReloadSchema} data-testid="data-sql-reload-schema">
         Reload schema
       </Button>

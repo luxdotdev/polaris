@@ -2,7 +2,7 @@
  * The SQL tab (DESIGN.md, Data → SQL tab; Paper D2): the run bar, the editor completing from the
  * chosen Data Source's schema (ENG-649), and the results under it.
  */
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import {
   SourceLookup,
   sourceLookupOf,
@@ -10,9 +10,11 @@ import {
   useDataApi,
   useDataSourcesView,
 } from "../data/hooks.tsx";
+import { dataSessionKey } from "../model/store.ts";
 import { formatSql } from "../sql/language.ts";
 import {
   cancelSqlRun,
+  readSqlTab,
   runSqlTab,
   setSqlSource,
   setSqlText,
@@ -25,20 +27,28 @@ import { reloadSchema, useCatalog } from "../sql/useCatalog.ts";
 import type { DataTabProps } from "./slots.ts";
 import { Results } from "./sql/Results.tsx";
 import { RunBar } from "./sql/RunBar.tsx";
+import { editedTab, formatTab, useFormatProblem } from "./sql/format.ts";
 import { SqlEditor } from "./sql/SqlEditor.tsx";
 
 export const sqlTabTitle = (tab: SqlTab) => tab.title;
 
-export const SqlTabBody = ({ at, tab }: DataTabProps<SqlTab>) => {
+/** One body per tab: its editor, undo history and Format never carry over to another tab. */
+export const SqlTabBody = ({ at, tab }: DataTabProps<SqlTab>) => (
+  <SqlTabView key={`${dataSessionKey(at)}\u0000${tab.id}`} at={at} tab={tab} />
+);
+
+const SqlTabView = ({ at, tab }: DataTabProps<SqlTab>) => {
   const api = useDataApi();
+  const formatKey = `${dataSessionKey(at)}\u0000${tab.id}`;
   const state = useSqlTab(at, tab);
   const { view } = useDataSourcesView(at);
   const list = sourcesIn(view) ?? [];
   const lookup = sourceLookupOf(view, state.source);
   const source = SourceLookup.$is("Listed")(lookup) ? lookup.source : undefined;
   const listed = source !== undefined;
-  const catalog = useCatalog(at, state.source, state.text);
-  const [formatProblem, setFormatProblem] = useState<string | null>(null);
+  // A source that isn't listed has no schema to read: its name finds nothing to complete from.
+  const catalog = useCatalog(at, listed ? state.source : "", state.text);
+  const formatProblem = useFormatProblem(formatKey);
 
   // Run, ⌘↵ and a queued re-run all go through this one gate: only on a listed source.
   const run = () => {
@@ -63,12 +73,14 @@ export const SqlTabBody = ({ at, tab }: DataTabProps<SqlTab>) => {
     if (!looking && takeQueuedRun(at, tab.id) && listed) runSqlTab(api, at, tab);
   }, [api, at, tab, looking, listed]);
 
-  const format = async () => {
-    const formatted = await formatSql(state.text, source?.engine ?? "postgres");
-
-    if (formatted.ok) setSqlText(at, tab, formatted.text);
-    setFormatProblem(formatted.ok ? null : formatted.message);
-  };
+  const format = () =>
+    formatTab(
+      formatKey,
+      state.text,
+      (text) => formatSql(text, source?.engine ?? "postgres"),
+      () => readSqlTab(at, tab).text,
+      (text) => setSqlText(at, tab, text)
+    );
 
   return (
     <div
@@ -113,7 +125,7 @@ export const SqlTabBody = ({ at, tab }: DataTabProps<SqlTab>) => {
           }
           onChange={(text) => {
             setSqlText(at, tab, text);
-            setFormatProblem(null);
+            editedTab(formatKey, text);
           }}
           onRun={run}
           onCancel={cancel}
