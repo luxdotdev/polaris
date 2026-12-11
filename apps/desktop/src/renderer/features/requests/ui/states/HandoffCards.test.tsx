@@ -15,6 +15,8 @@ import { type FakeBridge, installFakeBridge } from "../../../../test/bridge.test
 import { standInBridge } from "../../../bridge.ts";
 import { fixtureAppState, HOST } from "../../../traces/preview/appState.ts";
 import { FIXTURE_SESSION } from "../../../traces/preview/fixtures.ts";
+import { placementOf } from "../../../traces/model/agentSetup.ts";
+import { SetUpWithAgent } from "../../../traces/ui/setup/SetUpWithAgent.tsx";
 import { resetHandoffs } from "./handoff.ts";
 import { EmptyCheckout } from "./EmptyCheckout.tsx";
 import { NoSpans } from "./NoSpans.tsx";
@@ -178,4 +180,70 @@ test("a setup finishing while the card is gone is reported when it shows again",
   mount(<NoSpans {...SLOT} />);
   await waitFor(() => expect(status()).toContain("An agent session is adding tracing"));
   expect(screen.getByRole("button", { name: "Open agent session" })).toBeTruthy();
+});
+
+const fixturePlace = () => {
+  const model = fixtureAppState().hostModels[HOST];
+  const session = model?.sessions.get(FIXTURE_SESSION)?.session;
+
+  if (model === undefined || session === undefined) throw new Error("no fixture session");
+
+  return { session, placement: placementOf(session, model.reviewCheckouts.values()) };
+};
+
+test("a setup started here shows in Traces' setup card, which offers no second one", async () => {
+  const { session, placement } = fixturePlace();
+
+  mount(
+    <>
+      <NoSpans {...SLOT} />
+      <SetUpWithAgent
+        hostKey={HOST}
+        workspaceId={SLOT.workspaceId}
+        session={session}
+        placement={placement}
+        onInstrument={null}
+      />
+    </>
+  );
+  bridge.answerOk("dispatch", { sequence: null });
+
+  const install = holdInstall();
+  const traces = () => screen.getByRole<HTMLButtonElement>("button", { name: "Set up tracing" });
+
+  fireEvent.click(tracingButton());
+  expect(screen.getByTestId("traces-setup-progress").textContent).toContain("Installing");
+  expect(traces().disabled).toBe(true);
+
+  await install(INSTALLED);
+  await waitFor(() =>
+    expect(screen.getByTestId("traces-setup-progress").textContent).toContain(
+      "An agent session is setting up tracing"
+    )
+  );
+
+  fireEvent.click(traces());
+  expect(traces().disabled).toBe(true);
+  expect(bridge.sent("traces.installSkill")).toHaveLength(1);
+});
+
+test("an install that rejects ends the setup with its message, and it can run again", async () => {
+  mount(<NoSpans {...SLOT} />);
+  bridge.answer("traces.installSkill", () => Promise.reject(new Error("Bridge closed")));
+
+  fireEvent.click(tracingButton());
+  await waitFor(() => expect(status()).toContain("Bridge closed"));
+  expect(tracingButton().disabled).toBe(false);
+});
+
+test("an install the Host refuses shows its fix under the message", async () => {
+  mount(<NoSpans {...SLOT} />);
+  bridge.answer("traces.installSkill", async () => ({
+    ok: false,
+    error: { code: "Unknown", message: "No skill for this Harness", fix: "Update the Daemon" },
+  }));
+
+  fireEvent.click(tracingButton());
+  await waitFor(() => expect(status()).toContain("No skill for this Harness"));
+  expect(screen.getByTestId("requests-setup-fix").textContent).toBe("Update the Daemon");
 });

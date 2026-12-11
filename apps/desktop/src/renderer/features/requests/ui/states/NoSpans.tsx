@@ -8,30 +8,28 @@ import { commandShortcut } from "../../../../../shared/keymap.ts";
 import { useApp, useShellActions } from "../../../../shell/hooks.ts";
 import { placementOf } from "../../../traces/model/agentSetup.ts";
 import type { RequestsSlotProps } from "../slots.ts";
+import { setUpSteps } from "../../../traces/ui/setup/actions.ts";
 import {
-  canSetUpTracing,
-  runTracingSetup,
-  type TracingSnapshot,
-  useTracingSetup,
-} from "./handoff.ts";
+  runSetUp,
+  setupAgentKey,
+  setupInputOf,
+  useSetupAgent,
+} from "../../../traces/ui/setup/agentActions.ts";
+import { noSpansLineOf, SetUpLine, setupAgentViewOf } from "../../../traces/ui/setup/agentView.ts";
 
 export const NO_SPANS_LINE =
   "The server sent no spans for this send. If it exports traces, they may still be on their way; if not, an agent can set it up.";
 
-const progressLine = (setup: TracingSnapshot): string | null => {
-  switch (setup.value) {
-    case "idle":
-      return null;
-    case "installing":
-      return "Installing the polaris-tracing skill in this workspace’s terminal…";
-    case "starting":
-      return "Installed. Starting the agent session…";
-    case "started":
-      return "An agent session is adding tracing in this checkout.";
-    case "failed":
-      return setup.context.message;
-  }
-};
+const progressLine = (line: SetUpLine): string | null =>
+  SetUpLine.$match(line, {
+    None: () => null,
+    Installing: () => "Installing the polaris-tracing skill in this workspace’s terminal…",
+    Starting: () => "Installed. Starting the agent session…",
+    Ended: ({ outcome }) =>
+      outcome.kind === "started"
+        ? "An agent session is adding tracing in this checkout."
+        : outcome.message,
+  });
 
 /** The shown session and where a new one beside it works, as Traces' setup takes them. */
 const usePlace = ({ at, workspaceId }: RequestsSlotProps) => {
@@ -56,9 +54,13 @@ export interface NoSpansProps extends RequestsSlotProps {
 export const NoSpans = (props: NoSpansProps) => {
   const place = usePlace(props);
   const { selectSession } = useShellActions();
-  const setup = useTracingSetup(props.at);
-  const started = setup.context.sessionId;
-  const line = progressLine(setup);
+  const key = setupAgentKey(props.at.hostKey, props.at.sessionId);
+  // Setup never reads the route; only an ask does.
+  const input = setupInputOf(useSetupAgent(key), "start");
+  const setUp = noSpansLineOf(input);
+  const ended = SetUpLine.$is("Ended")(setUp) ? setUp.outcome : null;
+  const started = ended?.kind === "started" ? ended.sessionId : null;
+  const line = progressLine(setUp);
 
   return (
     <div className="flex flex-col gap-3" data-testid="requests-no-spans">
@@ -67,9 +69,9 @@ export const NoSpans = (props: NoSpansProps) => {
         <Button
           variant="secondary"
           className="rounded-full"
-          disabled={!canSetUpTracing(setup.value, place !== null)}
+          disabled={place === null || !setupAgentViewOf(input).canSetUp}
           onClick={() => {
-            if (place !== null) void runTracingSetup(props.at, place);
+            if (place !== null) void runSetUp(key, setUpSteps(place));
           }}
         >
           Ask an agent to add tracing
@@ -83,6 +85,11 @@ export const NoSpans = (props: NoSpansProps) => {
       {line === null ? null : (
         <p role="status" className="text-caption text-text-subtle">
           {line}
+          {ended?.kind !== "failed" || ended.fix === null ? null : (
+            <span className="text-text-faint block" data-testid="requests-setup-fix">
+              {ended.fix}
+            </span>
+          )}
           {started === null ? null : (
             <Button
               variant="ghost"

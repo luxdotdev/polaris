@@ -1,7 +1,8 @@
 /**
  * Setup's two agent actions, "Set up tracing" and "Ask an agent to make this change", as one
- * machine per shown Agent Session (15-5, ADR 0145): one runs at a time, a new one clears the
- * last one's line, a task that throws ends it, and the record outlives the card.
+ * machine per shown Agent Session (15-5, 08-3, ADR 0145): one runs at a time, a new one clears the
+ * last one's line, a task that throws ends it, and the record outlives the card. Requests'
+ * no-spans card runs the same setup on the same key, and a started setup is never run again.
  */
 import type { AgentSession, SessionId } from "@polaris/protocol";
 import { createMachineStore } from "@polaris/view-state";
@@ -9,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import { createMachine, type EventFromLogic, types } from "xstate";
 import { askRoute } from "../../model/agentSetup.ts";
 import type { Asked } from "./actions.ts";
-import { setupAgentViewOf } from "./agentView.ts";
+import { type SetupAgentInput, setupAgentViewOf } from "./agentView.ts";
 
 /** What an ask ended with: the route it took, or a task that threw. */
 export type AskOutcome = Asked | { readonly kind: "failed"; readonly message: string };
@@ -27,20 +28,29 @@ interface Context {
   readonly attempt: number;
   /** The last action's outcome, until the next action starts. */
   readonly last: LastAction | null;
+  /** The agent session a setup started; once set, setup is never offered again. */
+  readonly tracing: SessionId | null;
 }
 
-const START: Context = { attempt: 0, last: null };
+const START: Context = { attempt: 0, last: null, tracing: null };
 
 const begin =
   (target: "asking" | "installing") =>
   ({ context }: { readonly context: Context }) => ({
     target,
-    context: { attempt: context.attempt + 1, last: null },
+    context: { ...context, attempt: context.attempt + 1, last: null },
   });
 
 const ended = (context: Context, last: LastAction) => ({
   target: "idle" as const,
-  context: { ...context, last },
+  context: {
+    ...context,
+    last,
+    tracing:
+      last.by === "setUp" && last.outcome.kind === "started"
+        ? last.outcome.sessionId
+        : context.tracing,
+  },
 });
 
 export const setupAgentMachine = createMachine({
@@ -58,7 +68,12 @@ export const setupAgentMachine = createMachine({
   context: START,
   initial: "idle",
   states: {
-    idle: { on: { ask: begin("asking"), setUp: begin("installing") } },
+    idle: {
+      on: {
+        ask: begin("asking"),
+        setUp: (args) => (args.context.tracing === null ? begin("installing")(args) : undefined),
+      },
+    },
     asking: {
       on: {
         asked: ({ context, event }) =>
@@ -101,28 +116,42 @@ export const useSetupAgent = (key: string): SetupAgentSnapshot =>
 
 export const setupAgent = (key: string): SetupAgentSnapshot => agents.get(key);
 
+/** The view's input from a snapshot and where an ask would route now. */
+export const setupInputOf = (
+  snapshot: SetupAgentSnapshot,
+  route: ReturnType<typeof askRoute>
+): SetupAgentInput => ({
+  phase: snapshot.value,
+  last: snapshot.context.last,
+  tracing: snapshot.context.tracing,
+  route,
+});
+
 /** The actions' view for the shown session; null while its feed hasn't arrived. */
 export const useSetupAgentView = (hostKey: string, session: AgentSession | null) => {
   const key = setupAgentKey(hostKey, session?.id ?? "");
   const snapshot = useSetupAgent(key);
 
-  const view = setupAgentViewOf({
-    phase: snapshot.value,
-    last: snapshot.context.last,
-    route: askRoute(session?.state ?? null),
-  });
-
-  return { key, view };
+  return { key, view: setupAgentViewOf(setupInputOf(snapshot, askRoute(session?.state ?? null))) };
 };
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+/** `task`'s answer, or `onThrow`'s when it rejects or throws before returning its promise. */
+const settled = async <A>(task: () => Promise<A>, onThrow: (cause: unknown) => A): Promise<A> => {
+  try {
+    return await task();
+  } catch (cause) {
+    return onThrow(cause);
+  }
+};
 
 /** Asks through `task` unless an action is already running for `key`. */
 export const runAsk = async (key: string, task: () => Promise<Asked>): Promise<void> => {
   if (!agents.send(key, { type: "ask" })) return;
   const { attempt } = agents.get(key).context;
 
-  const outcome = await task().catch((cause: unknown): AskOutcome => ({
+  const outcome = await settled(task, (cause): AskOutcome => ({
     kind: "failed",
     message: messageOf(cause),
   }));
@@ -158,9 +187,11 @@ export const runSetUp = async (key: string, steps: SetUpSteps): Promise<void> =>
     fix: null,
   });
 
-  const installed = await steps
-    .install()
-    .catch((cause: unknown): Installed => ({ ok: false, message: messageOf(cause), fix: null }));
+  const installed = await settled(steps.install, (cause): Installed => ({
+    ok: false,
+    message: messageOf(cause),
+    fix: null,
+  }));
 
   if (!installed.ok) {
     const { message, fix } = installed;
@@ -171,7 +202,7 @@ export const runSetUp = async (key: string, steps: SetUpSteps): Promise<void> =>
   }
 
   if (!agents.send(key, { type: "installed", attempt })) return;
-  const outcome = await steps.start().then(startOutcome, failed);
+  const outcome = await settled(async () => startOutcome(await steps.start()), failed);
 
   agents.send(key, { type: "setUpEnded", attempt, outcome });
 };
