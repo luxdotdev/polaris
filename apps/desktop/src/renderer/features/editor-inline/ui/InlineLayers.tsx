@@ -52,7 +52,7 @@ const CardPortal = ({ layer, host }: { readonly layer: ViewLayer; readonly host:
 
   const onOpenAsSession = (session: CardSession) => {
     const { phase } = session;
-    const request = phase.kind === "draft" ? cardSource(view, card.id) : phase.request;
+    const request = phase.kind === "proposed" ? phase.request : cardSource(view, card.id);
 
     if (request === null) return;
     const patch = phase.kind === "proposed" ? phase.patch : null;
@@ -72,6 +72,7 @@ const CardPortal = ({ layer, host }: { readonly layer: ViewLayer; readonly host:
       id={card.id}
       hostKey={file.hostKey}
       lines={card}
+      version={card.version}
       unsupported={
         hasCapability(hostView, "inline.propose")
           ? null
