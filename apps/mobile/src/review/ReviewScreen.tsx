@@ -73,8 +73,8 @@ export const ReviewScreen = ({
   const submissions = useReviewSubmissions(hostId, live);
   const session = review.session.kind === "ready" ? review.session.value.session : null;
   const summary = review.risk.kind === "ready" ? review.risk.value : null;
-  const asks = useAsks(live, summary);
   const gateHost = useGateHost(connection);
+  const asks = useAsks(hostId, live, gateHost?.state, summary);
 
   // A failure shows from its slot, which keeps it until that action is tried again.
   const submit = useCallback(
