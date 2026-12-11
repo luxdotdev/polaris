@@ -23,14 +23,23 @@ const mark = (hostKey: string, telemetry: HostTelemetry) =>
 /** One slot per row: only the newest read's answer lands, and none after the Host left. */
 const reads = createLatest<string>();
 
-/** What each Host was last asked on, so a re-render doesn't ask again. */
+/** What each Host was last asked on while the page is open, so a re-render doesn't ask again. */
 const asked = new Map<string, string>();
 
-/** A Host last seen away: a read started now would answer for a connection that is gone. */
-const away = (hostKey: string) => {
-  const key = asked.get(hostKey);
+/** Not connected when last asked, or not asked since the page opened: nothing would show a read. */
+const away = (hostKey: string) => !asked.get(hostKey)?.startsWith("connected\u0000");
 
-  return key !== undefined && !key.startsWith("connected\u0000");
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+/** Runs one read in the row's slot; a request that rejects while current fails the row. */
+const runRead = async <A>(hostKey: string, task: () => Promise<A>) => {
+  try {
+    return await reads.run(hostKey, task);
+  } catch (cause) {
+    mark(hostKey, { kind: "failed", message: messageOf(cause) });
+
+    return Option.none<A>();
+  }
 };
 
 /** Reads one Host's status, last report and Installation IDs; the first failure names the state. */
@@ -38,7 +47,7 @@ export const loadHostTelemetry = async (hostKey: string) => {
   if (away(hostKey)) return;
   const api = polaris();
 
-  const answer = await reads.run(hostKey, () =>
+  const answer = await runRead(hostKey, () =>
     Promise.all([
       api.request("telemetry.status", { hostKey }),
       api.request("telemetry.lastReport", { hostKey }),
@@ -70,7 +79,7 @@ export const CLIENT_KEY = "\u0000client";
 export const loadClientTelemetry = async () => {
   const api = polaris();
 
-  const answer = await reads.run(CLIENT_KEY, () =>
+  const answer = await runRead(CLIENT_KEY, () =>
     Promise.all([
       api.request("telemetry.client.status", {}),
       api.request("telemetry.client.lastReport", {}),
@@ -98,13 +107,16 @@ export const loadClientTelemetry = async () => {
 
 /** Asks one row's status again, keeping what else the page knows of it; a newer read wins. */
 const reloadStatus = async (hostKey: string) => {
-  if (away(hostKey)) return;
+  if (hostKey !== CLIENT_KEY && away(hostKey)) return;
 
-  const answer = await reads.run(hostKey, () =>
-    hostKey === CLIENT_KEY
-      ? polaris().request("telemetry.client.status", {})
-      : polaris().request("telemetry.status", { hostKey })
-  );
+  // A status refresh that can't be read keeps what the row shows, whether refused or rejected.
+  const answer = await reads
+    .run(hostKey, () =>
+      hostKey === CLIENT_KEY
+        ? polaris().request("telemetry.client.status", {})
+        : polaris().request("telemetry.status", { hostKey })
+    )
+    .catch(() => Option.none());
 
   const current = store.getState()[hostKey];
 
@@ -113,9 +125,10 @@ const reloadStatus = async (hostKey: string) => {
 };
 
 const resetOne = (hostKey: string) =>
-  hostKey === CLIENT_KEY
+  (hostKey === CLIENT_KEY
     ? polaris().request("telemetry.client.resetInstallationIds", {})
-    : polaris().request("telemetry.resetInstallationIds", { hostKey });
+    : polaris().request("telemetry.resetInstallationIds", { hostKey })
+  ).catch((cause: unknown) => ({ ok: false as const, error: { message: messageOf(cause) } }));
 
 /** New Installation IDs on each Host; an error message per Host that refused, else none. */
 export const resetInstallationIds = async (
@@ -131,8 +144,10 @@ export const resetInstallationIds = async (
 
       if (!reset.ok) return `${host.name}: ${reset.error.message}`;
 
-      if (reads.isCurrent(ticket) && current?.kind === "ready")
-        mark(host.key, { ...current, ids: reset.value.ids });
+      // A read begun since (a reconnect, a reload) owns the row now and carries the new IDs.
+      if (!reads.isCurrent(ticket)) return null;
+
+      if (current?.kind === "ready") mark(host.key, { ...current, ids: reset.value.ids });
       void reloadStatus(host.key);
 
       return null;
@@ -146,6 +161,13 @@ const connectedWith = (host: HostView) =>
   host.status.state === "connected" &&
   host.status.capabilities.includes(PRODUCT_TELEMETRY_CAPABILITY);
 
+/** What a Host's row shows before it is read: its Connection State, or loading while connected. */
+const unread = (host: HostView): HostTelemetry => {
+  if (host.status.state !== "connected") return { kind: host.status.state };
+
+  return connectedWith(host) ? { kind: "loading" } : { kind: "older-daemon" };
+};
+
 /** Asks each Host whose Connection State changed since it was last asked. */
 export const askHosts = (hosts: ReadonlyArray<HostView>) => {
   for (const host of hosts) {
@@ -156,12 +178,11 @@ export const askHosts = (hosts: ReadonlyArray<HostView>) => {
     // A read from the Host's last state or epoch no longer belongs to this row.
     reads.cancel(host.key);
 
-    if (host.status.state !== "connected") mark(host.key, { kind: host.status.state });
-    else if (!connectedWith(host)) mark(host.key, { kind: "older-daemon" });
-    else {
-      mark(host.key, { kind: "loading" });
-      void loadHostTelemetry(host.key);
-    }
+    const row = unread(host);
+
+    mark(host.key, row);
+
+    if (row.kind === "loading") void loadHostTelemetry(host.key);
   }
 };
 
@@ -184,6 +205,12 @@ export const useTelemetryHosts = (): ReadonlyArray<TelemetryHost> => {
   useEffect(() => {
     asked.clear();
     void loadClientTelemetry();
+
+    // The page closed: reads still out answer to no one, and nothing reads until it reopens.
+    return () => {
+      reads.clear();
+      asked.clear();
+    };
   }, []);
 
   useEffect(() => {
@@ -196,7 +223,7 @@ export const useTelemetryHosts = (): ReadonlyArray<TelemetryHost> => {
         key: h.key,
         name: h.label,
         colour: h.colour ?? "var(--color-text-faint)",
-        telemetry: answers[h.key] ?? { kind: "loading" },
+        telemetry: answers[h.key] ?? unread(h),
       })),
     [hosts, answers]
   );
