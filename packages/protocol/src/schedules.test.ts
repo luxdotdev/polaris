@@ -61,6 +61,17 @@ const newSession = wire(`{
   }
 }`);
 
+const farWorktree = wire(`{
+  "_tag": "NewSession",
+  "start": {
+    "harness": "claude",
+    "model": null,
+    "effort": null,
+    "permissionMode": "supervised",
+    "placement": { "_tag": "ExistingWorktree", "path": "/${"p".repeat(4096)}" }
+  }
+}`);
+
 const sundays = wire(`{ "_tag": "Cron", "expression": "0 12 * * 0" }`);
 
 const repeating = wire(`{
@@ -324,6 +335,42 @@ describe("commands", () => {
     expect(refuses(ScheduleTimeReading, { ...read, reading: "" })).toBe(true);
   });
 
+  test.each([
+    ["a grace period past a year and a day", { graceSeconds: 366 * 24 * 3600 + 1 }],
+    ["the grace period that stopped every firing (V-325)", { graceSeconds: 9_000_000_000_000_000 }],
+    ["a message longer than the schedule tool takes", { message: "x".repeat(20_001) }],
+    ["an id shaped like a short id (V-322)", { scheduleId: "s2" }],
+    ["an id with a slash or a space", { scheduleId: "a/b c" }],
+    ["an id over 256 characters", { scheduleId: "a".repeat(257) }],
+    ["a Worktree path over 4096 characters", { target: farWorktree }],
+  ])("create refuses %s", (_, change) => {
+    expect(refuses(ScheduleCreateInput, { ...create, ...change })).toBe(true);
+  });
+
+  test.each([
+    ["a Desktop id", "0f8fad5b-d9cb-469f-a165-70867728950e"],
+    ["the schedule tool's id", "sched_mcp:4bd5:call-7"],
+    ["an id that only starts like a short id", "s2-nightly"],
+  ])("create takes %s", (_, scheduleId) => {
+    expect(refuses(ScheduleCreateInput, { ...create, scheduleId })).toBe(false);
+  });
+
+  test("a change is held to the same grace and message bounds", () => {
+    expect(refuses(ScheduleChangeInput, { scheduleId: "s2", graceSeconds: 31_622_400 })).toBe(
+      false
+    );
+    expect(refuses(ScheduleChangeInput, { scheduleId: "s2", graceSeconds: 31_622_401 })).toBe(true);
+    expect(refuses(ScheduleChangeInput, { scheduleId: "s2", message: "x".repeat(20_001) })).toBe(
+      true
+    );
+  });
+
+  test("a Schedule already saved with an oversized grace period still loads", () => {
+    const poisoned = { ...repeating, graceSeconds: 9_000_000_000_000_000 };
+
+    expect(Schema.decodeUnknownSync(Schedule)(poisoned).graceSeconds).toBe(9_000_000_000_000_000);
+  });
+
   test("the words to read are bounded", () => {
     const payload = ReadScheduleTime.payloadSchema;
 
@@ -355,7 +402,7 @@ describe("refusals", () => {
   });
 
   test("the limit and the interval say their numbers", () => {
-    expect(new ScheduleLimit({ limit: 10 }).message).toContain("10 active Schedules");
+    expect(new ScheduleLimit({ limit: 10 }).message).toContain("10 active or paused Schedules");
     expect(new ScheduleTooOften({ minimumMinutes: 5 }).message).toContain("every 5 minutes");
   });
 });

@@ -111,18 +111,33 @@ export const sessionActionGrant = ({
   return accessFor(rpc, command?._tag ?? null).access;
 };
 
-export const starterChain = (model: ReadModel, sessionId: SessionId): ReadonlySet<SessionId> => {
+const walk = (model: ReadModel, sessionId: SessionId, throughSchedules: boolean) => {
   const chain = new Set<SessionId>();
   let next: SessionId | undefined = sessionId;
 
   while (next !== undefined && !chain.has(next)) {
     chain.add(next);
     const starter: Starter | undefined = model.sessions.get(next)?.session.starter;
-    next = Predicate.isTagged(starter, "AgentSession") ? starter.sessionId : undefined;
+
+    if (Predicate.isTagged(starter, "AgentSession")) next = starter.sessionId;
+    else
+      next =
+        throughSchedules && Predicate.isTagged(starter, "Schedule") ? starter.chain[0] : undefined;
   }
 
   return chain;
 };
+
+/**
+ * The session and its Starters. A session an agent's Schedule started continues with the agent
+ * that made it, for Grants and the Schedule limit (ADR 0145).
+ */
+export const starterChain = (model: ReadModel, sessionId: SessionId): ReadonlySet<SessionId> =>
+  walk(model, sessionId, true);
+
+/** The chain the start budget counts: it stops at a Schedule, whose starts have their own budget. */
+export const startedChain = (model: ReadModel, sessionId: SessionId): ReadonlySet<SessionId> =>
+  walk(model, sessionId, false);
 
 export const inStarterChain = (model: ReadModel, caller: SessionId, target: SessionId) =>
   starterChain(model, target).has(caller) || starterChain(model, caller).has(target);
@@ -335,7 +350,7 @@ export const startBudgetRefusal = (
   starter: SessionId,
   waking?: SessionId
 ): string | null => {
-  for (const id of starterChain(model, starter)) {
+  for (const id of startedChain(model, starter)) {
     const limit = model.sessions.get(id)?.session.startLimit ?? model.sessionStartLimit ?? 5;
     const count = runningStartedBy(model, id, waking);
 
@@ -388,7 +403,7 @@ export const runningStartedBy = (
       session.subagent === undefined &&
       !leads.has(session.id) &&
       countsAsRunning(session.state) &&
-      starterChain(model, session.id).has(starter)
+      startedChain(model, session.id).has(starter)
     )
       count++;
   }

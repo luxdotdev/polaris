@@ -10,6 +10,9 @@ import { earliestDue } from "./due.ts";
 /** The longest one sleep lasts before the timer reads the wall clock again. */
 export const MAX_SLEEP = Duration.minutes(10);
 
+/** How long the timer waits after a pass that failed, so a failure never spins it. */
+export const FAILED_PASS_BACKOFF = Duration.seconds(30);
+
 interface Armed {
   readonly at: number;
   fiber?: Fiber.Fiber<void>;
@@ -71,7 +74,12 @@ export const sleepingTimer = Effect.fnUntraced(function* (options: TimerOptions)
         Effect.flatMap((mine) =>
           mine
             ? options.pass.pipe(
-                Effect.catchCause((cause) => Effect.logWarning("a Schedule firing failed", cause)),
+                Effect.as(true),
+                Effect.catchCause((cause) =>
+                  Effect.as(Effect.logWarning("a Schedule firing failed", cause), false)
+                ),
+                // Still passing while it backs off, so no wake re-arms it early.
+                Effect.flatMap((ok) => (ok ? Effect.void : clock.sleep(FAILED_PASS_BACKOFF))),
                 Effect.ensuring(Effect.sync(() => (passing = false))),
                 Effect.andThen(arm)
               )

@@ -81,6 +81,15 @@ export const dueOccurrence = (schedule: Schedule, now: number): DueOccurrence | 
   };
 };
 
+/** Its first due time; one that can't be evaluated is due at once, so the pass pauses it. */
+const dueAt = (schedule: Schedule): number | null => {
+  try {
+    return firstDue(schedule);
+  } catch {
+    return Number.NEGATIVE_INFINITY;
+  }
+};
+
 /** The earliest next firing among active Schedules, leaving out `busy` ones; null when none. */
 export const earliestDue = (
   schedules: Iterable<Schedule>,
@@ -89,7 +98,7 @@ export const earliestDue = (
   let earliest: number | null = null;
 
   for (const schedule of schedules) {
-    const at = busy.has(schedule.id) ? null : firstDue(schedule);
+    const at = busy.has(schedule.id) ? null : dueAt(schedule);
 
     if (at === null) continue;
     earliest = earliest === null ? at : Math.min(earliest, at);

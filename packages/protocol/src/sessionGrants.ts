@@ -10,8 +10,17 @@ export const Starter = Schema.TaggedUnion({
   Cli: {},
   /** A Remote Agent through a Polaris Gateway (ADR 0124); read as `User` without `actor.remote-agent`. */
   RemoteAgent: { clientId: Schema.String, name: Schema.String },
-  /** A Schedule's firing (ADR 0145); read as `User` without `schedules`. */
-  Schedule: { scheduleId: ScheduleId },
+  /**
+   * A Schedule's firing (ADR 0145); read as `User` without `schedules`. `chain` is the agent
+   * Schedule's maker and its Starters, so the session stays in that Starter chain.
+   */
+  Schedule: {
+    scheduleId: ScheduleId,
+    chain: Schema.Array(SessionId).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed([])),
+      Schema.withConstructorDefault(Effect.succeed([]))
+    ),
+  },
 });
 
 export type Starter = typeof Starter.Type;

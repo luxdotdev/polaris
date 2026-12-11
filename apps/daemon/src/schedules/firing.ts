@@ -202,7 +202,10 @@ export const firingSender = (firing: Firing) => ({
     scheduleId: firing.schedule.id,
     scheduledFor: iso(firing.scheduledFor),
   }),
-  starter: Starter.cases.Schedule.make({ scheduleId: firing.schedule.id }),
+  starter: Starter.cases.Schedule.make({
+    scheduleId: firing.schedule.id,
+    chain: firing.schedule.chain,
+  }),
 });
 
 /**

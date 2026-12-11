@@ -26,6 +26,7 @@ import {
 } from "@polaris/protocol";
 import { Effect, Layer, Predicate, Schema, type Scope } from "effect";
 import { newTempDir, removeTempDir } from "../../platform/tempDir.testing.ts";
+import { FOREIGN_CHAIN_REFUSAL } from "../../schedules/authority.ts";
 import { Schedules } from "../../schedules/service.ts";
 import { command, schedulesTest, TEST_NOW } from "../../schedules/testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -55,6 +56,9 @@ const LONG_SPACE = WorkspaceId.make("ws-long");
 
 /** The user declined its make-Schedules Grant. */
 const DENIED = SessionId.make("s-denied");
+
+/** A message the fake book refuses as another Starter chain's change. */
+const FOREIGN = "Injected";
 
 const seed = Effect.flatMap(EventStore, (store) =>
   store.commit({
@@ -112,6 +116,16 @@ const schedulesLayer = (agentLimit: number) =>
           by.kind === "agentSession" && by.sessionId === DENIED
             ? Effect.fail(new NotGranted({ what: "schedules.create", needed: "schedule" }))
             : inner.create(input, by, commandId),
+        change: (ref, change, by, commandId) =>
+          change.message === FOREIGN
+            ? Effect.fail(
+                new NotGranted({
+                  what: "schedules.change",
+                  needed: null,
+                  reason: FOREIGN_CHAIN_REFUSAL,
+                })
+              )
+            : inner.change(ref, change, by, commandId),
       })
     )
   ).pipe(
@@ -403,6 +417,13 @@ test("each refusal names its code and ends in a fix, with isError set", () =>
           expect([input, FIX.test(said.text)]).toEqual([input, true]);
         }
 
+        yield* say(agent, "schedule", { message: "Mine", at: "in 1h" });
+        expect(yield* say(agent, "schedule", { change: "s2", message: FOREIGN })).toEqual({
+          error: true,
+          text: `E-NOT-GRANTED: ${FOREIGN_CHAIN_REFUSAL}\nFix: Pause or cancel it (schedule {pause: "s3"} or {cancel: "s3"}), or ask the session that made it, or the user, to change it.`,
+        });
+        expect((yield* say(agent, "schedule", { cancel: "s2" })).error).toBe(false);
+
         // Another agent's Schedule is as unknown as a missing one, to read and to change.
         for (const input of [{ cancel: "s1" }, { run: "s1" }])
           expect((yield* say(agent, "schedule", input)).text).toBe(
@@ -417,7 +438,7 @@ test("each refusal names its code and ends in a fix, with isError set", () =>
 
         expect(limited).toEqual({
           error: true,
-          text: 'E-SCHEDULE-LIMIT: This session and its Starters already have 2 active Schedules.\nFix: Cancel one you no longer need (schedules lists them; schedule {cancel: "s3"}), or ask the user to raise schedules.agentLimit.',
+          text: 'E-SCHEDULE-LIMIT: This session and its Starters already have 2 active or paused Schedules.\nFix: Cancel one you no longer need (schedules lists them; schedule {cancel: "s3"}), or ask the user to raise schedules.agentLimit.',
         });
       }),
     2

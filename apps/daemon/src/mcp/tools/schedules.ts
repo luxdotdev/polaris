@@ -26,6 +26,7 @@ import {
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Context, Effect, Match, Predicate, Schema, type Types } from "effect";
+import { FOREIGN_CHAIN_REFUSAL } from "../../schedules/authority.ts";
 import type { ScheduleChange, Schedules } from "../../schedules/service.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { Actor } from "../../transport/actor.ts";
@@ -142,7 +143,7 @@ const LIST_DESCRIPTION =
   'List the Schedules this session and the sessions that started it made: short id (s3), when (rule in its time zone), what it starts, next firing or paused/done, last firing, and the message. Pass id for one in full with its whole message, state ("active", "paused", "done") to filter, and after: "s12" for the page after s12. Text is capped near 16,000 characters.';
 
 const ACT_DESCRIPTION =
-  'Make or change a Schedule: a message the Host sends later, once or repeating, even after this Turn ends and with no app open. Use this rather than your Harness\'s own scheduling or wake-up tools (such as CronCreate, ScheduleWakeup or a sleep loop), which end with the session. Create with {message, at} to fire once (ISO time or relative "in 2h") or {message, cron} to repeat (5 fields, at least 5 minutes apart); times read in timezone, default the Host\'s. Workspace, Harness, Model and permission mode come from this session. Creating may raise an Approval for the user to let this session make Schedules. Agents hold at most 10 active by default. Act on one by short id: {change: "s3", ...}, {pause}, {resume}, {cancel}, {run} (fire now).';
+  'Make or change a Schedule: a message the Host sends later, once or repeating, even after this Turn ends and with no app open. Use this rather than your Harness\'s own scheduling or wake-up tools (such as CronCreate, ScheduleWakeup or a sleep loop), which end with the session. Create with {message, at} to fire once (ISO time or relative "in 2h") or {message, cron} to repeat (5 fields, at least 5 minutes apart); times read in timezone, default the Host\'s. Workspace, Harness, Model and permission mode come from this session. Creating may raise an Approval for the user to let this session make Schedules. Agents hold at most 10 active or paused by default. Another session\'s Schedules you may only pause or cancel. Act on one by short id: {change: "s3", ...}, {pause}, {resume}, {cancel}, {run} (fire now).';
 
 type Refusal =
   | ConstellationRejected
@@ -174,7 +175,9 @@ const refusal = (error: Refusal) =>
           "This session may not make or change Schedules: the user didn't allow the make-Schedules Grant",
         refused.reason === undefined
           ? "Ask the user to allow this session to make Schedules, then call again with the same requestId; or ask them to make it in the Desktop App."
-          : "Ask the user to make or change this Schedule in the Desktop App."
+          : refused.reason === FOREIGN_CHAIN_REFUSAL
+            ? 'Pause or cancel it (schedule {pause: "s3"} or {cancel: "s3"}), or ask the session that made it, or the user, to change it.'
+            : "Ask the user to make or change this Schedule in the Desktop App."
       )
     ),
     Match.tag("ScheduleTimeInvalid", ({ field, message }) =>

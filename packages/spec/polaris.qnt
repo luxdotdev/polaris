@@ -2531,6 +2531,7 @@ module schedules {
     receipts: Set[str], lateness: int,
     once: int, end: int, widened: bool, reopened: int,
     stage: int -> str, retried: Set[int], deliveries: List[int],
+    pausedBy: str, invalid: bool, sentBy: Set[str], liftedBy: Set[str],
   }
   var s: State
 
@@ -2544,6 +2545,10 @@ module schedules {
   val NO_END = 1000
   val ENDS = Set(70, 140, NO_END)
   val ONCES = Set(40, 200)
+  /** Who acts: the user, the maker's Starter chain, or another chain through the Workspace Grant. */
+  val CALLERS = Set("user", "maker", "other")
+  /** Change, resume and run now send the message; pause and cancel only narrow it. */
+  def sends(by: str): bool = by != "other"
 
   def maxi(a: int, b: int): int = if (a > b) a else b
   /** The rule's times up to `end`: a one-off's instant, or the repeating occurrences. */
@@ -2563,6 +2568,7 @@ module schedules {
     working: false, clock: 0, fired: [], attempts: [], skipped: [], manual: [], receipts: Set(),
     lateness: 0, once: 40, end: NO_END, widened: false, reopened: 0,
     stage: Map(), retried: Set(), deliveries: [],
+    pausedBy: "", invalid: false, sentBy: Set(), liftedBy: Set(),
   }
   action init = { nondet oneOff = Set(true, false).oneOf(); start(oneOff) }
 
@@ -2598,9 +2604,10 @@ module schedules {
       else if (following < 0 and kind != "handed") "done"
       else "active"
     all {
-      s.state == "active", s.next >= 0, s.next <= s.clock,
+      s.state == "active", s.next >= 0, s.next <= s.clock, not(s.invalid),
       s' = { ...s,
         state: state,
+        pausedBy: if (state == "paused") "failures" else s.pausedBy,
         next: if (state == "active") following else -1,
         lastAuto: if (attempted) latest else s.lastAuto,
         failures: failures,
@@ -2700,17 +2707,31 @@ module schedules {
   }
   action replay(cmd: str): bool = all { s.receipts.contains(cmd), s' = s }
 
-  action pause(cmd: str): bool = all {
+  /** A Schedule the pass can't evaluate (a poisoned row) pauses as invalid; it never fires or spins. */
+  action poison = all { not(s.invalid), s' = { ...s, invalid: true } }
+  action pauseInvalid = all {
+    s.invalid, s.state == "active",
+    s' = { ...s, state: "paused", next: -1, pausedBy: "invalid" },
+  }
+
+  /** Anyone who sees the Schedule may pause it; the user's pause is the user's to lift. */
+  action pause(cmd: str, by: str): bool = all {
     s.state == "active",
-    request(cmd, { ...s, state: "paused", next: -1 }),
+    request(cmd, { ...s, state: "paused", next: -1, pausedBy: if (by == "user") "user" else "requested" }),
+  }
+  /** Only the user lifts the user's pause: resume and run now are refused to every agent. */
+  def mayLift(by: str): bool = sends(by) and (s.state != "paused" or s.pausedBy != "user" or by == "user")
+  def sent(by: str, lifts: bool): State = { ...s,
+    sentBy: s.sentBy.union(Set(by)),
+    liftedBy: if (lifts and s.state == "paused" and s.pausedBy == "user") s.liftedBy.union(Set(by)) else s.liftedBy,
   }
   /** A rule with no time left is refused (ScheduleTimeInvalid): an active Schedule always has a next. */
-  action resume(cmd: str): bool = {
+  action resume(cmd: str, by: str): bool = {
     val following = nextAfter(s.clock)
     all {
-      s.state == "paused",
+      s.state == "paused", not(s.invalid), mayLift(by),
       following >= 0,
-      request(cmd, { ...s, state: "active", failures: 0, next: following }),
+      request(cmd, { ...sent(by, true), state: "active", failures: 0, next: following, pausedBy: "" }),
     }
   }
   action cancel(cmd: str): bool = all {
@@ -2718,14 +2739,15 @@ module schedules {
     request(cmd, { ...s, state: "cancelled", next: -1 }),
   }
   /** Run now: manual, so no overlap check and no move of the next firing; failures still count. */
-  action runNow(cmd: str, refusedByPolicy: bool): bool = {
+  action runNow(cmd: str, refusedByPolicy: bool, by: str): bool = {
     val refused = refusedByPolicy or s.widened
     val failures = if (refused) s.failures + 1 else 0
     val paused = failures >= LIMIT and s.state == "active"
     all {
-      s.state != "cancelled",
-      request(cmd, { ...s,
+      s.state != "cancelled", not(s.invalid), mayLift(by),
+      request(cmd, { ...sent(by, true),
         failures: failures,
+        pausedBy: if (paused) "failures" else s.pausedBy,
         state: if (paused) "paused" else s.state,
         next: if (paused) -1 else s.next,
         working: s.working or not(refused),
@@ -2739,19 +2761,20 @@ module schedules {
    * Schedule nothing past the floor after its last firing; one that makes a done Schedule active
    * again is held to the agent limit, as a resume is.
    */
-  action change(cmd: str, once: int, end: int, limitReached: bool): bool = {
+  action change(cmd: str, once: int, end: int, limitReached: bool, by: str): bool = {
     val times = occIn(once, end)
     val following = nextAfterIn(times, s.clock)
     val reopening = s.state == "done" and following >= 0
     all {
-      s.state != "cancelled",
+      s.state != "cancelled", sends(by),
       firstIn(times, s.clock + 1) >= 0,
       not(s.state == "active" and following < 0),
       not(reopening and limitReached),
-      request(cmd, { ...s,
+      request(cmd, { ...sent(by, false),
         once: once,
         end: end,
         state: if (reopening) "active" else s.state,
+        failures: if (reopening) 0 else s.failures,
         next: if (s.state == "active" or reopening) following else s.next,
         reopened: if (reopening) s.reopened + 1 else s.reopened,
       }),
@@ -2769,15 +2792,20 @@ module schedules {
     all { pending.size() > 0, nondet o = pending.oneOf() any { openHarness(o), send(o), receipt(o), settle(o) } },
     widen,
     narrow,
+    poison,
+    pauseInvalid,
     nondet cmd = CMDS.oneOf()
     nondet once = ONCES.oneOf()
     nondet end = ENDS.oneOf()
     nondet limitReached = Set(true, false).oneOf()
-    change(cmd, once, end, limitReached),
+    nondet by = CALLERS.oneOf()
+    change(cmd, once, end, limitReached, by),
     nondet refused = Set(true, false).oneOf()
-    any { wake(refused), nondet cmd = CMDS.oneOf() runNow(cmd, refused) },
+    nondet by = CALLERS.oneOf()
+    any { wake(refused), nondet cmd = CMDS.oneOf() runNow(cmd, refused, by) },
     nondet cmd = CMDS.oneOf()
-    any { pause(cmd), resume(cmd), cancel(cmd), replay(cmd) },
+    nondet by = CALLERS.oneOf()
+    any { pause(cmd, by), resume(cmd, by), cancel(cmd), replay(cmd) },
     s' = s,
   }
 
@@ -2794,8 +2822,13 @@ module schedules {
   val activeHasNext = s.state == "active" implies (s.next >= 0 or pending.size() > 0)
   /** Retried after a restart or not, an occurrence's message reaches its Harness at most once. */
   val deliveredOnce = distinct(s.deliveries)
+  /** Another Starter chain only pauses or cancels: it never changes, resumes or runs (V-321). */
+  val onlyMakerOrUserSends = not(s.sentBy.contains("other"))
+  /** Only the user lifts the user's pause (V-328). */
+  val userPauseIsTheUsers = s.liftedBy.subseteq(Set("user"))
   val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
     and oneOffOnce and stoppedHasNoNext and activeHasNext and deliveredOnce
+    and onlyMakerOrUserSends and userPauseIsTheUsers
 
   /** Handed off at `o`: the Harness opens, the prompt is sent, and the firing is recorded. */
   action delivered(o: int): bool = openHarness(o).then(send(o)).then(receipt(o)).then(settle(o))
@@ -2820,9 +2853,9 @@ module schedules {
     .then(s' = { ...s, clock: 130 }).then(wake(true))
     .expect(s.state == "paused" and s.failures == 3 and s.next == -1 and s.attempts == [10, 69, 130])
 
-  run runNowReplaysItsCommandTest = start(false).then(runNow("a", false)).then(finishTurn)
+  run runNowReplaysItsCommandTest = start(false).then(runNow("a", false, "maker")).then(finishTurn)
     .then(replay("a")).expect(s.manual == ["a"])
-    .then(runNow("b", false)).expect(s.manual == ["a", "b"] and s.next == 10)
+    .then(runNow("b", false, "maker")).expect(s.manual == ["a", "b"] and s.next == 10)
 
   run oneOffIsDoneAfterFiringTest = start(true).then(s' = { ...s, clock: 45 }).then(wake(false))
     .expect(s.state == "active" and s.next == -1 and pending == Set(40))
@@ -2830,8 +2863,8 @@ module schedules {
 
   run cancelReplaysAfterItIsGoneTest = start(false).then(cancel("a")).then(replay("a"))
     .expect(s.state == "cancelled" and s.next == -1)
-  run resumeWithNoTimeLeftIsRefusedTest = start(false).then(pause("a"))
-    .then(s' = { ...s, clock: 350 }).then(resume("b")).fail()
+  run resumeWithNoTimeLeftIsRefusedTest = start(false).then(pause("a", "maker"))
+    .then(s' = { ...s, clock: 350 }).then(resume("b", "maker")).fail()
 
   run skipsDontHideAWorkingSessionTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
     .then(delivered(10)).then(s' = { ...s, clock: 69 }).then(wake(false))
@@ -2840,14 +2873,40 @@ module schedules {
 
   /** 01:59 EST fired; an end at 03:00 EDT leaves only a time inside the floor: refused. */
   run changeWithNothingPastTheFloorIsRefusedTest = start(false).then(s' = { ...s, clock: 69 })
-    .then(wake(false)).then(delivered(69)).then(change("a", 40, 70, false)).fail()
+    .then(wake(false)).then(delivered(69)).then(change("a", 40, 70, false, "maker")).fail()
 
   run changeReopeningADoneOneOffIsHeldToTheLimitTest = start(true).then(s' = { ...s, clock: 45 })
-    .then(wake(false)).then(delivered(40)).then(change("a", 200, NO_END, true)).fail()
+    .then(wake(false)).then(delivered(40)).then(change("a", 200, NO_END, true, "maker")).fail()
 
   run changeReopensADoneOneOffTest = start(true).then(s' = { ...s, clock: 45 }).then(wake(false))
-    .then(delivered(40)).then(change("a", 200, NO_END, false))
+    .then(delivered(40)).then(change("a", 200, NO_END, false, "maker"))
     .expect(s.state == "active" and s.next == 200)
+
+  /** V-321: another Starter chain pauses or cancels, but never changes, resumes or runs. */
+  run anotherChainOnlyPausesOrCancelsTest = start(false)
+    .then(change("a", 40, 300, false, "other")).fail()
+  run anotherChainCantRunItTest = start(false).then(runNow("a", false, "other")).fail()
+  run anotherChainPausesButCantResumeTest = start(false).then(pause("a", "other"))
+    .expect(s.state == "paused" and s.pausedBy == "requested")
+    .then(resume("b", "other")).fail()
+  run anotherChainCancelsTest = start(false).then(cancel("a")).expect(s.state == "cancelled")
+
+  /** V-328: the user's pause is lifted by the user only; an agent's by its chain too. */
+  run theUsersPauseIsTheUsersTest = start(false).then(pause("a", "user"))
+    .then(resume("b", "maker")).fail()
+  run theMakerCantRunAUserPausedOneTest = start(false).then(pause("a", "user"))
+    .then(runNow("b", false, "maker")).fail()
+  run theUserLiftsTheirPauseTest = start(false).then(pause("a", "user")).then(resume("b", "user"))
+    .expect(s.state == "active" and s.pausedBy == "" and s.liftedBy == Set("user"))
+  run theMakerLiftsItsOwnPauseTest = start(false).then(pause("a", "maker")).then(resume("b", "maker"))
+    .expect(s.state == "active")
+
+  /** V-325: a Schedule the pass can't evaluate pauses as invalid and never fires. */
+  run anInvalidScheduleNeverFiresTest = start(false).then(poison).then(s' = { ...s, clock: 10 })
+    .then(wake(false)).fail()
+  run anInvalidSchedulePausesTest = start(false).then(poison).then(pauseInvalid)
+    .expect(s.state == "paused" and s.pausedBy == "invalid" and s.next == -1)
+    .then(resume("a", "user")).fail()
 
   run widenedModeRefusesTheFiringTest = start(false).then(widen).then(s' = { ...s, clock: 10 })
     .then(wake(false)).expect(s.fired == [] and s.failures == 1)

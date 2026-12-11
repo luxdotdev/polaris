@@ -400,6 +400,45 @@ describe("a done Schedule", () => {
   });
 });
 
+// Found by the spec's pausedAtLimit: a reopened Schedule kept its failures and paused after one more.
+test("an edit that reopens a done Schedule starts its failures over, as a resume does", async () => {
+  const f = fixture();
+  let refusing = false;
+  await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+
+  const policy = permissivePolicy(() =>
+    refusing ? { reason: "revoked", detail: "schedule was revoked" } : null
+  );
+
+  await run(
+    daemon({ ...f, policy }),
+    Effect.gen(function* () {
+      const schedules = yield* Schedules;
+
+      const input = scheduleInput(yield* registerWorkspace, {
+        rule: ScheduleRule.cases.Once.make({ at: "2026-12-10T16:00:00.000Z" }),
+      });
+
+      yield* create(input);
+      yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+      yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+      refusing = true;
+
+      for (const _ of [1, 2, 3]) yield* runNow(input.scheduleId, command());
+
+      yield* schedules.change(
+        input.scheduleId,
+        { rule: ScheduleRule.cases.Once.make({ at: "2026-12-11T16:00:00.000Z" }) },
+        userActor,
+        command()
+      );
+
+      const reopened = (yield* model).schedules!.schedules.get(input.scheduleId)!;
+      expect(reopened).toMatchObject({ state: "active", consecutiveFailures: 0 });
+    })
+  );
+});
+
 describe("a Turn into the agent's own session", () => {
   const AGENT = SessionId.make("s-agent");
 
@@ -822,7 +861,7 @@ describe("an edit keeps an active Schedule's invariants", () => {
         );
 
         expect(Predicate.isTagged(refused, "NotGranted")).toBe(true);
-        expect(refused.message).toContain("1 active Schedules");
+        expect(refused.message).toContain("1 active or paused Schedules");
         const kept = (yield* model).schedules!.schedules.get(input.scheduleId)!;
         expect(kept).toMatchObject({ state: "done", nextFiringAt: null });
       })

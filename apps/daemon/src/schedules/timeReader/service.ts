@@ -16,7 +16,7 @@ import {
   ScheduleTooOften,
   type Timestamp,
 } from "@polaris/protocol";
-import { Duration, Effect, Layer, Option, Schema } from "effect";
+import { Duration, Effect, Layer, Option, Schema, Semaphore } from "effect";
 import { Availability } from "../../harness/availability/Availability.ts";
 import { HarnessError } from "../../harness/HarnessDriver.ts";
 import { hostSettings } from "../../settings/index.ts";
@@ -39,6 +39,9 @@ import { readWords } from "./words.ts";
 /** The user is waiting on the When popover; a slower model is dropped. */
 export const READ_TIMEOUT = Duration.seconds(15);
 
+/** Model reads at once on a Host; one more is refused, so no caller can pile up model jobs. */
+export const MODEL_READS = 2;
+
 export interface TimeReaderOptions {
   /** Default: the inline runners, loaded on the first words that need a model. */
   readonly backend?: TimeBackend;
@@ -46,6 +49,11 @@ export interface TimeReaderOptions {
   /** Default: the Host Setting `schedules.timeReader`, read at each request. */
   readonly choice?: Effect.Effect<ScheduleTimeReaderChoice | null>;
 }
+
+const busy = () =>
+  new ScheduleTimeReaderUnavailable({
+    message: "The time reader is busy with other words. Try again in a moment, or pick a preset.",
+  });
 
 const unavailable = () =>
   new ScheduleTimeReaderUnavailable({
@@ -150,6 +158,7 @@ const make = (options: TimeReaderOptions) =>
     const usage = yield* Effect.serviceOption(UsageIndex);
     const choice = options.choice ?? settingChoice;
     const timeout = options.timeout ?? READ_TIMEOUT;
+    const reads = yield* Semaphore.make(MODEL_READS);
     let backend = options.backend;
 
     const read = Effect.fn("schedules.timeReader.read")(function* ({
@@ -177,14 +186,18 @@ const make = (options: TimeReaderOptions) =>
 
       backend ??= yield* defaultBackend();
 
-      const answer = yield* firstAnswer(backend, candidates, timePrompt(words, zone, now)).pipe(
+      const asked = yield* firstAnswer(backend, candidates, timePrompt(words, zone, now)).pipe(
         Effect.timeoutOrElse({
           duration: timeout,
           orElse: () => Effect.fail(new HarnessError({ harness: "polaris", message: "timed out" })),
         }),
         Effect.tapError((error) => Effect.logWarning("time reader failed", error)),
-        Effect.mapError(unavailable)
+        Effect.mapError(unavailable),
+        reads.withPermitsIfAvailable(1)
       );
+
+      if (Option.isNone(asked)) return yield* busy();
+      const answer = asked.value;
 
       yield* Effect.annotateCurrentSpan("schedules.timeReader.source", "model");
 

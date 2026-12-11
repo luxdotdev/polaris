@@ -232,3 +232,37 @@ test("deterministic forms ask no model, even with none ready", async () => {
   expect(await refusal("every 2 minutes", { backend, ready: [] })).toBeInstanceOf(ScheduleTooOften);
   expect(asked).toHaveLength(0);
 });
+
+// V-319: every call that needed the model started a model job, with no bound on how many ran.
+test("a third read while two models are still reading is refused as busy, without asking a model", async () => {
+  const asked: Array<string> = [];
+
+  const backend: TimeBackend = (harness) => {
+    asked.push(harness);
+
+    return Effect.never;
+  };
+
+  const refused = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const r = yield* ScheduleTimeReader;
+        const reading = r.read({ words: "when the moon is full", zone, now });
+        yield* Effect.forkScoped(reading);
+        yield* Effect.forkScoped(reading);
+        yield* Effect.sleep("5 millis").pipe(
+          Effect.repeat({ until: () => asked.length === 2, times: 400 })
+        );
+
+        return yield* Effect.flip(reading);
+      })
+    ).pipe(Effect.provide(reader({ backend })))
+  );
+
+  expect(refused).toEqual(
+    new ScheduleTimeReaderUnavailable({
+      message: "The time reader is busy with other words. Try again in a moment, or pick a preset.",
+    })
+  );
+  expect(asked).toHaveLength(2);
+});

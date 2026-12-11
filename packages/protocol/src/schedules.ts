@@ -3,7 +3,7 @@
  * or on a repeating rule. The Daemon folds them from `Schedule*` events on the Host stream;
  * `schedules.*` reads and changes them. Capability `schedules`.
  */
-import { Cron, DateTime, Effect, Option, Result, Schema } from "effect";
+import { Cron, DateTime, Effect, Match, Option, Predicate, Result, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { PermissionMode } from "./domain.ts";
 import { NotFound, Unsupported } from "./errors.ts";
@@ -38,6 +38,21 @@ export const SCHEDULE_FAILURE_LIMIT = 3;
 export const DEFAULT_SCHEDULE_AGENT_LIMIT = 10;
 
 const nonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/** The longest grace period a create or change may set: a year and a day. */
+export const SCHEDULE_GRACE_MAX_SECONDS = 366 * 24 * 60 * 60;
+
+/** The longest message a create or change may set, as the `schedule` tool allows. */
+export const SCHEDULE_MESSAGE_MAX = 20_000;
+
+/** The longest new Schedule id, Worktree base ref or Worktree path a create or change may set. */
+export const SCHEDULE_ID_MAX = 256;
+
+export const SCHEDULE_PATH_MAX = 4096;
+
+const GraceSeconds = nonNegativeInt.check(Schema.isLessThanOrEqualTo(SCHEDULE_GRACE_MAX_SECONDS));
+
+const ScheduleMessage = Schema.NonEmptyString.check(Schema.isMaxLength(SCHEDULE_MESSAGE_MAX));
 
 /** The longest cron kept; any real rule's lists fit well inside it. */
 export const SCHEDULE_CRON_MAX = 200;
@@ -127,8 +142,17 @@ export const ScheduleState = Schema.Literals(["active", "paused", "done"]);
 
 export type ScheduleState = typeof ScheduleState.Type;
 
-/** Asked for, three failures in a row, or its target session was archived or deleted. */
-export const SchedulePauseReason = Schema.Literals(["requested", "failures", "target"]);
+/**
+ * `requested` by an agent, or by the `user` (only the user resumes or runs it then); three
+ * `failures` in a row; its `target` session archived or deleted; `invalid`: it can't be evaluated.
+ */
+export const SchedulePauseReason = Schema.Literals([
+  "requested",
+  "user",
+  "failures",
+  "target",
+  "invalid",
+]);
 
 export type SchedulePauseReason = typeof SchedulePauseReason.Type;
 
@@ -292,12 +316,12 @@ export class ScheduleTooOften extends Schema.TaggedError<ScheduleTooOften>()("Sc
   }
 }
 
-/** `E-SCHEDULE-LIMIT`: the caller's Starter chain already holds `limit` active Schedules. */
+/** `E-SCHEDULE-LIMIT`: the caller's Starter chain already holds `limit` active or paused Schedules. */
 export class ScheduleLimit extends Schema.TaggedError<ScheduleLimit>()("ScheduleLimit", {
   limit: Schema.Int,
 }) {
   override get message(): string {
-    return `This session and its Starters already have ${this.limit} active Schedules.`;
+    return `This session and its Starters already have ${this.limit} active or paused Schedules.`;
   }
 }
 
@@ -329,7 +353,7 @@ export const SCHEDULE_AGENT_LIMIT_KEY = "schedules.agentLimit";
 
 export const ScheduleAgentLimit = setting(nonNegativeInt, {
   description:
-    "Most active Schedules the agents of one Starter chain may hold; the user's own are not counted. Only the user can change it.",
+    "Most active or paused Schedules the agents of one Starter chain may hold; the user's own are not counted. Only the user can change it.",
   default: DEFAULT_SCHEDULE_AGENT_LIMIT,
   userOnly: true,
 });
@@ -358,30 +382,54 @@ export const AUTO_SCHEDULE_TIME_READERS: ReadonlyArray<ScheduleTimeReaderChoice>
 
 // ── RPCs ────────────────────────────────────────────────────────────────────
 
+/** A new Schedule's id: letters, digits and `._:-`, never the shape of a short id (`s3`). */
+export const NewScheduleId = ScheduleId.check(
+  Schema.isMaxLength(SCHEDULE_ID_MAX),
+  Schema.makeFilter((id) => /^[A-Za-z0-9][\w.:-]*$/.test(id) && !/^s\d+$/.test(id), {
+    description: "a Schedule id that is not a short id",
+  })
+);
+
+const placementWithin = (placement: SchedulePlacement) =>
+  Match.valueTags(placement, {
+    InPlace: () => true,
+    NewWorktree: ({ baseRef }) => (baseRef ?? "").length <= SCHEDULE_PATH_MAX,
+    ExistingWorktree: ({ path }) => path.length <= SCHEDULE_PATH_MAX,
+  });
+
+/** A target whose Worktree base ref or path fits `SCHEDULE_PATH_MAX`. */
+const TargetInput = ScheduleTarget.check(
+  Schema.makeFilter(
+    (target) =>
+      !Predicate.isTagged(target, "NewSession") || placementWithin(target.start.placement),
+    { description: "a Worktree base ref or path of at most 4096 characters" }
+  )
+);
+
 /** `scheduleId` is the caller's choice, so a retried create makes one Schedule. */
 export const ScheduleCreateInput = Schema.Struct({
-  scheduleId: ScheduleId,
+  scheduleId: NewScheduleId,
   workspaceId: WorkspaceId,
-  message: Schema.NonEmptyString,
+  message: ScheduleMessage,
   rule: ScheduleRule,
   zone: ScheduleTimeZone,
-  /** Left out: an hour for a repeating rule, unlimited for a one-off. */
-  graceSeconds: Schema.optionalKey(Schema.NullOr(nonNegativeInt)),
+  /** Left out: an hour for a repeating rule, unlimited for a one-off. At most a year and a day. */
+  graceSeconds: Schema.optionalKey(Schema.NullOr(GraceSeconds)),
   endsAt: Schema.optionalKey(Schema.NullOr(Timestamp)),
-  target: ScheduleTarget,
+  target: TargetInput,
 });
 
 export type ScheduleCreateInput = typeof ScheduleCreateInput.Type;
 
 /** Only the fields given change. */
 export const ScheduleChangeInput = Schema.Struct({
-  scheduleId: ScheduleId,
-  message: Schema.optionalKey(Schema.NonEmptyString),
+  scheduleId: ScheduleId.check(Schema.isMaxLength(SCHEDULE_ID_MAX)),
+  message: Schema.optionalKey(ScheduleMessage),
   rule: Schema.optionalKey(ScheduleRule),
   zone: Schema.optionalKey(ScheduleTimeZone),
-  graceSeconds: Schema.optionalKey(Schema.NullOr(nonNegativeInt)),
+  graceSeconds: Schema.optionalKey(Schema.NullOr(GraceSeconds)),
   endsAt: Schema.optionalKey(Schema.NullOr(Timestamp)),
-  target: Schema.optionalKey(ScheduleTarget),
+  target: Schema.optionalKey(TargetInput),
 });
 
 export type ScheduleChangeInput = typeof ScheduleChangeInput.Type;
@@ -413,7 +461,7 @@ export type ScheduleTimeReading = typeof ScheduleTimeReading.Type;
 /** The caller's id for one change: a retry with it, even after a Daemon restart, replays the outcome. */
 const request = { commandId: CommandId };
 
-const one = { scheduleId: ScheduleId, ...request };
+const one = { scheduleId: ScheduleId.check(Schema.isMaxLength(SCHEDULE_ID_MAX)), ...request };
 
 export const CreateSchedule = Rpc.make("schedules.create", {
   payload: { ...ScheduleCreateInput.fields, ...request },
@@ -486,7 +534,7 @@ export const ReadScheduleTime = Rpc.make("schedules.readTime", {
     zone: ScheduleTimeZone,
   },
   success: ScheduleTimeReading,
-  error: Schema.Union([ScheduleTooOften, ScheduleTimeReaderUnavailable, Unsupported]),
+  error: Schema.Union([ScheduleTooOften, ScheduleTimeReaderUnavailable, NotGranted, Unsupported]),
 });
 
 export class ScheduleRpcs extends RpcGroup.make(

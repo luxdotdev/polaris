@@ -9,6 +9,7 @@ import {
   type Schedule,
   ScheduleAuthority,
   type ScheduleCreateInput,
+  type ScheduleId,
   type ScheduleLimit,
   type ScheduleUnknown,
   type SessionId,
@@ -59,7 +60,7 @@ export class ScheduleAuthorityPolicy extends Context.Service<
     /** Inside the commit that makes or resumes a Schedule: the agent limit, read again. */
     readonly limitAtCommit: (
       model: ReadModel,
-      admitted: Pick<Admitted, "chain" | "authority">,
+      admitted: Pick<Admitted, "chain" | "authority"> & { readonly id?: ScheduleId },
       action: "create" | "resume"
     ) => ScheduleLimit | null;
   }
@@ -77,6 +78,12 @@ export class ScheduleAuthorityPolicy extends Context.Service<
           authorizeSessionAction: engine.authorizeSessionAction,
           agentLimit: readAgentLimit(),
           schedulesOf: (model) => model.schedules?.schedules.values() ?? [],
+          // Loaded on use: Daemon startup imports no paired-Sweep code (transport/lazy.test.ts).
+          withheld: (model, sessionId) =>
+            Effect.map(
+              Effect.promise(() => import("./withheld.ts")),
+              ({ scheduleWithheld }) => scheduleWithheld(model, sessionId)
+            ),
         })
       );
     })
