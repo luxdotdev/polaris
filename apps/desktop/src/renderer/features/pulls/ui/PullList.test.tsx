@@ -51,8 +51,8 @@ afterEach(() => {
   pullsStore.setState({ list: null, accounts: null, dismissed: new Set() });
 });
 
-const mount = () => {
-  const app = createStore<AppState>(() => ({ ...initialState, hosts: HOSTS, hostModels: MODELS }));
+const mount = (hostModels: AppState["hostModels"] = MODELS) => {
+  const app = createStore<AppState>(() => ({ ...initialState, hosts: HOSTS, hostModels }));
 
   const connection: Connection = {
     store: app,
@@ -110,5 +110,47 @@ test("an account with nothing open says so for that account and offers every acc
   fireEvent.click(screen.getByRole("button", { name: "Show all accounts" }));
   expect(screen.getByTestId("pulls-group-sessions")).toBeTruthy();
   expect(screen.queryByTestId("pulls-none-for-account")).toBeNull();
+  answeredEveryRequest();
+});
+
+const repo = (name: string, state: "blocked" | "not-found") => ({
+  repo: name,
+  state,
+  accountId: null,
+  login: null,
+  permission: null,
+  approvalUrl: null,
+  ssoUrl: null,
+  workspaces: [{ hostKey: "studio", workspaceId: "w-api" }],
+});
+
+test("an empty list still says which organization hasn't approved Polaris and which owner has no account", () => {
+  pullsStore.setState({
+    list: {
+      ...EMPTY_LIST,
+      repos: [repo("acme/api", "blocked"), repo("globex/web", "not-found")],
+      error: "GitHub answered 502",
+      errorKind: "github",
+      updatedAt: Date.now(),
+    },
+  });
+  // No Agent Sessions either: nothing at all is listed.
+  mount({});
+
+  const expectNotices = () => {
+    const text = screen.getByTestId("pull-list").textContent ?? "";
+
+    expect(text).toContain("acme hasn’t approved Polaris");
+    expect(text).toContain("No GitHub account for globex");
+    expect(text).toContain("GitHub answered 502");
+  };
+
+  expect(screen.getByTestId("pulls-empty")).toBeTruthy();
+  expectNotices();
+
+  // The same notices stay over "nothing open for this account".
+  fireEvent.click(screen.getByRole("button", { name: /ada-work/ }));
+  expect(screen.getByTestId("pulls-none-for-account")).toBeTruthy();
+  expectNotices();
   answeredEveryRequest();
 });
