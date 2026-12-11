@@ -162,8 +162,10 @@ const firingWords = (firing: ScheduleFiring, reader: Reader) =>
 
 const PAUSED = {
   requested: "paused",
+  user: "paused by the user; only the user can resume or run it",
   failures: "paused after 3 firings in a row failed",
   target: "paused: its session was archived or deleted",
+  invalid: "paused: its time or grace period can't be worked out; change its time or cancel it",
 } as const;
 
 const stateWords = (schedule: Schedule, now: Date) =>

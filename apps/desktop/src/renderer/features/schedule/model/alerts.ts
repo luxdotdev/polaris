@@ -19,9 +19,10 @@ const REFUSED: Readonly<Record<"revoked" | "limit", string>> = {
   limit: "Too many agent sessions it started are still running.",
 };
 
-const PAUSED: Readonly<Record<"failures" | "target", string>> = {
+const PAUSED: Readonly<Record<"failures" | "target" | "invalid", string>> = {
   failures: `It couldn't start ${SCHEDULE_FAILURE_LIMIT} times in a row. Resume it once that's fixed.`,
   target: "Its session was archived or deleted, so there's nowhere to send it.",
+  invalid: "Its time or grace period can't be worked out. Change its time, or cancel it.",
 };
 
 /** "Dec 13 at 9:00", or "today at 9:00". */
@@ -89,8 +90,10 @@ const lastTrouble = (schedule: ScheduleData, now: Date): string | null => {
 
 const PAUSE_LANE: Readonly<Record<NonNullable<ScheduleData["pauseReason"]>, string>> = {
   requested: "paused",
+  user: "paused",
   failures: `paused · ${SCHEDULE_FAILURE_LIMIT} firings failed`,
   target: "paused · its session was archived",
+  invalid: "paused · its time can't be worked out",
 };
 
 /**

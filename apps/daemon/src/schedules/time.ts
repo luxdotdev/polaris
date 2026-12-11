@@ -4,6 +4,7 @@
  * Times are epoch milliseconds; Effect's `Cron` reads the fields in the zone, so DST holds.
  */
 import {
+  SCHEDULE_GRACE_MAX_SECONDS,
   SCHEDULE_MIN_INTERVAL_MINUTES,
   type ScheduleRule,
   ScheduleTimeInvalid,
@@ -159,6 +160,12 @@ export const noTimeAfterFloor = ({ rule, endsAt }: Pick<RuleInput, "rule" | "end
     endsAt !== null ? "end" : Predicate.isTagged(rule, "Once") ? "at" : "cron",
     `It names no time left to fire at least ${SCHEDULE_MIN_INTERVAL_MINUTES} minutes after its last firing.`
   );
+
+/** A grace period past a year and a day, which the protocol refuses on the wire too. */
+export const graceRefusal = (graceSeconds: number | null | undefined) =>
+  graceSeconds != null && graceSeconds > SCHEDULE_GRACE_MAX_SECONDS
+    ? invalid("grace", "A grace period can be at most a year and a day.")
+    : null;
 
 /** Why a rule can't be saved at `now`, or null: the time, the end, and the 5-minute floor. */
 export const ruleRefusal = (

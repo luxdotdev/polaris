@@ -161,7 +161,7 @@ export type ScheduleAlert = {
   readonly scheduleId: ScheduleData["id"];
   readonly at: EventEnvelope["occurredAt"];
 } & (
-  | { readonly kind: "paused"; readonly reason: "failures" | "target" }
+  | { readonly kind: "paused"; readonly reason: "failures" | "target" | "invalid" }
   | { readonly kind: "skipped"; readonly scheduledFor: string; readonly missed: number }
   | {
       readonly kind: "refused";
@@ -187,7 +187,7 @@ export const scheduleAlertOf = (
   return Match.value(event).pipe(
     Match.withReturnType<ScheduleAlert | null>(),
     Match.tag("SchedulePaused", ({ reason }) =>
-      reason === "requested" ? null : { ...base, kind: "paused", reason }
+      reason === "requested" || reason === "user" ? null : { ...base, kind: "paused", reason }
     ),
     Match.tag("ScheduleSkipped", ({ reason, scheduledFor, missed }) =>
       reason === "missed" ? { ...base, kind: "skipped", scheduledFor, missed } : null

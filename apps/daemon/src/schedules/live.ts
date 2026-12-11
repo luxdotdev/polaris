@@ -34,7 +34,7 @@ import { Engine } from "../engine/Engine.ts";
 import { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { Actor } from "../transport/actor.ts";
-import { dueOccurrence, nextAfter, nextFrom } from "./due.ts";
+import { type DueOccurrence, dueOccurrence, nextAfter, nextFrom } from "./due.ts";
 import { isScheduleEvent } from "./eventTags.ts";
 import {
   dispatchFiring,
@@ -51,7 +51,7 @@ import { emptySchedules, patchSchedule, scheduleIdOf } from "./fold.ts";
 import { handedOff, settlerFor, pendingTurns } from "./handoff.ts";
 import { type Admitted, type ScheduleAction, ScheduleAuthorityPolicy } from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
-import { iso, noTimeAfterFloor, noTimeLeft, ruleRefusal } from "./time.ts";
+import { graceRefusal, iso, noTimeAfterFloor, noTimeLeft, ruleRefusal } from "./time.ts";
 import { sleepingTimer } from "./timer.ts";
 
 const bookOf = (model: ReadModel) => model.schedules ?? emptySchedules;
@@ -301,34 +301,65 @@ const make = Effect.gen(function* () {
       })
     );
 
+  /** Pauses the Schedules a pass could not evaluate, so they never stop the others again. */
+  const pauseInvalid = (ids: ReadonlyArray<ScheduleId>) =>
+    write(null, (model) =>
+      ids.flatMap((id) =>
+        bookOf(model).schedules.get(id)?.state === "active"
+          ? [DomainEvent.cases.SchedulePaused.make({ scheduleId: id, reason: "invalid" })]
+          : []
+      )
+    );
+
+  /** One Schedule's due occurrence; "invalid" when its stored fields can't be evaluated. */
+  const evaluate = (schedule: Schedule, at: number) => {
+    try {
+      return busy.has(schedule.id) ? null : dueOccurrence(schedule, at);
+    } catch {
+      return "invalid" as const;
+    }
+  };
+
+  /** One due occurrence fired or skipped; a failure is logged and leaves the others to fire. */
+  const act = (schedule: Schedule, occurrence: DueOccurrence) => {
+    const next = occurrence.next === null ? null : iso(occurrence.next);
+
+    const firing = {
+      schedule,
+      scheduledFor: occurrence.scheduledFor,
+      missed: occurrence.missed,
+      manual: false,
+    };
+
+    const acted: Effect.Effect<void> = occurrence.inGrace
+      ? Effect.asVoid(fire(firing, next))
+      : Effect.asVoid(record(firing, { kind: "missed" }, next));
+
+    return acted.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning(`Schedule ${schedule.shortId} failed to fire`, cause)
+      )
+    );
+  };
+
   /** Everything due at the wake: missed times past their grace are skipped, the rest fire once. */
   const pass = Effect.gen(function* () {
     const at = yield* now;
+    const due: Array<readonly [Schedule, DueOccurrence]> = [];
+    const invalid: Array<ScheduleId> = [];
 
-    const due = [...bookOf(yield* store.model).schedules.values()].flatMap((schedule) => {
-      const occurrence = busy.has(schedule.id) ? null : dueOccurrence(schedule, at);
+    for (const schedule of bookOf(yield* store.model).schedules.values()) {
+      const occurrence = evaluate(schedule, at);
 
-      return occurrence === null ? [] : [{ schedule, occurrence }];
+      if (occurrence === "invalid") invalid.push(schedule.id);
+      else if (occurrence !== null) due.push([schedule, occurrence]);
+    }
+
+    if (invalid.length > 0) yield* pauseInvalid(invalid);
+    yield* Effect.forEach(due, ([schedule, occurrence]) => act(schedule, occurrence), {
+      concurrency: "unbounded",
+      discard: true,
     });
-
-    yield* Effect.forEach(
-      due,
-      ({ schedule, occurrence }) => {
-        const next = occurrence.next === null ? null : iso(occurrence.next);
-
-        const firing = {
-          schedule,
-          scheduledFor: occurrence.scheduledFor,
-          missed: occurrence.missed,
-          manual: false,
-        };
-
-        return occurrence.inGrace
-          ? Effect.asVoid(fire(firing, next))
-          : record(firing, { kind: "missed" }, next).pipe(Effect.asVoid);
-      },
-      { concurrency: "unbounded", discard: true }
-    );
   });
 
   const timer = yield* sleepingTimer({
@@ -360,7 +391,10 @@ const make = Effect.gen(function* () {
 
     const at = yield* now;
     const endsAt = input.endsAt ?? null;
-    const refusal = ruleRefusal({ rule: input.rule, zone: input.zone, endsAt }, at);
+
+    const refusal =
+      graceRefusal(input.graceSeconds) ??
+      ruleRefusal({ rule: input.rule, zone: input.zone, endsAt }, at);
 
     if (refusal !== null) return yield* refusal;
 
@@ -436,7 +470,7 @@ const make = Effect.gen(function* () {
       endsAt: edit.endsAt === undefined ? before.endsAt : edit.endsAt,
     };
 
-    const refusal = timed ? ruleRefusal(fields, at) : null;
+    const refusal = graceRefusal(edit.graceSeconds) ?? (timed ? ruleRefusal(fields, at) : null);
 
     if (refusal !== null) return yield* refusal;
 
