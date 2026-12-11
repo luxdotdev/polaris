@@ -43,7 +43,7 @@ const tokensOf = (sql: string): ReadonlyArray<Token> => {
 
   let quoted = false;
 
-  for (const [raw] of sql.matchAll(TOKEN)) {
+  for (const { 0: raw, index } of sql.matchAll(TOKEN)) {
     if (raw === '"' || raw === "`") {
       quoted = !quoted;
       continue;
@@ -51,11 +51,15 @@ const tokensOf = (sql: string): ReadonlyArray<Token> => {
 
     const lower = raw.toLowerCase();
 
+    // A word wrapped in its own quotes (`"on"`) is a name and never starts a clause.
+    const wrapped =
+      /["`]/u.test(sql[index - 1] ?? "") && sql[index + raw.length] === sql[index - 1];
+
     if (raw === "(") clauses.push("other");
     else if (raw === ")" && clauses.length > 1) clauses.pop();
-    else clauses[clauses.length - 1] = CLAUSE.get(lower) ?? clauses.at(-1)!;
+    else if (!wrapped) clauses[clauses.length - 1] = CLAUSE.get(lower) ?? clauses.at(-1)!;
 
-    tokens.push({ lower, clause: clauses.at(-1)!, quoted });
+    tokens.push({ lower, clause: clauses.at(-1)!, quoted: quoted || wrapped });
   }
 
   return tokens;
