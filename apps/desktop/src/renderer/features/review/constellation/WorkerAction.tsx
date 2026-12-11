@@ -12,13 +12,14 @@ import {
   PixelCheckIcon,
   showToast,
 } from "@polaris/ui";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { SessionSubject } from "../../../routes/review.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { AcceptAction } from "../../accept/ui/AcceptAction.tsx";
 import { useWorkerAttempt, type WorkerAttempt } from "../../sessions/source.ts";
 import { type ReviewSlotProps, subjectKey } from "../surface.ts";
 import { useLeadBranch } from "../../constellation/hooks.ts";
+import { rowApproveStateOf, useClaimReview } from "../../constellation/ui/claimReview.ts";
 import {
   acceptClaim,
   approveClaim,
@@ -26,7 +27,7 @@ import {
   sendToWorker,
   type WorkerTarget,
 } from "./actions.ts";
-import { workerActionKind } from "./model.ts";
+import { reviewPhase, WorkerActionView, workerActionKind, workerActionViewOf } from "./model.ts";
 
 const Chevron = () => (
   <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true">
@@ -77,6 +78,17 @@ const attemptNumber = (worker: WorkerAttempt) =>
 const toast = (title: string, message: string) =>
   showToast({ source: "starlight", icon: <PixelCheckIcon size={16} />, title, message });
 
+const NoLead = () => (
+  <div
+    data-testid="worker-review-action"
+    className="rounded-control text-label text-text-subtle border-hairline flex h-[30px] items-center border px-3"
+  >
+    The lead's host isn't connected
+  </div>
+);
+
+const APPROVE_LABEL = { approve: "Approve", approved: "Approved", amended: "Approve" } as const;
+
 const ClaimActions = ({
   subject,
   worker,
@@ -85,119 +97,137 @@ const ClaimActions = ({
   readonly worker: WorkerAttempt;
 }) => {
   const { hostKey, leadBranch } = useLeadPlace(worker);
-  const [busy, setBusy] = useState(false);
   const { attempt } = worker;
+  const snapshot = useClaimReview(attempt.id);
   const id = attempt.taskId;
   const live: SeenClaim = { head: attempt.claim?.head ?? "", revision: attempt.revision };
   // The Claim as the user read it here; an amendment waits until they review it.
   const [seen, setSeen] = useState(live);
   const amended = live.head !== seen.head;
   const head = seen.head.slice(0, 7) || "the claimed head";
+  // A refusal toast's Approve acts on the Claim as it is when clicked, never on an older one.
+  const latestApprove = useRef<(() => void) | null>(null);
 
-  if (hostKey === null) return null;
+  const view = workerActionViewOf({
+    kind: "review",
+    leadKnown: hostKey !== null,
+    review: reviewPhase(snapshot.value),
+    approved: rowApproveStateOf(snapshot, attempt).approved,
+    amended,
+  });
 
-  const target: WorkerTarget = {
-    leadHostKey: hostKey,
-    constellationId: worker.view.constellation.id,
-    attempt,
+  const target: WorkerTarget | null =
+    hostKey === null
+      ? null
+      : { leadHostKey: hostKey, constellationId: worker.view.constellation.id, attempt };
+
+  const canApprove = WorkerActionView.$is("Review")(view) && view.approve === "approve";
+
+  const approve = () => {
+    if (target === null || !canApprove) return;
+    void approveClaim(target).then((ok) => {
+      if (ok) toast(`Approved ${id}`, "The lead merges and accepts it");
+    });
   };
 
-  const run = async (work: () => Promise<boolean>, done: () => void) => {
-    setBusy(true);
+  useEffect(() => {
+    latestApprove.current = canApprove ? approve : null;
+  });
 
-    if (await work()) done();
-    setBusy(false);
-  };
+  return WorkerActionView.$match(view, {
+    Working: () => null,
+    Settled: () => null,
+    NoLead: () => <NoLead />,
+    Review: ({ approve: word, locked, amended: held }) => {
+      if (target === null) return null;
 
-  const approved = attempt.approvedByUserAt != null;
+      const send = () =>
+        void sendToWorker(target, subjectKey(subject)).then((ok) => {
+          if (ok)
+            toast(`Sent back to ${id}`, "Your feedback goes as its next turn; the lead is told");
+        });
 
-  const approve = () =>
-    void run(
-      () => approveClaim(target),
-      () => toast(`Approved ${id}`, "The lead merges and accepts it")
-    );
+      const merge = () =>
+        void acceptClaim(target, seen, {
+          leadBranch,
+          onApprove: () => latestApprove.current?.(),
+        }).then((ok) => {
+          if (ok) toast(`Merged and accepted ${id}`, "The lead is told");
+        });
 
-  const send = () =>
-    void run(
-      () => sendToWorker(target, subjectKey(subject)),
-      () => toast(`Sent back to ${id}`, "Your feedback goes as its next turn; the lead is told")
-    );
-
-  const merge = () =>
-    void run(
-      () => acceptClaim(target, seen, { leadBranch, onApprove: approve }),
-      () => toast(`Merged and accepted ${id}`, "The lead is told")
-    );
-
-  return (
-    <>
-      {amended ? (
-        <button
-          type="button"
-          data-testid="worker-claim-amended"
-          onClick={() => setSeen(live)}
-          className="rounded-control text-label text-needs-you-text border-hairline flex h-[30px] cursor-default items-center border px-3"
-        >
-          Claim amended · review {live.head.slice(0, 7)}
-        </button>
-      ) : null}
-      <div
-        data-testid="worker-review-action"
-        className={cn(
-          "rounded-control text-label bg-text-strong text-bg flex h-[30px] items-center overflow-clip",
-          busy && "opacity-60"
-        )}
-      >
-        <button
-          type="button"
-          data-testid="worker-approve-primary"
-          disabled={busy || approved || amended}
-          title={approved ? "You approved it; the lead merges and accepts it" : undefined}
-          onClick={approve}
-          className="flex h-[30px] cursor-default items-center px-3 font-medium"
-        >
-          {approved ? "Approved" : "Approve"}
-        </button>
-        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-current opacity-20" />
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            disabled={busy}
-            aria-label="More review options"
-            className="w-tree-row flex h-[30px] shrink-0 items-center justify-center"
+      return (
+        <>
+          {held ? (
+            <button
+              type="button"
+              data-testid="worker-claim-amended"
+              onClick={() => setSeen(live)}
+              className="rounded-control text-label text-needs-you-text border-hairline flex h-[30px] cursor-default items-center border px-3"
+            >
+              Claim amended · review {live.head.slice(0, 7)}
+            </button>
+          ) : null}
+          <div
+            data-testid="worker-review-action"
+            className={cn(
+              "rounded-control text-label bg-text-strong text-bg flex h-[30px] items-center overflow-clip",
+              locked && "opacity-60"
+            )}
           >
-            <Chevron />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-[320px]">
-            <Item
-              testId="worker-approve"
-              title={approved ? "Approved" : "Approve"}
-              disabled={approved || amended}
-              detail="Records your verdict; the lead merges and accepts"
-              onSelect={approve}
-            />
-            <Item
-              testId="worker-send"
-              title={`Send to @${id}`}
-              detail="Your feedback as a send-back; the lead is told"
-              onSelect={send}
-            />
-            <Item
-              testId="worker-merge"
-              title="Accept and merge myself"
-              disabled={amended}
-              detail={`Merges ${head} into ${leadBranch ?? "the lead's branch"} and accepts the claim with its receipts`}
-              onSelect={merge}
-            />
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </>
-  );
+            <button
+              type="button"
+              data-testid="worker-approve-primary"
+              disabled={locked || word !== "approve"}
+              title={
+                word === "approved" ? "You approved it; the lead merges and accepts it" : undefined
+              }
+              onClick={approve}
+              className="flex h-[30px] cursor-default items-center px-3 font-medium"
+            >
+              {APPROVE_LABEL[word]}
+            </button>
+            <span aria-hidden="true" className="h-4 w-px shrink-0 bg-current opacity-20" />
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                disabled={locked}
+                aria-label="More review options"
+                className="w-tree-row flex h-[30px] shrink-0 items-center justify-center"
+              >
+                <Chevron />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-[320px]">
+                <Item
+                  testId="worker-approve"
+                  title={APPROVE_LABEL[word]}
+                  disabled={word !== "approve"}
+                  detail="Records your verdict; the lead merges and accepts"
+                  onSelect={approve}
+                />
+                <Item
+                  testId="worker-send"
+                  title={`Send to @${id}`}
+                  detail="Your feedback as a send-back; the lead is told"
+                  onSelect={send}
+                />
+                <Item
+                  testId="worker-merge"
+                  title="Accept and merge myself"
+                  disabled={held}
+                  detail={`Merges ${head} into ${leadBranch ?? "the lead's branch"} and accepts the claim with its receipts`}
+                  onSelect={merge}
+                />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </>
+      );
+    },
+  });
 };
 
 const STATE_WORDS = { working: "Working", settled: null } as const;
 
-const WorkerPrimary = ({
+export const WorkerPrimary = ({
   subject,
   worker,
 }: {
