@@ -4,11 +4,12 @@
  * read-only session; while it chats, the conversation stands in for the findings (`Conversation`)
  * and an answering strip with the live dither sits over the composer.
  */
-import type { SessionId, TurnId } from "@polaris/protocol";
 import { ArrowUpIcon, Button, CloseIcon, harnessHue, LiveDither, SeverityGlyph } from "@polaris/ui";
 import { Predicate } from "effect";
 import { useEffect, useRef, useState } from "react";
-import { useSession } from "../../session/hooks.ts";
+import { useApp, useSessionFeed } from "../../../shell/hooks.ts";
+import type { TurnView } from "../../../store/sessionModel.ts";
+import { sessionKey } from "../../../store/store.ts";
 import { Markdown } from "../../session/ui/markdown/index.tsx";
 import { type Ask, askReviewer, useAsks } from "../data/actions.ts";
 import { setAskAbout, setChatting, useAskAbout } from "../data/ui.ts";
@@ -17,11 +18,10 @@ import { askPlaceholder, canAskReviewer, type Summary } from "../model/summary.t
 
 const isMessage = Predicate.isTagged("AssistantMessage");
 
-const useTurn = (hostKey: string, sessionId: SessionId, turnId: TurnId): TurnSnapshot | null => {
-  const model = useSession(hostKey, sessionId);
-  const view = model.turns.find((t) => t.turn.id === turnId);
+/** While these, the asked Turn may not be in the feed yet. */
+const BUSY = new Set(["starting", "working"]);
 
-  if (view === undefined) return null;
+const snapshotOf = (view: TurnView): TurnSnapshot => {
   const messages: Array<string> = [];
 
   for (const item of view.items) if (isMessage(item)) messages.push(item.text);
@@ -31,6 +31,31 @@ const useTurn = (hostKey: string, sessionId: SessionId, turnId: TurnId): TurnSna
   }
 
   return { status: view.turn.status, messages };
+};
+
+/** Shown when the Reviewer's session is loaded and idle, yet holds no such Turn. */
+export const MISSING_ANSWER = "Couldn’t find the reviewer’s answer in its session.";
+
+/** The answer to a sent ask, from the Reviewer's session; null while nothing was sent. */
+const useAnswer = (hostKey: string, ask: Ask | undefined): Answer | null => {
+  const sent = ask?.state.kind === "sent" ? ask.state : null;
+
+  useSessionFeed(hostKey, sent?.sessionId ?? null);
+
+  const model = useApp((s) =>
+    sent === null ? undefined : s.sessions[sessionKey(hostKey, sent.sessionId)]
+  );
+
+  if (sent === null) return null;
+
+  const view = model?.turns.find((t) => t.turn.id === sent.turnId);
+
+  if (view !== undefined) return answerOf(snapshotOf(view));
+
+  const settled =
+    model?.synchronized === true && model.session !== null && !BUSY.has(model.session.state);
+
+  return settled ? { kind: "failed", text: MISSING_ANSWER } : answerOf(null);
 };
 
 /** "Claude Code", or "The reviewer" when the summary names none. */
@@ -49,18 +74,16 @@ const AnswerBody = ({ answer }: { readonly answer: Answer }) => {
 
 const SentAnswer = ({
   hostKey,
-  sessionId,
-  turnId,
+  ask,
   name,
 }: {
   readonly hostKey: string;
-  readonly sessionId: SessionId;
-  readonly turnId: TurnId;
+  readonly ask: Ask;
   readonly name: string;
 }) => {
-  const answer = answerOf(useTurn(hostKey, sessionId, turnId));
+  const answer = useAnswer(hostKey, ask);
 
-  if (answer.kind === "thinking") return null;
+  if (answer === null || answer.kind === "thinking") return null;
 
   return (
     <div className="flex flex-col gap-1.5" data-testid="reviewer-answer">
@@ -91,12 +114,7 @@ const AskItem = ({
         <p className="text-caption text-failed-text">{ask.state.message}</p>
       )}
       {ask.state.kind === "sent" && (
-        <SentAnswer
-          hostKey={hostKey}
-          sessionId={ask.state.sessionId}
-          turnId={ask.state.turnId}
-          name={reviewerName(summary)}
-        />
+        <SentAnswer hostKey={hostKey} ask={ask} name={reviewerName(summary)} />
       )}
     </div>
   );
@@ -141,50 +159,21 @@ const AnsweringStrip = ({ summary }: { readonly summary: Summary }) => (
   </div>
 );
 
-const WhileStreaming = ({
-  hostKey,
-  sessionId,
-  turnId,
-  summary,
-}: {
-  readonly hostKey: string;
-  readonly sessionId: SessionId;
-  readonly turnId: TurnId;
-  readonly summary: Summary;
-}) => {
-  const turn = useTurn(hostKey, sessionId, turnId);
-
-  return turn === null || turn.status === "working" ? <AnsweringStrip summary={summary} /> : null;
-};
-
-/** The strip while the newest question waits for its answer. */
-const Answering = ({
-  hostKey,
-  latest,
-  summary,
-}: {
-  readonly hostKey: string;
-  readonly latest: Ask | undefined;
-  readonly summary: Summary;
-}) => {
-  if (latest?.state.kind === "sending") return <AnsweringStrip summary={summary} />;
-
-  return latest?.state.kind === "sent" ? (
-    <WhileStreaming
-      hostKey={hostKey}
-      sessionId={latest.state.sessionId}
-      turnId={latest.state.turnId}
-      summary={summary}
-    />
-  ) : null;
-};
-
 export const AskReviewer = ({ subjectKey, hostKey, summary }: AskReviewerProps) => {
   const asks = useAsks(summary.id);
+  const latest = asks.at(-1);
   const aboutId = useAskAbout(subjectKey);
   const about = summary.findings.find((f) => f.id === aboutId) ?? null;
   const [question, setQuestion] = useState("");
-  const canAsk = canAskReviewer(summary);
+  const answer = useAnswer(hostKey, latest);
+  // The newest question is still out: one at a time, so the strip follows the one in flight.
+  const answering = latest?.state.kind === "sending" || answer?.kind === "thinking";
+  const canAsk = canAskReviewer(summary) && !answering;
+
+  // A refreshed summary dropped the finding: the ask is about the whole change again.
+  useEffect(() => {
+    if (aboutId !== null && about === null) setAskAbout(subjectKey, null);
+  }, [subjectKey, aboutId, about]);
 
   const ask = () => {
     if (question.trim() === "" || !canAsk) return;
@@ -211,7 +200,7 @@ export const AskReviewer = ({ subjectKey, hostKey, summary }: AskReviewerProps) 
         </div>
       )}
       <div className="rounded-card bg-well border-hairline flex flex-col overflow-clip border">
-        <Answering hostKey={hostKey} latest={asks.at(-1)} summary={summary} />
+        {answering && <AnsweringStrip summary={summary} />}
         <div className="gap-gap flex h-9 items-center pr-1.5 pl-3">
           <input
             aria-label="Ask the reviewer"

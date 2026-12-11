@@ -11,14 +11,40 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
+import type { ReviewDiff } from "../data/useReviewDiff.ts";
 import { revealInDiff, reveals } from "../model/reveal.ts";
-import { ReviewBody } from "./ReviewBody.tsx";
+import type { ReviewSchema } from "../schema/section.ts";
+import { openSchemaDiff, schemaPaneStore } from "../schema/store.ts";
+import { openTracesCompare, tracesPaneStore } from "../traces/store.ts";
+import { type Placeholder, ReviewBody, type ReviewBodyProps } from "./ReviewBody.tsx";
 
 const pull: OpenPull = { repo: { owner: "acme", name: "atlas" }, number: 9001, pullId: "PR_9001" };
 
 const KEY = "pull:acme/atlas#9001";
 
-const mount = () => {
+/** A diff that read and has no files. */
+const EMPTY: ReviewDiff = {
+  kind: "ready",
+  source: { hostKey: "local", cwd: "/code/atlas", sections: [], key: "k" },
+  sections: [],
+  scale: "full",
+  parsed: new Map(),
+  bytes: new Map(),
+  size: 0,
+  complete: true,
+};
+
+const schemaOf = (status: ReviewSchema["status"]): ReviewSchema => ({
+  sources: [],
+  status,
+  scope: "Across this session",
+  turn: undefined,
+  turnNumber: () => undefined,
+  pruned: null,
+  onOpenTable: () => undefined,
+});
+
+const mount = (props: Partial<Pick<ReviewBodyProps, "diff" | "placeholder" | "schema">> = {}) => {
   const app = createStore<AppState>(() => initialState);
 
   const connection: Connection = {
@@ -44,14 +70,14 @@ const mount = () => {
     <ReviewBody
       subjectKey={KEY}
       slotProps={{ subject: { kind: "pull", pull }, checkout: null }}
-      diff={{ kind: "loading" }}
+      diff={props.diff ?? { kind: "loading" }}
       pullViewed={null}
-      placeholder={null}
+      placeholder={props.placeholder ?? null}
       session={null}
       mergeBase={null}
       place={null}
       header={null}
-      schema={null}
+      schema={props.schema ?? null}
       traces={null}
     />,
     { wrapper }
@@ -70,6 +96,81 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   reveals.clear();
+  schemaPaneStore.setState({ open: {}, link: null });
+  tracesPaneStore.setState({ open: new Set() });
+});
+
+const waiting = () => screen.getByTestId("review-waiting").textContent;
+
+const NO_TURNS: Placeholder = {
+  title: "No turns yet",
+  fact: "This session hasn’t changed anything to review",
+};
+
+test("with no diff to read yet it doesn't say the diff is being read", () => {
+  mount({ diff: { kind: "idle" } });
+
+  expect(waiting()).toBe("Waiting for the agent session…");
+});
+
+test("a read failure shows even when the parent has a sentence of its own", () => {
+  mount({
+    diff: { kind: "failed", error: { code: "NotFound", message: "No checkpoint" } },
+    placeholder: NO_TURNS,
+  });
+
+  expect(waiting()).toContain("Couldn’t read the diff");
+  expect(waiting()).toContain("No checkpoint");
+});
+
+test("the parent's sentence stands in for a ready diff's own empty state", () => {
+  mount({ diff: EMPTY, placeholder: NO_TURNS });
+
+  expect(waiting()).toContain("No turns yet");
+  expect(waiting()).not.toContain("No changes");
+});
+
+test("a Schema Diff open while the new pick's answer is read holds the pane, not the diff", () => {
+  openSchemaDiff(KEY, "src-1");
+  mount({ diff: EMPTY, schema: schemaOf({ kind: "reading" }) });
+
+  expect(waiting()).toBe("Reading the schema diff…");
+  expect(schemaPaneStore.getState().open[KEY]).toBe("src-1");
+});
+
+test("a Schema Diff whose source the answer no longer has closes, so it never jumps back", () => {
+  openSchemaDiff(KEY, "src-1");
+  mount({ diff: EMPTY, schema: schemaOf({ kind: "ready" }) });
+
+  expect(waiting()).toContain("No changes");
+  expect(schemaPaneStore.getState().open[KEY]).toBeUndefined();
+});
+
+test("a failed Schema Diff says so in the pane instead of falling back to the diff", () => {
+  openSchemaDiff(KEY, "src-1");
+  mount({ diff: EMPTY, schema: schemaOf({ kind: "failed", message: "The source is away" }) });
+
+  expect(waiting()).toContain("Couldn’t read the schema diff");
+  expect(waiting()).toContain("The source is away");
+});
+
+test("Route timings open with nothing to show close", () => {
+  openTracesCompare(KEY);
+  mount({ diff: EMPTY });
+
+  expect(tracesPaneStore.getState().open.has(KEY)).toBe(false);
+});
+
+test("closing the Review closes what stood in for the diff: it opens again on the diff", () => {
+  openTracesCompare(KEY);
+  const view = mount({ diff: { kind: "loading" } });
+
+  view.unmount();
+  expect(tracesPaneStore.getState().open.has(KEY)).toBe(false);
+
+  openSchemaDiff(KEY, "src-1");
+  mount({ diff: { kind: "loading" } }).unmount();
+  expect(schemaPaneStore.getState().open[KEY]).toBeUndefined();
 });
 
 test("a reveal asked while the diff loads is kept for it, and shows Changes", () => {

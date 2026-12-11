@@ -42,9 +42,12 @@ import { useThemeType } from "../../diffs/index.ts";
 import { type PullViewed, useReviewModel } from "./useReviewModel.ts";
 import { SchemaDiffBody } from "../schema/SchemaDiffBody.tsx";
 import { type ReviewSchema, useSchemaSection } from "../schema/section.ts";
+import { closeSchemaDiff } from "../schema/store.ts";
 import { TracesCompareBody } from "../traces/TracesCompareBody.tsx";
 import { useTracesSection } from "../traces/section.ts";
+import { closeTracesCompare } from "../traces/store.ts";
 import type { ReviewTraces } from "../traces/useReviewTraces.ts";
+import { Before, beforeOf, Centre, centreOf, type CentreInput, staleOf } from "./centreView.ts";
 
 export interface Placeholder {
   readonly title: string;
@@ -117,15 +120,35 @@ const selectionOf = (
   return { path, side, start, end, code, turn };
 };
 
-const Waiting = ({ placeholder }: { readonly placeholder: Placeholder | null }) => (
+/** A sentence in place of the diff, or a caption while something is read. */
+const Waiting = ({
+  placeholder = null,
+  caption = "",
+}: {
+  readonly placeholder?: Placeholder | null;
+  readonly caption?: string;
+}) => (
   <div className="flex min-w-0 flex-1 items-center justify-center" data-testid="review-waiting">
     {placeholder === null ? (
-      <span className="text-caption text-text-subtle">Reading the diff…</span>
+      <span className="text-caption text-text-subtle">{caption}</span>
     ) : (
       <EmptyState icon={<PixelForkIcon size={24} />} {...placeholder} />
     )}
   </div>
 );
+
+type Schema = CentreInput["schema"];
+
+/** Where the Schema Diff the pane was opened on stands: shown, still read, failed or gone. */
+const schemaInput = (open: string | null, shown: boolean, schema: ReviewSchema | null): Schema => {
+  if (open === null) return "closed";
+
+  if (schema === null) return "absent";
+
+  if (schema.status.kind !== "ready") return schema.status.kind;
+
+  return shown ? "shown" : "absent";
+};
 
 const SESSION_MODES = [
   { value: "turn", label: "By turn" },
@@ -172,8 +195,6 @@ const Ready = ({
 }: ReviewBodyProps & { readonly diff: Extract<ReviewDiff, { readonly kind: "ready" }> }) => {
   const section = useSchemaSection(subjectKey, schema);
   const timings = useTracesSection(subjectKey, traces);
-  // A Schema Diff or Route timings stands in for the diff until a file is opened.
-  const replaced = section.shown !== null || timings.shown;
   const surface = useStore(surfaceStore, (s) => s[subjectKey] ?? emptySurface);
   const themeType = useThemeType();
   const risk = useRisk(subjectKey);
@@ -197,6 +218,22 @@ const Ready = ({
     complete: diff.complete,
     scale: diff.scale,
   });
+
+  // A Schema Diff or Route timings stands in for the diff until a file is opened.
+  const input: CentreInput = {
+    pane: pane.kind,
+    schema: schemaInput(section.open, section.shown !== null, schema),
+    timings: !timings.open ? "closed" : timings.shown ? "shown" : "absent",
+  };
+
+  const centre = centreOf(input);
+  const stale = staleOf(input);
+
+  useEffect(() => {
+    if (stale.schema) closeSchemaDiff(subjectKey);
+
+    if (stale.timings) closeTracesCompare(subjectKey);
+  }, [stale.schema, stale.timings, subjectKey]);
 
   const paths = useMemo(() => model.files.map((f) => f.file.path), [model.files]);
 
@@ -264,33 +301,58 @@ const Ready = ({
               data-complete={diff.complete ? "" : undefined}
               data-files={model.files.length}
             >
-              {session !== null && pane.kind !== "message" && !replaced && (
+              {session !== null && Centre.$is("Diff")(centre) && (
                 <SessionGroupingBar grouping={model.grouping} />
               )}
-              {section.shown !== null && schema !== null && (
-                <SchemaDiffBody
-                  source={section.shown}
-                  scope={schema.scope}
-                  turn={schema.turn}
-                  turnNumber={schema.turnNumber}
-                  pruned={schema.pruned?.text ?? null}
-                  onOpenTable={(table) =>
-                    section.shown === null ? undefined : schema.onOpenTable(section.shown, table)
-                  }
-                />
-              )}
-              {timings.shown && traces !== null && (
-                <TracesCompareBody
-                  answer={traces.answer}
-                  plan={traces.plan}
-                  onOpenRoute={traces.onOpenRoute}
-                />
-              )}
-              {pane.kind === "message" ? (
-                !replaced && <Waiting placeholder={{ title: pane.title, fact: pane.fact }} />
-              ) : (
-                <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", replaced && "hidden")}>
+              {Centre.$match(centre, {
+                Diff: () => null,
+                Message: () =>
+                  pane.kind === "message" && (
+                    <Waiting placeholder={{ title: pane.title, fact: pane.fact }} />
+                  ),
+                Schema: () =>
+                  section.shown !== null &&
+                  schema !== null && (
+                    <SchemaDiffBody
+                      source={section.shown}
+                      scope={schema.scope}
+                      turn={schema.turn}
+                      turnNumber={schema.turnNumber}
+                      pruned={schema.pruned?.text ?? null}
+                      onOpenTable={(table) =>
+                        section.shown === null
+                          ? undefined
+                          : schema.onOpenTable(section.shown, table)
+                      }
+                    />
+                  ),
+                SchemaReading: () => <Waiting caption="Reading the schema diff…" />,
+                SchemaFailed: () => (
+                  <Waiting
+                    placeholder={{
+                      title: "Couldn’t read the schema diff",
+                      fact: schema?.status.kind === "failed" ? schema.status.message : "",
+                    }}
+                  />
+                ),
+                Timings: () =>
+                  traces !== null && (
+                    <TracesCompareBody
+                      answer={traces.answer}
+                      plan={traces.plan}
+                      onOpenRoute={traces.onOpenRoute}
+                    />
+                  ),
+              })}
+              {pane.kind === "diff" && (
+                <div
+                  className={cn(
+                    "flex min-h-0 min-w-0 flex-1 flex-col",
+                    !Centre.$is("Diff")(centre) && "hidden"
+                  )}
+                >
                   <DiffPane
+                    active={Centre.$is("Diff")(centre)}
                     items={model.items}
                     marksCss={model.marksCss}
                     themeType={themeType}
@@ -327,12 +389,24 @@ const Ready = ({
 };
 
 const Body = (props: ReviewBodyProps) => {
-  if (props.diff.kind === "ready") return <Ready {...props} diff={props.diff} />;
+  const before = beforeOf({
+    diff: props.diff.kind,
+    placeholder: props.placeholder !== null,
+    failure: props.diff.kind === "failed" ? props.diff.error.message : "",
+  });
 
-  const failed: Placeholder | null =
-    props.diff.kind === "failed"
-      ? { title: "Couldn’t read the diff", fact: props.diff.error.message }
-      : null;
+  if (props.diff.kind === "ready" && Before.$is("Ready")(before))
+    return <Ready {...props} diff={props.diff} />;
+
+  const waiting = Before.$match(before, {
+    Reading: () => <Waiting caption="Reading the diff…" />,
+    NoSource: () => <Waiting caption="Waiting for the agent session…" />,
+    Placeholder: () => <Waiting placeholder={props.placeholder} />,
+    Failed: ({ message }) => (
+      <Waiting placeholder={{ title: "Couldn’t read the diff", fact: message }} />
+    ),
+    Ready: () => null,
+  });
 
   return (
     <>
@@ -344,7 +418,7 @@ const Body = (props: ReviewBodyProps) => {
           viewed={null}
           session={props.session}
           mergeBase={props.mergeBase}
-          changes={<Waiting placeholder={props.placeholder ?? failed} />}
+          changes={waiting}
         />
       </DiffPanel>
       <RiskPanel slotProps={props.slotProps} />
@@ -353,9 +427,20 @@ const Body = (props: ReviewBodyProps) => {
 };
 
 export const ReviewBody = (props: ReviewBodyProps) => {
+  const { subjectKey } = props;
+
   usePublishReviewPlace(props.place);
   // Here rather than in the diff's model: a reveal asked while the diff loads must be kept.
-  useRevealOwner(props.subjectKey);
+  useRevealOwner(subjectKey);
+
+  // Closing the Review closes what stood in for the diff: it opens again on the diff.
+  useEffect(
+    () => () => {
+      closeSchemaDiff(subjectKey);
+      closeTracesCompare(subjectKey);
+    },
+    [subjectKey]
+  );
 
   return (
     <EditorPlaceProvider value={props.place}>

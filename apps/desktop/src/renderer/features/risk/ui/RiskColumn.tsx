@@ -14,11 +14,10 @@ import {
   PixelPolarisIcon,
   Tile,
 } from "@polaris/ui";
-import { Match } from "effect";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
-import { setChatting, useChatting } from "../data/ui.ts";
+import { setChatting } from "../data/ui.ts";
 import { Conversation, reviewerName } from "./AskReviewer.tsx";
 import { Readout } from "./Readout.tsx";
 import { isWindowsHost } from "../../../shell/hostPlatform.ts";
@@ -30,8 +29,8 @@ import {
   surfaceStore,
 } from "../../review/index.ts";
 import { AlsoReviewed } from "../../review/overview/index.ts";
-import { useCanSummarise, useRiskRequest } from "../data/request.ts";
-import { type RiskState, runRiskSummary, useRiskSummary } from "../data/riskStore.ts";
+import { useRiskRequest } from "../data/request.ts";
+import { runRiskSummary, useRiskSummary } from "../data/riskStore.ts";
 import {
   captionOf,
   type Finding,
@@ -41,6 +40,8 @@ import {
   type Summary,
 } from "../model/summary.ts";
 import { FindingItem } from "./FindingItem.tsx";
+import { RiskPanel, waitCaption } from "./panelView.ts";
+import { useRiskPanel } from "./useRiskPanel.ts";
 
 /** A fresh "1m ago" every minute while a summary is open. */
 const useNow = () => {
@@ -56,49 +57,35 @@ const useNow = () => {
 };
 
 const Header = ({
-  state,
-  onRerun,
+  caption,
+  running,
+  rerun,
 }: {
-  readonly state: RiskState;
-  readonly onRerun: (() => void) | null;
-}) => {
-  const now = useNow();
-
-  const running =
-    state.kind === "starting" || (state.kind === "ready" && state.summary.status === "running");
-
-  const caption = Match.value(state).pipe(
-    Match.discriminatorsExhaustive("kind")({
-      ready: ({ summary }) => captionOf(summary, now),
-      failed: ({ message }) => `Couldn’t start: ${message}`,
-      starting: () => "Starting…",
-      waiting: () => "Runs once the change is checked out",
-    })
-  );
-
-  return (
-    <div className="gap-row-x flex items-center">
-      <Tile hue="starlight" size={32}>
-        <PixelPolarisIcon size={16} />
-      </Tile>
-      <div className="flex min-w-0 flex-1 flex-col gap-px">
-        <span className="text-heading-sm text-text-strong font-medium">Risk summary</span>
-        <span
-          className="text-caption text-text-subtle gap-gap flex items-center"
-          data-testid="risk-caption"
-        >
-          {running && <Dither hue="starlight" size={12} moving />}
-          <span className="line-clamp-2">{caption}</span>
-        </span>
-      </div>
-      {onRerun !== null && (
-        <Button size="xs" variant="ghost" data-testid="risk-rerun" onClick={onRerun}>
-          {rerunLabel(state.kind === "ready" ? state.summary : null)}
-        </Button>
-      )}
+  readonly caption: string;
+  readonly running: boolean;
+  readonly rerun: { readonly label: string; readonly run: () => void } | null;
+}) => (
+  <div className="gap-row-x flex items-center">
+    <Tile hue="starlight" size={32}>
+      <PixelPolarisIcon size={16} />
+    </Tile>
+    <div className="flex min-w-0 flex-1 flex-col gap-px">
+      <span className="text-heading-sm text-text-strong font-medium">Risk summary</span>
+      <span
+        className="text-caption text-text-subtle gap-gap flex items-center"
+        data-testid="risk-caption"
+      >
+        {running && <Dither hue="starlight" size={12} moving />}
+        <span className="line-clamp-2">{caption}</span>
+      </span>
     </div>
-  );
-};
+    {rerun !== null && (
+      <Button size="xs" variant="ghost" data-testid="risk-rerun" onClick={rerun.run}>
+        {rerun.label}
+      </Button>
+    )}
+  </div>
+);
 
 const Group = ({
   label,
@@ -244,69 +231,119 @@ const ChatHeader = ({
   );
 };
 
-export const RiskColumnSlot = (props: ReviewSlotProps) => {
-  const key = keyOf(props.subject);
-  const request = useRiskRequest(props);
-  const state = useRiskSummary(key, request);
-  const capable = useCanSummarise(props);
+const Outdated = ({ host }: { readonly host: string }) => {
   const { openSettings } = useShellActions();
-  const chatting = useChatting(key) && state.kind === "ready";
 
-  const rerun =
-    request !== null &&
-    state.kind !== "starting" &&
-    !(state.kind === "ready" && state.summary.status === "running")
-      ? () => void runRiskSummary(key, request, true)
-      : null;
+  return (
+    <p className="text-caption text-text-subtle px-panel pt-3" data-testid="risk-outdated">
+      Risk summaries need a newer daemon on {host} ·{" "}
+      <button
+        type="button"
+        onClick={() => openSettings("hosts")}
+        className="text-text-default cursor-default hover:underline"
+      >
+        Upgrade daemon
+      </button>
+    </p>
+  );
+};
+
+/** The card's header for every view but the conversation, with Rerun where one can run. */
+const PanelHeader = ({
+  view,
+  rerun,
+}: {
+  readonly view: RiskPanel;
+  readonly rerun: (() => void) | null;
+}) => {
+  const now = useNow();
+
+  const head = RiskPanel.$match(view, {
+    Outdated: () => ({ caption: "Needs a newer daemon", running: false, again: null }),
+    Waiting: ({ cause }) => ({ caption: waitCaption(cause), running: false, again: null }),
+    Starting: () => ({ caption: "Starting…", running: true, again: null }),
+    Failed: ({ message }) => ({
+      caption: `Couldn’t start: ${message}`,
+      running: false,
+      again: rerunLabel(null),
+    }),
+    Findings: ({ summary }) => ({
+      caption: captionOf(summary, now),
+      running: summary.status === "running",
+      again: summary.status === "running" ? null : rerunLabel(summary),
+    }),
+    Chatting: () => ({ caption: "", running: false, again: null }),
+  });
+
+  return (
+    <div className="px-panel shrink-0 pt-4 pb-3">
+      <Header
+        caption={head.caption}
+        running={head.running}
+        rerun={head.again === null || rerun === null ? null : { label: head.again, run: rerun }}
+      />
+    </div>
+  );
+};
+
+const Body = ({
+  view,
+  host,
+  props,
+}: {
+  readonly view: RiskPanel;
+  readonly host: string;
+  readonly props: ReviewSlotProps;
+}) => {
+  const key = keyOf(props.subject);
+
+  return RiskPanel.$match(view, {
+    Outdated: () => <Outdated host={host} />,
+    Waiting: () => null,
+    Starting: () => null,
+    Failed: () => null,
+    Findings: ({ hostKey, summary }) => (
+      <Findings
+        subjectKey={key}
+        hostKey={hostKey}
+        summary={summary}
+        after={<AlsoReviewed subject={props.subject} />}
+      />
+    ),
+    Chatting: ({ hostKey, summary }) => (
+      <Conversation subjectKey={key} hostKey={hostKey} summary={summary} />
+    ),
+  });
+};
+
+export const RiskColumnSlot = (props: ReviewSlotProps) => {
+  const request = useRiskRequest(props);
+  const { key, view, host } = useRiskPanel(props);
+  const chatting = RiskPanel.$is("Chatting")(view);
+
+  useRiskSummary(key, request);
+
+  const rerun = request === null ? null : () => void runRiskSummary(key, request, true);
 
   // The header and readout stay put; only the findings (or the conversation) scroll.
   return (
     <div
       className="flex min-h-0 flex-1 flex-col"
       data-testid="risk-summary"
-      data-state={state.kind}
+      data-state={view._tag}
       data-chatting={chatting ? "" : undefined}
     >
       <CommentsSync {...props} />
-      {chatting ? (
-        <ChatHeader subjectKey={key} summary={state.summary} />
+      {RiskPanel.$is("Chatting")(view) ? (
+        <ChatHeader subjectKey={key} summary={view.summary} />
       ) : (
-        <>
-          <div className="px-panel shrink-0 pt-4 pb-3">
-            <Header
-              state={state}
-              onRerun={state.kind === "ready" || state.kind === "failed" ? rerun : null}
-            />
-          </div>
-          {state.kind === "ready" && (
-            <Readout tally={groupFindings(state.summary.findings).tally} />
-          )}
-        </>
+        <PanelHeader view={view} rerun={rerun} />
+      )}
+      {RiskPanel.$is("Findings")(view) && (
+        <Readout tally={groupFindings(view.summary.findings).tally} />
       )}
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" data-testid="risk-scroll">
-        {!capable.ok && (
-          <p className="text-caption text-text-subtle px-panel pt-3">
-            Risk summaries need a newer daemon on {capable.host} ·{" "}
-            <button
-              type="button"
-              onClick={() => openSettings("hosts")}
-              className="text-text-default cursor-default hover:underline"
-            >
-              Upgrade daemon
-            </button>
-          </p>
-        )}
-        {state.kind === "ready" &&
-          (chatting ? (
-            <Conversation subjectKey={key} hostKey={state.hostKey} summary={state.summary} />
-          ) : (
-            <Findings
-              subjectKey={key}
-              hostKey={state.hostKey}
-              summary={state.summary}
-              after={<AlsoReviewed subject={props.subject} />}
-            />
-          ))}
+        <Body view={view} host={host} props={props} />
         {!chatting && props.subject.kind === "pull" && <CommentsSection subjectKey={key} />}
       </div>
       {props.subject.kind === "session" && (

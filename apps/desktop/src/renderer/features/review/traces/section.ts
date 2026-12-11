@@ -19,6 +19,8 @@ export interface TracesSection {
   readonly list: FileListTraces | null;
   /** The diff pane shows Route timings. */
   readonly shown: boolean;
+  /** Route timings were opened, with rows to show or not. */
+  readonly open: boolean;
   /** A file or a Schema Diff opened from the list: back to it. */
   readonly closeTraces: () => void;
 }
@@ -48,6 +50,7 @@ export const useTracesSection = (
   return {
     list,
     shown: open && list !== null,
+    open,
     closeTraces: () => closeTracesCompare(subjectKey),
   };
 };
