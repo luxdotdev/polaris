@@ -13,9 +13,11 @@ const EVERY = {
     OpenPanel.Inspecting({ at: AT, note: null }),
     OpenPanel.Inspecting({ at: AT, note: "Read-only" }),
     OpenPanel.Editing({ at: AT, editable: { kind: "text", nullable: true }, typed: null }),
+    OpenPanel.Editing({ at: AT, editable: { kind: "text", nullable: false }, typed: "paid" }),
   ],
   sameSubject: [false, true],
   column: [null, COLUMN],
+  row: [false, true],
   editing: [false, true],
   editable: [false, true],
 };
@@ -25,7 +27,10 @@ test("the inspector shows exactly when it was opened over these rows, on a colum
     const shown = CellPanel.$is("Inspector")(cellPanelOf(input));
 
     expect(shown).toBe(
-      OpenPanel.$is("Inspecting")(input.open) && input.sameSubject && input.column !== null
+      OpenPanel.$is("Inspecting")(input.open) &&
+        input.sameSubject &&
+        input.column !== null &&
+        input.row
     );
   });
 });
@@ -38,6 +43,7 @@ test("the editor shows exactly when it was opened over these rows and the cell s
       OpenPanel.$is("Editing")(input.open) &&
         input.sameSubject &&
         input.column !== null &&
+        input.row &&
         input.editing &&
         input.editable
     );
@@ -52,5 +58,21 @@ test("whatever shows is the cell that was opened, on its own column", () => {
       expect(panel.at).toBe(AT);
       expect(panel.column).toBe(COLUMN);
     }
+  });
+});
+
+test("the panel keeps what was opened with it: the inspector's note, the editor's draft and kind", () => {
+  forEveryCombination(EVERY, (input) => {
+    const panel = cellPanelOf(input);
+
+    CellPanel.$match(panel, {
+      Grid: () => undefined,
+      Inspector: ({ note }) =>
+        expect(note).toBe(OpenPanel.$is("Inspecting")(input.open) ? input.open.note : undefined),
+      Editor: ({ editable, typed }) => {
+        if (!OpenPanel.$is("Editing")(input.open)) throw new Error("an editor nobody opened");
+        expect([editable, typed]).toEqual([input.open.editable, input.open.typed]);
+      },
+    });
   });
 });

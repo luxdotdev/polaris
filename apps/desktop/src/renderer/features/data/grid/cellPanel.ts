@@ -36,6 +36,8 @@ export interface CellPanelInput {
   readonly sameSubject: boolean;
   /** The panel's column, null when the grid's columns no longer reach it. */
   readonly column: LaidColumn | null;
+  /** The panel's row is still among the rows (a shorter read leaves it behind). */
+  readonly row: boolean;
   /** The grid edits at all (a Table tab, not a SQL result). */
   readonly editing: boolean;
   /** The edited cell still edits (not read-only, not mid-commit). */
@@ -45,7 +47,7 @@ export interface CellPanelInput {
 export const cellPanelOf = (input: CellPanelInput): CellPanel => {
   const { column } = input;
 
-  if (!input.sameSubject || column === null) return CellPanel.Grid();
+  if (!input.sameSubject || column === null || !input.row) return CellPanel.Grid();
 
   return OpenPanel.$match(input.open, {
     None: () => CellPanel.Grid(),
