@@ -32,24 +32,59 @@ import { changesLabel, countStaged } from "./edits/staged.ts";
 import { CommitError, StagedBar } from "./edits/StagedBar.tsx";
 import { discardEdits, dropEdit, overwriteEdit, restoreEdits } from "./edits/store.ts";
 import type { useTableEdits } from "./edits/useTableEdits.ts";
+import { RowsFooter } from "./body.ts";
 import { type Pages, ROW_CAP } from "./usePages.ts";
 
 const number = (n: number) => n.toLocaleString("en-US");
 
-const Count = ({ pages }: { readonly pages: Pages }) => {
+const Read = ({ pages }: { readonly pages: Pages }) => {
   const n = pages.rows.length;
 
-  if (pages.status === "loading") return <span>Loading rows…</span>;
-
   return (
-    <span>
+    <>
       <span className="text-text-default tabular font-mono">{number(n)}</span>
       {n === 1 ? " row" : " rows"} · {Math.round(pages.elapsedMs)} ms
       {n >= ROW_CAP ? ` · the first ${number(ROW_CAP)}; filter to see the rest` : null}
-      {!pages.done && n < ROW_CAP ? " · more as you scroll" : null}
-    </span>
+    </>
   );
 };
+
+const Count = ({
+  pages,
+  footer,
+  onRetry,
+}: {
+  readonly pages: Pages;
+  readonly footer: RowsFooter;
+  readonly onRetry: () => void;
+}) =>
+  RowsFooter.$match(footer, {
+    Loading: () => <span>Loading rows…</span>,
+    More: () => (
+      <span>
+        <Read pages={pages} />
+        {pages.rows.length < ROW_CAP ? " · more as you scroll" : null}
+      </span>
+    ),
+    All: () => (
+      <span>
+        <Read pages={pages} />
+      </span>
+    ),
+    MoreFailed: ({ error }) => (
+      <span>
+        <Read pages={pages} /> · couldn't read more: {error}{" "}
+        <button
+          type="button"
+          className="text-text-default underline-offset-2 hover:underline"
+          data-testid="data-rows-retry"
+          onClick={onRetry}
+        >
+          Try again
+        </button>
+      </span>
+    ),
+  });
 
 export interface TableDataProps {
   readonly at: DataSessionKey;
@@ -58,6 +93,9 @@ export interface TableDataProps {
   readonly from: string;
   readonly columns: ReadonlyArray<GridColumn>;
   readonly pages: Pages;
+  /** The footer the body decided (body.ts), which also says when "No rows" shows. */
+  readonly footer: RowsFooter;
+  readonly onRetry: () => void;
   /** The tab's edits: the rows as shown (staged values laid over), the grid's editing, commit. */
   readonly edit: ReturnType<typeof useTableEdits>;
   readonly selection: GridSelection;
@@ -140,7 +178,7 @@ export const TableData = (props: TableDataProps) => {
         onNearEnd={props.onMore}
         onCopy={() => void write(csv())}
         empty={
-          pages.status === "ready" && pages.done ? (
+          RowsFooter.$is("All")(props.footer) ? (
             <EmptyState
               icon={<PixelServerIcon size={24} className="text-text-strong" />}
               title="No rows"
@@ -162,7 +200,7 @@ export const TableData = (props: TableDataProps) => {
         className="border-hairline text-caption text-text-subtle flex h-11 shrink-0 items-center gap-3 border-t px-3.5"
       >
         <span className="min-w-0 flex-1 truncate">
-          <Count pages={pages} />
+          <Count pages={pages} footer={props.footer} onRetry={props.onRetry} />
         </span>
         <StagedBar
           edits={edit.edits}

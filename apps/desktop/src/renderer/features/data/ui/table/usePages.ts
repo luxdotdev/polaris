@@ -194,5 +194,17 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
     load(p.rows.length);
   }, [load]);
 
-  return { pages, more };
+  /** The failed page again, after the rows already read; a first page that failed waits for a new key. */
+  const retry = useCallback(() => {
+    const p = shown.current;
+
+    if (p.status !== "failed" || p.rows.length === 0) return;
+    const next: Pages = { ...p, status: "ready", fetching: true, done: false, error: null };
+
+    shown.current = next;
+    setPages(next);
+    load(p.rows.length);
+  }, [load]);
+
+  return { pages, more, retry };
 };
