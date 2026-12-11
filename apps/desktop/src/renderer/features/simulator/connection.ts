@@ -20,6 +20,7 @@ import {
   annexBDecoder,
   avccDecoder,
   canvasPainter,
+  type CanvasSurface,
   type DecoderFailure,
   jpegPainter,
 } from "./video.ts";
@@ -49,7 +50,7 @@ const TICK_MS = 500;
 export interface ConnectionInput {
   readonly transport: SimulatorTransport;
   readonly target: HubTarget;
-  readonly canvas: HTMLCanvasElement;
+  readonly canvas: CanvasSurface;
   readonly status: (status: SimulatorStatus) => void;
   /** Set to skip WebCodecs and use MJPEG (local Hosts only). */
   readonly preferMjpeg?: boolean;

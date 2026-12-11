@@ -15,11 +15,11 @@ export interface Painter {
   readonly reset: () => void;
 }
 
+/** What the painter needs of a canvas. */
+export type CanvasSurface = Pick<HTMLCanvasElement, "getContext" | "width" | "height">;
+
 /** Paints onto `canvas`, resizing its bitmap to each frame's; `resized` hears every change. */
-export const canvasPainter = (
-  canvas: HTMLCanvasElement,
-  resized: (size: Size) => void
-): Painter => {
+export const canvasPainter = (canvas: CanvasSurface, resized: (size: Size) => void): Painter => {
   const context = canvas.getContext("2d", { alpha: false });
   let videoPainted = false;
 
