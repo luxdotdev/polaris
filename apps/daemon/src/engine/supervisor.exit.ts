@@ -10,12 +10,14 @@ export const attachmentLost = Effect.fnUntraced(function* (
   id: SessionId,
   entry: EventSource,
   error: string | null,
-  at: string
+  at: string,
+  onStop: () => void = () => {}
 ) {
   const live = rt.live.get(id);
 
   if (entry.stopping || (entry.session !== undefined && live !== entry)) return;
   entry.stopping = true;
+  onStop();
 
   const ticket =
     live !== undefined && live === entry && live.subagentMode !== undefined

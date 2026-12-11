@@ -128,6 +128,25 @@ describe("AttachmentStore", () => {
     expect(attachment.hostPath.startsWith(join(staging, "_pending", "ws1"))).toBe(true);
   });
 
+  test("a Session id that names _pending never reaches unsessioned attachments", async () => {
+    const { run, staging } = setup();
+    const pending = await run(stage(null, ws, "pending.txt"));
+
+    for (const raw of ["_pending", ".pending", "/pending"]) {
+      const sessionId = SessionId.make(raw);
+      const own = await run(stage(sessionId, ws, "own.txt"));
+      expect(own.hostPath.startsWith(join(staging, "_pending"))).toBe(false);
+      await run(
+        Effect.gen(function* () {
+          yield* (yield* AttachmentStore).onSessionArchived(sessionId);
+        })
+      );
+      expect(existsSync(own.hostPath)).toBe(false);
+    }
+
+    expect(readFileSync(pending.hostPath, "utf8")).toBe("x");
+  });
+
   test("safe file names", () => {
     expect(safeFileName("a/b\\c.txt")).toBe("c.txt");
     expect(safeFileName("..hidden")).toBe("hidden");

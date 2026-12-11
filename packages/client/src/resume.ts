@@ -20,10 +20,19 @@
  * and revalidates. Only the current upstream's Synchronized is replayable.
  * A Snapshot may arrive at any point (e.g. after the cache overflowed and the
  * feed asked for a fresh one), and replaces all prior state.
+ * The feed resumes from `lastSequence` only while it holds a Snapshot: a cursor
+ * gets only the suffix after it, so with no cached base every reopen asks for a
+ * fresh Snapshot, whatever ended the last upstream (ENG-1479).
  *
  * A defect on the upstream (a chunk that fails to decode) ends the feed with
  * that cause for every subscriber, as a non-connection error does; it never
- * resubscribes on its own (ENG-492).
+ * resubscribes on its own (ENG-492). An upstream that ends interrupted (its
+ * connection's scope closed) is a disconnect: the feed resumes after the
+ * reconnect (ENG-1479).
+ *
+ * Subscribing and releasing are serialized, and a release waits for the old
+ * upstream to stop, so at most one upstream runs at a time. A subscriber that
+ * restarts a failed feed sees nothing from before the failure (ENG-1479).
  */
 import {
   HostStreamItem,
@@ -97,13 +106,11 @@ type Message<A, E> = Exit.Exit<A, E>;
 
 class Reopen {
   readonly _tag = "Reopen";
-  constructor(readonly fresh: boolean) {}
 }
 
-/** Where a pump resumes from: the epoch to wait for, a fresh Snapshot, reopens in a row that stalled. */
+/** Where a pump resumes from: the epoch to wait for, and reopens in a row that stalled. */
 interface Resume {
   minEpoch: number;
-  fresh: boolean;
   stalled: number;
 }
 
@@ -122,6 +129,8 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
   const scope = yield* Effect.scope;
   const pubsub = yield* PubSub.unbounded<Message<A, E>>();
   const lock = Semaphore.makeUnsafe(1);
+  // Serializes retain and release, so one upstream runs at a time (ENG-1479).
+  const lifecycle = Semaphore.makeUnsafe(1);
   const maxCached = options.maxCachedEvents ?? 10_000;
 
   let lastSequence: number | null = null;
@@ -152,7 +161,7 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
             if (options.gapless && lastSequence !== null && mark.sequence !== lastSequence + 1) {
               current.item = null;
 
-              return Effect.fail(new Reopen(false));
+              return Effect.fail(new Reopen());
             }
 
             lastSequence = mark.sequence;
@@ -165,7 +174,7 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
                 events = [];
                 current.item = null;
 
-                return Effect.andThen(publish(Exit.succeed(item)), Effect.fail(new Reopen(true)));
+                return Effect.andThen(publish(Exit.succeed(item)), Effect.fail(new Reopen()));
               }
             }
 
@@ -199,7 +208,6 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
     Effect.gen(function* () {
       if (error instanceof Reopen) {
         at.minEpoch = epoch;
-        at.fresh = error.fresh;
         at.stalled = lastSequence !== before ? 0 : at.stalled + 1;
 
         if (at.stalled > 0) yield* Effect.sleep(reopenBackoff(at.stalled));
@@ -217,13 +225,12 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
     });
 
   const run = Effect.gen(function* () {
-    const at: Resume = { minEpoch: 0, fresh: false, stalled: 0 };
+    const at: Resume = { minEpoch: 0, stalled: 0 };
 
     while (true) {
       const live = yield* options.source.next(at.minEpoch);
-      const after: number | null = at.fresh ? null : lastSequence;
+      const after = yield* lock.withPermit(Effect.sync(resumeFrom));
       const before = lastSequence;
-      at.fresh = false;
 
       const current: Readiness<A> = { item: null, signal: live.signal };
       readiness = current;
@@ -246,7 +253,13 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
 
       const found: Result.Result<E | Reopen, Cause.Cause<never>> = Cause.findError(exit.cause);
 
-      // A defect or an interruption from the upstream: no typed error to retry on.
+      // The upstream was interrupted (its connection closed): resume after the reconnect.
+      if (Result.isFailure(found) && Cause.hasInterruptsOnly(found.failure)) {
+        at.minEpoch = live.epoch + 1;
+        continue;
+      }
+
+      // A defect from the upstream: no typed error to retry on.
       if (Result.isFailure(found)) return yield* end(found.failure);
       const fatal = yield* resumes(at, found.success, live.epoch, before);
 
@@ -254,46 +267,24 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
     }
   });
 
-  const retain = Effect.suspend(() => {
-    refCount++;
+  /** The cursor to open from: none until a Snapshot is cached, so the stream starts with one. */
+  const resumeFrom = (): number | null => (snapshot === null ? null : lastSequence);
 
-    if (upstream === null) {
-      if (failure !== null) {
-        failure = null;
-        lastSequence = null;
-        snapshot = null;
-        events = [];
-      }
+  /** A failed feed with no upstream restarts empty: nothing from before the failure is replayed. */
+  const resetIfFailed = () => {
+    if (upstream !== null || failure === null) return;
+    failure = null;
+    lastSequence = null;
+    snapshot = null;
+    events = [];
+  };
 
-      return Effect.map(Effect.forkIn(run, scope), (fiber) => {
-        upstream = fiber;
-        fiber.addObserver(() => {
-          if (upstream === fiber) upstream = null;
-        });
-      });
-    }
-
-    return Effect.void;
-  });
-
-  const release = Effect.suspend(() => {
-    refCount--;
-
-    if (refCount === 0 && upstream !== null) {
-      const fiber = upstream;
-      upstream = null;
-      readiness = null;
-
-      return Fiber.interrupt(fiber);
-    }
-
-    return Effect.void;
-  });
-
-  const stream: Stream.Stream<A, E> = Stream.unwrap(
+  /** Joins the feed: the cache and a subscription taken together, then the upstream started if idle. */
+  const retain = lifecycle.withPermit(
     Effect.gen(function* () {
-      const { subscription, replay, failed } = yield* lock.withPermit(
+      const joined = yield* lock.withPermit(
         Effect.gen(function* () {
+          resetIfFailed();
           const subscription = yield* PubSub.subscribe(pubsub);
           const replay: Array<A> = [];
 
@@ -306,7 +297,40 @@ export const openFeed = Effect.fnUntraced(function* <C, A, E>(
         })
       );
 
-      yield* Effect.acquireRelease(retain, () => release);
+      refCount++;
+
+      if (upstream === null) {
+        const fiber = yield* Effect.forkIn(run, scope);
+        upstream = fiber;
+        fiber.addObserver(() => {
+          if (upstream === fiber) upstream = null;
+        });
+      }
+
+      return joined;
+    })
+  );
+
+  /** Leaves the feed; the last one out stops the upstream and waits until it has. */
+  const release = lifecycle.withPermit(
+    Effect.suspend(() => {
+      refCount--;
+
+      if (refCount === 0 && upstream !== null) {
+        const fiber = upstream;
+        upstream = null;
+        readiness = null;
+
+        return Fiber.interrupt(fiber);
+      }
+
+      return Effect.void;
+    })
+  );
+
+  const stream: Stream.Stream<A, E> = Stream.unwrap(
+    Effect.gen(function* () {
+      const { subscription, replay, failed } = yield* Effect.acquireRelease(retain, () => release);
 
       const live = Stream.fromSubscription(subscription).pipe(
         Stream.mapEffect((message) => message)

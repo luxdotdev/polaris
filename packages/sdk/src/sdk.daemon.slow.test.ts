@@ -84,11 +84,13 @@ describe.each(["socket", "gateway"] as const)(
   "an Extension with every Grant, over the %s",
   (via) => {
     let polaris: PolarisClient;
+    let pairing: string;
     let workspaceId: string;
 
     beforeAll(async () => {
       workspaceId = await daemon.registerWorkspace();
-      polaris = await client(await daemon.pair("Full", ["read", "approve", "turn", "start"], via));
+      pairing = await daemon.pair("Full", ["read", "approve", "turn", "start"], via);
+      polaris = await client(pairing);
     }, 30_000);
 
     test("sees the Host's Workspaces", async () => {
@@ -126,14 +128,62 @@ describe.each(["socket", "gateway"] as const)(
 
       expect(first.turns.map((t) => t.turn.prompt)).toEqual([APPROVAL_PROMPT]);
 
-      await polaris.sendTurn(daemon.hostId, sessionId, "and again");
+      const commandId = `resend-${via}`;
 
-      const second = await until(
+      await polaris.sendTurn(daemon.hostId, sessionId, "and again", { commandId });
+
+      await until(
         polaris.subscribeSession(daemon.hostId, sessionId),
         (v: SessionView) => v.turns.length === 2 && v.session.state === "idle"
       );
 
-      expect(second.turns.map((t) => t.turn.prompt)).toEqual([APPROVAL_PROMPT, "and again"]);
+      // A resend after a lost reply carries the same commandId: the Host applies it once.
+      await polaris.sendTurn(daemon.hostId, sessionId, "and again", { commandId });
+      await polaris.sendTurn(daemon.hostId, sessionId, "and once more");
+
+      const third = await until(
+        polaris.subscribeSession(daemon.hostId, sessionId),
+        (v: SessionView) => v.turns.length >= 3 && v.session.state === "idle"
+      );
+
+      expect(third.turns.map((t) => t.turn.prompt)).toEqual([
+        APPROVAL_PROMPT,
+        "and again",
+        "and once more",
+      ]);
+    }, 60_000);
+
+    test("one sendTurn Effect run twice without a commandId sends two Turns", async () => {
+      const sessionId = await polaris.startSession(daemon.hostId, {
+        workspaceId,
+        harness: "claude",
+        prompt: "hello",
+      });
+
+      const idle = (count: number) =>
+        until(
+          polaris.subscribeSession(daemon.hostId, sessionId),
+          (v: SessionView) => v.turns.length === count && v.session.state === "idle"
+        );
+
+      await idle(1);
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.flatMap(openPolaris({ pairings: [pairing], clientName: "sdk-tests" }), (p) => {
+            const send = p.sendTurn(daemon.hostId, sessionId, "same effect");
+
+            return Effect.andThen(
+              send,
+              Effect.promise(() => idle(2))
+            ).pipe(Effect.andThen(send));
+          })
+        )
+      );
+
+      const view = await idle(3);
+
+      expect(view.turns.map((t) => t.turn.prompt)).toEqual(["hello", "same effect", "same effect"]);
     }, 60_000);
 
     test("starts a session in plan mode and sees it planning, not supervised", async () => {

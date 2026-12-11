@@ -239,9 +239,11 @@ export class ClaudeTranslator {
   private turnId: TurnId | null = null;
   /** Message id of the stream currently being delivered, per scope (`""` for the Turn's own). */
   private readonly streamMessageIds = new Map<string, string>();
-  /** How many content blocks of each assistant message id were delivered. */
-  private readonly delivered = new Map<string, number>();
+  /** Per assistant message id: how many blocks were delivered, and which SDK message positions. */
+  private readonly delivered = new Map<string, { count: number; readonly seen: Set<string> }>();
   private readonly tools = new Map<string, OpenTool>();
+  /** Tool calls whose result came: a replayed `tool_use` for one must not reopen it. */
+  private readonly finished = new Set<string>();
   private readonly declined = new Set<string>();
   /** The latest TodoWrite plan of each Turn or Subagent (`planKey`), completed when it ends. */
   private readonly plans = new Map<string, { readonly scope: Scope; readonly item: TurnItem }>();
@@ -328,7 +330,10 @@ export class ClaudeTranslator {
     this.streamMessageIds.delete("");
 
     // A background Subagent may still be delivering blocks.
-    if (this.subagents.size === 0) this.delivered.clear();
+    if (this.subagents.size === 0) {
+      this.delivered.clear();
+      this.finished.clear();
+    }
   }
 
   /** A permission request's Turn, and the Subagent whose call it is once its `tool_use` was seen. */
@@ -365,6 +370,7 @@ export class ClaudeTranslator {
       }
 
       this.tools.delete(id);
+      this.finished.add(id);
 
       if (tool.name === "TodoWrite") continue;
       events.push(
@@ -397,7 +403,7 @@ export class ClaudeTranslator {
         );
       case "assistant":
         return this.withScope(message.parent_tool_use_id, (scope) =>
-          this.onAssistant(scope, message.message)
+          this.onAssistant(scope, message.message, message.uuid)
         );
       case "user":
         // Tool results read their scope from the tool call they answer.
@@ -598,20 +604,30 @@ export class ClaudeTranslator {
     return [ItemCompleted({ ...scoped(scope), item })];
   }
 
-  private onAssistant(scope: Scope, message: SDKAssistantMessage["message"]): HarnessEvent[] {
+  private onAssistant(
+    scope: Scope,
+    message: SDKAssistantMessage["message"],
+    uuid: string | undefined
+  ): HarnessEvent[] {
     const blocks = decodeAssistantContent(message.content);
     const usage = scope.subagentId === null ? this.onMessageUsage(message.usage) : [];
 
     if (Option.isNone(blocks)) return usage;
 
     const messageId = message.id;
+    const delivered = this.delivered.get(messageId) ?? { count: 0, seen: new Set<string>() };
+    this.delivered.set(messageId, delivered);
 
     return blocks.value
-      .flatMap((block) => {
-        // Blocks of one message arrive in order, one or more per SDK message, so the running
-        // count is the block's index: the same id its stream deltas used.
-        const index = this.delivered.get(messageId) ?? 0;
-        this.delivered.set(messageId, index + 1);
+      .flatMap((block, position) => {
+        // Blocks of one message arrive in order, so the running count is the block's index, the id
+        // its stream deltas used. The same SDK message (by uuid) delivered again is dropped.
+        const identity = uuid === undefined ? null : `${uuid}:${position}`;
+
+        if (identity !== null && delivered.seen.has(identity)) return [];
+
+        if (identity !== null) delivered.seen.add(identity);
+        const index = delivered.count++;
 
         return block === null
           ? []
@@ -650,8 +666,10 @@ export class ClaudeTranslator {
   }
 
   private onToolUse(scope: Scope, id: string, name: string, input: ToolPayload): HarnessEvent[] {
-    this.tools.set(id, { name, input, scope });
-    const path = name === "Write" ? toolFields(input).file_path : null;
+    if (this.finished.has(id)) return [];
+    const open = this.tools.get(id);
+    this.tools.set(id, { name, input, scope, previous: open?.previous });
+    const path = name === "Write" && open === undefined ? toolFields(input).file_path : null;
 
     if (path !== null && this.files !== null) {
       const { readPrevious, emit } = this.files;
@@ -694,7 +712,7 @@ export class ClaudeTranslator {
   onPrevious(id: string, previous: Previous): HarnessEvent[] {
     const tool = this.tools.get(id);
 
-    if (tool === undefined || previous === undefined) return [];
+    if (tool === undefined || previous === undefined || !this.live(tool.scope)) return [];
 
     if (previous === toolFields(tool.input).content) return [];
     this.tools.set(id, { ...tool, previous });
@@ -711,6 +729,13 @@ export class ClaudeTranslator {
     });
 
     return [ItemUpdated({ ...scoped(tool.scope), item })];
+  }
+
+  /** Whether a scope still takes items: its Turn is in flight, or its Subagent still runs. */
+  private live(scope: Scope): boolean {
+    return scope.subagentId === null
+      ? this.turnId === scope.turnId
+      : this.subagents.has(scope.subagentId);
   }
 
   /** A Bash call's working tree is being snapshotted (ADR 0117): its changes will follow. */
@@ -757,6 +782,7 @@ export class ClaudeTranslator {
 
     if (!tool) return [];
     this.tools.delete(id);
+    this.finished.add(id);
 
     if (tool.name === "TodoWrite") return [];
 

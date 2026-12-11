@@ -3,7 +3,6 @@ import {
   DataError,
   DataWriteResult,
   QueryLogEntry,
-  scrubCredentials,
   type SessionId,
   type ExecuteDataInput,
   type CommitDataEdits,
@@ -23,6 +22,7 @@ import type { DataPools } from "./pools.ts";
 import { sourceKey, targetKey, targetOf } from "./approvalStore.ts";
 import { DataApprovalRequired, type DataAgentContext } from "./approvalRequired.ts";
 import { knownCredentials } from "./execution.ts";
+import { scrubLogText } from "./writeRedaction.ts";
 import { editStatements } from "./writeEdits.ts";
 import { queryError } from "./execution.ts";
 import { writeEffect, editsEffect, type WritePreview } from "./writeExecution.ts";
@@ -102,7 +102,7 @@ export const writeQueries = Effect.fnUntraced(function* (
       id: `q_${crypto.randomUUID()}`,
       checkout: ctx.checkout,
       source: { id: input.source, name: input.source },
-      sql: scrubCredentials(input.sql).slice(0, 32000),
+      sql: scrubLogText(input.sql).slice(0, 32000),
       state: "running",
       author: ctx.author,
       tool: input.tool ?? "data.edits.commit",
@@ -133,7 +133,7 @@ export const writeQueries = Effect.fnUntraced(function* (
                   ? "unknown"
                   : "failed",
               error: Predicate.hasProperty(error, "message")
-                ? scrubCredentials(String(error.message))
+                ? scrubLogText(String(error.message))
                 : "The write failed.",
             })
       )
@@ -219,7 +219,7 @@ export const writeQueries = Effect.fnUntraced(function* (
         yield* update({
           source: { id: resolved.source.id, name: resolved.source.name },
           target: sourceKey(resolved.source),
-          sql: scrubCredentials(input.sql, known).slice(0, 32000),
+          sql: scrubLogText(input.sql, known).slice(0, 32000),
         });
 
         if (!previous) {
@@ -240,7 +240,7 @@ export const writeQueries = Effect.fnUntraced(function* (
                 id: `${initial.id}:dry-run`,
                 source: { id: resolved.source.id, name: resolved.source.name },
                 target: sourceKey(resolved.source),
-                sql: scrubCredentials(input.sql, known).slice(0, 32000),
+                sql: scrubLogText(input.sql, known).slice(0, 32000),
                 state: "dry-run",
                 rows: preview.affected,
                 elapsedMs: performance.now() - started,
@@ -254,8 +254,8 @@ export const writeQueries = Effect.fnUntraced(function* (
               ? undefined
               : { requestHash: writeRequestHash(input) }),
             queryId: initial.id,
-            sql: scrubCredentials(input.sql, known).slice(0, 32000),
-            reason: scrubCredentials(input.reason, known).slice(0, 4000),
+            sql: scrubLogText(input.sql, known).slice(0, 32000),
+            reason: scrubLogText(input.reason, known).slice(0, 4000),
             params: preview.params ?? [],
             previewed: preview.previewed !== false,
             ...(preview.identity === undefined ? undefined : { identity: preview.identity }),

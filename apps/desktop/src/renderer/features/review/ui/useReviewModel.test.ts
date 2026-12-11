@@ -243,6 +243,7 @@ describe("Viewed on a pull request", () => {
   });
 
   test("a click shows at once and goes to GitHub", async () => {
+    bridge.answerOk("github.files.setViewed", { revision: 1 });
     const hook = render(inputOf({ pullViewed }));
 
     act(() => actions().setViewed("t2:src/serve.ts", true));

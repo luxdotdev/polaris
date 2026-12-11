@@ -8,15 +8,15 @@ export const sceneMapOf = (scene: HTMLElement): SceneMap | null => {
   return isSceneName(kind) ? SCENES[kind] : null;
 };
 
-/** The stage's box (assets.css): the window less the sidebar's `--scene-inset-x` and the bars' `-y`. */
-const inset = (root: CSSStyleDeclaration, name: string) =>
-  Number.parseFloat(root.getPropertyValue(name)) || 0;
+/** The scene's box (assets.css): the window less its `--scene-inset-x` (the sidebar) and `-y` (the bars). */
+const inset = (style: CSSStyleDeclaration, name: string) =>
+  Number.parseFloat(style.getPropertyValue(name)) || 0;
 
-/** Where the art lands, in window coordinates: covering the stage's box from its foot, as assets.css places it. */
-export const windowCover = (map: SceneMap): Cover => {
-  const root = getComputedStyle(document.documentElement);
-  const left = inset(root, "--scene-inset-x");
-  const top = inset(root, "--scene-inset-y");
+/** Where the art lands, in window coordinates: covering the scene's box from its foot, as assets.css places it. */
+export const windowCover = (map: SceneMap, scene: HTMLElement): Cover => {
+  const style = getComputedStyle(scene);
+  const left = inset(style, "--scene-inset-x");
+  const top = inset(style, "--scene-inset-y");
   const at = cover(window.innerWidth - left, window.innerHeight - top, map.width, map.height);
 
   return { scale: at.scale, x: at.x + left, y: at.y + top };
@@ -46,7 +46,7 @@ export const windowArt = (scene: HTMLElement, target: HTMLElement) => {
   const map = sceneMapOf(scene);
 
   if (map === null) return null;
-  const at = windowCover(map);
+  const at = windowCover(map, scene);
   const box = target.getBoundingClientRect();
 
   return {

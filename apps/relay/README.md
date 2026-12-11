@@ -181,7 +181,9 @@ Relay sockets drop: networks change, the relay redeploys, phones sleep. Parties 
   resume) as it does after any dropped connection.
 
 A newer socket that proves the same key replaces the older one, which is closed with `4409`.
-So a Daemon that restarts before its old socket times out takes over at once.
+So a Daemon that restarts before its old socket times out takes over at once. Its linked
+parties hear the replacement as `presence {online: false}` then `presence {online: true}`, so
+they end their sessions with it and start new ones, as after any reconnect.
 
 ## Push
 
@@ -235,7 +237,8 @@ timestamp, state, alert}}`:
 - routine updates at most once every 5 s per token (APNs priority 5);
 - a slice with `alert` (a new Needs You) at once, with the alert, spending the host's wake budget;
   over it, the slice goes as routine;
-- past six hosts, those with `active` (work or Needs You) are kept;
+- past six hosts, the alerting host's slice is kept first, then those with `active` (work or
+  Needs You), so an alert is never crowded out; the kept slices still go ordered by host address;
 - a host's slice goes when it stops listing the device in `peers`, sends `slice: null`, or its
   socket has been gone `POLARIS_RELAY_LIVE_HOST_GONE_MS` (a sleeping host stops saying "working");
 - APNs' `unregistered` ends the activity: every host with a slice in it hears

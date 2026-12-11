@@ -21,8 +21,18 @@ import { readGroup, writeGroup, subscribeSettings, storeForLegacy } from "../set
  * holds a few chunks in memory whatever the size, and at most `maxBytes`.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
   Attachment,
   AttachmentCleanup,
@@ -108,6 +118,8 @@ type Meta = typeof Meta.Type;
 
 const decodeMeta = Schema.decodeUnknownSync(Schema.fromJsonString(Meta));
 
+const MAX_NAME_LENGTH = 120;
+
 const hasErrnoCode = Schema.is(Schema.Struct({ code: Schema.String }));
 
 /**
@@ -127,17 +139,56 @@ export const safeFileName = (name: string): string => {
     .replace(/^[.\s]+/, "")
     .trim();
 
-  if (safe.length > 120) {
+  if (safe.length > MAX_NAME_LENGTH) {
     const dot = safe.lastIndexOf(".");
     const ext = dot > 0 && safe.length - dot <= 16 ? safe.slice(dot) : "";
-    safe = safe.slice(0, 120 - ext.length) + ext;
+    // Cut by code point so a surrogate pair is never split, then trim what the cut exposed.
+    safe = (
+      takeCodeUnits(safe.slice(0, safe.length - ext.length), MAX_NAME_LENGTH - ext.length) + ext
+    ).trimEnd();
   }
 
   return safe === "" ? "attachment" : safe;
 };
 
-/** A single path segment derived from an id (ids are opaque strings). */
+/** The longest prefix of `s` made of whole code points and at most `max` UTF-16 code units. */
+const takeCodeUnits = (s: string, max: number): string => {
+  let out = "";
+
+  for (const c of s) {
+    if (out.length + c.length > max) break;
+    out += c;
+  }
+
+  return out;
+};
+
+/**
+ * A single path segment derived from an id (ids are opaque strings), one-to-one:
+ * `[A-Za-z0-9._-]` stay, anything else (and a leading dot or `_`) becomes `%XX` per UTF-8 byte.
+ * Leading `_` names (like `_pending`) stay reserved for the store's own folders.
+ */
 const segment = (id: string): string => {
+  if (id === "") return "%";
+
+  let out = "";
+
+  for (const c of id) {
+    const keep = /^[A-Za-z0-9-]$/.test(c) || ((c === "." || c === "_") && out !== "");
+
+    out += keep
+      ? c
+      : Array.from(
+          new TextEncoder().encode(c),
+          (b) => `%${b.toString(16).toUpperCase().padStart(2, "0")}`
+        ).join("");
+  }
+
+  return out;
+};
+
+/** The segment before ENG-1467, which mapped distinct ids to one folder; still read on archive. */
+const legacySegment = (id: string): string => {
   const safe = id.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_");
 
   return safe === "" ? "_" : safe;
@@ -276,6 +327,21 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
     const policyFor = (workspaceId: string): CleanupPolicy =>
       settings.workspaces[workspaceId] ?? settings.default;
 
+    /** Attachment directories whose `stage` has not finished; cleanup leaves them alone. */
+    const inFlight = new Set<string>();
+
+    let dirLock: Promise<unknown> = Promise.resolve();
+
+    /** Runs `f` alone among creating attachment directories and pruning their empty owners. */
+    const withDirLock = <A>(f: () => Promise<A>): Promise<A> => {
+      const next = dirLock.then(f);
+      dirLock = next.catch(function ignoreDirLockFailure() {});
+
+      return next;
+    };
+
+    const settled = (dirs: ReadonlyArray<string>) => dirs.filter((dir) => !inFlight.has(dir));
+
     /** Directory of every staged attachment (`…/<attachment id>`), by owner directory. */
     const attachmentDirs = async (): Promise<Array<string>> => {
       const owners = await listDirs(root);
@@ -289,7 +355,7 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
         }
       }
 
-      return dirs;
+      return settled(dirs);
     };
 
     const readMeta = async (dir: string): Promise<Meta | null> => {
@@ -313,15 +379,43 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
     };
 
     /** Removes an attachment directory and its owner directories once empty. */
-    const removeAttachmentDir = async (dir: string) => {
-      await rm(dir, { recursive: true, force: true });
-      let parent = join(dir, "..");
+    /** Removals under way; a second removal of the same folder joins the first. */
+    const removing = new Map<string, Promise<void>>();
 
-      while (parent.startsWith(root) && parent !== root) {
-        if ((await readdir(parent).catch(() => ["x"])).length > 0) break;
-        await rm(parent, { recursive: true, force: true });
-        parent = join(parent, "..");
-      }
+    const removeAttachmentDir = (dir: string): Promise<void> => {
+      const pending = removing.get(dir);
+
+      if (pending !== undefined) return pending;
+
+      const removal = removeAndPrune(dir).finally(function forgetRemoval() {
+        removing.delete(dir);
+      });
+
+      removing.set(dir, removal);
+
+      return removal;
+    };
+
+    const removeAndPrune = async (dir: string) => {
+      await rm(dir, { recursive: true, force: true });
+
+      // rmdir refuses a directory that is not empty, and the lock keeps a stage from creating
+      // its directory between the check and the removal.
+      await withDirLock(async () => {
+        for (let parent = join(dir, ".."); parent.startsWith(root) && parent !== root;) {
+          const removed = await rmdir(parent).then(
+            function removedEmptyOwner() {
+              return true;
+            },
+            function ownerNotEmpty() {
+              return false;
+            }
+          );
+
+          if (!removed) return;
+          parent = join(parent, "..");
+        }
+      });
     };
 
     const stage = Effect.fn("AttachmentStore.stage")(function* (input: {
@@ -348,45 +442,51 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
         return yield* tooLarge(input.name);
       }
 
-      const size = yield* Effect.gen(function* () {
+      inFlight.add(dir);
+
+      return yield* Effect.gen(function* () {
+        const size = yield* Effect.gen(function* () {
+          yield* Effect.tryPromise({
+            try: () => withDirLock(() => mkdir(dir, { recursive: true, mode: 0o700 })),
+            catch: failed,
+          });
+
+          const written =
+            content instanceof Uint8Array
+              ? yield* Effect.tryPromise({
+                  try: () => writeFile(partial, content, { mode: 0o600, flag: "wx" }),
+                  catch: failed,
+                }).pipe(Effect.as(content.byteLength))
+              : yield* writeChunks(partial, input.name, content);
+
+          yield* Effect.tryPromise({ try: () => rename(partial, hostPath), catch: failed });
+
+          return written;
+        }).pipe(
+          Effect.onError(() => Effect.promise(() => removeAttachmentDir(dir).catch(() => {})))
+        );
+
+        const dimensions = input.mimeType.startsWith("image/") ? yield* sizeOf(hostPath) : null;
+
+        const meta: Meta = {
+          id,
+          name: input.name,
+          mimeType: input.mimeType,
+          size,
+          hostPath,
+          sessionId: input.sessionId,
+          workspaceId: input.workspaceId,
+          stagedAt: now(),
+          ...dimensions,
+        };
+
         yield* Effect.tryPromise({
-          try: () => mkdir(dir, { recursive: true, mode: 0o700 }),
+          try: () => writeFile(join(dir, META_FILE), JSON.stringify(meta)),
           catch: failed,
         });
 
-        const written =
-          content instanceof Uint8Array
-            ? yield* Effect.tryPromise({
-                try: () => writeFile(partial, content, { mode: 0o600, flag: "wx" }),
-                catch: failed,
-              }).pipe(Effect.as(content.byteLength))
-            : yield* writeChunks(partial, input.name, content);
-
-        yield* Effect.tryPromise({ try: () => rename(partial, hostPath), catch: failed });
-
-        return written;
-      }).pipe(Effect.onError(() => Effect.promise(() => removeAttachmentDir(dir).catch(() => {}))));
-
-      const dimensions = input.mimeType.startsWith("image/") ? yield* sizeOf(hostPath) : null;
-
-      const meta: Meta = {
-        id,
-        name: input.name,
-        mimeType: input.mimeType,
-        size,
-        hostPath,
-        sessionId: input.sessionId,
-        workspaceId: input.workspaceId,
-        stagedAt: now(),
-        ...dimensions,
-      };
-
-      yield* Effect.tryPromise({
-        try: () => writeFile(join(dir, META_FILE), JSON.stringify(meta)),
-        catch: failed,
-      });
-
-      return toAttachment(meta);
+        return toAttachment(meta);
+      }).pipe(Effect.ensuring(Effect.sync(() => inFlight.delete(dir))));
     });
 
     const get = Effect.fn("AttachmentStore.get")(function* (ids: ReadonlyArray<AttachmentId>) {
@@ -413,11 +513,18 @@ export const makeAttachmentStore = (options: AttachmentStoreOptions = {}) =>
       yield* Effect.tryPromise({
         try: async () => {
           const owner = join(root, segment(sessionId));
+          const legacy = join(root, legacySegment(sessionId));
+          const reserved = legacy === join(root, PENDING_DIR);
 
-          for (const dir of await listDirs(owner)) {
+          // A folder may hold another id's attachments (the legacy name was shared), so match the id.
+          for (const dir of settled([
+            ...(await listDirs(owner)),
+            ...(legacy === owner || reserved ? [] : await listDirs(legacy)),
+          ])) {
             const meta = await readMeta(dir);
+            const ours = meta === null ? dirname(dir) === owner : meta.sessionId === sessionId;
 
-            if (meta === null || policyFor(meta.workspaceId).kind === "on-archive") {
+            if (ours && (meta === null || policyFor(meta.workspaceId).kind === "on-archive")) {
               await removeAttachmentDir(dir);
             }
           }

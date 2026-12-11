@@ -155,6 +155,14 @@ export const threadInput = (thread: NewThread, reviewId: string): Json => {
   };
 };
 
+/** One file's Viewed clicks while any is unacked; `sent` is the last click a sent mark covers. */
+interface ViewedBurst {
+  clicks: number;
+  waiting: number;
+  wish: boolean;
+  sent: number;
+}
+
 export interface ReviewsInput {
   readonly client: Client;
   readonly routing: Routing;
@@ -166,8 +174,7 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
   const authors = new Map<string, { readonly author: string | null; readonly viewer: string }>();
   const locks = new Map<number, Semaphore.Semaphore>();
   const lastMutation = new Map<number, number>();
-  const sentViewed = new Map<string, boolean>();
-  const wantViewed = new Map<string, boolean>();
+  const viewedBursts = new Map<string, ViewedBurst>();
 
   const accountFor = (pull: PullRef) =>
     Effect.flatMap(routing.resolve(pull.repo, null), (access) =>
@@ -254,6 +261,7 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
   const dirtyDetails = new Set<string>();
   const details = new Map<string, { readonly pull: PullRef; readonly view: PullDetailView }>();
   const detailLock = Semaphore.makeUnsafe(1);
+  let detailRevision = 0;
 
   const detailKey = (pull: PullRef, accountId: number) =>
     `${accountId}:${repoKey(pull.repo)}#${pull.number}`;
@@ -267,6 +275,9 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
         const cached = details.get(key);
 
         if (!fresh && !dirtyDetails.has(key) && cached !== undefined) return cached.view;
+
+        // Stamped before GitHub is read, so a Viewed ack can tell which fetches came after it.
+        const revision = ++detailRevision;
 
         const data = yield* client.graphql(
           accountId,
@@ -314,7 +325,8 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
         if (view.pendingReview === null) pending.delete(pr.id);
         else pending.set(pr.id, view.pendingReview.id);
 
-        const full = { ...view, ...(yield* fetchOverview(client, accountId, view)) };
+        const overview = yield* fetchOverview(client, accountId, view);
+        const full = { ...view, ...overview, revision };
         dirtyDetails.delete(key);
         details.delete(key);
         details.set(key, { pull, view: full });
@@ -504,31 +516,53 @@ export const newReviews = ({ client, routing, gapMs }: ReviewsInput) => {
         );
     });
 
-  /** Rapid toggles collapse: a queued mark sends only the latest wish, and nothing if it's already sent. */
+  /**
+   * Rapid toggles collapse: a mark sends the latest wish of its file's clicks so far, and acks
+   * every click that came before it started. A click acks only from a mutation issued after it.
+   * Acks with the detail revision reached by then: only a later-stamped detail saw the mark.
+   */
   const setViewed = (input: ViewedMark) =>
     Effect.gen(function* () {
       const key = `${input.pullId}:${input.path}`;
+      const burst = viewedBursts.get(key) ?? { clicks: 0, waiting: 0, wish: input.viewed, sent: 0 };
 
-      wantViewed.set(key, input.viewed);
+      viewedBursts.set(key, burst);
+      burst.clicks += 1;
+      burst.waiting += 1;
+      burst.wish = input.viewed;
 
-      const accountId = yield* accountFor(input.pull);
-      const lock = yield* lockOf(accountId);
+      const click = burst.clicks;
 
-      yield* lock.withPermit(
+      const sendLatest = (accountId: number) =>
         Effect.gen(function* () {
-          const want = wantViewed.get(key) ?? input.viewed;
+          if (burst.sent >= click) return;
 
-          if (sentViewed.get(key) === want) return;
+          const covers = burst.clicks;
+
           yield* paced(
             accountId,
             AnyData,
-            (want ? markViewed : unmarkViewed)({
+            (burst.wish ? markViewed : unmarkViewed)({
               input: { pullRequestId: input.pullId, path: input.path },
             })
           );
-          sentViewed.set(key, want);
-        })
-      );
+          burst.sent = Math.max(burst.sent, covers);
+        });
+
+      const leave = Effect.sync(() => {
+        burst.waiting -= 1;
+
+        if (burst.waiting === 0) viewedBursts.delete(key);
+      });
+
+      yield* Effect.gen(function* () {
+        const accountId = yield* accountFor(input.pull);
+        const lock = yield* lockOf(accountId);
+
+        yield* lock.withPermit(sendLatest(accountId));
+      }).pipe(Effect.ensuring(leave));
+
+      return { revision: detailRevision };
     });
 
   const refreshDetails = Effect.gen(function* () {

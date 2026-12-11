@@ -31,6 +31,11 @@ impl TokenBucket {
 
         true
     }
+
+    /// Whether the bucket would be back at its burst by `now_ms`, as good as a new one.
+    pub fn refilled(&self, now_ms: f64) -> bool {
+        self.tokens + (now_ms - self.last_ms) / 1000.0 * self.per_second >= self.burst
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -148,9 +153,10 @@ impl ConnectionGate {
         self.open = self.open.saturating_sub(1);
     }
 
-    /// Forgets addresses with nothing open, so the map does not grow with every visitor.
-    pub fn sweep(&mut self) {
-        self.ips.retain(|_, state| state.open > 0);
+    /// Forgets addresses with nothing open whose connect bucket has refilled, so the map
+    /// does not grow with every visitor and a sweep never hands back spent connects.
+    pub fn sweep(&mut self, now_ms: f64) {
+        self.ips.retain(|_, state| state.open > 0 || !state.bucket.refilled(now_ms));
     }
 
     pub fn connections(&self) -> usize {
@@ -254,7 +260,7 @@ mod tests {
         gate.release("a");
         assert_eq!(gate.admit("a", 0.0), None);
         gate.release("b");
-        gate.sweep();
+        gate.sweep(0.0);
         assert_eq!(gate.connections(), 2);
     }
 
@@ -324,5 +330,222 @@ mod tests {
         assert!(wakes.take(host, 1_000.0));
         wakes.sweep(3_100.0);
         assert_eq!(wakes.size(), 0);
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use tear_pbt::prelude::*;
+
+    use super::*;
+
+    const IPS: [&str; 2] = ["10.0.0.1", "10.0.0.2"];
+
+    #[derive(Clone, Debug)]
+    enum GateOp {
+        Admit { ip: usize, dt_ms: u16 },
+        ToGateway { ip: usize, key: usize },
+        ReleaseIp { ip: usize },
+        ReleaseGateway { key: usize },
+        Sweep,
+    }
+
+    fn gen_gate_op() -> Gen<GateOp> {
+        let ip = r#gen::usize_range(0..=(IPS.len() - 1));
+        let key = r#gen::usize_range(0..=1);
+        let dt_ms =
+            r#gen::frequency([(4, r#gen::constant(0u16)), (1, r#gen::u16_range(1..=1_000))]);
+
+        r#gen::frequency([
+            (4, r#gen::tuple((ip.clone(), dt_ms)).map(|(ip, dt_ms)| GateOp::Admit { ip, dt_ms })),
+            (
+                3,
+                r#gen::tuple((ip.clone(), key.clone()))
+                    .map(|(ip, key)| GateOp::ToGateway { ip, key }),
+            ),
+            (2, ip.map(|ip| GateOp::ReleaseIp { ip })),
+            (2, key.map(|key| GateOp::ReleaseGateway { key })),
+            (2, r#gen::constant(GateOp::Sweep)),
+        ])
+    }
+
+    fn small_limits() -> GateLimits {
+        GateLimits {
+            max_connections: 6,
+            max_connections_per_ip: 2,
+            connects_per_second_per_ip: 1.0,
+            connect_burst_per_ip: 2.0,
+            gateway_keys: vec![[1; 32], [2; 32]],
+            max_connections_per_gateway: 3,
+        }
+    }
+
+    #[tear_pbt::test]
+    fn gate_open_equals_per_ip_plus_per_gateway_counts() {
+        property(r#gen::vec(gen_gate_op(), 1..=30), |cx, ops| {
+            let limits = small_limits();
+            let mut gate = ConnectionGate::new(limits.clone());
+            let mut now_ms = 0.0f64;
+            let mut ip_open = [0usize; 2];
+            let mut gw_open = [0usize; 2];
+            let mut moved_to_gw = false;
+
+            for op in &ops {
+                match *op {
+                    GateOp::Admit { ip, dt_ms } => {
+                        now_ms += f64::from(dt_ms);
+                        if gate.admit(IPS[ip], now_ms).is_none() {
+                            ip_open[ip] += 1;
+                        }
+                    }
+                    GateOp::ToGateway { ip, key } => {
+                        if gate.to_gateway(IPS[ip], key) {
+                            prop_assert!(
+                                ip_open[ip] > 0,
+                                "to_gateway-requires-ip-socket: ip={ip} key={key}"
+                            );
+                            ip_open[ip] -= 1;
+                            gw_open[key] += 1;
+                            moved_to_gw = true;
+                        }
+                    }
+                    GateOp::ReleaseIp { ip } => {
+                        if ip_open[ip] > 0 {
+                            gate.release(IPS[ip]);
+                            ip_open[ip] -= 1;
+                        }
+                    }
+                    GateOp::ReleaseGateway { key } => {
+                        if gw_open[key] > 0 {
+                            gate.release_gateway(key);
+                            gw_open[key] -= 1;
+                        }
+                    }
+                    GateOp::Sweep => {
+                        gate.sweep(now_ms);
+                    }
+                }
+
+                let actual_ip_sum: usize = gate.ips.values().map(|s| s.open).sum();
+                let actual_gw_sum: usize = gate.gateways.iter().sum();
+                let model_total: usize =
+                    ip_open.iter().sum::<usize>() + gw_open.iter().sum::<usize>();
+
+                prop_assert_eq!(
+                    gate.open,
+                    actual_ip_sum + actual_gw_sum,
+                    "gate-open-equals-ip-plus-gateway"
+                );
+                prop_assert_eq!(gate.open, model_total, "gate-open-equals-model");
+                prop_assert!(gate.open <= limits.max_connections, "within-max-connections");
+
+                for (i, &expected) in ip_open.iter().enumerate() {
+                    let got = gate.ips.get(IPS[i]).map_or(0, |s| s.open);
+                    prop_assert_eq!(got, expected, "ip-open-matches-model: ip={i}");
+                    prop_assert!(got <= limits.max_connections_per_ip, "within-per-ip-cap");
+                }
+
+                for (k, &expected) in gw_open.iter().enumerate() {
+                    prop_assert_eq!(gate.gateways[k], expected, "gw-open-matches-model: key={k}");
+                    prop_assert!(
+                        gate.gateways[k] <= limits.max_connections_per_gateway,
+                        "within-per-gateway-cap"
+                    );
+                }
+            }
+
+            cx.collect(if moved_to_gw { "used-gateway" } else { "ip-only" });
+        })
+        .failure_dir("none")
+        .check();
+    }
+
+    // Regression: limits-sweep-resets-connect-bucket (ENG-1463). Replay it with
+    // PBT_REPLAY=tpbt1_VFBCVAEAV_CBjLw3SIATAAEAAAUAAAIAAAIAAQIAAQUAAAIAAAIAAQIABAUAAQIAAAUAAAIAAAIAAQIAAAUAAAIAAAIAAAIAEwAAEwEAEwIABAMBAwQCAgMDAQIEBAMFAwQGAgIIAgMJAQIKBAMLAwQMAgMNAQIOBAMPAwQQAgMRAYVpWEU
+    #[tear_pbt::test]
+    fn gate_connect_rate_bucket_survives_gateway_promotion_and_sweep() {
+        property(r#gen::vec(gen_gate_op(), 1..=30), |_cx, ops| {
+            let limits = small_limits();
+            let mut gate = ConnectionGate::new(limits.clone());
+            let mut now_ms = 0.0f64;
+            let mut ip_open = [0usize; 2];
+            let mut gw_open = [0usize; 2];
+            // Independent per-IP connect-rate oracle that is never reset early by sweep.
+            let mut oracle: [Option<TokenBucket>; 2] = [None, None];
+
+            for op in &ops {
+                match *op {
+                    GateOp::Admit { ip, dt_ms } => {
+                        now_ms += f64::from(dt_ms);
+                        let total_open: usize =
+                            ip_open.iter().sum::<usize>() + gw_open.iter().sum::<usize>();
+                        let pre_blocked = total_open >= limits.max_connections
+                            || ip_open[ip] >= limits.max_connections_per_ip;
+
+                        let refusal = gate.admit(IPS[ip], now_ms);
+                        if !pre_blocked {
+                            let bucket = oracle[ip].get_or_insert_with(|| {
+                                TokenBucket::new(
+                                    limits.connects_per_second_per_ip,
+                                    limits.connect_burst_per_ip,
+                                    now_ms,
+                                )
+                            });
+                            let oracle_allowed = bucket.take(1.0, now_ms);
+                            prop_assert_eq!(
+                                refusal.is_none(),
+                                oracle_allowed,
+                                "connect-rate-preserved-across-sweep: ip={} now_ms={now_ms} refusal={refusal:?} oracle_allowed={oracle_allowed}",
+                                IPS[ip]
+                            );
+                        }
+                        if refusal.is_none() {
+                            ip_open[ip] += 1;
+                        }
+                    }
+                    GateOp::ToGateway { ip, key } => {
+                        if gate.to_gateway(IPS[ip], key) {
+                            ip_open[ip] -= 1;
+                            gw_open[key] += 1;
+                        }
+                    }
+                    GateOp::ReleaseIp { ip } => {
+                        if ip_open[ip] > 0 {
+                            gate.release(IPS[ip]);
+                            ip_open[ip] -= 1;
+                        }
+                    }
+                    GateOp::ReleaseGateway { key } => {
+                        if gw_open[key] > 0 {
+                            gate.release_gateway(key);
+                            gw_open[key] -= 1;
+                        }
+                    }
+                    GateOp::Sweep => {
+                        gate.sweep(now_ms);
+                    }
+                }
+            }
+        })
+        .failure_dir("none")
+        .check();
+    }
+
+    // Regression: limits-sweep-resets-connect-bucket (ENG-1463).
+    #[test]
+    fn a_sweep_after_gateway_promotion_keeps_the_address_connect_bucket() {
+        let mut gate = ConnectionGate::new(small_limits());
+        assert_eq!(gate.admit("10.0.0.1", 0.0), None);
+        assert!(gate.to_gateway("10.0.0.1", 0));
+        // Every socket of 10.0.0.1 is under key 0 now; its bucket still has one token spent.
+        gate.sweep(0.0);
+        assert_eq!(gate.admit("10.0.0.1", 0.0), None);
+        assert_eq!(gate.admit("10.0.0.1", 0.0), Some(Refusal::ConnectingTooFast));
+        gate.release("10.0.0.1");
+        // Once the bucket has refilled (2 tokens at 1/s), the address is forgotten.
+        gate.sweep(1_999.0);
+        assert!(gate.ips.contains_key("10.0.0.1"));
+        gate.sweep(2_000.0);
+        assert!(!gate.ips.contains_key("10.0.0.1"));
     }
 }

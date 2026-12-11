@@ -1,6 +1,7 @@
 /** The send engine: prepare, gate an agent's Send, transmit, record the root Span and the Send Log. */
 import { isWriteMethod, type Send, type SendLookup } from "@polaris/protocol";
 import { Effect, Layer, Match, PubSub, Stream } from "effect";
+import { liveRedaction } from "../secrets/liveRedaction.ts";
 import { TraceSessions } from "../traces/sessionsService.ts";
 import { TraceStore } from "../traces/storeService.ts";
 import { prepare, type PreparedRequest } from "./prepare.ts";
@@ -45,7 +46,7 @@ const pending = (
     write: isWriteMethod(prepared.request.method),
     origin,
     url: mask.url(prepared.request.url),
-    path: mask.text(path),
+    path: mask.path(path),
     variables: prepared.variables,
     ...(prepared.bodyFile === undefined ? undefined : { bodyFile: prepared.bodyFile }),
     by,
@@ -214,7 +215,7 @@ export const requestSendsLayerAt = (filename: string, options: RequestSendsOptio
           prepare(input.checkout, input.target, input.environment, options)
         ).pipe(Effect.flatMap(Effect.fromResult));
 
-        const mask = masker(prepared.secrets);
+        const mask = masker(prepared.secrets, liveRedaction());
 
         if (input.by.kind === "agent") {
           const verdict = yield* runHooks(hooks, pending(input, prepared, mask, input.by));

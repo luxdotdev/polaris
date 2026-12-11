@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { Effect, Exit, SubscriptionRef } from "effect";
 import { testSealer } from "../secure/secure.testing.ts";
@@ -144,6 +152,67 @@ describe("signing in with the device flow", () => {
 
     expect(view.accounts.map((a) => a.login)).toEqual(["hubot"]);
     expect(readdirSync(dirname(h.tokenPath(0)))).toEqual(["2002.bin"]);
+  });
+});
+
+describe("removal that can't delete the tokens (V-238)", () => {
+  test("fails and keeps the account until its sealed tokens are gone", async () => {
+    const h = open();
+    const tokens = dirname(h.tokenPath(1001));
+
+    const failed = await h.run(
+      Effect.gen(function* () {
+        const gh = yield* GitHub;
+
+        yield* signIn(h, "mona");
+        chmodSync(tokens, 0o500);
+
+        const exit = yield* Effect.exit(gh.removeAccount(1001));
+
+        chmodSync(tokens, 0o700);
+
+        return { exit, view: yield* SubscriptionRef.get(gh.accounts) };
+      })
+    );
+
+    expect(Exit.isFailure(failed.exit)).toBe(true);
+    expect(failed.view.accounts.map((a) => a.login)).toEqual(["mona"]);
+    expect(existsSync(h.tokenPath(1001))).toBe(true);
+
+    const view = await h.run(
+      Effect.gen(function* () {
+        const gh = yield* GitHub;
+
+        yield* gh.removeAccount(1001);
+
+        return yield* SubscriptionRef.get(gh.accounts);
+      })
+    );
+
+    expect(view.accounts).toEqual([]);
+    expect(existsSync(h.tokenPath(1001))).toBe(false);
+  });
+
+  test("a sign-in whose account record can't be written leaves no tokens behind", async () => {
+    const h = open();
+
+    // A directory where `accounts.json.part` goes: the record write fails.
+    mkdirSync(join(h.dir, "accounts.json.part"));
+
+    const view = await h.run(
+      Effect.gen(function* () {
+        const gh = yield* GitHub;
+        const started = yield* gh.startSignIn();
+
+        h.fake.approveDevice(started.userCode, "mona");
+        yield* h.advance(5000);
+
+        return yield* until(gh.accounts, (v) => v.signIn?.state === "failed");
+      })
+    );
+
+    expect(view.signIn?.failure).toBe("keychain");
+    expect(existsSync(h.tokenPath(1001))).toBe(false);
   });
 });
 

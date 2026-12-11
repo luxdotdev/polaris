@@ -20,6 +20,8 @@ interface FakeSetup {
   failing: boolean;
   /** Setups wait for this while set. */
   hold: Promise<void> | null;
+  /** What the Host's `names` answers next. */
+  names: ReadonlyArray<string>;
 }
 
 /** Host addresses whose partition setup fails while `failing` holds, recording each route. */
@@ -35,7 +37,7 @@ const setup = (local = false, names: ReadonlyArray<string> = []) => {
   const record = (session: Session, op: string) =>
     applied.set(session, [...(applied.get(session) ?? []), op]);
 
-  const state: FakeSetup = { failing: false, hold: null };
+  const state: FakeSetup = { failing: false, hold: null, names };
 
   hostAddresses = createHostAddresses<never>({
     isLocal: () => local,
@@ -44,7 +46,7 @@ const setup = (local = false, names: ReadonlyArray<string> = []) => {
 
       return Effect.fail(502);
     },
-    names: async () => names,
+    names: async () => state.names,
     run: (effect) => Effect.runFork(effect),
     configure: async (session, route, isHostAddress) => {
       routes.push(route);
@@ -247,6 +249,19 @@ describe("a remote Host's hosts-file loopback names", () => {
       false,
       false,
     ]);
+  });
+
+  test("an older partition passes certificates only for the names its own route sends to the Host (V-240)", async () => {
+    const { hostAddresses, routes, hostNameChecks, state } = setup(false, []);
+    const older = fakeSession();
+    const newer = fakeSession();
+
+    await hostAddresses.configureBrowserSession("rpi", older);
+    state.names = ["myapp.test"];
+    await hostAddresses.configureBrowserSession("rpi", newer);
+
+    expect(routes.map((r) => (r.kind === "remote" ? r.names : null))).toEqual([[], ["myapp.test"]]);
+    expect(hostNameChecks.map((check) => check("myapp.test"))).toEqual([false, true]);
   });
 });
 

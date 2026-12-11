@@ -181,6 +181,12 @@ export const openComposer = (
     current.anchor.side === anchor.side &&
     current.anchor.end === anchor.end;
 
+  // Reopened while it sends: it stays busy, so the same comment can't go twice.
+  const unseeded =
+    seed.text === undefined && seed.findingId === undefined && seed.moving === undefined;
+
+  if (same && current.busy && unseeded) return;
+
   // The diff tints the composer's lines from the selection: keep it on the anchor.
   const selection = surfaceOf(subjectKey).selection;
 

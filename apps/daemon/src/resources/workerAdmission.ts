@@ -1,9 +1,15 @@
 import type { AttemptId, SessionId, DomainEvent } from "@polaris/protocol";
-import { Deferred, Effect, Exit, Option, Scope, Semaphore, Predicate } from "effect";
+import { Deferred, Effect, Exit, Option, Schema, Scope, Semaphore, Predicate } from "effect";
 import type { EventStore } from "../store/EventStore.ts";
 import type { SessionRecord } from "../store/model.ts";
 
 type Store = EventStore["Service"];
+
+/** The admission's owning scope closed before it was published, so it never was. */
+export class WorkerAdmissionClosed extends Schema.TaggedError<WorkerAdmissionClosed>()(
+  "WorkerAdmissionClosed",
+  { sessionId: Schema.String }
+) {}
 
 export interface ResetAdmission {
   readonly attemptId: AttemptId;
@@ -281,15 +287,6 @@ export const registerWorkerAdmission = <E>(
       admissions.set(store, registered);
     }
 
-    registered.set(sessionId, admission);
-    const waiting = registrations.get(store);
-    const registration = waiting?.get(sessionId);
-
-    if (registration !== undefined) {
-      waiting?.delete(sessionId);
-      yield* Deferred.succeed(registration, admission);
-    }
-
     const changed = workerResetEligibilityChanged(store, sessionId);
     const entries = registered;
 
@@ -305,19 +302,41 @@ export const registerWorkerAdmission = <E>(
       )
       .pipe(Effect.andThen(changed));
 
-    yield* Scope.addFinalizer(
-      parent,
-      gate
-        .withPermit(
-          Effect.gen(function* () {
+    // Attached first, then published in one synchronous step that sees any close (ENG-1451).
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* Scope.addFinalizer(
+          parent,
+          Effect.sync(() => {
             closed = true;
 
             if (entries.get(sessionId) === admission) entries.delete(sessionId);
-            yield* clearClosedWorkerAdmission(store, sessionId);
-            yield* release;
-          })
-        )
-        .pipe(Effect.andThen(changed))
+          }).pipe(
+            Effect.andThen(
+              gate.withPermit(
+                clearClosedWorkerAdmission(store, sessionId).pipe(Effect.andThen(release))
+              )
+            ),
+            Effect.andThen(changed)
+          )
+        );
+
+        const published = yield* Effect.sync(() => {
+          if (closed || Predicate.isTagged(parent.state, "Closed")) return false;
+          entries.set(sessionId, admission);
+
+          return true;
+        });
+
+        if (!published) return yield* new WorkerAdmissionClosed({ sessionId });
+        const waiting = registrations.get(store);
+        const registration = waiting?.get(sessionId);
+
+        if (registration !== undefined) {
+          waiting?.delete(sessionId);
+          yield* Deferred.succeed(registration, admission);
+        }
+      })
     );
 
     const observe = (event: DomainEvent) =>
@@ -363,6 +382,13 @@ export const registerWorkerAdmission = <E>(
 
 export const hasWorkerAdmission = (store: Store, sessionId: SessionId) =>
   admissions.get(store)?.has(sessionId) === true;
+
+/** A live admission, not the closed one that fences a failed assignment. */
+export const hasLiveWorkerAdmission = (store: Store, sessionId: SessionId) => {
+  const entry = admissions.get(store)?.get(sessionId);
+
+  return entry !== undefined && entry !== closedAdmission;
+};
 
 export const resetAdmissionOf = (store: Store, sessionId: SessionId) =>
   admissions.get(store)?.get(sessionId)?.resetAdmission() ?? null;

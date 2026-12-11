@@ -1,0 +1,97 @@
+import { afterEach, expect, mock, test } from "bun:test";
+import { existsSync, type PathLike } from "node:fs";
+import * as fs from "node:fs/promises";
+import { join } from "node:path";
+import { type Attachment, SessionId, WorkspaceId } from "@polaris/protocol";
+import { Context, Effect, Exit, Layer, Scope } from "effect";
+import { removeTempDir, tempDir } from "../git/testing.ts";
+import { AttachmentStore } from "../services.ts";
+import { AttachmentMaintenance, AttachmentStoreLive } from "./AttachmentStore.ts";
+
+// Pauses the store right where it has decided an owner folder is empty: after a readdir of it
+// comes back empty, or before an rmdir of it runs.
+let paused: { owner: string; whilePaused: () => Promise<void> } | null = null;
+
+const takePause = (path: PathLike) => {
+  if (paused === null || String(path) !== paused.owner) return null;
+  const { whilePaused } = paused;
+  paused = null;
+
+  return whilePaused;
+};
+
+const real = { ...fs };
+
+await mock.module("node:fs/promises", () => ({
+  ...real,
+  readdir: async (...args: Parameters<typeof fs.readdir>) => {
+    const entries = await real.readdir(...args);
+    const whilePaused = entries.length === 0 ? takePause(args[0]) : null;
+
+    if (whilePaused !== null) await whilePaused();
+
+    return entries;
+  },
+  rmdir: async (...args: Parameters<typeof fs.rmdir>) => {
+    const whilePaused = takePause(args[0]);
+
+    if (whilePaused !== null) await whilePaused();
+
+    return real.rmdir(...args);
+  },
+}));
+
+const cleanup: Array<string> = [];
+
+afterEach(() => {
+  paused = null;
+
+  for (const dir of cleanup.splice(0)) removeTempDir(dir);
+});
+
+const s1 = SessionId.make("ses_1");
+
+const stageInput = (workspaceId: string) => ({
+  sessionId: s1,
+  workspaceId: WorkspaceId.make(workspaceId),
+  name: "doc.txt",
+  mimeType: "text/plain",
+  bytes: new TextEncoder().encode(workspaceId),
+});
+
+test("a stage into a folder survives the removal of that folder's last attachment (ENG-1466)", async () => {
+  const home = tempDir("polaris-attach-prune-");
+  cleanup.push(home);
+  const root = join(home, "staging");
+  const scope = Effect.runSync(Scope.make());
+
+  try {
+    const context = await Effect.runPromise(
+      Layer.buildWithScope(
+        AttachmentStoreLive({ root, settingsPath: join(home, "attachment-settings.json") }),
+        scope
+      )
+    );
+
+    const store = Context.get(context, AttachmentStore);
+    const maintenance = Context.get(context, AttachmentMaintenance);
+    await Effect.runPromise(store.stage(stageInput("ws-old")));
+
+    let staged: Promise<Attachment> | undefined;
+
+    paused = {
+      owner: join(root, s1),
+      whilePaused: async () => {
+        staged = Effect.runPromise(store.stage(stageInput("ws-new")));
+        await Bun.sleep(50);
+      },
+    };
+
+    await Effect.runPromise(maintenance.clearNow({ workspaceId: WorkspaceId.make("ws-old") }));
+    expect(staged, "the removal paused on the empty folder").toBeInstanceOf(Promise);
+
+    expect(existsSync((await staged!).hostPath)).toBe(true);
+  } finally {
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  }
+});

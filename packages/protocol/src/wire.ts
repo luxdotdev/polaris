@@ -472,9 +472,8 @@ export const makeWire = Effect.fnUntraced(function* (
       const breach = sizeBreach(blob, length);
 
       if (breach !== null) return failBlob(frame.blobId, blob, "too-large", breach);
-      // A view into a much larger read buffer would keep all of it alive; copy those.
-      const bytes = frame.bytes.buffer.byteLength > 2 * length ? frame.bytes.slice() : frame.bytes;
-      blob.parts.push(bytes);
+      // The FrameDecoder hands over bytes it owns, never a view into the transport's chunk.
+      blob.parts.push(frame.bytes);
       blob.size += length;
       blob.received += length;
       bufferedBytes += length;
@@ -655,14 +654,17 @@ export const makeWire = Effect.fnUntraced(function* (
     const now = Date.now();
 
     for (const [blobId, blob] of inBlobs) {
+      const unrun = blob.claimed === "stream" && !blob.started;
+
       if (blob.status === "receiving" && blob.idleTimeout && now - blob.touched > idleTimeout) {
         failBlob(blobId, blob, "timeout", `no progress for ${idleTimeout}ms`);
       } else if (
-        (!blob.claimed || (blob.claimed === "stream" && !blob.started)) &&
-        blob.status !== "receiving" &&
+        (unrun || (!blob.claimed && blob.status !== "receiving")) &&
         now - blob.touched > unclaimedTtl
       ) {
-        // Unclaimed, or a stream claim whose Stream was never run: an eager claim must not pin it.
+        // Unclaimed, or a stream claim never run (long-lived ones too, still receiving): an eager
+        // claim must not pin it. A Stream run later fails `closed`; later frames start a new entry.
+        failBlob(blobId, blob, "closed", "the stream was never read");
         inBlobs.delete(blobId);
         release(blob);
       }

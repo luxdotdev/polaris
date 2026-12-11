@@ -8,7 +8,9 @@ import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { BasicTracerProvider, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { RequestTarget, SEND_BODY_CAP_BYTES, TurnId, type RequestsError } from "@polaris/protocol";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
+import { tempDir } from "../platform/tempDir.testing.ts";
+import { sessionSecretFiles } from "../secrets/sessionFiles.ts";
 import { TEST_SESSION, withTraceFixture, type TraceFixture } from "../traces/testing.ts";
 import { MASK } from "./format/index.ts";
 import { closedPort, withSends, withServer } from "./sends.testing.ts";
@@ -301,5 +303,46 @@ test("a pre-send hook can deny an agent's Send; a user's Send never reaches it",
           expect(hits).toBe(1);
           expect(seen).toEqual([`agent GET ${base}`]);
         })
+    );
+  }));
+
+test("a live Secret Request value is masked in the Send Log's URL, headers and bodies (V-279)", () =>
+  withTraceFixture(async (f) => {
+    const live = "Zq7-hunter-Value9";
+
+    await withServer(
+      async (request) => new Response(`{"echo":"${await request.text()}"}`),
+      (base) =>
+        Effect.runPromise(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const files = yield* sessionSecretFiles(tempDir("send-live-"));
+              yield* files.write(TEST_SESSION, files.reserve(TEST_SESSION), Redacted.make(live));
+
+              yield* Effect.promise(() =>
+                withSends(f, async (sends) => {
+                  const send = await Effect.runPromise(
+                    sends.send({
+                      checkout: f.root,
+                      target: RequestTarget.cases.Inline.make({
+                        request: {
+                          method: "POST",
+                          url: `${base}/check?q=${live}`,
+                          headers: [{ name: "X-Workspace", value: live }],
+                          body: live,
+                        },
+                      }),
+                      by: user,
+                    })
+                  );
+
+                  expect(send.outcome).toBe("ok");
+                  expect(JSON.stringify(send)).not.toContain("hunter");
+                  expect(send.url).toContain("[secret]");
+                })
+              );
+            })
+          )
+        )
     );
   }));

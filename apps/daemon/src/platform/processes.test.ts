@@ -5,6 +5,7 @@ import {
   normalizeWindowsEnv,
   ownProcessGroup,
   shellCommand,
+  tarProgram,
   taskkillArgv,
 } from "./processes.ts";
 import { childProcesses } from "./windowsNative.ts";
@@ -48,6 +49,12 @@ describe("the Windows environment", () => {
     expect(taskkillArgv(42, { SystemRoot: "D:\\Win" })[0]).toMatch(
       /^D:\\Win[\\/]System32[\\/]taskkill\.exe$/
     );
+  });
+
+  test("Windows unpacks with its own tar, whatever tar is first on PATH", () => {
+    const env = { SystemRoot: "D:\\Win", Path: "C:\\Program Files\\Git\\usr\\bin" };
+
+    expect(tarProgram("win32", env)).toMatch(/^D:\\Win[\\/]System32[\\/]tar\.exe$/);
   });
 });
 

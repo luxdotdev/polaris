@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect } from "bun:test";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
@@ -8,7 +8,7 @@ import {
   verifyIntegrity,
 } from "../../apps/daemon/src/languages/catalog/verification";
 import { deliverNotices } from "./deliver-notices";
-import { expectFullDelivery, lightArtifacts } from "./deliver-notices.testing";
+import { expectFullDelivery, lightArtifacts, posixTest } from "./deliver-notices.testing";
 
 const artifact = catalog.tools.find((tool) => tool.id === "phpactor")!.artifacts[0]!;
 
@@ -18,31 +18,34 @@ const manifest = Schema.decodeUnknownSync(Schema.fromJsonString(AuditManifest))(
   manifestBytes.toString()
 );
 
-test("offline delivery retains every pinned Phpactor notice without granting readiness", () => {
-  const root = mkdtempSync(join("/tmp", "k2-delivery-"));
+posixTest(
+  "offline delivery retains every pinned Phpactor notice without granting readiness",
+  () => {
+    const root = mkdtempSync(join("/tmp", "k2-delivery-"));
 
-  try {
-    const destination = join(root, "staged");
-    const paths = deliverNotices({ artifact, sourceRoot: import.meta.dir, destination });
-    expect(paths).toHaveLength(manifest.notices.length);
+    try {
+      const destination = join(root, "staged");
+      const paths = deliverNotices({ artifact, sourceRoot: import.meta.dir, destination });
+      expect(paths).toHaveLength(manifest.notices.length);
 
-    for (const notice of manifest.notices)
-      expect(verifyIntegrity(readFileSync(join(destination, notice.path)), notice.integrity)).toBe(
-        true
+      for (const notice of manifest.notices)
+        expect(
+          verifyIntegrity(readFileSync(join(destination, notice.path)), notice.integrity)
+        ).toBe(true);
+      expect(
+        verifyIntegrity(readFileSync(join(destination, "audit-manifest.json")), artifact.auditRoot!)
+      ).toBe(true);
+      expect(artifact.audit).toBe("verified");
+      expect(readFileSync(join(destination, "delivery.json"), "utf8")).toContain(
+        "no installation or activation approval"
       );
-    expect(
-      verifyIntegrity(readFileSync(join(destination, "audit-manifest.json")), artifact.auditRoot!)
-    ).toBe(true);
-    expect(artifact.audit).toBe("verified");
-    expect(readFileSync(join(destination, "delivery.json"), "utf8")).toContain(
-      "no installation or activation approval"
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
-});
+);
 
-test("missing or corrupt required notice bytes stop delivery before staging", () => {
+posixTest("missing or corrupt required notice bytes stop delivery before staging", () => {
   const root = mkdtempSync(join("/tmp", "k2-delivery-fault-"));
 
   try {
@@ -68,7 +71,7 @@ test("missing or corrupt required notice bytes stop delivery before staging", ()
   }
 });
 
-test("delivery rejects a preexisting staging directory or symbolic link", () => {
+posixTest("delivery rejects a preexisting staging directory or symbolic link", () => {
   const root = mkdtempSync(join("/tmp", "k2-delivery-link-"));
 
   try {
@@ -83,6 +86,7 @@ test("delivery rejects a preexisting staging directory or symbolic link", () => 
 });
 
 for (const candidate of lightArtifacts) {
-  test(`offline notice delivery covers ${candidate.id} without activation`, () =>
-    expectFullDelivery(candidate));
+  posixTest(`offline notice delivery covers ${candidate.id} without activation`, () =>
+    expectFullDelivery(candidate)
+  );
 }

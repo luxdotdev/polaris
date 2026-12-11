@@ -8,28 +8,98 @@ import {
   type SendAuthor,
   type SendOutcome,
 } from "@polaris/protocol";
+import { Option, Schema } from "effect";
+import { pendingTail, redactDeep, type TextRedaction } from "../secrets/redaction.ts";
+import { redactViews, type ViewMatchers } from "../secrets/textViews.ts";
 import { redactText, redactUrls, sensitive } from "../traces/redact.ts";
-import { MASK, maskSecrets } from "./format/index.ts";
+import { MASK } from "./format/index.ts";
+import { maskDecoded } from "./decodedRuns.ts";
+import { scrubBody, scrubPath } from "./scrub.ts";
+import { base64Forms, enumeratedForms, secretPatterns } from "./secretForms.ts";
 import type { WireResponse } from "./transmit.ts";
 
 export interface Masker {
   readonly text: (text: string) => string;
   readonly url: (url: string) => string;
   readonly headers: (headers: ReadonlyArray<HttpHeader>) => HttpHeader[];
+  /** A URL path, with segments that look like credentials replaced. */
+  readonly path: (path: string) => string;
+  /** A body: its text masked, and, when it is JSON, its decoded strings too. */
+  readonly body: (body: string) => string;
+  /** A body cut at the cap: masked, and a tail that may begin a secret masked too. */
+  readonly truncatedBody: (body: string) => string;
 }
 
-/** Resolved secrets become the mask; then the trace redactor's URL and header-name rules run. */
-export const masker = (secrets: ReadonlyArray<string>): Masker => {
-  const text = (value: string) => maskSecrets(value, secrets);
+const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+const NOTHING: ViewMatchers = { pattern: /(?!)/g, holdsSecret: () => false };
+
+/**
+ * Resolved secrets become the mask, also when quoted, escaped or dumped; then `live` (the Host's
+ * live Secret Request values) and the trace redactor's URL and header-name rules run.
+ */
+export const masker = (
+  secrets: ReadonlyArray<string>,
+  live: TextRedaction | null = null
+): Masker => {
+  const patterns = secretPatterns(secrets);
+
+  const replaced = (value: string) =>
+    patterns.reduce((out, pattern) => out.replace(pattern, MASK), value);
+
+  const holdsSecret = (decoded: string) => patterns.some((pattern) => decoded.search(pattern) >= 0);
+
+  const views: ViewMatchers = {
+    pattern: new RegExp(patterns.map((pattern) => pattern.source).join("|") || "(?!)", "g"),
+    holdsSecret,
+  };
+
+  const own = (value: string) =>
+    patterns.length === 0
+      ? value
+      : redactViews(maskDecoded(replaced(value), holdsSecret, MASK), views, NOTHING, MASK);
+
+  const text = (value: string) => (live === null ? own(value) : live.text(own(value)));
+
+  const body = (value: string) => {
+    const masked = text(value);
+
+    return parseJson(masked).pipe(
+      Option.map((parsed) => {
+        const deep = redactDeep(parsed, text);
+
+        return JSON.stringify(deep) === JSON.stringify(parsed) ? masked : JSON.stringify(deep);
+      }),
+      Option.getOrElse(() => masked),
+      scrubBody
+    );
+  };
+
+  const forms = [
+    ...new Set([
+      ...secrets.flatMap((s) => [...enumeratedForms(s), ...base64Forms(s)]),
+      ...(live?.forms ?? []),
+    ]),
+  ];
+
+  const truncatedBody = (value: string) => {
+    const masked = body(value);
+    const tail = pendingTail(masked, forms);
+
+    return tail === 0 ? masked : `${masked.slice(0, masked.length - tail)}${MASK}`;
+  };
 
   return {
     text,
-    url: (url) => redactUrls(text(url)),
+    truncatedBody,
+    url: (url) => redactUrls(scrubPath(text(url))),
+    path: (path) => scrubPath(text(path)),
     headers: (headers) =>
       headers.map(({ name, value }) => ({
-        name,
-        value: sensitive(name) && value !== "" ? MASK : text(value),
+        name: redactText(text(name)),
+        value: sensitive(name) && value !== "" ? MASK : redactText(text(value)),
       })),
+    body,
   };
 };
 
@@ -63,9 +133,9 @@ const responseFields = (response: WireResponse | undefined, mask: Masker) => {
 
   return {
     status: response.status,
-    statusText: response.statusText,
+    statusText: redactText(mask.text(response.statusText)),
     responseHeaders: mask.headers(response.headers),
-    responseBody: mask.text(response.body),
+    responseBody: response.truncated ? mask.truncatedBody(response.body) : mask.body(response.body),
     ...(response.truncated ? { responseBytes: response.bytes } : undefined),
     responseTruncated: response.truncated,
   };
@@ -80,7 +150,7 @@ export const sendRecord = (facts: SendFacts, mask: Masker) =>
     method: facts.method,
     url: mask.url(facts.url),
     requestHeaders: mask.headers(facts.headers),
-    ...(facts.body === undefined ? undefined : { requestBody: capText(mask.text(facts.body)) }),
+    ...(facts.body === undefined ? undefined : { requestBody: capText(mask.body(facts.body)) }),
     ...responseFields(facts.response, mask),
     durationMs: Math.max(0, facts.durationMs),
     traceId: facts.traceId,

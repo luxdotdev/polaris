@@ -80,6 +80,14 @@ export interface SubscribeSessionOptions {
   readonly turnLimit?: number;
 }
 
+export interface SendTurnOptions {
+  /**
+   * Resend with the same id after a failure that may have reached the Host: it applies an id
+   * once, so the Turn isn't sent twice. Omitted, each call gets a fresh one.
+   */
+  readonly commandId?: string;
+}
+
 /** Errors any call on a Host can fail with, besides the RPC's own. */
 export type HostError = ConnectError | UnknownHost;
 
@@ -108,7 +116,8 @@ export interface Polaris {
   readonly sendTurn: (
     hostId: string,
     sessionId: string,
-    prompt: string
+    prompt: string,
+    options?: SendTurnOptions
   ) => Effect.Effect<void, DispatchError>;
   readonly respondToApproval: (
     hostId: string,
@@ -212,9 +221,10 @@ export const openPolaris = Effect.fn("openPolaris")(function* (
     return link === undefined ? Effect.fail(new UnknownHost({ hostId })) : Effect.succeed(link);
   };
 
-  const dispatch = (hostId: string, command: Command) =>
+  // Each run of the Effect is a new command unless the caller fixed its id; a retry keeps it.
+  const dispatch = (hostId: string, command: Command, id?: string) =>
     Effect.flatMap(linkOf(hostId), (link) => {
-      const commandId = CommandId.make(randomId());
+      const commandId = CommandId.make(id ?? randomId());
 
       // A retried commandId is applied once, so a dispatch lost with its connection is resent.
       return link
@@ -229,8 +239,12 @@ export const openPolaris = Effect.fn("openPolaris")(function* (
         );
     });
 
-  const onSession = (hostId: string, sessionId: string, command: (id: SessionId) => Command) =>
-    Effect.asVoid(dispatch(hostId, command(SessionId.make(sessionId))));
+  const onSession = (
+    hostId: string,
+    sessionId: string,
+    command: (id: SessionId) => Command,
+    commandId?: string
+  ) => Effect.asVoid(dispatch(hostId, command(SessionId.make(sessionId)), commandId));
 
   const subscribeHost = (hostId: string) =>
     Stream.unwrap(
@@ -315,9 +329,12 @@ export const openPolaris = Effect.fn("openPolaris")(function* (
           )
         )
       ),
-    sendTurn: (hostId, sessionId, prompt) =>
-      onSession(hostId, sessionId, (id) =>
-        Command.cases.SendTurn.make({ sessionId: id, prompt, attachments: [] })
+    sendTurn: (hostId, sessionId, prompt, options) =>
+      onSession(
+        hostId,
+        sessionId,
+        (id) => Command.cases.SendTurn.make({ sessionId: id, prompt, attachments: [] }),
+        options?.commandId
       ),
     respondToApproval: (hostId, sessionId, requestId, response) =>
       onSession(hostId, sessionId, (id) =>

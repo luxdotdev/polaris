@@ -13,8 +13,7 @@ import {
 import { PixelFailedIcon, showToast } from "@polaris/ui";
 import { createElement } from "react";
 import type { Plain } from "../../../store/plain.ts";
-import { batchOf, setBatch } from "../../comments/data/store.ts";
-import { emptyBatch } from "../../comments/model/feedback.ts";
+import { type Done, sendUnsent } from "../../comments/data/actions.ts";
 import {
   claimRefusal,
   type ClaimPlace,
@@ -72,50 +71,67 @@ export const approveClaim = async (target: WorkerTarget) => {
   return result.ok;
 };
 
-/** The Review feedback as a send-back to the same session; the batch clears once it lands. */
+const landed = (sent: boolean): Done =>
+  sent ? { ok: true } : { ok: false, message: "It didn't reach the lead's host" };
+
+/** Attempts with a send-back in flight: a second one waits for the first to answer. */
+const sendingBack = new Set<string>();
+
+/** The Review feedback as a send-back to the same session; the drafts it sent clear once it lands. */
 export const sendToWorker = async (target: WorkerTarget, subjectKey: string) => {
-  const reason = sendBackReason(batchOf(subjectKey)) ?? "Sent back from Review.";
+  const { attempt } = target;
 
-  const sent = await sendConstellation(
-    target.leadHostKey,
-    "constellation.review",
-    {
-      constellationId: target.constellationId,
-      attemptId: target.attempt.id,
-      revision: target.attempt.revision,
-      action: ReviewAction.cases.SendBack.make({
-        reason,
-        worker: WorkerPlacement.cases.Existing.make({ sessionId: target.attempt.sessionId }),
-      }),
-    },
-    "Couldn't send it back"
-  );
+  if (sendingBack.has(attempt.id)) return false;
+  sendingBack.add(attempt.id);
 
-  if (sent) setBatch(subjectKey, emptyBatch);
+  try {
+    const done = await sendUnsent(subjectKey, async (batch) => {
+      const sent = await sendConstellation(
+        target.leadHostKey,
+        "constellation.review",
+        {
+          constellationId: target.constellationId,
+          attemptId: attempt.id,
+          revision: attempt.revision,
+          action: ReviewAction.cases.SendBack.make({
+            reason: sendBackReason(batch) ?? "Sent back from Review.",
+            worker: WorkerPlacement.cases.Existing.make({ sessionId: attempt.sessionId }),
+          }),
+        },
+        "Couldn't send it back"
+      );
 
-  return sent;
+      return landed(sent);
+    });
+
+    return done.ok;
+  } finally {
+    sendingBack.delete(attempt.id);
+  }
 };
 
 /** The Review feedback as a steer while the worker still works; journaled, so the Lead is told. */
 export const steerWorker = async (target: WorkerTarget, subjectKey: string) => {
-  const text = sendBackReason(batchOf(subjectKey));
+  const done = await sendUnsent(subjectKey, async (batch) => {
+    const text = sendBackReason(batch);
 
-  if (text === null) return false;
+    if (text === null) return { ok: false, message: "Nothing to send" };
 
-  const sent = await sendConstellation(
-    target.leadHostKey,
-    "constellation.message",
-    {
-      constellationId: target.constellationId,
-      target: MessageTarget.cases.Worker.make({ attemptId: target.attempt.id }),
-      text,
-    },
-    "Couldn't send it"
-  );
+    const sent = await sendConstellation(
+      target.leadHostKey,
+      "constellation.message",
+      {
+        constellationId: target.constellationId,
+        target: MessageTarget.cases.Worker.make({ attemptId: target.attempt.id }),
+        text,
+      },
+      "Couldn't send it"
+    );
 
-  if (sent) setBatch(subjectKey, emptyBatch);
+    return landed(sent);
+  });
 
-  return sent;
+  return done.ok;
 };
 
 /** The Claim as the user read it in Review: Accept takes exactly this head. */

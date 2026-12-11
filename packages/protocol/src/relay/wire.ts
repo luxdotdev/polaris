@@ -353,13 +353,42 @@ export const fromBase64Url = (text: string): Option.Option<Uint8Array> =>
 
 export const toBase64Url = (bytes: Uint8Array): string => Base64Url.encode(bytes);
 
-/** Whether `signature` is `publicKey`'s Ed25519 signature over `message` (WebCrypto). */
+const hex = (text: string): Uint8Array =>
+  Uint8Array.from(text.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+
+/**
+ * Every encoding of a small-order Edwards point, sign bit masked (libsodium's blocklist):
+ * 0, 1, the two order-8 y values, p-1, and the non-canonical p and p+1.
+ */
+const SMALL_ORDER_ENCODINGS: ReadonlyArray<Uint8Array> = [
+  "0000000000000000000000000000000000000000000000000000000000000000",
+  "0100000000000000000000000000000000000000000000000000000000000000",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+  "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+].map(hex);
+
+/** Whether a 32-byte point encoding decodes to a point of order at most 8. */
+const isSmallOrderPoint = (encoded: Uint8Array): boolean =>
+  encoded.byteLength === 32 &&
+  SMALL_ORDER_ENCODINGS.some((blocked) =>
+    blocked.every((byte, i) => byte === ((encoded[i] ?? 0) & (i === 31 ? 0x7f : 0xff)))
+  );
+
+/**
+ * Whether `signature` is `publicKey`'s Ed25519 signature over `message` (WebCrypto), as strictly
+ * as the relay's `verify_strict`: a small-order key or R is refused (ENG-1465).
+ */
 export const verifyEd25519 = async (
   publicKey: Uint8Array,
   message: Uint8Array,
   signature: Uint8Array
 ): Promise<boolean> => {
   if (publicKey.byteLength !== 32 || signature.byteLength !== 64) return false;
+
+  if (isSmallOrderPoint(publicKey) || isSmallOrderPoint(signature.subarray(0, 32))) return false;
 
   try {
     const key = await crypto.subtle.importKey("raw", owned(publicKey), { name: "Ed25519" }, false, [

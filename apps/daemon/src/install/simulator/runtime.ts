@@ -6,6 +6,7 @@
 import { chmod, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { executableOf } from "../../platform/executable.ts";
+import { tarProgram } from "../../platform/processes.ts";
 import {
   downloadFile,
   type Fetcher,
@@ -88,7 +89,7 @@ const sizeOf = (path: string) =>
   );
 
 const extractZip = async (archive: string, dir: string): Promise<void> => {
-  const child = Bun.spawn([executableOf("tar"), "-xf", archive, "-C", dir], {
+  const child = Bun.spawn([tarProgram(), "-xf", archive, "-C", dir], {
     env: childEnv(process.env),
     stderr: "pipe",
     stdout: "ignore",

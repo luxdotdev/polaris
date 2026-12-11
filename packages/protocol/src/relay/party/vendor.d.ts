@@ -13,6 +13,10 @@ declare module "noise-handshake" {
     readonly tx: Uint8Array;
     readonly rx: Uint8Array;
     readonly hash: Uint8Array;
+    /** The pending handshake's ephemeral pair, chaining key and cipher key; null once it is over. */
+    e: NoiseKeyPair | null;
+    chainingKey: Uint8Array | null;
+    key: Uint8Array | null;
     initialise(prologue: Uint8Array, remoteStatic?: Uint8Array): void;
     send(payload?: Uint8Array): Uint8Array;
     recv(message: Uint8Array): Uint8Array;

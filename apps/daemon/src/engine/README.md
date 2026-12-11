@@ -238,11 +238,12 @@ stateDiagram-v2
   stale --> removing: checkout.remove
   blocked --> removing: checkout.remove
   fetching --> removing: checkout.remove
+  removing --> removing: checkout.fetched (records the head Git moved to)
   removing --> blocked: checkout.blocked (dirty, in use, local commits)
   removing --> [*]: checkout.removed
 ```
 
-Every state but `absent` and `removing` takes `checkout.reportHead` (it records the latest head; only `ready` turns `stale`) and `checkout.reviewed` (the head and merge base the last Risk Summary covered). A signal for a state not waiting on it (`fetched` after a removal began, a repeated `removed`) changes nothing; Client commands that don't apply are refused with the reason a user reads ("the Review Checkout is being removed", "… is already being fetched", "there is no such Review Checkout"). `OpenReviewCheckout` places a pull request's checkout at `<worktreeRoot>/.review/pr-<n>` and an Agent Session's at `…/session-<id>`. With no head reported (an Agent Session's Turns), the fetched head becomes the latest, so it lands `ready`.
+Every state but `absent` and `removing` takes `checkout.reportHead` (it records the latest head; only `ready` turns `stale`) and `checkout.reviewed` (the head and merge base the last Risk Summary covered). A signal for a state not waiting on it (a repeated `removed`) changes nothing, except `fetched` during `removing`: Git already moved, so it records the head and merge base and stays `removing`, keeping a blocked Remove's head true. A fetch that finds a Remove queued doesn't place the worktree; Client commands that don't apply are refused with the reason a user reads ("the Review Checkout is being removed", "… is already being fetched", "there is no such Review Checkout"). `OpenReviewCheckout` places a pull request's checkout at `<worktreeRoot>/.review/pr-<n>` and an Agent Session's at `…/session-<id>`. With no head reported (an Agent Session's Turns), the fetched head becomes the latest, so it lands `ready`.
 
 `reviewCheckouts.ts` is the reactor side, one step at a time per checkout (its own semaphore):
 

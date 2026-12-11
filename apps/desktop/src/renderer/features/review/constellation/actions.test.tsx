@@ -130,6 +130,45 @@ describe("sending feedback to the worker", () => {
     expect(batchOf(SUBJECT)).toEqual(emptyBatch);
   });
 
+  test("a steer in flight is sent once; feedback written meanwhile stays", async () => {
+    let land: () => void = () => {};
+
+    bridge.answer(
+      "constellation.message",
+      () => new Promise((resolve) => (land = () => resolve({ ok: true, value: done })))
+    );
+    setBatch(SUBJECT, { message: "Use the shared port", comments: [] });
+
+    const first = steerWorker(target, SUBJECT);
+
+    expect(await steerWorker(target, SUBJECT)).toBe(false);
+    setBatch(SUBJECT, { ...batchOf(SUBJECT), message: "And keep the old one" });
+    land();
+
+    expect(await first).toBe(true);
+    expect(bridge.sent("constellation.message").map((m) => m.text)).toEqual([
+      "Use the shared port",
+    ]);
+    expect(batchOf(SUBJECT).message).toBe("And keep the old one");
+  });
+
+  test("a second send-back waits for the first to answer", async () => {
+    let land: () => void = () => {};
+
+    bridge.answer(
+      "constellation.review",
+      () => new Promise((resolve) => (land = () => resolve({ ok: true, value: done })))
+    );
+
+    const first = sendToWorker(target, SUBJECT);
+
+    expect(await sendToWorker(target, SUBJECT)).toBe(false);
+    land();
+
+    expect(await first).toBe(true);
+    expect(bridge.sent("constellation.review")).toHaveLength(1);
+  });
+
   test("a steer with nothing written sends nothing", async () => {
     expect(await steerWorker(target, SUBJECT)).toBe(false);
     expect(bridge.calls).toEqual([]);
