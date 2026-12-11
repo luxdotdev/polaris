@@ -25,13 +25,7 @@ import {
   UsageError,
   type CommandValue,
 } from "./arguments.ts";
-
-const identity = {
-  clientName: "polaris-cli",
-  clientVersion: "0.0.0",
-  deviceLabel: "polaris CLI",
-  capabilities: [],
-};
+import { CLI_IDENTITY } from "./identity.ts";
 
 export const commandHelp = (selected: ReadonlyArray<AnnotatedCommand> = commands) =>
   [
@@ -127,7 +121,7 @@ const execute = (
     }
 
     if (command.project === "host") {
-      emit([(yield* client.hello(identity)).host]);
+      emit([(yield* client.hello(CLI_IDENTITY)).host]);
 
       return;
     }
@@ -240,7 +234,7 @@ export const runCommands = async (
           );
 
           const { client } = yield* connectRpcWith(ExtensionDaemonRpcs, transport);
-          const hello = yield* client.hello(identity).pipe(Effect.timeout("10 seconds"));
+          const hello = yield* client.hello(CLI_IDENTITY).pipe(Effect.timeout("10 seconds"));
 
           if (command.rpcTag === "session.start" && !hello.capabilities.includes("session.start"))
             return yield* new Unsupported({ capability: "session.start" });
