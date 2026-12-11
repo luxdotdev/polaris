@@ -81,29 +81,66 @@ export const writeInView = (card: HTMLElement) => {
 /** The window is in front of the user: shown, not minimized or hidden, and the app they're in. */
 const windowSeen = () => document.visibilityState === "visible" && document.hasFocus();
 
-/** Where a cover would show: a part's centre and its corners, just inside. */
+// Probes across a part at most this far apart, up to MAX_PROBES a side, so a small cover is hit.
+const PROBE_GAP = 16;
+
+const MAX_PROBES = 16;
+
+/** Where a cover would show: a grid across the part, its edges just inside. */
 const probes = (rect: DOMRect): ReadonlyArray<readonly [number, number]> => {
   const dx = Math.min(2, rect.width / 2);
   const dy = Math.min(2, rect.height / 2);
-  const [left, right] = [rect.left + dx, rect.right - dx];
-  const [top, bottom] = [rect.top + dy, rect.bottom - dy];
 
-  return [
-    [rect.left + rect.width / 2, rect.top + rect.height / 2],
-    [left, top],
-    [right, top],
-    [left, bottom],
-    [right, bottom],
-  ];
+  const axis = (from: number, span: number) => {
+    const n = Math.min(MAX_PROBES, Math.max(2, Math.ceil(span / PROBE_GAP) + 1));
+
+    return Array.from({ length: n }, (_, i) => from + (span * i) / (n - 1));
+  };
+
+  const xs = axis(rect.left + dx, rect.width - 2 * dx);
+  const ys = axis(rect.top + dy, rect.height - 2 * dy);
+
+  return xs.flatMap((x) => ys.map((y) => [x, y] as const));
 };
 
-/** Nothing sits over the part: what the page would hit there is the card's own. */
-const uncovered = (card: HTMLElement, part: Element) =>
-  probes(part.getBoundingClientRect()).every(([x, y]) => {
-    const hit = document.elementFromPoint(x, y);
+/** Layers that float over the page; hit-testing misses one that takes no pointer events. */
+const LAYERS = [
+  ...["dialog", "popover", "hover-card", "tooltip", "dropdown-menu", "context-menu", "select"].map(
+    (slot) => `[data-slot="${slot}-content"]`
+  ),
+  ...["dialog", "alertdialog", "menu", "listbox", "tooltip"].map((role) => `[role="${role}"]`),
+].join(",");
 
-    return hit !== null && card.contains(hit);
-  });
+const overlaps = (a: DOMRect, b: DOMRect) =>
+  a.width > 0 &&
+  a.height > 0 &&
+  a.left < b.right &&
+  b.left < a.right &&
+  a.top < b.bottom &&
+  b.top < a.bottom;
+
+/** An open layer over the part that isn't the card's own nor holds the card, by geometry. */
+const layerOver = (card: HTMLElement, rect: DOMRect) =>
+  [...document.querySelectorAll<HTMLElement>(LAYERS)].some(
+    (layer) =>
+      !card.contains(layer) &&
+      !layer.contains(card) &&
+      overlaps(layer.getBoundingClientRect(), rect)
+  );
+
+/** Nothing sits over the part: what the page would hit there is the card's own, and no layer is. */
+const uncovered = (card: HTMLElement, part: Element) => {
+  const rect = part.getBoundingClientRect();
+
+  return (
+    !layerOver(card, rect) &&
+    probes(rect).every(([x, y]) => {
+      const hit = document.elementFromPoint(x, y);
+
+      return hit !== null && card.contains(hit);
+    })
+  );
+};
 
 /**
  * A write's card the user sees: the window shown and focused, its statement and Run row wholly in

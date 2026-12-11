@@ -4,7 +4,7 @@ import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { type ApprovalRequest, SessionId, TurnId } from "@polaris/protocol";
+import { type ApprovalRequest, SessionId, TurnId, Sequence } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { createStore } from "zustand/vanilla";
 import { Decisions } from "../../../commands.ts";
@@ -47,26 +47,25 @@ const target = (request: ApprovalRequest) => {
 describe("what a grant here holds, against what the Host has pending (V-380, V-383)", () => {
   const granted = target(asking(SessionId.make("s-a")));
 
-  const grant = (covering: ReadonlySet<string> | null) =>
+  const grant = (covering: ReadonlySet<string>) =>
     ({ hostKey: "local", target: granted, scope: "target", covering }) as const;
 
   const at = (keys: ReadonlyArray<string>) => new Map([["local", new Set(keys)]]);
 
   test.each([
     [
-      "a new grant covers what is pending now",
-      grant(null),
-      at(["x", "y"]),
-      [grant(new Set(["x", "y"]))],
+      "a grant with nothing pending at its Approve covers a request raised after it: none",
+      grant(new Set()),
+      at(["late"]),
+      [],
     ],
-    ["a new grant with nothing pending goes", grant(null), at([]), []],
     [
-      "a grant stays while one request it covers is pending",
+      "a grant stays while one request it covers is pending, and covers no later one",
       grant(new Set(["x"])),
-      at(["x", "z"]),
+      at(["x", "late"]),
       [grant(new Set(["x"]))],
     ],
-    ["a grant goes once nothing it covers is pending", grant(new Set(["x"])), at(["z"]), []],
+    ["a grant goes once nothing it covers is pending", grant(new Set(["x"])), at(["late"]), []],
     ["a grant goes with its Host", grant(new Set(["x"])), new Map(), []],
   ] as const)("%s", (_case, held, pending, expected) => {
     expect(reconcileGrants([held], pending)).toEqual(expected);
@@ -273,6 +272,54 @@ test("a grant answers only what was pending when the Host took it, even before i
 
   expect(answered().map(([sessionId]) => sessionId)).toEqual([ids[0], second.sessionId]);
   expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
+});
+
+test("a request raised after a revoke while the Approve is in flight is left to the user (V-380)", async () => {
+  const replies: Array<() => void> = [];
+
+  bridge.answer(
+    "dispatch",
+    () =>
+      new Promise((resolve) => {
+        replies.push(() => resolve({ ok: true, value: { sequence: Sequence.make(1) } }));
+      })
+  );
+  const { ids, first, store } = twoAsking();
+  const approving = approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+
+  // The Host takes the Approve, the user revokes, and the Host asks again, before the reply lands.
+  const later = fixtureDataApproval(ids[0], TurnId.make("turn-8"), undefined, {
+    id: "r-raised-in-flight",
+    dataSource: { database: "analytics", port: 3306, user: FIXTURE_DATA_TARGET.user },
+  });
+
+  raise(store, ids[0], later);
+  await act(async () => replies.shift()?.());
+  await approving;
+  await waitFor(() => expect(answered()).toHaveLength(2));
+  await act(async () => {
+    for (const reply of replies.splice(0)) reply();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered().map(([sessionId]) => sessionId)).toEqual([ids[0], ids[1]]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
+});
+
+test("an Approve the Host ignored, its request answered already, grants nothing (V-391)", async () => {
+  // The first answer's reply was lost; the Host took it, so this retry records no event.
+  bridge.answerOk("dispatch", { sequence: null });
+  const { ids, first, second } = twoAsking();
+
+  expect(await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first })).toBe(
+    false
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([[ids[0], ALLOW]]);
+  expect(decisionStore.getState().grants).toEqual([]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, first)).value).toBe("refused");
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, second)).value).toBe("open");
 });
 
 test("a refused Approve grants nothing, so no other request is answered for it", async () => {

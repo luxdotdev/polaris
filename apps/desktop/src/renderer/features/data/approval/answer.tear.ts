@@ -2,13 +2,22 @@
  * Interleaving model (ADR 0143) for answering Data Source Approvals (03-10): requests answered
  * from the card, for the user (the card's effect and the settler) and from the inbox, replies in
  * any order, a request resolving while an answer is in flight, a revoke after which the Host asks
- * again, and a write approved from elsewhere while the window is hidden, unfocused or covered.
+ * again, the Data Sources list each card reads (lagging, failed, away; V-387), and a write approved
+ * from elsewhere while the window is hidden, unfocused or covered.
  */
 import "../../../test/dom.testing.ts";
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
-import { type ApprovalRequest, TurnId } from "@polaris/protocol";
+import { type ApprovalRequest, type DataSource, TurnId, Sequence } from "@polaris/protocol";
+import {
+  type FeedState,
+  feedEnd,
+  feedReopen,
+  feedStart,
+  feedValue,
+  resourceOf,
+} from "@polaris/view-state";
 import { cleanup, render } from "@testing-library/react";
-import { Predicate } from "effect";
+import { Option, Predicate } from "effect";
 import { createElement } from "react";
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { Decisions } from "../../../commands.ts";
@@ -20,6 +29,7 @@ import {
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { approve, decide } from "../../needs-you/respond.ts";
+import type { IpcError } from "../../../../shared/api.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { fixtureWriteApproval } from "../preview/writeFixtures.ts";
 import {
@@ -30,6 +40,9 @@ import {
   approvalCardViewOf,
 } from "./answer.ts";
 import { clearDecisions } from "./decide.ts";
+import { answersForUser, LISTED_START, type ListedSeen, listedStep, listingOf } from "./listed.ts";
+import { listedAt } from "./listed.testing.ts";
+import { dataSourceTarget } from "./model.ts";
 import { settleCovered } from "./settle.ts";
 
 const HOST = "local";
@@ -68,13 +81,19 @@ type Act =
   | { readonly op: "reply"; readonly index: number; readonly outcome: Outcome }
   | { readonly op: "resolve"; readonly name: Name }
   | { readonly op: "revoke" }
+  | { readonly op: "approve-elsewhere" }
+  | { readonly op: "list" }
+  | { readonly op: "feed"; readonly to: "fail" | "reopen" | "away" | "back" }
   | { readonly op: "window"; readonly part: Window; readonly on: boolean }
-  | { readonly op: "run-write" };
+  | { readonly op: "run-write" }
+  | { readonly op: "deny-write" };
 
 /** A RespondToApproval the fake bridge holds until a reply answers it. */
 interface Call {
   readonly name: Name;
   readonly remember: boolean;
+  /** `c` was pending when it was sent. */
+  readonly cPending: boolean;
   readonly reply: (outcome: Outcome) => void;
 }
 
@@ -85,10 +104,35 @@ interface App {
   readonly resolved: Set<Name>;
   readonly seen: Record<Window, boolean>;
   writes: number;
+  /** The Host accepted a user's Approve sent while `c` was pending: a grant may cover it. */
+  coverable: boolean;
+  /** The Host holds a rule for the target. */
+  hostApproves: boolean;
+  /** The Data Sources watch, as it folds what reached it; it lags the Host. */
+  feed: FeedState<ReadonlyArray<DataSource>, IpcError>;
+  away: boolean;
+  /** What each request's card has seen of the list since it showed. */
+  readonly cards: Partial<Record<Name, ListedSeen>>;
+}
+
+/** An answer a card sent for the user from the list, and what was true when it did. */
+interface ListedSent {
+  readonly name: Name;
+  readonly hostApproves: boolean;
+  readonly feedLive: boolean;
 }
 
 /** Requests the settler sent for the user in one pass, with whether each would leave a rule. */
 type Settled = ReadonlyArray<{ readonly name: Name; readonly remember: boolean }>;
+
+/**
+ * One settler pass: what it sent, and whether the Host had by then accepted a user's Approve sent
+ * while `c` was pending (replies of one round land in any order, so the Host records it).
+ */
+interface SettlePass {
+  readonly settled: Settled;
+  readonly coverable: boolean;
+}
 
 type Reply =
   | {
@@ -103,15 +147,26 @@ type Reply =
       readonly kind: "replied";
       readonly name: Name;
       readonly ok: boolean;
-      readonly settled: Settled;
+      readonly pass: SettlePass;
     }
-  | { readonly kind: "changed"; readonly act: Act; readonly settled: Settled }
-  | { readonly kind: "ran"; readonly sent: boolean; readonly seen: boolean }
+  | { readonly kind: "changed"; readonly act: Act; readonly pass: SettlePass }
+  | {
+      readonly kind: "ran";
+      readonly sent: boolean;
+      readonly seen: boolean;
+      /** The write had an answer already: no path may send another (V-389). */
+      readonly taken: boolean;
+    }
+  | { readonly kind: "denied-write"; readonly sent: boolean; readonly taken: boolean }
   | { readonly kind: "other" };
+
+type Replied = Reply & { readonly listed: ReadonlyArray<ListedSent> };
 
 interface Snap {
   readonly inFlightPer: Readonly<Record<Name, number>>;
   readonly inFlight: number;
+  /** Answers the Host was sent for the write. */
+  readonly writes: number;
   readonly states: Readonly<Record<Name, { readonly state: string; readonly line: string | null }>>;
 }
 
@@ -138,19 +193,20 @@ const holdDispatches = (app: App) => {
     if (name === "write") {
       app.writes++;
 
-      return Promise.resolve({ ok: true, value: { sequence: null } });
+      return Promise.resolve({ ok: true, value: { sequence: Sequence.make(1) } });
     }
 
     return new Promise((resolve, reject) => {
       app.calls.push({
         name,
         remember: Predicate.isTagged(decision, "Allow") && decision.remember,
+        cPending: app.raised.has("c") && !app.resolved.has("c"),
         reply: (outcome) =>
           outcome === "throw"
             ? reject(new Error("the bridge closed"))
             : resolve(
                 outcome === "ok"
-                  ? { ok: true, value: { sequence: null } }
+                  ? { ok: true, value: { sequence: Sequence.make(1) } }
                   : { ok: false, error: { code: "CommandRejected", message: "no such request" } }
               ),
       });
@@ -158,20 +214,26 @@ const holdDispatches = (app: App) => {
   });
 };
 
-const pendingOf = (app: App) =>
-  NAMES.flatMap((n) =>
+/** The write stays pending: the Host's resolution of it is never folded here. */
+const pendingOf = (app: App) => [
+  ...NAMES.flatMap((n) =>
     app.raised.has(n) && !app.resolved.has(n)
       ? [{ sessionId: REQUESTS[n].sessionId, request: REQUESTS[n] }]
       : []
-  );
+  ),
+  { sessionId: WRITE.sessionId, request: WRITE },
+];
 
 /** What the settler does on every change of the Host's pending requests or the grants. */
-const settlePass = (app: App): Settled => {
+const settlePass = (app: App): SettlePass => {
   const before = app.calls.length;
 
   settleCovered(new Map([[HOST, pendingOf(app)]]));
 
-  return app.calls.slice(before).map(({ name, remember }) => ({ name, remember }));
+  return {
+    settled: app.calls.slice(before).map(({ name, remember }) => ({ name, remember })),
+    coverable: app.coverable,
+  };
 };
 
 /** The card's Approve or Deny, its answer for the user, and the inbox's, all through `decide`. */
@@ -204,10 +266,14 @@ const reply = async (app: App, index: number, outcome: Outcome): Promise<Reply> 
   const [call] = app.calls.splice(index, 1);
 
   if (call === undefined) return { kind: "other" };
+
+  // Only a user's Approve carries remember, and covers only what was pending when it was sent.
+  if (outcome === "ok" && call.remember && call.cPending && !app.resolved.has("c"))
+    app.coverable = true;
   call.reply(outcome);
   await settle();
 
-  return { kind: "replied", name: call.name, ok: outcome === "ok", settled: settlePass(app) };
+  return { kind: "replied", name: call.name, ok: outcome === "ok", pass: settlePass(app) };
 };
 
 /** The window as the gate reads it: shown, focused, and the card's parts uncovered or not. */
@@ -252,29 +318,116 @@ const showWrite = () => {
     part.getBoundingClientRect = () => new DOMRect(0, 100, 600, 200);
 };
 
+/** The write card's Deny with its reason, sent like the card does. */
+const denyWrite = (app: App): Reply => {
+  const before = app.writes;
+  const target = { hostKey: HOST, sessionId: WRITE.sessionId, request: WRITE };
+
+  app.decided.push(decide(target, Decisions.Deny({ reason: "do not run" })));
+
+  return { kind: "denied-write", sent: app.writes > before, taken: before > 0 };
+};
+
 const runWrite = (app: App): Reply => {
   const before = app.writes;
   const seen = app.seen.visible && app.seen.focused && app.seen.uncovered;
 
   app.decided.push(approve({ hostKey: HOST, sessionId: WRITE.sessionId, request: WRITE }));
 
-  return { kind: "ran", sent: app.writes > before, seen };
+  return { kind: "ran", sent: app.writes > before, seen, taken: before > 0 };
+};
+
+const FEED_FAILURE: IpcError = { code: "Unavailable", message: "the sources can't be read" };
+
+const listOf = (approved: boolean) => {
+  const view = listedAt(approved ? "approved" : "needs-approval");
+
+  // SAFETY: listedAt builds a Ready view.
+  return (view as Extract<typeof view, { _tag: "Ready" }>).value;
+};
+
+const sourcesView = (app: App) => resourceOf(app.feed, app.away ? "reconnecting" : "connected");
+
+/** Each shown card reads the list as `useListedApproval` does, and answers for the user when it says. */
+const cardsPass = (app: App): ReadonlyArray<ListedSent> => {
+  const view = sourcesView(app);
+  const sent: ListedSent[] = [];
+
+  for (const name of NAMES) {
+    if (!app.raised.has(name) || app.resolved.has(name)) continue;
+    const target = dataSourceTarget(REQUESTS[name]);
+
+    if (target === null) continue;
+    const listing = listingOf(view, target);
+    const seen = listedStep(app.cards[name] ?? LISTED_START, listing);
+
+    app.cards[name] = seen;
+
+    if (!answersForUser(seen, listing) || approvalAnswers.get(keyOf(name)).value !== "open")
+      continue;
+    const before = app.calls.length;
+
+    app.decided.push(
+      decide(
+        { hostKey: HOST, sessionId: REQUESTS[name].sessionId, request: REQUESTS[name] },
+        decisionOf("approved"),
+        true
+      )
+    );
+
+    if (app.calls.length > before)
+      sent.push({
+        name,
+        hostApproves: app.hostApproves,
+        feedLive: !app.away && Option.isNone(Option.flatten(app.feed.end)),
+      });
+  }
+
+  return sent;
+};
+
+/** The Host and the sources watch: a rule recorded elsewhere, a list delivered, a failure, the Host away. */
+const listChange = (app: App, a: Act) => {
+  if (a.op === "approve-elsewhere") app.hostApproves = true;
+  else if (a.op === "list") app.feed = feedValue(app.feed, listOf(app.hostApproves));
+  else if (a.op === "feed") {
+    if (a.to === "fail") app.feed = feedEnd(app.feed, FEED_FAILURE);
+    else if (a.to === "reopen") app.feed = feedReopen(app.feed);
+    else app.away = a.to === "away";
+  }
 };
 
 const change = (app: App, a: Act): Reply => {
+  listChange(app, a);
+
   if (a.op === "window") {
     app.seen[a.part] = a.on;
 
     return { kind: "other" };
   }
 
-  if (a.op === "revoke") app.raised.add("c");
-  else if (a.op === "resolve") app.resolved.add(a.name);
+  if (a.op === "revoke") {
+    if (!app.raised.has("c")) app.coverable = false;
+    app.hostApproves = false;
+    app.raised.add("c");
+  } else if (a.op === "resolve") app.resolved.add(a.name);
 
-  return { kind: "changed", act: a, settled: settlePass(app) };
+  return { kind: "changed", act: a, pass: settlePass(app) };
 };
 
-const approvalsHost = host<App, Act, Reply, Snap>({
+const actOn = async (app: App, a: Act): Promise<Reply> => {
+  if (a.op === "answer") return answer(app, a);
+
+  if (a.op === "reply") return reply(app, a.index, a.outcome);
+
+  if (a.op === "run-write") return runWrite(app);
+
+  if (a.op === "deny-write") return denyWrite(app);
+
+  return change(app, a);
+};
+
+const approvalsHost = host<App, Act, Replied, Snap>({
   open: () => {
     clearDecisions();
 
@@ -285,6 +438,12 @@ const approvalsHost = host<App, Act, Reply, Snap>({
       resolved: new Set(),
       seen: { visible: true, focused: true, uncovered: true },
       writes: 0,
+      coverable: false,
+      // `a` and `b` are pending, so the Host holds no rule; the list says so.
+      hostApproves: false,
+      feed: feedValue(feedStart(), listOf(false)),
+      away: false,
+      cards: {},
     };
 
     holdDispatches(app);
@@ -293,17 +452,14 @@ const approvalsHost = host<App, Act, Reply, Snap>({
 
     return app;
   },
-  async act(app, a) {
-    if (a.op === "answer") return answer(app, a);
+  async act(app, a): Promise<Replied> {
+    const reply = await actOn(app, a);
 
-    if (a.op === "reply") return reply(app, a.index, a.outcome);
-
-    if (a.op === "run-write") return runWrite(app);
-
-    return change(app, a);
+    return { ...reply, listed: cardsPass(app) };
   },
   observe: (app) => ({
     inFlight: app.calls.length,
+    writes: app.writes,
     // SAFETY: the entries are built from NAMES, one per name.
     inFlightPer: Object.fromEntries(
       NAMES.map((name) => [name, app.calls.filter((c) => c.name === name).length])
@@ -352,8 +508,6 @@ interface State {
   records: Record<Name, Expected>;
   /** The Host raised `c`, after the revoke. */
   revoked: boolean;
-  /** The user approved a request the Host then took, while `c` was pending: a grant may cover it. */
-  coverable: boolean;
 }
 
 const open = (): Expected => ({
@@ -370,12 +524,11 @@ const may = (r: Expected, path: Path) =>
   r.state === "open" || (r.state === "refused" && path !== "auto");
 
 /** The settler's answers: each for the user, once, never a rule; `c` only once a grant covers it. */
-const applySettled = (state: State, settled: Settled) => {
+const applySettled = (state: State, { settled, coverable }: SettlePass) => {
   for (const { name, remember } of settled) {
     expect(remember, `an-answer-for-the-user-leaves-no-rule:${name}`).toEqual(false);
 
-    if (name === "c")
-      expect(state.coverable, "a-request-after-a-revoke-is-the-users").toEqual(true);
+    if (name === "c") expect(coverable, "a-request-after-a-revoke-is-the-users").toEqual(true);
     const prev = state.records[name];
 
     state.records[name] = {
@@ -389,10 +542,7 @@ const applySettled = (state: State, settled: Settled) => {
 };
 
 const applyChanged = (state: State, act: Act) => {
-  if (act.op === "revoke" && !state.revoked) {
-    state.revoked = true;
-    state.coverable = false;
-  }
+  if (act.op === "revoke") state.revoked = true;
 
   if (act.op === "resolve") {
     const prev = state.records[act.name];
@@ -432,29 +582,41 @@ const applyReplied = (state: State, r: Extract<Reply, { kind: "replied" }>) => {
       state: r.ok ? "accepted" : "refused",
       acceptedOnce: prev.acceptedOnce || r.ok,
     };
-
-    const c = state.records.c;
-
-    if (r.ok && prev.approving && !prev.auto && state.revoked && !c.resolved)
-      state.coverable = true;
   }
 
-  applySettled(state, r.settled);
+  applySettled(state, r.pass);
 };
 
-const applyReply = (state: State, r: Reply) => {
-  if (r.kind === "ran") {
-    expect(r.sent, "a-write-runs-from-elsewhere-only-while-seen").toEqual(r.seen);
+/** A card answers for the user only from a live list, and only while the Host holds the rule. */
+const applyListed = (state: State, listed: ReadonlyArray<ListedSent>) => {
+  for (const { name, hostApproves, feedLive } of listed) {
+    expect(feedLive, `no-auto-answer-from-a-failed-or-away-feed:${name}`).toEqual(true);
+    expect(hostApproves, `no-auto-answer-after-a-revoke:${name}`).toEqual(true);
+    const prev = state.records[name];
 
-    return;
+    state.records[name] = {
+      ...prev,
+      state: "sending",
+      auto: true,
+      approving: true,
+      inFlight: prev.inFlight + 1,
+    };
   }
+};
 
-  if (r.kind === "answered") applyAnswered(state, r);
+const applyReply = (state: State, r: Replied) => {
+  if (r.kind === "ran")
+    expect(r.sent, "a-write-runs-from-elsewhere-only-while-seen").toEqual(r.seen && !r.taken);
+  else if (r.kind === "denied-write")
+    expect(r.sent, "a-write-takes-one-answer-from-any-path").toEqual(!r.taken);
+  else if (r.kind === "answered") applyAnswered(state, r);
   else if (r.kind === "replied") applyReplied(state, r);
   else if (r.kind === "changed") {
     applyChanged(state, r.act);
-    applySettled(state, r.settled);
+    applySettled(state, r.pass);
   }
+
+  applyListed(state, r.listed);
 };
 
 const windowChoices = (): Choice<Act>[] =>
@@ -471,7 +633,6 @@ export default test<Act, State, { approvals: typeof approvalsHost }>({
   state: () => ({
     records: { a: open(), b: open(), c: open() },
     revoked: false,
-    coverable: false,
   }),
   choices(w): Choice<Act>[] {
     const out: Choice<Act>[] = NAMES.flatMap((name) => [
@@ -484,6 +645,13 @@ export default test<Act, State, { approvals: typeof approvalsHost }>({
     ]);
 
     out.push(choice<Act>({ op: "revoke" }, 2), choice<Act>({ op: "run-write" }, 2));
+    out.push(choice<Act>({ op: "deny-write" }, 1));
+    out.push(choice<Act>({ op: "approve-elsewhere" }, 2), choice<Act>({ op: "list" }, 3));
+    out.push(
+      ...(["fail", "reopen", "away", "back"] as const).map((to) =>
+        choice<Act>({ op: "feed", to }, 1)
+      )
+    );
     out.push(...windowChoices());
 
     for (let index = 0; index < w.snapshots.approvals.inFlight; index++) {
@@ -498,11 +666,13 @@ export default test<Act, State, { approvals: typeof approvalsHost }>({
     w.hosts.approvals.send(a);
   },
   reply(w, _sent, raw) {
-    // SAFETY: approvalsHost.act only returns Reply values.
-    applyReply(w.state, raw as Reply);
+    // SAFETY: approvalsHost.act only returns Replied values.
+    applyReply(w.state, raw as Replied);
   },
   check(w) {
     const snap = w.snapshots.approvals;
+
+    expect(snap.writes <= 1, "a-write-takes-one-answer-from-any-path").toEqual(true);
 
     for (const name of NAMES) {
       const expected = w.state.records[name];

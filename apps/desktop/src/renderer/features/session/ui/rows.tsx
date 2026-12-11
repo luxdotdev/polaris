@@ -70,7 +70,7 @@ import { DataSourceApprovalCard } from "../../data/approval/DataSourceApprovalCa
 import { sourceForTarget } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
 import { askedBy, type DataSourceTarget } from "../../data/approval/model.ts";
-import { useDataSources } from "../../data/data/hooks.tsx";
+import { useDataSources, useDataSourcesView } from "../../data/data/hooks.tsx";
 import { OriginApprovalCard } from "../../requests/approval/OriginApprovalCard.tsx";
 import { dataOpeners } from "../../data/output/open.ts";
 import { useWriteEntry } from "../../data/write/hooks.ts";
@@ -483,8 +483,7 @@ const DataApproval = ({
   const { hostKey, sessionId } = ctx.diff;
   const hostLabel = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.label ?? "this host");
   const title = useApp((s) => s.hostModels[hostKey]?.sessions.get(sessionId)?.session.title ?? "");
-  const sources = useDataSources({ hostKey, sessionId });
-  const listed = sources.status === "ready" ? sources.value : [];
+  const { view } = useDataSourcesView({ hostKey, sessionId });
 
   return (
     <DataSourceApprovalCard
@@ -494,7 +493,7 @@ const DataApproval = ({
       target={target}
       who={approvalAsker(request) ?? askedBy(title)}
       hostLabel={hostLabel}
-      alreadyApproved={sourceForTarget(listed, target)?.access === "approved"}
+      sources={view}
     />
   );
 };
