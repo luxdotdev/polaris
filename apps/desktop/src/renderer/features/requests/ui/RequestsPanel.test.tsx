@@ -50,13 +50,15 @@ const mount = (
   };
 
   const navigation = createNavigation({ app: store, storage: null });
+  const commands = createCommandRegistry({ platform: "mac" });
+
+  // The shell provides this fact while Requests shows (shell/commands.ts).
+  commands.provide(() => ({ keys: ["mode.requests"] }));
 
   navigation.actions.selectSession(AT);
   navigation.actions.setMode("requests");
   render(
-    <AppProvider
-      value={{ connection, navigation, commands: createCommandRegistry({ platform: "mac" }) }}
-    >
+    <AppProvider value={{ connection, navigation, commands }}>
       <TooltipProvider>
         <RequestsLayer api={{ ...fixtureRequestsApi(options), ...change }}>
           <SendFixtureLayers>
@@ -66,6 +68,8 @@ const mount = (
       </TooltipProvider>
     </AppProvider>
   );
+
+  return { commands };
 };
 
 const FAILED: Partial<RequestsApi> = {
@@ -128,10 +132,20 @@ test("with the Host away, the send log says why it has nothing rather than stayi
   expect(screen.getByTestId("requests-sidebar-body").textContent).toContain("offline");
 });
 
-test("a Request open while the Host is away can't be sent", async () => {
-  mount({}, fixtureAppState(OFFLINE));
+test("a Request open while the Host is away can't be sent, by its button or ⌘↵", async () => {
+  const { commands } = mount({}, fixtureAppState(OFFLINE));
 
   const send = await screen.findByTestId<HTMLButtonElement>("requests-send");
 
   expect(send.disabled).toBe(true);
+  expect(commands.enabled("requests.send")).toBe(false);
+});
+
+test("a Request open on a connected Host sends by ⌘↵", async () => {
+  const { commands } = mount({});
+
+  await waitFor(() =>
+    expect(screen.getByTestId<HTMLButtonElement>("requests-send").disabled).toBe(false)
+  );
+  expect(commands.enabled("requests.send")).toBe(true);
 });

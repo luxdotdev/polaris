@@ -84,3 +84,26 @@ test("a failure shows only while the Host is here", () => {
     );
   });
 });
+
+test("the panel reads, or names a checkout with no Requests, exactly while the Host is here", () => {
+  forEveryCombination(PANEL, (input) => {
+    const panel = requestsPanelOf(input);
+    const here = !input.open && !isAway(input.host);
+
+    expect(RequestsPanel.$is("Reading")(panel)).toBe(here && input.snapshot === "loading");
+    expect(RequestsPanel.$is("NoRequests")(panel)).toBe(here && input.snapshot === "no-requests");
+  });
+});
+
+test("a sidebar list reads, is empty or matches nothing exactly as its read says", () => {
+  forEveryCombination(LIST, (input) => {
+    const list = sidebarListOf(input);
+    const ready = input.status === "ready";
+
+    expect(SidebarList.$is("Reading")(list)).toBe(
+      input.status === "loading" && !isAway(input.host)
+    );
+    expect(SidebarList.$is("Empty")(list)).toBe(ready && input.items === "none");
+    expect(SidebarList.$is("NoMatch")(list)).toBe(ready && input.items === "no-match");
+  });
+});
