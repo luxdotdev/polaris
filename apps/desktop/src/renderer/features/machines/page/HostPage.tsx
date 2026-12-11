@@ -3,6 +3,7 @@
  * redesign): the breadcrumb (esc goes back), the header, what needs the user first, then
  * Vitals, Harnesses beside Capacity, Computer use (CU1), and Remote access beside Daemon.
  */
+import { SCHEDULES_CAPABILITY } from "@polaris/protocol";
 import { SettingsCard, SettingsGrid } from "@polaris/ui";
 import { useEffect, useRef, useState } from "react";
 import type { MachineView } from "../../../../shared/api.ts";
@@ -10,6 +11,7 @@ import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { emptyHostModel, visibleWorkspaces } from "../../../store/hostModel.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { HostResources } from "../../settings/ui/HostResources.tsx";
+import { ScheduleLimitCard } from "../../settings/ui/ScheduleLimit.tsx";
 import { Approval, Attention } from "../Attention.tsx";
 import { call } from "../hooks.tsx";
 import { attentionCard, outcomeNote } from "../model.ts";
@@ -259,6 +261,10 @@ export const HostPage = ({ machine, now, onBack }: HostPageProps) => {
       />
       {facts.connected ? <Workers machine={machine} /> : null}
       {servesComputerUse(machine) ? <HostComputerUseCard machine={machine} /> : null}
+      {machine.status?.state === "connected" &&
+      machine.status.capabilities.includes(SCHEDULES_CAPABILITY) ? (
+        <ScheduleLimitCard hostKey={machine.key} />
+      ) : null}
       <DesktopAppsCard machine={machine} now={clock} />
       <SettingsGrid>
         {hasRoutes(machine) ? <RemoteAccessCard machine={machine} /> : null}

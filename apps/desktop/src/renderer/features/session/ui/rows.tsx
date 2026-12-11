@@ -59,6 +59,7 @@ import { SetupCard } from "./SetupCard.tsx";
 import { Command } from "./command.tsx";
 import { EntryView } from "./entries.tsx";
 import { ShownOutgoing, Steered } from "./outgoing.tsx";
+import { ScheduledCaption } from "./scheduledCaption.tsx";
 import { SentBody } from "./sentBody.tsx";
 import { SessionTargetContext } from "./polarisTool/target.ts";
 import { PromptMenu, TurnMenu } from "./turnMenu.tsx";
@@ -84,6 +85,8 @@ import type { SecretOutcome } from "../model/secret.ts";
 import { provideSecret } from "../secrets.ts";
 import type { SessionChrome } from "../chrome.ts";
 
+type Responded = Promise<boolean> | void; // true once sent, false when refused
+
 export interface RowContext {
   readonly harness: Harness | null;
   /** The session's Celestial, on the agent's Turns. */
@@ -99,10 +102,7 @@ export interface RowContext {
   readonly onOpenFile?: (path: string) => void;
   /** Opens a Subagent in Output's Subagent tab. */
   readonly onOpenSubagent: (subagentId: string, at?: "report") => void;
-  readonly onRespond: (
-    request: ApprovalRequest,
-    decision: ApprovalDecision
-  ) => Promise<boolean> | void;
+  readonly onRespond: (request: ApprovalRequest, decision: ApprovalDecision) => Responded;
   readonly onContinue: () => void;
   /** The session is Limited: its last Turn ends with the usage-limit card. */
   readonly limit: UsageLimit | null;
@@ -295,6 +295,7 @@ const Prompt = ({ row, ctx }: { row: Extract<Row, { kind: "prompt" }>; ctx: RowC
   <PromptMenu text={row.text} onFold={() => ctx.onSetTurnOpen(row.turnId, false)}>
     <div className="group/turn flex flex-col items-end gap-1.5" data-testid="prompt">
       <TurnAuthor {...ctx.diff} actor={row.actor ?? null} />
+      <ScheduledCaption actor={row.actor} startedAt={row.startedAt} />
       <SentAttachments hostKey={ctx.diff.hostKey} attachments={row.attachments} />
       <div className="flex w-full max-w-[400px] flex-col items-end empty:hidden">
         <QuotedComments {...ctx.diff} ids={row.commentIds ?? []} />

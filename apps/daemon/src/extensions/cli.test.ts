@@ -60,6 +60,10 @@ test.each<[ReadonlyArray<string>, ExtensionCommand | string]>([
   [["list"], { kind: "list" }],
   [["revoke", "pair_1"], { kind: "revoke", id: PairingId.make("pair_1") }],
   [["pair", "--name", "Raycast", "--allow", "read,write"], 'unknown grant "write"'],
+  [
+    ["pair", "--name", "Raycast", "--allow", "read,schedule"],
+    'grant "schedule" is for agent sessions only',
+  ],
   [["pair", "--name", "Raycast"], "--allow is required"],
   [["pair", "--allow", "read"], "--name is required"],
   [["pair", "--name", "Raycast", "--allow", "read", "--force"], "unexpected --force"],

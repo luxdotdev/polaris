@@ -50,7 +50,7 @@ const invoke = <A>(tools: ReturnType<typeof constellationTools>, name: string, i
   );
 };
 
-test("Data, Trace, Profile and Exposure tools load only where their service runs (ENG-1238)", () => {
+test("Data, Schedule, Trace, Profile and Exposure tools load only where their service runs (ENG-1238)", () => {
   const absent = fakeCommands().commands;
   const present = fakeCommands().commands;
   attachSessionTools(present, everyServiceSessions());
@@ -327,13 +327,14 @@ test("the tools that only read are annotated read-only and closed-world (ENG-123
     "logbook_read",
     "origins",
     "vulnerabilities",
+    "schedules",
   ])
     expect([name, tools.get(name)?.annotations]).toEqual([
       name,
       { readOnlyHint: true, openWorldHint: false },
     ]);
 
-  for (const name of ["claim", "session_control", "notify", "request_secret"])
+  for (const name of ["claim", "session_control", "notify", "request_secret", "schedule"])
     expect([name, tools.get(name)?.annotations?.readOnlyHint]).not.toEqual([name, true]);
 });
 
@@ -602,6 +603,8 @@ test("the session, Data, Traces and Profile tools describe each field (ENG-1236)
     "trace_capture",
     "trace_compare",
     "turn_compare",
+    "schedules",
+    "schedule",
   ];
 
   expect(names.flatMap((name) => undescribed(tools.get(name)!))).toEqual([]);

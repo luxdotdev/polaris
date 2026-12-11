@@ -87,6 +87,14 @@ export const Columns = () => {
     );
   }
 
+  if (pane === "new-schedule") {
+    return (
+      <WorkspacePane hostKey={hostKey} workspaceId={workspaceId}>
+        <slots.NewSchedule hostKey={hostKey} workspaceId={workspaceId} onCancel={closeNewSession} />
+      </WorkspacePane>
+    );
+  }
+
   if (sessionId === null) {
     return (
       <WorkspacePane hostKey={hostKey} workspaceId={workspaceId}>

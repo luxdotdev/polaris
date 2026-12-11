@@ -1,0 +1,114 @@
+{
+  "": {
+    "hash": "f1f18568dd2590f4",
+    "questions": [
+      "run an agent at night while i sleep",
+      "can i make my agent start work at a set time",
+      "does a scheduled task need the app open",
+      "will it still run if i restart the daemon",
+      "run something every morning automatically",
+      "trigger an agent when a pull request opens"
+    ]
+  },
+  "what-a-schedule-is": {
+    "hash": "5964d1fec79b2a87",
+    "questions": [
+      "what is a schedule in polaris",
+      "does a scheduled run count as a normal turn",
+      "can i pause or edit a repeating job",
+      "run it right now instead of waiting",
+      "where is a schedule stored",
+      "does a scheduled session count toward my running session limit",
+      "how late can a missed run still go"
+    ]
+  },
+  "make-a-schedule-in-the-desktop-app": {
+    "hash": "2ea888f5a7275da0",
+    "questions": [
+      "how do i make an agent run something every week",
+      "set up a recurring message to an agent",
+      "schedule a prompt for tomorrow morning",
+      "can i type the time in plain english",
+      "where is the alarm clock button in the sidebar",
+      "why is the schedule button greyed out",
+      "what does polaris not understand my time mean",
+      "how to edit a saved scheduled prompt"
+    ]
+  },
+  "time-rules-and-time-zones": {
+    "hash": "6698bcd8add5efd9",
+    "questions": [
+      "what time zone does a schedule use",
+      "does it follow daylight saving",
+      "how often can something repeat",
+      "shortest interval for a repeating run",
+      "what cron format is supported",
+      "schedule too often error",
+      "invalid time error when scheduling"
+    ]
+  },
+  "missed-and-skipped-firings": {
+    "hash": "568a988dc9f1b213",
+    "questions": [
+      "my scheduled message didn't run while laptop was asleep",
+      "will a missed schedule run later",
+      "why did my schedule pause itself",
+      "scheduled run skipped because previous one still running",
+      "what happens to a schedule when i delete the workspace",
+      "schedule says interrupted what does that mean",
+      "will the agent get the same scheduled message twice after restart",
+      "does the computer wake up to run a schedule"
+    ]
+  },
+  "agents-and-the-schedule-grant": {
+    "hash": "0a1b79704d741f5a",
+    "questions": [
+      "can an agent set up its own reminders",
+      "let claude schedule things for itself",
+      "agent can't create a schedule permission denied",
+      "limit on how many schedules an agent can make",
+      "what is the E-SCHEDULE-LIMIT error",
+      "why was my agent's scheduled message refused",
+      "claude code cron tool vs polaris schedule",
+      "change permission mode and scheduled message stopped working"
+    ]
+  },
+  "the-two-mcp-tools": {
+    "hash": "2cfd8c9cbbf76777",
+    "questions": [
+      "mcp tool to schedule a message",
+      "how does an agent create a schedule",
+      "list schedules as an agent",
+      "agent check the deploy in two hours",
+      "schedule tool input fields at cron timezone",
+      "cancel a schedule from an agent",
+      "can a remote agent make schedules",
+      "schedule unknown error"
+    ]
+  },
+  "schedules": {
+    "hash": "a38f554978ebf936",
+    "questions": [
+      "how does an agent list its scheduled tasks",
+      "see all paused schedules",
+      "show full message of a schedule by id",
+      "tool to read schedules without changing them",
+      "page through a long list of schedules",
+      "what is the schedules tool input",
+      "filter schedules by active or done"
+    ]
+  },
+  "schedule": {
+    "hash": "78e5d9f00759ecb9",
+    "questions": [
+      "how does an agent cancel a scheduled task",
+      "create a cron schedule with the mcp tool",
+      "run a schedule right now for testing",
+      "schedule tool example json",
+      "what does E-SCHEDULE-RUN mean",
+      "retry schedule without making a duplicate",
+      "pause and resume a schedule from an agent",
+      "in 2h relative time for a one-off message"
+    ]
+  }
+}

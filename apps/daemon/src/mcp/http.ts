@@ -22,6 +22,7 @@ import {
   attachVisualizations,
   availableConstellationTools,
   navigatorQuestionHooks,
+  withheldToolResult,
 } from "./tools.ts";
 import { errorResult, McpCallMeta } from "./tools/shared.ts";
 import { isForegroundStart } from "./tools/subagent.ts";
@@ -46,6 +47,8 @@ import { type EndpointPort, McpTokens, leadStarted } from "./tokens.ts";
 import { loopbackRequest } from "../transport/loopbackHttp.ts";
 import type { HeldRefusal } from "../constellation/sweeps/index.ts";
 import { heldFromPairs } from "./sessions/pairs.ts";
+import { Schedules } from "../schedules/service.ts";
+import { ScheduleHostTime, sessionScheduleTools } from "./tools/schedules.ts";
 import { attachInspectionTools, type InspectionTools } from "./inspection/catalog.ts";
 import { DesktopInspection } from "./inspection/relay.ts";
 import { recentDaemonLogs } from "./inspection/logs.ts";
@@ -169,11 +172,14 @@ const responseFor = async (
 
       if (tool === undefined)
         return result(
-          refuseTool(
-            caller,
-            params.value.name,
-            tools.map((item) => item.name)
-          )
+          (Predicate.isString(caller)
+            ? null
+            : await withheldToolResult(commands, caller.sessionId, params.value.name)) ??
+            refuseTool(
+              caller,
+              params.value.name,
+              tools.map((item) => item.name)
+            )
         );
 
       const args = params.value.arguments ?? {};
@@ -273,6 +279,17 @@ const exposureToolsFromContext = (store: EventStore["Service"]) =>
 
     return Option.isSome(exposure) && Option.isSome(approvals)
       ? { exposure: sessionExposureTools(store, exposure.value, approvals.value) }
+      : {};
+  });
+
+/** `schedules` and `schedule`, when the Daemon runs `Schedules` (ADR 0145). */
+const scheduleToolsFromContext = (store: EventStore["Service"]) =>
+  Effect.gen(function* () {
+    const schedules = yield* Effect.serviceOption(Schedules);
+    const time = yield* ScheduleHostTime;
+
+    return Option.isSome(schedules)
+      ? { schedules: sessionScheduleTools(store, schedules.value, time) }
       : {};
   });
 
@@ -447,6 +464,7 @@ export const mcpHttp = (
       Object.assign(sessions, yield* originToolsFromContext(store.value));
       Object.assign(sessions, yield* exposureToolsFromContext(store.value));
       Object.assign(sessions, yield* vulnerabilityToolsFromContext);
+      Object.assign(sessions, yield* scheduleToolsFromContext(store.value));
 
       attachSessionTools(
         commands,

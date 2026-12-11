@@ -44,6 +44,19 @@ const SETTING_GROUPS = [
   "traces",
 ];
 
+/** Each asks for the `schedule` Grant; pause, cancel and list only narrow or read (ADR 0145). */
+const SCHEDULE_RPCS = new Set([
+  "schedules.create",
+  "schedules.change",
+  "schedules.resume",
+  "schedules.runNow",
+]);
+
+const SCHEDULE_READ_RPCS = new Set(["schedules.pause", "schedules.cancel", "schedules.list"]);
+
+/** Checked by the Schedules service itself, which can show the Schedule in the Approval. */
+export const isScheduleRpc = (rpc: string) => SCHEDULE_RPCS.has(rpc) || SCHEDULE_READ_RPCS.has(rpc);
+
 const hostSettingGrant = (settingKey: string | undefined): GrantKind | "client" => {
   if (settingKey === undefined || settingKey === "sessions.defaults") return "client";
 
@@ -58,6 +71,8 @@ export interface SessionAction {
   readonly rpc: string;
   readonly command?: Command;
   readonly settingKey?: string | undefined;
+  /** What the Grant Approval shows when the action isn't a Command, such as a Schedule. */
+  readonly detail?: string;
 }
 
 export const sessionActionGrant = ({
@@ -68,6 +83,10 @@ export const sessionActionGrant = ({
   if (rpc === "settings.set") return hostSettingGrant(settingKey);
 
   if (rpc === "clientSettings.set") return "settings";
+
+  if (SCHEDULE_RPCS.has(rpc)) return "schedule";
+
+  if (SCHEDULE_READ_RPCS.has(rpc)) return "read";
 
   if (rpc === "dispatch" && command !== undefined) {
     if (
@@ -92,6 +111,10 @@ export const sessionActionGrant = ({
   return accessFor(rpc, command?._tag ?? null).access;
 };
 
+/**
+ * The session and its Starters. A session an agent's Schedule started continues with the agent
+ * that made it, for Grants, the Schedule limit and the start budget (ADR 0145).
+ */
 export const starterChain = (model: ReadModel, sessionId: SessionId): ReadonlySet<SessionId> => {
   const chain = new Set<SessionId>();
   let next: SessionId | undefined = sessionId;
@@ -99,11 +122,22 @@ export const starterChain = (model: ReadModel, sessionId: SessionId): ReadonlySe
   while (next !== undefined && !chain.has(next)) {
     chain.add(next);
     const starter: Starter | undefined = model.sessions.get(next)?.session.starter;
-    next = Predicate.isTagged(starter, "AgentSession") ? starter.sessionId : undefined;
+
+    if (Predicate.isTagged(starter, "AgentSession")) next = starter.sessionId;
+    else next = Predicate.isTagged(starter, "Schedule") ? starter.chain[0] : undefined;
   }
 
   return chain;
 };
+
+/**
+ * The sessions whose start budget `session` spends: its agent Starter's chain. A session a
+ * Schedule started spends the Schedule's budget instead, but its own starts spend its maker's.
+ */
+const spendsFrom = (model: ReadModel, session: AgentSession): ReadonlySet<SessionId> =>
+  Predicate.isTagged(session.starter, "AgentSession")
+    ? starterChain(model, session.starter.sessionId)
+    : new Set();
 
 export const inStarterChain = (model: ReadModel, caller: SessionId, target: SessionId) =>
   starterChain(model, target).has(caller) || starterChain(model, caller).has(target);
@@ -339,18 +373,43 @@ export const wakingBudgetRefusal = (
     record.session.worker != null ||
     record.session.subagent !== undefined ||
     navigatedLeads(model.constellations, model.sessions).has(record.session.id) ||
-    !Predicate.isTagged(record.session.starter, "AgentSession")
-  )
-    return null;
-
-  if (
     !events.some(
       (event) => Predicate.isTagged(event, "SessionStateChanged") && countsAsRunning(event.state)
     )
   )
     return null;
+  const { starter, id } = record.session;
 
-  return startBudgetRefusal(model, record.session.starter.sessionId, record.session.id);
+  if (Predicate.isTagged(starter, "AgentSession"))
+    return startBudgetRefusal(model, starter.sessionId, id);
+
+  return Predicate.isTagged(starter, "Schedule") ? scheduleWakeRefusal(model, starter, id) : null;
+};
+
+/** A Schedule-started session wakes into its maker chain's shared Schedule budget (V-336). */
+const scheduleWakeRefusal = (
+  model: ReadModel,
+  starter: Extract<Starter, { _tag: "Schedule" }>,
+  waking: SessionId
+): string | null => {
+  for (const maker of starter.chain) {
+    const limit = model.sessions.get(maker)?.session.startLimit ?? model.sessionStartLimit ?? 5;
+    let count = 0;
+
+    for (const { session } of model.sessions.values())
+      if (
+        session.id !== waking &&
+        Predicate.isTagged(session.starter, "Schedule") &&
+        session.starter.chain.includes(maker) &&
+        countsAsRunning(session.state)
+      )
+        count++;
+
+    if (count >= limit)
+      return `The Schedules session ${maker} and its Starters made already have ${limit} running sessions. Stop a session or ask the user to raise the limit.`;
+  }
+
+  return null;
 };
 
 export const runningStartedBy = (
@@ -369,7 +428,7 @@ export const runningStartedBy = (
       session.subagent === undefined &&
       !leads.has(session.id) &&
       countsAsRunning(session.state) &&
-      starterChain(model, session.id).has(starter)
+      spendsFrom(model, session).has(starter)
     )
       count++;
   }

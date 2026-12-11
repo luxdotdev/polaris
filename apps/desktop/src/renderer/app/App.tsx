@@ -14,11 +14,13 @@ import { LinkedPullsPublisher } from "../features/accept/index.ts";
 import { ConstellationFeeds } from "../features/constellation/feeds.tsx";
 import { BrowserForget, BrowserWorking } from "../features/browser/index.ts";
 import { NeedsYouPublisher } from "../features/needs-you/index.ts";
+import { ScheduleAlertToasts } from "../features/schedule/index.ts";
 import { BackgroundFailureToasts } from "../features/session/index.ts";
 import {
   ConstellationDefaultsPublisher,
   IdleCompactionPublisher,
   VisualsPublisher,
+  ScheduleTimeReaderPublisher,
   SuggestedRepliesPublisher,
   DeveloperModePublisher,
   ProductTelemetryPublisher,
@@ -48,11 +50,13 @@ export const App = ({ value, onboarding = settled }: AppProps) => (
             <TooltipProvider>
               <Shell />
               <NeedsYouPublisher />
+              <ScheduleAlertToasts />
               <BackgroundFailureToasts />
               <ConstellationDefaultsPublisher />
               <IdleCompactionPublisher />
               <VisualsPublisher />
               <SuggestedRepliesPublisher />
+              <ScheduleTimeReaderPublisher />
               <DeveloperModePublisher />
               <ProductTelemetryPublisher />
               <PullsPublisher />

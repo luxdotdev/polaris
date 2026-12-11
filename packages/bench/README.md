@@ -33,6 +33,8 @@ Each scenario run gets a **fresh Daemon** with a throwaway `POLARIS_HOME` (under
 
 On macOS and Linux, `POLARIS_BENCH_USAGE_SOURCES=1 bun run bench idle --quick` adds a fake CodexBar CLI to the measured Daemon so its five-minute timer is armed. The idle windows measure between ticks; the Usage source tests exercise the ticks and subprocesses without provider access.
 
+`POLARIS_BENCH_SCHEDULE=1 bun run bench idle` arms one Schedule a year out before the idle windows, so its timer fiber sleeps through them. A sleep is capped at 10 minutes (ADR 0145), longer than a run, so the windows can't show that wake: it adds one wakeup per 600 s (0.0017/s) while a Schedule is armed.
+
 Relative paths are resolved against the repository root. Every invocation also writes `packages/bench/results/<timestamp>/` (git-ignored): `result.json`, `summary.txt`, `comparison.txt` and any profiles.
 
 ## Scenarios

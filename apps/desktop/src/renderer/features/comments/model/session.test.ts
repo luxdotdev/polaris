@@ -6,6 +6,7 @@ import {
   CommentId,
   PairingId,
   PersonId,
+  ScheduleId,
   SessionId,
   ShareId,
   TurnId,
@@ -81,5 +82,19 @@ describe("session Comments", () => {
     expect(actors.map((a) => actorName(a, theirs))).toEqual(["The Octocat", "You", "Maya"]);
     // The owner's own screen: they are You, and every Teammate goes by name.
     expect(actors.map((a) => actorName(a, OWN_SESSION))).toEqual(["You", "Hubot", "Maya"]);
+  });
+
+  test("a Schedule's Turn is never labelled as whoever is looking, on any screen", () => {
+    const firing = Actor.cases.Schedule.make({
+      scheduleId: ScheduleId.make("sch-1"),
+      scheduledFor: "2026-12-10T20:00:00.000Z",
+    });
+
+    const theirs = { owner: "The Octocat", selfPersonId: "p-hubot" };
+
+    for (const viewer of [OWN_SESSION, theirs]) {
+      expect(turnAuthorLabel(firing, viewer)).toBe("a schedule");
+      expect(actorName(firing, viewer)).toBe("a schedule");
+    }
   });
 });

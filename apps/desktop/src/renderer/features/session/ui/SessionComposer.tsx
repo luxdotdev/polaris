@@ -66,6 +66,9 @@ import { todoList } from "../model/todoList.ts";
 import { type ShellMode, useShellMode } from "./useShellMode.ts";
 import { polarisAuthored, type SessionChrome, useSessionChrome } from "../chrome.ts";
 import { ComposerEscape, escapeOf } from "./composerKeys.ts";
+import { deleteSchedule } from "../../schedule/data/api.ts";
+import { useSchedules } from "../../schedule/data/feed.ts";
+import { scheduledNotice } from "../model/scheduledTurns.ts";
 
 export interface SessionComposerProps {
   readonly hostKey: string;
@@ -170,6 +173,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [contextDismissedAt, setContextDismissedAt] = useState<number | null>(null);
   const usage = useUsageLow(hostKey, session);
+  const schedules = useSchedules(hostKey);
   const compact = useCompact(hostKey, session);
   const chrome = useSessionChrome();
 
@@ -377,6 +381,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
       })
     : undefined;
 
+  const scheduled = scheduledNotice(schedules, session.id, new Date(usage.now));
   const roster = subagentRoster(model.turns);
   const picker = useSubagentPicker(uiKey, roster, harness);
 
@@ -403,6 +408,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
           stopping: working?.status !== undefined,
           todo: todoList(model.turns.at(-1)),
           outbox: ui.outbox,
+          scheduled,
           contextShare: contextShare(session),
           contextDismissedAt,
           usage: usage.low,
@@ -413,6 +419,7 @@ export const SessionComposer = (props: SessionComposerProps) => {
         })}
         working={working}
         onUnqueue={props.outbox.edit}
+        onCancelSchedule={(id) => void deleteSchedule(hostKey, id)}
         onCompact={compact.can ? compact.compact : null}
         onDismissContext={setContextDismissedAt}
         onDismissUsage={usage.dismiss}

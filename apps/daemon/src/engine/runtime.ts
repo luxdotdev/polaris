@@ -24,6 +24,7 @@ import {
   Fiber,
   FiberMap,
   Layer,
+  PubSub,
   Scope,
   Semaphore,
 } from "effect";
@@ -535,6 +536,7 @@ const make = Effect.gen(function* () {
     stopHarness,
     stopIdleChildHarness,
     findTurn,
+    scheduleDeliveries: yield* PubSub.unbounded<TurnId>(),
   };
 
   return runtime;
@@ -613,6 +615,8 @@ export class EngineRuntime extends Context.Service<
       sessionId: SessionId,
       turnId: TurnId
     ) => Effect.Effect<Turn | null, ServiceError>;
+    /** A Schedule's Turn handed to its Harness (`scheduleDelivery.ts`). */
+    readonly scheduleDeliveries: PubSub.PubSub<TurnId>;
   }
 >()("polaris/daemon/engine/EngineRuntime") {
   static readonly layer = Layer.effect(EngineRuntime, make);

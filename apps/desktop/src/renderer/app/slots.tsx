@@ -10,6 +10,7 @@ import { NeedsYouHover, NeedsYouInbox } from "../features/needs-you/index.ts";
 import { NewSessionPage, OutputRail } from "../features/session/index.ts";
 import { ConstellationIntent, ConstellationOutput } from "../features/constellation/index.ts";
 import { WorkspaceStage } from "../features/empty/index.ts";
+import { NewSchedulePage } from "../features/schedule/index.ts";
 import { SessionList, type SessionListProps } from "../features/sessions/index.ts";
 import { MissionControl } from "../features/mission-control/index.ts";
 import { OpenFolderDialog } from "../features/open-folder/index.ts";
@@ -67,6 +68,8 @@ export interface ShellSlots {
   readonly OutputRail: ComponentType<SessionSlotProps>;
   /** Spans Intent and Output while the user starts a session in a Workspace. */
   readonly NewSession: ComponentType<NewSessionProps>;
+  /** Spans Intent and Output while the user makes or edits a Workspace's Schedules. */
+  readonly NewSchedule: ComponentType<WorkspaceSlotProps & { readonly onCancel: () => void }>;
   /** Spans Intent and Output when the Workspace has no session selected. */
   readonly NoSession: ComponentType<WorkspaceSlotProps>;
   /** The sidebar's session list for one Workspace: rows, and each Lead with its workers. */
@@ -104,6 +107,9 @@ export const slots: ShellSlots = {
   },
   get NewSession() {
     return NewSessionPage;
+  },
+  get NewSchedule() {
+    return NewSchedulePage;
   },
   get NoSession() {
     return WorkspaceStage;

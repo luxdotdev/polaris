@@ -24,6 +24,7 @@ import {
   DaemonRpcs,
   ExtensionDaemonRpcs,
   NotFound,
+  SCHEDULES_CAPABILITY,
   SecretRejected,
   Starter,
 } from "@polaris/protocol";
@@ -178,7 +179,7 @@ const SubscribeHostHandler = DaemonRpcs.toLayerHandler(
     const engine = yield* Engine;
 
     return ({ afterSequence }, { client }) => {
-      const capabilities = announcedAll(client.annotations);
+      const capabilities = hostFeedCapabilities(client);
 
       const compat = composeCompat(
         composeCompat(
@@ -207,6 +208,18 @@ export const readsAsides = (client: Rpc.ServerClient): boolean =>
   pairingOf(client) === null &&
   teammateOf(client) === null &&
   connectionActorOf(client).kind === "user";
+
+/**
+ * The Host stream's capabilities for `client`. Schedules are the user's (ADR 0145): anyone else
+ * asks `schedules.list`, which shows only the Schedules it may see.
+ */
+export const hostFeedCapabilities = (client: Rpc.ServerClient): ReadonlyArray<Capability> => {
+  const capabilities = announcedAll(client.annotations);
+
+  return readsAsides(client)
+    ? capabilities
+    : capabilities.filter((c) => c !== SCHEDULES_CAPABILITY);
+};
 
 /** What `client` announced, less what it may not be sent (`readsAsides`). */
 const feedCapabilities = (client: Rpc.ServerClient): ReadonlyArray<Capability> => {

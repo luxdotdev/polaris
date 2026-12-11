@@ -659,7 +659,8 @@ const sendTurn = (d: Deciding, c: CommandOf<"SendTurn">): Decision =>
       ctx.subagentAction === undefined &&
       (ctx.agentSessionId !== undefined ||
         (!Predicate.isTagged(ctx.actor, "Client") &&
-          !Predicate.isTagged(ctx.actor, "LinkedDevice")))
+          !Predicate.isTagged(ctx.actor, "LinkedDevice") &&
+          !Predicate.isTagged(ctx.actor, "Schedule")))
     )
       return d.reject(
         "Only the user or the parent through subagent send can message this Polaris Subagent."
