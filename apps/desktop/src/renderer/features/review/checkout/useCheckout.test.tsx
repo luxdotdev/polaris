@@ -200,7 +200,7 @@ describe("other places", () => {
     const { result } = await render();
 
     expect(result.current.cloneTargets).toEqual([
-      { hostKey: "h1", label: "Studio", homeDir: "/home/h1" },
+      { hostKey: "h1", label: "Studio", homeDir: "/home/h1", windows: false },
     ]);
   });
 });

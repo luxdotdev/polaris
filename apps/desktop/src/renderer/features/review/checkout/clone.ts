@@ -22,6 +22,8 @@ export interface CloneTarget {
   readonly hostKey: string;
   readonly label: string;
   readonly homeDir: string;
+  /** The Host runs the native Windows Daemon: a Windows path, cloned through PowerShell. */
+  readonly windows: boolean;
 }
 
 export interface CloneState {
@@ -49,12 +51,12 @@ const exists = async (hostKey: string, path: string) =>
 /** The first of `~/code/<name>`, `~/code/<name>-2`… that isn't taken. */
 const freePath = async (target: CloneTarget, name: string) => {
   for (let n = 1; n <= 9; n++) {
-    const path = clonePath(target.homeDir, name, n);
+    const path = clonePath(target.homeDir, name, n, target.windows);
 
     if (!(await exists(target.hostKey, path))) return path;
   }
 
-  return clonePath(target.homeDir, name, 10);
+  return clonePath(target.homeDir, name, 10, target.windows);
 };
 
 /** Once git exits: the folder becomes a Workspace, or the chip says what failed. */
@@ -114,7 +116,7 @@ export const cloneOn = async (target: CloneTarget, pull: OpenPull, codeHost: str
       key: tabKey,
       title: `clone ${owner}/${name}`,
       cwd: target.homeDir,
-      argv: loginShellArgv(cloneCommand(urls, path)),
+      argv: loginShellArgv(cloneCommand(urls, path, target.windows), target.windows),
     }
   );
 

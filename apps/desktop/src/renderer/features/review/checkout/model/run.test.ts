@@ -46,3 +46,14 @@ describe.skipIf(process.platform === "win32")("the login shell wrapper", () => {
     expect(result.stdout.toString()).toEndWith("two  words");
   });
 });
+
+// A Windows Host has no /bin/sh (ENG-1505): the command runs in PowerShell there.
+describe.skipIf(process.platform !== "win32")("on a Windows Host", () => {
+  test("the command runs in PowerShell, intact as one argument, and its exit code comes back", () => {
+    const [file = "", ...args] = loginShellArgv(`Write-Output 'two  words'; exit 3`, true);
+    const result = Bun.spawnSync([file, ...args]);
+
+    expect(result.exitCode).toBe(3);
+    expect(result.stdout.toString().trim()).toEndWith("two  words");
+  });
+});

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { HostView, OpenPull } from "../../../../shared/api.ts";
 import type { CompareView, PullDetailView } from "../../../../shared/github.ts";
 import { Commands } from "../../../commands.ts";
+import { isWindowsHost } from "../../../shell/hostPlatform.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { usePulls } from "../../pulls/store.ts";
 import { send } from "../../session/dispatch.ts";
@@ -92,7 +93,14 @@ const useTick = (ms: number | null): number => {
 const cloneTargetsOf = (hosts: ReadonlyArray<HostView>): ReadonlyArray<CloneTarget> =>
   hosts.flatMap((h) =>
     h.status.state === "connected" && h.status.host !== null
-      ? [{ hostKey: h.key, label: h.label, homeDir: h.status.host.homeDir }]
+      ? [
+          {
+            hostKey: h.key,
+            label: h.label,
+            homeDir: h.status.host.homeDir,
+            windows: isWindowsHost(h),
+          },
+        ]
       : []
   );
 
@@ -117,8 +125,9 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
             hostKey: chosen.hostKey,
             hostLabel: host?.label ?? chosen.hostKey,
             checkout: chosen.checkout,
+            windows: isWindowsHost(host),
           },
-    [chosen, host?.label]
+    [chosen, host]
   );
 
   const command = useRunCommand(held);

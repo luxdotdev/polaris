@@ -45,14 +45,13 @@ export const runCommandOf = (
 
 /**
  * The command through the user's login shell, so it finds what their PATH has (a Daemon
- * started by launchd or systemd has a bare one).
+ * started by launchd or systemd has a bare one). A Windows Host has no `/bin/sh`: there it runs
+ * in Windows PowerShell, which every Windows has, with the user's profile (ENG-1505).
  */
-export const loginShellArgv = (command: string): ReadonlyArray<string> => [
-  "/bin/sh",
-  "-c",
-  'exec "${SHELL:-/bin/sh}" -lc "$0"',
-  command,
-];
+export const loginShellArgv = (command: string, windows = false): ReadonlyArray<string> =>
+  windows
+    ? ["powershell.exe", "-NoLogo", "-Command", command]
+    : ["/bin/sh", "-c", 'exec "${SHELL:-/bin/sh}" -lc "$0"', command];
 
 /** "bun run dev · 2m". */
 export const runningFact = (command: string, seconds: number) =>

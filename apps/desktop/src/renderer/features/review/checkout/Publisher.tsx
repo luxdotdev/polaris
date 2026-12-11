@@ -6,6 +6,7 @@
 import type { ReviewCheckout } from "@polaris/protocol";
 import { useEffect, useMemo } from "react";
 import { Commands } from "../../../commands.ts";
+import { isWindowsHost } from "../../../shell/hostPlatform.ts";
 import { useApp, useConnection } from "../../../shell/hooks.ts";
 import type { AppState } from "../../../store/store.ts";
 import { polaris } from "../../bridge.ts";
@@ -89,7 +90,9 @@ const restartRun = (hostKey: string, checkout: ReviewCheckout, state: AppState) 
 
   if (checkout.state === "ready") {
     setRestartAfterUpdate(key, null);
-    void startRun({ hostKey, hostLabel: labelOf(hostKey, state), checkout }, command);
+    const windows = isWindowsHost(state.hosts.find((h) => h.key === hostKey));
+
+    void startRun({ hostKey, hostLabel: labelOf(hostKey, state), checkout, windows }, command);
   } else if (checkout.state === "blocked" || checkout.state === "removing") {
     setRestartAfterUpdate(key, null);
   }

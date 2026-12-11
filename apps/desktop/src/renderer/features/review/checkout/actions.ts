@@ -28,6 +28,8 @@ export interface Held {
   readonly hostKey: string;
   readonly hostLabel: string;
   readonly checkout: ReviewCheckout;
+  /** The Host runs the native Windows Daemon, so Run goes through PowerShell (ENG-1505). */
+  readonly windows?: boolean;
 }
 
 type Nav = Pick<ShellActions, "selectWorkspace" | "selectSession">;

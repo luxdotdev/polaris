@@ -24,8 +24,15 @@ import {
   newCommitsText,
   removedText,
 } from "./chip.ts";
-import { cloneCommand, clonePath, cloneTransport, cloneUrls, shellQuote } from "./clone.ts";
-import { runCommandOf, runningFact } from "./run.ts";
+import {
+  cloneCommand,
+  clonePath,
+  cloneTransport,
+  cloneUrls,
+  powershellQuote,
+  shellQuote,
+} from "./clone.ts";
+import { loginShellArgv, runCommandOf, runningFact } from "./run.ts";
 import { hostChoices, orderPlaces, type PlaceHost, placeToOpen } from "./hosts.ts";
 import { CLOSED_GRACE_MS, decide, actionKey, watchKey, watchList } from "./watch.ts";
 
@@ -471,6 +478,16 @@ describe("Clone on…", () => {
     expect(shellQuote("it's")).toBe("'it'\\''s'");
   });
 
+  test("on a Windows Host, into ~\\code with backslashes, quoted for PowerShell (ENG-1505)", () => {
+    expect(clonePath("C:\\Users\\lucas\\", "widgets", 1, true)).toBe(
+      "C:\\Users\\lucas\\code\\widgets"
+    );
+    expect(clonePath("C:\\Users\\lucas", "widgets", 2, true)).toBe(
+      "C:\\Users\\lucas\\code\\widgets-2"
+    );
+    expect(powershellQuote("it's")).toBe("'it''s'");
+  });
+
   test.each([
     ["an ssh remote on the code host", ["git@github.com:acme/api.git"], "ssh"],
     ["an ssh:// remote on the code host", ["ssh://git@GitHub.com/acme/api"], "ssh"],
@@ -482,25 +499,71 @@ describe("Clone on…", () => {
     expect(cloneTransport(remotes, "github.com")).toBe(transport);
   });
 
-  test("a clone the first transport can't reach falls back to the other (ENG-724)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "clone-"));
-    const path = join(dir, "code", "widgets");
+  // Windows has no sh: its own test is below (ENG-1505).
+  test.skipIf(process.platform === "win32")(
+    "a clone the first transport can't reach falls back to the other (ENG-724)",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "clone-"));
+      const path = join(dir, "code", "widgets");
 
-    // A git whose ssh is refused, as with a key for another account.
-    writeFileSync(
-      join(dir, "git"),
-      '#!/bin/sh\ncase "$2" in git@*) exit 128;; esac\nmkdir -p "$3" && echo "$2" > "$3/from"\n'
-    );
-    chmodSync(join(dir, "git"), 0o755);
+      // A git whose ssh is refused, as with a key for another account.
+      writeFileSync(
+        join(dir, "git"),
+        '#!/bin/sh\ncase "$2" in git@*) exit 128;; esac\nmkdir -p "$3" && echo "$2" > "$3/from"\n'
+      );
+      chmodSync(join(dir, "git"), 0o755);
 
-    const command = cloneCommand(cloneUrls("github.com", "acme", "widgets", "ssh"), path);
-    const proc = Bun.spawn(["sh", "-c", command], { env: { PATH: `${dir}:/bin:/usr/bin` } });
+      const command = cloneCommand(cloneUrls("github.com", "acme", "widgets", "ssh"), path);
+      const proc = Bun.spawn(["sh", "-c", command], { env: { PATH: `${dir}:/bin:/usr/bin` } });
 
-    expect(await proc.exited).toBe(0);
-    expect(readFileSync(join(path, "from"), "utf8").trim()).toBe(
-      "https://github.com/acme/widgets.git"
-    );
-    rmSync(dir, { recursive: true, force: true });
+      expect(await proc.exited).toBe(0);
+      expect(readFileSync(join(path, "from"), "utf8").trim()).toBe(
+        "https://github.com/acme/widgets.git"
+      );
+      rmSync(dir, { recursive: true, force: true });
+    }
+  );
+
+  describe.skipIf(process.platform !== "win32")("on a Windows Host (ENG-1505)", () => {
+    const root = process.env.SystemRoot ?? "C:\\Windows";
+    const system = join(root, "System32");
+
+    /** The clone through PowerShell, with `bin` first on its PATH; answers its exit code. */
+    const cloneWith = (bin: string, path: string) => {
+      const urls = cloneUrls("github.com", "acme", "widgets", "ssh");
+
+      return Bun.spawn([...loginShellArgv(cloneCommand(urls, path, true), true)], {
+        env: {
+          PATH: `${bin};${system};${join(system, "WindowsPowerShell", "v1.0")}`,
+          PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          SystemRoot: root,
+        },
+      }).exited;
+    };
+
+    test("the clone runs in PowerShell, makes ~\\code, and falls back the same way", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "clone-"));
+      const path = clonePath(dir, "widgets", 1, true);
+
+      // A git whose ssh is refused, as with a key for another account.
+      writeFileSync(
+        join(dir, "git.cmd"),
+        '@echo off\r\necho %~2| findstr /b "git@" >nul && exit /b 128\r\nmkdir "%~3"\r\necho %~2> "%~3\\from"\r\n'
+      );
+
+      expect(await cloneWith(dir, path)).toBe(0);
+      expect(readFileSync(join(path, "from"), "utf8").trim()).toBe(
+        "https://github.com/acme/widgets.git"
+      );
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    test("with no git on the Host, the clone fails rather than adding an empty folder", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "clone-"));
+
+      expect(await cloneWith(dir, clonePath(dir, "widgets", 1, true))).not.toBe(0);
+      rmSync(dir, { recursive: true, force: true });
+    });
   });
 });
 
