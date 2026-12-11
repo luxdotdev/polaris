@@ -12,7 +12,8 @@ import type {
   Turn,
   TurnId,
 } from "@polaris/protocol";
-import { useEffect, useState } from "react";
+import { Option } from "effect";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "../app/navigation.tsx";
 import { type HarnessOption, harnessOptions } from "../newSession/harness.ts";
 import { newSessionId, type PermissionOption } from "../newSession/model.ts";
@@ -25,12 +26,18 @@ import {
   modelLabel,
   forkCommand,
   type ModelChange,
-  modelChange,
   permissionModesFor,
   setModelCommand,
   setPermissionCommand,
 } from "./modelSheet.ts";
 import { modelsFor, rememberModels, rememberSteersAttachments } from "./modelNames.ts";
+import {
+  changeKey,
+  type ModelsListing,
+  runChange,
+  sheetChangeOf,
+  sheetChanges,
+} from "./sheetChange.ts";
 
 export interface ModelSheetInput {
   readonly open: boolean;
@@ -82,13 +89,26 @@ export const sheetContextOf = (
 });
 
 interface Listed {
+  readonly listing: ModelsListing;
   readonly models: ReadonlyArray<Model>;
   readonly switchesModel: boolean;
+  /** The ask that failed; a later one reads as asking until it answers. */
+  readonly failedAsk: number;
 }
 
-/** The session's Harness's Models, asked again only when the Host or Harness changes. */
-const useModels = (hostId: string, connection: HostConnection | null, harness: HarnessKind) => {
-  const [listed, setListed] = useState<Listed>({ models: [], switchesModel: false });
+/** The session's Harness's Models, asked again when the Host or Harness changes, or on `asks`. */
+const useModels = (
+  hostId: string,
+  connection: HostConnection | null,
+  harness: HarnessKind,
+  asks: number
+) => {
+  const [listed, setListed] = useState<Listed>({
+    listing: "asking",
+    models: [],
+    switchesModel: false,
+    failedAsk: -1,
+  });
 
   useEffect(() => {
     if (connection === null) return;
@@ -100,16 +120,30 @@ const useModels = (hostId: string, connection: HostConnection | null, harness: H
         rememberModels(hostId, harness, reply.models);
         rememberSteersAttachments(hostId, harness, reply.steersAttachments);
 
-        if (live) setListed({ models: reply.models, switchesModel: reply.switchesModel });
+        if (live)
+          setListed({
+            listing: "listed",
+            models: reply.models,
+            switchesModel: reply.switchesModel,
+            failedAsk: -1,
+          });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setListed((l) => ({ ...l, listing: "failed", failedAsk: asks }));
+      });
 
     return () => {
       live = false;
     };
-  }, [hostId, connection, harness]);
+  }, [hostId, connection, harness, asks]);
 
-  return { ...listed, models: modelsFor(hostId, harness, listed.models) };
+  const retrying = listed.listing === "failed" && listed.failedAsk !== asks;
+
+  return {
+    ...listed,
+    listing: retrying ? "asking" : listed.listing,
+    models: modelsFor(hostId, harness, listed.models),
+  };
 };
 
 /** The Host's Harnesses, asked when the sheet opens: Fork targets and the modes each keeps. */
@@ -138,15 +172,25 @@ const useHarnesses = (connection: HostConnection | null, open: boolean) => {
 export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
   const { connection, session } = ctx;
   const navigation = useNavigation();
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const listed = useModels(ctx.hostId, connection, session.harness);
+  const [open, setOpenState] = useState(false);
+  const [asks, setAsks] = useState(0);
+  const listed = useModels(ctx.hostId, connection, session.harness, asks);
+  const key = changeKey(ctx.hostId, String(session.id));
+  const last = useSyncExternalStore(sheetChanges.subscribe, () => sheetChanges.get(key));
+  const error = last.value === "failed" ? Option.getOrNull(last.context.error) : null;
+
+  const setOpen = (next: boolean) => {
+    if (next && listed.listing === "failed") setAsks((n) => n + 1);
+    setOpenState(next);
+  };
+
   const harnesses = useHarnesses(connection, open);
   const forkable = harnesses.filter((o) => o.kind !== session.harness && o.startable);
   const kept = harnesses.find((o) => o.kind === session.harness)?.permissionModes;
   const model = currentModel(listed.models, session.model);
 
-  const change = modelChange({
+  const change = sheetChangeOf({
+    listing: listed.listing,
     switchesModel: listed.switchesModel,
     capabilities: ctx.capabilities,
     turnInFlight: ctx.turnInFlight,
@@ -155,16 +199,15 @@ export const useModelSheet = (ctx: ModelSheetContext): ModelSheetInput => {
 
   const send = (command: Command) => {
     if (connection === null) return Promise.resolve(false);
-    setError(null);
 
-    return connection
-      .run((client) => client.dispatch({ commandId: newCommandId(), command }))
-      .then(() => true)
-      .catch(() => {
-        setError("Couldn't change it. Try again.");
-
-        return false;
-      });
+    return runChange(
+      key,
+      (c) =>
+        connection
+          .run((client) => client.dispatch({ commandId: newCommandId(), command: c }))
+          .then(() => undefined),
+      command
+    );
   };
 
   const fork = (harness: HarnessKind, picked: Model | null, effort: ReasoningEffort | null) => {
