@@ -3,7 +3,15 @@
  * UTF-8 JSON, counted without building the JSON, each record's size kept until it changes, and
  * counting stops once past the budget. A frame carries 16 MiB; the list stays under half that.
  */
-import { DomainEvent, Sweep, Vulnerability, VulnerabilityRefused } from "@polaris/protocol";
+import {
+  DomainEvent,
+  Sweep,
+  VULNERABILITY_ITEM_BUDGET_BYTES,
+  Vulnerability,
+  VulnerabilityBooks,
+  VulnerabilityPlacement,
+  VulnerabilityRefused,
+} from "@polaris/protocol";
 import { Predicate, Schema } from "effect";
 import {
   foldVulnerabilityEvent,
@@ -12,8 +20,8 @@ import {
   type VulnerabilityBook,
 } from "../store/vulnerabilities.ts";
 
-/** The most a Workspace's list may take, as UTF-8 JSON. */
-export const LIST_BUDGET_BYTES = 8 * 1024 * 1024;
+/** The most a Workspace's list or feed item may take, as UTF-8 JSON. */
+export const LIST_BUDGET_BYTES = VULNERABILITY_ITEM_BUDGET_BYTES;
 
 const MiB = 1024 * 1024;
 
@@ -71,8 +79,14 @@ const encodeVulnerability = Schema.encodeSync(Vulnerability);
 
 const encodeSweep = Schema.encodeSync(Sweep);
 
+const encodePlacement = Schema.encodeSync(VulnerabilityPlacement);
+
+const encodeBooks = Schema.encodeSync(VulnerabilityBooks);
+
 /** Each record's and Sweep's size, kept while it is unchanged (a change is a new value). */
 const sizes = new WeakMap<Vulnerability | Sweep, number>();
+
+const placementSizes = new WeakMap<VulnerabilityPlacement, number>();
 
 const itemBytes = (item: Vulnerability | Sweep, cap: number) => {
   const known = sizes.get(item);
@@ -80,13 +94,39 @@ const itemBytes = (item: Vulnerability | Sweep, cap: number) => {
   if (known !== undefined) return known;
   const encoded = item instanceof Vulnerability ? encodeVulnerability(item) : encodeSweep(item);
 
-  // SAFETY: a protocol value's encoded form is JSON; it is what the wire sends.
   const bytes = jsonBytes(encoded, cap);
 
   if (bytes <= cap) sizes.set(item, bytes);
 
   return bytes;
 };
+
+/** Encoded UTF-8 JSON bytes of one Vulnerability or Sweep, cached while unchanged. */
+export const measureItemBytes = (
+  item: Vulnerability | Sweep,
+  cap: number = LIST_BUDGET_BYTES
+): number => itemBytes(item, cap);
+
+/** Encoded UTF-8 JSON bytes of one VulnerabilityPlacement, cached by object identity. */
+export const measurePlacementBytes = (
+  placement: VulnerabilityPlacement,
+  cap: number = LIST_BUDGET_BYTES
+): number => {
+  const known = placementSizes.get(placement);
+
+  if (known !== undefined) return known;
+  const bytes = jsonBytes(encodePlacement(placement), cap);
+
+  if (bytes <= cap) placementSizes.set(placement, bytes);
+
+  return bytes;
+};
+
+/** Encoded UTF-8 JSON bytes of a VulnerabilityBooks listing. */
+export const measureBooksBytes = (
+  books: VulnerabilityBooks,
+  cap: number = LIST_BUDGET_BYTES
+): number => jsonBytes(encodeBooks(books), cap);
 
 /** `{"vulnerabilities":[],"sweeps":[]}` around the items. */
 const FRAME = JSON.stringify({ vulnerabilities: [], sweeps: [] }).length;

@@ -104,9 +104,10 @@ export class Vulnerabilities extends Context.Service<
       sessionId: SessionId,
       workspaceId: WorkspaceId
     ) => Effect.Effect<VulnerabilityBook, Failure>;
-    /** ADR 0146: the Workspace's books and Loops, for a Client. */
+    /** ADR 0146: the Workspace's books and Loops, paged by `cursor`, for a Client. */
     readonly books: (
-      workspaceId: WorkspaceId
+      workspaceId: WorkspaceId,
+      cursor?: string
     ) => Effect.Effect<VulnerabilityBooks, NotFound | VulnerabilityRefused>;
     /** ADR 0146: the stored rows `checkout` covers, with placements, for a Client. */
     readonly selected: (
