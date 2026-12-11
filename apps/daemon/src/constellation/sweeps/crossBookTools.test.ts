@@ -131,7 +131,8 @@ const unstamped = (value: Schema.Json, at: string | null, key?: string): Schema.
   );
 };
 
-const toJson = Schema.decodeUnknownSync(Schema.Json);
+const toJson = (encoded: typeof DomainEvent.Encoded) =>
+  Schema.decodeSync(Schema.fromJsonString(Schema.Json))(JSON.stringify(encoded));
 
 const relog = (logged: ReadonlyArray<DomainEvent>, at: string | null) =>
   logged.map((event) =>
