@@ -13,6 +13,7 @@ import {
   CommandList,
   cn,
 } from "@polaris/ui";
+import { Equal } from "effect";
 import { askAnswer, askFor, askStart, type Outcome } from "@polaris/view-state";
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { useStore } from "zustand";
@@ -61,6 +62,9 @@ const useGrep = (scope: Scope, options: SearchOptions): SearchView => {
   const { pattern, regex, caseSensitive } = options;
   const query: GrepQuery = { hostKey: scope.hostKey, root: scope.root, ...options };
   const [ask, setAsk] = useState<GrepAsk>(() => askStart(query));
+
+  // Every input is its own try, the cleared field too, so retyping a pattern never shows its last answer.
+  if (!Equal.equals(ask.ask.input, query)) setAsk(askFor(ask, query));
 
   useEffect(() => {
     if (pattern.trim() === "") return undefined;
