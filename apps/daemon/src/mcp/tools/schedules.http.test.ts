@@ -19,6 +19,7 @@ import {
   ScheduleTarget,
   ScheduleTooOften,
   SessionId,
+  TaskId,
   Workspace,
   WorkspaceId,
   WorktreeId,
@@ -34,7 +35,9 @@ import { mcpHttp } from "../http.ts";
 import { REMOTE_TOOLS } from "../remote/index.ts";
 import { fakeCommands } from "../testing.ts";
 import { McpTokens } from "../tokens.ts";
-import { ScheduleHostTime } from "./schedules.ts";
+import { unavailableSessions } from "../sessions/index.ts";
+import { attachSessionTools } from "./index.ts";
+import { ScheduleHostTime, sessionScheduleTools } from "./schedules.ts";
 
 const WEBAPP = WorkspaceId.make("ws-webapp");
 
@@ -44,6 +47,11 @@ const AGENT = SessionId.make("s-agent");
 const TREE = SessionId.make("s-tree");
 
 const OTHER = SessionId.make("s-other");
+
+/** Works in a Workspace whose name runs to 20,000 characters. */
+const LONG = SessionId.make("s-long");
+
+const LONG_SPACE = WorkspaceId.make("ws-long");
 
 /** The user declined its make-Schedules Grant. */
 const DENIED = SessionId.make("s-denied");
@@ -63,6 +71,20 @@ const seed = Effect.flatMap(EventStore, (store) =>
             hidden: false,
             registeredAt: TEST_NOW,
           }),
+        }),
+        DomainEvent.cases.WorkspaceRegistered.make({
+          workspace: new Workspace({
+            id: LONG_SPACE,
+            path: "/code/long",
+            name: "very-long-workspace-name-".repeat(800),
+            isGitRepo: true,
+            worktreeRoot: "/code/long.worktrees",
+            hidden: false,
+            registeredAt: TEST_NOW,
+          }),
+        }),
+        DomainEvent.cases.SessionCreated.make({
+          session: fixtureSession(LONG, LONG_SPACE, "claude", "claude-opus-5-5"),
         }),
         ...[AGENT, OTHER, DENIED].map((id) =>
           DomainEvent.cases.SessionCreated.make({
@@ -455,7 +477,36 @@ test("the list and one Schedule in full stay within 16,000 characters and say wh
 
       expect(listing.length).toBeLessThanOrEqual(16_000);
       expect(listing).toStartWith("150 Schedules:");
-      expect(listing).toMatch(/\n\d+ more not shown \(paused and done last\); cancel the ones/);
+
+      const [, cut, last] =
+        /\n(\d+) more not shown\. Next page: schedules \{after: "(s\d+)"\}/.exec(listing) ?? [];
+
+      expect(Number(cut)).toBeGreaterThan(0);
+
+      // Each page starts right after the last one shown, until every Schedule has been read once.
+      const shown = (text: string) => [...text.matchAll(/^(s\d+) · /gm)].map((m) => m[1]);
+      const read = [...shown(listing)];
+      let after = last;
+
+      expect(read).toHaveLength(150 - Number(cut));
+
+      for (let page = 0; after !== undefined && page < 10; page++) {
+        const next = (yield* say(agent, "schedules", { after })).text;
+
+        expect(next.length).toBeLessThanOrEqual(16_000);
+        expect(next).toStartWith(`150 Schedules; ${150 - read.length} after ${after}:`);
+        read.push(...shown(next));
+        after = /Next page: schedules \{after: "(s\d+)"\}/.exec(next)?.[1];
+      }
+
+      expect(new Set(read).size).toBe(150);
+      expect(read).toHaveLength(150);
+      expect((yield* say(agent, "schedules", { state: "paused" })).text).toBe(
+        "You have no paused Schedules. Call schedules without state for all of them."
+      );
+      expect((yield* say(agent, "schedules", { after: "s999" })).text).toStartWith(
+        "E-SCHEDULE-UNKNOWN: There is no Schedule s999 in this list to page after."
+      );
 
       const full = (yield* say(agent, "schedules", { id: "s1" })).text;
 
@@ -463,3 +514,130 @@ test("the list and one Schedule in full stay within 16,000 characters and say wh
       expect(full).toMatch(/\[Message cut at \d+ of 33600 characters\.\]$/);
     })
   ));
+
+test("long metadata keeps every answer within 16,000 characters, its short id and next action", () =>
+  daemon(({ as }) =>
+    Effect.gen(function* () {
+      const long = yield* Effect.promise(() => as(LONG));
+      const message = "Rebuild the search index and report. ".repeat(500);
+
+      const created = yield* say(long, "schedule", { message, cron: "0 9 * * 1-5" });
+
+      expect(created.text.length).toBeLessThanOrEqual(16_000);
+      expect(created.text).toStartWith("Scheduled s1: Weekdays at 09:00 America/New_York");
+      expect(created.text).toEndWith('Cancel with schedule {cancel: "s1"}.');
+
+      for (const input of [
+        { change: "s1", message: `${message}!` },
+        { pause: "s1" },
+        { resume: "s1" },
+        { run: "s1" },
+      ]) {
+        const said = yield* say(long, "schedule", input);
+
+        expect([input, said.text.length <= 16_000, said.text.includes("s1")]).toEqual([
+          input,
+          true,
+          true,
+        ]);
+      }
+
+      const full = (yield* say(long, "schedules", { id: "s1" })).text;
+
+      expect(full.length).toBeLessThanOrEqual(16_000);
+      expect(full).toStartWith("s1: Weekdays at 09:00");
+      expect(full).toMatch(/\nMessage:\n[^]*\[Message cut at \d+ of 18501 characters\.\]$/);
+    })
+  ));
+
+test("a date that doesn't exist, a local time the clocks skip, and a repeat under 5 elapsed minutes are refused", () =>
+  daemon(({ as }) =>
+    Effect.gen(function* () {
+      const agent = yield* Effect.promise(() => as(AGENT));
+
+      const said = (input: Readonly<Record<string, Schema.Json>>) =>
+        Effect.map(say(agent, "schedule", { message: "Later", ...input }), (r) => [
+          r.error,
+          r.text.split("\nFix:")[0],
+        ]);
+
+      expect(yield* said({ at: "2027-02-30T09:00" })).toEqual([
+        true,
+        'E-SCHEDULE-TIME: "2027-02-30T09:00" names a date that doesn\'t exist.',
+      ]);
+      expect(yield* said({ at: "2027-03-14T02:30" })).toEqual([
+        true,
+        'E-SCHEDULE-TIME: "2027-03-14T02:30" doesn\'t happen exactly once in America/New_York: the clocks skip or repeat it at an offset change.',
+      ]);
+      expect(yield* said({ at: "2027-11-07T01:30" })).toEqual([
+        true,
+        'E-SCHEDULE-TIME: "2027-11-07T01:30" doesn\'t happen exactly once in America/New_York: the clocks skip or repeat it at an offset change.',
+      ]);
+      // 01:59 EST then 03:00 EDT on Mar 14 2027: one elapsed minute apart.
+      expect((yield* said({ cron: "0,59 1,3 * * *" }))[1]).toStartWith("E-SCHEDULE-TOO-OFTEN:");
+      expect((yield* said({ cron: "0,59 1,3 * * *", timezone: "UTC" }))[0]).toBe(false);
+      expect((yield* said({ at: "2027-03-14T03:30-04:00" }))[0]).toBe(false);
+      expect(yield* book).toHaveLength(2);
+    })
+  ));
+
+test("a paired Sweep's session calling a cached schedule tool gets the Sweep's refusal, not a missing tool", () => {
+  const root = newTempDir("pl-m-sched-sweep-", { short: true });
+  let pairedIn: ReadonlyArray<TaskId> = [];
+
+  const program = Effect.gen(function* () {
+    yield* seed;
+    const { commands } = fakeCommands();
+    const { origin } = yield* mcpHttp(commands);
+    const store = yield* EventStore;
+
+    const live = sessionScheduleTools(store, yield* Schedules, {
+      zone: () => "America/New_York",
+      now: () => new Date(TEST_NOW),
+    });
+
+    attachSessionTools(commands, {
+      ...unavailableSessions,
+      schedules: {
+        ...live,
+        context: (id) => Effect.map(live.context(id), (context) => ({ ...context, pairedIn })),
+      },
+    });
+
+    const token = yield* (yield* McpTokens).issue(plain(AGENT));
+    const client = new Client({ name: "schedules-sweep", version: "1" });
+    yield* Effect.addFinalizer(() => Effect.promise(() => client.close()));
+    // SAFETY: the SDK's optional sessionId differs only under exactOptionalPropertyTypes.
+    yield* Effect.promise(() =>
+      client.connect(
+        new StreamableHTTPClientTransport(new URL(`${origin}/mcp/${token}`)) as Transport
+      )
+    );
+
+    const listed = yield* Effect.promise(() => client.listTools());
+
+    expect(listed.tools.map((tool) => tool.name)).toContain("schedule");
+
+    // The pair's Sweep starts after the Harness cached the catalog.
+    pairedIn = [TaskId.make("R1")];
+
+    const result = yield* Effect.promise(() =>
+      client.callTool({ name: "schedule", arguments: { message: "Report back", at: "in 1h" } })
+    );
+
+    expect(result.isError).toBe(true);
+    expect(textParts(result.content)[0]?.text).toBe(
+      "E-SWEEP-INDEPENDENT: This session is a pair of R1's paired Sweeps and works alone until they settle: it can't schedule work\nFix: Finish the Sweep in this Turn; nothing scheduled may carry it past the review."
+    );
+
+    const other = yield* Effect.promise(() =>
+      client.callTool({ name: "no_such_tool", arguments: {} })
+    );
+
+    expect(textParts(other.content)[0]?.text).toStartWith("E-NO-TOOL:");
+  });
+
+  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layers(root, 1000)))).finally(
+    () => removeTempDir(root)
+  );
+});

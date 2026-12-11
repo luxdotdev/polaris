@@ -8,6 +8,7 @@ import {
   Command,
   CommandId,
   DomainEvent,
+  SCHEDULE_FAILURE_DETAIL_MAX,
   SCHEDULE_FAILURE_LIMIT,
   type Schedule,
   type ScheduleFailureReason,
@@ -49,6 +50,12 @@ const failed = (reason: ScheduleFailureReason, detail: string): FiringOutcome =>
   reason,
   detail,
 });
+
+/** A failure's detail cut to what the protocol records. */
+const recordedDetail = (detail: string) =>
+  detail.length > SCHEDULE_FAILURE_DETAIL_MAX
+    ? `${detail.slice(0, SCHEDULE_FAILURE_DETAIL_MAX - 1)}…`
+    : detail;
 
 /** The command id of a firing: the same occurrence after a restart is the same command. */
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -227,7 +234,7 @@ export const outcomeEvents = (
     ...base,
     manual: firing.manual,
     reason: outcome.reason,
-    detail: outcome.detail,
+    detail: recordedDetail(outcome.detail),
     consecutiveFailures,
   });
 

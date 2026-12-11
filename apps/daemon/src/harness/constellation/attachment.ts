@@ -8,6 +8,7 @@ import {
   type BoundTool,
   type ConstellationCommands,
   type LeadStarted,
+  withheldToolResult,
 } from "../../mcp/tools.ts";
 import { McpTokens, leadStarted } from "../../mcp/tokens.ts";
 import type { TurnRetryGuard } from "../HarnessDriver.ts";
@@ -75,6 +76,9 @@ export const attachConstellation = Effect.fn("attachConstellation")(function* (
     );
 
     if (reason !== null) return closedResult(revokedFinding(reason));
+    const withheld = await withheldToolResult(commands, binding.sessionId, name);
+
+    if (withheld !== null) return withheld;
 
     return closedResult(
       missingToolFinding(

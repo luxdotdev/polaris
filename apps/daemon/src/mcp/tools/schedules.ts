@@ -25,7 +25,7 @@ import {
   type Unsupported,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { Context, Effect, Match, Schema, type Types } from "effect";
+import { Context, Effect, Match, Predicate, Schema, type Types } from "effect";
 import type { ScheduleChange, Schedules } from "../../schedules/service.ts";
 import type { EventStore } from "../../store/EventStore.ts";
 import type { Actor } from "../../transport/actor.ts";
@@ -45,9 +45,11 @@ import {
 import {
   flatJsonSchema,
   READ_ONLY,
+  errorResult,
   rejection,
   withRequestId,
   type BoundTool,
+  type McpToolResult,
   type ToolCaller,
 } from "./shared.ts";
 
@@ -137,7 +139,7 @@ export const sessionScheduleTools = (
 });
 
 const LIST_DESCRIPTION =
-  "List the Schedules this session and the sessions that started it made: short id (s3), when (rule in its time zone), what it starts, next firing or paused/done, last firing, and the message. Pass id for one in full with its whole message. Text is capped near 16,000 characters.";
+  'List the Schedules this session and the sessions that started it made: short id (s3), when (rule in its time zone), what it starts, next firing or paused/done, last firing, and the message. Pass id for one in full with its whole message, state ("active", "paused", "done") to filter, and after: "s12" for the page after s12. Text is capped near 16,000 characters.';
 
 const ACT_DESCRIPTION =
   'Make or change a Schedule: a message the Host sends later, once or repeating, even after this Turn ends and with no app open. Use this rather than your Harness\'s own scheduling or wake-up tools (such as CronCreate, ScheduleWakeup or a sleep loop), which end with the session. Create with {message, at} to fire once (ISO time or relative "in 2h") or {message, cron} to repeat (5 fields, at least 5 minutes apart); times read in timezone, default the Host\'s. Workspace, Harness, Model and permission mode come from this session. Creating may raise an Approval for the user to let this session make Schedules. Agents hold at most 10 active by default. Act on one by short id: {change: "s3", ...}, {pause}, {resume}, {cancel}, {run} (fire now).';
@@ -153,7 +155,7 @@ type Refusal =
   | Unsupported;
 
 const TIME_FIX = {
-  at: 'Pass at as an ISO time ("2026-12-13T12:00", read in timezone unless it ends in Z or an offset) or relative ("in 2h", "in 45m", "in 1d"), later than now.',
+  at: 'Pass at as a real date and time ("2026-12-13T12:00", read in timezone unless it ends in Z or an offset) or relative ("in 2h", "in 45m", "in 1d"), later than now. Near a clock change, pick a time the zone has once, or add its offset ("2027-03-14T03:30-04:00").',
   cron: 'Pass cron as five fields: minute hour day-of-month month weekday, e.g. "0 12 * * 0" for Sundays at 12:00 or "*/30 9-17 * * 1-5" for every half hour of the working day.',
   timezone:
     'Pass an IANA zone such as "America/New_York" or "Europe/Berlin", or leave timezone out for the Host\'s.',
@@ -218,11 +220,21 @@ const notHere = rejection(
   "Ask the user to make the Schedule in the Desktop App."
 );
 
-const alone = (reviews: ReadonlyArray<TaskId>) =>
+export const alone = (reviews: ReadonlyArray<TaskId>) =>
   rejection(
     "E-SWEEP-INDEPENDENT",
     `This session is a pair of ${reviews.join(", ")}'s paired Sweeps and works alone until they settle: it can't schedule work`,
     "Finish the Sweep in this Turn; nothing scheduled may carry it past the review."
+  );
+
+/** `after` named a Schedule that isn't in the list (cancelled since the last page). */
+const pageGone = (after: string) =>
+  Effect.fail(
+    rejection(
+      "E-SCHEDULE-UNKNOWN",
+      `There is no Schedule ${after} in this list to page after.`,
+      "Call schedules without after to start from the first page."
+    )
   );
 
 const nothingToChange = rejection(
@@ -310,34 +322,45 @@ const change = (call: Call, input: typeof ChangeInput.Type) =>
     return saved("Changed", after, call.reader);
   });
 
-const act = (call: Call, input: ScheduleInput) =>
+const said = (answer: string): McpToolResult => text([answer]);
+
+/** A failed manual firing is an error with its fix, yet a result: the call keeps its receipt. */
+const runAnswer = (schedule: Schedule, reader: Reader): McpToolResult => {
+  const answer = ran(schedule, reader);
+
+  return Predicate.isString(answer)
+    ? said(answer)
+    : errorResult(rejection(answer.code, answer.message, answer.fix));
+};
+
+const act = (call: Call, input: ScheduleInput): Effect.Effect<McpToolResult, Refusal> =>
   Match.value(input).pipe(
     Match.when({ pause: Match.string }, ({ pause }) =>
       Effect.map(
         Effect.flatMap(commandOf, (id) => call.tools.schedules.pause(pause, call.by, id)),
-        paused
+        (schedule: Schedule) => said(paused(schedule))
       )
     ),
     Match.when({ resume: Match.string }, ({ resume }) =>
       Effect.map(
         Effect.flatMap(commandOf, (id) => call.tools.schedules.resume(resume, call.by, id)),
-        (schedule: Schedule) => saved("Resumed", schedule, call.reader)
+        (schedule: Schedule) => said(saved("Resumed", schedule, call.reader))
       )
     ),
     Match.when({ cancel: Match.string }, ({ cancel }) =>
       Effect.as(
         Effect.flatMap(commandOf, (id) => call.tools.schedules.cancel(cancel, call.by, id)),
-        cancelled(cancel)
+        said(cancelled(cancel))
       )
     ),
     Match.when({ run: Match.string }, ({ run }) =>
       Effect.map(
         Effect.flatMap(commandOf, (id) => call.tools.schedules.runNow(run, call.by, id)),
-        (schedule: Schedule) => ran(schedule, call.reader)
+        (schedule: Schedule) => runAnswer(schedule, call.reader)
       )
     ),
-    Match.when({ change: Match.string }, (changed) => change(call, changed)),
-    Match.orElse((created) => create(call, created))
+    Match.when({ change: Match.string }, (changed) => Effect.map(change(call, changed), said)),
+    Match.orElse((created) => Effect.map(create(call, created), said))
   );
 
 /** The caller as it stands at the call; refuses a session off this Host or in a paired Sweep. */
@@ -368,14 +391,15 @@ export const scheduleTools = (
     "schedules",
     LIST_DESCRIPTION,
     ListInput,
-    ({ id }) =>
+    ({ id, state, after }) =>
       Effect.gen(function* () {
         const call = yield* callFor(tools, caller.sessionId);
 
         if (id !== undefined) return text([detail(yield* find(call, id), call.reader)]);
         const { schedules } = yield* tools.schedules.list({}, call.by);
+        const page = listing(schedules, call.reader, { state, after });
 
-        return text([listing(schedules, call.reader)]);
+        return page === null ? yield* pageGone(after ?? "") : text([page]);
       }).pipe(Effect.mapError(refusal)),
     { annotations: READ_ONLY }
   );
@@ -388,8 +412,7 @@ export const scheduleTools = (
       // A retry under the same call id gets the first answer, so run and cancel act once.
       oncePerCall(
         Effect.flatMap(callFor(tools, caller.sessionId), (call) => act(call, input)).pipe(
-          Effect.mapError(refusal),
-          Effect.map((answer) => text([answer]))
+          Effect.mapError(refusal)
         ),
         () => true
       ),
@@ -400,6 +423,10 @@ export const scheduleTools = (
   return [list, { ...schedule, inputSchema: withRequestId(flatJsonSchema(scheduleAlternatives)) }];
 };
 
-/** True when the session works in a paired Sweep: its catalog leaves the Schedule tools out. */
+/** Why a paired Sweep's session has no Schedule tools, for a call that names one; null otherwise. */
 export const scheduleToolsWithheld = (tools: ScheduleSessionTools, sessionId: SessionId) =>
-  Effect.runPromise(Effect.map(tools.context(sessionId), (context) => context.pairedIn.length > 0));
+  Effect.runPromise(
+    Effect.map(tools.context(sessionId), (context) =>
+      context.pairedIn.length > 0 ? alone(context.pairedIn) : null
+    )
+  );

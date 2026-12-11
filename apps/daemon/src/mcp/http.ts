@@ -22,6 +22,7 @@ import {
   attachVisualizations,
   availableConstellationTools,
   navigatorQuestionHooks,
+  withheldToolResult,
 } from "./tools.ts";
 import { errorResult, McpCallMeta } from "./tools/shared.ts";
 import { isForegroundStart } from "./tools/subagent.ts";
@@ -171,11 +172,14 @@ const responseFor = async (
 
       if (tool === undefined)
         return result(
-          refuseTool(
-            caller,
-            params.value.name,
-            tools.map((item) => item.name)
-          )
+          (Predicate.isString(caller)
+            ? null
+            : await withheldToolResult(commands, caller.sessionId, params.value.name)) ??
+            refuseTool(
+              caller,
+              params.value.name,
+              tools.map((item) => item.name)
+            )
         );
 
       const args = params.value.arguments ?? {};

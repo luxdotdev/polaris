@@ -39,8 +39,17 @@ export const DEFAULT_SCHEDULE_AGENT_LIMIT = 10;
 
 const nonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
+/** The longest cron kept; any real rule's lists fit well inside it. */
+export const SCHEDULE_CRON_MAX = 200;
+
+/** A failed firing's detail is cut to this before it is recorded. */
+export const SCHEDULE_FAILURE_DETAIL_MAX = 500;
+
+const FailureDetail = Schema.String.check(Schema.isMaxLength(SCHEDULE_FAILURE_DETAIL_MAX));
+
 /** Five fields (minute hour day month weekday), single spaces between; no seconds field. */
 export const CronExpression = Schema.String.check(
+  Schema.isMaxLength(SCHEDULE_CRON_MAX),
   Schema.makeFilter(
     (expression) => /^\S+( \S+){4}$/.test(expression) && Result.isSuccess(Cron.parse(expression)),
     { description: "a 5-field cron expression" }
@@ -140,7 +149,7 @@ export const ScheduleFiringOutcome = Schema.TaggedUnion({
   /** `turnId` is null while the message waits as a Queued Turn in a Working session. */
   Fired: { sessionId: SessionId, turnId: Schema.NullOr(TurnId) },
   Skipped: { reason: ScheduleSkipReason },
-  Failed: { reason: ScheduleFailureReason, detail: Schema.String },
+  Failed: { reason: ScheduleFailureReason, detail: FailureDetail },
 });
 
 export type ScheduleFiringOutcome = typeof ScheduleFiringOutcome.Type;
@@ -215,7 +224,7 @@ export const scheduleEventFields = {
     scheduledFor: Timestamp,
     manual: Schema.Boolean,
     reason: ScheduleFailureReason,
-    detail: Schema.String,
+    detail: FailureDetail,
     consecutiveFailures: nonNegativeInt,
     nextFiringAt: Schema.NullOr(Timestamp),
   },

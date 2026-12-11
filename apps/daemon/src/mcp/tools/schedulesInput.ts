@@ -1,12 +1,16 @@
+/// <reference lib="esnext.temporal" />
 /** The `schedule` tool's input and the code that reads its times: agents never send plain words. */
 import {
   CronExpression,
+  SCHEDULE_MIN_INTERVAL_MINUTES,
   ScheduleRule,
   ScheduleShortId,
   ScheduleTimeInvalid,
   ScheduleTimeZone,
+  ScheduleTooOften,
 } from "@polaris/protocol";
-import { DateTime, Effect, Option, Predicate, Schema } from "effect";
+import { Cron, Effect, Predicate, Schema } from "effect";
+import { cronTooOften } from "../../schedules/timeReader/rule.ts";
 import { localTime } from "./schedulesFormat.ts";
 
 const Ref = (verb: string) =>
@@ -80,6 +84,16 @@ export const ListInput = Schema.Struct({
   id: Schema.optionalKey(
     ScheduleShortId.annotate({ description: 'One Schedule in full, with its whole message: "s3".' })
   ),
+  state: Schema.optionalKey(
+    Schema.Literals(["active", "paused", "done"]).annotate({
+      description: "Only Schedules in this state. Default: all, active first.",
+    })
+  ),
+  after: Schema.optionalKey(
+    ScheduleShortId.annotate({
+      description: 'The next page: the short id the last page ended on, e.g. "s40".',
+    })
+  ),
 });
 
 const invalid = (field: ScheduleTimeInvalid["field"], why: string) =>
@@ -111,21 +125,50 @@ const LOCAL = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
 
 const OFFSET = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
 
+/** Why an ISO time names no instant in `zone`: an impossible date, or a local time it skips or repeats. */
+type NotAnInstant = "form" | "date" | "local";
+
 /** An ISO time: with an offset or Z as given, without one read on the wall clock of `zone`. */
-const isoInstant = (text: string, zone: ScheduleTimeZone): Option.Option<Date> => {
+const isoInstant = (text: string, zone: ScheduleTimeZone): Date | NotAnInstant => {
   const normalized = text.replace(" ", "T");
+  const offset = OFFSET.test(text);
 
-  if (OFFSET.test(text)) return Option.map(DateTime.make(normalized), DateTime.toDateUtc);
+  if (!offset && !LOCAL.test(text)) return "form";
+  let local: Temporal.PlainDateTime;
 
-  if (!LOCAL.test(text)) return Option.none();
+  try {
+    // Parsing alone rejects February 30; an offset form's date is checked the same way.
+    local = Temporal.PlainDateTime.from(normalized.replace(/(Z|[+-]\d{2}:?\d{2})$/i, ""), {
+      overflow: "reject",
+    });
+  } catch {
+    return "date";
+  }
 
-  return Option.map(
-    DateTime.makeZoned(`${normalized}Z`, { timeZone: zone, adjustForTimeZone: true }),
-    DateTime.toDateUtc
-  );
+  if (offset) return new Date(Temporal.Instant.from(normalized).epochMilliseconds);
+
+  try {
+    const zoned = local.toZonedDateTime(zone, { disambiguation: "reject" });
+
+    return new Date(zoned.epochMilliseconds);
+  } catch {
+    return "local";
+  }
 };
 
 const AT_FORMS = 'an ISO time such as "2026-12-13T12:00" or a relative "in 2h"';
+
+const notAnInstant = (text: string, zone: ScheduleTimeZone, why: NotAnInstant) => {
+  const quoted = `"${clip(text)}"`;
+
+  const reasons: Record<NotAnInstant, string> = {
+    form: `${quoted} isn't ${AT_FORMS}.`,
+    date: `${quoted} names a date that doesn't exist.`,
+    local: `${quoted} doesn't happen exactly once in ${zone}: the clocks skip or repeat it at an offset change.`,
+  };
+
+  return invalid("at", reasons[why]);
+};
 
 /** A one-off rule from `at`, which must be in the future. */
 export const onceRule = (text: string, zone: ScheduleTimeZone, now: Date) =>
@@ -133,31 +176,36 @@ export const onceRule = (text: string, zone: ScheduleTimeZone, now: Date) =>
     const seconds = relativeSeconds(text);
 
     const instant =
-      seconds === null
-        ? isoInstant(text.trim(), zone)
-        : Option.some(new Date(now.getTime() + seconds * 1000));
+      seconds === null ? isoInstant(text.trim(), zone) : new Date(now.getTime() + seconds * 1000);
 
-    if (Option.isNone(instant)) return yield* invalid("at", `"${clip(text)}" isn't ${AT_FORMS}.`);
+    if (!(instant instanceof Date)) return yield* notAnInstant(text, zone, instant);
 
-    if (seconds === 0 || instant.value.getTime() <= now.getTime())
+    if (seconds === 0 || instant.getTime() <= now.getTime())
       return yield* invalid(
         "at",
-        `${localTime(instant.value.toISOString(), zone, now)} ${zone} is not in the future (it is ${localTime(now.toISOString(), zone, now)} there now).`
+        `${localTime(instant.toISOString(), zone, now)} ${zone} is not in the future (it is ${localTime(now.toISOString(), zone, now)} there now).`
       );
 
-    return ScheduleRule.cases.Once.make({ at: instant.value.toISOString() });
+    return ScheduleRule.cases.Once.make({ at: instant.toISOString() });
   });
 
 const isCron = Schema.is(CronExpression);
 
-/** A repeating rule from `cron`: five fields Effect's Cron reads. */
-export const cronRule = (text: string) =>
-  isCron(text.trim())
-    ? Effect.succeed(ScheduleRule.cases.Cron.make({ expression: text.trim() }))
-    : invalid(
-        "cron",
-        `"${clip(text)}" isn't a 5-field cron (minute hour day-of-month month weekday).`
-      );
+/** A repeating rule from `cron`: five fields Effect's Cron reads, at least the floor apart in `zone`. */
+export const cronRule = (text: string, zone: ScheduleTimeZone, now: Date) => {
+  const expression = text.trim();
+
+  if (!isCron(expression))
+    return invalid(
+      "cron",
+      `"${clip(text)}" isn't a 5-field cron (minute hour day-of-month month weekday).`
+    );
+
+  // The reader's check: elapsed time in the zone, so an offset change can't bring two firings close.
+  return cronTooOften(Cron.parseUnsafe(expression, zone), zone, now)
+    ? Effect.fail(new ScheduleTooOften({ minimumMinutes: SCHEDULE_MIN_INTERVAL_MINUTES }))
+    : Effect.succeed(ScheduleRule.cases.Cron.make({ expression }));
+};
 
 const isZone = Schema.is(ScheduleTimeZone);
 
@@ -175,7 +223,7 @@ export const ruleOf = (input: TimeFields, zone: ScheduleTimeZone, now: Date) => 
 
   if (input.at !== undefined) return onceRule(input.at, zone, now);
 
-  return input.cron === undefined ? Effect.succeed(undefined) : cronRule(input.cron);
+  return input.cron === undefined ? Effect.succeed(undefined) : cronRule(input.cron, zone, now);
 };
 
 /** Input is quoted back clipped, so a long mistake doesn't fill the transcript. */

@@ -20,6 +20,24 @@ export interface Reader {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** Metadata quoted back (a Workspace name, a failure's detail) is cut to this, so it can't crowd out the rest. */
+const FIELD_MAX = 160;
+
+/** `text` on one line, cut to `chars` with an ellipsis. */
+export const excerpt = (text: string, chars: number = FIELD_MAX) => {
+  const flat = text.replaceAll(/\s+/g, " ").trim();
+
+  return flat.length > chars ? `${flat.slice(0, chars - 1)}…` : flat;
+};
+
+const CUT = " […]";
+
+/** `text` then `tail`, within the cap: the middle of `text` is cut so the tail's next action stays. */
+export const capped = (text: string, tail = "") =>
+  text.length + tail.length <= TEXT_CAP
+    ? `${text}${tail}`
+    : `${text.slice(0, Math.max(0, TEXT_CAP - tail.length - CUT.length))}${CUT}${tail}`;
+
 /** "Dec 13 12:00" on `zone`'s wall clock; the year only when it isn't this one. */
 export const localTime = (at: Timestamp, zone: ScheduleTimeZone, now: Date) => {
   const format = new Intl.DateTimeFormat("en-US", {
@@ -85,7 +103,7 @@ const NUMBER = /^\d+$/;
 /** A cron in words for the common shapes; anything else is quoted as given. */
 export const cronWords = (expression: string) => {
   const [minute = "", hour = "", dom = "", month = "", dow = ""] = expression.split(" ");
-  const quoted = `On cron "${expression}"`;
+  const quoted = `On cron "${excerpt(expression)}"`;
   const every = /^\*\/(\d+)$/.exec(minute);
 
   if (month !== "*" || (dom !== "*" && dow !== "*")) return quoted;
@@ -117,9 +135,11 @@ export const ruleWords = (rule: ScheduleRule, zone: ScheduleTimeZone, now: Date)
 export const targetWords = (schedule: Schedule, reader: Reader) =>
   Match.valueTags(schedule.target, {
     NewSession: () =>
-      `a new session in ${reader.workspaceNames.get(schedule.workspaceId) ?? schedule.workspaceId}`,
+      `a new session in ${excerpt(reader.workspaceNames.get(schedule.workspaceId) ?? schedule.workspaceId)}`,
     OwnSession: ({ sessionId }) =>
-      sessionId === reader.sessionId ? "a Turn in this session" : `a Turn in session ${sessionId}`,
+      sessionId === reader.sessionId
+        ? "a Turn in this session"
+        : `a Turn in session ${excerpt(sessionId)}`,
   });
 
 const firingWords = (firing: ScheduleFiring, reader: Reader) =>
@@ -129,12 +149,12 @@ const firingWords = (firing: ScheduleFiring, reader: Reader) =>
         ? turnId === null
           ? "queued as this session's next Turn"
           : "sent to this session"
-        : `started session ${sessionId}`,
+        : `started session ${excerpt(sessionId)}`,
     Skipped: ({ reason }) =>
       reason === "missed"
         ? "skipped: the Host was away past the grace period"
         : "skipped: the last firing's session was still working",
-    Failed: ({ detail }) => `failed: ${detail}`,
+    Failed: ({ detail }) => `failed: ${excerpt(detail)}`,
   });
 
 const PAUSED = {
@@ -163,12 +183,6 @@ const lastWords = (schedule: Schedule, reader: Reader) =>
         `${localTime(schedule.lastFiring.at, schedule.zone, reader.now)} ${firingWords(schedule.lastFiring, reader)}`,
       ];
 
-const excerpt = (message: string, chars: number) => {
-  const flat = message.replaceAll(/\s+/g, " ").trim();
-
-  return flat.length > chars ? `${flat.slice(0, chars - 1)}…` : flat;
-};
-
 export const scheduleLine = (schedule: Schedule, reader: Reader) =>
   [
     schedule.shortId,
@@ -182,22 +196,58 @@ export const scheduleLine = (schedule: Schedule, reader: Reader) =>
 const HOW =
   'Act on one with schedule {pause | resume | cancel | run: "<id>"} or {change: "<id>", …}.';
 
-/** Active first by next firing, then paused, then done; cut whole lines to fit the cap. */
-export const listing = (schedules: ReadonlyArray<Schedule>, reader: Reader) => {
-  if (schedules.length === 0)
-    return 'You have no Schedules. Make one with schedule {message, at: "in 2h"} or {message, cron: "0 9 * * 1-5"}.';
-  const rank = { active: 0, paused: 1, done: 2 } as const;
+export interface ListPage {
+  readonly state?: Schedule["state"] | undefined;
+  /** The short id the previous page ended on. */
+  readonly after?: string | undefined;
+}
 
-  const sorted = schedules.toSorted(
+const RANK = { active: 0, paused: 1, done: 2 } as const;
+
+const ordered = (schedules: ReadonlyArray<Schedule>) =>
+  schedules.toSorted(
     (a, b) =>
-      rank[a.state] - rank[b.state] || (a.nextFiringAt ?? "￿").localeCompare(b.nextFiringAt ?? "￿")
+      RANK[a.state] - RANK[b.state] ||
+      (a.nextFiringAt ?? "￿").localeCompare(b.nextFiringAt ?? "￿") ||
+      a.shortId.localeCompare(b.shortId, undefined, { numeric: true })
   );
 
-  const head = `${schedules.length} Schedule${schedules.length === 1 ? "" : "s"}:`;
-  const lines = [head];
-  let used = head.length + HOW.length + 200;
+const nextPage = (cut: number, last: string, state: ListPage["state"]) =>
+  `${cut} more not shown. Next page: schedules {${state === undefined ? "" : `state: "${state}", `}after: "${last}"}${state === undefined ? '; or pass state: "active", "paused" or "done"' : ""}.`;
 
-  for (const schedule of sorted) {
+/**
+ * Active first by next firing, then paused, then done, from the one after `after`; whole lines
+ * cut to fit the cap. Null when `after` isn't in the list.
+ */
+export const listing = (
+  schedules: ReadonlyArray<Schedule>,
+  reader: Reader,
+  page: ListPage = {}
+): string | null => {
+  const sorted = ordered(
+    page.state === undefined ? schedules : schedules.filter((s) => s.state === page.state)
+  );
+
+  const from = page.after === undefined ? 0 : sorted.findIndex((s) => s.shortId === page.after) + 1;
+
+  if (from === 0 && page.after !== undefined) return null;
+
+  if (sorted.length === 0)
+    return page.state === undefined
+      ? 'You have no Schedules. Make one with schedule {message, at: "in 2h"} or {message, cron: "0 9 * * 1-5"}.'
+      : `You have no ${page.state} Schedules. Call schedules without state for all of them.`;
+  const rest = sorted.slice(from);
+  const kind = page.state === undefined ? "" : ` ${page.state}`;
+
+  const head =
+    from === 0
+      ? `${sorted.length}${kind} Schedule${sorted.length === 1 ? "" : "s"}:`
+      : `${sorted.length}${kind} Schedules; ${rest.length} after ${page.after}:`;
+
+  const lines = [head];
+  let used = head.length + HOW.length + 300;
+
+  for (const schedule of rest) {
     const line = scheduleLine(schedule, reader);
 
     if (used + line.length + 1 > TEXT_CAP) break;
@@ -205,15 +255,11 @@ export const listing = (schedules: ReadonlyArray<Schedule>, reader: Reader) => {
     used += line.length + 1;
   }
 
-  const cut = sorted.length - (lines.length - 1);
+  const shown = lines.length - 1;
+  const cut = rest.length - shown;
+  const last = rest[shown - 1]?.shortId ?? page.after ?? "";
 
-  return [
-    ...lines,
-    ...(cut > 0
-      ? [`${cut} more not shown (paused and done last); cancel the ones you no longer need.`]
-      : []),
-    HOW,
-  ].join("\n");
+  return capped([...lines, ...(cut > 0 ? [nextPage(cut, last, page.state)] : []), HOW].join("\n"));
 };
 
 /** One Schedule in full: every field an agent acts on, and its whole message (capped). */
@@ -228,14 +274,14 @@ export const detail = (schedule: Schedule, reader: Reader) => {
     "Message:",
   ].join("\n");
 
-  const room = TEXT_CAP - head.length - 120;
+  const room = Math.max(0, TEXT_CAP - head.length - 120);
 
   const body =
     schedule.message.length > room
       ? `${schedule.message.slice(0, room)}\n[Message cut at ${room} of ${schedule.message.length} characters.]`
       : schedule.message;
 
-  return `${head}\n${body}`;
+  return capped(`${head}\n${body}`);
 };
 
 const cancelHint = (schedule: Schedule) => `Cancel with schedule {cancel: "${schedule.shortId}"}.`;
@@ -251,19 +297,57 @@ export const saved = (
   schedule: Schedule,
   reader: Reader
 ) =>
-  [
-    `${verb} ${schedule.shortId}: ${ruleWords(schedule.rule, schedule.zone, reader.now)}, ${targetWords(schedule, reader)}.`,
-    ...nextHint(schedule, reader.now),
-    cancelHint(schedule),
-  ].join(" ");
+  capped(
+    [
+      `${verb} ${schedule.shortId}: ${ruleWords(schedule.rule, schedule.zone, reader.now)}, ${targetWords(schedule, reader)}.`,
+      ...nextHint(schedule, reader.now),
+    ].join(" "),
+    ` ${cancelHint(schedule)}`
+  );
 
 export const paused = (schedule: Schedule) =>
   `Paused ${schedule.shortId}: it won't fire until you resume it with schedule {resume: "${schedule.shortId}"}.`;
 
 export const cancelled = (id: string) => `Cancelled ${id}. It won't fire again.`;
 
-export const ran = (schedule: Schedule, reader: Reader) =>
-  [
-    `Ran ${schedule.shortId} now: ${schedule.lastFiring === null ? "nothing was recorded" : firingWords(schedule.lastFiring, reader)}.`,
-    ...nextHint(schedule, reader.now),
-  ].join(" ");
+/** A manual firing that went wrong: the reason in words, and the next call that gets past it. */
+export interface RunRefusal {
+  readonly code: string;
+  readonly message: string;
+  readonly fix: string;
+}
+
+const FAILURE_FIX = {
+  start: (id: string) =>
+    `Fix what stopped the session starting (sign the Harness in, restore the Workspace or worktree), then call schedule {run: "${id}"} again with a new requestId.`,
+  revoked: () =>
+    "Ask the user to allow this session to make Schedules again, or to run it from the Desktop App.",
+  limit: (id: string) =>
+    `Wait for a running session to finish, or ask the user to raise the limit, then call schedule {run: "${id}"} again with a new requestId.`,
+  target: (id: string) =>
+    `Its session was archived or deleted: call schedule {change: "${id}", target: "new"}, then run it.`,
+} as const;
+
+/** What a manual run did, or why it failed; a skip is said plainly, and nothing was sent. */
+export const ran = (schedule: Schedule, reader: Reader): string | RunRefusal => {
+  const firing = schedule.lastFiring;
+  const id = schedule.shortId;
+
+  if (firing !== null && Predicate.isTagged(firing.outcome, "Failed"))
+    return {
+      code: "E-SCHEDULE-RUN",
+      message: capped(
+        `Ran ${id} now, but it failed: ${excerpt(firing.outcome.detail)}. Nothing was sent.`
+      ),
+      fix: FAILURE_FIX[firing.outcome.reason](id),
+    };
+
+  const what =
+    firing === null
+      ? "nothing was recorded"
+      : Predicate.isTagged(firing.outcome, "Skipped")
+        ? `${firingWords(firing, reader)}, so nothing was sent`
+        : firingWords(firing, reader);
+
+  return capped([`Ran ${id} now: ${what}.`, ...nextHint(schedule, reader.now)].join(" "));
+};

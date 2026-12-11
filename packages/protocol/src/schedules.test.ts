@@ -18,6 +18,7 @@ import {
   ScheduleAgentLimit,
   ScheduleChangeInput,
   ScheduleCreateInput,
+  ScheduleFiringOutcome,
   ScheduleLimit,
   ScheduleRpcs,
   ScheduleRule,
@@ -173,9 +174,18 @@ describe("rules and zones", () => {
     ["a minute out of range", "61 * * * *"],
     ["words", "every sunday"],
     ["doubled spaces", "0  12 * * 0"],
+    ["over 200 characters", `${Array.from({ length: 100 }, () => "0").join(",")} 9 * * *`],
   ])("refuses a cron with %s", (_, expression) => {
     expect(refuses(CronExpression, expression)).toBe(true);
     expect(refuses(ScheduleRule, { ...sundays, expression })).toBe(true);
+  });
+
+  test("a failed firing's detail is at most 500 characters", () => {
+    const failed = (detail: string) =>
+      wire(`{"_tag": "Failed", "reason": "start", "detail": "${detail}"}`);
+
+    expect(refuses(ScheduleFiringOutcome, failed("x".repeat(500)))).toBe(false);
+    expect(refuses(ScheduleFiringOutcome, failed("x".repeat(501)))).toBe(true);
   });
 
   test.each(["America/New_York", "Europe/Berlin", "UTC"])("reads the zone %s", (zone) => {

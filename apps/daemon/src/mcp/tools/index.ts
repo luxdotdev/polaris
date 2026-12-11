@@ -343,6 +343,8 @@ export const availableConstellationTools = async (
   ...(await availableMemoryTools(args[1], args[0], args[3]?.liveMemoryBinding)),
 ];
 
+const SCHEDULE_NAMES: ReadonlyArray<string> = SCHEDULE_TOOL_NAMES;
+
 /** A pair's worker of running paired Sweeps schedules nothing, so its catalog leaves them out. */
 const withoutWithheldSchedules = async (
   tools: ReadonlyArray<BoundTool>,
@@ -351,8 +353,25 @@ const withoutWithheldSchedules = async (
 ) => {
   const schedules = sessionsByCommands.get(commands)?.schedules;
 
-  if (schedules === undefined || !(await scheduleToolsWithheld(schedules, sessionId))) return tools;
-  const names: ReadonlyArray<string> = SCHEDULE_TOOL_NAMES;
+  if (schedules === undefined || (await scheduleToolsWithheld(schedules, sessionId)) === null)
+    return tools;
 
-  return tools.filter((tool) => !names.includes(tool.name));
+  return tools.filter((tool) => !SCHEDULE_NAMES.includes(tool.name));
+};
+
+/**
+ * The refusal for a call on a tool this session's catalog withholds, such as `schedule` in a paired
+ * Sweep; null when `name` isn't withheld, so the caller answers it as missing.
+ */
+export const withheldToolResult = async (
+  commands: ConstellationCommands,
+  sessionId: McpBinding["sessionId"],
+  name: string
+): Promise<McpToolResult | null> => {
+  const schedules = sessionsByCommands.get(commands)?.schedules;
+
+  if (schedules === undefined || !SCHEDULE_NAMES.includes(name)) return null;
+  const refused = await scheduleToolsWithheld(schedules, sessionId);
+
+  return refused === null ? null : errorResult(refused);
 };
