@@ -6,7 +6,7 @@ import { AnswerAction, LoopAction as LoopCommand } from "@polaris/protocol";
 import { Button, cn, ContextMenu, ContextMenuTrigger } from "@polaris/ui";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Match } from "effect";
-import { type KeyboardEvent, useMemo, useRef } from "react";
+import { type KeyboardEvent, type Ref, useMemo, useRef } from "react";
 import { useHeight } from "./height.ts";
 import { openSessionReview } from "../../../routes/review.ts";
 import { useApp, useCommands, useShellActions } from "../../../shell/hooks.ts";
@@ -48,6 +48,7 @@ import {
   useLeadUi,
   useViewConstellation,
 } from "../state.ts";
+import { progressShown, railMarks, TabBody, tabBodyOf } from "../model/tabBody.ts";
 import { ConstellationMark } from "./glyphs.tsx";
 import { laneStyle } from "./lane.tsx";
 import { Filters, Header, KeyHints, type RowKeys } from "./header.tsx";
@@ -68,7 +69,7 @@ export interface ConstellationTabProps {
 
 const ESTIMATE = 30;
 
-/** The row the Intent column shows, which keeps a translucent fill. */
+/** The row the Intent column shows. */
 const focusKey = ({ focus }: LeadUi) => {
   if (focus === null) return null;
 
@@ -313,6 +314,40 @@ const Empty = ({ onAdd }: { readonly onAdd: (() => void) | null }) => (
   />
 );
 
+const bodyOf = (record: ConstellationRecord, ui: LeadUi, rows: number) =>
+  tabBodyOf({
+    tasks: record.constellation.tasks.length,
+    proposals: record.proposals.length,
+    state: record.constellation.state,
+    filtering: ui.filter !== "all" || ui.query.trim() !== "",
+    rows,
+  });
+
+/** Above the rows: the completion card, and the line for a filter that hides every row. */
+const RailHead = ({
+  body,
+  cardRef,
+  hostKey,
+  record,
+}: {
+  readonly body: TabBody;
+  readonly cardRef: Ref<HTMLDivElement>;
+  readonly hostKey: string;
+  readonly record: ConstellationRecord;
+}) =>
+  TabBody.$is("Rail")(body) ? (
+    <>
+      {body.card ? (
+        <div ref={cardRef} className="pt-0.5 pb-2">
+          <CompletionCard hostKey={hostKey} record={record} />
+        </div>
+      ) : null}
+      {body.nothingMatches ? (
+        <p className="text-body text-text-subtle px-3 py-6 text-center">No tasks match</p>
+      ) : null}
+    </>
+  ) : null;
+
 export const ConstellationTab = (props: ConstellationTabProps) => {
   const { hostKey, record } = props;
   const c = record.constellation;
@@ -329,8 +364,6 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [cardRef, cardHeight] = useHeight();
-  const done = c.state === "completed" || c.state === "archived";
-  const above = done ? cardHeight : 0;
 
   const rail = useMemo(
     () =>
@@ -347,6 +380,11 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const strip = useMemo(() => segments(rail.tasks), [rail]);
   const { rows } = rail;
   const step = railStep(rail.depth);
+  const marks = railMarks(ui.selected, focusKey(ui));
+
+  const body = bodyOf(record, ui, rows.length);
+  const card = TabBody.$is("Rail")(body) && body.card;
+  const above = card ? cardHeight : 0;
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -438,8 +476,6 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
     ),
   };
 
-  const focusedKey = focusKey(ui);
-
   return (
     <section
       aria-label={`Constellation ${c.name}`}
@@ -452,6 +488,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         top={items[0] ?? null}
         onJump={onJump}
         hostKey={hostKey}
+        progress={progressShown(body)}
         statsOpen={ui.stats}
         onStatsOpen={(stats) => patchLeadUi(actions.key, () => ({ stats }))}
         ledBy={picking.ledBy}
@@ -476,7 +513,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
           inputRef={filterRef}
         />
       ) : null}
-      {c.tasks.length === 0 && record.proposals.length === 0 ? (
+      {TabBody.$is("NoTasks")(body) ? (
         <Empty
           onAdd={
             allowed.message
@@ -495,17 +532,14 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
           style={laneStyle(laneWidth(rail.ids, LANE_MAX.tab))}
           data-testid="constellation-rail"
         >
-          {done ? (
-            <div ref={cardRef} className="pt-0.5 pb-2">
-              <CompletionCard hostKey={hostKey} record={record} />
-            </div>
-          ) : null}
+          <RailHead body={body} cardRef={cardRef} hostKey={hostKey} record={record} />
           <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index];
 
               if (row === undefined) return null;
-              const selected = row.key === ui.selected || row.key === focusedKey;
+              const selected = row.key === marks.current;
+              const focused = row.key === marks.focused;
               const well = rail.wells.get(row.key);
 
               const body = (
@@ -516,6 +550,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                   className={cn(
                     "group/row rounded-row relative",
                     selected && "bg-fill-selected/60",
+                    focused && "bg-fill-selected/30",
                     row.kind === "task" && "hover:bg-fill-hover/60"
                   )}
                   onClick={(e) => {

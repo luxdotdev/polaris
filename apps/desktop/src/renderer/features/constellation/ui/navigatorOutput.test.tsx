@@ -435,3 +435,26 @@ describe("Message the lead, wherever it is asked from (02-2)", () => {
     );
   });
 });
+
+describe("the Constellation tab's body (02-6)", () => {
+  const withNoTasks = (state: ConstellationState): ConstellationRecord => {
+    const record = recordOf(state, NAVIGATOR);
+
+    return { ...record, constellation: { ...record.constellation, tasks: [], attempts: [] } };
+  };
+
+  test("a completed Constellation with no Tasks shows its completion card, not 'No tasks yet'", () => {
+    const { screen } = mount(LEAD, withNoTasks("completed"));
+
+    expect(screen.queryByText("No tasks yet")).toBeNull();
+    expect(screen.getByTestId("completion-card")).not.toBeNull();
+  });
+
+  test("a filter that matches no Task says so instead of a blank rail", () => {
+    const { screen, hostKey } = mount(LEAD, recordOf("running", NAVIGATOR));
+
+    act(() => patchLeadUi(leadKey(hostKey, LEAD), () => ({ query: "nothing-is-called-this" })));
+
+    expect(screen.getByText("No tasks match")).not.toBeNull();
+  });
+});
