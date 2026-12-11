@@ -15,13 +15,14 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
-import { refreshSharedSessions } from "../data/feeds.ts";
+import { forgetSharedView, refreshSharedSessions } from "../data/feeds.ts";
 import { HeaderShare } from "./HeaderShare.tsx";
 
 let bridge: FakeBridge;
 
 beforeEach(() => {
   bridge = installFakeBridge();
+  forgetSharedView();
 });
 
 afterEach(() => {
@@ -80,7 +81,6 @@ const withMe = (hostKey: string): SharedWithMeView => ({
   ],
 });
 
-// First in the file: the app's one sharing.withMe feed opens here, and is the only one answered.
 test("a Teammate's header shows their role as soon as the app's feed lists the session", () => {
   header("shared-abc");
   const [first] = bridge.feeds("sharing.withMe");

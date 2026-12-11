@@ -107,6 +107,12 @@ const watchWithMe = () => {
   );
 };
 
+/** Tests: drop the one feed, so the next reader opens it on the bridge installed now. */
+export const forgetSharedView = () => {
+  watching = false;
+  withMe.setState({ view: null });
+};
+
 /** Invites and sessions shared with you, from the one feed every surface shares. */
 export const useSharedView = (): SharedWithMeView | null => {
   useEffect(watchWithMe, []);
