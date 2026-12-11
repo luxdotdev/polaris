@@ -176,7 +176,8 @@ export const LiveSimulator = ({
   });
 };
 
-const Streaming = ({
+/** The stream with its overlay: a strip over the frame, or a cover before the first one. */
+export const Streaming = ({
   overlay,
   device,
   hostLabel,
