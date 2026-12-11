@@ -21,6 +21,7 @@ import {
 } from "./fixtures.testing.ts";
 import { actionFailure, LanguagePill, StatusPopover, withIndentation } from "./LanguageStatus.tsx";
 import { statusView, type StatusAction } from "./model.ts";
+import { noteOf, PopoverNoteView } from "./popover.ts";
 import { runtimeKey, statusStore } from "./store.ts";
 
 const written: string[] = [];
@@ -45,8 +46,10 @@ test("an unchanged prerequisite retry announces its completed check", () => {
     <StatusPopover
       view={statusView(input())}
       running={null}
-      failure={null}
-      feedback="Still not found. Checked standard Host locations."
+      note={noteOf(
+        { tag: "checked", kind: "prerequisite" },
+        { ...statusView(input()), kind: "prerequisite" }
+      )}
       onRun={() => {}}
       titleId="checked"
     />
@@ -62,7 +65,7 @@ const popover = (
 ) =>
   render(
     <CopyProvider write={record}>
-      <StatusPopover view={view} running={null} failure={null} onRun={onRun} titleId="title" />
+      <StatusPopover view={view} running={null} onRun={onRun} titleId="title" />
     </CopyProvider>
   );
 
@@ -162,10 +165,12 @@ describe("the popover", () => {
       <StatusPopover
         view={statusView(input())}
         running={{ id: "restart" }}
-        failure={actionFailure(
-          new P.LanguageError({ reason: "not-connected", message: "x", retryable: true }),
-          "Mac Studio"
-        )}
+        note={PopoverNoteView.Failed({
+          text: actionFailure(
+            new P.LanguageError({ reason: "not-connected", message: "x", retryable: true }),
+            "Mac Studio"
+          ),
+        })}
         onRun={() => undefined}
         titleId="t"
       />
@@ -330,7 +335,7 @@ test("repeated failure appears once and never exposes a raw transport placeholde
     <StatusPopover
       view={view}
       running={null}
-      failure={failure}
+      note={noteOf({ tag: "failed", text: failure, kind: view.kind }, view)}
       onRun={() => undefined}
       titleId="t"
     />

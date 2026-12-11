@@ -289,7 +289,11 @@ describe("the workspace symbol search", () => {
 });
 
 describe("the workspace symbol search while it asks (05-3)", () => {
-  const row = (label: string): LanguageRow => ({ label, uri: `file:///code/${label}.ts` });
+  const row = (label: string): LanguageRow => ({
+    label,
+    detail: "TypeScript",
+    uri: `file:///code/${label}.ts`,
+  });
 
   /** A lookup each test answers by hand, per query. */
   const pending = () => {

@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import type { LanguageRow } from "../lsp/state.ts";
 import { type SymbolAsk, type SymbolsView, symbolsLine, symbolsViewOf } from "./symbols.ts";
 
-const ROWS: readonly LanguageRow[] = [{ label: "LanguageQueries" }];
+const ROWS: readonly LanguageRow[] = [{ label: "LanguageQueries", detail: "TypeScript" }];
 
 /** The ask as it stands after each history, for the name it was last asked for. */
 const asked = (name: string, reply: "none" | "rows" | "empty" | "failed"): SymbolAsk => {
