@@ -6,6 +6,11 @@ import { standInBridge } from "../../bridge.ts";
 import type { DiffSource } from "./source.ts";
 import { useReviewDiff } from "./useReviewDiff.ts";
 
+/** What the hook is rendered with. */
+interface HookProps {
+  readonly source: DiffSource | null;
+}
+
 const SOURCE: DiffSource = { hostKey: "h1", cwd: "/code/atlas", sections: [], key: "h1:a1" };
 
 beforeEach(() => {
@@ -19,16 +24,17 @@ afterEach(() => {
 
 test("a diff with a source to read is read from the first render, never idle", () => {
   const kinds: Array<string> = [];
+  const initialProps: HookProps = { source: SOURCE };
 
   const { rerender } = renderHook(
-    ({ source }: { readonly source: DiffSource | null }) => {
+    ({ source }: HookProps) => {
       const diff = useReviewDiff(source);
 
       kinds.push(diff.kind);
 
       return diff;
     },
-    { initialProps: { source: SOURCE } }
+    { initialProps }
   );
 
   expect(kinds[0]).toBe("loading");

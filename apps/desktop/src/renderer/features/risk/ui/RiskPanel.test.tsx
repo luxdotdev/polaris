@@ -190,7 +190,7 @@ test("a new summary, or one that left ready, closes the conversation for good", 
   expect(screen.queryByTestId("risk-chat-header")).toBeNull();
 });
 
-const reviewerModel = (state: "idle" | "working") => ({
+const reviewerModel = (state: "idle" | "working" | "needs-you") => ({
   ...emptySessionModel,
   synchronized: true,
   session: new AgentSession({
@@ -219,7 +219,7 @@ const reviewerModel = (state: "idle" | "working") => ({
 test("an answer missing from the reviewer's idle session says so, and the strip goes", () => {
   act(() => askStore.setState({ [first.id]: [sent("a1", "t-gone")] }));
 
-  const sessions = (state: "idle" | "working") => ({
+  const sessions = (state: "idle" | "working" | "needs-you") => ({
     sessions: { [sessionKey(HOST, "s-reviewer")]: reviewerModel(state) },
   });
 

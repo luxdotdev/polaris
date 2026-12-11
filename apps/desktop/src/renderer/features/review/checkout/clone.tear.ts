@@ -28,7 +28,7 @@ interface App {
   /** `files.stat` requests the Host hasn't answered, in order. */
   readonly stats: Array<() => void>;
   /** RegisterWorkspace requests the Host hasn't answered, in order. */
-  readonly registers: Array<(answer: Result<RequestOutput<"dispatch">>) => void>;
+  readonly registers: Array<(answer: Dispatched) => void>;
 }
 
 interface Snap {
@@ -40,6 +40,12 @@ interface Snap {
 let trial = 0;
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+type Dispatched = Result<RequestOutput<"dispatch">>;
+
+const SENT: Dispatched = { ok: true, value: { sequence: null } };
+
+const REFUSED: Dispatched = { ok: false, error: { code: "Rejected", message: "no" } };
 
 const MISSING = { ok: false, error: { code: "FileError", message: "missing" } } as const;
 
@@ -86,11 +92,7 @@ const clones = host<App, Act, null, Snap>({
         git?.end?.({ code: "Unavailable", message: "host went away" });
         break;
       case "registered":
-        app.registers.shift()?.(
-          a.ok
-            ? { ok: true, value: null }
-            : { ok: false, error: { code: "Rejected", message: "no" } }
-        );
+        app.registers.shift()?.(a.ok ? SENT : REFUSED);
         break;
     }
 
@@ -108,7 +110,7 @@ const clones = host<App, Act, null, Snap>({
   async close(app) {
     for (const resolve of app.stats.splice(0)) resolve();
 
-    for (const resolve of app.registers.splice(0)) resolve({ ok: true, value: null });
+    for (const resolve of app.registers.splice(0)) resolve(SENT);
 
     await flush();
     clearClones();

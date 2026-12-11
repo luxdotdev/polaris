@@ -17,7 +17,7 @@ beforeEach(() => {
   h.bridge.answer("dispatch", ({ command }: RequestInput<"dispatch">) =>
     Predicate.isTagged(command, "UpdateReviewCheckout")
       ? new Promise<Dispatched>((resolve) => updates.push(resolve))
-      : { ok: true, value: null }
+      : { ok: true, value: { sequence: null } }
   );
   // SAFETY: a terminal id is a branded string the Host makes up.
   h.bridge.answerOk("terminal.open", { terminalId: "t-again" } as RequestOutput<"terminal.open">);
@@ -27,7 +27,7 @@ afterEach(tearDown);
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-const OK: Dispatched = { ok: true, value: null };
+const OK: Dispatched = { ok: true, value: { sequence: null } };
 
 const REFUSED: Dispatched = { ok: false, error: { code: "Rejected", message: "busy" } };
 

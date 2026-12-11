@@ -48,6 +48,8 @@ let trial = 0;
 
 const REFUSED = { code: "Rejected", message: "closed" } as const;
 
+const SENT: Dispatched = { ok: true, value: { sequence: null } };
+
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const stamp = (at: number) => new Date(Date.UTC(2026, 9, 1, 0, at)).toISOString();
@@ -61,7 +63,7 @@ const flows = host<App, Act, null, Snap>({
     bridge.answer("dispatch", ({ command }: RequestInput<"dispatch">) =>
       Predicate.isTagged(command, "UpdateReviewCheckout")
         ? new Promise<Dispatched>((resolve) => replies.push(resolve))
-        : { ok: true, value: null }
+        : SENT
     );
     // SAFETY: a terminal id is a branded string the Host makes up.
     bridge.answerOk("terminal.open", { terminalId: "t-run" } as RequestOutput<"terminal.open">);
@@ -102,7 +104,7 @@ const flows = host<App, Act, null, Snap>({
       case "reply": {
         const [resolve] = app.replies.splice(a.index, 1);
 
-        resolve?.(a.ok ? { ok: true, value: null } : { ok: false, error: REFUSED });
+        resolve?.(a.ok ? SENT : { ok: false as const, error: REFUSED });
         break;
       }
 

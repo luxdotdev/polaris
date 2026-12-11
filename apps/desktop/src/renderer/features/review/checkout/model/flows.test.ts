@@ -2,7 +2,7 @@ import { walkMachine } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
 import { Schema } from "effect";
 import { cloneMachine } from "./cloneFlow.ts";
-import { FollowUpEffect, followUpMachine } from "./followUp.ts";
+import { FollowUpEffect, followUpMachine, type Seen } from "./followUp.ts";
 
 const isEmit = Schema.is(Schema.Struct({ event: FollowUpEffect }));
 
@@ -97,7 +97,7 @@ describe("what follows an update (08-7)", () => {
   });
 
   /** A fold that shows the update ran: ready, or stale at a new head or after fetching. */
-  const ran = (seen: (typeof SEEN)[number] | null, fetched: boolean) =>
+  const ran = (seen: Seen | null, fetched: boolean) =>
     seen !== null &&
     seen.updatedAt === "t1" &&
     (seen.state === "ready" || (seen.state === "stale" && (seen.head === "h1" || fetched)));
