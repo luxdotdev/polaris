@@ -3,6 +3,7 @@ import "../../../test/dom.testing.ts";
 import { cleanup, render, screen } from "@testing-library/react";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { afterEach, expect, test } from "bun:test";
+import { Predicate } from "effect";
 import type { Row } from "../model/conversation.ts";
 import type { UsageLimit } from "./LimitCard.tsx";
 import { ConversationRow, type RowContext } from "./rows.tsx";
@@ -83,13 +84,19 @@ test("Continue shows exactly for the last interrupted Turn, Retry exactly for th
       limit: [null, LIMIT],
     },
     (input) => {
-      const tag = endingOf(input)._tag;
+      const view = endingOf(input);
       const continues = input.status === "interrupted" && input.canContinue;
+      const retries = input.status === "failed" && input.canRetry;
 
       // The limit card is how a Limited session's continuable Turn ends; it carries Continue.
-      expect(tag === "Limit").toBe(continues && input.limit !== null);
-      expect(tag === "Continue").toBe(continues && input.limit === null);
-      expect(tag === "Retry").toBe(input.status === "failed" && input.canRetry);
+      expect(Predicate.isTagged(view, "Limit")).toBe(continues && input.limit !== null);
+      expect(Predicate.isTagged(view, "Continue")).toBe(continues && input.limit === null);
+      expect(Predicate.isTagged(view, "Retry")).toBe(retries);
+      expect(Predicate.isTagged(view, "Ended")).toBe(!continues && !retries);
+
+      if (Predicate.isTagged(view, "Ended")) expect(view.status).toBe(input.status);
+
+      if (Predicate.isTagged(view, "Limit")) expect(view.limit).toBe(LIMIT);
     }
   );
 });

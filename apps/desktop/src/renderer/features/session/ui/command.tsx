@@ -8,7 +8,7 @@
 import { CheckIcon, cn, DisclosureChevron, PixelFailedIcon } from "@polaris/ui";
 import { type ReactElement, type RefObject, useMemo, useRef, useState } from "react";
 import { Predicate } from "effect";
-import { chooseCollapse, collapseChoice, outputOpen } from "../model/collapse.ts";
+import { chooseCollapse, collapseChoice } from "../model/collapse.ts";
 import { plural } from "../model/format.ts";
 import { gitClauses, gitResultsOf, joinClauses } from "../model/gitClauses.ts";
 import { type ItemView, lineCount, outputTail } from "../model/items.ts";
@@ -16,7 +16,7 @@ import { shellRuns } from "../model/shellSyntax.ts";
 import { BackgroundAction } from "./backgroundAction.tsx";
 import { CommandCard } from "./commandCard.tsx";
 import { useSettled } from "./commandFold.ts";
-import { CommandLine, commandLabel, commandLineOf } from "./commandLine.ts";
+import { CommandLine, commandLabel, commandLineOf, commandOpenOf } from "./commandLine.ts";
 import { type Hue, LiveMark, WELL } from "./items.tsx";
 import { SyntaxRuns } from "./LineCode.tsx";
 import { SummaryLine } from "./runSummary.tsx";
@@ -73,9 +73,7 @@ const useFold = (item: CommandView) => {
   const hasOutput = item.output !== "";
   const { settled, hover } = useSettled(item.id, !running);
   const [choice, setChoice] = useState(() => collapseChoice(item.id));
-
-  // Without output there's nothing to show unless asked: only the whole command.
-  const open = hasOutput ? outputOpen({ running, failed, settled, choice }) : (choice ?? false);
+  const open = commandOpenOf({ line, hasOutput, settled, choice });
 
   const toggle = () => {
     chooseCollapse(item.id, !open);

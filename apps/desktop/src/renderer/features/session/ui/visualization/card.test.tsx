@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { installFakeBridge } from "../../../../test/bridge.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
 import { type VisualizationScope, VisualizationScopeContext } from "./context.ts";
+import { clearCards, sendCard } from "./card.ts";
 import { Frame } from "./Frame.tsx";
 import { Visualization } from "./index.tsx";
 
@@ -23,6 +24,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  clearCards();
 });
 
 const view = () => ({
@@ -49,17 +51,21 @@ const settle = () =>
     await Bun.sleep(5);
   });
 
-/** The expanded frame asks to open a link, as `pv.openLink` posts it. */
+/** A frame's `pv.openLink`, as it posts it. */
+const openLink = (frame: HTMLIFrameElement | null | undefined) =>
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      data: { type: "pv:open-link", url: "https://example.com/report" },
+      source: frame?.contentWindow ?? null,
+    })
+  );
+
+/** The expanded frame asks to open a link. */
 const askToOpen = async () => {
   const frame = screen.getByTestId("visualization-expanded").querySelector("iframe");
 
   await act(async () => {
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { type: "pv:open-link", url: "https://example.com/report" },
-        source: frame?.contentWindow ?? null,
-      })
-    );
+    openLink(frame);
     await Bun.sleep(5);
   });
 };
@@ -142,6 +148,88 @@ test("a link it asked to open before it was revised doesn't stop it asking once 
   }
 
   expect(screen.queryByTestId("visualization-link")).not.toBeNull();
+});
+
+/** On screen, so its inline frame is live, for the length of `run`. */
+const onScreen = async (run: () => Promise<void>) => {
+  const saved = globalThis.IntersectionObserver;
+
+  observeAs(OnScreen);
+
+  try {
+    await run();
+  } finally {
+    observeAs(saved);
+  }
+};
+
+test("expanded, the inline frame gives up its place in the frame budget", async () => {
+  await onScreen(async () => {
+    render(card(false));
+    await settle();
+    fireEvent.click(screen.getByTestId("visualization-expand"));
+    await settle();
+  });
+
+  expect(document.querySelector("[data-live]")?.getAttribute("data-live")).toBe("false");
+});
+
+test("a frame that loads a second page is stopped, and stays stopped revised and opened again", async () => {
+  const shown = render(<p />);
+
+  await onScreen(async () => {
+    shown.rerender(card(false));
+    // happy-dom loads the document once; another load is a second page.
+    await settle();
+  });
+  fireEvent.load(screen.getByTestId("visualization-frame"));
+
+  const stoppedCard = () => ({
+    phase: screen.getByTestId("visualization").dataset.phase,
+    note: screen.queryByText("Stopped: it tried to open another page") !== null,
+    frame: screen.queryByTestId("visualization-frame"),
+    expand: screen.queryByTestId("visualization-expand"),
+  });
+
+  const stopped = { phase: "stopped", note: true, frame: null, expand: null };
+
+  expect(stoppedCard()).toEqual(stopped);
+  shown.rerender(card(true));
+  fireEvent.click(screen.getByText("Revised below"));
+  await settle();
+
+  expect(stoppedCard()).toEqual(stopped);
+});
+
+test("a link asked for as the card is revised in the same moment never blocks it asking later", async () => {
+  render(card(false));
+  fireEvent.click(screen.getByTestId("visualization-expand"));
+  await settle();
+  const frame = screen.getByTestId("visualization-expanded").querySelector("iframe");
+
+  // The card is revised and its frame asks before React draws the revision.
+  act(() => {
+    sendCard(id, { type: "revise" });
+    openLink(frame);
+  });
+  expect(screen.queryByTestId("visualization-link")).toBeNull();
+  fireEvent.click(screen.getByText("Revised below"));
+  fireEvent.click(screen.getByTestId("visualization-expand"));
+  await settle();
+  await askToOpen();
+
+  expect(screen.queryByTestId("visualization-link")).not.toBeNull();
+});
+
+test("a card that leaves the screen expanded comes back inline", async () => {
+  const shown = render(card(false));
+
+  fireEvent.click(screen.getByTestId("visualization-expand"));
+  await settle();
+  shown.unmount();
+  render(card(false));
+
+  expect(screen.queryByTestId("visualization-expanded")).toBeNull();
 });
 
 const frameFor = (html: string) => (

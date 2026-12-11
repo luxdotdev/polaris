@@ -100,9 +100,11 @@ export const Frame = (props: FrameProps) => {
   useEffect(() => {
     const states = stateWriter(visualizationStates, id, windowTimers);
 
-    const heights = coalesced<number>(
-      (height) => {
-        setLoadedSource(shown.current);
+    // Each height carries the document shown when it came: one from a replaced document is dropped.
+    const heights = coalesced<{ readonly height: number; readonly source: Source | null }>(
+      ({ height, source: from }) => {
+        if (from !== shown.current) return;
+        setLoadedSource(from);
         handlers.current.onHeight?.(height);
       },
       (run) => {
@@ -120,7 +122,7 @@ export const Frame = (props: FrameProps) => {
 
       switch (request.kind) {
         case "height":
-          heights.offer(request.height);
+          heights.offer({ height: request.height, source: shown.current });
           break;
         case "open-link":
           handlers.current.onOpenLink(request.url);

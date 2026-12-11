@@ -3,7 +3,9 @@
  * expanded, revised below, or stopped, with the link it asks to open. Leaving a state closes
  * what belongs to it: a revised or stopped card is never expanded and never asks about a link.
  */
+import { type LinkConfirms, linkConfirms } from "@polaris/visualization";
 import { createMachineStore } from "@polaris/view-state";
+import { Predicate } from "effect";
 import { createMachine, types } from "xstate";
 
 export type CardEvent =
@@ -98,3 +100,34 @@ export const cardMachine = createMachine({
 export type CardState = "inline" | "expanded" | "revised" | "stopped";
 
 export const cards = createMachineStore(cardMachine);
+
+/** A frame asking again and again gets one confirm at a time, then none (ENG-634). */
+const confirmsById = new Map<string, LinkConfirms>();
+
+const confirmsFor = (id: string) => {
+  const kept = confirmsById.get(id) ?? linkConfirms();
+
+  confirmsById.set(id, kept);
+
+  return kept;
+};
+
+/** Steps the card, handing a closed link question to `linkConfirms`. */
+export const sendCard = (id: string, event: CardEvent) => {
+  // The machine emits only `linkSettled`, each with whether the link was opened.
+  for (const { opened } of cards.step(id, event).emitted)
+    if (Predicate.isBoolean(opened)) confirmsFor(id).settled(opened);
+};
+
+/** The frame asks to open `url`: asked only when the card, as it is now, can ask. */
+export const askCardLink = (id: string, url: string) => {
+  const event = { type: "askLink", url } as const;
+
+  if (cards.get(id).can(event) && confirmsFor(id).request()) sendCard(id, event);
+};
+
+/** Test teardown: every card and its link confirms forgotten. */
+export const clearCards = () => {
+  cards.clear();
+  confirmsById.clear();
+};
