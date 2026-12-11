@@ -1,7 +1,8 @@
 /**
  * Tear model of one iOS Simulator connection (14-10, ADR 0143), through the real module: frames,
  * broken batches, decoder failures, socket drops and admission from any open, current or stale,
- * with retries and liveness on a fake clock, reconnect and dispose. The model counts the drops.
+ * with retries and liveness on a fake clock, reconnect and dispose, and batches landing late on a
+ * stale open. The model counts the drops.
  */
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
 import { connectSimulator, type SimulatorConnection, type SimulatorStatus } from "./connection.ts";
@@ -29,6 +30,8 @@ interface App {
   /** Drops of the current open since the stream was last live or reconnected. */
   drops: number;
   readonly life: { disposed: boolean; reportedAfterDispose: number };
+  /** Late batches on a stale open that changed what the connection reported or opened. */
+  lateChanges: number;
   /** Per socket: messages it had been sent before the hub admitted input on it. */
   readonly beforeAdmit: Map<number, number>;
 }
@@ -47,6 +50,8 @@ type Act =
   | { readonly op: "config"; readonly which: Which; readonly unavailable: boolean }
   | { readonly op: "answer"; readonly which: Which; readonly ok: boolean }
   | { readonly op: "close"; readonly which: Which; readonly code: number }
+  /** A batch already in flight when its feed was stopped: it lands on a stale open. */
+  | { readonly op: "late"; readonly broken: boolean }
   | { readonly op: "press" }
   | { readonly op: "advance"; readonly ms: number }
   | { readonly op: "reconnect" }
@@ -62,6 +67,7 @@ interface Snap {
   readonly disposed: boolean;
   readonly reportedAfterDispose: number;
   readonly sentBeforeAdmit: number;
+  readonly lateChanges: number;
 }
 
 const pick = <T>(list: ReadonlyArray<T>, which: Which) => list.at(which === "newest" ? -1 : -2);
@@ -145,6 +151,7 @@ const connection = host<App, Act, null, Snap>({
       codecs,
       statuses,
       drops: 0,
+      lateChanges: 0,
       life,
       beforeAdmit: new Map(),
       connection: connectSimulator({
@@ -186,6 +193,20 @@ const connection = host<App, Act, null, Snap>({
       case "close":
         socketAct(app, a);
         break;
+      case "late": {
+        const video = app.transport.videos.at(-2);
+        const before = [app.statuses.length, app.transport.videos.length, app.clock.pending()];
+
+        if (video !== undefined)
+          video.sink.bytes(a.broken ? [AVCC.unreadable, AVCC.invalid] : [AVCC.keyframe]);
+
+        const after = [app.statuses.length, app.transport.videos.length, app.clock.pending()];
+
+        if (after.some((n, i) => n !== before[i])) app.lateChanges += 1;
+
+        break;
+      }
+
       case "press":
         app.connection.button("home");
         break;
@@ -216,6 +237,7 @@ const connection = host<App, Act, null, Snap>({
     disposed: app.life.disposed,
     reportedAfterDispose: app.life.reportedAfterDispose,
     sentBeforeAdmit: [...app.beforeAdmit.values()].reduce((n, m) => n + m, 0),
+    lateChanges: app.lateChanges,
   }),
   close(app) {
     app.connection.dispose();
@@ -247,6 +269,8 @@ export default test<Act, Record<string, never>, { connection: typeof connection 
       ...both((which) => ({ op: "answer", which, ok: true }), 2),
       ...both((which) => ({ op: "answer", which, ok: false }), 1),
       ...both((which) => ({ op: "close", which, code: 1013 }), 1),
+      choice<Act>({ op: "late", broken: true }, 1),
+      choice<Act>({ op: "late", broken: false }, 1),
       choice<Act>({ op: "press" }, 2),
       choice<Act>({ op: "advance", ms: 300 }, 2),
       choice<Act>({ op: "advance", ms: 2500 }, 3),
@@ -268,6 +292,7 @@ export default test<Act, Record<string, never>, { connection: typeof connection 
     expect(s.stalledOffLive, "input-reads-stalled-only-while-live").toEqual(0);
     expect(s.reportedAfterDispose, "a-disposed-connection-reports-nothing").toEqual(0);
     expect(s.sentBeforeAdmit, "no-input-goes-before-the-hub-admits-it").toEqual(0);
+    expect(s.lateChanges, "a-late-batch-on-a-stale-open-changes-nothing").toEqual(0);
 
     if (!s.disposed)
       expect(s.phase === "failed", "the-stream-fails-exactly-when-every-retry-is-spent").toEqual(
