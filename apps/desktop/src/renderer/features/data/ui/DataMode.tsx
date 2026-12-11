@@ -60,22 +60,27 @@ export const noTabOf = (view: SourcesView): NoTabView =>
     Gone: () => NoTabView.Plain(),
   });
 
+const NO_TAB_FACT = "Choose a table in the sidebar, or write a query";
+
 export const NoTab = ({ at }: { at: DataSessionKey }) => {
-  const shown = noTabOf(useDataSourcesView(at).view);
-  const failed = NoTabView.$is("Failed")(shown);
+  const { title, fact, offer } = NoTabView.$match(noTabOf(useDataSourcesView(at).view), {
+    Plain: () => ({ title: "No table open", fact: NO_TAB_FACT, offer: null }),
+    Offer: ({ source }) => ({ title: "No table open", fact: NO_TAB_FACT, offer: source }),
+    Failed: ({ message }) => ({ title: "Couldn't load data sources", fact: message, offer: null }),
+  });
 
   return (
     <div className="grid flex-1 place-items-center" data-testid="data-no-tab">
       <EmptyState
         icon={<PixelServerIcon size={24} className="text-text-strong" />}
-        title={failed ? "Couldn't load data sources" : "No table open"}
-        fact={failed ? shown.message : "Choose a table in the sidebar, or write a query"}
+        title={title}
+        fact={fact}
         action={
-          NoTabView.$is("Offer")(shown) ? (
-            <Button variant="secondary" onClick={() => openSqlTab("", shown.source, at)}>
+          offer === null ? undefined : (
+            <Button variant="secondary" onClick={() => openSqlTab("", offer, at)}>
               New SQL tab
             </Button>
-          ) : undefined
+          )
         }
       />
     </div>
