@@ -59,6 +59,8 @@ test("a read the column check can't follow hides every column, even with no cred
   const reads: ReadonlyArray<readonly [string, string]> = [
     ["SELECT b FROM accounts AS t(a, b)", "b"],
     ["SELECT b FROM accounts t(a, b)", "b"],
+    ["WITH c(x) AS (SELECT * FROM accounts) SELECT x FROM c", "x"],
+    ["WITH a AS (SELECT 1), c (x) AS (SELECT * FROM accounts) SELECT x FROM c", "x"],
     ['SELECT U&"p\\0061ss" AS note FROM accounts', "note"],
     ['SELECT "pa""ss" AS note FROM accounts', "note"],
   ];

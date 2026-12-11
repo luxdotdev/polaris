@@ -89,16 +89,35 @@ const wholeRow = (tokens: ReadonlyArray<Token>, tables: ReadonlySet<string>) =>
       (tokens[i + 1]?.lower !== "." || tokens[i + 2]?.lower === "*")
   );
 
+const DEPTH = new Map([
+  ["(", 1],
+  [")", -1],
+]);
+
+/** Where the parenthesis opened at `open` closes. */
+const closing = (tokens: ReadonlyArray<Token>, open: number) => {
+  let depth = 0;
+
+  for (let i = open; i < tokens.length; i++) {
+    depth += DEPTH.get(tokens[i]!.lower) ?? 0;
+
+    if (depth === 0) return i;
+  }
+
+  return tokens.length;
+};
+
+/** A column alias list: `t(a, b)` after a FROM-clause alias, or `c(a, b) AS (…)` in a WITH. */
+const aliasList = (tokens: ReadonlyArray<Token>, i: number) =>
+  tokens[i]!.lower === "(" &&
+  isName(tokens[i - 1]) &&
+  ((tokens[i - 1]!.clause === "from" &&
+    (isName(tokens[i - 2]) || ["as", ")"].includes(tokens[i - 2]?.lower ?? ""))) ||
+    tokens[closing(tokens, i) + 1]?.lower === "as");
+
 /** SQL whose column names the tokens can't follow: a column alias list, `U&` or doubled quotes. */
 const unreadable = (sql: string, tokens: ReadonlyArray<Token>) =>
-  /""|``|\bu&/iu.test(sql) ||
-  tokens.some(
-    (token, i) =>
-      token.lower === "(" &&
-      tokens[i - 1]?.clause === "from" &&
-      isName(tokens[i - 1]) &&
-      (isName(tokens[i - 2]) || ["as", ")"].includes(tokens[i - 2]?.lower ?? ""))
-  );
+  /""|``|\bu&/iu.test(sql) || tokens.some((_, i) => aliasList(tokens, i));
 
 /**
  * For each result column, whether to hide it: one named like a table of the FROM clause (a whole
