@@ -87,7 +87,7 @@ const open = (): Main => {
         main.installed = (input as { readonly action: string }).action === "install";
 
       const reply: Result<CommandInstallView> = refused
-        ? { ok: false, error: { message: "refused" } }
+        ? { ok: false, error: { code: "Refused", message: "refused" } }
         : { ok: true, value: viewOf(main) };
 
       // SAFETY: the store requests only CommandInstallView-returning methods.
