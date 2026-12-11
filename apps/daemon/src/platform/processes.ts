@@ -58,6 +58,10 @@ const systemRoot = (env: Env) => envValue(env, "SystemRoot") ?? "C:\\Windows";
 export const system32 = (exe: string, env: Env = process.env): string =>
   join(systemRoot(env), "System32", exe);
 
+/** `tar` for an archive on this machine: Windows' own, as a Git Bash `tar` on PATH reads `C:` as a remote host. */
+export const tarProgram = (os: string = process.platform, env: Env = process.env): string =>
+  os === "win32" ? system32("tar.exe", env) : executableOf("tar");
+
 /** `taskkill` by its full path, so a PATH entry can't stand in for it. */
 export const taskkillArgv = (pid: number, env: Env = process.env): Array<string> => [
   system32("taskkill.exe", env),

@@ -31,6 +31,15 @@ Each app and package has a README with its own commands.
 
 Some tests read the docs bundle, `packages/docs/dist/docs-bundle.json`, which git ignores. `bun run worktree:setup` builds it; worker worktrees that Polaris creates run `bun install && bun run worktree:setup` as their setup, so they start with it.
 
+### On Windows
+
+Windows is experimental. The same commands work on Windows 11 x64, with these differences:
+
+- **You also need Git for Windows and Node 24 or later.** The git hooks are `sh` scripts, which Git for Windows runs. The lint runs oxlint through Node, which loads its TypeScript plugins; an older Node fails with "Unknown file extension .ts".
+- **The dev build has no macOS Daemon.** A darwin build needs `codesign`, so `dev` builds every other target. From a Windows checkout you can install a dev Daemon on This PC, a WSL distro, or a Linux or Windows Host, but not on a Mac.
+- **The dev Daemon listens on a named pipe**, not `daemon.sock` (ADR 0059). When an installed Polaris is running, `dev` uses its Daemon instead; set `POLARIS_DESKTOP_DAEMON=dev` to get the dev Daemon anyway.
+- **`bun run bench` and the Desktop smokes refuse outside Polaris**: there is no local lease on Windows yet (see The heavy lease).
+
 ## The stack, briefly
 
 - Bun, Turborepo, TypeScript, oxfmt for formatting and oxlint for linting.

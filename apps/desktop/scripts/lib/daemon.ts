@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isPipePath, localEndpoint } from "@polaris/protocol/endpoint";
 import { REPO_ROOT } from "./electron.ts";
 
 export interface TestDaemon {
@@ -26,7 +27,8 @@ export interface StartDaemonInput {
 
 const live = (socketPath: string) =>
   new Promise<boolean>((resolve) => {
-    if (!existsSync(socketPath)) {
+    // Stat on a Windows pipe opens it, taking an instance; connecting below answers either way.
+    if (!isPipePath(socketPath) && !existsSync(socketPath)) {
       resolve(false);
 
       return;
@@ -95,7 +97,7 @@ export const startDaemon = async ({
   env = {},
   fileSecrets = false,
 }: StartDaemonInput): Promise<TestDaemon> => {
-  const socketPath = join(home, "daemon.sock");
+  const socketPath = localEndpoint(home);
 
   const child = spawn(
     "bun",
