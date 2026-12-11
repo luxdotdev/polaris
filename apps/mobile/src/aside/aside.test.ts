@@ -23,6 +23,7 @@ import {
   endedLine,
   failureLine,
 } from "./model.ts";
+import { asideSheetOf, SheetBody } from "./sheetView.ts";
 
 const WITH_ASIDES = new Set(["session.steer", "session.asides"]);
 
@@ -77,7 +78,7 @@ describe("/btw in the thread composer", () => {
         thread.type("/btw what does the migration touch?");
         expect(yield* Effect.promise(() => thread.submit())).toBe(false);
         expect(thread.get().text).toBe("");
-        expect(thread.asides.get().shown).toBe(1);
+        expect(thread.asides.get().sheet.value).toBe("open");
 
         yield* until(thread, () => view(thread).answering !== null);
         yield* host.answerAside("Only the ", "streaming");
@@ -115,7 +116,7 @@ describe("/btw in the thread composer", () => {
         expect(thread.queue()).toBe(true);
         expect(thread.get().queued.map((q) => q.text)).toEqual(["Run the migration"]);
         expect(host.asked).toEqual([]);
-        expect(thread.asides.get().shown).toBe(0);
+        expect(thread.asides.get().sheet.value).toBe("closed");
       })
     ));
 
@@ -130,7 +131,7 @@ describe("/btw in the thread composer", () => {
         thread.queue();
 
         if (kind === "answering") yield* until(thread, () => view(thread).answering !== null);
-        else yield* until(thread, () => thread.asides.get().asking);
+        else yield* until(thread, () => thread.asides.get().asking !== null);
 
         thread.type("/btw second");
         expect(thread.queue()).toBe(false);
@@ -139,7 +140,7 @@ describe("/btw in the thread composer", () => {
         expect(thread.get().queued).toEqual([]);
 
         yield* host.releaseAsides();
-        yield* until(thread, () => !thread.asides.get().asking);
+        yield* until(thread, () => thread.asides.get().asking === null);
         expect(host.asked).toEqual(["first"]);
       })
     )
@@ -152,12 +153,36 @@ describe("/btw in the thread composer", () => {
         thread.type("/btw why?");
         thread.queue();
         yield* until(thread, () => thread.get().text === "/btw why?");
-        expect(thread.asides.get().failure?.refused).toBe("no-runner");
+        expect(thread.asides.get().failure?.reason.refused).toBe("no-runner");
       })
     ));
 });
 
 describe("the Aside sheet's calls", () => {
+  test("a question on its way shows in the sheet, not the empty hint (17-3)", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        const sheet = () => {
+          const { asking, failure, draft } = thread.asides.get();
+
+          return asideSheetOf({ view: view(thread), asking, failure, draft, away: false });
+        };
+
+        host.holdAsides();
+        thread.asides.type("which tests?");
+        void thread.asides.ask();
+        yield* until(thread, () => thread.asides.get().asking !== null);
+
+        expect(thread.asides.get().draft).toBe("");
+        expect(sheet().body).toEqual(SheetBody.Exchanges({ entries: [], pending: "which tests?" }));
+
+        yield* host.releaseAsides();
+        yield* until(thread, () => view(thread).answering !== null);
+        expect(sheet().body).toMatchObject({ pending: null });
+        expect(SheetBody.$is("Exchanges")(sheet().body)).toBe(true);
+      })
+    ));
+
   test("a refused question comes back to the field with the reason", () =>
     withThread((host, thread) =>
       Effect.gen(function* () {
@@ -167,7 +192,7 @@ describe("the Aside sheet's calls", () => {
         expect(taken).toBe(false);
         expect(thread.asides.get().draft).toBe("is it done?");
         const failure = thread.asides.get().failure;
-        expect(failure === null ? null : failureLine(failure, "lucas-rpi")).toBe(
+        expect(failure === null ? null : failureLine(failure.reason, "lucas-rpi")).toBe(
           "Nothing to answer from yet: no turn has run"
         );
       })
@@ -181,7 +206,7 @@ describe("the Aside sheet's calls", () => {
         yield* until(thread, () => view(thread).answering?.answer === "Half an ans");
 
         expect(yield* Effect.promise(() => thread.asides.ask("second"))).toBe(false);
-        expect(thread.asides.get().failure?.refused).toBe("answering");
+        expect(thread.asides.get().failure?.reason.refused).toBe("answering");
 
         const answering = view(thread).answering;
         yield* Effect.promise(() => thread.asides.stop(answering?.id ?? AsideEntryId.make("-")));
@@ -217,7 +242,7 @@ describe("the Aside sheet's calls", () => {
         Effect.gen(function* () {
           expect(yield* Effect.promise(() => thread.asides.ask("why?"))).toBe(false);
           const failure = thread.asides.get().failure;
-          expect(failure === null ? null : failureLine(failure, "lucas-rpi")).toBe(
+          expect(failure === null ? null : failureLine(failure.reason, "lucas-rpi")).toBe(
             "Polaris on lucas-rpi needs an upgrade to answer asides"
           );
           expect(thread.asides.get().draft).toBe("why?");
