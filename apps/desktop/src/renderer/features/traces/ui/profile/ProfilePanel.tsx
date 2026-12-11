@@ -6,9 +6,10 @@
  */
 import { type ProfileDetail, type ProfileFunction, WorkspaceId } from "@polaris/protocol";
 import { cn } from "@polaris/ui";
-import { useCallback, useEffect, useMemo } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { useApp, useCommands } from "../../../../shell/hooks.ts";
 import { useOpenInEditor } from "../../../editor-links/index.ts";
+import { useConnectionOf } from "../../data/hooks.tsx";
 import { useProfile } from "../../data/profiles.tsx";
 import { formatDuration } from "../../model/format.ts";
 import { type FlameLayout, flameLayout } from "../../model/profile/flame.ts";
@@ -30,7 +31,8 @@ import { useFlamePalette } from "./palette.ts";
 import { type ProfilePlace, useProfilePlace } from "./placement.ts";
 import { MINIMAP, ProfileBody } from "./ProfileBody.tsx";
 import { ProfileHeader } from "./ProfileHeader.tsx";
-import { Failed, Reading, Recording } from "./ProfileStates.tsx";
+import { Away, Failed, Reading, Recording } from "./ProfileStates.tsx";
+import { ProfileBodyView, profileBodyOf } from "./bodyView.ts";
 
 /** The checkout the session works in, for paths the Editor opens. */
 const useCheckout = (at: TracesSessionKey) =>
@@ -81,31 +83,31 @@ const frameAnnouncement = (
 export const LATE_ATTACH_NOTE =
   "An attached profile can miss code already running hot before it began, such as a timer loop that shows only as listOnTimeout. Restart with profiling records it from the start.";
 
-/** What stands in for the chart while there is none: recording, reading, failed. */
-const Waiting = ({
+/** The chart, or what stands in for it: recording, reading, away, failed. */
+const Body = ({
   name,
-  status,
-  loaded,
+  view,
   place,
+  host,
+  chart,
 }: {
   readonly name: string;
-  readonly status: ProfileDetail["profile"]["status"];
-  readonly loaded: ReturnType<typeof useProfile>;
+  readonly view: ProfileBodyView;
   readonly place: ProfilePlace;
+  readonly host: string;
+  readonly chart: (detail: ProfileDetail) => ReactNode;
 }) => {
   const density = useApp((s) => s.density);
 
-  if (loaded.status === "failed")
-    return <Failed message={loaded.error.message} fix={loaded.error.fix} />;
-
-  if (status === "recording") return <Recording name={name} />;
-
-  if (loaded.status === "loading")
-    return (
+  return ProfileBodyView.$match(view, {
+    Recording: () => <Recording name={name} />,
+    Reading: () => (
       <Reading minimap={place === "main" ? MINIMAP[density] : 32} rowHeight={FRAMES[density]} />
-    );
-
-  return null;
+    ),
+    Away: () => <Away host={host} />,
+    Failed: ({ message, fix }) => <Failed message={message} fix={fix} />,
+    Chart: ({ detail }) => chart(detail),
+  });
 };
 
 const Shown = ({
@@ -119,7 +121,10 @@ const Shown = ({
   readonly place: ProfilePlace;
 }) => {
   const loaded = useProfile(at, profile);
-  const detail = loaded.status === "ready" ? loaded.value : null;
+  const { connected } = useConnectionOf(at.hostKey);
+  const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label ?? "This host");
+  const view = profileBodyOf({ status: profile.status, loaded, connected });
+  const detail = ProfileBodyView.$is("Chart")(view) ? view.detail : null;
   const trace = useOpenTrace(at, traceId);
   const checkout = useCheckout(at);
   const { frame, maximized } = useProfileSelection(at);
@@ -191,26 +196,27 @@ const Shown = ({
           ? ""
           : frameAnnouncement(detail, layout, frame, frameFn, checkout)}
       </p>
-      {detail !== null && layout !== null ? (
-        <ProfileBody
-          at={at}
-          detail={detail}
-          summary={profile}
-          layout={layout}
-          trace={trace}
-          checkout={checkout}
-          place={place}
-          palette={palette}
-          onOpen={open}
-        />
-      ) : (
-        <Waiting
-          name={profile.service ?? profile.command}
-          status={profile.status}
-          loaded={loaded}
-          place={place}
-        />
-      )}
+      <Body
+        name={profile.service ?? profile.command}
+        view={view}
+        place={place}
+        host={host}
+        chart={(shown) =>
+          layout === null ? null : (
+            <ProfileBody
+              at={at}
+              detail={shown}
+              summary={profile}
+              layout={layout}
+              trace={trace}
+              checkout={checkout}
+              place={place}
+              palette={palette}
+              onOpen={open}
+            />
+          )
+        }
+      />
     </section>
   );
 };
