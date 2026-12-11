@@ -236,10 +236,80 @@ const previousRound = (
         attempt.sessionId === sweep.sessionId &&
         attempt.startedAt <= sweep.startedAt &&
         (attempt.endedAt == null || sweep.startedAt <= attempt.endedAt)
-    )?.round;
+    )?.round ??
+    roundAt(record, sweep);
 
   return isPublishedRound(recorded, round);
 };
+
+/** ENG-1349: an unstamped Sweep belongs to the Round its review's Loop was in when it started. */
+const roundAt = (record: ConstellationRecord | undefined, sweep: Sweep) =>
+  sweep.pairing == null ? null : roundAtTime(record, sweep.pairing.taskId, sweep.startedAt);
+
+/** The Round `review`'s Loop was in at `at`; null outside a Loop. */
+const roundAtTime = (record: ConstellationRecord | undefined, review: TaskId, at: string) => {
+  if (record === undefined) return null;
+  const lineage = ancestors(record.graph.tasks, review);
+  const loop = record.graph.loops.find((one) => lineage.has(one.taskId));
+
+  return loop?.rounds.findLast((one) => one.startedAt <= at)?.round ?? null;
+};
+
+/** The Round `review` runs now; null outside a Loop. */
+const currentRound = (record: ConstellationRecord, review: TaskId) => {
+  const lineage = ancestors(record.graph.tasks, review);
+
+  return record.graph.loops.find((loop) => lineage.has(loop.taskId))?.round ?? null;
+};
+
+/** Who wrote a change to a record: `pairing` undefined is a write older than the stamp. */
+export interface Contribution {
+  readonly pairing: SweepPairing | null | undefined;
+  readonly sessionId: SessionId | null;
+  readonly at: string;
+}
+
+/** What Rounds still running have not published, for a reader who is no pair (ADR 0146). */
+export interface RunningRounds {
+  readonly sweep: (sweep: Sweep) => boolean;
+  readonly contribution: (by: Contribution) => boolean;
+}
+
+const pairingHeld = (records: ConstellationRecords, pairing: SweepPairing, at: string) => {
+  const record = records.get(pairing.constellationId);
+
+  if (record === undefined || !reviewRunning(record, pairing.taskId)) return false;
+  const written = pairing.round ?? roundAtTime(record, pairing.taskId, at);
+
+  return !isPublishedRound(written, currentRound(record, pairing.taskId));
+};
+
+/** A legacy write held when its session worked a running review's pair, unless its Round published. */
+const sessionHeld = (records: ConstellationRecords, sessionId: SessionId, at: string) =>
+  [...records.values()].some((record) =>
+    record.graph.attempts.some((attempt) => {
+      const pair = attempt.sessionId === sessionId ? pairOf(task(record, attempt.taskId)) : null;
+
+      if (pair === null || !reviewRunning(record, pair.of)) return false;
+
+      const covers = attempt.startedAt <= at && (attempt.endedAt == null || at <= attempt.endedAt);
+      const written = attempt.round ?? roundAtTime(record, pair.of, at);
+
+      return !covers || !isPublishedRound(written, currentRound(record, pair.of));
+    })
+  );
+
+const task = (record: ConstellationRecord, id: TaskId) =>
+  record.graph.tasks.find((one) => one.id === id);
+
+export const runningRounds = (records: ConstellationRecords): RunningRounds => ({
+  sweep: (sweep) =>
+    sweep.pairing != null && sweepReviewRunning(records.get(sweep.pairing.constellationId), sweep),
+  contribution: ({ pairing, sessionId, at }) =>
+    pairing === undefined
+      ? sessionId !== null && sessionHeld(records, sessionId, at)
+      : pairing !== null && pairingHeld(records, pairing, at),
+});
 
 /** A refusal's two lines, in whichever error the surface answers with. */
 export interface HeldRefusal {

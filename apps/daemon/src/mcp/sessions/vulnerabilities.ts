@@ -4,12 +4,12 @@
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type {
-  CommandId,
-  DismissalReason,
-  SessionId,
+import {
+  type CommandId,
+  type DismissalReason,
+  type SessionId,
   VulnerabilityCheckout,
-  VulnerabilityId,
+  type VulnerabilityId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { resolveVulnerability } from "../../store/vulnerabilities.ts";
@@ -65,6 +65,24 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
     });
 
     return resolveVulnerability(book, dismissal.vulnerabilityId) ?? null;
+  }),
+  /**
+   * ADR 0146: a fix or a dismissal proposal on `home`, a record of another book. Answers every
+   * book as the session reads them; a confined session is refused before anything is sent.
+   */
+  runHome: Effect.fnUntraced(function* (
+    sessionId: SessionId,
+    commandId: CommandId,
+    command: VulnerabilityCommand,
+    home: VulnerabilityId
+  ) {
+    const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
+    const all = VulnerabilityCheckout.cases.All.make({});
+
+    yield* vulnerabilities.seenIn(sessionId, workspaceId, all);
+    yield* vulnerabilities.command({ workspaceId, caller, commandId, command, home });
+
+    return yield* vulnerabilities.seenIn(sessionId, workspaceId, all);
   }),
   /** One command from the calling session; answers its checkout book after it. */
   run: Effect.fnUntraced(function* (

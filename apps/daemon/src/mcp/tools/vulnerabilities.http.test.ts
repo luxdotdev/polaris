@@ -754,11 +754,17 @@ test("a regular Review Checkout session cannot read or change the Workspace-root
         await call("vulnerability_record", { id: "V-1", fix: { note: "Reviewed the change" } }),
         await call("sweep_finish", { clean: ["src"], notChecked: [] }),
         await call("sweep_start", { importPath: "report.sarif" }),
+        await call("vulnerabilities", { checkout: "all" }),
+        await call("vulnerabilities", { checkout: "workspace", id: "V-1" }),
+        await call("vulnerability_record", {
+          id: "V-1",
+          proposeDismissal: { reason: "wont-fix", note: "x" },
+        }),
       ]);
 
       const after = yield* client["vulnerabilities.list"]({ workspaceId: HOME });
 
-      expect(results.map(({ error }) => error)).toEqual([true, true, true, true, true]);
+      expect(results.map(({ error }) => error)).toEqual(results.map(() => true));
       expect(after).toEqual(before);
 
       for (const result of results) {

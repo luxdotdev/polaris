@@ -173,10 +173,10 @@ describe("the bound Lead dismisses its own Constellation's record", () => {
         const result = yield* Effect.promise(() => as(LEAD));
 
         expect(result.error).toBe(false);
-        expect(result.text).toStartWith(
-          "Dismissed V-1 as this Constellation's Lead: False positive."
+        expect(result.text).toStartWith(`V-1: Dismissed by the Lead of ${CID} (claude · `);
+        expect(result.text).toContain(
+          "), not the user as False positive: The driver binds the term."
         );
-        expect(result.text).toContain("Note: The driver binds the term.");
         expect(result.text).toContain("only the user can dismiss it again");
         expect(Predicate.isTagged(result.view, "LeadDismissed")).toBe(true);
         expect(result.view).toMatchObject({ note: "The driver binds the term." });
