@@ -2,7 +2,7 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { ApprovalRequest } from "@polaris/protocol";
+import { type ApprovalRequest, Sequence } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { Decisions } from "../../../commands.ts";
@@ -62,7 +62,7 @@ const holdDispatch = () => {
         waiting.push((ok) =>
           resolve(
             ok
-              ? { ok: true, value: { sequence: null } }
+              ? { ok: true, value: { sequence: Sequence.make(1) } }
               : { ok: false, error: { code: "Refused", message: "no" } }
           )
         );

@@ -7,7 +7,7 @@
  */
 import "../../../test/dom.testing.ts";
 import { choice, type Choice, expect, host, test } from "@anomaly/tear/mbt";
-import { type ApprovalRequest, type DataSource, TurnId } from "@polaris/protocol";
+import { type ApprovalRequest, type DataSource, TurnId, Sequence } from "@polaris/protocol";
 import {
   type FeedState,
   feedEnd,
@@ -193,7 +193,7 @@ const holdDispatches = (app: App) => {
     if (name === "write") {
       app.writes++;
 
-      return Promise.resolve({ ok: true, value: { sequence: null } });
+      return Promise.resolve({ ok: true, value: { sequence: Sequence.make(1) } });
     }
 
     return new Promise((resolve, reject) => {
@@ -206,7 +206,7 @@ const holdDispatches = (app: App) => {
             ? reject(new Error("the bridge closed"))
             : resolve(
                 outcome === "ok"
-                  ? { ok: true, value: { sequence: null } }
+                  ? { ok: true, value: { sequence: Sequence.make(1) } }
                   : { ok: false, error: { code: "CommandRejected", message: "no such request" } }
               ),
       });

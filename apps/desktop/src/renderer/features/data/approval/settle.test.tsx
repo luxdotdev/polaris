@@ -4,7 +4,7 @@ import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { type ApprovalRequest, SessionId, TurnId } from "@polaris/protocol";
+import { type ApprovalRequest, SessionId, TurnId, Sequence } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { createStore } from "zustand/vanilla";
 import { Decisions } from "../../../commands.ts";
@@ -281,7 +281,7 @@ test("a request raised after a revoke while the Approve is in flight is left to 
     "dispatch",
     () =>
       new Promise((resolve) => {
-        replies.push(() => resolve({ ok: true, value: { sequence: null } }));
+        replies.push(() => resolve({ ok: true, value: { sequence: Sequence.make(1) } }));
       })
   );
   const { ids, first, store } = twoAsking();
@@ -304,6 +304,22 @@ test("a request raised after a revoke while the Approve is in flight is left to 
 
   expect(answered().map(([sessionId]) => sessionId)).toEqual([ids[0], ids[1]]);
   expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
+});
+
+test("an Approve the Host ignored, its request answered already, grants nothing (V-391)", async () => {
+  // The first answer's reply was lost; the Host took it, so this retry records no event.
+  bridge.answerOk("dispatch", { sequence: null });
+  const { ids, first, second } = twoAsking();
+
+  expect(await approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first })).toBe(
+    false
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered()).toEqual([[ids[0], ALLOW]]);
+  expect(decisionStore.getState().grants).toEqual([]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, first)).value).toBe("refused");
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, second)).value).toBe("open");
 });
 
 test("a refused Approve grants nothing, so no other request is answered for it", async () => {

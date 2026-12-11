@@ -2,7 +2,7 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { type ApprovalRequest, TurnId } from "@polaris/protocol";
+import { type ApprovalRequest, TurnId, Sequence } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
@@ -65,7 +65,7 @@ const holdDispatch = () => {
         waiting.push((ok) =>
           resolve(
             ok
-              ? { ok: true, value: { sequence: null } }
+              ? { ok: true, value: { sequence: Sequence.make(1) } }
               : { ok: false, error: { code: "CommandRejected", message: "no such request" } }
           )
         );

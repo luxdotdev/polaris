@@ -1,7 +1,7 @@
 /** V-389: a Data write takes one answer at a time, whichever path sends it. */
 import "../../../test/dom.testing.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { ApprovalDecision } from "@polaris/protocol";
+import { type ApprovalDecision, Sequence } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { Decisions } from "../../../commands.ts";
@@ -26,7 +26,7 @@ beforeEach(() => {
         replies.push((ok) =>
           resolve(
             ok
-              ? { ok: true, value: { sequence: 7 } }
+              ? { ok: true, value: { sequence: Sequence.make(1) } }
               : { ok: false, error: { code: "CommandRejected", message: "no such request" } }
           )
         );

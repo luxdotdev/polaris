@@ -12,7 +12,7 @@ import { allowFor, forgetDecision, noteDecision, noteGrant } from "../data/appro
 import { askDenyReason } from "../data/write/deny.ts";
 import { type DataWrite, writeName } from "../data/write/model.ts";
 import { isApprovalOnScreen, revealApproval } from "../../shell/approvalInView.ts";
-import { send } from "../session/dispatch.ts";
+import { dispatch, send, showFailure, showRefusal } from "../session/dispatch.ts";
 import { markAnswered } from "./answered.ts";
 
 export interface RespondInput {
@@ -45,18 +45,30 @@ export interface ApprovalTarget {
   readonly request: ApprovalRequest;
 }
 
+const ANSWER_FAILED = "Couldn't answer";
+
+/**
+ * Whether the Host recorded the answer. An ack that recorded nothing (the request was resolved
+ * already, its reply lost) is not taken: no grant follows it (V-391).
+ */
 const reachesHost = async (
   hostKey: string,
   request: ApprovalRequest,
   decision: ApprovalDecision
 ) => {
+  markAnswered(hostApprovalKey(hostKey, request));
+
   try {
-    return await respond({
+    const sent = await dispatch(
       hostKey,
-      sessionId: request.sessionId,
-      requestId: request.id,
-      decision,
-    });
+      Commands.RespondToApproval({ sessionId: request.sessionId, requestId: request.id, decision })
+    );
+
+    if (!sent.ok) showRefusal(ANSWER_FAILED, sent.error, hostKey);
+    else if (sent.sequence === null)
+      showFailure(ANSWER_FAILED, "This request was already answered.");
+
+    return sent.ok && sent.sequence !== null;
   } catch {
     return false;
   }
