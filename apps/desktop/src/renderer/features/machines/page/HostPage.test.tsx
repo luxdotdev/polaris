@@ -329,6 +329,80 @@ describe("Restart daemon", () => {
     await page.finish();
     expect(screen.getByTestId("restart-back")).not.toBeNull();
   });
+
+  test("leaving with Confirm open closes it, so returning offers Restart daemon… again (07-1)", async () => {
+    const page = mount(machine(), { preview: busy, result: back });
+
+    fireEvent.click(restartButton());
+    await settle();
+    expect(screen.getByTestId("restart-confirm")).not.toBeNull();
+
+    cleanup();
+    mount(machine(), { preview: busy, result: back });
+
+    expect(screen.queryByTestId("restart-confirm")).toBeNull();
+    expect(restartButton().hasAttribute("disabled")).toBe(false);
+    expect(page.calls).not.toContain("machines.restartDaemon");
+  });
+
+  test("leaving while the preview hasn't answered frees Restart daemon…, and the late answer is dropped (07-1)", async () => {
+    const calls: Array<string> = [];
+    let answerPreview: (() => void) | null = null;
+
+    standInBridge({
+      request: (method) => {
+        calls.push(method);
+
+        if (method === "machines.restartPreview")
+          return new Promise((resolve) => {
+            // SAFETY: machines.restartPreview resolves to RestartPreviewView.
+            answerPreview = () => resolve({ ok: true, value: nothing } as never);
+          });
+
+        // SAFETY: a refusal fits every request's result.
+        return Promise.resolve({
+          ok: false,
+          error: { code: "Unsupported", message: "t" },
+        } as never);
+      },
+      subscribe: () => () => undefined,
+      onAppEvent: () => () => undefined,
+    });
+    const store = createStore<AppState>(() => initialState);
+
+    const page = () =>
+      render(
+        <AppProvider
+          value={{
+            connection: {
+              store,
+              openSession: () => () => undefined,
+              setDensity: () => undefined,
+              setAppearance: () => undefined,
+            },
+            navigation: createNavigation({ app: store, storage: null }),
+            commands: createCommandRegistry({ platform: "mac" }),
+          }}
+        >
+          <HostPage machine={machine()} now={Date.now()} onBack={() => undefined} />
+        </AppProvider>
+      );
+
+    page();
+    fireEvent.click(restartButton());
+    expect(restartButton().hasAttribute("disabled")).toBe(true);
+
+    cleanup();
+    page();
+    expect(restartButton().hasAttribute("disabled")).toBe(false);
+
+    await act(async () => {
+      answerPreview?.();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("vitals-restarting")).toBeNull();
+    expect(calls).not.toContain("machines.restartDaemon");
+  });
 });
 
 describe("the host page", () => {

@@ -1,6 +1,6 @@
 import { renderEach, walkMachine } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
-import { isUnhandled, transition } from "xstate";
+import { initialTransition, isUnhandled, transition } from "xstate";
 import type { RestartPreviewView } from "../../../../shared/restart.ts";
 import {
   type Back,
@@ -58,6 +58,7 @@ const EVENTS: ReadonlyArray<RestartEvent> = [
   { type: "cancel" },
   { type: "dismiss" },
   { type: "dismissBack" },
+  { type: "leave" },
 ];
 
 const walk = walkMachine(restartMachine, { events: EVENTS });
@@ -85,13 +86,39 @@ describe("restartMachine, over every reachable state (07-1)", () => {
     }
   });
 
-  test("leaving the page (dismissBack) clears only back and never touches failed or busy states", () => {
+  test("the Back note's timer (dismissBack) clears only back and never touches failed or busy states", () => {
     for (const { state, event, nextState } of walk.edges) {
       if (event.type !== "dismissBack") continue;
 
       if (state.value === "back") expect(nextState.value).toBe("idle");
       else expect(handled(state, event)).toBe(false);
     }
+  });
+
+  test("leaving the page returns previewing, confirm and back to idle; only restarting and failed outlive it", () => {
+    const dropped = new Set(["previewing", "confirm", "back"]);
+
+    for (const state of walk.states) {
+      const [next] = transition(restartMachine, state, { type: "leave" });
+
+      expect(next.value).toBe(dropped.has(state.value) ? "idle" : state.value);
+    }
+  });
+
+  test("a preview that answers after the page was left is dropped, even once a new restart begins", () => {
+    const step = (state: RestartSnapshot, event: RestartEvent) =>
+      transition(restartMachine, state, event)[0];
+
+    const [start] = initialTransition(restartMachine);
+    const left = step(step(start, { type: "begin", attempt: 1 }), { type: "leave" });
+
+    expect(step(left, { type: "previewConfirm", attempt: 1, preview: PREVIEW }).value).toBe("idle");
+
+    const again = step(left, { type: "begin", attempt: 2 });
+
+    expect(step(again, { type: "previewRun", attempt: 1, stoppedAt: 1, turns: 0 }).value).toBe(
+      "previewing"
+    );
   });
 
   test("failed can always be dismissed back to idle, even when reinstall is false", () => {
