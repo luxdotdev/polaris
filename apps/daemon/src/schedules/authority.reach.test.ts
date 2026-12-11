@@ -126,7 +126,7 @@ test("a session the Daemon withholds scheduling from may pause and cancel, but n
         authorizeSessionAction: s.engine.authorizeSessionAction,
         agentLimit: Effect.succeed(10),
         schedulesOf: () => s.book,
-        withheld: (_model, sessionId) => (sessionId === root ? reason : null),
+        withheld: (_model, sessionId) => Effect.succeed(sessionId === root ? reason : null),
       });
 
       const create = yield* Effect.result(

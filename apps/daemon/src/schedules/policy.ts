@@ -27,7 +27,6 @@ import {
   type ScheduleAction,
 } from "./authority.ts";
 import type { ScheduleChange } from "./service.ts";
-import { scheduleWithheld } from "./withheld.ts";
 
 export type { FireRefusal, ScheduleAction } from "./authority.ts";
 
@@ -79,7 +78,12 @@ export class ScheduleAuthorityPolicy extends Context.Service<
           authorizeSessionAction: engine.authorizeSessionAction,
           agentLimit: readAgentLimit(),
           schedulesOf: (model) => model.schedules?.schedules.values() ?? [],
-          withheld: scheduleWithheld,
+          // Loaded on use: Daemon startup imports no paired-Sweep code (transport/lazy.test.ts).
+          withheld: (model, sessionId) =>
+            Effect.map(
+              Effect.promise(() => import("./withheld.ts")),
+              ({ scheduleWithheld }) => scheduleWithheld(model, sessionId)
+            ),
         })
       );
     })

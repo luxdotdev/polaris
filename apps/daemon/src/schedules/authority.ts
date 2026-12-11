@@ -418,7 +418,7 @@ export interface ScheduleAuthorityDeps {
   /** The folded Schedules: active, paused and done (D1's `model.schedules`). */
   readonly schedulesOf: (model: ReadModel) => Iterable<Schedule>;
   /** Why a session may schedule nothing now (a paired Sweep's pair, an Inspector); null lets it. */
-  readonly withheld?: (model: ReadModel, sessionId: SessionId) => string | null;
+  readonly withheld?: (model: ReadModel, sessionId: SessionId) => Effect.Effect<string | null>;
 }
 
 /** `schedules.agentLimit` from Host Settings, its default when unset or unreadable. */
@@ -454,11 +454,10 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     );
 
   /** A session that may schedule nothing now: refused, whatever Grant it holds. */
-  const withheldFrom = (rpc: string, model: ReadModel, session: AgentSession) => {
-    const reason = deps.withheld?.(model, session.id) ?? null;
-
-    return reason === null ? Effect.void : Effect.fail(refuse(rpc, reason));
-  };
+  const withheldFrom = (rpc: string, model: ReadModel, session: AgentSession) =>
+    Effect.flatMap(deps.withheld?.(model, session.id) ?? Effect.succeed(null), (reason) =>
+      reason === null ? Effect.void : Effect.fail(refuse(rpc, reason))
+    );
 
   /** A create: an agent's needs the `schedule` Grant and may not exceed the agent. */
   const admit = Effect.fnUntraced(function* (
