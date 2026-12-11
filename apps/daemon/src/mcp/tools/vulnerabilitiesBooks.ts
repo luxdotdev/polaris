@@ -58,14 +58,6 @@ const keyOf = (key: VulnerabilityBookKey) =>
   });
 
 /**
- * What `seenIn` answers, with each visible Sweep's book as the listing files it (ADR 0129
- * continuity included). Optional until every Host's `seenIn` carries it.
- */
-export type SeenWithSweeps = SeenBooks & {
-  readonly sweepHomes?: ReadonlyMap<SweepId, VulnerabilityBookKey>;
-};
-
-/**
  * Every book of one read as the session may see it, indexed once per call: handles and counts
  * come from visible rows only, so no running Round shows in a row.
  */
@@ -111,8 +103,11 @@ const push = <A>(map: Map<string, Array<A>>, key: string, value: A) => {
   else list.push(value);
 };
 
+/** The book a record lives in, for a single lookup; a read of many builds `indexBooks` once. */
+export const homeOf = (seen: SeenBooks, id: VulnerabilityId) => indexBooks(seen).homeOf(id);
+
 /** One pass over the books, Sweeps and placements of `seen`. */
-export const indexBooks = (seen: SeenWithSweeps): BookIndex => {
+export const indexBooks = (seen: SeenBooks): BookIndex => {
   const sweepKeys = new Map<SweepId, string>();
   const filed = new Map<string, Array<Sweep>>();
 
@@ -121,7 +116,7 @@ export const indexBooks = (seen: SeenWithSweeps): BookIndex => {
   );
 
   for (const sweep of sweeps) {
-    const key = keyOf(seen.sweepHomes?.get(sweep.id) ?? bookKeyOfSweep(sweep));
+    const key = keyOf(seen.sweepHomes.get(sweep.id) ?? bookKeyOfSweep(sweep));
 
     sweepKeys.set(sweep.id, key);
     push(filed, key, sweep);
@@ -186,9 +181,11 @@ export const otherCheckout = (id: VulnerabilityId, holder: VulnerabilityBookSumm
 
 /** The selector a handle names: `all`, `workspace`, or a book by any of its Sweeps. */
 export const checkoutNamed = (
-  index: BookIndex,
+  books: BookIndex | SeenBooks,
   handle: string
 ): Effect.Effect<VulnerabilityCheckout, ConstellationRejected> => {
+  const index = "sweepBookOf" in books ? books : indexBooks(books);
+
   if (handle === "all") return Effect.succeed(ALL);
 
   if (handle === WORKSPACE_HANDLE)

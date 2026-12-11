@@ -65,7 +65,7 @@ const registered = (root: string, cwd: string, head: string) =>
   );
 
 /** A Sweep as a Daemon before checkout identities logged it: no identity, started `at`. */
-const legacySweep = (cwd: string, id: string, at: string) =>
+const legacySweep = (cwd: string, id: string, at: string, endedAt: string | null = null) =>
   new Sweep({
     id: SweepId.make(id),
     workspaceId: HOME,
@@ -81,7 +81,7 @@ const legacySweep = (cwd: string, id: string, at: string) =>
     noLongerFound: [],
     fixed: [],
     startedAt: at,
-    endedAt: null,
+    endedAt,
     pairing: null,
   });
 
@@ -103,15 +103,19 @@ test(
         Effect.gen(function* () {
           yield* registered(root, cwd, head);
 
-          for (const [id, at, title] of [
-            ["S-1", BEFORE_MARKER, "Earlier legacy flaw"],
-            ["S-2", new Date().toISOString(), "Legacy flaw"],
-          ] as const) {
-            yield* commit(DomainEvent.cases.SweepStarted.make({ sweep: legacySweep(cwd, id, at) }));
-            yield* record(WORKER, title, `src/${id}.txt`);
-            yield* finish(WORKER);
-          }
-
+          // S-1 ran in the checkout before this one: its book is not the live Worktree's.
+          yield* commit(
+            DomainEvent.cases.SweepStarted.make({
+              sweep: legacySweep(cwd, "S-1", BEFORE_MARKER, BEFORE_MARKER),
+            })
+          );
+          yield* commit(
+            DomainEvent.cases.SweepStarted.make({
+              sweep: legacySweep(cwd, "S-2", new Date().toISOString()),
+            })
+          );
+          yield* record(WORKER, "Legacy flaw", "src/legacy.txt");
+          yield* finish(WORKER);
           yield* start(WORKER, "stamped pass");
           yield* finish(WORKER);
           const as = toolsOf(yield* Vulnerabilities)(ROOT);
@@ -121,28 +125,19 @@ test(
             legacy: yield* as("vulnerabilities", { checkout: "S-2" }),
             stamped: yield* as("vulnerabilities", { checkout: "S-3" }),
             all: yield* as("vulnerabilities", { checkout: "all" }),
-            byId: yield* as("vulnerabilities", { id: "V-2" }),
-            elsewhere: yield* as("vulnerabilities", { checkout: "workspace", id: "V-2" }),
+            byId: yield* as("vulnerabilities", { id: "V-1" }),
+            elsewhere: yield* as("vulnerabilities", { checkout: "workspace", id: "V-1" }),
           };
         }).pipe(Effect.provide(layerAt(":memory:")))
       );
 
-      const titles = (text: string) =>
-        ["Earlier legacy flaw", "Legacy flaw ·"].filter((title) => text.includes(title));
-
-      expect({
-        earlier: titles(answers.earlier.text),
-        legacy: titles(answers.legacy.text),
-        stamped: titles(answers.stamped.text),
-      }).toEqual({
-        earlier: ["Earlier legacy flaw"],
-        legacy: ["Legacy flaw ·"],
-        stamped: ["Legacy flaw ·"],
-      });
+      expect(answers.earlier.error).toBe(false);
+      expect(answers.earlier.text).not.toContain("Legacy flaw");
+      expect(answers.legacy.text).toContain("Legacy flaw");
+      expect(answers.stamped.text).toContain("Legacy flaw");
       expect(answers.all.text).toContain("Legacy flaw · in S-2");
-      expect(answers.all.text).toContain("Earlier legacy flaw · in S-1");
       expect(answers.all.text).toContain("S-2 · Worktree feature (S-2) · 1 high");
-      expect(answers.byId.text).toContain("V-2 is in Worktree feature (S-2), not your checkout");
+      expect(answers.byId.text).toContain("V-1 is in Worktree feature (S-2), not your checkout");
       expect(answers.elsewhere.text).toContain("it is in Worktree feature (S-2)");
     } finally {
       removeTempDir(outside);

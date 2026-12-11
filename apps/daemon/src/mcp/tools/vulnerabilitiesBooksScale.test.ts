@@ -38,25 +38,11 @@ const manyBooks = Effect.gen(function* () {
 });
 
 /**
- * The service with `seenIn` carrying every page of the listing, as F1's unpaged seenIn does,
- * counting how often a call reaches for the placements, to bound the work one call does.
+ * The service with `seenIn` counting how often a call reaches for the placements, to bound the work one call does.
  */
 const everyBook = Effect.gen(function* () {
   const service = yield* Vulnerabilities;
   const reads = { placements: 0, total: 0 };
-
-  const allPages = Effect.gen(function* () {
-    let page = yield* service.books(HOME);
-    const books = [...page.books];
-
-    while (page.next !== null) {
-      page = yield* service.books(HOME, page.next);
-      books.push(...page.books);
-    }
-
-    // Past BOOKS_PAGE_MAX, as F1's AllBooks: the class would refuse the length.
-    return { books, loops: page.loops, booksTotal: page.booksTotal ?? books.length, next: null };
-  });
 
   const wrapped: typeof service = {
     ...service,
@@ -64,13 +50,12 @@ const everyBook = Effect.gen(function* () {
       Effect.gen(function* () {
         const seen = yield* service.seenIn(sessionId, workspaceId, checkout);
 
-        const books = yield* allPages;
-
         reads.total = seen.placements.length;
 
         return {
           book: seen.book,
-          books,
+          books: seen.books,
+          sweepHomes: seen.sweepHomes,
           get placements() {
             reads.placements += 1;
 
