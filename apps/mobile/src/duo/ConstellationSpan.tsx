@@ -15,12 +15,18 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import {
+  ConstellationShown,
+  constellationShownOf,
+  shownConnection,
+} from "../constellation/feed.ts";
 import type { ConstellationSource } from "../constellation/model.ts";
 import { useConstellation } from "../constellation/useConstellation.ts";
 import { useVerdicts } from "../constellation/useVerdicts.ts";
 import { harnessName } from "../home/model/format.ts";
 import type { HostConnection } from "../runtime/hostConnection.ts";
-import { useHost } from "../runtime/hosts.tsx";
+import { useHost, useHostStatus } from "../runtime/hosts.tsx";
+import { useAfter } from "../runtime/useAfter.ts";
 import { StarChart } from "../starChart/index.ts";
 import { CHROME_TEXT_SCALE, CONTENT_TEXT_SCALE } from "../theme/textScale.ts";
 import { themedStyles } from "../theme/index.ts";
@@ -97,11 +103,21 @@ interface SpanViewProps {
   readonly first: Rect;
   readonly second: Rect;
   readonly onBack?: (() => void) | undefined;
+  /** The Host is away and this is the last of the constellation: says so under the head. */
+  readonly stale?: string | null;
   /** The chosen task's verdict controls; null without a Host to send them to. */
   readonly verdictsFor: (taskId: string) => PaneVerdicts | null;
 }
 
-const SpanView = ({ source, leadHarness, first, second, onBack, verdictsFor }: SpanViewProps) => {
+const SpanView = ({
+  source,
+  leadHarness,
+  first,
+  second,
+  onBack,
+  stale = null,
+  verdictsFor,
+}: SpanViewProps) => {
   const styles = useStyles();
   const now = useNow();
   const { constellation } = source;
@@ -136,6 +152,11 @@ const SpanView = ({ source, leadHarness, first, second, onBack, verdictsFor }: S
         ]}
       >
         <Header name={constellation.name} harness={leadHarness} onBack={onBack} />
+        {stale === null ? null : (
+          <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.stale}>
+            {stale}
+          </Text>
+        )}
         <View style={styles.done}>
           <Text maxFontSizeMultiplier={CONTENT_TEXT_SCALE} style={styles.doneCount}>
             {summary.done}
@@ -185,43 +206,56 @@ const Live = ({
   readonly constellationId: string;
 } & Pick<SpanViewProps, "first" | "second" | "onBack">) => {
   const styles = useStyles();
-  const feed = useConstellation(connection, constellationId);
+  const status = useHostStatus(connection);
+  const watch = useConstellation(connection, constellationId);
   const verdicts = useVerdicts(connection, constellationId);
   const [choices, setChoice] = useKept(claimChoices);
+  // Brief reconnects stay quiet, as on the constellation screen.
+  const away = useAfter(status.state !== "connected");
 
-  if (feed.kind === "failed") return <Text style={styles.note}>{feed.message}</Text>;
-
-  if (feed.kind === "connecting")
-    return <Text style={styles.note}>Loading the constellation…</Text>;
-
-  const { source } = feed;
-  const now = Date.now();
-
-  const verdictsFor = (taskId: string): PaneVerdicts | null => {
-    const row = chartRows(source.constellation, source.projections, now).find(
-      (r) => r.row.id === taskId
-    )?.row;
-
-    if (row === undefined) return null;
-    const key = taskKey(connection.hostId, constellationId, taskId);
-
-    return {
-      delivery: verdicts.find(row),
-      send: verdicts.send(row),
-      cancel: () => verdicts.cancel(row),
-      unsent: choices.get(key) ?? null,
-      onUnsent: (next) => setChoice(key, next),
-    };
-  };
-
-  return (
-    <SpanView
-      source={source}
-      leadHarness={feed.lead?.harness ?? null}
-      verdictsFor={verdictsFor}
-      {...view}
-    />
+  const shown = constellationShownOf(
+    watch,
+    { constellationId, epoch: status.epoch },
+    shownConnection(status.state, away)
   );
+
+  return ConstellationShown.$match(shown, {
+    Loading: () => <Text style={styles.note}>Loading the constellation…</Text>,
+    Waiting: ({ line }) => <Text style={styles.note}>{line}</Text>,
+    Refused: ({ message }) => <Text style={styles.note}>{message}</Text>,
+    Live: ({ followed, stale }) => {
+      const { source } = followed;
+      const now = Date.now();
+
+      const verdictsFor = (taskId: string): PaneVerdicts | null => {
+        const row = chartRows(source.constellation, source.projections, now).find(
+          (r) => r.row.id === taskId
+        )?.row;
+
+        if (row === undefined) return null;
+        const key = taskKey(connection.hostId, constellationId, taskId);
+
+        return {
+          delivery: verdicts.find(row),
+          send: verdicts.send(row),
+          cancel: () => verdicts.cancel(row),
+          unsent: choices.get(key) ?? null,
+          onUnsent: (next) => setChoice(key, next),
+        };
+      };
+
+      return (
+        <SpanView
+          key={constellationId}
+          source={source}
+          leadHarness={followed.lead?.harness ?? null}
+          stale={stale}
+          verdictsFor={verdictsFor}
+          {...view}
+        />
+      );
+    },
+  });
 };
 
 /** MX-AG's constellation, answering nowhere: its choices are kept, its verdicts go nowhere. */
@@ -302,6 +336,7 @@ const useStyles = themedStyles((c) => ({
     color: c.textStrong,
   },
   sub: { ...mobileType.footnote, color: c.textSubtle },
+  stale: { ...mobileType.footnote, color: c.textSubtle },
   done: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 10 },
   doneCount: {
     fontFamily: mobileFont.sans,
