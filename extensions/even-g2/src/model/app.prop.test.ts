@@ -135,11 +135,20 @@ const applyInput = (state: AppState, input: Input): AppState => {
   return next;
 };
 
+const isRecording = (voice: { readonly phase: string }) =>
+  voice.phase === "listening" || voice.phase === "finishing";
+
 const applyTranscript = (
   state: AppState,
   op: Extract<StepOp, { readonly kind: "transcript" }>
 ): AppState => {
   const next = onTranscript(state, op);
+
+  if (state.screen.kind === "voice" && !isRecording(state.screen.voice)) {
+    expect(next.screen, "finished-voice-ignores-transcripts").toEqual(state.screen);
+
+    return next;
+  }
 
   if (state.screen.kind === "voice" && op.finished && next.screen.kind === "voice") {
     if (op.finalText.trim() === "") {

@@ -160,6 +160,9 @@ const onVoiceChoice = (state: AppState, key: SessionKey, voice: Voice, choice: s
   if (choice === "Send" && openQuestion(state, key) !== voice.requestId)
     return [onVoiceFailed(state, "The question changed. Cancel and open the session again."), null];
 
+  if (choice === "Send" && voice.finalText.trim() === "")
+    return [onVoiceFailed(state, "Didn't catch anything"), null];
+
   if (choice === "Send")
     return to(
       state,
@@ -304,6 +307,9 @@ export const onTranscript = (
   }
 ): AppState =>
   withVoice(state, (voice) => {
+    // A finished recording is settled: a late transcript mustn't rewrite or blank its review.
+    if (voice.phase === "review" || voice.phase === "failed") return voice;
+
     const heard = {
       ...voice,
       finalText: transcript.finalText,
