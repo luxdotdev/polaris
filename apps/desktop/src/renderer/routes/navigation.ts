@@ -153,6 +153,8 @@ export interface Navigation {
   readonly actions: ShellActions;
   /** The selection as it stands, resolved against the data. */
   readonly current: () => Selection;
+  /** Stops listening and writes any pending change: a closing window, or a test's end. */
+  readonly dispose: () => void;
 }
 
 const barOf = (app: AppState, collapsed: ReadonlyArray<string> = []): ReadonlyArray<BarHost> =>
@@ -478,7 +480,7 @@ export const createNavigation = ({
     if (next !== previous && state.hosts.length > 0) set({ topBar: next });
   };
 
-  app.subscribe((state, prev) => {
+  const offApp = app.subscribe((state, prev) => {
     if (state.hosts !== prev.hosts || state.hostModels !== prev.hostModels) {
       updateTopBar(state);
       // A session chosen before it arrived is shown once it does.
@@ -486,23 +488,33 @@ export const createNavigation = ({
     }
   });
 
-  store.subscribe(pages.record);
-  reviewRoute.subscribe(pages.record);
+  const offPages = store.subscribe(pages.record);
+  const offReview = reviewRoute.subscribe(pages.record);
 
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  store.subscribe(() => {
-    if (timer !== null) return;
-    timer = setTimeout(() => {
-      timer = null;
+  const persist = () => {
+    timer = null;
 
-      try {
-        storage?.setItem(STORAGE_KEY, JSON.stringify(persistable(store.getState())));
-      } catch {
-        // Storage can be unavailable; navigation then lasts for this session only.
-      }
-    }, 300);
+    try {
+      storage?.setItem(STORAGE_KEY, JSON.stringify(persistable(store.getState())));
+    } catch {
+      // Storage can be unavailable; navigation then lasts for this session only.
+    }
+  };
+
+  const offPersist = store.subscribe(() => {
+    if (timer === null) timer = setTimeout(persist, 300);
   });
+
+  const dispose = () => {
+    for (const off of [offApp, offPages, offReview, offPersist]) off();
+    asks.cancel("pane");
+
+    if (timer === null) return;
+    clearTimeout(timer);
+    persist();
+  };
 
   // Moving around is a user action (features/selfTraces/actions.ts); what it loads joins its Span.
   const traced: ShellActions = {
@@ -515,5 +527,5 @@ export const createNavigation = ({
     forward: tracedAction("nav.forward", "Forward", actions.forward),
   };
 
-  return { store, actions: traced, current };
+  return { store, actions: traced, current, dispose };
 };

@@ -1,13 +1,28 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { SessionId, WorkspaceId } from "@polaris/protocol";
 import { createStore } from "zustand/vanilla";
 import { VIEW_IDS } from "../../shared/views.ts";
 import { type AppState, initialState } from "../store/store.ts";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
-import { createNavigation } from "./navigation.ts";
+import { createNavigation as makeNavigation } from "./navigation.ts";
 import { Stage, startsNewSession, stageOf } from "./stage.ts";
 
 globalThis.requestAnimationFrame ??= () => 0;
+
+// Each navigation listens to the module-level Review route: let go after every test.
+const made: Array<ReturnType<typeof makeNavigation>> = [];
+
+const createNavigation = (input: Parameters<typeof makeNavigation>[0]) => {
+  const nav = makeNavigation(input);
+
+  made.push(nav);
+
+  return nav;
+};
+
+afterEach(() => {
+  for (const nav of made.splice(0)) nav.dispose();
+});
 
 const withData = (counts: Readonly<Record<string, number>>) => {
   const app = createStore<AppState>(() => initialState);
@@ -113,5 +128,29 @@ describe("leaving a page abandons it (LA-H1)", () => {
 
     expect(nav.store.getState().shared).toBeNull();
     expect(Stage.$is("Shared")(stageOf(nav.store.getState()))).toBe(false);
+  });
+});
+
+describe("a disposed navigation lets go (LA-M6)", () => {
+  test("dispose writes the pending change at once, so a closing window keeps it", () => {
+    const items = new Map<string, string>();
+
+    const storage: Storage = {
+      get length() {
+        return items.size;
+      },
+      clear: () => items.clear(),
+      getItem: (k) => items.get(k) ?? null,
+      key: (i) => [...items.keys()][i] ?? null,
+      removeItem: (k) => void items.delete(k),
+      setItem: (k, v) => void items.set(k, v),
+    };
+
+    const nav = createNavigation({ app: withData({ local: 1 }), storage });
+
+    nav.actions.showSidebar("needs-you");
+    nav.dispose();
+
+    expect([...items.values()].some((v) => v.includes('"sidebar":"needs-you"'))).toBe(true);
   });
 });
