@@ -1,23 +1,16 @@
 /** Probing a Service (06-8): a probe speaks only for its environment and connection. */
 import "../../../test/dom.testing.ts";
 import type { ExposureService, ExposureSnapshot } from "@polaris/protocol";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test } from "bun:test";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test } from "bun:test";
 import type { Result } from "../../../../shared/api.ts";
 import type { AppState } from "../../../store/store.ts";
 import type { ExposureApi, Watch } from "../data/api.ts";
-import { resetProbes } from "../model/probe.ts";
-import { resetViews } from "../model/store.ts";
 import { snapshot } from "../preview/fixtures.ts";
 import type { FixtureApi } from "../preview/fixtureApi.ts";
-import { mount } from "./mount.testing.tsx";
+import { installExposureTeardown, mount } from "./mount.testing.tsx";
 
-// mount.testing.tsx registers its teardown once per process; views and probes are app-wide.
-afterEach(() => {
-  cleanup();
-  resetViews();
-  resetProbes();
-});
+installExposureTeardown();
 
 const PDF = "/invoices/:id/pdf";
 
@@ -84,7 +77,15 @@ const heldApi = (initial: ExposureSnapshot) => {
     });
   };
 
-  return { api, answerRoute, settle };
+  /** A new scan lands: `edit` rewrites every Service. */
+  const rescan = (edit: (service: ExposureService) => ExposureService) => {
+    current = { ...current, services: current.services.map(edit) };
+    act(() => {
+      for (const on of watchers.keys()) on.next(current);
+    });
+  };
+
+  return { api, answerRoute, settle, rescan };
 };
 
 const button = () => screen.getByTestId<HTMLButtonElement>("exposure-probe-button");
@@ -190,4 +191,25 @@ test("a refused probe's reason isn't shown while the Host is away", async () => 
   setHost(store, "offline");
   await screen.findByTestId("exposure-host-away");
   expect(screen.queryByText(/the origin refused/)).toBeNull();
+});
+
+test("a Service rescanned with no routes stops showing as probing, in the sidebar as in its panel", async () => {
+  const held = heldApi(snapshot(Date.now()));
+
+  mount(held.api);
+  await startProbe(held.api);
+
+  const probed = held.api.probes[0]?.service;
+
+  const services = () =>
+    within(screen.getByRole("region", { name: "Services" })).getAllByRole("button");
+
+  await waitFor(() =>
+    expect(services().some((b) => b.textContent?.includes("probing"))).toBe(true)
+  );
+  held.rescan((s) => (s.id === probed ? { ...s, routes: [] } : s));
+
+  await screen.findByTestId("exposure-no-routes");
+  expect(services().some((b) => b.textContent?.includes("probing"))).toBe(false);
+  expect(screen.queryByTestId("exposure-probe-button")).toBeNull();
 });

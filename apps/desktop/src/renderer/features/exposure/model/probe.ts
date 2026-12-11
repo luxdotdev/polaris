@@ -98,10 +98,17 @@ export const runProbe = async (target: ProbeTarget, service: ExposureService, ca
 
   if (!probes.send(key, { type: "probe", attempt, before: beforeOf(service) })) return;
 
-  const result = await call().catch((cause: unknown) => ({
-    ok: false as const,
-    message: cause instanceof Error ? cause.message : String(cause),
-  }));
+  // A call that throws before it returns a promise ends the probe too.
+  const result = await (async () => {
+    try {
+      return await call();
+    } catch (cause) {
+      return {
+        ok: false as const,
+        message: cause instanceof Error ? cause.message : String(cause),
+      };
+    }
+  })();
 
   probes.send(
     key,
@@ -112,7 +119,7 @@ export const runProbe = async (target: ProbeTarget, service: ExposureService, ca
 /** Tests share the store. */
 export const resetProbes = () => probes.clear();
 
-export type ProbeOff = "away" | "switching" | "no-origin";
+export type ProbeOff = "no-routes" | "away" | "switching" | "no-origin";
 
 export type ProbeView = Data.TaggedEnum<{
   /** Nothing can be probed now; a probe still out or its refusal says nothing either. */
@@ -130,9 +137,13 @@ export interface ProbeInput {
   /** The chosen environment's snapshot has arrived. */
   readonly current: boolean;
   readonly hasOrigin: boolean;
+  /** The Service's last scan found routes; with none there is nothing to probe. */
+  readonly hasRoutes: boolean;
 }
 
-const offReason = ({ away, current, hasOrigin }: ProbeInput): ProbeOff | null => {
+const offReason = ({ away, current, hasOrigin, hasRoutes }: ProbeInput): ProbeOff | null => {
+  if (!hasRoutes) return "no-routes";
+
   if (away) return "away";
 
   if (!current) return "switching";
@@ -181,6 +192,7 @@ const viewFrom = (snapshot: ProbeSnapshot, scene: ProbeScene, service: ExposureS
     away: scene.away,
     current: scene.current,
     hasOrigin: service.origin !== null,
+    hasRoutes: service.routes.length > 0,
   });
 
 const viewIn = (scene: ProbeScene, service: ExposureService) =>

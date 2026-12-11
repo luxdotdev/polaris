@@ -46,3 +46,26 @@ test("a status line speaks only for the start that settled, never over one still
     expect(SweepStatus.$is("Failed")(status)).toBe(input.start === "failed");
   });
 });
+
+test("a start out shows Starting and a settled one Started, whatever the runner and Host", () => {
+  forEveryCombination(DOMAINS, (input) => {
+    const { primary, status } = startSweepViewOf(input);
+
+    expect(SweepPrimary.$is("Starting")(primary)).toBe(input.start === "pending");
+    expect(SweepPrimary.$is("Started")(primary)).toBe(input.start === "done");
+    expect(SweepStatus.$is("None")(status)).toBe(
+      input.start === "idle" || input.start === "pending"
+    );
+  });
+});
+
+test("Checking shows exactly while nothing is out, no session gives a runner and the Host hasn't said", () => {
+  forEveryCombination(DOMAINS, (input) => {
+    const { primary } = startSweepViewOf(input);
+    const settledOrIdle = input.start === "idle" || input.start === "failed";
+
+    expect(SweepPrimary.$is("Checking")(primary)).toBe(
+      settledOrIdle && !input.hasRunner && input.checking
+    );
+  });
+});
