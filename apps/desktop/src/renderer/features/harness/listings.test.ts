@@ -8,10 +8,14 @@ import {
   listingOf,
   listings,
   modelsStateOf,
+  resetListings,
 } from "./listings.ts";
 import { ModelsView, modelsViewOf } from "./model/listing.ts";
 
-afterEach(() => standInBridge(null));
+afterEach(() => {
+  standInBridge(null);
+  resetListings();
+});
 
 const steers = {
   ok: true as const,

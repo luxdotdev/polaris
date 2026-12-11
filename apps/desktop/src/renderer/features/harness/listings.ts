@@ -143,3 +143,10 @@ export const currentListing = async (hostKey: string, harness: HarnessKind): Pro
       return listingOf(modelsStateOf(listings.getState()[key]));
   }
 };
+
+/** For tests: forgets every listing, request and answer. */
+export const resetListings = () => {
+  requests.clear();
+  answered.clear();
+  listings.setState(() => ({}), true);
+};

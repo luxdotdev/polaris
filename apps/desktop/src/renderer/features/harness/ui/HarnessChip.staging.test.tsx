@@ -16,9 +16,11 @@ import { standInBridge } from "../../bridge.ts";
 import type { ModelChoice, ModelData } from "../model/models.ts";
 import type { AvailabilityReport } from "../model/options.ts";
 import { HarnessChip } from "./HarnessChip.tsx";
+import { resetLive } from "../live.ts";
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
 });
 

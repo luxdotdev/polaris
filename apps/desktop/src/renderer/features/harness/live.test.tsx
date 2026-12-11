@@ -3,10 +3,11 @@ import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { installFakeBridge } from "../../test/bridge.testing.ts";
 import { standInBridge } from "../bridge.ts";
-import { useHarnessModels } from "./live.ts";
+import { useHarnessModels, resetLive } from "./live.ts";
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
 });
 

@@ -13,9 +13,11 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import type { ModelData } from "../model/models.ts";
 import { HarnessChip } from "./HarnessChip.tsx";
+import { resetLive } from "../live.ts";
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
 });
 

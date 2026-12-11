@@ -16,6 +16,7 @@ import type { AccessData } from "../model/security.ts";
 import { MODEL_FILTER_KEY, reloadModelFilter } from "../securityFilter.ts";
 import { AvailabilityCheck } from "../model/check.ts";
 import { HarnessChip, type HarnessChipProps, NoHarnessChip } from "./HarnessChip.tsx";
+import { resetLive } from "../live.ts";
 
 beforeEach(() => {
   localStorage.removeItem(MODEL_FILTER_KEY);
@@ -24,6 +25,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
   localStorage.removeItem(MODEL_FILTER_KEY);
   reloadModelFilter();

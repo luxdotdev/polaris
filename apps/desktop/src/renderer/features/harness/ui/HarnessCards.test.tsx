@@ -12,12 +12,13 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { type AppState, type Connection, initialState } from "../../../store/store.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
-import { useAvailability } from "../live.ts";
+import { useAvailability, resetLive } from "../live.ts";
 import type { AvailabilityReport } from "../model/options.ts";
 import { HarnessChoiceRow } from "./HarnessCards.tsx";
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
 });
 

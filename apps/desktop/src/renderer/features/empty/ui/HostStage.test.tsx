@@ -15,9 +15,11 @@ import { polaris, standInBridge } from "../../bridge.ts";
 import { createOnboarding, OnboardingProvider } from "../../onboarding/index.ts";
 import type { AvailabilityReport } from "../../harness/model/options.ts";
 import { HostStage } from "./HostStage.tsx";
+import { resetLive } from "../../harness/live.ts";
 
 afterEach(() => {
   cleanup();
+  resetLive();
   standInBridge(null);
 });
 

@@ -13,7 +13,14 @@ import { useApp } from "../../shell/hooks.ts";
 import { polaris } from "../bridge.ts";
 import { applyPlanLimitChange } from "@polaris/protocol";
 import { type LimitData, withoutCodexBar } from "./model/limits.ts";
-import { fetchModels, listingKey, listings, modelsStateOf, NOT_ASKED } from "./listings.ts";
+import {
+  fetchModels,
+  listingKey,
+  listings,
+  modelsStateOf,
+  NOT_ASKED,
+  resetListings,
+} from "./listings.ts";
 import { type AvailabilityCheck, availabilityCheckOf } from "./model/check.ts";
 import { type AvailabilityReport, type HarnessOption, harnessOptions } from "./model/options.ts";
 
@@ -33,6 +40,9 @@ interface Held {
 
 const feeds = new Map<string, Held>();
 
+/** Reopens waiting out REOPEN_MS, so a reset can cancel them. */
+const reopening = new Set<ReturnType<typeof setTimeout>>();
+
 /** A held feed that ended (its connection dropped before or after it opened) opens again after this. */
 const REOPEN_MS = 1_000;
 
@@ -51,9 +61,13 @@ const hold = (key: string, open: (ended: () => void) => () => void) => {
       held.close = open(() => {
         if (feeds.get(key) !== held) return;
 
-        setTimeout(() => {
+        const timer = setTimeout(() => {
+          reopening.delete(timer);
+
           if (feeds.get(key) === held) start();
         }, REOPEN_MS);
+
+        reopening.add(timer);
       });
     };
 
@@ -279,4 +293,15 @@ export const useHarnessModels = (
     load: () => void fetchModels(hostKey, harness, false),
     refresh: () => void fetchModels(hostKey, harness, true),
   };
+};
+
+/** For tests: closes every held feed, cancels pending reopens and forgets every report. */
+export const resetLive = () => {
+  for (const timer of reopening) clearTimeout(timer);
+  reopening.clear();
+
+  for (const held of feeds.values()) held.close();
+  feeds.clear();
+  live.setState({ reports: {}, limits: {}, codexBarOff: {} });
+  resetListings();
 };

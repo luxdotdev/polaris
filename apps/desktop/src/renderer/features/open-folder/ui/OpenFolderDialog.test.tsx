@@ -16,9 +16,15 @@ import { standInBridge } from "../../bridge.ts";
 import { openings } from "../useOpenFolder.ts";
 import { OpenFolderDialog } from "./OpenFolderDialog.tsx";
 
+/** Every reply a test held, answered at teardown so no open is left waiting on it. */
+const outstanding: Array<(result: Result<never>) => void> = [];
+
 afterEach(() => {
   cleanup();
   openings.clear();
+
+  for (const release of outstanding.splice(0))
+    release({ ok: false, error: { code: "Cancelled", message: "test over" } });
   standInBridge(null);
   localStorage.removeItem("polaris.openFolder.recent.v1");
 });
@@ -61,6 +67,7 @@ const mount = async () => {
     new Promise<Result<never>>((resolve) => {
       // SAFETY: a held reply is released with the result the test names for that request.
       held[name].push(resolve as Held);
+      outstanding.push(resolve);
     });
 
   bridge.answerOk("files.listDir", []);
