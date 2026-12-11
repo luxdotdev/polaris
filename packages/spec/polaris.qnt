@@ -2529,6 +2529,8 @@ module schedules {
     oneOff: bool, state: str, next: int, lastAuto: int, failures: int, working: bool, clock: int,
     fired: List[int], attempts: List[int], skipped: List[str], manual: List[str],
     receipts: Set[str], lateness: int,
+    once: int, end: int, widened: bool, reopened: int,
+    stage: int -> str, retried: Set[int], deliveries: List[int],
   }
   var s: State
 
@@ -2539,19 +2541,28 @@ module schedules {
   val LIMIT = 3
   val HORIZON = 400
   val CMDS = Set("a", "b", "c")
+  val NO_END = 1000
+  val ENDS = Set(70, 140, NO_END)
+  val ONCES = Set(40, 200)
 
   def maxi(a: int, b: int): int = if (a > b) a else b
-  def occ = if (s.oneOff) ONCE else OCC
-  def firstFrom(t: int): int = occ.filter(o => o >= t).fold(-1, (m, o) => if (m < 0 or o < m) o else m)
+  /** The rule's times up to `end`: a one-off's instant, or the repeating occurrences. */
+  def occIn(once: int, end: int): Set[int] = (if (s.oneOff) Set(once) else OCC).filter(o => o <= end)
+  def occ = occIn(s.once, s.end)
+  def firstIn(times: Set[int], t: int): int = times.filter(o => o >= t).fold(-1, (m, o) => if (m < 0 or o < m) o else m)
+  def firstFrom(t: int): int = firstIn(occ, t)
   def latestUpTo(from: int, t: int): int = occ.filter(o => o >= from and o <= t).fold(-1, maxi)
   def missedBefore(from: int, latest: int): int = occ.filter(o => o >= from and o < latest).size()
   /** The next firing from now, never inside the floor after the last automatic attempt. */
-  def nextAfter(now: int): int = firstFrom(maxi(now + 1, if (s.lastAuto < 0) 0 else s.lastAuto + FLOOR))
+  def nextAfterIn(times: Set[int], now: int): int =
+    firstIn(times, maxi(now + 1, if (s.lastAuto < 0 or s.oneOff) 0 else s.lastAuto + FLOOR))
+  def nextAfter(now: int): int = nextAfterIn(occ, now)
 
   action start(oneOff: bool): bool = s' = {
     oneOff: oneOff, state: "active", next: if (oneOff) 40 else 10, lastAuto: -1, failures: 0,
     working: false, clock: 0, fired: [], attempts: [], skipped: [], manual: [], receipts: Set(),
-    lateness: 0,
+    lateness: 0, once: 40, end: NO_END, widened: false, reopened: 0,
+    stage: Map(), retried: Set(), deliveries: [],
   }
   action init = { nondet oneOff = Set(true, false).oneOf(); start(oneOff) }
 
@@ -2562,18 +2573,30 @@ module schedules {
     s' = { ...s, clock: t },
   }
 
-  /** The timer's pass: the latest due occurrence fires once inside grace, else it is skipped. */
+  def pending: Set[int] = s.stage.keys()
+  def without(o: int): int -> str = pending.exclude(Set(o)).mapBy(k => s.stage.get(k))
+  def stoppedOr(state: str): str = if (state == "active" and s.next < 0) "done" else state
+
+  /**
+   * The timer's pass: the latest due occurrence is handed off once inside grace, else skipped.
+   * `working` is any session the Schedule started, so a skip never hides one still Working, and
+   * an unsettled handoff blocks the next occurrence as a Working session does. The checks hold
+   * inside the Engine's commit that admits the Turn and commits the handoff with it.
+   */
   action wake(refused: bool): bool = {
     val latest = latestUpTo(s.next, s.clock)
     val kind =
       if (s.clock - latest > GRACE) "missed"
-      else if (s.working) "overlap"
-      else if (refused) "failed"
-      else "fired"
-    val attempted = kind == "fired" or kind == "failed"
-    val failures = if (kind == "failed") s.failures + 1 else if (kind == "fired") 0 else s.failures
+      else if (s.working or pending.size() > 0) "overlap"
+      else if (refused or s.widened) "failed"
+      else "handed"
+    val attempted = kind == "handed" or kind == "failed"
+    val failures = if (kind == "failed") s.failures + 1 else s.failures
     val following = if (s.oneOff) -1 else firstFrom(maxi(s.clock + 1, latest + FLOOR))
-    val state = if (failures >= LIMIT) "paused" else if (following < 0) "done" else "active"
+    val state =
+      if (failures >= LIMIT) "paused"
+      else if (following < 0 and kind != "handed") "done"
+      else "active"
     all {
       s.state == "active", s.next >= 0, s.next <= s.clock,
       s' = { ...s,
@@ -2581,16 +2604,94 @@ module schedules {
         next: if (state == "active") following else -1,
         lastAuto: if (attempted) latest else s.lastAuto,
         failures: failures,
-        working: s.working or kind == "fired",
-        fired: if (kind == "fired") s.fired.append(latest) else s.fired,
+        working: s.working or kind == "handed",
+        stage: if (kind == "handed") s.stage.put(latest, "admitted") else s.stage,
         attempts: if (attempted) s.attempts.append(latest) else s.attempts,
         skipped: if (attempted) s.skipped else s.skipped.append(kind),
-        lateness: if (kind == "fired") maxi(s.lateness, s.clock - latest) else s.lateness,
+        lateness: if (kind == "handed") maxi(s.lateness, s.clock - latest) else s.lateness,
       },
     }
   }
 
-  action finishTurn = all { s.working, s' = { ...s, working: false } }
+  def reached(o: int): bool = Set("sent", "delivered").contains(s.stage.get(o))
+
+  /** A Turn ends only once its handoff is settled or its prompt reached the agent. */
+  action finishTurn = all {
+    s.working,
+    pending.forall(o => reached(o)),
+    s' = { ...s, working: false },
+  }
+
+  /** The Engine's receipt before it opens the Harness (`engine/scheduleDelivery.ts`). */
+  action openHarness(o: int): bool = all {
+    s.stage.get(o) == "admitted",
+    s' = { ...s, stage: s.stage.put(o, "opening") },
+  }
+
+  /** The prompt reaches the agent; the Daemon can't tell this from `opening` until the receipt. */
+  action send(o: int): bool = all {
+    s.stage.get(o) == "opening",
+    s' = { ...s, stage: s.stage.put(o, "sent"), deliveries: s.deliveries.append(o) },
+  }
+
+  /** The receipt after the send (`engine/scheduleDelivery.ts`). */
+  action receipt(o: int): bool = all {
+    s.stage.get(o) == "sent",
+    s' = { ...s, stage: s.stage.put(o, "delivered") },
+  }
+
+  /** The handoff's outcome. `interrupted` and `missed` neither count nor reset the failures. */
+  action settleAs(o: int, kind: str): bool = {
+    val failures = if (kind == "failed") s.failures + 1 else if (kind == "fired") 0 else s.failures
+    val paused = failures >= LIMIT and s.state == "active"
+    s' = { ...s,
+      stage: without(o),
+      failures: failures,
+      state: if (paused) "paused" else if (pending.size() == 1) stoppedOr(s.state) else s.state,
+      next: if (paused) -1 else s.next,
+      working: if (kind == "fired") s.working else false,
+      fired: if (kind == "fired") s.fired.append(o) else s.fired,
+      skipped: if (kind == "fired" or kind == "failed") s.skipped else s.skipped.append(kind),
+    }
+  }
+
+  /**
+   * Delivered, or its Turn completed: `ScheduleFired`. The Harness failed to open, or the Turn
+   * ended before it started: a failed start.
+   */
+  action settle(o: int): bool = any {
+    all { reached(o), settleAs(o, "fired") },
+    all { not(reached(o)), settleAs(o, "failed") },
+  }
+
+  /**
+   * A restart, and the scheduler's first pass after the Engine's recovery (ADR 0004): every Turn
+   * in flight ended, a delivered handoff fires, one the Harness began opening is `interrupted`,
+   * and one known not sent is sent once more inside grace, or skipped as missed past it.
+   */
+  action crash = {
+    val retry = pending.filter(o =>
+      s.stage.get(o) == "admitted" and not(s.retried.contains(o)) and s.clock - o <= GRACE)
+    val fired = pending.filter(o => s.stage.get(o) == "delivered")
+    val missed = pending.filter(o =>
+      s.stage.get(o) == "admitted" and not(s.retried.contains(o)) and s.clock - o > GRACE)
+    val interrupted = pending.exclude(retry.union(fired).union(missed))
+    val skipped = interrupted.fold(missed.fold(s.skipped, (l, _o) => l.append("missed")),
+      (l, _o) => l.append("interrupted"))
+    all {
+      pending.size() > 0,
+      s' = { ...s,
+        stage: retry.mapBy(_o => "admitted"),
+        retried: s.retried.union(retry),
+        working: retry.size() > 0,
+        failures: if (fired.size() > 0) 0 else s.failures,
+        fired: fired.fold(s.fired, (l, o) => l.append(o)),
+        skipped: skipped,
+        state: if (retry.size() == 0) stoppedOr(s.state) else s.state,
+        lateness: retry.fold(s.lateness, (m, o) => maxi(m, s.clock - o)),
+      },
+    }
+  }
 
   /** A change with the caller's command id; a seen id replays its receipt and changes nothing. */
   action request(cmd: str, change: State): bool = all {
@@ -2605,7 +2706,7 @@ module schedules {
   }
   /** A rule with no time left is refused (ScheduleTimeInvalid): an active Schedule always has a next. */
   action resume(cmd: str): bool = {
-    val following = if (s.oneOff) 40 else nextAfter(s.clock)
+    val following = nextAfter(s.clock)
     all {
       s.state == "paused",
       following >= 0,
@@ -2617,7 +2718,8 @@ module schedules {
     request(cmd, { ...s, state: "cancelled", next: -1 }),
   }
   /** Run now: manual, so no overlap check and no move of the next firing; failures still count. */
-  action runNow(cmd: str, refused: bool): bool = {
+  action runNow(cmd: str, refusedByPolicy: bool): bool = {
+    val refused = refusedByPolicy or s.widened
     val failures = if (refused) s.failures + 1 else 0
     val paused = failures >= LIMIT and s.state == "active"
     all {
@@ -2632,9 +2734,46 @@ module schedules {
     }
   }
 
+  /**
+   * An edit of the time: a one-off's instant, or an end. Refused when it leaves an active
+   * Schedule nothing past the floor after its last firing; one that makes a done Schedule active
+   * again is held to the agent limit, as a resume is.
+   */
+  action change(cmd: str, once: int, end: int, limitReached: bool): bool = {
+    val times = occIn(once, end)
+    val following = nextAfterIn(times, s.clock)
+    val reopening = s.state == "done" and following >= 0
+    all {
+      s.state != "cancelled",
+      firstIn(times, s.clock + 1) >= 0,
+      not(s.state == "active" and following < 0),
+      not(reopening and limitReached),
+      request(cmd, { ...s,
+        once: once,
+        end: end,
+        state: if (reopening) "active" else s.state,
+        next: if (s.state == "active" or reopening) following else s.next,
+        reopened: if (reopening) s.reopened + 1 else s.reopened,
+      }),
+    }
+  }
+
+  /** The own session's permission mode moves above, or back within, the one frozen at creation. */
+  action widen = all { not(s.widened), s' = { ...s, widened: true } }
+  action narrow = all { s.widened, s' = { ...s, widened: false } }
+
   action step = any {
     tick,
     finishTurn,
+    crash,
+    all { pending.size() > 0, nondet o = pending.oneOf() any { openHarness(o), send(o), receipt(o), settle(o) } },
+    widen,
+    narrow,
+    nondet cmd = CMDS.oneOf()
+    nondet once = ONCES.oneOf()
+    nondet end = ENDS.oneOf()
+    nondet limitReached = Set(true, false).oneOf()
+    change(cmd, once, end, limitReached),
     nondet refused = Set(true, false).oneOf()
     any { wake(refused), nondet cmd = CMDS.oneOf() runNow(cmd, refused) },
     nondet cmd = CMDS.oneOf()
@@ -2648,24 +2787,32 @@ module schedules {
   val graceHolds = s.lateness <= GRACE
   val runNowOnce = s.manual.indices().forall(i => s.manual.indices().forall(j => i == j or s.manual[i] != s.manual[j]))
   val pausedAtLimit = s.state == "active" implies s.failures < LIMIT
-  val oneOffOnce = s.oneOff implies s.fired.length() <= 1
+  /** A one-off fires once per time it is given: once, and once more after each edit reopens it. */
+  val oneOffOnce = s.oneOff implies s.fired.length() <= s.reopened + 1
   val stoppedHasNoNext = s.state != "active" implies s.next == -1
-  val activeHasNext = s.state == "active" implies s.next >= 0
+  /** Between a one-off's handoff and its outcome, its next firing is already gone. */
+  val activeHasNext = s.state == "active" implies (s.next >= 0 or pending.size() > 0)
+  /** Retried after a restart or not, an occurrence's message reaches its Harness at most once. */
+  val deliveredOnce = distinct(s.deliveries)
   val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
-    and oneOffOnce and stoppedHasNoNext and activeHasNext
+    and oneOffOnce and stoppedHasNoNext and activeHasNext and deliveredOnce
+
+  /** Handed off at `o`: the Harness opens, the prompt is sent, and the firing is recorded. */
+  action delivered(o: int): bool = openHarness(o).then(send(o)).then(receipt(o)).then(settle(o))
 
   run dstMorningKeepsTheFloorTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
-    .then(finishTurn).then(s' = { ...s, clock: 69 }).then(wake(false))
-    .expect(s.fired == [10, 69] and s.next == 130)
+    .then(delivered(10)).then(finishTurn).then(s' = { ...s, clock: 69 }).then(wake(false))
+    .then(delivered(69)).expect(s.fired == [10, 69] and s.next == 130)
 
   run missesCollapseInsideGraceTest = start(false).then(s' = { ...s, clock: 72 }).then(wake(false))
+    .then(delivered(70))
     .expect(s.fired == [70] and s.next == 130 and s.skipped == [] and missedBefore(10, 70) == 2)
 
   run missPastGraceIsSkippedTest = start(false).then(s' = { ...s, clock: 110 }).then(wake(false))
     .expect(s.fired == [] and s.skipped == ["missed"] and s.next == 130)
 
   run workingSessionSkipsAsOverlapTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
-    .then(s' = { ...s, clock: 69 }).then(wake(false))
+    .then(delivered(10)).then(s' = { ...s, clock: 69 }).then(wake(false))
     .expect(s.fired == [10] and s.skipped == ["overlap"])
 
   run threeFailuresPauseTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(true))
@@ -2678,10 +2825,65 @@ module schedules {
     .then(runNow("b", false)).expect(s.manual == ["a", "b"] and s.next == 10)
 
   run oneOffIsDoneAfterFiringTest = start(true).then(s' = { ...s, clock: 45 }).then(wake(false))
-    .expect(s.state == "done" and s.fired == [40] and s.next == -1)
+    .expect(s.state == "active" and s.next == -1 and pending == Set(40))
+    .then(delivered(40)).expect(s.state == "done" and s.fired == [40] and s.next == -1)
 
   run cancelReplaysAfterItIsGoneTest = start(false).then(cancel("a")).then(replay("a"))
     .expect(s.state == "cancelled" and s.next == -1)
   run resumeWithNoTimeLeftIsRefusedTest = start(false).then(pause("a"))
     .then(s' = { ...s, clock: 350 }).then(resume("b")).fail()
+
+  run skipsDontHideAWorkingSessionTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(delivered(10)).then(s' = { ...s, clock: 69 }).then(wake(false))
+    .then(s' = { ...s, clock: 130 }).then(wake(false))
+    .expect(s.fired == [10] and s.skipped == ["overlap", "overlap"])
+
+  /** 01:59 EST fired; an end at 03:00 EDT leaves only a time inside the floor: refused. */
+  run changeWithNothingPastTheFloorIsRefusedTest = start(false).then(s' = { ...s, clock: 69 })
+    .then(wake(false)).then(delivered(69)).then(change("a", 40, 70, false)).fail()
+
+  run changeReopeningADoneOneOffIsHeldToTheLimitTest = start(true).then(s' = { ...s, clock: 45 })
+    .then(wake(false)).then(delivered(40)).then(change("a", 200, NO_END, true)).fail()
+
+  run changeReopensADoneOneOffTest = start(true).then(s' = { ...s, clock: 45 }).then(wake(false))
+    .then(delivered(40)).then(change("a", 200, NO_END, false))
+    .expect(s.state == "active" and s.next == 200)
+
+  run widenedModeRefusesTheFiringTest = start(false).then(widen).then(s' = { ...s, clock: 10 })
+    .then(wake(false)).expect(s.fired == [] and s.failures == 1)
+    .then(narrow).then(s' = { ...s, clock: 69 }).then(wake(false)).then(delivered(69))
+    .expect(s.fired == [69])
+
+  run handoffBlocksTheNextOccurrenceTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(s' = { ...s, clock: 69 }).then(wake(false))
+    .expect(s.skipped == ["overlap"] and pending == Set(10) and s.fired == [])
+
+  run restartBeforeOpeningSendsItOnceMoreTest = start(false).then(s' = { ...s, clock: 10 })
+    .then(wake(false)).then(crash).expect(pending == Set(10) and s.retried == Set(10))
+    .then(delivered(10)).expect(s.fired == [10] and s.deliveries == [10])
+
+  run aSecondRestartDoesntSendItAgainTest = start(false).then(s' = { ...s, clock: 10 })
+    .then(wake(false)).then(crash).then(crash)
+    .expect(s.skipped == ["interrupted"] and pending == Set() and s.deliveries == [])
+
+  run restartAfterOpeningIsInterruptedTest = start(false).then(s' = { ...s, clock: 10 })
+    .then(wake(false)).then(openHarness(10)).then(crash)
+    .expect(s.skipped == ["interrupted"] and s.failures == 0 and s.fired == [] and not(s.working))
+
+  run restartAfterDeliveryFiresTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(openHarness(10)).then(send(10)).then(receipt(10)).then(crash)
+    .expect(s.fired == [10] and pending == Set())
+
+  /** Sent, but restarted before its receipt: the Daemon can't know, so it isn't sent again. */
+  run restartBeforeTheReceiptIsInterruptedTest = start(false).then(s' = { ...s, clock: 10 })
+    .then(wake(false)).then(openHarness(10)).then(send(10)).then(crash)
+    .expect(s.skipped == ["interrupted"] and s.deliveries == [10] and pending == Set())
+
+  run restartPastGraceSkipsTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(s' = { ...s, clock: 50 }).then(crash).expect(s.skipped == ["missed"] and s.deliveries == [])
+
+  run threeFailedStartsPauseTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(settle(10)).then(s' = { ...s, clock: 69 }).then(wake(false)).then(settle(69))
+    .then(s' = { ...s, clock: 130 }).then(wake(false)).then(settle(130))
+    .expect(s.state == "paused" and s.failures == 3 and s.fired == [])
 }
