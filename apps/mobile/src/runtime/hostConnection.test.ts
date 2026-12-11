@@ -1,12 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ConnectFailure } from "@polaris/client/failures";
 import { Effect } from "effect";
-import {
-  type HostConnection,
-  type HostStatus,
-  type HostTransport,
-  openHostConnection,
-} from "./hostConnection.ts";
+import { type HostConnection, type HostTransport, openHostConnection } from "./hostConnection.ts";
 
 const refused = new ConnectFailure({
   kind: "needs-attention",
@@ -81,7 +76,7 @@ test("Retry now from Needs Attention reads Reconnecting at once, and subscribers
   expect(connection.status().state).toBe("reconnecting");
   expect(seen.status.state).toBe("reconnecting");
   await until(() => opened() === 2);
-  expect(seen.status).toMatchObject<Partial<HostStatus>>({
+  expect(seen.status).toMatchObject({
     state: "reconnecting",
     nextAttemptAt: null,
   });
