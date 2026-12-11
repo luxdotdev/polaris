@@ -195,6 +195,6 @@ test("a Subagent under a running pair reads and writes nothing across books; the
 
       expect(read).toMatchObject({ error: false });
       expect(read.text).toContain("Sibling's unpublished finding");
-      expect(sent.flatMap((request) => request.home ?? [])).toEqual(["V-1"]);
+      expect(sent.flatMap((request) => request.home ?? []).map(String)).toEqual(["V-1"]);
     }).pipe(Effect.provide(layerAt(":memory:")))
   ));
