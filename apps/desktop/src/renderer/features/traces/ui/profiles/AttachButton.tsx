@@ -1,46 +1,49 @@
-import { useState } from "react";
-import type { TracesSessionKey } from "../../model/session.ts";
+import { Option } from "effect";
 import { useProfilesApi } from "../../data/profiles.tsx";
+import { restartOf } from "../../model/profile/restarts.ts";
 import { selectProfile } from "../../model/profile/store.ts";
+import type { TracesSessionKey } from "../../model/session.ts";
+import { runAttach, useAttach } from "./attach.ts";
 
 /** The user consents here; agent-initiated captures use a Pending Approval. */
 export const AttachButton = ({
   at,
   pid,
   service,
+  disabled = false,
+  showError = true,
 }: {
   readonly at: TracesSessionKey;
   readonly pid: number;
   readonly service: string;
+  readonly disabled?: boolean;
+  readonly showError?: boolean;
 }) => {
   const api = useProfilesApi();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const target = { pid, service };
+  const snapshot = useAttach(at, target);
 
   if (!api.attach) return null;
 
-  const request = async () => {
-    setPending(true);
-    setError(null);
+  const pending = snapshot?.value === "pending";
+  const error = snapshot === null ? null : Option.getOrNull(snapshot.context.error);
 
-    try {
-      const result = await api.attach!(at, pid, 5);
-
-      if (result.ok) selectProfile(at, result.value);
-      else setError(`${result.error.message}${result.error.fix ? ` ${result.error.fix}` : ""}`);
-    } catch {
-      setError("The profile request could not reach this host.");
-    } finally {
-      setPending(false);
-    }
+  const request = () => {
+    if (disabled || pending || restartOf(at, target).kind === "pending") return;
+    void runAttach(
+      at,
+      target,
+      () => api.attach!(at, pid, 5),
+      (profile) => selectProfile(at, profile)
+    );
   };
 
   return (
     <div className="flex flex-col gap-1 px-2 py-1">
       <button
         type="button"
-        disabled={pending}
-        onClick={() => void request()}
+        disabled={disabled || pending}
+        onClick={request}
         className="text-caption text-text-default focus-visible:ring-starlight rounded-card text-left outline-none focus-visible:ring-2 disabled:opacity-(--opacity-dimmed)"
       >
         {pending ? "Recording…" : `Profile ${service} for 5 s`}
@@ -48,9 +51,9 @@ export const AttachButton = ({
       <p className="text-caption text-text-subtle">
         Collects CPU samples for 5 seconds without restarting the process or opening a network port.
       </p>
-      {error ? (
+      {showError && error !== null ? (
         <p role="alert" className="text-caption text-text-default">
-          {error}
+          {`${error.message}${error.fix ? ` ${error.fix}` : ""}`}
         </p>
       ) : null}
     </div>

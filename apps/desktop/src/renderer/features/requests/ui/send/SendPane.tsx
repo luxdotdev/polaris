@@ -5,6 +5,7 @@
 import type { Send } from "@polaris/protocol";
 import { commandShortcut } from "../../../../../shared/keymap.ts";
 import { useApp } from "../../../../shell/hooks.ts";
+import { keyForSend, useSendSnapshot } from "../../model/send.ts";
 import type { RequestsSessionKey } from "../../model/session.ts";
 import type { SendPaneProps } from "../slots.ts";
 import { AdHocActions, useSendAgain } from "./AdHocActions.tsx";
@@ -100,22 +101,34 @@ const Answer = ({
   at,
   send,
   sending,
+  requestKey,
 }: {
   readonly at: RequestsSessionKey;
   readonly send: Send;
   readonly sending: boolean;
+  readonly requestKey: string | null;
 }) => {
-  const sendAgain = useSendAgain(at, send);
+  const key = keyForSend(send, requestKey);
+  const actionSnap = useSendSnapshot(at, key);
+  const isSending = sending || actionSnap?.value === "pending";
+  const sendAgain = useSendAgain(at, send, key);
   const answered = send.outcome === "ok" || send.outcome === "http-error";
 
   return (
     <>
       <Sent at={at} send={send} />
-      {isAdHocAgentSend(send) ? <AdHocActions at={at} send={send} sending={sending} /> : null}
+      {isAdHocAgentSend(send) ? (
+        <AdHocActions at={at} send={send} sending={isSending} requestKey={key} />
+      ) : null}
       {answered ? (
         <ResponseView send={send} />
       ) : (
-        <SendFailureSlot at={at} send={send} onSendAgain={() => void sendAgain()} />
+        <SendFailureSlot
+          at={at}
+          send={send}
+          sending={isSending}
+          onSendAgain={() => void sendAgain()}
+        />
       )}
       {send.traceId === null ? null : (
         <Traced key={send.traceId} at={at} traceId={send.traceId} answered={answered} />
@@ -124,7 +137,7 @@ const Answer = ({
   );
 };
 
-export const SendPane = ({ at, latest, sending }: SendPaneProps) => (
+export const SendPane = ({ at, latest, sending, requestKey = null }: SendPaneProps) => (
   <section
     aria-label="Response"
     aria-busy={sending}
@@ -136,7 +149,7 @@ export const SendPane = ({ at, latest, sending }: SendPaneProps) => (
         {sending ? "Sending…" : `Send it with ${commandShortcut("requests.send")}`}
       </p>
     ) : (
-      <Answer key={latest.id} at={at} send={latest} sending={sending} />
+      <Answer key={latest.id} at={at} send={latest} sending={sending} requestKey={requestKey} />
     )}
   </section>
 );
