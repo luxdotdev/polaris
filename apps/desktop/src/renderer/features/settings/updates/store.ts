@@ -22,12 +22,44 @@ export const useUpdates = <A>(select: (state: UpdatesState) => A): A =>
 
 let revision = 0;
 
+/** How long "Checking for updates…" stays up before its answer replaces it. */
+export const CHECKING_SHOWN_MS = 1000;
+
+let checkingSince = 0;
+
+let held: ReturnType<typeof setTimeout> | null = null;
+
+/** Shows `view`; a check's answer waits until the checking row has had its time, so a fast check is seen. */
+const show = (view: AppUpdateView) => {
+  if (held !== null) clearTimeout(held);
+  held = null;
+  const shown = updatesStore.getState().view;
+  const answering = shown?.phase === "checking" && view.phase !== "checking";
+  const wait = answering ? checkingSince + CHECKING_SHOWN_MS - Date.now() : 0;
+
+  if (shown?.phase !== "checking" && view.phase === "checking") checkingSince = Date.now();
+
+  if (wait <= 0) {
+    updatesStore.setState({ view, problem: null });
+
+    return;
+  }
+
+  updatesStore.setState({ problem: null });
+  held = setTimeout(() => {
+    held = null;
+
+    // Only over the checking row it waited behind: a reset or a newer view wins.
+    if (updatesStore.getState().view === shown) updatesStore.setState({ view });
+  }, wait);
+};
+
 const applySnapshot = (result: Result<AppUpdateView>, expected: number) => {
   if (revision !== expected) return;
 
   if (result.ok) {
     revision += 1;
-    updatesStore.setState({ view: result.value, problem: null });
+    show(result.value);
   } else updatesStore.setState({ problem: result.error.message });
 };
 
@@ -37,7 +69,7 @@ export const connectUpdates = (api: PolarisApi) => {
   const stop = api.onAppEvent((event) => {
     if (event.kind === "updates") {
       revision += 1;
-      updatesStore.setState({ view: event.updates, problem: null });
+      show(event.updates);
     }
   });
 
