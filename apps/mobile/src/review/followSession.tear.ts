@@ -73,7 +73,7 @@ const parts = (opened: Opened) => {
   return { hostId, sessionId };
 };
 
-const changed = event(2, DomainEvent.cases.ApprovalRequested.make({ request: request() }));
+const changed = () => event(2, DomainEvent.cases.ApprovalRequested.make({ request: request() }));
 
 /** The session as the Host has it now: its id, and its version in the title. */
 const stateOf = (app: App, sessionId: string) =>
@@ -166,7 +166,7 @@ const settle = async () => {
   for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-const answer = (app: App, index: number) => {
+const answerRead = (app: App, index: number) => {
   const read = app.reads[index];
 
   if (read === undefined || read.answered) return;
@@ -187,7 +187,7 @@ const onHost = (app: App, op: "snapshot" | "event") => {
 
   if (op === "event") {
     app.versions.set(sessionId, (app.versions.get(sessionId) ?? 0) + 1);
-    app.push(changed);
+    app.push(changed());
 
     return;
   }
@@ -221,7 +221,7 @@ const reopen = (app: App, a: Extract<Act, { op: "away" | "back" | "open" }>) => 
 };
 
 const run = (app: App, a: Act) => {
-  if (a.op === "answer") return answer(app, a.index);
+  if (a.op === "answer") return answerRead(app, a.index);
 
   if (app.disposed !== null) return;
 

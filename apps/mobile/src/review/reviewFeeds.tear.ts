@@ -7,7 +7,7 @@ import type { ClientBlobs, DaemonClient } from "@polaris/client/rpc";
 import type { HostInfo, RiskSummary } from "@polaris/protocol";
 import { Effect, Stream } from "effect";
 import type { LiveHost } from "../runtime/hostConnection.ts";
-import { session, turn } from "../thread/daemon.testing.ts";
+import { session, turn as turnFixture } from "../thread/daemon.testing.ts";
 import { parsePatch } from "./patch.ts";
 import { summary } from "./review.testing.ts";
 import {
@@ -114,8 +114,8 @@ const filesOf = (index: number): Files =>
 
 const turnOf = (reviewed: Reviewed) =>
   reviewed === "working"
-    ? turn(2, { status: "working" })
-    : turn(reviewed === "t-0" ? 0 : 1, { checkpointAfter: `c-${reviewed}` });
+    ? turnFixture(2, { status: "working" })
+    : turnFixture(reviewed === "t-0" ? 0 : 1, { checkpointAfter: `c-${reviewed}` });
 
 const fromName = (name: string | undefined) => Number(/^[dw](\d+)/.exec(name ?? "")?.[1] ?? NaN);
 
