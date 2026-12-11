@@ -3,8 +3,9 @@
  * one most in need of you first (open Criticals, then the rest of the tally), and the clean lane.
  * Pure, so the ordering is testable.
  */
-import type { RiskFinding, RiskSummary } from "@polaris/protocol";
-import { Match } from "effect";
+import type { ConnectionState, RiskFinding, RiskSummary } from "@polaris/protocol";
+import { type FeedState, resourceOf, ResourceView } from "@polaris/view-state";
+import { Match, Option } from "effect";
 import { openCriticals as criticalsOf } from "../accept/confirmation.ts";
 import { counted, grouped, shortHostName } from "../../home/model/format.ts";
 import type { SessionRow } from "../../home/model/home.ts";
@@ -17,6 +18,7 @@ import {
   type Tally,
   tally,
 } from "../model.ts";
+import type { SubmissionState } from "../submissions.ts";
 import type { Loaded } from "../useReview.ts";
 
 const LOADING = { kind: "loading" } as const;
@@ -42,9 +44,22 @@ export interface QueueTurn {
   readonly risk: TurnRisk;
 }
 
+/**
+ * How far a row's Turn has been read, with its Host: Empty when the session's latest Turn hasn't
+ * ended after all, so the row isn't ready to review.
+ */
+export type TurnRead = ResourceView<QueueTurn | null, string>;
+
+/** A row's read as `useQueueTurns` folds it, resolved with its Host's Connection State. */
+export const turnReadOf = (
+  feed: FeedState<QueueTurn | null, string>,
+  connection: ConnectionState | undefined
+): TurnRead => resourceOf(feed, connection, { isEmpty: (turn) => turn === null });
+
 export interface QueueItem {
   readonly row: SessionRow;
-  /** Null while the turn is read. */
+  readonly read: TurnRead;
+  /** The Turn as last read; null until it has been. */
   readonly turn: QueueTurn | null;
   readonly tally: Tally;
   /** Listed findings, ranked: the hero shows the first. */
@@ -69,10 +84,25 @@ const NO_FINDINGS: ReadonlyArray<RiskFinding> = [];
 const summaryOf = (turn: QueueTurn | null): RiskSummary | null =>
   turn?.risk.kind === "summary" ? turn.risk.summary : null;
 
-export const queueItem = (row: SessionRow, turn: QueueTurn | null): QueueItem => {
-  const findings = summaryOf(turn)?.findings ?? NO_FINDINGS;
+const lastOf = (read: TurnRead): QueueTurn | null =>
+  ResourceView.$match(read, {
+    Loading: () => null,
+    Empty: () => null,
+    Ready: ({ value }) => value,
+    Failed: ({ last }) => Option.getOrNull(last) ?? null,
+    Away: ({ last }) => Option.getOrNull(last) ?? null,
+  });
 
-  return { row, turn, tally: tally(findings), findings: listedFindings(findings) };
+/** A queue row; a `turn` alone reads as Ready, nothing as Loading (the dev queues). */
+export const queueItem = (
+  row: SessionRow,
+  turn: QueueTurn | null,
+  read: TurnRead = turn === null ? ResourceView.Loading() : ResourceView.Ready({ value: turn })
+): QueueItem => {
+  const last = turn ?? lastOf(read);
+  const findings = summaryOf(last)?.findings ?? NO_FINDINGS;
+
+  return { row, read, turn: last, tally: tally(findings), findings: listedFindings(findings) };
 };
 
 /** Open Criticals: a dismissed one stays listed but no longer asks for the confirmation. */
@@ -100,7 +130,11 @@ export const byNeed = (a: QueueItem, b: QueueItem): number => {
   return b.row.since - a.row.since;
 };
 
-export const buildQueue = (items: ReadonlyArray<QueueItem>): Queue => {
+/** A row whose read found no ended Turn isn't ready to review after all: the read wins. */
+const isWaiting = (item: QueueItem) => !ResourceView.$is("Empty")(item.read);
+
+export const buildQueue = (all: ReadonlyArray<QueueItem>): Queue => {
+  const items = all.filter(isWaiting);
   const clean = items.filter(isClean).sort((a, b) => b.row.since - a.row.since);
   const pages = items.filter((item) => !isClean(item)).sort(byNeed);
 
@@ -168,8 +202,21 @@ export const wellMeta = (item: QueueItem, withHost: boolean): string =>
     withHost ? shortHostName(item.row.hostName) : null
   );
 
+/** What the read says before the Risk Summary can: undefined once the Turn is read and followed. */
+const readNote = (read: TurnRead): string | null | undefined =>
+  ResourceView.$match(read, {
+    Loading: () => "reading…",
+    Empty: () => null,
+    Ready: () => undefined,
+    Failed: ({ last }) => (Option.isNone(last) ? "couldn’t read this turn" : "may be out of date"),
+    Away: () => "host away",
+  });
+
 /** What a well shows where its tally would be when there is none to show. */
 export const riskNote = (item: QueueItem): string | null => {
+  const read = readNote(item.read);
+
+  if (read !== undefined) return read;
   const risk = item.turn?.risk;
 
   if (risk === undefined || risk.kind === "loading") return null;
@@ -199,11 +246,27 @@ const loadedRisk = (risk: TurnRisk | undefined): Loaded<RiskSummary> =>
     })
   );
 
-/** Accept's state from the queue: the same rules as Review's, over what the queue read. */
-export const queueAcceptState = (item: QueueItem, sending: boolean): AcceptState =>
+/**
+ * Accept's state from the queue: the same rules as Review's, over what the queue read. A sent
+ * accept reads as accepted before the Host's feed catches up, never as Accept again.
+ */
+export const queueAcceptState = (
+  item: QueueItem,
+  slot: SubmissionState["kind"] | null
+): AcceptState =>
   acceptState({
     risk: loadedRisk(item.turn?.risk),
     turnEnded: true,
-    accepted: (item.row.session.acceptedThroughIndex ?? -1) >= item.row.session.turnCount - 1,
-    sending,
+    accepted:
+      slot === "sent" ||
+      (item.row.session.acceptedThroughIndex ?? -1) >= item.row.session.turnCount - 1,
+    sending: slot === "sending",
   });
+
+/** The queue's Accept label. */
+export const queueAcceptLabel = (state: AcceptState): string =>
+  Match.value(state.kind).pipe(
+    Match.when("accepted", () => "Accepted"),
+    Match.when("sending", () => "Accepting…"),
+    Match.orElse(() => "Accept")
+  );

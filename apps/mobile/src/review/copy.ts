@@ -1,6 +1,7 @@
 /** Review's words on iPhone (Paper M5), kept in one place so the model tests can read them. */
 import type { RiskFinding, RiskSummary, VerdictReason } from "@polaris/protocol";
 import type { AcceptState } from "./model.ts";
+import { ReplyView } from "./reply.ts";
 
 const SOURCE: Readonly<Record<RiskFinding["source"], string>> = {
   rule: "Rule",
@@ -63,12 +64,20 @@ export interface ActionBarBanner {
   readonly tone: "error" | "status";
 }
 
-/** What shows above the pill: a submission failure takes priority over Accept's disabled status. */
+/**
+ * What shows above the pill: Send back's own failure, then another action's, then Send back in
+ * flight, then why Accept is disabled.
+ */
 export const actionBarBanner = (
   notice: string | null,
-  accept: AcceptState
+  accept: AcceptState,
+  reply: ReplyView = ReplyView.Closed({ canOpen: true })
 ): ActionBarBanner | null => {
+  if (ReplyView.$is("Failed")(reply)) return { text: reply.message, tone: "error" };
+
   if (notice !== null) return { text: notice, tone: "error" };
+
+  if (ReplyView.$is("Sending")(reply)) return { text: "Sending back…", tone: "status" };
 
   const status = acceptStatus(accept);
 
@@ -89,17 +98,24 @@ const ago = (iso: string, now: number): string => {
   return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 };
 
-/** The risk summary's caption: "Read 3 files at 9be04d · 1m ago". */
-export const summaryCaption = (summary: RiskSummary | null, files: number, now: number): string => {
-  if (summary === null) return `Reading ${plural(files, "file")}…`;
+/** "3 files", or nothing while the diff isn't read: a count of 0 would say the Turn changed nothing. */
+const filesRead = (files: number | null) => (files === null ? "" : ` ${plural(files, "file")}`);
+
+/** The risk summary's caption: "Read 3 files at 9be04d · 1m ago"; `files` null until the diff loads. */
+export const summaryCaption = (
+  summary: RiskSummary | null,
+  files: number | null,
+  now: number
+): string => {
+  if (summary === null) return files === null ? "Reading…" : `Reading${filesRead(files)}…`;
 
   const head = summary.key.head.slice(0, 6);
 
-  if (summary.status === "running") return `Reading ${plural(files, "file")} at ${head}…`;
+  if (summary.status === "running") return `Reading${filesRead(files)} at ${head}…`;
 
   if (summary.status === "failed") return summary.note ?? "The risk summary failed";
 
-  return `Read ${plural(files, "file")} at ${head} · ${ago(summary.endedAt ?? summary.startedAt, now)}`;
+  return `Read${filesRead(files)} at ${head} · ${ago(summary.endedAt ?? summary.startedAt, now)}`;
 };
 
 /** A diff load that broke without an error of its own (a defect). */

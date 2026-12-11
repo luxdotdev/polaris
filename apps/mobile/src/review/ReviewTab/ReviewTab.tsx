@@ -4,6 +4,7 @@
  * turns with no findings are accepted from the clean lane. Empty, it says why on MX-AV's raised
  * horizon, in place of the one at its foot.
  */
+import { feedStart } from "@polaris/view-state";
 import { Match } from "effect";
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, SectionList, View } from "react-native";
@@ -11,7 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSettledHosts } from "../../home/feed/settled.ts";
 import { homeHostsOf, useFollowedHosts } from "../../home/feed/useFollowedHosts.ts";
 import { useDevHomeData } from "../../home/feed/useHomeHosts.ts";
-import { type HomeHost, unreachableOf } from "../../home/model/home.ts";
+import { type HomeHost, type SessionRow, unreachableOf } from "../../home/model/home.ts";
 import { UnreachablePanel } from "../../home/ui/EmptyHome.tsx";
 import { HORIZON_INSET, HorizonScreen } from "../../horizon/index.tsx";
 import { useMenuActions } from "../../menus/index.ts";
@@ -29,8 +30,9 @@ import {
   queueItem,
   queueLanes,
   turnKey,
+  turnReadOf,
 } from "./queue.ts";
-import { useQueueTurns } from "./useQueueTurns.tsx";
+import { type TurnFeed, useQueueTurns } from "./useQueueTurns.tsx";
 import { CleanWell, LaneHead, QueueWell } from "./Wells.tsx";
 
 interface Ready {
@@ -117,6 +119,19 @@ export interface ReviewTabProps {
   readonly onHosts: () => void;
 }
 
+/** A row's item: a dev queue's turn as read, or the live read with its Host's Connection State. */
+const itemOf = (
+  row: SessionRow,
+  hosts: ReadonlyArray<HomeHost>,
+  dev: DevQueue | null,
+  feeds: ReadonlyMap<string, TurnFeed>
+) => {
+  if (dev !== null) return queueItem(row, dev.turns.get(turnKey(row)) ?? null);
+  const connection = hosts.find((host) => host.hostId === row.hostId)?.connection;
+
+  return queueItem(row, null, turnReadOf(feeds.get(turnKey(row)) ?? feedStart(), connection));
+};
+
 export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabProps) => {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -126,7 +141,6 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
   const [workspace, setWorkspace] = useState<string | null>(null);
   const read = useQueueTurns(hosts, ready.rows);
   const dev = useDevQueue();
-  const turns = dev?.turns ?? read.turns;
 
   const workspaces = useMemo(
     () => [...new Set(ready.rows.map((row) => row.workspaceName).filter((name) => name !== ""))],
@@ -140,9 +154,9 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
       buildQueue(
         ready.rows
           .filter((row) => shown === null || row.workspaceName === shown)
-          .map((row) => queueItem(row, turns.get(turnKey(row)) ?? null))
+          .map((row) => itemOf(row, hosts, dev, read.turns))
       ),
-    [ready.rows, turns, shown]
+    [ready.rows, hosts, dev, read.turns, shown]
   );
 
   const actions: HeroActions = {

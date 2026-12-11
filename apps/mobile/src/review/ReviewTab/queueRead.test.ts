@@ -1,0 +1,105 @@
+import { describe, expect, test } from "bun:test";
+import type { ConnectionState } from "@polaris/protocol";
+import { feedEnd, feedStart, feedValue, type FeedState } from "@polaris/view-state";
+import { forEveryCombination } from "@polaris/view-state/testing";
+import { session } from "../../home/fixtures.testing.ts";
+import type { SessionRow } from "../../home/model/home.ts";
+import { finding, summary } from "../review.testing.ts";
+import {
+  buildQueue,
+  type QueueTurn,
+  queueAcceptLabel,
+  queueAcceptState,
+  queueItem,
+  riskNote,
+  turnReadOf,
+} from "./queue.ts";
+
+const row = (accepted: boolean): SessionRow => ({
+  kind: "session",
+  key: "Mac Studio/s-1",
+  hostId: "Mac Studio",
+  hostName: "Mac Studio",
+  workspaceName: "polaris",
+  session: session({ id: "s-1", turnCount: 3, acceptedThroughIndex: accepted ? 2 : 1 }),
+  approval: null,
+  replyPreview: null,
+  since: 1,
+  stale: false,
+});
+
+const read: QueueTurn = {
+  turnId: "s-1-t3",
+  number: 3,
+  files: { count: 2, added: 10, removed: 4 },
+  risk: { kind: "summary", summary: summary("completed", [finding("h", "high")]) },
+};
+
+type Feed = FeedState<QueueTurn | null, string>;
+
+/** Each way a row's read can stand, as `useQueueTurns` folds it. */
+const FEEDS = {
+  reading: feedStart(),
+  read: feedValue(feedStart(), read),
+  readThenEnded: feedEnd(feedValue(feedStart(), read), null),
+  watchBroke: feedEnd(feedValue(feedStart(), read), "Couldn’t read this turn"),
+  readFailed: feedEnd(feedStart(), "Couldn’t read this turn"),
+  noEndedTurn: feedEnd(feedValue(feedStart(), null), null),
+} satisfies Readonly<Record<string, Feed>>;
+
+const FEED_NAMES: ReadonlyArray<keyof typeof FEEDS> = [
+  "reading",
+  "read",
+  "readThenEnded",
+  "watchBroke",
+  "readFailed",
+  "noEndedTurn",
+];
+
+const CONNECTIONS: ReadonlyArray<ConnectionState> = ["connected", "reconnecting", "offline"];
+
+const itemOf = (feed: keyof typeof FEEDS, connection: ConnectionState, accepted = false) =>
+  queueItem(row(accepted), null, turnReadOf(FEEDS[feed], connection));
+
+describe("a queue row's read (19-4)", () => {
+  test("a row is listed exactly unless a connected read found no ended Turn", () => {
+    forEveryCombination({ feed: FEED_NAMES, connection: CONNECTIONS }, ({ feed, connection }) => {
+      const queue = buildQueue([itemOf(feed, connection)]);
+
+      expect(queue.total).toBe(feed === "noEndedTurn" && connection === "connected" ? 0 : 1);
+    });
+  });
+
+  test("a row that isn't read and followed says why, and never reads as a silent dimmed Accept", () => {
+    forEveryCombination({ feed: FEED_NAMES, connection: CONNECTIONS }, ({ feed, connection }) => {
+      const note = riskNote(itemOf(feed, connection));
+      const followed = connection === "connected" && (feed === "read" || feed === "readThenEnded");
+
+      const unlisted = feed === "noEndedTurn" && connection === "connected";
+
+      expect(note === null).toBe(followed || unlisted);
+    });
+  });
+
+  test("the read's last Turn stays on show when the Host goes away or the watch breaks", () => {
+    expect(itemOf("watchBroke", "connected").turn).toEqual(read);
+    expect(itemOf("read", "reconnecting").turn).toEqual(read);
+    expect(riskNote(itemOf("readFailed", "connected"))).toBe("couldn’t read this turn");
+  });
+});
+
+describe("Accept from the queue (19-4)", () => {
+  test("a sent accept reads Accepted, never Accept again, before the Host's feed catches up", () => {
+    forEveryCombination(
+      { slot: [null, "sending", "sent", "failed"] as const, accepted: [false, true] },
+      ({ slot, accepted }) => {
+        const label = queueAcceptLabel(
+          queueAcceptState(itemOf("read", "connected", accepted), slot)
+        );
+
+        expect(label === "Accepted").toBe(accepted || slot === "sent");
+        expect(label === "Accepting…").toBe(!accepted && slot === "sending");
+      }
+    );
+  });
+});
