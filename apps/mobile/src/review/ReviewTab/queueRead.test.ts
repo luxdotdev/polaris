@@ -12,6 +12,7 @@ import {
   queueAcceptLabel,
   queueAcceptState,
   queueAcceptNotice,
+  queueEmptyOf,
   queueItem,
   riskNote,
   turnReadOf,
@@ -108,6 +109,19 @@ describe("a queue row's read (19-4)", () => {
         note: connection === "connected" ? CONNECTED_NOTES[feed] : "host away",
       });
     });
+  });
+
+  test("a queue whose every row read no ended Turn says Nothing to review, unless a filter emptied it", () => {
+    forEveryCombination(
+      { feed: FEED_NAMES, connection: CONNECTIONS, filtered: [false, true] },
+      ({ feed, connection, filtered }) => {
+        const queue = buildQueue([itemOf(feed, connection)]);
+        const dropped = feed === "noEndedTurn" && connection === "connected";
+
+        expect(queueEmptyOf(null, queue, filtered)).toBe(dropped && !filtered ? "none" : null);
+        expect(queueEmptyOf("unreachable", queue, filtered)).toBe("unreachable");
+      }
+    );
   });
 
   test("the read's last Turn stays on show when the Host goes away or the watch breaks", () => {

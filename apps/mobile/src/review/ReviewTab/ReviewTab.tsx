@@ -27,6 +27,7 @@ import {
   buildQueue,
   type QueueItem,
   type QueueLane,
+  queueEmptyOf,
   queueItem,
   queueLanes,
   turnKey,
@@ -167,20 +168,21 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
   };
 
   const lanes = useMemo(() => queueLanes(queue), [queue]);
+  const empty = queueEmptyOf(ready.empty, queue, shown !== null);
 
   return (
-    <HorizonScreen foot={ready.empty === null}>
+    <HorizonScreen foot={empty === null}>
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         {dev === null ? read.loaders : null}
         <QueueHeader
-          queue={ready.empty === null ? queue : null}
+          queue={empty === null ? queue : null}
           hostCount={hosts.length}
           workspaces={workspaces}
           selected={shown}
           onSelect={setWorkspace}
           onHosts={onHosts}
         />
-        {ready.empty === null ? (
+        {empty === null ? (
           // Virtualized: a clean well mounts its own Accept, and a queue can hold hundreds.
           <SectionList<QueueItem, QueueLane>
             style={styles.list}
@@ -214,7 +216,7 @@ export const ReviewTab = ({ tabBarHeight, onOpen, onLink, onHosts }: ReviewTabPr
             style={styles.list}
             contentContainerStyle={{ paddingBottom: tabBarHeight + 16 }}
           >
-            <Empty empty={ready.empty} hosts={hosts} onLink={onLink} onHosts={onHosts} />
+            <Empty empty={empty} hosts={hosts} onLink={onLink} onHosts={onHosts} />
           </ScrollView>
         )}
       </View>

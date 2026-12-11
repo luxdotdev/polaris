@@ -288,3 +288,14 @@ export const queueAcceptNotice = (
     ...(settling ? [] : fixes),
   ]);
 };
+
+/** Why the queue is empty once read: a filter-less queue whose every row read no Turn is "none". */
+export const queueEmptyOf = <E extends string>(
+  empty: E | null,
+  queue: Queue,
+  filtered: boolean
+): E | "none" | null => {
+  if (empty !== null) return empty;
+
+  return queue.total === 0 && !filtered ? "none" : null;
+};
