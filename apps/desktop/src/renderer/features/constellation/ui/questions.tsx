@@ -4,10 +4,18 @@
  */
 import { AnswerAction } from "@polaris/protocol";
 import { Button, PixelHandIcon, Textarea } from "@polaris/ui";
-import { useState } from "react";
+import { Match } from "effect";
+import { useEffect } from "react";
 import { constellationCommands } from "../client.ts";
 import { type AskedQuestion, leadQuestions } from "../model/questions.ts";
 import type { ConstellationRecord } from "../model/index.ts";
+import {
+  forgetClosedQuestions,
+  questionAnswers,
+  questionKey,
+  type QuestionAnswerSnapshot,
+  useQuestionAnswer,
+} from "./questionAnswer.ts";
 
 /** Past this many the rest wait in Needs you, so the conversation keeps its room. */
 const SHOWN = 3;
@@ -18,56 +26,62 @@ interface QuestionProps {
   readonly asked: AskedQuestion;
 }
 
+const keyOf = ({ hostKey, constellationId, asked }: QuestionProps) =>
+  questionKey(hostKey, constellationId, asked.attemptId, asked.question.id);
+
 const AnswerField = ({
-  hostKey,
-  constellationId,
-  asked,
-  onDone,
-}: QuestionProps & { readonly onDone: () => void }) => {
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
-  const ready = text.trim() !== "" && !sending;
+  props,
+  answer,
+}: {
+  readonly props: QuestionProps;
+  readonly answer: QuestionAnswerSnapshot;
+}) => {
+  const { hostKey, constellationId, asked } = props;
+  const key = keyOf(props);
+  const sending = answer.value === "sending";
+  const ready = answer.context.text.trim() !== "" && !sending;
 
-  const send = async () => {
-    setSending(true);
-
-    const sent = await constellationCommands
-      .answer(
+  const send = () =>
+    void questionAnswers.submit(key, (text) =>
+      constellationCommands.answer(
         hostKey,
         {
           constellationId,
           action: AnswerAction.cases.Question.make({
             attemptId: asked.attemptId,
             questionId: asked.question.id,
-            text: text.trim(),
+            text,
           }),
         },
         `Couldn't answer ${asked.taskId}`
       )
-      .finally(() => setSending(false));
-
-    if (sent) onDone();
-  };
+    );
 
   return (
     <div className="flex flex-col gap-1.5">
       <Textarea
         autoFocus
         aria-label={`Answer ${asked.taskId}`}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
+        value={answer.context.text}
+        readOnly={sending}
+        onChange={(e) => questionAnswers.type(key, e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready) void send();
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready) send();
 
-          if (e.key === "Escape") onDone();
+          if (e.key === "Escape") questionAnswers.cancel(key);
         }}
         className="text-caption min-h-[56px]"
       />
       <div className="flex items-center gap-2">
-        <Button variant="primary" size="xs" disabled={!ready} onClick={() => void send()}>
+        <Button variant="primary" size="xs" disabled={!ready} onClick={send}>
           Send to {asked.taskId}
         </Button>
-        <Button variant="ghost" size="xs" onClick={onDone}>
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={sending}
+          onClick={() => questionAnswers.cancel(key)}
+        >
           Cancel
         </Button>
         <span className="text-caption text-text-subtle ml-auto truncate">
@@ -80,8 +94,9 @@ const AnswerField = ({
 
 /** One question with its Answer field (Mission Control's Task preview shows it too). */
 export const Question = (props: QuestionProps) => {
-  const [answering, setAnswering] = useState(false);
   const { asked } = props;
+  const key = keyOf(props);
+  const answer = useQuestionAnswer(key);
 
   return (
     <div
@@ -95,16 +110,24 @@ export const Question = (props: QuestionProps) => {
           <span className="text-caption text-text-subtle">blocking</span>
         ) : null}
         <span className="flex-1" />
-        {answering ? null : (
-          <Button size="xs" onClick={() => setAnswering(true)}>
-            Answer
-          </Button>
+        {Match.value(answer.value).pipe(
+          Match.when("asked", () => (
+            <Button size="xs" onClick={() => questionAnswers.open(key)}>
+              Answer
+            </Button>
+          )),
+          Match.when("sent", () => (
+            <span className="text-caption text-text-subtle">Answer sent</span>
+          )),
+          Match.orElse(() => null)
         )}
       </div>
       <p className="text-label text-text-default break-words whitespace-pre-wrap">
         {asked.question.text}
       </p>
-      {answering ? <AnswerField {...props} onDone={() => setAnswering(false)} /> : null}
+      {answer.value === "answering" || answer.value === "sending" ? (
+        <AnswerField props={props} answer={answer} />
+      ) : null}
     </div>
   );
 };
@@ -118,6 +141,16 @@ export const LeadQuestions = ({
   readonly record: ConstellationRecord;
 }) => {
   const asked = leadQuestions(record.constellation);
+  const constellationId = record.constellation.id;
+
+  const open = asked
+    .map((q) => questionKey(hostKey, constellationId, q.attemptId, q.question.id))
+    .join("\n");
+
+  // A question that closed takes its answer with it, sent or not.
+  useEffect(() => {
+    forgetClosedQuestions(hostKey, constellationId, new Set(open.split("\n")));
+  }, [hostKey, constellationId, open]);
 
   if (asked.length === 0) return null;
 

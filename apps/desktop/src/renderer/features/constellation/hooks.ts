@@ -362,6 +362,8 @@ export const useFocusedTask = (hostKey: string, leadSessionId: string): string |
 export interface FocusTarget {
   readonly hostKey: string;
   readonly leadSessionId: string;
+  /** The Constellation the focus is on; absent, it applies to whichever the Lead shows. */
+  readonly constellationId?: string;
 }
 
 const setFocus = ({ hostKey, leadSessionId }: FocusTarget, focus: Focus | null) =>
@@ -369,6 +371,11 @@ const setFocus = ({ hostKey, leadSessionId }: FocusTarget, focus: Focus | null) 
     focus,
     selected: focus?.kind === "task" ? `task:${focus.taskId}` : ui.selected,
   }));
+
+const focusOn = (target: FocusTarget, focus: Focus): Focus =>
+  target.constellationId === undefined
+    ? focus
+    : { ...focus, constellationId: target.constellationId };
 
 /** Focus swaps for other features: select the Lead and show a worker, or the handover summary. */
 export const useConstellationActions = () => {
@@ -380,11 +387,11 @@ export const useConstellationActions = () => {
 
   return {
     focusTask: (target: FocusTarget & { readonly taskId: string }) => {
-      setFocus(target, { kind: "task", taskId: target.taskId });
+      setFocus(target, focusOn(target, { kind: "task", taskId: target.taskId }));
       select(target);
     },
     openHandover: (target: FocusTarget & { readonly revision: number }) => {
-      setFocus(target, { kind: "handover", revision: target.revision });
+      setFocus(target, focusOn(target, { kind: "handover", revision: target.revision }));
       select(target);
     },
     /** Selects the Lead with "Message the lead about B1" open (a worker row's menu). */
@@ -409,7 +416,7 @@ export { setFocus };
 
 /** Swaps the Lead's Intent to a worker without selecting the Lead (callers select it). */
 export const focusTask = (target: FocusTarget & { readonly taskId: string }) =>
-  setFocus(target, { kind: "task", taskId: target.taskId });
+  setFocus(target, focusOn(target, { kind: "task", taskId: target.taskId }));
 
 /** Shows the Lead's own conversation again (the sidebar's Lead row). */
 export const unfocusTask = (target: FocusTarget) => setFocus(target, null);

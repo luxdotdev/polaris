@@ -6,7 +6,7 @@ import { AnswerAction, LoopAction as LoopCommand } from "@polaris/protocol";
 import { Button, cn, ContextMenu, ContextMenuTrigger } from "@polaris/ui";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Match } from "effect";
-import { type KeyboardEvent, useMemo, useRef } from "react";
+import { type KeyboardEvent, type Ref, useMemo, useRef } from "react";
 import { useHeight } from "./height.ts";
 import { openSessionReview } from "../../../routes/review.ts";
 import { useApp, useCommands, useShellActions } from "../../../shell/hooks.ts";
@@ -39,20 +39,23 @@ import {
 import { type KeyAction, railKey } from "../model/keys.ts";
 import {
   draftAbout,
+  draftKey,
   leadKey,
+  newDraft,
   type LeadUi,
   patchLeadUi,
   showConstellation,
   useLeadUi,
   useViewConstellation,
 } from "../state.ts";
+import { progressShown, railMarks, TabBody, tabBodyOf } from "../model/tabBody.ts";
 import { ConstellationMark } from "./glyphs.tsx";
 import { laneStyle } from "./lane.tsx";
 import { Filters, Header, KeyHints, type RowKeys } from "./header.tsx";
 import { CompletionCard } from "./stats.tsx";
 import { approveClaim, placeOf } from "./claimActions.ts";
 import { type MenuActions, RowContextMenu, RowMenu } from "./menu.tsx";
-import { type MessageDraft, MessageLeadDialog } from "./MessageLead.tsx";
+import type { MessageDraft } from "./MessageLead.tsx";
 import { LoopWell } from "./loop.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
@@ -66,7 +69,7 @@ export interface ConstellationTabProps {
 
 const ESTIMATE = 30;
 
-/** The row the Intent column shows, which keeps a translucent fill. */
+/** The row the Intent column shows. */
 const focusKey = ({ focus }: LeadUi) => {
   if (focus === null) return null;
 
@@ -84,13 +87,6 @@ const lastHint = (row: RailRow | undefined, allowed: Allowed): RowKeys => {
   if (!allowed.lead) return allowed.message ? MESSAGE_LEAD : [];
 
   return row?.kind === "task" && row.projection.state === "review" ? REVIEW_KEYS : MESSAGE_LEAD;
-};
-
-/** A Navigator's "Message lead": a note to the Lead, read in its next Turn (ADR 0124). */
-const TO_THE_LEAD: MessageDraft = {
-  title: "Message the lead",
-  authority: "conversation",
-  text: "",
 };
 
 /** Scrolls a row into view once the virtualizer knows where it is. */
@@ -113,7 +109,10 @@ const useTabActions = (
   // A Navigator has no focus in its Intent: a Task opens in its Logbook tab instead.
   const focus = (row: TaskRow) => {
     if (allowed.lead) {
-      patchLeadUi(key, () => ({ focus: { kind: "task", taskId: row.task.id }, selected: row.key }));
+      patchLeadUi(key, () => ({
+        focus: { kind: "task", taskId: row.task.id, constellationId: c.id },
+        selected: row.key,
+      }));
 
       return;
     }
@@ -128,7 +127,7 @@ const useTabActions = (
     onReview: (row, mode) => {
       if (row.attempt === null || !allowed.lead) return;
       patchLeadUi(key, () => ({
-        focus: { kind: "task", taskId: row.task.id },
+        focus: { kind: "task", taskId: row.task.id, constellationId: c.id },
         selected: row.key,
         review: { attemptId: row.attempt?.id ?? "", mode },
       }));
@@ -203,7 +202,8 @@ const useTabActions = (
 
   const messageLead = () => {
     if (!allowed.lead) {
-      if (allowed.message) setDraft(TO_THE_LEAD);
+      // A Navigator's note to the Lead, read in its next Turn (ADR 0124).
+      if (allowed.message) setDraft(newDraft("Message the lead", "conversation"));
 
       return;
     }
@@ -214,6 +214,7 @@ const useTabActions = (
 
   return {
     key,
+    id: c.id,
     menu,
     answer,
     retry,
@@ -254,7 +255,7 @@ const runKey = (
       return actions.toggle(action.group, action.open);
     case "handover":
       return patchLeadUi(actions.key, () => ({
-        focus: { kind: "handover", revision: action.revision },
+        focus: { kind: "handover", revision: action.revision, constellationId: actions.id },
       }));
     case "review":
       return actions.menu.onReview(action.row, action.mode);
@@ -317,12 +318,46 @@ const Empty = ({ onAdd }: { readonly onAdd: (() => void) | null }) => (
   />
 );
 
+const bodyOf = (record: ConstellationRecord, ui: LeadUi, rows: number) =>
+  tabBodyOf({
+    tasks: record.constellation.tasks.length,
+    proposals: record.proposals.length,
+    state: record.constellation.state,
+    filtering: ui.filter !== "all" || ui.query.trim() !== "",
+    rows,
+  });
+
+/** Above the rows: the completion card, and the line for a filter that hides every row. */
+const RailHead = ({
+  body,
+  cardRef,
+  hostKey,
+  record,
+}: {
+  readonly body: TabBody;
+  readonly cardRef: Ref<HTMLDivElement>;
+  readonly hostKey: string;
+  readonly record: ConstellationRecord;
+}) =>
+  TabBody.$is("Rail")(body) ? (
+    <>
+      {body.card ? (
+        <div ref={cardRef} className="pt-0.5 pb-2">
+          <CompletionCard hostKey={hostKey} record={record} />
+        </div>
+      ) : null}
+      {body.nothingMatches ? (
+        <p className="text-body text-text-subtle px-3 py-6 text-center">No tasks match</p>
+      ) : null}
+    </>
+  ) : null;
+
 export const ConstellationTab = (props: ConstellationTabProps) => {
   const { hostKey, record } = props;
   const c = record.constellation;
-  const draftKey = leadKey(hostKey, c.leadSessionId);
-  const setDraft = (draft: MessageDraft | null) => patchLeadUi(draftKey, () => ({ draft }));
   const viewer = useViewer();
+  const viewerDraft = draftKey(hostKey, viewer?.sessionId ?? c.leadSessionId);
+  const setDraft = (draft: MessageDraft | null) => patchLeadUi(viewerDraft, () => ({ draft }));
   const allowed = useAllowed(c.state);
   const actions = useTabActions(props, setDraft, viewer, allowed);
   const ui = useLeadUi(actions.key);
@@ -333,8 +368,6 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [cardRef, cardHeight] = useHeight();
-  const done = c.state === "completed" || c.state === "archived";
-  const above = done ? cardHeight : 0;
 
   const rail = useMemo(
     () =>
@@ -351,6 +384,11 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const strip = useMemo(() => segments(rail.tasks), [rail]);
   const { rows } = rail;
   const step = railStep(rail.depth);
+  const marks = railMarks(ui.selected, focusKey(ui));
+
+  const body = bodyOf(record, ui, rows.length);
+  const card = TabBody.$is("Rail")(body) && body.card;
+  const above = card ? cardHeight : 0;
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -410,6 +448,8 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const handlers: RowHandlers = {
     onRound: actions.showRound,
     onLoop: actions.loopAction,
+    endConfirm: ui.endConfirm,
+    onConfirmEnd: (endConfirm) => patchLeadUi(actions.key, () => ({ endConfirm })),
     onToggleGroup: (group) => {
       const header = rows.find(
         (r) =>
@@ -428,7 +468,9 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
     onStartWorker: actions.startWorker,
     onProposal: actions.answer,
     onHandover: (revision) =>
-      patchLeadUi(actions.key, () => ({ focus: { kind: "handover", revision } })),
+      patchLeadUi(actions.key, () => ({
+        focus: { kind: "handover", revision, constellationId: c.id },
+      })),
     menu: (row) => (
       <RowMenu
         row={row}
@@ -439,8 +481,6 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
       />
     ),
   };
-
-  const focusedKey = focusKey(ui);
 
   return (
     <section
@@ -454,6 +494,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         top={items[0] ?? null}
         onJump={onJump}
         hostKey={hostKey}
+        progress={progressShown(body)}
         statsOpen={ui.stats}
         onStatsOpen={(stats) => patchLeadUi(actions.key, () => ({ stats }))}
         ledBy={picking.ledBy}
@@ -478,12 +519,11 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
           inputRef={filterRef}
         />
       ) : null}
-      {c.tasks.length === 0 && record.proposals.length === 0 ? (
+      {TabBody.$is("NoTasks")(body) ? (
         <Empty
           onAdd={
             allowed.message
-              ? () =>
-                  setDraft({ title: "Add a task", authority: "conversation", text: "Add a task: " })
+              ? () => setDraft(newDraft("Add a task", "conversation", "Add a task: "))
               : null
           }
         />
@@ -498,17 +538,14 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
           style={laneStyle(laneWidth(rail.ids, LANE_MAX.tab))}
           data-testid="constellation-rail"
         >
-          {done ? (
-            <div ref={cardRef} className="pt-0.5 pb-2">
-              <CompletionCard hostKey={hostKey} record={record} />
-            </div>
-          ) : null}
+          <RailHead body={body} cardRef={cardRef} hostKey={hostKey} record={record} />
           <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index];
 
               if (row === undefined) return null;
-              const selected = row.key === ui.selected || row.key === focusedKey;
+              const selected = row.key === marks.current;
+              const focused = row.key === marks.focused;
               const well = rail.wells.get(row.key);
 
               const body = (
@@ -519,6 +556,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                   className={cn(
                     "group/row rounded-row relative",
                     selected && "bg-fill-selected/60",
+                    focused && "bg-fill-selected/30",
                     row.kind === "task" && "hover:bg-fill-hover/60"
                   )}
                   onClick={(e) => {
@@ -567,13 +605,6 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                 allowed
               )
         }
-      />
-      <MessageLeadDialog
-        hostKey={hostKey}
-        constellationId={c.id}
-        draft={ui.draft}
-        onClose={() => setDraft(null)}
-        allowed={allowed.message}
       />
     </section>
   );

@@ -15,6 +15,7 @@ import {
 } from "@polaris/ui";
 import { useEffect, useState } from "react";
 import { constellationCommands } from "../client.ts";
+import { MessageDialog, messageDialogOf } from "../model/messageDialog.ts";
 import type { MessageDraft } from "../state.ts";
 
 export type { MessageDraft } from "../state.ts";
@@ -80,14 +81,14 @@ export const MessageLeadDialog = ({
   readonly onClose: () => void;
   readonly allowed?: boolean;
 }) => {
-  const stale = !allowed && draft !== null;
+  const dialog = messageDialogOf(draft, allowed);
+  const dropped = MessageDialog.$is("Dropped")(dialog);
 
   useEffect(() => {
-    if (stale) onClose();
-  }, [stale, onClose]);
+    if (dropped) onClose();
+  }, [dropped, onClose]);
 
-  const send = (text: string) => {
-    if (draft === null || !allowed) return;
+  const send = (sending: MessageDraft, text: string) => {
     onClose();
     void constellationCommands.message(
       hostKey,
@@ -95,7 +96,7 @@ export const MessageLeadDialog = ({
         constellationId,
         target: MessageTarget.cases.Lead.make({}),
         text: text.trim(),
-        authority: draft.authority,
+        authority: sending.authority,
       },
       "Couldn't message the lead"
     );
@@ -103,13 +104,22 @@ export const MessageLeadDialog = ({
 
   return (
     <Dialog
-      open={draft !== null && allowed}
+      open={MessageDialog.$is("Open")(dialog)}
       onOpenChange={(open) => (open ? undefined : onClose())}
     >
       <DialogContent>
-        {draft === null ? null : (
-          <Body key={draft.title} draft={draft} onSend={send} onClose={onClose} />
-        )}
+        {MessageDialog.$match(dialog, {
+          Open: ({ draft: open }) => (
+            <Body
+              key={open.id}
+              draft={open}
+              onSend={(text) => send(open, text)}
+              onClose={onClose}
+            />
+          ),
+          Closed: () => null,
+          Dropped: () => null,
+        })}
       </DialogContent>
     </Dialog>
   );

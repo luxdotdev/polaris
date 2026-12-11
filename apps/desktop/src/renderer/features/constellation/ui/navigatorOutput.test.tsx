@@ -11,6 +11,7 @@ import {
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "bun:test";
+import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
@@ -30,8 +31,10 @@ import { type Allowed, buildRail, plainFacts, type ViewerRole } from "../model/i
 import { type MenuActions, menuEntries } from "./menu.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { ViewerContext } from "./viewer.ts";
-import { ConstellationOutput } from "./slots.tsx";
-import { leadKey, leadUi, patchLeadUi } from "../state.ts";
+import { WorkerFocus } from "./focus.tsx";
+import { ConstellationMessage, ConstellationOutput } from "./slots.tsx";
+import { draftAbout, draftKey, leadKey, leadUi, patchLeadUi } from "../state.ts";
+import { showLeadTab } from "../leadTab.ts";
 import { installConstellationClient, type MessageInput, type Outcome } from "../client.ts";
 
 afterEach(() => {
@@ -72,7 +75,7 @@ const agentSession = (id: SessionId, starter: AgentSession["starter"]) =>
 let hosts = 0;
 
 /** `viewer`'s Output; the Lead was started by the Navigator, as `plan start` under one does. */
-const mount = (viewer: SessionId, record: ConstellationRecord) => {
+const mount = (viewer: SessionId, record: ConstellationRecord, extra: ReactNode = null) => {
   hosts += 1;
   const hostKey = `navigator-host-${hosts}`;
   const bridge = installFakeBridge();
@@ -120,7 +123,10 @@ const mount = (viewer: SessionId, record: ConstellationRecord) => {
       }}
     >
       <TooltipProvider>
+        {/* Mounted with the Intent in the app, whichever Output tab shows. */}
+        <ConstellationMessage hostKey={hostKey} sessionId={viewer} />
         <ConstellationOutput hostKey={hostKey} sessionId={viewer} />
+        {extra}
       </TooltipProvider>
     </AppProvider>
   );
@@ -246,7 +252,7 @@ describe("a Navigator's Message lead", () => {
       }));
     });
 
-    expect([screen.queryByRole("dialog"), leadUi(leadKey(hostKey, LEAD)).draft]).toEqual([
+    expect([screen.queryByRole("dialog"), leadUi(draftKey(hostKey, NAVIGATOR)).draft]).toEqual([
       null,
       null,
     ]);
@@ -318,6 +324,8 @@ const NO_ROW = {
   onHandover: none,
   onRound: none,
   onLoop: none,
+  endConfirm: null,
+  onConfirmEnd: none,
   menu: () => null,
 };
 
@@ -380,5 +388,161 @@ describe("Lead-only actions on the rail", () => {
       [`Open ${review.task.id}'s logbook`, "Message the lead about this", "Copy task ID"],
       [`Open ${review.task.id}'s logbook`, "Copy task ID"],
     ]);
+  });
+});
+
+describe("Message the lead, wherever it is asked from (02-2)", () => {
+  test("a worker row's 'Message the lead about this' opens while the Lead's Output shows its Logbook", () => {
+    const { screen, hostKey } = mount(LEAD, recordOf("running", NAVIGATOR));
+
+    act(() => showLeadTab(hostKey, LEAD, "logbook"));
+    act(() =>
+      patchLeadUi(leadKey(hostKey, LEAD), () => ({
+        draft: draftAbout("B1", "Session tokens", "recommend_and_return"),
+      }))
+    );
+
+    expect(
+      within(screen.getByRole("dialog")).getByText("Message the lead about B1")
+    ).not.toBeNull();
+  });
+
+  test("an ended Constellation's Navigator never drops a draft the Lead's view holds", () => {
+    const { hostKey } = mount(NAVIGATOR, recordOf("completed", null));
+    const draft = draftAbout("B1", "Session tokens", "conversation");
+
+    act(() => patchLeadUi(leadKey(hostKey, LEAD), () => ({ draft })));
+
+    expect(leadUi(leadKey(hostKey, LEAD)).draft?.text).toBe(draft.text);
+  });
+
+  test("a new draft with the same title opens with its own text, not what was typed before", () => {
+    const { screen, hostKey } = mount(LEAD, recordOf("running", NAVIGATOR));
+    const key = leadKey(hostKey, LEAD);
+
+    act(() =>
+      patchLeadUi(key, () => ({ draft: draftAbout("B1", "Session tokens", "conversation") }))
+    );
+    fireEvent.change(within(screen.getByRole("dialog")).getByLabelText("Message"), {
+      target: { value: "Typed for the first one" },
+    });
+    act(() =>
+      patchLeadUi(key, () => ({
+        draft: draftAbout("B1", "Session tokens", "may_decide_and_continue"),
+      }))
+    );
+
+    expect(within(screen.getByRole("dialog")).getByLabelText("Message")).toHaveProperty(
+      "value",
+      "About B1 (Session tokens): "
+    );
+  });
+});
+
+describe("the Constellation tab's body (02-6)", () => {
+  const withNoTasks = (state: ConstellationState): ConstellationRecord => {
+    const record = recordOf(state, NAVIGATOR);
+
+    return { ...record, constellation: { ...record.constellation, tasks: [], attempts: [] } };
+  };
+
+  test("a completed Constellation with no Tasks shows its completion card, not 'No tasks yet'", () => {
+    const { screen } = mount(LEAD, withNoTasks("completed"));
+
+    expect(screen.queryByText("No tasks yet")).toBeNull();
+    expect(screen.getByTestId("completion-card")).not.toBeNull();
+  });
+
+  test("a filter that matches no Task says so instead of a blank rail", () => {
+    const { screen, hostKey } = mount(LEAD, recordOf("running", NAVIGATOR));
+
+    act(() => patchLeadUi(leadKey(hostKey, LEAD), () => ({ query: "nothing-is-called-this" })));
+
+    expect(screen.getByText("No tasks match")).not.toBeNull();
+  });
+});
+
+describe("the Logbook tab on a selected Task (02-1)", () => {
+  /** The Lead's Logbook tab on B1, its Host able to serve the Logbook when `served`. */
+  const onB1 = (served: boolean) => {
+    const mounted = mount(LEAD, recordOf("running", NAVIGATOR));
+    const { store, hostKey } = mounted;
+
+    act(() => {
+      store.setState((s) => ({
+        hosts: s.hosts.map((h) => ({
+          ...h,
+          status: { ...h.status, capabilities: served ? ["constellation.logbook"] : [] },
+        })),
+      }));
+      patchLeadUi(leadKey(hostKey, LEAD), () => ({ selected: "task:B1" }));
+      showLeadTab(hostKey, LEAD, "logbook");
+    });
+
+    return mounted;
+  };
+
+  const page = {
+    constellationId: C1.constellation.id,
+    taskId: null,
+    attempts: [],
+    entries: [],
+    cursor: 1,
+  };
+
+  test("a Host that can't serve the Logbook shows why, with no note field under it", () => {
+    const { screen } = onB1(false);
+
+    expect(screen.getByTestId("logbook-notice").textContent).toContain("Upgrade Polaris");
+    expect(screen.queryByLabelText("Note on B1")).toBeNull();
+  });
+
+  test("a feed that ends before any page offers Read again, which opens it again", () => {
+    const { screen, bridge } = onB1(true);
+    const [feed] = bridge.feeds("constellation.logbook");
+
+    act(() => feed?.listener.end?.(null));
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+
+    expect(bridge.feeds("constellation.logbook")).toHaveLength(2);
+  });
+
+  test("a feed that fails after its pages keeps them and offers Read again", () => {
+    const { screen, bridge } = onB1(true);
+    const [feed] = bridge.feeds("constellation.logbook");
+
+    act(() => {
+      // SAFETY: `page` has every field of a LogbookPage, as plain data.
+      feed?.listener.items([page as never]);
+      feed?.listener.end?.({ code: "Unknown", message: "Stream closed" });
+    });
+
+    expect(screen.queryByText(/Couldn't read the logbook/)).toBeNull();
+    expect(screen.getByLabelText("Note on B1")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Read again" })).not.toBeNull();
+  });
+});
+
+describe("the Lead's Intent focused on a Task it can't show (02-5)", () => {
+  const focusOn = (taskId: string) => {
+    const record = recordOf("running", NAVIGATOR);
+
+    return mount(
+      LEAD,
+      record,
+      <WorkerFocus leadHostKey="unused" record={record} taskId={taskId} leadTitle="Lead" />
+    ).screen;
+  };
+
+  test("a Task not in the graph says so, not that no worker started it", () => {
+    expect(focusOn("Z9").getByTestId("focus-missing").textContent).toContain(
+      "Z9 isn't in this constellation"
+    );
+  });
+
+  test("a worker on a Host this app doesn't know says so, not that none started", () => {
+    expect(focusOn("B1").getByTestId("focus-missing").textContent).toContain(
+      "on a host this app isn't connected to"
+    );
   });
 });
