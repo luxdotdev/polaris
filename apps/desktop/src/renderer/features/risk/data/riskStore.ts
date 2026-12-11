@@ -70,15 +70,23 @@ export interface RiskRequest {
   readonly revision?: string;
 }
 
-/** The feed following each subject's summary, closed when the subject closes or moves on. */
+/**
+ * The feed following each subject's summary, closed when the subject closes or moves on. Each
+ * subscription has its own token: items and an end from any but the current one are dropped.
+ */
 const watches = new Map<
   string,
-  { readonly summaryId: RiskSummaryId; readonly close: () => void }
+  { readonly token: number; readonly summaryId: RiskSummaryId; readonly close: () => void }
 >();
+
+let tokens = 0;
+
+const isCurrent = (subjectKey: string, token: number) => watches.get(subjectKey)?.token === token;
 
 const watch = (subjectKey: string, hostKey: string, summaryId: RiskSummaryId) => {
   if (watches.get(subjectKey)?.summaryId === summaryId) return;
-  watches.get(subjectKey)?.close();
+  stopWatching(subjectKey);
+  const token = ++tokens;
 
   const close = polaris().subscribe(
     "review.watchRiskSummary",
@@ -87,18 +95,18 @@ const watch = (subjectKey: string, hostKey: string, summaryId: RiskSummaryId) =>
       items: (items) => {
         const summary = items.at(-1);
 
-        if (summary !== undefined && watches.get(subjectKey)?.summaryId === summaryId) {
+        if (summary !== undefined && isCurrent(subjectKey, token)) {
           set(subjectKey, { kind: "ready", hostKey, summary });
         }
       },
       // A dropped connection ends the feed; the next open (or reconnect) runs again.
       end: () => {
-        if (watches.get(subjectKey)?.summaryId === summaryId) watches.delete(subjectKey);
+        if (isCurrent(subjectKey, token)) watches.delete(subjectKey);
       },
     }
   );
 
-  watches.set(subjectKey, { summaryId, close });
+  watches.set(subjectKey, { token, summaryId, close });
 };
 
 export const stopWatching = (subjectKey: string) => {
@@ -109,12 +117,14 @@ export const stopWatching = (subjectKey: string) => {
 /** Each subject's latest run; an answer for an older request or a closed Review is dropped. */
 const runs = createLatest<string>();
 
-/** Runs (or reads the cached) summary and follows it; `refresh` runs again even when cached. */
+/**
+ * Runs (or reads the cached) summary and follows it; `refresh` runs again even when cached, and
+ * stops following the old one until it answers. A refused run keeps a summary already shown.
+ */
 export const runRiskSummary = async (subjectKey: string, request: RiskRequest, refresh = false) => {
-  const before = riskOf(subjectKey);
+  if (riskOf(subjectKey).kind !== "ready") set(subjectKey, { kind: "starting" });
 
-  if (before.kind !== "ready") set(subjectKey, { kind: "starting" });
-
+  if (refresh) stopWatching(subjectKey);
   const { revision: _revision, ...payload } = request;
 
   const answer = await runs.run(subjectKey, () =>
@@ -123,9 +133,12 @@ export const runRiskSummary = async (subjectKey: string, request: RiskRequest, r
 
   if (Option.isNone(answer)) return;
   const result = answer.value;
+  const shown = riskOf(subjectKey);
 
   if (!result.ok) {
-    if (before.kind !== "ready") set(subjectKey, { kind: "failed", message: result.error.message });
+    if (shown.kind !== "ready") set(subjectKey, { kind: "failed", message: result.error.message });
+    // A refused refresh follows the summary still shown again.
+    else watch(subjectKey, shown.hostKey, shown.summary.id);
 
     return;
   }
