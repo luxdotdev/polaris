@@ -73,7 +73,7 @@ afterEach(() => {
 });
 
 const mount = async (hosts: ReadonlyArray<HostView>) => {
-  const store = createStore<AppState>(() => ({ ...initialState, hosts }));
+  const store = createStore<AppState>(() => ({ ...initialState, hosts: [...hosts] }));
 
   await act(async () => {
     render(
@@ -93,6 +93,23 @@ const mount = async (hosts: ReadonlyArray<HostView>) => {
       </AppProvider>
     );
   });
+
+  return store;
+};
+
+const onEpoch = (host: HostView, epoch: number): HostView => ({
+  ...host,
+  status: { ...host.status, epoch },
+});
+
+const NO_LIMITS = /No plan limits reported yet/;
+
+const hostRow = (label: string) => {
+  const row = screen.getAllByTestId("usage-host").find((r) => r.textContent?.includes(label));
+
+  if (row === undefined) throw new Error(`no By host row for ${label}`);
+
+  return row;
 };
 
 const reply = async (hostKey: string, r: Reply, days?: number) => {
@@ -159,5 +176,64 @@ describe("Settings → Usage while a query is out or fails (13-1, 14-4)", () => 
     await reply("mac", { ok: true, value: view(5_000, false) });
 
     expect(screen.getByTestId("usage-indexing")).not.toBeNull();
+  });
+});
+
+describe("Settings → Usage, Plan limits beside the range's query (13-1)", () => {
+  test("a failed query says nothing about plan limits: the Tokens card already says it failed", async () => {
+    await mount([usageHost("mac", "Mac Studio")]);
+    await reply("mac", { ok: false, error: { code: "Timeout", message: "No answer" } });
+
+    expect(screen.getByText(/Couldn't read usage/)).not.toBeNull();
+    expect(screen.queryByText(NO_LIMITS)).toBeNull();
+  });
+
+  test("a new range keeps saying no plan limits were reported: limits don't depend on the range", async () => {
+    await mount([usageHost("mac", "Mac Studio")]);
+    await reply("mac", { ok: true, value: view(5_000) });
+    expect(screen.getByText(NO_LIMITS)).not.toBeNull();
+
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: "90 days" })));
+
+    expect(screen.getByText(NO_LIMITS)).not.toBeNull();
+  });
+});
+
+describe("Settings → Usage, By host while a Host is out or failed (13-1)", () => {
+  test("a Host still reading says so instead of 0 tokens", async () => {
+    await mount([usageHost("mac", "Mac Studio"), usageHost("vm", "Linux VM")]);
+    await reply("mac", { ok: true, value: view(5_000) });
+
+    expect(hostRow("Linux VM").textContent).toContain("Reading…");
+    expect(hostRow("Mac Studio").textContent).toContain("5K");
+  });
+
+  test("a Host whose query failed says so instead of 0 tokens", async () => {
+    await mount([usageHost("mac", "Mac Studio"), usageHost("vm", "Linux VM")]);
+    await reply("mac", { ok: true, value: view(5_000) });
+    await reply("vm", { ok: false, error: { code: "Timeout", message: "No answer" } });
+
+    expect(hostRow("Linux VM").textContent).toContain("Couldn't read");
+  });
+});
+
+describe("Settings → Usage across a reconnect or a broken request (14-4)", () => {
+  test("a Host that failed is asked again when it reconnects", async () => {
+    const mac = usageHost("mac", "Mac Studio");
+    const store = await mount([mac]);
+
+    await reply("mac", { ok: false, error: { code: "Timeout", message: "No answer" } });
+    await act(async () => store.setState({ hosts: [onEpoch(mac, 2)] }));
+    await reply("mac", { ok: true, value: view(5_000) });
+
+    expect(figures()).toContain("5K");
+  });
+
+  test("a request that rejects says it couldn't read usage instead of reading forever", async () => {
+    bridge.answer("usage.query", () => Promise.reject(new Error("bridge gone")));
+    await mount([usageHost("mac", "Mac Studio")]);
+
+    expect(screen.queryByText("Reading usage…")).toBeNull();
+    expect(screen.getByText(/Couldn't read usage/)).not.toBeNull();
   });
 });
