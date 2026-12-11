@@ -77,6 +77,7 @@ import { findTrace, fixtureSnapshot } from "../../traces/preview/fixtureApi.ts";
 import { tracesOutput } from "./tracesOutputScene.ts";
 import { todosAntigravity, todosLong } from "./todosScene.ts";
 import { ASIDE_SCENES, prepareAsideScene } from "./asideScene.ts";
+import { mountSchedulePreview, scheduleSceneOf } from "../../schedule/preview/scene.tsx";
 import { showOutput } from "../output/actions.ts";
 import { dataApproval } from "./dataApprovalScene.ts";
 import { dataWrite, dataWriteFeed, dataWriteSchemaDiff, dataWriteWorst } from "./dataWriteScene.ts";
@@ -703,7 +704,7 @@ const openDocsPreview = (navigation: Navigation, scene: Scene) => {
  * Mounts the real shell on fixtures, with the scene's session (or the new-session page)
  * selected. Returns the density setter, for View → Density to reach the fixture store.
  */
-export const mountPreview = (root: HTMLElement, hash: string) => {
+const mountSessionPreview = (root: HTMLElement, hash: string) => {
   const scene = sceneOf(hash);
   const worst = WORST_SCENES.find((name) => name === scene);
 
@@ -807,6 +808,13 @@ export const mountPreview = (root: HTMLElement, hash: string) => {
   createRoot(root).render(<App value={{ connection, navigation, commands }} />);
 
   return connection.setDensity;
+};
+
+/** The New schedule page's scenes (features/schedule/preview), else the session view's. */
+export const mountPreview = (root: HTMLElement, hash: string) => {
+  const schedule = scheduleSceneOf(hash);
+
+  return schedule === null ? mountSessionPreview(root, hash) : mountSchedulePreview(root, schedule);
 };
 
 /** The break-UI scenes (worstScene.ts): the selected Workspace's first session, or its page. */

@@ -14,7 +14,7 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey } from "../../session/state.ts";
 import { schedulesStore } from "../data/feed.ts";
-import { fixtureSchedule } from "../fixtures.testing.ts";
+import { fixtureSchedule } from "../preview/fixtures.ts";
 import { NewSchedulePage } from "./NewSchedulePage.tsx";
 
 afterEach(() => {

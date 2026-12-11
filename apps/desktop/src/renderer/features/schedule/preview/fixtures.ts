@@ -1,4 +1,4 @@
-/** Synthetic Schedules for tests and preview scenes (no real people, Workspaces or machines). */
+/** Synthetic Schedules for the preview scenes and tests (no real people, Workspaces or machines). */
 import {
   Schedule,
   ScheduleAuthority,
