@@ -10,6 +10,7 @@ import { Predicate } from "effect";
 import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
+import { forkPage, forkPicks } from "./forkSourceView.ts";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
@@ -26,6 +27,7 @@ import { NewSessionPage } from "./NewSessionPage.tsx";
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  forkPicks.clear();
 });
 
 const MODES: ReadonlyArray<PermissionMode> = ["supervised", "auto-edits", "auto"];
@@ -131,7 +133,7 @@ const mount = async ({ sourceReady = true, refuseTurn = false }: Case = {}) => {
     await Bun.sleep(20);
   });
 
-  return { screen, bridge, hostKey, started };
+  return { screen, bridge, hostKey, started, store };
 };
 
 type Page = Awaited<ReturnType<typeof mount>>;
@@ -174,6 +176,37 @@ test("forking a session whose Harness needs sign-in can't be sent, and says why"
 
   expect(send(page).hasAttribute("disabled")).toBe(true);
   expect(page.screen.getByTestId("harness-setup").textContent).toContain("Claude Code");
+});
+
+test("a source that leaves the list can't be forked: Send waits for another", async () => {
+  const page = await mount();
+
+  await chooseFork(page);
+  await chooseSource(page);
+  expect(send(page).hasAttribute("disabled")).toBe(false);
+
+  await act(async () => {
+    page.store.setState({
+      hostModels: { [page.hostKey]: hostModel([{ id: "app", sessions: [] }]) },
+    });
+    await Bun.sleep(10);
+  });
+
+  expect(send(page).hasAttribute("disabled")).toBe(true);
+});
+
+test("a Turn picked on the page is forgotten when the page closes", async () => {
+  const page = await mount();
+  const key = forkPage(page.hostKey, "app");
+
+  forkPicks.send(key, {
+    type: "pick",
+    sessionId: SessionId.make("source"),
+    turnId: TurnId.make("t1"),
+  });
+  page.screen.unmount();
+
+  expect(forkPicks.get(key).value).toBe("latest");
 });
 
 /** The draft each key's composer holds, read through the real hook. */

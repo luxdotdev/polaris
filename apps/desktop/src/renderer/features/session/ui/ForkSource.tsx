@@ -10,7 +10,7 @@ import type { SessionData } from "../../../store/plain.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { useHostAway, useSession } from "../hooks.ts";
 import { groupTurns } from "../model/turnGroups.ts";
-import { forkPicks, pickTurn, TurnSourceView, turnSourceOf } from "./forkSourceView.ts";
+import { forkPage, forkPicks, pickTurn, TurnSourceView, turnSourceOf } from "./forkSourceView.ts";
 
 export interface ForkSourceValue {
   readonly session: SessionData;
@@ -42,7 +42,7 @@ const TurnSelect = ({
 }) => {
   const model = useSession(hostKey, sessionId);
   const { away } = useHostAway(hostKey);
-  const page = `${hostKey}/${workspaceId}`;
+  const page = forkPage(hostKey, workspaceId);
   const pick = useSyncExternalStore(forkPicks.subscribe, () => forkPicks.get(page));
 
   // One entry per shown Turn: it forks after the last of its Turns that finished.
@@ -69,6 +69,9 @@ const TurnSelect = ({
   useEffect(() => {
     onChange(session === null || turnId === null ? null : { session, turnId });
   }, [session, turnId, onChange]);
+
+  // A source no longer listed (archived, or its Turns gone) leaves nothing to fork.
+  useEffect(() => () => onChange(null), [onChange]);
 
   return TurnSourceView.$match(view, {
     Loading: () => <Caption>Loading turns…</Caption>,
@@ -100,6 +103,7 @@ export const ForkSource = ({
 }: ForkSourceProps) => {
   const model = useApp((s) => s.hostModels[hostKey]) ?? emptyHostModel;
   const sessions = sessionsOf(model, workspaceId).filter((e) => e.session.turnCount > 0);
+  const listed = sessionId !== null && sessions.some((e) => e.session.id === sessionId);
 
   if (sessions.length === 0)
     return <p className="text-caption text-text-default">No sessions here have a turn to fork</p>;
@@ -125,7 +129,7 @@ export const ForkSource = ({
           ))}
         </SelectContent>
       </Select>
-      {sessionId === null ? null : (
+      {sessionId === null || !listed ? null : (
         <TurnSelect
           hostKey={hostKey}
           workspaceId={workspaceId}

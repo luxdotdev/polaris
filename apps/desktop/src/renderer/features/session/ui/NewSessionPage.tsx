@@ -16,7 +16,7 @@ import {
 } from "@polaris/protocol";
 import { Clearing, type Harness, Scene } from "@polaris/ui";
 import { Data } from "effect";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { newSessionId } from "../../../commands.ts";
 import { emptyHostModel } from "../../../store/hostModel.ts";
 import { useApp, useNav } from "../../../shell/hooks.ts";
@@ -51,6 +51,7 @@ import { promptFor, useMentionSearch } from "../../composer/index.ts";
 import { DraftComposer } from "./DraftComposer.tsx";
 import { useComposerCommands } from "./useComposerCommands.ts";
 import { ForkSource, type ForkSourceValue } from "./ForkSource.tsx";
+import { forkPage, forkPicks } from "./forkSourceView.ts";
 import { PermissionChip, WhereLine } from "./placement.tsx";
 import { HostMenu, WorkspaceMenu } from "./whereMenus.tsx";
 import { harnessOfView, HarnessView, harnessViewOf } from "./newSessionHarness.ts";
@@ -424,6 +425,10 @@ export const NewSessionPage = ({
   const [sessionId, setSessionId] = useState(newSessionId);
   const [forkSession, setForkSession] = useState<SessionId | null>(null);
   const [busy, setBusy] = useState(false);
+  const page = forkPage(hostKey, workspaceId);
+
+  // The picked Turn outlives leaving Fork a turn, not the page.
+  useEffect(() => () => forkPicks.forget(page), [page]);
 
   const { upload, uploads } = useUploads(
     { hostKey, workspaceId, sessionId: null, copyTo: null },
