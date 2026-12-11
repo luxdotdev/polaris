@@ -39,7 +39,7 @@ const SCENES = {
   scale: () => undefined,
   missing: () => focusVulnerability(at, VulnerabilityId.make("V-404")),
   away: () => undefined,
-  offline: () => updateView(at, { open: VulnerabilityId.make("V-7") }),
+  offline: () => updateView(at, { open: VulnerabilityId.make("V-9") }),
   stale: () =>
     linkProblemStore.setState({
       problem: {
@@ -105,8 +105,13 @@ export const mountVulnerabilitiesPreview = (
 
   const store = createStore<AppState>(() => ({
     ...base,
+    // Host-away scenes use a synthetic Host name (ENG-1540).
     hosts: offline
-      ? base.hosts.map((h) => ({ ...h, status: { ...h.status, state: "offline" as const } }))
+      ? base.hosts.map((h) => ({
+          ...h,
+          label: "lab-host",
+          status: { ...h.status, state: "offline" as const },
+        }))
       : base.hosts,
     ...shown,
   }));
