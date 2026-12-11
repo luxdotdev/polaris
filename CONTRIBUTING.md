@@ -178,6 +178,11 @@ The watchdog behind each package's `test` script takes `--tier=fast|slow|all` an
 
 - **Plant a bug** before trusting a new test: temporarily break one line of the code under test (or declare `bug: "<name>"` in `test({...})` and pass `--plant-bug`), confirm the shrunk failure and replay token reproduce it, then revert and confirm the test passes. `.tear-failures/` is gitignored.
 
+#### View state
+
+- **Required for UI state**: a view chosen by more than one value goes through a `viewOf` or a machine, with its enumeration or graph walk ([ADR 0145](docs/adr/0145-a-view-chosen-by-several-values-goes-through-a-viewof-or-a-machine.md)). A `viewOf` is a pure function from the inputs to a tagged union, rendered through one exhaustive `Match`, and its test runs `forEveryCombination` over every input's domain. An order-dependent flow is an XState machine used as a pure decider, with snapshots in a store outside the component, keyed by its record, and a test that walks every reachable state with `walkMachine`.
+- **Shared pieces** in `@polaris/view-state` (see its README): the action store for a user action (re-entry ignored, survives unmount), `resourceOf` for a Host's feed (Host away is a state), `createLatest` for requests a newer one supersedes. The wiring around them (which answer belongs to which request, replies after an unmount) gets a Tear model, as above.
+
 ### The heavy lease
 
 Wrap a heavy local run (a full suite, a build, a simulator) in the `heavy` lease, so agents on one host take turns:
