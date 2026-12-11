@@ -11,6 +11,7 @@ import { useTheme } from "../../theme/index.ts";
 import { CriticalConfirmation, openCriticals } from "../accept/index.ts";
 import { ReviewTab } from "../ReviewTab/index.ts";
 import { ReplyView } from "../reply.ts";
+import { DiffView } from "../ReviewView/body.ts";
 import { ReviewView } from "../ReviewView.tsx";
 import { type GalleryData, reviewDataset } from "./datasets.testing.ts";
 
@@ -131,8 +132,7 @@ const Review = ({ data }: { readonly data: GalleryData }) => {
       turnNumber={set.turnNumber}
       sessionTitle={set.sessionTitle}
       harnessName={set.harnessName}
-      files={set.files}
-      diffProblem={null}
+      diff={DiffView.Files({ files: set.files })}
       summary={set.summary}
       accept={critical > 0 ? { kind: "paused", critical } : { kind: "ready" }}
       colourblind={false}

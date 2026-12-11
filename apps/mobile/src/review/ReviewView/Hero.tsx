@@ -17,7 +17,8 @@ import { walkthroughLine } from "./walkthrough.ts";
 
 export interface HeroProps {
   readonly summary: RiskSummary | null;
-  readonly fileCount: number;
+  /** Null until the diff has loaded. */
+  readonly fileCount: number | null;
   readonly counts: Tally;
   readonly positions: PagerPositions;
   readonly onPage: (severity: Severity) => void;

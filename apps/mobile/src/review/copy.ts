@@ -98,17 +98,24 @@ const ago = (iso: string, now: number): string => {
   return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 };
 
-/** The risk summary's caption: "Read 3 files at 9be04d · 1m ago". */
-export const summaryCaption = (summary: RiskSummary | null, files: number, now: number): string => {
-  if (summary === null) return `Reading ${plural(files, "file")}…`;
+/** "3 files", or nothing while the diff isn't read: a count of 0 would say the Turn changed nothing. */
+const filesRead = (files: number | null) => (files === null ? "" : ` ${plural(files, "file")}`);
+
+/** The risk summary's caption: "Read 3 files at 9be04d · 1m ago"; `files` null until the diff loads. */
+export const summaryCaption = (
+  summary: RiskSummary | null,
+  files: number | null,
+  now: number
+): string => {
+  if (summary === null) return files === null ? "Reading…" : `Reading${filesRead(files)}…`;
 
   const head = summary.key.head.slice(0, 6);
 
-  if (summary.status === "running") return `Reading ${plural(files, "file")} at ${head}…`;
+  if (summary.status === "running") return `Reading${filesRead(files)} at ${head}…`;
 
   if (summary.status === "failed") return summary.note ?? "The risk summary failed";
 
-  return `Read ${plural(files, "file")} at ${head} · ${ago(summary.endedAt ?? summary.startedAt, now)}`;
+  return `Read${filesRead(files)} at ${head} · ${ago(summary.endedAt ?? summary.startedAt, now)}`;
 };
 
 /** A diff load that broke without an error of its own (a defect). */

@@ -10,7 +10,7 @@ import {
   type RiskSummary,
   type VerdictReason,
 } from "@polaris/protocol";
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { HostConnection } from "../runtime/hostConnection.ts";
 import { useHost } from "../runtime/hosts.tsx";
 import { acceptCommand, askToFixCommand, flaggedCode, verdictCommand } from "./actions.ts";
@@ -22,6 +22,7 @@ import { ReviewGateScreen } from "./ReviewScreen/Gate.tsx";
 import { useAsks } from "./ReviewScreen/useAsks.ts";
 import { useSendBack } from "./ReviewScreen/useSendBack.ts";
 import { ReviewView } from "./ReviewView.tsx";
+import { diffOf } from "./ReviewView/body.ts";
 import { firstFailure, reviewSlot } from "./submissions.ts";
 import { useReview } from "./useReview.ts";
 import { useReviewSubmissions } from "./useSubmissions.ts";
@@ -138,14 +139,6 @@ export const ReviewScreen = ({
 
   const notice = firstFailure(submissions.state, noticeSlots(sessionId, acceptSlot, summary));
 
-  const diffProblem = useMemo(() => {
-    if (review.session.kind === "failed") return review.session.message;
-
-    if (turn !== null && turn.status === "working") return "The diff shows when this turn ends.";
-
-    return review.diff.kind === "failed" ? review.diff.message : null;
-  }, [review.session, review.diff, turn]);
-
   const gate = reviewGate({
     host: gateHost,
     session:
@@ -171,8 +164,7 @@ export const ReviewScreen = ({
       harnessName={
         session === null ? "the agent" : (harnessEntry(session.harness)?.name ?? session.harness)
       }
-      files={review.diff.kind === "ready" ? review.diff.value : null}
-      diffProblem={diffProblem}
+      diff={diffOf({ working: turn.status === "working", diff: review.diff })}
       summary={summary}
       accept={accept}
       colourblind={colourblind}

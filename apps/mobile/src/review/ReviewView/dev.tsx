@@ -23,6 +23,7 @@ import { parsePatch } from "../patch.ts";
 import { summary as testSummary } from "../review.testing.ts";
 import type { AskEntry } from "../ReviewScreen/useAsks.ts";
 import { ReplyView } from "../reply.ts";
+import { DiffView } from "./body.ts";
 import { ReviewView } from "../ReviewView.tsx";
 
 const PATCH = [
@@ -259,8 +260,7 @@ const Preview = () => {
       turnNumber={24}
       sessionTitle="Cap artifact uploads"
       harnessName="Claude Code"
-      files={FILES}
-      diffProblem={null}
+      diff={DiffView.Files({ files: FILES })}
       summary={summary}
       accept={{ kind: "paused", critical: 2 }}
       colourblind={false}
