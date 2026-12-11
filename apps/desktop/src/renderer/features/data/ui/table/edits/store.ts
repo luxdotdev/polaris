@@ -5,8 +5,8 @@
  */
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { IpcError } from "../../../../../../shared/api.ts";
 import { type DataSessionKey, dataSessionKey } from "../../../model/store.ts";
+import { forgetCommit, isCommitting, stepCommit } from "./commitFlow.ts";
 import { readShelf, writeShelf } from "./shelf.ts";
 import {
   countStaged,
@@ -15,28 +15,17 @@ import {
   overwrite,
   type Staged,
   type StagedCell,
-  type StagedCount,
   stage,
   undo,
 } from "./staged.ts";
-
-export type CommitState =
-  | { readonly status: "idle" }
-  | { readonly status: "confirming" }
-  | { readonly status: "committing" }
-  | { readonly status: "failed"; readonly error: IpcError }
-  | { readonly status: "committed"; readonly count: StagedCount };
 
 export interface TabEdits {
   readonly staged: Staged;
   /** Committed values shown until the rows are read again. */
   readonly written: ReadonlyArray<StagedCell>;
-  readonly commit: CommitState;
 }
 
-const IDLE: CommitState = { status: "idle" };
-
-export const NO_EDITS: TabEdits = { staged: noStaged, written: [], commit: IDLE };
+export const NO_EDITS: TabEdits = { staged: noStaged, written: [] };
 
 export interface Closing {
   readonly at: DataSessionKey;
@@ -51,7 +40,11 @@ interface State {
 
 export const editsStore = createStore<State>(() => ({ tabs: {}, closing: null }));
 
-const keyOf = (at: DataSessionKey, tabId: string) => `${dataSessionKey(at)}\u0000${tabId}`;
+/** A tab's key in this store and in its commit's (`commitFlow.ts`). */
+export const editsKey = (at: DataSessionKey, tabId: string) =>
+  `${dataSessionKey(at)}\u0000${tabId}`;
+
+const keyOf = editsKey;
 
 export const editsOf = (at: DataSessionKey, tabId: string): TabEdits =>
   editsStore.getState().tabs[keyOf(at, tabId)] ?? NO_EDITS;
@@ -85,29 +78,25 @@ export const changeOpenEdits = (
 };
 
 /** A new edit clears the last commit's word and error. */
-export const stageEdit = (at: DataSessionKey, tabId: string, edit: Parameters<typeof stage>[1]) =>
-  changeEdits(at, tabId, (e) => ({
-    ...e,
-    staged: stage(e.staged, edit),
-    commit: e.commit.status === "committing" ? e.commit : IDLE,
-  }));
-
-export const undoEdit = (at: DataSessionKey, tabId: string) =>
-  changeEdits(at, tabId, (e) =>
-    e.commit.status === "committing" ? e : { ...e, staged: undo(e.staged), commit: IDLE }
-  );
+export const stageEdit = (at: DataSessionKey, tabId: string, edit: Parameters<typeof stage>[1]) => {
+  changeEdits(at, tabId, (e) => ({ ...e, staged: stage(e.staged, edit) }));
+  stepCommit(keyOf(at, tabId), { type: "edited" });
+};
 
 /** Changes the staged set unless a commit is on its way, clearing the last commit's word. */
-const restage = (at: DataSessionKey, tabId: string, next: (staged: Staged) => Staged) =>
-  changeEdits(at, tabId, (e) =>
-    e.commit.status === "committing" ? e : { ...e, staged: next(e.staged), commit: IDLE }
-  );
+const restage = (at: DataSessionKey, tabId: string, next: (staged: Staged) => Staged) => {
+  if (isCommitting(keyOf(at, tabId))) return;
+  changeEdits(at, tabId, (e) => ({ ...e, staged: next(e.staged) }));
+  stepCommit(keyOf(at, tabId), { type: "edited" });
+};
+
+export const undoEdit = (at: DataSessionKey, tabId: string) => restage(at, tabId, undo);
 
 /** Drops every staged edit, returning them so Undo can put them back. */
 export const discardEdits = (at: DataSessionKey, tabId: string): Staged => {
-  const { staged, commit } = editsOf(at, tabId);
+  const { staged } = editsOf(at, tabId);
 
-  if (commit.status === "committing") return noStaged;
+  if (isCommitting(keyOf(at, tabId))) return noStaged;
   restage(at, tabId, () => noStaged);
 
   return staged;
@@ -148,6 +137,7 @@ export const dropTab = (at: DataSessionKey, tabId: string) => {
 
     return { tabs, closing: null };
   });
+  forgetCommit(key);
 };
 
 export const askClose = (closing: Closing | null) => editsStore.setState({ closing });

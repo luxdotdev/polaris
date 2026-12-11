@@ -22,6 +22,7 @@ import { TabStrip } from "../../TabStrip.tsx";
 import { tabBody } from "../../tabKinds.tsx";
 import { tableViews } from "../state.ts";
 import { clearDrafts } from "../filterDraft.ts";
+import { clearCommits } from "./commitFlow.ts";
 import { editsStore } from "./store.ts";
 
 const SIZES = { offsetWidth: 1400, offsetHeight: 800 } as const;
@@ -50,6 +51,7 @@ export const installGridHarness = () => {
     clearDrafts();
     dataTabsStore.setState({ sessions: {}, shown: null });
     editsStore.setState({ tabs: {}, closing: null });
+    clearCommits();
   });
 };
 

@@ -72,7 +72,7 @@ const Harness = () => {
       subject="people"
       columns={props.columns}
       rows={ROWS}
-      editing={props.editing}
+      {...(props.editing === undefined ? {} : { editing: props.editing })}
       selection={selection}
       onSelectionChange={setSelection}
     />

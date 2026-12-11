@@ -30,6 +30,7 @@ import { ConfirmCommit } from "./edits/ConfirmCommit.tsx";
 import { Conflicts } from "./edits/Conflicts.tsx";
 import { changesLabel, countStaged } from "./edits/staged.ts";
 import { CommitError, StagedBar } from "./edits/StagedBar.tsx";
+import { confirmOf, Footer } from "./edits/views.ts";
 import { discardEdits, dropEdit, overwriteEdit, restoreEdits } from "./edits/store.ts";
 import type { useTableEdits } from "./edits/useTableEdits.ts";
 import { RowsFooter } from "./body.ts";
@@ -123,10 +124,10 @@ export const TableData = (props: TableDataProps) => {
   const addChosen = () => add({ source, from, columns, rows });
   const target = edit.target;
   const commit = () => (target === null ? undefined : requestCommit(api, target));
-  const staged = edit.sorted.changed.length > 0 ? 0 : edit.sorted.send.size;
-  const latest = useRef({ addChosen, count: plan.rows, commit, staged });
+  const commits = Footer.$is("Staged")(edit.footer) && edit.footer.hold === null;
+  const latest = useRef({ addChosen, count: plan.rows, commit, commits });
 
-  latest.current = { addChosen, count: plan.rows, commit, staged };
+  latest.current = { addChosen, count: plan.rows, commit, commits };
 
   useEffect(() => {
     return commands.register({
@@ -136,7 +137,7 @@ export const TableData = (props: TableDataProps) => {
       },
       "data.commitEdits": {
         run: () => latest.current.commit(),
-        enabled: () => latest.current.staged > 0,
+        enabled: () => latest.current.commits,
       },
     });
   }, [commands]);
@@ -146,6 +147,15 @@ export const TableData = (props: TableDataProps) => {
     (): GridEditing => ({ ...edit.editing, onCommit: () => latest.current.commit() }),
     [edit.editing]
   );
+
+  const remote = target !== null && target.source.locality === "remote";
+  const confirm = confirmOf(edit.commit.status, remote);
+  const { tabId } = edit;
+
+  // A confirm whose source no longer asks for one is cancelled, so it never reopens by itself.
+  useEffect(() => {
+    if (confirm === "lost") cancelCommit(at, tabId);
+  }, [confirm, at, tabId]);
 
   const csv = () => toCsv(columns, picked.length > 0 ? chosen() : shown);
 
@@ -193,11 +203,11 @@ export const TableData = (props: TableDataProps) => {
       <Conflicts
         sorted={edit.sorted}
         keyNames={edit.keyNames}
-        disabled={edit.edits.commit.status === "committing"}
+        disabled={edit.commit.status === "committing"}
         onOverwrite={(cells) => overwriteEdit(at, edit.tabId, cells)}
         onDrop={(ids) => dropEdit(at, edit.tabId, ids)}
       />
-      <CommitError edits={edit.edits} keyNames={edit.keyNames} />
+      <CommitError commit={edit.commit} keyNames={edit.keyNames} />
       <footer
         data-testid="data-table-footer"
         className="border-hairline text-caption text-text-subtle flex h-11 shrink-0 items-center gap-3 border-t px-3.5"
@@ -206,9 +216,7 @@ export const TableData = (props: TableDataProps) => {
           <Count pages={pages} footer={props.footer} onRetry={props.onRetry} />
         </span>
         <StagedBar
-          edits={edit.edits}
-          sorted={edit.sorted}
-          readOnly={edit.readOnly}
+          footer={edit.footer}
           onConnection={blockedByWrites ? openConnectionCard : null}
           onDiscard={discard}
           onCommit={commit}
@@ -233,9 +241,9 @@ export const TableData = (props: TableDataProps) => {
           buttonSize="default"
         />
       </footer>
-      {target === null || target.source.locality !== "remote" ? null : (
+      {target === null || !remote ? null : (
         <ConfirmCommit
-          open={edit.edits.commit.status === "confirming"}
+          open={confirm === "shown"}
           source={target.source}
           table={target.table.name}
           primaryKey={target.primaryKey}
