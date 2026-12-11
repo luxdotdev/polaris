@@ -97,6 +97,20 @@ describe("the list", () => {
     });
   });
 
+  test("No match is said exactly for a typed query whose own search found no one to ask", () => {
+    forEveryCombination(DOMAINS, (input) => {
+      expect(ReviewersList.$is("NoMatch")(listOf(input))).toBe(
+        input.canRequest && input.query.trim() !== "" && input.search === "ok, none"
+      );
+    });
+  });
+
+  test("the list is read-only exactly when the account can't ask", () => {
+    forEveryCombination(DOMAINS, (input) => {
+      expect(ReviewersList.$is("ReadOnly")(listOf(input))).toBe(!input.canRequest);
+    });
+  });
+
   test("a typed query's search is said while out and when it fails, never hidden behind rows", () => {
     forEveryCombination(DOMAINS, (input) => {
       const list = listOf(input);
