@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  Attempt,
+  Constellation,
   DomainEvent,
+  Loop,
   SessionId,
   type Sweep,
   TurnId,
@@ -8,10 +11,11 @@ import {
   AgentSession,
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema } from "effect";
-import { AT as GRAPH_AT, foldDecision, LEAD, WS } from "../../engine/constellation.testing.ts";
+import { AT as GRAPH_AT, CID, foldDecision, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { EventStore } from "../../store/EventStore.ts";
 import { agent, Scenario } from "../../vulnerabilities/decider.testing.ts";
 import { AT, fixtureSession, layerAt } from "../../vulnerabilities/service.testing.ts";
+import { graphData } from "../data.ts";
 import { crossBookAccess, CrossBookAccess, visibilitySession } from "./crossBook.ts";
 import { loopedReview } from "./loop.testing.ts";
 import { graphsOf, ONE, TWO } from "./testing.ts";
@@ -164,4 +168,50 @@ test("a Lead's read across books holds the running Round's Sweeps and writes, no
     legacyPair: true,
     legacyOther: false,
   });
+});
+
+const minute = (m: number) => `2026-10-01T00:${String(m).padStart(2, "0")}:00.000Z`;
+
+/** Round 1's pair Attempts ran 00:00-00:10; Round 2 started at 00:20 and is running. */
+const retimed = (model: Awaited<ReturnType<typeof modelAt>>) => {
+  const record = model.constellations.get(CID)!;
+
+  const attempts = record.graph.attempts.map((attempt) => {
+    const plain = Schema.encodeSync(Attempt)(attempt);
+
+    return Schema.decodeSync(Attempt)(
+      attempt.round === 1
+        ? { ...plain, startedAt: minute(0), endedAt: minute(10) }
+        : { ...plain, startedAt: minute(20) }
+    );
+  });
+
+  const loops = record.graph.loops.map((loop) => {
+    const plain = Schema.encodeSync(Loop)(loop);
+
+    return Schema.decodeSync(Loop)({
+      ...plain,
+      rounds: plain.rounds.map((r) => ({ ...r, startedAt: minute(r.round === 1 ? 0 : 20) })),
+    });
+  });
+
+  const graph = new Constellation({ ...graphData(record.graph), attempts, loops });
+
+  return { ...model, constellations: new Map([[CID, { ...record, graph }]]) };
+};
+
+test("a legacy write a pair made in a published Round stays readable once the pair has a newer Attempt", async () => {
+  const { events } = loopedReview(2);
+  const access = crossBookAccess(retimed(await modelAt(events)), LEAD);
+
+  if (!CrossBookAccess.$is("Open")(access)) throw new Error("Expected the Lead to read across");
+
+  const legacy = (at: string) =>
+    access.heldContribution({ pairing: undefined, sessionId: ONE, at });
+
+  expect({
+    roundOne: legacy(minute(5)),
+    between: legacy(minute(15)),
+    roundTwo: legacy(minute(25)),
+  }).toEqual({ roundOne: false, between: true, roundTwo: true });
 });

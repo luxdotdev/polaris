@@ -284,20 +284,34 @@ const pairingHeld = (records: ConstellationRecords, pairing: SweepPairing, at: s
   return !isPublishedRound(written, currentRound(record, pairing.taskId));
 };
 
-/** A legacy write held when its session worked a running review's pair, unless its Round published. */
+/**
+ * A legacy write held when its session worked a running review's pair: unless the pair Attempt
+ * covering its time belongs to a published Round. No covering Attempt holds it.
+ */
 const sessionHeld = (records: ConstellationRecords, sessionId: SessionId, at: string) =>
-  [...records.values()].some((record) =>
-    record.graph.attempts.some((attempt) => {
+  [...records.values()].some((record) => {
+    const pairs = record.graph.attempts.flatMap((attempt) => {
       const pair = attempt.sessionId === sessionId ? pairOf(task(record, attempt.taskId)) : null;
 
-      if (pair === null || !reviewRunning(record, pair.of)) return false;
+      return pair === null || !reviewRunning(record, pair.of) ? [] : [{ attempt, review: pair.of }];
+    });
 
-      const covers = attempt.startedAt <= at && (attempt.endedAt == null || at <= attempt.endedAt);
-      const written = attempt.round ?? roundAtTime(record, pair.of, at);
+    const covering = pairs.filter(
+      ({ attempt }) => attempt.startedAt <= at && (attempt.endedAt == null || at <= attempt.endedAt)
+    );
 
-      return !covers || !isPublishedRound(written, currentRound(record, pair.of));
-    })
-  );
+    return (
+      pairs.length > 0 &&
+      (covering.length === 0 ||
+        covering.some(
+          ({ attempt, review }) =>
+            !isPublishedRound(
+              attempt.round ?? roundAtTime(record, review, at),
+              currentRound(record, review)
+            )
+        ))
+    );
+  });
 
 const task = (record: ConstellationRecord, id: TaskId) =>
   record.graph.tasks.find((one) => one.id === id);

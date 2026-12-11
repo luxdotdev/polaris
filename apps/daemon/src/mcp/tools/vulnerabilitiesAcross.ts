@@ -25,7 +25,6 @@ import {
   type VulnerabilityBook,
 } from "../../store/vulnerabilities.ts";
 import { locationKey } from "../../vulnerabilities/fingerprint.ts";
-import type { SeenBooks } from "../../vulnerabilities/service.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { text } from "./session.ts";
 import { rejection } from "./shared.ts";
@@ -33,18 +32,18 @@ import {
   ALL,
   acrossBooks,
   checkoutNamed,
-  homeOf,
+  type BookIndex,
+  indexBooks,
   notHere,
   otherCheckout,
   ownBooks,
-  sweepBookOf,
   unknownRecord,
   unknownSweep,
-  visibleBooks,
 } from "./vulnerabilitiesBooks.ts";
 import type { UpdateInput } from "./vulnerabilitiesInput.ts";
 import { detail, listing, sweepDetail, sweepLine } from "./vulnerabilitiesFormat.ts";
 import {
+  clipped,
   detailFields,
   firstEntries,
   rowView,
@@ -102,7 +101,7 @@ interface Placed {
   /** The handle of a record's book, when it is not the caller's own. */
   readonly bookOf: (v: Vulnerability) => VulnerabilityBookSummary | undefined;
   readonly checkout: string;
-  /** With `all`: the books holding records. */
+  /** With `all` only: the books holding records. */
   readonly books: ReadonlyArray<VulnerabilityBookSummary>;
 }
 
@@ -114,21 +113,35 @@ const openWords = (book: VulnerabilityBookSummary) => {
   return parts.length === 0 ? "none open" : parts.join(", ");
 };
 
-const bookRows = (books: ReadonlyArray<VulnerabilityBookSummary>) =>
-  books.length === 0
-    ? []
-    : [
-        `Checkouts holding records (${books.length}); pass a handle as checkout to read one:`,
-        ...books
-          .slice(0, DEFAULT_LIMIT)
-          .map((book) => `${book.handle} · ${bookLabel(book)} · ${openWords(book)}`),
-      ];
+const bookRows = (books: ReadonlyArray<VulnerabilityBookSummary>, limit: number) => {
+  if (books.length === 0) return [];
+  const left = books.length - limit;
+
+  return [
+    `Checkouts holding records (${books.length}); pass a handle as checkout to read one:`,
+    ...books
+      .slice(0, limit)
+      .map((book) => `${book.handle} · ${bookLabel(book)} · ${openWords(book)}`),
+    ...(left <= 0
+      ? []
+      : [
+          limit < 100
+            ? `… and ${left} more checkouts: pass limit (up to 100) to list more, or read one by the handle after "in" on its records' rows.`
+            : `… and ${left} more checkouts: read one by the handle after "in" on its records' rows.`,
+        ]),
+  ];
+};
 
 export const overview = (book: VulnerabilityBook, input: Query, placed?: Placed) => {
   const found = matching(book, input);
   const status = input.status ?? "open";
   const limit = input.limit ?? DEFAULT_LIMIT;
-  const where = placed === undefined ? "this checkout" : "the checkouts read";
+
+  const where = Match.value(placed?.checkout).pipe(
+    Match.when(undefined, () => "this checkout"),
+    Match.when("all", () => "every checkout you can read"),
+    Match.orElse(() => "the checkout read")
+  );
 
   const sweeps = [...book.sweeps.values()]
     .toSorted((a, b) => recordNumber(b.id) - recordNumber(a.id))
@@ -139,7 +152,7 @@ export const overview = (book: VulnerabilityBook, input: Query, placed?: Placed)
       ? `No ${status === "all" ? "" : `${status} `}Vulnerabilities match in ${where}.`
       : `${found.length} ${status === "all" ? "" : `${status} `}Vulnerabilities${placed === undefined ? "" : ` in ${where}`}, highest severity first:`,
     ...listing(found, limit, (v) => placed?.bookOf(v)?.handle ?? null),
-    ...bookRows(placed?.books ?? []),
+    ...bookRows(placed?.books ?? [], limit),
     ...(sweeps.length === 0
       ? [`No Sweep has run in ${where}.`]
       : [`Sweeps, newest first (${book.sweeps.size}):`, ...sweeps.map(sweepLine)]),
@@ -172,7 +185,7 @@ export const overview = (book: VulnerabilityBook, input: Query, placed?: Placed)
       checkout: placed.checkout,
       books: firstEntries(placed.books).map((one) => ({
         handle: one.handle,
-        label: bookLabel(one),
+        label: clipped(bookLabel(one)),
         state: one.state,
         open: one.open,
       })),
@@ -229,11 +242,11 @@ export const readRecord = (
     const seen = yield* across(tools, sessionId);
 
     if (seen === null) return yield* notHere(id);
-    const v = resolveVulnerability(seen.book, id);
+    const v = resolveVulnerability(seen.seen.book, id);
 
     return v === undefined
       ? yield* unknownRecord(seen, id)
-      : recordDetail(v, foreign(own, seen, v));
+      : recordDetail(v, foreign(own, seen)(v));
   });
 
 /** `vulnerabilities { sweep }`, across books as a read by record id is. */
@@ -251,14 +264,18 @@ export const readSweep = (
 
     if (seen === null) return yield* notHere(id);
 
-    return sweepResult(seen.book, id, sweepBookOf(seen, id)) ?? (yield* unknownSweep(seen, id));
+    return sweepResult(seen.seen.book, id, seen.sweepBookOf(id)) ?? (yield* unknownSweep(seen, id));
   });
 
-/** A record's home when it is not one of the caller's own books. */
-const foreign = (own: VulnerabilityBook, seen: SeenBooks, v: Vulnerability) => {
-  const home = homeOf(seen, v.id);
+/** A record's home when it is not one of the caller's own books; built once per call. */
+const foreign = (own: VulnerabilityBook, index: BookIndex) => {
+  const mine = ownBooks(index, own);
 
-  return home === undefined || ownBooks(own)(home.key) ? undefined : home;
+  return (v: Vulnerability) => {
+    const home = index.homeOf(v.id);
+
+    return home === undefined || mine(home.key) ? undefined : home;
+  };
 };
 
 /** `vulnerabilities { checkout }`: one book, or every book, as the caller may read them. */
@@ -269,41 +286,43 @@ export const readChecked = (
   input: Query & { readonly checkout: string }
 ) =>
   Effect.gen(function* () {
-    const seen = yield* tools.bookIn(sessionId, ALL).pipe(Effect.mapError(failed));
-    const checkout = yield* checkoutNamed(seen, input.checkout);
+    const index = indexBooks(yield* tools.bookIn(sessionId, ALL).pipe(Effect.mapError(failed)));
 
-    const selected = Predicate.isTagged(checkout, "All")
-      ? seen
+    const checkout = yield* checkoutNamed(index, input.checkout);
+    const all = Predicate.isTagged(checkout, "All");
+
+    const selected = all
+      ? index.seen
       : yield* tools.bookIn(sessionId, checkout).pipe(Effect.mapError(failed));
+
+    const bookOf = foreign(own, index);
 
     if (input.id !== undefined) {
       const v = resolveVulnerability(selected.book, input.id);
 
-      return v === undefined
-        ? yield* unknownRecord(seen, input.id)
-        : recordDetail(v, foreign(own, seen, v));
+      return v === undefined ? yield* unknownRecord(index, input.id) : recordDetail(v, bookOf(v));
     }
 
     if (input.sweep !== undefined)
       return (
-        sweepResult(selected.book, input.sweep, sweepBookOf(seen, input.sweep)) ??
-        (yield* unknownSweep(seen, input.sweep))
+        sweepResult(selected.book, input.sweep, index.sweepBookOf(input.sweep)) ??
+        (yield* unknownSweep(index, input.sweep))
       );
 
     return overview(selected.book, input, {
       checkout: input.checkout,
-      bookOf: (v) => foreign(own, seen, v),
-      books: visibleBooks(seen).filter((book) => book.records > 0),
+      bookOf,
+      books: all ? index.books.filter((book) => book.records > 0) : [],
     });
   });
 
 /** A fix or a proposal on another book's record; anything else there is refused. */
 export const crossBookUpdate = (
-  seen: SeenBooks,
+  index: BookIndex,
   id: VulnerabilityId,
   input: typeof UpdateInput.Type
 ) => {
-  const holder = homeOf(seen, id);
+  const holder = index.homeOf(id);
 
   const others = Object.keys(input).filter(
     (key) => key !== "id" && key !== "fix" && key !== "proposeDismissal"
@@ -325,9 +344,12 @@ export const elsewhere = (
     if (missing.length === 0) return null;
     // A confined session is answered by the decider, from its own view alone.
     const seen = yield* across(tools, sessionId);
-    const id = missing.find((one) => resolveVulnerability(seen?.book ?? book, one) !== undefined);
 
-    return seen === null || id === undefined ? null : { seen, id, holder: homeOf(seen, id) };
+    const id = missing.find(
+      (one) => resolveVulnerability(seen?.seen.book ?? book, one) !== undefined
+    );
+
+    return seen === null || id === undefined ? null : { seen, id, holder: seen.homeOf(id) };
   });
 
 /** `vulnerability_record { known }` on another book's record: credit stays in its own book. */
