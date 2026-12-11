@@ -6,6 +6,8 @@ import type { HarnessKind } from "@polaris/protocol";
 import { Data } from "effect";
 import { type CardPhase, isAnswer, isInlineHarness } from "./card.ts";
 
+export type ProposedPhase = Extract<CardPhase, { kind: "proposed" }>;
+
 export type CardView = Data.TaggedEnum<{
   /** The prompt; ↵ asks. */
   Draft: Record<never, never>;
@@ -15,9 +17,9 @@ export type CardView = Data.TaggedEnum<{
   Elsewhere: Record<never, never>;
   Running: { readonly phase: Extract<CardPhase, { kind: "running" }> };
   /** The diff shows in the editor; ⌘↵ accepts. */
-  Proposed: { readonly phase: Extract<CardPhase, { kind: "proposed" }> };
+  Proposed: { readonly phase: ProposedPhase };
   /** A proposal with no changes: its summary and Close. */
-  Answer: { readonly phase: Extract<CardPhase, { kind: "proposed" }> };
+  Answer: { readonly phase: ProposedPhase };
   /** Failed, stale, or a proposal the buffer moved past: Ask again or ↵ asks. */
   Retry: { readonly text: string };
 }>;
@@ -70,5 +72,13 @@ export const cardViewOf = (input: CardInput): CardView => {
 };
 
 /** The Harness chip and the prompt are locked while a request runs or its result shows. */
-export const isLocked = (view: CardView) =>
-  CardView.$is("Running")(view) || CardView.$is("Proposed")(view) || CardView.$is("Answer")(view);
+export const isLocked = (view: CardView): boolean =>
+  CardView.$match(view, {
+    Draft: () => false,
+    Unsupported: () => false,
+    Elsewhere: () => false,
+    Retry: () => false,
+    Running: () => true,
+    Proposed: () => true,
+    Answer: () => true,
+  });

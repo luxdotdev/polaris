@@ -5,6 +5,7 @@ import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { inlineFile } from "../cm/layer.ts";
 import { cardField, cardOf, openCard, showProposal } from "../cm/state.ts";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostView } from "../../../routes/fixtures.testing.ts";
@@ -101,7 +102,11 @@ const mount = async (options: MountOptions = {}) => {
           lines={{ first: 1, last: 1 }}
           version={options.version ?? null}
           unsupported={options.unsupported ?? null}
-          onOpenAsSession={(session) => opened.push(session)}
+          onOpenAsSession={() => {
+            const session = cards.getState()[id];
+
+            if (session !== undefined) opened.push(session);
+          }}
         />
       </TooltipProvider>
     </AppProvider>
@@ -208,8 +213,28 @@ test("a proposal the buffer still matches offers Accept, and Accept applies it",
 
 const FAILED = { kind: "failed", message: "The Harness stopped", request: REQUEST } as const;
 
+/** An editor holding the file and an open card, so `submitCard` would really send. */
+const fileEditor = () => {
+  const view = new EditorView({
+    doc: REQUEST.content,
+    extensions: [
+      cardField,
+      inlineFile.of({ hostKey: HOST, workspaceId: REQUEST.workspaceId, path: REQUEST.path }),
+    ],
+  });
+
+  view.dispatch({ effects: openCard.of({ from: 0, to: 12 }) });
+
+  return view;
+};
+
 test("after a failure on a Host that can't propose, neither the button nor ↵ asks again (04-5)", async () => {
+  const view = fileEditor();
+  const id = cardOf(view.state)?.id ?? 0;
+
   const { screen, bridge } = await mount({
+    id,
+    view,
     session: { phase: FAILED },
     unsupported: "This host's daemon is too old to edit inline.",
   });
@@ -219,6 +244,7 @@ test("after a failure on a Host that can't propose, neither the button nor ↵ a
   });
 
   expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
+  expect(cards.getState()[id]?.phase.kind).toBe("failed");
   expect(bridge.feeds("inline.propose")).toEqual([]);
 });
 
