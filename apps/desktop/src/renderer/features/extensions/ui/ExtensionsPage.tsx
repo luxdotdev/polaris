@@ -18,6 +18,7 @@ import type { HostView } from "../../../../shared/api.ts";
 import { useApp, useShellActions } from "../../../shell/hooks.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { sectionInfo } from "../../settings/model/sections.ts";
+import { HOST_CARD_START, hostCardAfter } from "../hostCard.ts";
 import { livePairings } from "../model.ts";
 import { type Paired, useExtensions } from "../useExtensions.ts";
 import { PairForm } from "./PairForm.tsx";
@@ -171,27 +172,39 @@ const HostSection = ({ host }: { readonly host: HostView }) => {
   const { openSettings } = useShellActions();
   const colour = host.colour ?? FALLBACK_COLOUR;
 
-  if (host.status.state !== "connected")
-    return (
+  const connection = {
+    state: host.status.state,
+    capable: host.status.capabilities.includes(CAPABILITY),
+  };
+
+  const [card, setCard] = useState(() => hostCardAfter(HOST_CARD_START, connection));
+  const next = hostCardAfter(card, connection);
+
+  // Steps the card in this render, so a blip never unmounts HostPairings (06-10).
+  if (next !== card) setCard(next);
+
+  return Match.value(next.value).pipe(
+    Match.when("notConnected", () => (
       <LineCard
         label={host.label}
         colour={colour}
         offline
         line={`${host.label} isn't connected; its extensions show once it is`}
       />
-    );
-
-  if (!host.status.capabilities.includes(CAPABILITY))
-    return (
+    )),
+    Match.when("tooOld", () => (
       <LineCard
         label={host.label}
         colour={colour}
         line={`The daemon on ${host.label} is too old to pair extensions`}
         action={<SettingsButton onClick={() => openSettings("hosts")}>Open hosts</SettingsButton>}
       />
-    );
-
-  return <HostPairings hostKey={host.key} label={host.label} colour={colour} />;
+    )),
+    Match.whenOr("pairings", "held", () => (
+      <HostPairings hostKey={host.key} label={host.label} colour={colour} />
+    )),
+    Match.exhaustive
+  );
 };
 
 export const ExtensionsPage = () => {
