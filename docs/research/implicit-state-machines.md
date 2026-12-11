@@ -95,6 +95,56 @@ Sliced by feature directory so workers don't share files: Session (10-1, 10-11, 
 
 136 findings, most of them size S or M once Wave 0's pieces exist. Low findings are fixed when their file is next touched.
 
+Wave 2 runs as its own Constellation (ENG-1583) on `lucas/eng-1583-explicit-view-state-wave-2-the-136-medium`, after the four `@polaris/view-state` gaps from the Wave 1 verdict are closed (ENG-1555). The slices are cut by directory so parallel workers don't share files. Slices MX, XA and XB touch pairing, linking, secrets or sign-in, so each has a security loop.
+
+| Slice | Issue | What | Findings |
+|---|---|---|---|
+| MA | ENG-1584 | Mobile: launch gate aside, Duo, thread strip and Visualization card | 17-11, 18-5, 17-3, 20-2, 20-7 |
+| MB | ENG-1585 | Mobile: Constellation screen and a handed claim's verdict | 17-8, 17-9 |
+| MC | ENG-1586 | Mobile: Review body, queue, asks and Send back | 18-6, 19-2, 19-4, 19-5 |
+| ME | ENG-1587 | Mobile: shared sessions and Product telemetry | 19-8, 19-9, 19-10, 19-7 |
+| MX | ENG-1588 | Mobile: Link this iPhone gate, Unlink, Host connection status | 17-1, 18-4, 19-6 |
+| SA | ENG-1589 | Session: Output panes, rail, Aside and the Subagent tab | 09-9, 10-3, 10-4, 11-5, 11-6, 12-5 |
+| SB | ENG-1590 | Session: conversation rows, command, tool and Visualization cards | 11-7, 12-1, 12-2, 12-3, 12-4 |
+| SC | ENG-1591 | Session: fork, older turns, Context readout, Intent column, computer use | 09-11, 10-10, 10-2, 10-7, 11-4, 11-8 |
+| EA | ENG-1592 | Editor: Explorer, Changes, Commit box and diff tabs | 04-6, 04-7, 04-8, 04-9, 04-10 |
+| EB | ENG-1593 | Editor: language tooling, symbol search, blame, Tab completion status | 04-12, 05-8, 05-3, 05-4, 05-5 |
+| EC | ENG-1594 | Editor: refactor preview, pane body, viewers and the finders | 05-6, 06-1, 05-10, 06-2, 06-4, 04-3, 04-4 |
+| RA | ENG-1595 | Review: Review Checkout chip, menu, discard and clone | 08-5, 08-6, 08-7, 08-8 |
+| RB | ENG-1596 | Review: merge, reviewers, bot menu, publish, a worker's Claim | 08-11, 08-12, 08-13, 09-10, 08-9 |
+| RC | ENG-1597 | Review: centre pane, Turn picker, diff recovery, risk panel, pull list | 09-3, 09-4, 09-5, 09-6, 09-8, 07-9 |
+| CM | ENG-1598 | Comments: line composer, Submit review, feedback rows, session drafts | 01-6, 01-7, 01-8, 01-9 |
+| DA | ENG-1599 | Data: filter well, cell inspector, staged edits, Query Log | 03-2, 03-3, 03-4, 03-8 |
+| DB | ENG-1600 | Data: Data Sources list, SQL tab, Data Source Approval card | 03-5, 03-9, 03-10 |
+| CA | ENG-1601 | Constellation: Logbook, Message the lead, focus, tab states, Loop row, questions, stats | 02-1, 02-2, 02-5, 02-6, 02-7, 02-8, 02-9 |
+| TA | ENG-1602 | Traces: main panel, sidebar, Profiles, setup | 14-16, 14-17, 15-1, 15-3, 15-5 |
+| HA | ENG-1603 | Start a sweep, Exposure probe, Requests empty states | 15-9, 06-8, 08-2, 08-3 |
+| TB | ENG-1604 | Simulator: live stream and input connection | 14-10 |
+| GA | ENG-1605 | Settings: Editor pages and Memory | 12-8, 12-9, 12-11, 12-12, 12-15 |
+| GB | ENG-1606 | Settings: Usage, telemetry rows, auto-archive, resources, confirm row, Command line card | 13-1, 14-4, 13-2, 13-6, 13-9, 21-2, 01-5 |
+| LA | ENG-1607 | Shell: offline indicator, Workspace bar, sidebar, session rows, stage and overlays | 16-1, 16-2, 16-3, 16-4, 15-11 |
+| NA | ENG-1608 | Needs You and sharing | 07-4, 07-5, 07-6, 14-6, 14-7, 14-8 |
+| OA | ENG-1609 | Harness picker and cards, onboarding, setup card, Open folder | 06-11, 06-12, 06-13, 07-7, 06-6, 07-8 |
+| OB | ENG-1610 | Sent attachments, composer menus, Browser tab | 01-2, 01-11, 01-4 |
+| XA | ENG-1611 | Hosts and devices: Add a host, Relay row, Remote agents, Devices, Desktop apps access | 06-14, 06-16, 07-2, 04-2, 15-10 |
+| XB | ENG-1612 | Secrets and sign-in: Secret Request card, Add Polaris account, Harness sign-in terminal | 11-1, 13-4, 13-5, 14-12 |
+
+#### Rules for every Wave 2 slice
+
+These are the Wave 1 rules plus the three conditions of its verdict.
+
+1. **One issue per slice.** Every commit subject names the slice's issue.
+2. **Per finding, the test comes first.** Read the catalog entry. Where it has a traced bug, reproduce it with a failing test before changing behaviour. Where it has none, make the view explicit and write a test for each Unguarded row: one that shows the wrong render or the lost or repeated action, or a note that the row can't be reached and why. A bug that doesn't reproduce goes in the claim's `notDone` with what was tried; it is not fixed blind.
+3. **The shape follows the kind.** A derived finding gets a `viewOf` to a tagged union, rendered through one exhaustive `Match`, with `forEveryCombination` over its inputs. A temporal finding gets a machine with a `walkMachine` graph walk, its snapshot held outside the component, and a `*.tear.ts` model where the bug is an interleaving (two actions in one round, replies out of order, unmount between send and reply).
+4. **Use `@polaris/view-state`.** If a piece doesn't fit, say so in the claim; don't fork it locally. The Lead decides whether the package changes.
+5. **Planted-bug evidence in the claim.** For each new enumeration, graph walk or Tear model, name a plant and what it turned red. Write enumerations as two-way properties ("shown exactly when"), never as a copy of the implementation.
+6. **Every call site reads the view.** The claim lists each place that decides the region and shows it reads the one `viewOf` or machine. A second decider left behind is a defect.
+7. **Keep the fix to the finding.** No drive-by refactors, no low findings, no medium findings from another slice. A file at the 750-line cap is split along a seam, never given a disable comment. If one finding needs more than about 400 changed product lines, ask the Lead before going on.
+8. **What the user sees.** Load the `product-design` skill. A visible change carries light and dark screenshots with synthetic names, or a preview scene when a build can't get the heavy lock. Copy uses CONTEXT.md's terms.
+9. **Lifecycle goes through the machines.** Session State and Connection State are read from the existing machines, never from ad-hoc checks.
+10. **Run the whole package before claiming**, under the heavy lock (`mkdir /tmp/heavy.lock`, and `rmdir` it explicitly as well as in a `trap`). The Desktop App's renderer runs in one process, as CI does: `cd apps/desktop && bun test src/renderer`. The Mobile App runs `bun run --cwd apps/mobile test`, which includes the release-bundle check: a `*.tear.ts` or app module reads no `*.testing.ts` import when it loads.
+11. **Claims say what wasn't run**, and build output is removed before claiming.
+
 ## Decisions (2026-12-11)
 
 - **Pure views use `viewOf`**, not a store library. A store owns where state lives; these views have no state of their own, and the mapping would be hand-written inside a derived atom anyway. Moving the Desktop App's stores from zustand to XState Store is a separate question, tracked in ENG-1526.
@@ -102,7 +152,7 @@ Sliced by feature directory so workers don't share files: Session (10-1, 10-11, 
 - **Scope of the first migration (ENG-1527):** Wave 0 and the 35 high findings, in the Desktop App and the Mobile App together. Wave 2 goes ahead only if the pattern scales: the final task of ENG-1527 reports changed lines per finding, which traced bugs reproduced, and what the shared pieces did not cover.
 - **Integration:** the work lands on this document's branch (PR #165), by a Constellation of Opus and Neon workers.
 - **Tear in the browser: no** for Wave 1 and Wave 2 ([tear-browser-spike.md](tear-browser-spike.md), ENG-1529): it breaks on TypeScript 7, needs its own Chromium, and runs about 1 s per trial against about 16 ms for a `*.tear.ts`; no Wave 1 bug needed Chromium.
-- **Still open:** whether Wave 2 (the 136 medium findings) goes ahead, and on what terms. The verdict under "Wave 1 results" is the input; Lucas decides.
+- **Wave 2 goes ahead** (Lucas, 2026-12-11, after PR #165 merged): the 136 medium findings, on the terms of the verdict under "Wave 1 results". The slices and rules are under "Wave 2" above. The 86 low findings and the Wave 1 follow-ups (ENG-1556 to ENG-1577) stay out of scope.
 
 ## Wave 1 results (2026-12-11)
 
