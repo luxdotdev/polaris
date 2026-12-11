@@ -11,7 +11,7 @@ import {
   NotGranted,
   Schedule,
   type ScheduleCreateInput,
-  type ScheduleId,
+  ScheduleId,
   ScheduleLimit,
   ScheduleShortId,
   type ScheduleTimeInvalid,
@@ -27,6 +27,7 @@ import {
   Match,
   Predicate,
   Result,
+  Schema,
   Semaphore,
   Stream,
 } from "effect";
@@ -78,8 +79,16 @@ const unchanged = (current: Schedule, { schedule, manual }: Firing) =>
   same(current.authority, schedule.authority) &&
   (manual || (current.state === "active" && current.nextFiringAt === schedule.nextFiringAt));
 
-const lookup = (model: ReadModel, ref: ScheduleRef) =>
-  [...bookOf(model).schedules.values()].find((s) => s.id === ref || s.shortId === ref);
+const isShortId = Schema.is(ScheduleShortId);
+
+/** A ref shaped like a short id names a short id only, so no chosen id can shadow one. */
+const lookup = (model: ReadModel, ref: ScheduleRef) => {
+  const { schedules } = bookOf(model);
+
+  return isShortId(ref)
+    ? [...schedules.values()].find((s) => s.shortId === ref)
+    : schedules.get(ScheduleId.make(ref));
+};
 
 /** Left out: an hour for a repeating rule, unlimited for a one-off. */
 const graceOf = (input: ScheduleCreateInput) => {
