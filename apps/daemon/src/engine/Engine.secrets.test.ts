@@ -31,6 +31,7 @@ import {
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { polarisHome } from "../paths.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { SHELL_OUTPUT_LIMIT } from "./shellRun.ts";
 import { Engine, SecretOutcome, type SecretRequestInput } from "./Engine.ts";
 import {
   cid,
@@ -282,6 +283,79 @@ describe("Secret Requests", () => {
 
     expect(loggedPayloads(filename)).toContain("[secret]");
     expect(loggedPayloads(filename)).not.toContain(VALUE);
+  });
+
+  test("a user's shell command never streams part of a live secret, also when the cap cuts inside it (V-304)", async () => {
+    const { layer, filename, driver } = setup(makeFakeDriver("claude", { shellCommand: true }));
+    const S = SessionId.make("secret-shell-progress");
+    const shown: string[] = [];
+    const prefix = VALUE.slice(0, 12);
+
+    const userItems = () => loggedPayloads(filename).split('"origin":"user"').length - 1;
+
+    await run(
+      layer,
+      Effect.gen(function* () {
+        yield* startWorking(S, "claude");
+        const { fiber, requestId } = yield* ask(driver, S);
+        yield* (yield* Engine).provideSecret(S, requestId, Redacted.make(VALUE), "Mac");
+        const outcome = yield* Fiber.join(fiber);
+        const file = Predicate.isTagged(outcome, "Saved") ? outcome.file : "";
+        const harness = driver.latest(S)!;
+        harness.emit(
+          HarnessEvent.TurnEnded({
+            turnId: harness.turns[0]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+        const live = yield* (yield* EventStore).subscribe({ sessionId: S });
+        yield* Stream.runForEach(live, (item) =>
+          Effect.sync(() => {
+            if (
+              Predicate.isTagged(item, "ItemProgress") &&
+              TurnItem.guards.CommandExecution(item.item)
+            )
+              shown.push(item.item.output);
+          })
+        ).pipe(Effect.forkScoped);
+
+        // Two writes 300 ms apart, so a progress update falls between them.
+        yield* dispatch(
+          Command.cases.RunShellCommand.make({
+            sessionId: S,
+            command: `printf %s ${prefix}; sleep 0.3; printf %s ${VALUE.slice(12)}`,
+          })
+        );
+        yield* waitUntil(() => userItems() === 1 && harness.turns.length === 2, 10_000);
+        harness.emit(
+          HarnessEvent.TurnEnded({
+            turnId: harness.turns[1]!.turnId,
+            status: "completed",
+            error: null,
+          })
+        );
+        yield* waitFor((m) => m.sessions.get(S)?.session.state === "idle");
+
+        // Output cut at the cap 10 characters into the secret.
+        yield* dispatch(
+          Command.cases.RunShellCommand.make({
+            sessionId: S,
+            command: `head -c ${SHELL_OUTPUT_LIMIT * 2 - 10} /dev/zero | tr '\\0' B; cat ${file}`,
+          })
+        );
+        yield* waitUntil(() => userItems() === 2, 10_000);
+      })
+    );
+
+    expect(shown.length).toBeGreaterThan(0);
+
+    for (const output of shown) expect(output).not.toContain(prefix);
+
+    expect(loggedPayloads(filename)).toMatch(/"output":"B+\[secret\]\\n… \d+ more characters"/);
+    expect(loggedPayloads(filename)).not.toMatch(/"output":"[^"]*tskey-auth/);
   });
 
   test("a decline tells the agent", async () => {

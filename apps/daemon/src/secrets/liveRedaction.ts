@@ -3,7 +3,7 @@
  * secret store registers itself for its scope; every registered one applies.
  */
 import { Effect } from "effect";
-import type { TextRedaction } from "./redaction.ts";
+import { heldTail, REDACTED, type TextRedaction } from "./redaction.ts";
 
 const sources = new Set<() => TextRedaction | null>();
 
@@ -24,4 +24,25 @@ export const liveRedaction = (): TextRedaction | null => {
     text: (text) => live.reduce((out, redaction) => redaction.text(out), text),
     forms: live.flatMap((redaction) => redaction.forms),
   };
+};
+
+/** Output still growing, redacted and without a tail that may begin a live secret. */
+export const shownSoFar = (text: string): string => {
+  const live = liveRedaction();
+
+  if (live === null) return text;
+  const redacted = live.text(text);
+
+  return redacted.slice(0, redacted.length - heldTail(redacted, live.forms));
+};
+
+/** Output cut at a cap, redacted, with a tail that may begin a live secret replaced by the marker. */
+export const cutRedacted = (text: string): string => {
+  const live = liveRedaction();
+
+  if (live === null) return text;
+  const redacted = live.text(text);
+  const tail = heldTail(redacted, live.forms);
+
+  return tail === 0 ? redacted : `${redacted.slice(0, redacted.length - tail)}${REDACTED}`;
 };
