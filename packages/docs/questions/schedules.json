@@ -23,16 +23,16 @@
     ]
   },
   "make-a-schedule-in-the-desktop-app": {
-    "hash": "45c8b4b26bbf093c",
+    "hash": "2ea888f5a7275da0",
     "questions": [
-      "how do i schedule a message in the desktop app",
-      "where is the alarm clock button",
-      "can i type every sunday at noon",
-      "what presets are there for the time",
-      "polaris couldn't read that as a time",
-      "edit a schedule i already made",
-      "which model understands my words for the time",
-      "how do i see schedules for a workspace"
+      "how do i make an agent run something every week",
+      "set up a recurring message to an agent",
+      "schedule a prompt for tomorrow morning",
+      "can i type the time in plain english",
+      "where is the alarm clock button in the sidebar",
+      "why is the schedule button greyed out",
+      "what does polaris not understand my time mean",
+      "how to edit a saved scheduled prompt"
     ]
   },
   "time-rules-and-time-zones": {
@@ -48,29 +48,29 @@
     ]
   },
   "missed-and-skipped-firings": {
-    "hash": "5a958c99a8337f58",
+    "hash": "568a988dc9f1b213",
     "questions": [
-      "my laptop slept through the scheduled time",
-      "what happens if the computer is asleep at the set time",
-      "why did my schedule skip a run",
-      "will missed runs pile up and all start at once",
-      "schedule paused by itself",
-      "what if the previous run is still going",
-      "does polaris wake my mac for a schedule",
-      "scheduled session was archived"
+      "my scheduled message didn't run while laptop was asleep",
+      "will a missed schedule run later",
+      "why did my schedule pause itself",
+      "scheduled run skipped because previous one still running",
+      "what happens to a schedule when i delete the workspace",
+      "schedule says interrupted what does that mean",
+      "will the agent get the same scheduled message twice after restart",
+      "does the computer wake up to run a schedule"
     ]
   },
   "agents-and-the-schedule-grant": {
-    "hash": "170251c813313106",
+    "hash": "0a1b79704d741f5a",
     "questions": [
-      "let my agent schedule things",
-      "agent refused to make a schedule not granted",
-      "what can a scheduled agent run do without asking me",
-      "how many schedules can an agent have",
-      "revoked permission but the schedule still exists",
-      "can an agent see my other schedules",
-      "why not use claude code's own cron tool",
-      "change the limit on agent schedules"
+      "can an agent set up its own reminders",
+      "let claude schedule things for itself",
+      "agent can't create a schedule permission denied",
+      "limit on how many schedules an agent can make",
+      "what is the E-SCHEDULE-LIMIT error",
+      "why was my agent's scheduled message refused",
+      "claude code cron tool vs polaris schedule",
+      "change permission mode and scheduled message stopped working"
     ]
   },
   "the-two-mcp-tools": {
@@ -87,27 +87,28 @@
     ]
   },
   "schedules": {
-    "hash": "5c5546e9babf80f5",
+    "hash": "a38f554978ebf936",
     "questions": [
-      "list my agent's schedules",
-      "see what an agent has scheduled",
-      "is there a read-only tool for schedules",
-      "what are short ids like s3",
-      "see the next and last run of a schedule",
-      "does listing schedules ask for approval"
+      "how does an agent list its scheduled tasks",
+      "see all paused schedules",
+      "show full message of a schedule by id",
+      "tool to read schedules without changing them",
+      "page through a long list of schedules",
+      "what is the schedules tool input",
+      "filter schedules by active or done"
     ]
   },
   "schedule": {
-    "hash": "edb8531298e914e1",
+    "hash": "78e5d9f00759ecb9",
     "questions": [
-      "what does the schedule tool return",
-      "how do i make a repeating schedule as an agent",
-      "relative time like in 2h",
-      "does the agent pick the workspace and model",
-      "e-schedule-limit",
-      "e-not-granted when scheduling",
-      "retry schedule creation without a duplicate",
-      "where does a one-off run by default"
+      "how does an agent cancel a scheduled task",
+      "create a cron schedule with the mcp tool",
+      "run a schedule right now for testing",
+      "schedule tool example json",
+      "what does E-SCHEDULE-RUN mean",
+      "retry schedule without making a duplicate",
+      "pause and resume a schedule from an agent",
+      "in 2h relative time for a one-off message"
     ]
   }
 }
