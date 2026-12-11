@@ -11,6 +11,7 @@ import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { forkPage, forkPicks } from "./forkSourceView.ts";
+import { clearStarting, isStarting } from "../starting.ts";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { hostModel, hostView } from "../../../routes/fixtures.testing.ts";
@@ -28,6 +29,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   forkPicks.clear();
+  clearStarting();
 });
 
 const MODES: ReadonlyArray<PermissionMode> = ["supervised", "auto-edits", "auto"];
@@ -252,6 +254,8 @@ test("a fork whose prompt lands clears the page's draft and opens the fork", asy
 
   expect(sent).toEqual(["ForkSession", "SendTurn"]);
   expect(page.started).toHaveLength(1);
+  // Opened before the Host's list folds it: it loads rather than reading as gone.
+  expect(isStarting(page.hostKey, page.started[0] ?? "")).toBe(true);
 
   const draft = render(<DraftOf at={uiKey(page.hostKey, "new:app")} />);
 

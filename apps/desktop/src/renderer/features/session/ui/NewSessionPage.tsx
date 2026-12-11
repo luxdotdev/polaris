@@ -52,6 +52,7 @@ import { DraftComposer } from "./DraftComposer.tsx";
 import { useComposerCommands } from "./useComposerCommands.ts";
 import { ForkSource, type ForkSourceValue } from "./ForkSource.tsx";
 import { forkPage, forkPicks } from "./forkSourceView.ts";
+import { markStarting } from "../starting.ts";
 import { PermissionChip, WhereLine } from "./placement.tsx";
 import { HostMenu, WorkspaceMenu } from "./whereMenus.tsx";
 import { harnessOfView, HarnessView, harnessViewOf } from "./newSessionHarness.ts";
@@ -511,6 +512,7 @@ export const NewSessionPage = ({
         docsNotice: null,
       }));
       setSessionId(newSessionId());
+      markStarting(hostKey, sessionId);
       onStarted(sessionId);
     });
   };

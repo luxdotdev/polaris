@@ -48,6 +48,7 @@ import { SessionComposer } from "./SessionComposer.tsx";
 import { useShareEndedNotice, useSharedRole } from "../../sharing/index.ts";
 import { SessionHeader } from "./SessionHeader.tsx";
 import { IntentView, intentViewOf, placeholderText, slotNotice } from "./intentView.ts";
+import { isStarting, markStarting, settleStarting } from "../starting.ts";
 import { Transcript } from "./Transcript.tsx";
 import { useSessionChrome } from "../chrome.ts";
 import { EditorPlaceProvider } from "../../editor-links/index.ts";
@@ -91,17 +92,36 @@ const forkFrom = (
 
 const forkAction = (canFork: boolean, start: (turnId: string) => void) => (canFork ? start : null);
 
-/** Whether the Host's current session list has this session (a shared Host's isn't ours to read). */
-const useListed = (hostKey: string, sessionId: SessionId): "yes" | "no" | "unknown" =>
-  useApp((s) => {
+/**
+ * Whether the Host's current session list has this session (a shared Host's isn't ours to read);
+ * one this app just started is unknown, not gone, until the list folds it.
+ */
+const useListed = (hostKey: string, sessionId: SessionId): "yes" | "no" | "unknown" => {
+  const listed = useApp((s) => {
     const model = s.hostModels[hostKey];
 
     if (model === undefined || !model.synchronized || model.fromCache) return "unknown";
 
     if (!s.hosts.some((h) => h.key === hostKey)) return "unknown";
 
-    return model.sessions.has(sessionId) ? "yes" : "no";
+    if (model.sessions.has(sessionId)) return "yes";
+
+    return isStarting(hostKey, sessionId) ? "unknown" : "no";
   });
+
+  useEffect(() => {
+    if (listed === "yes") settleStarting(hostKey, sessionId);
+  }, [listed, hostKey, sessionId]);
+
+  return listed;
+};
+
+/** Why there's no composer under the conversation. */
+const SlotNotice = ({ testId, view }: { readonly testId: string; readonly view: IntentView }) => (
+  <p className="px-panel text-caption text-text-subtle pb-3" data-testid={testId}>
+    {slotNotice(view)}
+  </p>
+);
 
 const Placeholder = ({ children }: { readonly children: string }) => (
   <section className="text-body text-text-subtle grid flex-1 place-items-center">
@@ -112,7 +132,12 @@ const Placeholder = ({ children }: { readonly children: string }) => (
 export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   const { selectSession } = useShellActions();
   // A Fork opens once it exists; the shell owns selection.
-  const onOpenSession = (id: SessionId) => selectSession({ hostKey, sessionId: id });
+
+  const onOpenSession = (id: SessionId) => {
+    markStarting(hostKey, id);
+    selectSession({ hostKey, sessionId: id });
+  };
+
   const model = useSession(hostKey, sessionId);
   const key = uiKey(hostKey, sessionId);
   const ui = useSessionUi(key);
@@ -178,6 +203,10 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
 
   const forkAbility = forkAbilityOf({
     loaded: session !== null,
+    gone:
+      IntentView.$is("Away")(view) || IntentView.$is("Missing")(view)
+        ? placeholderText(view)
+        : null,
     harness: forkHarness,
     rawHarness: session?.harness ?? "",
     finished: lastDone !== undefined,
@@ -209,7 +238,6 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
 
   if (session === null || placeholder !== null)
     return <Placeholder>{placeholder ?? "Loading the session…"}</Placeholder>;
-  const notice = slotNotice(view);
   const harness: Harness | null = forkHarness;
   const lastTurn = model.turns.at(-1)?.turn ?? null;
 
@@ -329,31 +357,31 @@ export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
         <div className="px-panel empty:hidden">
           <SendComments hostKey={hostKey} sessionId={sessionId} />
         </div>
-        {notice === null ? null : (
-          <p
-            className="px-panel text-caption text-text-subtle pb-3"
-            data-testid={IntentView.$is("ShareEnded")(view) ? "share-ended" : "composer-notice"}
-          >
-            {notice}
-          </p>
-        )}
-        {IntentView.$is("Composer")(view) ? (
-          <>
-            <div className="px-panel pb-gap empty:hidden">
-              <TelemetryNotice />
-            </div>
-            <SessionComposer
-              hostKey={hostKey}
-              uiKey={key}
-              harness={view.harness}
-              session={session}
-              model={model}
-              branch={branch}
-              onOpenSession={onOpenSession}
-              outbox={outbox}
-            />
-          </>
-        ) : null}
+        {IntentView.$match(view, {
+          Loading: () => null,
+          Away: () => null,
+          Missing: () => null,
+          CommentsOnly: () => null,
+          ShareEnded: () => <SlotNotice testId="share-ended" view={view} />,
+          UnknownHarness: () => <SlotNotice testId="composer-notice" view={view} />,
+          Composer: ({ harness: running }) => (
+            <>
+              <div className="px-panel pb-gap empty:hidden">
+                <TelemetryNotice />
+              </div>
+              <SessionComposer
+                hostKey={hostKey}
+                uiKey={key}
+                harness={running}
+                session={session}
+                model={model}
+                branch={branch}
+                onOpenSession={onOpenSession}
+                outbox={outbox}
+              />
+            </>
+          ),
+        })}
         <ForkDialog
           hostKey={hostKey}
           target={forking}
