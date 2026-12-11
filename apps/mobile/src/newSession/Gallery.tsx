@@ -1,6 +1,6 @@
 /**
  * A development screen of a new session's states from fixtures, for screenshots: launch a
- * development build with `-polarisDevNewSession <ao|aq|ar|as>` (and `-polarisDevTheme`,
+ * development build with `-polarisDevNewSession <ao|aq|ar|as|failed>` (and `-polarisDevTheme`,
  * `-polarisDevData worst` for break-ui's hosts, or `muse-install` / `muse-update` for Muse setup).
  */
 import {
@@ -27,7 +27,7 @@ import type { SheetHost } from "./model.ts";
 import { NewSessionScreen } from "./NewSessionScreen.tsx";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
 
-const GalleryState = Schema.Literals(["ao", "aq", "ar", "as"]);
+const GalleryState = Schema.Literals(["ao", "aq", "ar", "as", "failed"]);
 
 type GalleryState = typeof GalleryState.Type;
 
@@ -185,6 +185,7 @@ const HOSTS: Readonly<Record<GalleryState, ReadonlyArray<SheetHost>>> = {
   // The Pi was the last used: it opens there, with nothing ready on it.
   ar: [{ ...STUDIO, sessions: [used("polaris", 9)] }, RPI],
   as: [],
+  failed: [STUDIO, RPI],
 };
 
 const availability = (
@@ -219,7 +220,9 @@ const NONE = HostHarnesses.make({
 
 const api = (state: GalleryState): NewSessionApi => ({
   availability: (hostId) =>
-    Promise.resolve(state === "ar" && hostId === "rpi" ? (museSetup(state) ?? NONE) : READY),
+    state === "failed"
+      ? Promise.reject(new Error("The host didn't answer in 10 s"))
+      : Promise.resolve(state === "ar" && hostId === "rpi" ? (museSetup(state) ?? NONE) : READY),
   models: (_, harness) =>
     Promise.resolve(
       HarnessModels.make({
