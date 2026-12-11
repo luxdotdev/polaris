@@ -2,8 +2,7 @@
  * A bench Turn's calls to the Polaris MCP, as Claude Code makes them: over HTTP to the URL its
  * attachment names, so the call runs the real tool, its Grant Approval and its refusals.
  */
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { type TurnId, TurnItem } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
@@ -21,6 +20,12 @@ const failed = (text: string) => ({ isError: true, content: [{ type: "text", tex
 type ToolResult = Awaited<ReturnType<Client["callTool"]>> | ReturnType<typeof failed>;
 
 const callOver = async (url: string, call: BenchMcpCall): Promise<ToolResult> => {
+  // Loaded on the first call, so a bench Turn without MCP calls never pays for the SDK client.
+  const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([
+    import("@modelcontextprotocol/sdk/client/index.js"),
+    import("@modelcontextprotocol/sdk/client/streamableHttp.js"),
+  ]);
+
   const client = new Client({ name: "polaris-bench", version: "1" });
 
   try {
