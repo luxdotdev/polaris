@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MAX_DRAFT_LENGTH, type SelfSpan } from "@polaris/protocol";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { type ReactNode, useLayoutEffect } from "react";
+import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { createCommandRegistry } from "../../../routes/commands.ts";
 import { createNavigation } from "../../../routes/navigation.ts";
@@ -75,7 +76,18 @@ const tab: Extract<DataTab, { kind: "table" }> = {
 
 afterEach(() => updateDraft(at.hostKey, at.sessionId, () => ""));
 
+/** The api the mounted tab reads through; `swapApi` hands it a new one, as a reconnect does. */
+const apis = createStore<{ api: DataApi }>(() => ({ api: fixtureDataApi() }));
+
+const swapApi = (api: DataApi) => act(() => apis.setState({ api }));
+
+const Layer = ({ children }: { readonly children: ReactNode }) => (
+  <DataLayer api={useStore(apis, (s) => s.api)}>{children}</DataLayer>
+);
+
 const mount = (api: DataApi = fixtureDataApi(), shown = tab) => {
+  apis.setState({ api });
+
   const store = createStore<AppState>(() => ({ ...initialState, density: "calm" }));
   const commands = createCommandRegistry({ platform: "mac" });
 
@@ -93,9 +105,9 @@ const mount = (api: DataApi = fixtureDataApi(), shown = tab) => {
       }}
     >
       <TooltipProvider>
-        <DataLayer api={api}>
+        <Layer>
           <TableTabBody at={at} tab={shown} />
-        </DataLayer>
+        </Layer>
         <Toaster />
       </TooltipProvider>
     </AppProvider>
@@ -515,4 +527,20 @@ test("switching to another Table tab never shows a row of the previous table, no
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.filter((count) => count > 0)).toEqual([]);
   expect(document.querySelectorAll("[data-row]").length).toBeGreaterThan(0);
+});
+
+test("rows read again on the same filter close the inspector, which held a row of the old read", async () => {
+  mount();
+  await waitFor(() => expect(footer()).toContain(`${FIXTURE_INVOICES.length} rows`));
+  const first = document.querySelector<HTMLElement>('[data-row="0"] [data-col="1"]');
+
+  if (first === null) throw new Error("no first cell");
+  fireEvent.mouseDown(first, { button: 0 });
+  fireEvent.keyDown(screen.getByTestId("data-grid"), { key: " " });
+  expect(screen.queryByTestId("data-cell-inspector")).not.toBeNull();
+
+  swapApi(fixtureDataApi());
+  await waitFor(() => expect(footer()).toContain(`${FIXTURE_INVOICES.length} rows`));
+
+  expect(screen.queryByTestId("data-cell-inspector")).toBeNull();
 });

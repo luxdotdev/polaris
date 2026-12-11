@@ -181,7 +181,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
     };
   }, [key, detail, engine, tab.sourceId, tab.ref, where]);
 
-  const { pages, more, retry } = usePages(at, request, load.trace);
+  const { pages, more, retry, read } = usePages(at, request, load.trace);
 
   const describeError = unread ?? (described.status === "failed" ? described.error.message : null);
 
@@ -268,7 +268,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
       source={tab.sourceId}
       from={where === "" ? tab.table : `${tab.table} where ${where}`}
       columns={columns}
-      subject={key}
+      subject={`${key}\u0000${read}`}
       pages={pages}
       footer={footer}
       onRetry={retry}
