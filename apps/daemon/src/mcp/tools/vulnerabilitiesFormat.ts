@@ -2,6 +2,8 @@
 import {
   checkFix,
   DISMISSAL_REASON_LABELS,
+  DismissedBy,
+  dismissedBy,
   EvidenceAttachment,
   type FixCheck,
   rankVulnerabilities,
@@ -63,10 +65,12 @@ export const dismissalLine = (v: Vulnerability) => {
   if (v.dismissal === null) return null;
   const note = v.dismissal.note === null ? "" : `: ${v.dismissal.note}`;
 
-  const by =
-    v.dismissal.imported === null
-      ? "the user"
-      : `the user's import of a ${v.dismissal.imported.tool} suppression`;
+  const by = DismissedBy.$match(dismissedBy(v.dismissal), {
+    User: () => "the user",
+    Import: ({ imported }) => `the user's import of a ${imported.tool} suppression`,
+    Lead: ({ lead }) =>
+      `the Lead of ${lead.lead.constellationId} (${runner(lead.lead)}), not the user`,
+  });
 
   return `Dismissed by ${by} as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}${note}`;
 };
@@ -163,12 +167,20 @@ export const detail = (v: Vulnerability): ReadonlyArray<string> => [
 ];
 
 /** Ranked one-liners, at most `limit`, saying how many were left out. */
-export const listing = (vulnerabilities: ReadonlyArray<Vulnerability>, limit: number) => {
+export const listing = (
+  vulnerabilities: ReadonlyArray<Vulnerability>,
+  limit: number,
+  bookOf: (v: Vulnerability) => string | null = () => null
+) => {
   const ranked = rankVulnerabilities(vulnerabilities);
   const left = ranked.length - limit;
 
   return [
-    ...ranked.slice(0, limit).map(oneLine),
+    ...ranked.slice(0, limit).map((v) => {
+      const book = bookOf(v);
+
+      return book === null ? oneLine(v) : `${oneLine(v)} · in ${book}`;
+    }),
     ...(left > 0 ? [`… and ${left} more; narrow with status or path, or raise limit.`] : []),
   ];
 };

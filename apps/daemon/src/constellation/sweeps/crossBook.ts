@@ -1,10 +1,11 @@
 /**
  * Whether an Agent Session may read another checkout's book (ADR 0146), and which Sweeps such a
- * read leaves out. Stub: ENG-1416's agent tools fill it in.
+ * read leaves out. Fails closed: a session this Host does not hold is confined.
  */
 import type { SessionId, Sweep } from "@polaris/protocol";
 import { Data } from "effect";
 import type { ReadModel } from "../../store/model.ts";
+import { pairedSweeps, pairingVisibility } from "./visibility.ts";
 
 export type CrossBookAccess = Data.TaggedEnum<{
   /** A paired-Sweep worker of a running Round, or a Subagent under one: its own view only. */
@@ -15,6 +16,20 @@ export type CrossBookAccess = Data.TaggedEnum<{
 
 export const CrossBookAccess = Data.taggedEnum<CrossBookAccess>();
 
-/** Confined until it is implemented: a stub must never open a sibling's work. */
-export const crossBookAccess = (_model: ReadModel, _sessionId: SessionId): CrossBookAccess =>
-  CrossBookAccess.Confined();
+/** A pair of a running review Task: it works alone until the review settles (ADR 0123). */
+const pairing = (model: ReadModel, sessionId: SessionId) =>
+  pairingVisibility(model.constellations, sessionId).sides.length > 0;
+
+export const crossBookAccess = (model: ReadModel, sessionId: SessionId): CrossBookAccess => {
+  const session = model.sessions.get(sessionId)?.session;
+
+  if (session === undefined || pairing(model, sessionId)) return CrossBookAccess.Confined();
+  const parent = session.subagent?.parentSessionId;
+
+  // A Subagent reads with its parent's confinement; one whose parent is gone is confined.
+  if (parent !== undefined && (!model.sessions.has(parent) || pairing(model, parent)))
+    return CrossBookAccess.Confined();
+  const { running } = pairedSweeps(model.constellations, null);
+
+  return CrossBookAccess.Open({ held: running });
+};
