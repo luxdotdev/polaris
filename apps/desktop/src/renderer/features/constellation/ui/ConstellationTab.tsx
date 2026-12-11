@@ -49,6 +49,7 @@ import {
   useViewConstellation,
 } from "../state.ts";
 import { progressShown, railMarks, TabBody, tabBodyOf } from "../model/tabBody.ts";
+import { focusedRowKey, focusedTaskId } from "../model/focusView.ts";
 import { ConstellationMark } from "./glyphs.tsx";
 import { laneStyle } from "./lane.tsx";
 import { Filters, Header, KeyHints, type RowKeys } from "./header.tsx";
@@ -68,13 +69,6 @@ export interface ConstellationTabProps {
 }
 
 const ESTIMATE = 30;
-
-/** The row the Intent column shows. */
-const focusKey = ({ focus }: LeadUi) => {
-  if (focus === null) return null;
-
-  return focus.kind === "task" ? `task:${focus.taskId}` : `handover:${focus.revision}`;
-};
 
 const MESSAGE_LEAD: RowKeys = [["m", "message lead"]];
 
@@ -384,7 +378,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
   const strip = useMemo(() => segments(rail.tasks), [rail]);
   const { rows } = rail;
   const step = railStep(rail.depth);
-  const marks = railMarks(ui.selected, focusKey(ui));
+  const marks = railMarks(ui.selected, focusedRowKey(ui.focus, c.id));
 
   const body = bodyOf(record, ui, rows.length);
   const card = TabBody.$is("Rail")(body) && body.card;
@@ -598,7 +592,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         loops={(c.loops ?? []).length > 0}
         enter={allowed.lead ? "focus" : "logbook"}
         last={
-          allowed.lead && ui.focus?.kind === "task"
+          allowed.lead && focusedTaskId(ui.focus, c.id) !== null
             ? MESSAGE_LEAD
             : lastHint(
                 rows.find((r) => r.key === ui.selected),

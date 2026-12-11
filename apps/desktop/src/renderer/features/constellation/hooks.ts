@@ -28,6 +28,7 @@ import {
   shownOf,
 } from "./model/index.ts";
 import type { MessageAuthority } from "@polaris/protocol";
+import { focusedTaskId } from "./model/focusView.ts";
 import { draftAbout, type Focus, leadKey, patchLeadUi, useLeadUi, useSignals } from "./state.ts";
 
 const NONE: ReadonlyArray<ConstellationRecord> = [];
@@ -354,9 +355,9 @@ const leadFactsOf = (state: AppState, hostId: string, sessionId: string) => {
 
 /** The Task the Lead's Intent column has focused, for the sidebar's selected worker row. */
 export const useFocusedTask = (hostKey: string, leadSessionId: string): string | null => {
-  const focus = useLeadUi(leadKey(hostKey, leadSessionId)).focus;
+  const ui = useLeadUi(leadKey(hostKey, leadSessionId));
 
-  return focus?.kind === "task" ? focus.taskId : null;
+  return focusedTaskId(ui.focus, ui.viewing);
 };
 
 export interface FocusTarget {
@@ -367,10 +368,12 @@ export interface FocusTarget {
 }
 
 const setFocus = ({ hostKey, leadSessionId }: FocusTarget, focus: Focus | null) =>
-  patchLeadUi(leadKey(hostKey, leadSessionId), (ui) => ({
-    focus,
-    selected: focus?.kind === "task" ? `task:${focus.taskId}` : ui.selected,
-  }));
+  patchLeadUi(leadKey(hostKey, leadSessionId), (ui) => {
+    // Selection follows a focus on the Constellation shown, never one set on another.
+    const taskId = focusedTaskId(focus, ui.viewing);
+
+    return { focus, selected: taskId === null ? ui.selected : `task:${taskId}` };
+  });
 
 const focusOn = (target: FocusTarget, focus: Focus): Focus =>
   target.constellationId === undefined
