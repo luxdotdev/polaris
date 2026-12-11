@@ -7,6 +7,7 @@ import {
   ExtensionDaemonRpcs,
   GRANT_KINDS,
   NotGranted,
+  PAIRING_REFUSED_GRANTS,
   SessionId,
 } from "@polaris/protocol";
 import { Effect, Match, Predicate, Redacted, Schema, Stream } from "effect";
@@ -20,6 +21,9 @@ import { startServer } from "../transport/server.ts";
 import { pbtRuns, pbtSeed, pbtTimeout } from "./pbt.ts";
 import { scopedTempDir } from "../platform/tempDir.testing.ts";
 import { TEST_USER_KEY } from "../transport/userAccess.testing.ts";
+
+// A Pairing never holds `schedule`; asking for it fails the schema.
+const PAIRABLE = GRANT_KINDS.filter((kind) => !PAIRING_REFUSED_GRANTS.includes(kind));
 
 const runs = pbtRuns(20);
 
@@ -211,7 +215,7 @@ test(
   async () => {
     await fc.assert(
       fc.asyncProperty(
-        fc.array(fc.subarray([...GRANT_KINDS]), { minLength: 2, maxLength: 2 }),
+        fc.array(fc.subarray(PAIRABLE), { minLength: 2, maxLength: 2 }),
         fc.array(step, { minLength: 15, maxLength: 30 }),
         (grants, steps) =>
           Effect.runPromise(
