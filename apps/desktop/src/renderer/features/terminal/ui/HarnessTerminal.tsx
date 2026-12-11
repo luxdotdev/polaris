@@ -32,7 +32,8 @@ const INITIAL = { cols: 100, rows: 16 };
 
 export const WAITING_FOR_HOST = "Waiting for the Host to connect…";
 
-export const HOST_LOST = "The Host disconnected, so the command stopped.";
+/** Never says the command stopped: its close reaches the Host only once it reconnects (V-343). */
+export const HOST_LOST = "The Host disconnected during this sign-in.";
 
 /** What each phase shows; a Record over the phases, so a new one must be added here. */
 const SHOWS: Record<
@@ -99,6 +100,7 @@ export const HarnessTerminalView = ({
   );
 };
 
+/** Main sends a close the Host can't take now once it reconnects (`main/ipc/terminalClose.ts`). */
 const close = (hostKey: string, terminalId: TerminalId) =>
   void polaris().request("terminal.close", { hostKey, terminalId });
 
@@ -167,17 +169,32 @@ const useOpen = (
   }, [key, hostKey, connected, argv, run]);
 };
 
+/** Whether focus is still where the click left it: nothing else took it while the run opened. */
+const focusStayed = (atClick: Element | null) => {
+  const now = document.activeElement;
+
+  return now === null || now === document.body || now === atClick;
+};
+
 export const HarnessTerminal = ({ hostKey, argv, onExit, onClose }: HarnessTerminalProps) => {
   const homeDir = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.host?.homeDir);
   const command = argv.join("\u0000");
   // Each mount, Host and command is its own run: a new one never inherits an old terminal.
   const key = `${useId()}\u0000${hostKey}\u0000${command}`;
   const run = useHarnessRun(key);
+  const mounted = useRef(false);
+  // What had focus when the user's click started this run: the open takes focus only from it.
+  const atClick = useRef<Element | null>(null);
 
   useOpen(key, hostKey, homeDir, command, onExit);
 
   useLayoutEffect(() => {
-    stepHarnessRun(key, { type: homeDir === undefined ? "away" : "home" });
+    // Mounting is the Sign in click; a Host that connects later is not one.
+    const clicked = !mounted.current;
+    mounted.current = true;
+
+    if (clicked) atClick.current = document.activeElement;
+    stepHarnessRun(key, homeDir === undefined ? { type: "away" } : { type: "home", clicked });
   }, [key, homeDir]);
 
   useEffect(() => {
@@ -189,9 +206,17 @@ export const HarnessTerminal = ({ hostKey, argv, onExit, onClose }: HarnessTermi
       run={run}
       argv={argv}
       surface={(terminalId) => (
-        <TerminalSurface key={terminalId} hostKey={hostKey} terminalId={terminalId} autoFocus />
+        <TerminalSurface
+          key={terminalId}
+          hostKey={hostKey}
+          terminalId={terminalId}
+          autoFocus={() => harnessRun(key).context.clicked && focusStayed(atClick.current)}
+        />
       )}
-      onRunAgain={() => stepHarnessRun(key, { type: "runAgain" })}
+      onRunAgain={() => {
+        atClick.current = document.activeElement;
+        stepHarnessRun(key, { type: "runAgain" });
+      }}
       onClose={onClose}
     />
   );

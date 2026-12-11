@@ -137,10 +137,61 @@ test("14-12: a Host that goes away mid-run stops it, and coming back never runs 
 
   expect(fake.sent("terminal.open")).toHaveLength(1);
   expect(frame().textContent).toContain("The Host disconnected");
+  expect(frame().textContent).not.toContain("stopped");
 });
 
 test("14-12: the terminal's output is marked sensitive", async () => {
   await mount(true);
 
   expect(surface()?.closest("[data-sensitive]")).not.toBeNull();
+});
+
+/** Waits until the surface's xterm has mounted, which is when it would take focus. */
+const xtermMounted = async () => {
+  for (let waited = 0; waited < 2000; waited += 10) {
+    if (surface()?.querySelector("textarea") != null) return;
+
+    await act(async () => Bun.sleep(10));
+  }
+
+  throw new Error("the terminal never mounted");
+};
+
+const focusedInTerminal = () => surface()?.contains(document.activeElement) === true;
+
+test("V-344: a terminal its Sign in click opened takes focus", async () => {
+  await mount(true);
+  await xtermMounted();
+
+  expect(focusedInTerminal()).toBeTrue();
+});
+
+test("V-344: a waiting run whose Host connects later opens without taking focus", async () => {
+  const { store } = await mount(false);
+
+  await setHome(store, true);
+  await xtermMounted();
+
+  expect(focusedInTerminal()).toBeFalse();
+});
+
+test("V-344: a slow Host's terminal never takes focus from a field the user moved to meanwhile", async () => {
+  let answer: () => void = () => undefined;
+
+  fake.answer(
+    "terminal.open",
+    () =>
+      new Promise((resolve) => {
+        answer = () => resolve({ ok: true, value: { terminalId: P.TerminalId.make("t1") } });
+      })
+  );
+  await mount(true);
+  const other = document.body.appendChild(document.createElement("input"));
+
+  other.focus();
+  await act(async () => answer());
+  await xtermMounted();
+
+  expect(document.activeElement).toBe(other);
+  other.remove();
 });

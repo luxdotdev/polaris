@@ -14,7 +14,8 @@ const T1 = TerminalId.make("t1");
 const T2 = TerminalId.make("t2");
 
 const EVENTS = [
-  { type: "home" },
+  { type: "home", clicked: true },
+  { type: "home", clicked: false },
   { type: "away" },
   { type: "opened", run: 1, terminalId: T1 },
   { type: "opened", run: 2, terminalId: T2 },
@@ -62,6 +63,17 @@ test("a command runs again only on a click or the first time the Host is there",
       event.type === "runAgain" || (event.type === "home" && state.context.run === 0)
     ).toBeTrue();
   }
+});
+
+test("V-344: a run may take focus only when the user's click started it", () => {
+  for (const { state, event, nextState } of walk.edges) {
+    if (!nextState.context.clicked || state.context.clicked) continue;
+
+    expect(event.type === "runAgain" || (event.type === "home" && event.clicked)).toBeTrue();
+  }
+
+  for (const state of walk.states)
+    if (state.value === "waiting") expect(state.context.clicked).toBeFalse();
 });
 
 test("the exit is reported once, when the live run's own terminal exits", () => {

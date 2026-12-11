@@ -17,18 +17,22 @@ interface Context {
   readonly terminalId: TerminalId | null;
   /** How the run ended, in words, beside Run again. */
   readonly ended: string | null;
+  /** The user's click started this run, so its terminal may take focus when it opens (V-344). */
+  readonly clicked: boolean;
 }
 
-const START: Context = { run: 0, terminalId: null, ended: null };
+const START: Context = { run: 0, terminalId: null, ended: null, clicked: false };
 
-const next = ({ context }: { readonly context: Context }) => ({
+const start = (context: Context, clicked: boolean) => ({
   target: "opening" as const,
-  context: { run: context.run + 1, terminalId: null, ended: null },
+  context: { run: context.run + 1, terminalId: null, ended: null, clicked },
 });
+
+const next = ({ context }: { readonly context: Context }) => start(context, true);
 
 const away = ({ context }: { readonly context: Context }) => ({
   target: "waiting" as const,
-  context: { ...context, terminalId: null, ended: null },
+  context: { ...context, terminalId: null, ended: null, clicked: false },
 });
 
 export const harnessRunMachine = createMachine({
@@ -36,8 +40,8 @@ export const harnessRunMachine = createMachine({
   schemas: {
     context: types<Context>(),
     events: {
-      /** The Host is connected with its home known. */
-      home: types<Record<string, never>>(),
+      /** The Host is connected with its home known; `clicked` when that is at the opening click. */
+      home: types<{ readonly clicked: boolean }>(),
       /** The Host went away: its terminal is closed. */
       away: types<Record<string, never>>(),
       opened: types<{ readonly run: number; readonly terminalId: TerminalId }>(),
@@ -56,9 +60,9 @@ export const harnessRunMachine = createMachine({
     // A run cut off by the Host going away waits for a click, never runs again by itself.
     waiting: {
       on: {
-        home: ({ context }) =>
+        home: ({ context, event }) =>
           context.run === 0
-            ? next({ context })
+            ? start(context, event.clicked)
             : { target: "lost" as const, context: { ...context, terminalId: null } },
       },
     },

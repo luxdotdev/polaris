@@ -138,11 +138,15 @@ export const AddPolarisAccount = ({
   readonly view: PolarisAccountsView;
   readonly phase: AddAccountPhase;
 }) => {
-  const [own, setOwn] = useState(false);
+  const [chosenOwn, setOwn] = useState(false);
   const [draft, setDraft] = useState("");
   const locked = flowRunning(phase);
-  const server = own ? draft.trim() : undefined;
-  const ready = !own || draft.trim() !== "";
+  // A running sign-in's server, never the card's choice, is shown and restarted on (V-345).
+  const running = view.signIn?.server ?? null;
+  const own = running === null ? chosenOwn : running !== POLARIS_CLOUD_ACCOUNTS_URL;
+  const address = running ?? draft;
+  const server = own ? address.trim() : undefined;
+  const ready = !own || address.trim() !== "";
 
   // A code that failed may be replaced; a sign-in still running may only be cancelled.
   const canStart =
@@ -228,7 +232,7 @@ export const AddPolarisAccount = ({
             <Input
               aria-label="Account server URL"
               placeholder="https://auth.example.com"
-              value={draft}
+              value={address}
               disabled={locked}
               autoFocus
               onChange={(event) => setDraft(event.target.value)}

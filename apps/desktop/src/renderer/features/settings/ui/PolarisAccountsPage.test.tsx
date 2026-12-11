@@ -294,3 +294,30 @@ test("13-4: the device code is marked sensitive", () => {
 
   expect(screen.getByTestId("polaris-account-code").closest("[data-sensitive]")).not.toBeNull();
 });
+
+test("V-345: a sign-in found running on reopening shows its own server, and a new code starts there", () => {
+  const OWN = "https://auth.example.test";
+
+  // The page reopens from the feed: the card holds no choice of its own.
+  mount(
+    view({
+      signIn: {
+        ...device("The code expired"),
+        server: OWN,
+        verificationUri: `${OWN}/device?user_code=WDJB-MJHT`,
+      },
+    })
+  );
+
+  expect(
+    screen.getByRole("radio", { name: /Use your own server/ }).getAttribute("aria-checked")
+  ).toBe("true");
+  expect(screen.getByRole("radio", { name: /Polaris Cloud/ }).getAttribute("aria-checked")).toBe(
+    "false"
+  );
+  expect(screen.getByLabelText<HTMLInputElement>("Account server URL").value).toBe(OWN);
+
+  press("Use a code instead");
+
+  expect(fake.sent("accounts.signIn.device")).toEqual([{ server: OWN }]);
+});

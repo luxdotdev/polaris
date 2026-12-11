@@ -34,6 +34,8 @@ export interface TerminalDockProps {
   readonly tuckable?: boolean;
 }
 
+const always = () => true;
+
 export const toggleHint = () => shortcutLabel(TERMINAL_TOGGLE);
 
 const useWorkspace = (hostKey: string, workspaceId: string) =>
@@ -228,7 +230,7 @@ export const OpenDrawer = ({
           tab={tab}
           terminalId={tab.terminalId}
         >
-          <TerminalSurface hostKey={place.hostKey} terminalId={tab.terminalId} autoFocus />
+          <TerminalSurface hostKey={place.hostKey} terminalId={tab.terminalId} autoFocus={always} />
         </SurfaceMenu>
       )}
       {tab === undefined ? null : (
