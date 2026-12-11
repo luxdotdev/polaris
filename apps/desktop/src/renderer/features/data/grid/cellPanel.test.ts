@@ -67,8 +67,10 @@ test("the panel keeps what was opened with it: the inspector's note, the editor'
 
     CellPanel.$match(panel, {
       Grid: () => undefined,
-      Inspector: ({ note }) =>
-        expect(note).toBe(OpenPanel.$is("Inspecting")(input.open) ? input.open.note : undefined),
+      Inspector: ({ note }) => {
+        if (!OpenPanel.$is("Inspecting")(input.open)) throw new Error("an inspector nobody opened");
+        expect(note).toBe(input.open.note);
+      },
       Editor: ({ editable, typed }) => {
         if (!OpenPanel.$is("Editing")(input.open)) throw new Error("an editor nobody opened");
         expect([editable, typed]).toEqual([input.open.editable, input.open.typed]);

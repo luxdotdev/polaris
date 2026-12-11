@@ -40,12 +40,20 @@ export interface CloseStagedProps {
 const sameSession = (a: DataSessionKey, b: DataSessionKey) =>
   a.sessionId === b.sessionId && a.hostKey === b.hostKey;
 
+const conflictLead = (n: number) =>
+  `The database changed ${n === 1 ? "1 staged cell" : `${n} staged cells`} since you staged ${n === 1 ? "it" : "them"}: overwrite or drop ${n === 1 ? "it" : "each"} under the table to commit. `;
+
 /** What the commit made of the edits while the close waited, said before the question. */
 const leadOf = (view: Extract<CloseView, { _tag: "Discard" }>) => {
   if (view.failed !== null) return `The commit failed: ${commitCopy(view.failed, []).message}. `;
 
+  if (view.conflicts > 0) return conflictLead(view.conflicts);
+
   return view.committed === null ? "" : `Committed ${changesLabel(view.committed)}. `;
 };
+
+const uncommitted = (count: { readonly changes: number }) =>
+  count.changes === 1 ? "isn't committed" : "aren't committed";
 
 const Asking = ({ open, children }: { readonly open: boolean; readonly children: ReactNode }) => (
   <Dialog
@@ -65,7 +73,15 @@ export const CloseStaged = ({ at, tabs, titleOf }: CloseStagedProps) => {
   const edits = useTabEdits(at, tab?.id ?? "");
   const commit = commitStateOf(useCommitSnapshot(editsKey(at, tab?.id ?? "")));
   const { staged } = tab === undefined ? NO_EDITS : edits;
-  const view = closeOf({ asked: tab !== undefined, commit, staged: countStaged(staged) });
+  const conflicts = [...staged.cells.values()].filter((c) => c.conflict !== undefined).length;
+
+  const view = closeOf({
+    asked: tab !== undefined,
+    commit,
+    staged: countStaged(staged),
+    conflicts,
+  });
+
   const tabId = tab?.id;
   const closes = CloseView.$is("Close")(view);
   const { hostKey, sessionId } = at;
@@ -115,8 +131,8 @@ export const CloseStaged = ({ at, tabs, titleOf }: CloseStagedProps) => {
           <DialogHeader>
             <DialogTitle>Discard staged changes to {title}?</DialogTitle>
             <DialogDescription>
-              {`${leadOf(discard)}${changesLabel(discard.count)} aren't committed. `}Closing the tab
-              discards them.
+              {`${leadOf(discard)}${changesLabel(discard.count)} ${uncommitted(discard.count)}. `}
+              Closing the tab discards them.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

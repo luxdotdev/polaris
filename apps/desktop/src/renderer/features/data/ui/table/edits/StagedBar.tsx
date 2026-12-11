@@ -6,7 +6,6 @@
 import { Button, Kbd } from "@polaris/ui";
 import { commandShortcut } from "../../../../../../shared/keymap.ts";
 import { commitCopy } from "./commitCopy.ts";
-import type { CommitState } from "./commitFlow.ts";
 import { changesLabel, stagedLabel } from "./staged.ts";
 import { Footer } from "./views.ts";
 
@@ -84,16 +83,17 @@ export const StagedBar = ({ footer, onConnection, onDiscard, onCommit }: StagedB
     ),
   });
 
-/** A failed commit, above the footer: the code, what happened and what to do. */
+/** A failed commit, above the footer (`Footer.Staged.failed`): the code, what happened, what to do. */
 export const CommitError = ({
-  commit,
+  footer,
   keyNames,
 }: {
-  readonly commit: CommitState;
+  readonly footer: Footer;
   readonly keyNames: ReadonlyArray<string>;
 }) => {
-  if (commit.status !== "failed") return null;
-  const { error } = commit;
+  const error = Footer.$is("Staged")(footer) ? footer.failed : null;
+
+  if (error === null) return null;
   const copy = commitCopy(error, keyNames);
 
   return (

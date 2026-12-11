@@ -1,5 +1,6 @@
 import { walkMachine } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
+import { FIXTURE_SESSIONS } from "../../preview/fixtures.ts";
 import { dropTab } from "./edits/store.ts";
 import {
   clearDrafts,
@@ -57,7 +58,7 @@ test("esc puts back the filter the draft was typed over, a draft of only spaces 
 });
 
 test("closing a tab drops its draft, so a tab opened again under its id starts clean", () => {
-  const at = { hostKey: "local", sessionId: "s" };
+  const at = { hostKey: "local", sessionId: FIXTURE_SESSIONS.overdue.id };
   const key = draftKey(at, "t");
 
   typeDraft(key, "status = 'paid'", "");

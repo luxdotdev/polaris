@@ -10,6 +10,7 @@ import { openTable } from "../../../model/store.ts";
 import { fixtureDataApi } from "../../../preview/fixtureApi.ts";
 import { FIXTURE_INVOICES, FIXTURE_SOURCES } from "../../../preview/fixtures.ts";
 import { setTableView } from "../state.ts";
+import { undoEdit } from "./store.ts";
 import {
   at,
   editCell,
@@ -202,7 +203,7 @@ test("closing during a commit that leaves hidden rows staged says what was commi
   await land();
   await screen.findByTestId("data-close-discard");
   expect(screen.getByTestId("data-close-staged").textContent).toContain(
-    "Committed 1 change · 1 row. 1 change · 1 row aren't committed."
+    "Committed 1 change · 1 row. 1 change · 1 row isn't committed."
   );
 });
 
@@ -221,4 +222,62 @@ test("a close asked, then Data mode left, doesn't ask again when Data mode comes
   mount(api, tabOn("app"), "strip");
   await loaded();
   expect(screen.queryByTestId("data-close-staged")).toBeNull();
+});
+
+test("03-4: closing during a commit that hits a conflict names the conflict before asking to discard", async () => {
+  const { api, land } = held(async (input) => ({
+    ok: false,
+    error: {
+      code: "E-DATA-CONFLICT",
+      message: "Some staged cells changed",
+      fix: "Overwrite or drop each conflict.",
+      conflicts: input.edits.map((e) =>
+        DataEditConflict.cases.Changed.make({ key: e.key, column: e.column, value: "INV-0001" })
+      ),
+    },
+  }));
+
+  act(() => openTable("app", INVOICES, at));
+  mount(api, tabOn("app"), "strip");
+  await loaded();
+  editCell(0, 1, "INV-9999");
+  fireEvent.click(screen.getByTestId("data-commit"));
+  fireEvent.click(screen.getByLabelText("Close invoices"));
+  await screen.findByTestId("data-close-staged");
+
+  await land();
+  await screen.findByTestId("data-close-discard");
+  expect(screen.getByTestId("data-close-staged").textContent).toContain(
+    "The database changed 1 staged cell since you staged it: overwrite or drop it under the table to commit. 1 change · 1 row isn't committed."
+  );
+});
+
+test("03-4: a commit whose call to the Host rejects says so, and Discard and Commit work again", async () => {
+  const { api } = live(() => Promise.reject(new Error("IPC channel closed")));
+
+  mount(api);
+  await loaded();
+  editCell(0, 1, "INV-9999");
+  await commit();
+  expect(screen.getByTestId("data-commit-error").textContent).toContain(
+    "Polaris couldn't reach the Host: IPC channel closed"
+  );
+  expect(screen.getByTestId("data-discard").hasAttribute("disabled")).toBe(false);
+  expect(screen.getByTestId("data-commit").hasAttribute("disabled")).toBe(false);
+});
+
+test("03-4: a remote confirm closes when an undo leaves one row to send, and nothing is sent", async () => {
+  const { api, sent } = live();
+
+  mount(api, tabOn("ledger"));
+  await loaded();
+  editCell(0, 1, "INV-9998");
+  editCell(1, 1, "INV-9997");
+  fireEvent.click(screen.getByTestId("data-commit"));
+  await screen.findByTestId("data-confirm-commit");
+
+  act(() => undoEdit(at, tabOn("ledger").id));
+  await waitFor(() => expect(screen.queryByTestId("data-confirm-commit")).toBeNull());
+  expect(sent).toHaveLength(0);
+  expect(footer()).toContain("1 change staged");
 });
