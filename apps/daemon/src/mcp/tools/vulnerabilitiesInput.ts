@@ -6,7 +6,6 @@ import {
   type SessionId,
   Severity,
   VULNERABILITY_LIMITS,
-  VulnerabilityBookHandle,
   type VulnerabilityDraft,
   VulnerabilityEvidence,
   VulnerabilityId,
@@ -89,7 +88,8 @@ export const UpdateInput = Schema.Struct({
   ),
   proposeDismissal: Schema.optionalKey(
     Schema.Struct({ reason: DismissalReason, note: Text }).annotate({
-      description: "Propose that the user dismiss it; only the user dismisses.",
+      description:
+        "Propose that it be dismissed: the user, or the Lead whose Loop holds it, decides. You can't dismiss it yourself.",
     })
   ),
   commits: Schema.optionalKey(
@@ -105,10 +105,12 @@ export const UpdateInput = Schema.Struct({
 });
 
 /** `all`, `workspace`, or a book's handle as `vulnerabilities { checkout: "all" }` lists it (ADR 0146). */
-export const CheckoutInput = Schema.Union([
-  Schema.Literal("all"),
-  VulnerabilityBookHandle,
-]).annotate({
+export const CheckoutInput = Schema.String.check(
+  Schema.isPattern(/^(all|workspace|S-[1-9]\d*)$/, {
+    expected:
+      '"all", "workspace", or a checkout\'s handle: the id of a Sweep run there, such as "S-12" (vulnerabilities { checkout: "all" } lists them)',
+  })
+).annotate({
   description:
     'Another checkout\'s records instead of your own: "all" for every checkout of this workspace with the books that hold them, "workspace" for the workspace directory, or a book as "all" lists it ("S-12"). Leave it out for your own checkout.',
 });

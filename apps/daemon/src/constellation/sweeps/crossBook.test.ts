@@ -250,7 +250,7 @@ test("a running pair anywhere in a Subagent chain confines it, and a chain the H
     ["Confined", ONE],
     ["Confined", ORPHAN],
     ["Confined", loopA],
-    ["Confined", deep[0]],
+    ["Confined", deep[0]!],
     ["Open", LEAD],
   ]);
 });
