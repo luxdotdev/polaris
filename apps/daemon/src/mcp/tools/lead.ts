@@ -32,6 +32,7 @@ import {
   restated,
   reviewed,
   stated,
+  withLeadDismissals,
 } from "./outcomes.ts";
 
 const C = ConstellationCommand.cases;
@@ -258,19 +259,22 @@ export const leadTools = (
         }),
       });
 
-      return reviewed(
-        yield* submit(
-          C.Review.make({
-            constellationId: binding.constellationId,
-            attemptId,
-            revision,
-            action,
-          })
-        ),
-        input.task,
-        attemptId,
-        action
+      const result = yield* submit(
+        C.Review.make({
+          constellationId: binding.constellationId,
+          attemptId,
+          revision,
+          action,
+        })
       );
+
+      // Accepting the final Task completes the Constellation: the completion lists them too.
+      const dismissed =
+        result.constellation?.state === "completed" && leadDismissals !== undefined
+          ? yield* leadDismissals(binding.constellationId)
+          : [];
+
+      return withLeadDismissals(reviewed(result, input.task, attemptId, action), dismissed);
     }),
     { mutates: true }
   ),

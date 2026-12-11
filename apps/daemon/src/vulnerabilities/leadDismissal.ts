@@ -27,16 +27,24 @@ const CLOSED: ReadonlySet<Constellation["state"]> = new Set(["completed", "archi
 const PROPOSE =
   "Propose it with vulnerability_record { id, proposeDismissal: { reason, note } }; the Lead or the user decides.";
 
-/** The session's stamp on this Constellation: a pair, a Loop origin, or an Attempt covering it. */
-const stampedBy = (graph: Constellation, sweep: Sweep) =>
-  sweep.pairing?.constellationId === graph.id ||
-  sweep.loopOrigin?.constellationId === graph.id ||
-  graph.attempts.some(
+/**
+ * The Daemon's stamp of `sweep` on this Constellation: its pairing or Loop origin when it has one,
+ * else an Attempt covering it. A Sweep the Lead's own session ran never counts (ADR 0146).
+ */
+const stampedBy = (graph: Constellation, sweep: Sweep) => {
+  if (sweep.sessionId === graph.leadSessionId) return false;
+
+  if (sweep.pairing != null) return sweep.pairing.constellationId === graph.id;
+
+  if (sweep.loopOrigin != null) return sweep.loopOrigin.constellationId === graph.id;
+
+  return graph.attempts.some(
     (attempt) =>
       attempt.sessionId === sweep.sessionId &&
       attempt.startedAt <= sweep.startedAt &&
       (attempt.endedAt == null || sweep.startedAt <= attempt.endedAt)
   );
+};
 
 /** The Sweeps of `book` the Daemon attributes to `graph` by its own stamps. */
 export const constellationSweeps = (

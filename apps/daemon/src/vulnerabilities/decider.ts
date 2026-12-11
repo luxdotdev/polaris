@@ -143,6 +143,14 @@ const unknown = (id: VulnerabilityId) =>
     "Call vulnerabilities to list the ones recorded here."
   );
 
+/** A Lead decides across the Workspace's checkouts, so its unknown id points at all of them. */
+const leadUnknown = (id: VulnerabilityId) =>
+  refuse(
+    "E-UNKNOWN",
+    `${id} is not a Vulnerability of this Workspace that you can see`,
+    'Call vulnerabilities { checkout: "all" } to list every checkout\'s records, then dismiss one by its id.'
+  );
+
 /**
  * The record `id` names, following a merge; a refusal when the Workspace has none. One only
  * the caller's sibling pairs found is not there for it either.
@@ -498,10 +506,11 @@ const LEAVE_OPEN = "Leave it Open, fix it, or tell the user why it should be dis
  */
 const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"Dismiss">) =>
   Effect.gen(function* () {
-    const target = yield* existing(d, command.vulnerabilityId);
+    const target = resolveVulnerability(d.projection?.book ?? d.book, command.vulnerabilityId);
 
     // A record only a running Round's pairs found is not published: it is not there for the Lead.
-    if (anotherPairsAlone(d, target)) return yield* unknown(command.vulnerabilityId);
+    if (target === undefined || anotherPairsAlone(d, target))
+      return yield* leadUnknown(command.vulnerabilityId);
     const stored = yield* current(d, target);
     const seat = seatFor(seats, stored);
 

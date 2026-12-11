@@ -1,3 +1,4 @@
+import type { ListedDismissal } from "./loop/format.ts";
 import {
   Constellation,
   ConstellationResult,
@@ -25,6 +26,8 @@ export interface StatusView {
   readonly metadataOnly?: boolean;
   /** Set by the service for the authenticated reader. */
   readonly workerText?: WorkerText | undefined;
+  /** Set by the service once the Constellation completed: its Lead's dismissals (ADR 0146). */
+  readonly leadDismissed?: ReadonlyArray<ListedDismissal> | undefined;
 }
 
 /** What a status read keeps from its reader (`pairingVisibility`, ENG-1102). */

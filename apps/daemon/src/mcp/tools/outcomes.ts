@@ -3,7 +3,6 @@ import {
   type AnswerAction,
   type Attempt,
   type AttemptId,
-  type LeadDismissedEntry,
   type LoopAction,
   type PlanOperation,
   type ReviewAction,
@@ -13,7 +12,7 @@ import {
 } from "@polaris/protocol";
 import { Match } from "effect";
 import { frameLine } from "../../constellation/delivery/framing.ts";
-import { leadDismissalLines } from "../../constellation/loop/format.ts";
+import { leadDismissalLines, type ListedDismissal } from "../../constellation/loop/format.ts";
 import { questionRef } from "../../constellation/plan.ts";
 import { IDLE_NEXT } from "../../constellation/nextStep.ts";
 import { isIntegrationBranch } from "../../constellation/leadCheckout.ts";
@@ -180,7 +179,7 @@ export const looped = (result: ConstellationResult, task: TaskId, action: LoopAc
 export const stated = (
   result: ConstellationResult,
   action: SetConstellationStateAction,
-  leadDismissed: ReadonlyArray<LeadDismissedEntry> = []
+  leadDismissed: ReadonlyArray<ListedDismissal> = []
 ) =>
   restated(
     result,
@@ -197,3 +196,12 @@ export const stated = (
         `Handed over to session ${result.constellation?.leadSessionId ?? "a new Lead"}; your Lead tools close.`,
     })
   );
+
+/** A result that completed the Constellation, however: its Lead's dismissals follow (ADR 0146). */
+export const withLeadDismissals = (
+  result: ConstellationResult,
+  leadDismissed: ReadonlyArray<ListedDismissal>
+) =>
+  leadDismissed.length === 0
+    ? result
+    : restated(result, [result.summary, ...leadDismissalLines(leadDismissed)].join("\n"));

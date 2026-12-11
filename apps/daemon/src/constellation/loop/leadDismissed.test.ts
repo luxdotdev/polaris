@@ -1,6 +1,7 @@
 /** A Loop's reading and reports list every Lead dismissal with its reason (ADR 0146, ENG-1623). */
 import { expect, test } from "bun:test";
 import {
+  ConstellationEvent,
   ConstellationId,
   Constellation,
   CountSource,
@@ -24,9 +25,12 @@ import { CODEX, draft, OPUS, Scenario, USER, v } from "../../vulnerabilities/dec
 import { LoopChecks, readCount } from "./check.ts";
 import { graphData } from "../data.ts";
 import {
+  DISMISSALS_SHOWN,
   leadDismissalLines,
-  leadDismissedText as leadDismissedTextOf,
+  leadDismissedLines,
+  loopEventLine,
   loopStatusLines,
+  NOTE_SHOWN,
 } from "./format.ts";
 
 const OURS = ConstellationId.make("c-ours");
@@ -128,7 +132,29 @@ test("a reading over the cap keeps the first entries and the total, and says how
   });
 
   expect(capped.leadDismissed).toHaveLength(LEAD_DISMISSED_MAX);
-  expect(leadDismissedTextOf(capped)).toEndWith(" and 2 more.");
+  const lines = leadDismissedLines(capped);
+
+  expect(lines[0]).toContain(`(${LEAD_DISMISSED_MAX + 2}):`);
+  expect(lines.at(-1)).toContain(`and ${LEAD_DISMISSED_MAX + 2 - DISMISSALS_SHOWN} more left out`);
+  expect(lines.at(-1)).toContain('vulnerabilities { status: "dismissed", checkout: "all" }');
+});
+
+test("a list of long notes stays far under the text cap: one line each, notes cut and said so", () => {
+  const long = Array.from({ length: 40 }, (_, i) => ({
+    id: v(i + 1),
+    severity: "high" as const,
+    reason: "mitigated",
+    note: "n".repeat(8000),
+    reopened: false,
+  }));
+
+  const lines = leadDismissalLines(long);
+
+  expect(lines).toHaveLength(1 + DISMISSALS_SHOWN + 1);
+  expect(lines.join("\n").length).toBeLessThan(16_000 / 2);
+  expect(lines[1]).toContain(
+    `cut at ${NOTE_SHOWN} characters; vulnerabilities { id: "V-1", checkout: "all" } has it whole`
+  );
 });
 
 const entries: ReadonlyArray<LeadDismissedEntry> = [
@@ -211,13 +237,37 @@ test("the Loop's status and the Constellation's completion say who dismissed wha
   if (loop === undefined) throw new Error("expected the Loop");
   const status = loopStatusLines(loop).join("\n");
 
-  expect(status).toContain("Dismissed by the lead, not the user:");
-  expect(status).toContain("V-4 (High, Mitigated): ");
-  expect(status).toContain("V-7 (Critical, False positive, reopened by the user, counted again)");
+  expect(status).toContain("Dismissed by the lead, not the user (2):");
+  expect(status).toContain("\n      V-4 (High, Mitigated): ");
+  expect(status).toContain("\n      V-7 (Critical, False positive, reopened by the user since): ");
   // A Lead's note is its own text: framed, so it can't open a line of its own.
   expect(status).not.toContain("Rate-limited\nupstream.");
-  expect(leadDismissalLines(entries)).toEqual([
-    expect.stringMatching(/^Dismissed by the lead, not the user: V-4 \(High, Mitigated\)/),
+  expect(leadDismissalLines([{ ...entries[1]!, now: "fixed" }])).toEqual([
+    "Dismissed by the lead, not the user (1):",
+    expect.stringMatching(/^  V-7 \(Critical, False positive, reopened by the user, now Fixed\): /),
   ]);
   expect(leadDismissalLines([])).toEqual([]);
+});
+
+test("a Loop's exit in what changed lists its Lead dismissals", () => {
+  const [loop] = graph().loops ?? [];
+
+  const exited = loopEventLine(
+    ConstellationEvent.cases.LoopExited.make({
+      constellationId: graph().id,
+      revision: 2,
+      taskId: L,
+      round: 1,
+      at: graph().createdAt,
+    }),
+    loop
+  );
+
+  const lines = exited.split("\n");
+
+  expect(lines.slice(0, 2)).toEqual([
+    "L: exited after round 1.",
+    "  Dismissed by the lead, not the user (2):",
+  ]);
+  expect(lines.slice(2).map((line) => line.slice(0, 8))).toEqual(["    V-4 ", "    V-7 "]);
 });
