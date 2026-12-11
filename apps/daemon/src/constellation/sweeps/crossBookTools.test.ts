@@ -13,7 +13,7 @@ import {
   Workspace,
   Worktree,
 } from "@polaris/protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import { draft, LEAD, WS } from "../../engine/constellation.testing.ts";
 import { worktreeIdFor } from "../../engine/decider.ts";
 import { unavailableSessions } from "../../mcp/sessions/index.ts";
@@ -74,14 +74,13 @@ const commit = (events: ReadonlyArray<DomainEvent>) =>
     store.commit({ commandId: null, decide: () => Effect.succeed(events) })
   );
 
-/**
- * Round 1: ONE filed V-1 (S-1). Round 2 is dispatched: the Loop's pairs are ready again, and
- * nobody has started.
- */
-const roundTwoReady = Effect.gen(function* () {
-  const { events, firstDispatch } = loopedReview(2);
+const { events, firstDispatch } = loopedReview(2);
 
-  yield* commit([
+const advance = events.findIndex(Predicate.isTagged("LoopRoundStarted"));
+
+/** The Workspace, the Lead, both pairs in their Worktrees, ONE's Subagent; Round 1 dispatched. */
+const roundOneOf = (logged: ReadonlyArray<DomainEvent>) =>
+  commit([
     DomainEvent.cases.WorkspaceRegistered.make({
       workspace: new Workspace({
         id: WS,
@@ -99,17 +98,88 @@ const roundTwoReady = Effect.gen(function* () {
     ...worker(ONE, draft(SR1, "w1", ONE)),
     ...worker(TWO, draft(SR2, "w2", TWO)),
     DomainEvent.cases.SessionCreated.make({ session: subagentOf(SUB, ONE) }),
-    ...events.slice(0, firstDispatch),
+    ...logged.slice(0, firstDispatch),
   ]);
+
+const roundOne = roundOneOf(events);
+
+/** Round 1: ONE filed V-1 (S-1). Round 2 is dispatched; nobody has started in it yet. */
+const roundTwoDispatched = Effect.gen(function* () {
+  yield* roundOne;
   yield* start(ONE);
   yield* record(ONE, "Published finding", "src/published.ts");
   yield* finish(ONE);
   yield* commit(events.slice(firstDispatch));
 });
 
+/**
+ * A logged value as a Daemon before Round stamps wrote it: no Round on a pairing or an Attempt,
+ * and every time `at`.
+ */
+const unstamped = (value: Schema.Json, at: string | null, key?: string): Schema.Json => {
+  if (Predicate.isString(value)) return at !== null && /^\d{4}-\d\d-\d\dT/.test(value) ? at : value;
+
+  if (Array.isArray(value)) return value.map((one: Schema.Json) => unstamped(one, at));
+
+  if (value === null || Predicate.isNumber(value) || Predicate.isBoolean(value)) return value;
+  const stamped = key === "pairing" || key === "attempt" || key === "attempts";
+
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([name, one]) =>
+      stamped && name === "round" ? [] : [[name, unstamped(one, at, name)]]
+    )
+  );
+};
+
+const toJson = Schema.decodeUnknownSync(Schema.Json);
+
+const relog = (logged: ReadonlyArray<DomainEvent>, at: string | null) =>
+  logged.map((event) =>
+    Schema.decodeUnknownSync(DomainEvent)(
+      unstamped(toJson(Schema.encodeSync(DomainEvent)(event)), at)
+    )
+  );
+
+const legacyEvents = relog(events, null);
+
+/** ONE's Round 1 Sweep filing V-1 as the scratch Host logged it, Rounds unstamped throughout. */
+const legacyRoundOne = Effect.runPromise(
+  Effect.gen(function* () {
+    yield* roundOneOf(legacyEvents);
+    yield* start(ONE);
+    yield* record(ONE, "Published finding", "src/published.ts");
+    yield* finish(ONE);
+
+    return (yield* EventStore.use((store) => store.readVulnerabilityEvents(WS, 1_000_000))).map(
+      ({ event }) => event
+    );
+  }).pipe(Effect.provide(layerAt(":memory:")))
+);
+
+/** Round 2 began at `at`, after the Sweep: the Loop's clock as the Host recorded it. */
+const roundTwoAt = (at: string) => (event: DomainEvent) =>
+  Predicate.isTagged(event, "LoopRoundStarted")
+    ? DomainEvent.cases.LoopRoundStarted.make({ ...event, at })
+    : event;
+
+/**
+ * ENG-1349: ONE filed V-1 in an unstamped Round 1 Sweep; Round 1 was accepted and Round 2
+ * started, so the pair Tasks are ready again, not dispatched.
+ */
+const legacyRoundTwoReady = Effect.gen(function* () {
+  const logged = yield* Effect.promise(() => legacyRoundOne);
+
+  yield* roundOneOf(legacyEvents);
+  // Round 1's Sweep, replayed now: after Round 1 began here, before Round 2 does.
+  yield* commit(relog(logged, new Date().toISOString()));
+  const later = new Date(Date.now() + 60_000).toISOString();
+
+  yield* commit(legacyEvents.slice(firstDispatch, advance + 1).map(roundTwoAt(later)));
+});
+
 /** Round 2 running: ONE (S-2) and TWO (S-3) started, and TWO filed V-2 in its own Worktree. */
 const siblingPlanted = Effect.gen(function* () {
-  yield* roundTwoReady;
+  yield* roundTwoDispatched;
   yield* start(ONE);
   yield* start(TWO);
   yield* record(TWO, "Sibling's unpublished finding", "src/new.ts");
@@ -236,10 +306,10 @@ test("the Lead reads a settled Round's record in its pair's Worktree and fixes i
     })
   ));
 
-test("ENG-1349: a fix worker records a fix on a settled Round's record while the next Round's pairs are ready", () =>
+test("ENG-1349: a fix worker records a fix on an unstamped settled Round's record while the next Round's pairs are ready", () =>
   run(
     Effect.gen(function* () {
-      yield* roundTwoReady;
+      yield* legacyRoundTwoReady;
       const lead = toolsOf(yield* Vulnerabilities)(LEAD);
       const fixed = yield* lead("vulnerability_record", { id: "V-1", fix: FIX });
 
@@ -248,3 +318,71 @@ test("ENG-1349: a fix worker records a fix on a settled Round's record while the
       expect((yield* stored).get(v(1))?.fixes.at(-1)?.note).toBe(FIX.note);
     })
   ));
+
+test("a running pair's update and proposal on a settled record stay hidden from the Lead", () =>
+  run(
+    Effect.gen(function* () {
+      yield* siblingPlanted;
+      const as = toolsOf(yield* Vulnerabilities);
+      const two = as(TWO);
+
+      const writes = [
+        yield* two("vulnerability_record", { id: "V-1", suggestedFix: "Sibling's fix idea" }),
+        yield* two("vulnerability_record", {
+          id: "V-1",
+          proposeDismissal: { reason: "mitigated", note: "Sibling's proposal" },
+        }),
+      ];
+
+      const row = (yield* stored).get(v(1));
+      const read = yield* as(LEAD)("vulnerabilities", { id: "V-1" });
+
+      expect(writes.map((one) => (one.error ? one.text : null))).toEqual([null, null]);
+      expect([row?.suggestedFix, row?.proposedDismissal?.note]).toEqual([
+        "Sibling's fix idea",
+        "Sibling's proposal",
+      ]);
+      expect(read.text).toContain("Published finding");
+
+      for (const hidden of ["Sibling's fix idea", "Sibling's proposal"])
+        expect(read.text).not.toContain(hidden);
+    })
+  ));
+
+const NEW_RECORD = {
+  title: "Found again",
+  severity: "high",
+  locations: [{ path: "src/new.ts" }],
+  description: "The same flaw.",
+  attackScenario: "The same attack.",
+};
+
+/** A confined pair's writes that stay in a record's own book, on the planted id and a missing one. */
+const confinedWrites = [
+  ["proof", "vulnerability_record", (id: string) => ({ id, proof: [{ test: "t.ts" }] })],
+  ["duplicateOf", "vulnerability_record", (id: string) => ({ id, duplicateOf: "V-1" })],
+  ["known", "vulnerability_record", (id: string) => ({ ...NEW_RECORD, known: id })],
+  [
+    "noLongerFinds",
+    "sweep_finish",
+    (id: string) => ({ clean: [], notChecked: [], noLongerFinds: [id] }),
+  ],
+] as const;
+
+test.each(confinedWrites)(
+  "a confined pair's %s on a sibling's in-flight record answers as for an id nothing holds",
+  (_, tool, input) =>
+    run(
+      Effect.gen(function* () {
+        yield* siblingPlanted;
+        const before = yield* stored;
+        const one = toolsOf(yield* Vulnerabilities)(ONE);
+        const planted = yield* one(tool, input("V-2"));
+        const missing = yield* one(tool, input("V-77"));
+
+        expect(planted.text).toStartWith("E-UNKNOWN");
+        expect(planted.text).toBe(missing.text.replaceAll("V-77", "V-2"));
+        expect(yield* stored).toEqual(before);
+      })
+    )
+);
