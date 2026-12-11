@@ -191,24 +191,16 @@ export const ChipFace = ({ view, action, actionOpensMenu, onAction }: ChipFacePr
           {action !== null && (
             <>
               <span aria-hidden="true" className="bg-hairline h-3.5 w-px shrink-0" />
-              {actionOpensMenu ? (
-                <PopoverTrigger
-                  data-testid="checkout-chip-action"
-                  className={ACTION}
-                  onClick={onAction}
-                >
-                  {action.label}
-                </PopoverTrigger>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="checkout-chip-action"
-                  className={ACTION}
-                  onClick={onAction}
-                >
-                  {action.label}
-                </button>
-              )}
+              {/* Not a trigger: a second press asks again rather than toggling the menu shut (08-6). */}
+              <button
+                type="button"
+                data-testid="checkout-chip-action"
+                aria-haspopup={actionOpensMenu ? "dialog" : undefined}
+                className={ACTION}
+                onClick={onAction}
+              >
+                {action.label}
+              </button>
             </>
           )}
         </div>
