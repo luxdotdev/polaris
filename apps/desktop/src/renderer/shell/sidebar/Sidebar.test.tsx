@@ -5,6 +5,7 @@ import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, render, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { restoreDismissed } from "../../features/needs-you/dismissed.ts";
 import { standInBridge } from "../../features/bridge.ts";
 import { createCommandRegistry } from "../../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../../routes/fixtures.testing.ts";
@@ -15,6 +16,7 @@ import { AppProvider } from "../hooks.ts";
 import { Sidebar } from "./Sidebar.tsx";
 
 afterEach(() => {
+  restoreDismissed();
   cleanup();
   standInBridge(null);
 });

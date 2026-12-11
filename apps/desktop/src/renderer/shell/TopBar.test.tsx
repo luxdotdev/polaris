@@ -6,6 +6,7 @@ import { TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { restoreDismissed } from "../features/needs-you/dismissed.ts";
 import { createCommandRegistry } from "../routes/commands.ts";
 import { hostModel, hostView, workspaces } from "../routes/fixtures.testing.ts";
 import { createNavigation } from "../routes/navigation.ts";
@@ -15,7 +16,11 @@ import { shellCommands } from "./commands.ts";
 import { AppProvider } from "./hooks.ts";
 import { TopBar } from "./TopBar.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // A test that dismisses must not leave later ones calm.
+  restoreDismissed();
+});
 
 const page = () => within(document.body);
 

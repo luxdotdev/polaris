@@ -5,6 +5,7 @@ import { TooltipProvider } from "@polaris/ui";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
+import { restoreDismissed } from "../../features/needs-you/dismissed.ts";
 import { FIXTURE_SESSIONS } from "../../features/data/preview/fixtures.ts";
 import { DATA_AT, dataHost, dataHostModel } from "../../features/data/preview/scene.ts";
 import { createCommandRegistry } from "../../routes/commands.ts";
@@ -22,7 +23,11 @@ beforeEach(() => {
   installFakeBridge();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // A test that dismisses must not leave later ones calm.
+  restoreDismissed();
+});
 
 /** Backfill currency's compact row; returns the row, a button. */
 const mount = () => {
