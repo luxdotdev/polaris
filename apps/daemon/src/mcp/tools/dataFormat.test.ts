@@ -41,6 +41,8 @@ test("a credential column read under another name, in an aggregate, expression o
     ["SELECT password AS p FROM users", "p"],
     ["SELECT password p FROM users", "p"],
     ["SELECT u FROM users u", "u"],
+    ['SELECT u, "id" FROM users u', "u"],
+    ["SELECT u, `id` FROM users u", "u"],
     ["SELECT string_agg(password, ',') FROM users", "string_agg"],
     ["SELECT max(password) FROM users", "max"],
     ["SELECT password || '' FROM users", "?column?"],

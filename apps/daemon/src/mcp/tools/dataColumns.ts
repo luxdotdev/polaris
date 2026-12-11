@@ -45,7 +45,7 @@ const tokensOf = (sql: string): ReadonlyArray<Token> => {
 
   for (const [raw] of sql.matchAll(TOKEN)) {
     if (raw === '"' || raw === "`") {
-      quoted = true;
+      quoted = !quoted;
       continue;
     }
 
@@ -53,10 +53,9 @@ const tokensOf = (sql: string): ReadonlyArray<Token> => {
 
     if (raw === "(") clauses.push("other");
     else if (raw === ")" && clauses.length > 1) clauses.pop();
-    else if (!quoted) clauses[clauses.length - 1] = CLAUSE.get(lower) ?? clauses.at(-1)!;
+    else clauses[clauses.length - 1] = CLAUSE.get(lower) ?? clauses.at(-1)!;
 
     tokens.push({ lower, clause: clauses.at(-1)!, quoted });
-    quoted = false;
   }
 
   return tokens;
