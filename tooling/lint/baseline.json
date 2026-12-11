@@ -5,7 +5,7 @@
       "polaris/named-async-callback": 1
     },
     "apps/daemon/src/attachments/AttachmentStore.ts": {
-      "polaris/named-async-callback": 6
+      "polaris/named-async-callback": 5
     },
     "apps/daemon/src/browser/hostAddressStreams.ts": {
       "polaris/named-async-callback": 1
@@ -1372,10 +1372,6 @@
     },
     "apps/mobile/src/review/ReviewView/Hero.tsx": {
       "react/purity": 1
-    },
-    "apps/mobile/src/review/useReview.ts": {
-      "react-hooks/exhaustive-deps": 2,
-      "react/set-state-in-effect": 2
     },
     "apps/mobile/src/runtime/hostConnection.ts": {
       "react-hooks/rules-of-hooks": 1
