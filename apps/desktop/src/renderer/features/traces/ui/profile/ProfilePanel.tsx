@@ -104,7 +104,7 @@ const Body = ({
     Reading: () => (
       <Reading minimap={place === "main" ? MINIMAP[density] : 32} rowHeight={FRAMES[density]} />
     ),
-    Away: () => <Away host={host} />,
+    Away: ({ state }) => <Away host={host} state={state} />,
     Failed: ({ message, fix }) => <Failed message={message} fix={fix} />,
     Chart: ({ detail }) => chart(detail),
   });
@@ -121,9 +121,9 @@ const Shown = ({
   readonly place: ProfilePlace;
 }) => {
   const loaded = useProfile(at, profile);
-  const { connected } = useConnectionOf(at.hostKey);
+  const { state: connection } = useConnectionOf(at.hostKey);
   const host = useApp((s) => s.hosts.find((h) => h.key === at.hostKey)?.label ?? "This host");
-  const view = profileBodyOf({ status: profile.status, loaded, connected });
+  const view = profileBodyOf({ status: profile.status, loaded, connection });
   const detail = ProfileBodyView.$is("Chart")(view) ? view.detail : null;
   const trace = useOpenTrace(at, traceId);
   const checkout = useCheckout(at);

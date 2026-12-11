@@ -1,4 +1,4 @@
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import type { ProfilesApi } from "../../data/profilesApi.ts";
 import { selectProfile } from "../../model/profile/store.ts";
@@ -9,9 +9,9 @@ import {
   LEDGER_PROFILE,
 } from "../../preview/profiles.ts";
 import { RECORDING_FAILED } from "./bodyView.ts";
-import { hostIn, mountProfiles } from "./profiles.testing.tsx";
+import { hostIn, mountProfiles, resetProfilesTest } from "./profiles.testing.tsx";
 
-afterEach(cleanup);
+afterEach(resetProfilesTest);
 
 const failedProfile = () => {
   const found = FIXTURE_PROFILES.find((p) => p.status === "failed");
@@ -72,5 +72,15 @@ test("a read in flight when the Host drops says the Host is away instead of read
   act(() => store.setState({ hosts: [hostIn("reconnecting", 1)] }));
 
   expect(within(shown).queryByTestId("profile-reading")).toBeNull();
-  expect(within(shown).getByTestId("profile-away").textContent).toContain("Mac Studio");
+  expect(within(shown).getByTestId("profile-away").textContent).toContain(
+    "Reconnecting to Mac Studio…"
+  );
+
+  // Only Reconnecting promises to come back by itself.
+  act(() => store.setState({ hosts: [hostIn("offline", 1)] }));
+  expect(within(shown).getByTestId("profile-away").textContent).toBe(
+    "Mac Studio is offlinePolaris keeps trying; the profile is read once its daemon answers."
+  );
+  act(() => store.setState({ hosts: [hostIn("needs-attention", 1)] }));
+  expect(within(shown).getByTestId("profile-away").textContent).not.toContain("reconnects");
 });

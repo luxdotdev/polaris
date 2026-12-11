@@ -3,6 +3,7 @@
  * provides: the live IPC one by default, fixtures in previews and tests.
  */
 import type {
+  ConnectionState,
   LogRecord,
   SpanDetail,
   TraceDetail,
@@ -120,11 +121,11 @@ const useGrowth = (traceId: string | null, version: string | null) => {
 export const useConnectionOf = (hostKey: string) => {
   const epoch = useApp((s) => s.hosts.find((h) => h.key === hostKey)?.status.epoch ?? 0);
 
-  const connected = useApp(
-    (s) => s.hosts.find((h) => h.key === hostKey)?.status.state === "connected"
+  const state = useApp(
+    (s): ConnectionState => s.hosts.find((h) => h.key === hostKey)?.status.state ?? "offline"
   );
 
-  return { epoch, connected };
+  return { epoch, state, connected: state === "connected" };
 };
 
 /**

@@ -115,18 +115,19 @@ const FramePill = ({
     </span>
   );
 
-/** Set when the size toggle had focus as it moved the panel; the remounted header takes it back. */
+/** Set when the size toggle had focus as it moved the panel; the toggle in its new place takes it. */
 let refocusSize = false;
 
-/** Maximize or Dock: the panel remounts in its new place, with focus on the counterpart toggle. */
+/** Maximize or Dock, with focus on the counterpart toggle whether or not the header remounts. */
 const SizeToggle = ({ maximized, onMaximize }: Pick<HeaderProps, "maximized" | "onMaximize">) => {
   const slot = useRef<HTMLSpanElement>(null);
 
+  // Runs on the size change itself, so a set flag never waits for the next Profile's mount.
   useLayoutEffect(() => {
     if (!refocusSize) return;
     refocusSize = false;
     slot.current?.querySelector("button")?.focus();
-  }, []);
+  }, [maximized]);
 
   return (
     <span ref={slot} className="contents">

@@ -29,7 +29,7 @@ import { selectProfile, setProfileMaximized } from "../model/profile/store.ts";
 import { setMainView } from "../model/mainView.ts";
 import { onDraftChange, updateDraft } from "../../session/state.ts";
 import type { TracesApi } from "../data/api.ts";
-import { LEDGER_PROFILE, RECORDING_PROFILE } from "../preview/profiles.ts";
+import { LEDGER_PROFILE, RECORDING_PROFILE, TRUNCATED_PROFILE } from "../preview/profiles.ts";
 import { selectSpan, selectTrace } from "../model/store.ts";
 import { fixtureTracesApi } from "../preview/fixtureApi.ts";
 import { BIG_TRACE, ERROR_TRACE, FIXTURE_DETAILS } from "../preview/fixtures.ts";
@@ -522,4 +522,29 @@ test("a Profile opened over setup shows, whatever trace was selected before", as
 
   expect((await screen.findByTestId("profile-panel")).dataset["place"]).toBe("main");
   expect(screen.queryByTestId("traces-setup-empty")).toBeNull();
+});
+
+test("maximizing from the keyboard keeps focus on the toggle, and the next Profile opened takes none", async () => {
+  mountMode(fixtureTracesApi("traces"));
+
+  act(() => {
+    selectTrace(AT, BIG_TRACE.id);
+    selectProfile(AT, LEDGER_PROFILE);
+  });
+
+  const maximize = await screen.findByRole("button", { name: "Maximize the profile" });
+
+  act(() => maximize.focus());
+  fireEvent.click(maximize);
+
+  const dock = await screen.findByRole("button", { name: "Dock the profile under the trace" });
+
+  expect(document.activeElement).toBe(dock);
+  act(() => dock.blur());
+  act(() => selectProfile(AT, null));
+  await waitFor(() => expect(screen.queryByTestId("profile-panel")).toBeNull());
+  act(() => selectProfile(AT, TRUNCATED_PROFILE));
+  await screen.findByTestId("profile-panel");
+
+  expect(document.activeElement?.closest("[data-testid=profile-header]") ?? null).toBeNull();
 });
