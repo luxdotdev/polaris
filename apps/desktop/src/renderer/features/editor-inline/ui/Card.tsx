@@ -11,7 +11,7 @@ import { acceptCardProposal, closeInlineCard, stopCard, submitCard } from "../ac
 import { HarnessChip } from "../../harness/index.ts";
 import { type CardSession, footerOf } from "../model/card.ts";
 import { rangeLabel } from "../model/patch.ts";
-import { CardView, cardViewOf, isLocked } from "../model/view.ts";
+import { CardView, cardViewOf, isLocked, type ProposedPhase } from "../model/view.ts";
 import { patchCard, useCard } from "../store.ts";
 import { shortcutLabel } from "../../../../shared/chord.ts";
 import { FIELD_CHORDS } from "../../../../shared/keymap.ts";
@@ -25,7 +25,8 @@ export interface CardProps {
   readonly version: number | null;
   /** Null when the Host can propose; otherwise why not (its Daemon predates `inline.propose`). */
   readonly unsupported: string | null;
-  readonly onOpenAsSession: (session: CardSession) => void;
+  /** Gets the proposal the card shows, or null to start from the editor's current card. */
+  readonly onOpenAsSession: (proposal: ProposedPhase | null) => void;
 }
 
 const BUTTON =
@@ -83,7 +84,6 @@ const Running = ({ id, phase }: { readonly id: number; readonly phase: Phase<"ru
 
 const Proposed = (
   props: CardProps & {
-    readonly session: CardSession;
     readonly phase: Phase<"proposed">;
     readonly answer: boolean;
   }
@@ -116,7 +116,7 @@ const Proposed = (
           · {footer.thought}
         </span>
         <span className="flex-1" />
-        <Button onClick={() => props.onOpenAsSession(props.session)} testId="inline-open-session">
+        <Button onClick={() => props.onOpenAsSession(phase)} testId="inline-open-session">
           Open as agent session
         </Button>
         <Button
@@ -188,7 +188,7 @@ const Elsewhere = (props: CardProps & { readonly session: CardSession }) => {
         {name} doesn't support inline edits.
       </span>
       <Button
-        onClick={() => props.onOpenAsSession(props.session)}
+        onClick={() => props.onOpenAsSession(null)}
         tone="secondary"
         testId="inline-open-session"
       >
@@ -199,11 +199,11 @@ const Elsewhere = (props: CardProps & { readonly session: CardSession }) => {
 };
 
 /** What ↵ (and ⌘↵) does in each view; esc stops a running request and closes otherwise. */
-const enterAction = (props: CardProps, session: CardSession, view: CardView, meta: boolean) =>
+const enterAction = (props: CardProps, view: CardView, meta: boolean) =>
   CardView.$match(view, {
     Draft: () => () => submitCard(props.view, props.id),
     Retry: () => () => submitCard(props.view, props.id),
-    Elsewhere: () => () => props.onOpenAsSession(session),
+    Elsewhere: () => () => props.onOpenAsSession(null),
     Proposed: () => (meta ? () => acceptCardProposal(props.view, props.id) : null),
     Unsupported: () => null,
     Running: () => null,
@@ -211,22 +211,21 @@ const enterAction = (props: CardProps, session: CardSession, view: CardView, met
   });
 
 /** esc rejects, stops or closes; ⌘↵ accepts; ↵ in the prompt asks. Never reaches the editor. */
-const onKeys =
-  (props: CardProps, session: CardSession, view: CardView) => (event: KeyboardEvent) => {
-    let action: (() => void) | null = null;
+const onKeys = (props: CardProps, view: CardView) => (event: KeyboardEvent) => {
+  let action: (() => void) | null = null;
 
-    if (event.key === "Escape")
-      action = CardView.$is("Running")(view)
-        ? () => stopCard(props.id)
-        : () => closeInlineCard(props.view, props.id);
-    else if (event.key === "Enter" && !event.shiftKey)
-      action = enterAction(props, session, view, event.metaKey || event.ctrlKey);
+  if (event.key === "Escape")
+    action = CardView.$is("Running")(view)
+      ? () => stopCard(props.id)
+      : () => closeInlineCard(props.view, props.id);
+  else if (event.key === "Enter" && !event.shiftKey)
+    action = enterAction(props, view, event.metaKey || event.ctrlKey);
 
-    if (action === null) return;
-    action();
-    event.preventDefault();
-    event.stopPropagation();
-  };
+  if (action === null) return;
+  action();
+  event.preventDefault();
+  event.stopPropagation();
+};
 
 export const Card = (props: CardProps) => {
   const session = useCard(props.id);
@@ -249,7 +248,7 @@ export const Card = (props: CardProps) => {
       data-testid="inline-card"
       data-phase={session.phase.kind}
       data-view={cardView._tag}
-      onKeyDown={onKeys(props, session, cardView)}
+      onKeyDown={onKeys(props, cardView)}
       className="rounded-card border-hairline bg-surface-raised shadow-float flex w-full max-w-[760px] flex-col border font-sans"
     >
       <div className="gap-row-x py-row-x pl-row-x flex items-center pr-3">
