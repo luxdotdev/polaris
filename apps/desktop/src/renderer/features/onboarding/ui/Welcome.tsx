@@ -43,6 +43,7 @@ export const Welcome = () => {
 
   return (
     <Scene
+      cover="window"
       data-testid="welcome"
       className="app-drag flex h-full flex-col items-center justify-center bg-(--scene-clearing)"
     >
