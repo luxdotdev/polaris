@@ -1,7 +1,9 @@
 /** The Visualization card's machine (12-4), walked through every reachable state. */
+import { createMachineStore } from "@polaris/view-state";
 import { walkMachine } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
-import { type CardEvent, cardMachine } from "./card.ts";
+import { Predicate } from "effect";
+import { type CardEvent, cardMachine, type CardState } from "./card.ts";
 
 const EVENTS: ReadonlyArray<CardEvent> = [
   { type: "expand" },
@@ -17,8 +19,30 @@ const EVENTS: ReadonlyArray<CardEvent> = [
 
 const walk = walkMachine(cardMachine, { events: EVENTS });
 
-const settles = (actions: ReadonlyArray<{ readonly type: string }>) =>
-  actions.filter((action) => action.type === "linkSettled").length;
+/** What each step told `linkConfirms`: whether the link was opened, once per closed question. */
+const settled = (actions: ReadonlyArray<unknown>) =>
+  actions.flatMap((action) =>
+    Predicate.hasProperty(action, "event") &&
+    Predicate.hasProperty(action.event, "opened") &&
+    Predicate.isBoolean(action.event.opened)
+      ? [action.event.opened]
+      : []
+  );
+
+/** Steps a fresh card through `events`, as the conversation's store does. */
+const after = (events: ReadonlyArray<CardEvent>) => {
+  const store = createMachineStore(cardMachine);
+
+  for (const event of events) store.send("card", event);
+
+  return store.get("card");
+};
+
+test("every state is reached: inline, expanded, revised below and stopped", () => {
+  expect(new Set(walk.states.map(({ value }) => value))).toEqual(
+    new Set<CardState>(["inline", "expanded", "revised", "stopped"])
+  );
+});
 
 test("a revised or stopped card never asks about a link", () => {
   for (const { value, context } of walk.states)
@@ -26,11 +50,41 @@ test("a revised or stopped card never asks about a link", () => {
       expect([value, context.link]).toEqual([value, null]);
 });
 
-test("a link question that closes, however it closes, tells linkConfirms exactly once", () => {
+test("a frame that loads a second page stops its card, inline or expanded", () => {
+  const stops = walk.edges.filter(
+    ({ state, event }) =>
+      event.type === "stop" && (state.value === "inline" || state.value === "expanded")
+  );
+
+  expect(new Set(stops.map(({ state }) => state.value))).toEqual(new Set(["inline", "expanded"]));
+
+  for (const { nextState } of stops)
+    expect([nextState.value, nextState.context.stopped]).toEqual(["stopped", true]);
+});
+
+test("a stopped card stays stopped: revised and opened again, it never draws its frame", () => {
+  for (const { value, context } of walk.states)
+    if (value !== "revised") expect([value, context.stopped]).toEqual([value, value === "stopped"]);
+
+  for (const { state, event, nextState } of walk.edges)
+    if (state.value === "revised" && event.type === "reopen")
+      expect([state.context.stopped, nextState.value]).toEqual([
+        state.context.stopped,
+        state.context.stopped ? "stopped" : "inline",
+      ]);
+
+  expect(after([{ type: "stop" }, { type: "revise" }, { type: "reopen" }]).value).toBe("stopped");
+});
+
+test("a link question that closes, however it closes, tells linkConfirms once, and how", () => {
   for (const { state, event, nextState, actions } of walk.edges) {
     const closed = state.context.link !== null && nextState.context.link === null;
+    const opened = event.type === "linkClosed" && event.opened;
 
-    expect({ event, settled: settles(actions) }).toEqual({ event, settled: closed ? 1 : 0 });
+    expect({ event, settled: settled(actions) }).toEqual({
+      event,
+      settled: closed ? [opened] : [],
+    });
   }
 });
 

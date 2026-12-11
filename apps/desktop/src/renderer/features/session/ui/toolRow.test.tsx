@@ -5,11 +5,15 @@ import { TurnItem } from "@polaris/protocol";
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { afterEach, expect, test } from "bun:test";
 import { Predicate } from "effect";
+import { clearCollapseChoices } from "../model/collapse.ts";
 import { completedItemView, type ItemView } from "../model/items.ts";
 import { Tool } from "./tool.tsx";
 import { toolMarkOf, toolRowOf } from "./toolRow.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearCollapseChoices();
+});
 
 type ToolView = Extract<ItemView, { kind: "tool" }>;
 
@@ -69,11 +73,12 @@ test("a call opens exactly when it isn't running and the user, or else a failure
 
       expect(Predicate.isTagged(view, "Open")).toBe(status !== "running" && asked);
       expect(Predicate.isTagged(view, "Running")).toBe(status === "running");
+      expect(Predicate.isTagged(view, "Folded")).toBe(status !== "running" && !asked);
     }
   );
 });
 
-test("only a failed call carries the failed mark, and only a running one the live mark", () => {
+test("each call carries exactly the mark its status, and a Constellation tool, say", () => {
   forEveryCombination(
     { status: ["running", "completed", "failed", "declined"], polaris: [false, true] },
     ({ status, polaris }) => {
@@ -82,6 +87,8 @@ test("only a failed call carries the failed mark, and only a running one the liv
       expect(Predicate.isTagged(mark, "Failed")).toBe(status === "failed");
       expect(Predicate.isTagged(mark, "Live")).toBe(status === "running");
       expect(Predicate.isTagged(mark, "Polaris")).toBe(status === "completed" && polaris);
+      expect(Predicate.isTagged(mark, "Done")).toBe(status === "completed" && !polaris);
+      expect(Predicate.isTagged(mark, "Declined")).toBe(status === "declined");
     }
   );
 });

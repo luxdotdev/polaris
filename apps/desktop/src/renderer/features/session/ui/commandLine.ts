@@ -2,7 +2,8 @@
  * A command row's line (11-7): how the command stands, from its item alone, so the mark, the
  * label, the fold and Run in background all read one answer. An exit code means it ended.
  */
-import { Data } from "effect";
+import { Data, Predicate } from "effect";
+import { outputOpen } from "../model/collapse.ts";
 import type { ItemView } from "../model/items.ts";
 
 type CommandView = Extract<ItemView, { kind: "command" }>;
@@ -51,3 +52,23 @@ export const commandLabel = (line: CommandLine): string =>
     Failed: ({ exitCode }) => exited(exitCode, "failed"),
     Declined: () => "declined",
   });
+
+export interface CommandOpenInput {
+  readonly line: CommandLine;
+  readonly hasOutput: boolean;
+  /** The fold's delay has passed (`commandFold.ts`). */
+  readonly settled: boolean;
+  /** What the user chose with the disclosure; null when they haven't. */
+  readonly choice: boolean | null;
+}
+
+/** Whether the row is open: with no output there's nothing to show unless the user asks. */
+export const commandOpenOf = ({ line, hasOutput, settled, choice }: CommandOpenInput): boolean =>
+  hasOutput
+    ? outputOpen({
+        running: Predicate.isTagged(line, "Running"),
+        failed: Predicate.isTagged(line, "Failed"),
+        settled,
+        choice,
+      })
+    : (choice ?? false);

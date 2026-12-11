@@ -148,13 +148,20 @@ test("each card shows exactly when its kind, and its payload on a kind that carr
       profile: [false, true],
     },
     (input) => {
-      const view = approvalCardOf(requestFor(input));
+      const request = requestFor(input);
+      const view = approvalCardOf(request);
       const onTool = TOOL_KINDS.has(input.kind);
       const write = onTool && input.dataWrite;
       const source = input.kind === "tool" && input.dataSource && !write;
       const origin = onTool && input.origin && !write && !source;
       const grant = input.kind === "grant";
 
+      expect(Predicate.isTagged(view, "Secret")).toBe(input.kind === "secret");
+      expect(Predicate.isTagged(view, "ComputerUse")).toBe(input.kind === "computer-use");
+      expect(Predicate.isTagged(view, "Question")).toBe(input.kind === "question");
+      expect(Predicate.isTagged(view, "App")).toBe(
+        input.kind === "app" || input.kind === "headed-input"
+      );
       expect(Predicate.isTagged(view, "Grant")).toBe(grant && input.grant);
       expect(Predicate.isTagged(view, "DataWrite")).toBe(write);
       expect(Predicate.isTagged(view, "DataSource")).toBe(source);
@@ -165,6 +172,11 @@ test("each card shows exactly when its kind, and its payload on a kind that carr
 
       if (Predicate.isTagged(view, "Command"))
         expect(view.wants.includes("profile")).toBe(input.profile);
+
+      if (Predicate.isTagged(view, "DataWrite"))
+        expect<unknown>(view.write).toBe(request.dataWrite);
+
+      if (Predicate.isTagged(view, "Origin")) expect<unknown>(view.origin).toBe(request.origin);
     }
   );
 });

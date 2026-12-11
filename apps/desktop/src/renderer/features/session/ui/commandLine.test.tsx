@@ -5,10 +5,16 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import { afterEach, expect, test } from "bun:test";
 import { Predicate } from "effect";
 import type { ItemView } from "../model/items.ts";
+import { clearCollapseChoices } from "../model/collapse.ts";
 import { Command } from "./command.tsx";
-import { commandLabel, commandLineOf } from "./commandLine.ts";
+import { clearFolds } from "./commandFold.ts";
+import { CommandLine, commandLabel, commandLineOf, commandOpenOf } from "./commandLine.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearFolds();
+  clearCollapseChoices();
+});
 
 type CommandView = Extract<ItemView, { kind: "command" }>;
 
@@ -38,6 +44,8 @@ const shown = (item: CommandView) => {
     live: () => row.querySelector("canvas") !== null,
     failed: () => row.querySelector(".text-failed") !== null,
     check: () => row.querySelector("svg.text-text-subtle") !== null,
+    /** The declined mark, first on the line: neutral, faint. */
+    declined: () => row.querySelector("button > svg:first-child.text-text-faint") !== null,
   };
 };
 
@@ -52,8 +60,7 @@ test("a declined command reads 'declined' with neither the success check nor the
   const row = shown(command({ status: "declined", output: "" }));
 
   expect(row.label()).toBe("declined");
-  expect(row.check()).toBe(false);
-  expect(row.failed()).toBe(false);
+  expect([row.declined(), row.check(), row.failed()]).toEqual([true, false, false]);
 });
 
 test("a command that exited non-zero before its item completed reads as failed, not running", () => {
@@ -100,6 +107,36 @@ test("each line shows exactly when its item says so, and an exit code means it e
       // The label names the exit code whenever there is one and the command didn't run on.
       if (input.exitCode !== null && !declined)
         expect(commandLabel(line)).toBe(`exit ${input.exitCode}`);
+
+      if (Predicate.isTagged(line, "Succeeded") || Predicate.isTagged(line, "Failed"))
+        expect(line.exitCode).toBe(input.exitCode);
+    }
+  );
+});
+
+const LINES = [
+  CommandLine.Running(),
+  CommandLine.InBackground(),
+  CommandLine.Succeeded({ exitCode: 0 }),
+  CommandLine.Failed({ exitCode: 2 }),
+  CommandLine.Declined(),
+];
+
+test("a row is open exactly when the user says so, else while it runs, failed or hasn't settled", () => {
+  forEveryCombination(
+    {
+      line: LINES,
+      hasOutput: [false, true],
+      settled: [false, true],
+      choice: [null, false, true],
+    },
+    (input) => {
+      const running = Predicate.isTagged(input.line, "Running");
+      const failed = Predicate.isTagged(input.line, "Failed");
+      // With no output there's nothing to show until the user asks.
+      const unasked = input.hasOutput && (running || failed || !input.settled);
+
+      expect(commandOpenOf(input)).toBe(input.choice ?? unasked);
     }
   );
 });

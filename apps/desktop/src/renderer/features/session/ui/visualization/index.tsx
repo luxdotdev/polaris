@@ -4,8 +4,6 @@
  * expanded, or stopped; off screen it keeps its height with no frame.
  */
 import { ChevronRightIcon, cn, LiveDither } from "@polaris/ui";
-import { Predicate } from "effect";
-import { type LinkConfirms, linkConfirms } from "@polaris/visualization";
 import {
   type ReactNode,
   type RefObject,
@@ -21,7 +19,7 @@ import type { VisualizationView } from "../../model/polarisTools/index.ts";
 import { useElapsed } from "../../hooks.ts";
 import { type Hue, LiveMark } from "../marks.tsx";
 import { frames, lastHeights, type Nearness } from "./budget.ts";
-import { type CardEvent, cards } from "./card.ts";
+import { askCardLink, type CardEvent, cards, sendCard } from "./card.ts";
 import { useVisualizationScope } from "./context.ts";
 import { Expanded } from "./Expanded.tsx";
 import { Frame } from "./Frame.tsx";
@@ -90,11 +88,11 @@ const Drawing = ({
 };
 
 /** Where the card sits against the viewport, told to the shared frame budget. */
-const useLive = (ref: RefObject<HTMLElement | null>, key: string) => {
+const useLive = (ref: RefObject<HTMLElement | null>, key: string, paused: boolean) => {
   useEffect(() => {
     const element = ref.current;
 
-    if (element === null) return undefined;
+    if (element === null || paused) return undefined;
 
     let visible = false;
     let near = false;
@@ -130,9 +128,9 @@ const useLive = (ref: RefObject<HTMLElement | null>, key: string) => {
       for (const observer of observers) observer.disconnect();
       frames.remove(key);
     };
-  }, [ref, key]);
+  }, [ref, key, paused]);
 
-  return useSyncExternalStore(frames.subscribe, () => frames.isLive(key));
+  return useSyncExternalStore(frames.subscribe, () => frames.isLive(key)) && !paused;
 };
 
 const ExpandButton = ({ onClick }: { readonly onClick: () => void }) => (
@@ -198,12 +196,12 @@ const Body = ({
   readonly onStopped: () => void;
 }) => {
   const ref = useRef<HTMLDivElement>(null);
-  const live = useLive(ref, `${view.id}:${useId()}`);
+  const live = useLive(ref, `${view.id}:${useId()}`, paused);
   const [height, setHeight] = useState(() => lastHeights.get(view.id) ?? DRAWING_HEIGHT);
 
   return (
     <div ref={ref} style={{ height }} data-live={live}>
-      {live && !paused ? (
+      {live ? (
         <Frame
           id={view.id}
           title={view.title}
@@ -222,39 +220,25 @@ const Body = ({
   );
 };
 
-/** A frame asking again and again gets one confirm at a time, then none (ENG-634). */
-const confirmsById = new Map<string, LinkConfirms>();
-
-const confirmsFor = (id: string) => {
-  const kept = confirmsById.get(id) ?? linkConfirms();
-
-  confirmsById.set(id, kept);
-
-  return kept;
-};
-
 /** The card's machine, and `send`, which hands a closed link question to `linkConfirms`. */
 const useCard = (id: string, revised: boolean) => {
   const snapshot = useSyncExternalStore(cards.subscribe, () => cards.get(id));
-
-  const send = (event: CardEvent) => {
-    // The machine emits only `linkSettled`, each with whether the link was opened.
-    for (const { opened } of cards.step(id, event).emitted)
-      if (Predicate.isBoolean(opened)) confirmsFor(id).settled(opened);
-  };
+  const send = (event: CardEvent) => sendCard(id, event);
 
   // Before paint, so a card revised under the reader never draws expanded or asking.
   useLayoutEffect(() => {
-    if (revised) send({ type: "revise" });
-  });
+    if (revised) sendCard(id, { type: "revise" });
+  }, [id, revised]);
 
-  const askToOpen = (url: string) => {
-    const event = { type: "askLink", url } as const;
+  // Off screen, its full window closes; the link question stays with the card (ENG-634).
+  useEffect(() => () => sendCard(id, { type: "close" }), [id]);
 
-    if (snapshot.can(event) && confirmsFor(id).request()) send(event);
+  return {
+    state: snapshot.value,
+    link: snapshot.context.link,
+    send,
+    askToOpen: (url: string) => askCardLink(id, url),
   };
-
-  return { state: snapshot.value, link: snapshot.context.link, send, askToOpen };
 };
 
 const ShownCard = ({ view }: { readonly view: Shown }) => {

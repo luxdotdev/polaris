@@ -2,19 +2,22 @@
 import "../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { walkMachine } from "@polaris/view-state/testing";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
+import { clearCollapseChoices, COLLAPSE_DELAY_MS } from "../model/collapse.ts";
 import type { ItemView } from "../model/items.ts";
 import { Command } from "./command.tsx";
-import { clearFolds, type FoldEvent, foldMachine, type FoldState } from "./commandFold.ts";
+import { clearFolds, type FoldEvent, foldMachine, foldOf, type FoldState } from "./commandFold.ts";
 
 afterEach(() => {
   cleanup();
+  jest.useRealTimers();
   clearFolds();
+  clearCollapseChoices();
 });
 
 const EVENTS: ReadonlyArray<FoldEvent> = [
-  { type: "seen", done: false },
-  { type: "seen", done: true },
+  { type: "seen", done: false, at: 0 },
+  { type: "seen", done: true, at: 0 },
   { type: "elapsed" },
   { type: "enter" },
   { type: "leave" },
@@ -66,6 +69,16 @@ test("every state is reached, and settled is final", () => {
   expect(leaving).toEqual([]);
 });
 
+test("a fold is due the delay after it was seen done, from the moment it starts finishing", () => {
+  for (const { value, context } of walk.states) {
+    const waiting = value === "finishing" || value === "held";
+    const before = value === "unseen" || value === "running";
+
+    if (waiting || before)
+      expect([value, context.due]).toEqual([value, waiting ? COLLAPSE_DELAY_MS : null]);
+  }
+});
+
 const item = (patch: Partial<Extract<ItemView, { kind: "command" }>>) => ({
   kind: "command" as const,
   id: "cmd-fold",
@@ -96,4 +109,64 @@ test("a command done when first shown is folded; one seen finishing stays open",
     fireEvent.pointerEnter(screen.getByTestId("command"));
   });
   expect(screen.queryByTestId("command-output")).not.toBeNull();
+});
+
+const RUNNING = { live: true, exitCode: null, status: "running" } as const;
+
+/** A command shown running, then seen finishing at the fake clock's now. */
+const finishing = (id: string) => {
+  jest.useFakeTimers({ now: 1_000_000 });
+  const row = render(<Command item={item({ id, ...RUNNING })} hue="codex" />);
+
+  row.rerender(<Command item={item({ id })} hue="codex" />);
+
+  return row;
+};
+
+const folded = () => screen.getByTestId("command").dataset.folded === "";
+
+const wait = (ms: number) =>
+  act(() => {
+    jest.advanceTimersByTime(ms);
+  });
+
+test("a command seen finishing folds once the delay passes with the pointer away", () => {
+  finishing("cmd-delay");
+  wait(COLLAPSE_DELAY_MS - 1);
+  expect(folded()).toBe(false);
+  wait(1);
+
+  expect(folded()).toBe(true);
+});
+
+test("the delay passing under the pointer keeps it open until the pointer leaves", () => {
+  finishing("cmd-hover");
+  fireEvent.pointerEnter(screen.getByTestId("command"));
+  wait(COLLAPSE_DELAY_MS);
+  expect(folded()).toBe(false);
+  fireEvent.pointerLeave(screen.getByTestId("command"));
+
+  expect(folded()).toBe(true);
+});
+
+test("a row unmounted under the pointer, shown again, folds after its delay, never held for good", () => {
+  finishing("cmd-away");
+  fireEvent.pointerEnter(screen.getByTestId("command"));
+  cleanup();
+  // The pointer can't be over a row that isn't there.
+  expect(foldOf("cmd-away").hovered).toBe(false);
+  render(<Command item={item({ id: "cmd-away" })} hue="codex" />);
+  wait(COLLAPSE_DELAY_MS);
+
+  expect([foldOf("cmd-away").state, folded()]).toEqual(["settled", true]);
+});
+
+test("a row scrolled out and back keeps its deadline: the delay doesn't start over", () => {
+  finishing("cmd-scroll");
+  wait(COLLAPSE_DELAY_MS - 500);
+  cleanup();
+  render(<Command item={item({ id: "cmd-scroll" })} hue="codex" />);
+  wait(500);
+
+  expect(folded()).toBe(true);
 });

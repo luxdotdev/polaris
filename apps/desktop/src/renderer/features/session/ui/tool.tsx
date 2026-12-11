@@ -23,8 +23,8 @@ import { ToolMark, toolMarkOf, toolRowOf } from "./toolRow.ts";
 
 type ToolView = Extract<ItemView, { kind: "tool" }>;
 
-const ToolMarkView = ({ item, hue }: { item: ToolView; hue: Hue }) =>
-  ToolMark.$match(toolMarkOf(item.status, item.polaris), {
+const ToolMarkView = ({ mark, hue }: { mark: ToolMark; hue: Hue }) =>
+  ToolMark.$match(mark, {
     Live: () => <LiveMark hue={hue} />,
     Polaris: () => <ConstellationMark size={12} className="text-text-subtle" />,
     Done: () => <CheckIcon size={12} className="text-text-faint" />,
@@ -149,6 +149,9 @@ export const Tool = ({ item, hue }: { readonly item: ToolView; readonly hue: Hue
   const key = `tool:${item.id}`;
   const [choice, setChoice] = useState(() => collapseChoice(key));
   const row = toolRowOf({ status: item.status, choice });
+  const mark = toolMarkOf(item.status, item.polaris);
+  const declined = Predicate.isTagged(mark, "Declined");
+  const done = Predicate.isTagged(mark, "Done") || Predicate.isTagged(mark, "Polaris");
   const opens = !Predicate.isTagged(row, "Running");
   const open = Predicate.isTagged(row, "Open");
   const live = opens ? null : hue;
@@ -169,7 +172,7 @@ export const Tool = ({ item, hue }: { readonly item: ToolView; readonly hue: Hue
         data-menu-line={textFile(item)?.line ?? undefined}
       >
         {live === null ? null : <LiveDither harness={live} active className="-z-10" />}
-        <ToolMarkView item={item} hue={hue} />
+        <ToolMarkView mark={mark} hue={hue} />
         <button
           type="button"
           disabled={!opens}
@@ -180,9 +183,7 @@ export const Tool = ({ item, hue }: { readonly item: ToolView; readonly hue: Hue
           {toolLabel(item)}
         </button>
         <Subject item={item} />
-        {item.status === "declined" ? (
-          <span className="text-caption text-text-subtle shrink-0">declined</span>
-        ) : null}
+        {declined ? <span className="text-caption text-text-subtle shrink-0">declined</span> : null}
         {opens ? (
           <button
             type="button"
@@ -194,7 +195,7 @@ export const Tool = ({ item, hue }: { readonly item: ToolView; readonly hue: Hue
           </button>
         ) : null}
       </div>
-      {item.file?.image === true && item.status === "completed" ? (
+      {item.file?.image === true && done ? (
         <div className="text-caption mt-1 mb-1 ml-5 flex min-w-0" data-testid="tool-image">
           <HostImage
             path={item.file.path}
