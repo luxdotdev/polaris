@@ -81,7 +81,7 @@ const hidesWrite = (
 ) =>
   pairing === undefined
     ? sessionId !== null && view.visibility.hidesLegacyContribution(sessionId, at)
-    : pairing !== null && view.visibility.hidesContributionBy(pairing);
+    : pairing !== null && view.visibility.hidesContributionBy(pairing, at);
 
 const updatePairing = (
   e: Extract<VulnerabilityEvent, { readonly _tag: "VulnerabilityUpdated" }>

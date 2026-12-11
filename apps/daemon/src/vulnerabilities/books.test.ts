@@ -40,6 +40,7 @@ import { RpcTest } from "effect/rpc";
 import { worktreeIdFor } from "../engine/decider.ts";
 import { tempDir } from "../platform/tempDir.testing.ts";
 import { EventStore } from "../store/EventStore.ts";
+import { patchVulnerability } from "../store/vulnerabilities.ts";
 import { v } from "./decider.testing.ts";
 import { VulnerabilityRpcsLive } from "./rpc.ts";
 import {
@@ -392,9 +393,10 @@ test("recreated Worktree generations list separately as replaced and live, and s
     VulnerabilityBookKey.guards.Worktree(b.key)
   );
 
-  expect(worktrees.map((b) => [b.handle, b.state, b.records])).toEqual([
-    ["S-2", "live", 1],
-    ["S-1", "replaced", 1],
+  // R1 finding 7: the replaced book keeps the branch it last had, not the new generation's.
+  expect(worktrees.map((b) => [b.handle, b.state, b.records, b.branch])).toEqual([
+    ["S-2", "live", 1, "branch-two"],
+    ["S-1", "replaced", 1, "branch-one"],
   ]);
 });
 
@@ -455,6 +457,19 @@ test("Loops list with open counts excluding pre-existing and leadDismissed count
         yield* record(WT_SESSION, "Lead dismissed flaw", "src/b.ts");
         yield* finish(WT_SESSION);
 
+        // V-3: open and pre-existing, so in the library but outside the Loop's open count.
+        const found = (yield* EventStore.use((store) => store.model)).vulnerabilities!.get(HOME)!;
+
+        yield* commit(
+          DomainEvent.cases.VulnerabilityRecorded.make({
+            vulnerability: patchVulnerability(found.vulnerabilities.get(v(1))!, {
+              id: v(3),
+              title: "Pre-existing flaw",
+              preExisting: true,
+            }),
+          })
+        );
+
         // Record a Lead dismissal directly in the event log to verify LoopBookSummary.leadDismissed.
         yield* commit(
           DomainEvent.cases.VulnerabilityDismissed.make({
@@ -514,7 +529,7 @@ test("Loops list with open counts excluding pre-existing and leadDismissed count
     open: { critical: 0, high: 1, medium: 0, low: 0 },
     leadDismissed: 1,
   });
-  expect(result.loopList.vulnerabilities.map((x) => String(x.id))).toEqual(["V-1", "V-2"]);
+  expect(result.loopList.vulnerabilities.map((x) => String(x.id))).toEqual(["V-1", "V-2", "V-3"]);
   expect(result.booksAfterReopen.loops[0]).toMatchObject({
     open: { critical: 0, high: 2, medium: 0, low: 0 },
     leadDismissed: 0,
@@ -527,6 +542,19 @@ test("home stays on the oldest credited Sweep, alsoIn lists later books, and V-1
       Effect.gen(function* () {
         yield* seed;
         yield* detectWorktree(WT_ID, WT_PATH, "feat/x", WT_SESSION);
+        // The first generation's Attempt: it names S-1's book, never the post-removal one.
+        yield* commit(
+          DomainEvent.cases.ConstellationStarted.make({
+            constellationId: ConstellationId.make("c-gen0"),
+            revision: 1,
+            constellation: makeConstellation(
+              ConstellationId.make("c-gen0"),
+              "First generation",
+              [taskOf("F1", "Fix login")],
+              [attemptOf("att-gen0", "F1", WT_SESSION, WT_PATH, "feat/x", AT)]
+            ),
+          })
+        );
         yield* start(WT_SESSION, "wt sweep");
         yield* record(WT_SESSION, "Shared flaw", "src/shared.ts");
         yield* finish(WT_SESSION);
@@ -601,6 +629,7 @@ test("home stays on the oldest credited Sweep, alsoIn lists later books, and V-1
 
   expect(rootBook.records).toBe(0);
   expect(origBook.records).toBe(1);
+  expect(origBook.origin).toMatchObject({ constellation: "First generation" });
   expect(v106Book).toMatchObject({
     state: "removed",
     removedAt: null,

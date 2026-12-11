@@ -2,10 +2,20 @@
  * Cross-book visibility for agents (`seenIn`, ADR 0146): strips any Sweep and contribution of a
  * paired-Sweep Round still running, reusing `seenBook`'s replay (V-70).
  */
-import { ConstellationId, type Sweep, TaskId, type WorkspaceId } from "@polaris/protocol";
+import {
+  ConstellationId,
+  type EventEnvelope,
+  type SessionId,
+  type Sweep,
+  TaskId,
+  type WorkspaceId,
+} from "@polaris/protocol";
+import { Effect } from "effect";
 import { ancestors } from "../constellation/parents.ts";
 import {
   type Contribution,
+  CrossBookAccess,
+  crossBookAccess,
   pairedOf,
   type PairedSide,
   type PairingVisibility,
@@ -13,8 +23,10 @@ import {
   reviewRunning,
   SEES_EVERYTHING,
 } from "../constellation/sweeps/index.ts";
+import type { EventStore } from "../store/EventStore.ts";
 import type { ReadModel } from "../store/model.ts";
 import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
+import { pairBook } from "./pairBook.ts";
 
 const runningReviewSides = (
   model: ReadModel,
@@ -74,8 +86,9 @@ export const heldVisibility = (
   return {
     sides,
     hidingSweep: (sweep) => (held(sweep) ? (sweep.pairing?.taskId ?? sides[0]!.review) : null),
-    publishedSweep: (sweep) => sweep.pairing != null && !held(sweep),
-    hidesContributionBy: (pairing) => heldContribution({ pairing, sessionId: null, at: "" }),
+    // No Sweep counts as published here: a held Sweep's confirmation never shows (R1 finding 1).
+    publishedSweep: () => false,
+    hidesContributionBy: (pairing, at) => heldContribution({ pairing, sessionId: null, at }),
     hidesLegacyContribution: (sessionId, at) =>
       heldContribution({ pairing: undefined, sessionId, at }),
     hidesTask: () => false,
@@ -84,3 +97,26 @@ export const heldVisibility = (
     hidesLoopReadings: () => false,
   };
 };
+
+/**
+ * `book` as an agent that is no pair sees it: without what any running Round has not published
+ * (ADR 0146). Undefined for a confined session, and when no Round holds anything.
+ */
+export const heldProjection = Effect.fnUntraced(function* (
+  store: EventStore["Service"],
+  model: ReadModel,
+  workspaceId: WorkspaceId,
+  sessionId: SessionId,
+  all: VulnerabilityBook,
+  book: VulnerabilityBook,
+  staged: ReadonlyArray<EventEnvelope> = []
+) {
+  const access = crossBookAccess(model, sessionId);
+
+  if (CrossBookAccess.$is("Confined")(access)) return undefined;
+  const visibility = heldVisibility(model, workspaceId, all, access.held, access.heldContribution);
+
+  if (visibility.sides.length === 0) return undefined;
+
+  return yield* pairBook(store, visibility, book, all.sweeps, workspaceId, model.sequence, staged);
+});

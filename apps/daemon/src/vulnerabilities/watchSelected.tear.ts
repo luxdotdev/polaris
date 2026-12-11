@@ -1,15 +1,26 @@
 /**
  * Model-based Tear test of `watchSelectedBooks` (ADR 0143, ADR 0146): interleaved commits across
  * Workspace and Worktrees (Sweeps, records, dismissals, reopens, Worktree removal/recreation)
- * under a tight byte budget so multi-part snapshots and Changed updates both exercise.
+ * under a tight byte budget so multi-part snapshots and Changed updates both exercise. A Loop
+ * library led from the Worktree loses its Sweeps when the Worktree is removed, and big records
+ * make a Changed over budget, so both fall back to a snapshot.
  */
 import {
   Actor,
   CommandId,
+  Constellation,
+  ConstellationId,
+  ConstellationSettings,
+  CountSource,
   DomainEvent,
+  ExitCondition,
+  HostId,
+  Loop,
   type LoopBookSummary,
   SessionId,
   type Sweep,
+  Task,
+  TaskId,
   type SweepId,
   type Vulnerability,
   type VulnerabilityBookSummary,
@@ -32,7 +43,7 @@ import { draft } from "./decider.testing.ts";
 import { fingerprintsOf } from "./fingerprint.ts";
 import { VulnerabilitiesLive } from "./layer.ts";
 import { Vulnerabilities } from "./service.ts";
-import { FINDER, fixtureSession, HOME, seed } from "./service.testing.ts";
+import { AT, FINDER, fixtureSession, HOME, seed } from "./service.testing.ts";
 import { watchSelectedBooks } from "./watchSelected.ts";
 
 const EPOCH_MS = 1_700_000_000_000;
@@ -50,9 +61,72 @@ const WT_S2 = SessionId.make("s-tear-wt-2");
 
 const encodeFeedItem = Schema.encodeSync(VulnerabilityFeedItem);
 
+const LOOP_C = ConstellationId.make("c-tear-loop");
+
+const LOOP_T = TaskId.make("L1");
+
+const LOOP = VulnerabilityCheckout.cases.Loop.make({ constellationId: LOOP_C, taskId: LOOP_T });
+
+const UNTIL = ExitCondition.cases.Count.make({
+  of: CountSource.cases.OpenVulnerabilities.make({ severity: "medium" }),
+  atMost: 0,
+});
+
+/** A running Loop whose Lead works in the tear Worktree, so its library is that checkout's. */
+const loopStarted = DomainEvent.cases.ConstellationStarted.make({
+  constellationId: LOOP_C,
+  revision: 1,
+  constellation: new Constellation({
+    id: LOOP_C,
+    workspaceId: HOME,
+    hostId: HostId.make("host-local"),
+    leadSessionId: FINDER,
+    leadCheckout: WT_PATH,
+    name: "Tear loop",
+    state: "running",
+    revision: 1,
+    settings: new ConstellationSettings({}),
+    tasks: [
+      new Task({
+        id: LOOP_T,
+        title: "Sweep until clean",
+        kind: "task",
+        deps: [],
+        area: ["src"],
+        brief: "",
+        criteria: [],
+        parent: null,
+        loop: { until: UNTIL, cap: 3 },
+        sweep: null,
+        revision: 1,
+        canceled: false,
+        round: null,
+      }),
+    ],
+    attempts: [],
+    pendingNotifications: [],
+    loops: [
+      new Loop({
+        taskId: LOOP_T,
+        until: UNTIL,
+        cap: 3,
+        round: 1,
+        status: "running",
+        rounds: [],
+        endedBy: null,
+        endedReason: null,
+        handedUpAt: null,
+        handedUpReason: null,
+      }),
+    ],
+    createdAt: AT,
+    updatedAt: AT,
+  }),
+});
+
 type Act =
   | { op: "start"; target: "root" | "wt" }
-  | { op: "record"; target: "root" | "wt" }
+  | { op: "record"; target: "root" | "wt"; big?: true }
   | { op: "dismiss" }
   | { op: "reopen" }
   | { op: "removeWt" }
@@ -218,8 +292,10 @@ interface App {
   readonly service: Vulnerabilities["Service"];
   readonly allMirror: ClientMirror;
   readonly liveMirror: ClientMirror;
+  readonly loopMirror: ClientMirror;
   readonly allFiber: Fiber.Fiber<void, unknown>;
   readonly liveFiber: Fiber.Fiber<void, unknown>;
+  readonly loopFiber: Fiber.Fiber<void, unknown>;
   wtLive: boolean;
   wtGen: number;
   seq: number;
@@ -243,6 +319,9 @@ interface Snap {
   readonly wtLive: boolean;
   readonly all: MirrorSnap;
   readonly live: MirrorSnap;
+  readonly loop: MirrorSnap;
+  readonly expectedLoopVulns: ReadonlyArray<string>;
+  readonly expectedLoopSweeps: ReadonlyArray<string>;
   readonly expectedAllVulns: ReadonlyArray<string>;
   readonly expectedAllSweeps: ReadonlyArray<string>;
   readonly expectedLiveVulns: ReadonlyArray<string>;
@@ -288,8 +367,8 @@ const runAction = (app: App, action: Act): Effect.Effect<Reply> => {
 
           const item = {
             ...draft(`Flaw ${n}`, "high", `src/file-${n}.ts`),
-            description: "D".repeat(400),
-            attackScenario: "A".repeat(400),
+            description: "D".repeat(action.big === true ? 1_400 : 400),
+            attackScenario: "A".repeat(action.big === true ? 1_400 : 400),
           };
 
           const res = yield* Effect.result(
@@ -477,6 +556,7 @@ const watchHost = host<App, Act, Reply, Snap>({
     const scope = Effect.runSync(Scope.make());
     const allMirror = emptyMirror();
     const liveMirror = emptyMirror();
+    const loopMirror = emptyMirror();
 
     const built = await sched.runNow(
       Effect.gen(function* () {
@@ -504,6 +584,7 @@ const watchHost = host<App, Act, Reply, Snap>({
                   isMain: false,
                 }),
               }),
+              loopStarted,
               DomainEvent.cases.SessionCreated.make({
                 session: fixtureSession(WT_S1, HOME, "claude", "claude-opus-5-5", {
                   cwd: WT_PATH,
@@ -539,7 +620,12 @@ const watchHost = host<App, Act, Reply, Snap>({
           Effect.forkIn(scope)
         );
 
-        return { store, service, allFiber, liveFiber };
+        const loopFiber = yield* watchSelectedBooks(store, HOME, LOOP, TIGHT_BUDGET).pipe(
+          Stream.runForEach((item) => Effect.sync(() => applyFeedItem(loopMirror, item))),
+          Effect.forkIn(scope)
+        );
+
+        return { store, service, allFiber, liveFiber, loopFiber };
       })
     );
 
@@ -550,8 +636,10 @@ const watchHost = host<App, Act, Reply, Snap>({
       service: built.service,
       allMirror,
       liveMirror,
+      loopMirror,
       allFiber: built.allFiber,
       liveFiber: built.liveFiber,
+      loopFiber: built.loopFiber,
       wtLive: true,
       wtGen: 0,
       seq: 0,
@@ -560,12 +648,9 @@ const watchHost = host<App, Act, Reply, Snap>({
   scheduler: (app) => app.sched,
   async settle(app) {
     await app.sched.settleOrThrow(() => {
-      if (app.allMirror.receivedCount === 0 || app.liveMirror.receivedCount === 0) return false;
+      const mirrors = [app.allMirror, app.liveMirror, app.loopMirror];
 
-      if (app.allMirror.expectedPartIndex !== 0 || app.liveMirror.expectedPartIndex !== 0)
-        return false;
-
-      return true;
+      return mirrors.every((m) => m.receivedCount > 0 && m.expectedPartIndex === 0);
     });
   },
   act: (app, action) => app.sched.runNow(runAction(app, action)),
@@ -574,10 +659,11 @@ const watchHost = host<App, Act, Reply, Snap>({
       Effect.forEach(actions, (a) => runAction(app, a), { concurrency: "unbounded" })
     ),
   async observe(app) {
-    const { books, allSel, liveSel } = await app.sched.run(
+    const { books, allSel, liveSel, loopSel } = await app.sched.run(
       Effect.gen(function* () {
         const books = yield* app.service.books(HOME);
         const allSel = yield* app.service.selected(HOME, VulnerabilityCheckout.cases.All.make({}));
+        const loopSel = yield* app.service.selected(HOME, LOOP);
 
         const liveRes = yield* Effect.result(
           app.service.selected(
@@ -590,6 +676,7 @@ const watchHost = host<App, Act, Reply, Snap>({
           books,
           allSel,
           liveSel: Result.isSuccess(liveRes) ? liveRes.success : null,
+          loopSel,
         };
       })
     );
@@ -598,6 +685,11 @@ const watchHost = host<App, Act, Reply, Snap>({
       wtLive: app.wtLive,
       all: snapshotMirror(app.allMirror, allSel.placements, books),
       live: snapshotMirror(app.liveMirror, liveSel?.placements ?? [], books),
+      loop: snapshotMirror(app.loopMirror, loopSel.placements, books),
+      expectedLoopVulns: listed(loopSel.book)
+        .map((v) => String(v.id))
+        .toSorted(),
+      expectedLoopSweeps: [...loopSel.book.sweeps.keys()].map(String).toSorted(),
       expectedAllVulns: listed(allSel.book)
         .map((v) => String(v.id))
         .toSorted(),
@@ -636,6 +728,7 @@ export default test<Act, Record<string, never>, { watch: typeof watchHost }>({
         ? [
             choice<Act>({ op: "start", target: "wt" }, 2),
             choice<Act>({ op: "record", target: "wt" }, 3),
+            choice<Act>({ op: "record", target: "wt", big: true }, 2),
             choice<Act>({ op: "removeWt" }, 2),
           ]
         : [choice<Act>({ op: "recreateWt" }, 2)]),
@@ -652,6 +745,7 @@ export default test<Act, Record<string, never>, { watch: typeof watchHost }>({
     for (const [label, mirror, expVulns, expSweeps] of [
       ["all", snap.all, snap.expectedAllVulns, snap.expectedAllSweeps],
       ["live", snap.live, snap.expectedLiveVulns, snap.expectedLiveSweeps],
+      ["loop", snap.loop, snap.expectedLoopVulns, snap.expectedLoopSweeps],
     ] as const) {
       assert(
         mirror.oversizedItems.length === 0,

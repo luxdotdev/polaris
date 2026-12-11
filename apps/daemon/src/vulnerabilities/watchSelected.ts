@@ -3,6 +3,7 @@
  * within the 8 MiB budget, incremental `Changed` updates with placements, and refreshed `books`.
  */
 import {
+  type ConstellationId,
   DomainEvent,
   NotFound,
   type Sweep,
@@ -15,19 +16,21 @@ import {
   type VulnerabilityRefused,
   type WorkspaceId,
   type Worktree,
-  type WorktreeId,
 } from "@polaris/protocol";
 import { Effect, Predicate, Result, Schema, Stream } from "effect";
+import { constellationOf } from "../store/constellation.ts";
 import type { EventStore } from "../store/EventStore.ts";
 import { LiveItem } from "../store/hub.ts";
 import type { ReadModel } from "../store/model.ts";
 import { emptyBook, isVulnerabilityEvent, workspaceOf } from "../store/vulnerabilities.ts";
 import {
   diffBookListing,
+  endedGenerations,
+  endedKey,
   fullBookListing,
   type FullBookListing,
   pageBooks,
-  removedWorktreeIds,
+  sweptWorktreeIds,
   samePlacement,
   selectBooks,
   type SelectedBooks,
@@ -47,6 +50,7 @@ const CONSTELLATION_BOOK_EVENTS: ReadonlySet<string> = new Set([
   "TaskEdited",
   "TaskCanceled",
   "AttemptStarted",
+  "ProposalAccepted",
   "LoopRoundStarted",
   "LoopExited",
   "LoopStopped",
@@ -75,8 +79,17 @@ const BOOKS_FIELD_OVERHEAD = Buffer.byteLength(',"books":');
 
 const emptySelection: SelectedBooks = { book: emptyBook, placements: [] };
 
+/**
+ * The Workspace's Constellations, for the filter: `ready` once read from the model. Until then
+ * every Constellation event passes, so none committed before the read is missed.
+ */
+interface WorkspaceConstellations {
+  readonly ids: Set<ConstellationId>;
+  ready: boolean;
+}
+
 const aboutSelected =
-  (workspaceId: WorkspaceId) =>
+  (workspaceId: WorkspaceId, mine: WorkspaceConstellations) =>
   (item: LiveItem): boolean => {
     if (!LiveItem.$is("Event")(item)) return false;
     const { event } = item.envelope;
@@ -90,7 +103,18 @@ const aboutSelected =
 
     if (isVulnerabilityEvent(event)) return workspaceOf(event) === workspaceId;
 
-    return CONSTELLATION_BOOK_EVENTS.has(event._tag);
+    if (!CONSTELLATION_BOOK_EVENTS.has(event._tag)) return false;
+
+    if (DomainEvent.guards.ConstellationStarted(event)) {
+      if (event.constellation.workspaceId !== workspaceId) return false;
+      mine.ids.add(event.constellationId);
+
+      return true;
+    }
+
+    const id = constellationOf(event);
+
+    return !mine.ready || (id !== null && mine.ids.has(id));
   };
 
 const changedValues = <K, V>(
@@ -110,37 +134,29 @@ const placementMapOf = (placements: ReadonlyArray<VulnerabilityPlacement>) =>
     placements.map((placement) => [placement.vulnerabilityId, placement])
   );
 
-/** Load last-known Worktree metadata for removed Worktrees, reusing a per-stream cache. */
+/** Each ended Worktree generation's last metadata, reusing a per-stream cache: it never changes. */
 export const loadKnownWorktrees = Effect.fnUntraced(function* (
   store: EventStore["Service"],
   model: ReadModel,
   workspaceId: WorkspaceId,
-  cache?: Map<WorktreeId, Worktree | null>
+  cache?: Map<string, Worktree | null>
 ) {
-  const known = new Map<WorktreeId, Worktree>();
+  const known = new Map<string, Worktree>();
 
-  for (const worktree of model.worktrees.values())
-    if (worktree.workspaceId === workspaceId) {
-      known.set(worktree.id, worktree);
-      cache?.set(worktree.id, worktree);
+  for (const worktreeId of sweptWorktreeIds(model, workspaceId))
+    for (const { generation, endedAt } of endedGenerations(model, workspaceId, worktreeId)) {
+      const key = endedKey(worktreeId, generation);
+
+      const loaded = cache?.has(key)
+        ? cache.get(key)
+        : yield* store
+            .lastKnownWorktree(worktreeId, endedAt)
+            .pipe(Effect.orElseSucceed(() => null));
+
+      cache?.set(key, loaded ?? null);
+
+      if (loaded != null && loaded.workspaceId === workspaceId) known.set(key, loaded);
     }
-
-  for (const worktreeId of removedWorktreeIds(model, workspaceId)) {
-    if (cache?.has(worktreeId) === true) {
-      const cached = cache.get(worktreeId);
-
-      if (cached !== null && cached !== undefined) known.set(worktreeId, cached);
-      continue;
-    }
-
-    const loaded = yield* store
-      .lastKnownWorktree(worktreeId)
-      .pipe(Effect.orElseSucceed(() => null));
-
-    cache?.set(worktreeId, loaded);
-
-    if (loaded !== null && loaded.workspaceId === workspaceId) known.set(worktreeId, loaded);
-  }
 
   return known;
 });
@@ -321,17 +337,23 @@ export const watchSelectedBooks = (
   Stream.unwrap(
     Effect.gen(function* () {
       // Subscribe before reading, so nothing committed in between is missed.
+      const mine: WorkspaceConstellations = { ids: new Set(), ready: false };
+
       const live = yield* store.subscribe({
-        filter: aboutSelected(workspaceId),
+        filter: aboutSelected(workspaceId, mine),
         includeConstellation: true,
       });
 
       const model = yield* store.model;
 
+      for (const { graph } of model.constellations.values())
+        if (graph.workspaceId === workspaceId) mine.ids.add(graph.id);
+      mine.ready = true;
+
       if (!model.workspaces.has(workspaceId))
         return yield* new NotFound({ what: "Workspace", id: workspaceId });
 
-      const cache = new Map<WorktreeId, Worktree | null>();
+      const cache = new Map<string, Worktree | null>();
       const known = yield* loadKnownWorktrees(store, model, workspaceId, cache);
       const initialSelected = yield* selectBooks(model, workspaceId, checkout);
       const initialFullBooks = fullBookListing(model, workspaceId, known);
