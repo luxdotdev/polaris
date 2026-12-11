@@ -131,8 +131,8 @@ const Placeholder = ({ children }: { readonly children: string }) => (
 
 export const SessionIntent = ({ hostKey, sessionId }: SessionViewProps) => {
   const { selectSession } = useShellActions();
-  // A Fork opens once it exists; the shell owns selection.
 
+  // A Fork opens once it exists; the shell owns selection.
   const onOpenSession = (id: SessionId) => {
     markStarting(hostKey, id);
     selectSession({ hostKey, sessionId: id });
