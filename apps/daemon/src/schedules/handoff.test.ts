@@ -241,3 +241,39 @@ test("a Harness that fails to open three times in a row pauses the Schedule", as
     })
   );
 });
+
+describe("a restart after the prompt was sent, before the scheduler settled it", () => {
+  test("reads the delivered receipt at boot and records it Fired, without sending it again", async () => {
+    const f = fixture();
+    const { input, turnId } = await queuedFiring(f);
+
+    // As the Engine writes it once the prompt is sent, but the Host stops before the wake.
+    await run(
+      daemon(f),
+      Effect.gen(function* () {
+        const store = yield* EventStore;
+        yield* store.commit({
+          commandId: deliveryReceipt("delivered", turnId),
+          internalReceipt: "schedule",
+          recordRejection: false,
+          decide: () => Effect.succeed([]),
+        });
+        const model = yield* store.model;
+        expect(model.schedules?.schedules.get(input.scheduleId)?.pending[0]?.turnId).toBe(turnId);
+      })
+    );
+
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T16:05:00Z")));
+    await run(
+      daemon(f),
+      Effect.gen(function* () {
+        const fired = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        expect(fired.lastFiring?.outcome).toEqual(
+          ScheduleFiringOutcome.cases.Fired.make({ sessionId: AGENT, turnId })
+        );
+        expect(fired).toMatchObject({ pending: [], consecutiveFailures: 0 });
+        expect(sent(f, input.message)).toBe(0);
+      })
+    );
+  });
+});
