@@ -1,5 +1,6 @@
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
+import { Predicate } from "effect";
 import { secondLineOf, type TaskSecondLine } from "./rowSecondLine.ts";
 
 const BUTTON_TAGS: ReadonlySet<TaskSecondLine["_tag"]> = new Set([
@@ -26,34 +27,34 @@ describe("secondLineOf exhaustive enumeration (02-3)", () => {
         const hasButtons = BUTTON_TAGS.has(view._tag);
         const hasContent = input.hasLine || input.hasBlocks;
 
+        const lead = input.lead && input.actions;
+        const setupNone = input.setup === "none";
+
         // Navigator and actionless views (Mission Control drill-in) never render row buttons.
-        if (!input.lead || !input.actions) expect(hasButtons).toBe(false);
+        if (!lead) expect(hasButtons).toBe(false);
 
-        // No empty second line: when there is neither content nor buttons, the line is None.
-        if (!hasContent && !hasButtons) expect(view._tag).toBe("None");
+        // No empty second line, and content is never dropped when there are no buttons.
+        if (!hasButtons) expect(view._tag).toBe(hasContent ? "LineOnly" : "None");
 
-        if (hasContent && !hasButtons) expect(view._tag).toBe("LineOnly");
+        // Retry shows iff setup failed and the viewer is the Lead, even in one-line lists.
+        expect(Predicate.isTagged(view, "SetupFailed")).toBe(lead && input.setup === "failed");
 
-        // Setup failed wins over promoted and stalled, and renders even in one-line lists.
-        if (input.lead && input.actions && input.setup === "failed")
-          expect(view._tag).toBe("SetupFailed");
+        // Start shows iff the Task stalled with no setup on the row.
+        expect(Predicate.isTagged(view, "Stalled")).toBe(
+          lead && setupNone && input.attention === "stalled"
+        );
 
-        // A running setup never shows Claim or Stalled buttons alongside "setting up".
-        if (input.setup === "running") expect(hasButtons).toBe(false);
+        // Claim buttons show iff a promoted Claim is the row's only call to action.
+        const claimButtons =
+          Predicate.isTagged(view, "HandedClaim") || Predicate.isTagged(view, "PausedClaim");
 
-        // Stalled shows Start even in one-line lists, unless setup takes precedence.
-        if (input.lead && input.actions && input.setup === "none" && input.attention === "stalled")
-          expect(view._tag).toBe("Stalled");
+        expect(claimButtons).toBe(
+          lead && setupNone && input.attention !== "stalled" && input.promoted
+        );
 
-        // Promoted Claims show HandedClaim iff handed, else PausedClaim (when not setup/stalled).
-        if (
-          input.lead &&
-          input.actions &&
-          input.setup === "none" &&
-          input.attention !== "stalled" &&
-          input.promoted
-        )
-          expect(view._tag).toBe(input.attention === "handed" ? "HandedClaim" : "PausedClaim");
+        // A handed Claim leads with Approve; a paused one doesn't.
+        if (claimButtons)
+          expect(Predicate.isTagged(view, "HandedClaim")).toBe(input.attention === "handed");
       }
     );
 

@@ -5,8 +5,14 @@ import { installConstellationClient, type Outcome, type ReviewInput } from "../c
 import { merged } from "../model/fold.ts";
 import { buildRail, plainFacts, type TaskRow } from "../model/index.ts";
 import { c1Record, handedUpAttempts } from "../preview/graph.ts";
-import { reviewMode } from "./claim.tsx";
-import { approveClaim, placeOf, reviewClaim } from "./claimActions.ts";
+import { Option } from "effect";
+import { approveClaim, placeOf, runReviewClaim } from "./claimActions.ts";
+import {
+  ClaimCardView,
+  type ClaimCardViewInput,
+  claimCardViewOf,
+  claimReviews,
+} from "./claimReview.ts";
 import { type MenuActions, menuEntries } from "./menu.tsx";
 
 const APPROVED = "2026-10-01T12:00:00Z";
@@ -42,29 +48,36 @@ const labels = (row: TaskRow) =>
   );
 
 describe("a handed-up Claim", () => {
+  // The card's mode for an Attempt with nothing in flight, as ClaimCard renders it.
+  const cardMode = (attempt: NonNullable<TaskRow["attempt"]>, input: Partial<ClaimCardViewInput>) =>
+    ClaimCardView.$match(
+      claimCardViewOf(claimReviews.get("att:never-reviewed"), {
+        attemptState: attempt.state,
+        claimHead: attempt.claim!.head,
+        approvedByUser: attempt.approvedByUserAt != null,
+        handed: false,
+        paused: false,
+        requestedMode: null,
+        ...input,
+      }),
+      { Reading: () => null, ReviewForm: ({ mode }) => mode }
+    );
+
   test("the card opens on Approve until the user approves", () => {
     const attempt = b1Row(false).attempt!;
-    const card = { attempt, review: null, handed: true, paused: false };
 
-    expect(reviewMode(card)).toBe("approve");
-    expect(reviewMode({ ...card, review: "accept" })).toBe("accept");
-    expect(reviewMode({ ...card, attempt: merged(attempt, { approvedByUserAt: APPROVED }) })).toBe(
-      null
-    );
+    expect(cardMode(attempt, { handed: true })).toBe("approve");
+    expect(cardMode(attempt, { handed: true, requestedMode: "accept" })).toBe("accept");
+    expect(cardMode(attempt, { handed: true, approvedByUser: true })).toBeNull();
   });
 
   test("a paused Constellation's Claim still opens on Send back; the Lead's own stays closed", () => {
     const attempt = b1Row(false).attempt!;
 
-    expect(reviewMode({ attempt, review: null, handed: false, paused: true })).toBe("send-back");
-    expect(reviewMode({ attempt, review: null, handed: false, paused: false })).toBeNull();
+    expect(cardMode(attempt, { paused: true })).toBe("send-back");
+    expect(cardMode(attempt, {})).toBeNull();
     expect(
-      reviewMode({
-        attempt: merged(attempt, { state: "accepted" }),
-        review: "approve",
-        handed: true,
-        paused: false,
-      })
+      cardMode(attempt, { attemptState: "accepted", handed: true, requestedMode: "approve" })
     ).toBeNull();
   });
 
@@ -142,7 +155,7 @@ describe("Approve from the tab", () => {
     });
     const attempt = b1Row(false).attempt!;
 
-    const copy = await reviewClaim(
+    const copy = await runReviewClaim(
       "local",
       {
         constellationId: handed(false).constellation.id,
@@ -153,9 +166,11 @@ describe("Approve from the tab", () => {
       placeOf(attempt, "main")
     );
 
-    expect(copy).toEqual({
-      message: `Merge ${attempt.branch} at ${attempt.claim!.head.slice(0, 7)} into main first, or approve and let the lead merge.`,
-      offerApprove: true,
-    });
+    expect(copy).toEqual(
+      Option.some({
+        message: `Merge ${attempt.branch} at ${attempt.claim!.head.slice(0, 7)} into main first, or approve and let the lead merge.`,
+        offerApprove: true,
+      })
+    );
   });
 });

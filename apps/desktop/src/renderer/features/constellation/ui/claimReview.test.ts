@@ -1,3 +1,4 @@
+import { AttemptState } from "@polaris/protocol";
 import { forEveryCombination, renderEach, walkMachine } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
 import { isUnhandled, transition } from "xstate";
@@ -95,7 +96,7 @@ describe("claimReviewMachine graph walk (02-4)", () => {
     const rendered = renderEach(walk, (snapshot) =>
       forEveryCombination(
         {
-          attemptState: ["review", "accepted"] as const,
+          attemptState: AttemptState.literals,
           claimHead: ["h1", "h2"] as const,
           approvedByUser: [false, true],
           handed: [false, true],
@@ -104,11 +105,13 @@ describe("claimReviewMachine graph walk (02-4)", () => {
         },
         (input) => {
           const view = claimCardViewOf(snapshot, input);
+          const approved = view.approved;
 
-          const approved =
-            input.approvedByUser || snapshot.context.approvedHead === input.claimHead;
+          // The user's approval always shows; one the Daemon took shows only for its own head.
+          if (input.approvedByUser) expect(approved).toBe(true);
 
-          expect(view.approved).toBe(approved);
+          if (!input.approvedByUser)
+            expect(approved).toBe(snapshot.context.approvedHead === input.claimHead);
 
           ClaimCardView.$match(view, {
             Reading: () => {
@@ -123,6 +126,9 @@ describe("claimReviewMachine graph walk (02-4)", () => {
             },
             ReviewForm: ({ mode, submitting, refusal }) => {
               expect(input.attemptState).toBe("review");
+
+              // An explicit request opens exactly the form asked for.
+              if (input.requestedMode !== null) expect(mode).toBe(input.requestedMode);
               expect(snapshot.value).not.toBe("settled");
               expect(submitting).toBe(snapshot.value === "submitting");
 
@@ -147,6 +153,7 @@ describe("claimReviewMachine graph walk (02-4)", () => {
             claim: { head: input.claimHead },
           });
 
+          // The row's Approve and the card never disagree on whether this head is approved.
           expect(row.approved).toBe(approved);
 
           if (snapshot.value === "submitting" || snapshot.value === "settled" || approved)
