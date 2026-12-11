@@ -84,6 +84,7 @@ test("the trigger is disabled exactly while closed on a pull request that can't 
         input.phase === "closed" && input.pull !== "open"
       );
       expect(SubmitView.$is("Ready")(view)).toBe(input.phase === "closed" && input.pull === "open");
+      expect(SubmitView.$is("Gone")(view)).toBe(input.phase === "form" && input.pull !== "open");
 
       if (busy(input.phase)) expect(SubmitView.$is("Form")(view)).toBe(true);
     }

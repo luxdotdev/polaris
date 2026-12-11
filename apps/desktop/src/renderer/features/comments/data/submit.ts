@@ -22,12 +22,19 @@ export const stepSubmit = (subjectKey: string, event: SubmitEvent) => flows.send
 const settle = (subjectKey: string, done: Done) =>
   flows.send(subjectKey, done.ok ? { type: "succeed" } : { type: "fail", message: done.message });
 
+/** A request that threw answers as a refusal, so the form never stays sending. */
+const answerOf = (request: () => Promise<Done>): Promise<Done> =>
+  request().catch((cause: unknown) => ({
+    ok: false,
+    message: cause instanceof Error ? cause.message : String(cause),
+  }));
+
 /** Submits the chosen event, only from the form; once GitHub took it the summary clears. */
 export const sendSubmit = async (subjectKey: string, body: string) => {
   const event: ReviewEvent = flows.get(subjectKey).context.event;
 
   if (!flows.send(subjectKey, { type: "submit" })) return;
-  const done = await submitReview(subjectKey, event, body);
+  const done = await answerOf(() => submitReview(subjectKey, event, body));
 
   if (done.ok) setSummary(subjectKey, "");
   settle(subjectKey, done);
@@ -36,7 +43,7 @@ export const sendSubmit = async (subjectKey: string, body: string) => {
 /** Throws the pending review away, only from the form; a refusal shows in it. */
 export const sendDiscard = async (subjectKey: string) => {
   if (!flows.send(subjectKey, { type: "discard" })) return;
-  settle(subjectKey, await discardReview(subjectKey));
+  settle(subjectKey, await answerOf(() => discardReview(subjectKey)));
 };
 
 /** A test's teardown. */
