@@ -18,7 +18,8 @@ import {
   sortStaged,
   stagedRows,
 } from "./staged.ts";
-import { changeEdits, changeOpenEdits, editsOf } from "./store.ts";
+import { commitOf, nextAttempt, stepCommit } from "./commitFlow.ts";
+import { changeOpenEdits, editsKey, editsOf } from "./store.ts";
 
 export interface CommitTarget {
   readonly at: DataSessionKey;
@@ -76,37 +77,52 @@ const UNSUPPORTED: IpcError = {
 
 /** ⌘S and the footer's Commit: confirm first when it should, else commit now. */
 export const requestCommit = (api: DataApi, target: CommitTarget) => {
-  const { staged, commit } = editsOf(target.at, target.tabId);
+  const { staged } = editsOf(target.at, target.tabId);
   const sorted = sendable(target, staged);
 
-  if (sorted.send.size === 0 || sorted.changed.length > 0 || commit.status === "committing") return;
+  if (sorted.send.size === 0 || sorted.changed.length > 0) return;
+  const attempt = nextAttempt();
 
-  if (needsConfirm(target.source, { cells: sorted.send }))
-    return changeEdits(target.at, target.tabId, (e) => ({
-      ...e,
-      commit: { status: "confirming" },
-    }));
+  const step = stepCommit(editsKey(target.at, target.tabId), {
+    type: "request",
+    attempt,
+    confirm: needsConfirm(target.source, { cells: sorted.send }),
+  });
 
-  void runCommit(api, target);
+  if (step.changed && step.snapshot.value === "committing") void send(api, target, attempt);
 };
 
+/** Cancel on the confirm, or its source no longer asks for one. */
 export const cancelCommit = (at: DataSessionKey, tabId: string) =>
-  changeEdits(at, tabId, (e) =>
-    e.commit.status === "confirming" ? { ...e, commit: { status: "idle" } } : e
-  );
+  stepCommit(editsKey(at, tabId), { type: "cancel" });
+
+/**
+ * "Commit to …" on the confirm (or a commit with none due): sends unless one is on its way
+ * already, so a second click sends nothing.
+ */
+export const runCommit = async (api: DataApi, target: CommitTarget) => {
+  const key = editsKey(target.at, target.tabId);
+  const attempt = nextAttempt();
+
+  const step =
+    commitOf(key).value === "confirming"
+      ? stepCommit(key, { type: "confirm", attempt })
+      : stepCommit(key, { type: "request", attempt, confirm: false });
+
+  if (step.changed && step.snapshot.value === "committing") await send(api, target, attempt);
+};
 
 /**
  * Sends what can be sent now. On success the sent cells leave the staged set (unless edited
  * again meanwhile) and show as written; on failure everything stays staged with the error, and a
  * conflict marks the cells it names. A tab closed meanwhile isn't brought back.
  */
-export const runCommit = async (api: DataApi, target: CommitTarget) => {
+const send = async (api: DataApi, target: CommitTarget, attempt: number) => {
   const { at, tabId } = target;
+  const key = editsKey(at, tabId);
   const { staged } = editsOf(at, tabId);
-  const { send } = sendable(target, staged);
-  const sent = keepCells(staged, (cell) => send.has(cellId(cell.key, cell.column)));
-
-  changeEdits(at, tabId, (e) => ({ ...e, commit: { status: "committing" } }));
+  const { send: shown } = sendable(target, staged);
+  const sent = keepCells(staged, (cell) => shown.has(cellId(cell.key, cell.column)));
 
   const result =
     api.commitEdits === undefined
@@ -116,11 +132,11 @@ export const runCommit = async (api: DataApi, target: CommitTarget) => {
   if (!result.ok) {
     const { conflicts } = result.error;
 
-    return changeOpenEdits(at, tabId, (e) =>
-      conflicts === undefined
-        ? { ...e, commit: { status: "failed", error: result.error } }
-        : { ...e, staged: markConflicts(e.staged, conflicts), commit: { status: "idle" } }
-    );
+    if (conflicts === undefined)
+      return void stepCommit(key, { type: "failed", attempt, error: result.error });
+    changeOpenEdits(at, tabId, (e) => ({ ...e, staged: markConflicts(e.staged, conflicts) }));
+
+    return void stepCommit(key, { type: "conflicted", attempt });
   }
 
   // The database's own spelling of what it stored ("1.50", 3), so the next edit checks against it.
@@ -144,7 +160,7 @@ export const runCommit = async (api: DataApi, target: CommitTarget) => {
     return {
       staged: { cells, history: e.staged.history.filter((h) => cells.has(h.id)) },
       written: [...e.written, ...written],
-      commit: { status: "committed", count: countStaged(sent) },
     };
   });
+  stepCommit(key, { type: "landed", attempt, count: countStaged(sent) });
 };

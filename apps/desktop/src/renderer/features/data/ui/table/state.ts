@@ -5,7 +5,8 @@
  */
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { type DataSessionKey, dataSessionKey } from "../../model/store.ts";
+import type { DataSessionKey } from "../../model/store.ts";
+import { draftKey, dropDraft } from "./filterDraft.ts";
 
 export type TableViewKind = "data" | "structure";
 
@@ -24,7 +25,7 @@ export const BACK_LIMIT = 20;
 
 export const tableViews = createStore<Readonly<Record<string, TableView>>>(() => ({}));
 
-const keyOf = (at: DataSessionKey, tabId: string) => `${dataSessionKey(at)}\u0000${tabId}`;
+const keyOf = draftKey;
 
 export const useTableView = (at: DataSessionKey, tabId: string): TableView =>
   useStore(tableViews, (s) => s[keyOf(at, tabId)] ?? DEFAULT);
@@ -32,7 +33,12 @@ export const useTableView = (at: DataSessionKey, tabId: string): TableView =>
 const change = (at: DataSessionKey, tabId: string, next: (view: TableView) => TableView) => {
   const key = keyOf(at, tabId);
 
+  const before = tableViews.getState()[key] ?? DEFAULT;
+
   tableViews.setState((s) => ({ ...s, [key]: next(s[key] ?? DEFAULT) }));
+
+  // A filter applied or replaced takes the draft typed over the old one with it.
+  if ((tableViews.getState()[key] ?? DEFAULT).filter !== before.filter) dropDraft(key);
 };
 
 export const setTableView = (

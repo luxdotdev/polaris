@@ -11,7 +11,8 @@ import {
   writesBlocked,
 } from "./commit.ts";
 import { cellId, noStaged, rowId, sortStaged, stage } from "./staged.ts";
-import { dropTab, editsOf, editsStore, overwriteEdit, stageEdit } from "./store.ts";
+import { clearCommits, commitOf, commitStateOf } from "./commitFlow.ts";
+import { dropTab, editsKey, editsOf, editsStore, overwriteEdit, stageEdit } from "./store.ts";
 
 const at = { hostKey: "local", sessionId: FIXTURE_SESSIONS.overdue.id };
 
@@ -20,7 +21,12 @@ const [local, branch, production] = FIXTURE_SOURCES;
 if (local === undefined || branch === undefined || production === undefined)
   throw new Error("fixture sources changed");
 
-afterEach(() => editsStore.setState({ tabs: {}, closing: null }));
+afterEach(() => {
+  editsStore.setState({ tabs: {}, closing: null });
+  clearCommits();
+});
+
+const commitIn = () => commitStateOf(commitOf(editsKey(at, "t")));
 
 const target = (source = local, shown: (row: string) => boolean = () => true): CommitTarget => ({
   at,
@@ -129,7 +135,7 @@ test("a commit sends every staged cell keyed by primary key, then shows them as 
   ]);
   expect(editsOf(at, "t").staged.cells.size).toBe(0);
   expect(editsOf(at, "t").written).toHaveLength(3);
-  expect(editsOf(at, "t").commit).toEqual({ status: "committed", count: { changes: 3, rows: 2 } });
+  expect(commitIn()).toEqual({ status: "committed", count: { changes: 3, rows: 2 } });
 });
 
 test("a failed commit keeps every edit staged with its code and fix", async () => {
@@ -139,7 +145,7 @@ test("a failed commit keeps every edit staged with its code and fix", async () =
   await runCommit(api, target());
 
   expect(editsOf(at, "t").staged.cells.size).toBe(1);
-  expect(editsOf(at, "t").commit).toMatchObject({
+  expect(commitIn()).toMatchObject({
     status: "failed",
     error: { code: "E-DATA-SQL", fix: "Choose another value." },
   });
@@ -155,8 +161,21 @@ test("⌘S on a remote source commits one row at once but asks before two", asyn
 
   stageRows(8, 9);
   requestCommit(api, target(branch));
-  expect(editsOf(at, "t").commit.status).toBe("confirming");
+  expect(commitIn().status).toBe("confirming");
   expect(sent).toHaveLength(1);
+});
+
+test("03-4: a second Commit to … while the first is on its way sends nothing", async () => {
+  const { api, sent } = recording();
+
+  stageRows(8, 9);
+  requestCommit(api, target(branch));
+  const first = runCommit(api, target(branch));
+
+  await runCommit(api, target(branch));
+  await first;
+  expect(sent).toHaveLength(1);
+  expect(editsOf(at, "t").staged.cells.size).toBe(0);
 });
 
 test("a conflict writes nothing, marks the cells it names, and holds ⌘S until each is resolved", async () => {
@@ -171,7 +190,8 @@ test("a conflict writes nothing, marks the cells it names, and holds ⌘S until 
 
   await runCommit(conflicted.api, target());
 
-  const { staged, commit } = editsOf(at, "t");
+  const { staged } = editsOf(at, "t");
+  const commit = commitIn();
   const sorted = sortStaged(staged, () => true);
 
   expect(commit.status).toBe("idle");

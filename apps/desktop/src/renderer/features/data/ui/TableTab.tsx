@@ -22,6 +22,7 @@ import { openTable } from "../model/store.ts";
 import { type DataTab, type TableRef, tableTabId } from "../model/tabs.ts";
 import type { DataTabProps } from "./slots.ts";
 import { FilterWell } from "./table/FilterWell.tsx";
+import { draftKey } from "./table/filterDraft.ts";
 import {
   cleanFilter,
   type Engine,
@@ -248,6 +249,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
       source={tab.sourceId}
       from={where === "" ? tab.table : `${tab.table} where ${where}`}
       columns={columns}
+      subject={key}
       pages={pages}
       footer={footer}
       onRetry={retry}
@@ -275,6 +277,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
           </Button>
         )}
         <FilterWell
+          draftKey={draftKey(at, tab.id)}
           engine={engine}
           columns={columns}
           value={filter}
