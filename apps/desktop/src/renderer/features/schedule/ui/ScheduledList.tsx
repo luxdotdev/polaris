@@ -108,8 +108,9 @@ const Row = (props: RowProps) => {
         <span className={cn("text-body min-w-0 flex-1 truncate", tone)}>{schedule.message}</span>
         {own ? (
           <span
-            className="text-caption text-text-subtle max-w-[160px] shrink truncate"
+            className="text-caption text-text-subtle max-w-[80px] shrink-0 truncate"
             data-testid="schedule-into"
+            title={`into ${props.sessionTitle(schedule)}`}
           >
             into {props.sessionTitle(schedule)}
           </span>
