@@ -3,7 +3,7 @@
  * and Changes. Hooks run on the Host; their output streams in under the button.
  */
 import { Button, CodeWell, CopyButton, cn } from "@polaris/ui";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { saveFile, type TabsView } from "../../index.ts";
 import { selectedPath } from "../../diff/index.ts";
 import type { Place } from "../data/actions.ts";
@@ -17,9 +17,14 @@ import {
   type CommitDraft,
 } from "../data/git.ts";
 import type { GitFacts } from "../data/store.ts";
-import type { AgentMarks } from "../model/agents.ts";
 import { isUnder } from "../model/paths.ts";
-import { allPaths, canCommit, commitLabel, type StageRow, stageLists } from "../model/stage.ts";
+import {
+  allPaths,
+  canCommit,
+  commitLabel,
+  type StageLists,
+  type StageRow,
+} from "../model/stage.ts";
 import { MessageField, WriteFailed } from "./CommitMessage.tsx";
 import { ConfirmDelete } from "./ConfirmDelete.tsx";
 import { useSeconds } from "./useSeconds.ts";
@@ -30,7 +35,8 @@ import { FIELD_CHORDS } from "../../../../../shared/keymap.ts";
 export interface GitPanelProps {
   readonly place: Place;
   readonly git: GitFacts;
-  readonly agents: AgentMarks;
+  /** Staged and Changes, as the explorer's badge counts them. */
+  readonly lists: StageLists;
   readonly tabs: TabsView;
   readonly hostLabel: string;
   readonly onOpen: (path: string, pin: boolean) => void;
@@ -163,12 +169,7 @@ const Clean = ({
 );
 
 export const GitPanel = (props: GitPanelProps) => {
-  const { place, git, agents, tabs, hostLabel, onOpen, onOpenChanges, shownDiff } = props;
-
-  const lists = useMemo(
-    () => stageLists(git.toplevel, place.root, git.entries, agents),
-    [git.toplevel, git.entries, place.root, agents]
-  );
+  const { place, git, lists, tabs, hostLabel, onOpen, onOpenChanges, shownDiff } = props;
 
   const draft = useCommitDraft(place.key);
   const [confirming, setConfirming] = useState<string | null>(null);
