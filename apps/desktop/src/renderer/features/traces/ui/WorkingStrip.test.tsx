@@ -5,6 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import type { StoreApi } from "zustand/vanilla";
 import type { AppState } from "../../../store/store.ts";
 import { setFollow } from "../model/follow.ts";
+import { selectProfile, setProfileMaximized } from "../model/profile/store.ts";
+import { LEDGER_PROFILE } from "../preview/profiles.ts";
 import { selectTrace, tracesSelection } from "../model/store.ts";
 import { FIXTURE_DETAILS, FIXTURE_SESSION } from "../preview/fixtures.ts";
 import { AT, HOST, mountTraces, scripted, useLayout } from "./mode.testing.tsx";
@@ -16,6 +18,8 @@ afterEach(() => {
   act(() => {
     selectTrace(AT, null);
     setFollow(AT, false);
+    selectProfile(AT, null);
+    setProfileMaximized(AT, false);
   });
 });
 
@@ -99,4 +103,28 @@ test("Follow opens the running Turn's newest trace, then each new one as it arri
   listed = [...listed, arriving("ab000000000000000000000000000002")];
   fake.publish(() => listening(listed));
   expect(tracesSelection(AT).traceId).toBe("ab000000000000000000000000000001");
+});
+
+test("under a Profile in the main area, Follow leaves the hidden trace alone (14-16)", async () => {
+  let listed = summaries;
+  const fake = scripted(() => FIXTURE_DETAILS);
+
+  fake.publish(() => listening(listed));
+  const { store } = mountTraces(fake.api);
+
+  setState(store, "working");
+  fireEvent.click(await screen.findByTestId("traces-follow"));
+  const newest = listening(turn12).traces[0]!.id;
+
+  await waitFor(() => expect(tracesSelection(AT).traceId).toBe(newest));
+
+  act(() => {
+    selectProfile(AT, LEDGER_PROFILE);
+    setProfileMaximized(AT, true);
+  });
+  await screen.findByTestId("profile-panel");
+  listed = [...summaries, arriving("ab000000000000000000000000000003")];
+  fake.publish(() => listening(listed));
+
+  expect(tracesSelection(AT).traceId).toBe(newest);
 });

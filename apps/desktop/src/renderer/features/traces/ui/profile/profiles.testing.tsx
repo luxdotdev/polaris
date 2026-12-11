@@ -16,7 +16,8 @@ import type { AppState } from "../../../../store/store.ts";
 import { DataLayer } from "../../../data/data/hooks.tsx";
 import { fixtureDataApi } from "../../../data/preview/fixtureApi.ts";
 import type { TracesApi } from "../../data/api.ts";
-import { TracesLayer } from "../../data/hooks.tsx";
+import { TracesLayer, useTraces } from "../../data/hooks.tsx";
+import { useMainView } from "../../model/mainView.ts";
 import { ProfilesLayer } from "../../data/profiles.tsx";
 import type { ProfileSnapshots, ProfilesApi } from "../../data/profilesApi.ts";
 import { resetRestarts } from "../../model/profile/restarts.ts";
@@ -32,6 +33,8 @@ import { TracesSidebar } from "../Sidebar.tsx";
 import { SpanPanel } from "../SpanPanel.tsx";
 import { TraceBar } from "../TraceBar.tsx";
 import { TraceMain } from "../TraceMain.tsx";
+import { workbenchOf, WorkbenchView } from "../workbench.ts";
+import { useProfilePlace } from "./placement.ts";
 import { ProfilePanel } from "./ProfilePanel.tsx";
 
 export const AT: TracesSessionKey = { hostKey: HOST, sessionId: FIXTURE_SESSION };
@@ -89,18 +92,37 @@ export const watching = (inner: ProfilesApi) => {
   };
 };
 
+const PROBE = { limit: 1 } as const;
+
+/** The slots as TracesMode lays them out over the trace, through the same view. */
 const Slots = ({ at }: { readonly at: TracesSessionKey }) => {
   const props = { at, hostKey: at.hostKey, workspaceId: "ledger", ...useTracesSelection(at) };
+
+  const view = workbenchOf({
+    setup: null,
+    self: false,
+    probe: useTraces(at, PROBE),
+    traceId: props.traceId,
+    spanId: props.spanId,
+    profile: useProfilePlace(at, props.traceId),
+    view: useMainView(at),
+  });
 
   return (
     <>
       <TracesSidebar {...props} />
-      <TraceBar {...props} />
-      <TraceMain {...props} />
-      <SpanPanel {...props} />
-      {/* One slot per place, as TracesMode mounts them. */}
-      <ProfilePanel {...props} place="main" />
-      <ProfilePanel {...props} place="docked" />
+      {WorkbenchView.$match(view, {
+        Setup: () => null,
+        ProfileOverSetup: () => null,
+        Trace: ({ hidden, profile, span, none }) => (
+          <>
+            <TraceBar {...props} spanId={span} active={!hidden} />
+            <TraceMain {...props} none={none} />
+            <SpanPanel {...props} />
+            {profile === null ? null : <ProfilePanel {...props} place={profile} />}
+          </>
+        ),
+      })}
     </>
   );
 };
