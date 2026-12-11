@@ -399,6 +399,9 @@ export const openThread = (
           : { type: "refused", error: failure.message }
     );
     set({ sends: outbox.view() });
+
+    // Its Turn may have ended before the answer: no feed event is left to send the follow-up.
+    if (failure === null && state.fold !== null) sendFollowUp(state.fold);
   };
 
   const sendAgain = (id: string) => {

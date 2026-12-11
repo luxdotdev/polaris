@@ -91,7 +91,11 @@ export const openOutbox = () => {
     const used = new Set<number>();
 
     for (const record of records) {
-      const baseline = machines.get(record.id).context.baseline;
+      const snapshot = machines.get(record.id);
+      const baseline = snapshot.context.baseline;
+
+      // The Host never applied a refused send: no Turn is its own.
+      if (snapshot.value === "refused") continue;
 
       const own = shown.find(
         (turn) =>
@@ -137,10 +141,11 @@ export const openOutbox = () => {
   const again = (id: string, away: boolean) => {
     const record = records.find((held) => held.id === id);
 
-    if (record === undefined) return null;
+    if (record === undefined || !moveOne(id, { type: "again", turnCount, away })) return null;
     records = [...records.filter((held) => held !== record), record];
+    settle();
 
-    return step(id, { type: "again", turnCount, away }) ? record : null;
+    return record;
   };
 
   const view = (): ReadonlyArray<OutgoingSend> =>
