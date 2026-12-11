@@ -37,7 +37,6 @@ import {
 } from "../store/vulnerabilities.ts";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decideImport } from "./import/decide.ts";
-import { homeBook } from "./leadDismissal.ts";
 import { overBudget } from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
 import { writeUnavailable } from "./refusals.ts";
@@ -506,62 +505,57 @@ const LEAVE_OPEN = "Leave it Open, fix it, or tell the user why it should be dis
  */
 const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"Dismiss">) =>
   Effect.gen(function* () {
-    const target = resolveVulnerability(d.projection?.book ?? d.book, command.vulnerabilityId);
+    // Decided on what the Lead may see: a running Round's finds, proposals and merges are not there.
+    const seen = resolveVulnerability(d.projection?.book ?? d.book, command.vulnerabilityId);
 
-    // A record only a running Round's pairs found is not published: it is not there for the Lead.
-    if (target === undefined || anotherPairsAlone(d, target))
+    if (seen === undefined || anotherPairsAlone(d, seen))
       return yield* leadUnknown(command.vulnerabilityId);
-    const stored = yield* current(d, target);
-    const seat = seatFor(seats, stored);
+    const stored = yield* current(d, seen);
+    const seat = seatFor(seats, seen);
 
     if (seat === undefined)
       return yield* refuse(
         BOOK_REFUSALS.leadScope,
-        `${stored.id} was not found by a Sweep of the Constellation you lead`,
-        `A Lead dismisses only its own Constellation's records; ${stored.id} is the user's. ${LEAVE_OPEN}`
+        `${seen.id} was not found by a Sweep of the Constellation you lead`,
+        `A Lead dismisses only its own Constellation's records; ${seen.id} is the user's. ${LEAVE_OPEN}`
       );
 
     if (stored.reopenedByUser === true)
       return yield* refuse(
         BOOK_REFUSALS.userReopened,
-        `The user reopened ${stored.id}; only the user dismisses it now`,
+        `The user reopened ${seen.id}; only the user dismisses it now`,
         LEAVE_OPEN
       );
 
-    yield* mustBeOpen(stored, "dismissing");
+    yield* mustBeOpen(seen, "dismissing");
 
-    if (runningReviews(d, stored).length > 0)
-      return yield* stillSweeping(d, stored, "a Lead does not dismiss it");
+    if (runningReviews(d, seen).length > 0)
+      return yield* stillSweeping(d, seen, "a Lead does not dismiss it");
     const note = command.note?.trim() ?? "";
 
     if (note === "")
       return yield* refuse(
         "E-NOTE-REQUIRED",
-        `A Lead's dismissal of ${stored.id} needs a note`,
+        `A Lead's dismissal of ${seen.id} needs a note`,
         "Say what you checked in the record and the code, then call it again."
       );
 
-    // Budgeted against the record's home book, never the Workspace's total (ADR 0146).
-    return yield* bounded(
-      { ...d, book: homeBook(d.book, stored), projection: undefined },
-      Effect.succeed(
-        dismissed(
-          d,
-          stored,
-          new Dismissal({
-            reason: command.reason,
-            note,
-            // A stand-in for older Clients: `lead` says who dismissed it (`dismissedBy`).
-            by: Actors.cases.Client.make({}),
-            at: d.at,
-            imported: null,
-            lead: new LeadDismissal({
-              lead: seat.lead,
-              proposedBy: stored.proposedDismissal?.sessionId ?? null,
-            }),
-          })
-        )
-      )
+    // Every book holding it is measured in the commit (`checkHoldingBookBudgets`), the Lead's own too.
+    return dismissed(
+      d,
+      seen,
+      new Dismissal({
+        reason: command.reason,
+        note,
+        // A stand-in for older Clients: `lead` says who dismissed it (`dismissedBy`).
+        by: Actors.cases.Client.make({}),
+        at: d.at,
+        imported: null,
+        lead: new LeadDismissal({
+          lead: seat.lead,
+          proposedBy: seen.proposedDismissal?.sessionId ?? null,
+        }),
+      })
     );
   });
 
