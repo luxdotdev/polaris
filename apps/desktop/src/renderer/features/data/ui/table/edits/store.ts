@@ -6,6 +6,7 @@
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { type DataSessionKey, dataSessionKey } from "../../../model/store.ts";
+import { dropDraft, draftKey } from "../filterDraft.ts";
 import { forgetCommit, isCommitting, stepCommit } from "./commitFlow.ts";
 import { readShelf, writeShelf } from "./shelf.ts";
 import {
@@ -128,7 +129,7 @@ export const forgetWritten = (at: DataSessionKey, tabId: string) => {
 export const stagedCount = (at: DataSessionKey, tabId: string) =>
   countStaged(editsOf(at, tabId).staged);
 
-/** Closing a tab drops its edits; one with staged edits asks first (`requestClose`). */
+/** Closing a tab drops its edits and filter draft; one with staged edits asks first. */
 export const dropTab = (at: DataSessionKey, tabId: string) => {
   const key = keyOf(at, tabId);
 
@@ -138,6 +139,7 @@ export const dropTab = (at: DataSessionKey, tabId: string) => {
     return { tabs, closing: null };
   });
   forgetCommit(key);
+  dropDraft(draftKey(at, tabId));
 };
 
 export const askClose = (closing: Closing | null) => editsStore.setState({ closing });

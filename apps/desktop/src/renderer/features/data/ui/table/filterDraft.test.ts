@@ -1,6 +1,14 @@
 import { walkMachine } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
-import { draftMachine, shownDraft } from "./filterDraft.ts";
+import { dropTab } from "./edits/store.ts";
+import {
+  clearDrafts,
+  draftKey,
+  draftMachine,
+  draftOf,
+  shownDraft,
+  typeDraft,
+} from "./filterDraft.ts";
 
 const EVENTS = [
   { type: "type", text: "", applied: "" },
@@ -25,9 +33,8 @@ test("the well says '↵ to filter' exactly when its text differs from the filte
 
       expect(shown.pending).toBe(shown.text.trim() !== applied.trim());
 
-      // A draft typed over another filter never shows: the well shows the applied one.
-      if (state.context.applied !== applied)
-        expect(shown).toEqual({ text: applied, pending: false });
+      // The draft shows over the filter it was typed on; over any other, the applied one does.
+      expect(shown.text).toBe(state.context.applied === applied ? state.context.draft : applied);
     }
 });
 
@@ -38,11 +45,23 @@ test("the machine is pending exactly when its draft differs from the filter it w
     );
 });
 
-test("esc puts back the filter the draft was typed over, and only a pending draft takes it", () => {
+test("esc puts back the filter the draft was typed over, a draft of only spaces too", () => {
   for (const { state, event, nextState } of walk.edges) {
     if (event.type !== "revert") continue;
 
-    if (state.value === "clean") expect(nextState).toBe(state);
-    else expect(nextState.context.draft).toBe(state.context.applied);
+    expect([nextState.value, nextState.context]).toEqual([
+      "clean",
+      { applied: state.context.applied, draft: state.context.applied },
+    ]);
   }
+});
+
+test("closing a tab drops its draft, so a tab opened again under its id starts clean", () => {
+  const at = { hostKey: "local", sessionId: "s" };
+  const key = draftKey(at, "t");
+
+  typeDraft(key, "status = 'paid'", "");
+  dropTab(at, "t");
+  expect(draftOf(key).context.draft).toBe("");
+  clearDrafts();
 });

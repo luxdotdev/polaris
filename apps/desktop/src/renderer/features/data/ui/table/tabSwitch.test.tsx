@@ -63,6 +63,19 @@ test("03-2: the completion popup of one tab's columns closes when another tab sh
 
   await show(CUSTOMERS);
   expect(screen.queryAllByTestId("data-filter-completion")).toHaveLength(0);
+
+  // Back on the first tab, the popup stays closed until the user types again.
+  await show(INVOICES);
+  expect(screen.queryAllByTestId("data-filter-completion")).toHaveLength(0);
+});
+
+test("03-2: esc puts back the applied filter even when the draft differs from it only in spaces", async () => {
+  await twoTabs();
+  fireEvent.change(well(), { target: { value: "  " } });
+  expect(screen.queryByText("↵ to filter")).toBeNull();
+
+  fireEvent.keyDown(well(), { key: "Escape" });
+  expect(well().value).toBe("");
 });
 
 test("03-3: the inspector open on one tab's cell closes when another tab shows", async () => {
