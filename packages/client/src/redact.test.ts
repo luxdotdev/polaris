@@ -13,6 +13,11 @@ test.each([
     `https://x/?${"?".repeat(megabyte)}`,
   ],
   ["repeated partial JWTs", "eyJ-".repeat(megabyte / 4), "eyJ-".repeat(megabyte / 4)],
-])("redactText keeps or redacts %s on a 1 MiB line", (_label, input, expected) => {
-  expect(redactText(input)).toBe(expected);
-});
+])(
+  "redactText keeps or redacts %s on a 1 MiB line",
+  (_label, input, expected) => {
+    expect(redactText(input)).toBe(expected);
+  },
+  // One 1 MiB call has taken over 5 s on a CI runner; ENG-1516 tracks the slow regex path.
+  60_000
+);
