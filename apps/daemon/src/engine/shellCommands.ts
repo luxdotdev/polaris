@@ -52,17 +52,21 @@ const failureOf = (exit: ShellExit): string | null => {
   return exit.ending === "not-started" ? (exit.error ?? "it couldn't start") : null;
 };
 
-/** Output cut at the cap keeps no part of a live secret the cut fell inside. */
-const cappedOutput = (output: string) => {
+/**
+ * Output cut at the cap, or by a command stopped short, keeps no part of a live secret the cut
+ * fell inside; the cap's note stays after the cut.
+ */
+const cappedOutput = (output: string, stopped = false) => {
   const note = CAP_NOTE.exec(output);
 
-  return note === null ? output : `${cutRedacted(output.slice(0, note.index))}${note[0]}`;
+  if (note === null) return stopped ? cutRedacted(output) : output;
+
+  return `${cutRedacted(output.slice(0, note.index))}${note[0]}`;
 };
 
 /** What the user sees under the command: its output, then why it stopped short. */
 const shownOutput = (exit: ShellExit, failure: string | null) => {
-  // A command stopped short may have been cut inside a live secret too.
-  const output = exit.ending === "exited" ? cappedOutput(exit.output) : cutRedacted(exit.output);
+  const output = cappedOutput(exit.output, exit.ending !== "exited");
 
   return failure === null ? output : [output.trimEnd(), `Command ${failure}`].join("\n").trim();
 };
