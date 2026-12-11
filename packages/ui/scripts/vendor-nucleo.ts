@@ -30,6 +30,7 @@ const UI: ReadonlyArray<readonly [string, string]> = [
   ["ThumbUpIcon", "ThumbsUpOutline18"],
   ["ThumbDownIcon", "ThumbsDownOutline18"],
   ["BranchIcon", "CodeBranchOutline18"],
+  ["SparkleIcon", "SparkleOutline18"],
 ];
 
 /** More UI outline icons, in their own file so neither passes the line limit: Settings. */
