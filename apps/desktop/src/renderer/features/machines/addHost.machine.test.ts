@@ -19,6 +19,7 @@ const EVENTS: ReadonlyArray<AddEvent> = [
 ];
 
 const walk = walkMachine(addHostMachine, {
+  events: EVENTS,
   // Attempts past 3 add nothing new: offer no add or close beyond them.
   eventsIn: (s) =>
     s.context.attempt >= 3 ? EVENTS.filter((e) => e.type !== "add" && e.type !== "close") : EVENTS,
@@ -55,13 +56,17 @@ test("closing from any state is closed, and every add after it needs a new open 
   }
 });
 
+const SSH_OFFERED: ReadonlyArray<ReadonlyArray<string>> = [[], ["studio"]];
+
+const WSL_OFFERED: ReadonlyArray<ReadonlyArray<string>> = [[], ["Ubuntu"]];
+
 test("Add host is live exactly when choosing a pick the form still offers", () => {
   forEveryCombination(
     {
       step: ["closed", "choosing", "adding", "added"] as const,
       picked: [null, STUDIO, UBUNTU],
-      ssh: [[], ["studio"]],
-      wsl: [[], ["Ubuntu"]],
+      ssh: SSH_OFFERED,
+      wsl: WSL_OFFERED,
     },
     ({ step, picked, ssh, wsl }) => {
       const offered = picked !== null && (picked.kind === "ssh" ? ssh : wsl).includes(picked.alias);
