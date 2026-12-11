@@ -49,6 +49,11 @@ export interface PageRequest {
   readonly key: string;
 }
 
+interface KeyedPages {
+  readonly key: string | null;
+  readonly pages: Pages;
+}
+
 interface PageResult {
   readonly columns?: ReadonlyArray<GridColumn>;
   readonly rows: ReadonlyArray<DataRow>;
@@ -121,12 +126,22 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
   const traceOf = useRef(trace);
 
   traceOf.current = trace;
-  const [pages, setPages] = useState<Pages>(INITIAL);
+  const key = request?.key ?? null;
+  const [held, setHeld] = useState<KeyedPages>({ key, pages: INITIAL });
+  // Pages kept for another key are never shown: a new table starts from INITIAL on its first render.
+  const pages = held.key === key ? held.pages : INITIAL;
   const cancel = useRef<(() => void) | null>(null);
   const latest = useRef(request);
   const { hostKey, sessionId } = at;
 
   const shown = useRef(pages);
+
+  /** Updates the pages of `forKey`, starting from INITIAL when the held pages are another key's. */
+  const setPages = useCallback(
+    (forKey: string | null, next: (p: Pages) => Pages) =>
+      setHeld((h) => ({ key: forKey, pages: next(h.key === forKey ? h.pages : INITIAL) })),
+    []
+  );
 
   latest.current = request;
   shown.current = pages;
@@ -136,6 +151,7 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
       const current = latest.current;
 
       if (current === null) return;
+      const owner = current.key;
       const asked = Math.min(pageSize(api), ROW_CAP - offset);
 
       cancel.current?.();
@@ -148,14 +164,14 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
         offset,
         {
           chunk: ({ columns, rows }) =>
-            setPages((p) => ({
+            setPages(owner, (p) => ({
               ...p,
               status: "ready",
               columns: columns ?? p.columns,
               rows: rows.length === 0 ? p.rows : [...p.rows, ...rows],
             })),
           end: (returned, elapsedMs) =>
-            setPages((p) => ({
+            setPages(owner, (p) => ({
               ...p,
               status: "ready",
               fetching: false,
@@ -163,18 +179,22 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
               done: returned < asked || offset + returned >= ROW_CAP,
             })),
           failed: (error) =>
-            setPages((p) => ({ ...p, status: "failed", fetching: false, done: true, error })),
+            setPages(owner, (p) => ({
+              ...p,
+              status: "failed",
+              fetching: false,
+              done: true,
+              error,
+            })),
         },
         context
       );
     },
-    [api, hostKey, sessionId]
+    [api, hostKey, sessionId, setPages]
   );
 
-  const key = request?.key ?? null;
-
   useEffect(() => {
-    setPages(INITIAL);
+    setPages(key, () => INITIAL);
 
     if (key !== null) load(0);
 
@@ -182,7 +202,7 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
       cancel.current?.();
       cancel.current = null;
     };
-  }, [key, load]);
+  }, [key, load, setPages]);
 
   /** The next page, unless one is on its way or there are no more. */
   const more = useCallback(() => {
@@ -190,9 +210,9 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
 
     if (p.fetching || p.done || p.status !== "ready") return;
     shown.current = { ...p, fetching: true };
-    setPages((now) => ({ ...now, fetching: true }));
+    setPages(latest.current?.key ?? null, (now) => ({ ...now, fetching: true }));
     load(p.rows.length);
-  }, [load]);
+  }, [load, setPages]);
 
   /** The failed page again, after the rows already read; a first page that failed waits for a new key. */
   const retry = useCallback(() => {
@@ -202,9 +222,9 @@ export const usePages = (at: DataSessionKey, request: PageRequest | null, trace?
     const next: Pages = { ...p, status: "ready", fetching: true, done: false, error: null };
 
     shown.current = next;
-    setPages(next);
+    setPages(latest.current?.key ?? null, () => next);
     load(p.rows.length);
-  }, [load]);
+  }, [load, setPages]);
 
   return { pages, more, retry };
 };
