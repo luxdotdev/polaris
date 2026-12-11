@@ -71,11 +71,18 @@ test("each state is shown exactly when its inputs say so", () => {
   );
 });
 
-test("the Duo span says the Host is offline rather than loading for ever", () => {
-  const shown = constellationShownOf(watchOpen(watchStart(A), A), A, "offline");
+test.each([
+  ["offline", "The host is offline"],
+  ["needs-attention", "The host needs attention"],
+  ["reconnecting", "Reconnecting…"],
+] as const)(
+  "the Duo span says why while the Host is %s, rather than loading for ever",
+  (state, line) => {
+    const shown = constellationShownOf(watchOpen(watchStart(A), A), A, state);
 
-  expect(shown).toEqual(ConstellationShown.Waiting({ line: "The host is offline" }));
-});
+    expect(shown).toEqual(ConstellationShown.Waiting({ line }));
+  }
+);
 
 test("a brief reconnect stays quiet until it has held", () => {
   expect(shownConnection("reconnecting", false)).toBe("connected");
