@@ -178,8 +178,8 @@ const model = (
   command: { kind: "found", command: "bun run dev" },
   newCommits: null,
   cloneTargets: [
-    { hostKey: "vm", label: "Linux VM", homeDir: "/home/lucas" },
-    { hostKey: "studio", label: "Mac Studio", homeDir: "/Users/lucas" },
+    { hostKey: "vm", label: "Linux VM", homeDir: "/home/lucas", windows: false },
+    { hostKey: "studio", label: "Mac Studio", homeDir: "/Users/lucas", windows: false },
   ],
   clone: null,
   home: "/home/lucas",

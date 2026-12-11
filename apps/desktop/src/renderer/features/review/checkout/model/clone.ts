@@ -1,8 +1,11 @@
 /** Where "Clone on…" puts a repository and how it fetches it. Pure. */
 
-/** `~/code/<name>`, then `~/code/<name>-2`… */
-export const clonePath = (homeDir: string, name: string, attempt: number) =>
-  `${homeDir.replace(/\/+$/, "")}/code/${name}${attempt <= 1 ? "" : `-${attempt}`}`;
+/** `~/code/<name>`, then `~/code/<name>-2`…; with backslashes on a Windows Host. */
+export const clonePath = (homeDir: string, name: string, attempt: number, windows = false) => {
+  const sep = windows ? "\\" : "/";
+
+  return `${homeDir.replace(/[\\/]+$/, "")}${sep}code${sep}${name}${attempt <= 1 ? "" : `-${attempt}`}`;
+};
 
 export type CloneTransport = "ssh" | "https";
 
@@ -48,8 +51,31 @@ export const cloneUrls = (
 /** Single-quoted for `sh`. */
 export const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** Single-quoted for PowerShell. */
+export const powershellQuote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+/**
+ * The PowerShell form: each next URL only after the last `git clone` failed, then its code.
+ * A command PowerShell can't find leaves `$LASTEXITCODE` alone, so it starts at 1: no git fails.
+ */
+const powershellClone = (urls: ReadonlyArray<string>, path: string) => {
+  const parent = path.slice(0, path.lastIndexOf("\\"));
+
+  const clone = (url: string) => `git clone ${powershellQuote(url)} ${powershellQuote(path)}`;
+
+  const tries = urls.map((url) => `if ($LASTEXITCODE -ne 0) { ${clone(url)} }`);
+
+  return [
+    `New-Item -ItemType Directory -Force -Path ${powershellQuote(parent)} -ErrorAction Stop | Out-Null`,
+    "$LASTEXITCODE = 1",
+    ...tries,
+    "exit $LASTEXITCODE",
+  ].join("; ");
+};
+
 /** Tries each URL in turn; a failed `git clone` removes the folder it made. */
-export const cloneCommand = (urls: ReadonlyArray<string>, path: string) => {
+export const cloneCommand = (urls: ReadonlyArray<string>, path: string, windows = false) => {
+  if (windows) return powershellClone(urls, path);
   const parent = path.slice(0, path.lastIndexOf("/"));
   const clones = urls.map((url) => `git clone ${shellQuote(url)} ${shellQuote(path)}`);
 

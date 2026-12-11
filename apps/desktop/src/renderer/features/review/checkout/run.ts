@@ -126,7 +126,7 @@ export const startRun = async (held: Held, command: string) => {
     key,
     title: command,
     cwd: held.checkout.path,
-    argv: loginShellArgv(command),
+    argv: loginShellArgv(command, held.windows === true),
   });
 
   // A command that ends on its own (a crash, a build that finishes) returns the chip to Run.
