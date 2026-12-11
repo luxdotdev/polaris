@@ -21,6 +21,7 @@ Source research behind the Polaris planning map ([ENG-167](https://linear.app/lu
 | [review-checkout.md](review-checkout.md) | [ENG-221](https://linear.app/luxdev/issue/ENG-221): how the Daemon fetches, checks out, updates and removes a Review Checkout |
 | [pierre-diffs.md](pierre-diffs.md) | [ENG-218](https://linear.app/luxdev/issue/ENG-218): whether Pierre Diffs can carry M2's Review view |
 | [mcp-review-2026-12.md](mcp-review-2026-12.md) | [ENG-1227](https://linear.app/luxdev/issue/ENG-1227): every MCP tool Polaris serves reviewed against the mcp-design skill, with fix batches |
+| [implicit-state-machines.md](implicit-state-machines.md) | [ENG-1521](https://linear.app/luxdev/issue/ENG-1521): view state implied by several values across the Desktop App and the Mobile App, with the [catalog](implicit-state-machines-catalog.md) and a plan |
 
 Additional planning research: [Editor language tooling](editor-language-tooling.md)
 records the 2026-10-02 interview's checkout facts, upstream catalog, and
