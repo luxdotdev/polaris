@@ -33,12 +33,21 @@ import {
   type ViewerRole,
 } from "../model/index.ts";
 import { showLeadTab } from "../leadTab.ts";
-import { type LeadTab, leadKey, patchLeadUi, useLeadUi, useViewConstellation } from "../state.ts";
+import {
+  draftKey,
+  type LeadTab,
+  leadKey,
+  newDraft,
+  patchLeadUi,
+  useLeadUi,
+  useViewConstellation,
+} from "../state.ts";
 import { DigestCard } from "./cards.tsx";
 import { ConstellationTab } from "./ConstellationTab.tsx";
 import { HandoverFocus, useWorkerChrome, WorkerFocus } from "./focus.tsx";
 import { LeadQuestions } from "./questions.tsx";
 import { LogbookTab } from "./logbook/LogbookTab.tsx";
+import { MessageLeadDialog } from "./MessageLead.tsx";
 import { ViewerContext } from "./viewer.ts";
 
 export interface SessionSlot {
@@ -169,19 +178,54 @@ const NavigatorIntent = ({ hostKey, sessionId }: SessionSlot) => {
   return <SessionIntent hostKey={hostKey} sessionId={sessionId} />;
 };
 
+/**
+ * The viewer's "Message the lead" dialog (02-2), mounted with its Intent so a draft opens
+ * whichever Output tab shows, or none; each viewer has its own draft.
+ */
+export const ConstellationMessage = ({ hostKey, sessionId }: SessionSlot) => {
+  const viewed = useViewedConstellation(hostKey, sessionId);
+  const key = draftKey(hostKey, sessionId);
+  const { draft } = useLeadUi(key);
+
+  if (viewed === null) return null;
+  const { record, role } = viewed;
+
+  return (
+    <MessageLeadDialog
+      hostKey={hostKey}
+      constellationId={record.constellation.id}
+      draft={draft}
+      onClose={() => patchLeadUi(key, () => ({ draft: null }))}
+      allowed={allowedFor(role, record.constellation.state).message}
+    />
+  );
+};
+
 /** The `SessionIntent` slot. */
 export const ConstellationIntent = ({ hostKey, sessionId }: SessionSlot) => {
   const viewed = useViewedConstellation(hostKey, sessionId);
   const worker = useWorkerAttempt(hostKey, sessionId);
 
+  const message = <ConstellationMessage hostKey={hostKey} sessionId={sessionId} />;
+
   if (viewed?.role === "lead")
-    return <LeadIntent hostKey={hostKey} sessionId={sessionId} record={viewed.record} />;
+    return (
+      <>
+        <LeadIntent hostKey={hostKey} sessionId={sessionId} record={viewed.record} />
+        {message}
+      </>
+    );
 
   if (worker !== null)
     return <WorkerIntent hostKey={hostKey} sessionId={sessionId} worker={worker} />;
 
   if (viewed?.role === "navigator")
-    return <NavigatorIntent hostKey={hostKey} sessionId={sessionId} />;
+    return (
+      <>
+        <NavigatorIntent hostKey={hostKey} sessionId={sessionId} />
+        {message}
+      </>
+    );
 
   return <SessionIntent hostKey={hostKey} sessionId={sessionId} />;
 };
@@ -189,10 +233,12 @@ export const ConstellationIntent = ({ hostKey, sessionId }: SessionSlot) => {
 /** The Output's trailing action: the Lead's back to its composer, a Navigator's to the Lead. */
 const MessageLeadAction = ({
   hostKey,
+  sessionId,
   record,
   role,
 }: {
   readonly hostKey: string;
+  readonly sessionId: string;
   readonly record: ConstellationRecord;
   readonly role: ViewerRole;
 }) => {
@@ -205,8 +251,8 @@ const MessageLeadAction = ({
       <Button
         variant="secondary"
         onClick={() =>
-          patchLeadUi(key, () => ({
-            draft: { title: "Message the lead", authority: "conversation", text: "" },
+          patchLeadUi(draftKey(hostKey, sessionId), () => ({
+            draft: newDraft("Message the lead", "conversation"),
           }))
         }
         data-testid="navigator-message-lead"
@@ -275,7 +321,14 @@ export const ConstellationOutput = ({ hostKey, sessionId }: SessionSlot) => {
       ) : (
         <ConstellationTab hostKey={hostKey} record={record} />
       ),
-    actions: <MessageLeadAction hostKey={hostKey} record={record} role={viewed.role} />,
+    actions: (
+      <MessageLeadAction
+        hostKey={hostKey}
+        sessionId={sessionId}
+        record={record}
+        role={viewed.role}
+      />
+    ),
   };
 
   return (

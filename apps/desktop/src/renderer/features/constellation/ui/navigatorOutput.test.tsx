@@ -30,8 +30,9 @@ import { type Allowed, buildRail, plainFacts, type ViewerRole } from "../model/i
 import { type MenuActions, menuEntries } from "./menu.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { ViewerContext } from "./viewer.ts";
-import { ConstellationOutput } from "./slots.tsx";
-import { leadKey, leadUi, patchLeadUi } from "../state.ts";
+import { ConstellationMessage, ConstellationOutput } from "./slots.tsx";
+import { draftAbout, draftKey, leadKey, leadUi, patchLeadUi } from "../state.ts";
+import { showLeadTab } from "../leadTab.ts";
 import { installConstellationClient, type MessageInput, type Outcome } from "../client.ts";
 
 afterEach(() => {
@@ -120,6 +121,8 @@ const mount = (viewer: SessionId, record: ConstellationRecord) => {
       }}
     >
       <TooltipProvider>
+        {/* Mounted with the Intent in the app, whichever Output tab shows. */}
+        <ConstellationMessage hostKey={hostKey} sessionId={viewer} />
         <ConstellationOutput hostKey={hostKey} sessionId={viewer} />
       </TooltipProvider>
     </AppProvider>
@@ -246,7 +249,7 @@ describe("a Navigator's Message lead", () => {
       }));
     });
 
-    expect([screen.queryByRole("dialog"), leadUi(leadKey(hostKey, LEAD)).draft]).toEqual([
+    expect([screen.queryByRole("dialog"), leadUi(draftKey(hostKey, NAVIGATOR)).draft]).toEqual([
       null,
       null,
     ]);
@@ -382,5 +385,53 @@ describe("Lead-only actions on the rail", () => {
       [`Open ${review.task.id}'s logbook`, "Message the lead about this", "Copy task ID"],
       [`Open ${review.task.id}'s logbook`, "Copy task ID"],
     ]);
+  });
+});
+
+describe("Message the lead, wherever it is asked from (02-2)", () => {
+  test("a worker row's 'Message the lead about this' opens while the Lead's Output shows its Logbook", () => {
+    const { screen, hostKey } = mount(LEAD, recordOf("running", NAVIGATOR));
+
+    act(() => showLeadTab(hostKey, LEAD, "logbook"));
+    act(() =>
+      patchLeadUi(leadKey(hostKey, LEAD), () => ({
+        draft: draftAbout("B1", "Session tokens", "recommend_and_return"),
+      }))
+    );
+
+    expect(
+      within(screen.getByRole("dialog")).getByText("Message the lead about B1")
+    ).not.toBeNull();
+  });
+
+  test("an ended Constellation's Navigator never drops a draft the Lead's view holds", () => {
+    const { hostKey } = mount(NAVIGATOR, recordOf("completed", null));
+    const draft = draftAbout("B1", "Session tokens", "conversation");
+
+    act(() => patchLeadUi(leadKey(hostKey, LEAD), () => ({ draft })));
+
+    expect(leadUi(leadKey(hostKey, LEAD)).draft?.text).toBe(draft.text);
+  });
+
+  test("a new draft with the same title opens with its own text, not what was typed before", () => {
+    const { screen, hostKey } = mount(LEAD, recordOf("running", NAVIGATOR));
+    const key = leadKey(hostKey, LEAD);
+
+    act(() =>
+      patchLeadUi(key, () => ({ draft: draftAbout("B1", "Session tokens", "conversation") }))
+    );
+    fireEvent.change(within(screen.getByRole("dialog")).getByLabelText("Message"), {
+      target: { value: "Typed for the first one" },
+    });
+    act(() =>
+      patchLeadUi(key, () => ({
+        draft: draftAbout("B1", "Session tokens", "may_decide_and_continue"),
+      }))
+    );
+
+    expect(within(screen.getByRole("dialog")).getByLabelText("Message")).toHaveProperty(
+      "value",
+      "About B1 (Session tokens): "
+    );
   });
 });

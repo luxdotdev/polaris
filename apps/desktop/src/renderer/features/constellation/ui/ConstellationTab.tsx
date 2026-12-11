@@ -39,7 +39,9 @@ import {
 import { type KeyAction, railKey } from "../model/keys.ts";
 import {
   draftAbout,
+  draftKey,
   leadKey,
+  newDraft,
   type LeadUi,
   patchLeadUi,
   showConstellation,
@@ -52,7 +54,7 @@ import { Filters, Header, KeyHints, type RowKeys } from "./header.tsx";
 import { CompletionCard } from "./stats.tsx";
 import { approveClaim, placeOf } from "./claimActions.ts";
 import { type MenuActions, RowContextMenu, RowMenu } from "./menu.tsx";
-import { type MessageDraft, MessageLeadDialog } from "./MessageLead.tsx";
+import type { MessageDraft } from "./MessageLead.tsx";
 import { LoopWell } from "./loop.tsx";
 import { type RowHandlers, RowView } from "./rows.tsx";
 import { OutputEmpty } from "../../../shell/OutputEmpty.tsx";
@@ -84,13 +86,6 @@ const lastHint = (row: RailRow | undefined, allowed: Allowed): RowKeys => {
   if (!allowed.lead) return allowed.message ? MESSAGE_LEAD : [];
 
   return row?.kind === "task" && row.projection.state === "review" ? REVIEW_KEYS : MESSAGE_LEAD;
-};
-
-/** A Navigator's "Message lead": a note to the Lead, read in its next Turn (ADR 0124). */
-const TO_THE_LEAD: MessageDraft = {
-  title: "Message the lead",
-  authority: "conversation",
-  text: "",
 };
 
 /** Scrolls a row into view once the virtualizer knows where it is. */
@@ -203,7 +198,8 @@ const useTabActions = (
 
   const messageLead = () => {
     if (!allowed.lead) {
-      if (allowed.message) setDraft(TO_THE_LEAD);
+      // A Navigator's note to the Lead, read in its next Turn (ADR 0124).
+      if (allowed.message) setDraft(newDraft("Message the lead", "conversation"));
 
       return;
     }
@@ -320,9 +316,9 @@ const Empty = ({ onAdd }: { readonly onAdd: (() => void) | null }) => (
 export const ConstellationTab = (props: ConstellationTabProps) => {
   const { hostKey, record } = props;
   const c = record.constellation;
-  const draftKey = leadKey(hostKey, c.leadSessionId);
-  const setDraft = (draft: MessageDraft | null) => patchLeadUi(draftKey, () => ({ draft }));
   const viewer = useViewer();
+  const viewerDraft = draftKey(hostKey, viewer?.sessionId ?? c.leadSessionId);
+  const setDraft = (draft: MessageDraft | null) => patchLeadUi(viewerDraft, () => ({ draft }));
   const allowed = useAllowed(c.state);
   const actions = useTabActions(props, setDraft, viewer, allowed);
   const ui = useLeadUi(actions.key);
@@ -484,8 +480,7 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
         <Empty
           onAdd={
             allowed.message
-              ? () =>
-                  setDraft({ title: "Add a task", authority: "conversation", text: "Add a task: " })
+              ? () => setDraft(newDraft("Add a task", "conversation", "Add a task: "))
               : null
           }
         />
@@ -569,13 +564,6 @@ export const ConstellationTab = (props: ConstellationTabProps) => {
                 allowed
               )
         }
-      />
-      <MessageLeadDialog
-        hostKey={hostKey}
-        constellationId={c.id}
-        draft={ui.draft}
-        onClose={() => setDraft(null)}
-        allowed={allowed.message}
       />
     </section>
   );

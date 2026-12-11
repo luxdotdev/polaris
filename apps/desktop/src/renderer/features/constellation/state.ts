@@ -17,21 +17,32 @@ export type ReviewMode = "approve" | "accept" | "send-back";
 
 /** A note to the Lead being written (MessageLead.tsx), from the tab or a worker's sidebar row. */
 export interface MessageDraft {
+  /** Each draft's own: a new draft never takes the text typed into the one before. */
+  readonly id: number;
   readonly title: string;
   readonly authority: MessageAuthority;
   readonly text: string;
 }
 
-/** "Message the lead about B1", prefilled "About B1 (its title): ". */
-export const draftAbout = (
-  taskId: string,
-  title: string,
-  authority: MessageAuthority
-): MessageDraft => ({
-  title: `Message the lead about ${taskId}`,
+let drafts = 0;
+
+export const newDraft = (title: string, authority: MessageAuthority, text = ""): MessageDraft => ({
+  id: ++drafts,
+  title,
   authority,
-  text: `About ${taskId} (${title}): `,
+  text,
 });
+
+/** "Message the lead about B1", prefilled "About B1 (its title): ". */
+export const draftAbout = (taskId: string, title: string, authority: MessageAuthority) =>
+  newDraft(`Message the lead about ${taskId}`, authority, `About ${taskId} (${title}): `);
+
+/**
+ * Where a viewer's draft lives: under its own session, so a Lead's draft and its Navigator's
+ * never share a slot (selection and focus stay under the Lead's key).
+ */
+export const draftKey = (hostKey: string, viewerSessionId: string) =>
+  leadKey(hostKey, viewerSessionId);
 
 /** The Lead's Output tabs: the Logbook only exists in a Constellation. */
 export type LeadTab = "constellation" | "logbook" | "changes";

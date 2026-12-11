@@ -11,11 +11,10 @@ import { useFacts } from "../../hooks.ts";
 import { type LogbookFeed, useLogbook } from "../../logbookFeed.ts";
 import { buildRail, type ConstellationRecord, type TaskRow } from "../../model/index.ts";
 import { emptyLog, feedOf } from "../../model/logbook.ts";
-import { leadKey, patchLeadUi, useLeadUi } from "../../state.ts";
+import { draftKey, leadKey, newDraft, patchLeadUi, useLeadUi } from "../../state.ts";
 import { Composer } from "./Composer.tsx";
 import { Feed, FeedHeader, useFeedCursor } from "./Feed.tsx";
 import { TaskHeader, TaskLog } from "./TaskLog.tsx";
-import { MessageLeadDialog } from "../MessageLead.tsx";
 import { useAllowed, useViewer } from "../viewer.ts";
 
 export interface LogbookTabProps {
@@ -130,7 +129,8 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
   const facts = useFacts(record);
   const commands = useCommands();
   const composerRef = useRef<HTMLTextAreaElement>(null);
-  const navigating = useViewer()?.role === "navigator";
+  const viewer = useViewer();
+  const navigating = viewer?.role === "navigator";
   const allowed = useAllowed(c.state);
   // An ended Constellation's Navigator only reads: no notes, no messages.
   const writes = allowed.lead || allowed.message;
@@ -194,8 +194,8 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
 
       // A Navigator's composer talks to the Navigator: the Lead gets a message instead.
       if (navigating)
-        patchLeadUi(leadUiKey, () => ({
-          draft: { title: "Message the lead", authority: "conversation", text: "" },
+        patchLeadUi(draftKey(hostKey, viewer.sessionId), () => ({
+          draft: newDraft("Message the lead", "conversation"),
         }));
       else {
         patchLeadUi(leadUiKey, () => ({ focus: null }));
@@ -285,15 +285,6 @@ export const LogbookTab = ({ hostKey, record }: LogbookTabProps) => {
           ...(allowed.message ? MESSAGE : []),
         ]}
       />
-      {navigating ? (
-        <MessageLeadDialog
-          hostKey={hostKey}
-          constellationId={c.id}
-          draft={ui.draft}
-          onClose={() => patchLeadUi(leadUiKey, () => ({ draft: null }))}
-          allowed={allowed.message}
-        />
-      ) : null}
     </section>
   );
 };
