@@ -154,6 +154,11 @@ export const Capability = Schema.Literals([
    */
   "session.live-items",
   /**
+   * `Delta.offset`, and a message's text so far at offset 0 right after `Synchronized`, so a
+   * Client that subscribes mid-message sees all of it (ENG-1508). Sent only to Clients that did.
+   */
+  "session.live-text",
+  /**
    * Subagents: `SubagentStarted`/`SubagentEnded`, a Subagent's own items (with a
    * `subagentId`), and `TurnDetail.subagents`. A Client announces it in `hello`;
    * the Daemon leaves all of these out for Clients that didn't. `ApprovalRequest.subagentId`

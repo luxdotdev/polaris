@@ -4,6 +4,7 @@
  * state of items still in progress (`Delta` text and `ItemProgress`).
  */
 import {
+  applyLiveDelta,
   type Sequence,
   type ApprovalDecision,
   type ApprovalRequest,
@@ -693,14 +694,16 @@ export const applySessionItem = (model: SessionModel, item: SessionStreamItem): 
         }),
       Event: ({ envelope }) => applyEnvelope(model, envelope),
       SessionAttention: () => model,
-      Delta: ({ turnId, itemId, field, text, subagentId }) =>
+      Delta: ({ turnId, itemId, field, text, subagentId, offset }) =>
         onHolder(model, turnId, subagentId, (view) => {
           const live = liveOf(view, itemId);
 
           return withLive(
             view,
             itemId,
-            field === "output" ? withOutput(live, text) : { ...live, text: live.text + text }
+            field === "output"
+              ? withOutput(live, text)
+              : { ...live, text: applyLiveDelta(live.text, offset, text) }
           );
         }),
       ItemProgress: ({ turnId, item: progress, subagentId }) =>

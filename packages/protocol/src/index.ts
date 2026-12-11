@@ -10,6 +10,8 @@ export * from "./suggestedReply.ts";
 
 export * from "./aside.ts";
 
+export * from "./liveText.ts";
+
 export * from "./visuals.ts";
 
 export * from "./developerMode.ts";
