@@ -874,8 +874,7 @@
     },
     "apps/desktop/src/renderer/features/data/ui/table/FilterWell.tsx": {
       "jsx-a11y/interactive-supports-focus": 1,
-      "jsx-a11y/role-supports-aria-props": 1,
-      "react/set-state-in-effect": 1
+      "jsx-a11y/role-supports-aria-props": 1
     },
     "apps/desktop/src/renderer/features/data/ui/table/TableData.tsx": {
       "react-hooks/exhaustive-deps": 2,
@@ -933,9 +932,6 @@
     "apps/desktop/src/renderer/features/editor/menu/EditorMenu.tsx": {
       "jsx-a11y/no-static-element-interactions": 1
     },
-    "apps/desktop/src/renderer/features/editor/navigation/SymbolSearch.tsx": {
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/editor/prediction/card/hooks.ts": {
       "react-hooks/exhaustive-deps": 1
     },
@@ -987,9 +983,6 @@
     "apps/desktop/src/renderer/features/machines/PredictionPlacement.tsx": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/machines/RelayRoute.tsx": {
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/machines/RemoteAccess.tsx": {
       "react/set-state-in-effect": 1
     },
@@ -1028,8 +1021,7 @@
       "react/purity": 1
     },
     "apps/desktop/src/renderer/features/review/checkout/ui/menuSections.tsx": {
-      "react/purity": 1,
-      "react/set-state-in-effect": 1
+      "react/purity": 1
     },
     "apps/desktop/src/renderer/features/review/checkout/useCheckout.ts": {
       "react/refs": 1,
@@ -1222,9 +1214,6 @@
     "apps/mobile/scripts/relay.e2e.slow.test.ts": {
       "polaris/no-fixed-sleep": 1
     },
-    "apps/mobile/src/App.tsx": {
-      "react/set-state-in-effect": 1
-    },
     "apps/mobile/src/app/SwipeBack.tsx": {
       "react-hooks/exhaustive-deps": 1,
       "react/refs": 8
@@ -1273,8 +1262,7 @@
     },
     "apps/mobile/src/duo/useSessionContext.ts": {
       "react-hooks/exhaustive-deps": 1,
-      "react/refs": 1,
-      "react/set-state-in-effect": 1
+      "react/refs": 1
     },
     "apps/mobile/src/home/feed/settled.ts": {
       "react/purity": 1,
