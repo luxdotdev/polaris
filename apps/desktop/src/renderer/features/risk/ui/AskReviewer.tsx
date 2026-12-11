@@ -13,13 +13,10 @@ import { sessionKey } from "../../../store/store.ts";
 import { Markdown } from "../../session/ui/markdown/index.tsx";
 import { type Ask, askReviewer, useAsks } from "../data/actions.ts";
 import { setAskAbout, setChatting, useAskAbout } from "../data/ui.ts";
-import { type Answer, answerOf, type TurnSnapshot } from "../model/answer.ts";
+import { type Answer, askedAnswerOf, type TurnSnapshot } from "../model/answer.ts";
 import { askPlaceholder, canAskReviewer, type Summary } from "../model/summary.ts";
 
 const isMessage = Predicate.isTagged("AssistantMessage");
-
-/** While these, the asked Turn may not be in the feed yet. */
-const BUSY = new Set(["starting", "working"]);
 
 const snapshotOf = (view: TurnView): TurnSnapshot => {
   const messages: Array<string> = [];
@@ -32,9 +29,6 @@ const snapshotOf = (view: TurnView): TurnSnapshot => {
 
   return { status: view.turn.status, messages };
 };
-
-/** Shown when the Reviewer's session is loaded and idle, yet holds no such Turn. */
-export const MISSING_ANSWER = "Couldn’t find the reviewer’s answer in its session.";
 
 /** The answer to a sent ask, from the Reviewer's session; null while nothing was sent. */
 const useAnswer = (hostKey: string, ask: Ask | undefined): Answer | null => {
@@ -50,12 +44,11 @@ const useAnswer = (hostKey: string, ask: Ask | undefined): Answer | null => {
 
   const view = model?.turns.find((t) => t.turn.id === sent.turnId);
 
-  if (view !== undefined) return answerOf(snapshotOf(view));
-
-  const settled =
-    model?.synchronized === true && model.session !== null && !BUSY.has(model.session.state);
-
-  return settled ? { kind: "failed", text: MISSING_ANSWER } : answerOf(null);
+  return askedAnswerOf({
+    turn: view === undefined ? null : snapshotOf(view),
+    synchronized: model?.synchronized === true,
+    state: model?.session?.state ?? null,
+  });
 };
 
 /** "Claude Code", or "The reviewer" when the summary names none. */

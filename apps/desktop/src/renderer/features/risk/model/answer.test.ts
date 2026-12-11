@@ -1,5 +1,7 @@
+import { SessionState } from "@polaris/protocol";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
-import { answerIn, answerOf } from "./answer.ts";
+import { answerIn, answerOf, askedAnswerOf, MISSING_ANSWER } from "./answer.ts";
 
 const reply = (answer: string | null) =>
   `Looked again.\n\n\`\`\`json\n${JSON.stringify({ findings: [], revised: [], withdrawn: [], answer })}\n\`\`\``;
@@ -44,4 +46,28 @@ describe("the Reviewer's answer", () => {
     });
     expect(answerOf({ status: "failed", messages: [] }).kind).toBe("failed");
   });
+});
+
+test("an ask's answer reads as missing only once a caught-up session is at rest without it", () => {
+  forEveryCombination(
+    {
+      found: [false, true],
+      synchronized: [false, true],
+      state: [null, ...SessionState.literals],
+    },
+    ({ found, synchronized, state }) => {
+      const turn = found ? { status: "working" as const, messages: [] } : null;
+      const answer = askedAnswerOf({ turn, synchronized, state });
+      const missing = answer.kind === "failed" && answer.text === MISSING_ANSWER;
+
+      if (found || !synchronized || state === null) expect(missing).toBe(false);
+
+      // Mid-Turn, starting, or paused on the user: the asked Turn may still arrive.
+      if (state === "working" || state === "starting" || state === "needs-you") {
+        expect(missing).toBe(false);
+      }
+
+      if (state === "idle" || state === "archived") expect(missing).toBe(!found && synchronized);
+    }
+  );
 });
