@@ -10,6 +10,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Predicate } from "effect";
 import { createElement } from "react";
 import type { Result } from "../../../../shared/api.ts";
 import type { RepoAccessView } from "../../../../shared/github.ts";
@@ -21,6 +22,7 @@ import { standInBridge } from "../../bridge.ts";
 import { pullsStore } from "../../pulls/store.ts";
 import { branchFromPrompt } from "../../session/model/newSession.ts";
 import { settingsStore } from "../../settings/store.ts";
+import { PanelView } from "../model/panel.ts";
 import { AcceptPanel } from "./AcceptPanel.tsx";
 import { type PanelSession, useAcceptPanel } from "./useAcceptPanel.ts";
 
@@ -205,16 +207,16 @@ describe("loading", () => {
   });
 });
 
-describe("a refused draft", () => {
-  const Panel = ({ session }: { readonly session: PanelSession }) =>
-    createElement(AcceptPanel, {
-      state: useAcceptPanel(session, turn("t1")),
-      harness: "Claude Code",
-      turns: [{ number: 1 }],
-      later: 0,
-      newBranchName: "polaris/serve",
-    });
+const Panel = ({ session }: { readonly session: PanelSession }) =>
+  createElement(AcceptPanel, {
+    state: useAcceptPanel(session, turn("t1")),
+    harness: "Claude Code",
+    turns: [{ number: 1 }],
+    later: 0,
+    newBranchName: "polaris/serve",
+  });
 
+describe("a refused draft", () => {
   test("offers to draft the message again, and accepting works once it is drafted", async () => {
     bridge.refuse("session.draftAccept", { code: "HarnessError", message: "The Harness quit" });
     render(createElement(Panel, { session: newSession() }));
@@ -320,10 +322,9 @@ describe("submitting", () => {
         revertLaterTurns: false,
       })
     );
-    expect(hook.result.current.run).toMatchObject({
-      kind: "done",
-      progress: { pull: { number: 9 } },
-    });
+    const { view } = hook.result.current;
+
+    expect(PanelView.$is("Done")(view) ? view.progress.pull?.number : null).toBe(9);
   });
 
   test("one commit per Turn and reverting later Turns only apply when there are such Turns", async () => {
@@ -371,11 +372,12 @@ describe("submitting", () => {
 
     await submit(hook);
 
-    expect(hook.result.current.run).toMatchObject({
-      kind: "failed",
-      step: "push",
-      message: "rejected: non-fast-forward",
-    });
+    const { view } = hook.result.current;
+
+    expect(PanelView.$is("RunFailed")(view) ? [view.step, view.message] : null).toEqual([
+      "push",
+      "rejected: non-fast-forward",
+    ]);
 
     bridge.answerOk("session.pushAccepted", {
       remote: { name: "origin", url: "git@github.com:acme/atlas.git" },
@@ -385,7 +387,7 @@ describe("submitting", () => {
 
     expect(bridge.sent("session.commitAccepted")).toHaveLength(1);
     expect(bridge.sent("session.pushAccepted")).toHaveLength(2);
-    expect(hook.result.current.run.kind).toBe("done");
+    expect(hook.result.current.view._tag).toBe("Done");
   });
 
   test("a blank title can't be submitted", async () => {
@@ -396,5 +398,113 @@ describe("submitting", () => {
     });
 
     expect(hook.result.current.canSubmit).toBe(false);
+  });
+});
+
+describe("the run outlives the popover and runs once (01-1)", () => {
+  const chord = () =>
+    fireEvent.keyDown(screen.getByTestId("accept-panel"), { key: "Enter", metaKey: true });
+
+  const submitButton = () => screen.getByTestId<HTMLButtonElement>("accept-submit");
+
+  const shown = async (session: PanelSession) => {
+    const view = render(createElement(Panel, { session }));
+
+    await waitFor(() => expect(submitButton().disabled).toBe(false));
+
+    return view;
+  };
+
+  /** Holds the commit step until the test lets it answer. */
+  const holdCommit = () => {
+    let answer: () => void = () => undefined;
+
+    bridge.answer(
+      "session.commitAccepted",
+      () =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve({
+              ok: true,
+              value: { branch: "polaris/serve", commits: ["c1"], base: "main" },
+            });
+        })
+    );
+
+    return () => act(async () => answer());
+  };
+
+  test("⌘↵ twice while running accepts once", async () => {
+    const release = holdCommit();
+
+    await shown(newSession());
+    chord();
+    chord();
+    await waitFor(() => expect(submitButton().textContent).toContain("Committing…"));
+    fireEvent.click(submitButton());
+    await release();
+
+    await screen.findByTestId("accept-done");
+    expect(
+      bridge.sent("dispatch").filter((d) => Predicate.isTagged(d.command, "AcceptTurns"))
+    ).toHaveLength(1);
+    expect(bridge.sent("session.commitAccepted")).toHaveLength(1);
+  });
+
+  test("⌘↵ once it is done runs nothing again", async () => {
+    await shown(newSession());
+    chord();
+    await screen.findByTestId("accept-done");
+    const before = bridge.methods().length;
+
+    chord();
+    await act(async () => undefined);
+
+    expect(bridge.methods().length).toBe(before);
+    expect(screen.getByTestId("accept-done").textContent).toContain("1 commit on polaris/serve");
+  });
+
+  test("reopening mid-run shows the step and its footer while the plan is read again", async () => {
+    const release = holdCommit();
+    const session = newSession();
+    const first = await shown(session);
+
+    chord();
+    await waitFor(() => expect(submitButton().textContent).toContain("Committing…"));
+    first.unmount();
+
+    bridge.answer("session.acceptPlan", () => new Promise(() => undefined));
+    render(createElement(Panel, { session }));
+
+    expect(screen.getByText("Reading the turns…")).not.toBeNull();
+    expect(submitButton().textContent).toContain("Committing…");
+    expect(submitButton().disabled).toBe(true);
+    expect(screen.getByText("As mona, for acme")).not.toBeNull();
+
+    await release();
+    await screen.findByTestId("accept-done");
+  });
+
+  test("a run that failed while closed can be tried again before the plan is read", async () => {
+    bridge.refuse("session.pushAccepted", { code: "GitError", message: "rejected" });
+    const session = newSession();
+    const first = await shown(session);
+
+    chord();
+    await screen.findByRole("alert");
+    first.unmount();
+
+    bridge.answer("session.acceptPlan", () => new Promise(() => undefined));
+    bridge.answerOk("session.pushAccepted", {
+      remote: { name: "origin", url: "git@github.com:acme/atlas.git" },
+      branch: "polaris/serve",
+    });
+    render(createElement(Panel, { session }));
+
+    expect(screen.getByRole("alert").textContent).toBe("Pushing failed: rejected");
+    fireEvent.click(submitButton());
+    await screen.findByTestId("accept-done");
+    expect(bridge.sent("session.commitAccepted")).toHaveLength(1);
+    expect(bridge.sent("session.pushAccepted")).toHaveLength(2);
   });
 });
