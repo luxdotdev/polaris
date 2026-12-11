@@ -77,7 +77,13 @@ const popover = host<App, Act, Reply, Snap>({
     bridge.refuse("github.pull.detail", { code: "Unavailable", message: "offline" });
     bridge.answer("github.review.submit", holding(app, "submit", { commitOid: "head1", at: null }));
     bridge.answer("github.review.discard", holding(app, "discard", null));
-    setPullComments(KEY, { pull: PULL, pullId: "PR_7", commitOid: "head1", detail: null });
+    setPullComments(KEY, {
+      pull: PULL,
+      pullId: "PR_7",
+      commitOid: "head1",
+      detail: null,
+      settled: true,
+    });
     setSummary(KEY, SUMMARY);
 
     return app;
