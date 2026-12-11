@@ -26,7 +26,7 @@ const fileProblem = (files: TurnFiles, path: string): string | null => {
     case "loading":
       return "Loading the diff…";
     case "away":
-      return "The diff loads when the Host is back.";
+      return "The diff loads when the host is back.";
     case "working":
       return "The diff shows when this turn ends.";
     case "failed":

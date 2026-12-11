@@ -52,7 +52,7 @@ export interface DiffSection {
   readonly problem: string | null;
 }
 
-export const DIFF_LOADING = "Reading this Turn’s diff…";
+export const DIFF_LOADING = "Reading this turn’s diff…";
 
 export const DIFF_WORKING = "The diff shows when this turn ends.";
 

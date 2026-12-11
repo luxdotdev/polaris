@@ -119,7 +119,7 @@ export const summaryCaption = (
 };
 
 /** A diff load that broke without an error of its own (a defect). */
-export const DIFF_BROKE = "Couldn't read this Turn's diff";
+export const DIFF_BROKE = "Couldn't read this turn's diff";
 
 /** A Risk Summary watch that closed before its first answer. */
 export const RISK_ENDED = "The risk summary closed before it answered";
