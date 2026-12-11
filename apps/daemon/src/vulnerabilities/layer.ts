@@ -29,7 +29,7 @@ import { loopBaseline } from "./baseline.ts";
 import { notYetAvailable } from "./refusals.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
-import { asLead } from "./leadDismissal.ts";
+import { asLead, leadOutsideCommit } from "./leadDismissal.ts";
 import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
 import {
@@ -177,6 +177,9 @@ export const VulnerabilitiesLive = Layer.effect(
 
     const command = Effect.fnUntraced(function* (request: VulnerabilityRequest) {
       const { workspaceId } = request;
+
+      // ADR 0146: a Lead caller exists only inside the commit (`asLead`), never as a request's.
+      if (VulnerabilityCaller.$is("Lead")(request.caller)) return yield* leadOutsideCommit();
 
       // ENG-1416: `book` and `home` choose the book the command is decided against (`books.ts`).
       if (request.book !== undefined || request.home !== undefined)
@@ -392,6 +395,7 @@ export const VulnerabilitiesLive = Layer.effect(
       });
 
     const importReport = Effect.fnUntraced(function* (request: ImportRequest) {
+      if (VulnerabilityCaller.$is("Lead")(request.caller)) return yield* leadOutsideCommit();
       const model = yield* store.model;
       const workspace = model.workspaces.get(request.workspaceId);
 

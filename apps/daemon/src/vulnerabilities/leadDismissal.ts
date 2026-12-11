@@ -95,6 +95,14 @@ export const leadOf = (
   );
 };
 
+/** A request that arrives already calling itself a Lead: the commit alone binds one. */
+export const leadOutsideCommit = () =>
+  new VulnerabilityRefused({
+    code: BOOK_REFUSALS.leadOnly,
+    message: "A Lead is bound inside the commit, never by the request",
+    fix: "Send it as the calling agent session; the Daemon decides whether it holds a Lead seat.",
+  });
+
 /**
  * An agent's `Dismiss`, as the commit decides it: the caller becomes the Lead seats the
  * session holds now, decided against the whole Workspace's book. Undefined for anything else.

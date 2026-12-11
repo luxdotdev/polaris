@@ -9,7 +9,7 @@ import {
   SessionId,
 } from "@polaris/protocol";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
-import { CODEX, draft, OPUS, Scenario, USER, v } from "./decider.testing.ts";
+import { CODEX, draft, NO_COVERAGE, OPUS, Scenario, USER, v } from "./decider.testing.ts";
 
 const OURS = ConstellationId.make("c-ours");
 
@@ -30,7 +30,9 @@ const seat = (s: Scenario, constellationId: ConstellationId, workers: ReadonlyAr
   ({
     lead: actor(constellationId),
     sweeps: new Set(
-      [...s.book.sweeps.values()].flatMap((w) => (workers.includes(w.sessionId) ? [w.id] : []))
+      [...s.book.sweeps.values()].flatMap((w) =>
+        w.sessionId !== null && workers.includes(w.sessionId) ? [w.id] : []
+      )
     ),
   }) satisfies LeadSeat;
 
@@ -141,17 +143,33 @@ describe("the user's reopen is final", () => {
     expect(s.send(USER, leadDismissing(1))).toBeNull();
   });
 
-  test("a merge keeps the mark on the record that stands", () => {
+  test.each([
+    ["merged into another Open one", 1, 2],
+    ["another Open one merged into it", 2, 1],
+  ] as const)("the mark survives the reopened record being %s", (_name, from, into) => {
     const s = world();
 
-    s.send(
-      USER,
-      VulnerabilityCommand.Dismiss({ vulnerabilityId: v(1), reason: "wont-fix", note: null })
-    );
+    const userDismiss = VulnerabilityCommand.Dismiss({
+      vulnerabilityId: v(1),
+      reason: "wont-fix",
+      note: null,
+    });
+
+    s.send(USER, userDismiss);
     s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) }));
+    expect(s.send(OPUS, VulnerabilityCommand.Merge({ from: v(from), into: v(into) }))).toBeNull();
+
+    expect(s.at(into).reopenedByUser).toBe(true);
+    expect(s.send(ours(s), leadDismissing(into))).toBe("E-USER-REOPENED");
+  });
+
+  test("the user's merge of a Dismissed one into an Open one counts as the user's reopen", () => {
+    const s = world();
+
+    s.send(ours(s), leadDismissing(1));
     s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }));
 
-    expect(s.at(2).reopenedByUser).toBe(true);
+    expect(s.at(2).status).toBe("open");
     expect(s.send(ours(s), leadDismissing(2))).toBe("E-USER-REOPENED");
   });
 });
@@ -167,6 +185,25 @@ describe("a Lead's authority is dismissing, and no one else's caller has it", ()
     ["reopen", VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) })],
     ["merge", VulnerabilityCommand.Merge({ from: v(1), into: v(2) })],
     ["start a Sweep", VulnerabilityCommand.StartSweep({ scope: "the API" })],
+    [
+      "record",
+      VulnerabilityCommand.Record({ draft: draft("Another flaw"), fingerprints: [], known: null }),
+    ],
+    [
+      "update",
+      VulnerabilityCommand.Update({
+        vulnerabilityId: v(1),
+        evidence: null,
+        suggestedFix: "Bind it.",
+        fix: null,
+        proposeDismissal: null,
+        links: [],
+      }),
+    ],
+    [
+      "finish a Sweep",
+      VulnerabilityCommand.FinishSweep({ coverage: NO_COVERAGE, noLongerFinds: [] }),
+    ],
     [
       "link a Risk Finding",
       VulnerabilityCommand.LinkFinding({

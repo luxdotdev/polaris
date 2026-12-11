@@ -435,11 +435,11 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
     suggestedFix: into.suggestedFix ?? from.suggestedFix,
     cwe: into.cwe ?? from.cwe,
     proposedDismissal: into.proposedDismissal ?? from.proposedDismissal,
-    // The user's reopen of either, or a merge that reopens a Dismissed one (only the user's).
+    // The user's reopen of either, or a merge that leaves a Dismissed one's flaw Open (the user's).
     ...userReopenedField(
       into.reopenedByUser === true ||
         from.reopenedByUser === true ||
-        (reopens && into.status === "dismissed")
+        (standing.status === "open" && [from, into].some((v) => v.status === "dismissed"))
     ),
     merged: unique([...into.merged, ...from.merged, from.id], String),
     // The decider said whether the merge reopens `into`; else it keeps its status.

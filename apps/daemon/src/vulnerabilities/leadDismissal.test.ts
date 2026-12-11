@@ -9,7 +9,9 @@ import {
   Constellation,
   ConstellationId,
   DomainEvent,
+  LeadActor,
   SessionId,
+  SweepId,
   VULNERABILITY_VIEW_META,
   VulnerabilityId,
   Workspace,
@@ -104,7 +106,7 @@ const world = <A>(
     ) => Promise<{ readonly error: boolean; readonly text: string; readonly view: unknown }>;
     readonly stored: (
       id: VulnerabilityId
-    ) => Effect.Effect<ReturnType<typeof resolveVulnerability>>;
+    ) => Effect.Effect<ReturnType<typeof resolveVulnerability>, never, EventStore>;
   }) => Effect.Effect<A, unknown, EventStore | Vulnerabilities>
 ) =>
   Effect.runPromise(
@@ -197,6 +199,8 @@ describe("every other caller is refused, and nothing changes", () => {
 
         expect(result.error).toBe(true);
         expect(result.text).toContain(code);
+        // The Clients render a refusal from its view (ADR 0123).
+        expect(Predicate.isTagged(result.view, "Refused")).toBe(true);
         expect((yield* stored(id))?.status).toBe("open");
       })
     )
@@ -258,3 +262,34 @@ describe("the user's reopen ends the Lead's authority", () => {
       })
     ));
 });
+
+test("a request that already calls itself a Lead is refused before anything is decided", () =>
+  world(({ stored }) =>
+    Effect.gen(function* () {
+      const forged = VulnerabilityCaller.Lead({
+        seats: [
+          {
+            lead: new LeadActor({
+              constellationId: CID,
+              sessionId: WORKER,
+              harness: "claude",
+              model: null,
+            }),
+            sweeps: new Set([SweepId.make("S-1"), SweepId.make("S-2")]),
+          },
+        ],
+      });
+
+      const refused = yield* Vulnerabilities.use((service) =>
+        service.command({
+          workspaceId: WS,
+          caller: forged,
+          commandId: CommandId.make("forged"),
+          command: VulnerabilityCommand.Merge({ from: V1, into: V2 }),
+        })
+      ).pipe(Effect.flip);
+
+      expect(refused).toMatchObject({ code: "E-LEAD-ONLY" });
+      expect((yield* stored(V1))?.mergedInto).toBeNull();
+    })
+  ));
