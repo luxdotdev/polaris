@@ -1,6 +1,8 @@
 import { walkMachine } from "@polaris/view-state/testing";
-import { describe, expect, test } from "bun:test";
-import { FORMAT_STATES, type FormatEvent, formatMachine } from "./format.ts";
+import { afterEach, describe, expect, test } from "bun:test";
+import { FORMAT_STATES, type FormatEvent, formatMachine, formats, formatTab } from "./format.ts";
+
+afterEach(() => formats.clear());
 
 const OK = { ok: true, text: "select\n  1" } as const;
 
@@ -64,4 +66,22 @@ describe("formatMachine graph walk (03-9)", () => {
     ))
       expect(edge.nextState).toBe(edge.state);
   });
+});
+
+test("a formatter that throws leaves the tab saying why, never formatting for good (03-9)", async () => {
+  const applied: Array<string> = [];
+
+  await formatTab(
+    "k-throws",
+    "select )",
+    () => Promise.reject(new Error("the formatter crashed")),
+    () => "select )",
+    (text) => applied.push(text)
+  );
+
+  const snapshot = formats.get("k-throws");
+
+  expect(snapshot.value).toBe("failed");
+  expect(snapshot.context.problem).toContain("the formatter crashed");
+  expect(applied).toEqual([]);
 });

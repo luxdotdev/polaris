@@ -200,9 +200,6 @@ export const forgetAnswersExcept = (pending: ReadonlySet<string>) =>
     (key) => !pending.has(key) && approvalAnswers.get(key).value !== "sending"
   );
 
-/** A test's teardown. */
-export const clearApprovalAnswers = () => approvalAnswers.clear();
-
 /** A test's teardown: every answer, scope, decision and grant this device holds. */
 export const clearDecisions = () => {
   approvalAnswers.clear();
@@ -214,18 +211,21 @@ export interface PendingOn {
   readonly request: ApprovalRequest;
 }
 
-/** Requests on the Host still asking for a target this device approved: they're answered too. */
+/**
+ * Requests on the Host still asking for a target this device approved, whose own answer hasn't
+ * started: they're answered too. The answer machine is the one record of what was sent.
+ */
 export const coveredPending = (
   hostKey: string,
   pending: ReadonlyArray<PendingOn>,
-  state: Pick<State, "decided" | "grants">
+  grants: State["grants"]
 ): ReadonlyArray<PendingOn> =>
   pending.filter(({ request }) => {
     const target = dataSourceTarget(request);
 
     return (
       target !== null &&
-      state.decided[hostApprovalKey(hostKey, request)] === undefined &&
-      state.grants.some((g) => g.hostKey === hostKey && covers(g.target, g.scope, target))
+      approvalAnswers.get(hostApprovalKey(hostKey, request)).value === "open" &&
+      grants.some((g) => g.hostKey === hostKey && covers(g.target, g.scope, target))
     );
   });

@@ -9,7 +9,7 @@ import { standInBridge } from "../../bridge.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
 import { deny } from "../../needs-you/respond.ts";
-import { clearApprovalAnswers } from "./decide.ts";
+import { clearDecisions } from "./decide.ts";
 import { dataSourceTarget } from "./model.ts";
 
 let bridge: FakeBridge;
@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
-  clearApprovalAnswers();
+  clearDecisions();
 });
 
 let next = 0;
@@ -184,4 +184,21 @@ test("a dispatch that throws opens the card again, saying it didn't go through",
     )
   );
   expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
+});
+
+test("the scope can't change while the answer is in flight, and can again once it's refused", async () => {
+  const release = holdDispatch();
+
+  const scopes = () =>
+    screen
+      .getAllByRole<HTMLInputElement>("radio")
+      .map((radio) => radio.closest("fieldset")?.disabled);
+
+  render(card(fresh()));
+  fireEvent.click(screen.getByTestId("data-approval-approve"));
+
+  expect(new Set(scopes())).toEqual(new Set([true]));
+
+  await release(false);
+  await waitFor(() => expect(new Set(scopes())).toEqual(new Set([false])));
 });

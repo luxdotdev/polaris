@@ -8,7 +8,7 @@ import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing
 import { standInBridge } from "../../bridge.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
-import { clearApprovalAnswers } from "./decide.ts";
+import { clearDecisions } from "./decide.ts";
 import { dataSourceTarget } from "./model.ts";
 
 let bridge: FakeBridge;
@@ -20,7 +20,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
-  clearApprovalAnswers();
+  clearDecisions();
 });
 
 let next = 0;

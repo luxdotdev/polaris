@@ -12,6 +12,7 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import type { DataApi, Snapshots } from "../data/api.ts";
 import { DataLayer } from "../data/hooks.tsx";
 import { openTable } from "../model/store.ts";
+import { queueRun } from "../sql/state.ts";
 import { type DataTab, tableTabId } from "../model/tabs.ts";
 import { fixtureDataApi } from "../preview/fixtureApi.ts";
 import { FIXTURE_SOURCES } from "../preview/fixtures.ts";
@@ -170,6 +171,32 @@ test("with its Host offline and no list read, the SQL tab's picker says so, neve
     expect(page().getByTestId("data-sql-source").textContent).toContain("Host offline")
   );
   expect(page().getByTestId("data-sql-source").textContent).not.toContain("Looking");
+});
+
+test("a queued re-run waits while the list is read, then runs on its source (03-5)", async () => {
+  const sources = drivenSources();
+  const sent: Array<unknown> = [];
+
+  const api: DataApi = {
+    ...sources.api,
+    queryStream: (_at, input, on) => {
+      sent.push(input);
+      on.header({ queryId: `q-${sent.length}`, columns: [] });
+      on.end({ returned: 0, truncated: false, elapsedMs: 1 });
+
+      return () => undefined;
+    },
+  };
+
+  const queued = { ...SQL_TAB, id: "sql-queued-while-looking" };
+
+  queueRun(DATA_AT, queued.id);
+  mountWith(api, <SqlTabBody at={DATA_AT} tab={queued} />);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(sent).toEqual([]);
+  sources.next(FIXTURE_SOURCES);
+
+  await waitFor(() => expect(sent).toHaveLength(1));
 });
 
 describe("the sources watch fails after a list (03-5)", () => {

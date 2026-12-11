@@ -19,7 +19,6 @@ const pendingOn = (model: HostModel) =>
 
 export const useSettleCoveredApprovals = () => {
   const models = useApp((s) => s.hostModels);
-  const decided = useStore(decisionStore, (s) => s.decided);
   const grants = useStore(decisionStore, (s) => s.grants);
 
   useEffect(() => {
@@ -31,10 +30,10 @@ export const useSettleCoveredApprovals = () => {
       for (const { request } of asking) pending.add(hostApprovalKey(hostKey, request));
 
       // One answer per request, shared with its card; one refused is left to the user.
-      for (const { sessionId, request } of coveredPending(hostKey, asking, { decided, grants }))
+      for (const { sessionId, request } of coveredPending(hostKey, asking, grants))
         void decide({ hostKey, sessionId, request }, approveDecision("target"), true);
     }
 
     forgetAnswersExcept(pending);
-  }, [models, decided, grants]);
+  }, [models, grants]);
 };

@@ -130,6 +130,20 @@ test("Format's problem stays with the tab it was for", async () => {
   expect(screen.getByTestId("data-sql-run-bar").textContent).not.toContain("Couldn't format");
 });
 
+test("typing after a failed Format clears its problem", async () => {
+  mount(sqlTab("select )"));
+
+  await listed();
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("data-sql-format"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(screen.getByTestId("data-sql-run-bar").textContent).toContain("Couldn't format");
+  act(() => typeInEditor("select 1"));
+
+  expect(screen.getByTestId("data-sql-run-bar").textContent).not.toContain("Couldn't format");
+});
+
 test("a tab switched to while Format runs never shows the first tab's problem", async () => {
   const a = sqlTab("select )");
   const b = sqlTab("select 2");

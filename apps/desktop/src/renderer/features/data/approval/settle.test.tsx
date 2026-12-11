@@ -17,7 +17,8 @@ import { standInBridge } from "../../bridge.ts";
 import { approve } from "../../needs-you/respond.ts";
 import { FIXTURE_DATA_TARGET, FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { DATA_AT, dataHost, dataHostModel } from "../preview/scene.ts";
-import { coveredPending, decisionStore } from "./decide.ts";
+import { approvalAnswers } from "./answer.ts";
+import { clearDecisions, coveredPending, decisionStore } from "./decide.ts";
 import { dataSourceTarget } from "./model.ts";
 import { useSettleCoveredApprovals } from "./settle.ts";
 
@@ -56,9 +57,9 @@ describe("which other requests an approval here answers", () => {
   ] as const)("%s", (_case, request, scope, answered) => {
     const grants = [{ hostKey: "local", target: target(granted), scope }];
 
-    expect(
-      coveredPending("local", [{ sessionId: b, request }], { decided: {}, grants })
-    ).toHaveLength(answered ? 1 : 0);
+    expect(coveredPending("local", [{ sessionId: b, request }], grants)).toHaveLength(
+      answered ? 1 : 0
+    );
   });
 
   test("never on another Host, nor a request answered here already", () => {
@@ -66,13 +67,13 @@ describe("which other requests an approval here answers", () => {
     const grants = [{ hostKey: "local", target: target(granted), scope: "target" as const }];
     const pending = [{ sessionId: b, request }];
 
-    expect(coveredPending("remote", pending, { decided: {}, grants })).toEqual([]);
-    expect(
-      coveredPending("local", pending, {
-        decided: { [hostApprovalKey("local", request)]: "denied" },
-        grants,
-      })
-    ).toEqual([]);
+    expect(coveredPending("remote", pending, grants)).toEqual([]);
+    approvalAnswers.send(hostApprovalKey("local", request), {
+      type: "send",
+      answer: "denied",
+      auto: false,
+    });
+    expect(coveredPending("local", pending, grants)).toEqual([]);
   });
 });
 
@@ -81,12 +82,13 @@ let bridge: FakeBridge;
 beforeEach(() => {
   bridge = installFakeBridge();
   // Approvals other test files made in this process would cover these requests too.
-  decisionStore.setState({ scopes: {}, decided: {}, grants: [] });
+  clearDecisions();
 });
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  clearDecisions();
 });
 
 const Settler = () => {

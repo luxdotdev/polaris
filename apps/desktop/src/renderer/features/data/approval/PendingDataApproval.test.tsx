@@ -2,7 +2,7 @@ import "../../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../../app/slots.tsx";
 import { TooltipProvider } from "@polaris/ui";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
 import { DataSource } from "@polaris/protocol";
 import { Schema } from "effect";
@@ -20,11 +20,13 @@ import { standInBridge } from "../../bridge.ts";
 import { FIXTURE_DATA_APPROVAL, FIXTURE_SESSIONS, FIXTURE_SOURCES } from "../preview/fixtures.ts";
 import { DATA_AT, DATA_WORKSPACE_ID, dataHost, dataHostModel } from "../preview/scene.ts";
 import { ConnectionBar } from "../ui/ConnectionBar.tsx";
+import { clearDecisions } from "./decide.ts";
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
   dataTabsStore.setState({ sessions: {}, shown: null });
+  clearDecisions();
 });
 
 /** The connection bar on a source, with the backfill session waiting on analytics' approval. */
@@ -95,7 +97,8 @@ test("a source waiting on approval shows the agent's request in its connection c
   const card = await openCard();
 
   await waitFor(() => expect(card.textContent).toContain(FIXTURE_SESSIONS.backfill.title));
-  expect(card.textContent).toContain("Approve");
+  // Open for an answer: its own Approve, not a settled line that says Approved.
+  expect(within(card).queryByTestId("data-approval-approve")).not.toBeNull();
 });
 
 test("another source's card shows no approval", async () => {
@@ -104,7 +107,7 @@ test("another source's card shows no approval", async () => {
   const card = await openCard();
 
   expect(card.textContent).not.toContain(FIXTURE_SESSIONS.backfill.title);
-  expect(card.textContent).not.toContain("Approve");
+  expect(within(card).queryByTestId("data-approval")).toBeNull();
 });
 
 /** The fixture's analytics source, changed as `change` says. */
@@ -119,7 +122,8 @@ test("a source renamed while its approval is pending still shows it, matched by 
   const card = await openCard();
 
   await waitFor(() => expect(card.textContent).toContain(FIXTURE_SESSIONS.backfill.title));
-  expect(card.textContent).toContain("Approve");
+  // Open for an answer: its own Approve, not a settled line that says Approved.
+  expect(within(card).queryByTestId("data-approval-approve")).not.toBeNull();
 });
 
 test("a request for a source approved already shows settled and answers itself (F3)", async () => {
