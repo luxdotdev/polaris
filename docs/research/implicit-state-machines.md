@@ -106,7 +106,7 @@ Sliced by feature directory so workers don't share files: Session (10-1, 10-11, 
 
 ## Wave 1 results (2026-12-11)
 
-Wave 0 (`@polaris/view-state`, ADR 0145) and all 35 high findings are on the lead branch at `59db1a6f4`, in 21 slices, 6 cross-model group reviews, 18 fix tasks and a 3-round security loop. The facts below come from each Task's accepted claim and the Lead's Logbook notes. Line counts come from `git show --numstat` on each Task's own commits, and the "reproduced" column is the workers' report: the Lead or a reviewer re-showed the red for most slices, not all.
+Wave 0 (`@polaris/view-state`, ADR 0145) and all 35 high findings are on the lead branch at `59db1a6f4`, in 21 slices, 7 cross-model reviews (RV0 and 6 group reviews), 17 review-fix tasks (W0F and 16 in Wave 1), 3 security-fix tasks and a 3-round security loop. The facts below come from each Task's accepted claim and the Lead's Logbook notes. Line counts come from `git show --numstat` on each Task's own commits, and the "reproduced" column is the workers' report: the Lead or a reviewer re-showed the red for most slices, not all.
 
 ### Per finding
 
