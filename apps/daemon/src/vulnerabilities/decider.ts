@@ -540,6 +540,10 @@ const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"D
         "Say what you checked in the record and the code, then call it again."
       );
 
+    // The stored row too: a running Round's review, confirmation or merge refuses, saying nothing of it.
+    if (stored.id !== seen.id || stored.status !== "open" || runningReviews(d, stored).length > 0)
+      return yield* writeConflict();
+
     // Every book holding it is measured in the commit (`checkHoldingBookBudgets`), the Lead's own too.
     return dismissed(
       d,

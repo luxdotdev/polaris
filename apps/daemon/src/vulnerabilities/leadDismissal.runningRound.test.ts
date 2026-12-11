@@ -3,7 +3,7 @@
  * Round's proposals, re-finds and merges do not exist for it until the Round publishes them.
  */
 import { expect, test } from "bun:test";
-import { DomainEvent, SessionId, VulnerabilityCheckout } from "@polaris/protocol";
+import { CommandId, DomainEvent, SessionId, VulnerabilityCheckout } from "@polaris/protocol";
 import { Effect, Schema } from "effect";
 import { unavailableSessions } from "../mcp/sessions/index.ts";
 import { sessionVulnerabilityTools } from "../mcp/sessions/vulnerabilities.ts";
@@ -124,5 +124,81 @@ test("(c) a running Round's unpublished merge is not followed: the Lead dismisse
 
       expect(text).toStartWith("E-LEAD-SCOPE");
       expect(stored(1)?.status).toBe("open");
+    })
+  ));
+
+/** The answer a Lead gets when the stored row has moved under a running Round, whatever moved it. */
+const UNAVAILABLE = "E-WRITE-UNAVAILABLE";
+
+test("a running Round reviewing the Lead's own record refuses its dismissal, without naming the Round", () =>
+  run(
+    Effect.gen(function* () {
+      yield* roundTwo(true);
+      yield* start(ONE);
+      yield* record(ONE, "First flaw", "src/one.ts");
+
+      const { text, stored } = yield* leadDismisses(1);
+
+      expect(text).toStartWith(UNAVAILABLE);
+      expect(text).not.toContain("SR");
+      expect(stored(1)?.status).toBe("open");
+    })
+  ));
+
+test("a running Round's unpublished confirmation of a fix is not overruled by the Lead's dismissal", () =>
+  run(
+    Effect.gen(function* () {
+      const { setup, rest } = seeded(2, false);
+
+      yield* setup;
+      yield* start(ONE);
+      yield* record(ONE, "First flaw", "src/one.ts");
+      yield* finish(ONE);
+      yield* rest;
+      const service = yield* Vulnerabilities;
+      const { caller } = yield* service.agent(LEAD);
+
+      // The Lead records a fix on V-1, in w1's book; Round 2's S-2 confirms it, unpublished.
+      yield* service.command({
+        workspaceId: WS,
+        caller,
+        home: v(1),
+        commandId: CommandId.make("lead-fix"),
+        command: VulnerabilityCommand.Update({
+          vulnerabilityId: v(1),
+          evidence: null,
+          suggestedFix: null,
+          fix: { commit: null, note: "Patched" },
+          proposeDismissal: null,
+          links: [],
+        }),
+      });
+      yield* start(ONE);
+      yield* finish(ONE, [v(1)]);
+      expect(
+        (yield* service.selected(
+          WS,
+          VulnerabilityCheckout.cases.All.make({})
+        )).book.vulnerabilities.get(v(1))?.status
+      ).toBe("fixed");
+
+      const { text, stored } = yield* leadDismisses(1);
+
+      expect(stored(1)?.status).toBe("fixed");
+      expect(text).toStartWith(UNAVAILABLE);
+    })
+  ));
+
+test("a running Round's unpublished merge of the Lead's record into another is not dismissed through", () =>
+  run(
+    Effect.gen(function* () {
+      yield* roundTwo(true);
+      yield* as(ONE, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }));
+
+      const { text, stored } = yield* leadDismisses(1);
+
+      expect(text).toStartWith(UNAVAILABLE);
+      expect(stored(1)?.status).not.toBe("dismissed");
+      expect(stored(2)?.status).toBe("open");
     })
   ));
