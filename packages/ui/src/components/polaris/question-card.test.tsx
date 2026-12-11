@@ -8,6 +8,7 @@ import {
   type QuestionProgress,
   QuestionCard,
   type QuestionStep,
+  questionViewOf,
   startProgress,
   stepQuestion,
 } from "./question-card";
@@ -137,6 +138,61 @@ test("progress the caller stops holding keeps the step it had reached", () => {
 
   expect(view.container.textContent).toContain("2 of 2");
   expect(view.container.textContent).toContain("Which tools?");
+});
+
+test("progress the caller sets after mount is what the card shows and answers from", () => {
+  const onAnswer = answered();
+  const view = render(<QuestionCard harness="claude" questions={TWO} onAnswer={onAnswer} />);
+
+  view.rerender(
+    <QuestionCard
+      harness="claude"
+      questions={TWO}
+      onAnswer={onAnswer}
+      progress={{ ...startProgress(2), step: 1, picks: [[0], [1]] }}
+    />
+  );
+  view.rerender(<QuestionCard harness="claude" questions={TWO} onAnswer={onAnswer} />);
+  expect(view.container.textContent).toContain("Which tools?");
+
+  fireEvent.click(view.getByRole("button", { name: "Send" }));
+  expect(onAnswer.mock.calls).toEqual([
+    [
+      [[0], [1]],
+      [null, null],
+    ],
+  ]);
+});
+
+test("a sent card offers nothing; Back shows past the first question; Send only on the last", () => {
+  forEveryCombination(
+    {
+      multi: [[], [false], [true], [false, true], [true, false]],
+      step: [0, 1, 5],
+      sent: [false, true],
+      chosen: [[], [1]],
+      typed: [null, "Neither"],
+    },
+    ({ multi, step, sent, chosen, typed }) => {
+      const view = questionViewOf(
+        { step, picks: multi.map(() => chosen), typed: multi.map(() => typed), sent },
+        multi
+      );
+
+      if (multi.length === 0) return expect(view).toBeNull();
+      const shown = Math.min(step, multi.length - 1);
+
+      expect(view?.step).toBe(shown);
+      expect(view?.kind).toBe(sent ? "sent" : multi[shown] === true ? "check" : "pick");
+
+      if (view === null || view.kind === "sent") return;
+      expect(view.back).toBe(shown > 0);
+
+      if (view.kind !== "check") return;
+      expect(view.confirm).toBe(shown === multi.length - 1 ? "Send" : "Next");
+      expect(view.ready).toBe(chosen.length > 0 || typed !== null);
+    }
+  );
 });
 
 test("an answer goes out once, from the last question, and a sent card moves only when refused", () => {

@@ -122,6 +122,56 @@ export interface QuestionCardProps extends Omit<HTMLAttributes<HTMLDivElement>, 
  * are asked one at a time ("1 of 2", Back); a pick moves on, and the last sends them all.
  * An answer typed in the composer stands in for a pick on the question on screen.
  */
+/** What the card offers on the question on screen (ADR 0145); `back` is whether Back shows. */
+export type QuestionView =
+  /** The answer went out: every row is disabled and the footer says so. */
+  | { readonly kind: "sent"; readonly step: number }
+  /** Single-select: a pick moves on, or sends on the last question. */
+  | { readonly kind: "pick"; readonly step: number; readonly back: boolean }
+  /** Multi-select: picks toggle, and Next (or Send on the last) confirms once one is chosen. */
+  | {
+      readonly kind: "check";
+      readonly step: number;
+      readonly back: boolean;
+      readonly confirm: "Next" | "Send";
+      readonly ready: boolean;
+    };
+
+/** The card's view from its progress and which questions are multi-select; null with none. */
+export const questionViewOf = (
+  progress: QuestionProgress,
+  multi: ReadonlyArray<boolean>
+): QuestionView | null => {
+  if (multi.length === 0) return null;
+  const step = Math.min(progress.step, multi.length - 1);
+
+  if (progress.sent === true) return { kind: "sent", step };
+  const back = step > 0;
+
+  if (multi[step] !== true) return { kind: "pick", step, back };
+
+  const answered =
+    (progress.picks[step] ?? []).length > 0 || (progress.typed[step] ?? null) !== null;
+
+  return {
+    kind: "check",
+    step,
+    back,
+    confirm: step >= multi.length - 1 ? "Send" : "Next",
+    ready: answered,
+  };
+};
+
+type ViewOf<K extends QuestionView["kind"]> = Extract<QuestionView, { kind: K }>;
+
+/** Renders a view through a handler per kind; a missing kind is a type error. */
+const matchView = <R,>(
+  view: QuestionView,
+  cases: { readonly [K in QuestionView["kind"]]: (view: ViewOf<K>) => R }
+): R =>
+  // SAFETY: `view.kind` selects the handler written for exactly that member of the union.
+  (cases[view.kind] as (view: QuestionView) => R)(view);
+
 export function QuestionCard({
   harness,
   questions,
@@ -132,20 +182,35 @@ export function QuestionCard({
   className,
   ...props
 }: QuestionCardProps) {
-  const { held, dispatch } = useQuestion(questions, progress, onProgressChange, onAnswer);
-  const step = Math.min(held.step, questions.length - 1);
-  const { picks, typed } = held;
-  const sent = held.sent === true;
-  const current = questions[step];
+  const { held, multi, dispatch } = useQuestion(questions, progress, onProgressChange, onAnswer);
+  const view = questionViewOf(held, multi);
+  const current = view === null ? undefined : questions[view.step];
 
-  if (current === undefined) return null;
-  const chosen = picks[step] ?? [];
-  const typedHere = typed[step] ?? null;
-  const last = step >= questions.length - 1;
+  if (view === null || current === undefined) return null;
+  const { step } = view;
+  const chosen = held.picks[step] ?? [];
+  const typedHere = held.typed[step] ?? null;
+  const multiSelect = view.kind === "check";
+
+  const footer = matchView<ReactNode>(view, {
+    sent: () => (
+      <p className="text-caption text-text-subtle" data-testid="question-sent">
+        Answer sent
+      </p>
+    ),
+    pick: ({ back }) => (back ? <StepFooter back={() => dispatch({ type: "back" })} /> : null),
+    check: ({ back, confirm, ready }) => (
+      <StepFooter
+        back={back ? () => dispatch({ type: "back" }) : null}
+        confirm={{ label: confirm, ready, run: () => dispatch({ type: "confirm" }) }}
+      />
+    ),
+  });
 
   return (
     <div
       data-slot="question-card"
+      data-view={view.kind}
       className={cn(
         "flex flex-col overflow-clip rounded-card border border-hairline bg-surface-raised",
         className
@@ -183,12 +248,9 @@ export function QuestionCard({
               <AnswerRow
                 answer={answer}
                 index={index}
-                multiSelect={current.multiSelect === true}
-                disabled={sent}
-                filled={
-                  typedHere === null &&
-                  isFilled(answer, index, chosen, current.multiSelect === true)
-                }
+                multiSelect={multiSelect}
+                disabled={view.kind === "sent"}
+                filled={typedHere === null && isFilled(answer, index, chosen, multiSelect)}
                 checked={typedHere === null && chosen.includes(index)}
                 onPick={() => dispatch({ type: "pick", index })}
               />
@@ -206,19 +268,7 @@ export function QuestionCard({
             </li>
           )}
         </ol>
-        <StepFooter
-          sent={sent}
-          back={step > 0 ? () => dispatch({ type: "back" }) : null}
-          confirm={
-            current.multiSelect === true
-              ? {
-                  label: last ? "Send" : "Next",
-                  ready: chosen.length > 0 || typedHere !== null,
-                  run: () => dispatch({ type: "confirm" }),
-                }
-              : null
-          }
-        />
+        {footer}
       </div>
     </div>
   );
@@ -258,7 +308,7 @@ const useQuestion = (
     went.then((ok) => (ok ? undefined : refused()), refused);
   };
 
-  return { held, dispatch };
+  return { held, multi, dispatch };
 };
 
 const isAbsent = (node: ReactNode): node is null | undefined => node === null || node === undefined;
@@ -331,39 +381,28 @@ const AnswerRow = ({
 );
 
 const StepFooter = ({
-  sent,
   back,
-  confirm,
+  confirm = null,
 }: {
-  readonly sent: boolean;
   readonly back: (() => void) | null;
-  readonly confirm: {
+  readonly confirm?: {
     readonly label: string;
     readonly ready: boolean;
     readonly run: () => void;
   } | null;
-}) => {
-  if (sent)
-    return (
-      <p className="text-caption text-text-subtle" data-testid="question-sent">
-        Answer sent
-      </p>
-    );
-
-  return back === null && confirm === null ? null : (
-    <div className="flex items-center gap-2">
-      {back === null ? null : (
-        <Button variant="ghost" size="xs" className="text-text-default px-1.5" onClick={back}>
-          <ChevronLeftIcon size={12} />
-          Back
-        </Button>
-      )}
-      <span className="flex-1" />
-      {confirm === null ? null : (
-        <Button variant="primary" size="xs" disabled={!confirm.ready} onClick={confirm.run}>
-          {confirm.label}
-        </Button>
-      )}
-    </div>
-  );
-};
+}) => (
+  <div className="flex items-center gap-2">
+    {back === null ? null : (
+      <Button variant="ghost" size="xs" className="text-text-default px-1.5" onClick={back}>
+        <ChevronLeftIcon size={12} />
+        Back
+      </Button>
+    )}
+    <span className="flex-1" />
+    {confirm === null ? null : (
+      <Button variant="primary" size="xs" disabled={!confirm.ready} onClick={confirm.run}>
+        {confirm.label}
+      </Button>
+    )}
+  </div>
+);
