@@ -208,6 +208,12 @@ export const createNavigation = ({
       );
   };
 
+  /** Any move but to New session or New schedule abandons the page and its pending ask. */
+  const leavePage = (patch: Partial<NavState>) => {
+    asks.cancel("pane");
+    set({ ...patch, pane: "session" });
+  };
+
   let cache: { nav: NavState; app: AppState; selection: Selection } | null = null;
 
   /** Stable between changes, so it can back `useSyncExternalStore`. */
@@ -248,14 +254,13 @@ export const createNavigation = ({
   };
 
   const selectWorkspace = ({ hostKey, workspaceId }: WorkspaceTarget, inputAt?: number) => {
-    set({
+    leavePage({
       lastSession: remembered(),
       recent: withRecent(store.getState().recent, recentKey("workspace", hostKey, workspaceId)),
       hostKey,
       workspaceId,
       sessionId: null,
       shared: null,
-      pane: "session",
       // Edit, Data, Traces and the rest follow the Workspace: choosing another one keeps them open.
       mode: keepsMode(store.getState().mode),
       settings: null,
@@ -264,13 +269,12 @@ export const createNavigation = ({
   };
 
   const selectHost = (hostKey: string, inputAt?: number) => {
-    set({
+    leavePage({
       lastSession: remembered(),
       hostKey,
       workspaceId: null,
       sessionId: null,
       shared: null,
-      pane: "session",
       settings: null,
     });
     timeSwitch(inputAt);
@@ -349,7 +353,7 @@ export const createNavigation = ({
       }
 
       reviewRoute.setState({ subject: page.subject });
-      set({ mode: "review", settings: null });
+      leavePage({ mode: "review", settings: null, shared: null });
     },
   });
 
@@ -364,16 +368,17 @@ export const createNavigation = ({
   };
 
   const actions: ShellActions = {
-    setMode: (mode) => set({ mode, settings: null }),
+    // Another mode abandons New session; Orchestrate again (or from Settings) keeps it.
+    setMode: (mode) =>
+      mode === "orchestrate" ? set({ mode, settings: null }) : leavePage({ mode, settings: null }),
     selectSession: ({ hostKey, sessionId }) => {
       const entry = app.getState().hostModels[hostKey]?.sessions.get(sessionId);
 
       // Another person's session opens in the pane; your Host and Workspace stay chosen.
       if (app.getState().sharedHosts.some((h) => h.key === hostKey)) {
-        set({
+        leavePage({
           recent: withRecent(store.getState().recent, recentKey("session", hostKey, sessionId)),
           shared: { hostKey, sessionId },
-          pane: "session",
           mode: "orchestrate",
           settings: null,
         });
@@ -381,13 +386,12 @@ export const createNavigation = ({
         return;
       }
 
-      set({
+      leavePage({
         shared: null,
         recent: withRecent(store.getState().recent, recentKey("session", hostKey, sessionId)),
         hostKey,
         sessionId,
         workspaceId: entry?.session.workspaceId ?? store.getState().workspaceId,
-        pane: "session",
         mode: "orchestrate",
         settings: null,
       });
@@ -430,10 +434,10 @@ export const createNavigation = ({
 
       if (hostKey !== null) return startNewSessionIn(hostKey, workspaceId);
       asks.cancel("pane");
-      set({ pane: "new-session", mode: "orchestrate", settings: null });
+      set({ pane: "new-session", mode: "orchestrate", settings: null, shared: null });
     },
     startNewSessionIn,
-    closeNewSession: () => set({ pane: "session" }),
+    closeNewSession: () => leavePage({}),
     openSchedules,
     toggleFolded: (key, open) => set({ folded: { ...store.getState().folded, [key]: !open } }),
     toggleHostCollapsed: (hostKey) => {
