@@ -58,27 +58,11 @@ const keyOf = (key: VulnerabilityBookKey) =>
   });
 
 /**
- * The listed book a Sweep was filed in. A Sweep recorded before checkout identities (ADR 0129)
- * may be listed under its live Worktree's book, which carries the identity the Sweep lacks.
+ * What `seenIn` answers, with each visible Sweep's book as the listing files it (ADR 0129
+ * continuity included). Optional until every Host's `seenIn` carries it.
  */
-const listedKeyOf = (
-  listedKeys: ReadonlyMap<string, VulnerabilityBookKey>,
-  sweep: Sweep
-): VulnerabilityBookKey => {
-  const own = bookKeyOfSweep(sweep);
-  const exact = listedKeys.get(keyOf(own));
-
-  if (exact !== undefined || sweep.checkoutIdentity !== undefined || sweep.worktreeId === undefined)
-    return exact ?? own;
-
-  return (
-    [...listedKeys.values()].find(
-      (key) =>
-        VulnerabilityBookKey.guards.Worktree(key) &&
-        key.worktreeId === sweep.worktreeId &&
-        key.generation === (sweep.checkoutGeneration ?? 0)
-    ) ?? own
-  );
+export type SeenWithSweeps = SeenBooks & {
+  readonly sweepHomes?: ReadonlyMap<SweepId, VulnerabilityBookKey>;
 };
 
 /**
@@ -128,8 +112,7 @@ const push = <A>(map: Map<string, Array<A>>, key: string, value: A) => {
 };
 
 /** One pass over the books, Sweeps and placements of `seen`. */
-export const indexBooks = (seen: SeenBooks): BookIndex => {
-  const listedKeys = new Map(seen.books.books.map((book) => [keyOf(book.key), book.key]));
+export const indexBooks = (seen: SeenWithSweeps): BookIndex => {
   const sweepKeys = new Map<SweepId, string>();
   const filed = new Map<string, Array<Sweep>>();
 
@@ -138,7 +121,7 @@ export const indexBooks = (seen: SeenBooks): BookIndex => {
   );
 
   for (const sweep of sweeps) {
-    const key = keyOf(listedKeyOf(listedKeys, sweep));
+    const key = keyOf(seen.sweepHomes?.get(sweep.id) ?? bookKeyOfSweep(sweep));
 
     sweepKeys.set(sweep.id, key);
     push(filed, key, sweep);

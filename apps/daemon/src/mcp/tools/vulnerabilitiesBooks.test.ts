@@ -10,6 +10,7 @@ import {
   ReviewCheckoutId,
   ReviewSubject,
   SessionId,
+  SweepId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
 import { worktreeIdFor } from "../../engine/decider.ts";
@@ -306,5 +307,30 @@ test("a Review Checkout session is refused cross-book reads and writes; another 
       }
 
       expect(yield* stored).toEqual(before);
+    })
+  ));
+
+test("a Sweep's book is the one seenIn files it in, not a key recomputed from the Sweep", () =>
+  run(
+    Effect.gen(function* () {
+      yield* books;
+      const service = yield* Vulnerabilities;
+      const listing = yield* service.books(HOME);
+      const old = listing.books.find((book) => book.branch === "old/audit")!;
+
+      // Stands in for seenIn's sweepHomes: S-2 filed in old/audit's book, as continuity might.
+      const filed: typeof service = {
+        ...service,
+        seenIn: (sessionId, workspaceId, checkout) =>
+          Effect.map(service.seenIn(sessionId, workspaceId, checkout), (seen) => ({
+            ...seen,
+            sweepHomes: new Map([[SweepId.make("S-2"), old.key]]),
+          })),
+      };
+
+      const answer = yield* toolsOf(filed)(FINDER)("vulnerabilities", { checkout: "S-2" });
+
+      expect(answer.text).toContain("Old audit flaw");
+      expect(answer.text).not.toContain("Login flaw");
     })
   ));
