@@ -1,60 +1,55 @@
 /** Reads and writes for Settings → Editor; each hook owns its lifetime and ignores late replies. */
 import * as P from "@polaris/protocol";
 import { Schema } from "effect";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { LanguageApi } from "../../../../shared/api.ts";
 import { languageIpcError } from "../../../../shared/languageError.ts";
 import { LanguageSubscriptionItems } from "../../../../shared/languages.ts";
+import {
+  type Change,
+  forgetSettledRecord,
+  readInto,
+  recordKey,
+  recordStore,
+  recordViewOf,
+  stepRecord,
+} from "./record.ts";
 import { readRecord, updateRecord, type SettingsRecord, type SettingsScope } from "./records.ts";
-
-type Change = (settings: P.LanguageSettingsPatch) => P.LanguageSettingsPatch;
 
 export type Committed = (scope: SettingsScope) => void;
 
-/** One scope's record, with an update that keeps the revision check; pass a stable `scope`. */
+/** One scope's record, kept outside the component, with changes written one at a time. */
 export const useRecord = (
   api: LanguageApi | undefined,
   hostKey: string | null,
   scope: SettingsScope | null,
   committed: Committed
 ) => {
-  const [record, setRecord] = useState<SettingsRecord | null>(null);
-  const [failed, setFailed] = useState(false);
+  const key = hostKey === null || scope === null ? null : recordKey(hostKey, scope);
+  const snapshot = useSyncExternalStore(recordStore.subscribe, () => recordStore.get(key ?? ""));
 
   useEffect(() => {
-    setRecord(null);
-    setFailed(false);
+    if (!api || hostKey === null || scope === null || key === null) return;
 
-    if (!api || hostKey === null || scope === null) return;
-    let live = true;
+    readInto(api, hostKey, scope);
 
-    readRecord(api, hostKey, scope).then(
-      (value) => live && setRecord(value),
-      () => live && setFailed(true)
-    );
-
-    return () => {
-      live = false;
-    };
-  }, [api, hostKey, scope]);
+    // A settled record goes with the page, so the next visit reads it fresh.
+    return () => forgetSettledRecord(key);
+  }, [api, hostKey, scope, key]);
 
   const update = useCallback(
-    async (change: Change) => {
-      if (!api || hostKey === null || record === null) return;
-
-      try {
-        const next = await updateRecord(api, hostKey, record, change);
-        setRecord(next);
-        setFailed(false);
-        committed(next.scope);
-      } catch {
-        setFailed(true);
-      }
+    (change: Change) => {
+      if (!api || hostKey === null || key === null) return;
+      stepRecord(api, hostKey, key, { type: "change", change }, committed);
     },
-    [api, hostKey, record, committed]
+    [api, hostKey, key, committed]
   );
 
-  return { record, failed, update };
+  const retry = useCallback(() => {
+    if (api && hostKey !== null && scope !== null) readInto(api, hostKey, scope);
+  }, [api, hostKey, scope]);
+
+  return { view: recordViewOf(api !== undefined && key !== null, snapshot), update, retry };
 };
 
 /** Language-scope records for every row's languages (a stable array), so switches show what's stored. */
