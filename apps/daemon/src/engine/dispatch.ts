@@ -68,6 +68,13 @@ import {
   requireChildStopsConfirmed,
 } from "./workspaceRemoval.ts";
 
+/** Only the Daemon's own commands may use a reserved receipt: a reset, or a Schedule's firing. */
+const receiptNamespaceOf = (starter: Starter | undefined, reset: boolean) => {
+  if (reset) return "reset" as const;
+
+  return Predicate.isTagged(starter, "Schedule") ? ("schedule" as const) : undefined;
+};
+
 export interface DispatchInput {
   readonly commandId: CommandId;
   readonly command: Command;
@@ -480,7 +487,7 @@ const make = Effect.gen(function* () {
     const result = yield* store
       .commit({
         commandId,
-        internalReceipt: reset === undefined ? undefined : "reset",
+        internalReceipt: receiptNamespaceOf(input.starter, reset !== undefined),
         readTurnAssignment: reset?.sessionId,
         recordRejection: reset === undefined,
         authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
@@ -672,7 +679,9 @@ const make = Effect.gen(function* () {
     );
 
   const dispatch: Dispatch = (input) => {
-    if (reservedReceiptNamespace(input.commandId) !== undefined)
+    const reserved = reservedReceiptNamespace(input.commandId);
+
+    if (reserved !== undefined && reserved !== receiptNamespaceOf(input.starter, false))
       return Effect.fail(
         new CommandRejected({ commandId: input.commandId, reason: "This command id is reserved" })
       );

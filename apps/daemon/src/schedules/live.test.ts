@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   Command,
+  CommandId,
   type Schedule,
   ScheduleFiringOutcome,
   ScheduleRule,
@@ -315,6 +316,36 @@ describe("firings that can't run", () => {
   });
 });
 
+describe("a done Schedule", () => {
+  test("three refused manual runs leave it done, not paused", async () => {
+    const f = fixture();
+    let refusing = false;
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+
+    const policy = permissivePolicy(() =>
+      refusing ? { reason: "revoked", detail: "schedule was revoked" } : null
+    );
+
+    await run(
+      daemon({ ...f, policy }),
+      Effect.gen(function* () {
+        const input = scheduleInput(yield* registerWorkspace, {
+          rule: ScheduleRule.cases.Once.make({ at: "2026-12-10T16:00:00.000Z" }),
+        });
+
+        yield* create(input);
+        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        refusing = true;
+
+        for (const _ of [1, 2, 3]) yield* runNow(input.scheduleId, command());
+        const after = (yield* model).schedules!.schedules.get(input.scheduleId)!;
+        expect(after).toMatchObject({ state: "done", consecutiveFailures: 3 });
+      })
+    );
+  });
+});
+
 describe("a Turn into the agent's own session", () => {
   const AGENT = SessionId.make("s-agent");
 
@@ -387,6 +418,30 @@ describe("the default policy", () => {
 });
 
 describe("a caller's command id", () => {
+  test("a Client can't take a firing's receipt ahead of it", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+    await run(
+      daemon(f),
+      Effect.gen(function* () {
+        const workspaceId = yield* registerWorkspace;
+        const input = scheduleInput(workspaceId, { rule: cron("0 * * * *") });
+        yield* create(input);
+
+        const squat = yield* dispatch(
+          Command.cases.RegisterWorkspace.make({ path: "/tmp/elsewhere", name: null }),
+          CommandId.make(`schedule:${input.scheduleId}:2026-12-10T16:00:00.000Z`)
+        ).pipe(Effect.exit);
+
+        expect(Exit.isFailure(squat)).toBe(true);
+        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+        const fired = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        expect(outcomeOf(fired)?._tag).toBe("Fired");
+        expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
+      })
+    );
+  });
+
   test("run now with the same id after a restart replays it: no second firing", async () => {
     const f = fixture();
     const once = command();

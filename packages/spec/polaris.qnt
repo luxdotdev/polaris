@@ -2519,3 +2519,161 @@ module argv_permission_mode {
     .then(setMode(supervised))
     .expect(stops == 1)
 }
+
+/**
+ * Schedules (ADR 0145, ENG-1512): one Schedule's firings on the folded log over abstract minutes.
+ * `OCC` holds a DST morning's 01:59 EST and 03:00 EDT one elapsed minute apart (69, 70).
+ */
+module schedules {
+  type State = {
+    oneOff: bool, state: str, next: int, lastAuto: int, failures: int, working: bool, clock: int,
+    fired: List[int], attempts: List[int], skipped: List[str], manual: List[str],
+    receipts: Set[str], lateness: int,
+  }
+  var s: State
+
+  val OCC = Set(10, 69, 70, 130, 135, 300)
+  val ONCE = Set(40)
+  val FLOOR = 5
+  val GRACE = 30
+  val LIMIT = 3
+  val HORIZON = 400
+  val CMDS = Set("a", "b", "c")
+
+  def maxi(a: int, b: int): int = if (a > b) a else b
+  def occ = if (s.oneOff) ONCE else OCC
+  def firstFrom(t: int): int = occ.filter(o => o >= t).fold(-1, (m, o) => if (m < 0 or o < m) o else m)
+  def latestUpTo(from: int, t: int): int = occ.filter(o => o >= from and o <= t).fold(-1, maxi)
+  def missedBefore(from: int, latest: int): int = occ.filter(o => o >= from and o < latest).size()
+  /** The next firing from now, never inside the floor after the last automatic attempt. */
+  def nextAfter(now: int): int = firstFrom(maxi(now + 1, if (s.lastAuto < 0) 0 else s.lastAuto + FLOOR))
+
+  action start(oneOff: bool): bool = s' = {
+    oneOff: oneOff, state: "active", next: if (oneOff) 40 else 10, lastAuto: -1, failures: 0,
+    working: false, clock: 0, fired: [], attempts: [], skipped: [], manual: [], receipts: Set(),
+    lateness: 0,
+  }
+  action init = { nondet oneOff = Set(true, false).oneOf(); start(oneOff) }
+
+  /** Time passes; a sleeping Host may miss several occurrences at once. */
+  action tick = all {
+    s.clock < HORIZON,
+    nondet t = (s.clock + 1).to(s.clock + 90).oneOf()
+    s' = { ...s, clock: t },
+  }
+
+  /** The timer's pass: the latest due occurrence fires once inside grace, else it is skipped. */
+  action wake(refused: bool): bool = {
+    val latest = latestUpTo(s.next, s.clock)
+    val kind =
+      if (s.clock - latest > GRACE) "missed"
+      else if (s.working) "overlap"
+      else if (refused) "failed"
+      else "fired"
+    val attempted = kind == "fired" or kind == "failed"
+    val failures = if (kind == "failed") s.failures + 1 else if (kind == "fired") 0 else s.failures
+    val following = if (s.oneOff) -1 else firstFrom(maxi(s.clock + 1, latest + FLOOR))
+    val state = if (failures >= LIMIT) "paused" else if (following < 0) "done" else "active"
+    all {
+      s.state == "active", s.next >= 0, s.next <= s.clock,
+      s' = { ...s,
+        state: state,
+        next: if (state == "active") following else -1,
+        lastAuto: if (attempted) latest else s.lastAuto,
+        failures: failures,
+        working: s.working or kind == "fired",
+        fired: if (kind == "fired") s.fired.append(latest) else s.fired,
+        attempts: if (attempted) s.attempts.append(latest) else s.attempts,
+        skipped: if (attempted) s.skipped else s.skipped.append(kind),
+        lateness: if (kind == "fired") maxi(s.lateness, s.clock - latest) else s.lateness,
+      },
+    }
+  }
+
+  action finishTurn = all { s.working, s' = { ...s, working: false } }
+
+  /** A change with the caller's command id; a seen id replays its receipt and changes nothing. */
+  action request(cmd: str, change: State): bool = all {
+    not(s.receipts.contains(cmd)),
+    s' = { ...change, receipts: s.receipts.union(Set(cmd)) },
+  }
+  action replay(cmd: str): bool = all { s.receipts.contains(cmd), s' = s }
+
+  action pause(cmd: str): bool = all {
+    s.state == "active",
+    request(cmd, { ...s, state: "paused", next: -1 }),
+  }
+  action resume(cmd: str): bool = all {
+    s.state == "paused",
+    request(cmd, { ...s, state: "active", failures: 0, next: if (s.oneOff) 40 else nextAfter(s.clock) }),
+  }
+  action cancel(cmd: str): bool = all {
+    s.state != "cancelled",
+    request(cmd, { ...s, state: "cancelled", next: -1 }),
+  }
+  /** Run now: manual, so no overlap check and no move of the next firing; failures still count. */
+  action runNow(cmd: str, refused: bool): bool = {
+    val failures = if (refused) s.failures + 1 else 0
+    val paused = failures >= LIMIT and s.state == "active"
+    all {
+      s.state != "cancelled",
+      request(cmd, { ...s,
+        failures: failures,
+        state: if (paused) "paused" else s.state,
+        next: if (paused) -1 else s.next,
+        working: s.working or not(refused),
+        manual: if (refused) s.manual else s.manual.append(cmd),
+      }),
+    }
+  }
+
+  action step = any {
+    tick,
+    finishTurn,
+    nondet refused = Set(true, false).oneOf()
+    any { wake(refused), nondet cmd = CMDS.oneOf() runNow(cmd, refused) },
+    nondet cmd = CMDS.oneOf()
+    any { pause(cmd), resume(cmd), cancel(cmd), replay(cmd) },
+    s' = s,
+  }
+
+  def distinct(l: List[int]): bool = l.indices().forall(i => l.indices().forall(j => i == j or l[i] != l[j]))
+  val oneFiringPerOccurrence = distinct(s.fired)
+  val floorHolds = s.attempts.indices().forall(i => i == 0 or s.attempts[i] - s.attempts[i - 1] >= FLOOR)
+  val graceHolds = s.lateness <= GRACE
+  val runNowOnce = s.manual.indices().forall(i => s.manual.indices().forall(j => i == j or s.manual[i] != s.manual[j]))
+  val pausedAtLimit = s.state == "active" implies s.failures < LIMIT
+  val oneOffOnce = s.oneOff implies s.fired.length() <= 1
+  val stoppedHasNoNext = s.state != "active" implies s.next == -1
+  val safety = oneFiringPerOccurrence and floorHolds and graceHolds and runNowOnce and pausedAtLimit
+    and oneOffOnce and stoppedHasNoNext
+
+  run dstMorningKeepsTheFloorTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(finishTurn).then(s' = { ...s, clock: 69 }).then(wake(false))
+    .expect(s.fired == [10, 69] and s.next == 130)
+
+  run missesCollapseInsideGraceTest = start(false).then(s' = { ...s, clock: 72 }).then(wake(false))
+    .expect(s.fired == [70] and s.next == 130 and s.skipped == [] and missedBefore(10, 70) == 2)
+
+  run missPastGraceIsSkippedTest = start(false).then(s' = { ...s, clock: 110 }).then(wake(false))
+    .expect(s.fired == [] and s.skipped == ["missed"] and s.next == 130)
+
+  run workingSessionSkipsAsOverlapTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(false))
+    .then(s' = { ...s, clock: 69 }).then(wake(false))
+    .expect(s.fired == [10] and s.skipped == ["overlap"])
+
+  run threeFailuresPauseTest = start(false).then(s' = { ...s, clock: 10 }).then(wake(true))
+    .then(s' = { ...s, clock: 69 }).then(wake(true))
+    .then(s' = { ...s, clock: 130 }).then(wake(true))
+    .expect(s.state == "paused" and s.failures == 3 and s.next == -1 and s.attempts == [10, 69, 130])
+
+  run runNowReplaysItsCommandTest = start(false).then(runNow("a", false)).then(finishTurn)
+    .then(replay("a")).expect(s.manual == ["a"])
+    .then(runNow("b", false)).expect(s.manual == ["a", "b"] and s.next == 10)
+
+  run oneOffIsDoneAfterFiringTest = start(true).then(s' = { ...s, clock: 45 }).then(wake(false))
+    .expect(s.state == "done" and s.fired == [40] and s.next == -1)
+
+  run cancelReplaysAfterItIsGoneTest = start(false).then(cancel("a")).then(replay("a"))
+    .expect(s.state == "cancelled" and s.next == -1)
+}

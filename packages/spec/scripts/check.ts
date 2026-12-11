@@ -134,6 +134,18 @@ run("Session Grant and Starter budget safety", [
   `--seed=${seed}`,
 ]);
 
+run("Schedule firing scenarios", ["test", "polaris.qnt", "--main=schedules"]);
+
+run("Schedule firing safety", [
+  "run",
+  "polaris.qnt",
+  "--main=schedules",
+  "--invariant=safety",
+  `--max-samples=${samples}`,
+  "--max-steps=60",
+  `--seed=${seed}`,
+]);
+
 run("Schema Diff attribution scenarios", ["test", "polaris.qnt", "--main=data_snapshots"]);
 
 run("Schema Diff attribution safety", [

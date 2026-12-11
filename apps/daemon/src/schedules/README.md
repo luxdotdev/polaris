@@ -1,9 +1,9 @@
 # Schedules
 
 A Schedule is a saved message the Daemon sends at a set time, once or on a repeating rule
-(CONTEXT.md: Schedule; ADR 0145; ENG-1512). This folder holds the contract the rest of the
-Daemon builds against. The scheduler itself is not here yet: every `schedules.*` RPC answers
-`Unsupported` and the Daemon does not announce the `schedules` capability.
+(CONTEXT.md: Schedule; ADR 0145; ENG-1512). The Daemon serves `schedules.*` from the live
+scheduler here and announces the `schedules` capability. `schedules.readTime` still answers
+`ScheduleTimeReaderUnavailable` until N1's reader lands.
 
 The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its events, the
 `schedules.*` RPCs, the refusals behind `E-SCHEDULE-TIME`, `-TOO-OFTEN`, `-LIMIT` and `-UNKNOWN`
@@ -13,40 +13,52 @@ The wire contract is `packages/protocol/src/schedules.ts`: the `Schedule`, its e
 
 | File | What |
 | --- | --- |
-| `service.ts` | `Schedules`: create, change, pause, resume, cancel, run now and list. Each call names its caller (`Actor`), who becomes a new Schedule's creator and decides what the caller may see. `Schedules.layerUnavailable` is the Daemon's layer until the scheduler exists. |
-| `timeReader.ts` | `ScheduleTimeReader`: words, a zone and now in; a rule with its reading, or `Unreadable`, out. `ScheduleTimeReader.layerUnavailable` is the Daemon's layer until the reader exists. |
-| `rpc.ts` | `ScheduleRpcHandlers` serves `schedules.*` from the two services. `scheduleDefaults` is those handlers over the unavailable layers; `transport/defaults/features.ts` mounts it. |
-| `testing.ts` | `schedulesTest(options)` and `scheduleTimeReaderTest(readings)`: in-memory layers for other modules' tests. |
-| `unfolded.ts` | One no-op entry per Schedule event for the store's exhaustive maps (`store/model.ts`, `projection.ts`, `eventStreams.ts`, `eventCapability.ts`). The fold replaces the first two. |
+| `service.ts` | `Schedules`: create, change, pause, resume, cancel, run now and list. Each call names its caller (`Actor`), who becomes a new Schedule's creator and decides what the caller may see, and each change takes the caller's `commandId`. `Schedules.layerUnavailable` answers `Unsupported`. |
+| `live.ts` | `SchedulesLive`, the Daemon's layer: changes committed as Schedule events under one write gate, firing, and the follower that re-arms the timer on every Schedule event and on start. |
+| `fold.ts` | The read model's fold of the Schedule events (`model.schedules`); the events carry `nextFiringAt`, so the fold never reads a rule. |
+| `rows.ts` | The `schedules` projection table (migration `0018_schedules`) and the book `loadModel` rebuilds from it. |
+| `time.ts` | A rule's times with Effect `Cron` in the Schedule's IANA zone: the next firing, missed occurrences, and the checks behind `E-SCHEDULE-TIME` and `E-SCHEDULE-TOO-OFTEN` (wall-clock gaps, read in UTC). |
+| `due.ts` | What is due at a wake: the latest missed occurrence fires once inside grace, earlier ones collapse into its `missed` count, and the 5-minute floor after the last automatic firing is kept in elapsed time (Temporal `Instant`s), so a DST change can't fire twice a minute apart. |
+| `timer.ts` | The one sleeping fiber for the earliest due time; none when nothing is due, so an idle Daemon with no Schedules never wakes. A sleep is capped at 10 minutes so a Host that slept is noticed. |
+| `firing.ts` | One firing: overlap and target checks, the start or follow-up Turn through `Engine.dispatch` with Starter `Schedule`, and the events its outcome commits (`ScheduleFired`, `ScheduleSkipped`, `ScheduleFailed`, `SchedulePaused`). Command ids are per occurrence (`schedule:` receipts, reserved), so a restart never fires one twice. |
+| `policy.ts` | `ScheduleAuthorityPolicy`, the seam the scheduler asks: `layer` is D2's Grant policy (`authority.ts`); `layerDefault` serves the user alone and refuses every agent. |
+| `authority.ts` | D2's Grant policy: admit, authorize, visibility, the fire-time check and the agent limit. |
+| `timeReader.ts` | `ScheduleTimeReader`: words, a zone and now in; a rule with its reading, or `Unreadable`, out. |
+| `rpc.ts` | `ScheduleRpcHandlers` serves `schedules.*` from the two services; `transport/serve.ts` mounts it over `SchedulesLive`. |
+| `eventTags.ts` | The Schedule event tags, for the store's exhaustive maps. |
+| `testing.ts` | `schedulesTest(options)` and `scheduleTimeReaderTest(readings)`: in-memory layers for other modules' tests; `command()` mints a caller command id. |
+| `live.testing.ts` | The live scheduler over a real Engine, fake Harnesses and a `TestClock`, for its tests. |
 
-## The in-memory layers
+## Firing
 
-`schedulesTest` keeps one book per layer. It gives what the contract promises and nothing more:
+- A NewSession Schedule starts an Agent Session with its saved start options and Starter
+  `Schedule`; it spends only the Schedule's own running limit. If the previous firing's session
+  is still Working, the occurrence is skipped as `overlap`.
+- An OwnSession Schedule sends a Turn into its creator's session: queued behind a Turn in flight,
+  waking a Dormant session. An archived or deleted session fails the firing and pauses it.
+- Three consecutive failed or refused firings pause an active Schedule (`failures`). A one-off is
+  done after it fires. "Run now" skips the overlap check and never moves the next firing.
+- A caller's command id is kept as a `schedules:` receipt: a repeat, even after a restart,
+  replays it, so a create, change, pause, resume, cancel or run now happens once.
 
-- A create with an id it already holds returns that Schedule unchanged. Short ids count up from
-  `s1`; `sequence` rises with every change.
-- `nextFiringAt` is the one-off's instant, or the cron's next match in the Schedule's zone after
-  `options.now` (`TEST_NOW` by default). A paused Schedule has none.
-- An agent session sees only the Schedules it made; the user sees all. An unknown id and another
-  agent's Schedule are both `ScheduleUnknown`.
-- `options.agentLimit` caps one agent session's active Schedules (`ScheduleLimit`); the user's
-  are never counted. `options.refuse` stands in for the time checks and can return
-  `ScheduleTimeInvalid` or `ScheduleTooOften`.
-- `runNow` records a manual `Fired` firing and starts nothing.
+## Clients
 
-It has no timer, no event log, no grace period, no Grant policy and no Starter chain beyond the
-calling session. Tests of those belong with the code that owns them.
+Schedule events go on the Host stream to Clients that announce `schedules`, and the Host snapshot
+carries them as `schedules` (`HostStreamItem.Snapshot` in `packages/protocol/src/rpc.ts`, filled
+in `engine/streams.ts`). Only the user's own Clients get them there (`hostFeedCapabilities` in
+`engine/rpc.ts`); Extensions, Teammates and agents ask `schedules.list`, which shows what they
+may see.
+
+## Checks
+
+`time.test.ts`, `live.test.ts` and `hostFeed.test.ts` here; the `schedules` module in
+`packages/spec/polaris.qnt`; and `verification/schedules.model.slow.test.ts`, which drives the
+real scheduler through random time jumps, refusals, pauses, run-now retries and restarts.
 
 ## Who owns what next
 
 | Task | Owns |
 | --- | --- |
-| D1 | This folder's scheduler: the fold of the Schedule events in the store, the sleeping-fiber timer, firing, missed and overlapping times, and the live `Schedules` layer. Also `packages/spec` and announcing the `schedules` capability. |
-| D2 | Grant policy and caps: the `schedule` Grant in `engine/sessionGrantPolicy.ts` and `engine/sessionGrants.ts`, frozen authority and its check at fire time, the Starter limit, and `schedules.agentLimit`. |
 | N1 | The time reader: the live `ScheduleTimeReader` layer, its prompt, and `schedules.timeReader` with its fallbacks. |
-| M1 | `mcp/tools`: the `schedules` and `schedule` tools over the `Schedules` service. |
+| M1 | `mcp/tools`: the `schedules` and `schedule` tools over the `Schedules` service, each passing a stable command id. |
 | U1, U2 | The Desktop App and `packages/client`. |
-
-When D1 and N1 land their layers, mount `ScheduleRpcHandlers` over them in
-`transport/serve.ts`, add `schedules` to `daemonCapabilities`, and drop `scheduleServed` from
-`transport/rpcCapabilities.test.ts`.

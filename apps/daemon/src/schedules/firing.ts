@@ -233,7 +233,8 @@ export const outcomeEvents = (
         ? "failures"
         : null;
 
-  return pause === null || schedule.state === "paused"
+  // Only an active Schedule pauses: a done or paused one has no firing left to stop.
+  return pause === null || schedule.state !== "active"
     ? [failure]
     : [failure, DomainEvent.cases.SchedulePaused.make({ scheduleId: schedule.id, reason: pause })];
 };

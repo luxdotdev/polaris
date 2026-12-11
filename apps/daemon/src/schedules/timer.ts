@@ -58,14 +58,15 @@ export const sleepingTimer = Effect.fnUntraced(function* (options: TimerOptions)
 
       if (due === null) return;
 
-      const wait = Math.min(
-        Math.max(0, due - (yield* clock.currentTimeMillis)),
-        Duration.toMillis(MAX_SLEEP)
-      );
-
       const timer: Armed = { at: due };
       armed = timer;
-      timer.fiber = yield* clock.sleep(Duration.millis(wait)).pipe(
+
+      // The wait is read when the fiber runs, so the time before it starts is not slept twice.
+      const sleep = Effect.flatMap(clock.currentTimeMillis, (now) =>
+        clock.sleep(Duration.millis(Math.min(Math.max(0, due - now), Duration.toMillis(MAX_SLEEP))))
+      );
+
+      timer.fiber = yield* sleep.pipe(
         Effect.andThen(claim(timer)),
         Effect.flatMap((mine) =>
           mine

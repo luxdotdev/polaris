@@ -92,9 +92,9 @@ export const run = <A, E>(layer: Layer.Layer<Env>, program: Effect.Effect<A, E, 
 /** A fresh database path for one scheduler's tests. */
 export const stateFile = () => join(tempDir(), "state.sqlite");
 
-export const dispatch = (command: Command) =>
+export const dispatch = (command: Command, commandId: CommandId = cid()) =>
   Effect.flatMap(Engine, (engine) =>
-    engine.dispatch({ commandId: cid(), command, deviceLabel: "MacBook" })
+    engine.dispatch({ commandId, command, deviceLabel: "MacBook" })
   );
 
 export const registerWorkspace = Effect.gen(function* () {

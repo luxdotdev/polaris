@@ -92,6 +92,7 @@ const make = Effect.gen(function* () {
           yield* store
             .commit({
               commandId,
+              internalReceipt: commandId === null ? undefined : "schedule",
               recordRejection: false,
               decide: (model) => {
                 const events = decide(model, refuse);
