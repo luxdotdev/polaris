@@ -72,6 +72,9 @@ export const pickMachine = createMachine({
 
 export const forkPicks = createMachineStore(pickMachine);
 
+/** The pick's key: one per new-session page, kept while the page is open. */
+export const forkPage = (hostKey: string, workspaceId: string) => `${hostKey}/${workspaceId}`;
+
 /** The user picked a Turn in the select: only a listed one counts. */
 export const pickTurn = (
   page: string,

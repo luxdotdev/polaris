@@ -5,7 +5,7 @@
  */
 import { createMachineStore } from "@polaris/view-state";
 import { Data } from "effect";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { createMachine, types } from "xstate";
 import { showFailure } from "./dispatch.ts";
 import { uiKey } from "./state.ts";
@@ -14,6 +14,8 @@ import { uiKey } from "./state.ts";
 export type ForkAbility = Data.TaggedEnum<{
   /** The session hasn't loaded: the request waits for it. */
   Loading: Record<never, never>;
+  /** It can't load: its Host is away or no longer has it. */
+  Gone: { readonly text: string };
   Can: Record<never, never>;
   NoFinishedTurn: Record<never, never>;
   UnknownHarness: { readonly harness: string };
@@ -25,6 +27,8 @@ export const ForkAbility = Data.taggedEnum<ForkAbility>();
 export interface ForkInput {
   /** The session's Snapshot is in. */
   readonly loaded: boolean;
+  /** Why it won't load (its Host's away line, or it left the Host's list); null while it may. */
+  readonly gone: string | null;
   /** The session's Harness, when it is one this app knows. */
   readonly harness: string | null;
   readonly rawHarness: string;
@@ -36,7 +40,8 @@ export interface ForkInput {
 
 /** The one decider of Fork: the header, a Turn's menu and the sidebar's request all read it. */
 export const forkAbilityOf = (input: ForkInput): ForkAbility => {
-  if (!input.loaded) return ForkAbility.Loading();
+  if (!input.loaded)
+    return input.gone === null ? ForkAbility.Loading() : ForkAbility.Gone({ text: input.gone });
 
   if (!input.capable) return ForkAbility.Unsupported();
 
@@ -49,10 +54,11 @@ export const forkAbilityOf = (input: ForkInput): ForkAbility => {
 export const forkRefusal = (ability: ForkAbility): string | null =>
   ForkAbility.$match(ability, {
     Loading: () => null,
+    Gone: ({ text }) => text,
     Can: () => null,
     NoFinishedTurn: () => "No turn has finished yet. Fork once one does.",
     UnknownHarness: ({ harness }) => `This app can't start ${harness} sessions.`,
-    Unsupported: () => "This Host can't fork sessions.",
+    Unsupported: () => "This host can't fork sessions.",
   });
 
 interface ForkContext {
@@ -105,15 +111,28 @@ export const useForkRequest = (key: string, ability: ForkAbility, open: () => vo
   const snapshot = useSyncExternalStore(forkRequests.subscribe, () => forkRequests.get(SLOT));
   const mineNow = snapshot.matches("requested") && snapshot.context.key === key;
 
+  // A request is answered once: a second run of this effect (StrictMode) finds it answered.
   useEffect(() => {
     if (!mineNow || ForkAbility.$is("Loading")(ability)) return;
-    forkRequests.send(SLOT, { type: "answered", key });
+
+    if (!forkRequests.step(SLOT, { type: "answered", key }).changed) return;
     const refusal = forkRefusal(ability);
 
     if (refusal === null) open();
     else showFailure("Couldn't fork", refusal);
   }, [mineNow, ability, key, open]);
 
-  // Leaving the view (or showing another session in it) before it loaded drops its request.
-  useEffect(() => () => void forkRequests.send(SLOT, { type: "left", key }), [key]);
+  // The key whose request this view's last cleanup dropped, if any.
+  const dropped = useRef<string | null>(null);
+
+  // Leaving the view (or showing another session in it) before it loaded drops its request; the
+  // same key set up again at once (StrictMode's remount) takes it back.
+  useEffect(() => {
+    if (dropped.current === key) forkRequests.send(SLOT, { type: "request", key });
+    dropped.current = null;
+
+    return () => {
+      if (forkRequests.step(SLOT, { type: "left", key }).changed) dropped.current = key;
+    };
+  }, [key]);
 };

@@ -17,7 +17,7 @@ import {
   liveState,
   stateFooter,
 } from "../../model/computerUse/index.ts";
-import { kickerOf, PictureView, pictureOf } from "./previewView.ts";
+import { kickerOf, PictureView, pictureOf, windowTitleOf } from "./previewView.ts";
 import { useSessionPreview } from "./usePreview.ts";
 
 /** The view's longer side in device pixels: the popover's well at 2× (D4 clamps to 1280). */
@@ -149,8 +149,9 @@ export const LiveView = ({ hostKey, sessionId, run, title, liveFooter }: LiveVie
 
   const kicker = kickerOf(state, picture, frameAge(capturedAt, now));
 
+  // The caller's live line only under a live frame; otherwise the state's own line.
   const line =
-    state.kind === "live" && liveFooter !== undefined
+    kicker.live && liveFooter !== undefined
       ? liveFooter
       : stateFooter(state, {
           harness: harness === null ? "The agent" : (harnessEntry(harness)?.name ?? harness),
@@ -159,7 +160,7 @@ export const LiveView = ({ hostKey, sessionId, run, title, liveFooter }: LiveVie
           run,
         });
 
-  const windowTitle = preview.status.kind === "frames" ? preview.status.window?.title : null;
+  const windowTitle = windowTitleOf(picture, preview.status);
 
   // The peek is titled with the session alone (Paper CU5).
   const subtitle =
@@ -181,7 +182,12 @@ export const LiveView = ({ hostKey, sessionId, run, title, liveFooter }: LiveVie
     );
 
   return (
-    <div className="flex flex-col gap-2 px-2 pb-2" data-testid="live-view" data-state={state.kind}>
+    <div
+      className="flex flex-col gap-2 px-2 pb-2"
+      data-testid="live-view"
+      data-state={state.kind}
+      data-picture={picture._tag}
+    >
       <div className="flex items-center justify-between gap-2 px-2 pt-3 pb-1">
         <div className="flex min-w-0 items-baseline gap-2">
           <span className="text-body text-text-strong shrink-0 font-medium">

@@ -72,5 +72,5 @@ export const slotNotice = (view: IntentView): string | null =>
     CommentsOnly: () => null,
     ShareEnded: ({ notice }) => notice,
     UnknownHarness: ({ harness }) =>
-      `This app doesn't know the ${harness} Harness, so it can't send turns to this session`,
+      `This app doesn't know the ${harness} harness, so it can't send turns to this session`,
   });

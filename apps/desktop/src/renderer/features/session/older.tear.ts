@@ -46,7 +46,7 @@ interface App {
 }
 
 type Act =
-  | { readonly op: "load"; readonly s: Session }
+  | { readonly op: "load"; readonly s: Session; readonly how: "load" | "auto" }
   | { readonly op: "deliver"; readonly index: number; readonly ok: boolean; readonly end: boolean }
   | { readonly op: "snapshot"; readonly s: Session; readonly first: number };
 
@@ -87,7 +87,7 @@ const pages = host<App, Act, null, Record<Session, Seen>>({
     if (a.op === "load") {
       const first = app.store.getState().sessions[keyOf(a.s)]?.turns[0]?.turn.index ?? 0;
 
-      loadOlder(app.store, { hostKey: HOST, sessionId: SessionId.make(a.s), first });
+      loadOlder(app.store, { hostKey: HOST, sessionId: SessionId.make(a.s), first }, a.how);
     } else if (a.op === "snapshot") {
       const model = withOlderTurns(emptySessionModel, pageOf(a.s, a.first, true));
 
@@ -140,7 +140,8 @@ interface State {
 const fresh = (): Expected => ({ value: "idle", first: 40, exhausted: null });
 
 const onReply = (e: Expected, asked: number, ok: boolean, end: boolean) => {
-  e.value = ok ? "idle" : "failed";
+  // A reply for a model a Snapshot replaced, page or failure, leaves the new one's row offered.
+  e.value = ok || e.first !== asked ? "idle" : "failed";
 
   // A page joins the model only while the model still starts where it was asked.
   if (!ok || e.first !== asked) return;
@@ -158,7 +159,8 @@ export default test<Act, State, { pages: typeof pages }>({
     const out: Choice<Act>[] = [];
 
     for (const s of SESSIONS) {
-      out.push(choice<Act>({ op: "load", s }, 2));
+      out.push(choice<Act>({ op: "load", s, how: "load" }, 2));
+      out.push(choice<Act>({ op: "load", s, how: "auto" }));
       out.push(choice<Act>({ op: "snapshot", s, first: 50 }));
     }
 
@@ -174,8 +176,8 @@ export default test<Act, State, { pages: typeof pages }>({
     if (a.op === "load") {
       const e = w.state.sessions[a.s];
 
-      // A load while its page is out asks for nothing.
-      if (e.value !== "loading") {
+      // A load while its page is out asks for nothing; after a failure only the user asks.
+      if (e.value === "idle" || (e.value === "failed" && a.how === "load")) {
         e.value = "loading";
         w.state.out.push({ s: a.s, asked: e.first });
       }

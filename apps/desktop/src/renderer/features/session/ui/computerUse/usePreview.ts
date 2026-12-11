@@ -50,32 +50,56 @@ export interface PreviewTarget {
 
 const WAITING: PreviewStatus = { kind: "waiting" };
 
-/** Paints onto whichever canvas is mounted; the newest frame waits for one that isn't yet. */
-const usePainter = () => {
+/** A painter onto one canvas; the test's boundary in place of decoding and painting. */
+export type PainterFactory = (element: HTMLCanvasElement) => FramePainter;
+
+const canvasFrames: PainterFactory = (element) => {
+  // A new painter starts from a blank canvas: the last target's bitmap never shows under this one.
+  element.getContext("bitmaprenderer")?.transferFromImageBitmap(null);
+
+  return framePainter({
+    decode: decodeJpeg,
+    paint: canvasPainter(element),
+    discard: (bitmap) => bitmap.close(),
+  });
+};
+
+/**
+ * Paints onto whichever canvas is mounted; the newest frame waits for one that isn't yet. A new
+ * `key` (target) closes the painter, dropping the last target's waiting frame and decode in flight.
+ */
+const usePainter = (key: string, make: PainterFactory) => {
+  const element = useRef<HTMLCanvasElement | null>(null);
   const painter = useRef<FramePainter | null>(null);
   const early = useRef<Uint8Array | null>(null);
 
-  const canvas = useCallback((element: HTMLCanvasElement | null) => {
+  const attach = useCallback(() => {
     painter.current?.close();
-    painter.current =
-      element === null
-        ? null
-        : framePainter({
-            decode: decodeJpeg,
-            paint: canvasPainter(element),
-            discard: (bitmap) => bitmap.close(),
-          });
+    painter.current = element.current === null ? null : make(element.current);
 
     if (painter.current !== null && early.current !== null) {
       painter.current.push(early.current);
       early.current = null;
     }
-  }, []);
+  }, [make]);
+
+  const canvas = useCallback(
+    (next: HTMLCanvasElement | null) => {
+      element.current = next;
+      attach();
+    },
+    [attach]
+  );
 
   const push = useCallback((bytes: Uint8Array) => {
     if (painter.current === null) early.current = bytes;
     else painter.current.push(bytes);
   }, []);
+
+  useEffect(() => {
+    early.current = null;
+    attach();
+  }, [key, attach]);
 
   useEffect(() => () => painter.current?.close(), []);
 
@@ -108,15 +132,25 @@ const statusOf = (snapshot: ReturnType<typeof previews.get>): PreviewStatus => {
  * fetches its last frame (again on each `refresh`). Closing unsubscribes. Its state is kept per
  * view and target (`previews`), so a new target starts from waiting with nothing painted.
  */
-export const useSessionPreview = (target: PreviewTarget, open: boolean): SessionPreview => {
-  const { canvas, push } = usePainter();
+export const useSessionPreview = (
+  target: PreviewTarget,
+  open: boolean,
+  make: PainterFactory = canvasFrames
+): SessionPreview => {
   const capturedAt = useRef<string | null>(null);
   const { hostKey, sessionId, maxEdgePx, refresh } = target;
   const key = `${useId()}/${hostKey}/${sessionId}/${maxEdgePx}`;
+  const { canvas, push } = usePainter(key, make);
   const snapshot = useSyncExternalStore(previews.subscribe, () => previews.get(key));
   const { live, painted } = snapshot.context;
 
-  useEffect(() => () => previews.forget(key), [key]);
+  useEffect(
+    () => () => {
+      previews.forget(key);
+      capturedAt.current = null;
+    },
+    [key]
+  );
 
   useEffect(() => {
     if (!open || live === false) return undefined;
@@ -176,6 +210,9 @@ export const useSessionPreview = (target: PreviewTarget, open: boolean): Session
           window: result.value.window,
           capturedAt: result.value.capturedAt,
         });
+      })
+      .catch(() => {
+        if (current) previews.send(key, { type: "stillNone" });
       });
 
     return () => {

@@ -2,6 +2,7 @@ import "../../test/dom.testing.ts";
 import { Toaster } from "@polaris/ui";
 import { forEveryCombination, walkMachine } from "@polaris/view-state/testing";
 import { act, cleanup, render, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { EventFromLogic } from "xstate";
 import {
@@ -49,6 +50,7 @@ test("a request is pending for exactly one session, and only its own answer or l
 
 const can = {
   loaded: true,
+  gone: null,
   harness: "claude",
   rawHarness: "claude",
   finished: true,
@@ -59,6 +61,7 @@ test("Fork opens exactly when the session is in, its Host forks, its Harness is 
   forEveryCombination(
     {
       loaded: [false, true],
+      gone: [null, "Build box is offline"],
       harness: [null, "claude"],
       finished: [false, true],
       capable: [false, true],
@@ -68,9 +71,19 @@ test("Fork opens exactly when the session is in, its Host forks, its Harness is 
       const all = input.loaded && input.harness !== null && input.finished && input.capable;
 
       expect(ForkAbility.$is("Can")(ability)).toBe(all);
-      // A request waits only for the session to load; every other answer is given at once.
-      expect(ForkAbility.$is("Loading")(ability)).toBe(!input.loaded);
-      expect(forkRefusal(ability) !== null).toBe(input.loaded && !all);
+      // A request waits only for a session that may still load; every other answer is at once.
+      expect(ForkAbility.$is("Loading")(ability)).toBe(!input.loaded && input.gone === null);
+      expect(forkRefusal(ability) !== null).toBe(input.loaded ? !all : input.gone !== null);
+
+      if (!input.loaded && input.gone !== null) expect(forkRefusal(ability)).toBe(input.gone);
+      // Each reason is its own: an unsupported Host, an unknown Harness, no finished Turn.
+      expect(ForkAbility.$is("Unsupported")(ability)).toBe(input.loaded && !input.capable);
+      expect(ForkAbility.$is("UnknownHarness")(ability)).toBe(
+        input.loaded && input.capable && input.harness === null
+      );
+      expect(ForkAbility.$is("NoFinishedTurn")(ability)).toBe(
+        input.loaded && input.capable && input.harness !== null && !input.finished
+      );
     }
   );
 });
@@ -127,6 +140,52 @@ test("leaving a session before it loaded drops its request, so showing it later 
   view.rerender(<Probe id={A} ability={ready} opened={opened} />);
 
   expect(opened).toEqual([]);
+});
+
+test("a request for a session whose Host is away says so at once, and nothing opens when it returns", async () => {
+  const opened: string[] = [];
+  const away = forkAbilityOf({ ...can, loaded: false, gone: "Build box is offline" });
+  const view = render(<Probe id={A} ability={away} opened={opened} />);
+
+  await act(async () => requestFork("local", "session-a"));
+  expect(await within(document.body).findByText("Build box is offline")).not.toBeNull();
+
+  view.rerender(<Probe id={A} ability={ready} opened={opened} />);
+  expect(opened).toEqual([]);
+});
+
+test("under StrictMode a request survives the double mount and opens the dialog once", async () => {
+  const opened: string[] = [];
+
+  await act(async () => requestFork("local", "session-a"));
+
+  const view = render(
+    <StrictMode>
+      <Probe id={A} ability={loading} opened={opened} />
+    </StrictMode>
+  );
+
+  expect(forkRequests.get("fork").context.key).toBe(A);
+  view.rerender(
+    <StrictMode>
+      <Probe id={A} ability={ready} opened={opened} />
+    </StrictMode>
+  );
+
+  expect(opened).toEqual([A]);
+});
+
+test("under StrictMode a session already in answers its request once", async () => {
+  const opened: string[] = [];
+
+  await act(async () => requestFork("local", "session-a"));
+  render(
+    <StrictMode>
+      <Probe id={A} ability={ready} opened={opened} />
+    </StrictMode>
+  );
+
+  expect(opened).toEqual([A]);
 });
 
 test("Fork… on B after A replaces A's request: only B's view opens", async () => {
