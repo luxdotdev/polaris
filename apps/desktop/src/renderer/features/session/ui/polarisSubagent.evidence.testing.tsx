@@ -467,7 +467,7 @@ createRoot(root).render(
           <Section label="Roster rows (composer moons popover, ↓ list)">
             <div className="bg-surface-raised rounded-card border-hairline border py-1">
               <RosterKicker parts={["SUBAGENTS", "1 WORKING", "2 FINISHED"]} />
-              <SubagentRows rows={roster.rows} harness="claude" onOpen={() => {}} />
+              <SubagentRows rows={roster.rows} harness="claude" away={null} onOpen={() => {}} />
             </div>
           </Section>
           <Section label="Notice strip · Approval from a Subagent">

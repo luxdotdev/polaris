@@ -49,7 +49,7 @@ import type { Entry } from "../model/runs.ts";
 import { approvalAsker, approvalSession } from "../model/polarisSubagent.ts";
 import type { RosterRow } from "../model/subagents.ts";
 import { askingContext, SubagentApprovalTag } from "./subagentApprovalTag.tsx";
-import { Trigger, Waiting } from "./background.tsx";
+import { Trigger, WaitingOnHost } from "./background.tsx";
 import { SetupCard } from "./SetupCard.tsx";
 import { Command } from "./command.tsx";
 import { EntryView } from "./entries.tsx";
@@ -662,7 +662,12 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
       return <WatchRunRow row={row} onToggle={(open) => ctx.onSetTurnOpen(row.key, open)} />;
     case "waiting":
       return (
-        <Waiting waiting={row.waiting} harness={ctx.harness} onOpenSubagent={ctx.onOpenSubagent} />
+        <WaitingOnHost
+          hostKey={ctx.diff.hostKey}
+          waiting={row.waiting}
+          harness={ctx.harness}
+          onOpenSubagent={ctx.onOpenSubagent}
+        />
       );
     case "trailer":
       return ctx.chrome.trailer ?? null;

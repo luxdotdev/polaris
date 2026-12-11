@@ -135,7 +135,7 @@ const mount = ({ files = 3, model = modelOf(), status = {} }: MountOptions = {})
     </AppProvider>
   );
 
-  return { screen, key: uiKey(hostKey, sessionId) };
+  return { screen, key: uiKey(hostKey, sessionId), store, hostKey, bridge };
 };
 
 const settle = () =>
@@ -428,6 +428,21 @@ describe("opening Output on the session's first edit", () => {
 
     expect(screen.getByTestId("output-open")).not.toBeNull();
   });
+  test("a second Turn that started and ended before the feed caught up, never seen working, still opens Output", async () => {
+    const unsynced = { ...modelOf({}, [turnOf(0), working(1)]), synchronized: false };
+    const { screen, store, hostKey } = mountTwo({ s1: unsynced }, sessionId);
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(0), turnOf(1), turnOf(2)]) },
+      }))
+    );
+    await settle();
+
+    expect(screen.getByTestId("output-open")).not.toBeNull();
+  });
 });
 
 describe("the Changes block when git.diff fails", () => {
@@ -453,19 +468,34 @@ describe("the Changes block when git.diff fails", () => {
   });
 
   test("a diff that fails with nothing listed says so, not “No changes yet” or the working tree's count", async () => {
-    const { screen, bridge, store, hostKey } = mountTwo(
-      { s1: modelOf({}, [turnOf(0)]) },
-      sessionId,
-      4
-    );
-
+    // No Turn yet, so no diff is asked for until the refusal is in place.
+    const { screen, bridge, store, hostKey } = mountTwo({ s1: modelOf({}, []) }, sessionId, 4);
     const key = sessionKey(hostKey, sessionId);
 
+    await settle();
+    expect(bridge.sent("git.diff")).toEqual([]);
     bridge.refuse("git.diff", failing);
-    // A Turn the rail never listed: its first answer is the failure.
+    // The rail's first Turn: its first answer is the failure.
     act(() =>
       store.setState((s) => ({
         sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(1)]) },
+      }))
+    );
+    await settle();
+
+    expect(screen.getByTestId("output-rail-changes").textContent).toBe("Changes unavailable");
+  });
+
+  test("a Daemon diffing one Turn at a time never lists the last Turn's files under the next one", async () => {
+    const { screen, store, hostKey, bridge } = mount({ files: 2, status: { capabilities: [] } });
+    const key = sessionKey(hostKey, sessionId);
+
+    await settle();
+    expect(paths(screen)).toHaveLength(2);
+    bridge.refuse("git.diff", failing);
+    act(() =>
+      store.setState((s) => ({
+        sessions: { ...s.sessions, [key]: modelOf({}, [turnOf(0), turnOf(1)]) },
       }))
     );
     await settle();

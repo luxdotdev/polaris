@@ -3,13 +3,20 @@
  * or queue; the answer arrives on the session's feed.
  */
 import type { AsideEntryId, SessionId } from "@polaris/protocol";
-import type { IpcError } from "../../../../shared/api.ts";
+import { type ActionSnapshot, createActionStore } from "@polaris/view-state";
+import { Option, Predicate } from "effect";
+import { useSyncExternalStore } from "react";
+import type { IpcError, RequestOutput } from "../../../../shared/api.ts";
 import { polaris } from "../../bridge.ts";
 import { uiKey } from "../state.ts";
 import { pickTab } from "../output/front/index.ts";
 import { setOutputOpen } from "../output/open.ts";
 import { refusalText } from "./model.ts";
 import { asideUi, patchAsideUi } from "./state.ts";
+import type { SessionAside } from "../../../store/sessionAsides.ts";
+import type { AsideComposerView } from "./view.ts";
+
+type AskAnswer = RequestOutput<"aside.ask">;
 
 export interface AsideTarget {
   readonly hostKey: string;
@@ -32,53 +39,99 @@ export const showAside = (hostKey: string, sessionId: string) => {
   setOutputOpen(uiKey(hostKey, sessionId), true);
 };
 
-/**
- * Asks in the open Aside. The tab's composer is emptied while asking; a refused question goes
- * back into it (`restore`) with why. `/btw` keeps its own draft instead.
- */
-export const askAside = async (target: AsideTarget, question: string, restore = true) => {
-  const key = keyOf(target);
-  const text = question.trim();
+/** One `aside.ask` per session (its `uiKey`); a throw or rejection fails it, never stays pending. */
+export const asks = createActionStore<AskAnswer, IpcError>({
+  defect: (cause) => ({
+    code: "Unknown",
+    message: cause instanceof Error ? cause.message : String(cause),
+  }),
+});
 
-  if (text === "" || asideUi(key).asking) return false;
+/** An ask is on its way, or the host took it and its entry isn't on the feed yet (no second ask). */
+export const askingOf = (
+  ask: ActionSnapshot<AskAnswer, IpcError>,
+  asides: ReadonlyArray<SessionAside>
+): boolean => {
+  if (ask.value === "pending") return true;
+
+  if (ask.value !== "done") return false;
+  const taken = Option.getOrNull(ask.context.value)?.entryId;
+
+  return !asides.some((a) => a.entries.some((e) => e.id === taken));
+};
+
+export const useAsideAsk = (key: string) =>
+  useSyncExternalStore(asks.subscribe, () => asks.get(key));
+
+const ask = async (target: AsideTarget, text: string, restore: boolean) => {
+  const key = keyOf(target);
   const draft = restore ? "" : asideUi(key).draft;
 
-  patchAsideUi(key, { asking: true, refusal: null, viewing: null, draft });
+  const run = asks.run(key, async () => {
+    patchAsideUi(key, { refusal: null, viewing: null, draft });
 
-  const result = await polaris().request("aside.ask", {
-    hostKey: target.hostKey,
-    sessionId: target.sessionId,
-    question: text,
+    return polaris().request("aside.ask", {
+      hostKey: target.hostKey,
+      sessionId: target.sessionId,
+      question: text,
+    });
   });
 
-  if (result.ok) patchAsideUi(key, { asking: false });
-  else {
+  const result = Option.getOrNull(await run);
+
+  if (result === null) return false;
+
+  if (!result.ok) {
     // Back into the composer only if nothing was typed there since.
     const back = restore && asideUi(key).draft === draft ? text : asideUi(key).draft;
 
-    patchAsideUi(key, { asking: false, refusal: refused(target, result.error), draft: back });
+    patchAsideUi(key, { refusal: refused(target, result.error), draft: back });
   }
 
   return result.ok;
 };
 
 /**
+ * Asks in the open Aside, only while its composer is Ready. The tab's composer is emptied while
+ * asking; a refused question goes back into it with why. `/btw` keeps its own draft instead.
+ */
+export const askAside = (
+  target: AsideTarget,
+  question: string,
+  composer: AsideComposerView,
+  restore = true
+) => {
+  const text = question.trim();
+
+  if (text === "" || !Predicate.isTagged(composer, "Ready")) return Promise.resolve(false);
+
+  return ask(target, text, restore);
+};
+
+/**
  * `/btw <question>` from the session's composer: the Aside tab shows and it asks there; true once
- * the Host took it. A Host without Asides (`available` false) is refused here, with why.
+ * the host took it. A host without Asides is refused here, with why; away or answering sends nothing.
  */
 export const askFromComposer = async (
   target: AsideTarget,
   question: string,
-  available: boolean
+  available: boolean | AsideComposerView
 ) => {
   showAside(target.hostKey, target.sessionId);
+  const composer = available === true || available === false ? null : available;
 
-  if (available) return askAside(target, question, false);
-  patchAsideUi(keyOf(target), {
-    refusal: refused(target, { code: "Unsupported", message: "session.asides" }),
-  });
+  if (available === false || (composer !== null && Predicate.isTagged(composer, "Unsupported"))) {
+    patchAsideUi(keyOf(target), {
+      refusal: refused(target, { code: "Unsupported", message: "session.asides" }),
+    });
 
-  return false;
+    return false;
+  }
+
+  if (composer !== null) return askAside(target, question, composer, false);
+  const text = question.trim();
+
+  return text === "" ? false : ask(target, text, false);
 };
 
 export const stopAside = async (target: AsideTarget, entryId: AsideEntryId) => {

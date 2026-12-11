@@ -5,8 +5,6 @@ import { createStore } from "zustand/vanilla";
 export interface AsideUi {
   /** The tab's own composer. */
   readonly draft: string;
-  /** An `aside.ask` is on its way. */
-  readonly asking: boolean;
   /** Why the last ask, stop or clear didn't go through. */
   readonly refusal: string | null;
   /** A cleared Aside opened from history; null shows the open one. */
@@ -15,7 +13,6 @@ export interface AsideUi {
 
 export const EMPTY_ASIDE_UI: AsideUi = {
   draft: "",
-  asking: false,
   refusal: null,
   viewing: null,
 };

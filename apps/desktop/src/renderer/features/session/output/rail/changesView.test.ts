@@ -72,4 +72,23 @@ describe("the rail's Changes block, over every diff, held answer and Turn count"
       );
     });
   });
+
+  test("Too many changes shows exactly when the answer listed, live or held for a refetch, was too large", () => {
+    forEveryCombination(DOMAINS, (input) => {
+      const refetch = input.live.kind === "loading" || input.live.kind === "error";
+      const listed = refetch ? input.held : input.live;
+
+      expect(Predicate.isTagged(railChangesOf(input), "TooMany")).toBe(
+        !input.noTurns && listed?.kind === "too-large"
+      );
+    });
+  });
+
+  test("it loads exactly while the first answer for a session with Turns is on its way", () => {
+    forEveryCombination(DOMAINS, (input) => {
+      expect(Predicate.isTagged(railChangesOf(input), "Loading")).toBe(
+        !input.noTurns && input.live.kind === "loading" && input.held === null
+      );
+    });
+  });
 });

@@ -1,7 +1,7 @@
 /**
  * Which Turn the closed rail watches live (10-3), as an XState decider: a Turn already over when
- * the rail arrives on a session is the baseline and opens nothing; one it saw working, or one
- * started since, is live. The baseline is fixed once the feed is synchronized, reconnects too.
+ * the rail arrives on a session is the baseline and opens nothing; once it saw any Turn working,
+ * the latest is live. The baseline is fixed once the feed is synchronized, reconnects too.
  */
 import { Schema } from "effect";
 import { createMachine, initialTransition, transition, types } from "xstate";
@@ -19,10 +19,10 @@ export const arrivalEventSchemas = {
 export type ArrivalEvent = { readonly type: "seen" } & (typeof arrivalEventSchemas)["seen"]["Type"];
 
 interface Context {
-  /** The Turn already over at arrival; null when there was none, or it was working. */
+  /** The Turn already over at arrival; null when there was none, or it ran while the rail showed. */
   readonly baseline: string | null;
-  /** The latest Turn seen working before the feed caught up: it ran while the rail showed. */
-  readonly sawWorking: string | null;
+  /** A Turn was seen working before the feed caught up: whatever is latest then ran since arrival. */
+  readonly ran: boolean;
 }
 
 const HANDLED = {};
@@ -30,7 +30,7 @@ const HANDLED = {};
 export const arrivalMachine = createMachine({
   id: "outputRailArrival",
   schemas: { context: types<Context>(), events: arrivalEventSchemas },
-  context: { baseline: null, sawWorking: null },
+  context: { baseline: null, ran: false },
   initial: "arriving",
   states: {
     /** The feed isn't synchronized yet: what it shows may be cached. */
@@ -40,10 +40,10 @@ export const arrivalMachine = createMachine({
           const { latest } = event;
 
           if (!event.synchronized)
-            return latest?.working === true && context.sawWorking !== latest.id
-              ? { context: { ...context, sawWorking: latest.id } }
+            return latest?.working === true && !context.ran
+              ? { context: { ...context, ran: true } }
               : HANDLED;
-          const over = latest !== null && !latest.working && latest.id !== context.sawWorking;
+          const over = latest !== null && !latest.working && !context.ran;
 
           return { target: "watching", context: { ...context, baseline: over ? latest.id : null } };
         },

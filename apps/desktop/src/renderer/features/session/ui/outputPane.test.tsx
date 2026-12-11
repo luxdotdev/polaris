@@ -17,7 +17,7 @@ import { type AppState, initialState, sessionKey } from "../../../store/store.ts
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { pickTab } from "../output/front/index.ts";
-import { type OutputPaneInput, outputPaneOf } from "./outputPane.ts";
+import { type OutputLead, OutputPane, outputPaneOf, pressedTab } from "./outputPane.ts";
 import { SessionOutput } from "./SessionOutput.tsx";
 
 afterEach(() => {
@@ -120,8 +120,29 @@ const PANE_OF = {
   aside: "Aside",
 } as const;
 
+const LEAD: OutputLead = { tabs: () => null, pane: () => null, actions: null };
+
+type Flags = {
+  readonly front: (typeof TABS)[number];
+  readonly subagent: boolean;
+  readonly session: boolean;
+  readonly data: boolean;
+  readonly traces: boolean;
+  readonly lead: boolean;
+};
+
+/** Each present body as a value of its own, so a pane carrying the wrong one shows. */
+const inputOf = (flags: Flags) => ({
+  front: flags.front,
+  subagent: flags.subagent ? "the subagent" : null,
+  session: flags.session ? "the session" : null,
+  data: flags.data ? "the data" : null,
+  traces: flags.traces ? "the traces" : null,
+  lead: flags.lead ? LEAD : null,
+});
+
 /** What a tab's body needs before it can show. */
-const needs = (input: OutputPaneInput): boolean =>
+const needs = (input: Flags): boolean =>
   Match.value(input.front).pipe(
     Match.when("browser", () => input.session),
     Match.when("simulator", () => input.session),
@@ -134,19 +155,45 @@ const needs = (input: OutputPaneInput): boolean =>
 
 describe("outputPaneOf, over every front tab, Subagent and body input", () => {
   test("the pane is the pressed tab's, or that tab waiting exactly when its body's input is missing", () => {
-    forEveryCombination(DOMAINS, (input) => {
-      const pane = outputPaneOf(input);
-      const pressed = input.subagent ? "Subagent" : PANE_OF[input.front];
-      const waits = !input.subagent && !needs(input);
+    forEveryCombination(DOMAINS, (flags) => {
+      const pane = outputPaneOf(inputOf(flags));
+      const pressed = flags.subagent ? "Subagent" : PANE_OF[flags.front];
+      const waits = !flags.subagent && !needs(flags);
 
       expect(pane._tag).toBe(waits ? "Waiting" : pressed);
     });
   });
 
+  test("the pressed tab is the front tab, waiting or not, and none while a Subagent covers it", () => {
+    forEveryCombination(DOMAINS, (flags) => {
+      expect(pressedTab(outputPaneOf(inputOf(flags)))).toBe(flags.subagent ? null : flags.front);
+    });
+  });
+
+  test("each pane carries the body it draws, so nothing checks it again", () => {
+    forEveryCombination(DOMAINS, (flags) => {
+      const input = inputOf(flags);
+
+      const carried = OutputPane.$match(outputPaneOf(input), {
+        Subagent: ({ subagent }) => subagent === input.subagent,
+        Changes: () => true,
+        Lead: ({ tab, lead }) => tab === input.front && lead === input.lead,
+        Data: ({ data }) => data === input.data,
+        Traces: ({ traces }) => traces === input.traces,
+        Browser: ({ session }) => session === input.session,
+        Simulator: ({ session }) => session === input.session,
+        Aside: () => true,
+        Waiting: ({ tab }) => tab === input.front,
+      });
+
+      expect(carried).toBe(true);
+    });
+  });
+
   test("Changes shows exactly under the Changes tab with no Subagent over it", () => {
-    forEveryCombination(DOMAINS, (input) => {
-      expect(Predicate.isTagged(outputPaneOf(input), "Changes")).toBe(
-        !input.subagent && input.front === "changes"
+    forEveryCombination(DOMAINS, (flags) => {
+      expect(Predicate.isTagged(outputPaneOf(inputOf(flags)), "Changes")).toBe(
+        !flags.subagent && flags.front === "changes"
       );
     });
   });
