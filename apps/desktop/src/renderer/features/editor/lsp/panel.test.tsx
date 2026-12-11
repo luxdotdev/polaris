@@ -12,7 +12,10 @@ beforeAll(() => {
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  languageStore.setState({ files: {} });
+});
 
 const screen = () => within(document.body);
 
@@ -25,22 +28,27 @@ const failure = new P.LanguageError({
 describe("the language tooling and its panel (04-12)", () => {
   test("checking goes straight to ready: never through unavailable", async () => {
     const f = coordinatorFixture();
-    const seen: string[] = [];
+    // Every file's tooling as it changes, so another file's never stands in for this one's.
+    const seen = new Map<string, string[]>();
 
     const unwatch = languageStore.subscribe((state) => {
-      const file = Object.values(state.files)[0];
-      const tag = file === undefined ? "none" : file.tooling._tag;
+      for (const [key, file] of Object.entries(state.files)) {
+        const tags = seen.get(key) ?? [];
 
-      if (seen.at(-1) !== tag) seen.push(tag);
+        if (tags.at(-1) !== file.tooling._tag) seen.set(key, [...tags, file.tooling._tag]);
+      }
     });
 
     try {
       const file = f.open("order.ts");
 
       await f.settled(file);
-      expect(seen.at(-1)).toBe("Ready");
-      expect(seen.slice(seen.indexOf("Checking"))).not.toContain("NoTooling");
-      expect(seen.slice(seen.indexOf("Checking"))).not.toContain("Failed");
+      const tags = seen.get(file.key) ?? [];
+
+      expect(tags).toContain("Checking");
+      expect(tags.at(-1)).toBe("Ready");
+      expect(tags.slice(tags.indexOf("Checking"))).not.toContain("NoTooling");
+      expect(tags.slice(tags.indexOf("Checking"))).not.toContain("Failed");
     } finally {
       unwatch();
       f.coordinator.dispose();
