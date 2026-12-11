@@ -1,14 +1,19 @@
 /** "Start a sweep" (15-9): one start per Workspace at a time, its outcome kept, never repeated. */
 import "../../../test/dom.testing.ts";
 import "../../../app/slots.tsx";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { VulnerabilityFeedItem } from "@polaris/protocol";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "bun:test";
-import { fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
+import type { Watch } from "../data/api.ts";
+import { type FixtureApi, fixtureVulnerabilitiesApi } from "../preview/fixtureApi.ts";
+import { fixtureSweeps } from "../preview/records.ts";
 import type { RequestOutput, Result } from "../../../../shared/api.ts";
 import { installFakeBridge } from "../../../test/bridge.testing.ts";
+import { updateView } from "../model/store.ts";
 import { resetSweepStarts } from "../model/sweepStart.ts";
 import { UNKNOWN_ACCESS } from "../../harness/model/security.ts";
 import { AT, installVulnerabilitiesLayout, mount } from "./mount.testing.tsx";
+import { StartSweepButton } from "./StartSweep.tsx";
 
 installVulnerabilitiesLayout();
 
@@ -148,5 +153,113 @@ test("while the Host's Harnesses are still being checked, the form never offers 
     expect(screen.getByTestId("model-picker").textContent).toBe("Checking harnesses…")
   );
   expect(primary().textContent).not.toBe("New session");
+  expect(primary().disabled).toBe(true);
+});
+
+/** An api with no sweeps yet whose feed the test can send a new sweep on. */
+const emptyApi = () => {
+  const api = fixtureVulnerabilitiesApi({ vulnerabilities: [], sweeps: [] });
+  const watchers: Array<Watch<VulnerabilityFeedItem>> = [];
+
+  return {
+    api: { ...api, watch: (at, on) => (watchers.push(on), api.watch(at, on)) } satisfies FixtureApi,
+    arrive: () =>
+      act(() => {
+        const item = VulnerabilityFeedItem.cases.Changed.make({
+          vulnerabilities: [],
+          sweeps: fixtureSweeps(Date.now()),
+        });
+
+        for (const on of watchers) on.next(item);
+      }),
+  };
+};
+
+test("a sweep started from No sweeps yet doesn't speak for the header's form once sweeps arrive", async () => {
+  const empty = emptyApi();
+
+  mount(empty.api);
+
+  const dispatches = holdDispatches(bridgeWithModels());
+
+  const emptyPrimary = () =>
+    within(screen.getByTestId("vulnerabilities-empty-start")).getByTestId<HTMLButtonElement>(
+      "start-sweep-button"
+    );
+
+  await waitFor(() => expect(emptyPrimary().disabled).toBe(false));
+  fireEvent.click(emptyPrimary());
+  await waitFor(() => expect(dispatches.count()).toBe(1));
+  await dispatches.answer(OK);
+  await waitFor(() => expect(status()).toContain("A new agent session is sweeping"));
+
+  empty.arrive();
+  fireEvent.click(await screen.findByTestId("vulnerabilities-start-sweep"));
+  await screen.findByTestId("start-sweep");
+
+  expect(primary().textContent).toBe("Start a sweep");
+  expect(primary().disabled).toBe(false);
+  expect(status()).toBeNull();
+});
+
+test("closing the popover drops a settled start's line, and the next open offers a new start", async () => {
+  const dispatches = await openForm();
+
+  fireEvent.click(await screen.findByTestId("start-sweep-button"));
+  await waitFor(() => expect(dispatches.count()).toBe(1));
+  await dispatches.answer(REFUSED);
+  await waitFor(() => expect(status()).toContain("didn’t start"));
+
+  await togglePopover();
+
+  expect(status()).toBeNull();
+  expect(primary().disabled).toBe(false);
+});
+
+test("changing what to sweep drops a settled start's line", async () => {
+  const dispatches = await openForm();
+
+  fireEvent.click(await screen.findByTestId("start-sweep-button"));
+  await waitFor(() => expect(dispatches.count()).toBe(1));
+  await dispatches.answer(OK);
+  await waitFor(() => expect(status()).toContain("A new agent session is sweeping"));
+
+  fireEvent.change(screen.getByRole("textbox", { name: "What to sweep" }), {
+    target: { value: "apps/api" },
+  });
+
+  expect(status()).toBeNull();
+  expect(primary().textContent).toBe("Start a sweep");
+});
+
+test("'Sweep what’s unchecked' opens a fresh start for those parts, not the last one's outcome", async () => {
+  const dispatches = await openForm();
+
+  fireEvent.click(await screen.findByTestId("start-sweep-button"));
+  await waitFor(() => expect(dispatches.count()).toBe(1));
+  // The popover closes while the start is out; it settles before anything opens it again.
+  fireEvent.click(screen.getByTestId("vulnerabilities-start-sweep"));
+  await waitFor(() => expect(screen.queryByTestId("start-sweep")).toBeNull());
+  await dispatches.answer(OK);
+
+  act(() => updateView(AT, { tab: "sweeps" }));
+  fireEvent.click(await screen.findByTestId("vulnerabilities-sweep-unchecked"));
+  await screen.findByTestId("start-sweep");
+
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "What to sweep" }).value).not.toBe(
+    ""
+  );
+  expect(status()).toBeNull();
+  expect(primary().textContent).toBe("Start a sweep");
+});
+
+test("the header's form starts nothing while its button is off", async () => {
+  mount(
+    fixtureVulnerabilitiesApi(),
+    <StartSweepButton at={AT} sweeps={[]} scope="" open disabled onOpenChange={() => undefined} />
+  );
+  bridgeWithModels();
+
+  await screen.findByTestId("start-sweep");
   expect(primary().disabled).toBe(true);
 });
