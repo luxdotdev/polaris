@@ -56,7 +56,9 @@ import {
   sweepDetail,
   sweepLine,
 } from "./vulnerabilitiesFormat.ts";
+import { notYetAvailable } from "../../vulnerabilities/refusals.ts";
 import {
+  CheckoutInput,
   commitLinks,
   draftOf,
   FinishInput,
@@ -544,6 +546,7 @@ const QueryInput = Schema.Struct({
   id: Schema.optionalKey(VulnerabilityId),
   sweep: Schema.optionalKey(SweepId),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  checkout: Schema.optionalKey(CheckoutInput),
 });
 
 const matching = (book: VulnerabilityBook, input: typeof QueryInput.Type) => {
@@ -595,6 +598,13 @@ const query = (caller: ToolCaller, sessions: SessionTools): BoundTool => ({
     refusedWithView(
       Effect.gen(function* () {
         const tools = yield* access(sessions);
+
+        // ENG-1416 reads `checkout` through `tools.bookIn` and names each record's book.
+        if (input.checkout !== undefined)
+          return yield* Effect.fail(
+            failed(notYetAvailable("Reading another checkout's Vulnerabilities"))
+          );
+
         const { book } = yield* tools.book(caller.sessionId).pipe(Effect.mapError(failed));
 
         if (input.id !== undefined) {

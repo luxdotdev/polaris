@@ -184,6 +184,19 @@ export const LoopReading = Schema.TaggedUnion({
       Schema.Struct({ id: VulnerabilityId, severity: Severity, preExisting: Schema.Boolean })
     ),
     remainingTotal: Schema.optionalKey(Revision),
+    /**
+     * Every record of this Loop its Lead dismissed (ADR 0146), for the exit report: a Lead's
+     * dismissal lowers its own count. `reopened`: the user reopened it, so it counts again.
+     */
+    leadDismissed: optionalArray(
+      Schema.Struct({
+        id: VulnerabilityId,
+        severity: Severity,
+        reason: Schema.String,
+        note: Schema.String,
+        reopened: Schema.Boolean,
+      })
+    ),
     summary: optionalNullable(Schema.String),
   },
   /** `failed` names each failed check as "Task: label". */

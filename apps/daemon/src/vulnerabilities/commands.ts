@@ -5,6 +5,7 @@
 import type {
   Actor,
   DismissalReason,
+  LeadActor,
   HarnessKind,
   ModelId,
   RiskFindingId,
@@ -28,6 +29,11 @@ export type VulnerabilityCaller = Data.TaggedEnum<{
     readonly harness: HarnessKind;
     readonly model: ModelId | null;
   };
+  /**
+   * A Constellation's Lead (ADR 0146): the Daemon resolved `lead` from the calling session
+   * inside the commit (`leadOf`). It dismisses its own Constellation's records, nothing else.
+   */
+  Lead: { readonly lead: LeadActor };
   /** The Daemon's own modules (the Reviewer linking a Risk Finding). */
   Daemon: Record<never, never>;
 }>;

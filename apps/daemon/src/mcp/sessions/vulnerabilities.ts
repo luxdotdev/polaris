@@ -4,9 +4,16 @@
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { CommandId, SessionId } from "@polaris/protocol";
+import type {
+  CommandId,
+  DismissalReason,
+  SessionId,
+  VulnerabilityCheckout,
+  VulnerabilityId,
+} from "@polaris/protocol";
 import { Effect } from "effect";
 import type { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
+import { notYetAvailable } from "../../vulnerabilities/refusals.ts";
 import type { Vulnerabilities } from "../../vulnerabilities/service.ts";
 
 /** Where the Codex Security plugin keeps its scans; an agent may import from there. */
@@ -25,6 +32,28 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
 
     return { caller, book: yield* vulnerabilities.seenBy(sessionId, workspaceId) };
   }),
+  /** ADR 0146: another book as the calling session may read it (`seenIn`). */
+  bookIn: Effect.fnUntraced(function* (sessionId: SessionId, checkout: VulnerabilityCheckout) {
+    const { workspaceId } = yield* vulnerabilities.agent(sessionId);
+
+    return yield* vulnerabilities.seenIn(sessionId, workspaceId, checkout);
+  }),
+  /**
+   * ADR 0146: the calling session dismisses as its Constellation's Lead. ENG-1623 sends
+   * `Dismiss` with `home` and a `Lead` caller the commit resolves (`leadOf`).
+   */
+  dismissAsLead: (
+    _sessionId: SessionId,
+    _commandId: CommandId,
+    _dismissal: {
+      readonly vulnerabilityId: VulnerabilityId;
+      readonly reason: DismissalReason;
+      readonly note: string;
+    }
+  ) =>
+    Effect.flatMap(vulnerabilities.agent(_sessionId), () =>
+      Effect.fail(notYetAvailable("A Lead dismissing a Vulnerability"))
+    ),
   /** One command from the calling session; answers its checkout book after it. */
   run: Effect.fnUntraced(function* (
     sessionId: SessionId,

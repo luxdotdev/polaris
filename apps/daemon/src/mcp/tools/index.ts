@@ -25,6 +25,7 @@ import { requestTools } from "./requests.ts";
 import { exposureTool } from "../../exposure/tool.ts";
 import { requestSecretTool } from "./secret.ts";
 import { vulnerabilityTools } from "./vulnerabilities.ts";
+import { leadDismissTool } from "./vulnerabilityDismiss.ts";
 import { usageSnapshotTools } from "./usageSnapshot.ts";
 import { subagentTool } from "./subagent.ts";
 import { SCHEDULE_TOOL_NAMES, scheduleTools, scheduleToolsWithheld } from "./schedules.ts";
@@ -263,6 +264,7 @@ export const constellationTools = (
       ),
       readWorkerTool(binding, commands, resolve, sessions),
       ...usageSnapshotTools(commands),
+      leadDismissTool({ sessionId: binding.sessionId, ids: idsFor(commands) }, sessions),
     ];
   };
 

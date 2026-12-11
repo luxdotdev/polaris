@@ -3,7 +3,7 @@
  * Reasoned, Sweep, Severity; ADR 0123): a Workspace's security flaws as agents and the user
  * record them, kept as events in the Host's log. Capability `vulnerabilities`.
  */
-import { Predicate, Schema } from "effect";
+import { Data, Predicate, Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import { ConstellationId, LoopMembership, TaskId } from "./constellation/domain.ts";
 import { NotFound, Unsupported } from "./errors.ts";
@@ -23,6 +23,14 @@ import {
 } from "./ids.ts";
 import { addedNullable, ModelId, optionalNullable } from "./models.ts";
 import { Severity, SEVERITY_RANK } from "./review.ts";
+import {
+  LeadDismissal,
+  SnapshotPart,
+  VulnerabilityBookKey,
+  VulnerabilityBooks,
+  VulnerabilityCheckout,
+  VulnerabilityPlacement,
+} from "./vulnerabilityBooks.ts";
 
 export const VULNERABILITIES_CAPABILITY = "vulnerabilities";
 
@@ -170,14 +178,18 @@ export class VulnerabilityFix extends Schema.Class<VulnerabilityFix>("Vulnerabil
   afterSweep: Schema.Int,
   /** The writing pair and Round; absent on legacy fixes. */
   pairing: optionalNullable(SweepPairing),
+  /** The book the session worked in, when the record's home is another (ADR 0146). */
+  writtenFrom: Schema.optionalKey(VulnerabilityBookKey),
   at: Timestamp,
 }) {}
 
-/** An agent's proposal to dismiss; only the user dismisses. */
+/** An agent's proposal to dismiss; the user decides, or the record's own Lead (ADR 0146). */
 export class DismissalProposal extends Schema.Class<DismissalProposal>("DismissalProposal")({
   reason: DismissalReason,
   note: Schema.String,
   sessionId: SessionId,
+  /** The book the session worked in, when the record's home is another (ADR 0146). */
+  writtenFrom: Schema.optionalKey(VulnerabilityBookKey),
   at: Timestamp,
 }) {}
 
@@ -194,11 +206,32 @@ export class ImportedDismissal extends Schema.Class<ImportedDismissal>("Imported
 export class Dismissal extends Schema.Class<Dismissal>("Dismissal")({
   reason: DismissalReason,
   note: Schema.NullOr(Schema.String),
+  /** The user's Client. With `lead` set it is `Client`, a stand-in: read `dismissedBy`. */
   by: Actor,
   at: Timestamp,
   /** Set when the user's import dismissed it from a suppression, not the user by hand. */
   imported: addedNullable(ImportedDismissal),
+  /** Set when a Constellation's Lead dismissed it on its own (ADR 0146), not the user. */
+  lead: optionalNullable(LeadDismissal),
 }) {}
+
+/** Who a dismissal is shown as made by. */
+export type DismissedBy = Data.TaggedEnum<{
+  Lead: { readonly lead: LeadDismissal };
+  Import: { readonly actor: Actor; readonly imported: ImportedDismissal };
+  User: { readonly actor: Actor };
+}>;
+
+export const DismissedBy = Data.taggedEnum<DismissedBy>();
+
+/** The Lead's stamp wins over the stand-in `by`; then the import's. */
+export const dismissedBy = (dismissal: Dismissal): DismissedBy => {
+  if (dismissal.lead !== null) return DismissedBy.Lead({ lead: dismissal.lead });
+
+  return dismissal.imported === null
+    ? DismissedBy.User({ actor: dismissal.by })
+    : DismissedBy.Import({ actor: dismissal.by, imported: dismissal.imported });
+};
 
 /** What a Vulnerability points at: the sessions that worked on it, commits, and Risk Findings. */
 export const VulnerabilityLink = Schema.TaggedUnion({
@@ -230,6 +263,8 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
   dismissal: Schema.NullOr(Dismissal),
   /** An agent's open proposal to dismiss; cleared when the user dismisses or reopens. */
   proposedDismissal: Schema.NullOr(DismissalProposal),
+  /** The user reopened it once: from then on only the user dismisses it (ADR 0146). */
+  reopenedByUser: Schema.optionalKey(Schema.Boolean),
   /** What a later record is matched against: its own, and those of the records merged into it. */
   fingerprints: Schema.Array(Schema.String),
   /** Every Sweep that found it, oldest first; a Sweep finding it twice is credited once. */
@@ -529,9 +564,9 @@ export const vulnerabilityEventFields = {
     proposal: DismissalProposal,
     pairing: Schema.optionalKey(Schema.NullOr(SweepPairing)),
   },
-  /** Only the user's Clients record it. */
+  /** The user's Clients record it, or the record's own Lead with `dismissal.lead` (ADR 0146). */
   VulnerabilityDismissed: { ...onVulnerability, dismissal: Dismissal },
-  /** The user reopened a Dismissed one. */
+  /** The user reopened a Dismissed one; the fold sets `reopenedByUser`. */
   VulnerabilityReopened: { ...onVulnerability, actor: Actor },
   /** `sweepId` no longer finds it and `checkFix` verified its fix. */
   VulnerabilityFixed: { ...onVulnerability, sweepId: SweepId },
@@ -577,6 +612,10 @@ export class VulnerabilityRefused extends Schema.TaggedError<VulnerabilityRefuse
 export class VulnerabilityList extends Schema.Class<VulnerabilityList>("VulnerabilityList")({
   vulnerabilities: Schema.Array(Vulnerability),
   sweeps: Schema.Array(Sweep),
+  /** One per record when the request gave `checkout` (ADR 0146); absent otherwise. */
+  placements: Schema.optionalKey(Schema.Array(VulnerabilityPlacement)),
+  /** `vulnerabilities.list` with `checkout`: pass it as `cursor` for the rest; null at the end. */
+  next: Schema.optionalKey(Schema.NullOr(Schema.String)),
 }) {}
 
 /**
@@ -584,36 +623,69 @@ export class VulnerabilityList extends Schema.Class<VulnerabilityList>("Vulnerab
  * Vulnerability with `mergedInto` set leaves the list.
  */
 export const VulnerabilityFeedItem = Schema.TaggedUnion({
-  Snapshot: { list: VulnerabilityList },
-  Changed: { vulnerabilities: Schema.Array(Vulnerability), sweeps: Schema.Array(Sweep) },
+  Snapshot: {
+    list: VulnerabilityList,
+    /**
+     * Set when the snapshot comes in several items, each within the list budget (ADR 0146):
+     * part 0 replaces what the Client holds, later parts add to it. Only with `checkout`.
+     */
+    part: Schema.optionalKey(SnapshotPart),
+    /** The Workspace's books, on part 0 of a watch that gave `checkout`. */
+    books: Schema.optionalKey(VulnerabilityBooks),
+  },
+  Changed: {
+    vulnerabilities: Schema.Array(Vulnerability),
+    sweeps: Schema.Array(Sweep),
+    /** The changed records' placements, on a watch that gave `checkout`. */
+    placements: Schema.optionalKey(Schema.Array(VulnerabilityPlacement)),
+    /** The listing again when a book appeared, changed state or changed its counts. */
+    books: Schema.optionalKey(VulnerabilityBooks),
+  },
 });
 
 export type VulnerabilityFeedItem = typeof VulnerabilityFeedItem.Type;
 
-const Errors = Schema.Union([NotFound, Unsupported]);
+/** A read can be refused once it names a `checkout` (`E-CHECKOUT-UNKNOWN`, ADR 0146). */
+const Errors = Schema.Union([VulnerabilityRefused, NotFound, Unsupported]);
 
 const ChangeErrors = Schema.Union([VulnerabilityRefused, NotFound, Unsupported]);
 
 const InWorkspace = { workspaceId: WorkspaceId, worktreeId: Schema.optionalKey(WorktreeId) };
 
+/**
+ * A read's books (ADR 0146). Without `checkout` the answer is as before it: `worktreeId`'s
+ * book or the Workspace directory's, with no placements. With it, `worktreeId` is ignored.
+ */
+const Selected = { ...InWorkspace, checkout: Schema.optionalKey(VulnerabilityCheckout) };
+
 /** `commandId` makes a retried change apply once. */
 const Change = { commandId: CommandId, ...InWorkspace };
 
+/** A change to one record, sent to its home book (`VulnerabilityPlacement.home`) as `book`. */
+const ChangeInBook = { ...Change, book: Schema.optionalKey(VulnerabilityBookKey) };
+
+/** The Workspace's books and Loops with their open counts (ADR 0146). */
+export const ListVulnerabilityBooks = Rpc.make("vulnerabilities.books", {
+  payload: { workspaceId: WorkspaceId },
+  success: VulnerabilityBooks,
+  error: Errors,
+});
+
 export const ListVulnerabilities = Rpc.make("vulnerabilities.list", {
-  payload: InWorkspace,
+  payload: { ...Selected, cursor: Schema.optionalKey(Schema.String) },
   success: VulnerabilityList,
   error: Errors,
 });
 
 /** One Vulnerability; a merged-away id answers the record it was merged into. */
 export const ReadVulnerability = Rpc.make("vulnerabilities.read", {
-  payload: { ...InWorkspace, vulnerabilityId: VulnerabilityId },
+  payload: { ...Selected, vulnerabilityId: VulnerabilityId },
   success: Vulnerability,
   error: Errors,
 });
 
 export const WatchVulnerabilities = Rpc.make("vulnerabilities.watch", {
-  payload: InWorkspace,
+  payload: Selected,
   success: VulnerabilityFeedItem,
   error: Errors,
   stream: true,
@@ -622,7 +694,7 @@ export const WatchVulnerabilities = Rpc.make("vulnerabilities.watch", {
 /** Dismiss an Open Vulnerability: the user only, never an Extension or an agent. */
 export const DismissVulnerability = Rpc.make("vulnerabilities.dismiss", {
   payload: {
-    ...Change,
+    ...ChangeInBook,
     vulnerabilityId: VulnerabilityId,
     reason: DismissalReason,
     note: Schema.NullOr(Schema.String.check(Schema.isMaxLength(VULNERABILITY_LIMITS.text))),
@@ -633,7 +705,7 @@ export const DismissVulnerability = Rpc.make("vulnerabilities.dismiss", {
 
 /** Reopen a Dismissed Vulnerability. A Fixed one reopens only when a later Sweep finds it. */
 export const ReopenVulnerability = Rpc.make("vulnerabilities.reopen", {
-  payload: { ...Change, vulnerabilityId: VulnerabilityId },
+  payload: { ...ChangeInBook, vulnerabilityId: VulnerabilityId },
   success: Vulnerability,
   error: ChangeErrors,
 });
@@ -677,7 +749,8 @@ export class VulnerabilityRpcs extends RpcGroup.make(
   DismissVulnerability,
   ReopenVulnerability,
   MergeVulnerabilities,
-  ImportVulnerabilities
+  ImportVulnerabilities,
+  ListVulnerabilityBooks
 ) {}
 
 /** Every Vulnerability RPC: the SDK's Client leaves them out, as none is open to Extensions. */
@@ -689,4 +762,5 @@ export const VULNERABILITY_RPC_TAGS = [
   "vulnerabilities.reopen",
   "vulnerabilities.merge",
   "vulnerabilities.import",
+  "vulnerabilities.books",
 ] as const satisfies ReadonlyArray<RpcGroup.Rpcs<typeof VulnerabilityRpcs>["_tag"]>;

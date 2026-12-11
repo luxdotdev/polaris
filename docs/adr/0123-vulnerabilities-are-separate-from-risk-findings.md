@@ -4,6 +4,8 @@ status: accepted (ENG-1085)
 
 # Vulnerabilities are separate from Risk Findings
 
+Amended by ADR 0146: a Constellation's Lead also dismisses the records its own Sweeps found.
+
 ## Context
 
 Agents doing security work record flaws in code no change touched, the records must outlive any one

@@ -110,6 +110,7 @@ export const LEAD_TOOL_NAMES = [
   "status",
   "set_state",
   "read_worker",
+  "vulnerability_dismiss",
   "docs",
   "wait_for_command",
   "notify",

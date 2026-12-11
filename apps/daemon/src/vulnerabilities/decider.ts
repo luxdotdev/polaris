@@ -36,7 +36,7 @@ import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decideImport } from "./import/decide.ts";
 import { overBudget } from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
-import { writeUnavailable } from "./refusals.ts";
+import { notYetAvailable, writeUnavailable } from "./refusals.ts";
 
 /** What a decision is made against: the book as the commit lock holds it, and when. */
 export interface Deciding extends SweepCheckout {
@@ -476,6 +476,10 @@ const PROPOSE =
 
 const dismiss = (d: Deciding, command: Of<"Dismiss">): Decision =>
   Effect.gen(function* () {
+    // ENG-1623 decides a Lead's dismissal here (`leadMayDismiss`, `Dismissal.lead`).
+    if (VulnerabilityCaller.$is("Lead")(d.caller))
+      return yield* Effect.fail(notYetAvailable("A Lead dismissing a Vulnerability"));
+
     const actor: Actor = yield* userOnly(d.caller, "dismiss a Vulnerability", PROPOSE);
     const target = yield* existing(d, command.vulnerabilityId);
     yield* mustBeOpen(target, "dismissing");

@@ -26,6 +26,7 @@ import {
   workspaceOf,
 } from "../store/vulnerabilities.ts";
 import { loopBaseline } from "./baseline.ts";
+import { notYetAvailable } from "./refusals.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
 import { pairBook } from "./pairBook.ts";
@@ -175,6 +176,11 @@ export const VulnerabilitiesLive = Layer.effect(
 
     const command = Effect.fnUntraced(function* (request: VulnerabilityRequest) {
       const { workspaceId } = request;
+
+      // ENG-1416: `book` and `home` choose the book the command is decided against (`books.ts`).
+      if (request.book !== undefined || request.home !== undefined)
+        return yield* notYetAvailable("Changing a Vulnerability in another checkout");
+
       const sessionId = callerSession(request.caller);
       const snapshot = yield* store.model;
       const preExisting = yield* classification(snapshot, request, sessionId);
@@ -424,7 +430,14 @@ export const VulnerabilitiesLive = Layer.effect(
       return outcome ?? (yield* Effect.die(new Error("The import's Sweep is not in the book")));
     });
 
+    // ENG-1416 serves these from `books.ts`; `seenIn` also asks `crossBookAccess`.
+    const unavailable = (what: string) => Effect.fail(notYetAvailable(what));
+
     return Vulnerabilities.of({
+      books: () => unavailable("Listing a Workspace's Vulnerability books"),
+      selected: () => unavailable("Choosing a checkout's Vulnerabilities"),
+      watchSelected: () => Stream.fail(notYetAvailable("Watching a chosen checkout")),
+      seenIn: () => unavailable("Reading another checkout's Vulnerabilities"),
       command,
       importReport,
       agent,

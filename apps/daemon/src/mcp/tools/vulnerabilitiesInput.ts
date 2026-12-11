@@ -6,6 +6,7 @@ import {
   type SessionId,
   Severity,
   VULNERABILITY_LIMITS,
+  VulnerabilityBookHandle,
   type VulnerabilityDraft,
   VulnerabilityEvidence,
   VulnerabilityId,
@@ -100,6 +101,25 @@ export const UpdateInput = Schema.Struct({
   ),
   duplicateOf: Schema.optionalKey(VulnerabilityId).annotate({
     description: "This is the same flaw as that one: merge it into it. Pass it with id alone.",
+  }),
+});
+
+/** `all`, `workspace`, or a book's handle as `vulnerabilities { checkout: "all" }` lists it (ADR 0146). */
+export const CheckoutInput = Schema.Union([
+  Schema.Literal("all"),
+  VulnerabilityBookHandle,
+]).annotate({
+  description:
+    'Another checkout\'s records instead of your own: "all" for every checkout of this workspace with the books that hold them, "workspace" for the workspace directory, or a book as "all" lists it ("S-12"). Leave it out for your own checkout.',
+});
+
+/** What a Lead's `vulnerability_dismiss` takes (ADR 0146); the Lead itself is never input. */
+export const LeadDismissInput = Schema.Struct({
+  id: VulnerabilityId.annotate({ description: "The Open Vulnerability to dismiss (V-12)." }),
+  reason: DismissalReason,
+  note: Text.annotate({
+    description:
+      "Why, from what you verified yourself: the user reads it beside the record and in the Loop's exit report.",
   }),
 });
 

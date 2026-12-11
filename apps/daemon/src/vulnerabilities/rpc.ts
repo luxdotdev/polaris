@@ -4,6 +4,7 @@ import {
   VulnerabilityRefused,
   VulnerabilityRpcs,
   type CommandId,
+  type VulnerabilityBookKey,
   type VulnerabilityId,
   type WorkspaceId,
   type WorktreeId,
@@ -14,6 +15,7 @@ import { actorOf } from "../extensions/connection.ts";
 import { resolveVulnerability, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { actorOf as connectionActorOf } from "../transport/actor.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
+import { notYetAvailable } from "./refusals.ts";
 import { listOf, Vulnerabilities } from "./service.ts";
 
 const named = (book: VulnerabilityBook, id: VulnerabilityId) => {
@@ -47,6 +49,7 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
         readonly commandId: CommandId;
         readonly workspaceId: WorkspaceId;
         readonly worktreeId?: WorktreeId | undefined;
+        readonly book?: VulnerabilityBookKey | undefined;
       },
       command: VulnerabilityCommand,
       answer: VulnerabilityId
@@ -57,6 +60,7 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
         const book = yield* vulnerabilities.command({
           workspaceId: on.workspaceId,
           worktreeId: on.worktreeId,
+          book: on.book,
           caller,
           commandId: on.commandId,
           command,
@@ -65,15 +69,25 @@ export const VulnerabilityRpcsLive = VulnerabilityRpcs.toLayer(
         return yield* named(book, answer);
       }).pipe(Effect.catchTag("ServiceError", (error) => Effect.die(error)));
 
+    // ENG-1416 answers a request with `checkout` from `selected` and `watchSelected`.
+    const chosen = notYetAvailable("Choosing a checkout's Vulnerabilities");
+
     return {
-      "vulnerabilities.list": ({ workspaceId, worktreeId }) =>
-        Effect.map(vulnerabilities.book(workspaceId, worktreeId), listOf),
-      "vulnerabilities.read": ({ workspaceId, worktreeId, vulnerabilityId }) =>
-        Effect.flatMap(vulnerabilities.book(workspaceId, worktreeId), (book) =>
-          named(book, vulnerabilityId)
-        ),
-      "vulnerabilities.watch": ({ workspaceId, worktreeId }) =>
-        vulnerabilities.watch(workspaceId, worktreeId),
+      "vulnerabilities.books": ({ workspaceId }) => vulnerabilities.books(workspaceId),
+      "vulnerabilities.list": ({ workspaceId, worktreeId, checkout }) =>
+        checkout === undefined
+          ? Effect.map(vulnerabilities.book(workspaceId, worktreeId), listOf)
+          : Effect.fail(chosen),
+      "vulnerabilities.read": ({ workspaceId, worktreeId, vulnerabilityId, checkout }) =>
+        checkout === undefined
+          ? Effect.flatMap(vulnerabilities.book(workspaceId, worktreeId), (book) =>
+              named(book, vulnerabilityId)
+            )
+          : Effect.fail(chosen),
+      "vulnerabilities.watch": ({ workspaceId, worktreeId, checkout }) =>
+        checkout === undefined
+          ? vulnerabilities.watch(workspaceId, worktreeId)
+          : vulnerabilities.watchSelected(workspaceId, checkout),
       "vulnerabilities.dismiss": (payload, { client }) =>
         change(
           client,
