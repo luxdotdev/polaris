@@ -51,6 +51,10 @@ const input = (id: string, session = "maker") => ({
 
 const agent = (id: string): Actor => ({ kind: "agentSession", sessionId: SessionId.make(id) });
 
+const noHarness = Layer.succeed(Availability)(
+  Availability.of({ get: () => Effect.die("a model was asked"), changes: Stream.empty })
+);
+
 const run = <A, E, R>(effect: Effect.Effect<A, E, R | Scope.Scope>, layer: Layer.Layer<R>) =>
   Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(layer)));
 
@@ -82,6 +86,20 @@ test("until the scheduler exists every command is Unsupported, and reading words
     }),
     Layer.merge(
       scheduleDefaults,
+      as(() => userActor)
+    )
+  ));
+
+test("the Daemon's handlers answer even when the Unsupported defaults are built beside them", () =>
+  run(
+    Effect.gen(function* () {
+      const call = yield* client;
+
+      expect((yield* call["schedules.create"](input("a"))).id).toBe(ScheduleId.make("a"));
+    }),
+    Layer.mergeAll(
+      scheduleDefaults,
+      scheduleHandlersLive.pipe(Layer.provide(Layer.merge(schedulesTest(), noHarness))),
       as(() => userActor)
     )
   ));
@@ -179,9 +197,6 @@ test("reading words hands the reader the words, the zone and the Daemon's clock"
 
 test("the Daemon's handlers read common words in code, with no Harness asked", () => {
   // Asking which Harness is ready fails the test: words like these never reach a model.
-  const noHarness = Layer.succeed(Availability)(
-    Availability.of({ get: () => Effect.die("a model was asked"), changes: Stream.empty })
-  );
 
   return run(
     Effect.gen(function* () {
