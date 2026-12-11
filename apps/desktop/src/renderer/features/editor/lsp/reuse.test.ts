@@ -19,7 +19,7 @@ test("second preview joins the live context with only didClose/didOpen, becomes 
     await f.settled(b);
     expect(f.requests.slice(start)).toEqual(["languages.document.sync", "languages.document.sync"]);
     expect(b.entry()?.features.options.providers()[0]?.context).toEqual(context);
-    expect(languageStore.getState().files[b.key]?.status).toBe("ready");
+    expect(languageStore.getState().files[b.key]?.tooling._tag).toBe("Ready");
     f.service.diagnose("file:///reuse/b.ts");
     expect(b.entry()?.diagnostics.values()).toHaveLength(1);
     expect(f.service.releases).toBe(0);
@@ -110,7 +110,7 @@ test("a file opened while a Trust change replaces the context still reaches read
     f.replace(a, P.LanguageRuntime.cases.Ready.make({ capabilities: f.service.capabilities }));
     release();
     await f.settled(b);
-    expect(languageStore.getState().files[b.key]?.status).toBe("ready");
+    expect(languageStore.getState().files[b.key]?.tooling._tag).toBe("Ready");
   } finally {
     f.coordinator.dispose();
   }

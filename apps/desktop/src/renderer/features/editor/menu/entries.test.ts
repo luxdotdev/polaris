@@ -11,6 +11,7 @@ import {
   serverStateOf,
 } from "./entries.ts";
 import { setClientPlatform } from "../../../../shared/platform.ts";
+import { LanguageTooling } from "../lsp/state.ts";
 
 // These tests read macOS labels ("⌘↵", "⌃Space").
 beforeAll(() => setClientPlatform("darwin"));
@@ -210,16 +211,26 @@ describe("the Editor's right-click menu", () => {
 
 describe("serverStateOf", () => {
   test("ready with its methods, starting once discovery found a server, else none", () => {
-    expect(serverStateOf({ status: "ready", methods: ["textDocument/rename"] }, undefined)).toEqual(
-      ready(["textDocument/rename"])
-    );
-    expect(serverStateOf({ status: "loading" }, { phase: "discovered", providers: [{}] })).toEqual({
+    expect(
+      serverStateOf(
+        { tooling: LanguageTooling.Ready({ providers: ["ts"], methods: ["textDocument/rename"] }) },
+        undefined
+      )
+    ).toEqual(ready(["textDocument/rename"]));
+    expect(
+      serverStateOf(
+        { tooling: LanguageTooling.Checking() },
+        { phase: "discovered", providers: [{}] }
+      )
+    ).toEqual({
       kind: "starting",
     });
     expect(
-      serverStateOf({ status: "unavailable" }, { phase: "discovered", providers: [] })
+      serverStateOf({ tooling: LanguageTooling.Failed() }, { phase: "discovered", providers: [] })
     ).toEqual({ kind: "none" });
-    expect(serverStateOf({ status: "loading" }, { phase: "checking", providers: [] })).toEqual({
+    expect(
+      serverStateOf({ tooling: LanguageTooling.Checking() }, { phase: "checking", providers: [] })
+    ).toEqual({
       kind: "none",
     });
   });
