@@ -6,6 +6,7 @@ import { accessFor } from "./grants.ts";
 import { ScheduleId, ScheduleShortId } from "./ids.ts";
 import { rpcAllowed } from "./rpcCapabilities.ts";
 import { DaemonRpcs } from "./rpc.ts";
+import { PairExtension } from "./extensions.ts";
 import {
   CronExpression,
   ReadScheduleTime,
@@ -385,4 +386,12 @@ describe("Host Settings", () => {
     expect(survives(ScheduleTimeReaderSetting, choice)).toEqual(choice);
     expect(refuses(ScheduleTimeReaderSetting, { harness: "claude" })).toBe(true);
   });
+});
+
+test("a Pairing can't be given the schedule Grant; other Grants still pair", () => {
+  const decode = Schema.decodeUnknownOption(PairExtension.payloadSchema);
+  expect(Option.isNone(decode({ name: "Raycast", grant: ["read", "schedule"] }))).toBe(true);
+  expect(Option.isSome(decode({ name: "Raycast", grant: ["read", "settings", "turn"] }))).toBe(
+    true
+  );
 });

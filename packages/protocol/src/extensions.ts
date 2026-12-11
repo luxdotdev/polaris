@@ -35,6 +35,15 @@ export const Grant = Schema.Array(GrantKind);
 
 export type Grant = typeof Grant.Type;
 
+/** Agent Sessions alone hold `schedule`; a Pairing asking for it is refused. */
+export const PAIRING_REFUSED_GRANTS: ReadonlyArray<GrantKind> = ["schedule"];
+
+export const PairingGrant = Grant.check(
+  Schema.makeFilter((grant) => !grant.some((kind) => PAIRING_REFUSED_GRANTS.includes(kind)), {
+    description: "a Grant an Extension may hold (never schedule)",
+  })
+);
+
 export class Pairing extends Schema.Class<Pairing>("Pairing")({
   id: PairingId,
   /** What the user called the Extension when pairing, e.g. "Raycast". */
@@ -129,7 +138,7 @@ export class GrantGate extends RpcMiddleware.Service<GrantGate>()("polaris/proto
  * `pairingString` carries it with this Host's identity and Remote Access URL (`pairingString.ts`).
  */
 export const PairExtension = Rpc.make("extensions.pair", {
-  payload: { name: Schema.String, grant: Grant },
+  payload: { name: Schema.String, grant: PairingGrant },
   success: Schema.Struct({ pairing: Pairing, token: Schema.String, pairingString: Schema.String }),
 });
 

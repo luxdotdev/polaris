@@ -61,7 +61,12 @@ export class SessionGrants extends Context.Service<
 
         if (refusal !== null) return yield* denied(what, refusal);
 
-        if (needed !== "start" && needed !== "turn" && needed !== "settings")
+        if (
+          needed !== "start" &&
+          needed !== "turn" &&
+          needed !== "settings" &&
+          needed !== "schedule"
+        )
           return yield* denied(
             what,
             "Only the user can perform this action; session Grants cannot allow it."
@@ -93,9 +98,10 @@ export class SessionGrants extends Context.Service<
               title: `Allow this session to ${Match.value(needed).pipe(
                 Match.when("settings", () => "change settings"),
                 Match.when("start", () => "start a session"),
+                Match.when("schedule", () => "make or change a schedule"),
                 Match.orElse(() => "send or stop a turn")
               )}?`,
-              detail: grantActionDescription(model, input),
+              detail: input.detail ?? grantActionDescription(model, input),
               options: [],
               questions: [],
               openedAt: yield* rt.now,
