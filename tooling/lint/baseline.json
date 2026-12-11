@@ -1122,9 +1122,6 @@
       "react/refs": 1
     },
     "apps/desktop/src/renderer/features/settings/editor/hooks.ts": {
-      "react/set-state-in-effect": 2
-    },
-    "apps/desktop/src/renderer/features/settings/editor/ManagedModel.tsx": {
       "react/set-state-in-effect": 1
     },
     "apps/desktop/src/renderer/features/settings/editor/TabCompletion.tsx": {
