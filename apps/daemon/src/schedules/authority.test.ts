@@ -303,22 +303,54 @@ test("a firing is refused once the creator's Grants are revoked or its chain is 
       const schedule = scheduleOf(owner, s.workspace);
       const now = yield* s.store.model;
 
-      expect(yield* s.policy.check(schedule, now)).toBeNull();
+      expect(s.policy.check(schedule, now)).toBeNull();
 
       const noSchedule = patched(now, root, { grant: ["read", "comment"] });
-      const revoked = yield* s.policy.check(schedule, noSchedule);
+      const revoked = s.policy.check(schedule, noSchedule);
       expect(revoked?.reason).toBe("revoked");
       expect(revoked?.detail).toContain("schedule Grant");
 
       const noStart = patched(now, root, { grant: ["read", "comment", "schedule"] });
-      expect((yield* s.policy.check(schedule, noStart))?.detail).toContain("start Grant");
-      expect((yield* s.policy.check(schedule, without(now, root)))?.reason).toBe("revoked");
+      expect(s.policy.check(schedule, noStart)?.detail).toContain("start Grant");
+      expect(s.policy.check(schedule, without(now, root))?.reason).toBe("revoked");
 
       const widened = scheduleOf(owner, s.workspace, newSession("full-access"));
-      expect((yield* s.policy.check(widened, now))?.detail).toContain("above the supervised");
+      expect(s.policy.check(widened, now)?.detail).toContain("above the supervised");
 
       const users = scheduleOf(yield* s.policy.admit(input(s.workspace), user, now), s.workspace);
-      expect(yield* s.policy.check(users, without(now, root))).toBeNull();
+      expect(s.policy.check(users, without(now, root))).toBeNull();
+    })
+  ));
+
+test("an own-session firing is refused once that session's permission mode is widened", () =>
+  run(
+    Effect.gen(function* () {
+      const s = yield* setup();
+      const model = yield* s.store.model;
+      const own = ScheduleTarget.cases.OwnSession.make({ sessionId: root });
+
+      const admitting = yield* Effect.forkChild(
+        s.policy.admit(input(s.workspace, own), agent(root), model)
+      );
+
+      yield* s.respond(root, true, "session");
+      const owner = yield* Fiber.join(admitting);
+      expect(owner.authority).toMatchObject({ permissionMode: "supervised" });
+      const schedule = scheduleOf(owner, s.workspace, own);
+      const now = yield* s.store.model;
+
+      const widened = s.policy.check(
+        schedule,
+        patched(now, root, { permissionMode: "full-access" })
+      );
+
+      expect(widened?.reason).toBe("revoked");
+      expect(widened?.detail).toBe(
+        "This session's permission mode was widened to full-access since the Schedule was made in supervised."
+      );
+
+      for (const mode of ["supervised", "plan"] as const)
+        expect(s.policy.check(schedule, patched(now, root, { permissionMode: mode }))).toBeNull();
     })
   ));
 
@@ -337,8 +369,8 @@ test("a Schedule's own sessions count against its start limit", () =>
         starter: Starter.cases.Schedule.make({ scheduleId: schedule.id }),
       });
 
-      expect((yield* s.policy.check(schedule, started))?.reason).toBe("limit");
-      expect(yield* s.policy.check(schedule, { ...started, sessionStartLimit: 2 })).toBeNull();
+      expect(s.policy.check(schedule, started)?.reason).toBe("limit");
+      expect(s.policy.check(schedule, { ...started, sessionStartLimit: 2 })).toBeNull();
     })
   ));
 

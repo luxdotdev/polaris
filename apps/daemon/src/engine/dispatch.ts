@@ -92,6 +92,11 @@ export interface DispatchInput {
   readonly shareRole?: ShareRole | null;
   /** Trusted, live enrolled Desktop authority; never decoded from an RPC payload. */
   readonly memoryOwner?: (() => boolean) | undefined;
+  /**
+   * Checked inside the commit against the model it decides on; a reason refuses the command
+   * without a receipt, so the same id may be tried again. A Schedule's firing uses it.
+   */
+  readonly admit?: ((model: ReadModel) => string | null) | undefined;
 }
 
 interface PreparedInput extends DispatchInput {
@@ -489,11 +494,15 @@ const make = Effect.gen(function* () {
         commandId,
         internalReceipt: receiptNamespaceOf(input.starter, reset !== undefined),
         readTurnAssignment: reset?.sessionId,
-        recordRejection: reset === undefined,
+        recordRejection: reset === undefined && input.admit === undefined,
         authorize: guarded ? admitSessionControl(store, caller, target) : undefined,
         admitDelivery,
         decide: (model, _protect, _staged, assigned) => {
           before = model;
+          const unadmitted = input.admit?.(model) ?? null;
+
+          if (unadmitted !== null)
+            return Effect.fail(new CommandRejected({ commandId, reason: unadmitted }));
 
           if (reset !== undefined && !ownsReset(model, reset.sessionId, assigned, reset.key))
             return refuseReset(commandId);

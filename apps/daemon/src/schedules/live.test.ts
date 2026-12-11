@@ -3,7 +3,9 @@ import {
   Actor,
   Command,
   CommandId,
+  type PermissionMode,
   type Schedule,
+  ScheduleAuthority,
   ScheduleFiringOutcome,
   type ScheduleId,
   ScheduleLimit,
@@ -11,6 +13,7 @@ import {
   ScheduleRule,
   ScheduleTarget,
   SessionId,
+  type WorkspaceId,
 } from "@polaris/protocol";
 import { Duration, Effect, Exit, Layer, Predicate } from "effect";
 import { makeFakeDriver, makeFakes, waitFor, waitUntil } from "../engine/testing.ts";
@@ -36,6 +39,7 @@ import {
   testClock,
 } from "./live.testing.ts";
 import { userActor } from "../transport/actor.ts";
+import { runningStartedBySchedule, widenedModeRefusal } from "./authority.ts";
 import { ScheduleAuthorityPolicy } from "./policy.ts";
 import { Schedules } from "./service.ts";
 import { command } from "./testing.ts";
@@ -333,6 +337,38 @@ describe("firings that can't run", () => {
   });
 });
 
+describe("checks inside the firing's commit", () => {
+  test("two runs at once with one free slot start one session; the other is refused", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+
+    const policy = permissivePolicy((schedule, current) =>
+      runningStartedBySchedule(current, schedule.id) >= 1
+        ? { reason: "limit", detail: "This Schedule already has 1 running session." }
+        : null
+    );
+
+    await run(
+      daemon({ ...f, policy }),
+      Effect.gen(function* () {
+        const input = scheduleInput(yield* registerWorkspace, { rule: cron("0 9 * * *") });
+        yield* create(input);
+
+        yield* Effect.all(
+          [runNow(input.scheduleId, command()), runNow(input.scheduleId, command())],
+          {
+            concurrency: "unbounded",
+          }
+        );
+
+        expect(yield* startedBy(input.scheduleId)).toHaveLength(1);
+        const after = (yield* model).schedules!.schedules.get(input.scheduleId)!;
+        expect(after.consecutiveFailures).toBe(1);
+      })
+    );
+  });
+});
+
 describe("a done Schedule", () => {
   test("three refused manual runs leave it done, not paused", async () => {
     const f = fixture();
@@ -407,6 +443,90 @@ describe("a Turn into the agent's own session", () => {
         const paused = (yield* model).schedules!.schedules.get(input.scheduleId)!;
         expect(paused).toMatchObject({ state: "paused", pauseReason: "target" });
         expect(failureOf(paused)).toBe("target");
+      })
+    );
+  });
+});
+
+describe("an own-session Schedule after its session's permission mode is widened", () => {
+  const AGENT = SessionId.make("s-agent-mode");
+
+  /** The fire-time check of the Grant policy's own-session rule. */
+  const modePolicy = permissivePolicy((schedule, current) => {
+    const { authority, target } = schedule;
+
+    if (!ScheduleAuthority.guards.Agent(authority) || !Predicate.isTagged(target, "OwnSession"))
+      return null;
+    const detail = widenedModeRefusal(current, target.sessionId, authority.permissionMode);
+
+    return detail === null ? null : { reason: "revoked", detail };
+  });
+
+  const setMode = (permissionMode: PermissionMode) =>
+    Effect.gen(function* () {
+      yield* dispatch(Command.cases.SetPermissionMode.make({ sessionId: AGENT, permissionMode }));
+      yield* waitFor((m) => m.sessions.get(AGENT)?.session.permissionMode === permissionMode);
+    });
+
+  const ownSchedule = (workspaceId: WorkspaceId) =>
+    scheduleInput(workspaceId, {
+      rule: cron("0 * * * *"),
+      target: ScheduleTarget.cases.OwnSession.make({ sessionId: AGENT }),
+    });
+
+  test("widened before the firing: refused as revoked; a stricter mode fires again", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+    await run(
+      daemon({ ...f, policy: modePolicy }),
+      Effect.gen(function* () {
+        const workspaceId = yield* registerWorkspace;
+        yield* startSession(workspaceId, AGENT);
+        const input = ownSchedule(workspaceId);
+        yield* create(input, { kind: "agentSession", sessionId: AGENT });
+        yield* endTurn(f.driver, AGENT);
+        yield* setMode("full-access");
+
+        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+        const refused = yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        expect(outcomeOf(refused)).toEqual(
+          ScheduleFiringOutcome.cases.Failed.make({
+            reason: "revoked",
+            detail:
+              "This session's permission mode was widened to full-access since the Schedule was made in supervised.",
+          })
+        );
+        expect((yield* model).sessions.get(AGENT)?.turns).toHaveLength(1);
+
+        yield* setMode("plan");
+        yield* f.clock.setTime(at("2026-12-10T17:00:00Z"));
+        const fired = yield* firedAt(input.scheduleId, "2026-12-10T17:00:00.000Z");
+        expect(outcomeOf(fired)?._tag).toBe("Fired");
+        yield* waitFor((m) => m.sessions.get(AGENT)?.turns.length === 2);
+      })
+    );
+  });
+
+  test("widened while its Turn waits queued: the Turn never starts", async () => {
+    const f = fixture();
+    await Effect.runPromise(f.clock.setTime(at("2026-12-10T15:00:00Z")));
+    await run(
+      daemon({ ...f, policy: modePolicy }),
+      Effect.gen(function* () {
+        const workspaceId = yield* registerWorkspace;
+        yield* startSession(workspaceId, AGENT);
+        const input = ownSchedule(workspaceId);
+        yield* create(input, { kind: "agentSession", sessionId: AGENT });
+
+        yield* f.clock.setTime(at("2026-12-10T16:00:00Z"));
+        yield* firedAt(input.scheduleId, "2026-12-10T16:00:00.000Z");
+        expect((yield* model).sessions.get(AGENT)?.queue).toHaveLength(1);
+
+        yield* setMode("full-access");
+        yield* endTurn(f.driver, AGENT);
+        const after = yield* waitFor((m) => m.sessions.get(AGENT)?.queue?.length === 0);
+        expect(after.sessions.get(AGENT)?.turns).toHaveLength(1);
+        expect(f.driver.latest(AGENT)?.turns).toHaveLength(1);
       })
     );
   });

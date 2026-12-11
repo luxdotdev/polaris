@@ -26,7 +26,15 @@ import type { ReadModel } from "../store/model.ts";
 import type { Actor } from "../transport/actor.ts";
 import { dueOccurrence, nextAfter, nextFrom } from "./due.ts";
 import { isScheduleEvent } from "./eventTags.ts";
-import { dispatchFiring, type Firing, outcomeEvents, preflight, requestReceipt } from "./firing.ts";
+import {
+  dispatchFiring,
+  type Firing,
+  outcomeEvents,
+  preflight,
+  type Recheck,
+  requestReceipt,
+  STALE,
+} from "./firing.ts";
 import { emptySchedules, patchSchedule } from "./fold.ts";
 import { type Admitted, type ScheduleAction, ScheduleAuthorityPolicy } from "./policy.ts";
 import { type ScheduleChange, type ScheduleRef, Schedules } from "./service.ts";
@@ -34,6 +42,22 @@ import { iso, noTimeAfterFloor, noTimeLeft, ruleRefusal } from "./time.ts";
 import { sleepingTimer } from "./timer.ts";
 
 const bookOf = (model: ReadModel) => model.schedules ?? emptySchedules;
+
+const RUN_NOW_TRIES = 3;
+
+type Settled = Schedule["rule"] | Schedule["target"] | Schedule["authority"];
+
+const same = <A extends Settled>(a: A, b: A) => JSON.stringify(a) === JSON.stringify(b);
+
+/** What the firing sends is as it was read, and the rule's own firing is still due then. */
+const unchanged = (current: Schedule, { schedule, manual }: Firing) =>
+  current.message === schedule.message &&
+  current.zone === schedule.zone &&
+  current.endsAt === schedule.endsAt &&
+  same(current.rule, schedule.rule) &&
+  same(current.target, schedule.target) &&
+  same(current.authority, schedule.authority) &&
+  (manual || (current.state === "active" && current.nextFiringAt === schedule.nextFiringAt));
 
 const lookup = (model: ReadModel, ref: ScheduleRef) =>
   [...bookOf(model).schedules.values()].find((s) => s.id === ref || s.shortId === ref);
@@ -179,20 +203,35 @@ const make = Effect.gen(function* () {
       );
     });
 
+  /** What stops the firing in `model`: run before it is sent, and again inside its commit. */
+  const recheck =
+    (firing: Firing): Recheck =>
+    (model) => {
+      const current = bookOf(model).schedules.get(firing.schedule.id);
+
+      if (current === undefined || !unchanged(current, firing)) return STALE;
+      const stopped = preflight(model, { ...firing, schedule: current });
+
+      if (stopped !== null) return stopped;
+      const refused = policy.check(current, model);
+
+      return refused === null ? null : { kind: "failed", ...refused };
+    };
+
+  /** Fires and records the outcome; false when the Schedule moved first and nothing was sent. */
   const fire = (firing: Firing, next: string | null) =>
     Effect.gen(function* () {
       busy.add(firing.schedule.id);
-      const model = yield* store.model;
-      const stopped = preflight(model, firing);
-      const refused = stopped === null ? yield* policy.check(firing.schedule, model) : null;
+      const check = recheck(firing);
 
       const outcome =
-        stopped ??
-        (refused === null
-          ? yield* dispatchFiring(engine.dispatch, store.model, firing)
-          : ({ kind: "failed", ...refused } as const));
+        check(yield* store.model) ??
+        (yield* dispatchFiring(engine.dispatch, store.model, firing, check));
 
+      if (outcome.kind === "stale") return false;
       yield* record(firing, outcome, next);
+
+      return true;
     }).pipe(Effect.ensuring(Effect.sync(() => busy.delete(firing.schedule.id))));
 
   /** Everything due at the wake: missed times past their grace are skipped, the rest fire once. */
@@ -218,7 +257,7 @@ const make = Effect.gen(function* () {
         };
 
         return occurrence.inGrace
-          ? fire(firing, next)
+          ? Effect.asVoid(fire(firing, next))
           : record(firing, { kind: "missed" }, next).pipe(Effect.asVoid);
       },
       { concurrency: "unbounded", discard: true }
@@ -439,8 +478,14 @@ const make = Effect.gen(function* () {
 
     if (yield* replayed(request)) return before;
     yield* allowed(before, "runNow", by);
-    const firing = { schedule: before, scheduledFor: yield* now, missed: 0, manual: true, request };
-    yield* fire(firing, null);
+    const scheduledFor = yield* now;
+    let schedule = before;
+
+    // An edit landing between the read and the commit sends the edited Schedule instead.
+    for (let tries = 0; tries < RUN_NOW_TRIES; tries++) {
+      if (yield* fire({ schedule, scheduledFor, missed: 0, manual: true, request }, null)) break;
+      schedule = yield* find(ref, by);
+    }
 
     return yield* scheduleIn(yield* store.model, before.id, ref);
   });

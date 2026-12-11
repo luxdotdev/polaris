@@ -54,8 +54,8 @@ export class ScheduleAuthorityPolicy extends Context.Service<
     ) => Effect.Effect<void, ScheduleUnknown | NotGranted | ScheduleLimit>;
     /** Whether `by` may see `schedule`; one it may not is `ScheduleUnknown` to it. */
     readonly sees: (schedule: Schedule, by: Actor, model: ReadModel) => boolean;
-    /** Right before each firing, against the model as it is then. */
-    readonly check: (schedule: Schedule, model: ReadModel) => Effect.Effect<FireRefusal | null>;
+    /** Before each firing, and again inside the commit that starts or queues its Turn. */
+    readonly check: (schedule: Schedule, model: ReadModel) => FireRefusal | null;
     /** Inside the commit that makes or resumes a Schedule: the agent limit, read again. */
     readonly limitAtCommit: (
       model: ReadModel,
@@ -97,7 +97,7 @@ export class ScheduleAuthorityPolicy extends Context.Service<
       authorize: (_schedule, action, by) =>
         by.kind === "user" ? Effect.void : Effect.fail(agentRefused(`schedules.${action}`)),
       sees: (_schedule, by) => by.kind === "user",
-      check: () => Effect.succeed(null),
+      check: () => null,
       limitAtCommit: () => null,
     })
   );

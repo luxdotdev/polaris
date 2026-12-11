@@ -45,6 +45,16 @@ export type FiringOutcome =
       readonly detail: string;
     };
 
+/** The Schedule was changed, paused or cancelled, or stopped being due, before the firing's commit. */
+export interface Stale {
+  readonly kind: "stale";
+}
+
+export const STALE: Stale = { kind: "stale" };
+
+/** What the commit that starts or queues the Turn finds: an outcome that stops it, stale, or null. */
+export type Recheck = (model: ReadModel) => FiringOutcome | Stale | null;
+
 const failed = (reason: ScheduleFailureReason, detail: string): FiringOutcome => ({
   kind: "failed",
   reason,
@@ -172,13 +182,24 @@ const turnIds = (model: ReadModel, sessionId: SessionId) =>
 const startedTurn = (before: ReadonlySet<TurnId>, model: ReadModel, sessionId: SessionId) =>
   model.sessions.get(sessionId)?.turns.find((turn) => !before.has(turn.id))?.id ?? null;
 
-/** Sends the firing through the Engine as the Schedule: a new session, or a Turn into the creator's. */
+/**
+ * Sends the firing through the Engine as the Schedule: a new session, or a Turn into the
+ * creator's. `recheck` runs inside the Engine's commit, so what it reads can't change before it.
+ */
 export const dispatchFiring = (
   dispatch: Dispatch,
   readModel: Effect.Effect<ReadModel>,
-  firing: Firing
-): Effect.Effect<FiringOutcome> => {
+  firing: Firing,
+  recheck: Recheck
+): Effect.Effect<FiringOutcome | Stale> => {
   const { schedule } = firing;
+  let stopped: FiringOutcome | Stale | null = null;
+
+  const admit = (model: ReadModel) => {
+    stopped = recheck(model);
+
+    return stopped === null ? null : `Schedule ${schedule.shortId} no longer fires now.`;
+  };
 
   const [sessionId, command] = Match.valueTags(schedule.target, {
     NewSession: ({ start }) => [sessionIdOf(firing), startCommand(firing, start)] as const,
@@ -196,6 +217,7 @@ export const dispatchFiring = (
         scheduledFor: iso(firing.scheduledFor),
       }),
       starter: Starter.cases.Schedule.make({ scheduleId: schedule.id }),
+      admit,
     });
 
     return {
@@ -203,7 +225,7 @@ export const dispatchFiring = (
       sessionId,
       turnId: startedTurn(before, yield* readModel, sessionId),
     } satisfies FiringOutcome;
-  }).pipe(Effect.catch((error) => Effect.succeed(failed("start", error.message))));
+  }).pipe(Effect.catch((error) => Effect.succeed(stopped ?? failed("start", error.message))));
 };
 
 /**

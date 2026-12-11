@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   Command,
   type CommandId,
+  type Schedule,
   ScheduleAuthority,
   type ScheduleCreateInput,
   ScheduleId,
@@ -29,6 +30,7 @@ import {
 } from "../engine/testing.ts";
 import { HarnessEvent } from "../harness/HarnessDriver.ts";
 import { EventStore } from "../store/EventStore.ts";
+import type { ReadModel } from "../store/model.ts";
 import { type Actor, userActor } from "../transport/actor.ts";
 import { SchedulesLive } from "./live.ts";
 import { type FireRefusal, ScheduleAuthorityPolicy } from "./policy.ts";
@@ -41,7 +43,9 @@ export const testClock = () =>
   Effect.runSync(TestClock.make().pipe(Effect.provideService(Scope.Scope, Scope.makeUnsafe())));
 
 /** Agents allowed as the default policy's user is, and a fire-time check the test sets. */
-export const permissivePolicy = (check: () => FireRefusal | null = () => null) =>
+export const permissivePolicy = (
+  check: (schedule: Schedule, model: ReadModel) => FireRefusal | null = () => null
+) =>
   Layer.succeed(
     ScheduleAuthorityPolicy,
     ScheduleAuthorityPolicy.of({
@@ -65,7 +69,7 @@ export const permissivePolicy = (check: () => FireRefusal | null = () => null) =
         ),
       authorize: () => Effect.void,
       sees: () => true,
-      check: () => Effect.succeed(check()),
+      check,
       limitAtCommit: () => null,
     })
   );

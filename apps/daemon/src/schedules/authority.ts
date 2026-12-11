@@ -246,7 +246,21 @@ const creatorOf = (model: ReadModel, schedule: Schedule) => {
   return model.sessions.get(id)?.session;
 };
 
+/** The own session's permission mode, when it was widened past the one the Schedule froze. */
+export const widenedModeRefusal = (
+  model: ReadModel,
+  sessionId: SessionId,
+  frozen: PermissionMode
+): string | null => {
+  const mode = model.sessions.get(sessionId)?.session.permissionMode;
+
+  return mode !== undefined && modeRank(mode) > modeRank(frozen)
+    ? `This session's permission mode was widened to ${mode} since the Schedule was made in ${frozen}.`
+    : null;
+};
+
 const targetBeyondRefusal = (
+  model: ReadModel,
   schedule: Schedule,
   authority: Extract<ScheduleAuthority, { _tag: "Agent" }>
 ) => {
@@ -254,7 +268,7 @@ const targetBeyondRefusal = (
 
   if (Predicate.isTagged(target, "OwnSession"))
     return target.sessionId === schedule.chain[0]
-      ? null
+      ? widenedModeRefusal(model, target.sessionId, authority.permissionMode)
       : "This Schedule's target is not the session that made it.";
 
   if (!authority.grant.includes("start"))
@@ -289,7 +303,7 @@ export const scheduleAuthorityRefusal = (model: ReadModel, schedule: Schedule): 
   if (revoked !== undefined)
     return `The ${revoked} Grant this Schedule was made under was revoked.`;
 
-  return targetBeyondRefusal(schedule, authority);
+  return targetBeyondRefusal(model, schedule, authority);
 };
 
 /** A Schedule is a Starter: the sessions it started that are still running, against the start limit. */
@@ -450,7 +464,7 @@ export const scheduleAuthorityOf = (deps: ScheduleAuthorityDeps) => {
     admit,
     authorize,
     sees: (schedule: Schedule, by: Actor, model: ReadModel) => scheduleVisible(model, schedule, by),
-    check: (schedule: Schedule, model: ReadModel) => Effect.succeed(fireRefusal(model, schedule)),
+    check: (schedule: Schedule, model: ReadModel) => fireRefusal(model, schedule),
     /** Inside the commit: a create or resume that would pass the limit writes nothing. */
     limitAtCommit: (
       model: ReadModel,
