@@ -23,14 +23,14 @@ const COPY: Readonly<Record<Away, (host: string) => { title: string; fact: strin
   }),
 };
 
-/** The Host's state while it is away; null while connected. */
-export const useHostAway = (hostKey: string): { state: Away; host: string } | null => {
-  const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
-  const state = host?.status.state;
+/** "Mac Studio is offline": the panel's title, and the sidebar's line for what isn't read yet. */
+export const awayTitle = (state: Away, host: string) => COPY[state](host).title;
 
-  return host === undefined || state === undefined || state === "connected"
-    ? null
-    : { state, host: host.label };
+/** The Host's Connection State (undefined before it is known) and its name. */
+export const useHostFacts = (hostKey: string) => {
+  const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
+
+  return { state: host?.status.state, label: host?.label ?? "this host" };
 };
 
 export const HostAway = ({ state, host }: { readonly state: Away; readonly host: string }) => {
