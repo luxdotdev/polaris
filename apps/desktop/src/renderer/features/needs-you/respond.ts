@@ -44,21 +44,38 @@ export interface ApprovalTarget {
   readonly request: ApprovalRequest;
 }
 
+const reachesHost = async (
+  hostKey: string,
+  request: ApprovalRequest,
+  decision: ApprovalDecision
+) => {
+  try {
+    return await respond({
+      hostKey,
+      sessionId: request.sessionId,
+      requestId: request.id,
+      decision,
+    });
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Answers `request` on its own session (a Polaris Subagent's, when its parent shows it),
- * recording a Data Source Approval's decision for every view of it.
+ * recording a Data Source Approval's decision for every view of it. Sends nothing, and is false,
+ * while that request's answer is in flight or taken; `auto` is an answer sent for the user.
  */
-export const decide = async ({ hostKey, request }: ApprovalTarget, decision: ApprovalDecision) => {
+export const decide = async (
+  { hostKey, request }: ApprovalTarget,
+  decision: ApprovalDecision,
+  auto = false
+) => {
   const key = hostApprovalKey(hostKey, request);
 
-  noteDecision(key, request, decision);
+  if (!noteDecision(key, request, decision, auto)) return false;
 
-  const sent = await respond({
-    hostKey,
-    sessionId: request.sessionId,
-    requestId: request.id,
-    decision,
-  });
+  const sent = await reachesHost(hostKey, request, decision);
 
   if (sent) noteGrant(hostKey, request, decision);
   else forgetDecision(key);

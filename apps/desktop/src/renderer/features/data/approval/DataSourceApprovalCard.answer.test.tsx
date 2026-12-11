@@ -8,6 +8,7 @@ import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing
 import { standInBridge } from "../../bridge.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
+import { deny } from "../../needs-you/respond.ts";
 import { clearApprovalAnswers } from "./decide.ts";
 import { dataSourceTarget } from "./model.ts";
 
@@ -153,4 +154,34 @@ test("one answer at a time: a second view's Approve while one is in flight sends
   ]);
   await release(true);
   await waitFor(() => expect(sentCount()).toBe(1));
+});
+
+test("the inbox's Deny while the card's Approve is in flight sends nothing, and the card shows what the Host took", async () => {
+  const release = holdDispatch();
+  const request = fresh();
+
+  render(card(request));
+  fireEvent.click(screen.getByTestId("data-approval-approve"));
+
+  const inbox = deny({ hostKey: "local", sessionId: request.sessionId, request });
+
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(sentCount()).toBe(1);
+  await release(true);
+  expect(await inbox).toBe(false);
+  await waitFor(() => expect(line()).toBe("Approved. Agents can read it now."));
+});
+
+test("a dispatch that throws opens the card again, saying it didn't go through", async () => {
+  bridge.answer("dispatch", () => Promise.reject(new Error("the bridge closed")));
+
+  render(card(fresh()));
+  fireEvent.click(screen.getByTestId("data-approval-approve"));
+
+  await waitFor(() =>
+    expect(screen.getByTestId("data-approval-problem").textContent).toBe(
+      "Couldn't approve it. Try again."
+    )
+  );
+  expect(screen.queryByTestId("data-approval-approve")).not.toBeNull();
 });

@@ -143,24 +143,29 @@ export const sourceForTarget = (
   target: DataSourceTarget
 ): DataSource | undefined => sources.find((s) => sameTarget(target, s));
 
-/** Records a decision being sent, so every view of the request shows it at once. */
-export const noteDecision = (key: string, request: ApprovalRequest, decision: ApprovalDecision) => {
-  if (!hasCard(request)) return;
+/**
+ * Records a decision being sent, so every view of the request shows it at once. False for a Data
+ * Source Approval whose answer is in flight, taken, or refused when sent for the user: send nothing.
+ */
+export const noteDecision = (
+  key: string,
+  request: ApprovalRequest,
+  decision: ApprovalDecision,
+  auto = false
+) => {
+  if (!hasCard(request)) return true;
   const answer: Answer = Predicate.isTagged(decision, "Allow") ? "approved" : "denied";
 
-  // From the inbox or a notification: the card shows it sending; a no-op while one is in flight.
-  if (dataSourceTarget(request) !== null)
-    approvalAnswers.send(key, { type: "send", answer, auto: false });
+  if (
+    dataSourceTarget(request) !== null &&
+    !approvalAnswers.send(key, { type: "send", answer, auto })
+  )
+    return false;
 
   decisionStore.setState((s) => ({ ...s, decided: { ...s.decided, [key]: answer } }));
-};
 
-/**
- * Starts the card's answer for `key`: false while one is in flight, once the Host took one, or
- * for an answer sent for the user after one was refused. Only then may the caller send it.
- */
-export const startAnswer = (key: string, answer: Answer, auto: boolean) =>
-  approvalAnswers.send(key, { type: "send", answer, auto });
+  return true;
+};
 
 /** After the Host accepted an answer: an Approve's other requests it covers are answered too. */
 export const noteGrant = (
@@ -189,12 +194,20 @@ export const forgetDecision = (key: string) => {
   });
 };
 
-/** Requests no longer pending: their answers go with them. */
+/** Requests no longer pending: their answers go with them, once none is in flight. */
 export const forgetAnswersExcept = (pending: ReadonlySet<string>) =>
-  approvalAnswers.forgetWhere((key) => !pending.has(key));
+  approvalAnswers.forgetWhere(
+    (key) => !pending.has(key) && approvalAnswers.get(key).value !== "sending"
+  );
 
 /** A test's teardown. */
 export const clearApprovalAnswers = () => approvalAnswers.clear();
+
+/** A test's teardown: every answer, scope, decision and grant this device holds. */
+export const clearDecisions = () => {
+  approvalAnswers.clear();
+  decisionStore.setState({ scopes: {}, originScopes: {}, decided: {}, grants: [] });
+};
 
 export interface PendingOn {
   readonly sessionId: SessionId;

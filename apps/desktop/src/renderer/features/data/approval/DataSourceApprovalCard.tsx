@@ -10,13 +10,12 @@ import { useShownApproval } from "../../../shell/approvalInView.ts";
 import { decide as send } from "../../needs-you/respond.ts";
 import { ApprovalFrame, ApprovalNote, ApprovalScope, ApprovalWell } from "./ApprovalAnatomy.tsx";
 import {
-  type Answer,
   approvalCardInput,
   approvalCardViewOf,
   ApprovalCardView,
   useApprovalAnswer,
 } from "./answer.ts";
-import { setApprovalScope, startAnswer, useApprovalScope } from "./decide.ts";
+import { setApprovalScope, useApprovalScope } from "./decide.ts";
 import {
   approvalBody,
   approvalTitle,
@@ -56,16 +55,19 @@ export const DataSourceApprovalCard = ({
   const view = approvalCardViewOf(approvalCardInput(snapshot, alreadyApproved));
   const open = snapshot.value === "open";
 
-  const decide = (answer: Answer, decision: ApprovalDecision) => {
-    if (startAnswer(key, answer, false))
-      void send({ hostKey, sessionId: request.sessionId, request }, decision);
-  };
+  // `send` starts the request's one answer, or sends nothing while one is in flight or taken.
+  const decide = (decision: ApprovalDecision) =>
+    void send({ hostKey, sessionId: request.sessionId, request }, decision);
 
   // Approved already, the request only holds the agent up: answering it lets it go on, once.
   useEffect(() => {
-    if (alreadyApproved && open && startAnswer(key, "approved", true))
-      void send({ hostKey, sessionId: request.sessionId, request }, approveDecision("target"));
-  }, [alreadyApproved, open, hostKey, key, request]);
+    if (alreadyApproved && open)
+      void send(
+        { hostKey, sessionId: request.sessionId, request },
+        approveDecision("target"),
+        true
+      );
+  }, [alreadyApproved, open, hostKey, request]);
 
   const { settled, problem } = ApprovalCardView.$match(view, {
     Asking: ({ problem: p }) => ({ settled: null, problem: p }),
@@ -82,8 +84,8 @@ export const DataSourceApprovalCard = ({
       remembered={rememberedOn(hostLabel)}
       settled={settled}
       problem={problem}
-      onDeny={() => decide("denied", denyDecision())}
-      onApprove={() => decide("approved", approveDecision(scope))}
+      onDeny={() => decide(denyDecision())}
+      onApprove={() => decide(approveDecision(scope))}
     >
       <ApprovalWell rows={targetRows(target)} testId="data-approval-target" />
       <ApprovalScope
