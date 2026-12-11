@@ -8,7 +8,7 @@ import {
 } from "../../../../shared/predictionPlacement.ts";
 import { installFakeBridge, type FakeBridge } from "../../../test/bridge.testing.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
-import { predictionStore } from "../../editor/prediction/store.ts";
+import { predictionStore, resetPredictionStore } from "../../editor/prediction/store.ts";
 import { ClearHistoryRow, EditPredictionRows } from "./EditPredictionRows.tsx";
 
 const host = (key: string, kind: HostView["kind"]): HostView => {
@@ -30,6 +30,7 @@ beforeEach(() => {
     value: predictionPreferenceView(input.preferences),
   }));
   fake.answerOk("prediction.enabled.set", { enabled: true, configured: true });
+  resetPredictionStore();
   predictionStore.setState({
     loaded: true,
     enabled: true,
@@ -41,7 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  predictionStore.setState({ preferences: {}, loaded: false });
+  resetPredictionStore();
 });
 
 test("Display and Aggressiveness are written to every Host, so each editor reads the same", async () => {

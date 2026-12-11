@@ -58,7 +58,7 @@ export interface PredictionState {
   readonly targets: Readonly<Record<string, PredictionWorkspaceTarget>>;
 }
 
-export const predictionStore = createStore<PredictionState>(() => ({
+const initialPrediction = (): PredictionState => ({
   enabled: false,
   configured: false,
   loaded: false,
@@ -70,7 +70,12 @@ export const predictionStore = createStore<PredictionState>(() => ({
   failures: {},
   managed: {},
   targets: {},
-}));
+});
+
+export const predictionStore = createStore<PredictionState>(initialPrediction);
+
+/** Back to nothing loaded: a test's setup and teardown, so no test reads another's state. */
+export const resetPredictionStore = () => predictionStore.setState(initialPrediction(), true);
 
 export const usePrediction = <A>(select: (state: PredictionState) => A): A =>
   useStore(predictionStore, select);

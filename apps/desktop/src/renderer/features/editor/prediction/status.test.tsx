@@ -13,7 +13,7 @@ import { standInBridge } from "../../bridge.ts";
 import { INSPECTION } from "./card/fixtures.ts";
 import { clearCompletionCards } from "./card/machine.ts";
 import { PredictionStatus } from "./Status.tsx";
-import { predictionStore } from "./store.ts";
+import { predictionStore, resetPredictionStore } from "./store.ts";
 
 beforeAll(() => {
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
@@ -21,9 +21,8 @@ beforeAll(() => {
 
 const HOST = "pi";
 
-const initial = predictionStore.getState();
-
 beforeEach(() => {
+  resetPredictionStore();
   const bridge = installFakeBridge();
 
   bridge.answerOk("prediction.server", { kind: "lm-studio", actions: [], outcome: null });
@@ -33,7 +32,7 @@ afterEach(() => {
   cleanup();
   clearCompletionCards();
   standInBridge(null);
-  predictionStore.setState(initial, true);
+  resetPredictionStore();
 });
 
 const ready = () =>
