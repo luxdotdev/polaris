@@ -149,6 +149,15 @@ describe("the worker header's action", () => {
     });
   });
 
+  test("an Attempt reads Working exactly when it works, and nothing exactly when it has settled", () => {
+    forEveryCombination(DOMAINS, (input) => {
+      const view = viewOf(input);
+
+      expect(WorkerActionView.$is("Working")(view)).toBe(input.kind === "working");
+      expect(WorkerActionView.$is("Settled")(view)).toBe(input.kind === "settled");
+    });
+  });
+
   test("Approve can be pressed exactly when nothing is in flight and the head shown is neither approved nor amended", () => {
     forEveryCombination(DOMAINS, (input) => {
       const view = viewOf(input);

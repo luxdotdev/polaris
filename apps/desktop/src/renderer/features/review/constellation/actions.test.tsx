@@ -44,6 +44,7 @@ const done = {
 let bridge: FakeBridge;
 
 beforeEach(() => {
+  claimReviews.clear();
   installConstellationClient(ipcConstellationClient);
   bridge = installFakeBridge();
   bridge.answerOk("constellation.review", done);

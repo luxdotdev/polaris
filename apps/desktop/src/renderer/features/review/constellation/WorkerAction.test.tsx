@@ -99,6 +99,7 @@ let h: Harness;
 let held: Array<(answer: Answer) => void>;
 
 beforeEach(() => {
+  claimReviews.clear();
   installConstellationClient(ipcConstellationClient);
   h = setUp();
   held = [];
@@ -115,16 +116,20 @@ afterEach(() => {
 });
 
 /** The Attempt as the Lead's Host reports it now; `amend` stands in for a later fold. */
-const live = createStore<{ readonly attempt: AttemptData }>(() => ({ attempt: B1 }));
+const live = createStore<{ readonly attempt: AttemptData; readonly shown: boolean }>(() => ({
+  attempt: B1,
+  shown: true,
+}));
 
 const Live = () => {
   const current = useStore(live, (s) => s.attempt);
+  const shown = useStore(live, (s) => s.shown);
 
-  return <WorkerPrimary subject={SUBJECT} worker={workerOf(current)} />;
+  return shown ? <WorkerPrimary subject={SUBJECT} worker={workerOf(current)} /> : null;
 };
 
 const show = async (first: AttemptData) => {
-  live.setState({ attempt: first });
+  live.setState({ attempt: first, shown: true });
   await mount(
     h.app,
     <>
@@ -219,4 +224,56 @@ test("the refusal toast's Approve does nothing once the Claim was amended", asyn
   await answer(LANDED);
 
   expect(reviews().map((r) => r.action._tag)).toEqual(["Accept"]);
+});
+
+const refuseMerge = async () => {
+  act(() => {
+    fireEvent.pointerDown(screen.getByLabelText("More review options"), {
+      button: 0,
+      pointerType: "mouse",
+    });
+  });
+  act(() => {
+    fireEvent.click(screen.getByTestId("worker-merge"));
+  });
+  await answer(REFUSED_MERGE);
+};
+
+test("the refusal toast's Approve sends nothing once the worker's Review has closed", async () => {
+  await show(B1);
+  await refuseMerge();
+
+  act(() => {
+    live.setState({ shown: false });
+  });
+
+  const toast = (await screen.findByText("Couldn't accept B1")).closest("li");
+
+  act(() => {
+    if (toast !== null) fireEvent.click(within(toast).getByRole("button", { name: "Approve" }));
+  });
+  await answer(LANDED);
+
+  expect(reviews().map((r) => r.action._tag)).toEqual(["Accept"]);
+});
+
+test("a working Attempt says Working and offers no review action; a settled one shows neither", async () => {
+  const rerender = await show(asPlain(attempt({ taskId: "B1", state: "working", minutes: 5 })));
+
+  expect(screen.getByTestId("worker-state").textContent).toBe("Working");
+  expect(screen.queryByTestId("worker-review-action")).toBeNull();
+
+  rerender(asPlain(attempt({ taskId: "B1", state: "accepted", minutes: 50, claim: b1Claim })));
+
+  expect(screen.queryByTestId("worker-state")).toBeNull();
+  expect(screen.queryByTestId("worker-review-action")).toBeNull();
+});
+
+test("an Attempt that claims while its Review is open offers Approve on the new Claim, not an amendment", async () => {
+  const rerender = await show(asPlain(attempt({ taskId: "B1", state: "working", minutes: 5 })));
+
+  rerender(B1);
+
+  expect(screen.queryByTestId("worker-claim-amended")).toBeNull();
+  expect(approveButton().hasAttribute("disabled")).toBe(false);
 });

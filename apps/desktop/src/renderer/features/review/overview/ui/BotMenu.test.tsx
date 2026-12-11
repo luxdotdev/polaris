@@ -1,6 +1,6 @@
 import "../../../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Toaster } from "@polaris/ui";
+import { dismissToast, Toaster } from "@polaris/ui";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { installFakeBridge } from "../../../../test/bridge.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
@@ -50,6 +50,9 @@ afterEach(() => {
   clearBotCommands();
   poster.current = real;
   standInBridge(null);
+
+  // Sonner keeps toasts across files and numbers them from 1: none of ours may greet the next file.
+  for (let id = 1; id <= 500; id++) dismissToast(id);
 });
 
 let bots = 0;
