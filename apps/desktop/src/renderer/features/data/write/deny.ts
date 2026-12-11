@@ -32,3 +32,12 @@ export const setDenyDraft = (requestId: string, draft: string) =>
 /** Deny asked outside the card: its field opens and takes focus wherever the card shows. */
 export const askDenyReason = (requestId: string) =>
   patch(requestId, (s) => ({ ...s, open: true, asked: s.asked + 1 }));
+
+/** The request was answered (here or elsewhere): its field closes and its draft goes. */
+export const forgetDeny = (requestId: string) =>
+  denyStore.setState((s) => {
+    if (!(requestId in s)) return s;
+    const { [requestId]: _gone, ...rest } = s;
+
+    return rest;
+  }, true);
