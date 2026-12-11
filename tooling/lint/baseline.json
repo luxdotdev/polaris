@@ -1044,9 +1044,6 @@
     "apps/desktop/src/renderer/features/review/data/useReviewDiff.ts": {
       "react/set-state-in-effect": 1
     },
-    "apps/desktop/src/renderer/features/review/merge/data/reviewers.ts": {
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/review/merge/ui/MergePanel.tsx": {
       "jsx-a11y/no-static-element-interactions": 1
     },
