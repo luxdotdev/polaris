@@ -54,7 +54,14 @@ const Menu = ({ scene }: { readonly scene: string }) => {
           actionOpensMenu={false}
           onAction={noop}
         />
-        <CheckoutMenu model={model} pull={PULL} asking={scene === "menu-discard"} onDone={noop} />
+        <CheckoutMenu
+          model={model}
+          pull={PULL}
+          asking={scene === "menu-discard"}
+          onAsk={noop}
+          onKeep={noop}
+          onDone={noop}
+        />
       </Popover>
     </main>
   );

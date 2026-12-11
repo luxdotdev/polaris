@@ -15,7 +15,14 @@ import { checkoutInputOf, checkoutViewOf } from "../model/checkoutView.ts";
 import { checkoutsOf } from "../data/source.ts";
 import type { Held } from "./actions.ts";
 import { type CloneState, type CloneTarget, forgetClone, useClone } from "./clone.ts";
-import { chipView, type ChipView, type HostFacts } from "./model/chip.ts";
+import {
+  type ChipInput,
+  chipView,
+  type ChipView,
+  type HostFacts,
+  runRowOf,
+  type RunRow,
+} from "./model/chip.ts";
 import {
   type HostChoice,
   hostChoices,
@@ -55,6 +62,8 @@ const hostFacts = (h: HostView): HostFacts => ({
 
 export interface CheckoutModel {
   readonly view: ChipView;
+  /** The menu's Run row, from the same input as `view`. */
+  readonly runRow: RunRow;
   /** The checkout the chip speaks for; null with none. */
   readonly held: Held | null;
   readonly choices: ReadonlyArray<HostChoice>;
@@ -125,6 +134,14 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
     [chosen, host?.label]
   );
 
+  // A checkout whose Host left the Hosts list reads as away, never as no checkout (08-5).
+  const facts: HostFacts | null =
+    chosen === null
+      ? null
+      : host === undefined
+        ? { label: chosen.hostKey, state: "missing", since: 0 }
+        : hostFacts(host);
+
   const command = useRunCommand(held);
   const run = useRun(held);
   const newCommits = useNewCommits(held, pull);
@@ -143,9 +160,10 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
   const labelOf = (key: string | undefined) =>
     key === undefined ? null : (hosts.find((h) => h.key === key)?.label ?? key);
 
-  const view = chipView({
+  const input: ChipInput = {
     checkout: chosen?.checkout ?? null,
-    host: host === undefined ? null : hostFacts(host),
+    host: facts,
+    canCheckOut: detail !== null,
     places: places.length,
     firstConnected: labelOf(nextPlace?.hostKey),
     noCheckout: checkoutViewOf(
@@ -161,7 +179,7 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
     labelOf: (key) => labelOf(key) ?? key,
     removed,
     now,
-    command: command.kind === "found" ? command.command : null,
+    command,
     run,
     fetchingCommits: held?.checkout.head === null ? (newCommits?.total ?? null) : null,
     newCommits:
@@ -169,7 +187,9 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
         ? null
         : { total: newCommits.total, rewritten: newCommits.status === "diverged" },
     clone,
-  });
+  };
+
+  const view = chipView(input);
 
   const choices = hostChoices({
     places,
@@ -177,18 +197,20 @@ export const useCheckout = (pull: OpenPull): CheckoutModel => {
     workspaceName: (p) => models[p.hostKey]?.workspaces.get(p.workspaceId)?.name ?? null,
     lastHostKey,
     currentHostKey: chosen?.hostKey ?? null,
+    canCheckOut: input.canCheckOut,
   });
 
   useReportHead(held, detail);
   useRefreshOnHead(pull, held?.checkout.head ?? null);
 
-  // Once a cloned folder is a Workspace that holds the repository, the clone is done.
+  // Once a Workspace holds the repository, a clone that is done or failed is forgotten (08-8).
   useEffect(() => {
-    if (clone !== null && clone.status === "added" && places.length > 0) forgetClone(pull);
+    if (clone !== null && places.length > 0) forgetClone(pull);
   }, [clone, places.length, pull]);
 
   return {
     view,
+    runRow: runRowOf(input),
     held,
     choices,
     detail,
