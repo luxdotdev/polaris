@@ -92,7 +92,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
   const card = useId();
   const staging = useSyncExternalStore(stagings.subscribe, () => stagings.get(card));
   const content = useRef<HTMLDivElement>(null);
-  const models = useHarnessModels(hostKey, harness);
+  const live = useHarnessModels(hostKey, harness);
+  // The picker keeps its last good list through a failed refresh (06-11).
+  const models = live.entry?.last ?? live;
   const { options } = useAvailability(hostKey);
   const host = useHost(hostKey);
   const name = harnessHue(harness).name;
@@ -222,9 +224,9 @@ export const HarnessChip = (props: HarnessChipProps) => {
               access={models.access}
               filter={filterable ? { value: filter, onChange: setModelFilter } : undefined}
               note={props.modelNote}
-              view={modelsViewOf({ blocked: props.modelBlocked, entry: models.entry })}
+              view={modelsViewOf({ blocked: props.modelBlocked, entry: live.entry })}
               onPick={stageModel}
-              onRefresh={models.refresh}
+              onRefresh={live.refresh}
               onOtherHarnesses={() => {
                 onOpenChange(false);
                 setSheet(true);

@@ -48,23 +48,20 @@ export interface ListingEntry {
   readonly error: string | null;
   /** A request is out (the first ask, an ask again after a failure, or a refresh). */
   readonly asking: boolean;
+  /** The newest answer, good or failed: what readers outside the picker have always seen. */
+  readonly latest: ModelsState | null;
 }
 
 /** Each listing per Host and Harness; a refresh replaces its answer for everyone reading it. */
 export const listings = createStore<Readonly<Record<string, ListingEntry>>>(() => ({}));
 
-/** The entry as the fields callers have always read: the last good answer, else none yet. */
-export const modelsStateOf = (entry: ListingEntry | undefined): ModelsState => {
-  if (entry?.last != null) return entry.last;
-
-  return entry === undefined || entry.asking || entry.error === null
-    ? NO_MODELS
-    : { ...NO_MODELS, error: entry.error, loading: false };
-};
+/** The entry as the fields callers have always read: the newest answer, else none yet. */
+export const modelsStateOf = (entry: ListingEntry | undefined): ModelsState =>
+  entry?.latest ?? NO_MODELS;
 
 const setEntry = (key: string, patch: (entry: ListingEntry) => ListingEntry) =>
   listings.setState((s) => ({
-    [key]: patch(s[key] ?? { last: null, error: null, asking: false }),
+    [key]: patch(s[key] ?? { last: null, error: null, asking: false, latest: null }),
   }));
 
 /** The latest request per Host and Harness, answered or not. */
@@ -97,8 +94,8 @@ export const fetchModels = (hostKey: string, harness: HarnessKind, refresh: bool
     if (requests.get(key) !== request) return;
     setEntry(key, (entry) =>
       state.error === null
-        ? { last: state, error: null, asking: false }
-        : { last: entry.last, error: state.error, asking: false }
+        ? { last: state, error: null, asking: false, latest: state }
+        : { last: entry.last, error: state.error, asking: false, latest: state }
     );
 
     // A failure is asked again the next time a picker opens or a Model is sent.
