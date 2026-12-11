@@ -224,6 +224,19 @@ export type DismissedBy = Data.TaggedEnum<{
 
 export const DismissedBy = Data.taggedEnum<DismissedBy>();
 
+/**
+ * The last time a Lead dismissed the record (ADR 0146), kept on it after the user reopens it
+ * and through a merge, so a report can still name the Lead, the reason and the note.
+ */
+export class LeadDismissalRecord extends Schema.Class<LeadDismissalRecord>("LeadDismissalRecord")({
+  dismissal: LeadDismissal,
+  reason: DismissalReason,
+  note: Schema.String,
+  at: Timestamp,
+  /** When the user reopened it; null while it stands. */
+  reopenedAt: Schema.NullOr(Timestamp),
+}) {}
+
 /** The Lead's stamp wins over the stand-in `by`; then the import's. */
 export const dismissedBy = (dismissal: Dismissal): DismissedBy => {
   if (dismissal.lead !== null) return DismissedBy.Lead({ lead: dismissal.lead });
@@ -263,8 +276,18 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
   dismissal: Schema.NullOr(Dismissal),
   /** An agent's open proposal to dismiss; cleared when the user dismisses or reopens. */
   proposedDismissal: Schema.NullOr(DismissalProposal),
-  /** The user reopened it once: from then on only the user dismisses it (ADR 0146). */
+  /**
+   * The user reopened it once: from then on only the user dismisses it (ADR 0146). A merge
+   * keeps it: the record merged into is locked when either was.
+   */
   reopenedByUser: Schema.optionalKey(Schema.Boolean),
+  /** Set by a Lead's dismissal and kept from then on; a merge keeps `into`'s, else `from`'s. */
+  lastLeadDismissal: Schema.optionalKey(LeadDismissalRecord),
+  /**
+   * Only on a `vulnerabilities.read` answer whose request gave `checkout`: where the record
+   * lives, for dismiss and reopen. Never in an event, a list or a feed item.
+   */
+  placement: Schema.optionalKey(VulnerabilityPlacement),
   /** What a later record is matched against: its own, and those of the records merged into it. */
   fingerprints: Schema.Array(Schema.String),
   /** Every Sweep that found it, oldest first; a Sweep finding it twice is credited once. */
@@ -626,11 +649,12 @@ export const VulnerabilityFeedItem = Schema.TaggedUnion({
   Snapshot: {
     list: VulnerabilityList,
     /**
-     * Set when the snapshot comes in several items, each within the list budget (ADR 0146):
-     * part 0 replaces what the Client holds, later parts add to it. Only with `checkout`.
+     * Set when the snapshot comes in several items (ADR 0146): part 0 replaces what the Client
+     * holds, later parts add to it. Each item, with its placements and `books`, stays within
+     * `VULNERABILITY_ITEM_BUDGET_BYTES`. Only with `checkout`.
      */
     part: Schema.optionalKey(SnapshotPart),
-    /** The Workspace's books, on part 0 of a watch that gave `checkout`. */
+    /** The listing's first page, on part 0 of a watch that gave `checkout`. */
     books: Schema.optionalKey(VulnerabilityBooks),
   },
   Changed: {
@@ -638,7 +662,7 @@ export const VulnerabilityFeedItem = Schema.TaggedUnion({
     sweeps: Schema.Array(Sweep),
     /** The changed records' placements, on a watch that gave `checkout`. */
     placements: Schema.optionalKey(Schema.Array(VulnerabilityPlacement)),
-    /** The listing again when a book appeared, changed state or changed its counts. */
+    /** The books and Loops that appeared or changed state or counts: a delta, never the listing. */
     books: Schema.optionalKey(VulnerabilityBooks),
   },
 });
@@ -664,9 +688,9 @@ const Change = { commandId: CommandId, ...InWorkspace };
 /** A change to one record, sent to its home book (`VulnerabilityPlacement.home`) as `book`. */
 const ChangeInBook = { ...Change, book: Schema.optionalKey(VulnerabilityBookKey) };
 
-/** The Workspace's books and Loops with their open counts (ADR 0146). */
+/** The Workspace's books and Loops with their open counts, a page at a time (ADR 0146). */
 export const ListVulnerabilityBooks = Rpc.make("vulnerabilities.books", {
-  payload: { workspaceId: WorkspaceId },
+  payload: { workspaceId: WorkspaceId, cursor: Schema.optionalKey(Schema.String) },
   success: VulnerabilityBooks,
   error: Errors,
 });
