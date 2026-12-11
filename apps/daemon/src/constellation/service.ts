@@ -14,6 +14,7 @@ import {
   type TaskProjection,
   inspecting,
 } from "@polaris/protocol";
+import { leadDismissalsIn } from "./loop/leadDismissals.ts";
 import { Context, Effect, Layer, Option, Predicate, Result } from "effect";
 import { decideConstellation } from "../engine/constellation.ts";
 import type {
@@ -810,6 +811,7 @@ const make = Effect.gen(function* () {
               return needed === null || capabilities.includes(needed);
             }
       ),
+    leadDismissals: (id: ConstellationId) => Effect.map(store.model, leadDismissalsIn(id)),
     /**
      * A Task's Logbook, with its access check. A note goes through `command` as a `Note`: the
      * decider applies the write rule.

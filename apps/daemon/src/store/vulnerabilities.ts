@@ -3,9 +3,11 @@
  * from its Vulnerability events. The decider in `../vulnerabilities/` validates against it.
  */
 import {
+  type Dismissal,
   type DomainEvent,
   type EvidenceAttachment,
   higherSeverity,
+  LeadDismissalRecord,
   highestSeverity,
   recordNumber,
   reopensFixed,
@@ -125,6 +127,38 @@ export const checkoutFields = ({
   return checkout;
 };
 
+/** ADR 0146: the last Lead dismissal, kept after a reopen; absent until a Lead dismisses it. */
+const lastLeadField = (last: LeadDismissalRecord | undefined) =>
+  last === undefined ? {} : { lastLeadDismissal: last };
+
+/** A Lead dismissal the record kept, marked reopened `at` unless it already was. */
+const reopenedLead = (last: LeadDismissalRecord | undefined, at: string) =>
+  last === undefined || last.reopenedAt !== null
+    ? lastLeadField(last)
+    : lastLeadField(
+        new LeadDismissalRecord({
+          dismissal: last.dismissal,
+          reason: last.reason,
+          note: last.note,
+          at: last.at,
+          reopenedAt: at,
+        })
+      );
+
+/** What a dismissal leaves on the record: the Lead's is kept for the reports (ADR 0146). */
+const leadRecordOf = (dismissal: Dismissal) =>
+  dismissal.lead === null
+    ? {}
+    : lastLeadField(
+        new LeadDismissalRecord({
+          dismissal: dismissal.lead,
+          reason: dismissal.reason,
+          note: dismissal.note ?? "",
+          at: dismissal.at,
+          reopenedAt: null,
+        })
+      );
+
 /** ADR 0146: set for good by the user's first reopen; absent, never false, otherwise. */
 const userReopenedField = (reopened: boolean) => (reopened ? { reopenedByUser: true } : {});
 
@@ -145,6 +179,7 @@ export const patchVulnerability = (v: Vulnerability, patch: VulnerabilityPatch):
     dismissal: v.dismissal,
     proposedDismissal: v.proposedDismissal,
     ...userReopenedField(v.reopenedByUser === true),
+    ...lastLeadField(v.lastLeadDismissal),
     fingerprints: v.fingerprints,
     credits: v.credits,
     fixes: v.fixes,
@@ -441,6 +476,10 @@ const merged = (book: VulnerabilityBook, e: Of<"VulnerabilitiesMerged">, at: str
         from.reopenedByUser === true ||
         (standing.status === "open" && [from, into].some((v) => v.status === "dismissed"))
     ),
+    // The surviving record's own, else the merged one's; reopened if the merge left it Open.
+    ...(standing.status === "open"
+      ? reopenedLead(into.lastLeadDismissal ?? from.lastLeadDismissal, at)
+      : lastLeadField(into.lastLeadDismissal ?? from.lastLeadDismissal)),
     merged: unique([...into.merged, ...from.merged, from.id], String),
     // The decider said whether the merge reopens `into`; else it keeps its status.
     ...standing,
@@ -581,12 +620,14 @@ export const foldVulnerabilityEvent = (
         dismissal: e.dismissal,
         proposedDismissal: null,
         fixedBy: null,
+        ...leadRecordOf(e.dismissal),
       })),
     VulnerabilityReopened: (e) =>
-      changeVulnerability(book, e.vulnerabilityId, at, () => ({
+      changeVulnerability(book, e.vulnerabilityId, at, (v) => ({
         ...reopened,
         proposedDismissal: null,
         reopenedByUser: true,
+        ...reopenedLead(v.lastLeadDismissal, at),
       })),
     VulnerabilityFixed: (e) => confirmedBy(book, e.vulnerabilityId, e.sweepId, at),
     VulnerabilitiesMerged: (e) => merged(book, e, at),

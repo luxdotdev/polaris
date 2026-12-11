@@ -1,5 +1,10 @@
 /** What a Loop check reads on this Host: the lead branch's checkout and the Vulnerabilities. */
-import { type Constellation, LoopReading, type TaskId } from "@polaris/protocol";
+import {
+  type Constellation,
+  leadDismissalsOf,
+  leadDismissedReading,
+  type TaskId,
+} from "@polaris/protocol";
 import { Effect, Layer } from "effect";
 import { gitText } from "../../git/git.ts";
 import { EventStore } from "../../store/EventStore.ts";
@@ -15,32 +20,16 @@ import {
   sameCheckout,
 } from "../../vulnerabilities/scope.ts";
 import { ConstellationWorktrees } from "../worktrees.ts";
-import {
-  countOpen,
-  type CountReading,
-  leadDismissals,
-  LOOP_CHECK_TIMEOUT_MS,
-  LoopChecks,
-} from "./check.ts";
-import { loopOf } from "./model.ts";
-
-/** What this Loop's readings listed as its Lead's dismissals, newest reading first. */
-const earlierDismissals = (graph: Constellation, taskId: TaskId) =>
-  (loopOf(graph, taskId)?.rounds ?? [])
-    .flatMap(({ reading }) =>
-      reading != null && LoopReading.guards.Count(reading) ? [reading] : []
-    )
-    .at(-1)?.leadDismissed ?? [];
+import { countOpen, type CountReading, LOOP_CHECK_TIMEOUT_MS, LoopChecks } from "./check.ts";
 
 /** The count with every Lead dismissal of the Loop beside it (ADR 0146). */
 const withDismissals = (
   reading: CountReading,
   book: VulnerabilityBook,
-  graph: Constellation,
-  taskId: TaskId
+  graph: Constellation
 ): CountReading => ({
   ...reading,
-  leadDismissed: leadDismissals(listed(book), graph.id, earlierDismissals(graph, taskId)),
+  ...leadDismissedReading(leadDismissalsOf(listed(book), graph.id)),
 });
 
 const source = (model: ReadModel, requested: Constellation, taskId: TaskId) => {
@@ -107,12 +96,11 @@ export const loopChecksLayer = Layer.effect(
                 latest.graph === graph ? basis : loopCountBasis(loopBaseline(latest.graph, taskId))
               ),
               latest.book,
-              latest.graph,
-              taskId
+              latest.graph
             );
           }
 
-          return withDismissals(countOpen(records, of, basis), book, graph, taskId);
+          return withDismissals(countOpen(records, of, basis), book, graph);
         }),
       timeoutMs: LOOP_CHECK_TIMEOUT_MS,
     };

@@ -5,7 +5,11 @@ import {
   Constellation,
   CountSource,
   ExitCondition,
+  LEAD_DISMISSED_MAX,
   LeadActor,
+  type LeadDismissedEntry,
+  leadDismissalsOf,
+  leadDismissedReading,
   Loop,
   LoopReading,
   LoopRound,
@@ -17,9 +21,13 @@ import { planned } from "../../engine/constellation.testing.ts";
 import { listed } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import { CODEX, draft, OPUS, Scenario, USER, v } from "../../vulnerabilities/decider.testing.ts";
-import { type LeadDismissedEntry, leadDismissals, LoopChecks, readCount } from "./check.ts";
+import { LoopChecks, readCount } from "./check.ts";
 import { graphData } from "../data.ts";
-import { leadDismissalLines, loopStatusLines } from "./format.ts";
+import {
+  leadDismissalLines,
+  leadDismissedText as leadDismissedTextOf,
+  loopStatusLines,
+} from "./format.ts";
 
 const OURS = ConstellationId.make("c-ours");
 
@@ -57,20 +65,36 @@ const book = () => {
   return s;
 };
 
-test("a reading lists the Lead's dismissals standing now, and carries one the user reopened", () => {
+test("a reopened Lead dismissal is still listed, with its reason and note, after the standing ones", () => {
   const s = book();
-  const first = leadDismissals(listed(s.book), OURS, []);
 
-  expect(first.map((e) => [e.id, e.reason, e.note, e.reopened])).toEqual([
-    [v(1), "Mitigated", "The gateway rate-limits it.", false],
-    [v(2), "Mitigated", "Only the fixture serves it.", false],
+  expect(leadDismissalsOf(listed(s.book), OURS).map((e) => [e.id, e.reopened])).toEqual([
+    [v(2), false],
+    [v(1), false],
   ]);
 
   s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(2) }));
 
-  expect(leadDismissals(listed(s.book), OURS, first).map((e) => [e.id, e.reopened])).toEqual([
-    [v(1), false],
-    [v(2), true],
+  expect(
+    leadDismissalsOf(listed(s.book), OURS).map((e) => [e.id, e.reason, e.note, e.reopened])
+  ).toEqual([
+    [v(1), "mitigated", "The gateway rate-limits it.", false],
+    [v(2), "mitigated", "Only the fixture serves it.", true],
+  ]);
+});
+
+test("a merge carries the merged record's Lead dismissal to a survivor that has none", () => {
+  const s = book();
+
+  s.start(OPUS);
+  s.record(OPUS, draft("Stored XSS in the profile page", "high", "src/ui/profile.ts"));
+  s.finish(OPUS);
+  s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) }));
+  s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(3) }));
+
+  expect(leadDismissalsOf(listed(s.book), OURS).map((e) => [e.id, e.note, e.reopened])).toEqual([
+    [v(2), "Only the fixture serves it.", false],
+    [v(3), "The gateway rate-limits it.", true],
   ]);
 });
 
@@ -84,18 +108,38 @@ test("another Constellation's Lead dismissals, and the user's own, are not this 
   s.send(seatOf(s, ConstellationId.make("c-theirs")), dismiss(1, "Theirs."));
   s.send(USER, dismiss(2, "The user's."));
 
-  expect(leadDismissals(listed(s.book), OURS, [])).toEqual([]);
+  expect(leadDismissalsOf(listed(s.book), OURS)).toEqual([]);
+});
+
+test("a reading over the cap keeps the first entries and the total, and says how many it left out", () => {
+  const many = Array.from({ length: LEAD_DISMISSED_MAX + 2 }, (_, i) => ({
+    id: v(i + 1),
+    severity: "high" as const,
+    reason: "mitigated",
+    note: "x".repeat(600),
+    reopened: false,
+  }));
+
+  const capped = LoopReading.cases.Count.make({
+    count: 0,
+    breakdown: [],
+    summary: null,
+    ...leadDismissedReading(many),
+  });
+
+  expect(capped.leadDismissed).toHaveLength(LEAD_DISMISSED_MAX);
+  expect(leadDismissedTextOf(capped)).toEndWith(" and 2 more.");
 });
 
 const entries: ReadonlyArray<LeadDismissedEntry> = [
   {
     id: v(4),
     severity: "high",
-    reason: "Mitigated",
+    reason: "mitigated",
     note: "Rate-limited\nupstream.",
     reopened: false,
   },
-  { id: v(7), severity: "critical", reason: "False positive", note: "Bound.", reopened: true },
+  { id: v(7), severity: "critical", reason: "false-positive", note: "Bound.", reopened: true },
 ];
 
 const atMedium = CountSource.cases.OpenVulnerabilities.make({ severity: "medium" });
@@ -172,5 +216,8 @@ test("the Loop's status and the Constellation's completion say who dismissed wha
   expect(status).toContain("V-7 (Critical, False positive, reopened by the user, counted again)");
   // A Lead's note is its own text: framed, so it can't open a line of its own.
   expect(status).not.toContain("Rate-limited\nupstream.");
-  expect(leadDismissalLines(graph())).toEqual([expect.stringMatching(/^L: Dismissed by the lead/)]);
+  expect(leadDismissalLines(entries)).toEqual([
+    expect.stringMatching(/^Dismissed by the lead, not the user: V-4 \(High, Mitigated\)/),
+  ]);
+  expect(leadDismissalLines([])).toEqual([]);
 });

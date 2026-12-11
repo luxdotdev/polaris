@@ -3,6 +3,7 @@ import {
   type AnswerAction,
   type Attempt,
   type AttemptId,
+  type LeadDismissedEntry,
   type LoopAction,
   type PlanOperation,
   type ReviewAction,
@@ -176,7 +177,11 @@ export const looped = (result: ConstellationResult, task: TaskId, action: LoopAc
   );
 
 /** `set_state`: the state the Constellation is in now, and what closed with it. */
-export const stated = (result: ConstellationResult, action: SetConstellationStateAction) =>
+export const stated = (
+  result: ConstellationResult,
+  action: SetConstellationStateAction,
+  leadDismissed: ReadonlyArray<LeadDismissedEntry> = []
+) =>
   restated(
     result,
     Match.valueTags(action, {
@@ -185,7 +190,7 @@ export const stated = (result: ConstellationResult, action: SetConstellationStat
       Complete: () =>
         [
           "Completed. plan with start { name } begins the next Constellation.",
-          ...(result.constellation === null ? [] : leadDismissalLines(result.constellation)),
+          ...leadDismissalLines(leadDismissed),
         ].join("\n"),
       Archive: () => "Archived; every worker's tools are closed.",
       HandOver: () =>

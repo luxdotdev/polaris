@@ -1,7 +1,8 @@
 /** A Loop in words (DESIGN.md, Constellation → Loops): its condition, readings and status. */
 import {
-  type Constellation,
+  DISMISSAL_REASON_LABELS,
   ExitCondition,
+  type LeadDismissedEntry,
   type Loop,
   LoopReading,
   type LoopRound,
@@ -82,34 +83,37 @@ const remainingText = (reading: LoopReading | null | undefined) => {
   return ` Still open: ${rows.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
 };
 
-type Dismissed = NonNullable<Extract<LoopReading, { _tag: "Count" }>["leadDismissed"]>[number];
+const reasonLabel = (reason: string) =>
+  Object.entries(DISMISSAL_REASON_LABELS).find(([key]) => key === reason)?.[1] ?? reason;
 
-const dismissedRow = (entry: Dismissed) =>
-  `${entry.id} (${title(entry.severity)}, ${entry.reason}${entry.reopened ? ", reopened by the user, counted again" : ""}): ${frameInline(entry.note)}`;
+const dismissedRow = (entry: LeadDismissedEntry) =>
+  `${entry.id} (${title(entry.severity)}, ${reasonLabel(entry.reason)}${entry.reopened ? ", reopened by the user, counted again" : ""}): ${frameInline(entry.note)}`;
 
-/** The Lead's dismissals a Count reading lists (ADR 0146); "" when it lists none. */
-export const leadDismissedText = (reading: LoopReading | null | undefined) => {
-  if (reading == null || !LoopReading.guards.Count(reading)) return "";
-  const rows = reading.leadDismissed ?? [];
+/** `rows` in words, "" for none; `total` counts any a reading left out. */
+const dismissedText = (rows: ReadonlyArray<LeadDismissedEntry>, total = rows.length) => {
+  if (rows.length === 0) return "";
+  const more = total - rows.length;
 
-  return rows.length === 0
-    ? ""
-    : ` Dismissed by the lead, not the user: ${rows.map(dismissedRow).join("; ")}.`;
+  return ` Dismissed by the lead, not the user: ${rows.map(dismissedRow).join("; ")}${more > 0 ? ` and ${more} more` : ""}.`;
 };
 
-const lastCount = (loop: Loop) =>
-  loop.rounds.findLast((r) => r.reading != null && LoopReading.guards.Count(r.reading))?.reading;
+/** The Lead's dismissals a Count reading lists (ADR 0146); "" when it lists none. */
+export const leadDismissedText = (reading: LoopReading | null | undefined) =>
+  reading == null || !LoopReading.guards.Count(reading)
+    ? ""
+    : dismissedText(reading.leadDismissed ?? [], reading.leadDismissedTotal);
 
 /**
- * Every Lead dismissal across the Constellation's Loops, one line per Loop that has any, for
- * its completion. Built from the Loops' readings, so the Lead's own report cannot leave one out.
+ * The Constellation's completion: every record its Lead dismissed (`leadDismissalsOf` over the
+ * Workspace's rows), so none made outside a count Loop or after its last reading is left out.
  */
-export const leadDismissalLines = (graph: Constellation): ReadonlyArray<string> =>
-  (graph.loops ?? []).flatMap((loop) => {
-    const text = leadDismissedText(lastCount(loop));
+export const leadDismissalLines = (
+  entries: ReadonlyArray<LeadDismissedEntry>
+): ReadonlyArray<string> => {
+  const text = dismissedText(entries);
 
-    return text === "" ? [] : [`${loop.taskId}:${text}`];
-  });
+  return text === "" ? [] : [text.trimStart()];
+};
 
 const roundOf = (loop: Loop, round: number): LoopRound | undefined =>
   loop.rounds.find((r) => r.round === round);

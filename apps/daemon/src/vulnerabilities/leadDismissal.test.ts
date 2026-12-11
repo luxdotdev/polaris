@@ -3,14 +3,21 @@
  * the commit alone binds the caller to a Lead seat, whatever the call says.
  */
 import { describe, expect, test } from "bun:test";
+import { leadDismissalsIn } from "../constellation/loop/leadDismissals.ts";
+import { stated } from "../mcp/tools/outcomes.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   Actor,
   CommandId,
   Constellation,
   ConstellationId,
+  ConstellationResult,
   DomainEvent,
   LeadActor,
   SessionId,
+  SetConstellationStateAction,
   SweepId,
   VULNERABILITY_VIEW_META,
   VulnerabilityId,
@@ -107,11 +114,13 @@ const world = <A>(
     readonly stored: (
       id: VulnerabilityId
     ) => Effect.Effect<ReturnType<typeof resolveVulnerability>, never, EventStore>;
-  }) => Effect.Effect<A, unknown, EventStore | Vulnerabilities>
+  }) => Effect.Effect<A, unknown, EventStore | Vulnerabilities>,
+  at = ":memory:",
+  seed = true
 ) =>
   Effect.runPromise(
     Effect.gen(function* () {
-      yield* seeded;
+      if (seed) yield* seeded;
       const service = yield* Vulnerabilities;
 
       const sessions = {
@@ -144,7 +153,7 @@ const world = <A>(
             )
           ),
       });
-    }).pipe(Effect.provide(layerAt(":memory:")))
+    }).pipe(Effect.provide(layerAt(at)))
   );
 
 const userReopens = (id: VulnerabilityId) =>
@@ -262,6 +271,67 @@ describe("the user's reopen ends the Lead's authority", () => {
       })
     ));
 });
+
+test("the user's reopen still binds the Lead after the Daemon restarts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lead-dismissal-"));
+  const at = join(dir, "state.sqlite");
+
+  try {
+    await world(
+      ({ as }) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => as(LEAD, V1));
+          yield* userReopens(V1);
+        }),
+      at
+    );
+
+    await world(
+      ({ as, stored }) =>
+        Effect.gen(function* () {
+          const v = yield* stored(V1);
+
+          expect(v?.reopenedByUser).toBe(true);
+          expect(v?.lastLeadDismissal).toMatchObject({
+            note: "The driver binds the term.",
+            dismissal: { lead: { sessionId: LEAD } },
+          });
+          expect(v?.lastLeadDismissal?.reopenedAt).not.toBeNull();
+          expect((yield* Effect.promise(() => as(LEAD, V1))).text).toContain("E-USER-REOPENED");
+        }),
+      at,
+      false
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the Constellation's completion lists a Lead dismissal made outside any Loop, reopened or not", () =>
+  world(({ as }) =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => as(LEAD, V1));
+      yield* userReopens(V1);
+
+      const entries = yield* EventStore.use((store) =>
+        Effect.map(store.model, leadDismissalsIn(CID))
+      );
+
+      const completed = stated(
+        new ConstellationResult({ summary: "", next: "", revision: 1, sequence: null }),
+        SetConstellationStateAction.cases.Complete.make({}),
+        entries
+      );
+
+      expect(completed.summary).toContain(
+        "Dismissed by the lead, not the user: V-1 (High, False positive, reopened by the user, counted again): "
+      );
+      expect(completed.summary).toContain("The driver binds the term.");
+      expect(
+        yield* EventStore.use((store) => Effect.map(store.model, leadDismissalsIn(OTHER)))
+      ).toEqual([]);
+    })
+  ));
 
 test("a request that already calls itself a Lead is refused before anything is decided", () =>
   world(({ stored }) =>
