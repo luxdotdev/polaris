@@ -145,7 +145,8 @@ test("a request for a target approved already settles itself, once (F3)", async 
       "Approved. Agents can read it now."
     )
   );
-  expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "target" })]);
+  // Sent for the user, it lets this request go on and leaves no rule on the Host.
+  expect(decisions()).toEqual([Decisions.Allow({ remember: false, dataScope: "target" })]);
 });
 
 test("a refused answer opens the card again, and an automatic one isn't retried", async () => {

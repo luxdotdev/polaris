@@ -23,10 +23,15 @@ import {
 } from "./model.ts";
 import { type Answer, approvalAnswers } from "./answer.ts";
 
-interface Grant {
+/**
+ * An Approve the Host took, for the requests pending when it did: null until the settler sees them.
+ * A request raised later proves the Host holds no rule for it (it's revoked, or another Daemon).
+ */
+export interface Grant {
   readonly hostKey: string;
   readonly target: DataSourceTarget;
   readonly scope: DataScope;
+  readonly covering: ReadonlySet<string> | null;
 }
 
 interface State {
@@ -36,7 +41,7 @@ interface State {
   readonly originScopes: Readonly<Record<string, OriginScope>>;
   /** Requests this device answered, until the Daemon resolves them. */
   readonly decided: Readonly<Record<string, "approved" | "denied">>;
-  /** Targets approved here, for other sessions still asking for them. */
+  /** Targets approved here, for the other requests pending when the Host took the Approve. */
   readonly grants: ReadonlyArray<Grant>;
 }
 
@@ -167,7 +172,7 @@ export const noteDecision = (
   return true;
 };
 
-/** After the Host accepted an answer: an Approve's other requests it covers are answered too. */
+/** After the Host accepted an answer: a remembered Approve's pending requests it covers are answered. */
 export const noteGrant = (
   hostKey: string,
   request: ApprovalRequest,
@@ -178,8 +183,8 @@ export const noteGrant = (
   if (target === null) return;
   approvalAnswers.send(hostApprovalKey(hostKey, request), { type: "accept" });
 
-  if (!Predicate.isTagged(decision, "Allow")) return;
-  const grant = { hostKey, target, scope: decision.dataScope ?? "target" };
+  if (!Predicate.isTagged(decision, "Allow") || !decision.remember) return;
+  const grant: Grant = { hostKey, target, scope: decision.dataScope ?? "target", covering: null };
 
   decisionStore.setState((s) => ({ ...s, grants: [...s.grants, grant] }));
 };
@@ -212,7 +217,34 @@ export interface PendingOn {
 }
 
 /**
- * Requests on the Host still asking for a target this device approved, whose own answer hasn't
+ * The grants against what each Host has pending now (keys from `hostApprovalKey`): a new grant
+ * covers what is pending; a grant goes once nothing it covers is, or its Host is gone.
+ */
+export const reconcileGrants = (
+  grants: ReadonlyArray<Grant>,
+  pending: ReadonlyMap<string, ReadonlySet<string>>
+): ReadonlyArray<Grant> =>
+  grants.flatMap((g) => {
+    const now = pending.get(g.hostKey);
+
+    if (now === undefined) return [];
+
+    if (g.covering === null) return now.size === 0 ? [] : [{ ...g, covering: now }];
+
+    return [...g.covering].some((key) => now.has(key)) ? [g] : [];
+  });
+
+/** Brings the store's grants in line with what the Hosts have pending; unchanged ones stay. */
+export const pruneGrants = (pending: ReadonlyMap<string, ReadonlySet<string>>) =>
+  decisionStore.setState((s) => {
+    const next = reconcileGrants(s.grants, pending);
+    const same = next.length === s.grants.length && next.every((g, i) => g === s.grants[i]);
+
+    return same ? s : { ...s, grants: next };
+  });
+
+/**
+ * Requests a grant here covers, pending since before the Host took it, whose own answer hasn't
  * started: they're answered too. The answer machine is the one record of what was sent.
  */
 export const coveredPending = (
@@ -222,10 +254,16 @@ export const coveredPending = (
 ): ReadonlyArray<PendingOn> =>
   pending.filter(({ request }) => {
     const target = dataSourceTarget(request);
+    const key = hostApprovalKey(hostKey, request);
 
     return (
       target !== null &&
-      approvalAnswers.get(hostApprovalKey(hostKey, request)).value === "open" &&
-      grants.some((g) => g.hostKey === hostKey && covers(g.target, g.scope, target))
+      approvalAnswers.get(key).value === "open" &&
+      grants.some(
+        (g) =>
+          g.hostKey === hostKey &&
+          g.covering?.has(key) === true &&
+          covers(g.target, g.scope, target)
+      )
     );
   });
