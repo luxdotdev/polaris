@@ -29,7 +29,7 @@ import { loopBaseline } from "./baseline.ts";
 import { notYetAvailable } from "./refusals.ts";
 import { VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decide } from "./decider.ts";
-import { asLead, leadOutsideCommit } from "./leadDismissal.ts";
+import { answerOf, asLead, leadOutsideCommit } from "./leadDismissal.ts";
 import { pairBook } from "./pairBook.ts";
 import { unchangedCode } from "./preExisting.ts";
 import {
@@ -269,11 +269,7 @@ export const VulnerabilitiesLive = Layer.effect(
 
       const after = yield* target(current);
 
-      // A Lead's dismissal was decided against the whole Workspace's book: answer that one.
-      return VulnerabilityCaller.$is("Agent")(request.caller) &&
-        VulnerabilityCommand.$is("Dismiss")(request.command)
-        ? after.all
-        : after.scoped;
+      return answerOf(request.caller, request.command, after.all, after.scoped);
     });
 
     const agent = Effect.fnUntraced(function* (sessionId: SessionId) {

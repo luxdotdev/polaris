@@ -4,18 +4,22 @@
  */
 import {
   BOOK_REFUSALS,
+  bookKeyOfSweep,
   canonicalModel,
   type Constellation,
   LeadActor,
   type SessionId,
   type Sweep,
   type SweepId,
+  type Vulnerability,
+  type VulnerabilityId,
   VulnerabilityRefused,
   type WorkspaceId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
+import { sameBook } from "@polaris/protocol";
 import type { ReadModel } from "../store/model.ts";
-import type { VulnerabilityBook } from "../store/vulnerabilities.ts";
+import { resolveVulnerability, type VulnerabilityBook } from "../store/vulnerabilities.ts";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 
 const CLOSED: ReadonlySet<Constellation["state"]> = new Set(["completed", "archived"]);
@@ -120,3 +124,58 @@ export const asLead = (
         book,
       }))
     : Effect.succeed(undefined);
+
+/**
+ * `v`'s home book within the Workspace's `book`: its oldest credited Sweep's checkout, with every
+ * Sweep of that checkout and the records they found. A Lead's dismissal is budgeted against it.
+ */
+export const homeBook = (book: VulnerabilityBook, v: Vulnerability): VulnerabilityBook => {
+  const oldest = v.credits
+    .flatMap((credit) => book.sweeps.get(credit.sweepId) ?? [])
+    .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))[0];
+
+  const key = oldest === undefined ? undefined : bookKeyOfSweep(oldest);
+
+  const sweeps = new Map(
+    [...book.sweeps].filter(
+      ([, sweep]) => key === undefined || sameBook(bookKeyOfSweep(sweep), key)
+    )
+  );
+
+  return {
+    sweeps,
+    vulnerabilities: new Map(
+      [...book.vulnerabilities].filter(
+        ([id, other]) => id === v.id || other.credits.some((credit) => sweeps.has(credit.sweepId))
+      )
+    ),
+  };
+};
+
+/**
+ * What a command answers once committed. Only the Lead's own dismissal reaches past the caller's
+ * checkout, and then only by the record it dismissed: never the rest of the Workspace.
+ */
+export const answerOf = (
+  caller: VulnerabilityCaller,
+  command: VulnerabilityCommand,
+  all: VulnerabilityBook,
+  scoped: VulnerabilityBook
+): VulnerabilityBook => {
+  if (!VulnerabilityCaller.$is("Agent")(caller) || !VulnerabilityCommand.$is("Dismiss")(command))
+    return scoped;
+  const id: VulnerabilityId = command.vulnerabilityId;
+  const record = resolveVulnerability(all, id);
+
+  if (record?.dismissal?.lead?.lead.sessionId !== caller.sessionId) return scoped;
+  const named = all.vulnerabilities.get(id);
+
+  return {
+    sweeps: scoped.sweeps,
+    vulnerabilities: new Map([
+      ...scoped.vulnerabilities,
+      ...(named === undefined ? [] : [[id, named] as const]),
+      [record.id, record],
+    ]),
+  };
+};

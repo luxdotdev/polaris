@@ -37,6 +37,7 @@ import {
 } from "../store/vulnerabilities.ts";
 import { type LeadSeat, VulnerabilityCaller, VulnerabilityCommand } from "./commands.ts";
 import { decideImport } from "./import/decide.ts";
+import { homeBook } from "./leadDismissal.ts";
 import { overBudget } from "./listSize.ts";
 import type { PairBook } from "./pairBook.ts";
 import { writeUnavailable } from "./refusals.ts";
@@ -531,21 +532,27 @@ const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"D
         "Say what you checked in the record and the code, then call it again."
       );
 
-    return dismissed(
-      d,
-      stored,
-      new Dismissal({
-        reason: command.reason,
-        note,
-        // A stand-in for older Clients: `lead` says who dismissed it (`dismissedBy`).
-        by: Actors.cases.Client.make({}),
-        at: d.at,
-        imported: null,
-        lead: new LeadDismissal({
-          lead: seat.lead,
-          proposedBy: stored.proposedDismissal?.sessionId ?? null,
-        }),
-      })
+    // Budgeted against the record's home book, never the Workspace's total (ADR 0146).
+    return yield* bounded(
+      { ...d, book: homeBook(d.book, stored), projection: undefined },
+      Effect.succeed(
+        dismissed(
+          d,
+          stored,
+          new Dismissal({
+            reason: command.reason,
+            note,
+            // A stand-in for older Clients: `lead` says who dismissed it (`dismissedBy`).
+            by: Actors.cases.Client.make({}),
+            at: d.at,
+            imported: null,
+            lead: new LeadDismissal({
+              lead: seat.lead,
+              proposedBy: stored.proposedDismissal?.sessionId ?? null,
+            }),
+          })
+        )
+      )
     );
   });
 
