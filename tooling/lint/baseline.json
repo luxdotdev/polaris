@@ -954,9 +954,6 @@
     "apps/desktop/src/renderer/features/editor/trust/TrustCard.tsx": {
       "jsx-a11y/no-noninteractive-element-interactions": 1
     },
-    "apps/desktop/src/renderer/features/editor/ui/EditorPane.tsx": {
-      "react/set-state-in-effect": 1
-    },
     "apps/desktop/src/renderer/features/editor/ui/FileNotice.tsx": {
       "react/set-state-in-effect": 1
     },
