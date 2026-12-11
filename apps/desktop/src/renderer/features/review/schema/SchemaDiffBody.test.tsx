@@ -14,7 +14,7 @@ import type { ReactNode } from "react";
 import { DataLayer } from "../../data/index.ts";
 import { fixtureDataApi } from "../../data/preview/fixtureApi.ts";
 import { SchemaDiffBody } from "./SchemaDiffBody.tsx";
-import { type SchemaDiffQuery, useSchemaDiff } from "./useSchemaDiff.ts";
+import { type SchemaDiffQuery, useSchemaDiff, useSchemaDiffState } from "./useSchemaDiff.ts";
 
 afterEach(cleanup);
 
@@ -296,5 +296,67 @@ describe("fetching the Schema Diff", () => {
     expect(calls()).toBe(1);
     hook.rerender({ ...props, ended: 2 });
     await waitFor(() => expect(calls()).toBe(2));
+  });
+});
+
+describe("the Schema Diff as the Review reads it", () => {
+  const ANSWER: DataSchemaDiff = { sessionId: SESSION, sources: [] };
+
+  const state = (schemaDiff: DataApi["schemaDiff"]) => {
+    const api = { ...fixtureDataApi({ schemaDiff: () => ANSWER }), schemaDiff };
+
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <DataLayer api={api}>{children}</DataLayer>
+    );
+
+    return renderHook((q: SchemaDiffQuery) => useSchemaDiffState(q), {
+      wrapper,
+      initialProps: {
+        hostKey: "local",
+        sessionId: SESSION,
+        turn: undefined,
+        supported: true,
+        ended: 1,
+      },
+    });
+  };
+
+  test("a new pick reads with the last answer kept, then says so when it fails", async () => {
+    let answer: "ok" | "fail" | "hold" = "ok";
+
+    const hook = state(async (at) => {
+      if (answer === "hold") return new Promise(() => undefined);
+
+      return answer === "ok"
+        ? { ok: true, value: ANSWER }
+        : { ok: false, error: { code: "NotFound", message: `No checkpoint in ${at.sessionId}` } };
+    });
+
+    await waitFor(() => expect(hook.result.current?.kind).toBe("ready"));
+
+    answer = "hold";
+    hook.rerender({
+      hostKey: "local",
+      sessionId: SESSION,
+      turn: TurnId.make("t-2"),
+      supported: true,
+      ended: 1,
+    });
+    expect(hook.result.current).toEqual({ kind: "reading", last: ANSWER });
+
+    answer = "fail";
+    hook.rerender({
+      hostKey: "local",
+      sessionId: SESSION,
+      turn: TurnId.make("t-3"),
+      supported: true,
+      ended: 1,
+    });
+    await waitFor(() => expect(hook.result.current?.kind).toBe("failed"));
+    expect(hook.result.current).toEqual({
+      kind: "failed",
+      message: "No checkpoint in s-1",
+      last: ANSWER,
+    });
   });
 });
