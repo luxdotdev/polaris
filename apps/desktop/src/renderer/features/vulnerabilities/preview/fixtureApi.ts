@@ -34,6 +34,8 @@ export interface FixtureApi extends VulnerabilitiesApi {
   readonly reopened: ReadonlyArray<ReopenInput>;
   /** Every selector a watch was opened with, in order; null for one without books. */
   readonly watched: ReadonlyArray<VulnerabilityCheckout | null>;
+  /** The Daemon's books change: every watch with a selector gets a new snapshot, as D1 resets. */
+  readonly relist: (books: FixtureBooks) => void;
 }
 
 export interface FixtureRecords {
@@ -108,7 +110,7 @@ export const fixtureVulnerabilitiesApi = (
   options: FixtureOptions = {}
 ): FixtureApi => {
   let vulnerabilities = records.vulnerabilities;
-  const listed = options.books ?? DEFAULT_BOOKS;
+  let listed = options.books ?? DEFAULT_BOOKS;
   const watchers = new Map<Watch<VulnerabilityFeedItem>, VulnerabilityCheckout | null>();
   const dismissed: DismissInput[] = [];
   const reopened: ReopenInput[] = [];
@@ -158,7 +160,7 @@ export const fixtureVulnerabilitiesApi = (
   };
 
   const pageSize = options.pageSize ?? BOOKS_PAGE_MAX;
-  const totals = { booksTotal: listed.books.length, loopsTotal: listed.loops.length };
+  const totals = () => ({ booksTotal: listed.books.length, loopsTotal: listed.loops.length });
 
   /** One page of the listing; the cursor is the index of its first entry. */
   const listing = (cursor: string | null = null) => {
@@ -169,7 +171,7 @@ export const fixtureVulnerabilitiesApi = (
     return new VulnerabilityBooks({
       books: listed.books.slice(from, to).map(bookSummary),
       loops: listed.loops.slice(from, to).map(loopSummary),
-      ...totals,
+      ...totals(),
       next: more ? String(to) : null,
     });
   };
@@ -179,7 +181,7 @@ export const fixtureVulnerabilitiesApi = (
     new VulnerabilityBooks({
       books: listed.books.filter((b) => bookId(b.key) === bookId(homeOf(v.id))).map(bookSummary),
       loops: listed.loops.filter((l) => inLoop(v, l.constellationId, l.taskId)).map(loopSummary),
-      ...totals,
+      ...totals(),
     });
 
   const inBook = (key: VulnerabilityBookKey, checkout: VulnerabilityCheckout) =>
@@ -288,6 +290,11 @@ export const fixtureVulnerabilitiesApi = (
     dismissed,
     reopened,
     watched,
+    relist: (books) => {
+      listed = books;
+
+      for (const [w, checkout] of watchers) if (checkout !== null) snapshot(w, checkout);
+    },
     watch: (_, checkout, on) => {
       watchers.set(on, checkout);
       watched.push(checkout);

@@ -237,6 +237,10 @@ export interface BookListing {
 const loopKey = (loop: Pick<LoopBookSummary, "constellationId" | "taskId">) =>
   `${loop.constellationId}\u0000${loop.taskId}`;
 
+/** A book's or a Loop's key in a listing, the two never colliding. */
+export const entryKeyOf = (entry: VulnerabilityBookSummary | LoopBookSummary) =>
+  "key" in entry ? `book:${bookId(entry.key)}` : `loop:${loopKey(entry)}`;
+
 /**
  * `page` put in place by key over `held` (ADR 0146): a feed's `Changed.books` is a delta and a
  * listing comes a page at a time, so neither ever shrinks what is held. New entries go last.

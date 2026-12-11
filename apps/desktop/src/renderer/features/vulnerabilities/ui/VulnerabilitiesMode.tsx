@@ -146,6 +146,9 @@ const useReveal = (at: VulnerabilitiesAt, book: VulnerabilityBook) => {
     if (focus === null) return;
     const v = book.vulnerabilities.find((r) => r.id === focus);
 
+    // A parted snapshot may still bring it: Sweeps come first, records in later parts.
+    if (v === undefined && book.partsRemaining > 0) return;
+
     if (v === undefined) updateView(at, { focus: null, open: null, missing: focus });
     else updateView(at, { focus: null, open: v.id, facets: revealFacets(v, readView(at).facets) });
   }, [at, book, focus]);
