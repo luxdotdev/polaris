@@ -19,6 +19,7 @@ export const stateWord = (view: CompletionCardView): string =>
 const STATES: Record<Exclude<CardKind, "downloading">, string> = {
   offline: "Offline",
   reconnecting: "Reconnecting",
+  reading: "Reading…",
   offer: "Off",
   off: "Off",
   "off-host": "Off",

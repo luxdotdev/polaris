@@ -15,6 +15,7 @@ import {
   readout,
   stateWord,
 } from "./instrument.ts";
+import type { CardRunId } from "./machine.ts";
 import type { CardAction, CardActionId, CompletionCardView, ModelChoice } from "./model.ts";
 
 export interface Outcome {
@@ -24,7 +25,7 @@ export interface Outcome {
 
 export interface CompletionCardProps {
   readonly view: CompletionCardView;
-  readonly running: { readonly id: CardActionId } | null;
+  readonly running: { readonly id: CardRunId } | null;
   readonly outcome: Outcome | null;
   readonly titleId: string;
   /** The open file's name, for the hero's editor. */
@@ -169,8 +170,6 @@ const Line = ({
 /** The card's width (Paper X-F 10). */
 export const CARD_WIDTH = "w-[400px]";
 
-const working = (view: CompletionCardView) => view.kind === "ready" || view.kind === "serving";
-
 const Readout = ({ view }: { readonly view: CompletionCardView }) => {
   const { cells, details } = readout(view.facts);
 
@@ -212,7 +211,7 @@ const Readout = ({ view }: { readonly view: CompletionCardView }) => {
 const Headline = ({ view }: { readonly view: CompletionCardView }) => {
   if (view.kind === "failed") return <Line strong>{view.advice ?? view.why}</Line>;
 
-  if (!working(view))
+  if (!view.readout)
     return (
       <>
         <h3 className="text-heading-sm text-text-strong">{view.title}</h3>
@@ -232,7 +231,7 @@ const StatusWell = ({
   readonly outcome: Outcome | null;
 }) => (
   <div className="flex flex-col">
-    {working(view) ? <Readout view={view} /> : null}
+    {view.readout ? <Readout view={view} /> : null}
     <div className="flex flex-col gap-1.5 px-3.5 py-3 empty:hidden">
       <Headline view={view} />
       {view.progress === null ? null : <Progress share={view.progress} />}

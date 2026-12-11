@@ -14,10 +14,11 @@ import { fileKey } from "../model/drafts.ts";
 import { basename } from "../explorer/model/paths.ts";
 import { useTrustStatus } from "../trust/store.ts";
 import { runCardAction } from "./card/actions.ts";
-import { CompletionCard, type Outcome } from "./card/CompletionCard.tsx";
+import { CompletionCard } from "./card/CompletionCard.tsx";
 import { useMemoryLine, useMetrics, useServerReport } from "./card/hooks.ts";
 import { gb } from "./card/managed.ts";
-import { completionCard, type CardAction, type CardActionId } from "./card/model.ts";
+import { type CardRunId, isCardOpen, sendCard, useCompletionCard } from "./card/machine.ts";
+import { completionCard, type CardAction } from "./card/model.ts";
 import { setHostPreferences, usePrediction, watchManaged } from "./store.ts";
 import { clientCopy } from "../../../../shared/clientCopy.ts";
 import { FIT_COMPLETIONS, useCompletionsFit } from "../ui/useStatusFit.ts";
@@ -39,11 +40,11 @@ export const PredictionStatus = ({ hostKey, path }: PredictionStatusProps) => {
   const titleId = useId();
   const content = useRef<HTMLDivElement>(null);
   const acknowledged = useRef(false);
-  const [open, setOpen] = useState(false);
+  const card = useCompletionCard(hostKey);
+  const open = isCardOpen(card);
   // Click or ↵ opens it at once and moves focus in; hover leaves focus in the editor.
-  const [focusIn, setFocusIn] = useState(false);
-  const [running, setRunning] = useState<{ readonly id: CardActionId } | null>(null);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const { focusIn, line: outcome } = card.context;
+  const running = card.context.running;
   const [revision, setRevision] = useState(0);
   const fit = useCompletionsFit();
   const inspection = state.inspections[hostKey];
@@ -74,6 +75,7 @@ export const PredictionStatus = ({ hostKey, path }: PredictionStatusProps) => {
     connection: host?.status.state,
     hostName: hostInSentence(host),
     hostKey,
+    loaded: state.loaded,
     enabled: state.enabled,
     offer,
     preferences: state.preferences[hostKey] ?? DEFAULT_PREDICTION_PREFERENCES,
@@ -107,33 +109,40 @@ export const PredictionStatus = ({ hostKey, path }: PredictionStatusProps) => {
 
   const view = completionCard({ ...input, server: server.report, memory, metrics });
 
-  const run = (action: CardAction) => {
-    setRunning({ id: action.id });
-    setOutcome(null);
-    void runCardAction(action, {
-      api,
-      hostKey,
-      view,
-      remember: server.remember,
-      openSettings: () => {
-        setOpen(false);
-        commands.runAny("settings.editor");
+  // One action at a time: `run` is taken only while the card is open and idle.
+  const settle = (id: CardRunId, task: () => Promise<string | null>) => {
+    if (!sendCard(hostKey, { type: "run", id })) return;
+    task().then(
+      (text) => {
+        if (id === "check-again") setRevision((n) => n + 1);
+        sendCard(hostKey, {
+          type: "settled",
+          line: text === null ? null : { text, failed: false },
+        });
       },
-    })
-      .then((text) => {
-        if (action.id === "check-again") setRevision((n) => n + 1);
-        setOutcome(text === null ? null : { text, failed: false });
-      })
-      .catch((cause: unknown) => setOutcome({ text: message(cause), failed: true }))
-      .finally(() => setRunning(null));
-  };
-
-  const chooseModel = (model: string | null) => {
-    setOutcome(null);
-    void setHostPreferences(api, hostKey, { model, format: null }).catch((cause: unknown) =>
-      setOutcome({ text: message(cause), failed: true })
+      (cause: unknown) =>
+        sendCard(hostKey, { type: "settled", line: { text: message(cause), failed: true } })
     );
   };
+
+  const run = (action: CardAction) =>
+    settle(action.id, () =>
+      runCardAction(action, {
+        api,
+        hostKey,
+        view,
+        remember: server.remember,
+        openSettings: () => {
+          sendCard(hostKey, { type: "close" });
+          commands.runAny("settings.editor");
+        },
+      })
+    );
+
+  const chooseModel = (model: string | null) =>
+    settle("choose-model", () =>
+      setHostPreferences(api, hostKey, { model, format: null }).then(() => null)
+    );
 
   // Focus moving into the card isn't leaving it; Radix closes a hover card on the trigger's blur.
   const within = (event: FocusEvent) =>
@@ -142,10 +151,9 @@ export const PredictionStatus = ({ hostKey, path }: PredictionStatusProps) => {
   return (
     <HoverCard
       open={open}
-      onOpenChange={(next) => {
-        if (!next) setFocusIn(false);
-        setOpen(next);
-      }}
+      onOpenChange={(next) =>
+        void sendCard(hostKey, next ? { type: "open", focus: false } : { type: "close" })
+      }
     >
       <HoverCardTrigger asChild>
         <button
@@ -159,10 +167,7 @@ export const PredictionStatus = ({ hostKey, path }: PredictionStatusProps) => {
           onBlur={(event) => {
             if (within(event)) event.preventDefault();
           }}
-          onClick={() => {
-            setFocusIn(true);
-            setOpen(true);
-          }}
+          onClick={() => void sendCard(hostKey, { type: "open", focus: true })}
           className="text-caption text-text-subtle hover:text-text-default focus-visible:outline-starlight flex shrink-0 cursor-default items-center gap-1.5 rounded-sm whitespace-nowrap focus-visible:outline-2"
         >
           <PixelPolarisIcon
@@ -183,7 +188,7 @@ export const PredictionStatus = ({ hostKey, path }: PredictionStatusProps) => {
         data-testid="completion-card"
         data-kind={view.kind}
         onBlur={(event) => {
-          if (!within(event) && running === null) setOpen(false);
+          if (!within(event)) sendCard(hostKey, { type: "blur" });
         }}
         collisionPadding={12}
         className="flex w-auto flex-col overflow-visible border-0 bg-transparent p-0 shadow-none outline-none"
