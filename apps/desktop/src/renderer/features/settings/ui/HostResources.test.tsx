@@ -11,11 +11,14 @@ import { AppProvider } from "../../../shell/hooks.ts";
 import { resourcesFromSnapshot } from "../../../store/hostResources.ts";
 import { type AppState, initialState } from "../../../store/store.ts";
 import type { HostResourcesSnapshot } from "../model/resources.ts";
-import { type ResourcesClient, setResourcesClient } from "../resources.ts";
+import { resetResourcesClient, type ResourcesClient, setResourcesClient } from "../resources.ts";
 import { ConstellationsPage } from "./ConstellationsPage.tsx";
 import { HostResources } from "./HostResources.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetResourcesClient();
+});
 
 const HOST = HostId.make("studio-id");
 
@@ -66,10 +69,10 @@ const answering = (reply: (hostKey: string) => Reply) =>
     setCap: (hostKey) => Promise.resolve(reply(hostKey)),
   });
 
-const appStore = () =>
+const appStore = (state: "connected" | "reconnecting" = "connected") =>
   createStore<AppState>(() => ({
     ...initialState,
-    hosts: [hostView("studio")],
+    hosts: [hostView("studio", state)],
     hostModels: { studio: { ...hostModel([]), resources: resourcesFromSnapshot() } },
   }));
 
@@ -153,6 +156,65 @@ describe("A Host's resources (13-9)", () => {
   });
 });
 
+describe("A Host's resources: refusals, broken requests and a Host away (13-9)", () => {
+  test("a Daemon without resources says so and offers nothing to add", async () => {
+    answering(() => ({
+      ok: false,
+      error: { code: "Unsupported", message: "Resources need a newer daemon" },
+    }));
+    await mount(<HostResources hostKey="studio" />);
+
+    expect(screen.getByText("Resources need a newer daemon")).not.toBeNull();
+    expect(screen.queryByText(/Couldn't read resources/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add resource" })).toBeNull();
+  });
+
+  test("a read whose request rejects says it couldn't read, not Reading… for good", async () => {
+    setResourcesClient({
+      get: () => Promise.reject(new Error("bridge gone")),
+      declare: () => Promise.reject(new Error("bridge gone")),
+      remove: () => Promise.reject(new Error("bridge gone")),
+      release: () => Promise.reject(new Error("bridge gone")),
+      setCap: () => Promise.reject(new Error("bridge gone")),
+    });
+    await mount(<HostResources hostKey="studio" />);
+
+    expect(screen.queryByText("Reading resources…")).toBeNull();
+    expect(screen.getByText(/Couldn't read resources: bridge gone/)).not.toBeNull();
+  });
+
+  test("a refused Remove that a newer one superseded doesn't read over the newer one", async () => {
+    const daemon = heldClient();
+    await mount(<HostResources hostKey="studio" />);
+    await daemon.answer("get", { ok: true, value: snapshot(["bench", "smoke"]) });
+
+    for (const row of screen.getAllByTestId("host-resource"))
+      fireEvent.click(within(row).getByRole("button", { name: "Remove" }));
+    await daemon.answer("remove", TIMEOUT);
+
+    expect(daemon.waiting.map((w) => w.call)).toEqual(["remove"]);
+  });
+
+  test("a Host that isn't connected isn't asked", async () => {
+    const daemon = heldClient();
+    await mount(<HostResources hostKey="studio" />, appStore("reconnecting"));
+
+    expect(daemon.waiting).toEqual([]);
+  });
+
+  test("a Host that drops keeps its last list on show, with nothing to change it", async () => {
+    const daemon = heldClient();
+    const store = await mount(<HostResources hostKey="studio" />);
+    await daemon.answer("get", { ok: true, value: snapshot(["bench"]) });
+
+    await act(async () => store.setState({ hosts: [hostView("studio", "reconnecting")] }));
+
+    expect(names()).toEqual(["bench"]);
+    expect(screen.getByRole("button", { name: "Remove" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Add resource" })).toHaveProperty("disabled", true);
+  });
+});
+
 describe("Settings → Constellations → Workers at once (13-9)", () => {
   test("a read that times out says so; only a Daemon that refuses doesn't run workers", async () => {
     answering(() => TIMEOUT);
@@ -161,5 +223,19 @@ describe("Settings → Constellations → Workers at once (13-9)", () => {
 
     expect(card.queryByText("This daemon doesn't run workers")).toBeNull();
     expect(card.getByText(/Couldn't read workers/)).not.toBeNull();
+  });
+});
+
+describe("Settings → Constellations → Workers at once, a Host that drops (13-9)", () => {
+  test("drops its slots from the totals and its row says Offline", async () => {
+    answering(() => ({ ok: true, value: snapshot([]) }));
+    const store = await mount(<ConstellationsPage />);
+    const card = () => within(screen.getByTestId("workers-at-once"));
+
+    expect(card().getByText("0 working · 4 free")).not.toBeNull();
+    await act(async () => store.setState({ hosts: [hostView("studio", "reconnecting")] }));
+
+    expect(card().queryByText(/working ·/)).toBeNull();
+    expect(card().getByText("Offline")).not.toBeNull();
   });
 });
