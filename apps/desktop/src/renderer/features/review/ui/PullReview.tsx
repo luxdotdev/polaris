@@ -11,10 +11,11 @@ import type { PullSubject } from "../../../routes/review.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { placeToOpen } from "../checkout/model/hosts.ts";
 import { usePlaces } from "../checkout/useCheckout.ts";
-import { checkoutMemory, repoName, useCheckoutMemory } from "../checkout/store.ts";
-import { checkOutOnce } from "../data/autoCheckout.ts";
-import { usePullDetail } from "../data/pullDetail.ts";
-import { type CheckoutWait, pullSource, scopeSource } from "../data/source.ts";
+import { repoName, useCheckoutMemory } from "../checkout/store.ts";
+import { askedBefore, checkOutOnce } from "../data/autoCheckout.ts";
+import { type PullDetail, usePullDetail } from "../data/pullDetail.ts";
+import { pullSource, scopeSource } from "../data/source.ts";
+import { CheckoutView, checkoutViewOf, type DetailState } from "./checkoutPlaceholder.ts";
 import { useCommitScope } from "../overview/model/scope.ts";
 import { useReviewDiff } from "../data/useReviewDiff.ts";
 import { reviewSlots, subjectKey } from "../surface.ts";
@@ -39,31 +40,54 @@ const blockerText = (blocker: ReviewCheckoutBlocker | undefined) =>
         })
       );
 
-const placeholderOf = (wait: CheckoutWait, hosts: ReadonlyArray<HostView>): Placeholder => {
-  if (wait.kind === "fetching") {
-    return {
-      title: `Checking out on ${labelOf(hosts, wait.hostKey)}`,
-      fact: "Fetching the pull request with this host’s git credentials",
-    };
-  }
+const removedFact = "Choose a host in the checkout menu to review its diff";
 
-  if (wait.kind === "failed") {
-    return {
+const placeholderOf = (
+  view: CheckoutView,
+  hosts: ReadonlyArray<HostView>,
+  detail: PullDetail
+): Placeholder =>
+  CheckoutView.$match(view, {
+    NoWorkspace: () => ({
+      title: "No workspace has this repository",
+      fact: "Open a folder with it on a host to check it out there",
+    }),
+    CheckingOut: ({ hostKey }) => checkingOut(hosts, hostKey),
+    AutoCheckout: ({ place }) => checkingOut(hosts, place.hostKey),
+    Blocked: ({ blocker }) => ({
       title: "The review checkout is blocked",
-      fact: blockerText(wait.checkout.blocked?.blocker),
-    };
-  }
+      fact: blockerText(blocker),
+    }),
+    ReadingPull: () => ({
+      title: "Reading the pull request",
+      fact: "A host checks it out once GitHub answers",
+    }),
+    PullUnreadable: () => ({
+      title: "Couldn’t read the pull request",
+      fact: detail.kind === "failed" ? detail.error.message : "GitHub didn’t answer",
+    }),
+    NotCheckedOut: ({ reason }) => ({
+      title: "Not checked out",
+      fact: Match.value(reason).pipe(
+        Match.when("merged", () => `This pull request is merged. ${removedFact}`),
+        Match.when("closed", () => `This pull request is closed. ${removedFact}`),
+        Match.when("removed", () => `Its review checkout was removed. ${removedFact}`),
+        Match.exhaustive
+      ),
+    }),
+    WaitingForHost: ({ hostKey }) => ({
+      title: "Waiting for a host",
+      fact: `${labelOf(hosts, hostKey)} checks it out once it’s connected`,
+    }),
+  });
 
-  return wait.hosts.length === 0
-    ? {
-        title: "No workspace has this repository",
-        fact: "Open a folder with it on a host to check it out there",
-      }
-    : {
-        title: "Waiting for a host",
-        fact: `${labelOf(hosts, wait.hosts[0]?.hostKey ?? "")} checks it out once it’s connected`,
-      };
-};
+const checkingOut = (hosts: ReadonlyArray<HostView>, hostKey: string): Placeholder => ({
+  title: `Checking out on ${labelOf(hosts, hostKey)}`,
+  fact: "Fetching the pull request with this host’s git credentials",
+});
+
+const detailState = (detail: PullDetail): DetailState =>
+  detail.kind === "ok" ? detail.detail.state : detail.kind;
 
 export const PullReview = ({ subject }: { readonly subject: PullSubject }) => {
   const { pull } = subject;
@@ -77,23 +101,29 @@ export const PullReview = ({ subject }: { readonly subject: PullSubject }) => {
   const ready = state.kind === "ready" ? state.source : null;
   const diff = useReviewDiff(ready === null || scope === null ? ready : scopeSource(ready, scope));
   const loaded = detail.kind === "ok" ? detail.detail : null;
-  const waitingForNone = state.kind === "waiting" && state.wait.kind === "none";
+
+  const connected = (key: string) =>
+    hosts.some((h) => h.key === key && h.status.state === "connected");
+
+  const checkoutView =
+    state.kind === "waiting"
+      ? checkoutViewOf({
+          wait: state.wait,
+          detail: detailState(detail),
+          place: placeToOpen(places, lastHost, connected),
+          lastHost,
+          alreadyAsked: askedBefore(pull),
+        })
+      : null;
+
+  const autoPlace =
+    checkoutView !== null && CheckoutView.$is("AutoCheckout")(checkoutView)
+      ? checkoutView.place
+      : null;
 
   useEffect(() => {
-    // A merged or closed pull request, or one whose checkout was just removed, isn't checked out again.
-    if (!waitingForNone || loaded === null || loaded.state !== "open") return;
-
-    const connected = (key: string) =>
-      hosts.some((h) => h.key === key && h.status.state === "connected");
-
-    const place = placeToOpen(
-      places,
-      checkoutMemory.getState().lastHost[repoName(pull.repo)] ?? null,
-      connected
-    );
-
-    if (place !== null) checkOutOnce(place, pull, loaded);
-  }, [waitingForNone, loaded, places, hosts, pull]);
+    if (autoPlace !== null && loaded !== null) checkOutOnce(autoPlace, pull, loaded);
+  }, [autoPlace, loaded, pull]);
 
   const key = subjectKey(subject);
 
@@ -165,7 +195,7 @@ export const PullReview = ({ subject }: { readonly subject: PullSubject }) => {
                 files: loaded?.files ?? [],
               }
         }
-        placeholder={state.kind === "waiting" ? placeholderOf(state.wait, hosts) : null}
+        placeholder={checkoutView === null ? null : placeholderOf(checkoutView, hosts, detail)}
       />
     </section>
   );

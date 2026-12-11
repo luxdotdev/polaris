@@ -102,3 +102,9 @@ export const useLoadedPullDetail = (
 
     return current?.kind === "ok" ? current.detail : null;
   });
+
+/** The detail as stored, failure included; never fetches (the Review's `usePullDetail` does). */
+export const usePullDetailState = (pull: Pick<OpenPull, "repo" | "number">): PullDetail =>
+  useStore(details, (s) => s[pullKey(pull)]) ?? LOADING;
+
+const LOADING: PullDetail = { kind: "loading" };
