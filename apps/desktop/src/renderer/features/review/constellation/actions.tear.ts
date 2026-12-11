@@ -9,7 +9,14 @@ import { removeFeedback, setFeedbackMessage } from "../../comments/data/actions.
 import { batchOf, commentsStore, setBatch } from "../../comments/data/store.ts";
 import { addDraft } from "../../comments/model/feedback.ts";
 import { attempt, b1Claim } from "../../constellation/preview/graph.ts";
-import { sendToWorker, steerWorker, type WorkerTarget } from "./actions.ts";
+import { claimReviews } from "../../constellation/ui/claimReview.ts";
+import {
+  acceptClaim,
+  approveClaim,
+  sendToWorker,
+  steerWorker,
+  type WorkerTarget,
+} from "./actions.ts";
 
 const SUBJECT = "session:lead:s-b1";
 
@@ -19,7 +26,8 @@ const target: WorkerTarget = {
   attempt: attempt({ taskId: "B1", state: "review", minutes: 40, claim: b1Claim }),
 };
 
-type Route = "sendBack" | "steer";
+/** Send-back, Approve and Accept are reviews of the Attempt; a steer is a message. */
+type Route = "sendBack" | "approve" | "accept" | "steer";
 
 type Answer = Result<RequestOutput<"constellation.review">>;
 
@@ -51,7 +59,7 @@ interface WorkerApp {
   next: number;
   inFlight: Pending[];
   landed: Set<string>;
-  /** A token sent while it was in flight or after it landed, or a second send-back at once. */
+  /** A token sent while it was in flight or after it landed, or a second review at once. */
   violations: string[];
 }
 
@@ -77,7 +85,10 @@ interface Snap {
   violations: ReadonlyArray<string>;
 }
 
-const resetStores = () => commentsStore.setState({ batches: {} });
+const resetStores = () => {
+  commentsStore.setState({ batches: {} });
+  claimReviews.clear();
+};
 
 /** Holds every request until the model answers it, and records what each one carried. */
 const holdRequests = (app: WorkerApp, route: Route, text: string) => {
@@ -88,18 +99,36 @@ const holdRequests = (app: WorkerApp, route: Route, text: string) => {
     if (carried.has(token) || app.landed.has(token)) app.violations.push(`${route}:${token}`);
   }
 
-  if (route === "sendBack" && app.inFlight.some((p) => p.route === "sendBack"))
-    app.violations.push("sendBack:twice");
+  // The header, the row and the Claim card share one review store: one review at a time.
+  if (route !== "steer" && app.inFlight.some((p) => p.route !== "steer"))
+    app.violations.push(`${route}:while-a-review-is-out`);
 
   return new Promise<Answer>((resolve) => {
     app.inFlight.push({ id: ++app.next, route, tokens, resolve, done: Promise.resolve(false) });
   });
 };
 
+const SEEN = { head: b1Claim.head, revision: target.attempt.revision };
+
+const sendBy = (route: Route): Promise<boolean> => {
+  if (route === "approve") return approveClaim(target);
+
+  if (route === "accept")
+    return acceptClaim(target, SEEN, { leadBranch: null, onApprove: () => undefined });
+
+  return route === "sendBack" ? sendToWorker(target, SUBJECT) : steerWorker(target, SUBJECT);
+};
+
+const routeOf = (tag: string): Route => {
+  if (tag === "Approve") return "approve";
+
+  return tag === "Accept" ? "accept" : "sendBack";
+};
+
 const start = (app: WorkerApp, route: Route): Reply => {
   const before = app.inFlight.length;
 
-  const done = route === "sendBack" ? sendToWorker(target, SUBJECT) : steerWorker(target, SUBJECT);
+  const done = sendBy(route);
 
   const added = app.inFlight.length > before ? app.inFlight.at(-1) : undefined;
 
@@ -136,7 +165,7 @@ const workerHost = host<WorkerApp, Act, Reply, Snap>({
     bridge.answer("constellation.review", (input) =>
       holdRequests(
         app,
-        "sendBack",
+        routeOf(input.action._tag),
         Predicate.isTagged(input.action, "SendBack") ? input.action.reason : ""
       )
     );
@@ -260,6 +289,8 @@ export default test<Act, State, { worker: typeof workerHost }>({
       choice<Act>({ op: "message" }, 2),
       choice<Act>({ op: "send", route: "sendBack" }, 2),
       choice<Act>({ op: "send", route: "steer" }, 3),
+      choice<Act>({ op: "send", route: "approve" }, 2),
+      choice<Act>({ op: "send", route: "accept" }, 2),
     ];
 
     if (snap.notes.length > 0) out.push(choice<Act>({ op: "remove" }));
@@ -282,6 +313,6 @@ export default test<Act, State, { worker: typeof workerHost }>({
     const snap = w.snapshots.worker;
 
     checkBatch(w.state, snap);
-    expect(snap.violations, "each-draft-and-send-back-goes-once").toEqual([]);
+    expect(snap.violations, "each-draft-goes-once-and-one-review-at-a-time").toEqual([]);
   },
 });

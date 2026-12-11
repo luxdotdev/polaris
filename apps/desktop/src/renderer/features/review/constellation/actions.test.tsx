@@ -8,6 +8,7 @@ import { standInBridge } from "../../bridge.ts";
 import { batchOf, commentsStore, setBatch } from "../../comments/data/store.ts";
 import { emptyBatch } from "../../comments/model/feedback.ts";
 import { attempt, b1Claim } from "../../constellation/preview/graph.ts";
+import { claimReviews } from "../../constellation/ui/claimReview.ts";
 import {
   acceptClaim,
   approveClaim,
@@ -52,6 +53,7 @@ afterEach(() => {
   cleanup();
   standInBridge(null);
   commentsStore.setState({ batches: {} });
+  claimReviews.clear();
 });
 
 const refusal = (code: string) => ({
