@@ -13,6 +13,7 @@ import { AppProvider } from "../../shell/hooks.ts";
 import { noteHostKinds } from "../../store/hostKinds.ts";
 import { type AppState, initialState } from "../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
+import { standInBridge } from "../bridge.ts";
 import { refusalText } from "../session/dispatch.ts";
 import { allowRequest, denyRequest } from "./actions.ts";
 import { DesktopAppsCard, UserAccessNotice } from "./DesktopAppsCard.tsx";
@@ -30,7 +31,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetUserAccessWatcher();
   userAccess.setState({}, true);
+  standInBridge(null);
 });
 
 const NOW = Date.parse("2026-11-16T12:00:00Z");
@@ -390,4 +393,38 @@ test("an answer that lands after its request left the feed doesn't swallow the n
   const card = within(screen.getByTestId("desktop-apps-card"));
   expect(card.getByRole("button", { name: "Allow" })).toHaveProperty("disabled", false);
   expect(card.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", false);
+});
+
+const liveToasts = (title: string) =>
+  screen
+    .queryAllByText(title)
+    .map((node) => node.closest("[data-sonner-toast]"))
+    .filter((toast) => toast !== null && toast.getAttribute("data-removed") !== "true");
+
+test("an Allow the host refuses asks again in a toast, and a later update of the feed keeps it up", async () => {
+  fake.answer("userAccess.allow", () => ({
+    ok: false,
+    error: { code: "Unknown", message: "The host is busy" },
+  }));
+  watch([host([CAPABILITY])]);
+  act(() => feed().listener.items([held([request])]));
+  await screen.findByText(TITLE);
+
+  const toast = screen.getByText(TITLE).closest("[data-sonner-toast]");
+
+  const allow = [...(toast?.querySelectorAll("button") ?? [])].find(
+    (b) => b.textContent === "Allow"
+  );
+
+  await act(async () => {
+    allow?.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  await waitFor(() => expect(liveToasts(TITLE)).toHaveLength(1));
+
+  act(() => feed().listener.items([held([request])]));
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, 50)));
+
+  expect(liveToasts(TITLE)).toHaveLength(1);
 });
