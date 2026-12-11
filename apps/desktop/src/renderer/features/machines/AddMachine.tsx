@@ -208,7 +208,9 @@ export const AddMachine = ({
     Failed: ({ error }) => (
       <div className={cn("flex items-center gap-3", withWsl && "px-row-x")}>
         <p className="text-caption text-text-subtle flex-1">Couldn't read ~/.ssh/config: {error}</p>
-        <Button onClick={aliases.again}>Read again</Button>
+        <Button disabled={locked} onClick={aliases.again}>
+          Read again
+        </Button>
       </div>
     ),
     Refused: ({ error }) => <Line wsl={withWsl}>Couldn't read ~/.ssh/config: {error}</Line>,

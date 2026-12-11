@@ -19,9 +19,10 @@ const domains = {
   turningOn: [false, true],
   readFailure: [null, "host not connected"],
   failure: [null, "HostNameTaken"],
+  confirmed: [true, false],
 };
 
-const phaseFor = (input: {
+type Input = {
   readonly online: boolean;
   readonly userAccess: boolean;
   readonly view: keyof typeof VIEWS;
@@ -29,7 +30,10 @@ const phaseFor = (input: {
   readonly turningOn: boolean;
   readonly readFailure: string | null;
   readonly failure: string | null;
-}) =>
+  readonly confirmed: boolean;
+};
+
+const phaseFor = (input: Input) =>
   phaseOf({
     ...BASE,
     ...input,
@@ -37,13 +41,23 @@ const phaseFor = (input: {
     accounts: ACCOUNTS[input.accounts],
   });
 
+/** A read failed before this visit confirmed the older view it would otherwise show. */
+const stale = (input: Input) =>
+  input.view !== "none" && !input.confirmed && input.readFailure !== null;
+
+/** Online, with access, over a route that is known and off: what the user can act on. */
+const actionable = (input: Input) =>
+  input.online && input.userAccess && input.view === "off" && !stale(input);
+
 test("Checking… shows only while a first read is on its way, never after it failed or without access", () => {
   forEveryCombination(domains, (input) => {
     const { kind } = phaseFor(input);
     const waiting = input.online && input.userAccess && input.view === "none";
 
     expect(kind === "checking").toBe(waiting && input.readFailure === null);
-    expect(kind === "failed").toBe(waiting && input.readFailure !== null);
+    expect(kind === "failed").toBe(
+      (waiting && input.readFailure !== null) || (input.online && stale(input))
+    );
   });
 });
 
@@ -52,16 +66,32 @@ test("without user access, a route that isn't on says so, whatever else is known
     const { kind } = phaseFor(input);
     const on = input.view === "on" || input.view === "connecting";
 
-    expect(kind === "no-access").toBe(input.online && !input.userAccess && !on);
+    expect(kind === "no-access").toBe(input.online && !input.userAccess && !on && !stale(input));
   });
 });
 
-test("Couldn't turn on never outlives the access or the account it needs, nor a route that is on", () => {
+test("Turning on… shows exactly while a switch is out over a route that is off", () => {
   forEveryCombination(domains, (input) => {
-    if (phaseFor(input).kind !== "error") return;
+    expect(phaseFor(input).kind === "turning-on").toBe(actionable(input) && input.turningOn);
+  });
+});
 
-    expect(input.userAccess).toBe(true);
-    expect(input.accounts).toBe("signed in");
-    expect(input.view).toBe("off");
+test("Couldn't turn on shows exactly when it failed, with the access and account it needs, over a route that is off", () => {
+  forEveryCombination(domains, (input) => {
+    const expected =
+      actionable(input) &&
+      !input.turningOn &&
+      input.accounts === "signed in" &&
+      input.failure !== null;
+
+    expect(phaseFor(input).kind === "error").toBe(expected);
+  });
+});
+
+test("Couldn't check shows over an older view only until this visit's read answers", () => {
+  forEveryCombination(domains, (input) => {
+    if (!input.online || input.view === "none") return;
+
+    expect(phaseFor(input).kind === "failed").toBe(stale(input));
   });
 });

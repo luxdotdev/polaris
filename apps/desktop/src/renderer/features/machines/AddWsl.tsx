@@ -67,8 +67,9 @@ const DistroList = ({
 
 const Empty = ({
   state,
+  disabled = false,
   onLookAgain,
-}: { readonly state: WslEmpty } & Pick<AddWslProps, "onLookAgain">) => (
+}: { readonly state: WslEmpty } & Pick<AddWslProps, "disabled" | "onLookAgain">) => (
   <div
     className="border-hairline bg-surface-sunken gap-row-x rounded-row flex flex-col border p-3"
     data-testid="wsl-empty"
@@ -88,7 +89,9 @@ const Empty = ({
           text={state.command}
         />
       )}
-      <Button onClick={onLookAgain}>Look again</Button>
+      <Button disabled={disabled} onClick={onLookAgain}>
+        Look again
+      </Button>
       {state.hint === null ? null : (
         <span className="text-caption text-text-subtle">{state.hint}</span>
       )}
@@ -111,7 +114,7 @@ export const AddWsl = ({
     Match.discriminatorsExhaustive("kind")({
       hidden: () => null,
       loading: () => <p className="text-caption text-text-subtle px-row-x">Asking WSL…</p>,
-      empty: (state) => <Empty state={state} onLookAgain={onLookAgain} />,
+      empty: (state) => <Empty state={state} disabled={disabled} onLookAgain={onLookAgain} />,
       distros: ({ distros }) => (
         <DistroList
           distros={distros.filter((d) => !taken.has(d.name))}

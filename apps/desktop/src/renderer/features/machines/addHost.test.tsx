@@ -171,3 +171,48 @@ test("a pick no longer offered (it was added meanwhile) can't be added", async (
   await feed([THIS_MAC, studio]);
   expect(addButton()).toHaveProperty("disabled", true);
 });
+
+test("a Host removed elsewhere while its page is open goes back to the list, not a stuck Added", async () => {
+  mount();
+  await feed([THIS_MAC]);
+  await pickStudio();
+  fireEvent.click(addButton());
+  await answerAdd(studio.key);
+  await feed([THIS_MAC, studio]);
+  expect(screen.queryByTestId("hosts-settings")).toBeNull();
+
+  await feed([THIS_MAC]);
+
+  expect(screen.queryByTestId("hosts-settings")).not.toBeNull();
+  expect(screen.queryByText(/Added\. Opening/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /Add a host/ })).not.toBeNull();
+});
+
+test("while adding, Look again for WSL can't be pressed", async () => {
+  fake.answerOk("machines.wslDistros", { status: "no-distros", distros: [], detail: null });
+  mount();
+  await feed([THIS_MAC]);
+  await pickStudio();
+  expect(screen.getByRole("button", { name: "Look again" })).toHaveProperty("disabled", false);
+
+  fireEvent.click(addButton());
+
+  expect(screen.getByRole("button", { name: "Look again" })).toHaveProperty("disabled", true);
+});
+
+test("while adding, Read again for ~/.ssh/config can't be pressed", async () => {
+  fake.refuse("machines.sshAliases", { code: "Unavailable", message: "permission denied" });
+  fake.answerOk("machines.wslDistros", {
+    status: "distros",
+    distros: [{ name: "Ubuntu", version: 2, state: "running", isDefault: true, unsupported: null }],
+    detail: null,
+  });
+  mount();
+  await feed([THIS_MAC]);
+  fireEvent.click(await screen.findByRole("radio", { name: /Ubuntu/ }));
+  expect(screen.getByRole("button", { name: "Read again" })).toHaveProperty("disabled", false);
+
+  fireEvent.click(addButton());
+
+  expect(screen.getByRole("button", { name: "Read again" })).toHaveProperty("disabled", true);
+});

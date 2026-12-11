@@ -68,10 +68,13 @@ export interface RelayRouteRowProps {
   readonly onRetry?: () => void;
 }
 
-const flowOf = (route: RelayRouteView | null): Flow => {
+/** A route that stopped asking draws as off: "Not connected" doesn't animate. */
+const flowOf = (route: RelayRouteView | null, row: RelayRow): Flow => {
   if (route?.state !== "on") return "off";
 
-  return route.connected ? "live" : "connecting";
+  if (route.connected) return "live";
+
+  return row.kind === "shown" && row.stalled ? "off" : "connecting";
 };
 
 /** While off: Polaris Cloud's relay with a way to your own, or your own's URL with a way back. */
@@ -130,7 +133,7 @@ export const RelayRouteRow = ({
   return (
     <div className="flex flex-col gap-2.5 px-4 py-3.5" data-testid="relay-route">
       <div className="flex items-center gap-2.5">
-        <FlowLine flow={flowOf(route)} via="relay" />
+        <FlowLine flow={flowOf(route, row)} via="relay" />
         <div
           className="flex min-w-0 flex-1 flex-col"
           title={`Your phone reaches ${hostLabel} from anywhere. The relay passes encrypted traffic it can't read.`}

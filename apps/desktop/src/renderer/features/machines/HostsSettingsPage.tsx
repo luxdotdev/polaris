@@ -54,8 +54,17 @@ export const HostsSettingsPage = ({ adding = false }: HostsSettingsPageProps) =>
   );
 
   // A Host just added opens once the machines feed carries it; until then the form says so.
-  const shown = opened ?? flow.context.added?.key ?? null;
-  const page = machines?.find((m) => m.key === shown) ?? null;
+  const added = flow.context.added?.key ?? null;
+  const arrived = added !== null && (machines?.some((m) => m.key === added) ?? false);
+
+  // Its page open, the add is done: a Host removed later goes back to the list, not to "Added".
+  if (arrived && opened !== added) setOpened(added);
+
+  useEffect(() => {
+    if (arrived) closeAddHost();
+  }, [arrived]);
+
+  const page = machines?.find((m) => m.key === (opened ?? added)) ?? null;
 
   const back = () => {
     setOpened(null);

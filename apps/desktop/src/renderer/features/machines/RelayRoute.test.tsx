@@ -1,6 +1,7 @@
 import "../../test/dom.testing.ts";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { standInBridge } from "../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { noiseKey, phone, route } from "../devices/fixture.testing.ts";
 import { RelayRoute, relayAddress } from "./RelayRoute.tsx";
@@ -16,6 +17,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetRelayRoutes();
+  standInBridge(null);
 });
 
 /** happy-dom lacks `oninput`, so React watches the focused field's value on key events. */
@@ -121,10 +123,11 @@ test("turned on before the host reaches the relay, it shows Connected once the h
     value: { ...off, state: "on", url: "wss://relay.lucas.dev/v1", connected: reached },
   }));
   fake.answerOk("devices.list", []);
-  render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" pollMs={10} />);
+  const { container } = render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" pollMs={10} />);
   const view = within(document.body);
 
   await view.findByText("Connecting…");
+  expect(container.querySelector("[data-flow]")?.getAttribute("data-flow")).toBe("connecting");
   reached = true;
 
   await view.findByText("Connected · 0 devices");
@@ -180,10 +183,13 @@ test("connecting stops asking after a while and says it isn't connected, with Ch
   const on = await route("on", false);
   fake.answerOk("relayRoute.status", on);
   fake.answerOk("devices.list", []);
-  render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" pollMs={1} />);
+  const { container } = render(<RelayRoute hostKey="studio" hostLabel="Mac Studio" pollMs={1} />);
   const view = within(document.body);
+  const flow = () => container.querySelector("[data-flow]")?.getAttribute("data-flow");
 
   await view.findByText("Not connected", {}, { timeout: 2000 });
+  // A route that stopped asking no longer animates as if it were connecting.
+  expect(flow()).toBe("off");
   const asked = fake.sent("relayRoute.status").length;
   expect(asked).toBe(CONNECTING_POLLS + 1);
 

@@ -1,8 +1,15 @@
+import { createMachineStore } from "@polaris/view-state";
 import { walkMachine } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
 import type { RelayRouteView } from "../../../shared/linkedDevicesContract.ts";
 import { route } from "../devices/fixture.testing.ts";
-import { isOwnRelay, type RelayEvent, relayRouteMachine, relayRowOf } from "./relayMachine.ts";
+import {
+  CONNECTING_POLLS,
+  isOwnRelay,
+  type RelayEvent,
+  relayRouteMachine,
+  relayRowOf,
+} from "./relayMachine.ts";
 
 const base = await route("off");
 
@@ -10,6 +17,7 @@ const ROUTES: ReadonlyArray<RelayRouteView> = [
   base,
   { ...base, url: "wss://mine.dev/v1" },
   { ...base, state: "on", url: "wss://mine.dev/v1" },
+  { ...base, state: "on", url: "wss://mine.dev/v1", connected: false },
 ];
 
 const ANSWERS = [1, 2, 3].flatMap((attempt): ReadonlyArray<RelayEvent> => [
@@ -89,4 +97,42 @@ test("the choice and the field change only while the route is off and nothing is
     if (state.value !== "shown" || state.context.route?.state !== "off")
       expect(nextState.context).toEqual(state.context);
   }
+});
+
+test("a failed read again while connecting keeps the route on show, as it was", () => {
+  const edges = walk.edges.filter(
+    (e) =>
+      e.state.value === "polling" &&
+      e.event.type === "failed" &&
+      e.event.attempt === e.state.context.attempt
+  );
+
+  expect(edges.length).toBeGreaterThan(0);
+
+  for (const { state, nextState } of edges) {
+    expect(nextState.value).toBe("shown");
+    expect(nextState.context.route).toBe(state.context.route);
+  }
+});
+
+test("a route that stays connecting is stalled only once its reads again run out", () => {
+  const store = createMachineStore(relayRouteMachine);
+  const connecting = { ...base, state: "on" as const, url: "wss://mine.dev/v1", connected: false };
+
+  const answer = () => {
+    const { attempt } = store.get("h").context;
+    store.send("h", { type: "answered", attempt, route: connecting, linked: 0 });
+  };
+
+  store.send("h", { type: "read" });
+  answer();
+
+  for (let polls = 0; polls < CONNECTING_POLLS; polls++) {
+    expect(relayRowOf(store.get("h"))).toEqual({ kind: "shown", busy: false, stalled: false });
+    expect(store.send("h", { type: "poll" })).toBe(true);
+    answer();
+  }
+
+  expect(relayRowOf(store.get("h"))).toEqual({ kind: "shown", busy: false, stalled: true });
+  expect(store.send("h", { type: "poll" })).toBe(false);
 });

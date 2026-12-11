@@ -1,7 +1,8 @@
 import "../../test/dom.testing.ts";
-import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { HostView } from "../../../shared/api.ts";
+import { standInBridge } from "../bridge.ts";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
 import { Devices } from "./DevicesPage.tsx";
 import { host, noiseKey, phone, route } from "./fixture.testing.ts";
@@ -12,7 +13,10 @@ beforeEach(() => {
   fake = installFakeBridge();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
 const studio = host("studio", "Mac Studio");
 
@@ -122,4 +126,28 @@ test("a link that ended can be closed", async () => {
   fireEvent.click(page.view.getByRole("button", { name: "Close" }));
 
   expect(page.view.queryByText("The link ended: relay down")).toBeNull();
+});
+
+test("after a reconnect, the devices the host lists now show, not the last connection's feed", async () => {
+  const before = await phone({ noiseKey: noiseKey(), name: "Old iPad" });
+  const after = await phone({ noiseKey: noiseKey(), name: "New Pixel" });
+  let listed = [before];
+  fake.answerOk("relayRoute.status", await route("on"));
+  fake.answer("devices.list", () => ({ ok: true, value: listed }));
+
+  const live = host("studio", "Mac Studio", "connected", [
+    "linked-devices",
+    "linked-devices.presence",
+  ]);
+
+  const page = mount([live]);
+
+  await page.view.findAllByText("Old iPad");
+  act(() => fake.feeds("devices.watch")[0]?.listener.items([[before]]));
+
+  listed = [after];
+  page.set([{ ...live, status: { ...live.status, epoch: live.status.epoch + 1 } }]);
+
+  await page.view.findAllByText("New Pixel");
+  expect(page.view.queryAllByText("Old iPad")).toEqual([]);
 });
