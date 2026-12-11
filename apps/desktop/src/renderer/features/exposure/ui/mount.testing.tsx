@@ -12,6 +12,7 @@ import type { AppState, Connection } from "../../../store/store.ts";
 import { VulnerabilitiesLayer } from "../../vulnerabilities/data/hooks.tsx";
 import { fixtureVulnerabilitiesApi } from "../../vulnerabilities/preview/fixtureApi.ts";
 import { ExposureLayer } from "../data/hooks.tsx";
+import { resetProbes } from "../model/probe.ts";
 import { resetViews } from "../model/store.ts";
 import { exposureAppState, HOST } from "../preview/appState.ts";
 import type { FixtureApi } from "../preview/fixtureApi.ts";
@@ -23,6 +24,7 @@ import { ExposureMode } from "./ExposureMode.tsx";
 afterEach(() => {
   cleanup();
   resetViews();
+  resetProbes();
 });
 
 /** Ledger selected with no session chosen, as after picking the Workspace in its bar. */

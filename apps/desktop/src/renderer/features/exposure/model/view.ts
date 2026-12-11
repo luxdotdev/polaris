@@ -44,7 +44,6 @@ export type ExposureWorkbenchView = Data.TaggedEnum<{
     readonly service: ExposureService;
     readonly current: boolean;
     readonly away: Option.Option<AwayState>;
-    readonly canProbe: boolean;
   };
 }>;
 
@@ -76,13 +75,7 @@ const fromSnapshot = (
   if (service.routes.length === 0)
     return ExposureWorkbenchView.NoRoutes({ snapshot, service, current, away });
 
-  return ExposureWorkbenchView.Routes({
-    snapshot,
-    service,
-    current,
-    away,
-    canProbe: Option.isNone(away) && current && service.origin !== null,
-  });
+  return ExposureWorkbenchView.Routes({ snapshot, service, current, away });
 };
 
 const sidebarFromLast = (

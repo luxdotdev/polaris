@@ -94,10 +94,7 @@ const checkAway = (view: ExposureWorkbenchView, connection: AwayState, input: In
     },
     NoServices: ({ away }) => expect(Option.getOrNull(away)).toBe(connection),
     NoRoutes: ({ away }) => expect(Option.getOrNull(away)).toBe(connection),
-    Routes: ({ away, canProbe }) => {
-      expect(Option.getOrNull(away)).toBe(connection);
-      expect(canProbe).toBe(false);
-    },
+    Routes: ({ away }) => expect(Option.getOrNull(away)).toBe(connection),
   });
 };
 
@@ -133,9 +130,6 @@ const checkConnected = (view: ExposureWorkbenchView, input: Input) => {
   }
 
   expect(ExposureWorkbenchView.$is("Routes")(view)).toBe(true);
-
-  if (ExposureWorkbenchView.$is("Routes")(view))
-    expect(view.canProbe).toBe(input.envMatches && input.hasOrigin);
 };
 
 test("exposureViewOf covers every combination of Host, feed, environment, selection and snapshot", () => {
