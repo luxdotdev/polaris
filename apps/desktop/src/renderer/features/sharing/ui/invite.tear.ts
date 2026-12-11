@@ -91,6 +91,7 @@ const card = host<App, Act, null, Snap>({
       inviteId: `tear-invite-${++trial}`,
       owner: { login: "octocat", name: null, avatar: null },
       title: "Fix",
+      hostName: "Mac Studio",
       role: "contributor",
       expiresAt: "2026-12-31T00:00:00Z",
       commitEmail: "hubot@example.com",
