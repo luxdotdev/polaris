@@ -69,6 +69,18 @@ describe("a Visualization card's view (20-7)", () => {
     card: walk.states,
   } as const;
 
+  test("drawing, stopped and shown each exactly when their state holds, and a stopped card never mounts its frame", () => {
+    forEveryCombination(DOMAINS, (c) => {
+      const view = cardViewOf({ ...c, max: MAX });
+      const folded = c.revised && !c.card.context.revisionOpen;
+      const stopped = !c.drawing && !folded && c.card.value === "stopped";
+
+      expect(CardView.$is("Drawing")(view)).toBe(c.drawing);
+      expect(CardView.$is("Stopped")(view)).toBe(stopped);
+      expect(CardView.$is("Shown")(view)).toBe(!c.drawing && !folded && !stopped);
+    });
+  });
+
   test("folded to its title line exactly when revised and not tapped open", () => {
     forEveryCombination(DOMAINS, (c) => {
       const view = cardViewOf({ ...c, max: MAX });
