@@ -5,6 +5,7 @@ import { type AppState, initialState } from "../store/store.ts";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
 import { handleOverlayEscape } from "./keyboard.ts";
 import { createNavigation, loadNav } from "./navigation.ts";
+import { NO_OVERLAY, Overlay } from "./stage.ts";
 
 const memoryStorage = () => {
   const items = new Map<string, string>();
@@ -296,15 +297,17 @@ describe("new session on another Host", () => {
 describe("shell overlays", () => {
   test("one at a time: opening one closes the other; Escape closes whichever is open", () => {
     const nav = createNavigation({ app: withData({ local: 1 }), storage: null });
-    const open = () => [nav.store.getState().jumpOpen, nav.store.getState().helpOpen];
+    const open = () => nav.store.getState().overlay._tag;
 
     nav.actions.openJump();
     nav.actions.setHelpOpen(true);
-    expect(open()).toEqual([false, true]);
+    expect(open()).toBe("Help");
+    nav.actions.setJumpOpen(false);
+    expect(open()).toBe("Help");
     nav.actions.openJump();
-    expect(open()).toEqual([true, false]);
+    expect(open()).toBe("Jump");
     expect(handleOverlayEscape({ key: "Escape", isComposing: false }, nav.actions)).toBe(true);
-    expect(open()).toEqual([false, false]);
+    expect(open()).toBe("None");
     expect(handleOverlayEscape({ key: "Escape", isComposing: false }, nav.actions)).toBe(false);
   });
 
@@ -313,12 +316,12 @@ describe("shell overlays", () => {
 
     nav.actions.openJump();
     nav.actions.openFolder("studio");
-    expect(nav.store.getState()).toMatchObject({ jumpOpen: false, folder: { hostKey: "studio" } });
+    expect(nav.store.getState().overlay).toEqual(Overlay.Folder({ hostKey: "studio" }));
     nav.actions.setHelpOpen(true);
-    expect(nav.store.getState().folder).toBeNull();
+    expect(nav.store.getState().overlay).toEqual(Overlay.Help());
     nav.actions.openFolder();
     expect(handleOverlayEscape({ key: "Escape", isComposing: false }, nav.actions)).toBe(true);
-    expect(nav.store.getState().folder).toBeNull();
+    expect(nav.store.getState().overlay).toEqual(NO_OVERLAY);
   });
 
   test("Escape during IME composition, or another key, leaves the overlay open", () => {
@@ -327,6 +330,66 @@ describe("shell overlays", () => {
     nav.actions.openJump();
     expect(handleOverlayEscape({ key: "Escape", isComposing: true }, nav.actions)).toBe(false);
     expect(handleOverlayEscape({ key: "k", isComposing: false }, nav.actions)).toBe(false);
-    expect(nav.store.getState().jumpOpen).toBe(true);
+    expect(nav.store.getState().overlay).toEqual(Overlay.Jump());
+  });
+});
+
+describe("the stage's races and overlays (15-11)", () => {
+  const pending = () => {
+    const asks: Array<(id: WorkspaceId | null) => void> = [];
+    const ensureWorkspace = () => new Promise<WorkspaceId | null>((r) => asks.push(r));
+
+    return { asks, ensureWorkspace };
+  };
+
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  };
+
+  test("a home that arrives after ⌘N moved to a Workspace on the same Host never replaces it", async () => {
+    const app = withData({ local: 0, studio: 2 });
+    const { asks, ensureWorkspace } = pending();
+    const nav = createNavigation({ app, storage: null, ensureWorkspace });
+
+    nav.actions.startNewSessionIn("local");
+    app.setState(withData({ local: 2, studio: 2 }).getState());
+    nav.actions.startNewSessionIn("local", WorkspaceId.make("local1"));
+    asks[0]?.(WorkspaceId.make("local0"));
+    await settle();
+
+    expect(nav.current()).toMatchObject({ workspaceId: "local1", pane: "new-session" });
+  });
+
+  test("of two asks for one Host, an older one that finds nothing never closes the newer one's pane", async () => {
+    const app = withData({ local: 0 });
+    const { asks, ensureWorkspace } = pending();
+    const nav = createNavigation({ app, storage: null, ensureWorkspace });
+
+    nav.actions.startNewSessionIn("local");
+    nav.actions.startNewSessionIn("local");
+    asks[0]?.(null);
+    await settle();
+    expect(nav.current().pane).toBe("new-session");
+
+    app.setState(withData({ local: 1 }).getState());
+    asks[1]?.(WorkspaceId.make("local0"));
+    await settle();
+    expect(nav.current()).toMatchObject({ workspaceId: "local0", pane: "new-session" });
+  });
+
+  test("Settings closes every shell overlay, shortcut help and ⌘O included", () => {
+    const nav = createNavigation({ app: withData({ local: 1 }), storage: null });
+
+    for (const open of [
+      () => nav.actions.setHelpOpen(true),
+      () => nav.actions.openFolder("local"),
+      () => nav.actions.openJump(),
+      () => nav.actions.setPaletteOpen(true),
+    ]) {
+      nav.actions.closeSettings();
+      open();
+      nav.actions.openSettings("hosts");
+      expect(nav.store.getState().overlay).toEqual(NO_OVERLAY);
+    }
   });
 });

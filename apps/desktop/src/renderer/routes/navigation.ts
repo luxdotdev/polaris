@@ -4,6 +4,7 @@
  * shell and features use to move around. `useSelection()` resolves them.
  */
 import type { SessionId, WorkspaceId } from "@polaris/protocol";
+import { createLatest } from "@polaris/view-state";
 import { Option, Schema } from "effect";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { Route } from "../../shared/api.ts";
@@ -24,6 +25,7 @@ import {
 } from "./selection.ts";
 import { type BackForward, createPages, editPlaces, type Page } from "./history.ts";
 import { reviewRoute } from "./review.ts";
+import { NO_OVERLAY, Overlay, Stage, stageOf, viewedOf } from "./stage.ts";
 import { timeSwitch } from "./switchTimer.ts";
 import {
   barHosts,
@@ -38,8 +40,6 @@ export type NavStore = StoreApi<NavState>;
 
 /** Every view but Orchestrate and Review follows the Workspace. */
 const keepsMode = (mode: Route): Route => (mode === "review" ? "orchestrate" : mode);
-
-const NO_OVERLAY = { jumpOpen: false, paletteOpen: false, helpOpen: false, folder: null } as const;
 
 const STORAGE_KEY = "polaris.navigation.v1";
 
@@ -188,6 +188,25 @@ export const createNavigation = ({
   const set = (patch: Partial<NavState>) => store.setState(patch);
 
   let lastSection: SettingsSection = "appearance";
+  // The page waiting for a Workspace: only the newest ask may fill it or close it.
+  const asks = createLatest<"pane">();
+
+  /** Fills the pending page with the Host's Workspace (or its home) once one arrives. */
+  const awaitWorkspace = (hostKey: string, pane: "new-session" | "new-schedule") => {
+    if (ensureWorkspace === undefined) return;
+
+    void asks
+      .run("pane", () => ensureWorkspace(hostKey))
+      .then(
+        Option.map((id) => {
+          const nav = store.getState();
+
+          if (nav.pane !== pane || nav.hostKey !== hostKey) return;
+
+          set(id === null ? { pane: "session" } : { workspaceId: id, sessionId: null });
+        })
+      );
+  };
 
   let cache: { nav: NavState; app: AppState; selection: Selection } | null = null;
 
@@ -272,16 +291,9 @@ export const createNavigation = ({
       newSessionAsks: store.getState().newSessionAsks + 1,
     });
 
-    if (shown || ensureWorkspace === undefined) return;
-
     // The stage shows the setup, busy, until the Host's Workspace (or its home) arrives.
-    void ensureWorkspace(hostKey).then((id) => {
-      const nav = store.getState();
-
-      if (nav.pane !== "new-session" || nav.hostKey !== hostKey) return;
-
-      set(id === null ? { pane: "session" } : { workspaceId: id, sessionId: null });
-    });
+    if (shown) asks.cancel("pane");
+    else awaitWorkspace(hostKey, "new-session");
   };
 
   const openSchedules = (hostKey: string, workspaceId: WorkspaceId | null = null) => {
@@ -297,15 +309,8 @@ export const createNavigation = ({
       sessionId: null,
     });
 
-    if (shown || ensureWorkspace === undefined) return;
-
-    void ensureWorkspace(hostKey).then((id) => {
-      const nav = store.getState();
-
-      if (nav.pane !== "new-schedule" || nav.hostKey !== hostKey) return;
-
-      set(id === null ? { pane: "session" } : { workspaceId: id, sessionId: null });
-    });
+    if (shown) asks.cancel("pane");
+    else awaitWorkspace(hostKey, "new-schedule");
   };
 
   const exists = (hostKey: string, sessionId: SessionId, archived: boolean) => {
@@ -323,17 +328,14 @@ export const createNavigation = ({
   };
 
   const shown = (): Page | undefined => {
-    const { hostKey, sessionId, pane, settings, mode, shared } = current();
+    const stage = stageOf(current());
 
-    if (settings !== null) return undefined;
+    if (Stage.$is("Review")(stage))
+      return { kind: "review", subject: reviewRoute.getState().subject };
 
-    if (shared !== null && mode === "orchestrate") return { kind: "session", ...shared };
+    const viewed = viewedOf(stage);
 
-    if (mode === "review") return { kind: "review", subject: reviewRoute.getState().subject };
-
-    return mode === "orchestrate" && pane === "session" && hostKey !== null && sessionId !== null
-      ? { kind: "session", hostKey, sessionId }
-      : undefined;
+    return viewed === null ? undefined : { kind: "session", ...viewed };
   };
 
   const pages = createPages({
@@ -354,6 +356,12 @@ export const createNavigation = ({
   /** In Edit, Back and Forward move through the Editor's places instead. */
   const backForward = (): BackForward | null =>
     current().mode === "edit" ? editPlaces.current : pages;
+
+  /** Closing an overlay closes it only if it is the one open. */
+  const toggle = (open: boolean, overlay: Overlay) => {
+    if (open) set({ overlay });
+    else if (Overlay.$is(overlay._tag)(store.getState().overlay)) set({ overlay: NO_OVERLAY });
+  };
 
   const actions: ShellActions = {
     setMode: (mode) => set({ mode, settings: null }),
@@ -404,27 +412,25 @@ export const createNavigation = ({
       if (host !== undefined) selectHost(host.host.key, inputAt);
     },
     showSidebar: (sidebar) => set({ sidebar }),
-    // One shell overlay at a time: opening one closes the others.
-    openJump: () => set({ ...NO_OVERLAY, jumpOpen: true }),
-    setJumpOpen: (jumpOpen) => set(jumpOpen ? { ...NO_OVERLAY, jumpOpen } : { jumpOpen }),
-    setPaletteOpen: (paletteOpen) =>
-      set(paletteOpen ? { ...NO_OVERLAY, paletteOpen } : { paletteOpen }),
-    setHelpOpen: (helpOpen) => set(helpOpen ? { ...NO_OVERLAY, helpOpen } : { helpOpen }),
-    openFolder: (hostKey = null) => set({ ...NO_OVERLAY, folder: { hostKey } }),
-    closeFolder: () => set({ folder: null }),
+    // One shell overlay at a time: opening one replaces the other.
+    openJump: () => set({ overlay: Overlay.Jump() }),
+    setJumpOpen: (open) => toggle(open, Overlay.Jump()),
+    setPaletteOpen: (open) => toggle(open, Overlay.Palette()),
+    setHelpOpen: (open) => toggle(open, Overlay.Help()),
+    openFolder: (hostKey = null) => set({ overlay: Overlay.Folder({ hostKey }) }),
+    closeFolder: () => toggle(false, Overlay.Folder({ hostKey: null })),
     closeOverlay: () => {
-      const { jumpOpen, paletteOpen, helpOpen, folder } = store.getState();
-
-      if (!jumpOpen && !paletteOpen && !helpOpen && folder === null) return false;
-      set(NO_OVERLAY);
+      if (Overlay.$is("None")(store.getState().overlay)) return false;
+      set({ overlay: NO_OVERLAY });
 
       return true;
     },
     startNewSession: () => {
       const { hostKey, workspaceId } = current();
 
-      if (hostKey === null) set({ pane: "new-session", mode: "orchestrate", settings: null });
-      else startNewSessionIn(hostKey, workspaceId);
+      if (hostKey !== null) return startNewSessionIn(hostKey, workspaceId);
+      asks.cancel("pane");
+      set({ pane: "new-session", mode: "orchestrate", settings: null });
     },
     startNewSessionIn,
     closeNewSession: () => set({ pane: "session" }),
@@ -444,8 +450,7 @@ export const createNavigation = ({
       lastSection = section ?? lastSection;
       set({
         settings: { section: lastSection, adding: options?.adding ?? false },
-        jumpOpen: false,
-        paletteOpen: false,
+        overlay: NO_OVERLAY,
       });
     },
     closeSettings: () => set({ settings: null }),

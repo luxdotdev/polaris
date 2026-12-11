@@ -13,6 +13,11 @@ interface Context {
   readonly draft: string;
 }
 
+const revert = ({ context }: { readonly context: Context }) => ({
+  target: "clean" as const,
+  context: { applied: context.applied, draft: context.applied },
+});
+
 const typed = ({
   event,
 }: {
@@ -36,16 +41,9 @@ export const draftMachine = createMachine({
   context: { applied: "", draft: "" },
   initial: "clean",
   states: {
-    clean: { on: { type: typed } },
-    pending: {
-      on: {
-        type: typed,
-        revert: ({ context }) => ({
-          target: "clean" as const,
-          context: { applied: context.applied, draft: context.applied },
-        }),
-      },
-    },
+    // A clean draft may still differ in spaces, so esc puts the applied filter back there too.
+    clean: { on: { type: typed, revert } },
+    pending: { on: { type: typed, revert } },
   },
 });
 
@@ -68,6 +66,8 @@ export const useDraft = (key: string, applied: string) =>
     useSyncExternalStore(drafts.subscribe, () => drafts.get(key)),
     applied
   );
+
+export const draftOf = (key: string) => drafts.get(key);
 
 export const typeDraft = (key: string, text: string, applied: string) =>
   drafts.send(key, { type: "type", text, applied });

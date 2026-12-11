@@ -1,4 +1,4 @@
-/** 21-1: the hover card's question keeps the conversation's progress, so a sent answer stays sent. */
+/** 21-1 and 07-4: the hover card's question keeps the conversation's progress, so a sent answer stays sent. */
 import "../../../test/dom.testing.ts";
 // The app loads its slots first; shell/commands.ts reaches them through a cycle.
 import "../../../app/slots.tsx";
@@ -14,8 +14,8 @@ import { type AppState, type Connection, initialState } from "../../../store/sto
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { patchSessionUi, uiKey } from "../../session/state.ts";
-import { HOSTS, MODELS, QUESTION } from "../preview/fixtures.ts";
-import { NeedsYouCard } from "./Hover.tsx";
+import { APPROVAL, HOSTS, MODELS, QUESTION } from "../preview/fixtures.ts";
+import { NeedsYouCard, NeedsYouHover } from "./Hover.tsx";
 
 let bridge: FakeBridge;
 
@@ -95,4 +95,64 @@ test("closing and reopening the hover card cannot answer a sent question again",
   await act(async () => undefined);
 
   expect(answers()).toBe(1);
+});
+
+const waitMs = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+/** The app with the approval fixture waiting, or answered (no request left). */
+const hoverStore = () =>
+  createStore<AppState>(() => ({ ...initialState, hosts: HOSTS, hostModels: MODELS }));
+
+const answeredModels = (): AppState["hostModels"] => {
+  const model = MODELS[APPROVAL.hostKey];
+
+  if (model === undefined) throw new Error("the approval fixture has no Host");
+  const sessions = new Map(model.sessions);
+  const entry = sessions.get(APPROVAL.sessionId);
+
+  if (entry === undefined) throw new Error("the approval fixture has no session");
+  sessions.set(APPROVAL.sessionId, { ...entry, pendingApprovals: [] });
+
+  return { ...MODELS, [APPROVAL.hostKey]: { ...model, sessions } };
+};
+
+const hoverRow = (store: ReturnType<typeof hoverStore>) =>
+  render(
+    <AppProvider
+      value={{
+        connection: {
+          store,
+          openSession: () => () => undefined,
+          setDensity: () => undefined,
+          setAppearance: () => undefined,
+        },
+        navigation: createNavigation({ app: store, storage: null }),
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <TooltipProvider>
+        <NeedsYouHover hostKey={APPROVAL.hostKey} sessionId={APPROVAL.sessionId}>
+          <button type="button">Review spike</button>
+        </NeedsYouHover>
+      </TooltipProvider>
+    </AppProvider>
+  );
+
+test("07-4: a card answered while hovered stays closed when the next request arrives", async () => {
+  const store = hoverStore();
+
+  hoverRow(store);
+  fireEvent.pointerEnter(page().getByText("Review spike"));
+  await waitMs(450);
+  const card = page().getByTestId("needs-you-hover");
+
+  fireEvent.pointerEnter(card);
+  // Answered from the card: the request resolves and the row is a plain row again.
+  act(() => store.setState({ hostModels: answeredModels() }));
+  expect(page().queryByTestId("needs-you-hover")).toBeNull();
+  // The pointer has left; the session asks again.
+  act(() => store.setState({ hostModels: MODELS }));
+  await waitMs(200);
+
+  expect(page().queryByTestId("needs-you-hover")).toBeNull();
 });

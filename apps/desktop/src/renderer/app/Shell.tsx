@@ -19,6 +19,7 @@ import { preloadReview } from "../features/review/index.ts";
 import { SettingsPage } from "../features/settings/index.ts";
 import { useTerminalKey } from "../features/terminal/index.ts";
 import { closeReviewSubject, useReviewSubject } from "../routes/review.ts";
+import { Overlay, Stage, stageOf } from "../routes/stage.ts";
 import { Columns } from "../shell/Columns.tsx";
 import { ShortcutHelp } from "../shell/ShortcutHelp.tsx";
 import { useNav, useSelection, useShellActions } from "../shell/hooks.ts";
@@ -63,34 +64,30 @@ const Review = () => {
  * has its own keyed boundary, so a crash stays in it (ENG-757).
  */
 const Body = () => {
-  const { mode, settings, sessionId } = useSelection();
+  const selection = useSelection();
+  const stage = stageOf(selection);
 
-  if (settings !== null) {
+  if (Stage.$is("Settings")(stage)) {
     return (
       <PaneBoundary key="settings" pane="settings">
-        <SettingsPage route={settings} />
+        <SettingsPage route={stage.route} />
       </PaneBoundary>
     );
   }
 
-  if (mode === "review") return <Review key="review" />;
+  if (Stage.$is("Review")(stage)) return <Review key="review" />;
 
-  if (
-    mode === "edit" ||
-    mode === "data" ||
-    mode === "traces" ||
-    mode === "requests" ||
-    mode === "vulnerabilities" ||
-    mode === "exposure"
-  ) {
-    const View = MODE_VIEWS[mode];
+  if (Stage.$is("View")(stage)) {
+    const View = MODE_VIEWS[stage.mode];
 
     return (
-      <PaneBoundary key={mode} pane={mode}>
+      <PaneBoundary key={stage.mode} pane={stage.mode}>
         <View />
       </PaneBoundary>
     );
   }
+
+  const { sessionId } = selection;
 
   // Panels on a ground, the horizon behind them along the window's foot (DESIGN.md, Chrome redesign).
   return (
@@ -134,7 +131,7 @@ const WarmModes = () => {
 const InlineInEdit = () => (useSelection().mode === "edit" ? <LazyInline /> : null);
 
 export const Shell = () => {
-  const jumpOpen = useNav((s) => s.jumpOpen);
+  const jumpOpen = useNav((s) => Overlay.$is("Jump")(s.overlay));
   const { setJumpOpen } = useShellActions();
 
   useTerminalKey();

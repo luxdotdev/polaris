@@ -16,6 +16,8 @@ export type Footer = Data.TaggedEnum<{
     readonly count: StagedCount;
     readonly committing: boolean;
     readonly hold: string | null;
+    /** The last commit's error, shown above the footer while its edits stay staged. */
+    readonly failed: IpcError | null;
   };
 }>;
 
@@ -63,17 +65,24 @@ export const footerOf = (input: FooterInput): Footer => {
     count: input.send.changes > 0 ? input.send : input.staged,
     committing: input.commit.status === "committing",
     hold: holdOf(input),
+    failed: input.commit.status === "failed" ? input.commit.error : null,
   });
 };
 
-/** The remote confirm: shown, or asked for a source that no longer takes it (so it's cancelled). */
-export const confirmOf = (
-  commit: CommitState["status"],
-  remoteTarget: boolean
-): "shown" | "lost" | "none" => {
-  if (commit !== "confirming") return "none";
+export type ConfirmView = Data.TaggedEnum<{
+  None: Record<never, never>;
+  Shown: Record<never, never>;
+  /** Asked for edits that no longer need it (the source or the rows sent changed): cancelled. */
+  Lost: Record<never, never>;
+}>;
 
-  return remoteTarget ? "shown" : "lost";
+export const ConfirmView = Data.taggedEnum<ConfirmView>();
+
+/** The remote confirm, while what a commit would send now still asks for one (`needsConfirm`). */
+export const confirmOf = (commit: CommitState["status"], asks: boolean): ConfirmView => {
+  if (commit !== "confirming") return ConfirmView.None();
+
+  return asks ? ConfirmView.Shown() : ConfirmView.Lost();
 };
 
 export type CloseView = Data.TaggedEnum<{
@@ -86,6 +95,8 @@ export type CloseView = Data.TaggedEnum<{
     /** What the commit made of it while the close waited, when it was asked during one. */
     readonly failed: IpcError | null;
     readonly committed: StagedCount | null;
+    /** Staged cells the database refused as changed or gone, each waiting for its answer. */
+    readonly conflicts: number;
   };
 }>;
 
@@ -96,9 +107,11 @@ export interface CloseInput {
   readonly asked: boolean;
   readonly commit: CommitState;
   readonly staged: StagedCount;
+  /** Staged cells marked by a conflict (`markConflicts`). */
+  readonly conflicts: number;
 }
 
-export const closeOf = ({ asked, commit, staged }: CloseInput): CloseView => {
+export const closeOf = ({ asked, commit, staged, conflicts }: CloseInput): CloseView => {
   if (!asked) return CloseView.Hidden();
 
   if (commit.status === "committing") return CloseView.Committing();
@@ -109,5 +122,6 @@ export const closeOf = ({ asked, commit, staged }: CloseInput): CloseView => {
     count: staged,
     failed: commit.status === "failed" ? commit.error : null,
     committed: commit.status === "committed" ? commit.count : null,
+    conflicts,
   });
 };

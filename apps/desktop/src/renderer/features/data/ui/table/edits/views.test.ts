@@ -1,7 +1,17 @@
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
 import type { CommitState } from "./commitFlow.ts";
-import { CloseView, closeOf, confirmOf, Footer, footerOf } from "./views.ts";
+import {
+  CloseView,
+  closeOf,
+  ConfirmView,
+  confirmOf,
+  Footer,
+  footerOf,
+  HELD_BY_CONFLICT,
+  NO_TARGET,
+  NOTHING_SENDABLE,
+} from "./views.ts";
 
 const NONE = { changes: 0, rows: 0 };
 
@@ -67,22 +77,65 @@ test("anything staged shows with Discard, and Commit is on exactly when a commit
         input.target
     );
     expect(footer.count).toEqual(input.send.changes > 0 ? input.send : input.staged);
+    expect(footer.committing).toBe(input.commit.status === "committing");
   });
 });
 
-test("the remote confirm shows only while confirming a remote target, and is cancelled when that goes", () => {
-  forEveryCombination(
-    { commit: COMMITS.map((c) => c.status), remote: [false, true] },
-    ({ commit, remote }) => {
-      const confirm = confirmOf(commit, remote);
+test("a held Commit says why, the first reason that holds it", () => {
+  forEveryCombination(FOOTERS, (input) => {
+    if (!possible(input)) return;
+    const footer = footerOf(input);
 
-      expect(confirm === "shown").toBe(commit === "confirming" && remote);
-      expect(confirm === "lost").toBe(commit === "confirming" && !remote);
+    if (!Footer.$is("Staged")(footer)) return;
+
+    const why = [
+      [input.commit.status === "committing", "A commit is on its way"],
+      [input.changed > 0, HELD_BY_CONFLICT],
+      [input.send.changes === 0, NOTHING_SENDABLE],
+      [!input.target, input.readOnly ?? NO_TARGET],
+    ] as const;
+
+    expect(footer.hold).toBe(why.find(([holds]) => holds)?.[1] ?? null);
+  });
+});
+
+test("a failed commit's error shows above the footer exactly while its edits are still staged", () => {
+  forEveryCombination(FOOTERS, (input) => {
+    if (!possible(input)) return;
+    const footer = footerOf(input);
+    const failed = Footer.$is("Staged")(footer) ? footer.failed : null;
+
+    expect(failed).toBe(
+      input.staged.changes > 0 && input.commit.status === "failed" ? ERROR : null
+    );
+  });
+});
+
+test("the remote confirm shows only while what would be sent still asks for one, and is cancelled when that goes", () => {
+  forEveryCombination(
+    { commit: COMMITS.map((c) => c.status), asks: [false, true] },
+    ({ commit, asks }) => {
+      const confirm = confirmOf(commit, asks);
+
+      expect(ConfirmView.$is("Shown")(confirm)).toBe(commit === "confirming" && asks);
+      expect(ConfirmView.$is("Lost")(confirm)).toBe(commit === "confirming" && !asks);
+      expect(ConfirmView.$is("None")(confirm)).toBe(commit !== "confirming");
     }
   );
 });
 
-const CLOSES = { asked: [false, true], commit: COMMITS, staged: [NONE, ONE] };
+const CLOSES = { asked: [false, true], commit: COMMITS, staged: [NONE, ONE], conflicts: [0, 2] };
+
+test("the close dialog stays hidden until asked, and closes the tab when nothing is left staged", () => {
+  forEveryCombination(CLOSES, (input) => {
+    const view = closeOf(input);
+
+    expect(CloseView.$is("Hidden")(view)).toBe(!input.asked);
+    expect(CloseView.$is("Close")(view)).toBe(
+      input.asked && input.commit.status !== "committing" && input.staged.changes === 0
+    );
+  });
+});
 
 test("the close dialog asks to discard exactly when asked, no commit is on its way and edits are left", () => {
   forEveryCombination(CLOSES, (input) => {
@@ -105,5 +158,6 @@ test("a discard after a commit says what that commit did: its error, or what it 
 
     expect(view.failed).toBe(input.commit.status === "failed" ? ERROR : null);
     expect(view.committed).toEqual(input.commit.status === "committed" ? TWO : null);
+    expect(view.conflicts).toBe(input.conflicts);
   });
 });

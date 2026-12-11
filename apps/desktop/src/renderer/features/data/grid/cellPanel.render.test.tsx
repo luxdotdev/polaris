@@ -56,6 +56,7 @@ const EDITING: GridEditing = {
 interface Props {
   readonly columns: ReadonlyArray<GridColumn>;
   readonly editing: GridEditing | undefined;
+  readonly rows?: typeof ROWS;
 }
 
 const shown = createStore<Props>(() => ({ columns: COLUMNS, editing: EDITING }));
@@ -71,7 +72,7 @@ const Harness = () => {
       label="people"
       subject="people"
       columns={props.columns}
-      rows={ROWS}
+      rows={props.rows ?? ROWS}
       {...(props.editing === undefined ? {} : { editing: props.editing })}
       selection={selection}
       onSelectionChange={setSelection}
@@ -133,6 +134,18 @@ test("an inspector whose column went away doesn't come back when the column does
   expect(screen.getByTestId("data-cell-inspector").getAttribute("aria-label")).toBe("note, row 1");
 
   act(() => setProps({ columns: COLUMNS.slice(0, 2), editing: EDITING }));
+  expect(screen.queryByTestId("data-cell-inspector")).toBeNull();
+
+  act(() => setProps({ columns: COLUMNS, editing: EDITING }));
+  expect(screen.queryByTestId("data-cell-inspector")).toBeNull();
+});
+
+test("an inspector whose row went away with a shorter read doesn't come back when the row does", () => {
+  mount();
+  press(1, 2, " ");
+  expect(screen.getByTestId("data-cell-inspector").getAttribute("aria-label")).toBe("note, row 2");
+
+  act(() => setProps({ columns: COLUMNS, editing: EDITING, rows: ROWS.slice(0, 1) }));
   expect(screen.queryByTestId("data-cell-inspector")).toBeNull();
 
   act(() => setProps({ columns: COLUMNS, editing: EDITING }));

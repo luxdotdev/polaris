@@ -17,7 +17,12 @@ import {
 } from "@polaris/ui";
 import { useMemo } from "react";
 import { slots } from "../../app/slots.tsx";
-import { useDismissAll, useNeedsYouCount } from "../../features/needs-you/index.ts";
+import {
+  inboxKey,
+  useDismissAll,
+  useDismissedSessions,
+  useNeedsYouCount,
+} from "../../features/needs-you/index.ts";
 import {
   ReviewsGroup,
   reviewsKey,
@@ -42,7 +47,9 @@ import { Elsewhere } from "./Elsewhere.tsx";
 import { ScheduleButton } from "../../features/schedule/index.ts";
 import { SidebarTop, WorkspaceHeader } from "./WorkspaceHeader.tsx";
 import { SharedWithYou } from "../../features/sharing/index.ts";
+import { rowEntry } from "../../features/session/model/watchRuns.ts";
 import { CompactSessionRow } from "./SessionRow.tsx";
+import { SidebarBody, sidebarBodyOf } from "./sidebarView.ts";
 import { commandShortcut } from "../../../shared/keymap.ts";
 
 const useHostModel = (hostKey: string | null) =>
@@ -76,6 +83,8 @@ const ViewSwitch = () => {
 };
 
 interface HeaderProps {
+  /** The body under it (`sidebarBodyOf`): the inbox gets the inbox's header. */
+  readonly body: SidebarBody;
   readonly title: string;
   readonly caption: string;
   readonly canStart: boolean;
@@ -84,12 +93,11 @@ interface HeaderProps {
   readonly workspace?: { readonly hostKey: string; readonly workspace: Workspace } | undefined;
 }
 
-/** Paper 10: in the Needs you view the header is the inbox's, with Dismiss all. */
-const useInboxHeader = () => {
-  const { sidebar } = useSelection();
+/** Paper 10: over the inbox the header is the inbox's, with Dismiss all. */
+const useInboxHeader = (body: SidebarBody) => {
   const { items, dismissAll } = useDismissAll();
 
-  if (sidebar !== "needs-you") return null;
+  if (!SidebarBody.$is("Inbox")(body)) return null;
 
   return {
     caption: items.length === 0 ? "Nothing waiting" : `${items.length} waiting`,
@@ -97,9 +105,9 @@ const useInboxHeader = () => {
   };
 };
 
-const Header = ({ title, caption, canStart, host, workspace }: HeaderProps) => {
+const Header = ({ body, title, caption, canStart, host, workspace }: HeaderProps) => {
   const { startNewSession } = useShellActions();
-  const inbox = useInboxHeader();
+  const inbox = useInboxHeader(body);
   // The clock sits beside "+" wherever "+" shows: a Workspace, its Host, or the empty state.
   const scheduleHost = workspace?.hostKey ?? host?.key;
 
@@ -186,8 +194,20 @@ const WorkspaceSessions = ({ hostKey, model, workspace }: WorkspaceListProps) =>
 /** Machine groups show this many sessions, loudest first, then "N more". */
 const GROUP_CAP = 3;
 
-const hiddenSummary = (rest: ReadonlyArray<SessionEntry>) => {
-  const states = [...new Set(rest.map((e) => shownState(e)))].map(
+/** Dismissed from Needs You on this Mac (`useDismissedSessions`): such a row shows calm. */
+type Dismissed = ReadonlySet<string>;
+
+const isDismissed = (dismissed: Dismissed, hostKey: string, entry: SessionEntry) =>
+  dismissed.has(inboxKey(hostKey, entry.session.id));
+
+const hiddenSummary = (
+  hostKey: string,
+  rest: ReadonlyArray<SessionEntry>,
+  dismissed: Dismissed
+) => {
+  const shown = (e: SessionEntry) => shownState(rowEntry(e), isDismissed(dismissed, hostKey, e));
+
+  const states = [...new Set(rest.map(shown))].map(
     (s) => s.charAt(0).toUpperCase() + s.slice(1).replace("-", " ")
   );
 
@@ -199,7 +219,8 @@ const MachineGroup = ({
   model,
   workspace,
   now,
-}: WorkspaceListProps & { readonly now: number }) => {
+  dismissed,
+}: WorkspaceListProps & { readonly now: number; readonly dismissed: Dismissed }) => {
   const { toggleFolded } = useShellActions();
   const key = workspaceKey(hostKey, workspace.id);
   const folded = useNav((s) => s.folded[key]);
@@ -212,8 +233,11 @@ const MachineGroup = ({
     [model, workspace.id]
   );
 
+  // Opens for what its rows show: a dismissed or Watch Turn session reads calm here as there.
   const lively = entries.some(
-    (e) => e.session.id === sessionId || !["idle", "dormant"].includes(shownState(e))
+    (e) =>
+      e.session.id === sessionId ||
+      !["idle", "dormant"].includes(shownState(rowEntry(e), isDismissed(dismissed, hostKey, e)))
   );
 
   const open = folded === undefined ? lively : !folded;
@@ -248,11 +272,14 @@ const MachineGroup = ({
               entry={entry}
               now={now}
               meta={age(entry.session.createdAt, now)}
+              dismissed={isDismissed(dismissed, hostKey, entry)}
             />
           ))
         : null}
       {open && rest.length > 0 ? (
-        <p className="text-caption text-text-subtle pt-1 pr-2 pl-[34px]">{hiddenSummary(rest)}</p>
+        <p className="text-caption text-text-subtle pt-1 pr-2 pl-[34px]">
+          {hiddenSummary(hostKey, rest, dismissed)}
+        </p>
       ) : null}
     </div>
   );
@@ -302,6 +329,7 @@ const Footer = ({
 const WorkspaceSidebar = () => {
   const { hostKey, workspaceId, sidebar } = useSelection();
   const model = useHostModel(hostKey);
+  const dismissed = useDismissedSessions();
   const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
 
   // The chosen Host; with none chosen yet, this Mac.
@@ -313,12 +341,16 @@ const WorkspaceSidebar = () => {
   const workspace = workspaceId === null ? undefined : model.workspaces.get(workspaceId);
   const constellations = useConstellationCount(hostKey, workspaceId);
 
+  const placed = hostKey !== null && workspace !== undefined && host !== undefined;
+  const body = sidebarBodyOf({ sidebar, placed });
+
   // New session still works here: it starts in the Host's home directory (onboarding).
-  if (hostKey === null || workspace === undefined || host === undefined) {
+  if (!placed) {
     return (
       <SidebarFrame
         header={
           <Header
+            body={body}
             title="No workspace yet"
             caption={shown === undefined ? "No hosts yet" : shown.label}
             canStart={shown?.status.state === "connected"}
@@ -327,10 +359,16 @@ const WorkspaceSidebar = () => {
         }
         footer={hostCount === 0 ? "" : plural(hostCount, "host")}
       >
-        <div className="flex flex-col px-2 pt-2">
-          <SectionHeader empty="None yet">Sessions</SectionHeader>
-        </div>
-        <SharedWithYou />
+        {SidebarBody.$is("Inbox")(body) ? (
+          <slots.NeedsYouInbox />
+        ) : (
+          <>
+            <div className="flex flex-col px-2 pt-2">
+              <SectionHeader empty="None yet">Sessions</SectionHeader>
+            </div>
+            <SharedWithYou />
+          </>
+        )}
       </SidebarFrame>
     );
   }
@@ -349,6 +387,7 @@ const WorkspaceSidebar = () => {
     <SidebarFrame
       header={
         <Header
+          body={body}
           title={workspace.name}
           caption={`${host.label} · ${homePath(workspace.path, host.status.host?.homeDir ?? null)}`}
           canStart
@@ -359,13 +398,13 @@ const WorkspaceSidebar = () => {
       footer={constellations === 0 ? sessionsLine : plural(constellations, "constellation")}
       keycapOnly={constellations === 0 && schedules.length > 0}
     >
-      {sidebar === "needs-you" ? (
+      {SidebarBody.$is("Inbox")(body) ? (
         <slots.NeedsYouInbox />
       ) : (
         <>
           <WorkspaceSessions hostKey={hostKey} model={model} workspace={workspace} />
           <SharedWithYou />
-          <Elsewhere hostKey={hostKey} workspaceId={workspace.id} />
+          <Elsewhere hostKey={hostKey} workspaceId={workspace.id} dismissed={dismissed} />
         </>
       )}
     </SidebarFrame>
@@ -375,6 +414,7 @@ const WorkspaceSidebar = () => {
 const MachineSidebar = () => {
   const { hostKey, sidebar, workspaceId } = useSelection();
   const model = useHostModel(hostKey);
+  const dismissed = useDismissedSessions();
   const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
   const now = useNow();
 
@@ -388,12 +428,16 @@ const MachineSidebar = () => {
   const workspaces = listed.map((w) => w.workspace);
   const shownCount = listed.filter((w) => !w.hidden).length;
 
+  const body = sidebarBodyOf({ sidebar, placed: hostKey !== null && host !== undefined });
+
   if (hostKey === null || host === undefined) {
     return (
       <SidebarFrame
-        header={<Header title="Polaris" caption="No hosts yet" canStart={false} />}
+        header={<Header body={body} title="Polaris" caption="No hosts yet" canStart={false} />}
         footer=""
-      />
+      >
+        {SidebarBody.$is("Inbox")(body) ? <slots.NeedsYouInbox /> : null}
+      </SidebarFrame>
     );
   }
 
@@ -403,6 +447,7 @@ const MachineSidebar = () => {
     <SidebarFrame
       header={
         <Header
+          body={body}
           title={host.label}
           caption={plural(sessions, "session")}
           canStart={workspaces.length > 0}
@@ -411,11 +456,11 @@ const MachineSidebar = () => {
       }
       footer={plural(shownCount, "workspace")}
     >
-      {sidebar === "needs-you" ? (
+      {SidebarBody.$is("Inbox")(body) ? (
         <slots.NeedsYouInbox />
       ) : (
         <>
-          <MachinePinned hostKey={hostKey} model={model} now={now} />
+          <MachinePinned hostKey={hostKey} model={model} now={now} dismissed={dismissed} />
           {workspaces.map((workspace) => (
             <MachineGroup
               key={workspace.id}
@@ -423,11 +468,12 @@ const MachineSidebar = () => {
               model={model}
               workspace={workspace}
               now={now}
+              dismissed={dismissed}
             />
           ))}
-          <MachineReviews hostKey={hostKey} model={model} now={now} />
+          <MachineReviews hostKey={hostKey} model={model} now={now} dismissed={dismissed} />
           <SharedWithYou />
-          <Elsewhere hostKey={hostKey} workspaceId={null} />
+          <Elsewhere hostKey={hostKey} workspaceId={null} dismissed={dismissed} />
         </>
       )}
     </SidebarFrame>
@@ -438,6 +484,7 @@ interface MachineSectionProps {
   readonly hostKey: string;
   readonly model: HostModel;
   readonly now: number;
+  readonly dismissed: Dismissed;
 }
 
 /** The machine's sections across its shown Workspaces (Paper 12b). */
@@ -452,7 +499,10 @@ const useMachineSections = (model: HostModel) =>
     return sectionsOf(entries, (e) => e);
   }, [model]);
 
-const compactRows = (hostKey: string, entries: ReadonlyArray<SessionEntry>, now: number) =>
+const compactRows = (
+  { hostKey, now, dismissed }: Omit<MachineSectionProps, "model">,
+  entries: ReadonlyArray<SessionEntry>
+) =>
   entries.map((entry) => (
     <CompactSessionRow
       key={entry.session.id}
@@ -460,10 +510,11 @@ const compactRows = (hostKey: string, entries: ReadonlyArray<SessionEntry>, now:
       entry={entry}
       now={now}
       meta={age(entry.session.createdAt, now)}
+      dismissed={isDismissed(dismissed, hostKey, entry)}
     />
   ));
 
-const MachinePinned = ({ hostKey, model, now }: MachineSectionProps) => {
+const MachinePinned = ({ model, ...at }: MachineSectionProps) => {
   const { pinned } = useMachineSections(model);
 
   if (pinned.length === 0) return null;
@@ -471,18 +522,18 @@ const MachinePinned = ({ hostKey, model, now }: MachineSectionProps) => {
   return (
     <div className="flex flex-col px-2 pt-2">
       <SectionHeader>Pinned</SectionHeader>
-      {compactRows(hostKey, pinned, now)}
+      {compactRows(at, pinned)}
     </div>
   );
 };
 
-const MachineReviews = ({ hostKey, model, now }: MachineSectionProps) => {
+const MachineReviews = ({ model, ...at }: MachineSectionProps) => {
   const { reviews } = useMachineSections(model);
 
   return (
     <div className="flex flex-col px-2">
-      <ReviewsGroup foldKey={reviewsKey(hostKey)} entries={reviews}>
-        {compactRows(hostKey, reviews, now)}
+      <ReviewsGroup foldKey={reviewsKey(at.hostKey)} entries={reviews}>
+        {compactRows(at, reviews)}
       </ReviewsGroup>
     </div>
   );

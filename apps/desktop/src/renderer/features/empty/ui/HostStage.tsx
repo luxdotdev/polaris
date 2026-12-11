@@ -15,6 +15,7 @@ import {
   SetupRow,
 } from "@polaris/ui";
 import type { HostView } from "../../../../shared/api.ts";
+import { Stage as ShellStage, stageOf } from "../../../routes/stage.ts";
 import { useApp, useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { useOnboardingState } from "../../onboarding/index.ts";
 import { useReadyLine } from "../hooks.ts";
@@ -76,7 +77,8 @@ const ConnectHostRow = ({ hostCount }: { readonly hostCount: number }) => {
 /** Not locked on a workspace: with none, New session registers the Host's home (onboarding). */
 const StartRow = ({ host }: { readonly host: HostView }) => {
   const { startNewSession } = useShellActions();
-  const starting = useSelection().pane === "new-session";
+  const stage = stageOf(useSelection());
+  const starting = ShellStage.$is("Setup")(stage) && stage.pending === "new-session";
   const readyLine = useReadyLine(host);
 
   if (host.status.host === null) {

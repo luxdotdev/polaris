@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { forEveryCombination } from "@polaris/view-state/testing";
 import { hostModel, hostView, workspaces } from "./fixtures.testing.ts";
 import { SessionId, TurnId, WorkspaceId } from "@polaris/protocol";
 import {
@@ -6,6 +7,8 @@ import {
   barHosts,
   barWorkspaces,
   hiddenWorkspaces,
+  HostLabel,
+  keyedWorkspaces,
   edgeFade,
   revealOffset,
   shortcutLabel,
@@ -146,6 +149,31 @@ describe("collapsed Hosts (ENG-733)", () => {
       1,
     ]);
     expect(barWorkspaces(barHosts({ hosts, models, collapsed: ["studio"] }))).toHaveLength(4);
+  });
+
+  test("a Host's chips fold exactly when the user collapsed it, it has chips, and it is reachable (16-2)", () => {
+    forEveryCombination(
+      {
+        connection: ["connected", "reconnecting", "offline", "needs-attention"],
+        collapsedByUser: [false, true],
+        chips: [0, 2],
+      },
+      ({ connection, collapsedByUser, chips }) => {
+        const bar = barHosts({
+          hosts: [hostView("studio", connection)],
+          models: { studio: hostModel(workspaces("studio", chips)) },
+          collapsed: collapsedByUser ? ["studio"] : [],
+        });
+
+        const studio = bar[0];
+        const folded = collapsedByUser && chips > 0 && connection !== "needs-attention";
+
+        expect(studio?.collapsed).toBe(folded);
+        expect(HostLabel.$is("Attention")(studio?.label)).toBe(connection === "needs-attention");
+        // ⌃N follows the same fold: a folded Host's chips take none, an unfolded one's all do.
+        expect(keyedWorkspaces(bar)).toHaveLength(folded ? 0 : chips);
+      }
+    );
   });
 });
 
