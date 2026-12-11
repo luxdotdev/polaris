@@ -139,4 +139,30 @@ describe("a send the Host applied before its answer was lost (20-6)", () => {
         yield* until(thread, (s) => s.sends[0]?.status === "sent");
       })
     ));
+
+  test("a follow-up queued while a send is answered late goes once the answer lands", () =>
+    withThread((host, thread) =>
+      Effect.gen(function* () {
+        yield* host.push(snapshot([{ turn: turn(0) }]));
+        yield* until(thread, (s) => s.fold !== null);
+        host.holdDispatches();
+        thread.type("run the tests");
+        yield* Effect.promise(() => thread.submit());
+        // Its Turn starts and ends before the answer: the next message waits for that answer.
+        yield* host.push(
+          snapshot([{ turn: turn(0) }, { turn: turn(1, { prompt: "run the tests" }) }])
+        );
+        yield* until(thread, (s) => s.fold?.session.turnCount === 2);
+        thread.type("then lint");
+        yield* Effect.promise(() => thread.submit());
+        expect(thread.get().queued.map((entry) => entry.text)).toEqual(["then lint"]);
+
+        yield* host.releaseDispatches();
+        yield* until(thread, (s) => s.queued.length === 0);
+        yield* settle;
+        expect(
+          host.commands.filter((c) => Predicate.isTagged(c, "SendTurn")).map((c) => c.prompt)
+        ).toEqual(["run the tests", "then lint"]);
+      })
+    ));
 });

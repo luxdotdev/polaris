@@ -29,7 +29,7 @@ import { useHost, useLiveHost } from "../runtime/hosts.tsx";
 import { useThreadAside } from "../aside/index.ts";
 import { useThreadState, useWorkspace } from "./useThread.ts";
 import { useUnfoldWatch } from "./useUnfoldWatch.ts";
-import { composerMode } from "./composer.ts";
+import { type ComposerMode, composerMode } from "./composer.ts";
 import { Composer, Suggestions } from "./Composer.tsx";
 import { openThread, type ThreadController } from "./controller.ts";
 import { latestSecretOutcome } from "./fold.ts";
@@ -440,12 +440,15 @@ export const ThreadScreen = ({
   const { session } = thread;
   const last = thread.turns.at(-1)?.turn ?? null;
 
-  const mode = composerMode({
-    state: session.state,
-    lastTurn: last?.status ?? null,
-    pendingApprovals: thread.pendingApprovals,
-    canSteer: controller?.canSteer ?? false,
-  });
+  const mode: ComposerMode =
+    view.blocked === null
+      ? composerMode({
+          state: session.state,
+          lastTurn: last?.status ?? null,
+          pendingApprovals: thread.pendingApprovals,
+          canSteer: controller?.canSteer ?? false,
+        })
+      : { kind: "blocked", reason: view.blocked };
 
   const chips = suggestions({
     state: session.state,
@@ -475,7 +478,7 @@ export const ThreadScreen = ({
             celestial={{
               body: sessionCelestial(session.celestial),
               harness: session.harness,
-              working: !away && (session.state === "working" || session.state === "starting"),
+              working: view.working,
             }}
             criticals={criticals.length}
             onBack={onBack}

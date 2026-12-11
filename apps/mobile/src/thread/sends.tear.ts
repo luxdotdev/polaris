@@ -32,7 +32,8 @@ interface App {
 }
 
 type Act =
-  | { readonly op: "submit" }
+  /** `reuse` repeats a refused message's words, as "continue" is typed again. */
+  | { readonly op: "submit"; readonly reuse?: number }
   | { readonly op: "answer"; readonly index: number; readonly as: "ok" | "refuse" | "lose" }
   | { readonly op: "dropBeforeHost"; readonly index: number }
   | { readonly op: "turn" }
@@ -47,6 +48,7 @@ interface Snap {
   readonly unshownApplied: number;
   readonly pending: boolean;
   readonly messages: ReadonlyArray<{
+    readonly prompt: string;
     readonly truth: Truth;
     readonly shown: boolean;
     readonly status: string | null;
@@ -88,11 +90,28 @@ const showTurn = (app: App) => {
 
 const onItsWay = (m: Message | undefined) => m?.truth === "inflight" || m?.truth === "reapplying";
 
+/**
+ * Words the reader can tell apart: every other message with them was refused or its Turn shows.
+ * A lost one the Host never got, beside another of its words, is one message to the reader.
+ */
+const distinct = (
+  messages: ReadonlyArray<Pick<Message, "prompt" | "truth" | "shown">>,
+  prompt: string,
+  except: number
+) =>
+  messages.every((m, i) => i === except || m.prompt !== prompt || m.truth === "refused" || m.shown);
+
 /** A message while a send is pending waits as a follow-up (the controller's `submit`). */
-const submit = (app: App) => {
+const submit = (app: App, reuse: number | undefined) => {
   if (app.outbox.pending()) return;
-  // Each message its own words: two of the same text are one message to the reader.
-  const prompt = `message ${app.messages.length}`;
+  const reused = reuse === undefined ? undefined : app.messages[reuse];
+
+  if (
+    reused !== undefined &&
+    (reused.truth !== "refused" || !distinct(app.messages, reused.prompt, -1))
+  )
+    return;
+  const prompt = reused?.prompt ?? `message ${app.messages.length}`;
 
   const record = app.outbox.add(
     { text: prompt, attachments: [], command: command(prompt) },
@@ -104,6 +123,8 @@ const submit = (app: App) => {
 
 /** Send again, only with nothing pending (the controller's `sendAgain`). */
 const again = (app: App, target: Message) => {
+  if (!distinct(app.messages, target.prompt, app.messages.indexOf(target))) return;
+
   if (app.outbox.pending() || app.outbox.again(target.id, app.away) === null) return;
   // A lost send the Host already applied answers as applied again; it starts no second Turn.
   target.truth = target.truth === "applied" ? "reapplying" : "inflight";
@@ -112,7 +133,7 @@ const again = (app: App, target: Message) => {
 const run = (app: App, a: Act) => {
   const target = "index" in a ? app.messages[a.index] : undefined;
 
-  if (a.op === "submit") return submit(app);
+  if (a.op === "submit") return submit(app, a.reuse);
 
   if (a.op === "turn") return showTurn(app);
 
@@ -149,6 +170,7 @@ const outboxHost = host<App, Act, null, Snap>({
     ).length,
     pending: app.outbox.pending(),
     messages: app.messages.map((m) => ({
+      prompt: m.prompt,
       truth: m.truth,
       shown: m.shown,
       status: statusOf(app, m.id),
@@ -156,6 +178,26 @@ const outboxHost = host<App, Act, null, Snap>({
   }),
   close: () => undefined,
 });
+
+/** A new message, or one repeating a refused message's words while the reader can tell them apart. */
+const submits = (s: Snap): Choice<Act>[] =>
+  s.pending
+    ? []
+    : [
+        choice<Act>({ op: "submit" }, 3),
+        ...s.messages.flatMap((m, reuse) =>
+          m.truth === "refused" && distinct(s.messages, m.prompt, -1)
+            ? [choice<Act>({ op: "submit", reuse }, 2)]
+            : []
+        ),
+      ];
+
+const agains = (s: Snap): Choice<Act>[] =>
+  s.failed.flatMap((index) =>
+    distinct(s.messages, s.messages[index]?.prompt ?? "", index)
+      ? [choice<Act>({ op: "again", index }, 2)]
+      : []
+  );
 
 export default test<Act, undefined, { outbox: typeof outboxHost }>({
   id: "mobile-thread-outbox",
@@ -166,7 +208,7 @@ export default test<Act, undefined, { outbox: typeof outboxHost }>({
     const s = w.snapshots.outbox;
     const list: Choice<Act>[] = [choice<Act>({ op: "turn" }, 3)];
 
-    if (!s.pending) list.push(choice<Act>({ op: "submit" }, 3));
+    list.push(...submits(s));
     list.push(choice<Act>({ op: s.away ? "back" : "away" }));
 
     // The source waits for the Host: nothing answers while it is away.
@@ -181,7 +223,7 @@ export default test<Act, undefined, { outbox: typeof outboxHost }>({
         list.push(choice<Act>({ op: "dropBeforeHost", index }));
       }
 
-    for (const index of s.failed) list.push(choice<Act>({ op: "again", index }, 2));
+    list.push(...agains(s));
 
     return list;
   },
