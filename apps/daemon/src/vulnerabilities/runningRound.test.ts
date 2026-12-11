@@ -14,6 +14,10 @@ import {
   Worktree,
 } from "@polaris/protocol";
 import { Effect, Result, Schema } from "effect";
+import { unavailableSessions } from "../mcp/sessions/index.ts";
+import { sessionVulnerabilityTools } from "../mcp/sessions/vulnerabilities.ts";
+import { idempotency } from "../mcp/tools/idempotency.ts";
+import { vulnerabilityTools } from "../mcp/tools/vulnerabilities.ts";
 import { loopedReview } from "../constellation/sweeps/loop.testing.ts";
 import { ONE, SR, SR1, TWO } from "../constellation/sweeps/testing.ts";
 import { AT as LOOP_AT, CID, draft, LEAD, WS } from "../engine/constellation.testing.ts";
@@ -257,5 +261,57 @@ test("R1 finding 5: a published Round's legacy update, with no Round stamp, stay
       expect(seen.book.vulnerabilities.get(v(1))?.suggestedFix).toBe(
         "PUBLISHED ROUND 1 LEGACY SUGGESTION"
       );
+    })
+  ));
+
+/** A tool of the Polaris MCP as `sessionId` calls it, through the real service. */
+const toolOf = (sessionId: SessionId) =>
+  Effect.map(Vulnerabilities.use(Effect.succeed), (service) => {
+    const tools = vulnerabilityTools(
+      { sessionId, ids: idempotency() },
+      { ...unavailableSessions, vulnerabilities: sessionVulnerabilityTools(service) }
+    );
+
+    return (name: string, input: Readonly<Record<string, Schema.Json>>) =>
+      Effect.promise(async () => {
+        const result = await tools.find((tool) => tool.name === name)!.call(input);
+
+        return result.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+      });
+  });
+
+test("R2: the Lead in the Workspace directory reads and writes a running Round's record there as an id nothing holds", () =>
+  run(
+    Effect.gen(function* () {
+      const { setup, rest } = seeded(2, true);
+
+      yield* setup;
+      yield* start(ONE);
+      yield* record(ONE, "Published finding", "src/published.ts");
+      yield* finish(ONE);
+      yield* rest;
+      yield* start(TWO);
+      yield* record(TWO, "Sibling's unpublished finding", "src/new.ts");
+      const lead = yield* toolOf(LEAD);
+      const listing = yield* lead("vulnerabilities", {});
+
+      for (const [tool, extra] of [
+        ["vulnerabilities", {}],
+        ["vulnerability_record", { fix: { note: "Patched" } }],
+      ] as const) {
+        const planted = yield* lead(tool, { id: "V-2", ...extra });
+        const missing = yield* lead(tool, { id: "V-77", ...extra });
+
+        expect(planted).toStartWith("E-UNKNOWN");
+        expect(planted).toBe(missing.replaceAll("V-77", "V-2"));
+      }
+
+      expect(listing).toContain("Published finding");
+      expect(listing).not.toContain("Sibling's unpublished finding");
+      expect(listing).not.toContain("V-2");
+      // The user's Clients still read the stored rows.
+      const stored = yield* (yield* Vulnerabilities).book(WS);
+
+      expect(stored.vulnerabilities.get(v(2))?.title).toBe("Sibling's unpublished finding");
     })
   ));
