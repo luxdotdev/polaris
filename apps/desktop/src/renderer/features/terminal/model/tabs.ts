@@ -74,6 +74,14 @@ export const putTab = (drawer: Drawer, tab: TerminalTab): Drawer => {
   };
 };
 
+/** Shows the drawer on an existing tab ("Show terminal"); a tucked drawer untucks, as with `putTab`. */
+export const showTab = (drawer: Drawer, key: string): Drawer => ({
+  ...drawer,
+  open: true,
+  tucked: false,
+  active: key,
+});
+
 export const patchTab = (
   drawer: Drawer,
   key: string,
