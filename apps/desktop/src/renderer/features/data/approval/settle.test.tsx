@@ -275,6 +275,38 @@ test("a grant answers only what was pending when the Host took it, even before i
   expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
 });
 
+test("a request raised after a revoke while the Approve is in flight is left to the user (V-380)", async () => {
+  const replies: Array<() => void> = [];
+
+  bridge.answer(
+    "dispatch",
+    () =>
+      new Promise((resolve) => {
+        replies.push(() => resolve({ ok: true, value: { sequence: null } }));
+      })
+  );
+  const { ids, first, store } = twoAsking();
+  const approving = approve({ hostKey: DATA_AT.hostKey, sessionId: ids[0], request: first });
+
+  // The Host takes the Approve, the user revokes, and the Host asks again, before the reply lands.
+  const later = fixtureDataApproval(ids[0], TurnId.make("turn-8"), undefined, {
+    id: "r-raised-in-flight",
+    dataSource: { database: "analytics", port: 3306, user: FIXTURE_DATA_TARGET.user },
+  });
+
+  raise(store, ids[0], later);
+  await act(async () => replies.shift()?.());
+  await approving;
+  await waitFor(() => expect(answered()).toHaveLength(2));
+  await act(async () => {
+    for (const reply of replies.splice(0)) reply();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(answered().map(([sessionId]) => sessionId)).toEqual([ids[0], ids[1]]);
+  expect(approvalAnswers.get(hostApprovalKey(DATA_AT.hostKey, later)).value).toBe("open");
+});
+
 test("a refused Approve grants nothing, so no other request is answered for it", async () => {
   bridge.refuse("dispatch", { code: "CommandRejected", message: "no such request" });
   const { ids, first } = twoAsking();

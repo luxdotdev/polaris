@@ -14,6 +14,7 @@ import {
   coveredPending,
   decisionStore,
   forgetAnswersExcept,
+  notePending,
   type PendingOn,
   pruneGrants,
 } from "./decide.ts";
@@ -34,6 +35,7 @@ export const settleCovered = (asking: ReadonlyMap<string, ReadonlyArray<PendingO
   for (const [hostKey, on] of asking)
     perHost.set(hostKey, new Set(on.map(({ request }) => hostApprovalKey(hostKey, request))));
 
+  notePending(perHost);
   pruneGrants(perHost);
   const grants = decisionStore.getState().grants;
 

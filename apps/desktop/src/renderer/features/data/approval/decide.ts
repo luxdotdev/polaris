@@ -24,8 +24,8 @@ import {
 import { type Answer, approvalAnswers } from "./answer.ts";
 
 /**
- * An Approve the Host took, for the requests pending when it did: null until the settler sees them.
- * A request raised later proves the Host holds no rule for it (it's revoked, or another Daemon).
+ * An Approve the Host took, for the other requests pending when it was sent (null only in old
+ * tests). A request raised later proves the Host holds no rule for it (it's revoked, or another Daemon).
  */
 export interface Grant {
   readonly hostKey: string;
@@ -81,6 +81,17 @@ export const setOriginApprovalScope = (key: string, scope: OriginScope) =>
     ...s,
     originScopes: { ...s.originScopes, [key]: scope },
   }));
+
+/** What each Host had pending at the settler's last pass, by `hostApprovalKey`. */
+let seenPending: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+
+/** What was pending when each Data Source Approve was sent: its grant covers only those. */
+const pendingAtSend = new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
+
+/** The settler's pass: what each Host has pending now. */
+export const notePending = (pending: ReadonlyMap<string, ReadonlySet<string>>) => {
+  seenPending = pending;
+};
 
 /** A request whose card remembers its decision and shows it in every view. */
 const hasCard = (request: ApprovalRequest) =>
@@ -167,6 +178,7 @@ export const noteDecision = (
   )
     return false;
 
+  if (answer === "approved" && !auto) pendingAtSend.set(key, seenPending);
   decisionStore.setState((s) => ({ ...s, decided: { ...s.decided, [key]: answer } }));
 
   return true;
@@ -181,16 +193,22 @@ export const noteGrant = (
   const target = dataSourceTarget(request);
 
   if (target === null) return;
-  approvalAnswers.send(hostApprovalKey(hostKey, request), { type: "accept" });
+  const key = hostApprovalKey(hostKey, request);
+  const atSend = pendingAtSend.get(key)?.get(hostKey) ?? new Set<string>();
+
+  pendingAtSend.delete(key);
+  approvalAnswers.send(key, { type: "accept" });
 
   if (!Predicate.isTagged(decision, "Allow") || !decision.remember) return;
-  const grant: Grant = { hostKey, target, scope: decision.dataScope ?? "target", covering: null };
+  const covering = new Set([...atSend].filter((k) => k !== key));
+  const grant: Grant = { hostKey, target, scope: decision.dataScope ?? "target", covering };
 
   decisionStore.setState((s) => ({ ...s, grants: [...s.grants, grant] }));
 };
 
 /** A refused answer: the request is open again in every view, saying it didn't go through. */
 export const forgetDecision = (key: string) => {
+  pendingAtSend.delete(key);
   approvalAnswers.send(key, { type: "refuse" });
   decisionStore.setState((s) => {
     const { [key]: _gone, ...decided } = s.decided;
@@ -207,6 +225,8 @@ export const forgetAnswersExcept = (pending: ReadonlySet<string>) =>
 
 /** A test's teardown: every answer, scope, decision and grant this device holds. */
 export const clearDecisions = () => {
+  seenPending = new Map();
+  pendingAtSend.clear();
   approvalAnswers.clear();
   decisionStore.setState({ scopes: {}, originScopes: {}, decided: {}, grants: [] });
 };
@@ -217,8 +237,8 @@ export interface PendingOn {
 }
 
 /**
- * The grants against what each Host has pending now (keys from `hostApprovalKey`): a new grant
- * covers what is pending; a grant goes once nothing it covers is, or its Host is gone.
+ * The grants against what each Host has pending now (keys from `hostApprovalKey`): a grant goes
+ * once nothing it covers is, or its Host is gone; one with `covering` null covers what is pending.
  */
 export const reconcileGrants = (
   grants: ReadonlyArray<Grant>,
