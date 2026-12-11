@@ -54,17 +54,6 @@ export const runReviewClaim = async (
   return claimReviews.submit(input.attemptId, kind, place.head, send);
 };
 
-/** Sends a review; null when the Daemon took it, else the refusal in the user's words. */
-export const reviewClaim = async (
-  hostKey: string,
-  input: ReviewInput,
-  place: ClaimPlace
-): Promise<RefusalCopy | null> => {
-  const result = await runReviewClaim(hostKey, input, place);
-
-  return Option.getOrNull(result);
-};
-
 export const toastRefusal = (title: string, copy: RefusalCopy) =>
   showToast({
     source: "starlight",

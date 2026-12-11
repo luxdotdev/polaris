@@ -271,6 +271,8 @@ export type ClaimCardView = Data.TaggedEnum<{
 
 export const ClaimCardView = Data.taggedEnum<ClaimCardView>();
 
+export type ClaimReviewForm = Extract<ClaimCardView, { readonly _tag: "ReviewForm" }>;
+
 const submittingMode = (
   snapshot: ClaimReviewSnapshot,
   input: ClaimCardViewInput,

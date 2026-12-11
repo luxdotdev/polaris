@@ -22,7 +22,13 @@ import {
 } from "../model/index.ts";
 import type { ReviewMode } from "../state.ts";
 import { approveClaim, placeOf, runReviewClaim, toastRefusal } from "./claimActions.ts";
-import { ClaimCardView, claimCardViewOf, claimReviews, useClaimReview } from "./claimReview.ts";
+import {
+  ClaimCardView,
+  claimCardViewOf,
+  type ClaimReviewForm,
+  claimReviews,
+  useClaimReview,
+} from "./claimReview.ts";
 import { reviewerNote } from "../model/reviewer.ts";
 import { TaskGlyph } from "./glyphs.tsx";
 import { CheckMark } from "./strip.tsx";
@@ -135,10 +141,11 @@ const Mono = ({ children }: { readonly children: ReactNode }) => (
   <span className="text-code-inline text-text-strong font-mono">{children}</span>
 );
 
-const Approve = ({ hostKey, record, task, attempt, claim, place, onClose }: FormProps) => {
-  const snapshot = useClaimReview(attempt.id);
-  const submitting = snapshot.value === "submitting";
-  const approved = attempt.approvedByUserAt != null || snapshot.context.approvedHead === claim.head;
+/** A review form with the card's view: submitting, approved and refusal come only from it. */
+type ViewedForm = FormProps & { readonly view: ClaimReviewForm };
+
+const Approve = ({ hostKey, record, task, attempt, place, onClose, view }: ViewedForm) => {
+  const { submitting, approved } = view;
 
   return (
     <div className="flex flex-col gap-2 px-3.5 pb-3.5" data-testid="claim-approve">
@@ -177,9 +184,8 @@ const Approve = ({ hostKey, record, task, attempt, claim, place, onClose }: Form
 };
 
 /** The Send back form alone: a reason, where the next Attempt runs, and a merge-first base. */
-export const SendBack = ({ hostKey, record, task, attempt, place, onClose }: FormProps) => {
-  const snapshot = useClaimReview(attempt.id);
-  const submitting = snapshot.value === "submitting";
+const SendBackForm = ({ hostKey, record, task, attempt, place, onClose, view }: ViewedForm) => {
+  const { submitting } = view;
   const [reason, setReason] = useState("");
   const [fresh, setFresh] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -327,19 +333,15 @@ const Accept = ({
   onClose,
   onMode,
   facts,
-}: FormProps & { readonly facts: Facts }) => {
+  view,
+}: ViewedForm & { readonly facts: Facts }) => {
   // The Claim as the user last read it: Accept takes that head; an amendment waits to be read.
   const look = () => ({ head: claim.head, revision: attempt.revision });
-  const snapshot = useClaimReview(attempt.id);
-  const submitting = snapshot.value === "submitting";
+  const { submitting, refusal } = view;
   const [seen, setSeen] = useState(look);
   const [kept, setKept] = useState<ReadonlySet<number>>(new Set(claim.receipts.map((_, n) => n)));
   const views = claim.receipts.map((r) => receiptView(r, facts));
   const amended = claim.head !== seen.head;
-  const keptRefusal = snapshot.context.refusal;
-
-  const refused =
-    amended || keptRefusal === null || keptRefusal.head !== claim.head ? null : keptRefusal.copy;
 
   const read = () => {
     setSeen(look());
@@ -398,7 +400,7 @@ const Accept = ({
           hint={r.tier}
         />
       ))}
-      {refused === null ? null : <Refused copy={refused} onApprove={() => onMode("approve")} />}
+      {refusal === null ? null : <Refused copy={refusal} onApprove={() => onMode("approve")} />}
       <div className="flex items-center gap-2 pt-1">
         <Button variant="primary" disabled={amended || submitting} onClick={accept}>
           Accept {task.id}
@@ -509,15 +511,14 @@ const ClaimFoot = ({
 
 export const ReviewArea = ({
   form,
-  mode,
+  view,
   facts,
 }: {
   readonly form: FormProps;
-  readonly mode: ReviewMode;
+  readonly view: ClaimReviewForm;
   readonly facts: Facts;
 }) => {
-  const snapshot = useClaimReview(form.attempt.id);
-  const submitting = snapshot.value === "submitting";
+  const { mode, submitting } = view;
 
   return (
     <>
@@ -540,31 +541,13 @@ export const ReviewArea = ({
           ]}
         />
       </div>
-      {mode === "approve" ? <Approve key={form.attempt.id} {...form} /> : null}
-      {mode === "accept" ? <Accept key={form.attempt.id} {...form} facts={facts} /> : null}
-      {mode === "send-back" ? <SendBack key={form.attempt.id} {...form} /> : null}
+      {mode === "approve" ? <Approve key={form.attempt.id} {...form} view={view} /> : null}
+      {mode === "accept" ? (
+        <Accept key={form.attempt.id} {...form} view={view} facts={facts} />
+      ) : null}
+      {mode === "send-back" ? <SendBackForm key={form.attempt.id} {...form} view={view} /> : null}
     </>
   );
-};
-
-/**
- * Review here when the Lead handed the Claim up (Approve first, until approved) or the
- * Constellation is paused; else read it.
- */
-export const reviewMode = (
-  props: Pick<ClaimCardProps, "attempt" | "review" | "handed" | "paused">
-): ReviewMode | null => {
-  const { attempt } = props;
-
-  if (attempt.state !== "review") return null;
-
-  if (props.review !== null) return props.review;
-
-  if (attempt.approvedByUserAt != null) return null;
-
-  if (props.handed) return "approve";
-
-  return props.paused ? "send-back" : null;
 };
 
 export const ClaimCard = (props: ClaimCardProps) => {
@@ -647,10 +630,27 @@ export const ClaimCard = (props: ClaimCardProps) => {
         ) : null}
         {ClaimCardView.$match(view, {
           Reading: ({ approved }) => <ClaimFoot props={props} claim={claim} approved={approved} />,
-          ReviewForm: ({ mode }) => <ReviewArea form={makeForm(mode)} mode={mode} facts={facts} />,
+          ReviewForm: (form) => <ReviewArea form={makeForm(form.mode)} view={form} facts={facts} />,
         })}
       </div>
       {openDiffPrompt}
     </div>
   );
+};
+
+/** Send back on its own (Mission Control), from the same view as the card's form. */
+export const SendBack = (props: FormProps) => {
+  const view = claimCardViewOf(useClaimReview(props.attempt.id), {
+    attemptState: props.attempt.state,
+    claimHead: props.claim.head,
+    approvedByUser: props.attempt.approvedByUserAt != null,
+    handed: false,
+    paused: false,
+    requestedMode: "send-back",
+  });
+
+  return ClaimCardView.$match(view, {
+    Reading: () => null,
+    ReviewForm: (form) => <SendBackForm {...props} view={form} />,
+  });
 };
