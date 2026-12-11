@@ -96,3 +96,47 @@ test("offline after being on, the agents show as last seen, with nothing to revo
   expect(html).toContain("Claude");
   expect(html).not.toContain(">Revoke<");
 });
+
+test("a Grant change waits for this visit's read: it never writes back the view an earlier visit cached (V-341)", async () => {
+  const tightened: RemoteAgentsView = { ...ON, grant: ["read"], permissionMode: "plan" };
+  let reads = 0;
+  let release: (() => void) | null = null;
+  fake.answer("remoteAgents.status", () => {
+    reads += 1;
+
+    if (reads === 1) return { ok: true, value: ON };
+
+    return new Promise((resolve) => {
+      release = () => resolve({ ok: true, value: tightened });
+    });
+  });
+  fake.answer("remoteAgents.setGrant", ({ grant, permissionMode }) => ({
+    ok: true,
+    value: { ...tightened, grant, permissionMode },
+  }));
+
+  const first = render(<RemoteAgents hostKey="studio" online />);
+  await signedIn();
+  await waitFor(() => expect(line()).toContain("On · 2 agents"));
+  first.unmount();
+
+  render(<RemoteAgents hostKey="studio" online />);
+  await signedIn();
+  await waitFor(() => expect(release).not.toBeNull());
+  const turns = () => screen.getByRole("switch", { name: "Send turns" });
+  fireEvent.click(turns());
+  expect(fake.sent("remoteAgents.setGrant")).toEqual([]);
+
+  await act(async () => {
+    release?.();
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(turns().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(turns());
+
+  await waitFor(() =>
+    expect(fake.sent("remoteAgents.setGrant")).toEqual([
+      { hostKey: "studio", grant: ["read", "turn"], permissionMode: "plan" },
+    ])
+  );
+});

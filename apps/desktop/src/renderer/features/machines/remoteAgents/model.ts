@@ -44,6 +44,8 @@ export interface PhaseInput {
   readonly readFailure: string | null;
   /** The last switch failed with this, until the next try or the route is seen on. */
   readonly failure: string | null;
+  /** A read answered on this visit; false while `view` is only an earlier visit's. */
+  readonly confirmed?: boolean;
 }
 
 /** The gateway only takes Polaris Cloud's accounts: the first one signed in turns the route on. */
@@ -53,6 +55,10 @@ export const routeAccount = (accounts: PolarisAccountsView | null): PolarisAccou
 /** Offline, then a route that is on, then what the user lacks, then what is in flight. */
 export const phaseOf = (input: PhaseInput): Phase => {
   if (!input.online) return { kind: "offline", was: input.view };
+
+  // A read that failed before this visit confirmed the route says so, even over an older view.
+  if (input.view !== null && input.confirmed === false && input.readFailure !== null)
+    return { kind: "failed", message: input.readFailure };
 
   if (input.view?.state === "on") return { kind: "on", view: input.view };
 

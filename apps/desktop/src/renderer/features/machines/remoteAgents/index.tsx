@@ -54,7 +54,7 @@ export const useRemoteAgents = (hostKey: string, online: boolean, pollMs = conne
     remoteAgentRoutes.get(hostKey)
   );
 
-  const { view, readFailure, failure } = snapshot.context;
+  const { view, readFailure, failure, confirmed } = snapshot.context;
 
   const accounts = usePolarisAccounts();
   const access = useUserAccess(hostKey);
@@ -108,12 +108,14 @@ export const useRemoteAgents = (hostKey: string, online: boolean, pollMs = conne
     turningOn: snapshot.value === "turningOn",
     readFailure,
     failure,
+    confirmed,
   });
 
   return {
     phase,
     choice,
-    busy: snapshot.value === "turningOn" || snapshot.value === "changing",
+    // Nothing is written from a view this visit hasn't read yet (V-341).
+    busy: snapshot.value === "turningOn" || snapshot.value === "changing" || (on && !confirmed),
     now: useNow(on),
     onSwitch: (next: boolean) =>
       next ? turnOn() : change(hostKey, () => call("remoteAgents.disable", { hostKey })),
