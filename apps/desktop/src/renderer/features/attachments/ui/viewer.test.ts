@@ -1,14 +1,24 @@
 import { forEveryCombination } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
 import type { PreviewState } from "../previews.ts";
-import { FullImage, opens, thumbnailOf, viewerOf, ViewerView } from "./viewer.ts";
+import { FullImage, opens, thumbnailOf, ThumbnailView, viewerOf, ViewerView } from "./viewer.ts";
 
-const THUMBS: ReadonlyArray<PreviewState> = [
-  { kind: "loading", placeholder: null },
-  { kind: "loading", placeholder: "blob:stand-in" },
-  { kind: "ready", url: "blob:thumb" },
-  { kind: "failed" },
+/** Each thumbnail state, with what its thumbnail shows. */
+const THUMB_VIEWS: ReadonlyArray<readonly [PreviewState, ThumbnailView]> = [
+  [{ kind: "loading", placeholder: null }, ThumbnailView.Loading({ placeholder: null })],
+  [
+    { kind: "loading", placeholder: "blob:stand-in" },
+    ThumbnailView.Loading({ placeholder: "blob:stand-in" }),
+  ],
+  [{ kind: "ready", url: "blob:thumb" }, ThumbnailView.Ready({ url: "blob:thumb" })],
+  [{ kind: "failed" }, ThumbnailView.NoPreview()],
 ];
+
+const THUMBS = THUMB_VIEWS.map(([thumb]) => thumb);
+
+test("a thumbnail shows its own state: the stand-in while loading, the preview once ready", () => {
+  for (const [thumb, view] of THUMB_VIEWS) expect(thumbnailOf(thumb)).toEqual(view);
+});
 
 const FULLS = [FullImage.Reading(), FullImage.Read({ url: "blob:full" }), FullImage.Unreadable()];
 
