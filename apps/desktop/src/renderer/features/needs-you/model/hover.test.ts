@@ -1,5 +1,6 @@
 import { forEveryCombination, walkMachine } from "@polaris/view-state/testing";
 import { describe, expect, test } from "bun:test";
+import { transition } from "xstate";
 import { type HoverEvent, hoverMachine, hoverShown, type HoverSnapshot } from "./hover.ts";
 
 const EVENTS: ReadonlyArray<HoverEvent> = [
@@ -65,6 +66,43 @@ describe("hoverMachine graph walk (07-4)", () => {
     }
   });
 
+  test("an open card always has the pointer or keyboard focus holding it, so it can close", () => {
+    for (const s of walk.states) {
+      if (s.value !== "open") continue;
+      const { over, keyboard, onCard } = s.context;
+
+      expect(over || keyboard || onCard).toBe(true);
+    }
+  });
+
+  test("in its grace, the pointer back on the trigger or the card keeps the card open", () => {
+    let seen = 0;
+
+    for (const { state, event, nextState } of walk.edges) {
+      if (state.value !== "closing" || (event.type !== "enter" && event.type !== "cardEnter"))
+        continue;
+      seen += 1;
+
+      expect(nextState.value).toBe("open");
+    }
+
+    expect(seen).toBeGreaterThan(0);
+  });
+
+  test("leaving after a press lets nothing but a fresh hover or focus open the card", () => {
+    let seen = 0;
+
+    for (const { state, event, nextState } of walk.edges) {
+      if (state.value !== "suppressed" || event.type !== "leave") continue;
+      seen += 1;
+      const [late] = transition(hoverMachine, nextState, { type: "want", open: true });
+
+      expect(late.value).toBe("closed");
+    }
+
+    expect(seen).toBeGreaterThan(0);
+  });
+
   test("the grace closes exactly when it runs out", () => {
     for (const { state, event, nextState } of walk.edges) {
       if (state.value === "closing" && nextState.value === "closed")
@@ -75,6 +113,9 @@ describe("hoverMachine graph walk (07-4)", () => {
     }
   });
 });
+
+/** The card shows open and through its grace; closed and suppressed never. */
+const SHOWN = { closed: false, open: true, closing: true, suppressed: false } as const;
 
 describe("hoverShown (07-4)", () => {
   test("shown exactly when open or in its grace, something waits and no modal is up", () => {
@@ -90,7 +131,7 @@ describe("hoverShown (07-4)", () => {
           context: { over: true, keyboard: false, onCard: false },
         });
 
-        expect(hoverShown(snapshot, waiting, modal)).toBe(waiting && !modal && showing(value));
+        expect(hoverShown(snapshot, waiting, modal)).toBe(waiting && !modal && SHOWN[value]);
       }
     );
   });

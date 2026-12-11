@@ -15,8 +15,8 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { HOSTS } from "../../needs-you/preview/fixtures.ts";
-import { forgetSharedView, refreshSharedSessions } from "../data/feeds.ts";
-import { HeaderShare } from "./HeaderShare.tsx";
+import { forgetSharedView, refreshSharedSessions, resetSharedSessions } from "../data/feeds.ts";
+import { closeShareSheet, HeaderShare, useHeaderShare } from "./HeaderShare.tsx";
 
 let bridge: FakeBridge;
 
@@ -27,10 +27,23 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetSharedView();
+  resetSharedSessions();
+  closeShareSheet();
   standInBridge(null);
 });
 
 const page = () => within(document.body);
+
+const Header = ({ hostKey }: { readonly hostKey: string }) => (
+  <HeaderShare
+    hostKey={hostKey}
+    sessionId={SessionId.make("s1")}
+    workspaceId="w1"
+    title="Fix"
+    view={useHeaderShare(hostKey, "s1")}
+  />
+);
 
 const header = (hostKey: string, hosts: AppState["hosts"] = HOSTS) => {
   const store = createStore<AppState>(() => ({ ...initialState, hosts }));
@@ -49,12 +62,7 @@ const header = (hostKey: string, hosts: AppState["hosts"] = HOSTS) => {
       }}
     >
       <TooltipProvider>
-        <HeaderShare
-          hostKey={hostKey}
-          sessionId={SessionId.make("s1")}
-          workspaceId="w1"
-          title="Fix"
-        />
+        <Header hostKey={hostKey} />
       </TooltipProvider>
     </AppProvider>
   );
@@ -157,4 +165,21 @@ test("of two overlapping shared-sessions reads, the later one's answer stands", 
   await act(async () => replies[0]?.(["s1"]));
 
   expect(watchingPresence()).toBe(false);
+});
+
+test("a later read that finds the session shared stands, at the connection it was read on", async () => {
+  const replies = held();
+
+  header("mine-shared", mine("mine-shared", 1));
+  const again = refreshSharedSessions("mine-shared");
+
+  await act(async () => {
+    replies[1]?.(["s1"]);
+    await again;
+  });
+  await act(async () => replies[0]?.([]));
+
+  expect(watchingPresence()).toBe(true);
+  // Read at this connection already: nothing asks a third time.
+  expect(bridge.sent("sharing.sharedSessions")).toHaveLength(2);
 });

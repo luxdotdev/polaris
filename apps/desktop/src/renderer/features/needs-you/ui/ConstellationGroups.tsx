@@ -31,6 +31,7 @@ import {
   cardOf,
   ConstellationCard,
   type Reach,
+  type WorkerAttempt,
 } from "../model/constellationCard.ts";
 import { runCardAction, useCardBusy } from "../cardActions.ts";
 import { offersAlwaysAllow } from "../../data/approval/decide.ts";
@@ -114,12 +115,8 @@ export const useOpen = (group: ConstellationGroup, item: ConstellationItem) => {
 };
 
 /** Sends the worker back to a fresh session in the same worktree (spec §4, Send-back). */
-const restartFresh = (group: ConstellationGroup, item: ConstellationItem, reason: string) => {
-  const attempt = item.worker?.attempt;
-
-  if (attempt === undefined) return Promise.resolve(false);
-
-  return sendConstellation(
+const restartFresh = (group: ConstellationGroup, attempt: WorkerAttempt, reason: string) =>
+  sendConstellation(
     group.leadHostKey,
     "constellation.review",
     {
@@ -137,7 +134,6 @@ const restartFresh = (group: ConstellationGroup, item: ConstellationItem, reason
     },
     "Couldn't restart it"
   );
-};
 
 interface CardActionProps extends ItemProps {
   /** Runs the card's action unless one is in flight; true when it landed. */
@@ -300,7 +296,9 @@ const Question = (
 ) => {
   const { group, item, now, text, answer } = props;
   const open = useOpen(group, item);
-  const [answering, setAnswering] = useState(false);
+  // The question being answered, by id: a new question never opens with the last one's field.
+  const [answering, setAnswering] = useState<string | null>(null);
+  const field = Option.filter(answer, (a) => a.question.id === answering);
 
   return (
     <Card
@@ -311,8 +309,13 @@ const Question = (
       now={now}
     >
       <p className="text-label text-text-default">{text}</p>
-      {answering && Option.isSome(answer) ? (
-        <AnswerField {...props} answer={answer.value} onDone={() => setAnswering(false)} />
+      {Option.isSome(field) ? (
+        <AnswerField
+          key={field.value.question.id}
+          {...props}
+          answer={field.value}
+          onDone={() => setAnswering(null)}
+        />
       ) : (
         <Actions>
           {Option.isNone(answer) ? (
@@ -320,7 +323,7 @@ const Question = (
               Open {who(item)}
             </Button>
           ) : (
-            <Button size="xs" onClick={() => setAnswering(true)}>
+            <Button size="xs" onClick={() => setAnswering(answer.value.question.id)}>
               Answer
             </Button>
           )}
@@ -340,7 +343,7 @@ const Unclaimed = ({
   act,
   busy,
   restart,
-}: CardActionProps & { readonly restart: boolean }) => {
+}: CardActionProps & { readonly restart: Option.Option<WorkerAttempt> }) => {
   const open = useOpen(group, item);
 
   return (
@@ -356,20 +359,23 @@ const Unclaimed = ({
         <Button size="xs" onClick={open}>
           Open {who(item)}
         </Button>
-        {restart ? (
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={busy}
-            onClick={() =>
-              void act(() =>
-                restartFresh(group, item, "Stopped without reporting back; start again fresh.")
-              )
-            }
-          >
-            Restart fresh
-          </Button>
-        ) : null}
+        {Option.match(restart, {
+          onNone: () => null,
+          onSome: (attempt) => (
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              onClick={() =>
+                void act(() =>
+                  restartFresh(group, attempt, "Stopped without reporting back; start again fresh.")
+                )
+              }
+            >
+              Restart fresh
+            </Button>
+          ),
+        })}
       </Actions>
     </Card>
   );
@@ -555,8 +561,11 @@ const WorkerContext = ({
   act,
   busy,
   share,
-  attemptId,
-}: CardActionProps & { readonly share: number; readonly attemptId: Option.Option<AttemptId> }) => {
+  attempt,
+}: CardActionProps & {
+  readonly share: number;
+  readonly attempt: Option.Option<WorkerAttempt>;
+}) => {
   const compact = (id: AttemptId) =>
     void act(() =>
       sendConstellation(
@@ -580,11 +589,11 @@ const WorkerContext = ({
       now={now}
     >
       <Meter share={share} />
-      {Option.match(attemptId, {
+      {Option.match(attempt, {
         onNone: () => null,
-        onSome: (id) => (
+        onSome: (worker) => (
           <Actions>
-            <Button size="xs" disabled={busy} onClick={() => compact(id)}>
+            <Button size="xs" disabled={busy} onClick={() => compact(worker.id)}>
               Compact
             </Button>
             <Button
@@ -593,7 +602,7 @@ const WorkerContext = ({
               disabled={busy}
               onClick={() =>
                 void act(() =>
-                  restartFresh(group, item, "Context nearly full; carry on in a fresh session.")
+                  restartFresh(group, worker, "Context nearly full; carry on in a fresh session.")
                 )
               }
             >

@@ -2,9 +2,9 @@
 import "../../../test/dom.testing.ts";
 // The app's own load order: the shell's slots before the features that read them.
 import "../../../app/slots.tsx";
-import { TooltipProvider } from "@polaris/ui";
+import { dismissToast, Toaster, TooltipProvider } from "@polaris/ui";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { createStore } from "zustand/vanilla";
 import type { Result } from "../../../../shared/api.ts";
 import type { InviteView, SharedWithMeView } from "../../../../shared/sharingContract.ts";
@@ -15,19 +15,26 @@ import { type AppState, initialState } from "../../../store/store.ts";
 import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { APPROVAL, HOSTS, MODELS } from "../../needs-you/preview/fixtures.ts";
-import { invites } from "./invite.ts";
+import { forgetSharedView } from "../data/feeds.ts";
+import { clearInvites, OPEN_WAIT_MS } from "./invite.ts";
 import { SharedWithYou } from "./SharedWithYou.tsx";
 
 let bridge: FakeBridge;
 
 beforeEach(() => {
   bridge = installFakeBridge();
+  forgetSharedView();
 });
 
 afterEach(() => {
   cleanup();
+  forgetSharedView();
   standInBridge(null);
-  invites.clear();
+  clearInvites();
+  jest.useRealTimers();
+
+  // Sonner keeps toasts across files: none of ours may greet the next file.
+  for (let id = 1; id <= 50; id++) dismissToast(id);
 });
 
 const page = () => within(document.body);
@@ -49,7 +56,7 @@ const feed = (invites: ReadonlyArray<InviteView>): SharedWithMeView => ({
   sessions: [],
 });
 
-const mount = () => {
+const mount = (first: SharedWithMeView = feed([INVITE])) => {
   const store = createStore<AppState>(() => ({
     ...initialState,
     hosts: HOSTS,
@@ -73,6 +80,7 @@ const mount = () => {
     >
       <TooltipProvider>
         <SharedWithYou />
+        <Toaster />
       </TooltipProvider>
     </AppProvider>
   );
@@ -82,7 +90,7 @@ const mount = () => {
       for (const f of bridge.feeds("sharing.withMe")) f.listener.items([view]);
     });
 
-  push(feed([INVITE]));
+  push(first);
 
   return { store, navigation, push };
 };
@@ -145,4 +153,68 @@ test("an accepted Invite opens its session once its Host lists, when the user st
   const shared = navigation.store.getState().shared;
 
   expect([shared?.hostKey, String(shared?.sessionId)]).toEqual(["shared-octo", "s9"]);
+});
+
+const accepted = async (
+  replies: Array<(result: Result<{ hostKey: string; sessionId: string }>) => void>
+) => {
+  fireEvent.click(page().getByRole("button", { name: "Open" }));
+  await act(async () =>
+    replies[0]?.({ ok: true, value: { hostKey: "shared-octo", sessionId: "s9" } })
+  );
+};
+
+const listShared = (store: ReturnType<typeof mount>["store"]) => {
+  const [local] = HOSTS;
+
+  if (local === undefined) throw new Error("HOSTS has the local Host");
+  act(() => store.setState({ sharedHosts: [{ ...local, key: "shared-octo" }] }));
+};
+
+test("an accepted Invite whose Host never lists says so, after its card is gone", async () => {
+  jest.useFakeTimers();
+  const replies = held<{ hostKey: string; sessionId: string }>("sharing.invite.accept");
+  const { push } = mount();
+
+  await accepted(replies);
+  push(feed([]));
+  await act(async () => {
+    jest.advanceTimersByTime(OPEN_WAIT_MS);
+  });
+  // Sonner adds a toast on its next tick.
+  act(() => {
+    jest.advanceTimersByTime(1);
+  });
+  jest.useRealTimers();
+
+  expect(page().queryByTestId("share-invite")).toBeNull();
+  expect(await page().findByText(/The Octocat's Host isn't connected yet/)).not.toBeNull();
+});
+
+test("moving away and back before the Host lists never takes the selection", async () => {
+  const replies = held<{ hostKey: string; sessionId: string }>("sharing.invite.accept");
+  const { store, navigation, push } = mount();
+  const where = navigation.store.getState();
+
+  await accepted(replies);
+  push(feed([]));
+  act(() => navigation.actions.selectSession(APPROVAL));
+  // Back where Open was pressed, before the Host lists.
+  act(() => navigation.store.setState(where, true));
+  listShared(store);
+
+  expect(navigation.store.getState().shared).toBeNull();
+});
+
+test("with nothing shared, Shared with you shows nothing and keeps no clock", () => {
+  const interval = spyOn(globalThis, "setInterval");
+
+  try {
+    mount({ invites: [], accounts: [], sessions: [] });
+
+    expect(page().queryByTestId("shared-with-you")).toBeNull();
+    expect(interval).not.toHaveBeenCalled();
+  } finally {
+    interval.mockRestore();
+  }
 });

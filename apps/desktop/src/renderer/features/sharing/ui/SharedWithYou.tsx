@@ -4,9 +4,13 @@
  * with you, grouped by owner. Hidden while there are none (rule/solo-is-unchanged).
  */
 import { SessionId } from "@polaris/protocol";
-import { Button, cn, Row, SectionHeader } from "@polaris/ui";
-import { useMemo, useSyncExternalStore } from "react";
-import type { InviteView, SharedSessionView } from "../../../../shared/sharingContract.ts";
+import { Button, cn, PixelCheckIcon, Row, SectionHeader, showToast } from "@polaris/ui";
+import { createElement, useMemo, useSyncExternalStore } from "react";
+import type {
+  InviteView,
+  SharedSessionView,
+  SharedWithMeView,
+} from "../../../../shared/sharingContract.ts";
 import { age, sessionStateLabel } from "../../../shell/copy.ts";
 import { SessionGlyph } from "../../../shell/glyphs.tsx";
 import {
@@ -21,16 +25,16 @@ import { buttonProps } from "../../../shell/sidebar/SessionRow.tsx";
 import { useNow } from "../../../shell/useNow.ts";
 import { shownState } from "../../../routes/topBar.ts";
 import { polaris } from "../../bridge.ts";
-import { useSharedWithMe } from "../data/feeds.ts";
+import { useSharedView } from "../data/feeds.ts";
 import { inviteFrom, ownerGroups, roleLabel, sharedLine } from "../model/copy.ts";
 import { PersonAvatar } from "./Avatar.tsx";
 import {
   acceptInvite,
   declineInvite,
   type InviteDeps,
+  inviteFailure,
   inviteIdle,
   inviteKey,
-  inviteNote,
   invites,
 } from "./invite.ts";
 
@@ -77,6 +81,13 @@ const useInviteDeps = (): InviteDeps => {
 
         return () => clearTimeout(timer);
       },
+      notify: (text) =>
+        showToast({
+          source: "starlight",
+          icon: createElement(PixelCheckIcon, { size: 16 }),
+          title: "Invite accepted",
+          message: text,
+        }),
     }),
     [store, navigation]
   );
@@ -87,7 +98,7 @@ const InviteCard = ({ invite }: { readonly invite: InviteView }) => {
   const key = inviteKey(invite);
   const snapshot = useSyncExternalStore(invites.subscribe, () => invites.get(key));
   const ready = inviteIdle(snapshot);
-  const note = inviteNote(snapshot, inviteFrom(invite.owner));
+  const failure = inviteFailure(snapshot);
 
   return (
     <div
@@ -106,15 +117,9 @@ const InviteCard = ({ invite }: { readonly invite: InviteView }) => {
         <p className="text-caption text-text-subtle">
           Accepting credits your commits to {invite.commitEmail}.
         </p>
-        {note === null ? null : (
-          <p
-            className={cn(
-              "text-caption",
-              snapshot.value === "failed" ? "text-failed-text" : "text-text-subtle"
-            )}
-            data-testid="share-invite-failure"
-          >
-            {note}
+        {failure === null ? null : (
+          <p className="text-caption text-failed-text" data-testid="share-invite-failure">
+            {failure}
           </p>
         )}
         <div className="flex items-center gap-1 pt-1">
@@ -179,10 +184,16 @@ const SharedRow = ({ view, now }: { readonly view: SharedSessionView; readonly n
 };
 
 export const SharedWithYou = () => {
-  const view = useSharedWithMe();
-  const now = useNow();
+  const view = useSharedView();
 
   if (view === null || view.invites.length + view.sessions.length === 0) return null;
+
+  return <SharedList view={view} />;
+};
+
+/** The section itself: only it keeps the minute clock, so an app with nothing shared sleeps. */
+const SharedList = ({ view }: { readonly view: SharedWithMeView }) => {
+  const now = useNow();
   const groups = ownerGroups(view.sessions, view.accounts);
 
   return (

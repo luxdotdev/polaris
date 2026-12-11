@@ -53,6 +53,11 @@ const open = {
     context: { ...context, over: true, onCard: false },
   }),
   blur: ({ context }: Args) => away({ ...context, keyboard: false }),
+  // Focus that isn't the keyboard's lets go of the keyboard hold, like a blur.
+  focus: ({ context, event }: Args & { readonly event: { readonly visible: boolean } }) =>
+    event.visible
+      ? { target: "open" as const, context: { ...context, keyboard: true } }
+      : away({ ...context, keyboard: false }),
   cardEnter: ({ context }: Args) => ({
     target: "open" as const,
     context: { ...context, onCard: true },

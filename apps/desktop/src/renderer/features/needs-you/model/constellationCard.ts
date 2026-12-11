@@ -19,6 +19,9 @@ export interface Reach {
   readonly sessionId: SessionId;
 }
 
+/** The worker's Attempt, proven present: what Restart fresh and Compact act on. */
+export type WorkerAttempt = NonNullable<ConstellationItem["worker"]>["attempt"];
+
 export interface Answerable {
   readonly question: Plain<ConstellationQuestion>;
   readonly attemptId: AttemptId;
@@ -32,14 +35,14 @@ export type ConstellationCard = Data.TaggedEnum<{
   NavigatorDecision: Record<never, never>;
   /** Review opens the worker's Review only when its Host is known here. */
   Claim: { readonly review: Option.Option<Reach> };
-  Unclaimed: { readonly restart: boolean };
+  Unclaimed: { readonly restart: Option.Option<WorkerAttempt> };
   SetupFailed: { readonly setup: SetupFact };
   Stale: Record<never, never>;
   /** Start needs the worker's Host and Attempt. */
   Stalled: {
     readonly start: Option.Option<{ readonly hostKey: string; readonly attemptId: AttemptId }>;
   };
-  WorkerContext: { readonly share: number; readonly attemptId: Option.Option<AttemptId> };
+  WorkerContext: { readonly share: number; readonly attempt: Option.Option<WorkerAttempt> };
   LeadContext: { readonly share: number };
   /** It waits on you, but nothing here can act on it: the card opens the lead. */
   OpenOnly: Record<never, never>;
@@ -114,9 +117,7 @@ export const cardOf = (item: ConstellationItem): ConstellationCard =>
     ),
     Match.when("question", () => questionCard(item)),
     Match.when("claim", () => claimCard(item)),
-    Match.when("unclaimed", () =>
-      ConstellationCard.Unclaimed({ restart: item.worker !== undefined })
-    ),
+    Match.when("unclaimed", () => ConstellationCard.Unclaimed({ restart: attemptOf(item) })),
     Match.when("setup", () =>
       item.setup === undefined
         ? ConstellationCard.OpenOnly()
@@ -127,7 +128,7 @@ export const cardOf = (item: ConstellationItem): ConstellationCard =>
     Match.when("worker-context", () =>
       ConstellationCard.WorkerContext({
         share: item.context ?? 0,
-        attemptId: Option.map(attemptOf(item), (a) => a.id),
+        attempt: attemptOf(item),
       })
     ),
     Match.when("lead-context", () => ConstellationCard.LeadContext({ share: item.context ?? 0 })),

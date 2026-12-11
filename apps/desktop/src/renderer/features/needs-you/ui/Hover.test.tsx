@@ -156,3 +156,45 @@ test("07-4: a card answered while hovered stays closed when the next request arr
 
   expect(page().queryByTestId("needs-you-hover")).toBeNull();
 });
+
+test("07-4: a modal opening closes the card, and closing it doesn't bring the card back", async () => {
+  hoverRow(hoverStore());
+  fireEvent.pointerEnter(page().getByText("Review spike"));
+  await waitMs(450);
+  expect(page().queryByTestId("needs-you-hover")).not.toBeNull();
+
+  const dialog = document.createElement("div");
+
+  dialog.setAttribute("role", "dialog");
+  dialog.dataset["state"] = "open";
+
+  try {
+    await act(async () => {
+      document.body.append(dialog);
+      await Promise.resolve();
+    });
+    await waitMs(200);
+    expect(page().queryByTestId("needs-you-hover")).toBeNull();
+
+    await act(async () => {
+      dialog.remove();
+      await Promise.resolve();
+    });
+    await waitMs(450);
+    expect(page().queryByTestId("needs-you-hover")).toBeNull();
+  } finally {
+    dialog.remove();
+  }
+});
+
+test("07-4: pressing the row shows no card, though its focus and Radix's delay follow", async () => {
+  hoverRow(hoverStore());
+  const row = page().getByText("Review spike");
+
+  fireEvent.pointerEnter(row);
+  fireEvent.pointerDown(row);
+  fireEvent.focus(row);
+  await waitMs(450);
+
+  expect(page().queryByTestId("needs-you-hover")).toBeNull();
+});

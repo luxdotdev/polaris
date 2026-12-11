@@ -12,6 +12,7 @@ const EVENTS: ReadonlyArray<InviteEvent> = [
   { type: "listed", here: true },
   { type: "listed", here: false },
   { type: "timedOut" },
+  { type: "moved" },
   { type: "decline" },
   { type: "declined" },
   { type: "declineFailed", message: "nope" },
@@ -35,6 +36,7 @@ describe("inviteMachine graph walk (14-8)", () => {
       "declining",
       "failed",
       "idle",
+      "left",
       "opened",
       "unlisted",
       "waiting",
@@ -62,7 +64,9 @@ describe("inviteMachine graph walk (14-8)", () => {
       if (state.value === "waiting" && event.type === "listed" && !event.here)
         expect(opens(actions)).toBe(false);
 
-      if (state.value === "unlisted") expect(opens(actions)).toBe(false);
+      if (state.value === "unlisted" || state.value === "left") expect(opens(actions)).toBe(false);
+
+      if (event.type === "moved") expect(opens(actions)).toBe(false);
     }
   });
 });

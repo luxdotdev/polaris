@@ -13,7 +13,11 @@ export type SheetView = Data.TaggedEnum<{
   /** The accounts feed hasn't answered: neither sign-in nor the form yet. */
   Loading: Record<never, never>;
   SignedOut: Record<never, never>;
-  Form: { readonly accounts: ReadonlyArray<PolarisAccountView> };
+  /** The accounts to share as, and those signed out (to name the one that just left). */
+  Form: {
+    readonly accounts: ReadonlyArray<PolarisAccountView>;
+    readonly signedOut: ReadonlyArray<PolarisAccountView>;
+  };
 }>;
 
 export const SheetView = Data.taggedEnum<SheetView>();
@@ -21,8 +25,9 @@ export const SheetView = Data.taggedEnum<SheetView>();
 export const sheetOf = (view: PolarisAccountsView | null): SheetView => {
   if (view === null) return SheetView.Loading();
   const accounts = view.accounts.filter((a) => a.signedOutAt === null);
+  const signedOut = view.accounts.filter((a) => a.signedOutAt !== null);
 
-  return accounts.length === 0 ? SheetView.SignedOut() : SheetView.Form({ accounts });
+  return accounts.length === 0 ? SheetView.SignedOut() : SheetView.Form({ accounts, signedOut });
 };
 
 export interface FormInput {

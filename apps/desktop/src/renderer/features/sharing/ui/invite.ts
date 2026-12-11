@@ -8,6 +8,7 @@ import { createMachineStore } from "@polaris/view-state";
 import { createMachine, types } from "xstate";
 import type { Result } from "../../../../shared/api.ts";
 import type { InviteView } from "../../../../shared/sharingContract.ts";
+import { inviteFrom } from "../model/copy.ts";
 
 export interface InviteTarget {
   readonly hostKey: string;
@@ -26,6 +27,8 @@ export type InviteEvent =
   /** The Host lists as shared; `here` when the user is still where they pressed Open. */
   | { readonly type: "listed"; readonly here: boolean }
   | { readonly type: "timedOut" }
+  /** The user moved before the Host listed: the session waits under Shared with you. */
+  | { readonly type: "moved" }
   | { readonly type: "decline" }
   | { readonly type: "declined" }
   | { readonly type: "declineFailed"; readonly message: string };
@@ -54,6 +57,7 @@ export const inviteMachine = createMachine({
       acceptFailed: types<{ readonly message: string }>(),
       listed: types<{ readonly here: boolean }>(),
       timedOut: types<Record<string, never>>(),
+      moved: types<Record<string, never>>(),
       decline: types<Record<string, never>>(),
       declined: types<Record<string, never>>(),
       declineFailed: types<{ readonly message: string }>(),
@@ -86,9 +90,12 @@ export const inviteMachine = createMachine({
           return { target: "opened" };
         },
         timedOut: { target: "unlisted" },
+        moved: { target: "left" },
       },
     },
     opened: { type: "final" },
+    /** Accepted, and the user moved on before the Host listed: nothing opens. */
+    left: { type: "final" },
     /** Accepted, but the Host didn't list in time: the session waits under Shared with you. */
     unlisted: { type: "final" },
     declining: {
@@ -111,16 +118,24 @@ export type InviteSnapshot = ReturnType<typeof inviteMachine.resolveState>;
 export const inviteIdle = (snapshot: InviteSnapshot) =>
   snapshot.value === "idle" || snapshot.value === "failed";
 
-/** What the card says under its lines, if anything. */
-export const inviteNote = (snapshot: InviteSnapshot, owner: string): string | null => {
-  if (snapshot.value === "failed") return snapshot.context.failure;
+/** Why Open or Decline failed, under the card's lines; null otherwise. */
+export const inviteFailure = (snapshot: InviteSnapshot): string | null =>
+  snapshot.value === "failed" ? snapshot.context.failure : null;
 
-  return snapshot.value === "unlisted"
-    ? `Accepted. ${owner}'s Host isn't connected yet; the session shows under Shared with you once it is.`
-    : null;
-};
+/** Said once the wait runs out; the card is gone by then (the Invite left the feed). */
+export const unlistedNote = (owner: string) =>
+  `Accepted. ${owner}'s Host isn't connected yet; the session shows under Shared with you once it is.`;
 
 export const invites = createMachineStore(inviteMachine);
+
+/** Each accepted Invite's wait for its Host, by key, so a teardown can end it. */
+const waits = new Map<string, () => void>();
+
+/** Ends every wait, then forgets every Invite (a test's teardown). */
+export const clearInvites = () => {
+  for (const stop of waits.values()) stop();
+  invites.clear();
+};
 
 export const inviteKey = (invite: InviteView) => `${invite.accountId}\u0000${invite.inviteId}`;
 
@@ -139,15 +154,30 @@ export interface InviteDeps {
   readonly place: () => string;
   readonly open: (target: { readonly hostKey: string; readonly sessionId: SessionId }) => void;
   readonly after: (ms: number, run: () => void) => () => void;
+  /** Says something once the card may be gone (a toast). */
+  readonly notify: (text: string) => void;
 }
 
-const waitForHost = (deps: InviteDeps, key: string, target: InviteTarget, from: string) => {
+const waitForHost = (
+  deps: InviteDeps,
+  key: string,
+  target: InviteTarget,
+  from: { readonly place: string; readonly owner: string }
+) => {
   let stop: () => void = () => undefined;
 
   const land = () => {
+    // Moving away ends the wait: coming back later doesn't make it theirs to open.
+    if (deps.place() !== from.place) {
+      stop();
+      invites.send(key, { type: "moved" });
+
+      return;
+    }
+
     if (!deps.listed(target.hostKey)) return;
     stop();
-    const { emitted } = invites.step(key, { type: "listed", here: deps.place() === from });
+    const { emitted } = invites.step(key, { type: "listed", here: true });
 
     if (emitted.length > 0)
       deps.open({ hostKey: target.hostKey, sessionId: SessionId.make(target.sessionId) });
@@ -157,14 +187,17 @@ const waitForHost = (deps: InviteDeps, key: string, target: InviteTarget, from: 
 
   const cancel = deps.after(OPEN_WAIT_MS, () => {
     stop();
-    invites.send(key, { type: "timedOut" });
+
+    if (invites.send(key, { type: "timedOut" })) deps.notify(unlistedNote(from.owner));
   });
 
   stop = () => {
     unwatch();
     cancel();
+    waits.delete(key);
   };
 
+  waits.set(key, stop);
   land();
 };
 
@@ -186,7 +219,7 @@ export const acceptInvite = async (deps: InviteDeps, invite: InviteView) => {
   }
 
   invites.send(key, { type: "accepted", target: result.value });
-  waitForHost(deps, key, result.value, from);
+  waitForHost(deps, key, result.value, { place: from, owner: inviteFrom(invite.owner) });
 };
 
 export const declineInvite = async (deps: InviteDeps, invite: InviteView) => {

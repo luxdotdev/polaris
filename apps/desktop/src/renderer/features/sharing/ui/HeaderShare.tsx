@@ -135,18 +135,27 @@ const OwnerShare = ({
   );
 };
 
+/** Whose session the header shows (`headerShareOf`): yours, a Teammate's, or not known yet. */
+export const useHeaderShare = (hostKey: string, sessionId: string): HeaderShareView => {
+  const own = useApp((s) => s.hosts.some((h) => h.key === hostKey));
+  const shared = useOnSharedHost(hostKey);
+  const role = useSharedRole(hostKey, sessionId);
+
+  return headerShareOf({ own, shared, role });
+};
+
 export const HeaderShare = (props: {
   readonly hostKey: string;
   readonly sessionId: SessionId;
   readonly workspaceId: string;
   readonly title: string;
+  /** The header's own reading (`useHeaderShare`), so the menu and Share agree. */
+  readonly view: HeaderShareView;
 }) => {
-  const own = useApp((s) => s.hosts.some((h) => h.key === props.hostKey));
-  const shared = useOnSharedHost(props.hostKey);
-  const role = useSharedRole(props.hostKey, props.sessionId);
+  const { view, ...target } = props;
 
-  return HeaderShareView.$match(headerShareOf({ own, shared, role }), {
-    Owner: () => <OwnerShare {...props} />,
+  return HeaderShareView.$match(view, {
+    Owner: () => <OwnerShare {...target} />,
     Teammate: ({ role: known }) => (
       <TeammateShare hostKey={props.hostKey} sessionId={props.sessionId} role={known} />
     ),
