@@ -458,3 +458,64 @@ describe("the Constellation tab's body (02-6)", () => {
     expect(screen.getByText("No tasks match")).not.toBeNull();
   });
 });
+
+describe("the Logbook tab on a selected Task (02-1)", () => {
+  /** The Lead's Logbook tab on B1, its Host able to serve the Logbook when `served`. */
+  const onB1 = (served: boolean) => {
+    const mounted = mount(LEAD, recordOf("running", NAVIGATOR));
+    const { store, hostKey } = mounted;
+
+    act(() => {
+      store.setState((s) => ({
+        hosts: s.hosts.map((h) => ({
+          ...h,
+          status: { ...h.status, capabilities: served ? ["constellation.logbook"] : [] },
+        })),
+      }));
+      patchLeadUi(leadKey(hostKey, LEAD), () => ({ selected: "task:B1" }));
+      showLeadTab(hostKey, LEAD, "logbook");
+    });
+
+    return mounted;
+  };
+
+  const page = {
+    constellationId: C1.constellation.id,
+    taskId: null,
+    attempts: [],
+    entries: [],
+    cursor: 1,
+  };
+
+  test("a Host that can't serve the Logbook shows why, with no note field under it", () => {
+    const { screen } = onB1(false);
+
+    expect(screen.getByTestId("logbook-notice").textContent).toContain("Upgrade Polaris");
+    expect(screen.queryByLabelText("Note on B1")).toBeNull();
+  });
+
+  test("a feed that ends before any page offers Read again, which opens it again", () => {
+    const { screen, bridge } = onB1(true);
+    const [feed] = bridge.feeds("constellation.logbook");
+
+    act(() => feed?.listener.end?.(null));
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+
+    expect(bridge.feeds("constellation.logbook")).toHaveLength(2);
+  });
+
+  test("a feed that fails after its pages keeps them and offers Read again", () => {
+    const { screen, bridge } = onB1(true);
+    const [feed] = bridge.feeds("constellation.logbook");
+
+    act(() => {
+      // SAFETY: `page` has every field of a LogbookPage, as plain data.
+      feed?.listener.items([page as never]);
+      feed?.listener.end?.({ code: "Unknown", message: "Stream closed" });
+    });
+
+    expect(screen.queryByText(/Couldn't read the logbook/)).toBeNull();
+    expect(screen.getByLabelText("Note on B1")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Read again" })).not.toBeNull();
+  });
+});
