@@ -6,7 +6,8 @@
 import { ChevronLeftIcon, cn, IconButton } from "@polaris/ui";
 import type { TurnId } from "@polaris/protocol";
 import { Predicate } from "effect";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import { createMachineStore } from "@polaris/view-state";
 import type { SessionModel } from "../../../store/sessionModel.ts";
 import { useHost, useSession } from "../hooks.ts";
 import { uiKey } from "../state.ts";
@@ -15,7 +16,7 @@ import { diffRevision, useTurnDiff } from "../turnDiff.ts";
 import type { SessionViewProps } from "../ui/SessionIntent.tsx";
 import { useGitFacts } from "./gitStatus.ts";
 import { RAIL_WIDTH } from "./layout.ts";
-import { ARRIVING, liveTurn, stepArrival } from "./arrival.ts";
+import { arrivalMachine, liveTurn } from "./arrival.ts";
 import { useSettings } from "../../settings/index.ts";
 import { useFilesTick } from "./watch.ts";
 import { commandShortcut } from "../../../../shared/keymap.ts";
@@ -37,25 +38,30 @@ const useToastInset = () =>
     };
   }, []);
 
+/** Each shown rail's arrival on its session, outside the component (`arrival.ts`). */
+const arrivals = createMachineStore(arrivalMachine);
+
 /**
- * The latest Turn if it runs while the rail shows (`arrival.ts`). The snapshot is this mount's
- * and this session's: a new session, or arriving again, starts from its own baseline.
+ * The latest Turn if it runs while the rail shows. The record is this mount's and this session's:
+ * a new session, or arriving again, starts from its own baseline.
  */
 const useLiveTurn = (key: string, model: SessionModel): TurnId | null => {
-  const [arrival, setArrival] = useState({ key, snapshot: ARRIVING });
   const latest = model.turns.at(-1)?.turn ?? null;
-  const before = arrival.key === key ? arrival.snapshot : ARRIVING;
+  const id = latest?.id ?? null;
+  const working = latest?.status === "working";
+  const snapshot = useSyncExternalStore(arrivals.subscribe, () => arrivals.get(key));
 
-  const snapshot = stepArrival(before, {
-    type: "seen",
-    synchronized: model.synchronized,
-    latest: latest === null ? null : { id: latest.id, working: latest.status === "working" },
-  });
+  useLayoutEffect(() => () => arrivals.forget(key), [key]);
 
-  if (arrival.key !== key || snapshot.value !== before.value || snapshot.context !== before.context)
-    setArrival({ key, snapshot });
+  useLayoutEffect(() => {
+    arrivals.send(key, {
+      type: "seen",
+      synchronized: model.synchronized,
+      latest: id === null ? null : { id, working },
+    });
+  }, [key, model.synchronized, id, working]);
 
-  return latest !== null && liveTurn(snapshot, latest.id) !== null ? latest.id : null;
+  return id !== null && liveTurn(snapshot, id) !== null ? id : null;
 };
 
 export const showHint = () => commandShortcut("view.output");
@@ -80,6 +86,7 @@ export const OutputRail = ({ hostKey, sessionId }: SessionViewProps) => {
     latest === null ? "" : diffRevision(latest, tick)
   );
 
+  // Only a listed edit opens Output (10-3 row 3): a failed or too-large diff names no file to show.
   const edited = edits || (diff.kind === "ready" && diff.files.length > 0);
 
   useToastInset();
