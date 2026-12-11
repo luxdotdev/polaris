@@ -139,7 +139,7 @@ test("exactly one view shows for every input: the notice over the list, the pick
 
     if (MenuView.$is("MentionsFailed")(view)) expect(view.message).toBe("Can't search files");
 
-    if (MenuView.$is("Notice")(view)) expect(view.notice).toBe(input.notice ?? undefined);
+    if (MenuView.$is("Notice")(view)) expect<unknown>(view.notice).toBe(input.notice);
 
     if (MenuView.$is("Commands")(view)) expect(view.menu).toBe(MENU);
   });

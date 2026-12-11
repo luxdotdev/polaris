@@ -97,7 +97,10 @@ describe("barMachine graph walk (01-4)", () => {
 
   test("a pick is cancelled with main exactly when the user cancels it or an agent takes its tab", () => {
     for (const { state, event, nextState, actions } of walk.edges) {
-      const cancels = emittedOf(actions).filter((e) => e.type === "cancelPick");
+      const cancels: ReadonlyArray<unknown> = emittedOf(actions).filter(
+        (e) => e.type === "cancelPick"
+      );
+
       const { picking } = state.context;
 
       const taken =
