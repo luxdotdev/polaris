@@ -40,7 +40,8 @@ export const foundOf = ({ check, sshHosts }: FoundInput): Found =>
     : RefusableView.$match(check, {
         Loading: () => Found.Looking(),
         Ready: ({ value }) => found(value, sshHosts),
-        Empty: () => found({ harnesses: [] }, sshHosts),
+        // An ask always answers with a report, so an end with none is a check that came back empty-handed.
+        Empty: () => Found.CouldNotLook({ sshHosts }),
         Failed: () => Found.CouldNotLook({ sshHosts }),
         Refused: () => Found.CouldNotLook({ sshHosts }),
         // The local Daemon starting up is not a failure; one that needs the user is.

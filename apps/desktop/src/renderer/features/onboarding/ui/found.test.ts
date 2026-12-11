@@ -6,6 +6,7 @@ import type { Availability } from "../model.ts";
 import { Found, foundOf, type HarnessCheck } from "./found.ts";
 
 const SOME: Availability = {
+  checkedAt: "2026-12-11T00:00:00.000Z",
   harnesses: [
     {
       harness: "codex",
@@ -15,11 +16,13 @@ const SOME: Availability = {
       olderThanTested: null,
       detail: null,
       signInArgv: null,
+      signInKind: null,
+      permissionModes: ["supervised"],
     },
   ],
 };
 
-const NONE: Availability = { harnesses: [] };
+const NONE: Availability = { harnesses: [], checkedAt: "2026-12-11T00:00:00.000Z" };
 
 const ANSWERS = {
   none: Option.none<Availability>(),
@@ -67,11 +70,12 @@ test("the Welcome says what it found exactly when it knows (07-7)", () => {
       if (check === null) return;
       const tag = foundOf({ check, sshHosts })._tag;
       const away = kind === "away";
-      const known = kind === "ready" || kind === "empty" || (away && answer !== "none");
-      const emptyAnswer = kind === "empty" || answer === "empty";
+      const known = kind === "ready" || (away && answer !== "none");
+      const emptyAnswer = answer === "empty";
 
       const couldNot =
         kind === "failed" ||
+        kind === "empty" ||
         kind === "refused" ||
         kind === "unsupported" ||
         (away && connection === "needs-attention");

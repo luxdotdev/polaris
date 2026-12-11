@@ -21,6 +21,7 @@ afterEach(() => {
 });
 
 const CLAUDE: Availability = {
+  checkedAt: "2026-12-11T00:00:00.000Z",
   harnesses: [
     {
       harness: "claude",
@@ -30,11 +31,13 @@ const CLAUDE: Availability = {
       olderThanTested: null,
       detail: null,
       signInArgv: null,
+      signInKind: null,
+      permissionModes: ["supervised"],
     },
   ],
 };
 
-const NONE: Availability = { harnesses: [] };
+const NONE: Availability = { harnesses: [], checkedAt: "2026-12-11T00:00:00.000Z" };
 
 const local = (
   state: HostView["status"]["state"],
