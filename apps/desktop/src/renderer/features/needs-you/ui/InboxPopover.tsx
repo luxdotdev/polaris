@@ -22,12 +22,15 @@ import { useSelection, useShellActions } from "../../../shell/hooks.ts";
 import { menuShortcut } from "../../../shell/menu/index.ts";
 import { useNow } from "../../../shell/useNow.ts";
 import { openSessionReview } from "../../../routes/review.ts";
-import { useConstellationInbox, useInboxView, withoutConstellations } from "../hooks.ts";
+import { useNeedsYou } from "../hooks.ts";
+import { badgeOf } from "../model/view.ts";
+import { cardOf, ConstellationCard } from "../model/constellationCard.ts";
+import { runCardAction, useCardBusy } from "../cardActions.ts";
+import { Option } from "effect";
 import type { ConstellationGroup, ConstellationItem } from "../model/constellation.ts";
 import type { AlsoWaiting, WaitingSession } from "../model/inbox.ts";
 import {
   alsoCopy,
-  constellationApproval,
   constellationCopy,
   popoverStatus,
   type RowCopy,
@@ -81,14 +84,16 @@ const Row = ({ copy, children, hint }: RowProps) => (
 interface Answers {
   readonly onApprove: () => void;
   readonly onDeny: () => void;
+  /** An answer from this row is in flight. */
+  readonly busy?: boolean;
 }
 
-const ApproveDeny = ({ onApprove, onDeny }: Answers) => (
+const ApproveDeny = ({ onApprove, onDeny, busy = false }: Answers) => (
   <>
-    <Button size="sm" variant="primary" className={PILL} onClick={onApprove}>
+    <Button size="sm" variant="primary" className={PILL} disabled={busy} onClick={onApprove}>
       Approve
     </Button>
-    <Button size="sm" className={PILL} onClick={onDeny}>
+    <Button size="sm" className={PILL} disabled={busy} onClick={onDeny}>
       Deny
     </Button>
   </>
@@ -169,60 +174,51 @@ interface ConstellationRowProps extends ItemProps {
 const ConstellationRow = ({ group, item, now, close }: ConstellationRowProps) => {
   const actions = useShellActions();
   const openLead = useOpen(group, item);
-  const attempt = item.worker?.attempt;
-  const sessionId = item.entry?.session.id;
+  const busy = useCardBusy(item.key);
+  const card = cardOf(item);
 
   const opening = (go: () => void) => () => {
     close();
     go();
   };
 
-  if (
-    constellationApproval(item) &&
-    item.hostKey !== null &&
-    sessionId !== undefined &&
-    item.request !== undefined
-  ) {
-    const target = { hostKey: item.hostKey, sessionId, request: item.request };
+  if (ConstellationCard.$is("Approval")(card)) {
+    const target = { hostKey: card.hostKey, sessionId: card.sessionId, request: card.request };
+    const show = opening(() => actions.selectSession(target));
 
     return (
       <Row copy={constellationCopy(group, item, now)}>
         <ApproveDeny
-          onApprove={() =>
-            void approve(
-              target,
-              false,
-              opening(() => actions.selectSession(target))
-            )
-          }
-          onDeny={() =>
-            void deny(
-              target,
-              opening(() => actions.selectSession(target))
-            )
-          }
+          busy={busy}
+          onApprove={() => void runCardAction(item.key, () => approve(target, false, show))}
+          onDeny={() => void runCardAction(item.key, () => deny(target, show))}
         />
       </Row>
     );
   }
 
-  const { hostKey } = item;
-
-  const review =
-    item.kind === "claim" && hostKey !== null && attempt !== undefined
-      ? () => openSessionReview(actions, hostKey, attempt.sessionId)
-      : null;
+  const review = ConstellationCard.$is("Claim")(card)
+    ? Option.map(
+        card.review,
+        ({ hostKey, sessionId }) =>
+          () =>
+            openSessionReview(actions, hostKey, sessionId)
+      )
+    : Option.none();
 
   return (
     <Row copy={constellationCopy(group, item, now)}>
-      {review === null ? null : (
-        <Button size="sm" className={PILL} onClick={opening(review)}>
-          Open review
-        </Button>
-      )}
+      {Option.match(review, {
+        onNone: () => null,
+        onSome: (go) => (
+          <Button size="sm" className={PILL} onClick={opening(go)}>
+            Open review
+          </Button>
+        ),
+      })}
       <Button
         size="sm"
-        variant={review === null ? "secondary" : "ghost"}
+        variant={Option.isNone(review) ? "secondary" : "ghost"}
         className={PILL}
         onClick={opening(openLead)}
       >
@@ -268,9 +264,7 @@ const moveFocus = (event: KeyboardEvent<HTMLUListElement>) => {
 };
 
 const useItems = () => {
-  const { inbox: all } = useInboxView();
-  const constellations = useConstellationInbox();
-  const inbox = withoutConstellations(all, constellations);
+  const { view, inbox, constellations } = useNeedsYou();
 
   const pairs = constellations.groups.flatMap((group) =>
     group.items.map((item) => ({ group, item }))
@@ -285,13 +279,13 @@ const useItems = () => {
     ...inbox.also.map((a) => ({ hostKey: a.hostKey, since: a.entry.session.updatedAt })),
   ];
 
-  return { inbox, pairs, waited };
+  return { count: badgeOf(view), inbox, pairs, waited };
 };
 
 /** The card's slots: the header count, the items' well, and the footer's status line. */
 const useCardSlots = (close: () => void) => {
   const now = useNow(30_000);
-  const { inbox, pairs, waited } = useItems();
+  const { count, inbox, pairs, waited } = useItems();
   const { showSidebar, setMode } = useShellActions();
 
   const all = () => {
@@ -301,9 +295,9 @@ const useCardSlots = (close: () => void) => {
   };
 
   return {
-    header: { title: "Needs you", state: waited.length },
+    header: { title: "Needs you", state: count },
     wells: [
-      waited.length === 0 ? (
+      count === 0 ? (
         <p key="empty" className="text-body text-text-subtle px-3 py-6 text-center">
           Nothing needs you
         </p>

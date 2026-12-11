@@ -3,6 +3,8 @@
  * session open, and which of your sessions are shared (the people glyph in their rows).
  */
 import type { SessionId } from "@polaris/protocol";
+import { createLatest } from "@polaris/view-state";
+import { Option } from "effect";
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -105,6 +107,12 @@ const watchWithMe = () => {
   );
 };
 
+/** Tests: drop the one feed, so the next reader opens it on the bridge installed now. */
+export const forgetSharedView = () => {
+  watching = false;
+  withMe.setState({ view: null });
+};
+
 /** Invites and sessions shared with you, from the one feed every surface shares. */
 export const useSharedView = (): SharedWithMeView | null => {
   useEffect(watchWithMe, []);
@@ -174,6 +182,9 @@ const shared = createStore<SharedSessions>(() => ({ byHost: {} }));
 
 const loading = new Map<string, Promise<void>>();
 
+/** Per Host, only the newest read's answer is written (14-6). */
+const reads = createLatest<string>();
+
 /** Reads a Host's shared sessions again: after a share or a revoke, and on each connection. */
 export const refreshSharedSessions = (hostKey: string, epoch?: number): Promise<void> => {
   const at = epoch ?? shared.getState().byHost[hostKey]?.epoch ?? 0;
@@ -182,13 +193,14 @@ export const refreshSharedSessions = (hostKey: string, epoch?: number): Promise<
 
   if (running !== undefined && epoch !== undefined) return running;
 
-  const load = polaris()
-    .request("sharing.sharedSessions", { hostKey })
-    .then((result) => {
-      if (!result.ok) return;
-      shared.setState((s) => ({
-        byHost: { ...s.byHost, [hostKey]: { epoch: at, ids: new Set(result.value) } },
-      }));
+  const load = reads
+    .run(hostKey, () => polaris().request("sharing.sharedSessions", { hostKey }))
+    .then((answer) => {
+      // A newer read owns the Host; a refusal leaves the epoch unread.
+      if (Option.isNone(answer) || !answer.value.ok) return;
+      const ids = new Set(answer.value.value);
+
+      shared.setState((s) => ({ byHost: { ...s.byHost, [hostKey]: { epoch: at, ids } } }));
     })
     .finally(() => loading.delete(key));
 
@@ -211,5 +223,8 @@ export const useIsShared = (hostKey: string, sessionId: string): boolean => {
     if (epoch !== null && known?.epoch !== epoch) void refreshSharedSessions(hostKey, epoch);
   }, [hostKey, epoch, known?.epoch]);
 
-  return known?.ids.has(sessionId) ?? false;
+  // Shares read at another connection don't count once the Host has reconnected.
+  const current = known !== undefined && (epoch === null || known.epoch === epoch);
+
+  return current && known.ids.has(sessionId);
 };

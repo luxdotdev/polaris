@@ -4,6 +4,7 @@
  */
 import {
   AnswerAction,
+  type AttemptId,
   type HarnessKind,
   MessageTarget,
   ReviewAction,
@@ -11,15 +12,27 @@ import {
   WorkerPlacement,
 } from "@polaris/protocol";
 import { Button, CodeWell, PixelHandIcon, Textarea, Tile } from "@polaris/ui";
-import { Match } from "effect";
+import { Option } from "effect";
 import { type ReactNode, useState } from "react";
 import { age } from "../../../shell/copy.ts";
 import { openSessionReview } from "../../../routes/review.ts";
 import { useShellActions } from "../../../shell/hooks.ts";
 import { ConstellationMark } from "../../sessions/glyphs.tsx";
 import { sendConstellation } from "../../sessions/constellationApi.ts";
-import { retrySetup, setupExit, useConstellationActions } from "../../sessions/source.ts";
+import {
+  retrySetup,
+  type SetupFact,
+  setupExit,
+  useConstellationActions,
+} from "../../sessions/source.ts";
 import type { ConstellationGroup, ConstellationItem } from "../model/constellation.ts";
+import {
+  type Answerable,
+  cardOf,
+  ConstellationCard,
+  type Reach,
+} from "../model/constellationCard.ts";
+import { runCardAction, useCardBusy } from "../cardActions.ts";
 import { offersAlwaysAllow } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
 import { approve, deny } from "../respond.ts";
@@ -104,8 +117,9 @@ export const useOpen = (group: ConstellationGroup, item: ConstellationItem) => {
 const restartFresh = (group: ConstellationGroup, item: ConstellationItem, reason: string) => {
   const attempt = item.worker?.attempt;
 
-  if (attempt === undefined) return;
-  void sendConstellation(
+  if (attempt === undefined) return Promise.resolve(false);
+
+  return sendConstellation(
     group.leadHostKey,
     "constellation.review",
     {
@@ -125,14 +139,24 @@ const restartFresh = (group: ConstellationGroup, item: ConstellationItem, reason
   );
 };
 
-const Approval = ({ item, now }: ItemProps) => {
-  const { selectSession } = useShellActions();
-  const request = item.request;
-  const sessionId = item.entry?.session.id;
-  const theirs = useOnSharedHost(item.hostKey ?? "");
+interface CardActionProps extends ItemProps {
+  /** Runs the card's action unless one is in flight; true when it landed. */
+  readonly act: (task: () => Promise<boolean>) => Promise<boolean>;
+  readonly busy: boolean;
+}
 
-  if (request === undefined || sessionId === undefined || item.hostKey === null) return null;
-  const target = { hostKey: item.hostKey, sessionId, request };
+const Approval = ({
+  item,
+  now,
+  act,
+  busy,
+  hostKey,
+  sessionId,
+  request,
+}: CardActionProps & Reach & { readonly request: ConstellationItem["request"] & object }) => {
+  const { selectSession } = useShellActions();
+  const theirs = useOnSharedHost(hostKey);
+  const target = { hostKey, sessionId, request };
 
   return (
     <Card
@@ -149,12 +173,18 @@ const Approval = ({ item, now }: ItemProps) => {
         <Button
           variant="primary"
           size="xs"
-          onClick={() => void approve(target, false, () => selectSession(target))}
+          disabled={busy}
+          onClick={() => void act(() => approve(target, false, () => selectSession(target)))}
         >
           Approve
         </Button>
         {offersAlwaysAllow(request, theirs) ? (
-          <Button size="xs" className="px-2" onClick={() => void approve(target, true)}>
+          <Button
+            size="xs"
+            className="px-2"
+            disabled={busy}
+            onClick={() => void act(() => approve(target, true))}
+          >
             Always here
           </Button>
         ) : null}
@@ -163,7 +193,8 @@ const Approval = ({ item, now }: ItemProps) => {
           variant="ghost"
           size="xs"
           className="px-1.5"
-          onClick={() => void deny(target, () => selectSession(target))}
+          disabled={busy}
+          onClick={() => void act(() => deny(target, () => selectSession(target)))}
         >
           Deny
         </Button>
@@ -173,20 +204,20 @@ const Approval = ({ item, now }: ItemProps) => {
 };
 
 /** A Secret Request: its label, and the session whose card takes the value (ADR 0089). */
-const Secret = ({ item, now }: ItemProps) => {
+const Secret = ({
+  item,
+  now,
+  hostKey,
+  sessionId,
+  request,
+}: ItemProps & Reach & { readonly request: ConstellationItem["request"] & object }) => {
   const { selectSession } = useShellActions();
-  const request = item.request;
-  const sessionId = item.entry?.session.id;
-  const { hostKey } = item;
-
-  if (request === undefined || sessionId === undefined || hostKey === null) return null;
-  const name = who(item);
 
   return (
     <Card
       kind={item.kind}
       harness={item.entry?.session.harness ?? "claude"}
-      title={`${name} is asking for a secret`}
+      title={`${who(item)} is asking for a secret`}
       since={item.since}
       now={now}
     >
@@ -200,25 +231,31 @@ const Secret = ({ item, now }: ItemProps) => {
   );
 };
 
-const AnswerField = ({ group, item, onDone }: ItemProps & { readonly onDone: () => void }) => {
+const AnswerField = ({
+  group,
+  item,
+  act,
+  busy,
+  answer,
+  onDone,
+}: CardActionProps & { readonly answer: Answerable; readonly onDone: () => void }) => {
   const [text, setText] = useState("");
-  const { question, questionAttemptId } = item;
-
-  if (question === undefined || questionAttemptId === undefined) return null;
 
   const send = async () => {
-    const sent = await sendConstellation(
-      group.leadHostKey,
-      "constellation.answer",
-      {
-        constellationId: group.view.constellation.id,
-        action: AnswerAction.cases.Question.make({
-          attemptId: questionAttemptId,
-          questionId: question.id,
-          text: text.trim(),
-        }),
-      },
-      "Couldn't answer"
+    const sent = await act(() =>
+      sendConstellation(
+        group.leadHostKey,
+        "constellation.answer",
+        {
+          constellationId: group.view.constellation.id,
+          action: AnswerAction.cases.Question.make({
+            attemptId: answer.attemptId,
+            questionId: answer.question.id,
+            text: text.trim(),
+          }),
+        },
+        "Couldn't answer"
+      )
     );
 
     if (sent) onDone();
@@ -230,6 +267,7 @@ const AnswerField = ({ group, item, onDone }: ItemProps & { readonly onDone: () 
         autoFocus
         aria-label={`Answer ${who(item)}`}
         value={text}
+        readOnly={busy}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim() !== "") void send();
@@ -240,12 +278,12 @@ const AnswerField = ({ group, item, onDone }: ItemProps & { readonly onDone: () 
         <Button
           variant="primary"
           size="xs"
-          disabled={text.trim() === ""}
+          disabled={busy || text.trim() === ""}
           onClick={() => void send()}
         >
           Send to {who(item)}
         </Button>
-        <Button variant="ghost" size="xs" onClick={onDone}>
+        <Button variant="ghost" size="xs" disabled={busy} onClick={onDone}>
           Cancel
         </Button>
         <span className="text-caption text-text-subtle ml-auto">the lead is told</span>
@@ -257,10 +295,12 @@ const AnswerField = ({ group, item, onDone }: ItemProps & { readonly onDone: () 
 const fromClaim = (item: ConstellationItem) =>
   item.worker?.attempt.claim?.questions.some((q) => q.id === item.question?.id) === true;
 
-const Question = ({ group, item, now }: ItemProps) => {
+const Question = (
+  props: CardActionProps & { readonly text: string; readonly answer: Option.Option<Answerable> }
+) => {
+  const { group, item, now, text, answer } = props;
   const open = useOpen(group, item);
   const [answering, setAnswering] = useState(false);
-  const text = item.question?.text ?? item.request?.title ?? "";
 
   return (
     <Card
@@ -271,11 +311,11 @@ const Question = ({ group, item, now }: ItemProps) => {
       now={now}
     >
       <p className="text-label text-text-default">{text}</p>
-      {answering ? (
-        <AnswerField group={group} item={item} now={now} onDone={() => setAnswering(false)} />
+      {answering && Option.isSome(answer) ? (
+        <AnswerField {...props} answer={answer.value} onDone={() => setAnswering(false)} />
       ) : (
         <Actions>
-          {item.question === undefined || item.questionAttemptId === undefined ? (
+          {Option.isNone(answer) ? (
             <Button size="xs" onClick={open}>
               Open {who(item)}
             </Button>
@@ -293,7 +333,14 @@ const Question = ({ group, item, now }: ItemProps) => {
   );
 };
 
-const Unclaimed = ({ group, item, now }: ItemProps) => {
+const Unclaimed = ({
+  group,
+  item,
+  now,
+  act,
+  busy,
+  restart,
+}: CardActionProps & { readonly restart: boolean }) => {
   const open = useOpen(group, item);
 
   return (
@@ -309,33 +356,44 @@ const Unclaimed = ({ group, item, now }: ItemProps) => {
         <Button size="xs" onClick={open}>
           Open {who(item)}
         </Button>
-        <Button
-          variant="ghost"
-          size="xs"
-          onClick={() =>
-            restartFresh(group, item, "Stopped without reporting back; start again fresh.")
-          }
-        >
-          Restart fresh
-        </Button>
+        {restart ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={busy}
+            onClick={() =>
+              void act(() =>
+                restartFresh(group, item, "Stopped without reporting back; start again fresh.")
+              )
+            }
+          >
+            Restart fresh
+          </Button>
+        ) : null}
       </Actions>
     </Card>
   );
 };
 
 /** Worktree setup failed before the Attempt (it ranks with "stopped without reporting back"). */
-const SetupFailed = ({ group, item, now }: ItemProps) => {
+const SetupFailed = ({
+  group,
+  item,
+  now,
+  act,
+  busy,
+  setup,
+}: CardActionProps & { readonly setup: SetupFact }) => {
   const open = useOpen(group, item);
-  const setup = item.setup;
-
-  if (setup === undefined) return null;
 
   const retry = () =>
-    void sendConstellation(
-      group.leadHostKey,
-      "constellation.dispatch",
-      retrySetup(setup, group.view.constellation.hostId),
-      `Couldn't retry ${who(item)}`
+    void act(() =>
+      sendConstellation(
+        group.leadHostKey,
+        "constellation.dispatch",
+        retrySetup(setup, group.view.constellation.hostId),
+        `Couldn't retry ${who(item)}`
+      )
     );
 
   return (
@@ -354,7 +412,7 @@ const SetupFailed = ({ group, item, now }: ItemProps) => {
         . No worker slot was used.
       </Body>
       <Actions>
-        <Button size="xs" onClick={retry}>
+        <Button size="xs" disabled={busy} onClick={retry}>
           Retry
         </Button>
         <Button variant="ghost" size="xs" onClick={open}>
@@ -366,19 +424,17 @@ const SetupFailed = ({ group, item, now }: ItemProps) => {
 };
 
 /** A worker holding its slot with no first Turn (ENG-264): Start sends its brief, once. */
-const Stalled = ({ group, item, now }: ItemProps) => {
+const Stalled = ({
+  group,
+  item,
+  now,
+  act,
+  busy,
+  start,
+}: CardActionProps & {
+  readonly start: Option.Option<{ readonly hostKey: string; readonly attemptId: AttemptId }>;
+}) => {
   const open = useOpen(group, item);
-  const attempt = item.worker?.attempt;
-
-  const start = () => {
-    if (item.hostKey === null || attempt === undefined) return;
-    void sendConstellation(
-      item.hostKey,
-      "constellation.worker.start",
-      { constellationId: group.view.constellation.id, attemptId: attempt.id },
-      `Couldn't start ${who(item)}`
-    );
-  };
 
   return (
     <Card
@@ -393,10 +449,28 @@ const Stalled = ({ group, item, now }: ItemProps) => {
         its brief once.
       </Body>
       <Actions>
-        <Button size="xs" onClick={start}>
-          Start
-        </Button>
-        <Button variant="ghost" size="xs" onClick={open}>
+        {Option.match(start, {
+          onNone: () => null,
+          onSome: ({ hostKey, attemptId }) => (
+            <Button
+              size="xs"
+              disabled={busy}
+              onClick={() =>
+                void act(() =>
+                  sendConstellation(
+                    hostKey,
+                    "constellation.worker.start",
+                    { constellationId: group.view.constellation.id, attemptId },
+                    `Couldn't start ${who(item)}`
+                  )
+                )
+              }
+            >
+              Start
+            </Button>
+          ),
+        })}
+        <Button variant={Option.isNone(start) ? "secondary" : "ghost"} size="xs" onClick={open}>
           Open {who(item)}
         </Button>
       </Actions>
@@ -429,16 +503,17 @@ const Stale = ({ group, item, now }: ItemProps) => {
 };
 
 /** A Claim the user decides: the Lead handed it up (and why), or the Constellation is paused. */
-const Claim = ({ item, now }: ItemProps) => {
+const Claim = ({
+  group,
+  item,
+  now,
+  review,
+}: ItemProps & { readonly review: Option.Option<Reach> }) => {
   const actions = useShellActions();
+  const open = useOpen(group, item);
   const attempt = item.worker?.attempt;
   const handedUp = item.worker?.state === "handed-up";
   const head = attempt?.claim?.head.slice(0, 7);
-
-  const review = () => {
-    if (item.hostKey !== null && attempt !== undefined)
-      openSessionReview(actions, item.hostKey, attempt.sessionId);
-  };
 
   return (
     <Card
@@ -455,30 +530,46 @@ const Claim = ({ item, now }: ItemProps) => {
         {head === undefined ? null : <span className="text-text-subtle font-mono"> · {head}</span>}
       </Body>
       <Actions>
-        <Button size="xs" onClick={review}>
-          Review {who(item)}
-        </Button>
+        {Option.match(review, {
+          // Its worker's Host isn't known here: the lead has it.
+          onNone: () => (
+            <Button size="xs" onClick={open}>
+              Open {who(item)}
+            </Button>
+          ),
+          onSome: ({ hostKey, sessionId }) => (
+            <Button size="xs" onClick={() => openSessionReview(actions, hostKey, sessionId)}>
+              Review {who(item)}
+            </Button>
+          ),
+        })}
       </Actions>
     </Card>
   );
 };
 
-const WorkerContext = ({ group, item, now }: ItemProps) => {
-  const worker = item.worker;
-
-  const compact = () => {
-    if (worker === undefined) return;
-    void sendConstellation(
-      group.leadHostKey,
-      "constellation.message",
-      {
-        constellationId: group.view.constellation.id,
-        target: MessageTarget.cases.Worker.make({ attemptId: worker.attempt.id }),
-        text: "Your context is nearly full: compact it, then carry on with your Task.",
-      },
-      "Couldn't ask it to compact"
+const WorkerContext = ({
+  group,
+  item,
+  now,
+  act,
+  busy,
+  share,
+  attemptId,
+}: CardActionProps & { readonly share: number; readonly attemptId: Option.Option<AttemptId> }) => {
+  const compact = (id: AttemptId) =>
+    void act(() =>
+      sendConstellation(
+        group.leadHostKey,
+        "constellation.message",
+        {
+          constellationId: group.view.constellation.id,
+          target: MessageTarget.cases.Worker.make({ attemptId: id }),
+          text: "Your context is nearly full: compact it, then carry on with your Task.",
+        },
+        "Couldn't ask it to compact"
+      )
     );
-  };
 
   return (
     <Card
@@ -488,21 +579,29 @@ const WorkerContext = ({ group, item, now }: ItemProps) => {
       since={item.since}
       now={now}
     >
-      <Meter share={item.context ?? 0} />
-      <Actions>
-        <Button size="xs" onClick={compact}>
-          Compact
-        </Button>
-        <Button
-          variant="ghost"
-          size="xs"
-          onClick={() =>
-            restartFresh(group, item, "Context nearly full; carry on in a fresh session.")
-          }
-        >
-          Fresh session
-        </Button>
-      </Actions>
+      <Meter share={share} />
+      {Option.match(attemptId, {
+        onNone: () => null,
+        onSome: (id) => (
+          <Actions>
+            <Button size="xs" disabled={busy} onClick={() => compact(id)}>
+              Compact
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={busy}
+              onClick={() =>
+                void act(() =>
+                  restartFresh(group, item, "Context nearly full; carry on in a fresh session.")
+                )
+              }
+            >
+              Fresh session
+            </Button>
+          </Actions>
+        ),
+      })}
     </Card>
   );
 };
@@ -528,7 +627,35 @@ const NavigatorDecision = ({ group, item, now }: ItemProps) => {
   );
 };
 
-const LeadContext = ({ group, item, now }: ItemProps) => (
+/** It waits on you, but this Client can't act on it (its Host isn't known here): open the lead. */
+const OpenOnly = ({ group, item, now }: ItemProps) => {
+  const open = useOpen(group, item);
+
+  return (
+    <Card
+      kind={item.kind}
+      harness={item.entry?.session.harness ?? "claude"}
+      title={`${who(item)} needs you`}
+      since={item.since}
+      now={now}
+    >
+      <Actions>
+        <Button size="xs" onClick={open}>
+          Open {who(item)}
+        </Button>
+      </Actions>
+    </Card>
+  );
+};
+
+const LeadContext = ({
+  group,
+  item,
+  now,
+  act,
+  busy,
+  share,
+}: CardActionProps & { readonly share: number }) => (
   <Card
     kind={item.kind}
     harness={item.entry?.session.harness ?? "claude"}
@@ -536,22 +663,25 @@ const LeadContext = ({ group, item, now }: ItemProps) => (
     since={item.since}
     now={now}
   >
-    <Meter share={item.context ?? 0} />
+    <Meter share={share} />
     <Actions>
       <Button
         size="xs"
+        disabled={busy}
         onClick={() =>
-          void sendConstellation(
-            group.leadHostKey,
-            "constellation.set_state",
-            {
-              constellationId: group.view.constellation.id,
-              action: SetConstellationStateAction.cases.HandOver.make({
-                summary: "",
-                interrupt: false,
-              }),
-            },
-            "Couldn't hand over"
+          void act(() =>
+            sendConstellation(
+              group.leadHostKey,
+              "constellation.set_state",
+              {
+                constellationId: group.view.constellation.id,
+                action: SetConstellationStateAction.cases.HandOver.make({
+                  summary: "",
+                  interrupt: false,
+                }),
+              },
+              "Couldn't hand over"
+            )
           )
         }
       >
@@ -562,37 +692,32 @@ const LeadContext = ({ group, item, now }: ItemProps) => (
   </Card>
 );
 
-/** The Lead's or the Navigator's own request: a Harness question, a secret or an approval. */
-const OwnRequest = (props: ItemProps) =>
-  Match.value(props.item.request?.kind).pipe(
-    Match.when("question", () => <Question {...props} />),
-    Match.when("secret", () => <Secret {...props} />),
-    Match.orElse(() => <Approval {...props} />)
-  );
+/** One card per item, chosen by `cardOf`; its actions run one at a time. */
+const Item = (props: ItemProps) => {
+  const { key } = props.item;
+  const busy = useCardBusy(key);
 
-const Item = (props: ItemProps) =>
-  Match.value(props.item.kind).pipe(
-    Match.when("worker-approval", () =>
-      props.item.request?.kind === "secret" ? <Secret {...props} /> : <Approval {...props} />
-    ),
-    Match.when("lead", () => <OwnRequest {...props} />),
-    Match.when("navigator", () =>
-      props.item.request === undefined ? (
-        <NavigatorDecision {...props} />
-      ) : (
-        <OwnRequest {...props} />
-      )
-    ),
-    Match.when("question", () => <Question {...props} />),
-    Match.when("claim", () => <Claim {...props} />),
-    Match.when("unclaimed", () => <Unclaimed {...props} />),
-    Match.when("setup", () => <SetupFailed {...props} />),
-    Match.when("stale", () => <Stale {...props} />),
-    Match.when("stalled", () => <Stalled {...props} />),
-    Match.when("worker-context", () => <WorkerContext {...props} />),
-    Match.when("lead-context", () => <LeadContext {...props} />),
-    Match.exhaustive
-  );
+  const shared = {
+    ...props,
+    busy,
+    act: (task: () => Promise<boolean>) => runCardAction(key, task),
+  };
+
+  return ConstellationCard.$match(cardOf(props.item), {
+    Approval: (card) => <Approval {...shared} {...card} />,
+    Secret: (card) => <Secret {...props} {...card} />,
+    Question: (card) => <Question {...shared} {...card} />,
+    NavigatorDecision: () => <NavigatorDecision {...props} />,
+    Claim: (card) => <Claim {...props} {...card} />,
+    Unclaimed: (card) => <Unclaimed {...shared} {...card} />,
+    SetupFailed: (card) => <SetupFailed {...shared} {...card} />,
+    Stale: () => <Stale {...props} />,
+    Stalled: (card) => <Stalled {...shared} {...card} />,
+    WorkerContext: (card) => <WorkerContext {...shared} {...card} />,
+    LeadContext: (card) => <LeadContext {...shared} {...card} />,
+    OpenOnly: () => <OpenOnly {...props} />,
+  });
+};
 
 const leadName = (group: ConstellationGroup) =>
   group.lead?.session.title || `${group.view.constellation.name} lead`;
