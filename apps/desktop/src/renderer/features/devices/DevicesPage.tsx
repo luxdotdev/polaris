@@ -15,16 +15,46 @@ import { useNow } from "../../shell/useNow.ts";
 import { sectionInfo } from "../settings/model/sections.ts";
 import { DeviceRow } from "./DeviceRow.tsx";
 import { LinkPanel, useLink } from "./LinkPanel.tsx";
-import { devicesOf, takesDevices } from "./model.ts";
+import { Match } from "effect";
+import {
+  type DeviceSummary,
+  devicesOf,
+  type LinkedBody,
+  linkedBodyOf,
+  takesDevices,
+} from "./model.ts";
 import { ReachMap } from "./ReachMap.tsx";
 import { reachLine } from "./reach.ts";
-import { useDevices } from "./useDevices.ts";
+import { useDeviceBusy, useDevices } from "./useDevices.ts";
 
 const ScreenGlyph = () => (
   <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
     <rect x="1.5" y="2.5" width="9" height="6" rx="1" fill="none" stroke="currentColor" />
     <path d="M4 10.5h4" stroke="currentColor" />
   </svg>
+);
+
+/** A device's row, busy while its Unlink or Retry is out (04-2). */
+const Row = ({
+  device,
+  now,
+  actions,
+  onUnlink,
+  onRetry,
+}: {
+  readonly device: DeviceSummary;
+  readonly now: number;
+  readonly actions: ReturnType<typeof useDevices>["actions"];
+  readonly onUnlink: () => void;
+  readonly onRetry: () => void;
+}) => (
+  <DeviceRow
+    device={device}
+    now={now}
+    busy={useDeviceBusy(actions, device)}
+    onUnlink={onUnlink}
+    onRetry={onRetry}
+  />
 );
 
 /** The page for `hosts`; "Turn on" and "Open hosts" call `onOpenHosts`. */
@@ -35,7 +65,7 @@ export const Devices = ({
   readonly hosts: ReadonlyArray<HostView>;
   readonly onOpenHosts: () => void;
 }) => {
-  const { relays, reload, unlink, share } = useDevices(hosts);
+  const { relays, reload, unlink, share, actions } = useDevices(hosts);
   const link = useLink(reload);
   const now = useNow();
   const info = sectionInfo("devices");
@@ -47,6 +77,7 @@ export const Devices = ({
 
   const canLink = relays.some((h) => takesDevices(h) && h.route.connected);
   const linking = link.panel.kind === "starting" || link.panel.kind === "waiting";
+  const body = linkedBodyOf({ devices: devices.length, canLink, linking });
 
   return (
     <SettingsPage
@@ -81,24 +112,31 @@ export const Devices = ({
           ) : undefined
         }
       >
-        {devices.length === 0 ? (
-          <SettingsEmpty>
-            {canLink
-              ? "No linked devices yet. Link your phone once; it reaches every relay host."
-              : "Turn on the Polaris Relay for a host to link a device."}
-          </SettingsEmpty>
-        ) : (
-          <SettingsWell>
-            {devices.map((device) => (
-              <DeviceRow
-                key={device.noiseKey}
-                device={device}
-                now={now}
-                onUnlink={() => unlink(device)}
-                onRetry={() => share(device)}
-              />
-            ))}
-          </SettingsWell>
+        {Match.value<LinkedBody>(body).pipe(
+          Match.when("list", () => (
+            <SettingsWell>
+              {devices.map((device) => (
+                <Row
+                  key={device.noiseKey}
+                  device={device}
+                  now={now}
+                  actions={actions}
+                  onUnlink={() => unlink(device)}
+                  onRetry={() => share(device)}
+                />
+              ))}
+            </SettingsWell>
+          )),
+          Match.when("link-one", () => (
+            <SettingsEmpty>
+              No linked devices yet. Link your phone once; it reaches every relay host.
+            </SettingsEmpty>
+          )),
+          Match.when("turn-relay-on", () => (
+            <SettingsEmpty>Turn on the Polaris Relay for a host to link a device.</SettingsEmpty>
+          )),
+          Match.when("none", () => null),
+          Match.exhaustive
         )}
         <LinkPanel panel={link.panel} labelOf={labelOf} onCancel={link.close} />
         <p className="pl-gap text-caption text-text-subtle flex min-h-10 items-center">

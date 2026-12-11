@@ -3,6 +3,7 @@
  * Linked Devices, folded into one row per device across Hosts (by its Noise key).
  */
 import { Match } from "effect";
+import type { HostView } from "../../../shared/api.ts";
 import type { LinkedDeviceView, RelayRouteView } from "../../../shared/linkedDevicesContract.ts";
 import { timeAgo } from "../settings/model/github.ts";
 
@@ -28,6 +29,48 @@ export type HostRelay = {
 );
 
 type Ready = Extract<HostRelay, { kind: "ready" }>;
+
+/** What a Host answered when asked, on the connection it was asked on. */
+export interface HostAnswer {
+  readonly epoch: number;
+  readonly answer:
+    | { readonly kind: "failed"; readonly message: string }
+    | Pick<Ready, "kind" | "route" | "devices">;
+}
+
+/**
+ * One Host's line, from the roster now and its own answer (04-2): the roster wins, so a Host that
+ * dropped reads offline at once; an answer from an earlier connection, or none yet, is Checking….
+ */
+export const hostRelayOf = (host: HostView, answer: HostAnswer | undefined): HostRelay => {
+  const named = { key: host.key, label: host.label };
+
+  if (host.status.state !== "connected")
+    return { ...named, kind: "offline", state: host.status.state };
+
+  if (!host.status.capabilities.includes(CAPABILITY)) return { ...named, kind: "unsupported" };
+
+  if (answer === undefined || answer.epoch !== host.status.epoch)
+    return { ...named, kind: "loading" };
+
+  return { ...named, ...answer.answer };
+};
+
+/** What Linked devices shows under its title: the list, or which empty line, or nothing. */
+export type LinkedBody = "list" | "link-one" | "turn-relay-on" | "none";
+
+/** An open link (starting or waiting) stands in for the empty line: it is how a device arrives. */
+export const linkedBodyOf = (input: {
+  readonly devices: number;
+  readonly canLink: boolean;
+  readonly linking: boolean;
+}): LinkedBody => {
+  if (input.devices > 0) return "list";
+
+  if (input.linking) return "none";
+
+  return input.canLink ? "link-one" : "turn-relay-on";
+};
 
 export interface DeviceSummary {
   readonly noiseKey: string;
