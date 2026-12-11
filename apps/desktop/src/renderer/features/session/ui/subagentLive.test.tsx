@@ -20,7 +20,8 @@ import { installFakeBridge } from "../../../test/bridge.testing.ts";
 import { standInBridge } from "../../bridge.ts";
 import { openSubagent } from "../output/actions.ts";
 import { SessionOutput } from "./SessionOutput.tsx";
-import { subagentClockOf, subagentLiveOf } from "./subagentLive.ts";
+import { CATCHING_UP } from "./subagentGate.ts";
+import { SubagentLive, subagentClockOf, subagentFeedOf, subagentLiveOf } from "./subagentLive.ts";
 
 afterEach(() => {
   cleanup();
@@ -47,7 +48,7 @@ const searcher = {
   live: new Map(),
 };
 
-const MODEL: SessionModel = {
+const modelWith = (items: ReadonlyArray<TurnItem>): SessionModel => ({
   // SAFETY: any positive sequence stands for a synchronized feed here.
   sequence: 1 as SessionModel["sequence"],
   synchronized: true,
@@ -57,16 +58,16 @@ const MODEL: SessionModel = {
       turn: turnWith({ id: TurnId.make("t0"), index: 0, status: "working" }),
       items: [],
       live: new Map(),
-      subagents: [searcher],
+      subagents: [{ ...searcher, items }],
     },
   ],
   pendingApprovals: [],
-};
+});
 
 let hosts = 0;
 
 /** A Harness's own Subagent at work, shown in Output, with its Host reconnecting. */
-const mountAway = () => {
+const mountAway = (items: ReadonlyArray<TurnItem> = searcher.items) => {
   hosts += 1;
   const hostKey = `live-host-${hosts}`;
 
@@ -77,7 +78,7 @@ const mountAway = () => {
     ...initialState,
     hosts: [{ ...view, status: { ...view.status, state: "reconnecting" } }],
     hostModels: { [hostKey]: hostModel([{ id: "w1", sessions: [{ id: "s1", state: "idle" }] }]) },
-    sessions: { [sessionKey(hostKey, sessionId)]: MODEL },
+    sessions: { [sessionKey(hostKey, sessionId)]: modelWith(items) },
   }));
 
   const screen = render(
@@ -111,45 +112,121 @@ describe("a Harness's Subagent at work while its Host is away", () => {
     expect(screen.getByTestId("subagent-status").textContent).toMatch(/^Reconnecting/);
     expect(screen.getByTestId("subagent-pane-transcript").getAttribute("data-feed")).toBe("away");
   });
+
+  test("with nothing in its transcript yet, it says the Host is away, not that nothing happened", () => {
+    const screen = mountAway([]);
+
+    expect(screen.getByTestId("subagent-feed-note").textContent).toMatch(/^Reconnecting/);
+    expect(screen.getByTestId("subagent-stop-unable").getAttribute("aria-label")).toMatch(
+      /: Reconnecting/
+    );
+  });
 });
 
 const DOMAINS = {
   status: ["working", "completed", "failed", "interrupted"],
   ownWorking: [false, true],
   feed: [undefined, "loading", "empty", "live", "stale", "away"],
-  away: [false, true],
+  away: [null, "Reconnecting to Devbox"],
 } as const;
+
+const works = (input: { readonly status: string; readonly ownWorking: boolean }) =>
+  input.status === "working" || input.ownWorking;
+
+/** What the feed can say, written out rather than computed: the spec the view must meet. */
+const FEED_SAYS = {
+  loading: "Loading",
+  empty: "Current",
+  live: "Current",
+  stale: "CatchingUp",
+  away: "CatchingUp",
+} as const;
+
+describe("subagentFeedOf, over every feed and Host", () => {
+  test("the Host away always wins, with its reason; else the feed says what it can", () => {
+    forEveryCombination({ feed: DOMAINS.feed, away: DOMAINS.away }, (input) => {
+      const view = subagentFeedOf(input);
+      const tag = input.away === null ? FEED_SAYS[input.feed ?? "live"] : "Away";
+
+      expect(view._tag).toBe(tag);
+      expect(Predicate.isTagged(view, "Away") ? view.reason : null).toBe(input.away);
+      expect(Predicate.isTagged(view, "Current") ? view.empty : null).toBe(
+        tag === "Current" ? input.feed === "empty" : null
+      );
+    });
+  });
+});
 
 describe("subagentLiveOf, over every roster status, own session, feed and Host", () => {
   test("it moves exactly when it works, its Host is connected and what shows is current", () => {
     forEveryCombination(DOMAINS, (input) => {
-      const works = input.status === "working" || input.ownWorking;
-      const current = !input.away && !["loading", "stale", "away"].includes(input.feed ?? "live");
+      const current = input.away === null && FEED_SAYS[input.feed ?? "live"] === "Current";
 
-      expect(Predicate.isTagged(subagentLiveOf(input), "Working")).toBe(works && current);
+      expect(Predicate.isTagged(subagentLiveOf(input), "Working")).toBe(works(input) && current);
     });
   });
 
-  test("a Subagent that works never reads as done, and the Host away always reads as away", () => {
+  test("done exactly when nothing works, with the roster's own status", () => {
     forEveryCombination(DOMAINS, (input) => {
       const live = subagentLiveOf(input);
-      const works = input.status === "working" || input.ownWorking;
 
-      expect(Predicate.isTagged(live, "Done")).toBe(!works);
+      const done: string | null = Predicate.isTagged(live, "Done") ? live.status : null;
 
-      if (works && input.away) expect(live).toEqual(subagentLiveOf({ ...input, feed: "away" }));
+      expect(done).toBe(works(input) ? null : input.status);
     });
   });
 
-  test("the clock runs only while it moves, and shows nothing for a finish with no end time", () => {
+  test("stilled says why: its Host away with the Host's reason, else catching up", () => {
+    forEveryCombination(DOMAINS, (input) => {
+      const live = subagentLiveOf(input);
+      const current = input.away === null && FEED_SAYS[input.feed ?? "live"] === "Current";
+      const stilled = works(input) && !current;
+
+      const expected = !stilled
+        ? null
+        : input.away === null
+          ? { why: "catchingUp", reason: CATCHING_UP }
+          : { why: "away", reason: input.away };
+
+      const got: { readonly why: string; readonly reason: string } | null = Predicate.isTagged(
+        live,
+        "Stilled"
+      )
+        ? { why: live.why, reason: live.reason }
+        : null;
+
+      expect(got).toEqual(expected);
+    });
+  });
+
+  test("the clock runs while it moves, stands still while stilled, and is a span only once done", () => {
     forEveryCombination({ ...DOMAINS, endedAt: [null, "2026-10-01T00:00:30.000Z"] }, (input) => {
       const live = subagentLiveOf(input);
       const clock = subagentClockOf(live, input.endedAt);
 
-      expect(clock === "running").toBe(
-        input.endedAt === null && Predicate.isTagged(live, "Working")
+      const expected = SubagentLive.$match(live, {
+        Working: () => "Running",
+        Stilled: () => "Still",
+        Done: () => (input.endedAt === null ? "None" : "Ended"),
+      });
+
+      const tag: string = clock._tag;
+
+      expect(tag).toBe(expected);
+      expect(Predicate.isTagged(clock, "Ended") ? clock.endedAt : null).toBe(
+        Predicate.isTagged(live, "Done") ? input.endedAt : null
       );
-      expect(clock === "none").toBe(input.endedAt === null && Predicate.isTagged(live, "Done"));
     });
+  });
+
+  test("a finished Polaris Subagent its own session restarted runs its clock again (live repro)", () => {
+    const live = subagentLiveOf({
+      status: "completed",
+      ownWorking: true,
+      feed: "live",
+      away: null,
+    });
+
+    expect(subagentClockOf(live, "2026-10-01T00:00:30.000Z")._tag).toBe("Running");
   });
 });
