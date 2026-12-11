@@ -9,6 +9,7 @@ import { removeFeedback, setFeedbackMessage } from "../../comments/data/actions.
 import { batchOf, commentsStore, setBatch } from "../../comments/data/store.ts";
 import { addDraft } from "../../comments/model/feedback.ts";
 import { attempt, b1Claim } from "../../constellation/preview/graph.ts";
+import { installConstellationClient, ipcConstellationClient } from "../../constellation/client.ts";
 import { claimReviews } from "../../constellation/ui/claimReview.ts";
 import {
   acceptClaim,
@@ -158,6 +159,8 @@ const answer = async (app: WorkerApp, index: number, ok: boolean): Promise<Reply
 const workerHost = host<WorkerApp, Act, Reply, Snap>({
   open() {
     resetStores();
+    installConstellationClient(ipcConstellationClient);
+
     const bridge = installFakeBridge();
 
     const app: WorkerApp = { next: 0, inFlight: [], landed: new Set(), violations: [] };

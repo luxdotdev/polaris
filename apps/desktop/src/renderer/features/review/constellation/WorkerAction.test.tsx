@@ -4,6 +4,7 @@ import { dismissToast, Toaster } from "@polaris/ui";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { RequestOutput, Result } from "../../../../shared/api.ts";
+import { installConstellationClient, ipcConstellationClient } from "../../constellation/client.ts";
 import { claimReviews } from "../../constellation/ui/claimReview.ts";
 import { attempt, b1Claim } from "../../constellation/preview/graph.ts";
 import { C1 } from "../../sessions/preview/fixtures.ts";
@@ -98,6 +99,7 @@ let h: Harness;
 let held: Array<(answer: Answer) => void>;
 
 beforeEach(() => {
+  installConstellationClient(ipcConstellationClient);
   h = setUp();
   held = [];
   h.app.setState({ hosts: [hostOf("h-local", "Studio")] });
