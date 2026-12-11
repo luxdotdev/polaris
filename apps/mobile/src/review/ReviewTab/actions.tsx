@@ -17,7 +17,13 @@ import { type DiffFileInput, fileLines } from "../diffRows.ts";
 import { parsePatch } from "../patch.ts";
 import { firstFailure, reviewSlot } from "../submissions.ts";
 import { useReviewSubmissions } from "../useSubmissions.ts";
-import { openCriticals, type QueueItem, queueAcceptLabel, queueAcceptState } from "./queue.ts";
+import {
+  openCriticals,
+  type QueueItem,
+  queueAcceptLabel,
+  queueAcceptNotice,
+  queueAcceptState,
+} from "./queue.ts";
 
 /** MX-K's outline edge, the same in both themes. */
 const EDGE = "#ffffff1f";
@@ -67,12 +73,14 @@ export const QueueAccept = ({ item }: { readonly item: QueueItem }) => {
   const enabled = canAccept(state);
 
   // Each failure stays with its slot until that action goes again, whichever well shows it.
-  const shown = firstFailure(submissions.state, [
-    ...(slot === null ? [] : [slot]),
-    ...item.findings.flatMap((f) =>
+  const shown = queueAcceptNotice(
+    state,
+    submissions.state,
+    slot,
+    item.findings.flatMap((f) =>
       f.severity === "critical" && f.status === "open" ? [reviewSlot.fix(sessionId, f.id)] : []
-    ),
-  ]);
+    )
+  );
 
   return (
     <View style={styles.acceptWrap}>

@@ -5,11 +5,13 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import { session } from "../../home/fixtures.testing.ts";
 import type { SessionRow } from "../../home/model/home.ts";
 import { finding, summary } from "../review.testing.ts";
+import type { SubmissionState } from "../submissions.ts";
 import {
   buildQueue,
   type QueueTurn,
   queueAcceptLabel,
   queueAcceptState,
+  queueAcceptNotice,
   queueItem,
   riskNote,
   turnReadOf,
@@ -99,6 +101,43 @@ describe("Accept from the queue (19-4)", () => {
 
         expect(label === "Accepted").toBe(accepted || slot === "sent");
         expect(label === "Accepting…").toBe(!accepted && slot === "sending");
+      }
+    );
+  });
+
+  test("a failed Ask to fix never shows under Accepting… or Accepted; Accept's own failure always does", () => {
+    const KINDS = [null, "sending", "sent", "failed"] as const;
+
+    const slotOf = (kind: (typeof KINDS)[number], message: string): SubmissionState | null => {
+      if (kind === "failed") return { kind, message, refused: false };
+
+      return kind === null ? null : { kind };
+    };
+
+    forEveryCombination(
+      { accept: KINDS, fix: KINDS, accepted: [false, true] },
+      ({ accept, fix, accepted }) => {
+        const state = queueAcceptState(itemOf("read", "connected", accepted), accept);
+
+        const slots = new Map([
+          ["accept", slotOf(accept, "accept failed")],
+          ["fix", slotOf(fix, "The host isn’t connected")],
+        ]);
+
+        const notice = queueAcceptNotice(state, (slot) => slots.get(slot) ?? null, "accept", [
+          "fix",
+        ]);
+
+        const settling = state.kind === "sending" || state.kind === "accepted";
+        const fixShows = fix === "failed" && !settling;
+        const expected = fixShows ? "The host isn’t connected" : null;
+
+        expect({ accept, fix, accepted, notice }).toEqual({
+          accept,
+          fix,
+          accepted,
+          notice: accept === "failed" ? "accept failed" : expected,
+        });
       }
     );
   });

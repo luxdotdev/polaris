@@ -18,7 +18,7 @@ import {
   type Tally,
   tally,
 } from "../model.ts";
-import type { SubmissionState } from "../submissions.ts";
+import { firstFailure, type SubmissionState } from "../submissions.ts";
 import type { Loaded } from "../useReview.ts";
 
 const LOADING = { kind: "loading" } as const;
@@ -270,3 +270,21 @@ export const queueAcceptLabel = (state: AcceptState): string =>
     Match.when("sending", () => "Accepting…"),
     Match.orElse(() => "Accept")
   );
+
+/**
+ * The line under the queue's Accept: its own failure first, then an open Critical's Ask to fix,
+ * which is dropped while it reads Accepting… or Accepted.
+ */
+export const queueAcceptNotice = (
+  state: AcceptState,
+  slotState: (slot: string) => SubmissionState | null,
+  accept: string | null,
+  fixes: ReadonlyArray<string>
+): string | null => {
+  const settling = state.kind === "sending" || state.kind === "accepted";
+
+  return firstFailure(slotState, [
+    ...(accept === null ? [] : [accept]),
+    ...(settling ? [] : fixes),
+  ]);
+};
