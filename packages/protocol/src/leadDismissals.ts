@@ -22,8 +22,8 @@ export interface LeadDismissedEntry {
 
 /**
  * Every record in `vulnerabilities` that a Lead of `constellationId` dismissed, reopened or
- * not: standing ones first, then the newest dismissal first. A merged-away record is left out;
- * the record it was merged into carries the dismissal.
+ * not: standing ones first, then the newest dismissal first. Merged-away records stay listed
+ * under the record id the Lead dismissed (ADR 0146).
  */
 export const leadDismissalsOf = (
   vulnerabilities: ReadonlyArray<Vulnerability>,
@@ -33,9 +33,7 @@ export const leadDismissalsOf = (
     .flatMap((vulnerability) => {
       const last = vulnerability.lastLeadDismissal;
 
-      return last === undefined ||
-        vulnerability.mergedInto !== null ||
-        last.dismissal.lead.constellationId !== constellationId
+      return last === undefined || last.dismissal.lead.constellationId !== constellationId
         ? []
         : [{ vulnerability, last }];
     })

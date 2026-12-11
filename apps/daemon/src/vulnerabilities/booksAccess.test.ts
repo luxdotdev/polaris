@@ -434,37 +434,42 @@ test("a write that would push an alsoIn book past 8 MiB is refused E-TOO-LARGE",
         const service = yield* Vulnerabilities;
         const { caller } = yield* service.agent(FINDER);
 
-        for (let i = 0; i < 60; i += 1) {
-          const heavy = {
-            title: `Pad ${i}`,
-            severity: "high" as const,
-            locations: [
-              VulnerabilityLocation.cases.Code.make({
-                path: `src/pad-${i}.ts`,
-                lines: { start: 1, end: 1 },
-              }),
-            ] as const,
-            description: escaped,
-            attackScenario: escaped,
-            suggestedFix: escaped,
-            evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
-            cwe: null,
-          };
+        for (const [prefix, attackScenario, suggestedFix] of [
+          ["pad", escaped, escaped],
+          ["pad-small", "a", null],
+        ] as const) {
+          for (let i = 0; i < 60; i += 1) {
+            const heavy = {
+              title: `${prefix} ${i}`,
+              severity: "high" as const,
+              locations: [
+                VulnerabilityLocation.cases.Code.make({
+                  path: `src/${prefix}-${i}.ts`,
+                  lines: { start: 1, end: 1 },
+                }),
+              ] as const,
+              description: escaped,
+              attackScenario,
+              suggestedFix,
+              evidence: VulnerabilityEvidence.cases.Reasoned.make({}),
+              cwe: null,
+            };
 
-          const res = yield* Effect.result(
-            service.command({
-              workspaceId: HOME,
-              caller,
-              commandId: CommandId.make(`pad-${i}`),
-              command: VulnerabilityCommand.Record({
-                draft: heavy,
-                fingerprints: [`pad-${i}`],
-                known: null,
-              }),
-            })
-          );
+            const res = yield* Effect.result(
+              service.command({
+                workspaceId: HOME,
+                caller,
+                commandId: CommandId.make(`${prefix}-${i}`),
+                command: VulnerabilityCommand.Record({
+                  draft: heavy,
+                  fingerprints: [`${prefix}-${i}`],
+                  known: null,
+                }),
+              })
+            );
 
-          if (Result.isFailure(res)) break;
+            if (Result.isFailure(res)) break;
+          }
         }
 
         const wtCaller = (yield* service.agent(WT_SESSION)).caller;

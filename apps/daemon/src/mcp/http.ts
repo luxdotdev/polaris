@@ -3,6 +3,7 @@ import { settingsAccessAt } from "../settings/rpc.ts";
 import { hostSettingsPath } from "../settings/index.ts";
 import { hostSessionDefaultsAt } from "./sessions/defaults.ts";
 import { Engine } from "../engine/Engine.ts";
+import { refuseUnobservedLeadDismiss } from "../engine/leadDismissCall.ts";
 import { sessionControl, type SessionDefaultsFor } from "./sessions/control.ts";
 import { messageUserHook } from "./sessions/messageUser.ts";
 import { Profiles } from "../traces/profiles/service.ts";
@@ -294,14 +295,23 @@ const scheduleToolsFromContext = (store: EventStore["Service"]) =>
   });
 
 /** The Vulnerability tools, when the Daemon runs `Vulnerabilities` (ADR 0123). */
-const vulnerabilityToolsFromContext = Effect.map(
-  Effect.serviceOption(Vulnerabilities),
-  (vulnerabilities) =>
-    Option.match(vulnerabilities, {
-      onNone: () => ({}),
-      onSome: (service) => ({ vulnerabilities: sessionVulnerabilityTools(service) }),
-    })
-);
+const vulnerabilityToolsFromContext = Effect.gen(function* () {
+  const vulnerabilities = yield* Effect.serviceOption(Vulnerabilities);
+  const engine = yield* Effect.serviceOption(Engine);
+
+  return Option.match(vulnerabilities, {
+    onNone: () => ({}),
+    onSome: (service) => ({
+      vulnerabilities: sessionVulnerabilityTools(
+        service,
+        Option.match(engine, {
+          onNone: () => refuseUnobservedLeadDismiss,
+          onSome: (running) => running.verifyLeadDismissCall,
+        })
+      ),
+    }),
+  });
+});
 
 const attachControl = (
   sessions: SessionTools,

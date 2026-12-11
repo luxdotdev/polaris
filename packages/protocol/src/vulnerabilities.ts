@@ -281,7 +281,7 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
    * keeps it: the record merged into is locked when either was.
    */
   reopenedByUser: Schema.optionalKey(Schema.Boolean),
-  /** Set by a Lead's dismissal and kept from then on; a merge keeps `into`'s, else `from`'s. */
+  /** Set by a Lead's dismissal and kept on this record through reopens and merges (ADR 0146). */
   lastLeadDismissal: Schema.optionalKey(LeadDismissalRecord),
   /**
    * Only on a `vulnerabilities.read` answer whose request gave `checkout`: where the record
@@ -292,6 +292,8 @@ export class Vulnerability extends Schema.Class<Vulnerability>("Vulnerability")(
   fingerprints: Schema.Array(Schema.String),
   /** Every Sweep that found it, oldest first; a Sweep finding it twice is credited once. */
   credits: Schema.Array(SweepCredit),
+  /** The Sweep that first recorded it; unchanged by later credits or merges (ADR 0146). */
+  firstSweep: Schema.optionalKey(SweepId),
   fixes: Schema.Array(VulnerabilityFix),
   /** The Sweep that made it Fixed; null unless Fixed. */
   fixedBy: Schema.NullOr(SweepId),

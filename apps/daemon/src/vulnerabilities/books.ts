@@ -6,6 +6,7 @@ import {
   BOOK_REFUSALS,
   bookKeyOfSweep,
   type Constellation,
+  leadDismissalsOf,
   LoopBookSummary,
   recordNumber,
   sameBook,
@@ -323,8 +324,8 @@ const summarizeLoops = (
       const records = listed(book);
       const counted = records.filter((v) => v.preExisting !== true);
 
-      const leadDismissed = records.filter(
-        (v) => v.status === "dismissed" && v.dismissal?.lead?.lead.constellationId === graph.id
+      const leadDismissed = leadDismissalsOf([...book.vulnerabilities.values()], graph.id).filter(
+        (entry) => !entry.reopened
       ).length;
 
       const title = graph.tasks.find((t) => t.id === loop.taskId)?.title ?? String(loop.taskId);

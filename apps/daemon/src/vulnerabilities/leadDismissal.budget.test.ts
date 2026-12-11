@@ -141,7 +141,10 @@ const leadDismisses = (note: string) =>
 
     const tool = leadDismissTool(
       { sessionId: LEAD, ids: idempotency() },
-      { ...unavailableSessions, vulnerabilities: sessionVulnerabilityTools(service) }
+      {
+        ...unavailableSessions,
+        vulnerabilities: sessionVulnerabilityTools(service, () => Effect.void),
+      }
     );
 
     const result = yield* Effect.promise(() => tool.call({ id: "V-1", reason: "wont-fix", note }));
