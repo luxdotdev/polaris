@@ -13,6 +13,7 @@ import {
   VulnerabilityLocation,
 } from "@polaris/protocol";
 import { Match, Predicate } from "effect";
+import { frameInline, frameLine, frameText } from "../../constellation/delivery/framing.ts";
 import type { VulnerabilityBook } from "../../store/vulnerabilities.ts";
 
 const capital = (word: string) => (word[0]?.toUpperCase() ?? "") + word.slice(1);
@@ -48,6 +49,15 @@ type Shown = Pick<
 const evidenceName = (v: Pick<Vulnerability, "evidence">) =>
   Predicate.isTagged(v.evidence, "Proved") ? "Proved" : "Reasoned";
 
+/** One quoted, indented block per untrusted note; no line of a note can start a tool row. */
+const quotedBlock = (text: string): ReadonlyArray<string> =>
+  frameText(text, "block")
+    .split("\n")
+    .map((line) => `  ${line}`);
+
+const framedField = (label: string, value: string | null): ReadonlyArray<string> =>
+  value === null ? [] : [`${label}:`, ...quotedBlock(value)];
+
 /** `V-3 · High · Proved · Open · src/api/search.ts:10-14 · SQL injection in the search route`. */
 export const oneLine = (v: Shown) =>
   [
@@ -56,23 +66,31 @@ export const oneLine = (v: Shown) =>
     evidenceName(v),
     capital(v.status),
     ...(v.preExisting === true ? ["pre-existing"] : []),
-    v.locations[0] === undefined ? "no location" : where(v.locations[0]),
-    v.title,
+    v.locations[0] === undefined ? "no location" : frameLine(where(v.locations[0])),
+    frameLine(v.title),
   ].join(" · ");
 
-/** The dismissal as the agent should read it: who decided, and that it stays. */
-export const dismissalLine = (v: Vulnerability) => {
+const dismissalHead = (v: Vulnerability) => {
   if (v.dismissal === null) return null;
-  const note = v.dismissal.note === null ? "" : `: ${v.dismissal.note}`;
 
   const by = DismissedBy.$match(dismissedBy(v.dismissal), {
     User: () => "the user",
-    Import: ({ imported }) => `the user's import of a ${imported.tool} suppression`,
+    Import: ({ imported }) => `the user's import of a ${frameLine(imported.tool)} suppression`,
     Lead: ({ lead }) =>
       `the Lead of ${lead.lead.constellationId} (${runner(lead.lead)}), not the user`,
   });
 
-  return `Dismissed by ${by} as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}${note}`;
+  return `Dismissed by ${by} as ${DISMISSAL_REASON_LABELS[v.dismissal.reason]}`;
+};
+
+/** The dismissal as the agent should read it on one line: who decided, with its note framed. */
+export const dismissalLine = (v: Vulnerability) => {
+  const head = dismissalHead(v);
+
+  if (head === null || v.dismissal === null) return null;
+  const note = v.dismissal.note === null ? "" : `: ${frameInline(v.dismissal.note)}`;
+
+  return `${head}${note}`;
 };
 
 /** Why a Sweep that no longer finds an Open Vulnerability left it Open. */
@@ -123,9 +141,10 @@ export const outcomes = (book: VulnerabilityBook, sweep: Sweep) =>
 
 export const attachment = (item: EvidenceAttachment) =>
   EvidenceAttachment.match(item, {
-    Test: ({ path, name }) => `  test ${path}${name === null ? "" : ` (${name})`}`,
-    Repro: ({ command, output }) => `  $ ${command}\n${output}`,
-    Transcript: ({ excerpt }) => `  transcript: ${excerpt}`,
+    Test: ({ path, name }) =>
+      `  test ${frameLine(path)}${name === null ? "" : ` (${frameLine(name)})`}`,
+    Repro: ({ command, output }) => `  $ ${frameLine(command)}\n${quotedBlock(output).join("\n")}`,
+    Transcript: ({ excerpt }) => `  transcript:\n${quotedBlock(excerpt).join("\n")}`,
   });
 
 export const link = (item: VulnerabilityLink) =>
@@ -138,30 +157,44 @@ export const link = (item: VulnerabilityLink) =>
 const optional = (label: string, value: string | null) =>
   value === null ? [] : [`${label}: ${value}`];
 
-/** One Vulnerability in full. */
+const statusRows = (v: Vulnerability): ReadonlyArray<string> => {
+  const head = dismissalHead(v);
+
+  if (head === null || v.dismissal === null) return [];
+
+  return v.dismissal.note === null
+    ? [`Status: ${head}`]
+    : [`Status: ${head}:`, ...quotedBlock(v.dismissal.note)];
+};
+
+const proposalRows = (v: Vulnerability): ReadonlyArray<string> => {
+  if (v.proposedDismissal === null) return [];
+
+  return [
+    `Dismissal proposed: ${DISMISSAL_REASON_LABELS[v.proposedDismissal.reason]} (the user, or the Lead of the Constellation whose Sweep first found it, decides):`,
+    ...quotedBlock(v.proposedDismissal.note),
+  ];
+};
+
+/** One Vulnerability in full: every untrusted note is framed as a quoted, indented block (V-359). */
 export const detail = (v: Vulnerability): ReadonlyArray<string> => [
   oneLine(v),
   ...optional("Weakness", v.cwe),
-  `Where: ${v.locations.map(where).join("; ")}`,
-  `Description: ${v.description}`,
-  `Attack scenario: ${v.attackScenario}`,
-  ...optional("Suggested fix", v.suggestedFix),
+  `Where: ${v.locations.map((loc) => frameLine(where(loc))).join("; ")}`,
+  ...framedField("Description", v.description),
+  ...framedField("Attack scenario", v.attackScenario),
+  ...framedField("Suggested fix", v.suggestedFix),
   ...(Predicate.isTagged(v.evidence, "Proved")
     ? ["Evidence (Proved):", ...v.evidence.attachments.map(attachment)]
     : ["Evidence: Reasoned from the code; nothing shows it happening yet."]),
   `Found by: ${v.credits.map((c) => `${c.sweepId} (${capital(c.severity)})`).join(", ")}`,
-  ...v.fixes.map(
-    (fix) =>
-      `Fix recorded by ${runner(fix)}${fix.commit === null ? "" : `, commit ${fix.commit}`}${fix.note === null ? "" : `: ${fix.note}`}`
-  ),
+  ...v.fixes.flatMap((fix) => [
+    `Fix recorded by ${runner(fix)}${fix.commit === null ? "" : `, commit ${fix.commit}`}${fix.note === null ? "" : ":"}`,
+    ...(fix.note === null ? [] : quotedBlock(fix.note)),
+  ]),
   ...optional("Fixed", v.fixedBy === null ? null : `confirmed by ${v.fixedBy}`),
-  ...optional("Status", dismissalLine(v)),
-  ...optional(
-    "Dismissal proposed",
-    v.proposedDismissal === null
-      ? null
-      : `${DISMISSAL_REASON_LABELS[v.proposedDismissal.reason]}: ${v.proposedDismissal.note} (the user, or the Lead of the Constellation whose Sweep found it, decides)`
-  ),
+  ...statusRows(v),
+  ...proposalRows(v),
   ...optional("Merged here", v.merged.length === 0 ? null : v.merged.join(", ")),
   ...optional("Links", v.links.length === 0 ? null : v.links.map(link).join("; ")),
 ];
@@ -190,7 +223,7 @@ export const sweepLine = (sweep: Sweep) =>
   [
     sweep.id,
     runner(sweep),
-    sweep.scope,
+    frameLine(sweep.scope),
     sweep.endedAt === null
       ? `running, found ${sweep.found.length}`
       : `finished, found ${sweep.found.length}, fixed ${sweep.fixed.length}`,
@@ -205,6 +238,6 @@ export const sweepDetail = (sweep: Sweep): ReadonlyArray<string> => [
   ...named("Found", sweep.found),
   ...named("No longer found", sweep.noLongerFound),
   ...named("Made Fixed", sweep.fixed),
-  ...named("Checked clean", sweep.coverage?.clean ?? []),
-  ...named("Not checked", sweep.coverage?.notChecked ?? []),
+  ...named("Checked clean", sweep.coverage?.clean.map(frameLine) ?? []),
+  ...named("Not checked", sweep.coverage?.notChecked.map(frameLine) ?? []),
 ];

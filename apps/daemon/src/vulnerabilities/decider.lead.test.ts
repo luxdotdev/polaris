@@ -57,6 +57,18 @@ const world = () => {
   return s;
 };
 
+/** V-1 and V-2 both first found by OPUS's Sweeps (our worker). */
+const bothOurs = () => {
+  const s = new Scenario();
+
+  s.start(OPUS);
+  s.record(OPUS, draft("SQL injection in the search route"));
+  s.record(OPUS, draft("Path traversal in the export route", "medium", "src/api/export.ts"));
+  s.finish(OPUS);
+
+  return s;
+};
+
 const ours = (s: Scenario) => asLead(seat(s, OURS, [OPUS.sessionId]));
 
 describe("a Lead dismisses only its own Constellation's Open records", () => {
@@ -99,13 +111,42 @@ describe("a Lead dismisses only its own Constellation's Open records", () => {
     expect(s.at(1).dismissal?.lead?.lead.constellationId).toBe(OURS);
   });
 
-  test("credit merged in from its own Sweep makes another Constellation's record its own", () => {
+  test("V-355: a worker's known re-find of an older record gives the Lead no authority", () => {
     const s = world();
 
-    s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }));
+    s.start(OPUS);
+    s.record(OPUS, draft("Different title for the same flaw", "medium", "src/api/other.ts"), 2);
+    s.finish(OPUS);
 
-    expect(s.send(ours(s), leadDismissing(2))).toBeNull();
+    expect(s.send(ours(s), leadDismissing(2))).toBe("E-LEAD-SCOPE");
+    expect(s.at(2).status).toBe("open");
   });
+
+  test("V-355: a worker's fingerprint re-find of an older record gives the Lead no authority", () => {
+    const s = world();
+
+    s.start(OPUS);
+    s.record(OPUS, draft("Path traversal in the export route", "medium", "src/api/export.ts"));
+    s.finish(OPUS);
+
+    expect(s.send(ours(s), leadDismissing(2))).toBe("E-LEAD-SCOPE");
+    expect(s.at(2).status).toBe("open");
+  });
+
+  test.each([
+    ["older into ours", 2, 1],
+    ["ours into older", 1, 2],
+  ] as const)(
+    "V-355: merging an older record with ours (%s) gives the Lead no authority over the survivor",
+    (_name, from, into) => {
+      const s = world();
+
+      expect(s.send(OPUS, VulnerabilityCommand.Merge({ from: v(from), into: v(into) }))).toBeNull();
+      expect(s.send(ours(s), leadDismissing(into))).toBe("E-LEAD-SCOPE");
+      expect(s.send(ours(s), leadDismissing(from))).toBe("E-LEAD-SCOPE");
+      expect(s.at(into).status).toBe("open");
+    }
+  );
 
   test("a Fixed one is refused", () => {
     const s = world();
@@ -126,8 +167,8 @@ describe("a Lead dismisses only its own Constellation's Open records", () => {
 });
 
 describe("a merged-away id is the record it was merged into", () => {
-  test("the Lead's dismissal lands on the survivor", () => {
-    const s = world();
+  test("when every merged record was first found by ours, the Lead's dismissal lands on the survivor", () => {
+    const s = bothOurs();
 
     s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }));
 
@@ -137,7 +178,7 @@ describe("a merged-away id is the record it was merged into", () => {
   });
 
   test("the survivor's reopen binds it, though the merged-away id was never reopened", () => {
-    const s = world();
+    const s = bothOurs();
 
     s.send(USER, leadDismissing(2, "The user's."));
     s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(2) }));
@@ -146,15 +187,16 @@ describe("a merged-away id is the record it was merged into", () => {
     expect(s.send(ours(s), leadDismissing(1))).toBe("E-USER-REOPENED");
   });
 
-  test("the survivor's scope decides, not the merged-away record's", () => {
+  test("the survivor's scope requires every merged record to be first found by that Constellation", () => {
     const s = world();
     const theirs = asLead(seat(s, THEIRS, [CODEX.sessionId]));
 
     s.send(USER, VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
 
-    // V-1 carries CODEX's credit now: their Lead may dismiss it through either id.
-    expect(s.send(theirs, leadDismissing(2))).toBeNull();
-    expect(s.at(1).dismissal?.lead?.lead.constellationId).toBe(THEIRS);
+    // V-1 was first found by OPUS and V-2 by CODEX: neither Lead may dismiss the merged survivor.
+    expect(s.send(theirs, leadDismissing(2))).toBe("E-LEAD-SCOPE");
+    expect(s.send(ours(s), leadDismissing(1))).toBe("E-LEAD-SCOPE");
+    expect(s.at(1).status).toBe("open");
   });
 });
 
@@ -182,7 +224,7 @@ describe("the user's reopen is final", () => {
     ["merged into another Open one", 1, 2],
     ["another Open one merged into it", 2, 1],
   ] as const)("the mark survives the reopened record being %s", (_name, from, into) => {
-    const s = world();
+    const s = bothOurs();
 
     const userDismiss = VulnerabilityCommand.Dismiss({
       vulnerabilityId: v(1),
@@ -199,13 +241,36 @@ describe("the user's reopen is final", () => {
   });
 
   test("the user's merge of a Dismissed one into an Open one counts as the user's reopen", () => {
-    const s = world();
+    const s = bothOurs();
 
     s.send(ours(s), leadDismissing(1));
     s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }));
 
     expect(s.at(2).status).toBe("open");
     expect(s.send(ours(s), leadDismissing(2))).toBe("E-USER-REOPENED");
+  });
+
+  test("V-356: an agent cannot merge a record dismissed by a Lead, even with another Dismissed record", () => {
+    const s = bothOurs();
+
+    expect(s.send(ours(s), leadDismissing(1))).toBeNull();
+    expect(s.send(ours(s), leadDismissing(2))).toBeNull();
+    expect(s.send(OPUS, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }))).toBe(
+      "E-USER-ONLY"
+    );
+    expect(s.at(1).mergedInto).toBeNull();
+
+    // Even when the other record was dismissed by the user.
+    const s2 = bothOurs();
+
+    expect(s2.send(ours(s2), leadDismissing(1))).toBeNull();
+    expect(s2.send(USER, leadDismissing(2))).toBeNull();
+    expect(s2.send(OPUS, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }))).toBe(
+      "E-USER-ONLY"
+    );
+    expect(s2.send(OPUS, VulnerabilityCommand.Merge({ from: v(2), into: v(1) }))).toBe(
+      "E-USER-ONLY"
+    );
   });
 });
 

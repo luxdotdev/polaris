@@ -72,7 +72,9 @@ const book = () => {
 test("a reopened Lead dismissal is still listed, with its reason and note, after the standing ones", () => {
   const s = book();
 
-  expect(leadDismissalsOf(listed(s.book), OURS).map((e) => [e.id, e.reopened])).toEqual([
+  expect(
+    leadDismissalsOf([...s.book.vulnerabilities.values()], OURS).map((e) => [e.id, e.reopened])
+  ).toEqual([
     [v(2), false],
     [v(1), false],
   ]);
@@ -80,25 +82,80 @@ test("a reopened Lead dismissal is still listed, with its reason and note, after
   s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(2) }));
 
   expect(
-    leadDismissalsOf(listed(s.book), OURS).map((e) => [e.id, e.reason, e.note, e.reopened])
+    leadDismissalsOf([...s.book.vulnerabilities.values()], OURS).map((e) => [
+      e.id,
+      e.reason,
+      e.note,
+      e.reopened,
+    ])
   ).toEqual([
     [v(1), "mitigated", "The gateway rate-limits it.", false],
     [v(2), "mitigated", "Only the fixture serves it.", true],
   ]);
 });
 
-test("a merge carries the merged record's Lead dismissal to a survivor that has none", () => {
+test("V-356: merged-away Lead dismissals stay listed under their dismissed record ids", () => {
+  const s = book();
+
+  // User merges two Lead-dismissed records: both V-1 and V-2 stay listed.
+  expect(s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }))).toBeNull();
+  expect(
+    leadDismissalsOf([...s.book.vulnerabilities.values()], OURS).map((e) => [
+      e.id,
+      e.note,
+      e.reopened,
+    ])
+  ).toEqual([
+    [v(2), "Only the fixture serves it.", false],
+    [v(1), "The gateway rate-limits it.", false],
+  ]);
+
+  // Reopening the survivor marks both the survivor's and the merged-away record's dismissal reopened.
+  expect(s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(2) }))).toBeNull();
+  expect(
+    leadDismissalsOf([...s.book.vulnerabilities.values()], OURS).map((e) => [
+      e.id,
+      e.note,
+      e.reopened,
+    ])
+  ).toEqual([
+    [v(2), "Only the fixture serves it.", true],
+    [v(1), "The gateway rate-limits it.", true],
+  ]);
+
+  // Merging into a fresh Open record keeps both earlier dismissed ids listed without duplicating on V-3.
+  s.start(OPUS);
+  s.record(OPUS, draft("Stored XSS in the profile page", "high", "src/ui/profile.ts"));
+  s.finish(OPUS);
+  expect(s.send(OPUS, VulnerabilityCommand.Merge({ from: v(2), into: v(3) }))).toBeNull();
+  expect(listed(s.book).map((entry) => entry.id)).toEqual([v(3)]);
+  expect(
+    leadDismissalsOf([...s.book.vulnerabilities.values()], OURS).map((e) => [
+      e.id,
+      e.note,
+      e.reopened,
+    ])
+  ).toEqual([
+    [v(2), "Only the fixture serves it.", true],
+    [v(1), "The gateway rate-limits it.", true],
+  ]);
+});
+
+test("V-356: user merging an Open record into a survivor holding a merged-away Lead dismissal reopens both", () => {
   const s = book();
 
   s.start(OPUS);
   s.record(OPUS, draft("Stored XSS in the profile page", "high", "src/ui/profile.ts"));
   s.finish(OPUS);
-  s.send(USER, VulnerabilityCommand.Reopen({ vulnerabilityId: v(1) }));
-  s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(3) }));
+  expect(s.send(USER, VulnerabilityCommand.Merge({ from: v(1), into: v(2) }))).toBeNull();
+  expect(s.send(USER, VulnerabilityCommand.Merge({ from: v(3), into: v(2) }))).toBeNull();
 
-  expect(leadDismissalsOf(listed(s.book), OURS).map((e) => [e.id, e.note, e.reopened])).toEqual([
-    [v(2), "Only the fixture serves it.", false],
-    [v(3), "The gateway rate-limits it.", true],
+  expect(s.at(2).status).toBe("open");
+  expect(
+    leadDismissalsOf([...s.book.vulnerabilities.values()], OURS).map((e) => [e.id, e.reopened])
+  ).toEqual([
+    [v(2), true],
+    [v(1), true],
   ]);
 });
 
@@ -112,7 +169,7 @@ test("another Constellation's Lead dismissals, and the user's own, are not this 
   s.send(seatOf(s, ConstellationId.make("c-theirs")), dismiss(1, "Theirs."));
   s.send(USER, dismiss(2, "The user's."));
 
-  expect(leadDismissalsOf(listed(s.book), OURS)).toEqual([]);
+  expect(leadDismissalsOf([...s.book.vulnerabilities.values()], OURS)).toEqual([]);
 });
 
 test("a reading over the cap keeps the first entries and the total, and says how many it left out", () => {

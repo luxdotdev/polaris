@@ -1061,9 +1061,9 @@ stream leaves the events out (`hostOmittedEventTypes`), as it does the review ev
 | `standing`, `verified`, `unverified` | `standingFixes`, `checkFix` and its answers `imported`, `no-fix`, `not-later`, `same-harness-and-model`, `unknown-model` |
 | `SCANNER`, `imported` | an imported report's Sweep (`Sweep.source`, `harness` null): `vulnerabilities_import` and `vulnerabilities.import` → `Import` (`apps/daemon/src/vulnerabilities/import/decide.ts`), deciding `SweepStarted`, its finds and `SweepFinished` in one commit. The model lets other events interleave between them, which only adds behaviours; a scanner records no fix |
 | `Dismiss({ by, record })`, `Reopen({ by, record })` | `vulnerabilities.dismiss` and `vulnerabilities.reopen` → `dismiss`, `reopen`: the caller is `User` only when the RPC's connection is the user's (`vulnerabilities/rpc.ts`, `userOf`); a worker's tools carry no dismiss, only `proposeDismissal`; a Lead's dismissal is `LeadDismiss` |
-| `LeadDismiss({ session, record })`, `seats`, `creditedTo` | `vulnerability_dismiss` (Lead catalog only) → `asLead` (`apps/daemon/src/vulnerabilities/leadDismissal.ts`) inside the commit's decide, then `leadDismiss` (`decider.ts`): the seat is the Daemon's binding of the session to an open Constellation's Lead (`Constellation.leadSessionId`), and its Sweeps are those the Constellation stamped (a pairing or Loop origin decides; only a Sweep with neither falls back to an Attempt of its session covering it), never one the Lead's own session ran (`Sweep.session`, `sessionOf`, `creditedFor`). `E-LEAD-ONLY`, `E-LEAD-SCOPE`, `E-USER-REOPENED`, `E-NOTE-REQUIRED`; a request already calling itself a Lead is refused before the commit. It is decided on the Workspace book as the Lead may see it (`leadProjection`, F1's `heldProjection`): a running Round's finds, proposals and merges are not there (not modelled: the model has no Rounds). Every book holding the record, the Lead's own checkout included, is measured against the 8 MiB budget in the commit (`checkHoldingBookBudgets`). `VulnerabilityDismissed` with `dismissal.lead` |
-| `HandOver({ constellation, successor })`, `Close(c)`, `formerLeads`, `closed` | `LeadChanged` and `ConstellationStateChanged` to `completed` or `archived`: the next decide finds no seat for the former Lead or a closed Constellation |
-| `Record.reopenedByUser` | `Vulnerability.reopenedByUser`, set by the fold on `VulnerabilityReopened` and on a user's merge that reopens, kept when either merged record had it (`store/vulnerabilities.ts`); `lastLeadDismissal` keeps the Lead's reason and note through the reopen for the reports (not modeled) |
+| `LeadDismiss({ session, record })`, `seats`, `firstCreditedTo`, `firstCreditedByOthers` | `vulnerability_dismiss` (Lead catalog only; `Engine.verifyLeadDismissCall` first confirms top-level Lead Turn origin on Claude/Codex/OpenCode and fails closed on Harnesses that cannot tell, not modelled) → `asLead` (`apps/daemon/src/vulnerabilities/leadDismissal.ts`) inside the commit's decide, then `leadDismiss` (`decider.ts`): the seat is the Daemon's binding of the session to an open Constellation's Lead (`Constellation.leadSessionId`), and its Sweeps are those the Constellation stamped (a pairing or Loop origin decides; only a Sweep with neither falls back to an Attempt of its session covering it), never one run by any session that is or ever was its Lead (`ConstellationRecord.handovers` + `leadSessionId`, `formerLeads` in the spec). Authority requires the **first** recording Sweep (`Vulnerability.firstSweep` / `firstSweeps`) of the record AND of every record merged into it to be attributed to that Constellation: a re-find (`known` or fingerprint) or a merge with an older record gives no authority (`E-LEAD-SCOPE`). `E-LEAD-ONLY`, `E-LEAD-SCOPE`, `E-USER-REOPENED`, `E-NOTE-REQUIRED`; a request already calling itself a Lead is refused before the commit. It is decided on the Workspace book as the Lead may see it (`leadProjection`, F1's `heldProjection`): a running Round's finds, proposals and merges are not there (not modelled: the model has no Rounds), and the stored row is also gated against unpublished merges or changes (`E-WRITE-UNAVAILABLE`). Every book holding the record, the Lead's own checkout included, is measured against the 8 MiB budget in the commit (`checkHoldingBookBudgets`). `VulnerabilityDismissed` with `dismissal.lead` |
+| `HandOver({ constellation, successor })`, `Close(c)`, `formerLeads`, `closed` | `LeadChanged` and `ConstellationStateChanged` to `completed` or `archived`: the next decide finds no seat for the former Lead or a closed Constellation, and `handovers` excludes every former Lead's Sweeps from its Constellation's authority |
+| `Record.reopenedByUser`, `Record.leadDismissed` | `Vulnerability.reopenedByUser`, set by the fold on `VulnerabilityReopened` and on a user's merge that reopens, kept when either merged record had it (`store/vulnerabilities.ts`); `lastLeadDismissal` stays on each record (merged-away rows included) so merged Lead dismissals stay listed under their dismissed record ids, and an agent cannot merge a record standing Dismissed by a Lead (`E-USER-ONLY`) |
 | `Merge({ by, dup, into })`, `mergeable` | `vulnerabilities.merge` and `vulnerability_update { duplicateOf }` → `merge`, `mergeReopens`: `VulnerabilitiesMerged` with `reopens`, or `E-USER-ONLY`, `E-NOT-OPEN`, `E-FIXED`; the fold (`merged`) joins the records and applies `reopens` |
 | `records`, `status`, `credits`, `fixes`, `fixedBy`, `mergedInto` | `Vulnerability.status`, `credits`, `fixes`, `fixedBy`, `mergedInto` in the Workspace's `VulnerabilityBook` (`ReadModel.vulnerabilities`, tables `vulnerabilities` and `sweeps`) |
 
@@ -1085,11 +1085,12 @@ stream leaves the events out (`hostOmittedEventTypes`), as it does the review ev
   record merged into it.
 - `importConfirmsNothing`: no imported report made one Fixed.
 - `fixedHasItsSweep`, `oneRunningEach`.
-- `leadOnlyOwnRecords`: a Lead's dismissal is of a record a Sweep of its own Constellation
-  credits. `userReopenIsFinal`: no Lead dismisses a record the user reopened.
-  `leadIsSeated`: the session held its Constellation's seat, and the Constellation was open,
-  when it dismissed. `leadNotByItsOwnSweeps`: a Sweep run by the Lead's own session is never
-  what gives it the record.
+- `leadOnlyOwnRecords`: a Lead's dismissal is of a record whose first recording Sweep — and
+  every merged-in record's first recording Sweep — belongs to its own Constellation (never
+  laundered by a re-find or a merge). `userReopenIsFinal`: no Lead dismisses a record the user
+  reopened. `leadIsSeated`: the session held its Constellation's seat, and the Constellation
+  was open, when it dismissed. `leadNotByItsOwnSweeps`: no Sweep run by any session that is or
+  ever was that Constellation's Lead gives authority, even after hand-over.
 
 The mutants must each violate it: `vulnerabilities_same_runner_mutant` (the fixer's own
 Harness and Model confirms), `vulnerabilities_no_fix_mutant` (Fixed with no fix recorded),
@@ -1102,9 +1103,13 @@ on an unknown Model is confirmed by a known one of its Harness),
 Sweep that started before the fix was confirmed reopens it), and `vulnerabilities_import_confirms_mutant` (ENG-1087: an imported report confirms a fix, since a scanner is no fix's Harness).
 ENG-1623 adds `vulnerabilities_lead_scope_mutant` (any Constellation's Lead dismisses;
 violates `leadOnlyOwnRecords`), `vulnerabilities_lead_reopen_mutant` (a Lead dismisses what
-the user reopened; `userReopenIsFinal`) and `vulnerabilities_former_lead_mutant` (a Lead that
-handed over still dismisses; `leadIsSeated`) and `vulnerabilities_lead_own_sweep_mutant`
-(a Lead dismisses what only its own Sweep credits; `leadNotByItsOwnSweeps`).
+the user reopened; `userReopenIsFinal`), `vulnerabilities_former_lead_mutant` (a Lead that
+handed over still dismisses; `leadIsSeated`), `vulnerabilities_lead_own_sweep_mutant`
+(a Lead dismisses what only its own Sweep credits; `leadNotByItsOwnSweeps`),
+`vulnerabilities_lead_any_credit_mutant` (any credit, via re-find or merge, gives a Lead
+authority instead of only the first credit; `leadOnlyOwnRecords`), and
+`vulnerabilities_lead_former_sweep_mutant` (a former Lead's Sweep counts for its successor
+after hand-over; `leadNotByItsOwnSweeps`).
 `vulnerabilities_merge_sweep_mutant` (two Fixed records merged keep the kept one's earlier
 Sweep, so a Sweep in between reopens the result) violates it in its scenario only: the
 random simulation does not reach it in 200000 traces, so `check.ts` runs its test and no
@@ -1195,12 +1200,13 @@ Sweep closure remain in the decider tests, not this status model.
 `decider.models.test.ts` drive the real decider and fold through each rule above;
 `service.test.ts` runs them over a real store and the user's RPCs;
 `mcp/tools/vulnerabilities.http.test.ts` runs the agent tools over real MCP HTTP with
-sessions on two Harnesses. The Lead: `decider.lead.test.ts` (seats, scope, the reopen lock and
-merges), `leadDismissal.test.ts` (each authority rule through the real
-`vulnerability_dismiss` and store, a restart), `leadDismissal.attribution.test.ts` (which
-Sweeps are the Constellation's, and never the Lead's own), `leadDismissal.runningRound.test.ts`
-(a running Round's proposal, re-find and merge are not there for the Lead) and
-`leadDismissal.budget.test.ts` (every book holding the record, the Lead's own included). No model-based test compares random steps against this model yet
+sessions on two Harnesses. The Lead: `decider.lead.test.ts` (seats, first-credit scope, re-find and merge attacks, the reopen lock and
+Lead-dismissed merge refusal), `leadDismissal.test.ts` (each authority rule through the real
+`vulnerability_dismiss` and store, handover, a restart, and fail-closed verification without Engine), `leadDismissal.attribution.test.ts` (which
+Sweeps are the Constellation's, and never any current or former Lead's own), `leadDismissal.runningRound.test.ts`
+(a running Round's proposal, re-find and merge are not there for the Lead),
+`leadDismissal.budget.test.ts` (every book holding the record, the Lead's own included),
+`engine/leadDismissCall.test.ts` and `harness/claude/leadDismiss.test.ts` (top-level vs Harness Subagent enforcement and fail-closed Harnesses), and `mcp/tools/vulnerabilitiesFormat.test.ts` (framed notes in record readings). No model-based test compares random steps against this model yet
 (ENG-1097).
 
 ## Authenticated resource receipt challenges (M3.1 salvage)

@@ -1,7 +1,7 @@
 /** A Constellation's Lead dismissals for its completion (ADR 0146), from every stored record. */
 import { type Constellation, type ConstellationId, leadDismissalsOf } from "@polaris/protocol";
 import type { ReadModel } from "../../store/model.ts";
-import { listed, resolveVulnerability } from "../../store/vulnerabilities.ts";
+import { resolveVulnerability } from "../../store/vulnerabilities.ts";
 import type { ListedDismissal } from "./format.ts";
 
 /** Every record of its Workspace that `id`'s Lead dismissed, in or outside a count Loop. */
@@ -11,7 +11,7 @@ export const leadDismissalsIn = (id: ConstellationId) => (model: ReadModel) => {
 
   if (book === undefined) return [];
 
-  return leadDismissalsOf(listed(book), id).map((entry): ListedDismissal => ({
+  return leadDismissalsOf([...book.vulnerabilities.values()], id).map((entry): ListedDismissal => ({
     ...entry,
     now: resolveVulnerability(book, entry.id)?.status,
   }));

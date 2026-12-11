@@ -12,6 +12,11 @@ import {
   type VulnerabilityId,
 } from "@polaris/protocol";
 import { Effect } from "effect";
+import {
+  type LeadDismissCall,
+  refuseUnobservedLeadDismiss,
+  type VerifyLeadDismissCall,
+} from "../../engine/leadDismissCall.ts";
 import { resolveVulnerability } from "../../store/vulnerabilities.ts";
 import { VulnerabilityCommand } from "../../vulnerabilities/commands.ts";
 import type { Vulnerabilities } from "../../vulnerabilities/service.ts";
@@ -25,7 +30,10 @@ export const codexSecurityScans = () =>
 
 export type VulnerabilitySessionTools = ReturnType<typeof sessionVulnerabilityTools>;
 
-export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Service"]) => ({
+export const sessionVulnerabilityTools = (
+  vulnerabilities: Vulnerabilities["Service"],
+  verifyLeadDismissCall: VerifyLeadDismissCall = refuseUnobservedLeadDismiss
+) => ({
   /** The calling session's checkout book, with the session as its caller. */
   book: Effect.fnUntraced(function* (sessionId: SessionId) {
     const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
@@ -49,8 +57,10 @@ export const sessionVulnerabilityTools = (vulnerabilities: Vulnerabilities["Serv
       readonly vulnerabilityId: VulnerabilityId;
       readonly reason: DismissalReason;
       readonly note: string;
-    }
+    },
+    call: LeadDismissCall
   ) {
+    yield* verifyLeadDismissCall(sessionId, call);
     const { workspaceId, caller } = yield* vulnerabilities.agent(sessionId);
 
     const book = yield* vulnerabilities.command({

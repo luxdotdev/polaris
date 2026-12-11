@@ -6,6 +6,7 @@ import {
   BOOK_REFUSALS,
   canonicalModel,
   type Constellation,
+  type ConstellationHandover,
   type EventEnvelope,
   LeadActor,
   type SessionId,
@@ -27,12 +28,19 @@ const CLOSED: ReadonlySet<Constellation["state"]> = new Set(["completed", "archi
 const PROPOSE =
   "Propose it with vulnerability_record { id, proposeDismissal: { reason, note } }; the Lead or the user decides.";
 
+/** Every session that is or ever was this Constellation's Lead, from its handover history. */
+const leadSessionsOf = (
+  graph: Constellation,
+  handovers: ReadonlyArray<ConstellationHandover>
+): ReadonlySet<SessionId> =>
+  new Set([graph.leadSessionId, ...handovers.flatMap((handover) => [handover.from, handover.to])]);
+
 /**
  * The Daemon's stamp of `sweep` on this Constellation: its pairing or Loop origin when it has one,
- * else an Attempt covering it. A Sweep the Lead's own session ran never counts (ADR 0146).
+ * else an Attempt covering it. Any session that is or was its Lead never counts (ADR 0146).
  */
-const stampedBy = (graph: Constellation, sweep: Sweep) => {
-  if (sweep.sessionId === graph.leadSessionId) return false;
+const stampedBy = (graph: Constellation, sweep: Sweep, leads: ReadonlySet<SessionId>) => {
+  if (sweep.sessionId !== null && leads.has(sweep.sessionId)) return false;
 
   if (sweep.pairing != null) return sweep.pairing.constellationId === graph.id;
 
@@ -49,13 +57,17 @@ const stampedBy = (graph: Constellation, sweep: Sweep) => {
 /** The Sweeps of `book` the Daemon attributes to `graph` by its own stamps. */
 export const constellationSweeps = (
   graph: Constellation,
-  book: VulnerabilityBook
-): ReadonlySet<SweepId> =>
-  new Set(
+  book: VulnerabilityBook,
+  handovers: ReadonlyArray<ConstellationHandover> = []
+): ReadonlySet<SweepId> => {
+  const leads = leadSessionsOf(graph, handovers);
+
+  return new Set(
     [...book.sweeps.values()].flatMap((sweep) =>
-      sweep.workspaceId === graph.workspaceId && stampedBy(graph, sweep) ? [sweep.id] : []
+      sweep.workspaceId === graph.workspaceId && stampedBy(graph, sweep, leads) ? [sweep.id] : []
     )
   );
+};
 
 /**
  * The open Lead seats `sessionId` holds now in `workspaceId`, from `model` alone: `E-LEAD-ONLY`
@@ -69,13 +81,13 @@ export const leadOf = (
 ): Effect.Effect<ReadonlyArray<LeadSeat>, VulnerabilityRefused> => {
   const session = model.sessions.get(sessionId)?.session;
 
-  const graphs = [...model.constellations.values()].flatMap(({ graph }) =>
-    graph.leadSessionId === sessionId && !CLOSED.has(graph.state) ? [graph] : []
+  const records = [...model.constellations.values()].filter(
+    ({ graph }) => graph.leadSessionId === sessionId && !CLOSED.has(graph.state)
   );
 
-  const here = graphs.filter((graph) => graph.workspaceId === workspaceId);
+  const here = records.filter(({ graph }) => graph.workspaceId === workspaceId);
 
-  if (session === undefined || graphs.length === 0)
+  if (session === undefined || records.length === 0)
     return Effect.fail(
       new VulnerabilityRefused({
         code: BOOK_REFUSALS.leadOnly,
@@ -89,12 +101,12 @@ export const leadOf = (
       new VulnerabilityRefused({
         code: BOOK_REFUSALS.leadScope,
         message: "The Constellations you lead are in another Workspace",
-        fix: "A Lead dismisses only what its own Constellation's Sweeps found. Leave it Open.",
+        fix: "A Lead dismisses only what its own Constellation's Sweeps first found. Leave it Open.",
       })
     );
 
   return Effect.succeed(
-    here.map((graph) => ({
+    here.map(({ graph, handovers }) => ({
       lead: new LeadActor({
         constellationId: graph.id,
         sessionId,
@@ -102,7 +114,7 @@ export const leadOf = (
         // As `agent` stamps a fix: an alias or default counts as unknown (ENG-1099).
         model: canonicalModel(session.model) === null ? null : session.model,
       }),
-      sweeps: constellationSweeps(graph, book),
+      sweeps: constellationSweeps(graph, book, handovers),
     }))
   );
 };

@@ -29,7 +29,7 @@ const withDismissals = (
   graph: Constellation
 ): CountReading => ({
   ...reading,
-  ...leadDismissedReading(leadDismissalsOf(listed(book), graph.id)),
+  ...leadDismissedReading(leadDismissalsOf([...book.vulnerabilities.values()], graph.id)),
 });
 
 const source = (model: ReadModel, requested: Constellation, taskId: TaskId) => {

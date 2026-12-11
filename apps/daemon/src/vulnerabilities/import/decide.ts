@@ -86,6 +86,7 @@ const newRecord = (
     proposedDismissal: null,
     fingerprints: record.fingerprints,
     credits: [new SweepCredit({ sweepId: sweep.id, severity: record.draft.severity, at: d.at })],
+    firstSweep: sweep.id,
     fixes: [],
     fixedBy: null,
     links:

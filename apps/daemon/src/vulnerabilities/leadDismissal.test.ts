@@ -25,7 +25,14 @@ import {
 } from "@polaris/protocol";
 import { Effect, Predicate, Schema } from "effect";
 import { graphData } from "../constellation/data.ts";
-import { CID, dispatched, LEAD, WS } from "../engine/constellation.testing.ts";
+import {
+  A,
+  CID,
+  dispatched,
+  draft as attemptDraft,
+  LEAD,
+  WS,
+} from "../engine/constellation.testing.ts";
 import { sessionVulnerabilityTools, unavailableSessions } from "../mcp/sessions/index.ts";
 import { idempotency } from "../mcp/tools/idempotency.ts";
 import { leadDismissTool } from "../mcp/tools/vulnerabilityDismiss.ts";
@@ -125,7 +132,8 @@ const world = <A>(
 
       const sessions = {
         ...unavailableSessions,
-        vulnerabilities: sessionVulnerabilityTools(service),
+        // Isolated from Engine here; Harness Subagent verification is tested in engine/leadDismissCall.test.ts.
+        vulnerabilities: sessionVulnerabilityTools(service, () => Effect.void),
       };
 
       return yield* use({
@@ -175,7 +183,7 @@ describe("the bound Lead dismisses its own Constellation's record", () => {
         expect(result.error).toBe(false);
         expect(result.text).toStartWith(`V-1: Dismissed by the Lead of ${CID} (claude · `);
         expect(result.text).toContain(
-          "), not the user as False positive: The driver binds the term."
+          '), not the user as False positive: "The driver binds the term."'
         );
         expect(result.text).toContain("only the user can dismiss it again");
         expect(Predicate.isTagged(result.view, "LeadDismissed")).toBe(true);
@@ -232,6 +240,40 @@ describe("every other caller is refused, and nothing changes", () => {
         expect((yield* Effect.promise(() => as(LEAD))).text).toContain("E-LEAD-ONLY");
         expect((yield* stored(V1))?.status).toBe("open");
         expect((yield* Effect.promise(() => as(NEXT_LEAD))).error).toBe(false);
+      })
+    ));
+
+  test("V-357: after hand-over, a Sweep the former Lead ran gives the successor Lead no authority", () =>
+    world(({ as, stored }) =>
+      Effect.gen(function* () {
+        // LEAD runs a Sweep covered by an Attempt on the Constellation, then hands over to NEXT_LEAD.
+        yield* commit([
+          DomainEvent.cases.AttemptStarted.make({
+            constellationId: CID,
+            revision: ours.revision + 1,
+            attempt: attemptDraft(A, "a-lead-gate", LEAD),
+          }),
+        ]);
+        yield* start(LEAD);
+        yield* record(LEAD, "Former lead's own finding", "src/api/lead.ts");
+        yield* finish(LEAD);
+        yield* commit([
+          DomainEvent.cases.LeadChanged.make({
+            constellationId: CID,
+            revision: ours.revision + 2,
+            from: LEAD,
+            to: NEXT_LEAD,
+            summary: "Handing over.",
+            requestId: null,
+          }),
+        ]);
+
+        const v3 = VulnerabilityId.make("V-3");
+        const refused = yield* Effect.promise(() => as(NEXT_LEAD, v3));
+
+        expect(refused.error).toBe(true);
+        expect(refused.text).toContain("E-LEAD-SCOPE");
+        expect((yield* stored(v3))?.status).toBe("open");
       })
     ));
 
@@ -377,5 +419,55 @@ test("a request that already calls itself a Lead is refused before anything is d
 
       expect(refused).toMatchObject({ code: "E-LEAD-ONLY" });
       expect((yield* stored(V1))?.mergedInto).toBeNull();
+    })
+  ));
+
+test("V-358: vulnerability_dismiss forwards call metadata to the verifier and fails closed without Engine", () =>
+  world(({ stored }) =>
+    Effect.gen(function* () {
+      const service = yield* Vulnerabilities;
+
+      // Default verifier (no Engine wired) fails closed.
+      const unwired = leadDismissTool(
+        { sessionId: LEAD, ids: idempotency() },
+        { ...unavailableSessions, vulnerabilities: sessionVulnerabilityTools(service) }
+      );
+
+      const denied = yield* Effect.promise(() =>
+        unwired.call({ id: V1, reason: "false-positive", note: "Checked." })
+      );
+
+      expect(denied.isError).toBe(true);
+      expect(
+        textOf(denied.content)
+          .map((p) => p.text)
+          .join("\n")
+      ).toContain("E-LEAD-ONLY");
+      expect((yield* stored(V1))?.status).toBe("open");
+
+      // Wired verifier receives claudecode/toolUseId, ai.opencode/sessionID and raw arguments.
+      const seen: Array<{ readonly id: string | null; readonly caller: string | null }> = [];
+
+      const wired = leadDismissTool(
+        { sessionId: LEAD, ids: idempotency() },
+        {
+          ...unavailableSessions,
+          vulnerabilities: sessionVulnerabilityTools(service, (_sessionId, call) => {
+            seen.push({ id: call.id, caller: call.caller });
+
+            return Effect.void;
+          }),
+        }
+      );
+
+      const ok = yield* Effect.promise(() =>
+        wired.call({ id: V1, reason: "false-positive", note: "Checked." }, undefined, {
+          "claudecode/toolUseId": "toolu_abc",
+          "ai.opencode/sessionID": "oc-1",
+        })
+      );
+
+      expect(ok.isError).not.toBe(true);
+      expect(seen).toEqual([{ id: "toolu_abc", caller: "oc-1" }]);
     })
   ));

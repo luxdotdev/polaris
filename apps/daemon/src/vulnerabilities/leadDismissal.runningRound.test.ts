@@ -29,7 +29,10 @@ const leadDismisses = (id: number) =>
 
     const tool = leadDismissTool(
       { sessionId: LEAD, ids: idempotency() },
-      { ...unavailableSessions, vulnerabilities: sessionVulnerabilityTools(service) }
+      {
+        ...unavailableSessions,
+        vulnerabilities: sessionVulnerabilityTools(service, () => Effect.void),
+      }
     );
 
     const result = yield* Effect.promise(() =>
@@ -203,5 +206,19 @@ test("a running Round's unpublished merge of the Lead's record into another is n
       expect(text).toStartWith(UNAVAILABLE);
       expect(stored(1)?.status).not.toBe("dismissed");
       expect(stored(2)?.status).toBe("open");
+    })
+  ));
+
+test("V-355: a running Round's unpublished merge of an older record into the Lead's record is refused without naming the Round", () =>
+  run(
+    Effect.gen(function* () {
+      yield* roundTwo(true);
+      yield* as(ONE, VulnerabilityCommand.Merge({ from: v(2), into: v(1) }));
+
+      const { text, stored } = yield* leadDismisses(1);
+
+      expect(text).toStartWith(UNAVAILABLE);
+      expect(text).not.toContain("SR");
+      expect(stored(1)?.status).toBe("open");
     })
   ));

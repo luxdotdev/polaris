@@ -190,7 +190,7 @@ test("an imported dismissal is shown as the import's, not the Lead's or the user
   expect(dismissedBy(dismissal)).toEqual(DismissedBy.Import({ actor, imported }));
 });
 
-test("a Lead's dismissals are listed from the records, a reopened one included", () => {
+test("a Lead's dismissals are listed from the records, reopened and merged-away ones included", () => {
   const listed = leadDismissalsOf(
     [
       old,
@@ -198,19 +198,20 @@ test("a Lead's dismissals are listed from the records, a reopened one included",
       dismissed(3, { at: AT }),
       dismissed(4, { at: LATER }),
       dismissed(5, { constellationId: ConstellationId.make("other") }),
-      dismissed(6, { mergedInto: VulnerabilityId.make("V-4") }),
+      dismissed(6, { at: LATER, mergedInto: VulnerabilityId.make("V-4") }),
     ],
     ours
   );
 
-  // Standing ones first, newest first; another Lead's and a merged-away record are left out.
+  // Standing ones first, newest first, id ascending; merged-away records keep their dismissed id.
   expect(listed.map((entry) => [String(entry.id), entry.reopened])).toEqual([
     ["V-4", false],
+    ["V-6", false],
     ["V-3", false],
     ["V-2", true],
   ]);
 
-  expect(listed[2]).toEqual({
+  expect(listed[3]).toEqual({
     id: VulnerabilityId.make("V-2"),
     severity: "high",
     reason: "mitigated",

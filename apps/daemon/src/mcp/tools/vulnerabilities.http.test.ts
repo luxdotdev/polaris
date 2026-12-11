@@ -398,7 +398,9 @@ test("a retried record acts once, and the tools refuse what the rules forbid", (
 
       const detail = yield* say(finder, "vulnerabilities", { id: "V-1" });
 
-      expect(detail.text).toContain("Attack scenario: Anyone signed in reads other tenants' rows");
+      expect(detail.text).toContain(
+        "Attack scenario:\n  > Anyone signed in reads other tenants' rows"
+      );
       expect(detail.text).toContain("Found by: S-1 (High)");
     })
   ));

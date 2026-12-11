@@ -2,7 +2,9 @@
 import { expect, test } from "bun:test";
 import {
   Constellation,
+  ConstellationHandover,
   ConstellationId,
+  SessionId,
   type Sweep,
   Sweep as SweepSchema,
   SweepPairing,
@@ -86,4 +88,45 @@ test("a Sweep the Lead's own session ran never gives that Lead authority, though
   });
 
   expect(constellationSweeps(ledByTheSweeper, book).has(id)).toBe(false);
+});
+
+test("V-357: a former Lead's Sweep never gives the successor Lead authority after handover", () => {
+  const { id, book } = sweptBy();
+  const nextLead = SessionId.make("next-lead");
+  const thirdLead = SessionId.make("third-lead");
+
+  const handedOver = new Constellation({
+    ...graphData(ours),
+    leadSessionId: thirdLead,
+  });
+
+  const handovers = [
+    new ConstellationHandover({
+      from: WORKER.sessionId,
+      to: nextLead,
+      summary: "First handover.",
+      revision: 2,
+      at: "2026-04-20T00:01:00.000Z",
+      projections: [],
+      inFlight: [],
+      questions: [],
+      undelivered: [],
+    }),
+    new ConstellationHandover({
+      from: nextLead,
+      to: thirdLead,
+      summary: "Second handover.",
+      revision: 3,
+      at: "2026-04-20T00:02:00.000Z",
+      projections: [],
+      inFlight: [],
+      questions: [],
+      undelivered: [],
+    }),
+  ];
+
+  // Without handovers, the covering Attempt would attribute WORKER's Sweep to the Constellation.
+  expect(constellationSweeps(handedOver, book).has(id)).toBe(true);
+  // With handover history, WORKER was once Lead so its Sweeps never count.
+  expect(constellationSweeps(handedOver, book, handovers).has(id)).toBe(false);
 });

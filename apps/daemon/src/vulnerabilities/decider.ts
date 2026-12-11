@@ -28,6 +28,7 @@ import { Effect } from "effect";
 import type { PairedSweeps } from "../constellation/sweeps/index.ts";
 import {
   byFingerprint,
+  firstSweepOf,
   listed,
   originField,
   checkoutFields,
@@ -386,6 +387,7 @@ const record = (d: Deciding, { draft, fingerprints, known }: Of<"Record">): Deci
       proposedDismissal: null,
       fingerprints,
       credits: [new SweepCredit({ sweepId: sweep.id, severity: draft.severity, at: d.at })],
+      firstSweep: sweep.id,
       fixes: [],
       fixedBy: null,
       links: [VulnerabilityLink.cases.Session.make({ sessionId: agent.sessionId })],
@@ -493,31 +495,57 @@ const dismissed = (d: Deciding, target: Vulnerability, dismissal: Dismissal) => 
   }),
 ];
 
-/** The seat whose Constellation's Sweeps found `v`; ADR 0146 gives the Lead nothing else. */
-const seatFor = (seats: ReadonlyArray<LeadSeat>, v: Vulnerability) =>
-  seats.find((seat) => v.credits.some((credit) => seat.sweeps.has(credit.sweepId)));
+/** Whether `seat`'s Constellation first recorded `v` and every record merged into it (ADR 0146). */
+const firstFoundBy = (seat: LeadSeat, v: Vulnerability, book: VulnerabilityBook): boolean => {
+  const first = firstSweepOf(v);
+
+  if (first === undefined || !seat.sweeps.has(first)) return false;
+
+  return v.merged.every((id) => {
+    const member = book.vulnerabilities.get(id);
+    const memberFirst = member === undefined ? undefined : firstSweepOf(member);
+
+    return memberFirst !== undefined && seat.sweeps.has(memberFirst);
+  });
+};
+
+/** The seat whose Constellation's Sweeps first recorded `v` and everything merged into it. */
+const seatFor = (seats: ReadonlyArray<LeadSeat>, v: Vulnerability, book: VulnerabilityBook) =>
+  seats.find((seat) => firstFoundBy(seat, v, book));
+
+const leadStoredConflict = (
+  d: Deciding,
+  seat: LeadSeat,
+  seen: Vulnerability,
+  stored: Vulnerability
+) =>
+  stored.id !== seen.id ||
+  stored.status !== "open" ||
+  !firstFoundBy(seat, stored, d.book) ||
+  runningReviews(d, stored).length > 0;
 
 const LEAVE_OPEN = "Leave it Open, fix it, or tell the user why it should be dismissed.";
 
 /**
- * A Lead's own dismissal (ADR 0146): only a record its Constellation's Sweeps found, Open, and
- * never one the user reopened. Its seats were bound in the commit, never taken from input.
+ * A Lead's own dismissal (ADR 0146): only a record its Constellation's Sweeps first found, Open,
+ * and never one the user reopened. Its seats were bound in the commit, never taken from input.
  */
 const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"Dismiss">) =>
   Effect.gen(function* () {
     // Decided on what the Lead may see: a running Round's finds, proposals and merges are not there.
-    const seen = resolveVulnerability(d.projection?.book ?? d.book, command.vulnerabilityId);
+    const visible = d.projection?.book ?? d.book;
+    const seen = resolveVulnerability(visible, command.vulnerabilityId);
 
     if (seen === undefined || anotherPairsAlone(d, seen))
       return yield* leadUnknown(command.vulnerabilityId);
     const stored = yield* current(d, seen);
-    const seat = seatFor(seats, seen);
+    const seat = seatFor(seats, seen, visible);
 
     if (seat === undefined)
       return yield* refuse(
         BOOK_REFUSALS.leadScope,
-        `${seen.id} was not found by a Sweep of the Constellation you lead`,
-        `A Lead dismisses only its own Constellation's records; ${seen.id} is the user's. ${LEAVE_OPEN}`
+        `${seen.id} was not first found by a Sweep of the Constellation you lead`,
+        `A Lead dismisses only records its own Constellation's Sweeps first found; ${seen.id} is the user's. ${LEAVE_OPEN}`
       );
 
     if (stored.reopenedByUser === true)
@@ -541,8 +569,7 @@ const leadDismiss = (d: Deciding, seats: ReadonlyArray<LeadSeat>, command: Of<"D
       );
 
     // The stored row too: a running Round's review, confirmation or merge refuses, saying nothing of it.
-    if (stored.id !== seen.id || stored.status !== "open" || runningReviews(d, stored).length > 0)
-      return yield* writeConflict();
+    if (leadStoredConflict(d, seat, seen, stored)) return yield* writeConflict();
 
     // Every book holding it is measured in the commit (`checkHoldingBookBudgets`), the Lead's own too.
     return dismissed(
@@ -620,8 +647,16 @@ const reopen = (d: Deciding, command: Of<"Reopen">): Decision =>
 const mergeReopens = (d: Deciding, from: Vulnerability, into: Vulnerability) => {
   const pair = [from, into];
   const dismissed = pair.find((v) => v.status === "dismissed");
+  const leadDismissed = pair.find((v) => v.status === "dismissed" && v.dismissal?.lead != null);
   const fixed = pair.find((v) => v.status === "fixed");
   const open = pair.find((v) => v.status === "open");
+
+  if (leadDismissed !== undefined && !VulnerabilityCaller.$is("User")(d.caller))
+    return refuse(
+      "E-USER-ONLY",
+      `${leadDismissed.id} was dismissed by a Lead; only the user can merge it`,
+      `Leave them apart and say they are one flaw; the user reopens ${leadDismissed.id} or merges them.`
+    );
 
   if (from.status === into.status) return Effect.succeed(false);
 

@@ -52,6 +52,10 @@ module vulnerabilities_model {
   const BUG_FORMER_LEAD: bool
   /** ADR 0146: a Sweep the Lead's own session ran gives that Lead authority. */
   const BUG_LEAD_OWN_SWEEP: bool
+  /** ADR 0146 (V-355): any credit (a later re-find or merge) gives a Lead authority, not only the first. */
+  const BUG_LEAD_ANY_CREDIT: bool
+  /** ADR 0146 (V-357): a former Lead's Sweep counts for its successor after hand-over. */
+  const BUG_LEAD_FORMER_SWEEP: bool
 
   type Runner = { harness: int, model: int }
 
@@ -180,6 +184,8 @@ module vulnerabilities_model {
     status: str,
     /** Each Sweep that found it, with the Severity it gave. */
     credits: int -> int,
+    /** ADR 0146 (V-355): the first recording Sweep of this record and every record merged into it. */
+    firstSweeps: Set[int],
     fixes: Set[Fix],
     /** The Sweep that made it Fixed; 0 unless Fixed. */
     fixedBy: int,
@@ -191,6 +197,8 @@ module vulnerabilities_model {
     confirmedBy: int,
     /** ADR 0146: the user reopened it, by hand or by a merge; from then on only the user dismisses. */
     reopenedByUser: bool,
+    /** ADR 0146 (V-356): true while standing Dismissed by a Lead (not the user). */
+    leadDismissed: bool,
   }
   /**
    * A status change: who made it (`user`, `agent`, or `sweep` for a find or a finish), the
@@ -213,7 +221,11 @@ module vulnerabilities_model {
     closed: Set[int],
     // Ghosts: every session that ever held each seat; each Lead dismissal, with what held then.
     formerLeads: Set[(int, int)],
-    leadDismissals: Set[{ record: int, constellation: int, session: int, credited: Set[int], byOthers: Set[int], reopenedBefore: bool, seated: bool }],
+    leadDismissals: Set[{
+      record: int, constellation: int, session: int,
+      firstCredited: Set[int], firstByOthers: Set[int],
+      reopenedBefore: bool, seated: bool,
+    }],
   }
 
   type Event =
@@ -238,8 +250,8 @@ module vulnerabilities_model {
     | Close(int)
 
   pure val blank: Record = {
-    status: "none", credits: Map(), fixes: Set(), fixedBy: 0, mergedInto: 0, peak: 0, confirmedBy: 0,
-    reopenedByUser: false,
+    status: "none", credits: Map(), firstSweeps: Set(), fixes: Set(), fixedBy: 0, mergedInto: 0, peak: 0, confirmedBy: 0,
+    reopenedByUser: false, leadDismissed: false,
   }
   pure val empty: View = {
     records: Map(1 -> blank, 2 -> blank), sweeps: [], last: Nothing,
@@ -303,6 +315,7 @@ module vulnerabilities_model {
       ...v,
       records: v.records.set(id, {
         ...r, status: now, fixedBy: if (now == "fixed") sweep else 0, confirmedBy: if (now == "fixed") sweep else 0,
+        leadDismissed: now == "dismissed" and by == "lead",
       }),
       changes: v.changes.union(Set({ record: id, was: r.status, now: now, by: by, sweep: sweep, fixedBy: r.confirmedBy })),
       last: Done,
@@ -331,8 +344,9 @@ module vulnerabilities_model {
       val s = running(v, runner)[0]
       val id = named(v, record)
       val r = v.records.get(id)
+      val firstSweeps = if (r.status == "none") Set(s.id) else r.firstSweeps
       val credited = withSweep(
-        withRecord({ ...v, last: Done }, id, { ...r, credits: credit(r.credits, s.id, given), peak: highest(r.peak, given) }),
+        withRecord({ ...v, last: Done }, id, { ...r, credits: credit(r.credits, s.id, given), firstSweeps: firstSweeps, peak: highest(r.peak, given) }),
         { ...s, found: s.found.union(Set(id)) }
       )
       if (r.status == "none") moved(credited, id, "open", "sweep", s.id)
@@ -384,35 +398,57 @@ module vulnerabilities_model {
     }
     else refused(v)
 
-  /** The Constellations whose Sweeps found the record (`constellationSweeps`, from the Sweeps' own stamps). */
-  pure def creditedTo(v: View, r: Record): Set[int] =
-    r.credits.keys().map(s => v.sweeps[s - 1].constellation).exclude(Set(0))
+  /** Whether Sweep `s` is attributed to Constellation `c`, excluding every session that is or was its Lead. */
+  pure def sweepCountsFor(v: View, s: int, c: int, session: int): bool = {
+    val sw = v.sweeps[s - 1]
+    val ownLead =
+      if (BUG_LEAD_OWN_SWEEP) false
+      else if (BUG_LEAD_FORMER_SWEEP) sw.session == session
+      else v.formerLeads.contains((c, sw.session))
+    sw.constellation == c and not(ownLead)
+  }
 
-  /** As `creditedTo`, leaving out the Sweeps `session` ran itself: they never give it authority. */
-  pure def creditedFor(v: View, r: Record, session: int): Set[int] =
-    r.credits.keys().filter(s => v.sweeps[s - 1].session != session)
-      .map(s => v.sweeps[s - 1].constellation).exclude(Set(0))
+  /** Constellations whose Sweeps first recorded `r` and every record merged into it (regardless of who ran them). */
+  pure def firstCreditedTo(v: View, r: Record): Set[int] =
+    CONSTELLATIONS.filter(c =>
+      r.firstSweeps.size() > 0 and r.firstSweeps.forall(s => v.sweeps[s - 1].constellation == c))
+
+  /** As `firstCreditedTo`, leaving out every Sweep run by any session that is or ever was `c`'s Lead. */
+  pure def firstCreditedByOthers(v: View, r: Record): Set[int] =
+    CONSTELLATIONS.filter(c =>
+      r.firstSweeps.size() > 0 and r.firstSweeps.forall(s =>
+        v.sweeps[s - 1].constellation == c and not(v.formerLeads.contains((c, v.sweeps[s - 1].session)))))
+
+  /** What the decider checks for `r` (may carry a mutant bug). */
+  pure def deciderCredited(v: View, r: Record, session: int): Set[int] =
+    if (BUG_LEAD_ANY_CREDIT)
+      CONSTELLATIONS.filter(c => r.credits.keys().exists(s => sweepCountsFor(v, s, c, session)))
+    else
+      CONSTELLATIONS.filter(c =>
+        r.firstSweeps.size() > 0 and r.firstSweeps.forall(s => sweepCountsFor(v, s, c, session)))
 
   /**
    * ADR 0146 (`leadOf`, `leadDismiss`): the session must hold the seat of an open Constellation
-   * whose Sweeps found the record, which is Open and was never reopened by the user.
+   * whose Sweeps first found the record (and everything merged into it), excluding Sweeps run by
+   * any session that is or was its Lead, while Open and never reopened by the user.
    */
   pure def leadDismiss(v: View, session: int, record: int): View = {
     val id = named(v, record)
     val r = v.records.get(id)
     val seated = CONSTELLATIONS.filter(c => v.seats.get(c) == session and not(v.closed.contains(c)))
     val bound = if (BUG_FORMER_LEAD) CONSTELLATIONS.filter(c => v.formerLeads.contains((c, session))) else seated
-    val credited = if (BUG_LEAD_OWN_SWEEP) creditedTo(v, r) else creditedFor(v, r, session)
+    val credited = deciderCredited(v, r, session)
     val scoped = if (BUG_LEAD_ANY_CONSTELLATION) bound else bound.intersect(credited)
     if (scoped.size() == 0 or r.status != "open" or (r.reopenedByUser and not(BUG_LEAD_AFTER_REOPEN))) refused(v)
     else {
-      // The first seat whose Constellation found it, as `seatFor` picks.
+      // The first seat whose Constellation first found it, as `seatFor` picks.
       val c = scoped.fold(0, (a, b) => if (a == 0 or b < a) b else a)
       val noted = {
         ...v,
         leadDismissals: v.leadDismissals.union(Set({
-          record: id, constellation: c, session: session, credited: creditedTo(v, r),
-          byOthers: creditedFor(v, r, session),
+          record: id, constellation: c, session: session,
+          firstCredited: firstCreditedTo(v, r),
+          firstByOthers: firstCreditedByOthers(v, r),
           reopenedBefore: r.reopenedByUser, seated: seated.contains(c),
         })),
       }
@@ -435,7 +471,9 @@ module vulnerabilities_model {
   pure def mergeable(by: str, f: Record, t: Record): bool = {
     val open = if (f.status == "open") f else t
     val fixed = if (f.status == "fixed") f else t
-    if (BUG_MERGE_SKIPS_RULES or f.status == t.status) true
+    if (BUG_MERGE_SKIPS_RULES) true
+    else if (by != "user" and ((f.status == "dismissed" and f.leadDismissed) or (t.status == "dismissed" and t.leadDismissed))) false
+    else if (f.status == t.status) true
     else if (f.status == "dismissed" or t.status == "dismissed")
       by == "user" and f.status != "fixed" and t.status != "fixed"
     else lastFound(open) > fixed.fixedBy
@@ -451,7 +489,8 @@ module vulnerabilities_model {
       val now = if (f.status == "open" or t.status == "open") "open" else t.status
       val found = lastFound(if (f.status == "open") f else t)
       val kept = {
-        status: now, credits: joined(f.credits, t.credits), fixes: f.fixes.union(t.fixes),
+        status: now, credits: joined(f.credits, t.credits), firstSweeps: f.firstSweeps.union(t.firstSweeps),
+        fixes: f.fixes.union(t.fixes),
         // Two Fixed records: the later confirming Sweep stands.
         fixedBy: if (now != "fixed") 0 else if (BUG_MERGE_KEEPS_ITS_SWEEP) t.fixedBy else highest(f.fixedBy, t.fixedBy),
         mergedInto: 0, peak: highest(f.peak, t.peak),
@@ -459,6 +498,7 @@ module vulnerabilities_model {
         // A merge that leaves a Dismissed one's flaw Open is the user's reopen.
         reopenedByUser: f.reopenedByUser or t.reopenedByUser
           or (now == "open" and (f.status == "dismissed" or t.status == "dismissed")),
+        leadDismissed: now == "dismissed" and t.leadDismissed,
       }
       val noted = Set(
         { record: dup, was: f.status, now: now, by: by, sweep: found, fixedBy: f.confirmedBy },
@@ -529,14 +569,14 @@ module vulnerabilities_model {
   /** Only the user or a Lead dismisses, and only an Open one: no merge and no other agent does. */
   val onlyUserDismisses = view.changes.forall(c =>
     c.now == "dismissed" implies ((c.by == "user" or c.by == "lead") and c.was == "open"))
-  /** ADR 0146: a Lead dismissed only a record a Sweep of its own Constellation found. */
-  val leadOnlyOwnRecords = view.leadDismissals.forall(d => d.credited.contains(d.constellation))
+  /** ADR 0146 (V-355): a Lead dismissed only a record (and everything merged into it) first found by its own Constellation. */
+  val leadOnlyOwnRecords = view.leadDismissals.forall(d => d.firstCredited.contains(d.constellation))
   /** ADR 0146: no Lead dismissed a record after the user reopened it. */
   val userReopenIsFinal = view.leadDismissals.forall(d => not(d.reopenedBefore))
   /** ADR 0146: each Lead dismissal came from the session then holding that open Constellation's seat. */
   val leadIsSeated = view.leadDismissals.forall(d => d.seated)
-  /** ADR 0146: a Sweep other than the Lead's own found each record a Lead dismissed. */
-  val leadNotByItsOwnSweeps = view.leadDismissals.forall(d => d.byOthers.contains(d.constellation))
+  /** ADR 0146 (V-357): no Lead dismissed a record first found by any session that is or was its Constellation's Lead. */
+  val leadNotByItsOwnSweeps = view.leadDismissals.forall(d => d.firstByOthers.contains(d.constellation))
   /** A Dismissed one stays Dismissed until the user reopens it, by hand or by merging. */
   val dismissedStays = view.changes.forall(c => c.was == "dismissed" implies (c.by == "user" and c.now == "open"))
   /** A Fixed one is Open again only on a find by a Sweep started after every Sweep that fixed it. */
@@ -580,7 +620,8 @@ module vulnerabilities {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   pure def found(runner: Runner, record: int): Event = Find({ runner: runner, record: record, severity: 2 })
@@ -951,12 +992,19 @@ module vulnerabilities {
     .then(publish(LeadDismiss({ session: 11, record: 2 }))).expect(status(2) == "open")
     .then(publish(LeadDismiss({ session: 12, record: 1 }))).expect(status(1) == "dismissed" and safety)
 
-  /** ADR 0146: the Lead's own Sweep gives it nothing; a worker's Sweep of the same record does. */
+  /** ADR 0146 (V-357): a Sweep run by the current or any former Lead never gives authority, even after hand-over. */
   run leadsOwnSweepTest = init
     .then(publish(Start(SONNET))).then(publish(found(SONNET, 1))).then(publish(swept(SONNET, 0)))
     .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open" and view.last == Refused)
     .then(publish(HandOver({ constellation: 1, successor: 12 })))
-    .then(publish(LeadDismiss({ session: 12, record: 1 }))).expect(status(1) == "dismissed" and safety)
+    .then(publish(LeadDismiss({ session: 12, record: 1 }))).expect(status(1) == "open" and view.last == Refused and safety)
+
+  /** ADR 0146 (V-355): a re-find or a merge never gives a Lead authority over an older record. */
+  run leadFirstCreditOnlyTest = ownAndTheirs
+    .then(publish(Start(OPUS))).then(publish(found(OPUS, 2))).then(publish(swept(OPUS, 0)))
+    .then(publish(LeadDismiss({ session: 10, record: 2 }))).expect(status(2) == "open" and view.last == Refused)
+    .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
+    .then(publish(LeadDismiss({ session: 10, record: 1 }))).expect(status(1) == "open" and view.last == Refused and safety)
 }
 
 /** The fixer's own Harness and Model confirms its fix. */
@@ -965,7 +1013,8 @@ module vulnerabilities_same_runner_mutant {
     BUG_SAME_RUNNER_CONFIRMS=true, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run confirmsItsOwnFixTest = init
@@ -983,7 +1032,8 @@ module vulnerabilities_no_fix_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=true, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run fixedWithoutAFixTest = init
@@ -1000,7 +1050,8 @@ module vulnerabilities_agent_dismisses_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=true, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run agentDismissesTest = init
@@ -1015,7 +1066,8 @@ module vulnerabilities_find_reopens_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=true,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run findOverrulesTheUserTest = init
@@ -1031,7 +1083,8 @@ module vulnerabilities_unknown_model_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=true, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run unknownModelConfirmsTest = init
@@ -1049,7 +1102,8 @@ module vulnerabilities_merge_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=true, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run mergeUndoesTheDismissalTest = init
@@ -1067,7 +1121,8 @@ module vulnerabilities_last_credit_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=true, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run mergeLowersTheSeverityTest = init
@@ -1084,7 +1139,8 @@ module vulnerabilities_any_find_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=true,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run earlierSweepReopensTest = init
@@ -1104,7 +1160,8 @@ module vulnerabilities_merge_sweep_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=true, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run sweepInBetweenReopensTest = init
@@ -1128,7 +1185,8 @@ module vulnerabilities_import_confirms_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=true,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run importConfirmsTest = init
@@ -1146,7 +1204,8 @@ module vulnerabilities_lead_scope_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=true, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=true, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run leadDismissesTheirsTest = init
@@ -1161,7 +1220,8 @@ module vulnerabilities_lead_reopen_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=true, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=true, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run leadOverrulesTheUserTest = init
@@ -1178,7 +1238,8 @@ module vulnerabilities_former_lead_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=true, BUG_LEAD_OWN_SWEEP=false
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=true, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run formerLeadDismissesTest = init
@@ -1194,11 +1255,53 @@ module vulnerabilities_lead_own_sweep_mutant {
     BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
     BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
     BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
-    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=true
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=true,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=false
   ).*
 
   run leadDismissesItsOwnFindTest = init
     .then(publish(Start(SONNET))).then(publish(Find({ runner: SONNET, record: 1, severity: 2 })))
     .then(publish(LeadDismiss({ session: 10, record: 1 })))
+    .expect(view.records.get(1).status == "dismissed" and not(leadNotByItsOwnSweeps) and not(safety))
+}
+
+/** ADR 0146 (V-355): any credit (a later re-find or merge) gives the Lead authority over an older record. */
+module vulnerabilities_lead_any_credit_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=true, BUG_LEAD_FORMER_SWEEP=false
+  ).*
+
+  run leadDismissesRefoundRecordTest = init
+    .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 2, severity: 2 })))
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 2, severity: 2 })))
+    .then(publish(LeadDismiss({ session: 10, record: 2 })))
+    .expect(view.records.get(2).status == "dismissed" and not(leadOnlyOwnRecords) and not(safety))
+
+  run leadDismissesMergedRecordTest = init
+    .then(publish(Start(OPUS))).then(publish(Find({ runner: OPUS, record: 1, severity: 2 })))
+    .then(publish(Start(CODEX))).then(publish(Find({ runner: CODEX, record: 2, severity: 2 })))
+    .then(publish(Merge({ by: "agent", dup: 2, into: 1 })))
+    .then(publish(LeadDismiss({ session: 10, record: 1 })))
+    .expect(view.records.get(1).status == "dismissed" and not(leadOnlyOwnRecords) and not(safety))
+}
+
+/** ADR 0146 (V-357): a former Lead's Sweep counts for its successor after hand-over. */
+module vulnerabilities_lead_former_sweep_mutant {
+  import vulnerabilities_model(
+    BUG_SAME_RUNNER_CONFIRMS=false, BUG_NO_FIX_NEEDED=false, BUG_AGENT_DISMISSES=false, BUG_FIND_REOPENS_DISMISSED=false,
+    BUG_UNKNOWN_MODEL_CONFIRMS=false, BUG_MERGE_SKIPS_RULES=false, BUG_LAST_CREDIT_WINS=false, BUG_ANY_FIND_REOPENS=false,
+    BUG_MERGE_KEEPS_ITS_SWEEP=false, BUG_IMPORT_CONFIRMS=false,
+    BUG_LEAD_ANY_CONSTELLATION=false, BUG_LEAD_AFTER_REOPEN=false, BUG_FORMER_LEAD=false, BUG_LEAD_OWN_SWEEP=false,
+    BUG_LEAD_ANY_CREDIT=false, BUG_LEAD_FORMER_SWEEP=true
+  ).*
+
+  run successorDismissesFormerLeadsFindTest = init
+    .then(publish(Start(SONNET))).then(publish(Find({ runner: SONNET, record: 1, severity: 2 })))
+    .then(publish(HandOver({ constellation: 1, successor: 12 })))
+    .then(publish(LeadDismiss({ session: 12, record: 1 })))
     .expect(view.records.get(1).status == "dismissed" and not(leadNotByItsOwnSweeps) and not(safety))
 }
