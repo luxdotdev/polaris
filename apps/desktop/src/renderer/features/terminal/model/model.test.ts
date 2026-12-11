@@ -88,15 +88,14 @@ describe("drawer tabs", () => {
   test("Show terminal shows the tab, in Orchestrate's Output as in Edit, whatever the drawer was", () => {
     const key = handoffKey("s1");
 
-    forEveryCombination(
-      { open: [false, true], tucked: [false, true], keepsOutput: [false, true] },
-      (flags) => {
-        const shown = showTab({ ...withTabs(SHELL_TAB, key), active: SHELL_TAB, ...flags }, key);
+    forEveryCombination({ open: [false, true], tucked: [undefined, false, true] }, (flags) => {
+      const { tucked, ...rest } = flags;
+      const drawer = { ...withTabs(SHELL_TAB, key), active: SHELL_TAB, ...rest };
+      const shown = showTab(tucked === undefined ? drawer : { ...drawer, tucked }, key);
 
-        expect(showsInOutput(shown)).toBe(true);
-        expect(shown.active).toBe(key);
-      }
-    );
+      expect(showsInOutput(shown)).toBe(true);
+      expect(shown.active).toBe(key);
+    });
   });
 
   test("the height leaves room for the pane above", () => {
