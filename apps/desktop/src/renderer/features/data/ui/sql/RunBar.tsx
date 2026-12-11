@@ -14,6 +14,7 @@ import {
   LockIcon,
 } from "@polaris/ui";
 import { shortcutLabel } from "../../../../../shared/chord.ts";
+import { SourceLookup } from "../../data/hooks.tsx";
 import { useNow } from "../../../../shell/useNow.ts";
 import { cellOf, displayOf } from "../../grid/value.ts";
 import { cmShortcut } from "../../../editor/cm/keys.ts";
@@ -22,7 +23,8 @@ import type { CatalogState } from "../../sql/useCatalog.ts";
 
 export interface RunBarProps {
   readonly sources: ReadonlyArray<DataSource>;
-  readonly source: DataSource | undefined;
+  /** What the tab's chosen name finds in the checkout's list; Run is on only when it's listed. */
+  readonly source: SourceLookup;
   readonly catalog: CatalogState;
   readonly running: boolean;
   /** A re-run's params, bound to `$1`, `$2`… on Run. */
@@ -40,6 +42,26 @@ export interface RunBarProps {
 }
 
 const where = (source: DataSource) => `${source.engine} · ${source.locality}`;
+
+/** The picker's words: the source, or why there's none to run on. */
+const Picked = ({ source }: { readonly source: SourceLookup }) => {
+  const [name, detail] = SourceLookup.$match(source, {
+    Looking: () => ["Looking for data sources…", null],
+    Unlisted: () => ["Couldn't load data sources", null],
+    Unchosen: () => ["Choose a data source", null],
+    Listed: ({ source: s }) => [s.name, where(s)],
+    Gone: ({ name: gone }) => [gone, "not in this checkout"],
+  });
+
+  return (
+    <>
+      <span className="text-label text-text-strong">{name}</span>
+      {detail === null ? null : (
+        <span className="text-micro text-text-subtle font-mono">{detail}</span>
+      )}
+    </>
+  );
+};
 
 const SchemaStatus = ({ catalog }: { readonly catalog: CatalogState }) => {
   // "4s ago" moves while it shows; the bar is on screen only with the SQL tab open.
@@ -113,12 +135,7 @@ export const RunBar = ({
           className="border-hairline gap-2 rounded-full border pr-2 pl-3"
           data-testid="data-sql-source"
         >
-          <span className="text-label text-text-strong">
-            {source?.name ?? "Choose a data source"}
-          </span>
-          {source === undefined ? null : (
-            <span className="text-micro text-text-subtle font-mono">{where(source)}</span>
-          )}
+          <Picked source={source} />
           <ChevronDownIcon size={12} />
         </Button>
       </DropdownMenuTrigger>
@@ -142,7 +159,7 @@ export const RunBar = ({
         `Couldn't format: ${formatProblem}`
       )}
     </span>
-    {catalog.status === "ready" || catalog.status === "failed" ? (
+    {formatProblem === null && (catalog.status === "ready" || catalog.status === "failed") ? (
       <Button variant="ghost" onClick={onReloadSchema} data-testid="data-sql-reload-schema">
         Reload schema
       </Button>
@@ -164,7 +181,7 @@ export const RunBar = ({
       <Button
         variant="secondary"
         className="rounded-full"
-        disabled={source === undefined}
+        disabled={!SourceLookup.$is("Listed")(source)}
         onClick={onRun}
         data-testid="data-sql-run"
       >

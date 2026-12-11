@@ -9,7 +9,7 @@ import { useStore } from "zustand";
 import { useApp } from "../../../shell/hooks.ts";
 import type { HostModel } from "../../../store/hostModel.ts";
 import { decide } from "../../needs-you/respond.ts";
-import { coveredPending, decisionStore, settleOnce } from "./decide.ts";
+import { coveredPending, decisionStore, forgetAnswersExcept, startAnswer } from "./decide.ts";
 import { approveDecision } from "./model.ts";
 
 const pendingOn = (model: HostModel) =>
@@ -23,12 +23,19 @@ export const useSettleCoveredApprovals = () => {
   const grants = useStore(decisionStore, (s) => s.grants);
 
   useEffect(() => {
-    for (const [hostKey, model] of Object.entries(models))
-      for (const { sessionId, request } of coveredPending(hostKey, pendingOn(model), {
-        decided,
-        grants,
-      }))
-        if (settleOnce(hostApprovalKey(hostKey, request)))
+    const pending = new Set<string>();
+
+    for (const [hostKey, model] of Object.entries(models)) {
+      const asking = pendingOn(model);
+
+      for (const { request } of asking) pending.add(hostApprovalKey(hostKey, request));
+
+      // One answer per request, shared with its card; one refused is left to the user.
+      for (const { sessionId, request } of coveredPending(hostKey, asking, { decided, grants }))
+        if (startAnswer(hostApprovalKey(hostKey, request), "approved", true))
           void decide({ hostKey, sessionId, request }, approveDecision("target"));
+    }
+
+    forgetAnswersExcept(pending);
   }, [models, decided, grants]);
 };

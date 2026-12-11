@@ -21,6 +21,7 @@ import {
   type DataSourceTarget,
   dataSourceTarget,
 } from "./model.ts";
+import { type Answer, approvalAnswers } from "./answer.ts";
 
 interface Grant {
   readonly hostKey: string;
@@ -145,15 +146,23 @@ export const sourceForTarget = (
 /** Records a decision being sent, so every view of the request shows it at once. */
 export const noteDecision = (key: string, request: ApprovalRequest, decision: ApprovalDecision) => {
   if (!hasCard(request)) return;
-  const approved = Predicate.isTagged(decision, "Allow");
+  const answer: Answer = Predicate.isTagged(decision, "Allow") ? "approved" : "denied";
 
-  decisionStore.setState((s) => ({
-    ...s,
-    decided: { ...s.decided, [key]: approved ? "approved" : "denied" },
-  }));
+  // From the inbox or a notification: the card shows it sending; a no-op while one is in flight.
+  if (dataSourceTarget(request) !== null)
+    approvalAnswers.send(key, { type: "send", answer, auto: false });
+
+  decisionStore.setState((s) => ({ ...s, decided: { ...s.decided, [key]: answer } }));
 };
 
-/** After the Host accepted an Approve: other requests it covers are answered too. */
+/**
+ * Starts the card's answer for `key`: false while one is in flight, once the Host took one, or
+ * for an answer sent for the user after one was refused. Only then may the caller send it.
+ */
+export const startAnswer = (key: string, answer: Answer, auto: boolean) =>
+  approvalAnswers.send(key, { type: "send", answer, auto });
+
+/** After the Host accepted an answer: an Approve's other requests it covers are answered too. */
 export const noteGrant = (
   hostKey: string,
   request: ApprovalRequest,
@@ -161,29 +170,31 @@ export const noteGrant = (
 ) => {
   const target = dataSourceTarget(request);
 
-  if (target === null || !Predicate.isTagged(decision, "Allow")) return;
+  if (target === null) return;
+  approvalAnswers.send(hostApprovalKey(hostKey, request), { type: "accept" });
+
+  if (!Predicate.isTagged(decision, "Allow")) return;
   const grant = { hostKey, target, scope: decision.dataScope ?? "target" };
 
   decisionStore.setState((s) => ({ ...s, grants: [...s.grants, grant] }));
 };
 
-const settled = new Set<string>();
-
-/** True the first time only: an answer sent for the user is never sent again if refused. */
-export const settleOnce = (key: string) => {
-  if (settled.has(key)) return false;
-  settled.add(key);
-
-  return true;
-};
-
-/** A refused answer: the request is open again in every view. */
-export const forgetDecision = (key: string) =>
+/** A refused answer: the request is open again in every view, saying it didn't go through. */
+export const forgetDecision = (key: string) => {
+  approvalAnswers.send(key, { type: "refuse" });
   decisionStore.setState((s) => {
     const { [key]: _gone, ...decided } = s.decided;
 
     return { ...s, decided };
   });
+};
+
+/** Requests no longer pending: their answers go with them. */
+export const forgetAnswersExcept = (pending: ReadonlySet<string>) =>
+  approvalAnswers.forgetWhere((key) => !pending.has(key));
+
+/** A test's teardown. */
+export const clearApprovalAnswers = () => approvalAnswers.clear();
 
 export interface PendingOn {
   readonly sessionId: SessionId;

@@ -1,7 +1,7 @@
 /**
  * The Data Source Approval card (DESIGN.md, Data; Paper "Let agents read analytics?"): the exact
  * target in a well, the scope, Deny and Approve, and the Host that remembers it. A Needs You.
- * Every view of one request shares its scope and shows a decision made in any of them.
+ * Every view of one request shares its scope and its answer's machine (03-10), so all agree.
  */
 import { hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import type { ApprovalDecision, ApprovalRequest } from "@polaris/protocol";
@@ -9,7 +9,14 @@ import { useEffect } from "react";
 import { useShownApproval } from "../../../shell/approvalInView.ts";
 import { decide as send } from "../../needs-you/respond.ts";
 import { ApprovalFrame, ApprovalNote, ApprovalScope, ApprovalWell } from "./ApprovalAnatomy.tsx";
-import { setApprovalScope, settleOnce, useApprovalScope, useDecidedHere } from "./decide.ts";
+import {
+  type Answer,
+  approvalCardInput,
+  approvalCardViewOf,
+  ApprovalCardView,
+  useApprovalAnswer,
+} from "./answer.ts";
+import { setApprovalScope, startAnswer, useApprovalScope } from "./decide.ts";
 import {
   approvalBody,
   approvalTitle,
@@ -34,11 +41,6 @@ export interface DataSourceApprovalCardProps {
   readonly alreadyApproved: boolean;
 }
 
-const SETTLED = {
-  approved: "Approved. Agents can read it now.",
-  denied: "Denied. No agent can reach it.",
-} as const;
-
 export const DataSourceApprovalCard = ({
   hostKey,
   request,
@@ -49,17 +51,27 @@ export const DataSourceApprovalCard = ({
 }: DataSourceApprovalCardProps) => {
   const key = hostApprovalKey(hostKey, request);
   const scope = useApprovalScope(key);
-  const decided = useDecidedHere(key);
+  const snapshot = useApprovalAnswer(key);
   const shownRef = useShownApproval(key);
+  const view = approvalCardViewOf(approvalCardInput(snapshot, alreadyApproved));
+  const open = snapshot.value === "open";
 
-  const decide = (decision: ApprovalDecision) =>
-    void send({ hostKey, sessionId: request.sessionId, request }, decision);
+  const decide = (answer: Answer, decision: ApprovalDecision) => {
+    if (startAnswer(key, answer, false))
+      void send({ hostKey, sessionId: request.sessionId, request }, decision);
+  };
 
-  // Approved already, the request only holds the agent up: answering it lets it go on.
+  // Approved already, the request only holds the agent up: answering it lets it go on, once.
   useEffect(() => {
-    if (alreadyApproved && decided === null && settleOnce(key))
+    if (alreadyApproved && open && startAnswer(key, "approved", true))
       void send({ hostKey, sessionId: request.sessionId, request }, approveDecision("target"));
-  }, [alreadyApproved, decided, hostKey, key, request]);
+  }, [alreadyApproved, open, hostKey, key, request]);
+
+  const { settled, problem } = ApprovalCardView.$match(view, {
+    Asking: ({ problem: p }) => ({ settled: null, problem: p }),
+    Sending: ({ line }) => ({ settled: line, problem: null }),
+    Settled: ({ line }) => ({ settled: line, problem: null }),
+  });
 
   return (
     <ApprovalFrame
@@ -68,9 +80,10 @@ export const DataSourceApprovalCard = ({
       title={approvalTitle(target)}
       body={approvalBody(who, target)}
       remembered={rememberedOn(hostLabel)}
-      settled={decided === null ? null : SETTLED[decided]}
-      onDeny={() => decide(denyDecision())}
-      onApprove={() => decide(approveDecision(scope))}
+      settled={settled}
+      problem={problem}
+      onDeny={() => decide("denied", denyDecision())}
+      onApprove={() => decide("approved", approveDecision(scope))}
     >
       <ApprovalWell rows={targetRows(target)} testId="data-approval-target" />
       <ApprovalScope
@@ -80,7 +93,7 @@ export const DataSourceApprovalCard = ({
           note: scopeNote(target, s),
         }))}
         value={scope}
-        disabled={decided !== null}
+        disabled={!ApprovalCardView.$is("Asking")(view)}
         onChange={(s) => setApprovalScope(key, s)}
       />
       <ApprovalNote>{DATA_APPROVAL_FOOTNOTE}</ApprovalNote>

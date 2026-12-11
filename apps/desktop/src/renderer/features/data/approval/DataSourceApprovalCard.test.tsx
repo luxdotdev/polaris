@@ -8,6 +8,7 @@ import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing
 import { standInBridge } from "../../bridge.ts";
 import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
 import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
+import { clearApprovalAnswers } from "./decide.ts";
 import { dataSourceTarget } from "./model.ts";
 
 let bridge: FakeBridge;
@@ -19,6 +20,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  clearApprovalAnswers();
 });
 
 let next = 0;
@@ -121,11 +123,13 @@ test("two views of one request share the scope, and a decision in one settles bo
   fireEvent.click(approve);
 
   expect(screen.queryAllByTestId("data-approval-approve")).toHaveLength(0);
-  expect(screen.getAllByTestId("data-approval-settled").map((s) => s.textContent)).toEqual([
-    "Approved. Agents can read it now.",
-    "Approved. Agents can read it now.",
-  ]);
-  await waitFor(() => expect(decisions()).toHaveLength(1));
+  await waitFor(() =>
+    expect(screen.getAllByTestId("data-approval-settled").map((s) => s.textContent)).toEqual([
+      "Approved. Agents can read it now.",
+      "Approved. Agents can read it now.",
+    ])
+  );
+  expect(decisions()).toHaveLength(1);
 });
 
 test("a request for a target approved already settles itself, once (F3)", async () => {
@@ -134,11 +138,14 @@ test("a request for a target approved already settles itself, once (F3)", async 
   render(card(request, true));
 
   expect(screen.getByTestId("data-approval-settled").textContent).toBe(
-    "Approved. Agents can read it now."
+    "Approved already. Letting the agent go on…"
   );
   await waitFor(() =>
-    expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "target" })])
+    expect(screen.getByTestId("data-approval-settled").textContent).toBe(
+      "Approved. Agents can read it now."
+    )
   );
+  expect(decisions()).toEqual([Decisions.Allow({ remember: true, dataScope: "target" })]);
 });
 
 test("a refused answer opens the card again, and an automatic one isn't retried", async () => {

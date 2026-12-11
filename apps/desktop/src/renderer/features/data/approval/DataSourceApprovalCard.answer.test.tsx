@@ -1,0 +1,156 @@
+/** 03-10: the Data Source Approval card says what was sent, what the Host did with it, and why. */
+import "../../../test/dom.testing.ts";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { type ApprovalRequest, TurnId } from "@polaris/protocol";
+import { Predicate } from "effect";
+import { type FakeBridge, installFakeBridge } from "../../../test/bridge.testing.ts";
+import { standInBridge } from "../../bridge.ts";
+import { FIXTURE_SESSIONS, fixtureDataApproval } from "../preview/fixtures.ts";
+import { DataSourceApprovalCard } from "./DataSourceApprovalCard.tsx";
+import { clearApprovalAnswers } from "./decide.ts";
+import { dataSourceTarget } from "./model.ts";
+
+let bridge: FakeBridge;
+
+beforeEach(() => {
+  bridge = installFakeBridge();
+});
+
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+  clearApprovalAnswers();
+});
+
+let next = 0;
+
+const fresh = (): ApprovalRequest =>
+  fixtureDataApproval(FIXTURE_SESSIONS.backfill.id, TurnId.make("turn-5"), undefined, {
+    id: `r-answer-${++next}`,
+  });
+
+const card = (request: ApprovalRequest, alreadyApproved = false) => {
+  const target = dataSourceTarget(request);
+
+  if (target === null) throw new Error("the fixture is a Data Source Approval");
+
+  return (
+    <DataSourceApprovalCard
+      hostKey="local"
+      request={request}
+      target={target}
+      who="Backfill currency"
+      hostLabel="Mac Studio"
+      alreadyApproved={alreadyApproved}
+    />
+  );
+};
+
+const sentCount = () =>
+  bridge.sent("dispatch").filter(({ command }) => Predicate.isTagged(command, "RespondToApproval"))
+    .length;
+
+/** Holds every dispatch until `release` answers it. */
+const holdDispatch = () => {
+  const waiting: Array<(ok: boolean) => void> = [];
+
+  bridge.answer(
+    "dispatch",
+    () =>
+      new Promise((resolve) => {
+        waiting.push((ok) =>
+          resolve(
+            ok
+              ? { ok: true, value: { sequence: null } }
+              : { ok: false, error: { code: "CommandRejected", message: "no such request" } }
+          )
+        );
+      })
+  );
+
+  return (ok: boolean) => act(async () => waiting.shift()?.(ok));
+};
+
+const line = () => screen.getByTestId("data-approval-settled").textContent;
+
+test("Approve says Approving until the Host accepts it, then Approved", async () => {
+  const release = holdDispatch();
+
+  render(card(fresh()));
+  fireEvent.click(screen.getByTestId("data-approval-approve"));
+
+  expect(line()).toBe("Approving…");
+  expect(screen.queryByTestId("data-approval-approve")).toBeNull();
+
+  await release(true);
+  await waitFor(() => expect(line()).toBe("Approved. Agents can read it now."));
+});
+
+test("a refused Approve never said Approved, and opens again saying it didn't go through", async () => {
+  const release = holdDispatch();
+
+  render(card(fresh()));
+  fireEvent.click(screen.getByTestId("data-approval-approve"));
+
+  expect(line()).not.toBe("Approved. Agents can read it now.");
+
+  await release(false);
+  await waitFor(() => expect(screen.queryByTestId("data-approval-approve")).not.toBeNull());
+  expect(screen.getByTestId("data-approval-problem").textContent).toBe(
+    "Couldn't approve it. Try again."
+  );
+});
+
+test("a refused automatic answer for an approved target says it was tried, and isn't sent again", async () => {
+  const release = holdDispatch();
+
+  render(card(fresh(), true));
+  await waitFor(() => expect(sentCount()).toBe(1));
+  await release(false);
+
+  await waitFor(() =>
+    expect(screen.getByTestId("data-approval-problem").textContent).toBe(
+      "Approved already, but the answer didn't reach the host. Approve to let the agent go on."
+    )
+  );
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(sentCount()).toBe(1);
+});
+
+test("a Deny here beside a target approved on another device never says Denied", async () => {
+  const release = holdDispatch();
+  const request = fresh();
+  const view = render(card(request));
+
+  fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+  await release(true);
+  await waitFor(() => expect(line()).toBe("Denied. No agent can reach it."));
+
+  view.rerender(card(request, true));
+
+  expect(line()).toBe("Approved already. Agents can read it now.");
+});
+
+test("one answer at a time: a second view's Approve while one is in flight sends nothing", async () => {
+  const release = holdDispatch();
+  const request = fresh();
+
+  render(
+    <>
+      {card(request)}
+      {card(request)}
+    </>
+  );
+  const [first] = screen.getAllByTestId("data-approval-approve");
+
+  if (first === undefined) throw new Error("no Approve");
+  fireEvent.click(first);
+
+  expect(screen.getAllByTestId("data-approval-settled").map((s) => s.textContent)).toEqual([
+    "Approving…",
+    "Approving…",
+  ]);
+  await release(true);
+  await waitFor(() => expect(sentCount()).toBe(1));
+});

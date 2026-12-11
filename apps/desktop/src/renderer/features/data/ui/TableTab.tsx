@@ -110,7 +110,7 @@ interface ShownSource {
 const useSource = (at: DataTabProps<TableTab>["at"], name: string): ShownSource => {
   const sources = useDataSources(at);
 
-  if (sources.status === "loading") return { engine: null, source: null };
+  if (sources.status !== "ready") return { engine: null, source: null };
 
   const source =
     sources.status === "ready" ? sources.value.find((s) => s.name === name) : undefined;
