@@ -5,6 +5,7 @@
 import { Prec } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { refactorRegistry, type RefactorController } from "./controller.ts";
+import { isBusy } from "./phase.ts";
 
 /** The controller whose applied multi-file change still owns this file's text, if any. */
 export const undoOwner = (
@@ -14,11 +15,11 @@ export const undoOwner = (
   text: string
 ): RefactorController | null => {
   for (const controller of controllers) {
-    const { group, busy } = controller.state.getState();
+    const { group, phase } = controller.state.getState();
 
     if (
       controller.hostKey === hostKey &&
-      !busy &&
+      !isBusy(phase) &&
       group !== null &&
       group.state === "applied" &&
       group.touched.length > 1 &&
