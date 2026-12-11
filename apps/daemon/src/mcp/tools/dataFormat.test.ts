@@ -61,6 +61,9 @@ test("a read the column check can't follow hides every column, even with no cred
     ["SELECT b FROM accounts t(a, b)", "b"],
     ["WITH c(x) AS (SELECT * FROM accounts) SELECT x FROM c", "x"],
     ["WITH a AS (SELECT 1), c (x) AS (SELECT * FROM accounts) SELECT x FROM c", "x"],
+    ["WITH c /* list */ (x) AS (SELECT * FROM accounts) SELECT x FROM c", "x"],
+    ["SELECT b FROM accounts t -- list\n(a, b)", "b"],
+    ['WITH "select"(x) AS (SELECT * FROM accounts) SELECT x FROM "select"', "x"],
     ['SELECT U&"p\\0061ss" AS note FROM accounts', "note"],
     ['SELECT "pa""ss" AS note FROM accounts', "note"],
   ];

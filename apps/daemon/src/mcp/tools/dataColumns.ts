@@ -7,6 +7,7 @@ import { credentialColumn, credentialTable } from "../../data/writeRedaction.ts"
 interface Token {
   readonly lower: string;
   readonly clause: Clause;
+  readonly quoted: boolean;
 }
 
 type Clause = "select" | "from" | "other";
@@ -40,22 +41,31 @@ const tokensOf = (sql: string): ReadonlyArray<Token> => {
   const clauses: Clause[] = ["other"];
   const tokens: Token[] = [];
 
+  let quoted = false;
+
   for (const [raw] of sql.matchAll(TOKEN)) {
-    if (raw === '"' || raw === "`") continue;
+    if (raw === '"' || raw === "`") {
+      quoted = true;
+      continue;
+    }
+
     const lower = raw.toLowerCase();
 
     if (raw === "(") clauses.push("other");
     else if (raw === ")" && clauses.length > 1) clauses.pop();
-    else clauses[clauses.length - 1] = CLAUSE.get(lower) ?? clauses.at(-1)!;
+    else if (!quoted) clauses[clauses.length - 1] = CLAUSE.get(lower) ?? clauses.at(-1)!;
 
-    tokens.push({ lower, clause: clauses.at(-1)! });
+    tokens.push({ lower, clause: clauses.at(-1)!, quoted });
+    quoted = false;
   }
 
   return tokens;
 };
 
 const isName = (token: Token | undefined) =>
-  token !== undefined && WORD.test(token.lower) && !KEYWORDS.has(token.lower);
+  token !== undefined && WORD.test(token.lower) && (token.quoted || !KEYWORDS.has(token.lower));
+
+const COMMENT = /--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|#[^\n]*/gu;
 
 /** An item of a select list on its own: `SELECT a, t.b FROM`. */
 const plainItem = (tokens: ReadonlyArray<Token>, i: number) =>
@@ -115,9 +125,16 @@ const aliasList = (tokens: ReadonlyArray<Token>, i: number) =>
     (isName(tokens[i - 2]) || ["as", ")"].includes(tokens[i - 2]?.lower ?? ""))) ||
     tokens[closing(tokens, i) + 1]?.lower === "as");
 
-/** SQL whose column names the tokens can't follow: a column alias list, `U&` or doubled quotes. */
-const unreadable = (sql: string, tokens: ReadonlyArray<Token>) =>
-  /""|``|\bu&/iu.test(sql) || tokens.some((_, i) => aliasList(tokens, i));
+/** SQL whose column names the tokens can't follow: a column alias list, also behind a comment. */
+const unreadable = (sql: string, tokens: ReadonlyArray<Token>) => {
+  const uncommented = tokensOf(sql.replace(COMMENT, " "));
+
+  return (
+    /""|``|\bu&/iu.test(sql) ||
+    tokens.some((_, i) => aliasList(tokens, i)) ||
+    uncommented.some((_, i) => aliasList(uncommented, i))
+  );
+};
 
 /**
  * For each result column, whether to hide it: one named like a table of the FROM clause (a whole
