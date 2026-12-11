@@ -8,6 +8,7 @@ import { Commands, newSessionId } from "../../../../commands.ts";
 import { polaris } from "../../../bridge.ts";
 import { send } from "../../../session/dispatch.ts";
 import { askRoute, SETUP_PROMPT } from "../../model/agentSetup.ts";
+import type { SetUpSteps } from "./agentActions.ts";
 
 export interface SetupPlace {
   readonly hostKey: string;
@@ -17,13 +18,6 @@ export interface SetupPlace {
   /** Where a new session works: the shown session's checkout (agentSetup.ts placementOf). */
   readonly placement: SessionPlacement;
 }
-
-export type SetupProgress =
-  | { readonly kind: "idle" }
-  | { readonly kind: "installing" }
-  | { readonly kind: "starting" }
-  | { readonly kind: "started"; readonly sessionId: SessionId }
-  | { readonly kind: "failed"; readonly message: string; readonly fix: string | null };
 
 /** A new agent session beside the shown one with `prompt`; its id, or null after a refusal (toasted). */
 export const startAgent = async (place: SetupPlace, prompt: string): Promise<SessionId | null> => {
@@ -49,27 +43,43 @@ export const startAgent = async (place: SetupPlace, prompt: string): Promise<Ses
   return started ? sessionId : null;
 };
 
-/** Installs the Daemon's bundled skill for the session's Harness, then starts the agent session. */
+export type SetupProgress =
+  | { readonly kind: "idle" }
+  | { readonly kind: "installing" }
+  | { readonly kind: "starting" }
+  | { readonly kind: "started"; readonly sessionId: SessionId }
+  | { readonly kind: "failed"; readonly message: string; readonly fix: string | null };
+
+/** Set up tracing's steps: install the Daemon's bundled skill for the session's Harness, then start. */
+export const setUpSteps = (place: SetupPlace): SetUpSteps => ({
+  install: async () => {
+    const installed = await polaris().request("traces.installSkill", {
+      hostKey: place.hostKey,
+      harness: place.session.harness,
+    });
+
+    return installed.ok
+      ? { ok: true }
+      : { ok: false, message: installed.error.message, fix: installed.error.fix ?? null };
+  },
+  start: () => startAgent(place, SETUP_PROMPT),
+});
+
+/** The steps in order, each reported; Requests' no-spans state runs it outside setup's machine. */
 export const setUpTracing = async (
   place: SetupPlace,
   report: (progress: SetupProgress) => void
 ): Promise<void> => {
-  report({ kind: "installing" });
+  const steps = setUpSteps(place);
 
-  const installed = await polaris().request("traces.installSkill", {
-    hostKey: place.hostKey,
-    harness: place.session.harness,
-  });
+  report({ kind: "installing" });
+  const installed = await steps.install();
 
   if (!installed.ok)
-    return report({
-      kind: "failed",
-      message: installed.error.message,
-      fix: installed.error.fix ?? null,
-    });
+    return report({ kind: "failed", message: installed.message, fix: installed.fix });
 
   report({ kind: "starting" });
-  const sessionId = await startAgent(place, SETUP_PROMPT);
+  const sessionId = await steps.start();
 
   report(
     sessionId === null
