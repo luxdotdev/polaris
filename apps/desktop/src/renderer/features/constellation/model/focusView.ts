@@ -49,12 +49,35 @@ const taskView = (taskId: string, input: FocusInput): FocusView => {
     : FocusView.Worker({ task, attempt, workerHost });
 };
 
-export const focusViewOf = (input: FocusInput): FocusView => {
-  const { focus } = input;
+/**
+ * The focus as it applies to the Constellation shown: null when it was set on another of this
+ * Lead's Constellations (it waits for that one). With none shown yet, it waits as it is.
+ */
+export const focusOnShown = (focus: Focus | null, shownId: string | null): Focus | null =>
+  focus === null || shownId === null || (focus.constellationId ?? shownId) === shownId
+    ? focus
+    : null;
 
-  // A focus set on another of this Lead's Constellations waits for that one to show.
-  if (focus === null || (focus.constellationId ?? input.shownId) !== input.shownId)
-    return FocusView.Lead();
+/** The row key (`task:B1`, `handover:3`) of the focus on the Constellation shown, else null. */
+export const focusedRowKey = (focus: Focus | null, shownId: string | null): string | null => {
+  const shown = focusOnShown(focus, shownId);
+
+  if (shown === null) return null;
+
+  return shown.kind === "task" ? `task:${shown.taskId}` : `handover:${shown.revision}`;
+};
+
+/** The Task focused on the Constellation shown, else null. */
+export const focusedTaskId = (focus: Focus | null, shownId: string | null): string | null => {
+  const shown = focusOnShown(focus, shownId);
+
+  return shown?.kind === "task" ? shown.taskId : null;
+};
+
+export const focusViewOf = (input: FocusInput): FocusView => {
+  const focus = focusOnShown(input.focus, input.shownId);
+
+  if (focus === null) return FocusView.Lead();
 
   if (focus.kind === "handover")
     return input.handover === null

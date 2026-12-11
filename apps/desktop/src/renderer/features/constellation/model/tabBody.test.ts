@@ -40,3 +40,61 @@ test("one row is current: the selection, else the focus; a different focus keeps
     }
   );
 });
+
+const rail = (card: boolean, nothingMatches: boolean, progress: boolean) =>
+  TabBody.Rail({ card, nothingMatches, progress });
+
+test.each<[string, Parameters<typeof tabBodyOf>[0], TabBody]>([
+  [
+    "running, nothing mapped",
+    { tasks: 0, proposals: 0, state: "running", filtering: false, rows: 0 },
+    TabBody.NoTasks(),
+  ],
+  [
+    "paused, nothing mapped",
+    { tasks: 0, proposals: 0, state: "paused", filtering: true, rows: 0 },
+    TabBody.NoTasks(),
+  ],
+  [
+    "running, only proposals",
+    { tasks: 0, proposals: 2, state: "running", filtering: false, rows: 2 },
+    rail(false, false, false),
+  ],
+  [
+    "completed, nothing mapped",
+    { tasks: 0, proposals: 0, state: "completed", filtering: false, rows: 0 },
+    rail(true, false, false),
+  ],
+  [
+    "archived with Tasks",
+    { tasks: 3, proposals: 0, state: "archived", filtering: false, rows: 3 },
+    rail(true, false, true),
+  ],
+  [
+    "running, a filter hiding every row",
+    { tasks: 3, proposals: 0, state: "running", filtering: true, rows: 0 },
+    rail(false, true, true),
+  ],
+  [
+    "running, a filter showing rows",
+    { tasks: 3, proposals: 0, state: "running", filtering: true, rows: 2 },
+    rail(false, false, true),
+  ],
+  [
+    "running, no filter, all folded",
+    { tasks: 3, proposals: 0, state: "running", filtering: false, rows: 0 },
+    rail(false, false, true),
+  ],
+])("%s (02-6)", (_, input, body) => {
+  expect(tabBodyOf(input)).toEqual(body);
+});
+
+test.each([
+  [null, null, { current: null, focused: null }],
+  [null, "task:B1", { current: "task:B1", focused: null }],
+  ["task:A1", null, { current: "task:A1", focused: null }],
+  ["task:B1", "task:B1", { current: "task:B1", focused: null }],
+  ["task:A1", "task:B1", { current: "task:A1", focused: "task:B1" }],
+] as const)("selected %p, focused %p: the marks (02-6)", (selected, focused, marks) => {
+  expect(railMarks(selected, focused)).toEqual(marks);
+});

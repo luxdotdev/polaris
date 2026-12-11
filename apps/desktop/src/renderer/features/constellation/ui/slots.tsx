@@ -45,7 +45,7 @@ import {
 import { DigestCard } from "./cards.tsx";
 import { ConstellationTab } from "./ConstellationTab.tsx";
 import { FocusOn, useLeadFocusView, useWorkerChrome } from "./focus.tsx";
-import { FocusView } from "../model/focusView.ts";
+import { FocusView, focusedTaskId } from "../model/focusView.ts";
 import { LeadQuestions } from "./questions.tsx";
 import { LogbookTab } from "./logbook/LogbookTab.tsx";
 import { MessageLeadDialog } from "./MessageLead.tsx";
@@ -248,7 +248,7 @@ const MessageLeadAction = ({
       </Button>
     ) : null;
 
-  return ui.focus?.kind === "task" ? (
+  return focusedTaskId(ui.focus, record.constellation.id) !== null ? (
     <Button
       variant="secondary"
       onClick={() => {

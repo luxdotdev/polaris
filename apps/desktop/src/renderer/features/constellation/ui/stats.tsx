@@ -33,9 +33,11 @@ import { useState } from "react";
 /** The wells' place while there are no stats to show: reading, or why they couldn't be read. */
 const Waiting = ({ view }: { readonly view: StatsView }) => (
   <p className="text-body text-text-subtle py-6 text-center">
-    {StatsView.$is("Failed")(view)
-      ? `Couldn't read stats: ${view.error.message}`
-      : "Reading the constellation's history…"}
+    {StatsView.$match(view, {
+      Reading: () => "Reading the constellation's history…",
+      Ready: () => "Reading the constellation's history…",
+      Failed: ({ error }) => `Couldn't read stats: ${error.message}`,
+    })}
   </p>
 );
 

@@ -35,11 +35,17 @@ import { WorkerFocus } from "./focus.tsx";
 import { ConstellationMessage, ConstellationOutput } from "./slots.tsx";
 import { draftAbout, draftKey, leadKey, leadUi, patchLeadUi } from "../state.ts";
 import { showLeadTab } from "../leadTab.ts";
-import { installConstellationClient, type MessageInput, type Outcome } from "../client.ts";
+import {
+  installConstellationClient,
+  ipcConstellationClient,
+  type MessageInput,
+  type Outcome,
+} from "../client.ts";
 
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  installConstellationClient(ipcConstellationClient);
 });
 
 const NAVIGATOR = SessionId.make("navigator");
@@ -79,6 +85,9 @@ const mount = (viewer: SessionId, record: ConstellationRecord, extra: ReactNode 
   hosts += 1;
   const hostKey = `navigator-host-${hosts}`;
   const bridge = installFakeBridge();
+
+  // The completion card's stats stay Reading: an answer landing after the test is outside act.
+  bridge.answer("constellation.stats", () => new Promise(() => undefined));
   const lead = agentSession(LEAD, Starter.cases.AgentSession.make({ sessionId: NAVIGATOR }));
 
   const snapshot = SessionStreamItem.cases.Snapshot.make({
@@ -520,6 +529,37 @@ describe("the Logbook tab on a selected Task (02-1)", () => {
     expect(screen.queryByText(/Couldn't read the logbook/)).toBeNull();
     expect(screen.getByLabelText("Note on B1")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Read again" })).not.toBeNull();
+    expect(screen.getByText("The logbook stopped updating: Stream closed")).not.toBeNull();
+  });
+
+  test("a feed that fails before any page says why, with Read again and no note field", () => {
+    const { screen, bridge } = onB1(true);
+    const [feed] = bridge.feeds("constellation.logbook");
+
+    act(() => feed?.listener.end?.({ code: "Unknown", message: "Stream closed" }));
+
+    expect(screen.getByText("Couldn't read the logbook. Stream closed")).not.toBeNull();
+    expect(screen.queryByLabelText("Note on B1")).toBeNull();
+    expect(screen.getByRole("button", { name: "Read again" })).not.toBeNull();
+  });
+
+  test("B1, B2, then B1 again: a late end from the first feed leaves the live one alone", () => {
+    const { screen, bridge, hostKey } = onB1(true);
+
+    const select = (taskId: string) =>
+      act(() => patchLeadUi(leadKey(hostKey, LEAD), () => ({ selected: `task:${taskId}` })));
+
+    select("B2");
+    select("B1");
+    const [first, , live] = bridge.feeds("constellation.logbook");
+
+    act(() => first?.listener.end?.({ code: "Unknown", message: "Stream closed" }));
+    expect(screen.queryByText(/Couldn't read the logbook/)).toBeNull();
+
+    // SAFETY: `page` has every field of a LogbookPage, as plain data.
+    act(() => live?.listener.items([page as never]));
+    expect(screen.getByLabelText("Note on B1")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
   });
 });
 

@@ -25,3 +25,29 @@ test("stats once read stay on show through a refresh and a failure; Waiting only
     );
   });
 });
+
+test.each<[string, Parameters<typeof statsViewOf>[0], StatsView]>([
+  ["nothing yet", { value: Option.none(), end: Option.none() }, StatsView.Reading()],
+  [
+    "a failure before any",
+    { value: Option.none(), end: Option.some(Option.some(ERROR)) },
+    StatsView.Failed({ error: ERROR, last: null }),
+  ],
+  [
+    "a failure after some",
+    { value: Option.some(STATS), end: Option.some(Option.some(ERROR)) },
+    StatsView.Failed({ error: ERROR, last: STATS }),
+  ],
+  [
+    "a refresh in flight",
+    { value: Option.some(STATS), end: Option.none() },
+    StatsView.Ready({ view: STATS, refreshing: true }),
+  ],
+  [
+    "an answer",
+    { value: Option.some(STATS), end: Option.some(Option.none()) },
+    StatsView.Ready({ view: STATS, refreshing: false }),
+  ],
+])("%s: the view carries the stats and the failure as they were (02-9)", (_, feed, expected) => {
+  expect(statsViewOf(feed)).toEqual(expected);
+});

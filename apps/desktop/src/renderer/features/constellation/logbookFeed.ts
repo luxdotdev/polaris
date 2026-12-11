@@ -76,31 +76,37 @@ export const useLogbook = (
   );
 
   const current = askFor(state, input, OPTIONS);
+
+  // Commit a new ask at once, so a later one (B1, B2, then B1 again) is past it, never the same.
+  if (current !== state) setState(current);
   const { attempt } = current.ask;
 
   useEffect(() => {
     if (reach !== "live") return;
     const ask = { input: { hostKey, constellationId, taskId, epoch }, attempt };
     let log = emptyLog;
+    let live = true;
 
-    // A reply counts only for this ask: once another Task or a Read again asks, it changes nothing.
-    const step = (next: (feed: LogbookFeed) => LogbookFeed) =>
-      setState((s) => {
-        const at = askFor(s, ask.input, OPTIONS);
-
-        return at.ask.attempt === ask.attempt ? askStep(at, ask, next) : s;
-      });
+    // A reply counts only while this subscription is open and its ask is the current one.
+    const step = (next: (feed: LogbookFeed) => LogbookFeed) => {
+      if (live) setState((s) => askStep(s, ask, next));
+    };
 
     const subscription =
       taskId === null ? { hostKey, constellationId } : { hostKey, constellationId, taskId };
 
-    return polaris().subscribe("constellation.logbook", subscription, {
+    const unsubscribe = polaris().subscribe("constellation.logbook", subscription, {
       items: (pages) => {
         log = pages.reduce(mergePage, log);
         step((f) => feedValue(f, log));
       },
       end: (error) => step((f) => feedEnd(f, error)),
     });
+
+    return () => {
+      live = false;
+      unsubscribe();
+    };
   }, [reach, attempt, hostKey, constellationId, taskId, epoch]);
 
   return {

@@ -5,13 +5,20 @@ import type { LoopAction } from "./view.ts";
 
 const STOPPED: ReadonlyArray<LoopAction> = ["raise-cap", "end"];
 
+/** An offer without End (a stop End isn't offered at): the confirm can never show on it. */
+const NO_END: ReadonlyArray<LoopAction> = ["raise-cap"];
+
+const OFFERS = { none: [], stopped: STOPPED, "no end": NO_END } as const;
+
 const domains = {
-  status: ["running", "exited", "capped", "unchecked", "ended"],
+  status: ["running", "capped"],
   round: [3, 4],
   earlier: [false, true],
   lead: [false, true],
   actions: [false, true],
+  offers: ["none", "stopped", "no end"],
   confirm: ["none", "this stop", "an earlier round", "another status", "another loop"],
+  aside: [null, "checked after C1"],
   note: [null, "Stopped at the cap"],
 } as const;
 
@@ -31,17 +38,16 @@ const confirmOf = (
 
 test("End's confirm shows exactly when End is offered at the stop it was asked on (02-7)", () => {
   forEveryCombination(domains, (input) => {
-    const stopped = input.status === "capped" || input.status === "unchecked";
-    const actions = stopped && !input.earlier ? STOPPED : [];
+    const offers = OFFERS[input.offers];
 
     const lines = loopLinesOf({
       view: {
         taskId: "L1",
         round: input.round,
         status: input.status,
-        actions,
+        actions: offers,
         earlier: input.earlier,
-        aside: "checked after C1",
+        aside: input.aside,
         note: input.note,
       },
       lead: input.lead,
@@ -49,15 +55,22 @@ test("End's confirm shows exactly when End is offered at the stop it was asked o
       confirm: confirmOf(input.confirm, input),
     });
 
-    const offered = input.lead && input.actions && actions.length > 0;
+    // Only the Lead, on a row with actions, at the current Round, is offered anything.
+    const offered = input.lead && input.actions && !input.earlier && offers.length > 0;
+    const confirming = offered && input.offers === "stopped" && input.confirm === "this stop";
 
-    expect(LoopLines.$is("ConfirmingEnd")(lines)).toBe(offered && input.confirm === "this stop");
-    expect(LoopLines.$is("Acting")(lines)).toBe(offered && input.confirm !== "this stop");
+    expect(LoopLines.$is("ConfirmingEnd")(lines)).toBe(confirming);
+    expect(LoopLines.$is("Acting")(lines)).toBe(offered && !confirming);
+    expect(LoopLines.$is("Reading")(lines)).toBe(!offered);
 
-    // An earlier Round always keeps its span note and the way back.
-    if (input.earlier)
-      expect(lines).toEqual(
-        LoopLines.Reading({ aside: "checked after C1", note: input.note, back: true })
-      );
+    // Each keeps the reading's aside or note it shows; an earlier Round keeps the way back.
+    expect(lines).toEqual(
+      LoopLines.$match(lines, {
+        Reading: () =>
+          LoopLines.Reading({ aside: input.aside, note: input.note, back: input.earlier }),
+        Acting: () => LoopLines.Acting({ actions: offers, note: input.note }),
+        ConfirmingEnd: () => LoopLines.ConfirmingEnd({ aside: input.aside }),
+      })
+    );
   });
 });
