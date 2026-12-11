@@ -8,7 +8,7 @@ import { type Connection, sessionKey } from "../../store/store.ts";
 import type { SessionModel } from "../../store/sessionModel.ts";
 import { composerMode, openQuestion } from "./model/intent.ts";
 import { nextQueued, nextTurnIndex, type Outgoing, settleOutbox } from "./model/outbox.ts";
-import { deliver } from "./outboxDeliver.ts";
+import { deliver, type Outbound } from "./outboxDeliver.ts";
 import { patchOutgoing, patchSessionUi, readSessionUi } from "./state.ts";
 
 export type OutboxConnection = Pick<Connection, "store" | "openSession">;
@@ -32,8 +32,24 @@ const takesTurn = (model: SessionModel, sessionId: SessionId) =>
     canSteer: false,
   }).kind === "send";
 
-/** Something the feed still has to show: a follow-up not yet started, or a steer not yet landed. */
-const onItsWay = (entry: Outgoing) => entry.status !== "failed";
+/**
+ * Something the feed still has to show: a follow-up not yet started, or a steer not yet landed.
+ * Never the follow-up held in the composer (`held`), which doesn't send.
+ */
+const onItsWay = (entry: Outgoing, held: string | null) =>
+  entry.status !== "failed" && !(entry.status === "waiting" && entry.id === held);
+
+const heldId = (uiKey: string) => {
+  const { recall } = readSessionUi(uiKey);
+
+  return recall?.kind === "outbox" ? recall.id : null;
+};
+
+const anyOnItsWay = (uiKey: string) => {
+  const held = heldId(uiKey);
+
+  return readSessionUi(uiKey).outbox.some((entry) => onItsWay(entry, held));
+};
 
 const step = (
   connection: OutboxConnection,
@@ -45,14 +61,12 @@ const step = (
   const model = connection.store.getState().sessions[sessionKey(hostKey, sessionId)];
 
   if (model === undefined) return;
-  const { outbox, recall } = readSessionUi(uiKey);
+  const { outbox } = readSessionUi(uiKey);
   const settled = settleOutbox(outbox, model.turns);
 
   if (settled !== outbox) patchSessionUi(uiKey, () => ({ outbox: settled }));
 
-  const next = takesTurn(model, sessionId)
-    ? nextQueued(settled, recall?.kind === "outbox" ? recall.id : null)
-    : null;
+  const next = takesTurn(model, sessionId) ? nextQueued(settled, heldId(uiKey)) : null;
 
   if (next === null) return;
 
@@ -82,10 +96,14 @@ const start = (
       // A step's own writes don't step again; the next feed change or kick does.
       if (running) return;
       running = true;
-      step(connection, hostKey, uiKey, sessionId, () => runners.get(uiKey)?.run());
-      running = false;
 
-      if (runner.views === 0 && !readSessionUi(uiKey).outbox.some(onItsWay)) runner.stop();
+      try {
+        step(connection, hostKey, uiKey, sessionId, () => runners.get(uiKey)?.run());
+      } finally {
+        running = false;
+      }
+
+      if (runner.views === 0 && !anyOnItsWay(uiKey)) runner.stop();
     },
     stop: () => {
       unsubscribe();
@@ -137,3 +155,23 @@ export const kickOutbox = (
   uiKey: string,
   sessionId: SessionId
 ) => runnerFor(connection, hostKey, uiKey, sessionId).run();
+
+/**
+ * Sends a steer, new or retried in place (same `id`): its answer steps the runner, so a steer
+ * refused or ended after the view went still settles and lets the feed go.
+ */
+export const sendSteer = (
+  connection: OutboxConnection,
+  hostKey: string,
+  uiKey: string,
+  sessionId: SessionId,
+  entry: Outbound
+) => {
+  runnerFor(connection, hostKey, uiKey, sessionId);
+  patchSessionUi(uiKey, (ui) => ({
+    outbox: ui.outbox.some((e) => e.id === entry.id)
+      ? ui.outbox.map((e) => (e.id === entry.id ? entry : e))
+      : [...ui.outbox, entry],
+  }));
+  deliver(hostKey, uiKey, entry, sessionId, () => runners.get(uiKey)?.run());
+};
