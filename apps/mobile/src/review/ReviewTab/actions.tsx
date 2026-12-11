@@ -5,7 +5,6 @@
 import { GitDiffSpec, harnessEntry, type RiskFinding, SessionId, TurnId } from "@polaris/protocol";
 import { mobileType, mobileWeight } from "@polaris/ui/tokens";
 import { Effect, Match } from "effect";
-import { useCallback, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { haptics } from "../../motion/index.ts";
 import type { LiveHost } from "../../runtime/hostConnection.ts";
@@ -16,9 +15,9 @@ import { AcceptChip, CriticalConfirmation, canAccept, useAcceptReview } from "..
 import { acceptCommand, askToFixCommand, flaggedCode } from "../actions.ts";
 import { type DiffFileInput, fileLines } from "../diffRows.ts";
 import { parsePatch } from "../patch.ts";
-import { reviewSlot } from "../submissions.ts";
+import { firstFailure, reviewSlot } from "../submissions.ts";
 import { useReviewSubmissions } from "../useSubmissions.ts";
-import { openCriticals, type QueueItem, queueAcceptState } from "./queue.ts";
+import { openCriticals, type QueueItem, queueAcceptLabel, queueAcceptState } from "./queue.ts";
 
 /** MX-K's outline edge, the same in both themes. */
 const EDGE = "#ffffff1f";
@@ -36,24 +35,26 @@ const useQueueSubmit = (item: QueueItem) => {
 export const QueueAccept = ({ item }: { readonly item: QueueItem }) => {
   const styles = useStyles();
   const { submissions } = useQueueSubmit(item);
-  const [notice, setNotice] = useState<string | null>(null);
   const sessionId = item.row.session.id;
   const turnId = item.turn?.turnId ?? null;
   const slot = turnId === null ? null : reviewSlot.accept(sessionId, turnId);
-  const sending = slot !== null && submissions.state(slot)?.kind === "sending";
-  const state = queueAcceptState(item, sending);
+
+  const state = queueAcceptState(
+    item,
+    slot === null ? null : (submissions.state(slot)?.kind ?? null)
+  );
+
+  const sending = state.kind === "sending";
   const critical = openCriticals(item);
 
-  const onAccept = useCallback(() => {
+  const { submit } = submissions;
+
+  const onAccept = () => {
     if (slot === null || turnId === null) return;
-    setNotice(null);
-    void submissions
-      .submit(slot, "", () => acceptCommand(sessionId, turnId))
-      .then((failure) => {
-        if (failure === null) haptics.approve();
-        else setNotice(failure);
-      });
-  }, [slot, turnId, sessionId, submissions]);
+    void submit(slot, "", () => acceptCommand(sessionId, turnId)).then((failure) => {
+      if (failure === null) haptics.approve();
+    });
+  };
 
   const review = useAcceptReview({
     scope: item.row.key,
@@ -64,7 +65,14 @@ export const QueueAccept = ({ item }: { readonly item: QueueItem }) => {
 
   const asks = useAskToFix(item);
   const enabled = canAccept(state);
-  const shown = notice ?? asks.notice;
+
+  // Each failure stays with its slot until that action goes again, whichever well shows it.
+  const shown = firstFailure(submissions.state, [
+    ...(slot === null ? [] : [slot]),
+    ...item.findings.flatMap((f) =>
+      f.severity === "critical" && f.status === "open" ? [reviewSlot.fix(sessionId, f.id)] : []
+    ),
+  ]);
 
   return (
     <View style={styles.acceptWrap}>
@@ -82,7 +90,7 @@ export const QueueAccept = ({ item }: { readonly item: QueueItem }) => {
       >
         <AcceptChip count={critical} />
         <Text maxFontSizeMultiplier={CHROME_TEXT_SCALE} style={styles.label}>
-          {sending ? "Accepting…" : "Accept"}
+          {queueAcceptLabel(state)}
         </Text>
       </Pressable>
       {shown === null ? null : (
@@ -133,16 +141,20 @@ const findingLines = (live: LiveHost, cwd: string, item: QueueItem, finding: Ris
 /** Sends "Ask {harness} to fix" for a finding: a feedback Turn quoting its lines. */
 const useAskToFix = (item: QueueItem) => {
   const { live, submissions } = useQueueSubmit(item);
-  const [notice, setNotice] = useState<string | null>(null);
   const { session } = item.row;
 
   const ask = (finding: RiskFinding) => {
-    if (live === null) return setNotice("The host isn't connected");
     const slot = reviewSlot.fix(session.id, finding.id);
-    setNotice(null);
-    void Effect.runPromise(findingLines(live, session.cwd, item, finding))
-      .then((lines) => {
-        const code = flaggedCode(finding, lines);
+
+    // Offline the slot still records why, with no lines to quote.
+    const lines =
+      live === null
+        ? Promise.resolve([])
+        : Effect.runPromise(findingLines(live, session.cwd, item, finding));
+
+    void lines
+      .then((read) => {
+        const code = flaggedCode(finding, read);
 
         return submissions.submit(slot, code, (commentId) =>
           askToFixCommand(session.id, finding, code, commentId)
@@ -150,14 +162,18 @@ const useAskToFix = (item: QueueItem) => {
       })
       .then((failure) => {
         if (failure === null) haptics.send();
-        else setNotice(failure);
       });
   };
 
-  const state = (finding: RiskFinding) =>
-    submissions.state(reviewSlot.fix(session.id, finding.id))?.kind ?? null;
+  const slotOf = (finding: RiskFinding) =>
+    submissions.state(reviewSlot.fix(session.id, finding.id));
 
-  return { ask, state, notice };
+  const state = (finding: RiskFinding) => slotOf(finding)?.kind ?? null;
+
+  const failure = (finding: RiskFinding) =>
+    firstFailure(submissions.state, [reviewSlot.fix(session.id, finding.id)]);
+
+  return { ask, state, failure };
 };
 
 /** "Ask Claude Code to fix" on the hero's top finding. */
@@ -169,8 +185,9 @@ export const AskToFix = ({
   readonly finding: RiskFinding;
 }) => {
   const styles = useStyles();
-  const { ask, state: stateOf, notice } = useAskToFix(item);
+  const { ask, state: stateOf, failure } = useAskToFix(item);
   const state = stateOf(finding);
+  const notice = failure(finding);
   const harness = harnessName(item);
 
   const label = Match.value(state).pipe(
