@@ -4,57 +4,42 @@
  * that process; its refusal shows here as it says it, never as success. It waits for Connected
  * and says what it stops (rule/remote-is-normal, rule/destructive-names-object).
  */
-import type { TraceDetail } from "@polaris/protocol";
 import { Predicate } from "effect";
 import { useConnectionOf, useTrace, useTraces } from "../../data/hooks.tsx";
 import { useProfilesApi } from "../../data/profiles.tsx";
 import { useOpenTrace } from "../../model/openTrace.ts";
-import { restartTarget } from "../../model/profile/restart.ts";
+import type { RestartTarget } from "../../model/profile/restart.ts";
 import { startRestart, useRestart } from "../../model/profile/restarts.ts";
 import { selectProfile } from "../../model/profile/store.ts";
 import type { TracesSessionKey } from "../../model/session.ts";
 import { AttachButton } from "./AttachButton.tsx";
 import { profileActionsViewOf, resetAttach, useAttach } from "./attach.ts";
+import { type TargetRead, targetReadOf } from "./listView.ts";
 
 const NEWEST = { limit: 1 } as const;
 
 /** The open trace as the waterfall loaded it, else the newest one, read only for its processes. */
-const useTargetTrace = (at: TracesSessionKey, traceId: string | null): TraceDetail | null => {
+export const useTargetRead = (at: TracesSessionKey, traceId: string | null): TargetRead => {
   const open = useOpenTrace(at, traceId);
   const newest = useTraces(at, NEWEST);
 
   const newestId =
     open === null && newest.status === "ready" ? (newest.value.traces[0]?.id ?? null) : null;
 
-  const loaded = useTrace(at, newestId);
-
-  if (open !== null) return open;
-
-  return loaded.status === "ready" ? loaded.value : null;
+  return targetReadOf(open, newest, useTrace(at, newestId));
 };
 
 export const RestartButton = ({
   at,
-  traceId,
-  recorded,
+  target,
 }: {
   readonly at: TracesSessionKey;
-  readonly traceId: string | null;
-  /** A recording is listed or open, so a missing target needs no explaining. */
-  readonly recorded: boolean;
+  readonly target: RestartTarget;
 }) => {
   const api = useProfilesApi();
-  const target = restartTarget(useTargetTrace(at, traceId));
   const state = useRestart(at, target);
   const attach = useAttach(at, target);
   const { connected } = useConnectionOf(at.hostKey);
-
-  if (target === null)
-    return recorded ? null : (
-      <p className="text-caption text-text-subtle px-2 py-1" data-testid="profiles-no-target">
-        Restart with profiling needs a trace from the running service
-      </p>
-    );
 
   const view = profileActionsViewOf({
     attach: attach?.value ?? "idle",

@@ -15,6 +15,7 @@ import { AppProvider } from "../../../../shell/hooks.ts";
 import type { AppState } from "../../../../store/store.ts";
 import { DataLayer } from "../../../data/data/hooks.tsx";
 import { fixtureDataApi } from "../../../data/preview/fixtureApi.ts";
+import type { TracesApi } from "../../data/api.ts";
 import { TracesLayer } from "../../data/hooks.tsx";
 import { ProfilesLayer } from "../../data/profiles.tsx";
 import type { ProfileSnapshots, ProfilesApi } from "../../data/profilesApi.ts";
@@ -108,10 +109,15 @@ export const mountProfiles = ({
   profiles = fixtureProfilesApi({ owned: [LEDGER_PID] }),
   shown = host,
   scene = "traces",
+  traces = fixtureTracesApi(scene),
+  open = BIG_TRACE.id,
 }: {
   readonly profiles?: ProfilesApi;
   readonly shown?: HostView;
   readonly scene?: TracesScene;
+  readonly traces?: TracesApi;
+  /** The trace open at mount; null opens none. */
+  readonly open?: string | null;
 } = {}) => {
   const store = createStore<AppState>(() => ({ ...fixtureAppState(shown), density: "calm" }));
   const navigation = createNavigation({ app: store, storage: null });
@@ -124,7 +130,7 @@ export const mountProfiles = ({
   // The per-session stores outlive a test.
   resetRestarts();
   selectProfile(AT, null);
-  selectTrace(AT, BIG_TRACE.id);
+  selectTrace(AT, open);
 
   render(
     <AppProvider
@@ -141,7 +147,7 @@ export const mountProfiles = ({
     >
       <TooltipProvider>
         <DataLayer api={fixtureDataApi()}>
-          <TracesLayer api={fixtureTracesApi(scene)}>
+          <TracesLayer api={traces}>
             <ProfilesLayer api={profiles}>
               <Slots at={AT} />
             </ProfilesLayer>

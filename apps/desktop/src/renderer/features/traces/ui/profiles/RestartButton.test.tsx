@@ -85,7 +85,7 @@ test("without a trace to restart, the sidebar explains why only until a recordin
   await openProfilesTab();
 
   expect((await screen.findByTestId("profiles-no-target")).textContent).toBe(
-    "Restart with profiling needs a trace from the running service"
+    "No profiles yet. Restart with profiling needs a trace from the running service"
   );
 
   cleanup();
