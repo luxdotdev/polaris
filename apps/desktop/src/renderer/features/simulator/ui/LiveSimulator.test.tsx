@@ -24,8 +24,16 @@ const Pane = () => {
   const [restarting, setRestarting] = useState(false);
   const stream = useRef<SimulatorStreamHandle>(null);
 
+  const restart = () => {
+    setRestarting(true);
+    setEpoch((e) => e + 1);
+  };
+
   return (
     <TooltipProvider>
+      <button type="button" onClick={restart}>
+        Restart from the toolbar
+      </button>
       <LiveSimulator
         hostKey="host-a"
         sessionId={SessionId.make("session-a")}
@@ -34,10 +42,7 @@ const Pane = () => {
         device={device}
         epoch={epoch}
         restarting={restarting}
-        onRestart={() => {
-          setRestarting(true);
-          setEpoch((e) => e + 1);
-        }}
+        onRestart={restart}
         onLive={() => undefined}
         onAttached={() => setRestarting(false)}
         streamRef={stream}
@@ -87,7 +92,65 @@ test("Restart brings a failed stream back: the pane leaves Failed and streams ag
   fireEvent.click(screen.getByRole("button", { name: "Restart" }));
   attachAt(1, 41_001, "token-b");
 
-  expect(screen.queryByTestId("simulator-failed")).toBeNull();
-  expect(screen.getByTestId("simulator-live")).not.toBeNull();
+  expect(screen.queryByTestId("simulator-failed") === null).toBe(true);
+  expect(screen.queryByTestId("simulator-live") === null).toBe(false);
   expect(bridge.feeds("simulator.socket").at(-1)!.input.port).toBe(41_001);
+});
+
+const shown = (testId: string) => screen.queryByTestId(testId) !== null;
+
+const sockets = () => bridge.feeds("simulator.socket").map((feed) => feed.input.port);
+
+const failAt = (port: number, token: string) => {
+  attachAt(0, port, token);
+
+  for (let drop = 0; drop < 6; drop++) dropSocket();
+  expect(shown("simulator-failed")).toBe(true);
+};
+
+test("Restart from Failed shows Starting alone and opens nothing on the old hub until it's back (14-9)", () => {
+  render(<Pane />);
+  failAt(41_000, "token-a");
+  const before = sockets().length;
+
+  fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+
+  expect([shown("simulator-reconnecting"), shown("simulator-live")]).toEqual([false, false]);
+  expect(screen.queryByText("Starting Simulators on Studio") === null).toBe(false);
+  expect(sockets().length).toBe(before);
+
+  attachAt(1, 41_001, "token-b");
+
+  expect(sockets().slice(before)).toEqual([41_001]);
+  expect([shown("simulator-reconnecting"), shown("simulator-failed")]).toEqual([false, false]);
+});
+
+test("the old stream failing during a restart never sticks: the new hub streams (14-9)", () => {
+  render(<Pane />);
+  attachAt(0, 41_000, "token-a");
+
+  fireEvent.click(screen.getByRole("button", { name: "Restart from the toolbar" }));
+
+  for (let drop = 0; drop < 6; drop++) dropSocket();
+
+  expect(shown("simulator-failed")).toBe(false);
+
+  attachAt(1, 41_001, "token-b");
+
+  expect([shown("simulator-failed"), shown("simulator-live")]).toEqual([false, true]);
+  expect(sockets().at(-1)).toBe(41_001);
+});
+
+test("a failed stream leaves Failed when the attach comes back on a new hub by itself (14-9)", () => {
+  render(<Pane />);
+  failAt(41_000, "token-a");
+
+  act(() => {
+    bridge.feeds("simulator.attach")[0]!.listener.end?.(null);
+    jest.advanceTimersByTime(1_000);
+  });
+  attachAt(1, 41_002, "token-c");
+
+  expect([shown("simulator-failed"), shown("simulator-live")]).toEqual([false, true]);
+  expect(sockets().at(-1)).toBe(41_002);
 });

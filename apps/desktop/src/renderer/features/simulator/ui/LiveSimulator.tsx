@@ -7,7 +7,14 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import { polaris } from "../../bridge.ts";
 import { SimulatorStream, type SimulatorStreamHandle } from "../SimulatorStream.tsx";
 import { bridgeTransport } from "../transport.ts";
-import { type Attach, liveViewOf, LiveView, type Reported, statusAt } from "./liveView.ts";
+import {
+  type Attach,
+  liveViewOf,
+  LiveView,
+  Overlay,
+  type Reported,
+  statusFor,
+} from "./liveView.ts";
 import { EmptyBezel, Failed, Spinner } from "./states.tsx";
 
 /** The bezel's width around a live frame. */
@@ -31,7 +38,7 @@ const useAttach = (hostKey: string, sessionId: SessionId, id: string, epoch: num
             const last = items.at(-1);
 
             if (last !== undefined)
-              setAttach({ kind: "attached", port: last.port, token: last.token });
+              setAttach({ kind: "attached", epoch, port: last.port, token: last.token });
           },
           end: (error) => {
             if (disposed) return;
@@ -107,19 +114,19 @@ export const LiveSimulator = ({
 }: LiveSimulatorProps) => {
   const attach = useAttach(hostKey, sessionId, device.id, epoch);
   const [reported, setReported] = useState<Reported | null>(null);
-  const status = statusAt(reported, epoch);
+  const status = statusFor(reported, attach);
   const transport = useState(() => bridgeTransport(hostKey, local))[0];
-  const port = attach.kind === "attached" ? attach.port : null;
-  const token = attach.kind === "attached" ? attach.token : null;
+  const hub = attach.kind === "attached" ? attach : null;
+  const [hubEpoch, port, token] = [hub?.epoch, hub?.port, hub?.token];
 
   const report = useRef({ onAttached, onLive });
 
   report.current = { onAttached, onLive };
 
-  // A new port or token is a fresh Attached: the end of a restart.
+  // A new hub is a fresh Attached: the end of a restart.
   useEffect(() => {
-    if (port !== null) report.current.onAttached();
-  }, [port, token]);
+    if (port !== undefined) report.current.onAttached();
+  }, [hubEpoch, port, token]);
 
   const live = status?.phase === "live" && !restarting;
 
@@ -128,15 +135,7 @@ export const LiveSimulator = ({
   }, [live]);
   useEffect(() => () => report.current.onLive(false), []);
 
-  const painted = status?.screen != null;
-
-  const view = liveViewOf({
-    attach,
-    phase: status?.phase ?? null,
-    detail: status?.detail ?? null,
-    painted,
-    restarting,
-  });
+  const view = liveViewOf({ attach, epoch, status, restarting });
 
   return LiveView.$match(view, {
     Failed: ({ detail }) => (
@@ -149,20 +148,16 @@ export const LiveSimulator = ({
         fact={`Then connecting to ${device.name}`}
       />
     ),
-    Streaming: ({ port: hubPort, token: hubToken, reconnecting }) => (
-      <Streaming
-        reconnecting={reconnecting}
-        painted={painted}
-        device={device}
-        hostLabel={hostLabel}
-      >
+    Streaming: ({ hub: on, overlay }) => (
+      <Streaming overlay={overlay} device={device} hostLabel={hostLabel}>
         <SimulatorStream
+          key={`${on.epoch}:${on.port}:${on.token}`}
           ref={streamRef}
-          target={{ port: hubPort, token: hubToken, id: device.id, platform: device.platform }}
+          target={{ port: on.port, token: on.token, id: device.id, platform: device.platform }}
           transport={transport}
           label={device.name}
           bezel={BEZEL}
-          onStatus={(next) => setReported({ epoch, status: next })}
+          onStatus={(next) => setReported({ hub: on, status: next })}
         />
       </Streaming>
     ),
@@ -170,23 +165,21 @@ export const LiveSimulator = ({
 };
 
 const Streaming = ({
-  reconnecting,
-  painted,
+  overlay,
   device,
   hostLabel,
   children,
 }: {
-  readonly reconnecting: boolean;
-  readonly painted: boolean;
+  readonly overlay: Overlay;
   readonly device: Simulator;
   readonly hostLabel: string;
   readonly children: ReactNode;
-}) => (
-  <div className="relative flex min-h-0 flex-1 flex-col" data-testid="simulator-live">
-    {reconnecting ? <Reconnecting device={device.name} /> : null}
-    <div className="relative min-h-0 flex-1 p-4">
-      <div className={reconnecting ? "h-full w-full opacity-45" : "h-full w-full"}>{children}</div>
-      {painted ? null : (
+}) => {
+  const { strip, cover } = Overlay.$match(overlay, {
+    None: () => ({ strip: null, cover: null }),
+    Connecting: () => ({
+      strip: null,
+      cover: (
         <div className="absolute inset-0 flex">
           <EmptyBezel
             busy
@@ -194,7 +187,20 @@ const Streaming = ({
             fact={`${device.osVersion} · ${hostLabel}`}
           />
         </div>
-      )}
+      ),
+    }),
+    Reconnecting: () => ({ strip: <Reconnecting device={device.name} />, cover: null }),
+  });
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col" data-testid="simulator-live">
+      {strip}
+      <div className="relative min-h-0 flex-1 p-4">
+        <div className={strip === null ? "h-full w-full" : "h-full w-full opacity-45"}>
+          {children}
+        </div>
+        {cover}
+      </div>
     </div>
-  </div>
-);
+  );
+};
