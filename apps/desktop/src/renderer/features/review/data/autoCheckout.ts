@@ -6,14 +6,21 @@
  */
 import type { ReviewCheckoutId, ReviewSubject, WorkspaceId } from "@polaris/protocol";
 import { Data } from "effect";
+import { useEffect } from "react";
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
 import type { OpenPull } from "../../../../shared/api.ts";
 import type { PullDetailView } from "../../../../shared/github.ts";
 import { Commands } from "../../../commands.ts";
 import { send } from "../../session/dispatch.ts";
 import { rememberHost, repoName } from "../checkout/store.ts";
+import type { CheckoutAsk } from "../model/checkoutView.ts";
 import type { CheckoutPlace } from "./source.ts";
 
-const asked = new Set<string>();
+/** Each pull request `checkOutOnce` asked for in this launch, by `askedKey`. */
+export const askStore = createStore<Readonly<Record<string, CheckoutAsk>>>(() => ({}));
+
+const NOT_ASKED: CheckoutAsk = { kind: "none" };
 
 const Subjects = Data.taggedEnum<ReviewSubject>();
 
@@ -50,18 +57,32 @@ export const openCheckout = (place: CheckoutPlace, pull: OpenPull, detail: PullD
 const askedKey = (pull: OpenPull) =>
   `${pull.repo.owner}/${pull.repo.name}#${pull.number}`.toLowerCase();
 
-/** `checkOutOnce` already asked for this pull request in this launch. */
-export const askedBefore = (pull: OpenPull) => asked.has(askedKey(pull));
+const setAsk = (key: string, ask: CheckoutAsk) => askStore.setState({ [key]: ask });
+
+/** What `checkOutOnce` asked for this pull request and how far the Host got (reactive). */
+export const useCheckoutAsk = (pull: OpenPull) =>
+  useStore(askStore, (s) => s[askedKey(pull)] ?? NOT_ASKED);
+
+/** The Host showed a checkout of the pull request: from now on, none means it was removed. */
+export const useHostAnswered = (pull: OpenPull, answered: boolean) => {
+  useEffect(() => {
+    const key = askedKey(pull);
+
+    if (answered && askStore.getState()[key]?.kind === "sent") setAsk(key, { kind: "seen" });
+  }, [answered, pull]);
+};
 
 /** Checks the pull request out once per launch; false when it already asked. */
 export const checkOutOnce = (place: CheckoutPlace, pull: OpenPull, detail: PullDetailView) => {
   const key = askedKey(pull);
 
-  if (asked.has(key)) return false;
+  if (askStore.getState()[key] !== undefined) return false;
 
-  asked.add(key);
+  setAsk(key, { kind: "sent", hostKey: place.hostKey });
   rememberHost(repoName(pull.repo), place.hostKey);
-  void openCheckout(place, pull, detail);
+  void openCheckout(place, pull, detail).then((ok) => {
+    if (!ok && askStore.getState()[key]?.kind === "sent") setAsk(key, { kind: "refused" });
+  });
 
   return true;
 };

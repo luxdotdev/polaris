@@ -13,6 +13,7 @@ import { type FakeBridge, installFakeBridge } from "../../../../test/bridge.test
 import { pullDetail } from "../../../../test/github.testing.ts";
 import { standInBridge } from "../../../bridge.ts";
 import { refreshPullDetail } from "../../data/pullDetail.ts";
+import { openReveals, revealInDiff, reveals } from "../../model/reveal.ts";
 import { setTab, type TabId } from "../model/tabs.ts";
 import { CentrePane } from "./CentrePane.tsx";
 
@@ -70,6 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   standInBridge(null);
+  reveals.clear();
 });
 
 const failFirstLoad = async () => {
@@ -98,4 +100,87 @@ test("Try again reads the pull request and shows it", async () => {
 
   expect(screen.queryByText("Couldn’t read the pull request")).toBeNull();
   expect(bridge.sent("github.pull.detail").at(-1)).toMatchObject({ refresh: true });
+});
+
+const person = { login: "mchen", bot: false, avatarUrl: "" };
+
+const comment = (id: string, at: string) => ({
+  kind: "comment" as const,
+  id,
+  at,
+  url: "",
+  author: person,
+  body: "Looks close",
+});
+
+const commit = (oid: string) => ({
+  oid,
+  headline: `Commit ${oid}`,
+  body: "",
+  author: person,
+  at: "2026-10-01T00:00:00.000Z",
+  checks: null,
+});
+
+const loadDetail = async () => {
+  const detail = pullDetail({
+    id: pull.pullId ?? "",
+    number: pull.number,
+    timeline: [
+      comment("c1", "2026-10-01T00:00:00.000Z"),
+      comment("c2", "2026-10-03T00:00:00.000Z"),
+    ],
+    commitList: [commit("a1"), commit("b2"), commit("c3")],
+    viewerLastReview: { at: "2026-10-02T00:00:00.000Z", commitOid: "a1" },
+  });
+
+  bridge.answerOk("github.pull.detail", detail);
+  await act(() => refreshPullDetail(pull, false));
+};
+
+const tabText = (tab: TabId) => screen.getByTestId(`review-tab-${tab}`).textContent;
+
+test("the tabs keep their counts and what's new when Changes is shown", async () => {
+  mount();
+  await loadDetail();
+
+  const before = tabs.map(tabText);
+
+  expect(tabText("commits")).toContain("3");
+  expect(tabText("conversation")).toContain("1 new");
+
+  act(() => setTab(subjectKey(), "changes"));
+
+  expect(screen.getByTestId("review-centre").dataset.tab).toBe("changes");
+  expect(tabs.map(tabText)).toEqual(before);
+});
+
+test.each(tabs)(
+  "while reading and after a failure, %s's panel is the one its tab controls",
+  async (tab) => {
+    setTab(subjectKey(), tab);
+    mount();
+
+    const controlled = () => screen.getByTestId(`review-tab-${tab}`).getAttribute("aria-controls");
+
+    const panel = () =>
+      screen
+        .getByText(/Reading the pull request…|Couldn’t read the pull request/)
+        .closest("[role=tabpanel]");
+
+    expect(panel()?.id).toBe(controlled() ?? "");
+    await failFirstLoad();
+    expect(panel()?.id).toBe(controlled() ?? "");
+    expect(panel()?.getAttribute("aria-labelledby")).toBe(`review-tab-${tab}`);
+  }
+);
+
+test("revealing a place in the diff shows Changes", () => {
+  mount();
+  const close = openReveals(subjectKey());
+
+  act(() => revealInDiff("src/serve.ts", 4));
+
+  expect(screen.getByTestId("review-centre").dataset.tab).toBe("changes");
+  close();
 });

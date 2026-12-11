@@ -11,7 +11,7 @@ import type { PullSubject } from "../../../routes/review.ts";
 import { useApp } from "../../../shell/hooks.ts";
 import { usePlaces } from "../checkout/useCheckout.ts";
 import { repoName, useCheckoutMemory } from "../checkout/store.ts";
-import { askedBefore, checkOutOnce } from "../data/autoCheckout.ts";
+import { checkOutOnce, useCheckoutAsk, useHostAnswered } from "../data/autoCheckout.ts";
 import { type PullDetail, usePullDetail } from "../data/pullDetail.ts";
 import { pullSource, scopeSource } from "../data/source.ts";
 import { checkoutInputOf, CheckoutView, checkoutViewOf } from "../model/checkoutView.ts";
@@ -71,6 +71,7 @@ const placeholderOf = (
         Match.when("merged", () => `This pull request is merged. ${removedFact}`),
         Match.when("closed", () => `This pull request is closed. ${removedFact}`),
         Match.when("removed", () => `Its review checkout was removed. ${removedFact}`),
+        Match.when("refused", () => `Its host couldn’t check it out. ${removedFact}`),
         Match.exhaustive
       ),
     }),
@@ -97,6 +98,9 @@ export const PullReview = ({ subject }: { readonly subject: PullSubject }) => {
   const ready = state.kind === "ready" ? state.source : null;
   const diff = useReviewDiff(ready === null || scope === null ? ready : scopeSource(ready, scope));
   const loaded = detail.kind === "ok" ? detail.detail : null;
+  const ask = useCheckoutAsk(pull);
+
+  useHostAnswered(pull, state.kind === "ready" || state.wait.kind !== "none");
 
   const connected = (key: string) =>
     hosts.some((h) => h.key === key && h.status.state === "connected");
@@ -110,7 +114,7 @@ export const PullReview = ({ subject }: { readonly subject: PullSubject }) => {
             places,
             lastHost,
             connected,
-            alreadyAsked: askedBefore(pull),
+            ask,
           })
         )
       : null;

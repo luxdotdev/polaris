@@ -25,7 +25,7 @@ import {
 } from "../model/viewed.ts";
 import type { Plain } from "../../../store/plain.ts";
 import { type DiffRange, type ReviewAnnotation } from "../surface.ts";
-import { openReveals, reveals, useReveal } from "../model/reveal.ts";
+import { reveals, useReveal } from "../model/reveal.ts";
 import type { PaneItem, RowMeta } from "./DiffPane.tsx";
 import { type HeaderModel, headerStore } from "./FileHeader.tsx";
 
@@ -293,10 +293,6 @@ export const useReviewModel = (input: ReviewModelInput) => {
     });
   });
 
-  useEffect(() => {
-    return openReveals(subjectKey);
-  }, [subjectKey]);
-
   const revealing = useReveal(subjectKey);
   const reveal = revealing.matches("asked") ? revealing.context.request : null;
 
@@ -356,6 +352,9 @@ export const useReviewModel = (input: ReviewModelInput) => {
     openFile,
     /** Opens a file from the list: list-only Reviews show it alone; others expand it. */
     open: (key: string) => {
+      const path = byKey.get(key)?.file.path;
+
+      if (path !== undefined) reveals.send(subjectKey, { type: "picked", path });
       setOpenFile(key);
       setToggled((t) => new Map(t).set(key, true));
     },

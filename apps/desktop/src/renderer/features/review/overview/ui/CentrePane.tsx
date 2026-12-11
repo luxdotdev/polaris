@@ -76,12 +76,10 @@ const useNow = () => {
 const useRevealShowsChanges = (subjectKey: string) => {
   const revealing = useReveal(subjectKey);
   const nonce = revealing.matches("asked") ? (revealing.context.request?.nonce ?? null) : null;
-  const [seen, setSeen] = useState<number | null>(null);
 
-  if (nonce !== null && nonce !== seen) {
-    setSeen(nonce);
-    setTab(subjectKey, "changes");
-  }
+  useEffect(() => {
+    if (nonce !== null) setTab(subjectKey, "changes");
+  }, [nonce, subjectKey]);
 };
 
 const useTabKeys = (subjectKey: string, tabs: ReadonlyArray<TabId>, current: TabId) => {
@@ -247,8 +245,9 @@ const PullPanel = ({
     Match.exhaustive
   );
 
-const Overview = ({ children }: { readonly children: ReactNode }) => (
-  <Scroll tab="overview">
+/** A tab's reading column; `tab` names the panel for the TabBar's `aria-controls`. */
+const Overview = ({ tab, children }: { readonly tab: TabId; readonly children: ReactNode }) => (
+  <Scroll tab={tab}>
     <div className="mx-auto flex w-full max-w-[720px] flex-col px-5 py-4">{children}</div>
   </Scroll>
 );
@@ -308,8 +307,8 @@ export const CentrePane = (props: CentrePaneProps) => {
   const paths = useStore(surfaceStore, (s) => (s[subjectKey] ?? emptySurface).paths);
   const detail = usePullDetailState(subject.kind === "pull" ? subject.pull : NO_PULL);
   const view = paneViewOf({ subject: session === null ? "pull" : "session", tab, detail });
-  const loaded = PaneView.$is("PullTab")(view) ? view.detail : null;
-  const overview = loaded === null ? null : overviewOf(loaded);
+  // The TabBar's counts come from the detail whatever tab is shown, Changes included.
+  const overview = session === null && detail.kind === "ok" ? overviewOf(detail.detail) : null;
   const pick = (next: TabId) => setTab(subjectKey, next);
   const walkthrough = useWalkthroughModel(subjectKey, slotProps, pick);
 
@@ -347,12 +346,12 @@ export const CentrePane = (props: CentrePaneProps) => {
           Changes: () => null,
           SessionOverview: () =>
             session === null ? null : (
-              <Overview>
+              <Overview tab={tab}>
                 <SessionOverview {...common} {...session} />
               </Overview>
             ),
           ReadingPull: () => (
-            <Overview>
+            <Overview tab={tab}>
               <p className="text-caption text-text-subtle py-6 text-center">
                 Reading the pull request…
               </p>
@@ -360,14 +359,14 @@ export const CentrePane = (props: CentrePaneProps) => {
           ),
           PullUnreadable: ({ error }) =>
             subject.kind === "pull" ? (
-              <Overview>
+              <Overview tab={tab}>
                 <PullUnreadable pull={subject.pull} message={error.message} />
               </Overview>
             ) : null,
           PullTab: (shown) =>
             subject.kind === "pull" && overview !== null ? (
               shown.tab === "overview" ? (
-                <Overview>
+                <Overview tab="overview">
                   <PullOverview
                     {...common}
                     pull={subject.pull}
