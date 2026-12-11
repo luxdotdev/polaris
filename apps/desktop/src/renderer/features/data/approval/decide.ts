@@ -24,14 +24,14 @@ import {
 import { type Answer, approvalAnswers } from "./answer.ts";
 
 /**
- * An Approve the Host took, for the other requests pending when it was sent (null only in old
- * tests). A request raised later proves the Host holds no rule for it (it's revoked, or another Daemon).
+ * An Approve the Host took, for the other requests pending when it was sent. A request raised
+ * later proves the Host holds no rule for it (it's revoked, or another Daemon).
  */
 export interface Grant {
   readonly hostKey: string;
   readonly target: DataSourceTarget;
   readonly scope: DataScope;
-  readonly covering: ReadonlySet<string> | null;
+  readonly covering: ReadonlySet<string>;
 }
 
 interface State {
@@ -238,7 +238,7 @@ export interface PendingOn {
 
 /**
  * The grants against what each Host has pending now (keys from `hostApprovalKey`): a grant goes
- * once nothing it covers is, or its Host is gone; one with `covering` null covers what is pending.
+ * once nothing it covers is, or its Host is gone. What it covers never grows.
  */
 export const reconcileGrants = (
   grants: ReadonlyArray<Grant>,
@@ -248,8 +248,6 @@ export const reconcileGrants = (
     const now = pending.get(g.hostKey);
 
     if (now === undefined) return [];
-
-    if (g.covering === null) return now.size === 0 ? [] : [{ ...g, covering: now }];
 
     return [...g.covering].some((key) => now.has(key)) ? [g] : [];
   });
@@ -280,10 +278,7 @@ export const coveredPending = (
       target !== null &&
       approvalAnswers.get(key).value === "open" &&
       grants.some(
-        (g) =>
-          g.hostKey === hostKey &&
-          g.covering?.has(key) === true &&
-          covers(g.target, g.scope, target)
+        (g) => g.hostKey === hostKey && g.covering.has(key) && covers(g.target, g.scope, target)
       )
     );
   });

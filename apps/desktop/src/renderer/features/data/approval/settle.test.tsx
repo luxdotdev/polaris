@@ -47,26 +47,25 @@ const target = (request: ApprovalRequest) => {
 describe("what a grant here holds, against what the Host has pending (V-380, V-383)", () => {
   const granted = target(asking(SessionId.make("s-a")));
 
-  const grant = (covering: ReadonlySet<string> | null) =>
+  const grant = (covering: ReadonlySet<string>) =>
     ({ hostKey: "local", target: granted, scope: "target", covering }) as const;
 
   const at = (keys: ReadonlyArray<string>) => new Map([["local", new Set(keys)]]);
 
   test.each([
     [
-      "a new grant covers what is pending now",
-      grant(null),
-      at(["x", "y"]),
-      [grant(new Set(["x", "y"]))],
+      "a grant with nothing pending at its Approve covers a request raised after it: none",
+      grant(new Set()),
+      at(["late"]),
+      [],
     ],
-    ["a new grant with nothing pending goes", grant(null), at([]), []],
     [
-      "a grant stays while one request it covers is pending",
+      "a grant stays while one request it covers is pending, and covers no later one",
       grant(new Set(["x"])),
-      at(["x", "z"]),
+      at(["x", "late"]),
       [grant(new Set(["x"]))],
     ],
-    ["a grant goes once nothing it covers is pending", grant(new Set(["x"])), at(["z"]), []],
+    ["a grant goes once nothing it covers is pending", grant(new Set(["x"])), at(["late"]), []],
     ["a grant goes with its Host", grant(new Set(["x"])), new Map(), []],
   ] as const)("%s", (_case, held, pending, expected) => {
     expect(reconcileGrants([held], pending)).toEqual(expected);
