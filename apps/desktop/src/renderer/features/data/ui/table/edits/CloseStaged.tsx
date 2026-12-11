@@ -41,7 +41,9 @@ const sameSession = (a: DataSessionKey, b: DataSessionKey) =>
   a.sessionId === b.sessionId && a.hostKey === b.hostKey;
 
 const conflictLead = (n: number) =>
-  `The database changed ${n === 1 ? "1 staged cell" : `${n} staged cells`} since you staged ${n === 1 ? "it" : "them"}: overwrite or drop ${n === 1 ? "it" : "each"} under the table to commit. `;
+  n === 1
+    ? "1 staged cell conflicts with the database: resolve it under the table to commit. "
+    : `${n} staged cells conflict with the database: resolve each under the table to commit. `;
 
 /** What the commit made of the edits while the close waited, said before the question. */
 const leadOf = (view: Extract<CloseView, { _tag: "Discard" }>) => {

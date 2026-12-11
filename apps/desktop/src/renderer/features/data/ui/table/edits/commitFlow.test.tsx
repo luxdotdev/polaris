@@ -248,7 +248,7 @@ test("03-4: closing during a commit that hits a conflict names the conflict befo
   await land();
   await screen.findByTestId("data-close-discard");
   expect(screen.getByTestId("data-close-staged").textContent).toContain(
-    "The database changed 1 staged cell since you staged it: overwrite or drop it under the table to commit. 1 change · 1 row isn't committed."
+    "1 staged cell conflicts with the database: resolve it under the table to commit. 1 change · 1 row isn't committed."
   );
 });
 
