@@ -3,7 +3,7 @@
  * Staged (the index against HEAD) and Changes (the worktree against the index).
  */
 import type { GitStatus } from "@polaris/ui";
-import type { AgentMarks } from "./agents.ts";
+import { type AgentMarks, noAgents } from "./agents.ts";
 import { type StatusEntry, statusOf } from "./git.ts";
 import { basename, dirname, isUnder, join, relative } from "./paths.ts";
 
@@ -83,6 +83,16 @@ export const stageLists = (
   }
 
   return { staged: staged.sort(byPlace), unstaged: unstaged.sort(byPlace) };
+};
+
+/**
+ * Whether the root has anything to stage or commit: the one rule behind "No changes", and behind a
+ * failed commit giving way. Ignored entries and paths outside the root don't count.
+ */
+export const hasChanges = (toplevel: string, root: string, entries: ReadonlyArray<StatusEntry>) => {
+  const { staged, unstaged } = stageLists(toplevel, root, entries, noAgents);
+
+  return staged.length > 0 || unstaged.length > 0;
 };
 
 /** Every row's paths, for "Stage all" and "Unstage all". */

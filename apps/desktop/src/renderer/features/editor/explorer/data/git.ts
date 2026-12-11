@@ -72,39 +72,43 @@ export const deleteForGood = async (place: Place, path: string, tabs: TabsView) 
   await refreshGit(place.key, place.hostKey, place.root);
 };
 
-const onItem = (place: Place, message: string, item: GitCommitItem) => {
+const onItem = (place: Place, attempt: number, message: string, item: GitCommitItem) => {
   Match.value(item).pipe(
     Match.tagsExhaustive({
-      Output: ({ text }) => void sendRun(place.key, { type: "output", text }),
+      Output: ({ text }) => void sendRun(place.key, { type: "output", attempt, text }),
       Committed: () => {
-        sendRun(place.key, { type: "committed" });
+        if (!sendRun(place.key, { type: "committed", attempt })) return;
         patch(place.key, () => ({ message: "", committed: message.split("\n")[0] ?? "" }));
         void refreshGit(place.key, place.hostKey, place.root);
       },
       Failed: ({ exitCode }) => {
-        sendRun(place.key, { type: "failed", exitCode });
+        if (!sendRun(place.key, { type: "failed", attempt, exitCode })) return;
         void refreshGit(place.key, place.hostKey, place.root);
       },
     })
   );
 };
 
+/** Numbers each commit, so a settled feed's late events never reach the next run. */
+let attempts = 0;
+
 /** Streams the hooks' output into the run; the message stays until the commit lands. */
 export const commit = (place: Place, cwd: string) => {
   const { message } = draftOf(place.key);
+  const attempt = ++attempts;
 
-  if (!sendRun(place.key, { type: "start", at: Date.now() })) return;
+  if (!sendRun(place.key, { type: "start", attempt, at: Date.now() })) return;
 
   polaris().subscribe(
     "git.commit",
     { hostKey: place.hostKey, cwd, message },
     {
       items: (items) => {
-        for (const item of items) onItem(place, message, item);
+        for (const item of items) onItem(place, attempt, message, item);
       },
       // An end with no Committed or Failed before it fails the run (a no-op once it settled).
       end: (error) => {
-        if (sendRun(place.key, { type: "ended", error: error?.message ?? null }))
+        if (sendRun(place.key, { type: "ended", attempt, error: error?.message ?? null }))
           void refreshGit(place.key, place.hostKey, place.root);
       },
     }

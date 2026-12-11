@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import { polaris } from "../../../bridge.ts";
 import { useFilesTick } from "../../../session/index.ts";
 import { gitMarks } from "../model/git.ts";
+import { hasChanges } from "../model/stage.ts";
 import { dirname, join } from "../model/paths.ts";
 import { foldersToList, type TreeInput } from "../model/tree.ts";
 import { sendRun } from "./commitRun.ts";
@@ -128,12 +129,21 @@ export const refreshGit = async (key: string, hostKey: string, root: string) => 
   if (Option.isNone(read)) return;
   const value = read.value;
 
-  patchExplorer(key, () =>
-    "git" in value ? { git: value.git, gitFailure: null } : { gitFailure: value.failure }
+  // A failed read keeps the last facts only when they are this root's.
+  patchExplorer(key, (s) =>
+    "git" in value
+      ? { git: value.git, gitRoot: root, gitFailure: null }
+      : s.gitRoot === root
+        ? { gitFailure: value.failure }
+        : { git: null, gitRoot: null, gitFailure: value.failure }
   );
 
   // Nothing left to commit: a commit that failed has nothing to say any more.
-  if ("git" in value && value.git !== "none" && value.git.entries.length === 0)
+  if (
+    "git" in value &&
+    value.git !== "none" &&
+    !hasChanges(value.git.toplevel, root, value.git.entries)
+  )
     sendRun(key, { type: "clean" });
 };
 
