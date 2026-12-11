@@ -5,7 +5,7 @@
  */
 import { mobileFont, mobileType } from "@polaris/ui/tokens";
 import { Match } from "effect";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Chevron, ModelChip, QuietChip } from "../composer/ControlRow.tsx";
@@ -16,7 +16,8 @@ import { CONTENT_TEXT_SCALE, CONTROL_TEXT_SCALE } from "../theme/textScale.ts";
 import { Composer } from "../thread/Composer.tsx";
 import type { ComposerMode } from "../thread/composer.ts";
 import type { RecentChip, SheetHost } from "./model.ts";
-import { NotReadyPanel } from "./NotReadyPanel.tsx";
+import { CheckFailedPanel, NotReadyPanel } from "./NotReadyPanel.tsx";
+import { StartView } from "./startView.ts";
 import { type NewSession, type NewSessionInput, useNewSession } from "./useNewSession.ts";
 import { useStartSheet } from "./useStartSheet.ts";
 import { WorkspaceSheet } from "./WorkspaceSheet.tsx";
@@ -71,9 +72,11 @@ const dotColour = (host: SheetHost, colours: MobileColours): string =>
 /** The composer's head: "● mac-studio / polaris ⌄", opening the workspace sheet. */
 const PlaceLine = ({
   session,
+  disabled,
   onPress,
 }: {
   readonly session: NewSession;
+  readonly disabled: boolean;
   readonly onPress: () => void;
 }) => {
   const styles = useStyles();
@@ -83,6 +86,7 @@ const PlaceLine = ({
   return (
     <Pressable
       style={styles.place}
+      disabled={disabled}
       onPress={onPress}
       hitSlop={6}
       accessibilityRole="button"
@@ -168,20 +172,23 @@ const Recents = ({
   );
 };
 
+const quietLabel = (view: StartView): string =>
+  StartView.$match(view, {
+    NoWorkspace: () => "No harness",
+    HostAway: () => "Not connected",
+    Checking: () => "Checking…",
+    CheckFailed: () => "Couldn't check",
+    NotReady: () => "No harness",
+    Ready: () => "No harness",
+    Starting: () => "Starting…",
+  });
+
 /** The model chip: the session-to-be's Harness and Model, or why there is none yet. */
 const StartModelControl = ({ session }: { readonly session: NewSession }) => {
   const sheet = useStartSheet(session.choice, session.permission);
 
-  if (sheet === null)
-    return (
-      <QuietChip
-        label={
-          session.choice.load.kind === "loading" && session.host !== null
-            ? "Checking…"
-            : "No harness"
-        }
-      />
-    );
+  if (sheet === null || !StartView.$is("Ready")(session.view))
+    return <QuietChip label={quietLabel(session.view)} />;
 
   return (
     <>
@@ -197,44 +204,64 @@ const StartModelControl = ({ session }: { readonly session: NewSession }) => {
   );
 };
 
-/** With every Harness on the Host not ready, the setup panel; null otherwise. */
-const notReadyOf = (session: NewSession) =>
-  session.host !== null && session.choice.load.kind === "loaded" && session.choice.harness === null
-    ? { host: session.host, harnesses: session.choice.load.notReady }
-    : null;
+/** The sky: the horizon, or the panel when the Host has no Harness to start on (MX-AR). */
+const Sky = ({ session }: { readonly session: NewSession }) => {
+  const styles = useStyles();
+
+  const panel = (children: ReactNode) => (
+    <ScrollView contentContainerStyle={styles.panel}>{children}</ScrollView>
+  );
+
+  return StartView.$match(session.view, {
+    NotReady: ({ hostName, harnesses }) =>
+      panel(
+        <NotReadyPanel
+          hostName={hostName}
+          harnesses={harnesses}
+          onCheckAgain={session.choice.refresh}
+        />
+      ),
+    CheckFailed: ({ hostName, message }) =>
+      panel(
+        <CheckFailedPanel
+          hostName={hostName}
+          message={message}
+          onCheckAgain={session.choice.refresh}
+        />
+      ),
+    NoWorkspace: () => <Horizon />,
+    HostAway: () => <Horizon />,
+    Checking: () => <Horizon />,
+    Ready: () => <Horizon />,
+    Starting: () => <Horizon />,
+  });
+};
+
+/** The panel takes the sky: the composer waits for the Host, without Recents. */
+const panelShown = (view: StartView) =>
+  StartView.$is("NotReady")(view) || StartView.$is("CheckFailed")(view);
 
 export const NewSessionScreen = ({ onBack, ...input }: NewSessionScreenProps) => {
   const styles = useStyles();
   const session = useNewSession(input);
   const [placing, setPlacing] = useState(false);
-  const notReady = notReadyOf(session);
-  const { workspace } = session;
-
-  const mode: ComposerMode =
-    notReady === null ? { kind: "send" } : { kind: "blocked", reason: PROMPT };
+  const { workspace, view } = session;
+  const paneled = panelShown(view);
+  const starting = StartView.$is("Starting")(view);
+  const mode: ComposerMode = paneled ? { kind: "blocked", reason: PROMPT } : { kind: "send" };
 
   return (
     <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={styles.screen} behavior="padding">
         <Header onBack={onBack} />
         <View style={styles.sky}>
-          {notReady === null ? (
-            <Horizon />
-          ) : (
-            <ScrollView contentContainerStyle={styles.panel}>
-              <NotReadyPanel
-                hostName={notReady.host.hostName}
-                harnesses={notReady.harnesses}
-                onCheckAgain={session.choice.refresh}
-              />
-            </ScrollView>
-          )}
+          <Sky session={session} />
         </View>
         <View style={styles.bottom}>
-          {notReady === null ? (
+          {paneled || starting ? null : (
             <Recents chips={session.recents} onPick={(chip) => session.pick(chip.target)} />
-          ) : null}
-          {notReady === null && session.permission.note !== null ? (
+          )}
+          {!paneled && session.permission.note !== null ? (
             <Text style={styles.permissionNote} testID="permission-note">
               {session.permission.note}
             </Text>
@@ -247,12 +274,14 @@ export const NewSessionScreen = ({ onBack, ...input }: NewSessionScreenProps) =>
             workingSince={null}
             draftStatus={null}
             error={session.error}
-            head={<PlaceLine session={session} onPress={() => setPlacing(true)} />}
+            head={
+              <PlaceLine session={session} disabled={starting} onPress={() => setPlacing(true)} />
+            }
             control={<StartModelControl session={session} />}
             placeholder={PROMPT}
             unstarted
-            autoFocus={notReady === null}
-            canSend={session.why === null && !session.busy}
+            autoFocus={!paneled}
+            canSend={session.why === null}
             onChange={session.draft.setText}
             attach={session.attachments.input}
             attaching={session.attachments.staging}
