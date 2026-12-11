@@ -14,15 +14,25 @@ import type { BrowserTabs } from "./model.ts";
 /** What the URL bar acts on: a tab, or a tab it opens. */
 export type BarTarget = BrowserTabId | "new";
 
+/** A ↵ or a pick, by the attempt id its caller drew; a late answer counts only for its own. */
+export interface Attempt<T> {
+  readonly attempt: number;
+  readonly on: T;
+}
+
 export interface BarContext {
   /** The + button: the bar opens a tab rather than navigating the active one. */
   readonly adding: boolean;
   readonly active: BrowserTabId | null;
+  /** Tabs an agent drives: closed to user picks. */
+  readonly driving: ReadonlyArray<BrowserTabId>;
   /** Typed into the bar for `on`; read only while the bar still acts on `on`. */
   readonly draft: { readonly on: BarTarget; readonly text: string } | null;
+  /** The ↵ waiting on main; leaving or typing again drops it. */
+  readonly sent: Attempt<BarTarget> | null;
   /** Main refused the last ↵ for this target. */
   readonly failed: BarTarget | null;
-  readonly picking: BrowserTabId | null;
+  readonly picking: Attempt<BrowserTabId> | null;
   readonly devtools: ReadonlyArray<BrowserTabId>;
 }
 
@@ -38,9 +48,11 @@ export type BarEvent =
   | { readonly type: "add" }
   | { readonly type: "edit"; readonly text: string }
   | { readonly type: "leave" }
-  | { readonly type: "answered"; readonly on: BarTarget; readonly ok: boolean }
-  | { readonly type: "pick.start"; readonly tabId: BrowserTabId }
-  | { readonly type: "pick.end"; readonly tabId: BrowserTabId }
+  | { readonly type: "submit"; readonly attempt: number }
+  | { readonly type: "answered"; readonly attempt: number; readonly ok: boolean }
+  | { readonly type: "pick.start"; readonly tabId: BrowserTabId; readonly attempt: number }
+  | { readonly type: "pick.end"; readonly attempt: number }
+  | { readonly type: "pick.cancel" }
   | { readonly type: "devtools"; readonly tabId: BrowserTabId };
 
 export const targetOf = (c: Pick<BarContext, "adding" | "active">): BarTarget =>
@@ -49,7 +61,9 @@ export const targetOf = (c: Pick<BarContext, "adding" | "active">): BarTarget =>
 const INITIAL: BarContext = {
   adding: false,
   active: null,
+  driving: [],
   draft: null,
+  sent: null,
   failed: null,
   picking: null,
   devtools: [],
@@ -77,9 +91,11 @@ export const barMachine = createMachine({
       add: types<Record<string, never>>(),
       edit: types<{ readonly text: string }>(),
       leave: types<Record<string, never>>(),
-      answered: types<{ readonly on: BarTarget; readonly ok: boolean }>(),
-      "pick.start": types<{ readonly tabId: BrowserTabId }>(),
-      "pick.end": types<{ readonly tabId: BrowserTabId }>(),
+      submit: types<{ readonly attempt: number }>(),
+      answered: types<{ readonly attempt: number; readonly ok: boolean }>(),
+      "pick.start": types<{ readonly tabId: BrowserTabId; readonly attempt: number }>(),
+      "pick.end": types<{ readonly attempt: number }>(),
+      "pick.cancel": types<Record<string, never>>(),
       devtools: types<{ readonly tabId: BrowserTabId }>(),
     },
     emitted: {
@@ -93,44 +109,68 @@ export const barMachine = createMachine({
     open: {
       on: {
         tabs: ({ context, event }, enq) => {
-          const { picking } = context;
+          const tabId = context.picking?.on ?? null;
           // Main ends a pick in a tab it hides or closes; one an agent takes is ended here.
-          const left = picking !== null && picking !== event.active;
-          const taken = picking !== null && event.driving.includes(picking);
+          const left = tabId !== null && tabId !== event.active;
+          const taken = tabId !== null && event.driving.includes(tabId);
 
-          if (picking !== null && taken && !left) enq.emit({ type: "cancelPick", tabId: picking });
+          if (tabId !== null && taken && !left) enq.emit({ type: "cancelPick", tabId });
 
           return {
             context: keepFor({
               ...context,
               active: event.active,
-              picking: left || taken ? null : picking,
+              driving: event.driving,
+              picking: left || taken ? null : context.picking,
               devtools: context.devtools.filter((id) => event.ids.includes(id)),
             }),
           };
         },
         add: ({ context }) => ({ context: keepFor({ ...context, adding: true }) }),
         edit: ({ context, event }) => ({
-          context: { ...context, draft: { on: targetOf(context), text: event.text }, failed: null },
+          context: {
+            ...context,
+            draft: { on: targetOf(context), text: event.text },
+            sent: null,
+            failed: null,
+          },
         }),
-        // Blur, esc, or a ↵ main took: the bar shows the tab again, clean.
+        // Blur, esc, or a ↵ main took: the bar shows the tab again, clean, and waits on nothing.
         leave: ({ context }) => ({
-          context: { ...context, adding: false, draft: null, failed: null },
+          context: { ...context, adding: false, draft: null, sent: null, failed: null },
         }),
-        // An answer counts only while the bar still acts on what it was sent for.
+        // ↵ sends the draft typed for what the bar acts on now.
+        submit: ({ context, event }) =>
+          context.draft === null
+            ? HANDLED
+            : { context: { ...context, sent: { attempt: event.attempt, on: context.draft.on } } },
+        // Only the ↵ still waited on is answered; its failure marks the bar only while it acts on it.
         answered: ({ context, event }) => {
-          if (event.on !== targetOf(context)) return HANDLED;
+          const { sent } = context;
+
+          if (sent === null || sent.attempt !== event.attempt) return HANDLED;
+          const here = sent.on === targetOf(context);
+
+          if (!here) return { context: { ...context, sent: null } };
 
           return event.ok
-            ? { context: { ...context, adding: false, draft: null, failed: null } }
-            : { context: { ...context, failed: event.on } };
+            ? { context: { ...context, adding: false, draft: null, sent: null, failed: null } }
+            : { context: { ...context, sent: null, failed: sent.on } };
         },
         "pick.start": ({ context, event }) =>
-          event.tabId === context.active
-            ? { context: { ...context, picking: event.tabId } }
+          event.tabId === context.active && !context.driving.includes(event.tabId)
+            ? { context: { ...context, picking: { attempt: event.attempt, on: event.tabId } } }
             : HANDLED,
         "pick.end": ({ context, event }) =>
-          context.picking === event.tabId ? { context: { ...context, picking: null } } : HANDLED,
+          context.picking?.attempt === event.attempt
+            ? { context: { ...context, picking: null } }
+            : HANDLED,
+        "pick.cancel": ({ context }, enq) => {
+          if (context.picking === null) return HANDLED;
+          enq.emit({ type: "cancelPick", tabId: context.picking.on });
+
+          return { context: { ...context, picking: null } };
+        },
         devtools: ({ context, event }, enq) => {
           const open = !context.devtools.includes(event.tabId);
 
@@ -181,8 +221,33 @@ export const stepBar = (at: BarAt, event: BarEvent) => {
   }
 };
 
-/** What the session's URL bar acts on now. */
-export const barTarget = (at: BarAt): BarTarget => targetOf(bars.get(keyOf(at)).context);
+let attempts = 0;
+
+const contextOf = (at: BarAt) => bars.get(keyOf(at)).context;
+
+/** ↵: the draft and the target it was typed for, under a fresh attempt; null with no draft. */
+export const submitBar = (at: BarAt) => {
+  const attempt = ++attempts;
+
+  stepBar(at, { type: "submit", attempt });
+  const { sent, draft } = contextOf(at);
+
+  return sent?.attempt === attempt && draft !== null
+    ? { attempt, on: sent.on, text: draft.text }
+    : null;
+};
+
+/** The ↵ the session's bar still waits on, if it is `attempt`. */
+export const stillSent = (at: BarAt, attempt: number) => contextOf(at).sent?.attempt === attempt;
+
+/** Starts pick mode in `tabId` under a fresh attempt; null when the bar refuses it (a driven tab). */
+export const startPick = (at: BarAt, tabId: BrowserTabId) => {
+  const attempt = ++attempts;
+
+  stepBar(at, { type: "pick.start", tabId, attempt });
+
+  return contextOf(at).picking?.attempt === attempt ? attempt : null;
+};
 
 export const useBar = (at: BarAt): BarContext =>
   useSyncExternalStore(bars.subscribe, () => bars.get(keyOf(at))).context;

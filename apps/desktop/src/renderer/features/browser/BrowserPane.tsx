@@ -25,7 +25,7 @@ import { Predicate } from "effect";
 import { type KeyboardEvent, useRef } from "react";
 import type { BrowserTab, BrowserTabId } from "../../../shared/browserContract.ts";
 import { polaris } from "../bridge.ts";
-import { type BarAt, type BarTarget, barTarget, stepBar, useBar } from "./bar.ts";
+import { type BarAt, startPick, stepBar, stillSent, submitBar, useBar } from "./bar.ts";
 import { browserKey } from "./feed.ts";
 import { displayUrl, tabLabel } from "./model.ts";
 import { attachPick } from "./pick.ts";
@@ -155,17 +155,22 @@ const UrlBar = ({ bar, at, workspaceId }: BarProps) => {
   const input = useRef<HTMLInputElement>(null);
   const { target, tab } = bar;
 
-  // ↵ acts on the target its text was typed for; the answer counts only while the bar still does.
-  const go = async (on: BarTarget, text: string) => {
+  // ↵ acts on the target its text was typed for; only this ↵'s answer counts, while it's waited on.
+  const go = async () => {
+    const sent = submitBar(at);
+
+    if (sent === null) return;
+    const { attempt, on, text } = sent;
+
     const result =
       on === "new"
         ? await polaris().request("browser.openTab", { ...at, workspaceId, url: text })
         : await polaris().request("browser.navigate", { ...onTab(at, on), url: text });
 
-    // As in a browser, the page has the focus once it loads; not if the bar moved on meanwhile.
-    const still = barTarget(at) === on;
+    // As in a browser, the page has the focus once it loads; not if the bar was left meanwhile.
+    const still = stillSent(at, attempt);
 
-    stepBar(at, { type: "answered", on, ok: result.ok });
+    stepBar(at, { type: "answered", attempt, ok: result.ok });
 
     if (result.ok && still) input.current?.blur();
   };
@@ -175,7 +180,7 @@ const UrlBar = ({ bar, at, workspaceId }: BarProps) => {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter" && bar.draft !== null) {
       event.preventDefault();
-      void go(target, bar.draft);
+      void go();
     }
 
     if (event.key === "Escape") {
@@ -195,8 +200,8 @@ const UrlBar = ({ bar, at, workspaceId }: BarProps) => {
       <Origin tab={target === "new" ? null : tab} />
       <input
         ref={input}
-        key={target === "new" ? "adding" : "tab"}
-        // The empty state's one action, and the + button's: typing a URL.
+        // The empty state's one action, and the + button's: typing a URL. A new key mounts it focused.
+        key={bar.autoFocus ? "typing" : "showing"}
         autoFocus={bar.autoFocus}
         value={bar.draft ?? (target === "new" || tab === null ? "" : displayUrl(tab.url))}
         placeholder="Enter a URL or a host address"
@@ -323,20 +328,19 @@ const pickIn = (props: BrowserPaneProps, bar: BarView) => {
   const at = { hostKey, sessionId };
 
   const start = async (tabId: BrowserTabId) => {
-    stepBar(at, { type: "pick.start", tabId });
+    const attempt = startPick(at, tabId);
 
+    // The bar refuses a pick in a tab an agent drives: main is never asked.
+    if (attempt === null) return;
     const result = await polaris().request("browser.pick", onTab(at, tabId));
 
-    stepBar(at, { type: "pick.end", tabId });
+    stepBar(at, { type: "pick.end", attempt });
 
     if (result.ok && result.value !== null)
       await attachPick({ hostKey, workspaceId, sessionId }, result.value);
   };
 
-  const cancel = () => {
-    if (bar.picking && bar.tab !== null)
-      void polaris().request("browser.cancelPick", onTab(at, bar.tab.tabId));
-  };
+  const cancel = () => stepBar(at, { type: "pick.cancel" });
 
   return {
     cancel,
@@ -359,6 +363,9 @@ export const BrowserPane = (props: BrowserPaneProps) => {
 
   useBrowserPlacement(area, at, covered);
 
+  // Tabs listed: the strip shows, whether one is active yet or not.
+  const strip = PaneView.$is("Settling")(pane) || PaneView.$is("Showing")(pane);
+
   const shown = PaneView.$match(pane, {
     NotReady: () => null,
     Settling: () => null,
@@ -374,7 +381,7 @@ export const BrowserPane = (props: BrowserPaneProps) => {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="browser">
-      {tabs.tabs.length === 0 ? null : (
+      {!strip ? null : (
         <div className="flex h-9 shrink-0 items-center gap-0.5 overflow-hidden px-2 pt-1">
           {tabs.tabs.map((tab) => (
             <TabButton

@@ -2,7 +2,7 @@ import { forEveryCombination } from "@polaris/view-state/testing";
 import { expect, test } from "bun:test";
 import type { CommandOption, Menu } from "../model/commands.ts";
 import type { MentionRow } from "../model/mentions.ts";
-import { type Highlight, menuViewOf, MenuView, ownsKeys } from "./menuView.ts";
+import { type Highlight, mentionQueryOf, menuViewOf, MenuView, ownsKeys } from "./menuView.ts";
 import type { MentionResults } from "./useMentionPicker.ts";
 
 const option = (name: string): CommandOption => ({
@@ -30,16 +30,25 @@ const row = (path: string): MentionRow => ({ kind: "file", path, name: path, par
 
 const ROWS = [row("src/app.ts"), row("src/a.ts"), row("README.md")];
 
-/** The typed word's query is "ap": answers to it, to one it extends, and to an unrelated one. */
-const RESULTS: ReadonlyArray<MentionResults> = [
-  { query: null, rows: [], failed: null },
-  { query: "ap", rows: ROWS, failed: null },
-  { query: "ap", rows: [], failed: null },
-  { query: "ap", rows: [], failed: "Can't search files" },
-  { query: "a", rows: ROWS, failed: null },
-  { query: "a", rows: [], failed: "Can't search files" },
-  { query: "zz", rows: ROWS, failed: null },
+/**
+ * The typed word's query is "ap": answers to it, to one it extends, to one it was backspaced from,
+ * and to an unrelated one, each with what the open `@` picker shows for it.
+ */
+const PICKER: ReadonlyArray<readonly [MentionResults, MenuView["_tag"]]> = [
+  [{ query: null, rows: [], failed: null }, "MentionsSearching"],
+  [{ query: "ap", rows: ROWS, failed: null }, "Mentions"],
+  [{ query: "ap", rows: [], failed: null }, "None"],
+  [{ query: "ap", rows: [], failed: "Can't search files" }, "MentionsFailed"],
+  [{ query: "a", rows: ROWS, failed: null }, "Mentions"],
+  [{ query: "a", rows: [], failed: null }, "MentionsSearching"],
+  [{ query: "a", rows: [], failed: "Can't search files" }, "MentionsSearching"],
+  [{ query: "app", rows: ROWS, failed: null }, "Mentions"],
+  [{ query: "zz", rows: ROWS, failed: null }, "MentionsSearching"],
 ];
+
+const RESULTS = PICKER.map(([results]) => results);
+
+type Input = { readonly [K in keyof typeof DOMAINS]: (typeof DOMAINS)[K][number] };
 
 const HIGHLIGHTS: ReadonlyArray<Highlight> = [
   { list: "commands", at: 0 },
@@ -49,7 +58,12 @@ const HIGHLIGHTS: ReadonlyArray<Highlight> = [
 ];
 
 const DOMAINS = {
-  typed: [null, { sigil: "/", query: "" }, { sigil: "@", query: "ap" }] as const,
+  typed: [
+    null,
+    { sigil: "/", query: "" },
+    { sigil: "$", query: "" },
+    { sigil: "@", query: "ap" },
+  ] as const,
   dismissed: [false, true],
   mentionsOn: [false, true],
   menu: [null, MENU],
@@ -86,7 +100,7 @@ test("something shows exactly when a word esc hasn't closed has something to say
 
 test("the loading card shows exactly while nothing is listed for an open / word", () => {
   forEveryCombination(DOMAINS, (input) => {
-    const open = input.typed?.sigil === "/" && !input.dismissed;
+    const open = input.typed !== null && input.typed.sigil !== "@" && !input.dismissed;
 
     expect(MenuView.$is("CommandsLoading")(menuViewOf(input))).toBe(
       open && input.notice === null && input.menu === null && input.loading && !input.listed
@@ -94,24 +108,49 @@ test("the loading card shows exactly while nothing is listed for an open / word"
   });
 });
 
-test("the picker lists rows only for this word, marks those of an older query, and fails only for its own", () => {
+/** What a `/` or `$` word shows, first match wins: the notice, the matched list, the loading card. */
+const commandsTag = (input: Input): MenuView["_tag"] => {
+  if (input.notice !== null) return "Notice";
+
+  if (input.menu !== null) return "Commands";
+
+  return input.loading && !input.listed ? "CommandsLoading" : "None";
+};
+
+const pickerTag = (input: Input) =>
+  input.mentionsOn ? (PICKER.find(([r]) => r === input.results)?.[1] ?? "None") : "None";
+
+test("exactly one view shows for every input: the notice over the list, the picker per answer", () => {
+  const seen = new Set<string>();
+
   forEveryCombination(DOMAINS, (input) => {
     const view = menuViewOf(input);
-    const { results } = input;
-    const ours = results.query === "ap" || results.query === "a";
+    const { typed } = input;
+    const open = typed !== null && !input.dismissed;
+    const tag = typed?.sigil === "@" ? pickerTag(input) : commandsTag(input);
+
+    seen.add(view._tag);
+    expect(view._tag).toBe(open ? tag : "None");
 
     if (MenuView.$is("Mentions")(view)) {
-      expect(ours).toBe(true);
-      expect(view.current).toBe(results.query === "ap");
+      expect(view.rows).toBe(input.results.rows);
+      expect(view.current).toBe(input.results.query === "ap");
     }
 
-    expect(MenuView.$is("MentionsFailed")(view)).toBe(
-      input.typed?.sigil === "@" &&
-        !input.dismissed &&
-        input.mentionsOn &&
-        results.query === "ap" &&
-        results.failed !== null
-    );
+    if (MenuView.$is("MentionsFailed")(view)) expect(view.message).toBe("Can't search files");
+
+    if (MenuView.$is("Notice")(view)) expect<unknown>(view.notice).toBe(input.notice);
+
+    if (MenuView.$is("Commands")(view)) expect(view.menu).toBe(MENU);
+  });
+  expect(seen.size).toBe(7);
+});
+
+test("the @ query is searched exactly for an open @ word where the picker is on", () => {
+  forEveryCombination(DOMAINS, (input) => {
+    const on = input.typed?.sigil === "@" && !input.dismissed && input.mentionsOn;
+
+    expect(mentionQueryOf(input)).toBe(on ? "ap" : null);
   });
 });
 

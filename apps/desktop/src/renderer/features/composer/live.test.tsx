@@ -2,6 +2,7 @@ import "../../test/dom.testing.ts";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type FakeBridge, installFakeBridge } from "../../test/bridge.testing.ts";
+import { standInBridge } from "../bridge.ts";
 import { useHarnessCommands } from "./live.ts";
 
 let fake: FakeBridge;
@@ -12,7 +13,10 @@ beforeEach(() => {
   fake.answer("harness.commands", () => new Promise<never>(() => undefined));
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  standInBridge(null);
+});
 
 test("a composer with no Harness or directory yet isn't reading commands it will never ask for", async () => {
   const { result } = renderHook(() => useHarnessCommands("mac", null, null, true));
