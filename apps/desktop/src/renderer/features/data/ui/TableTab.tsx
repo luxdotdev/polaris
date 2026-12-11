@@ -13,7 +13,7 @@ import {
   SegmentedControl,
   showToast,
 } from "@polaris/ui";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useDataSources, useDescribe } from "../data/hooks.tsx";
 import type { GridColumn } from "../grid/columns.ts";
 import { emptySelection } from "../grid/selection.ts";
@@ -37,6 +37,7 @@ import {
   type TableViewKind,
   useTableView,
 } from "./table/state.ts";
+import { RowsFooter, rowsRead, TableBody, tableBodyOf } from "./table/body.ts";
 import { Structure } from "./table/Structure.tsx";
 import { TableData } from "./table/TableData.tsx";
 import { forgetWritten } from "./table/edits/store.ts";
@@ -62,6 +63,35 @@ const Failed = ({ title, fact }: { readonly title: string; readonly fact: string
     />
   </div>
 );
+
+const NO_DETAIL_FACT = "The Host answered without the table's columns";
+
+const Reading = () => (
+  <div className="text-caption text-text-subtle grid flex-1 place-items-center">
+    Reading the table…
+  </div>
+);
+
+interface BodyProps {
+  readonly shown: TableBody;
+  readonly table: string;
+  readonly detail: TableDetail | null;
+  readonly onOpenTable: (ref: TableRef) => void;
+  readonly rows: (footer: RowsFooter) => ReactNode;
+}
+
+/** The body for what `tableBodyOf` decided, one case each. */
+const Body = ({ shown, table, detail, onOpenTable, rows }: BodyProps) =>
+  TableBody.$match(shown, {
+    DescribeFailed: ({ error }) => <Failed title={`Couldn't read ${table}`} fact={error} />,
+    NoDetail: () => <Failed title={`Couldn't read ${table}`} fact={NO_DETAIL_FACT} />,
+    Describing: () => <Reading />,
+    Structure: () =>
+      detail === null ? <Reading /> : <Structure detail={detail} onOpenTable={onOpenTable} />,
+    FilterProblem: ({ problem }) => <Failed title="The filter can't run" fact={problem} />,
+    RowsFailed: ({ error }) => <Failed title="The filter didn't run" fact={error} />,
+    Rows: ({ footer }) => rows(footer),
+  });
 
 /** The name `data.describe` resolves: Postgres's regclass, quoted per part; MySQL's and SQLite's plain. */
 export const describeName = (engine: Engine, ref: TableRef) =>
@@ -133,11 +163,29 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
     };
   }, [key, detail, engine, tab.sourceId, tab.ref, where]);
 
-  const { pages, more } = usePages(at, request, load.trace);
+  const { pages, more, retry } = usePages(at, request, load.trace);
+
+  const describeError = described.status === "failed" ? described.error.message : null;
+
+  const shown = useMemo(
+    () =>
+      tableBodyOf({
+        described: described.status,
+        describeError,
+        detail: detail !== null,
+        view,
+        problem,
+        pages: pages.status,
+        pagesError: pages.error?.message ?? null,
+        rows: pages.rows.length > 0,
+        done: pages.done,
+      }),
+    [described.status, describeError, detail, view, problem, pages]
+  );
 
   useLoadTrace(load, {
     described: described.status,
-    describeError: described.status === "failed" ? described.error.message : null,
+    describeError,
     detail: detail !== null,
     problem,
     pages,
@@ -173,7 +221,7 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
     source,
     columns: names,
     rows: pages.rows,
-    ready: pages.status === "ready",
+    ready: rowsRead(shown),
   });
 
   /** Another schema's table keeps its schema in the title; so does every table where this one does. */
@@ -194,35 +242,22 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
     followFilter(at, tableTabId(tab.sourceId, ref), followed.filter);
   };
 
-  const body = () => {
-    if (described.status === "failed")
-      return <Failed title={`Couldn't read ${tab.table}`} fact={described.error.message} />;
-
-    if (view === "structure")
-      return detail === null ? null : <Structure detail={detail} onOpenTable={openRef} />;
-
-    if (problem !== null) return <Failed title="The filter can't run" fact={problem} />;
-
-    if (pages.status === "failed")
-      return (
-        <Failed title="The filter didn't run" fact={pages.error?.message ?? "The query failed"} />
-      );
-
-    return (
-      <TableData
-        at={at}
-        source={tab.sourceId}
-        from={where === "" ? tab.table : `${tab.table} where ${where}`}
-        columns={columns}
-        pages={pages}
-        edit={edit}
-        selection={current}
-        onSelectionChange={(value) => setSelection({ key, value })}
-        onMore={more}
-        onForeignKey={openKey}
-      />
-    );
-  };
+  const rows = (footer: RowsFooter) => (
+    <TableData
+      at={at}
+      source={tab.sourceId}
+      from={where === "" ? tab.table : `${tab.table} where ${where}`}
+      columns={columns}
+      pages={pages}
+      footer={footer}
+      onRetry={retry}
+      edit={edit}
+      selection={current}
+      onSelectionChange={(value) => setSelection({ key, value })}
+      onMore={more}
+      onForeignKey={openKey}
+    />
+  );
 
   return (
     <div data-testid="data-table-tab" className="flex min-h-0 flex-1 flex-col">
@@ -252,7 +287,13 @@ export const TableTabBody = ({ at, tab }: DataTabProps<TableTab>) => {
           onValueChange={(next) => setTableView(at, tab.id, { view: next })}
         />
       </div>
-      {body()}
+      <Body
+        shown={shown}
+        table={tab.table}
+        detail={detail}
+        onOpenTable={(ref) => openRef(ref)}
+        rows={rows}
+      />
     </div>
   );
 };

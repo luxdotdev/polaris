@@ -21,10 +21,13 @@ import {
   FIXTURE_SCHEMA,
   FIXTURE_SESSIONS,
   FIXTURE_SOURCES,
+  fixtureColumns,
 } from "../preview/fixtures.ts";
 import type { PolarisApi } from "../../../../shared/api.ts";
 import { connectSelfTraces } from "../../selfTraces/index.ts";
+import { editsStore, stageEdit } from "./table/edits/store.ts";
 import { tableViews } from "./table/state.ts";
+import { STREAM_PAGE } from "./table/usePages.ts";
 import { NO_DETAIL, TABLE_LOAD_SPAN } from "./table/useLoadTrace.ts";
 import { TableTabBody } from "./TableTab.tsx";
 
@@ -50,6 +53,7 @@ afterEach(() => {
   cleanup();
   tableViews.setState({}, true);
   dataTabsStore.setState({ sessions: {}, shown: null });
+  editsStore.setState({ tabs: {}, closing: null });
 });
 
 const at = { hostKey: "local", sessionId: FIXTURE_SESSIONS.overdue.id };
@@ -375,3 +379,95 @@ test.each([
     ]);
   }
 );
+
+const TIMEOUT = { code: "E-DATA-SQL", message: "canceling statement due to statement timeout" };
+
+/** A stream whose first page is full but short on screen, and whose next page fails until told. */
+const failingNextPage = () => {
+  const offsets: Array<number> = [];
+  let fail = true;
+  const rows = FIXTURE_INVOICES.slice(0, 3);
+  const columns = fixtureColumns("invoices") ?? [];
+
+  const api: DataApi = {
+    ...fixtureDataApi(),
+    queryStream: (_at, input, on) => {
+      const offset = Number(/OFFSET (\d+)/.exec(input.sql)?.[1] ?? 0);
+      offsets.push(offset);
+
+      const timer = setTimeout(() => {
+        if (offset > 0 && fail) return on.failed(TIMEOUT);
+        on.header({ queryId: `page-${offset}`, columns });
+        on.rows(rows);
+        on.end({
+          returned: offset > 0 ? rows.length : STREAM_PAGE,
+          truncated: false,
+          elapsedMs: 4,
+        });
+      }, 0);
+
+      return () => clearTimeout(timer);
+    },
+  };
+
+  return { api, offsets, recover: () => void (fail = false) };
+};
+
+test("a later page that fails keeps the rows and the staged edits, says why, and reads again on Try again", async () => {
+  const { api, offsets, recover } = failingNextPage();
+  const [id] = FIXTURE_INVOICES[0] ?? [];
+
+  mount(api);
+  await waitFor(() => expect(footer()).toContain("3 rows"));
+  act(() =>
+    stageEdit(at, tab.id, { key: [id ?? null], column: "status", before: "paid", value: "void" })
+  );
+  await waitFor(() => expect(footer()).toContain(TIMEOUT.message));
+
+  expect(screen.queryByTestId("data-table-failed")).toBeNull();
+  expect(document.querySelectorAll("[data-row]").length).toBe(3);
+  expect(screen.getByTestId("data-discard")).not.toBeNull();
+
+  recover();
+  fireEvent.click(screen.getByTestId("data-rows-retry"));
+  await waitFor(() => expect(footer()).toContain("6 rows"));
+  expect(offsets.filter((o) => o > 0).length).toBe(2);
+});
+
+test("switching to another Table tab never reads its rows by the previous table's key", async () => {
+  const { api, sent } = recording();
+  const currencies = { schema: "public", name: "currencies" };
+  const other = { ...tab, id: tableTabId("app", currencies), table: "currencies", ref: currencies };
+
+  const tree = (shown: typeof tab) => (
+    <AppProvider
+      value={{
+        connection: {
+          store: createStore<AppState>(() => initialState),
+          openSession: () => () => undefined,
+          setDensity: () => undefined,
+          setAppearance: () => undefined,
+        },
+        navigation: createNavigation({
+          app: createStore<AppState>(() => initialState),
+          storage: null,
+        }),
+        commands: createCommandRegistry({ platform: "mac" }),
+      }}
+    >
+      <TooltipProvider>
+        <DataLayer api={api}>
+          <TableTabBody at={at} tab={shown} />
+        </DataLayer>
+      </TooltipProvider>
+    </AppProvider>
+  );
+
+  const { rerender } = render(tree(tab));
+  await waitFor(() => expect(footer()).toContain(`${FIXTURE_INVOICES.length} rows`));
+  rerender(tree(other));
+  await waitFor(() => expect(sent.some((sql) => sql.includes('"currencies"'))).toBe(true));
+
+  const read = sent.filter((sql) => sql.includes('"currencies"'));
+  expect(read.filter((sql) => !sql.includes('ORDER BY "code"'))).toEqual([]);
+});
