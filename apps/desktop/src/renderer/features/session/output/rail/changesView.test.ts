@@ -57,8 +57,11 @@ describe("the rail's Changes block, over every diff, held answer and Turn count"
       const listed = refetch ? input.held : input.live;
       const files = listed?.kind === "ready" ? listed.files : [];
 
-      if (input.noTurns || files.length === 0) expect(view._tag).not.toBe("Files");
-      else expect(RailChangesView.Files({ files })).toEqual(view);
+      const expected: RailChangesView | null =
+        input.noTurns || files.length === 0 ? null : RailChangesView.Files({ files });
+
+      if (expected === null) expect(Predicate.isTagged(view, "Files")).toBe(false);
+      else expect(view).toEqual(expected);
     });
   });
 
