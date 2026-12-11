@@ -5,13 +5,19 @@
 import type { SessionId, Sweep } from "@polaris/protocol";
 import { Data } from "effect";
 import type { ReadModel } from "../../store/model.ts";
-import { pairedSweeps, pairingVisibility } from "./visibility.ts";
+import { type Contribution, pairingVisibility, runningRounds } from "./visibility.ts";
 
 export type CrossBookAccess = Data.TaggedEnum<{
   /** A paired-Sweep worker of a running Round, or a Subagent under one: its own view only. */
   Confined: Record<never, never>;
-  /** `held` is true for a Sweep of a Round still running anywhere: no agent reads it across books. */
-  Open: { readonly held: (sweep: Sweep) => boolean };
+  /**
+   * `held`: a Sweep of a Round still running anywhere; `heldContribution`: a change such a
+   * Round's pair wrote to any record. No agent reads either across books.
+   */
+  Open: {
+    readonly held: (sweep: Sweep) => boolean;
+    readonly heldContribution: (by: Contribution) => boolean;
+  };
 }>;
 
 export const CrossBookAccess = Data.taggedEnum<CrossBookAccess>();
@@ -29,7 +35,17 @@ export const crossBookAccess = (model: ReadModel, sessionId: SessionId): CrossBo
   // A Subagent reads with its parent's confinement; one whose parent is gone is confined.
   if (parent !== undefined && (!model.sessions.has(parent) || pairing(model, parent)))
     return CrossBookAccess.Confined();
-  const { running } = pairedSweeps(model.constellations, null);
+  const running = runningRounds(model.constellations);
 
-  return CrossBookAccess.Open({ held: running });
+  return CrossBookAccess.Open({ held: running.sweep, heldContribution: running.contribution });
+};
+
+/**
+ * The session whose paired-Sweep visibility a session reads with: a Subagent's parent while
+ * that parent is a pair of a running review, else the session itself.
+ */
+export const visibilitySession = (model: ReadModel, sessionId: SessionId): SessionId => {
+  const parent = model.sessions.get(sessionId)?.session.subagent?.parentSessionId;
+
+  return parent !== undefined && pairing(model, parent) ? parent : sessionId;
 };

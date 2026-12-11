@@ -33,7 +33,10 @@ export {
   withheldTasks,
 } from "./seenRecord.ts";
 
+export { CrossBookAccess, crossBookAccess, visibilitySession } from "./crossBook.ts";
+
 export {
+  type Contribution,
   type ConstellationRecords,
   type HeldRefusal,
   hostRecordsHeld,
@@ -44,5 +47,7 @@ export {
   type PairingVisibility,
   pairingVisibility,
   reviewRunning,
+  type RunningRounds,
+  runningRounds,
   SEES_EVERYTHING,
 } from "./visibility.ts";

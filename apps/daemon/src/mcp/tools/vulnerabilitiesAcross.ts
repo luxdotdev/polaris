@@ -40,6 +40,7 @@ import {
   sweepBookOf,
   unknownRecord,
   unknownSweep,
+  visibleBooks,
 } from "./vulnerabilitiesBooks.ts";
 import type { UpdateInput } from "./vulnerabilitiesInput.ts";
 import { detail, listing, sweepDetail, sweepLine } from "./vulnerabilitiesFormat.ts";
@@ -292,7 +293,7 @@ export const readChecked = (
     return overview(selected.book, input, {
       checkout: input.checkout,
       bookOf: (v) => foreign(own, seen, v),
-      books: seen.books.books.filter((book) => book.records > 0),
+      books: visibleBooks(seen).filter((book) => book.records > 0),
     });
   });
 

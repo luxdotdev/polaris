@@ -11,15 +11,21 @@ import {
   sameBook,
   SweepId,
   unknownVulnerability,
-  type VulnerabilityBookKey,
-  type VulnerabilityBookSummary,
+  NO_OPEN,
+  recordNumber,
+  VulnerabilityBookKey,
+  VulnerabilityBookSummary,
   VulnerabilityCheckout,
   type VulnerabilityId,
   type VulnerabilityRefused,
   WORKSPACE_HANDLE,
 } from "@polaris/protocol";
 import { Effect, Option, Schema } from "effect";
-import { resolveVulnerability, type VulnerabilityBook } from "../../store/vulnerabilities.ts";
+import {
+  listed,
+  resolveVulnerability,
+  type VulnerabilityBook,
+} from "../../store/vulnerabilities.ts";
 import type { SeenBooks } from "../../vulnerabilities/service.ts";
 import type { SessionTools } from "../sessions/index.ts";
 import { rejection } from "./shared.ts";
@@ -42,8 +48,9 @@ export const acrossBooks = (tools: Tools, sessionId: Parameters<Tools["bookIn"]>
     )
   );
 
+/** A book as the session may see it: handles and counts never come from a running Round. */
 export const summaryOf = (seen: SeenBooks, key: VulnerabilityBookKey) =>
-  seen.books.books.find((book) => sameBook(book.key, key));
+  visibleBooks(seen).find((book) => sameBook(book.key, key));
 
 /** The book a record lives in: its home. */
 export const homeOf = (
@@ -124,4 +131,47 @@ export const ownBooks = (own: VulnerabilityBook) => {
   const keys = [...own.sweeps.values()].map(bookKeyOfSweep);
 
   return (key: VulnerabilityBookKey) => keys.some((mine) => sameBook(mine, key));
+};
+
+/**
+ * The books as the session may read them: a Worktree's book only when a visible Sweep was
+ * filed there, its handle and counts from visible rows, so no running Round shows in a row.
+ */
+export const visibleBooks = (seen: SeenBooks): ReadonlyArray<VulnerabilityBookSummary> => {
+  const sweeps = [...seen.book.sweeps.values()].toSorted(
+    (a, b) => recordNumber(a.id) - recordNumber(b.id)
+  );
+
+  return seen.books.books.flatMap((book) => {
+    const filed = sweeps.filter((sweep) => sameBook(bookKeyOfSweep(sweep), book.key));
+    const first = filed[0];
+
+    if (VulnerabilityBookKey.guards.Worktree(book.key) && first === undefined) return [];
+
+    const homed = listed(seen.book).filter((v) => {
+      const placement = seen.placements.find((one) => one.vulnerabilityId === v.id);
+
+      return placement !== undefined && sameBook(placement.home, book.key);
+    });
+
+    const open = { ...NO_OPEN };
+
+    for (const v of homed) if (v.status === "open") open[v.severity] += 1;
+
+    return [
+      new VulnerabilityBookSummary({
+        key: book.key,
+        state: book.state,
+        path: book.path,
+        branch: book.branch,
+        origin: book.origin,
+        removedAt: book.removedAt,
+        handle: first === undefined ? WORKSPACE_HANDLE : first.id,
+        open,
+        records: homed.length,
+        sweeps: filed.length,
+        lastSweepAt: filed.at(-1)?.startedAt ?? null,
+      }),
+    ];
+  });
 };
