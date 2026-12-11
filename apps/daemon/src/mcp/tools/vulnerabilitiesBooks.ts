@@ -42,7 +42,7 @@ export const acrossBooks = (tools: Tools, sessionId: Parameters<Tools["bookIn"]>
   tools.bookIn(sessionId, ALL).pipe(
     Effect.catchTag("VulnerabilityRefused", (error) =>
       // A Host that cannot read across books answers from the session's own view.
-      error.code === BOOK_REFUSALS.confined || error.code === BOOK_REFUSALS.notAvailable
+      error.code === BOOK_REFUSALS.confined
         ? Effect.succeed(null)
         : Effect.fail<VulnerabilityRefused>(error)
     )
@@ -140,8 +140,9 @@ export const visibleBooks = (seen: SeenBooks): ReadonlyArray<VulnerabilityBookSu
   return seen.books.books.flatMap((book) => {
     const filed = sweeps.filter((sweep) => sameBook(bookKeyOfSweep(sweep), book.key));
     const first = filed[0];
+    const worktree = VulnerabilityBookKey.guards.Worktree(book.key);
 
-    if (VulnerabilityBookKey.guards.Worktree(book.key) && first === undefined) return [];
+    if (worktree && first === undefined) return [];
 
     const homed = listed(seen.book).filter((v) => {
       const placement = seen.placements.find((one) => one.vulnerabilityId === v.id);
@@ -161,7 +162,7 @@ export const visibleBooks = (seen: SeenBooks): ReadonlyArray<VulnerabilityBookSu
         branch: book.branch,
         origin: book.origin,
         removedAt: book.removedAt,
-        handle: first === undefined ? WORKSPACE_HANDLE : first.id,
+        handle: worktree && first !== undefined ? first.id : WORKSPACE_HANDLE,
         open,
         records: homed.length,
         sweeps: filed.length,
