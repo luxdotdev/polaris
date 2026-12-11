@@ -130,9 +130,14 @@ const sheetOf = ({ state, summary, confirming }: OverlayInput): SheetView => {
     : SheetView.Walkthrough({ groups });
 };
 
+/** One overlay at a time: the confirmation and the walkthrough cover the file screen; Ask stands over it. */
 export const overlayOf = (input: OverlayInput): OverlayView => {
   const { file } = input.state;
-  const index = file === null ? -1 : filesOf(input.diff).findIndex((f) => f.diff.name === file);
+  const sheet = sheetOf(input);
+  const covered = input.confirming || SheetView.$is("Walkthrough")(sheet);
 
-  return { file: index === -1 ? null : index, sheet: sheetOf(input) };
+  const index =
+    file === null || covered ? -1 : filesOf(input.diff).findIndex((f) => f.diff.name === file);
+
+  return { file: index === -1 ? null : index, sheet };
 };

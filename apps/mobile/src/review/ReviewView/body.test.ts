@@ -126,7 +126,11 @@ describe("what is open over a Review (19-2)", () => {
 
         const files = DiffView.$is("Files")(DIFFS[diff]) ? DIFFS[diff].files : [];
 
-        expect(view.file !== null).toBe(file !== null && files.some((f) => f.diff.name === file));
+        const loaded = file !== null && files.some((f) => f.diff.name === file);
+        const covered = confirming || SheetView.$is("Walkthrough")(view.sheet);
+
+        // One overlay at a time: only the ask sheet may stand over the file screen.
+        expect(view.file !== null).toBe(loaded && !covered);
 
         if (view.file !== null) expect(files[view.file]?.diff.name).toBe(file ?? "");
 
