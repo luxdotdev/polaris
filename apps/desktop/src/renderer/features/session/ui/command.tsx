@@ -6,19 +6,17 @@
  * whole command in a hover card (`commandCard.tsx`).
  */
 import { CheckIcon, cn, DisclosureChevron, PixelFailedIcon } from "@polaris/ui";
-import { type ReactElement, type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import {
-  chooseCollapse,
-  COLLAPSE_DELAY_MS,
-  collapseChoice,
-  outputOpen,
-} from "../model/collapse.ts";
+import { type ReactElement, type RefObject, useMemo, useRef, useState } from "react";
+import { Predicate } from "effect";
+import { chooseCollapse, collapseChoice, outputOpen } from "../model/collapse.ts";
 import { plural } from "../model/format.ts";
 import { gitClauses, gitResultsOf, joinClauses } from "../model/gitClauses.ts";
 import { type ItemView, lineCount, outputTail } from "../model/items.ts";
 import { shellRuns } from "../model/shellSyntax.ts";
 import { BackgroundAction } from "./backgroundAction.tsx";
 import { CommandCard } from "./commandCard.tsx";
+import { useSettled } from "./commandFold.ts";
+import { CommandLine, commandLabel, commandLineOf } from "./commandLine.ts";
 import { type Hue, LiveMark, WELL } from "./items.tsx";
 import { SyntaxRuns } from "./LineCode.tsx";
 import { SummaryLine } from "./runSummary.tsx";
@@ -29,42 +27,6 @@ const TAIL_LINES = 8;
 
 /** The user's own command: the prompt bubble's fill. */
 const OWN = "rounded-card bg-fill-selected";
-
-const exitLabel = (item: CommandView): string => {
-  if (item.status === "declined") return "declined";
-
-  if (item.live || item.status === "running") return "running";
-
-  if (item.inBackground === true) return "in the background";
-
-  return item.exitCode === null ? item.status : `exit ${item.exitCode}`;
-};
-
-/**
- * Whether the fold's delay has passed: at once for a command already done when
- * it mounts; for one seen finishing, after the delay and once the pointer has
- * left it, so nothing folds under the reader.
- */
-const useSettled = (done: boolean) => {
-  const doneAtMount = useRef(done);
-  const [elapsed, setElapsed] = useState(false);
-  const [hovered, setHovered] = useState(false);
-
-  useEffect(() => {
-    if (!done || doneAtMount.current) return undefined;
-    const timer = setTimeout(() => setElapsed(true), COLLAPSE_DELAY_MS);
-
-    return () => clearTimeout(timer);
-  }, [done]);
-
-  return {
-    settled: doneAtMount.current || (elapsed && !hovered),
-    hover: {
-      onPointerEnter: () => setHovered(true),
-      onPointerLeave: () => setHovered(false),
-    },
-  };
-};
 
 const Output = ({
   output,
@@ -94,22 +56,22 @@ const Output = ({
   );
 };
 
-const StatusMark = ({ item, failed, hue }: { item: CommandView; failed: boolean; hue: Hue }) => {
-  if (item.live) return <LiveMark hue={hue} />;
-
-  return failed ? (
-    <PixelFailedIcon size={14} className="text-failed" />
-  ) : (
-    <CheckIcon size={14} className="text-text-subtle" />
-  );
-};
+const StatusMark = ({ line, hue }: { line: CommandLine; hue: Hue }) =>
+  CommandLine.$match(line, {
+    Running: () => <LiveMark hue={hue} />,
+    InBackground: () => <CheckIcon size={14} className="text-text-subtle" />,
+    Succeeded: () => <CheckIcon size={14} className="text-text-subtle" />,
+    Failed: () => <PixelFailedIcon size={14} className="text-failed" />,
+    Declined: () => <PixelFailedIcon size={14} className="text-text-faint" />,
+  });
 
 /** Whether the command is open, and its toggle: `model/collapse.ts`, with the user's choice. */
 const useFold = (item: CommandView) => {
-  const running = item.live || item.status === "running";
-  const failed = item.status === "failed" || (item.exitCode !== null && item.exitCode !== 0);
+  const line = commandLineOf(item);
+  const running = Predicate.isTagged(line, "Running");
+  const failed = Predicate.isTagged(line, "Failed");
   const hasOutput = item.output !== "";
-  const { settled, hover } = useSettled(!running);
+  const { settled, hover } = useSettled(item.id, !running);
   const [choice, setChoice] = useState(() => collapseChoice(item.id));
 
   // Without output there's nothing to show unless asked: only the whole command.
@@ -120,13 +82,13 @@ const useFold = (item: CommandView) => {
     setChoice(!open);
   };
 
-  return { running, failed, hasOutput, open, toggle, hover };
+  return { line, running, failed, hasOutput, open, toggle, hover };
 };
 
 const Line = ({
   item,
+  line,
   hue,
-  failed,
   open,
   canFold,
   sigil,
@@ -134,8 +96,8 @@ const Line = ({
   card,
 }: {
   readonly item: CommandView;
+  readonly line: CommandLine;
   readonly hue: Hue;
-  readonly failed: boolean;
   readonly open: boolean;
   readonly canFold: boolean;
   readonly sigil: string;
@@ -168,14 +130,14 @@ const Line = ({
 
   return (
     <>
-      <StatusMark item={item} failed={failed} hue={hue} />
+      <StatusMark line={line} hue={hue} />
       {card === null ? text : card(text)}
       {item.output !== "" && canFold && !open ? (
         <span className="text-caption text-text-subtle tabular">
           {plural(lineCount(item.output, item.outputNewlines), "line")}
         </span>
       ) : null}
-      <span className="text-caption text-text-subtle tabular">{exitLabel(item)}</span>
+      <span className="text-caption text-text-subtle tabular">{commandLabel(line)}</span>
       {canFold ? <Chevron open={open} /> : null}
     </>
   );
@@ -212,13 +174,13 @@ export const Command = ({
   readonly hue: Hue;
   readonly own?: boolean;
 }) => {
-  const { running, failed, hasOutput, open, toggle, hover } = useFold(item);
+  const { line: shown, running, failed, hasOutput, open, toggle, hover } = useFold(item);
   // Always, so a long command can be read whole even with no output.
   const canFold = !running;
   const textRef = useRef<HTMLSpanElement>(null);
 
   const withCard = (trigger: ReactElement) => (
-    <CommandCard command={item.command} status={exitLabel(item)} line={textRef} disabled={open}>
+    <CommandCard command={item.command} status={commandLabel(shown)} line={textRef} disabled={open}>
       {trigger}
     </CommandCard>
   );
@@ -226,8 +188,8 @@ export const Command = ({
   const line = (
     <Line
       item={item}
+      line={shown}
       hue={hue}
-      failed={failed}
       open={open}
       canFold={canFold}
       sigil={own ? "!" : "$"}
@@ -271,7 +233,7 @@ export const Command = ({
   );
 
   // Done and successful, a git command reads in its run's summary instead (`model/runs.ts`).
-  return failed && !running ? (
+  return failed ? (
     <div className="flex flex-col gap-1">
       <GitSucceeded item={item} />
       {well}

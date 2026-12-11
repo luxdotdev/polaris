@@ -15,9 +15,7 @@ import type { ReactNode } from "react";
 import { approvalKey, hostApprovalKey } from "../../../../shared/approvalKey.ts";
 import { useShownApproval } from "../../../shell/approvalInView.ts";
 import {
-  ApprovalCard,
   BranchIcon,
-  Button,
   ChevronDownIcon,
   ChevronRightIcon,
   cn,
@@ -25,10 +23,7 @@ import {
   type Harness,
   harnessHue,
   Celestial,
-  PixelFailedIcon,
-  PixelHandIcon,
   QuestionCard,
-  Tile,
 } from "@polaris/ui";
 import { age } from "../../../shell/copy.ts";
 import { SentAttachments } from "../../attachments/index.ts";
@@ -65,13 +60,16 @@ import { SessionTargetContext } from "./polarisTool/target.ts";
 import { PromptMenu, TurnMenu } from "./turnMenu.tsx";
 import { WatchRunRow } from "./watchRun.tsx";
 import { Older } from "./older.tsx";
-import { LimitCard, type UsageLimit } from "./LimitCard.tsx";
+import type { UsageLimit } from "./LimitCard.tsx";
+import { Ending } from "./turnEnding.tsx";
+import { ApprovalCardView, approvalCardOf } from "./approvalCard.ts";
+import { CommandApproval } from "./commandApproval.tsx";
 import { ComputerUseRequestCard } from "./ComputerUseRequestCard.tsx";
 import { SecretCard, SettledSecretCard } from "./SecretCard.tsx";
 import { DataSourceApprovalCard } from "../../data/approval/DataSourceApprovalCard.tsx";
-import { offersRemember, sourceForTarget } from "../../data/approval/decide.ts";
+import { sourceForTarget } from "../../data/approval/decide.ts";
 import { useOnSharedHost } from "../../sharing/index.ts";
-import { askedBy, type DataSourceTarget, dataSourceTarget } from "../../data/approval/model.ts";
+import { askedBy, type DataSourceTarget } from "../../data/approval/model.ts";
 import { useDataSources } from "../../data/data/hooks.tsx";
 import { OriginApprovalCard } from "../../requests/approval/OriginApprovalCard.tsx";
 import { dataOpeners } from "../../data/output/open.ts";
@@ -419,16 +417,6 @@ const Agent = ({ row, ctx }: { row: Extract<Row, { kind: "item" }>; ctx: RowCont
   </TurnMenu>
 );
 
-const KIND_WANTS: Record<Exclude<ApprovalRequest["kind"], "secret" | "computer-use">, string> = {
-  grant: "wants session authority",
-  command: "wants to run a command",
-  "file-change": "wants to change files",
-  tool: "wants to use a tool",
-  question: "has a question",
-  app: "wants to use an app",
-  "headed-input": "needs keyboard or mouse input",
-};
-
 /** DESIGN.md Needs You: the washed header strip and numbered rows; free text goes in the composer. */
 const Question = ({ request, ctx }: { request: ApprovalRequest; ctx: RowContext }) => {
   const now = useNow(60_000);
@@ -589,137 +577,57 @@ const Approval = ({
   ctx: RowContext;
 }) => {
   const ctx = askingContext(request, shown);
+  const { hostKey } = ctx.diff;
 
-  if (request.kind === "secret") return <Secret request={request} settled={settled} ctx={ctx} />;
-
-  if (request.kind === "computer-use")
-    return (
+  return ApprovalCardView.$match(approvalCardOf(request), {
+    Secret: () => <Secret request={request} settled={settled} ctx={ctx} />,
+    ComputerUse: () => (
       <ComputerUseRequestCard
         request={request}
-        hostKey={ctx.diff.hostKey}
+        hostKey={hostKey}
         harness={ctx.harness}
         onRespond={ctx.onRespond}
       />
-    );
-
-  if (request.dataWrite !== undefined)
-    return (
-      <DataWriteApproval request={request} write={request.dataWrite} wrote={wrote} ctx={ctx} />
-    );
-
-  if (request.kind === "question") return <Question request={request} ctx={ctx} />;
-  const target = dataSourceTarget(request);
-
-  if (target !== null) return <DataApproval request={request} target={target} ctx={ctx} />;
-
-  if (request.origin !== undefined)
-    return <OriginApproval request={request} target={request.origin} ctx={ctx} />;
-
-  if (request.kind === "app" || request.kind === "headed-input")
-    return (
+    ),
+    Question: () => <Question request={request} ctx={ctx} />,
+    App: () => (
       <ComputerUseApproval
         request={request}
-        hostKey={ctx.diff.hostKey}
+        hostKey={hostKey}
         harness={ctx.harness}
         onRespond={(decision) => ctx.onRespond(request, decision)}
       />
-    );
-
-  const wants =
-    request.profileAttach === undefined
-      ? KIND_WANTS[request.kind]
-      : "wants to profile this Node process";
-
-  return <CommandApproval request={request} wants={wants} ctx={ctx} />;
+    ),
+    Grant: () => <ShownGrant request={request} ctx={ctx} />,
+    DataWrite: ({ write }) => (
+      <DataWriteApproval request={request} write={write} wrote={wrote} ctx={ctx} />
+    ),
+    DataSource: ({ target }) => <DataApproval request={request} target={target} ctx={ctx} />,
+    Origin: ({ origin }) => <OriginApproval request={request} target={origin} ctx={ctx} />,
+    Command: ({ wants }) => (
+      <CommandApproval
+        request={request}
+        wants={wants}
+        harness={ctx.harness}
+        hostKey={hostKey}
+        where={ctx.where}
+        onRespond={(decision) => void ctx.onRespond(request, decision)}
+      />
+    ),
+  });
 };
 
-/** A command, edit or tool approval: Approve, Always here unless the Host is someone else's, Deny. */
-const CommandApproval = ({
-  request,
-  wants,
-  ctx,
-}: {
-  request: ApprovalRequest;
-  wants: string;
-  ctx: RowContext;
-}) => {
+const ShownGrant = ({ request, ctx }: { request: ApprovalRequest; ctx: RowContext }) => {
   const theirs = useOnSharedHost(ctx.diff.hostKey);
 
-  const who =
-    approvalAsker(request) ?? (ctx.harness === null ? "The agent" : harnessHue(ctx.harness).name);
-
-  const respond = (decision: ApprovalDecision) => ctx.onRespond(request, decision);
-
-  if (request.grant !== undefined)
-    return <GrantApprovalCard request={request} onRespond={respond} theirs={theirs} />;
-
   return (
-    <div className="rounded-card border-hairline bg-surface-raised border" data-testid="approval">
-      {ctx.harness === null ? (
-        <p className="text-caption text-needs-you p-3.5">{request.title}</p>
-      ) : (
-        <ApprovalCard
-          harness={ctx.harness}
-          title={request.title}
-          summary={`${who} ${wants}`}
-          command={request.detail ?? request.title}
-          where={ctx.where}
-          onApprove={() => respond(Decisions.Allow({ remember: false }))}
-          {...(offersRemember(request, theirs)
-            ? { onAlwaysAllow: () => void respond(Decisions.Allow({ remember: true })) }
-            : {})}
-          onDeny={() => respond(Decisions.Deny({ reason: null }))}
-        />
-      )}
-    </div>
+    <GrantApprovalCard
+      request={request}
+      onRespond={(decision) => void ctx.onRespond(request, decision)}
+      theirs={theirs}
+    />
   );
 };
-
-const Ending = ({ row, ctx }: { row: Extract<Row, { kind: "ending" }>; ctx: RowContext }) =>
-  row.canContinue && ctx.limit !== null ? (
-    <LimitCard
-      harness={ctx.harness}
-      number={row.number}
-      limit={ctx.limit}
-      onContinue={ctx.onContinue}
-    />
-  ) : (
-    <InterruptedOrFailed row={row} ctx={ctx} />
-  );
-
-const InterruptedOrFailed = ({
-  row,
-  ctx,
-}: {
-  row: Extract<Row, { kind: "ending" }>;
-  ctx: RowContext;
-}) => (
-  <div className="flex items-center gap-3" data-testid="turn-ending">
-    <div className={cn(AVATAR, "flex justify-center")}>
-      {row.status === "failed" ? <PixelFailedIcon size={14} className="text-failed" /> : null}
-      {row.canContinue ? (
-        <Tile hue="needs-you" size={24}>
-          <PixelHandIcon size={14} className="text-needs-you" />
-        </Tile>
-      ) : null}
-    </div>
-    <p className="text-body text-text-subtle flex-1">
-      {row.status === "failed"
-        ? `Turn ${row.number} failed`
-        : `Turn ${row.number} was interrupted${row.canContinue ? " when Polaris stopped" : ""}`}
-    </p>
-    {row.canContinue ? (
-      <Button variant="secondary" onClick={ctx.onContinue}>
-        Continue
-      </Button>
-    ) : null}
-    {row.canRetry ? (
-      <Button variant="secondary" onClick={ctx.onRetry}>
-        Retry
-      </Button>
-    ) : null}
-  </div>
-);
 
 /** A folded Turn: its summary row, or the Polaris card (a digest, a brief) folded. */
 const FoldedTurn = ({ row, ctx }: { row: Extract<Row, { kind: "summary" }>; ctx: RowContext }) =>
@@ -800,6 +708,14 @@ export const ConversationRow = ({ row, ctx }: { row: Row; ctx: RowContext }) => 
         </ShownApproval>
       );
     case "ending":
-      return <Ending row={row} ctx={ctx} />;
+      return (
+        <Ending
+          row={row}
+          harness={ctx.harness}
+          limit={ctx.limit}
+          onContinue={ctx.onContinue}
+          onRetry={ctx.onRetry}
+        />
+      );
   }
 };

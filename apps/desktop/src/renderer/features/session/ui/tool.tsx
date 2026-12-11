@@ -19,21 +19,18 @@ import { ImageViewer } from "./ImageViewer.tsx";
 import { HostImage } from "./markdown/HostImage.tsx";
 import { type Hue, LiveMark } from "./marks.tsx";
 import { RawBody } from "./polarisTool/well.tsx";
+import { ToolMark, toolMarkOf, toolRowOf } from "./toolRow.ts";
 
 type ToolView = Extract<ItemView, { kind: "tool" }>;
 
-const ToolMark = ({ item, hue }: { item: ToolView; hue: Hue }) => {
-  if (item.status === "running") return <LiveMark hue={hue} />;
-
-  if (item.status === "completed" && item.polaris)
-    return <ConstellationMark size={12} className="text-text-subtle" />;
-
-  return item.status === "completed" ? (
-    <CheckIcon size={12} className="text-text-faint" />
-  ) : (
-    <PixelFailedIcon size={12} className="text-failed" />
-  );
-};
+const ToolMarkView = ({ item, hue }: { item: ToolView; hue: Hue }) =>
+  ToolMark.$match(toolMarkOf(item.status, item.polaris), {
+    Live: () => <LiveMark hue={hue} />,
+    Polaris: () => <ConstellationMark size={12} className="text-text-subtle" />,
+    Done: () => <CheckIcon size={12} className="text-text-faint" />,
+    Failed: () => <PixelFailedIcon size={12} className="text-failed" />,
+    Declined: () => <PixelFailedIcon size={12} className="text-text-faint" />,
+  });
 
 /** A tool's subject: an image opens in the viewer, another file in the editor, else plain text. */
 const Subject = ({ item }: { readonly item: ToolView }) => {
@@ -150,14 +147,15 @@ const Details = ({ item }: { readonly item: ToolView }) => {
 
 export const Tool = ({ item, hue }: { readonly item: ToolView; readonly hue: Hue }) => {
   const key = `tool:${item.id}`;
-  // A failed call opens on its error; the user's choice wins.
-  const [open, setOpen] = useState(() => collapseChoice(key) ?? item.status === "failed");
-  const opens = item.status !== "running";
-  const live = item.status === "running" ? hue : null;
+  const [choice, setChoice] = useState(() => collapseChoice(key));
+  const row = toolRowOf({ status: item.status, choice });
+  const opens = !Predicate.isTagged(row, "Running");
+  const open = Predicate.isTagged(row, "Open");
+  const live = opens ? null : hue;
 
   const toggle = () => {
     chooseCollapse(key, !open);
-    setOpen(!open);
+    setChoice(!open);
   };
 
   return (
@@ -171,7 +169,7 @@ export const Tool = ({ item, hue }: { readonly item: ToolView; readonly hue: Hue
         data-menu-line={textFile(item)?.line ?? undefined}
       >
         {live === null ? null : <LiveDither harness={live} active className="-z-10" />}
-        <ToolMark item={item} hue={hue} />
+        <ToolMarkView item={item} hue={hue} />
         <button
           type="button"
           disabled={!opens}
@@ -205,7 +203,7 @@ export const Tool = ({ item, hue }: { readonly item: ToolView; readonly hue: Hue
           />
         </div>
       ) : null}
-      {open && opens ? <Details item={item} /> : null}
+      {open ? <Details item={item} /> : null}
     </div>
   );
 };

@@ -1085,9 +1085,6 @@
     "apps/desktop/src/renderer/features/session/output/OutputRail.tsx": {
       "react/refs": 3
     },
-    "apps/desktop/src/renderer/features/session/ui/command.tsx": {
-      "react/refs": 1
-    },
     "apps/desktop/src/renderer/features/session/ui/commandCard.test.tsx": {
       "polaris/no-fixed-sleep": 1
     },
