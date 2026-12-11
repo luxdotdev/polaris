@@ -43,6 +43,12 @@ export const useExtensions = (hostKey: string, enabled: boolean, epoch: number) 
     );
   }, [hostKey, latest]);
 
+  /** Asks for the list again after a failed load. */
+  const reload = () => {
+    setState({ kind: "loading" });
+    void load();
+  };
+
   useEffect(() => {
     latest.clear();
 
@@ -94,5 +100,5 @@ export const useExtensions = (hostKey: string, enabled: boolean, epoch: number) 
     return true;
   };
 
-  return { state, pair, revoke };
+  return { state, pair, revoke, reload };
 };
