@@ -13,6 +13,8 @@ export interface AddWslProps {
   /** Distros already added as Hosts; they aren't offered again. */
   readonly taken: ReadonlySet<string>;
   readonly selected: string | null;
+  /** While adding or added: the pick can't change. */
+  readonly disabled?: boolean;
   readonly onSelect: (distro: WslDistroView) => void;
   readonly onLookAgain: () => void;
 }
@@ -24,8 +26,9 @@ const Heading = ({ children }: { readonly children: string }) => (
 const DistroList = ({
   distros,
   selected,
+  disabled = false,
   onSelect,
-}: Pick<AddWslProps, "selected" | "onSelect"> & {
+}: Pick<AddWslProps, "selected" | "disabled" | "onSelect"> & {
   readonly distros: ReadonlyArray<WslDistroView>;
 }) => (
   <ul
@@ -43,7 +46,7 @@ const DistroList = ({
             role="radio"
             aria-checked={selected === distro.name}
             aria-disabled={blocked}
-            disabled={blocked}
+            disabled={blocked || disabled}
             onClick={() => onSelect(distro)}
             className={cn(
               "h-row px-row-x flex w-full cursor-default items-center gap-3 rounded-row text-left",
@@ -94,7 +97,14 @@ const Empty = ({
 );
 
 /** Null off Windows: the card then reads exactly as it does on a Mac. */
-export const AddWsl = ({ view, taken, selected, onSelect, onLookAgain }: AddWslProps) => {
+export const AddWsl = ({
+  view,
+  taken,
+  selected,
+  disabled = false,
+  onSelect,
+  onLookAgain,
+}: AddWslProps) => {
   const section = wslSection(view);
 
   const body = Match.value(section).pipe(
@@ -106,6 +116,7 @@ export const AddWsl = ({ view, taken, selected, onSelect, onLookAgain }: AddWslP
         <DistroList
           distros={distros.filter((d) => !taken.has(d.name))}
           selected={selected}
+          disabled={disabled}
           onSelect={onSelect}
         />
       ),

@@ -5,10 +5,20 @@
  * probes the Host and asks before installing.
  */
 import { Button, cn, Input, Switch } from "@polaris/ui";
-import { useEffect, useState } from "react";
+import {
+  askAgain,
+  askAnswer,
+  askFor,
+  askOf,
+  askStart,
+  type AskState,
+  RefusableView,
+} from "@polaris/view-state";
+import { type ReactNode, useEffect, useState } from "react";
 import type { SshAliasView, WslDistrosView } from "../../../shared/api.ts";
+import { polaris } from "../bridge.ts";
+import { addHost, type AddHostSnapshot, canAdd, type Picked, pickHost } from "./addHost.ts";
 import { AddWsl } from "./AddWsl.tsx";
-import { call } from "./hooks.tsx";
 import { wslFooter, wslSection } from "./wsl.ts";
 
 /** Low-chroma marks for telling machines apart; never a signal hue (rule/colour-means-something). */
@@ -26,7 +36,8 @@ export interface AddMachineProps {
   /** The WSL distros, when the main process has answered; `unsupported` hides the section. */
   readonly wsl?: WslDistrosView | null;
   readonly onLookAgain?: () => void;
-  readonly onAdded: (key: string) => void;
+  /** The flow's machine (`addHost.ts`): what is picked, and whether it is adding or added. */
+  readonly flow: AddHostSnapshot;
   readonly onCancel: () => void;
 }
 
@@ -39,10 +50,12 @@ const where = (alias: SshAliasView) => {
 const AliasList = ({
   aliases,
   selected,
+  disabled,
   onSelect,
 }: {
   readonly aliases: ReadonlyArray<SshAliasView>;
   readonly selected: string | null;
+  readonly disabled: boolean;
   readonly onSelect: (alias: SshAliasView) => void;
 }) => (
   <ul
@@ -56,6 +69,7 @@ const AliasList = ({
           type="button"
           role="radio"
           aria-checked={selected === alias.alias}
+          disabled={disabled}
           onClick={() => onSelect(alias)}
           className={cn(
             "h-row px-row-x flex w-full cursor-default items-center gap-3 rounded-row text-left",
@@ -74,9 +88,11 @@ const AliasList = ({
 
 const Swatches = ({
   value,
+  disabled,
   onChange,
 }: {
   readonly value: string | null;
+  readonly disabled: boolean;
   readonly onChange: (value: string | null) => void;
 }) => (
   <div role="radiogroup" aria-label="Colour" className="flex items-center gap-1.5">
@@ -87,6 +103,7 @@ const Swatches = ({
         role="radio"
         aria-label={colour.name}
         aria-checked={value === colour.value}
+        disabled={disabled}
         onClick={() => onChange(colour.value)}
         className={cn(
           "flex size-6 cursor-default items-center justify-center rounded-control border",
@@ -106,55 +123,108 @@ const Swatches = ({
   </div>
 );
 
-/** What was picked: an ssh alias or a WSL distro (its name is the alias). */
-interface Picked {
-  readonly kind: "ssh" | "wsl";
-  readonly alias: string;
-}
+const SSH_CONFIG = "~/.ssh/config";
+
+type Aliases = AskState<typeof SSH_CONFIG, ReadonlyArray<SshAliasView>, string>;
+
+/** `~/.ssh/config`'s aliases, asked once per form and again on Read again; a failure is said. */
+const useAliases = () => {
+  const [state, setState] = useState<Aliases>(() => askStart(SSH_CONFIG));
+
+  const { ask } = state;
+
+  useEffect(() => {
+    let live = true;
+
+    void polaris()
+      .request("machines.sshAliases", {})
+      .then(
+        (result) =>
+          live &&
+          setState((s) =>
+            askAnswer(s, ask, result.ok ? result : { ok: false, error: result.error.message })
+          )
+      );
+
+    return () => {
+      live = false;
+    };
+  }, [ask]);
+
+  return {
+    view: askOf(state, SSH_CONFIG, "connected"),
+    again: () => setState((s) => askAgain(askFor(s, SSH_CONFIG), { keep: "none" })),
+  };
+};
+
+const Line = ({ wsl, children }: { readonly wsl: boolean; readonly children: ReactNode }) => (
+  <p className={cn("text-caption text-text-subtle", wsl && "px-row-x")}>{children}</p>
+);
 
 export const AddMachine = ({
   taken,
   wsl = null,
   onLookAgain = () => undefined,
-  onAdded,
+  flow,
   onCancel,
 }: AddMachineProps) => {
-  const [aliases, setAliases] = useState<ReadonlyArray<SshAliasView> | null>(null);
-  const [picked, setPicked] = useState<Picked | null>(null);
+  const aliases = useAliases();
+  const picked = flow.context.picked;
   const alias = picked?.alias ?? null;
   const [label, setLabel] = useState("");
   const [colour, setColour] = useState<string | null>(null);
   const [forwardAgent, setForwardAgent] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // Only choosing takes edits: adding sends what was set, and added is on its way to the page.
+  const locked = flow.value !== "choosing";
 
-  useEffect(() => {
-    void call("machines.sshAliases", {}).then((found) => setAliases(found ?? []));
-  }, []);
+  const found = RefusableView.$is("Ready")(aliases.view) ? aliases.view.value : [];
+  const offered = found.filter((a) => !taken.has(a.alias));
+  const section = wslSection(wsl);
+  const withWsl = section.kind !== "hidden";
 
-  const offered = (aliases ?? []).filter((a) => !taken.has(a.alias));
+  const distros =
+    section.kind === "distros"
+      ? section.distros.filter((d) => d.unsupported === null && !taken.has(d.name))
+      : [];
 
-  const withWsl = wslSection(wsl).kind !== "hidden";
+  const live = canAdd(flow.value, picked, {
+    ssh: offered.map((a) => a.alias),
+    wsl: distros.map((d) => d.name),
+  });
 
   const pick = (kind: Picked["kind"], name: string) => {
-    setPicked({ kind, alias: name });
+    pickHost({ kind, alias: name });
     setLabel((current) => (current === "" || current === alias ? name : current));
   };
 
   const add = () => {
-    if (picked === null) return;
-    setBusy(true);
-    void call("machines.add", {
-      kind: picked.kind,
-      alias: picked.alias,
-      label: label.trim() || picked.alias,
-      colour,
-      forwardAgent: picked.kind === "wsl" ? false : forwardAgent,
-    })
-      .then((added) => {
-        if (added !== null) onAdded(added.key);
-      })
-      .finally(() => setBusy(false));
+    if (picked === null || !live) return;
+    addHost({ picked, label, colour, forwardAgent });
   };
+
+  const aliasesBody = RefusableView.$match(aliases.view, {
+    Loading: () => <Line wsl={withWsl}>Reading ~/.ssh/config…</Line>,
+    Away: () => <Line wsl={withWsl}>Reading ~/.ssh/config…</Line>,
+    Failed: ({ error }) => (
+      <div className={cn("flex items-center gap-3", withWsl && "px-row-x")}>
+        <p className="text-caption text-text-subtle flex-1">Couldn't read ~/.ssh/config: {error}</p>
+        <Button onClick={aliases.again}>Read again</Button>
+      </div>
+    ),
+    Refused: ({ error }) => <Line wsl={withWsl}>Couldn't read ~/.ssh/config: {error}</Line>,
+    Empty: () => <NoAliases wsl={withWsl} />,
+    Ready: () =>
+      offered.length === 0 ? (
+        <NoAliases wsl={withWsl} />
+      ) : (
+        <AliasList
+          aliases={offered}
+          selected={picked?.kind === "ssh" ? picked.alias : null}
+          disabled={locked}
+          onSelect={(chosen) => pick("ssh", chosen.alias)}
+        />
+      ),
+  });
 
   return (
     <section
@@ -174,6 +244,7 @@ export const AddMachine = ({
         view={wsl}
         taken={taken}
         selected={picked?.kind === "wsl" ? picked.alias : null}
+        disabled={locked}
         onSelect={(distro) => pick("wsl", distro.name)}
         onLookAgain={onLookAgain}
       />
@@ -182,32 +253,19 @@ export const AddMachine = ({
           From ~/.ssh/config
         </p>
       ) : null}
-      {aliases === null ? (
-        <p className={cn("text-caption text-text-subtle", withWsl && "px-row-x")}>
-          Reading ~/.ssh/config…
-        </p>
-      ) : offered.length === 0 ? (
-        <p className={cn("text-caption text-text-subtle", withWsl && "px-row-x")}>
-          No other hosts in ~/.ssh/config. Add a Host block there, then open this again.
-        </p>
-      ) : (
-        <AliasList
-          aliases={offered}
-          selected={picked?.kind === "ssh" ? picked.alias : null}
-          onSelect={(found) => pick("ssh", found.alias)}
-        />
-      )}
+      {aliasesBody}
       <div className="flex items-center gap-3">
         <label className="flex flex-1 items-center gap-3">
           <span className="text-label text-text-default w-[72px] shrink-0">Name</span>
           <Input
             value={label}
             placeholder="Mac Studio"
+            disabled={locked}
             onChange={(event) => setLabel(event.target.value)}
             className="flex-1"
           />
         </label>
-        <Swatches value={colour} onChange={setColour} />
+        <Swatches value={colour} disabled={locked} onChange={setColour} />
       </div>
       {picked?.kind === "wsl" ? null : (
         <label className="flex items-center gap-3">
@@ -219,22 +277,34 @@ export const AddMachine = ({
           </span>
           <Switch
             checked={forwardAgent}
+            disabled={locked}
             onCheckedChange={setForwardAgent}
             aria-label="Forward ssh-agent"
           />
         </label>
       )}
       <div className="flex items-center justify-end gap-3">
-        {picked?.kind === "wsl" ? (
+        {flow.context.added === null ? null : (
+          <p className="text-caption text-text-subtle flex-1" role="status">
+            Added. Opening {flow.context.added.label}…
+          </p>
+        )}
+        {picked?.kind === "wsl" && flow.context.added === null ? (
           <p className="text-caption text-text-subtle flex-1" data-testid="wsl-footer">
             {wslFooter(picked.alias)}
           </p>
         ) : null}
         <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" disabled={picked === null || busy} onClick={add}>
+        <Button variant="primary" disabled={!live} onClick={add}>
           Add host
         </Button>
       </div>
     </section>
   );
 };
+
+const NoAliases = ({ wsl }: { readonly wsl: boolean }) => (
+  <Line wsl={wsl}>
+    No other hosts in ~/.ssh/config. Add a Host block there, then open this again.
+  </Line>
+);
