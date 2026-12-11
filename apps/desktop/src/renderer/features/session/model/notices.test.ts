@@ -77,6 +77,7 @@ describe("the composer's notice strip", () => {
                 id: ScheduleId.make("sch-1"),
                 label: "Today 15:00",
                 message: "Check the deploy",
+                repeats: false,
                 nextFiringAt: "2026-12-10T20:00:00.000Z",
                 zone: "America/New_York",
               },

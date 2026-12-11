@@ -138,7 +138,7 @@ export const RemoveConfirm = ({
     role="alertdialog"
     aria-label={`Remove ${label}?`}
     data-testid="remove-confirm"
-    className="flex items-center gap-3.5 rounded-[12px] bg-[light-dark(#d23b300a,#f0645a0f)] px-4 py-3"
+    className="bg-danger-wash flex items-center gap-3.5 rounded-[12px] px-4 py-3"
   >
     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
       <span className="text-body text-text-strong font-medium">Remove {label}?</span>

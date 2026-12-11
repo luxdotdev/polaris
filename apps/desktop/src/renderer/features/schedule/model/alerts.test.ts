@@ -42,7 +42,7 @@ describe("the Scheduled list's lane says why, without any toast", () => {
           ScheduleFiringOutcome.cases.Failed.make({ reason: "revoked", detail: "" })
         ),
       },
-      "refused Dec 13 · authority revoked",
+      "refused Dec 13 · its Grant was revoked",
     ],
     [
       "refused at the running limit",

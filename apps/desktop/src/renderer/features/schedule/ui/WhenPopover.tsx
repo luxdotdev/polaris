@@ -37,8 +37,8 @@ const READING: Reading = { kind: "reading" };
 const IDLE: Reading = { kind: "idle" };
 
 /** The Daemon's answer as the popover shows it. */
-export const readingOf = (result: Result<ScheduleTimeReading>): Reading => {
-  if (!result.ok) return { kind: "refused", message: refusal(result.error) };
+export const readingOf = (result: Result<ScheduleTimeReading>, hostName: string): Reading => {
+  if (!result.ok) return { kind: "refused", message: refusal(result.error, hostName) };
 
   return Match.valueTags(result.value, {
     Read: ({ rule, zone, reading, nextFiringAt }) => ({
@@ -49,10 +49,26 @@ export const readingOf = (result: Result<ScheduleTimeReading>): Reading => {
   });
 };
 
-const refusal = (error: IpcError) =>
-  error.code === "ScheduleTimeReaderUnavailable"
-    ? "No harness on this host can read words right now. Pick a preset instead."
-    : error.message;
+/** Failures of the link to the Host rather than of the reading: their own words would be noise. */
+const UNREACHABLE = new Set([
+  "TransportError",
+  "ConnectFailure",
+  "NotConnected",
+  "UnknownHost",
+  "RpcClientError",
+  "Timeout",
+  "TimeoutError",
+]);
+
+const refusal = (error: IpcError, hostName: string) => {
+  if (error.code === "ScheduleTimeReaderUnavailable")
+    return "No harness on this host can read words right now. Pick a preset instead.";
+
+  if (UNREACHABLE.has(error.code))
+    return `Polaris couldn't reach ${hostName} to read that. Pick a preset, or try again once it's back.`;
+
+  return error.message;
+};
 
 export interface WhenPopoverProps {
   /** The time phrase in the "Runs…" sentence: the trigger. */
@@ -62,6 +78,8 @@ export interface WhenPopoverProps {
   /** Reads words as a time on the Host (`schedules.readTime`). */
   readonly read: (words: string, zone: string) => Promise<Result<ScheduleTimeReading>>;
   readonly zone: string;
+  /** The Host in a sentence ("this Mac", "devbox"), for a reading that couldn't reach it. */
+  readonly hostName: string;
   readonly now: () => Date;
   /** Opened from outside, e.g. Schedule pressed with no time set. */
   readonly open: boolean;
@@ -69,7 +87,12 @@ export interface WhenPopoverProps {
 }
 
 /** Reads the words a moment after typing stops; a newer word or a close drops the answer. */
-const useReading = (words: string, zone: string, read: WhenPopoverProps["read"]): Reading => {
+const useReading = (
+  words: string,
+  zone: string,
+  read: WhenPopoverProps["read"],
+  hostName: string
+): Reading => {
   const text = words.trim();
   const asked = `${zone}\u0000${text}`;
   const [answer, setAnswer] = useState<{ readonly asked: string; readonly reading: Reading }>();
@@ -80,7 +103,7 @@ const useReading = (words: string, zone: string, read: WhenPopoverProps["read"])
 
     const timer = setTimeout(() => {
       void read(text, zone).then((result) => {
-        if (live) setAnswer({ asked, reading: readingOf(result) });
+        if (live) setAnswer({ asked, reading: readingOf(result, hostName) });
       });
     }, READ_AFTER_MS);
 
@@ -88,7 +111,7 @@ const useReading = (words: string, zone: string, read: WhenPopoverProps["read"])
       live = false;
       clearTimeout(timer);
     };
-  }, [asked, text, zone, read]);
+  }, [asked, text, zone, read, hostName]);
 
   if (text === "") return IDLE;
 
@@ -149,12 +172,13 @@ export const WhenPopover = ({
   onSet,
   read,
   zone,
+  hostName,
   now,
   open,
   onOpenChange,
 }: WhenPopoverProps) => {
   const [words, setWords] = useState("");
-  const reading = useReading(open ? words : "", zone, read);
+  const reading = useReading(open ? words : "", zone, read, hostName);
   const pending = reading.kind === "read" ? reading.when : null;
 
   const set = (when: ScheduleWhen | null) => {
@@ -204,7 +228,7 @@ export const WhenPopover = ({
             <button
               key={preset}
               type="button"
-              className="bg-fill-hover hover:bg-fill-selected text-caption text-text-default h-[26px] shrink-0 cursor-default rounded-full px-2 whitespace-nowrap"
+              className="bg-fill-hover hover:bg-fill-selected text-caption text-text-default h-[calc(var(--spacing-row)-6px)] shrink-0 cursor-default rounded-full px-2 whitespace-nowrap"
               onClick={() => set(presetWhen(preset, zone, now()))}
             >
               {preset}

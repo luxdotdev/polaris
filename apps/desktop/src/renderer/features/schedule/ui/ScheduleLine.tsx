@@ -2,8 +2,9 @@
 import type { Schedule } from "@polaris/protocol";
 import { AlarmClockIcon } from "@polaris/ui";
 import { Predicate } from "effect";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { useShellActions } from "../../../shell/hooks.ts";
+import { useNow } from "../../../shell/useNow.ts";
 import type { SessionData } from "../../../store/plain.ts";
 import { setEditing } from "../data/editing.ts";
 import { startedBySchedule, useSchedules } from "../data/feed.ts";
@@ -29,7 +30,8 @@ export interface ScheduleLineProps {
 const Started = ({ hostKey, starter, children }: ScheduleLineProps) => {
   const schedule = startedBySchedule(useSchedules(hostKey), starter);
   const open = useOpenSchedule();
-  const [now] = useState(() => new Date());
+  // "Today 15:00" turns to "Tomorrow…" and back as the day passes, so the rule reads the live clock.
+  const now = new Date(useNow());
 
   const clock = (
     <AlarmClockIcon size={11} strokeWidth={1.7} className="text-text-subtle shrink-0" />
@@ -74,3 +76,28 @@ const Started = ({ hostKey, starter, children }: ScheduleLineProps) => {
 /** The row's second line, led by the clock and rule when a Schedule started the session. */
 export const ScheduleLine = (props: ScheduleLineProps) =>
   Predicate.isTagged(props.starter, "Schedule") ? <Started {...props} /> : props.children;
+
+/** A one-line row's title, led by the 11px clock when a Schedule started the session. */
+export const ScheduleTitle = ({
+  starter,
+  shown = true,
+  children,
+}: {
+  readonly starter: SessionData["starter"];
+  /** False where the row's second line already carries the clock. */
+  readonly shown?: boolean;
+  readonly children: ReactNode;
+}) =>
+  shown && Predicate.isTagged(starter, "Schedule") ? (
+    <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="row-schedule-clock">
+      <AlarmClockIcon
+        size={11}
+        strokeWidth={1.7}
+        aria-label="Started by a schedule"
+        className="text-text-subtle shrink-0"
+      />
+      <span className="min-w-0 truncate">{children}</span>
+    </span>
+  ) : (
+    children
+  );

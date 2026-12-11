@@ -11,6 +11,8 @@ export interface ScheduledTurn {
   /** "Today 15:00", "Weekdays 9:00". */
   readonly label: string;
   readonly message: string;
+  /** A repeating rule: cancelling it asks first, as a Once doesn't. */
+  readonly repeats: boolean;
   readonly nextFiringAt: string;
   readonly zone: string;
 }
@@ -32,6 +34,7 @@ export const scheduledTurns = (
               id: s.id,
               label: ruleWords(s.rule, s.zone, now).label,
               message: s.message,
+              repeats: Predicate.isTagged(s.rule, "Cron"),
               nextFiringAt: s.nextFiringAt,
               zone: s.zone,
             },

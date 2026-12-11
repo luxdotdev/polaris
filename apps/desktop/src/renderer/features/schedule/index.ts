@@ -9,6 +9,6 @@ export { ruleWords } from "./model/rule.ts";
 
 export { ScheduleButton } from "./ui/ScheduleButton.tsx";
 
-export { ScheduleLine, useOpenSchedule } from "./ui/ScheduleLine.tsx";
+export { ScheduleLine, ScheduleTitle, useOpenSchedule } from "./ui/ScheduleLine.tsx";
 
 export { ScheduleAlertToasts } from "./data/alerts.ts";

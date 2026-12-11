@@ -76,7 +76,7 @@ const lastTrouble = (schedule: ScheduleData, now: Date): string | null => {
     return `skipped ${day} · host was off`;
 
   if (Predicate.isTagged(outcome, "Failed") && outcome.reason === "revoked")
-    return `refused ${day} · authority revoked`;
+    return `refused ${day} · its Grant was revoked`;
 
   if (Predicate.isTagged(outcome, "Failed") && outcome.reason === "limit")
     return `refused ${day} · too many running`;

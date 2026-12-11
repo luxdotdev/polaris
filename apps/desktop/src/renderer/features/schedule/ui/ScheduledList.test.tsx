@@ -20,6 +20,8 @@ const show = (schedules: ReadonlyArray<Schedule>) => {
       editing={null}
       now={NOW}
       onEdit={call("edit")}
+      onOpenSession={call("open")}
+      sessionTitle={() => "Release checklist"}
       onRunNow={call("run")}
       onPause={call("pause")}
       onResume={call("resume")}

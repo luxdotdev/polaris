@@ -1,8 +1,9 @@
 /**
  * "Scheduled in <workspace>" (DESIGN.md, New schedule; Paper SC2): the Workspace's Schedules
  * under the Harness cards, only when there are any, on one sunken panel so the scene stays
- * behind it. A row loads into the composer for editing; its menu runs it now, pauses or resumes
- * it, or deletes it after an in-place confirmation. A paused row says why and offers Resume.
+ * behind it. A row loads into the composer for editing, or opens the session an agent's Schedule
+ * sends its Turns into; its menu runs it now, pauses or resumes it, or deletes it after an in-place
+ * confirmation. A paused row says why and offers Resume.
  */
 import type { Schedule } from "@polaris/protocol";
 import {
@@ -15,9 +16,11 @@ import {
   DropdownMenuTrigger,
   SettingsButton,
 } from "@polaris/ui";
+import { Predicate } from "effect";
 import { useState } from "react";
 import { whenLane } from "../model/alerts.ts";
 import { ruleWords } from "../model/rule.ts";
+import { DeleteConfirm } from "./DeleteConfirm.tsx";
 
 export { whenLane } from "../model/alerts.ts";
 
@@ -28,6 +31,10 @@ export interface ScheduledListProps {
   readonly editing: Schedule["id"] | null;
   readonly now: Date;
   readonly onEdit: (schedule: Schedule) => void;
+  /** An agent's Schedule into its own session isn't edited here; its row opens that session. */
+  readonly onOpenSession: (schedule: Schedule) => void;
+  /** The title of the session an agent's Schedule sends its Turns into. */
+  readonly sessionTitle: (schedule: Schedule) => string;
   readonly onRunNow: (schedule: Schedule) => void;
   readonly onPause: (schedule: Schedule) => void;
   readonly onResume: (schedule: Schedule) => void;
@@ -38,37 +45,6 @@ type RowProps = Omit<ScheduledListProps, "workspaceName" | "schedules"> & {
   readonly schedule: Schedule;
   readonly onConfirm: () => void;
 };
-
-/** In place of the row, never a modal (DESIGN.md: Remove workspace…, Remove host…). */
-const DeleteConfirm = ({
-  label,
-  onCancel,
-  onDelete,
-}: {
-  readonly label: string;
-  readonly onCancel: () => void;
-  readonly onDelete: () => void;
-}) => (
-  <li
-    role="alertdialog"
-    aria-label={`Delete the schedule “${label}”?`}
-    data-testid="schedule-delete-confirm"
-    className="flex min-h-11 items-center gap-3 rounded-[10px] bg-[light-dark(#d23b300a,#f0645a0f)] py-1.5 pr-1.5 pl-3.5"
-  >
-    <div className="flex min-w-0 flex-1 flex-col">
-      <span className="text-body text-text-strong truncate font-medium">Delete “{label}”?</span>
-      <span className="text-caption text-text-subtle truncate">
-        It won't run again. Sessions it already started stay.
-      </span>
-    </div>
-    <SettingsButton variant="ghost" autoFocus onClick={onCancel}>
-      Cancel
-    </SettingsButton>
-    <SettingsButton variant="danger" onClick={onDelete}>
-      Delete schedule
-    </SettingsButton>
-  </li>
-);
 
 const RowMenu = ({ schedule, onConfirm, ...actions }: RowProps) => (
   <DropdownMenu>
@@ -98,44 +74,62 @@ const RowMenu = ({ schedule, onConfirm, ...actions }: RowProps) => (
   </DropdownMenu>
 );
 
+/** A row's height follows the density's row: 44px in Calm, 40 in Balanced, 36 in Compact. */
+const ROW_H = "h-[calc(var(--spacing-row)+12px)]";
+
 const Row = (props: RowProps) => {
   const { schedule, editing, now } = props;
   const quiet = schedule.state !== "active";
   const tone = quiet ? "text-text-subtle" : "text-text-default";
   const paused = schedule.state === "paused";
+  const own = Predicate.isTagged(schedule.target, "OwnSession");
+  const lane = whenLane(schedule, now);
 
   return (
     <li
       data-testid="schedule-row"
       data-state={schedule.state}
       className={cn(
-        "hover:bg-fill-hover flex h-11 items-center gap-1 rounded-[10px] pr-1.5",
+        "hover:bg-fill-hover flex items-center gap-1 rounded-[10px] pr-1.5",
+        ROW_H,
         editing === schedule.id && "bg-row-selected hover:bg-row-selected"
       )}
     >
       <button
         type="button"
         aria-current={editing === schedule.id}
-        title="Edit this schedule"
+        title={own ? "Open its session" : "Edit this schedule"}
         className="flex h-full min-w-0 flex-1 cursor-default items-center gap-3 rounded-[10px] pl-3.5 text-left"
-        onClick={() => props.onEdit(schedule)}
+        onClick={() => (own ? props.onOpenSession(schedule) : props.onEdit(schedule))}
       >
         <span className={cn("text-code-inline w-[130px] shrink-0 truncate font-mono", tone)}>
           {ruleWords(schedule.rule, schedule.zone, now).label}
         </span>
         <span className={cn("text-body min-w-0 flex-1 truncate", tone)}>{schedule.message}</span>
-        <span
-          className="text-caption text-text-subtle w-[190px] shrink-0 truncate text-right"
-          data-testid="schedule-lane"
-        >
-          {whenLane(schedule, now)}
-        </span>
+        {own ? (
+          <span
+            className="text-caption text-text-subtle max-w-[160px] shrink truncate"
+            data-testid="schedule-into"
+          >
+            into {props.sessionTitle(schedule)}
+          </span>
+        ) : null}
       </button>
-      {paused ? (
-        <SettingsButton variant="quiet" onClick={() => props.onResume(schedule)}>
-          Resume
-        </SettingsButton>
-      ) : null}
+      {/* Sized to its words up to 220px; Resume sits in the same slot, so the message keeps its room. */}
+      <span className="flex max-w-[220px] shrink-0 items-center gap-1.5">
+        <span
+          className="text-caption text-text-subtle min-w-0 truncate text-right"
+          data-testid="schedule-lane"
+          title={lane}
+        >
+          {lane}
+        </span>
+        {paused ? (
+          <SettingsButton variant="quiet" onClick={() => props.onResume(schedule)}>
+            Resume
+          </SettingsButton>
+        ) : null}
+      </span>
       <RowMenu {...props} />
     </li>
   );

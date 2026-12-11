@@ -58,6 +58,9 @@ colors:
   shell-text-light: "#A3236A"
   failed-text-dark: "#F37B72"
   failed-text-light: "#BF3228"
+  # A destructive confirm's row in place (Delete schedule…, Remove host…): failed at 6% / 4%.
+  danger-wash-dark: "#F0645A0F"
+  danger-wash-light: "#D23B300A"
   # Constellation: accepted work (done Tasks, passed checks). Only inside the Constellation tab, its sidebar group and Claims.
   accepted-dark: "#646FD8"        # a blue-purple (Linear's done), apart from Starlight's blue and Codex mint
   accepted-light: "#646FD8"

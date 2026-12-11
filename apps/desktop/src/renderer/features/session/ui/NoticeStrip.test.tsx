@@ -341,6 +341,7 @@ describe("the scheduled row", () => {
       id: ScheduleId.make("sch-1"),
       label: "Today 15:00",
       message: "Check the deploy finished",
+      repeats: false,
       nextFiringAt: "2026-12-10T20:00:00.000Z",
       zone: "America/New_York",
     },
@@ -348,14 +349,13 @@ describe("the scheduled row", () => {
       id: ScheduleId.make("sch-2"),
       label: "Weekdays 9:00",
       message: "Summarize overnight failures",
+      repeats: true,
       nextFiringAt: "2026-12-11T14:00:00.000Z",
       zone: "America/New_York",
     },
   ];
 
-  test("reads the count and the next time, and unfolds one row each whose cancel names it", () => {
-    const cancelled: Array<string> = [];
-
+  const show = (cancelled: Array<string>) =>
     render(
       <NoticeStrip
         harness="claude"
@@ -369,17 +369,41 @@ describe("the scheduled row", () => {
       />
     );
 
+  test("reads the count and the next time, and a Once's cancel cancels at once", () => {
+    const cancelled: Array<string> = [];
+
+    show(cancelled);
+
     expect(screen.getByTestId("notice-scheduled").textContent).toContain(
       "2 scheduled· next today at 15:00"
     );
     expect(screen.queryByTestId("scheduled-turns")).toBeNull();
 
     fireEvent.click(screen.getByTestId("notice-more"));
-    fireEvent.click(screen.getByLabelText("Cancel the schedule “Weekdays 9:00”"));
+    fireEvent.click(screen.getByLabelText("Cancel the schedule “Today 15:00”"));
 
     expect(screen.getByTestId("scheduled-turns").textContent).toContain(
-      "Check the deploy finished"
+      "Summarize overnight failures"
     );
+    expect(cancelled).toEqual(["sch-1"]);
+  });
+
+  test("a repeating schedule's cancel asks in place, and only the confirm deletes it", () => {
+    const cancelled: Array<string> = [];
+
+    show(cancelled);
+    fireEvent.click(screen.getByTestId("notice-more"));
+    fireEvent.click(screen.getByLabelText("Cancel the schedule “Weekdays 9:00”"));
+
+    expect(cancelled).toEqual([]);
+    expect(screen.getByRole("alertdialog").textContent).toContain("Delete “Weekdays 9:00”?");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(cancelled).toEqual([]);
+
+    fireEvent.click(screen.getByLabelText("Cancel the schedule “Weekdays 9:00”"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete schedule" }));
     expect(cancelled).toEqual(["sch-2"]);
   });
 });

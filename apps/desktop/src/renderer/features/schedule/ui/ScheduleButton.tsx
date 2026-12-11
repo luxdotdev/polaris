@@ -16,14 +16,15 @@ export const ScheduleButton = ({ hostKey, workspaceId }: ScheduleButtonProps) =>
   const { pane } = useSelection();
   const { openSchedules, closeNewSession } = useShellActions();
 
-  const able = useApp((s) =>
-    hasCapability(
-      s.hosts.find((h) => h.key === hostKey),
-      SCHEDULES
-    )
-  );
+  const host = useApp((s) => s.hosts.find((h) => h.key === hostKey));
+  const able = hasCapability(host, SCHEDULES);
+  // Unknown until the Host connects: hold the slot, so "+" doesn't shift when it does.
+  const unknown = (host?.status.capabilities ?? []).length === 0;
 
-  if (!able) return null;
+  if (!able)
+    return unknown ? (
+      <span aria-hidden className="size-7 shrink-0" data-testid="schedules-slot" />
+    ) : null;
   const open = pane === "new-schedule";
 
   return (

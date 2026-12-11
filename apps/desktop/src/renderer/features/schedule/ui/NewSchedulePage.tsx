@@ -10,10 +10,12 @@ import {
   type ScheduleId,
   type WorkspaceId,
 } from "@polaris/protocol";
-import { AlarmClockIcon, Scene } from "@polaris/ui";
+import { AlarmClockIcon, Button, Scene } from "@polaris/ui";
 import { Match, Predicate } from "effect";
 import { useEffect, useRef, useState } from "react";
-import { useNav } from "../../../shell/hooks.ts";
+import { HostStateNote } from "../../../shell/HostState.tsx";
+import { hostInSentence } from "../../../shell/hostCopy.ts";
+import { useNav, useShellActions } from "../../../shell/hooks.ts";
 import { useMentionSearch } from "../../composer/index.ts";
 import { useSettings } from "../../settings/index.ts";
 import { hasCapability } from "../../session/hooks.ts";
@@ -143,8 +145,13 @@ export const NewSchedulePage = ({
   // Chosen up front, so a retried create makes one Schedule.
   const [scheduleId, setScheduleId] = useState(newScheduleId);
   const schedules = workspaceSchedules(useSchedules(hostKey), workspaceId);
+  const { selectSession } = useShellActions();
   const editingId = useEditing(hostKey, workspaceId);
-  const editing = schedules.find((s) => s.id === editingId) ?? null;
+
+  // An agent's Schedule into its own session is never loaded: Save would make it a new session's.
+  const editing =
+    schedules.find((s) => s.id === editingId && Predicate.isTagged(s.target, "NewSession")) ?? null;
+
   const zone = when?.zone ?? localZone();
 
   useLoad(
@@ -182,7 +189,8 @@ export const NewSchedulePage = ({
 
   const save = saver(hostKey, draft, editing, () => createInput(draft, scheduleId, workspaceId));
 
-  const canSubmit = !busy && !start.gated.waiting && save !== null;
+  const connected = host?.status.state === "connected";
+  const canSubmit = connected && !busy && !start.gated.waiting && save !== null;
 
   const reset = () => {
     patchSessionUi(key, () => ({ draft: "" }));
@@ -211,7 +219,7 @@ export const NewSchedulePage = ({
   return (
     <NewPageScene
       testId="new-schedule"
-      kicker={`New schedule · ${workspace.name}`}
+      kicker={`${editing === null ? "New schedule" : "Editing schedule"} · ${workspace.name}`}
       headline="What should happen while you're away?"
       where={
         <WhereLine
@@ -223,6 +231,7 @@ export const NewSchedulePage = ({
               value={when}
               onSet={setWhen}
               read={(words, at) => readScheduleTime(hostKey, words, at)}
+              hostName={hostInSentence(host)}
               zone={zone}
               now={now}
               open={whenOpen}
@@ -267,12 +276,30 @@ export const NewSchedulePage = ({
             ? `new worktree from ${where.base ?? head ?? "HEAD"}`
             : undefined
         }
+        status={
+          editing === null ? undefined : (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="rounded-full"
+              data-testid="schedule-new"
+              onClick={reset}
+            >
+              New schedule
+            </Button>
+          )
+        }
         sendAs={{
           label: editing === null ? "Schedule" : "Save",
           icon: <AlarmClockIcon size={16} strokeWidth={1.7} />,
         }}
         mentions={mentions}
       />
+      {host === undefined || connected ? null : (
+        <div className="-mt-1.5 px-3">
+          <HostStateNote host={host} />
+        </div>
+      )}
       <StartNotes start={start} noun="each session" />
       <StartCards hostKey={hostKey} start={start} canFork={false} />
       <ScheduledList
@@ -281,6 +308,15 @@ export const NewSchedulePage = ({
         editing={editing?.id ?? null}
         now={today}
         onEdit={(schedule) => setEditing(hostKey, workspaceId, schedule.id)}
+        onOpenSession={(schedule) => {
+          if (!Predicate.isTagged(schedule.target, "OwnSession")) return;
+          selectSession({ hostKey, sessionId: schedule.target.sessionId });
+        }}
+        sessionTitle={(schedule) =>
+          (Predicate.isTagged(schedule.target, "OwnSession")
+            ? hostModel.sessions.get(schedule.target.sessionId)?.session.title
+            : undefined) || "Untitled session"
+        }
         onRunNow={(schedule) => void runScheduleNow(hostKey, schedule.id)}
         onPause={(schedule) => void pauseSchedule(hostKey, schedule.id)}
         onResume={(schedule) => void resumeSchedule(hostKey, schedule.id)}
